@@ -1,7 +1,7 @@
-// Where the Upload panel sends the piece: the person's SoundCloud account, or
-// the site's own public place. What the two destinations are, which of them
-// the panel is turned to and where that is remembered, and the switch at the
-// top of the panel that turns it. The panel
+// Where the Export panel's Publish page sends the exported piece: the
+// person's SoundCloud account, or the site's own public place. What the two
+// destinations are, which of them the page is turned to and where that is
+// remembered, and the switch at the top of the page that turns it. The page
 // (`./soundcloud/soundcloud-panel.tsx`) and its other side
 // (`./publish/publish-panel.tsx`) both read from here, and this reads from
 // neither. The little the two sides say and draw alike is at the end.
@@ -12,7 +12,7 @@ import { infoProps } from '@kieranklaassen/live-mix/react'
 
 import { PLACE } from '@/lib/place'
 
-/** Where the Upload panel sends the piece: the person's SoundCloud account, or the site's public place. */
+/** Where the Publish page sends the piece: the person's SoundCloud account, or the site's public place. */
 export type Destination = 'soundcloud' | 'place'
 
 /** Where the side the person chose is remembered: in the browser, not in the piece. */
@@ -23,13 +23,13 @@ const DESTINATIONS: readonly { destination: Destination; label: string; title: s
     destination: 'soundcloud',
     label: 'SoundCloud',
     title: 'SoundCloud',
-    info: 'Turns the panel to your SoundCloud account: the piece goes up there as a track, private unless you say otherwise. The cover and the text are the same on both sides.',
+    info: 'Turns the page to your SoundCloud account: the exported piece goes up there as a track, private unless you say otherwise. The cover and the text are the same on both sides.',
   },
   {
     destination: 'place',
     label: PLACE.label,
     title: PLACE.title,
-    info: `Turns the panel to ${PLACE.name}, the public place on this site: the piece is published there for anyone to listen to. The cover and the text are the same on both sides.`,
+    info: `Turns the page to ${PLACE.name}, the public place on this site: the exported piece is published there for anyone to listen to. The cover and the text are the same on both sides.`,
   },
 ]
 
@@ -51,7 +51,7 @@ function storeDestination(storage: Pick<Storage, 'setItem'> | null, destination:
 }
 
 /**
- * Which side the Upload panel is on, and the way to choose one. Until the
+ * Which side the Publish page is on, and the way to choose one. Until the
  * person has chosen, it is SoundCloud where an account is connected there
  * and the site's public place otherwise; a choice is kept in the browser and
  * holds from then on.
@@ -71,7 +71,7 @@ export function useDestination(
   return [chosen ?? (connected ? 'soundcloud' : 'place'), choose]
 }
 
-/** The switch at the top of the panel: which of its two destinations the piece goes to. */
+/** The switch at the top of the page: which of its two destinations the piece goes to. */
 export function DestinationSwitch({
   destination,
   onDestination,
@@ -100,6 +100,9 @@ export function DestinationSwitch({
 }
 
 // What the two sides say and draw alike ----------------------------------------------
+
+/** Under Upload and under Publish while the piece is not exported: the Publish page says the rest at its top. */
+export const EXPORT_FIRST_NOTE = 'Export the piece first.'
 
 /** How long Copy says Copied. */
 export const COPIED_MS = 1500

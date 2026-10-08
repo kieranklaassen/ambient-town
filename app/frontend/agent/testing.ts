@@ -73,13 +73,13 @@ import {
   type SessionServer,
 } from '@/pages/live/saved-sessions'
 import { MEGABYTE, MP3_BYTES_PER_SEC, type PublishLimits, type PublishedPiece } from '@/pages/live/publish/server'
-import { NOTHING_TO_RENDER, NO_NAME, SIGNED_OUT, pickedMp3, publishNote } from '@/pages/live/publish/use-publish'
+import { EXPORT_FIRST as PUBLISH_EXPORT_FIRST, NO_NAME, SIGNED_OUT, publishNote } from '@/pages/live/publish/use-publish'
 import { packSessionFile, readSessionFile } from '@/pages/live/session-file'
 import type { SessionFiles } from '@/pages/live/session-files'
 import type { SoundcloudUpload } from '@/pages/live/soundcloud/server'
 import { pieceFacts, textFromFacts } from '@/pages/live/soundcloud/track-text'
-import { EXPORT_MIME, overFullScaleDb } from '@/pages/live/export-file'
-import { HOSTED_SITE, isRunning, noServerNote } from '@/pages/live/soundcloud/use-soundcloud'
+import { EXPORT_MIME, overFullScaleDb, type RenderedFile } from '@/pages/live/export-file'
+import { EXPORT_FIRST, HOSTED_SITE, isRunning, noServerNote } from '@/pages/live/soundcloud/use-soundcloud'
 import type { Invitation, MadeInvitation } from '@/pages/live/use-invitations'
 import { DEFAULT_STROKE_ROWS } from '@/pages/live/timeline-model'
 import { clampZoom } from '@/pages/live/timeline-view'
@@ -455,13 +455,12 @@ export interface TestHost extends AgentHost {
   /** Puts the note with the invitation's address away, as the person's × on it does. Nothing gives the address again. */
   dismissInvitationNote(): void
   /**
-   * What stands behind the host's SoundCloud, where the page has the export
-   * render, Rails and SoundCloud itself. A test replaces either to say how
-   * the next upload goes, or to hold it where it is.
+   * What stands behind the host's SoundCloud, where the page has Rails and
+   * SoundCloud itself. A test replaces it to say how the next upload goes,
+   * or to hold it where it is. What goes up is the last export's file, which
+   * a test puts in `page.lastExport`.
    */
   soundcloudRun: {
-    /** The render an upload makes: its length, and how far over full scale it is (0 when it is not). */
-    render: () => Promise<{ durationSec: number; overDb: number }>
     /** What becomes of an upload Rails has: how it ends, as the fields of it that change. */
     answer: (upload: SoundcloudUpload) => Promise<Partial<SoundcloudUpload>>
   }
@@ -480,9 +479,10 @@ export interface TestHost extends AgentHost {
     send: () => Promise<void>
   }
   /**
-   * The person's press on Publish in the Upload panel, which no tool has: the
-   * piece is rendered, sent and published under the panel's title. Resolves
-   * when the publish has ended, as the page's does.
+   * The person's press on Publish in the Export panel, which no tool has: the
+   * exported MP3 is sent, written first from the WAV where the export has
+   * none, and published under the page's title. Resolves when the publish
+   * has ended, as the page's does.
    */
   pressPublish(): Promise<void>
 }
@@ -896,10 +896,30 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   const storage = options.storage ?? null
   const server = options.server ?? (library.length > 0 || options.account !== undefined)
 
+  // The last export's files as the Publish page has them, as far as a summary
+  // of one goes: a name, a size and a length. The same file is the same bytes
+  // for as long as that export is the last.
+  const exportedFiles = new WeakMap<object, RenderedFile>()
+  const exportedFile = (format: 'wav' | 'mp3'): RenderedFile | null => {
+    const last = page.lastExport
+    const summary = last?.files.find((each) => each.name.endsWith(`.${format}`))
+    if (!last || !summary) return null
+    const made = exportedFiles.get(summary) ?? {
+      blob: new Blob([new Uint8Array(summary.bytes)], { type: EXPORT_MIME[format] }),
+      name: summary.name,
+      durationSec: last.lengthSec,
+      peak: last.truePeakDb !== null && last.truePeakDb > 0 ? 10 ** (last.truePeakDb / 20) : 0.5,
+      wave: [],
+    }
+    exportedFiles.set(summary, made)
+    return made
+  }
+  // Which of an export's two files goes to SoundCloud: the WAV, until MP3 is chosen.
+  let uploadKind: 'wav' | 'mp3' = 'wav'
+
   // SoundCloud as the page's hook keeps it, with nothing behind it: an upload
-  // renders, is made as Rails would make it, and ends as `soundcloudRun` says.
+  // sends the exported file, is made as Rails would make it, and ends as `soundcloudRun` says.
   const soundcloudRun: TestHost['soundcloudRun'] = {
-    render: async () => ({ durationSec: 32, overDb: 0 }),
     answer: async (upload) => ({
       status: 'done',
       permalinkUrl: `https://soundcloud.com/${upload.username ?? 'you'}/${upload.uid}`,
@@ -907,11 +927,10 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     }),
   }
   let uploadsMade = 0
-  /** Rails has the upload: the panel goes back to private with no file picked, and the upload ends as SoundCloud answers. */
+  /** Rails has the upload: the page goes back to private, and the upload ends as SoundCloud answers. */
   const publish = async (upload: SoundcloudUpload) => {
     soundcloud.latest = upload
     soundcloud.sharing = 'private'
-    soundcloud.file = null
     soundcloud.stage = { kind: 'publishing' }
     const ended = { ...upload, ...(await soundcloudRun.answer(upload)) }
     soundcloud.latest = ended
@@ -982,20 +1001,16 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     setVariation: (variation) => {
       soundcloud.variation = variation
     },
-    file: null,
+    // The export's file of the kind chosen, and its other one where it wrote only that.
+    get file() {
+      return exportedFile(uploadKind) ?? exportedFile(uploadKind === 'wav' ? 'mp3' : 'wav')
+    },
     sharing: 'private',
     setSharing: (sharing) => {
       soundcloud.sharing = sharing
     },
-    // What turns Export on: audio, and a stroke that sounds, a held note or the chords.
-    get canRender() {
-      return (
-        engine !== null &&
-        (arrangement.strokes.some((stroke) => !stroke.muted) || page.latched.length > 0 || page.chordsPlaying)
-      )
-    },
     get canSend() {
-      return soundcloud.file !== null || soundcloud.canRender
+      return soundcloud.file !== null
     },
     stage: { kind: 'idle' },
     latest: null,
@@ -1004,9 +1019,9 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       const ended = soundcloud.stage.kind === 'failed' || soundcloud.stage.kind === 'interrupted'
       return ended && soundcloud.latest !== null && soundcloud.latest.canRetry
     },
-    // As the hook does: the text and the sharing are taken at the call, a
-    // picked file goes up in place of a render, a file that clips waits for
-    // Upload anyway, and that sends the file kept.
+    // As the hook does: the text and the sharing are taken at the call, the
+    // exported file goes up, a file that clips waits for Upload anyway, and
+    // that sends the file kept.
     upload: async (asked = {}) => {
       if (!server || isRunning(soundcloud.stage)) return
       // The log has what was asked for; what the upload was made as is in `latest`.
@@ -1015,25 +1030,20 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       const words = { ...soundcloud.text, tags: [...soundcloud.text.tags] }
       const kept = soundcloud.stage.kind === 'clipped' && asked.allowClipping === true
       if (!kept) {
-        let rendered: { durationSec: number; overDb: number }
-        if (soundcloud.file) {
-          log.push(`send ${soundcloud.file.name}`)
-          rendered = { durationSec: soundcloud.file.durationSec, overDb: overFullScaleDb(soundcloud.file.peak) }
-        } else {
-          if (!soundcloud.canRender) {
-            soundcloud.stage = { kind: 'failed', error: 'There is nothing to upload yet.' }
-            return
-          }
-          soundcloud.stage = { kind: 'rendering' }
-          log.push('render')
-          rendered = await soundcloudRun.render()
+        const { file } = soundcloud
+        if (!file) {
+          soundcloud.stage = { kind: 'failed', error: EXPORT_FIRST }
+          return
         }
+        const rendered = { durationSec: file.durationSec, overDb: overFullScaleDb(file.peak) }
         soundcloud.rendered = rendered
         if (rendered.overDb > 0 && !asked.allowClipping) {
           soundcloud.stage = { kind: 'clipped', overDb: rendered.overDb }
           return
         }
       }
+      // Nothing of a file that was stopped for clipping has left the page.
+      if (soundcloud.file) log.push(`send ${soundcloud.file.name}`)
       await publish({
         uid: `upload-${++uploadsMade}`,
         status: 'queued',
@@ -1059,8 +1069,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
   }
 
-  // Publishing as the page's hook keeps it, with a list in the place of Rails: a press renders
-  // the piece, sends it as `publishRun` says, and the piece is then on the list with an address.
+  // Publishing as the page's hook keeps it, with a list in the place of Rails: a press sends the
+  // export's MP3 as `publishRun` says, and the piece is then on the list with an address.
   const publishLimits: PublishLimits = { pieces: 20, bytes: 250 * MEGABYTE, pieceBytes: 60 * MEGABYTE }
   const placeAddress = `https://ambient.test${PLACE.path}`
   const publishRun: TestHost['publishRun'] = { pieces: [], read: async () => {}, send: async () => {} }
@@ -1103,17 +1113,20 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     stage: { kind: 'idle' },
     get running() {
-      return publishing.stage.kind === 'rendering' || publishing.stage.kind === 'sending'
+      return publishing.stage.kind === 'encoding' || publishing.stage.kind === 'sending'
     },
-    get willRender() {
-      return pickedMp3(soundcloud.file) === null
+    get file() {
+      return exportedFile('mp3')
+    },
+    get willEncode() {
+      return page.lastExport !== null && exportedFile('mp3') === null
     },
     // What the hook says where Publish would be pressed, as far as a test host has it: no limit is ever reached here.
     get needs() {
       if (publishing.unavailable !== null) return publishing.unavailable
       if (!publishing.signedIn) return SIGNED_OUT
       if (publishing.limits !== null && publishing.name === null) return NO_NAME
-      if (pickedMp3(soundcloud.file) === null && !soundcloud.canRender) return NOTHING_TO_RENDER
+      if (page.lastExport === null) return PUBLISH_EXPORT_FIRST
       return null
     },
     // As the hook does: a piece Rails no longer has was gone already, which is what was asked for.
@@ -1136,14 +1149,23 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     }
     // The title is the panel's at the press, whatever it is by the time the piece is there.
     const { title } = soundcloud.text
-    const file = pickedMp3(soundcloud.file)
-    let durationSec = file?.durationSec ?? 0
+    const last = page.lastExport!
+    let file = exportedFile('mp3')
     if (!file) {
-      publishing.stage = { kind: 'rendering' }
-      log.push('render')
-      durationSec = (await soundcloudRun.render()).durationSec
+      // The export is a WAV: its MP3 is written first, and stays with the export's files.
+      publishing.stage = { kind: 'encoding' }
+      log.push('write mp3')
+      const wav = last.files.find((each) => each.name.endsWith('.wav'))
+      const name = (wav?.name ?? 'ambient-town.wav').replace(/\.wav$/, '.mp3')
+      page.lastExport = {
+        ...last,
+        files: [...last.files, { name, bytes: Math.round(last.lengthSec * MP3_BYTES_PER_SEC) }],
+      }
+      file = exportedFile('mp3')!
     }
-    const byteSize = file?.blob.size ?? Math.round(durationSec * MP3_BYTES_PER_SEC)
+    log.push(`send ${file.name}`)
+    const { durationSec } = file
+    const byteSize = file.blob.size
     publishing.stage = { kind: 'sending', sentBytes: 0, totalBytes: byteSize }
     try {
       await publishRun.send()
@@ -1164,8 +1186,6 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       address: `${placeAddress}/piece-${count}`,
     }
     publishRun.pieces = [piece, ...publishRun.pieces]
-    // A pick was for this one publishing.
-    if (file) soundcloud.file = null
     publishing.stage = { kind: 'done', piece }
     readPublished()
   }
@@ -2520,22 +2540,10 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       log.push('save cover')
       return 'ambient-town-2026-10-02-0636-cover.jpg'
     },
-    // The last export's file of that kind, as far as a summary of it goes: its name, size and length.
+    // Which of the last export's files goes to SoundCloud; false when it wrote none of that kind.
     pickUploadFile: (format) => {
-      if (format === null) {
-        soundcloud.file = null
-        return true
-      }
-      const last = page.lastExport
-      const file = last?.files.find((each) => each.name.endsWith(`.${format}`))
-      if (!last || !file) return false
-      soundcloud.file = {
-        blob: new Blob([new Uint8Array(file.bytes)], { type: EXPORT_MIME[format] }),
-        name: file.name,
-        durationSec: last.lengthSec,
-        peak: last.truePeakDb !== null && last.truePeakDb > 0 ? 10 ** (last.truePeakDb / 20) : 0.5,
-        wave: [],
-      }
+      if (exportedFile(format) === null) return false
+      uploadKind = format
       return true
     },
     attach(next) {

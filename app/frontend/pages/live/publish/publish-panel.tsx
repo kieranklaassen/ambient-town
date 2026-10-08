@@ -1,5 +1,5 @@
-// The Upload panel's other side: the piece published on the site's own
-// public place, where anyone can listen to it. It stands under the panel's
+// The Publish page's other side: the piece published on the site's own
+// public place, where anyone can listen to it. It stands under the page's
 // switch, cover and text (`../soundcloud/soundcloud-panel.tsx`) where the
 // SoundCloud side would: what the account holds there and may hold, what a
 // press would send, Publish with where it has got to, the address once the
@@ -17,11 +17,11 @@ import { formatDuration } from '../export-file'
 import { PanelNote } from '../header-panel'
 import { SignInForm, messageOf } from '../session-controls'
 import { isRunning, type Soundcloud } from '../soundcloud/use-soundcloud'
-import { COPIED_MS, LINK, clipsBy } from '../upload-destination'
+import { COPIED_MS, EXPORT_FIRST_NOTE, LINK, clipsBy } from '../upload-destination'
 import type { SavedSessions } from '../use-saved-sessions'
 import { useSwitchedOff } from '../use-station-notes'
 import type { PublishedPiece } from './server'
-import { megabytes, pickedMp3, type Publish, type PublishStage } from './use-publish'
+import { EXPORT_FIRST, megabytes, type Publish, type PublishStage } from './use-publish'
 
 const SIGN_IN_LEAD = `Sign in to publish on ${PLACE.name}.`
 const ANYONE = 'Anyone can listen to this and save the file.'
@@ -34,7 +34,7 @@ const WAITS_FOR_UPLOAD =
 /** What each stage of a publish is called, wherever it is shown. */
 const STAGE_WORDS: Record<PublishStage['kind'], string> = {
   idle: '',
-  rendering: 'Rendering',
+  encoding: 'Writing the MP3',
   clipped: 'Clips',
   sending: 'Sending',
   done: 'Published',
@@ -52,63 +52,34 @@ const opensPage = (title: string): string =>
   `Opens the page of “${title}” on ${PLACE.name} in a new tab, as anyone sees it. This page stays as it is, and what is playing carries on.`
 
 /**
- * What a press of Publish sends: the MP3 picked for it in the export panel,
- * with a way back to rendering, or a line saying that the piece is rendered
- * as an MP3 first. A render kept from a press that stopped is sent as it is.
+ * What a press of Publish sends: the export's MP3, or a line saying that
+ * one is written from the exported WAV first. Nothing while the piece is not
+ * exported.
  */
-function Source({
-  publish,
-  soundcloud,
-  renders,
-  busy,
-}: {
-  publish: Publish
-  soundcloud: Soundcloud
-  renders: string
-  busy: boolean
-}) {
-  const file = pickedMp3(soundcloud.file)
+function Source({ publish }: { publish: Publish }) {
+  const { file } = publish
   if (!file) {
-    const picked = soundcloud.file
-    return (
+    return publish.willEncode ? (
       <PanelNote testId="publish-source">
-        {!publish.willRender
-          ? 'The MP3 rendered for this piece is kept: Publish sends it without rendering again.'
-          : picked
-            ? `${picked.name} is a WAV, and a published piece is an MP3. Publish renders the piece as an MP3, otherwise as Export is set: ${renders}.`
-            : `Publish renders the piece as an MP3, otherwise as Export is set: ${renders}. To publish an MP3 you exported, press Upload on it in the Export panel.`}
+        The export is a WAV, and a published piece is an MP3. Publish writes the MP3 from it first: the same sound,
+        its peaks kept a decibel under full scale as an exported MP3’s are.
       </PanelNote>
-    )
+    ) : null
   }
   const facts = `${formatDuration(file.durationSec)} · ${megabytes(file.blob.size)}`
   return (
-    <div className="al-bar flex h-5 border-b border-al-border">
-      <p
-        className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5 text-[10px] text-al-muted"
-        title={`${file.name} · ${facts}`}
-        data-testid="publish-file"
-        {...infoProps(
-          'File to publish',
-          'The exported MP3 that is published, picked with its Upload in the Export panel: exactly what was exported and measured there. It is for one publish.',
-        )}
-      >
-        <span className="min-w-0 truncate text-al-text">{file.name}</span>
-        <span className="shrink-0 font-mono tabular-nums">{facts}</span>
-      </p>
-      <button
-        type="button"
-        onClick={() => soundcloud.pickFile(null)}
-        disabled={busy}
-        className="al-cell w-20 border-l border-r-0"
-        data-testid="publish-file-clear"
-        {...infoProps(
-          'Render instead',
-          `Lets the picked file go. Publish then renders the piece as an MP3, otherwise as Export is set: ${renders}.`,
-        )}
-      >
-        Render
-      </button>
-    </div>
+    <p
+      className="flex h-5 min-w-0 items-center gap-1.5 border-b border-al-border px-1.5 text-[10px] text-al-muted"
+      title={`${file.name} · ${facts}`}
+      data-testid="publish-file"
+      {...infoProps(
+        'File to publish',
+        'The exported MP3 that is published: exactly what was exported, measured and played back in this panel. To publish the piece another way, export it again.',
+      )}
+    >
+      <span className="min-w-0 truncate text-al-text">{file.name}</span>
+      <span className="shrink-0 font-mono tabular-nums">{facts}</span>
+    </p>
   )
 }
 
@@ -298,6 +269,12 @@ function heldBack({
   if (uploading) return { note: 'An upload is running.', info: WAITS_FOR_UPLOAD }
   if (running) return { note: 'A publish is running.', info: 'A publish is running. This waits until it has ended.' }
   if (nameless) return { note: null, info: NO_NAME }
+  if (needs === EXPORT_FIRST) {
+    return {
+      note: EXPORT_FIRST_NOTE,
+      info: 'Nothing is exported yet, so there is no file to publish. Export the piece first, under Export in this panel: what is published is the exported file, as it was set and heard there.',
+    }
+  }
   if (needs !== null) return { note: needs, info: needs }
   return null
 }
@@ -305,14 +282,12 @@ function heldBack({
 interface PublishPanelProps {
   /** The page's publish state: everything this side shows and changes. */
   publish: Publish
-  /** The page's SoundCloud state, which holds what describes the piece: the file picked to go up, and an upload that runs. */
-  soundcloud: Soundcloud
+  /** The page's SoundCloud state: an upload that runs holds a publish back. */
+  soundcloud: Pick<Soundcloud, 'stage'>
   /** The account's side of the page: this side asks for the sign-in with the form Save uses. */
   sessions: SavedSessions
-  /** How Export is set but for the kind of file, in a few words: what a render for a publish will be, as an MP3. */
-  renders: string
-  /** How far the export that is running has got, 0 to 1; null while none is. */
-  renderProgress: number | null
+  /** How far the MP3 that is being written for a publish has got, 0 to 1; null while none is. */
+  encodeProgress: number | null
 }
 
 /**
@@ -320,7 +295,7 @@ interface PublishPanelProps {
  * site's public place, by where things are: no server, nobody signed in, or
  * the publish itself with the account's pieces under it.
  */
-export default function PublishPanel({ publish, soundcloud, sessions, renders, renderProgress }: PublishPanelProps) {
+export default function PublishPanel({ publish, soundcloud, sessions, encodeProgress }: PublishPanelProps) {
   // On a remote nothing is sent from here: the line under Publish says where a piece is.
   const off = useSwitchedOff('upload')
 
@@ -349,17 +324,12 @@ export default function PublishPanel({ publish, soundcloud, sessions, renders, r
   }
   if (!publish.signedIn) return <SignInForm sessions={sessions} lead={SIGN_IN_LEAD} />
 
-  const { stage, limits, used } = publish
-  const file = pickedMp3(soundcloud.file)
+  const { stage, limits, used, file } = publish
   // One transfer goes from a page at a time: while an upload runs, nothing is published.
   const uploading = isRunning(soundcloud.stage)
   // The list has been read, and the account it is of has no name for listeners to see.
   const nameless = limits !== null && publish.name === null
-  const what = file
-    ? `Puts ${file.name}`
-    : publish.willRender
-      ? 'Renders the piece as an MP3 and puts it'
-      : 'Puts the MP3 rendered for this piece'
+  const what = file ? `Puts ${file.name}` : 'Writes the MP3 from the exported WAV and puts it'
   const held = heldBack({ off, uploading, running: publish.running, nameless, needs: publish.needs })
 
   return (
@@ -374,7 +344,7 @@ export default function PublishPanel({ publish, soundcloud, sessions, renders, r
           {publish.listError}
         </PanelNote>
       )}
-      <Source publish={publish} soundcloud={soundcloud} renders={renders} busy={publish.running || uploading} />
+      <Source publish={publish} />
       <PanelNote testId="publish-as">
         {nameless ? NO_NAME : publish.name === null ? ANYONE : `${ANYONE} It is shown as by ${publish.name}.`}
       </PanelNote>
@@ -404,13 +374,13 @@ export default function PublishPanel({ publish, soundcloud, sessions, renders, r
         <span role="status" className="shrink-0" data-testid="publish-stage">
           {stageWords(stage)}
         </span>
-        {stage.kind === 'rendering' && renderProgress !== null && (
+        {stage.kind === 'encoding' && encodeProgress !== null && (
           <progress
-            aria-label="How much of the piece is rendered"
-            value={renderProgress}
+            aria-label="How much of the MP3 is written"
+            value={encodeProgress}
             max={1}
             className="al-sent min-w-0 flex-1"
-            data-testid="publish-rendered"
+            data-testid="publish-encoded"
           />
         )}
         {stage.kind === 'sending' && (
@@ -427,9 +397,8 @@ export default function PublishPanel({ publish, soundcloud, sessions, renders, r
       {stage.kind === 'clipped' && (
         <>
           <PanelNote testId="publish-clipped">
-            {file
-              ? `${file.name} clips by ${clipsBy(stage.overDb)}. Export again with the master lower, or publish it as it is.`
-              : `The render clips by ${clipsBy(stage.overDb)}. Lower the master and press Publish, or publish it as it is.`}
+            {file?.name ?? 'The exported file'} clips by {clipsBy(stage.overDb)}. Export again with the master
+            lower, or publish it as it is.
           </PanelNote>
           <div className="al-bar flex h-5 border-b border-al-border">
             <button
@@ -442,7 +411,7 @@ export default function PublishPanel({ publish, soundcloud, sessions, renders, r
                 'Publish anyway',
                 uploading
                   ? WAITS_FOR_UPLOAD
-                  : `Publishes the file as it is, clipping and all, without rendering again: anyone can then listen to it on ${PLACE.name} and save it. To mend it instead, lower the master and press Publish.`,
+                  : `Publishes the exported file as it is, clipping and all: anyone can then listen to it on ${PLACE.name} and save it. To mend it instead, lower the master and export again.`,
               )}
             >
               Publish anyway
@@ -476,33 +445,36 @@ export default function PublishPanel({ publish, soundcloud, sessions, renders, r
   )
 }
 
+/** Where the header's notes say the rest is. */
+const OPENS = 'Export, in the top bar, opens the panel, and Publish there shows it.'
+
 /** What the top bar says of a stage while the panel is shut. */
 function noteOf(stage: PublishStage): { text: string; info: string; error?: boolean } | null {
   switch (stage.kind) {
     case 'idle':
       return null
-    case 'rendering':
+    case 'encoding':
     case 'sending': {
       const words = stageWords(stage)
       return {
         text: `Publish: ${words.charAt(0).toLowerCase()}${words.slice(1)}`,
-        info: `Where the publish to ${PLACE.name} is. It carries on with the panel shut; Upload, in the status bar or in the menu on a small screen, opens it.`,
+        info: `Where the publish to ${PLACE.name} is. It carries on with the panel shut. ${OPENS}`,
       }
     }
     case 'clipped':
       return {
-        text: `Clips by ${clipsBy(stage.overDb)}: open Upload to publish it anyway`,
-        info: 'The file for the publish is over full scale, so nothing was sent. Upload, in the status bar or in the menu on a small screen, opens the panel, to publish it as it is; or lower the master and publish again.',
+        text: `Clips by ${clipsBy(stage.overDb)}: open Export, Publish to publish it anyway`,
+        info: `The exported file is over full scale, so nothing was sent. ${OPENS} Publish it as it is from there, or lower the master and export again.`,
       }
     case 'done':
       return {
-        text: 'Published: open Upload for the address',
-        info: `The piece is on ${PLACE.name}, for anyone to listen to. Upload, in the status bar or in the menu on a small screen, opens the panel, with its address.`,
+        text: 'Published: the address is under Export, Publish',
+        info: `The piece is on ${PLACE.name}, for anyone to listen to. ${OPENS} Its address is there.`,
       }
     case 'failed':
       return {
         text: stage.error,
-        info: `Why the publish to ${PLACE.name} stopped. Upload, in the status bar or in the menu on a small screen, opens the panel, to try again.`,
+        info: `Why the publish to ${PLACE.name} stopped. ${OPENS} Try again from there.`,
         error: true,
       }
   }
@@ -515,12 +487,14 @@ function noteOf(stage: PublishStage): { text: string; info: string; error?: bool
  */
 export function PublishNote({ publish, panelOpen }: { publish: Publish; panelOpen: boolean }) {
   const { stage, running } = publish
-  // A publish that ran while the panel was shut has an end nobody has looked at yet.
+  // A publish that ran while the panel was shut has an end nobody has looked at yet. A file
+  // that clips stops a publish before it runs, and is this page's question for as long as it stands.
+  const asks = stage.kind === 'clipped'
   const [unseen, setUnseen] = useState(false)
   useEffect(() => {
     if (panelOpen) setUnseen(false)
-    else if (running) setUnseen(true)
-  }, [panelOpen, running])
+    else if (running || asks) setUnseen(true)
+  }, [panelOpen, running, asks])
 
   const note = panelOpen || !(running || unseen) ? null : noteOf(stage)
   if (!note) return null

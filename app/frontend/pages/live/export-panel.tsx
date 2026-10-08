@@ -47,6 +47,21 @@ import { useSwitchedOff } from './use-station-notes'
 /** Seventeen cells of the grid: a file's whole name fits beside its size and its cells. */
 const PANEL_WIDTH = 340
 
+/**
+ * The panel's two pages, in the order they are done: the export, and then
+ * what the exported file is published to.
+ */
+export type ExportPage = 'export' | 'publish'
+
+const PAGES: readonly { page: ExportPage; label: string }[] = [
+  { page: 'export', label: 'Export' },
+  { page: 'publish', label: 'Publish' },
+]
+
+/** What the Publish page says at its top while there is no exported file to send. */
+export const EXPORT_FIRST =
+  'Nothing is exported yet. Export the piece first, under Export: set how many passes it plays and how it ends, and hear the file. What is uploaded or published from here is that file.'
+
 const HEADING = 'flex h-5 items-center justify-between gap-2 border-b border-al-border px-1.5 text-al-dim'
 
 const HEADING_LINE = 'min-w-0 truncate font-mono text-[10px]'
@@ -282,15 +297,31 @@ interface ExportPanelProps {
    * more than an export holds. Absent when every lane is the field's.
    */
   comesRound?: number | null
-  /** More to do with a written file, beside Play and Save. */
-  fileActions?: (file: ExportFile, result: ExportResult) => ReactNode
+  /** Which of its two pages the panel shows. */
+  page?: ExportPage
+  onPageChange?: (page: ExportPage) => void
+  /**
+   * What stands on the Publish page under the exported files: where the
+   * file goes, with its cover and its text (`soundcloud/soundcloud-panel.tsx`).
+   * Without it the panel has the one page and no switch.
+   */
+  publish?: ReactNode
+  /** An upload or a publish is on its way: the cell says so of itself. */
+  sending?: boolean
+  /**
+   * What runs is the writing of an MP3 from the exported WAV, for a publish,
+   * and no export: the files stay as they are, and stay in the panel.
+   */
+  writingMp3?: boolean
 }
 
 /**
- * The header's Export cell and the panel under it: what kind of file, its
- * shape and length, the export itself with a bar that says how far it is and
- * how long it has taken, and afterwards the files that were written, to
- * play back or save again.
+ * The header's Export cell and the panel under it, in two pages. Export:
+ * what kind of file, its shape and length, the export itself with a bar
+ * that says how far it is and how long it has taken, and afterwards the
+ * files that were written, to play back or save again. Publish: the same
+ * files, and where one of them goes from here. Nothing is published that
+ * was not exported first, so the second page says so until there is a file.
  */
 export default function ExportPanel({
   open,
@@ -307,24 +338,32 @@ export default function ExportPanel({
   sampleRate,
   outputDeviceId = null,
   comesRound,
-  fileActions,
+  page: asked = 'export',
+  onPageChange,
+  publish,
+  sending = false,
+  writingMp3 = false,
 }: ExportPanelProps) {
+  // A panel that was handed nothing to publish with has the one page.
+  const page: ExportPage = publish === undefined ? 'export' : asked
   // On a remote there is nothing to export here: the piece sounds on the main station.
   const nothing =
     useSwitchedOff('export')?.info ??
     'Nothing to export yet. It needs the audio running and something to render: a stroke that is not muted, a held note or the chords playing.'
   const exporting = progress !== null
+  // An export that renders replaces the files that are there; the writing of an MP3 from them does not.
+  const rendering = exporting && !writingMp3
   const elapsed = useElapsed(exporting ? startedAt : null)
   // The file list, with its Play and Stop, is only there for a finished export on an open panel.
-  const player = useFilePlayer(open && !exporting && result !== null, outputDeviceId)
+  const player = useFilePlayer(open && !rendering && result !== null, outputDeviceId)
   // What is being typed, while it is not yet a number of passes (an empty field, say).
   const [draft, setDraft] = useState<string | null>(null)
   // The same for the fade's seconds.
   const [fadeDraft, setFadeDraft] = useState<string | null>(null)
   const [fadeInDraft, setFadeInDraft] = useState<string | null>(null)
-  // A field that goes with the panel, or is held by an export, is not left and hears no blur: what was
-  // typed in it and never taken would stand in it the next time, over a file that is set as it was.
-  const fieldsGone = !open || exporting
+  // A field that goes with the panel or with its page, or is held by an export, is not left and hears no blur:
+  // what was typed in it and never taken would stand in it the next time, over a file that is set as it was.
+  const fieldsGone = !open || exporting || page !== 'export'
   useEffect(() => {
     if (!fieldsGone) return
     setDraft(null)
@@ -340,11 +379,73 @@ export default function ExportPanel({
   const kinds = formatFiles(settings.format)
   const warning = result ? exportWarning(result) : null
 
-  const cellInfo = exporting
+  const cellInfo = rendering
     ? 'An export is running. The bar shows how far it is; the files are saved when it is done. Press to see the panel.'
-    : enabled
-      ? 'Opens the export panel: a WAV, an MP3 or both, as a one shot with its tail, a loop or a fade-out, over as many passes as you like, coming in at once, on a fade or layer by layer. The last export’s files stay there to play or save again.'
-      : nothing
+    : writingMp3
+      ? 'The MP3 of the exported piece is being written, to be published. The bar shows how far it is. Press to see the panel, which says the same under Publish.'
+      : sending
+      ? 'An exported file is on its way to where it is published. Press to see the panel, which says how far it is under Publish.'
+        : enabled
+          ? `Opens the export panel: a WAV, an MP3 or both, as a one shot with its tail, a loop or a fade-out, over as many passes as you like, coming in at once, on a fade or layer by layer. The last export’s files stay there to play or save again${publish === undefined ? '' : ', and Publish, at its top, sends one on'}.`
+          : nothing
+
+  /** The files of the last export, each to play back and to save again, with what was measured of them. */
+  const files = result && !rendering && (
+    <>
+      <ul data-testid="export-files">
+        {result.files.map((file) => (
+          <li key={file.name} className="al-bar flex h-5 border-b border-al-border" data-testid="export-file">
+            <span
+              className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5 text-[10px] text-al-text"
+              title={file.name}
+            >
+              <span className="w-6 shrink-0 font-mono text-[9px] text-al-dim">{file.format.toUpperCase()}</span>
+              <span className="min-w-0 flex-1 truncate">{file.name}</span>
+              <span className="shrink-0 font-mono text-[9px] text-al-dim">{formatFileSize(file.blob.size)}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => player.toggle(file, result.settings.shape === 'loop')}
+              aria-pressed={player.playing === file.name}
+              className={`al-cell w-10 border-l ${player.playing === file.name ? 'al-cell--on' : ''}`}
+              data-testid={`export-play-${file.format}`}
+              {...(player.playing === file.name
+                ? infoProps(
+                    'Stop the file',
+                    'Stops the written file that is playing. It also stops when the panel closes or another export starts.',
+                  )
+                : infoProps(
+                    'Play the file',
+                    result.settings.shape === 'loop'
+                      ? 'Plays the written file round and round, so you can hear how its end runs into its start. Press again to stop. It plays beside whatever the timeline is doing.'
+                      : 'Plays the written file once, as anyone you send it to will hear it. Press again to stop. It plays beside whatever the timeline is doing.',
+                  ))}
+            >
+              {player.playing === file.name ? 'Stop' : 'Play'}
+            </button>
+            <button
+              type="button"
+              onClick={() => onSave(file)}
+              className="al-cell w-10 border-r-0"
+              data-testid={`export-save-${file.format}`}
+              {...infoProps(
+                'Save again',
+                'Hands this file to the browser once more, for when the download was missed or declined. The file is kept here until the next export or until the page is closed.',
+              )}
+            >
+              Save
+            </button>
+          </li>
+        ))}
+      </ul>
+      <PanelNote testId="export-result-line">{resultLine(result)}</PanelNote>
+      {warning && (
+        <PanelNote tone="error" testId="export-warning">
+          {warning}
+        </PanelNote>
+      )}
+    </>
+  )
 
   return (
     <HeaderPanel
@@ -358,6 +459,7 @@ export default function ExportPanel({
       cellClassName="al-gap relative w-20 border-l border-r-0"
       cellProps={{ 'aria-busy': exporting ? 'true' : undefined }}
       info={infoProps('Export', infoText(cellInfo, keyLine('session.export')))}
+      showing={page}
       label={
         exporting ? (
           <>
@@ -375,394 +477,390 @@ export default function ExportPanel({
         )
       }
     >
-      <p className={HEADING}>
-        <span>Format</span>
-        <span className={HEADING_LINE} data-testid="export-format-line">
-          {formatLine(settings.format, sampleRate)}
-        </span>
-      </p>
-      <div className="al-bar flex h-5 border-b border-al-border" role="radiogroup" aria-label="Format">
-        {EXPORT_FORMATS.map(({ value, label }) => (
-          <button
-            key={value}
-            type="button"
-            role="radio"
-            aria-checked={settings.format === value}
-            disabled={exporting}
-            onClick={() => onSettingsChange({ format: value })}
-            className={`al-cell flex-1 last:border-r-0 ${settings.format === value ? 'al-cell--on' : ''}`}
-            data-testid={`export-format-${value}`}
-            {...infoProps(
-              label,
-              value === 'wav'
-                ? 'The render as it is: every sample, at the rate the engine runs. The file to keep, to master from and to upload.'
-                : value === 'mp3'
-                  ? 'A small file to pass on, about a tenth of the WAV, at the highest quality an MP3 has. It cannot start and stop on the sample, so a loop that must close exactly is a WAV. Where the limiter’s Auto gain sets the level, peaks are held at -1 dB: encoding lifts them.'
-                  : 'The WAV and the MP3 from one render, so they are the same sound, saved side by side under one name. Where the limiter’s Auto gain sets the level, both are held at -1 dB for the MP3’s sake.',
-            )}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+      {publish !== undefined && (
+        <div className="al-bar flex h-5 border-b border-al-border" role="radiogroup" aria-label="Page">
+          {PAGES.map((each) => (
+            <button
+              key={each.page}
+              type="button"
+              role="radio"
+              aria-checked={page === each.page}
+              onClick={() => onPageChange?.(each.page)}
+              className={`al-cell flex-1 last:border-r-0 ${page === each.page ? 'al-cell--on' : ''}`}
+              data-testid={`export-page-${each.page}`}
+              {...infoProps(
+                each.label,
+                each.page === 'export'
+                  ? 'The first step: what kind of file the piece is exported to, its shape and its length, the export itself, and the files it wrote, to play back and save.'
+                  : 'The second step: where the exported file goes from here, to your SoundCloud account or to the public place on this site, with a cover and text made from the piece. It sends the file that was exported, so it waits for an export.',
+              )}
+            >
+              {each.label}
+            </button>
+          ))}
+        </div>
+      )}
 
-      <p className={HEADING}>Shape</p>
-      <div className="al-bar flex h-5 border-b border-al-border" role="radiogroup" aria-label="Shape">
-        {EXPORT_SHAPES.map(({ value, label }) => (
-          <button
-            key={value}
-            type="button"
-            role="radio"
-            aria-checked={settings.shape === value}
-            disabled={exporting}
-            onClick={() => onSettingsChange({ shape: value })}
-            className={`al-cell flex-1 last:border-r-0 ${settings.shape === value ? 'al-cell--on' : ''}`}
-            data-testid={`export-shape-${value}`}
-            {...infoProps(label, shapeInfo(value))}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-      <PanelNote testId="export-shape-line">
-        {shapeLine(settings.shape, settings.passes, comesRound, settings.fadeSec)}
-      </PanelNote>
-
-      {settings.shape === 'fade-out' && (
+      {page === 'publish' ? (
         <>
-          <p className={HEADING}>Fade</p>
-          <div className="al-bar flex h-5 border-b border-al-border" role="group" aria-label="Fade">
+          {rendering && progress ? (
+            <PanelNote testId="publish-exporting">{progressLine(progress)}</PanelNote>
+          ) : files ? (
+            <>
+              <p className={HEADING}>Exported</p>
+              {files}
+            </>
+          ) : (
+            <PanelNote testId="publish-export-first">{EXPORT_FIRST}</PanelNote>
+          )}
+          {publish}
+        </>
+      ) : (
+        <>
+          <p className={HEADING}>
+            <span>Format</span>
+            <span className={HEADING_LINE} data-testid="export-format-line">
+              {formatLine(settings.format, sampleRate)}
+            </span>
+          </p>
+          <div className="al-bar flex h-5 border-b border-al-border" role="radiogroup" aria-label="Format">
+            {EXPORT_FORMATS.map(({ value, label }) => (
+              <button
+                key={value}
+                type="button"
+                role="radio"
+                aria-checked={settings.format === value}
+                disabled={exporting}
+                onClick={() => onSettingsChange({ format: value })}
+                className={`al-cell flex-1 last:border-r-0 ${settings.format === value ? 'al-cell--on' : ''}`}
+                data-testid={`export-format-${value}`}
+                {...infoProps(
+                  label,
+                  value === 'wav'
+                    ? 'The render as it is: every sample, at the rate the engine runs. The file to keep, to master from and to upload.'
+                    : value === 'mp3'
+                      ? 'A small file to pass on, about a tenth of the WAV, at the highest quality an MP3 has. It cannot start and stop on the sample, so a loop that must close exactly is a WAV. Where the limiter’s Auto gain sets the level, peaks are held at -1 dB: encoding lifts them.'
+                      : 'The WAV and the MP3 from one render, so they are the same sound, saved side by side under one name. Where the limiter’s Auto gain sets the level, both are held at -1 dB for the MP3’s sake.',
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <p className={HEADING}>Shape</p>
+          <div className="al-bar flex h-5 border-b border-al-border" role="radiogroup" aria-label="Shape">
+            {EXPORT_SHAPES.map(({ value, label }) => (
+              <button
+                key={value}
+                type="button"
+                role="radio"
+                aria-checked={settings.shape === value}
+                disabled={exporting}
+                onClick={() => onSettingsChange({ shape: value })}
+                className={`al-cell flex-1 last:border-r-0 ${settings.shape === value ? 'al-cell--on' : ''}`}
+                data-testid={`export-shape-${value}`}
+                {...infoProps(label, shapeInfo(value))}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <PanelNote testId="export-shape-line">
+            {shapeLine(settings.shape, settings.passes, comesRound, settings.fadeSec)}
+          </PanelNote>
+
+          {settings.shape === 'fade-out' && (
+            <>
+              <p className={HEADING}>Fade</p>
+              <div className="al-bar flex h-5 border-b border-al-border" role="group" aria-label="Fade">
+                <button
+                  type="button"
+                  disabled={exporting || settings.fadeSec <= BOUNCE_FADE_MIN_SEC}
+                  onClick={() => onSettingsChange({ fadeSec: steppedFadeSec(settings.fadeSec, -1) })}
+                  className="al-cell w-10"
+                  aria-label="A shorter fade"
+                  data-testid="export-fade-shorter"
+                  {...infoProps('Shorter fade', `The fade ${FADE_STEP_SEC} seconds shorter: a quicker ending.`)}
+                >
+                  −
+                </button>
+                <label
+                  className="flex w-10 items-stretch border-r border-al-border"
+                  {...infoProps(
+                    'Fade',
+                    `How many seconds the fade takes, ${BOUNCE_FADE_MIN_SEC} to ${BOUNCE_FADE_MAX_SEC}. It starts where the last pass ends: the piece plays on under it, and the file ends in silence when it is done. It leaves and arrives gently, so a long one is heard as the piece going away. ${NUMBER_DRAG_INFO}`,
+                  )}
+                >
+                  <input
+                    type="number"
+                    min={BOUNCE_FADE_MIN_SEC}
+                    max={BOUNCE_FADE_MAX_SEC}
+                    step={1}
+                    disabled={exporting}
+                    value={fadeDraft ?? String(settings.fadeSec)}
+                    onChange={(event) => {
+                      const typed = event.target.valueAsNumber
+                      const whole = Number.isFinite(typed) && clampFadeSec(typed) === typed
+                      setFadeDraft(whole ? null : event.target.value)
+                      if (whole) onSettingsChange({ fadeSec: typed })
+                    }}
+                    onBlur={() => setFadeDraft(null)}
+                    className={NUMBER_FIELD}
+                    aria-label="Seconds of fade"
+                    data-testid="export-fade"
+                  />
+                </label>
+                <button
+                  type="button"
+                  disabled={exporting || settings.fadeSec >= BOUNCE_FADE_MAX_SEC}
+                  onClick={() => onSettingsChange({ fadeSec: steppedFadeSec(settings.fadeSec, 1) })}
+                  className="al-cell w-10"
+                  aria-label="A longer fade"
+                  data-testid="export-fade-longer"
+                  {...infoProps('Longer fade', `The fade ${FADE_STEP_SEC} seconds longer: a slower ending.`)}
+                >
+                  +
+                </button>
+                <span className="flex min-w-0 flex-1 items-center truncate px-1.5 text-[10px] text-al-muted">
+                  {settings.fadeSec === 1 ? 'second of fade' : 'seconds of fade'}
+                </span>
+              </div>
+            </>
+          )}
+
+          <p className={HEADING}>Fade in</p>
+          <div className="al-bar flex h-5 border-b border-al-border" role="radiogroup" aria-label="Fade in">
+            {EXPORT_FADE_INS.map(({ value, label }) => (
+              <button
+                key={value}
+                type="button"
+                role="radio"
+                aria-checked={settings.fadeIn === value}
+                disabled={exporting || settings.shape === 'loop'}
+                onClick={() => onSettingsChange({ fadeIn: value })}
+                className={`al-cell flex-1 last:border-r-0 ${settings.fadeIn === value ? 'al-cell--on' : ''}`}
+                data-testid={`export-fade-in-${value}`}
+                {...infoProps(
+                  value === 'off' ? 'No fade in' : `Fade in: ${label.toLowerCase()}`,
+                  settings.shape === 'loop'
+                    ? 'A loop has no fade in: played round and round, its start follows its end. Choose One shot or Fade out for a file that comes in slowly.'
+                    : fadeInInfo(value),
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {fadesIn && (
+            <div className="al-bar flex h-5 border-b border-al-border" role="group" aria-label="Seconds to come in">
+              <button
+                type="button"
+                disabled={exporting || settings.fadeInSec <= FADE_IN_MIN_SEC}
+                onClick={() => onSettingsChange({ fadeInSec: steppedFadeInSec(settings.fadeInSec, -1) })}
+                className="al-cell w-10"
+                aria-label="Come in sooner"
+                data-testid="export-fade-in-shorter"
+                {...infoProps('Sooner', `The piece is all there ${FADE_STEP_SEC} seconds sooner.`)}
+              >
+                −
+              </button>
+              <label
+                className="flex w-10 items-stretch border-r border-al-border"
+                {...infoProps(
+                  'Seconds to come in',
+                  `How many seconds the piece takes to come in, ${FADE_IN_MIN_SEC} to ${FADE_IN_MAX_SEC}: the length of the one fade, or by layer the time until the last layer is all there. It is never longer than the passes of the file, and it adds nothing to the file’s length. ${NUMBER_DRAG_INFO}`,
+                )}
+              >
+                <input
+                  type="number"
+                  min={FADE_IN_MIN_SEC}
+                  max={FADE_IN_MAX_SEC}
+                  step={1}
+                  disabled={exporting}
+                  value={fadeInDraft ?? String(settings.fadeInSec)}
+                  onChange={(event) => {
+                    const typed = event.target.valueAsNumber
+                    const whole = Number.isFinite(typed) && clampFadeInSec(typed) === typed
+                    setFadeInDraft(whole ? null : event.target.value)
+                    if (whole) onSettingsChange({ fadeInSec: typed })
+                  }}
+                  onBlur={() => setFadeInDraft(null)}
+                  className={NUMBER_FIELD}
+                  aria-label="Seconds to come in"
+                  data-testid="export-fade-in-sec"
+                />
+              </label>
+              <button
+                type="button"
+                disabled={exporting || settings.fadeInSec >= FADE_IN_MAX_SEC}
+                onClick={() => onSettingsChange({ fadeInSec: steppedFadeInSec(settings.fadeInSec, 1) })}
+                className="al-cell w-10"
+                aria-label="Come in later"
+                data-testid="export-fade-in-longer"
+                {...infoProps('Later', `The piece takes ${FADE_STEP_SEC} seconds longer to be all there: a slower build.`)}
+              >
+                +
+              </button>
+              <span className="flex min-w-0 flex-1 items-center truncate px-1.5 text-[10px] text-al-muted">
+                {settings.fadeInSec === 1 ? 'second to come in' : 'seconds to come in'}
+              </span>
+            </div>
+          )}
+          {fadeInNote && <PanelNote testId="export-fade-in-line">{fadeInNote}</PanelNote>}
+
+          <p className={HEADING}>
+            <span>Length</span>
+            <span className={HEADING_LINE} data-testid="export-length-line">
+              {lengthLine(settings)}
+            </span>
+          </p>
+          <div className="al-bar flex h-5 border-b border-al-border" role="group" aria-label="Passes">
             <button
               type="button"
-              disabled={exporting || settings.fadeSec <= BOUNCE_FADE_MIN_SEC}
-              onClick={() => onSettingsChange({ fadeSec: steppedFadeSec(settings.fadeSec, -1) })}
+              disabled={exporting || settings.passes <= 1}
+              onClick={() => onSettingsChange({ passes: clampExportPasses(settings.passes - 1) })}
               className="al-cell w-10"
-              aria-label="A shorter fade"
-              data-testid="export-fade-shorter"
-              {...infoProps('Shorter fade', `The fade ${FADE_STEP_SEC} seconds shorter: a quicker ending.`)}
+              aria-label="One pass fewer"
+              data-testid="export-passes-fewer"
+              {...infoProps('Fewer passes', 'One pass of the loop fewer in the file.')}
             >
               −
             </button>
             <label
               className="flex w-10 items-stretch border-r border-al-border"
               {...infoProps(
-                'Fade',
-                `How many seconds the fade takes, ${BOUNCE_FADE_MIN_SEC} to ${BOUNCE_FADE_MAX_SEC}. It starts where the last pass ends: the piece plays on under it, and the file ends in silence when it is done. It leaves and arrives gently, so a long one is heard as the piece going away. ${NUMBER_DRAG_INFO}`,
+                'Passes',
+                `How many times round the loop the file goes, 1 to ${mostPasses}, from the piece’s first pass. Strokes left to chance come and go and drifting chords move on as they do live, the same way in every export for one seed.${mostPasses < MAX_EXPORT_PASSES ? ` A piece this long has room for fewer than the usual ${MAX_EXPORT_PASSES}.` : ''} ${NUMBER_DRAG_INFO}`,
               )}
             >
               <input
                 type="number"
-                min={BOUNCE_FADE_MIN_SEC}
-                max={BOUNCE_FADE_MAX_SEC}
+                min={1}
+                max={mostPasses}
                 step={1}
                 disabled={exporting}
-                value={fadeDraft ?? String(settings.fadeSec)}
+                value={draft ?? String(settings.passes)}
                 onChange={(event) => {
                   const typed = event.target.valueAsNumber
-                  const whole = Number.isFinite(typed) && clampFadeSec(typed) === typed
-                  setFadeDraft(whole ? null : event.target.value)
-                  if (whole) onSettingsChange({ fadeSec: typed })
+                  const whole = Number.isFinite(typed) && clampExportPasses(typed) === typed
+                  setDraft(whole ? null : event.target.value)
+                  if (whole) onSettingsChange({ passes: typed })
                 }}
-                onBlur={() => setFadeDraft(null)}
+                onBlur={() => setDraft(null)}
                 className={NUMBER_FIELD}
-                aria-label="Seconds of fade"
-                data-testid="export-fade"
+                aria-label="Passes to export"
+                data-testid="export-passes"
               />
             </label>
             <button
               type="button"
-              disabled={exporting || settings.fadeSec >= BOUNCE_FADE_MAX_SEC}
-              onClick={() => onSettingsChange({ fadeSec: steppedFadeSec(settings.fadeSec, 1) })}
+              disabled={exporting || settings.passes >= mostPasses}
+              onClick={() => onSettingsChange({ passes: clampExportPasses(settings.passes + 1) })}
               className="al-cell w-10"
-              aria-label="A longer fade"
-              data-testid="export-fade-longer"
-              {...infoProps('Longer fade', `The fade ${FADE_STEP_SEC} seconds longer: a slower ending.`)}
+              aria-label="One pass more"
+              data-testid="export-passes-more"
+              {...infoProps('More passes', 'One pass of the loop more in the file.')}
             >
               +
             </button>
             <span className="flex min-w-0 flex-1 items-center truncate px-1.5 text-[10px] text-al-muted">
-              {settings.fadeSec === 1 ? 'second of fade' : 'seconds of fade'}
+              {settings.passes === 1 ? 'pass of the loop' : 'passes of the loop'}
             </span>
-          </div>
-        </>
-      )}
-
-      <p className={HEADING}>Fade in</p>
-      <div className="al-bar flex h-5 border-b border-al-border" role="radiogroup" aria-label="Fade in">
-        {EXPORT_FADE_INS.map(({ value, label }) => (
-          <button
-            key={value}
-            type="button"
-            role="radio"
-            aria-checked={settings.fadeIn === value}
-            disabled={exporting || settings.shape === 'loop'}
-            onClick={() => onSettingsChange({ fadeIn: value })}
-            className={`al-cell flex-1 last:border-r-0 ${settings.fadeIn === value ? 'al-cell--on' : ''}`}
-            data-testid={`export-fade-in-${value}`}
-            {...infoProps(
-              value === 'off' ? 'No fade in' : `Fade in: ${label.toLowerCase()}`,
-              settings.shape === 'loop'
-                ? 'A loop has no fade in: played round and round, its start follows its end. Choose One shot or Fade out for a file that comes in slowly.'
-                : fadeInInfo(value),
-            )}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-      {fadesIn && (
-        <div className="al-bar flex h-5 border-b border-al-border" role="group" aria-label="Seconds to come in">
-          <button
-            type="button"
-            disabled={exporting || settings.fadeInSec <= FADE_IN_MIN_SEC}
-            onClick={() => onSettingsChange({ fadeInSec: steppedFadeInSec(settings.fadeInSec, -1) })}
-            className="al-cell w-10"
-            aria-label="Come in sooner"
-            data-testid="export-fade-in-shorter"
-            {...infoProps('Sooner', `The piece is all there ${FADE_STEP_SEC} seconds sooner.`)}
-          >
-            −
-          </button>
-          <label
-            className="flex w-10 items-stretch border-r border-al-border"
-            {...infoProps(
-              'Seconds to come in',
-              `How many seconds the piece takes to come in, ${FADE_IN_MIN_SEC} to ${FADE_IN_MAX_SEC}: the length of the one fade, or by layer the time until the last layer is all there. It is never longer than the passes of the file, and it adds nothing to the file’s length. ${NUMBER_DRAG_INFO}`,
-            )}
-          >
-            <input
-              type="number"
-              min={FADE_IN_MIN_SEC}
-              max={FADE_IN_MAX_SEC}
-              step={1}
-              disabled={exporting}
-              value={fadeInDraft ?? String(settings.fadeInSec)}
-              onChange={(event) => {
-                const typed = event.target.valueAsNumber
-                const whole = Number.isFinite(typed) && clampFadeInSec(typed) === typed
-                setFadeInDraft(whole ? null : event.target.value)
-                if (whole) onSettingsChange({ fadeInSec: typed })
-              }}
-              onBlur={() => setFadeInDraft(null)}
-              className={NUMBER_FIELD}
-              aria-label="Seconds to come in"
-              data-testid="export-fade-in-sec"
-            />
-          </label>
-          <button
-            type="button"
-            disabled={exporting || settings.fadeInSec >= FADE_IN_MAX_SEC}
-            onClick={() => onSettingsChange({ fadeInSec: steppedFadeInSec(settings.fadeInSec, 1) })}
-            className="al-cell w-10"
-            aria-label="Come in later"
-            data-testid="export-fade-in-longer"
-            {...infoProps('Later', `The piece takes ${FADE_STEP_SEC} seconds longer to be all there: a slower build.`)}
-          >
-            +
-          </button>
-          <span className="flex min-w-0 flex-1 items-center truncate px-1.5 text-[10px] text-al-muted">
-            {settings.fadeInSec === 1 ? 'second to come in' : 'seconds to come in'}
-          </span>
-        </div>
-      )}
-      {fadeInNote && <PanelNote testId="export-fade-in-line">{fadeInNote}</PanelNote>}
-
-      <p className={HEADING}>
-        <span>Length</span>
-        <span className={HEADING_LINE} data-testid="export-length-line">
-          {lengthLine(settings)}
-        </span>
-      </p>
-      <div className="al-bar flex h-5 border-b border-al-border" role="group" aria-label="Passes">
-        <button
-          type="button"
-          disabled={exporting || settings.passes <= 1}
-          onClick={() => onSettingsChange({ passes: clampExportPasses(settings.passes - 1) })}
-          className="al-cell w-10"
-          aria-label="One pass fewer"
-          data-testid="export-passes-fewer"
-          {...infoProps('Fewer passes', 'One pass of the loop fewer in the file.')}
-        >
-          −
-        </button>
-        <label
-          className="flex w-10 items-stretch border-r border-al-border"
-          {...infoProps(
-            'Passes',
-            `How many times round the loop the file goes, 1 to ${mostPasses}, from the piece’s first pass. Strokes left to chance come and go and drifting chords move on as they do live, the same way in every export for one seed.${mostPasses < MAX_EXPORT_PASSES ? ` A piece this long has room for fewer than the usual ${MAX_EXPORT_PASSES}.` : ''} ${NUMBER_DRAG_INFO}`,
-          )}
-        >
-          <input
-            type="number"
-            min={1}
-            max={mostPasses}
-            step={1}
-            disabled={exporting}
-            value={draft ?? String(settings.passes)}
-            onChange={(event) => {
-              const typed = event.target.valueAsNumber
-              const whole = Number.isFinite(typed) && clampExportPasses(typed) === typed
-              setDraft(whole ? null : event.target.value)
-              if (whole) onSettingsChange({ passes: typed })
-            }}
-            onBlur={() => setDraft(null)}
-            className={NUMBER_FIELD}
-            aria-label="Passes to export"
-            data-testid="export-passes"
-          />
-        </label>
-        <button
-          type="button"
-          disabled={exporting || settings.passes >= mostPasses}
-          onClick={() => onSettingsChange({ passes: clampExportPasses(settings.passes + 1) })}
-          className="al-cell w-10"
-          aria-label="One pass more"
-          data-testid="export-passes-more"
-          {...infoProps('More passes', 'One pass of the loop more in the file.')}
-        >
-          +
-        </button>
-        <span className="flex min-w-0 flex-1 items-center truncate px-1.5 text-[10px] text-al-muted">
-          {settings.passes === 1 ? 'pass of the loop' : 'passes of the loop'}
-        </span>
-        {typeof comesRound === 'number' && settings.passes !== comesRound && (
-          <button
-            type="button"
-            disabled={exporting}
-            onClick={() => onSettingsChange({ passes: comesRound })}
-            className="al-cell shrink-0 border-l border-r-0 px-1.5"
-            data-testid="export-passes-round"
-            {...infoProps(
-              'Meets at',
-              `Sets the length to ${comesRound} passes, ${formatDuration(exportLengthSec(comesRound))}: with Realign on, that is how long the sounds take to be back at their starts together. A loop of that length repeats as the piece does.`,
-            )}
-          >
-            Meets at {comesRound}
-          </button>
-        )}
-      </div>
-
-      {progress ? (
-        <div
-          className="relative flex h-10 items-center justify-between border-b border-al-border px-1.5"
-          role="progressbar"
-          aria-label="Export"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={percent}
-          data-testid="export-progress"
-          {...infoProps(
-            'Export',
-            'How far the export is: the render first, which runs faster than the piece plays, then the measuring of its loudness and the writing of the files. The clock on the right is how long it has taken.',
-          )}
-        >
-          <span
-            aria-hidden="true"
-            className="absolute inset-y-0 left-0 bg-al-accent-soft"
-            style={{ width: `${percent}%` }}
-          />
-          <span
-            aria-hidden="true"
-            className="absolute bottom-0 left-0 h-0.5 bg-al-accent"
-            style={{ width: `${percent}%` }}
-          />
-          <span className="relative text-al-text" data-testid="export-progress-line">
-            {progressLine(progress)}
-          </span>
-          <span className="relative font-mono text-[10px] tabular-nums text-al-muted" data-testid="export-elapsed">
-            {formatDuration(elapsed / 1000)}
-          </span>
-        </div>
-      ) : (
-        <div className="al-bar flex h-10 border-b border-al-border">
-          <button
-            type="button"
-            disabled={!enabled}
-            onClick={onExport}
-            className="al-cell al-cell--on flex-1 border-r-0"
-            data-autofocus
-            data-testid="export-run"
-            {...infoProps(
-              'Export',
-              infoText(
-                enabled
-                  ? `Renders ${lengthLine(settings)} of the piece through the same mix and effects, with held notes and playing chords, and saves ${kinds.length === 2 ? 'the two files' : 'the file'} to your downloads.`
-                  : nothing,
-                keyLine('session.export'),
-              ),
-            )}
-          >
-            {kinds.length === 2 ? 'Export WAV and MP3' : `Export ${kinds[0].toUpperCase()}`}
-          </button>
-        </div>
-      )}
-
-      {error && !exporting && (
-        <PanelNote tone="error" testId="export-error">
-          {error}
-        </PanelNote>
-      )}
-
-      {result && !exporting && (
-        <>
-          <ul data-testid="export-files">
-            {result.files.map((file) => (
-              <li
-                key={file.name}
-                className="al-bar flex h-5 border-b border-al-border"
-                data-testid="export-file"
+            {typeof comesRound === 'number' && settings.passes !== comesRound && (
+              <button
+                type="button"
+                disabled={exporting}
+                onClick={() => onSettingsChange({ passes: comesRound })}
+                className="al-cell shrink-0 border-l border-r-0 px-1.5"
+                data-testid="export-passes-round"
+                {...infoProps(
+                  'Meets at',
+                  `Sets the length to ${comesRound} passes, ${formatDuration(exportLengthSec(comesRound))}: with Realign on, that is how long the sounds take to be back at their starts together. A loop of that length repeats as the piece does.`,
+                )}
               >
-                <span
-                  className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5 text-[10px] text-al-text"
-                  title={file.name}
-                >
-                  <span className="w-6 shrink-0 font-mono text-[9px] text-al-dim">{file.format.toUpperCase()}</span>
-                  <span className="min-w-0 flex-1 truncate">{file.name}</span>
-                  <span className="shrink-0 font-mono text-[9px] text-al-dim">
-                    {formatFileSize(file.blob.size)}
-                  </span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => player.toggle(file, result.settings.shape === 'loop')}
-                  aria-pressed={player.playing === file.name}
-                  className={`al-cell w-10 border-l ${player.playing === file.name ? 'al-cell--on' : ''}`}
-                  data-testid={`export-play-${file.format}`}
-                  {...(player.playing === file.name
-                    ? infoProps(
-                        'Stop the file',
-                        'Stops the written file that is playing. It also stops when the panel closes or another export starts.',
-                      )
-                    : infoProps(
-                        'Play the file',
-                        result.settings.shape === 'loop'
-                          ? 'Plays the written file round and round, so you can hear how its end runs into its start. Press again to stop. It plays beside whatever the timeline is doing.'
-                          : 'Plays the written file once, as anyone you send it to will hear it. Press again to stop. It plays beside whatever the timeline is doing.',
-                      ))}
-                >
-                  {player.playing === file.name ? 'Stop' : 'Play'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onSave(file)}
-                  className="al-cell w-10 last:border-r-0"
-                  data-testid={`export-save-${file.format}`}
-                  {...infoProps(
-                    'Save again',
-                    'Hands this file to the browser once more, for when the download was missed or declined. The file is kept here until the next export or until the page is closed.',
-                  )}
-                >
-                  Save
-                </button>
-                {fileActions?.(file, result)}
-              </li>
-            ))}
-          </ul>
-          <PanelNote testId="export-result-line">{resultLine(result)}</PanelNote>
-          {warning && (
-            <PanelNote tone="error" testId="export-warning">
-              {warning}
+                Meets at {comesRound}
+              </button>
+            )}
+          </div>
+
+          {progress ? (
+            <div
+              className="relative flex h-10 items-center justify-between border-b border-al-border px-1.5"
+              role="progressbar"
+              aria-label="Export"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={percent}
+              data-testid="export-progress"
+              {...infoProps(
+                'Export',
+                'How far the export is: the render first, which runs faster than the piece plays, then the measuring of its loudness and the writing of the files. The clock on the right is how long it has taken.',
+              )}
+            >
+              <span
+                aria-hidden="true"
+                className="absolute inset-y-0 left-0 bg-al-accent-soft"
+                style={{ width: `${percent}%` }}
+              />
+              <span
+                aria-hidden="true"
+                className="absolute bottom-0 left-0 h-0.5 bg-al-accent"
+                style={{ width: `${percent}%` }}
+              />
+              <span className="relative text-al-text" data-testid="export-progress-line">
+                {progressLine(progress)}
+              </span>
+              <span className="relative font-mono text-[10px] tabular-nums text-al-muted" data-testid="export-elapsed">
+                {formatDuration(elapsed / 1000)}
+              </span>
+            </div>
+          ) : (
+            <div className="al-bar flex h-10 border-b border-al-border">
+              <button
+                type="button"
+                disabled={!enabled}
+                onClick={onExport}
+                className="al-cell al-cell--on flex-1 border-r-0"
+                data-autofocus
+                data-testid="export-run"
+                {...infoProps(
+                  'Export',
+                  infoText(
+                    enabled
+                      ? `Renders ${lengthLine(settings)} of the piece through the same mix and effects, with held notes and playing chords, and saves ${kinds.length === 2 ? 'the two files' : 'the file'} to your downloads.`
+                      : nothing,
+                    keyLine('session.export'),
+                  ),
+                )}
+              >
+                {kinds.length === 2 ? 'Export WAV and MP3' : `Export ${kinds[0].toUpperCase()}`}
+              </button>
+            </div>
+          )}
+
+          {error && !exporting && (
+            <PanelNote tone="error" testId="export-error">
+              {error}
             </PanelNote>
+          )}
+
+          {files}
+          {files && publish !== undefined && (
+            <div className="al-bar flex h-5 border-b border-al-border">
+              <button
+                type="button"
+                onClick={() => onPageChange?.('publish')}
+                className="al-cell flex-1 border-r-0"
+                data-testid="export-publish"
+                {...infoProps(
+                  'Publish',
+                  'Turns the panel to Publish, where the file exported here goes on to your SoundCloud account or to the public place on this site, with a cover and text made from the piece. Nothing is sent by this press.',
+                )}
+              >
+                Publish
+              </button>
+            </div>
           )}
         </>
       )}

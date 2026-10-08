@@ -697,18 +697,15 @@ export interface AgentStation {
 }
 
 /**
- * SoundCloud as the Upload panel has it: the account, the text and the cover
- * of the piece, and its upload. Disconnecting is left out, since only the
- * person lets go of their account, and so is what only the panel's canvas and
- * its own effects use.
+ * SoundCloud as the Export panel's Publish page has it: the account, the text
+ * and the cover of the piece, the exported file that goes up, and its upload.
+ * Disconnecting is left out, since only the person lets go of their account,
+ * and so is what only the page's canvas and its own effects use.
  */
-export type AgentSoundcloud = Omit<
-  Soundcloud,
-  'disconnect' | 'refresh' | 'scene' | 'another' | 'coverJpeg' | 'pickFile'
->
+export type AgentSoundcloud = Omit<Soundcloud, 'disconnect' | 'refresh' | 'scene' | 'another' | 'coverJpeg'>
 
 /**
- * Publishing on the site's public place as the Upload panel's other side has
+ * Publishing on the site's public place as the Publish page's other side has
  * it: what the account has published there and may hold, where a publish is,
  * and a piece taken down. The press that publishes is left out: a published
  * piece is public under the account's name, so it is the person's alone, and
@@ -754,9 +751,9 @@ export interface AgentHost {
   readonly picks: PickPrefs
   /** An Ableton Push 2 or 3: whether one is connected, and what its pads and display are set to. */
   push: PushControl
-  /** The Upload panel's state. It is the page's as last rendered, so a tool reads it again after `settle()`. */
+  /** The Publish page's SoundCloud state. It is the page's as last rendered, so a tool reads it again after `settle()`. */
   readonly soundcloud: AgentSoundcloud
-  /** The Upload panel's other side, the site's public place. It is the page's as last rendered, so a tool reads it again after `settle()`. */
+  /** The Publish page's other side, the site's public place. It is the page's as last rendered, so a tool reads it again after `settle()`. */
   readonly publish: AgentPublish
   /** The page's station among the account's; null where it has none (`AgentPageState.station`). */
   readonly station: AgentStation | null
@@ -1194,9 +1191,9 @@ export interface AgentHost {
   /** Hands the cover as it stands to the person's browser as a JPEG file, and says what it is called: Download cover. */
   saveCover(): Promise<string>
   /**
-   * Picks the last export's file of that kind to go up to SoundCloud, as its
-   * Upload in the export panel does, or with null lets the pick go so Upload
-   * renders the piece. False when the last export wrote no such file.
+   * Chooses the last export's file of that kind to go up to SoundCloud, as
+   * its cell beside the file on the Publish page does. False when the last
+   * export wrote no such file.
    */
-  pickUploadFile(format: 'wav' | 'mp3' | null): boolean
+  pickUploadFile(format: 'wav' | 'mp3'): boolean
 }

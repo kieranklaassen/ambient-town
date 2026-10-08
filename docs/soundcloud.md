@@ -1,10 +1,12 @@
 # Upload to SoundCloud
 
-**Upload** in the status bar (in the top bar's menu on a small screen) puts the piece on the field onto your own SoundCloud account: it sends a file you exported, or renders the piece as the Export panel is set, with a cover and text made from the piece, and gives the track's link back. The track is private unless you switch the panel to Public for that upload, and it is never offered for download.
+The **Publish** page of the **Export** panel in the top bar (in the top bar's menu on a small screen) puts the piece on the field onto your own SoundCloud account: it sends a file the piece was exported to, with a cover and text made from the piece, and gives the track's link back. The track is private unless you switch the page to Public for that upload, and it is never offered for download.
 
-The panel has a second destination: the Square, a public place on the site itself where anyone can listen ([publishing.md](publishing.md)). A switch at the top of the panel says which of the two the piece goes to, and the cover and the text are the same for both. Until you choose, the panel opens on SoundCloud where an account is connected there and on the Square otherwise. This page is about the SoundCloud side. One transfer runs from a page at a time: while a piece is on its way to the Square, Upload is off and says why.
+The status bar has no Upload cell, and there is no Upload panel. The Export panel has two pages, switched by the two cells at its top: **Export**, with the settings, the export itself and the files it wrote, and **Publish**. **Publish** under the exported files turns the panel to the same page, and that press sends nothing. Find (Mod+K) has **Show or hide Publish in the export panel**. Below, "the panel" is the Export panel turned to its Publish page.
 
-Nothing in this work was ever sent to the real SoundCloud. It was built from SoundCloud's published API description and tested against a stand-in (`test/support/fake_soundcloud.rb`). What to look at on the first real upload is at the end.
+The Publish page has a second destination: the Square, a public place on the site itself where anyone can listen ([publishing.md](publishing.md)). A switch over the cover says which of the two the piece goes to, and the cover and the text are the same for both. Until you choose, the page is turned to SoundCloud where an account is connected there and to the Square otherwise. This document is about the SoundCloud side. One transfer runs from a page at a time: while a piece is on its way to the Square, Upload is off and says why.
+
+Nothing in this work was ever sent to the real SoundCloud. It was built from SoundCloud's published API description and tested against a stand-in (`test/support/fake_soundcloud.rb`). Uploading from the Export panel, as it is described here, was checked by the page's own tests (vitest in jsdom) and once in headless Chromium against a local server and that stand-in: an export of both files, the MP3 sent by the button and the WAV by the agent's tool, and a file that clips. Nobody heard it. What to look at on the first real upload is at the end.
 
 ## What you set up, once
 
@@ -31,34 +33,39 @@ While auto-login is on in development, the SoundCloud endpoints answer only to a
 
 ## The text and the cover
 
-Both are made in the page from the piece, so they work with no server and no SoundCloud app.
+Both are made in the page from the piece, so they work with no server and no SoundCloud app, and before the piece is exported.
 
-- **Title, Description, Tags** start as text written from facts about the piece: its key and chords, the instrument and preset, the sounds on the field and their strokes, its length, passes and seed (`app/frontend/pages/live/soundcloud/track-text.ts`). Every field is yours to edit, and a field you typed in is left alone when the piece changes.
+- **Title, Description, Tags** start as text written from facts about the piece: its key and chords, the instrument and preset, the sounds on the field and their strokes, its length, passes and seed (`app/frontend/pages/live/soundcloud/track-text.ts`). Once the piece is exported, the passes the text counts are the exported file's. Every field is yours to edit, and a field you typed in is left alone when the piece changes.
 - **Draft** asks the model the agent uses (with your account's own API key, or else `ANTHROPIC_API_KEY`) for better text from the same facts. It replaces every field, yours included, because you pressed it. Without a key, or when the model fails, the text stays and the panel says so. A draft stands for the piece it was written for: change the piece and the fields you have not typed in follow the facts again. A line under the fields says who wrote the text.
 - **The cover** is drawn in code from the piece (`cover-art.ts`): its strokes where they sit in time and in the room, in the colours of the current theme, with the title on it. The same piece gives the same cover. **Another** draws a different one, and **Download cover** saves it as a 1400 px JPEG. **Copy** puts the text on the clipboard.
 
 ## Uploading
 
-There is one way a piece becomes a file, and Upload uses it: the Export panel.
+There is one way a piece becomes a file, and it comes first: the Export page of the same panel. Nothing is rendered for an upload.
 
-- **Upload on a file in the Export panel** picks that file, a WAV or an MP3, and opens the Upload panel on it. What goes up is then exactly what was exported, measured and played back there. The pick is for one upload, and **Render** in the Upload panel lets it go.
-- **With no file picked**, Upload runs an export as the Export panel is set (its shape and length, the held notes and the playing chords; an MP3 when the format is MP3, otherwise the WAV). That export is not saved to your downloads. It stands in the Export panel afterwards, where it can be played and saved.
+- **Export the piece** as the Export page is set: its format, its shape, its passes and its fades. The files are saved to your downloads and stay in the panel, each with **Play** and **Save**. The same rows stand at the top of the Publish page, under "Exported".
+- **What goes up is one of those files**, exactly as it was exported, measured and played back. An export of one file sends that one. Where the export wrote a WAV and an MP3, the WAV goes, and the cells **WAV** and **MP3** beside the file's name choose between them; the choice holds for later exports while the page stays open. The line there has the file's name, its length and its size.
+- **With no export**, Upload is off and says "Export the piece first.", and the top of the page says so at more length. The cover and the text work all the same.
+- **While an export renders**, Upload waits for it: the files of the export before it are about to be replaced, so none of them is sent meanwhile. The top of the page shows how far the export is.
+- **The file is the piece as it was exported.** A stroke painted since is not in it: export again to send the piece as it now stands. Another piece taking the field (New, or a session opened) forgets the export, and so does a reload, so the piece is exported again before it is sent.
 
 Upload takes the text, the sharing and the cover as they are at the press, then:
 
-1. **Rendering**, when no file is picked. A file that clips stops here and says by how much; **Upload anyway** sends it.
+1. **Looks at the file's level.** A file that clips stops here and says by how much. **Upload anyway** sends it as it is; to mend it, lower the master and export again. The question is about that file: once the piece is exported again it is taken back, and the next press looks at the new file.
 2. **Sending.** The browser puts the file to the Rails app in slices of 8 MB, since one request has thirty seconds behind Thruster and the proxy. A slice that does not get through is sent again at half the size. Leaving the page now would lose the piece, so the browser asks first.
 3. **Publishing on SoundCloud.** A job posts the track once, then sets the cover in a second request. From here the upload carries on with the panel closed or the page gone; a reloaded page or a second tab shows where it stands.
 4. **Done**, with the track's link. When SoundCloud took the audio but not the cover, the upload still succeeds and the panel says the cover was left off.
+
+An upload carries on with the panel shut. A note in the top bar then says where it stands, and so it does of a file that clips and waits for Upload anyway. The Export cell opens the panel on the page it was left on; on its Publish page while a file is on its way, and on Export while nothing is exported.
 
 One upload runs at a time per account. One that is still on its way from the browser makes way for the next one you start; one that SoundCloud is being sent has to end first. The panel goes back to Private once the server has the file, so every public track is a fresh choice.
 
 When it does not end well:
 
-- **Failed** has SoundCloud's reason in words (a full account, a refused file, a lost sign-in). **Send again** sends the same file for up to a day, with the text as it is now, without rendering again.
+- **Failed** has SoundCloud's reason in words (a full account, a refused file, a lost sign-in). **Send again** sends the file the server kept, for up to a day, with the text as it is now.
 - **Cut off** means the connection was lost after the audio had begun to leave, or the job was stopped halfway, as by a deploy. The app cannot tell whether SoundCloud made the track, and it never posts a track twice by itself: look on SoundCloud first, then Send again if it is not there. When SoundCloud had already answered with the track before the job stopped, the upload ends done with its link, the cover left off, and there is nothing to send again.
-- A transfer that stops while the page is open (a lost connection, a lapsed sign-in) keeps the file: **Upload** carries on from the byte the server has, with the sharing it was started with. If the piece has changed since, or another file is picked, or the sharing is switched, the press is a new upload and the old one is given up.
-- A transfer that stops before the server has the whole piece and is not carried on (a closed tab) is over after two minutes, and Upload sends the piece again. A page reloaded in the middle of one no longer has the file: it shows how far the transfer got, and Upload there starts over at once, in its place.
+- A transfer that stops while the page is open (a lost connection, a lapsed sign-in) keeps the file: **Upload** carries on from the byte the server has, with the sharing it was started with. If the piece has been exported again since, or the export's other file is chosen, or the sharing is switched, the press is a new upload and the old one is given up.
+- A transfer that stops before the server has the whole piece and is not carried on (a closed tab) is over after two minutes, and Upload sends the piece again. A page reloaded in the middle of one no longer has the file or the export it was of: it shows how far the transfer got, and once the piece is exported again Upload there starts over, in its place.
 
 The staged file lives under `storage/soundcloud/` on the server's volume, at most one per account and up to 500 MB, until SoundCloud has it or the next upload replaces it.
 
@@ -68,11 +75,11 @@ Title 100 characters, description 4,000, 12 tags of 30 characters each, a WAV or
 
 ## Where it does not work
 
-The static build, the desktop app and the try-it page have no server to hold the sign-in, and signing in to your account in the desktop app does not change that: it reaches saved sessions there and nothing else. There the panel still gives the cover and the text, says that uploading is done on ambient.town, signed in to your account, and has **Open ambient.town** to go there in your browser (the desktop app names the site its account is on). A piece saved in the desktop app opens on the site, so save it, open it there and press Upload. A piece that plays a VST3 or Audio Unit plug-in cannot be rendered in a browser: export it in the desktop app, download the cover, copy the text and put it up on SoundCloud's own page.
+The static build, the desktop app and the try-it page have no server to hold the sign-in, and signing in to your account in the desktop app does not change that: it reaches saved sessions there and nothing else. There the Publish page still gives the cover and the text, says that uploading is done on ambient.town, signed in to your account, and has **Open ambient.town** to go there in your browser (the desktop app names the site its account is on). A piece saved in the desktop app opens on the site, so save it, open it there, export it and press Upload. A piece that plays a VST3 or Audio Unit plug-in cannot be rendered in a browser: export it in the desktop app, download the cover, copy the text and put it up on SoundCloud's own page.
 
 ## Agents
 
-An agent has three tools for the panel. `get_soundcloud` reads it, and can wait for a running upload to end or for you to connect. `set_soundcloud` sets the text, the sharing and which cover is used, presses Draft, saves the cover to your downloads, and picks which file of the last export goes up (`file: wav`, `mp3`, or `render` to let the pick go). `upload_to_soundcloud` is Upload, Upload anyway and Send again. It always sends a private track and refuses while the panel is set to Public: publishing publicly is your own press. After a cut-off it sends nothing, by any path, until you have looked on SoundCloud and it is told the track is not there (`notOnSoundcloud: true`). How long a render is and what format it has are the export's settings, which `export_audio` sets. Connecting and disconnecting are yours alone. See `docs/agent-native.md`.
+An agent has three tools for the Publish page. `get_soundcloud` reads it, and can wait for a running upload to end or for you to connect; its `file` is the exported file that goes up, and null until the piece is exported. `set_soundcloud` sets the text, the sharing and which cover is used, presses Draft, saves the cover to your downloads, and chooses which file of the last export goes up where it wrote both (`file: wav` or `mp3`). `upload_to_soundcloud` is Upload, Upload anyway and Send again. Nothing is rendered for it: an upload refuses until `export_audio` has made a file, in a line that names that tool, and Send again goes from the file the server kept. It always sends a private track and refuses while the panel is set to Public: publishing publicly is your own press. After a cut-off it sends nothing, by any path, until you have looked on SoundCloud and it is told the track is not there (`notOnSoundcloud: true`). How long the file is, how it starts and ends and what format it has are the export's settings, which `export_audio` sets. Connecting and disconnecting are yours alone. See `docs/agent-native.md`.
 
 The Draft's request to the model has only been checked against a stand-in (`test/support/fake_anthropic.rb`), like the rest of this page.
 

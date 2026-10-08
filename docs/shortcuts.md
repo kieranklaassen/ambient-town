@@ -30,7 +30,7 @@ The keys are Ableton Live's wherever Live has a key for something the app does, 
 | Mod+O | Open Live Set | Open a session: a file to pick in the desktop app, the list of sessions saved to your account in the Rails app |
 | Mod+S | Save Live Set | Save the session: over its file in the desktop app (asking where the first time), to your account when signed in. The app keeps the session by itself either way |
 | Mod+Shift+S | Save Live Set As | Save the session to a file you pick; it is on that file from then on |
-| Mod+Shift+R | Export audio | Open the export panel; with it open, export |
+| Mod+Shift+R | Export audio | Open the export panel on its Export page; with that page open, export |
 | B | Draw Mode on and off | The paint tool, or back to select |
 | A | Automation Mode on and off | The automate tool, or back to select |
 | Mod+Shift+F (Alt+Shift+F too) | Follow | Follow |

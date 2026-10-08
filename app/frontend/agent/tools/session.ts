@@ -483,9 +483,9 @@ export function describeState(host: AgentHost) {
     made: { sounds: made.sounds.length, presets: made.presets.length, chains: made.chains.length },
     // Performing: how many scenes and cues the piece has, the scene in play, and whether anything rides on the piece (get_perform has the rest).
     perform: performed,
-    // The Upload panel: the SoundCloud account, and where the upload is (get_soundcloud has the rest).
+    // The Publish page of the Export panel: the SoundCloud account, and where the upload is (get_soundcloud has the rest).
     soundcloud: describeSoundcloudBriefly(host),
-    // The panel's other side: where a publish to the site's public place is, and how many pieces the account has there once that was read (get_published has the rest).
+    // The page's other side: where a publish to the site's public place is, and how many pieces the account has there once that was read (get_published has the rest).
     published: describePublishedBriefly(host),
     view: {
       theme: state.scheme,

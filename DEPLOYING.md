@@ -30,7 +30,7 @@ development and is never used in production.
 - New Rails credentials, made once on your machine (next section).
 - The email address and password you will sign in with.
 - For early access: the one password you hand to the people you let in.
-- Optional: an Anthropic API key for the agent, and a SoundCloud app for Upload.
+- Optional: an Anthropic API key for the agent, and a SoundCloud app for uploading there.
 
 ## New credentials, once
 
@@ -79,7 +79,7 @@ answers to. `OWNER_EMAIL` is what you sign in with.
 | `OWNER_PASSWORD` | The password you sign in with. Read once, when the owner account is created. |
 | `EARLY_ACCESS_PASSWORD` | Optional. One password in front of the whole site; unset, the site opens for anyone who has the address. |
 | `ANTHROPIC_API_KEY` | Optional. The server's key for the agent's chat, used for anyone signed in whose account keeps none of its own. Unset, each person pastes their own API key in the agent window (it is kept encrypted with their account, under keys derived from the Rails secret, so it needs nothing else set here). |
-| `SOUNDCLOUD_CLIENT_ID`, `SOUNDCLOUD_CLIENT_SECRET` | Optional. The SoundCloud app that Upload goes through; unset, the Upload panel says which to add. Register the app with the redirect address `https://ambient.town/soundcloud/callback` (`docs/soundcloud.md`). |
+| `SOUNDCLOUD_CLIENT_ID`, `SOUNDCLOUD_CLIENT_SECRET` | Optional. The SoundCloud app that an upload to SoundCloud goes through; unset, the Export panel's Publish page says which to add. Register the app with the redirect address `https://ambient.town/soundcloud/callback` (`docs/soundcloud.md`). |
 
 Both local files are ignored by Git. Never commit registry tokens, the Rails
 master key, SSH private keys, or production environment files.
@@ -430,7 +430,7 @@ it again when a later migration touches `users` or `arrangements`.
 
 ## The Square: published pieces, and the way back
 
-A signed-in account that has a name publishes a piece from the Upload panel,
+A signed-in account that has a name publishes an exported piece from the Export panel's Publish page,
 and anyone can then open `/square` and listen to it (`docs/publishing.md`).
 Nothing is set up for it and no setting on the server is new: no variable, no
 secret, and the proxy's configuration is as it was. The table
