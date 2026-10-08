@@ -589,6 +589,13 @@ untouched by either.
 Keep `ambient.town` in the list when adding the Radio's name. A list with the
 Radio's name alone makes that name the whole site.
 
+Take the Radio's name out of the list before rolling back to a build from
+before the Radio. Such a build knows nothing of the name: with it still in
+the list, `radio.ambient.town` is the whole site a second time, the Square
+and the sign-in page with its cookie among it. So on that way back the name
+comes out of `KAMAL_PROXY_HOSTS` first, and `bin/kamal rollback <VERSION>`
+follows. It goes back in with the next deploy of a build that has the Radio.
+
 ## Answers that take a while
 
 Thruster and kamal-proxy each give up on an answer after 30 seconds by
