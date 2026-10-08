@@ -432,10 +432,10 @@ async function setup({
   // Putting the piece together reads it as it stands, and says at which edit mark that was. Which piece it
   // was of is read once the bytes are there: the page reads it after waits of its own, so a piece that
   // took the field while a test held the bytes back is the one it names.
-  const pack = vi.fn(async (): Promise<{ bytes: Uint8Array; field: number; mark: number }> => {
+  const pack = vi.fn(async (): Promise<{ bytes: Uint8Array; field: number; mark: number; passSec: number }> => {
     const mark = held.mark
     const bytes = await (typeof packed === 'function' ? packed() : (packed ?? pieceFile(8192)))
-    return { bytes, field: held.field, mark }
+    return { bytes, field: held.field, mark, passSec: PASS_SEC }
   })
   // Writing the MP3 keeps it with the export's files, as the page's export does: while that export is
   // still the page's it has an MP3 from then on, the same bytes on a record of its own.

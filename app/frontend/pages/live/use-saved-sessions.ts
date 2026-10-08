@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { parseScore, type Score, type StorageLike } from '@kieranklaassen/live-mix'
 
+import { loopLengthAt } from '@/audio/tempo'
 import type { Arrangement } from './arrangement'
 import type { MadeLibrary } from './made-library'
 import {
@@ -1135,7 +1136,8 @@ export function useSavedSessions({
     await beforeSaveRef.current?.()
     // Read together: edits made while the file is put together are not in it, and neither is another piece.
     const field = arrangement.piece
-    const mark = arrangement.editMark
+    const mark = arrangement.changeMark
+    const passSec = loopLengthAt(arrangement.bpm, arrangement.bars)
     const serialized = arrangement.serialize()
     const names = new Map(arrangement.snapshot.sounds.map((sound) => [sound.sampleId, sound.name]))
     const current = linkRef.current
@@ -1143,7 +1145,7 @@ export function useSavedSessions({
     const carried = await carriedForFile(serialized, current?.file ?? null)
     const without = soundsWithoutFile(carried.sounds, carried.read)
     if (without.length > 0) throw new Error(noAudioFor(without.map((sound) => sound.name ?? `Sample ${sound.sampleId}`)))
-    return { bytes: await fileBytes(serialized, current?.name ?? UNTITLED, carried.read, { whole: names }), field, mark }
+    return { bytes: await fileBytes(serialized, current?.name ?? UNTITLED, carried.read, { whole: names }), field, mark, passSec }
   }, [arrangement, carriedForFile, fileBytes, requireOwnPiece])
 
   const openFile = useCallback(

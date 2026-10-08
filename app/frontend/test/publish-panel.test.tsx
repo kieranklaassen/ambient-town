@@ -406,9 +406,9 @@ async function setup({
   } = { commands: [], show: nothing, exports: nothing, keep: nothing, progress: nothing, name: nothing, edit: nothing }
   // The page's putting the piece together as its file, for a playable publish: the piece as it stands when asked.
   const marked = { current: 1 }
-  const pack = vi.fn(async (): Promise<{ bytes: Uint8Array; field: number; mark: number }> => {
+  const pack = vi.fn(async (): Promise<{ bytes: Uint8Array; field: number; mark: number; passSec: number }> => {
     const mark = marked.current
-    return { bytes: packs ? await packs() : new Uint8Array(pieceBytes), field: 0, mark }
+    return { bytes: packs ? await packs() : new Uint8Array(pieceBytes), field: 0, mark, passSec: PASS_SEC }
   })
   // The page's own writing of an MP3 from the exported WAV: the MP3 is kept with the export's files.
   const writeMp3 = vi.fn(async (): Promise<RenderedFile> => {
