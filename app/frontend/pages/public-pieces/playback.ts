@@ -183,6 +183,18 @@ export function createPlayback() {
       set({ status: 'stopped' })
     },
 
+    /**
+     * Lets go of a piece that was deleted: it stops if it is the one loaded, nothing is loaded
+     * in its place, and it is no longer among the rows that play on.
+     */
+    drop(piece: PublicPiece) {
+      rows = rows.filter((row) => row.slug !== piece.slug)
+      if (!loaded(piece)) return
+      sound?.pause()
+      from = null
+      set(NOTHING)
+    },
+
     /** Moves the loaded piece by so many seconds, and no further than its ends. */
     move(by: number) {
       if (sound && state.piece) go((from ?? sound.currentTime) + by)

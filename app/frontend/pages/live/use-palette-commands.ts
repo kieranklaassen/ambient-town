@@ -272,7 +272,7 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
         id: 'panel.publish',
         title: `Show Publish for ${PLACE.name}`,
         group: 'Panels',
-        words: 'publish public place piece listen address take down',
+        words: 'publish public place piece listen address delete remove take down unpublish',
         run: () => now().onPublishPanel(),
       },
       {

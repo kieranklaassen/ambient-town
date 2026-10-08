@@ -1051,7 +1051,7 @@ describe('a playable piece', () => {
       'Anyone can play this and save the piece itself, with its recordings. It is shown as by Ada.',
     )
     expect(info('publish-piece')).toBe(
-      `Puts the piece itself on ${PLACE.name}, as it stands at this press, with the cover and the text above. Anyone can play it there, and save it whole with its recordings. Take down, in the list under it, removes it again.`,
+      `Puts the piece itself on ${PLACE.name}, as it stands at this press, with the cover and the text above. Anyone can play it there, and save it whole with its recordings. Delete, in the list under it, removes it again.`,
     )
     expect(undescribedControls(page.container)).toEqual([])
     expect(page.pack).not.toHaveBeenCalled()
