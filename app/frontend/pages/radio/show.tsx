@@ -107,8 +107,8 @@ function Dial({ onAir, home, tune }: { onAir: OnAir; home: string; tune: () => v
 
 /**
  * The strip at the foot: the piece that plays, with its cover, its title as the way to its
- * page on the Square, its maker and where it stands, then Play and Skip and the piece that
- * follows. The title opens in a tab of its own, so the radio goes on.
+ * page on the Square, its maker and how far into its turn it is, then Play and Skip and the
+ * piece that follows. The title opens in a tab of its own, so the radio goes on.
  */
 function Strip({ radio, onAir, now }: { radio: Radio; onAir: OnAir; now: RadioPiece }) {
   const sounds = onAir.status === 'playing' || onAir.status === 'loading'
@@ -134,7 +134,7 @@ function Strip({ radio, onAir, now }: { radio: Radio; onAir: OnAir; now: RadioPi
             </span>
           )}
         </div>
-        <Times radio={radio} now={now} />
+        <Times radio={radio} />
         <div className="radio-keys">
           <button
             className="radio-key"
@@ -206,7 +206,7 @@ function Painted({ radio, ear }: { radio: Radio; ear: Ear | null }) {
   return <canvas ref={canvas} className="radio-field" aria-hidden="true" />
 }
 
-/** Calls `draw` on every frame with where the playing piece stands and how long it is, both by its element's clock. */
+/** Calls `draw` on every frame with how long the playing piece has been on the air and how long it is on the air in all (radio.ts). */
 function useFrames(radio: Radio, draw: (seconds: number, length: number) => void) {
   useEffect(() => {
     let frame = 0
@@ -219,7 +219,7 @@ function useFrames(radio: Radio, draw: (seconds: number, length: number) => void
   }, [radio, draw])
 }
 
-/** The line along the strip's head: how much of the piece has played. */
+/** The line along the strip's head: how much of the piece's turn on the air is over. */
 function Progress({ radio }: { radio: Radio }) {
   const played = useRef<HTMLSpanElement>(null)
   const draw = useCallback((seconds: number, length: number) => {
@@ -235,8 +235,8 @@ function Progress({ radio }: { radio: Radio }) {
   )
 }
 
-/** The elapsed time and the whole of the piece that plays: the element's own, once it has read the file. */
-function Times({ radio, now }: { radio: Radio; now: RadioPiece }) {
+/** How long the piece has been on the air, and how long it is on the air in all: its turn, which is not its own length. */
+function Times({ radio }: { radio: Radio }) {
   const elapsed = useRef<HTMLSpanElement>(null)
   const whole = useRef<HTMLSpanElement>(null)
   const draw = useCallback((seconds: number, length: number) => {
@@ -247,7 +247,7 @@ function Times({ radio, now }: { radio: Radio; now: RadioPiece }) {
 
   return (
     <p className="radio-times">
-      <span ref={elapsed}>{clock(0)}</span> / <span ref={whole}>{clock(now.durationSec)}</span>
+      <span ref={elapsed}>{clock(radio.seconds())}</span> / <span ref={whole}>{clock(radio.length())}</span>
     </p>
   )
 }

@@ -19,7 +19,7 @@ The Radio also has an address of its own, `radio.ambient.town`, where it is the 
 
 Before the first press the page says what the Radio is and how many pieces it has, over the field's empty grid, with **Tune in**.
 
-After the press a strip stands at the foot of the window with the piece's cover, its title, its maker, and where it stands in its length. The title leads to the piece's page on the Square, in a tab of its own, so the Radio goes on. Beside them are two presses, **Play or Pause** and **Skip**, and at widths over 860 pixels the piece that follows. A thin line along the head of the strip fills as the piece plays.
+After the press a strip stands at the foot of the window with the piece's cover, its title, its maker, and two times: how long the piece has been on the air, and how long it is on the air in all ("A turn on the air", below). The title leads to the piece's page on the Square, in a tab of its own, so the Radio goes on. Beside them are two presses, **Play or Pause** and **Skip**, and at widths over 860 pixels the piece that follows. A thin line along the head of the strip fills as the piece's turn runs out.
 
 - **Skip** goes to the next piece at once: the next comes up as the playing one goes down, over 3 seconds.
 - **Pause** stops the sound where it is, and **Play** goes on from there. A crossfade that was under way is not held: it runs out during the pause, and Play goes on with the new piece.
@@ -38,11 +38,21 @@ The page asks the server for the list again when a piece begins and the list is 
 
 The list holds the newest 500 pieces. Past that many the oldest are not played.
 
+## A turn on the air
+
+Each piece is on the air for a turn of three to six minutes, drawn by lot as the piece comes on. The length of the piece does not decide it:
+
+- **A piece longer than its turn** gives way to the next when the turn is out. It plays from its start, and what is past the turn is not heard that time round.
+- **A piece shorter than its turn** is begun again, crossed into itself as it would cross into another piece, and again, until the turn is out. Nothing a listener is shown changes when it does: the same title stands, and no line is drawn on the field.
+- **The turn gives by a minute either way**, so that it ends with the piece's own end where that is near. A piece is not cut off within a minute of its end, and is not begun again with less than a minute of its turn to come. A piece shorter than two minutes is begun again for as little as half its own length, so that its turn ends near where it was drawn. So a piece of four minutes drawn a turn of three and a half plays whole, and one of 50 seconds drawn four minutes plays six times, which comes to just under four minutes.
+
+The strip's second time is how long the piece is on the air in all, counted through to the pass it ends in.
+
 ## One piece into the next
 
-A piece gives way to the next over 16 seconds: the next starts under it and comes up as it goes down, along the curve that keeps the two together as loud as either (a sine up, a cosine down). A crossfade takes a quarter of a piece at most, so a piece of 40 seconds crosses over 10. The next piece is asked of the server 20 seconds before it is to sound.
+A piece gives way to the next over 16 seconds: the next starts under it and comes up as it goes down, along the curve that keeps the two together as loud as either (a sine up, a cosine down). A crossfade takes a quarter of a piece at most, so a piece of 40 seconds crosses over 10, into another piece or into itself. The next piece is asked of the server 20 seconds before it is to sound.
 
-A piece is not cut to fit: the next starts so that the crossfade ends with the piece's own end. A piece that cannot be played is passed over, and the next plays in its place.
+The crossfade ends where the piece gives way: with its turn, or with its own end. A piece that cannot be played is passed over, and the next plays in its place.
 
 Nothing is changed in a piece. The Radio does not match loudness between pieces, and a piece exported quietly plays quietly.
 
@@ -110,7 +120,7 @@ To take it back, take the name out of `KAMAL_PROXY_HOSTS` and deploy. `ambient.t
 The Radio needs a browser that can play an MP3 in an audio element, which is all of them. Where the browser has an audio context (all current ones) the crossfade is kept on the audio clock and the field paints.
 
 - **A browser with no audio context** plays the pieces with the crossfade moved by a timer, and the field stays empty.
-- **A browser that will only start sound in a press**, and takes that to mean each audio element: both decks are started in the first press, the second silent and stopped at once, which is what such browsers ask. Where the second deck is refused all the same, the Radio plays through one deck: each piece to its end and then the next, with no crossfade.
+- **A browser that will only start sound in a press**, and takes that to mean each audio element: both decks are started in the first press, the second silent and stopped at once, which is what such browsers ask. Where the second deck is refused all the same, the Radio plays through one deck, with no crossfade: each piece for its turn, started over at its end where the turn has more to come and cut for the next where the turn runs out first.
 - **A tab in the background** plays on. The Radio is moved by the playing element's own clock, which a browser goes on giving to a tab nobody looks at, and never by frames or timers of the page.
 
 ## What is left as it is
@@ -130,6 +140,8 @@ Each is one number in one place.
 |---|---|---|
 | The crossfade | `CROSSFADE_SECONDS`, `radio.ts` | 16 s, and a quarter of a piece at most |
 | Skip's crossfade | `SKIP_SECONDS`, `radio.ts` | 3 s |
+| How long a piece is on the air | `TURN_SECONDS`, `radio.ts` | 3 to 6 minutes, drawn by lot |
+| How far a turn gives to end with the piece | `SPARE_SECONDS`, `radio.ts` | a minute either way, or half the piece where it is shorter than two minutes |
 | How far ahead the next piece is fetched | `CUE_SECONDS`, `radio.ts` | 20 s |
 | How often the list is asked for again | `LIST_AGE_MS`, `show.tsx` | when a piece begins and the list is 5 minutes old |
 | How many pieces are played | `PIECE_LIMIT`, `radios_controller.rb` | the newest 500 |

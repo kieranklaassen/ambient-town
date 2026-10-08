@@ -247,6 +247,16 @@ describe('tuned in', () => {
     expect((strip().querySelector('.radio-progress span') as HTMLElement).style.transform).toBe('scaleX(0.2511)')
   })
 
+  it('shows how long a piece is on the air where that is not its own length: a long piece by its turn', async () => {
+    await tuned()
+
+    // The lot of this file draws the longest turn there is, six minutes, for a piece of an hour.
+    stands(decks()[0], 90, 3600)
+    await frame()
+    expect(strip().querySelector('.radio-times')!.textContent).toBe('1:30 / 6:00')
+    expect((strip().querySelector('.radio-progress span') as HTMLElement).style.transform).toBe('scaleX(0.2500)')
+  })
+
   it('routes both elements through one audio context made at the press, and crosses the next piece in on its clock', async () => {
     await tuned()
     const [context] = Context.made
@@ -257,7 +267,7 @@ describe('tuned in', () => {
     expect(context.analyser.fftSize).toBe(8192)
 
     for (const gain of context.gains) gain.asked.length = 0
-    stands(decks()[0], 190, 200)
+    stands(decks()[0], 350, 360)
     expect(decks()[1].getAttribute('src')).toBe(fog.audio)
     expect(decks()[1].paused).toBe(false)
     expect(within(strip()).getByRole('link', { name: fog.title })).toBeTruthy()
@@ -452,7 +462,8 @@ describe('a browser with no audio context', () => {
     expect(decks()[1].getAttribute('src')).toBeNull()
     expect(decks()[0].volume).toBe(1)
 
-    set(decks()[0], 'duration', 200)
+    set(decks()[0], 'duration', 360)
+    decks()[0].currentTime = 360
     set(decks()[0], 'ended', true)
     says(decks()[0], 'ended')
     expect(decks()[0].getAttribute('src')).toBe(fog.audio)
