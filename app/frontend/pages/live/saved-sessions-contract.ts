@@ -104,8 +104,10 @@ export interface PieceFile {
   bytes: Uint8Array
   /** Which piece on the field the bytes are of (`Arrangement.piece`): another that took its place is not in them. */
   field: number
-  /** The arrangement's edit mark the bytes were read at: edits made since are not in them. */
+  /** The arrangement's change mark the bytes were read at: changes made since are not in them. */
   mark: number
+  /** How long one pass of the loop in the bytes is, in seconds. */
+  passSec: number
 }
 
 export interface SavedSessions {

@@ -108,24 +108,24 @@ export interface PublishSource {
 export interface PlayableSource {
   /**
    * Which piece is on the field (`Arrangement.piece`): it goes up when
-   * another takes its place. Edit marks start over with every piece, so a
-   * file is a piece's only together with this.
+   * another takes its place. A file is a piece's only together with this.
    */
   field: number
   /**
-   * The piece's edit mark (`Arrangement.editMark`). A file put together for
-   * a publish is carried on with while the piece is the one it was put
+   * The piece's change mark (`Arrangement.changeMark`). A file put together
+   * for a publish is carried on with while the piece is the one it was put
    * together from and this is what it was put together at.
    */
   mark: number
-  /** How long one pass of the piece's loop is, in seconds: what a playable piece gives as its length. */
+  /** How long one pass of the piece's loop is, in seconds. */
   passSec: number
   /**
    * Puts the piece together as its file, with the audio of its recordings
-   * and sounds, and says of which piece and at which edit mark it was read.
+   * and sounds, and says of which piece, at which change mark and with how
+   * long a pass it was read: the length a playable piece gives is that one.
    * Throws what to tell the person when it cannot.
    */
-  pack: () => Promise<{ bytes: Uint8Array; field: number; mark: number }>
+  pack: () => Promise<{ bytes: Uint8Array; field: number; mark: number; passSec: number }>
 }
 
 interface UsePublishOptions {
@@ -238,7 +238,7 @@ interface HeldFile {
   /** How long the MP3 is; with none, how long one pass of the piece's loop is. */
   durationSec: number
   wave: number[]
-  /** The piece on the field and its edit mark the piece's own file was put together at; null where there is only an MP3. */
+  /** The piece on the field and its change mark the piece's own file was put together at; null where there is only an MP3. */
   of: { field: number; mark: number } | null
   /** The MP3 is over full scale and waits for Publish anyway. */
   clipped: boolean
@@ -603,6 +603,8 @@ export function usePublish({
         if (!held) {
           let own: Blob | null = null
           let of: HeldFile['of'] = null
+          // A playable piece gives the length of a pass as the file has it, which is read with the file.
+          let passSec = playable.passSec
           if (as !== 'audio') {
             show({ kind: 'packing' })
             const packed = await playable.pack()
@@ -611,6 +613,7 @@ export function usePublish({
             if (packed.field !== playable.field) throw new Error(LEFT_BEFORE_PACKING)
             own = new Blob([packed.bytes as BlobPart], { type: 'application/zip' })
             of = { field: packed.field, mark: packed.mark }
+            passSec = packed.passSec
           }
           let file: RenderedFile | null = null
           if (as !== 'playable') {
@@ -626,7 +629,7 @@ export function usePublish({
             kind: as,
             piece: own,
             audio: file?.blob ?? null,
-            durationSec: file?.durationSec ?? playable.passSec,
+            durationSec: file?.durationSec ?? passSec,
             // A piece that is played live has no one sound to draw: the wave is its recording's, where it has one.
             wave: file?.wave ?? [],
             of,
