@@ -47,7 +47,14 @@ import {
   startOf,
   type TrackText,
 } from './track-text'
-import { COVER_SKIPPED, STAGE_WORDS, isRunning, type Soundcloud, type UploadStage } from './use-soundcloud'
+import {
+  COVER_SKIPPED,
+  STAGE_WORDS,
+  isRunning,
+  type Soundcloud,
+  type UploadSite,
+  type UploadStage,
+} from './use-soundcloud'
 
 /** The cover's side in the panel: seven cells, less the hairline under it. */
 const COVER_VIEW = 139
@@ -362,6 +369,28 @@ function ConnectForm({ again }: { again: boolean }) {
         </button>
       </div>
     </form>
+  )
+}
+
+/**
+ * The way to the site, for what is only done there: a new tab in a browser,
+ * and from the desktop app the person's own browser. The page stays.
+ */
+function SiteLink({ site, does }: { site: UploadSite; does: string }) {
+  return (
+    <a
+      href={site.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={`al-tab truncate ${LINK}`}
+      data-testid="soundcloud-site"
+      {...infoProps(
+        `Open ${site.name}`,
+        `Opens ${site.name} in your browser, where ${does}. This window stays as it is, and what is playing carries on.`,
+      )}
+    >
+      Open {site.name}
+    </a>
   )
 }
 
@@ -719,24 +748,24 @@ function Service({
       <>
         <PanelNote testId="soundcloud-unavailable">{soundcloud.unavailable}</PanelNote>
         {site && (
-          <a
-            href={site.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={`al-tab truncate ${LINK}`}
-            data-testid="soundcloud-site"
-            {...infoProps(
-              `Open ${site.name}`,
-              `Opens ${site.name} in your browser, where uploading to SoundCloud is done once you are signed in to your account. This window stays as it is, and what is playing carries on.`,
-            )}
-          >
-            Open {site.name}
-          </a>
+          <SiteLink site={site} does="uploading to SoundCloud is done once you are signed in to your account" />
         )}
       </>
     )
   }
-  if (!soundcloud.signedIn) return <SignInForm sessions={sessions} lead={SIGN_IN_LEAD} />
+  // The desktop app is no page of the site: SoundCloud sends the person back to a browser there, so connecting is done there.
+  const elsewhere = soundcloud.connectAt
+  if (!soundcloud.signedIn) {
+    return elsewhere ? (
+      <SignInForm
+        sessions={sessions}
+        lead={`Sign in to ${elsewhere.name} to upload to SoundCloud.`}
+        comes="The sessions saved to your account come with it, and uploading through the SoundCloud account connected there."
+      />
+    ) : (
+      <SignInForm sessions={sessions} lead={SIGN_IN_LEAD} />
+    )
+  }
   if (!service) {
     // The server has not said what it has: it is still being asked, or it would not say.
     return soundcloud.serviceError === null ? null : (
@@ -765,7 +794,18 @@ function Service({
     )
   }
   if (!connection) {
-    return (
+    return elsewhere ? (
+      <>
+        <PanelNote testId="soundcloud-connect-elsewhere">
+          No SoundCloud account is connected. Connect one on {elsewhere.name} in a browser: sign in there, open
+          Export, turn it to Publish and to SoundCloud, and press Connect. It shows here when you come back.
+        </PanelNote>
+        <SiteLink
+          site={elsewhere}
+          does="you connect your SoundCloud account, signed in: Export, Publish, SoundCloud, then Connect"
+        />
+      </>
+    ) : (
       <>
         <PanelNote>Connect opens SoundCloud in a new tab to approve the app. This page stays as it is.</PanelNote>
         <ConnectForm again={false} />
@@ -779,9 +819,18 @@ function Service({
           {connection.username === null
             ? 'SoundCloud no longer accepts the stored sign-in.'
             : `SoundCloud no longer accepts the sign-in for ${connection.username}.`}{' '}
-          Connect again to go on uploading.
+          {elsewhere
+            ? `Connect again on ${elsewhere.name} in a browser to go on uploading: Export, Publish, SoundCloud, then Connect again.`
+            : 'Connect again to go on uploading.'}
         </PanelNote>
-        <ConnectForm again />
+        {elsewhere ? (
+          <SiteLink
+            site={elsewhere}
+            does="you connect your SoundCloud account again, signed in: Export, Publish, SoundCloud, then Connect again"
+          />
+        ) : (
+          <ConnectForm again />
+        )}
       </>
     )
   }

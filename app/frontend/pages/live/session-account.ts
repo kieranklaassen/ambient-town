@@ -6,7 +6,9 @@
 // the shell signs in, keeps the sign-in, and makes each request. What comes
 // back is the same server the page knows, so saving, opening and the takes of
 // a session work as they do in a browser, and a session saved in one opens in
-// the other.
+// the other. What the account publishes goes the same way (`desktopSend`):
+// its pieces on the site's public place, and its SoundCloud, with the audio
+// of either in slices.
 //
 // One thing the page does ask that server itself: its socket to the account's
 // other stations (`station/cable.ts`). The shell says where the cable is
@@ -34,11 +36,22 @@ interface ShellAnswer {
   body: Uint8Array
 }
 
+/** A file in a form, as the shell takes one: the field it is under, what it is called and is, and its bytes. */
+interface ShellFile {
+  field: string
+  name: string
+  type: string
+  bytes: Uint8Array
+}
+
 interface ShellRequest {
   method: string
   path: string
   json?: string
-  form?: { fields: Record<string, string>; file: { field: string; name: string; type: string; bytes: Uint8Array } }
+  /** A form's fields, one given more than once as a list, and the files that go with them. */
+  form?: { fields: Record<string, string | string[]>; files: ShellFile[] }
+  /** A body sent as it is: a slice of a piece's audio. */
+  bytes?: Uint8Array
 }
 
 /** `ambientLiveDesktop.account`, as the preload script exposes it. */
@@ -71,26 +84,35 @@ export function findDesktopAccount(): DesktopAccount | null {
     : null
 }
 
-/** What `fetch` was given to send, as the shell takes it: JSON as it is, or a form's fields and its one file. */
+/**
+ * What `fetch` was given to send, as the shell takes it: JSON as it is, a
+ * form's fields and its files, or bytes as they are.
+ */
 async function shellRequest(path: string, init: RequestInit = {}): Promise<ShellRequest> {
   const request: ShellRequest = { method: init.method ?? 'GET', path }
   const { body } = init
   if (typeof body === 'string') return { ...request, json: body }
   if (typeof FormData !== 'undefined' && body instanceof FormData) {
-    const fields: Record<string, string> = {}
-    let file: NonNullable<ShellRequest['form']>['file'] | null = null
+    const fields: Record<string, string | string[]> = {}
+    const files: ShellFile[] = []
     for (const [field, value] of body.entries()) {
-      if (typeof value === 'string') fields[field] = value
-      else {
-        file = {
+      if (typeof value === 'string') {
+        // A field given twice is a list: the tags of a piece.
+        const before = fields[field]
+        fields[field] = before === undefined ? value : [...(Array.isArray(before) ? before : [before]), value]
+      } else {
+        files.push({
           field,
           name: value.name,
           type: value.type || 'application/octet-stream',
           bytes: new Uint8Array(await value.arrayBuffer()),
-        }
+        })
       }
     }
-    if (file) return { ...request, form: { fields, file } }
+    return { ...request, form: { fields, files } }
+  }
+  if (typeof Blob !== 'undefined' && body instanceof Blob) {
+    return { ...request, bytes: new Uint8Array(await body.arrayBuffer()) }
   }
   return request
 }

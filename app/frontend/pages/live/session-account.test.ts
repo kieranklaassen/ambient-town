@@ -2,14 +2,17 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { NoRoom, railsPublishServer } from './publish/server'
 import { ServerError, SessionConflict, ShareEnded, type Account } from './saved-sessions'
 import {
+  desktopSend,
   desktopSessionServer,
   findDesktopAccount,
   useDesktopAccount,
   type AccountStatus,
   type DesktopAccount,
 } from './session-account'
+import { WrongOffset, railsSoundcloudServer } from './soundcloud/server'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -113,8 +116,9 @@ describe('the account, asked through the shell', () => {
     expect(asked[1]).toMatchObject({ method: 'POST', path: '/takes' })
     expect(asked[1].json).toBeUndefined()
     expect(asked[1].form?.fields).toEqual({ uid: 'uid-2' })
-    expect(asked[1].form?.file).toMatchObject({ field: 'audio', name: 'uid-2.wav', type: 'audio/wav' })
-    expect([...asked[1].form!.file.bytes]).toEqual([...wav])
+    expect(asked[1].form?.files).toHaveLength(1)
+    expect(asked[1].form?.files[0]).toMatchObject({ field: 'audio', name: 'uid-2.wav', type: 'audio/wav' })
+    expect([...asked[1].form!.files[0].bytes]).toEqual([...wav])
 
     expect([...new Uint8Array(await server.takeAudio('uid-2'))]).toEqual([...wav])
     expect(asked[2]).toMatchObject({ method: 'GET', path: '/takes/uid-2' })
@@ -135,8 +139,8 @@ describe('the account, asked through the shell', () => {
     await server.uploadSoundFile(uid, new Blob([mp3], { type: 'audio/mpeg' }))
     expect(asked[1]).toMatchObject({ method: 'POST', path: '/sound_files' })
     expect(asked[1].form?.fields).toEqual({ uid })
-    expect(asked[1].form?.file).toMatchObject({ field: 'audio', name: uid, type: 'audio/mpeg' })
-    expect([...asked[1].form!.file.bytes]).toEqual([...mp3])
+    expect(asked[1].form?.files[0]).toMatchObject({ field: 'audio', name: uid, type: 'audio/mpeg' })
+    expect([...asked[1].form!.files[0].bytes]).toEqual([...mp3])
 
     expect([...new Uint8Array(await server.soundFile(uid))]).toEqual([...mp3])
     expect(asked[2]).toMatchObject({ method: 'GET', path: `/sound_files/${uid}` })
@@ -263,6 +267,175 @@ describe('the account, asked through the shell', () => {
     expect(account.signOut).toHaveBeenCalledTimes(1)
     // Nothing of signing in goes to the server as a request of the page's.
     expect(account.request).not.toHaveBeenCalled()
+  })
+})
+
+describe('what the account publishes, asked through the shell', () => {
+  const UID = '0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11'
+  const piece = {
+    uid: UID,
+    kind: 'audio',
+    status: 'receiving',
+    title: 'Rain study',
+    duration: 53.3,
+    byte_size: 6,
+    bytes_received: 0,
+    published_at: null,
+    published_on: null,
+    address: 'https://ambient.town/square/rain-study-1a2b',
+  }
+  const room = { limits: { pieces: 20, bytes: 262_144_000, piece_bytes: 62_914_560 }, used: { pieces: 0, bytes: 0 } }
+  const list = { pieces: [], ...room, place: 'https://ambient.town/square', name: 'Sam' }
+
+  it('announces a piece as a form with its lists and both covers, and sends its audio as bytes', async () => {
+    const mp3 = new Uint8Array([0x49, 0x44, 0x33, 4, 0, 0])
+    const { account, asked } = shell(
+      json(list),
+      json(piece, 201),
+      json({ ...piece, bytes_received: 4 }),
+      json({ ...piece, status: 'published', bytes_received: 6, published_on: '8 October 2026' }),
+      json(list),
+    )
+    const server = railsPublishServer(desktopSend(account))
+
+    expect(await server.list()).toMatchObject({ place: 'https://ambient.town/square', name: 'Sam' })
+    const cover = new Blob([new Uint8Array([0xff, 0xd8, 1])], { type: 'image/jpeg' })
+    const small = new Blob([new Uint8Array([0xff, 0xd8, 2])], { type: 'image/jpeg' })
+    await server.announce({
+      uid: UID,
+      kind: 'audio',
+      title: 'Rain study',
+      description: 'Two lines.',
+      tags: ['ambient', 'rain'],
+      byteSize: 6,
+      durationSec: 53.3,
+      wave: [0, 50, 100],
+      cover,
+      coverSmall: small,
+    })
+    expect(asked[1]).toMatchObject({ method: 'POST', path: '/published' })
+    expect(asked[1].json).toBeUndefined()
+    // A field given more than once is a list, so the tags and the wave arrive as the site's own page sends them.
+    expect(asked[1].form?.fields).toEqual({
+      uid: UID,
+      kind: 'audio',
+      title: 'Rain study',
+      description: 'Two lines.',
+      'tags[]': ['ambient', 'rain'],
+      byte_size: '6',
+      duration: '53.3',
+      'wave[]': ['0', '50', '100'],
+    })
+    expect(asked[1].form?.files.map(({ field, name, type, bytes }) => [field, name, type, [...bytes]])).toEqual([
+      ['cover', 'cover.jpg', 'image/jpeg', [0xff, 0xd8, 1]],
+      ['cover_small', 'cover-small.jpg', 'image/jpeg', [0xff, 0xd8, 2]],
+    ])
+
+    await server.sendSlice(UID, 0, new Blob([mp3.subarray(0, 4)]))
+    const published = await server.sendSlice(UID, 4, new Blob([mp3.subarray(4)]))
+    expect(asked[2]).toMatchObject({ method: 'PUT', path: `/published/${UID}/audio?offset=0` })
+    expect(asked[2].form).toBeUndefined()
+    expect([...asked[2].bytes!]).toEqual([0x49, 0x44, 0x33, 4])
+    expect(asked[3]).toMatchObject({ method: 'PUT', path: `/published/${UID}/audio?offset=4` })
+    expect([...asked[3].bytes!]).toEqual([0, 0])
+    expect(published).toMatchObject({ status: 'published', address: 'https://ambient.town/square/rain-study-1a2b' })
+
+    await server.takeDown(UID)
+    expect(asked[4]).toMatchObject({ method: 'DELETE', path: `/published/${UID}` })
+    expect(asked[4].json).toBeUndefined()
+    expect(asked[4].bytes).toBeUndefined()
+  })
+
+  it('announces a piece with no cover and one tag as a form of fields alone', async () => {
+    const { account, asked } = shell(json({ ...piece, kind: 'playable' }, 201))
+    await railsPublishServer(desktopSend(account)).announce({
+      uid: UID,
+      kind: 'playable',
+      title: 'Rain study',
+      description: '',
+      tags: ['ambient'],
+      byteSize: 6,
+      durationSec: 12,
+      wave: [],
+      cover: null,
+      coverSmall: null,
+    })
+    expect(asked[0].form?.files).toEqual([])
+    expect(asked[0].form?.fields).toMatchObject({ kind: 'playable', 'tags[]': 'ambient' })
+    expect(asked[0].form?.fields).not.toHaveProperty('wave[]')
+  })
+
+  it('reads the server\'s refusals as the site\'s own page does', async () => {
+    const { account } = shell(
+      json({ error: 'The server has 4 bytes of this piece. Carry on from there.', bytes_received: 4 }, 409),
+      json({ error: 'This account has no room for it.', ...room }, 422),
+      json({ error: 'Sign in to publish a piece.' }, 401),
+      null,
+    )
+    const server = railsPublishServer(desktopSend(account))
+    const slice = new Blob([new Uint8Array([1, 2])])
+    await expect(server.sendSlice(UID, 0, slice)).rejects.toMatchObject({ bytesReceived: 4 })
+    await expect(server.sendSlice(UID, 0, slice)).rejects.toBeInstanceOf(NoRoom)
+    await expect(server.list()).rejects.toMatchObject({ status: 401, message: 'Sign in to publish a piece.' })
+    // No answer from the shell is the network being down.
+    await expect(server.list()).rejects.toMatchObject({ status: 0 })
+  })
+
+  it('asks the account\'s SoundCloud the same way: who is connected, an upload, its audio, and no connecting', async () => {
+    const status = {
+      configured: true,
+      setup: null,
+      redirect_uri: 'https://ambient.town/soundcloud/callback',
+      draft: true,
+      connection: { username: 'kieran', permalink_url: 'https://soundcloud.com/kieran', needs_reconnect: false },
+      upload: null,
+    }
+    const upload = { uid: UID, status: 'receiving', title: 'Rain study', byte_size: 6, bytes_received: 0 }
+    const { account, asked } = shell(
+      json(status),
+      json({ title: 'Rain', description: 'Soft.', tags: ['ambient'] }),
+      json(upload, 201),
+      json({ error: 'Carry on.', bytes_received: 2 }, 409),
+      json({ ...upload, status: 'queued', bytes_received: 6 }),
+      json({ ...upload, status: 'done' }),
+      json({ ...upload, status: 'queued' }),
+      json({ ...status, connection: null }),
+    )
+    const server = railsSoundcloudServer(desktopSend(account))
+    const words = { title: 'Rain study', description: 'Two lines.', tags: ['ambient', 'rain'] }
+
+    expect((await server.status()).connection?.username).toBe('kieran')
+    await server.draft({} as Parameters<typeof server.draft>[0], words)
+    await server.create({
+      uid: UID,
+      ...words,
+      sharing: 'private',
+      byteSize: 6,
+      contentType: 'audio/wav',
+      durationSec: 53.3,
+      cover: null,
+    })
+    await expect(server.sendSlice(UID, 0, new Blob([new Uint8Array([1, 2])]))).rejects.toBeInstanceOf(WrongOffset)
+    await server.sendSlice(UID, 2, new Blob([new Uint8Array([3, 4, 5, 6])]))
+    await server.read(UID)
+    await server.retry(UID, words, 'private')
+    await server.disconnect()
+
+    expect(asked.map(({ method, path }) => `${method} ${path}`)).toEqual([
+      'GET /soundcloud/connection',
+      'POST /soundcloud/draft',
+      'POST /soundcloud/uploads',
+      `PUT /soundcloud/uploads/${UID}/audio?offset=0`,
+      `PUT /soundcloud/uploads/${UID}/audio?offset=2`,
+      `GET /soundcloud/uploads/${UID}`,
+      `POST /soundcloud/uploads/${UID}/retry`,
+      'DELETE /soundcloud/connection',
+    ])
+    expect(JSON.parse(asked[1].json!)).toMatchObject({ text: words })
+    expect(asked[2].form?.fields).toMatchObject({ uid: UID, 'tags[]': ['ambient', 'rain'], sharing: 'private' })
+    expect(asked[2].form?.files).toEqual([])
+    expect([...asked[4].bytes!]).toEqual([3, 4, 5, 6])
+    expect(JSON.parse(asked[6].json!)).toMatchObject({ sharing: 'private', tags: ['ambient', 'rain'] })
   })
 })
 

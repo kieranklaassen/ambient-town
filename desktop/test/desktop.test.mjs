@@ -2099,7 +2099,10 @@ function socketTexts(bytes) {
  * And its cable, as much as a station's socket asks of it: a socket at `/cable`
  * is let in by the token its handshake carries, welcomed, and its subscription
  * confirmed; any other is told it is not signed in. `handshakes` is every one
- * as it arrived: its address, its Origin and its Authorization.
+ * as it arrived: its address, its Origin and its Authorization. And what the
+ * account publishes (`published`): a piece announced with a form, its audio
+ * counted slice by slice and published at the last byte, and a piece taken
+ * down; and its SoundCloud, to which no account is connected.
  */
 async function standInAccount({ email, password, name = null }) {
   // What the server says of who is signed in: the address, the name other people see, an id that is not the address, and whether it invites.
@@ -2110,6 +2113,8 @@ async function standInAccount({ email, password, name = null }) {
   const asked = []
   const handshakes = []
   const sockets = new Set()
+  /** The pieces the account has published, newest first, as the server lists them. */
+  const published = []
   /** Every API key the app sent, oldest first, and the one the account keeps now. */
   const keys = []
   let agentKey = null
@@ -2136,10 +2141,20 @@ async function standInAccount({ email, password, name = null }) {
     among.set(id, kept)
     return kept
   }
+  // What the account may hold and what it holds, with the place its pieces are listed at.
+  const publishedList = (at) => ({
+    pieces: published,
+    limits: { pieces: 20, bytes: 250 * 1_048_576, piece_bytes: 60 * 1_048_576 },
+    used: { pieces: published.length, bytes: published.reduce((sum, piece) => sum + piece.bytes_received, 0) },
+    place: `${at}/square`,
+    name: account.name,
+  })
   const server = createServer((request, response) => {
-    let body = ''
-    request.on('data', (chunk) => (body += chunk))
+    const chunks = []
+    request.on('data', (chunk) => chunks.push(chunk))
     request.on('end', () => {
+      const raw = Buffer.concat(chunks)
+      const body = raw.toString()
       const answer = (status, value) => {
         response.writeHead(status, value === undefined ? {} : { 'Content-Type': 'application/json; charset=utf-8' })
         response.end(value === undefined ? undefined : JSON.stringify(value))
@@ -2162,8 +2177,47 @@ async function standInAccount({ email, password, name = null }) {
         if (method === 'DELETE') return tokens.delete(token), answer(204)
         return answer(200, { account })
       }
+      if (method === 'PATCH' && url === '/account') return (account.name = sent.name), answer(200, { account })
       if (url === '/takes') return answer(200, { takes: [] })
       if (url === '/sound_files') return answer(200, { sound_files: [] })
+      const at = `http://${request.headers.host}`
+      if (url === '/published') {
+        if (method === 'GET') return answer(200, publishedList(at))
+        // A piece is announced as a browser's form is: read with the web's own parser.
+        return void new Response(raw, { headers: { 'Content-Type': request.headers['content-type'] } }).formData().then((form) => {
+          const piece = {
+            uid: form.get('uid'),
+            kind: form.get('kind'),
+            status: 'receiving',
+            title: form.get('title'),
+            duration: Number(form.get('duration')),
+            byte_size: Number(form.get('byte_size')),
+            bytes_received: 0,
+            published_at: null,
+            published_on: null,
+            address: `${at}/square/piece-${published.length + 1}`,
+            tags: form.getAll('tags[]'),
+            cover: form.get('cover')?.size ?? 0,
+          }
+          published.unshift(piece)
+          answer(201, piece)
+        })
+      }
+      const [, uid, slice, offset] = /^\/published\/([^/?]+)(\/audio\?offset=(\d+))?$/.exec(url) ?? []
+      const piece = published.find((each) => each.uid === uid)
+      if (piece && method === 'PUT' && slice) {
+        if (Number(offset) !== piece.bytes_received) return answer(409, { error: 'Not there.', bytes_received: piece.bytes_received })
+        piece.bytes_received += raw.length
+        // Published by the server itself when it has counted the last byte.
+        if (piece.bytes_received === piece.byte_size) {
+          Object.assign(piece, { status: 'published', published_at: '2026-10-08T12:00:00Z', published_on: '8 October 2026' })
+        }
+        return answer(200, piece)
+      }
+      if (piece && method === 'DELETE' && !slice) return published.splice(published.indexOf(piece), 1), answer(200, publishedList(at))
+      if (method === 'GET' && url === '/soundcloud/connection') {
+        return answer(200, { configured: true, setup: null, redirect_uri: `${at}/soundcloud/callback`, draft: false, connection: null, upload: null })
+      }
       if (url === '/agent/key') {
         if (method === 'POST') keys.push((agentKey = sent.api_key))
         if (method === 'DELETE') agentKey = null
@@ -2265,6 +2319,7 @@ async function standInAccount({ email, password, name = null }) {
     tokens,
     sessions,
     shared,
+    published,
     keys,
     handshakes,
     id: account.id,
@@ -2499,23 +2554,51 @@ describe(
       await page.getByTestId('saved-session-open').waitFor({ state: 'detached' })
     })
 
-    it('says where uploading is done, signed in as it is, and opens that site in the person’s browser', async () => {
-      // Signing in here reaches saved sessions and no more: the upload is the site's own, and so is
-      // publishing. Both are the Publish page of the top bar's Export panel, which opens on its Export
-      // page. With no SoundCloud account connected the Publish page is turned to the site's public place.
-      await page.getByTestId('export').click()
-      await page.getByTestId('export-page-publish').click()
-      assert.equal(
-        await page.getByTestId('publish-unavailable').textContent(),
-        `Publishing is done on ${account.host} in a browser, signed in to your account. Save the piece here, open it there, export it and press Publish.`,
-      )
-      assert.equal(await page.getByTestId('publish-site').getAttribute('href'), `${account.url}/square`)
+    it('publishes the exported piece through the account, deletes it again, and says where SoundCloud is connected', async () => {
+      // Signing in here reaches what the account publishes too. Both ways out are the Publish page of the
+      // top bar's Export panel, which opens on its Export page: the piece is exported first.
+      await call('set_account_name', { name: 'Rain Owner' })
+      const nextDownload = await catchDownloads(app, home)
+      await runExport(page)
+      await page.getByTestId('export-file').first().waitFor({ timeout: 120000 })
+      readWav(await nextDownload())
 
+      // With no SoundCloud account connected the Publish page is turned to the site's public place.
+      await page.getByTestId('export-publish').click()
+      assert.equal(await page.getByTestId('publish-unavailable').count(), 0)
+      assert.equal(await page.getByTestId('publish-place').getAttribute('href'), `${account.url}/square`)
+      assert.match(await page.getByTestId('publish-as').textContent(), /Rain\s+Owner/)
+      await page.getByTestId('publish-piece').click()
+      const address = page.getByTestId('publish-address')
+      for (let tries = 0; tries < 1200 && (await address.count()) === 0; tries += 1) {
+        // A file that would clip is asked about first.
+        if ((await page.getByTestId('publish-anyway').count()) > 0) await page.getByTestId('publish-anyway').click()
+        if ((await page.getByTestId('publish-error').count()) > 0) assert.fail(await page.getByTestId('publish-error').textContent())
+        await new Promise((done) => setTimeout(done, 100))
+      }
+      assert.equal(await address.textContent(), `${account.url}/square/piece-1`)
+      // The server has the piece whole: the MP3 written from the export, under the piece's name, with the cover.
+      const [piece] = account.published
+      assert.deepEqual(
+        [account.published.length, piece.kind, piece.status, piece.title, piece.bytes_received],
+        [1, 'audio', 'published', 'Rain study', piece.byte_size],
+      )
+      assert.ok(piece.byte_size > 10000 && piece.cover > 1000, JSON.stringify(piece))
+      assert.ok(account.asked.includes('POST /published') && account.asked.includes(`PUT /published/${piece.uid}/audio?offset=0`))
+      assert.equal((await call('get_published')).pieces[0].address, `${account.url}/square/piece-1`)
+
+      await page.getByTestId('published-take-down').click()
+      await page.getByTestId('published-yes').click()
+      await page.getByTestId('published-piece').waitFor({ state: 'detached' })
+      assert.deepEqual(account.published, [])
+
+      // Connecting a SoundCloud account is the site's, in a browser: the app says so and links there.
       await page.getByTestId('destination-soundcloud').click()
       assert.equal(
-        await page.getByTestId('soundcloud-unavailable').textContent(),
-        `Uploading is done on ${account.host} in a browser, signed in to your account. Save the piece here, open it there, export it and press Upload. The cover and the text work here.`,
+        await page.getByTestId('soundcloud-connect-elsewhere').textContent(),
+        `No SoundCloud account is connected. Connect one on ${account.host} in a browser: sign in there, open Export, turn it to Publish and to SoundCloud, and press Connect. It shows here when you come back.`,
       )
+      assert.equal(await page.getByTestId('soundcloud-connect').count(), 0)
       const link = page.getByTestId('soundcloud-site')
       assert.equal(await link.textContent(), `Open ${account.host}`)
       assert.equal(await link.getAttribute('href'), account.url)
@@ -2534,10 +2617,10 @@ describe(
       assert.deepEqual((await opened()).map((url) => new URL(url).origin), [account.url])
       // No window of the app's own, and the page is where it was.
       assert.equal(app.windows().length, windows)
-      await page.getByTestId('soundcloud-unavailable').waitFor()
+      await page.getByTestId('soundcloud-connect-elsewhere').waitFor()
       // Escape shuts the Export panel, and the Publish page goes with it.
       await page.keyboard.press('Escape')
-      await page.getByTestId('soundcloud-unavailable').waitFor({ state: 'detached' })
+      await page.getByTestId('soundcloud-connect-elsewhere').waitFor({ state: 'detached' })
       await page.getByTestId('export-panel').waitFor({ state: 'detached' })
     })
 

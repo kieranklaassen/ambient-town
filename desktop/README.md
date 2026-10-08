@@ -302,6 +302,17 @@ is shared with an email address, no mail goes out, the panel lists who it is
 shared with, and **End** ends one share. `docs/sharing.md` has who may do
 what, and what was and was not checked.
 
+**Publishing.** The Export panel's **Publish** page works here as on the
+site, through the account: a piece is published to the Square as audio or as
+playable, listed and deleted, and the exported file is uploaded to
+SoundCloud. Signed out, the page has the sign-in form. A piece's address, the
+Square and a track's link open in your browser. One thing is the site's:
+connecting a SoundCloud account is done there in a browser, the app says so
+with a link, and it shows the account when its window comes back to the
+front. A piece that plays a plug-in is exported through it here, so its audio
+is published as it sounds; published as playable it plays without the
+plug-in. `docs/publishing.md` and `docs/soundcloud.md` have the rest.
+
 **Your name** in Settings is the name other people see in place of your
 address. For the account that owns the site, **Invitations** there makes an
 invitation for an email address, lists them and cancels one that waits; the
@@ -325,10 +336,15 @@ their takes and their audio files were on it; these are new, where `:id` and
 | `GET`, `POST /arrangements/:id/sound_files`, `GET /arrangements/:id/sound_files/:uid` | Its audio files, by way of the piece |
 | `PATCH /account`                                                | The account's name                                        |
 | `GET`, `POST /invitations`, `DELETE /invitations/:id`           | The invitations: listed, made, cancelled                  |
+| `GET`, `POST /published`, `PUT /published/:uid/audio?offset=N`, `DELETE /published/:uid` | The published pieces: listed, announced, sent in slices, deleted |
+| `GET`, `DELETE /soundcloud/connection`                          | Which SoundCloud account is connected, and disconnecting it |
+| `POST /soundcloud/draft`, `POST /soundcloud/uploads`, `GET /soundcloud/uploads/:uid`, `PUT /soundcloud/uploads/:uid/audio?offset=N`, `POST /soundcloud/uploads/:uid/retry` | A drafted text, and an upload: made, read, sent in slices, sent again |
 
 Anything else is refused in the shell and the server is asked nothing: one
-of these with a word more after it or a query, the page where an invitation
-is accepted, the sign-in itself. Of who is signed in the shell tells the page
+of these with a word more after it or a query other than the offset, the page
+where an invitation is accepted, connecting a SoundCloud account, the sign-in
+itself. A `:uid` here is 8 to 64 letters, digits, `_` or `-`, and an offset is
+digits. Of who is signed in the shell tells the page
 four things, each by its name: the address, the name, an id that is not the
 address, and whether the account makes invitations. It keeps the same four
 in `account.json` beside the token; a file from before says the address
@@ -392,7 +408,7 @@ engine's load. `docs/performance-meter.md` has the rest.
 `npm --prefix desktop test` drives the real window: joining and leaving an
 Ableton Link session, scan, a plug-in on the master with sound through it, its editor, a plug-in instrument, export
 through both, the CPU and memory figures, a restart, the menu's keys, a
-launch without the host, a folder it watches (picked, listed under its titles, a new file listed by itself, a stroke that has its sound after a restart, a session file that carries the recording), a session saved to a file, saved over it, saved as another, opened from the menu and from the dialog, and opened by starting the app with the file (the system's dialogs are answered by the test), the account (signing in under File, a save to the file and the account, a newer save opened, a clash settled, signing out, and the same items in the menu bar, against a stand-in for the server), a piece someone else shares (listed under Open from account, opened with its recording fetched by way of the piece, saved over from the save it was opened at, saved to a file and the piece with one Save, left on its file when the share ends and not asked for again, at the next launch either, against the same stand-in), the line to the account's stations (the page's own socket let in with the sign-in the shell adds to its handshake, nothing added for another address or for another window's page, nor once signed out, and no token anywhere the page can read; it needs no build of the app, only the shell), a scan stopped on a plug-in that never finishes and left alone at the next launch, and the agent window's key: none in an empty home, a
+launch without the host, a folder it watches (picked, listed under its titles, a new file listed by itself, a stroke that has its sound after a restart, a session file that carries the recording), a session saved to a file, saved over it, saved as another, opened from the menu and from the dialog, and opened by starting the app with the file (the system's dialogs are answered by the test), the account (signing in under File, a save to the file and the account, a newer save opened, a clash settled, signing out, and the same items in the menu bar, against a stand-in for the server; and from the Export panel signed in, an export published to that stand-in as audio and deleted again, and the note that says where a SoundCloud account is connected, with its link handed to the system), a piece someone else shares (listed under Open from account, opened with its recording fetched by way of the piece, saved over from the save it was opened at, saved to a file and the piece with one Save, left on its file when the share ends and not asked for again, at the next launch either, against the same stand-in), the line to the account's stations (the page's own socket let in with the sign-in the shell adds to its handshake, nothing added for another address or for another window's page, nor once signed out, and no token anywhere the page can read; it needs no build of the app, only the shell), a scan stopped on a plug-in that never finishes and left alone at the next launch, and the agent window's key: none in an empty home, a
 key from the clipboard, a conversation with a tool call through it, a key a
 login bash exports, the switch, and another model picked in Settings and by
 an agent. The keys there are made up and the model
@@ -410,7 +426,7 @@ against the packaged app, taken out of the disk image as a person would
 
 A Mac runner is a machine without a screen anyone looks at, a sound card or
 anything plugged in. Not checked anywhere yet: the app on a real Mac, the folder Voice Memos records into (where it is, whether its files carry their titles, what the Mac asks before letting the app read it), the Mac's own Save and Open
-dialogs and a double click on a session file in the Finder, the account against the deployed server, a shared piece against that server or with a second person, a station's socket held to that server through its proxy, the
+dialogs and a double click on a session file in the Finder, the account against the deployed server, a piece published or uploaded from the app on a Mac (on Linux its shell did both against the Rails app run locally and a stand-in SoundCloud: `docs/publishing.md`), a shared piece against that server or with a second person, a station's socket held to that server through its proxy, the
 Mac's question about an unsigned download, sound out of a real audio device,
 the instruments of your own (sampling one, pulling one out of a recording, an instrument file opened from a folder or exported) and Walk with a real phone,
 plug-in editor windows on a real desktop, commercial plug-ins such as

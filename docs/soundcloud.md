@@ -73,9 +73,19 @@ The staged file lives under `storage/soundcloud/` on the server's volume, at mos
 
 Title 100 characters, description 4,000, 12 tags of 30 characters each, a WAV or an MP3 of up to 500 MB, a JPEG cover under 2 MB. The file and cover sizes are assumed, not taken from SoundCloud's description; they are constants in `app/models/soundcloud.rb` and `track-text.ts`. Where SoundCloud's real limit is lower, it refuses and its message is shown. Every track is sent with the genre Ambient.
 
+## From the desktop app
+
+The desktop app uploads through the account it is signed in to under **File**: its shell asks the server with the sign-in it holds (`desktop/account.mjs`), and the server sends the track as it does for the site. Everything on the Publish page works there but one thing.
+
+- **Connecting is done on the site, in a browser.** SoundCloud sends its answer to a page of the site, and that page knows whose it is by the browser's sign-in, which the app does not have. With no account connected the app says so and has **Open ambient.town** (it names the site its account is on): sign in there, open Export, turn it to Publish and to SoundCloud, and press Connect. The app asks again when its window comes back to the front, and shows the account. **Connect again**, when SoundCloud has ended the sign-in, is the same.
+- **Signed out**, the page has the sign-in form, as File has.
+- **Upload, Upload anyway, Send again, Draft and Disconnect** are the app's own, and the track's link opens in your browser.
+- **A piece that plays a VST3 or Audio Unit plug-in** is exported by the app through the plug-in, and that file is what goes up.
+- An agent reads where to connect in `get_soundcloud` (`connectsAt`), and what it needs says to open that address in a browser.
+
 ## Where it does not work
 
-The static build, the desktop app and the try-it page have no server to hold the sign-in, and signing in to your account in the desktop app does not change that: it reaches saved sessions there and nothing else. There the Publish page still gives the cover and the text, says that uploading is done on ambient.town, signed in to your account, and has **Open ambient.town** to go there in your browser (the desktop app names the site its account is on). A piece saved in the desktop app opens on the site, so save it, open it there, export it and press Upload. A piece that plays a VST3 or Audio Unit plug-in cannot be rendered in a browser: export it in the desktop app, download the cover, copy the text and put it up on SoundCloud's own page.
+The static build and the try-it page have no server to hold the sign-in, and neither does a desktop app whose account server cannot be reached or is switched off. There the Publish page still gives the cover and the text, says that uploading is done on ambient.town, signed in to your account, and has **Open ambient.town** to go there in your browser. A desktop app from before this change says the same until it is built or downloaded again.
 
 ## Agents
 

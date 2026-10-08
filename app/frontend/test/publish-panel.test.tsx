@@ -370,8 +370,10 @@ interface Setup {
   open?: boolean
   /** The page is a remote of this station. */
   remote?: string
-  /** With no server: the site that publishes, as the desktop app's shell names it. */
+  /** The site the account is on, as the desktop app's shell names it. */
   site?: UploadSite
+  /** The page is the desktop app's: with a server, it publishes through the account on that site. */
+  desktop?: boolean
 }
 
 /**
@@ -392,6 +394,7 @@ async function setup({
   open = true,
   remote,
   site,
+  desktop,
 }: Setup = {}) {
   if (remembered) window.localStorage.setItem(DESTINATION_KEY, remembered)
   const nothing = () => {}
@@ -440,6 +443,7 @@ async function setup({
     const soundcloud = useSoundcloud({
       server: soundcloudServer,
       site,
+      desktop,
       signedIn: account !== null,
       onSignedOut,
       // The WAV goes up unless the MP3 was chosen; an export of one file sends that one.
@@ -468,6 +472,7 @@ async function setup({
     const publish = usePublish({
       server: hasServer ? fake.server : null,
       site,
+      desktop,
       signedIn: account !== null,
       accountName: account?.name ?? null,
       onSignedOut,
@@ -800,6 +805,42 @@ describe("the place's side", () => {
     await setup({ soundcloud: null, site: { name: 'studio.example', url: 'https://studio.example' } })
     expect(screen.getByTestId('publish-site').getAttribute('href')).toBe(`https://studio.example${PLACE.path}`)
     expect(words('publish-site')).toContain('studio.example')
+  })
+
+  it('in the desktop app, asks for the sign-in to the account\'s site by its name, and publishes through it', async () => {
+    const page = await setup({ signedIn: false, site: { name: 'studio.example', url: 'https://studio.example' }, desktop: true })
+    expect(chosen('place')).toBe(true)
+    // The account's server has answered: nothing sends the person to a browser to publish.
+    expect(screen.queryByTestId('publish-unavailable')).toBeNull()
+    expect(screen.queryByTestId('publish-site')).toBeNull()
+    expect(screen.getByTestId('sign-in-form').textContent).toContain(`Sign in to studio.example to publish on ${PLACE.name}.`)
+    expect(info('sign-in-submit')).toContain(`publishing on ${PLACE.name} through it`)
+    expect(undescribedControls(page.container)).toEqual([])
+
+    await type('sign-in-email', OWNER.email)
+    await type('sign-in-password', PASSWORD)
+    await doing(() => fireEvent.submit(screen.getByTestId('sign-in-form')))
+    await run()
+    expect(screen.queryByTestId('sign-in-form')).toBeNull()
+    expect(button('publish-piece').disabled).toBe(false)
+    // The app is no page of the site: what it opens, it opens in the person's browser.
+    expect(info('publish-place')).toContain(`Opens ${PLACE.name} in your browser`)
+    expect(info('publish-place')).toContain('on studio.example')
+    expect(info('publish-place')).toContain('This window stays as it is')
+
+    await press('publish-piece')
+    await run()
+    expect(words('publish-stage')).toBe('Published')
+    expect(info('publish-open')).toMatch(/in your browser, as anyone sees it\. This window stays as it is/)
+    expect(info('published-open')).toMatch(/in your browser/)
+    expect(undescribedControls(page.container)).toEqual([])
+  })
+
+  it('in a page of the site, opens its links in a new tab', async () => {
+    await setup()
+    expect(info('publish-place')).toContain(`Opens ${PLACE.name} in a new tab`)
+    expect(info('publish-place')).toContain('on this site')
+    expect(info('publish-place')).toContain('This page stays as it is')
   })
 
   it('says nothing of SoundCloud outside the switch: signed in, signed out, before the piece is exported, and while an upload there holds Publish back', async () => {
