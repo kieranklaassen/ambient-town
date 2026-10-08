@@ -1,17 +1,18 @@
 // @vitest-environment jsdom
 //
-// The Upload panel's two destinations: the switch at its top, and the side
-// that publishes the piece on the site's public place, with the header's note
-// about a publish while the panel is shut and Find's command for that side.
-// The two hooks are the real ones, wired the way the live page wires them,
-// and the Rails app is stood in for by servers in memory that keep to the
-// contract. `soundcloud-panel.test.tsx` has the SoundCloud side.
+// The Publish page of the Export panel, and its two destinations: the switch
+// at its top, and the side that publishes the exported piece on the site's
+// public place, with the header's note about a publish while the page is not
+// on screen and Find's command for that side. The two hooks are the real
+// ones, wired the way the live page wires them. The page's export is stood in
+// for by the files it left, and the Rails app by servers in memory that keep
+// to the contract. `soundcloud-panel.test.tsx` has the SoundCloud side.
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { PLACE } from '@/lib/place'
@@ -27,13 +28,13 @@ import type {
   PublishedList,
   PublishedPiece,
 } from '@/pages/live/publish/server'
-import { usePublish } from '@/pages/live/publish/use-publish'
+import { usePublish, type PublishSource } from '@/pages/live/publish/use-publish'
 import { ServerError, type Account } from '@/pages/live/saved-sessions'
 import type { CoverPalette, CoverPiece } from '@/pages/live/soundcloud/cover-art'
 import type { SoundcloudServer, SoundcloudStatus } from '@/pages/live/soundcloud/server'
-import SoundcloudPanel, { SoundcloudNote } from '@/pages/live/soundcloud/soundcloud-panel'
+import PublishPage, { SoundcloudNote } from '@/pages/live/soundcloud/soundcloud-panel'
 import type { TextPiece } from '@/pages/live/soundcloud/track-text'
-import { useSoundcloud, type Soundcloud, type UploadSite } from '@/pages/live/soundcloud/use-soundcloud'
+import { useSoundcloud, type UploadSite } from '@/pages/live/soundcloud/use-soundcloud'
 import { switchedOffLine } from '@/pages/live/station-words'
 import { DESTINATION_KEY, useDestination, type Destination } from '@/pages/live/upload-destination'
 import { usePaletteCommands } from '@/pages/live/use-palette-commands'
@@ -56,9 +57,8 @@ const SETUP = "Set SOUNDCLOUD_CLIENT_ID and SOUNDCLOUD_CLIENT_SECRET in the serv
 const OWNER: Account = { email: 'ada@example.com' }
 const PASSWORD = 'ambient-town'
 const MAIN = 'Mac app'
-/** How the export panel is set, as the page says it to each side of the panel. */
-const RENDERS = 'WAV, one shot, 0:32 + tail'
-const PUBLISH_RENDERS = 'one shot, 0:32 + tail'
+/** Where the header's note says the rest of a publish is. */
+const OPENS = 'Export, in the top bar, opens the panel, and Publish there shows it.'
 const NO_SERVER =
   'Publishing is done on ambient.town, signed in to your account. This copy of the app has no server to send a piece through.'
 const NOT_YOURS = 'That piece is not one of yours.'
@@ -125,16 +125,19 @@ function mp3(size: number, peak = 0.5): RenderedFile {
   }
 }
 
-/** A WAV as an export leaves it. */
-function wav(size: number): RenderedFile {
+/** A WAV of `size` bytes as an export leaves it: the same sound as the MP3, under the same name. */
+function wav(size: number, peak = 0.5): RenderedFile {
   return {
     blob: new Blob([new Uint8Array(size)], { type: 'audio/wav' }),
-    name: 'ambient-town-2026-10-07-0630.wav',
-    durationSec: 64,
-    peak: 0.5,
+    name: 'ambient-town-2026-10-07-0636.wav',
+    durationSec: 361.2,
+    peak,
     wave: WAVE,
   }
 }
+
+/** The kind of file an exported file is. */
+const kindOf = (file: RenderedFile): 'wav' | 'mp3' => (file.blob.type === 'audio/mpeg' ? 'mp3' : 'wav')
 
 const addressOf = (uid: string): string => `${PLACE_ADDRESS}/${uid}`
 
@@ -251,8 +254,9 @@ type FakePublish = ReturnType<typeof fakePublish>
 
 /**
  * The SoundCloud side of the Rails app, as far as these tests ask it: what
- * it has, and letting go of the account. An upload here never gets past its
- * render, so nothing else is asked.
+ * it has, and letting go of the account. An upload here is asked for and
+ * never answered: it runs for as long as the test does, and nothing of it is
+ * sent.
  */
 function fakeSoundcloud(first: SoundcloudStatus): SoundcloudServer {
   let status = first
@@ -264,7 +268,7 @@ function fakeSoundcloud(first: SoundcloudStatus): SoundcloudServer {
       return status
     },
     draft: unasked,
-    create: unasked,
+    create: () => new Promise<never>(() => {}),
     sendSlice: unasked,
     read: unasked,
     retry: unasked,
@@ -319,9 +323,9 @@ const info = (testId: string): string => screen.getByTestId(testId).getAttribute
 const chosen = (destination: Destination): boolean =>
   screen.getByTestId(`destination-${destination}`).getAttribute('aria-checked') === 'true'
 
-/** Everything the panel says but for `apart`: what is read on it, and what the info view, a tooltip or a screen reader is given. */
+/** Everything the page says but for `apart`: what is read on it, and what the info view, a tooltip or a screen reader is given. */
 function everyWord(apart: string): string {
-  const panel = screen.getByTestId('soundcloud-panel').cloneNode(true) as HTMLElement
+  const panel = screen.getByTestId('publish-page').cloneNode(true) as HTMLElement
   panel.querySelector(`[data-testid="${apart}"]`)?.remove()
   const said = [panel.textContent ?? '', panel.getAttribute('aria-label') ?? '']
   for (const element of panel.querySelectorAll('*')) {
@@ -339,10 +343,11 @@ interface Setup {
   signedIn?: boolean
   /** The side the person chose on an earlier visit. */
   remembered?: Destination
-  canRender?: boolean
-  /** What the page's render gives; a function is asked each time. */
-  file?: RenderedFile | (() => Promise<RenderedFile>)
-  /** The panel is opened once the servers have answered. */
+  /** The files the page's last export of the piece left; null while the piece is not exported. */
+  exported?: RenderedFile[] | null
+  /** What writing the MP3 from the exported WAV gives; a function is asked each time. */
+  written?: RenderedFile | (() => Promise<RenderedFile>)
+  /** The Publish page is shown once the servers have answered. */
   open?: boolean
   /** The page is a remote of this station. */
   remote?: string
@@ -350,65 +355,90 @@ interface Setup {
   site?: UploadSite
 }
 
-/** The Upload cell, the header's notes and Find's commands on a page of their own, wired the way the live page wires them. */
+/**
+ * The Publish page, the header's notes and Find's commands on a page of
+ * their own, wired the way the live page wires them. The Export panel that
+ * holds the Publish page there is stood in for by what it gives it: whether
+ * it is on screen, and the files of the last export.
+ */
 async function setup({
   soundcloud: status = NOT_CONNECTED,
   publish: fake = fakePublish(),
   signedIn = true,
   remembered,
-  canRender = true,
-  file,
+  exported = [mp3(3 * MB)],
+  written,
   open = true,
   remote,
   site,
 }: Setup = {}) {
   if (remembered) window.localStorage.setItem(DESTINATION_KEY, remembered)
+  const nothing = () => {}
   const held: {
-    soundcloud: Soundcloud | null
     commands: PaletteCommand[]
+    show: (shown: boolean) => void
+    exports: (files: RenderedFile[] | null) => void
+    keep: (file: RenderedFile) => void
     progress: (fraction: number | null) => void
     name: (name: string) => void
-  } = { soundcloud: null, commands: [], progress: () => {}, name: () => {} }
-  const renderPiece = vi.fn(async (_format?: 'wav' | 'mp3') =>
-    typeof file === 'function' ? file() : (file ?? mp3(3 * MB)),
-  )
+  } = { commands: [], show: nothing, exports: nothing, keep: nothing, progress: nothing, name: nothing }
+  // The page's own writing of an MP3 from the exported WAV: the MP3 is kept with the export's files.
+  const writeMp3 = vi.fn(async (): Promise<RenderedFile> => {
+    const file = typeof written === 'function' ? await written() : (written ?? mp3(3 * MB))
+    held.keep(file)
+    return file
+  })
   const hasServer = status !== null
   const soundcloudServer = hasServer ? fakeSoundcloud(status) : null
-  const nothing = () => {}
 
   function Page() {
     const [account, setAccount] = useState<Account | null>(signedIn ? OWNER : null)
-    const [panelOpen, setPanelOpen] = useState(false)
+    // The Export panel is open on its Publish page.
+    const [shown, setShown] = useState(false)
+    const [files, setFiles] = useState<RenderedFile[] | null>(exported)
+    const [uploadKind, setUploadKind] = useState<'wav' | 'mp3'>('wav')
     const [progress, setProgress] = useState<number | null>(null)
+    held.show = setShown
+    held.exports = setFiles
+    held.keep = (file) => setFiles((before) => before && [...before, file])
     held.progress = setProgress
     held.name = (name) => setAccount((before) => before && { ...before, name })
     const onSignedOut = () => setAccount(null)
+    const fileOf = (kind: 'wav' | 'mp3') => files?.find((file) => kindOf(file) === kind) ?? null
     const soundcloud = useSoundcloud({
       server: soundcloudServer,
       site,
       signedIn: account !== null,
       onSignedOut,
-      render: renderPiece,
-      canRender,
+      // The WAV goes up unless the MP3 was chosen; an export of one file sends that one.
+      file: fileOf(uploadKind) ?? fileOf(uploadKind === 'wav' ? 'mp3' : 'wav'),
       piece: PIECE,
       cover: COVER,
       palette: GRAPHITE,
     })
     const [destination, chooseDestination] = useDestination(window.localStorage, soundcloud.connection !== null)
+    // A published piece is an MP3: the export's own, or one written from its WAV at the press.
+    const source = useMemo<PublishSource | null>(
+      () =>
+        files === null
+          ? null
+          : {
+              mp3: files.find((file) => kindOf(file) === 'mp3') ?? null,
+              durationSec: files[0].durationSec,
+              writeMp3,
+            },
+      [files],
+    )
     const publish = usePublish({
       server: hasServer ? fake.server : null,
       site,
       signedIn: account !== null,
       accountName: account?.name ?? null,
       onSignedOut,
-      shown: panelOpen && destination === 'place',
-      render: renderPiece,
-      canRender,
-      piece: PIECE,
-      cover: COVER,
+      shown: shown && destination === 'place',
+      exported: source,
       soundcloud,
     })
-    held.soundcloud = soundcloud
     held.commands = usePaletteCommands({
       onShortcut: nothing,
       onScheme: nothing,
@@ -418,10 +448,10 @@ async function setup({
       onBrushRows: nothing,
       onReseed: nothing,
       onExportPanel: nothing,
-      onUploadPanel: () => setPanelOpen(!panelOpen),
+      onUploadPanel: () => setShown(!shown),
       onPublishPanel: () => {
         chooseDestination('place')
-        setPanelOpen(true)
+        setShown(true)
       },
       onAgent: nothing,
       onStopAgent: nothing,
@@ -436,7 +466,7 @@ async function setup({
       strokeSelected: false,
       agentBusy: false,
     })
-    // The account's side of the page, as far as the panel's sign-in form uses it.
+    // The account's side of the page, as far as the page's sign-in form uses it.
     const sessions: SavedSessions = {
       available: hasServer,
       account,
@@ -461,22 +491,23 @@ async function setup({
     const drawn = (
       <div data-lm-theme="graphite">
         <header className="al-bar">
-          <SoundcloudNote soundcloud={soundcloud} panelOpen={panelOpen && destination === 'soundcloud'} />
-          <PublishNote publish={publish} panelOpen={panelOpen && destination === 'place'} />
-          <SoundcloudPanel
-            soundcloud={soundcloud}
-            publish={publish}
-            destination={destination}
-            onDestination={chooseDestination}
-            sessions={sessions}
-            open={panelOpen}
-            onOpenChange={setPanelOpen}
-            soundOn
-            renders={RENDERS}
-            publishRenders={PUBLISH_RENDERS}
-            renderProgress={progress}
-          />
+          <SoundcloudNote soundcloud={soundcloud} panelOpen={shown && destination === 'soundcloud'} />
+          <PublishNote publish={publish} panelOpen={shown && destination === 'place'} />
         </header>
+        {shown && (
+          <section aria-label="Publish" data-testid="publish-page">
+            <PublishPage
+              soundcloud={soundcloud}
+              publish={publish}
+              destination={destination}
+              onDestination={chooseDestination}
+              sessions={sessions}
+              kinds={files?.map(kindOf) ?? []}
+              onKind={setUploadKind}
+              encodeProgress={progress}
+            />
+          </section>
+        )}
       </div>
     )
     return remote === undefined ? drawn : <SwitchedOffContext value={{ main: remote }}>{drawn}</SwitchedOffContext>
@@ -484,16 +515,12 @@ async function setup({
 
   const view = render(<Page />)
   await run()
-  if (open) await press('soundcloud')
+  if (open) await doing(() => held.show(true))
   return {
     fake,
-    renderPiece,
+    /** The page's writing of an MP3 from the exported WAV, with every time it was asked for one. */
+    writeMp3,
     container: view.container,
-    /** The SoundCloud hook's latest value: it holds the file picked to go up. */
-    get soundcloud(): Soundcloud {
-      if (!held.soundcloud) throw new Error('the page has not rendered')
-      return held.soundcloud
-    },
     /** Every command Find lists on this page. */
     get commands(): PaletteCommand[] {
       return held.commands
@@ -504,7 +531,13 @@ async function setup({
       if (!found) throw new Error(`Find has no command ${id}`)
       return found
     },
-    /** How far the export that is running says it is. */
+    /** Turns the Export panel to its Publish page, or opens it there. */
+    show: () => doing(() => held.show(true)),
+    /** Shuts the Export panel, or turns it away from its Publish page. */
+    shut: () => doing(() => held.show(false)),
+    /** The piece is exported again, to these files; null takes the export away. */
+    exports: (files: RenderedFile[] | null) => doing(() => held.exports(files)),
+    /** How far the MP3 that is being written says it is. */
     progress: (fraction: number | null) => doing(() => held.progress(fraction)),
     /** Gives the account a name the way Settings does: the server keeps it, and the page knows it without being left. */
     name: (next: string) =>
@@ -517,15 +550,13 @@ async function setup({
   }
 }
 
-describe('where the panel opens', () => {
+describe('where the page opens', () => {
   it('opens on the place, with Publish, on a server that has no SoundCloud credentials', async () => {
     const page = await setup({ soundcloud: NOT_CONFIGURED })
     expect(chosen('place')).toBe(true)
     expect(chosen('soundcloud')).toBe(false)
     expect(words('destination-place')).toBe(PLACE.label)
     expect(words('destination-soundcloud')).toBe('SoundCloud')
-    expect(screen.getByTestId('soundcloud-panel').getAttribute('aria-label')).toBe(`Publish on ${PLACE.name}`)
-    expect(screen.getByTestId('soundcloud-panel').firstElementChild?.textContent).toBe(`Publish on ${PLACE.name}`)
     expect(button('publish-piece').textContent).toBe('Publish')
     expect(button('publish-piece').disabled).toBe(false)
     // SoundCloud's own states are its side's alone.
@@ -566,8 +597,6 @@ describe('where the panel opens', () => {
   it('shows SoundCloud as it was before there was a switch, once SoundCloud is chosen', async () => {
     const page = await setup({ soundcloud: NOT_CONFIGURED, remembered: 'soundcloud' })
     expect(chosen('soundcloud')).toBe(true)
-    expect(screen.getByTestId('soundcloud-panel').getAttribute('aria-label')).toBe('Upload to SoundCloud')
-    expect(screen.getByTestId('soundcloud-panel').firstElementChild?.textContent).toBe('Upload to SoundCloud')
     expect(words('soundcloud-setup')).toBe(SETUP)
     expect(words('soundcloud-redirect')).toBe(CALLBACK)
     expect(info('soundcloud-title')).toBe(
@@ -578,14 +607,16 @@ describe('where the panel opens', () => {
     expect(undescribedControls(page.container)).toEqual([])
   })
 
-  it('names both destinations on the cell that opens it', async () => {
-    await setup({ open: false })
-    const cell = screen.getByTestId('soundcloud')
-    expect(cell.textContent).toBe('Upload')
-    for (const said of [cell.getAttribute('title') ?? '', info('soundcloud')]) {
-      expect(said).toContain('SoundCloud')
-      expect(said).toContain(PLACE.name)
-    }
+  it('names both destinations on the switch, and says of each that the exported piece goes there', async () => {
+    const page = await setup()
+    expect(screen.getByRole('radiogroup', { name: 'Where the piece goes' })).toBeTruthy()
+    expect(info('destination-soundcloud')).toMatch(/^Turns the page to your SoundCloud account: the exported piece goes up there/)
+    expect(info('destination-place')).toContain(`Turns the page to ${PLACE.name}`)
+    expect(info('destination-place')).toMatch(/the exported piece is published there for anyone to listen to/)
+    // The side the page is on says so of itself.
+    expect(info('destination-place')).toMatch(/Chosen now\.$/)
+    expect(info('destination-soundcloud')).not.toMatch(/Chosen now/)
+    expect(undescribedControls(page.container)).toEqual([])
   })
 })
 
@@ -596,38 +627,71 @@ describe("the place's side", () => {
     expect(words('publish-room')).toContain('30 MB of 250 MB')
   })
 
-  it('says an MP3 will be rendered while nothing is picked, and while a WAV is', async () => {
-    const page = await setup()
-    expect(words('publish-source')).toMatch(/renders the piece as an MP3/)
-    expect(words('publish-source')).toContain(PUBLISH_RENDERS)
+  it('holds Publish back until the piece is exported, and says to export it first', async () => {
+    const fake = fakePublish()
+    const page = await setup({ publish: fake, exported: null })
+    expect(button('publish-piece').disabled).toBe(true)
+    expect(words('publish-piece-note')).toBe('Export the piece first.')
+    expect(info('publish-piece')).toBe(
+      'Nothing is exported yet, so there is no file to publish. Export the piece first, under Export in this panel: what is published is the exported file, as it was set and heard there.',
+    )
+    // There is no file to show, and no WAV to write an MP3 from.
     expect(screen.queryByTestId('publish-file')).toBeNull()
+    expect(screen.queryByTestId('publish-source')).toBeNull()
+    expect(words('publish-stage')).toBe('')
+    expect(undescribedControls(page.container)).toEqual([])
 
-    await doing(() => page.soundcloud.pickFile(wav(2 * MB)))
-    expect(words('publish-source')).toContain('ambient-town-2026-10-07-0630.wav')
-    expect(words('publish-source')).toMatch(/renders the piece as an MP3/)
+    await press('publish-piece')
+    expect(fake.announced).toHaveLength(0)
+    expect(page.writeMp3).not.toHaveBeenCalled()
+
+    // The piece is exported: Publish can be pressed, and says what it sends.
+    await page.exports([mp3(5 * MB)])
+    expect(button('publish-piece').disabled).toBe(false)
+    expect(screen.queryByTestId('publish-piece-note')).toBeNull()
+    expect(info('publish-piece')).toMatch(/^Puts ambient-town-2026-10-07-0636\.mp3 on /)
+
+    // Another piece takes the field, and the export goes with it.
+    await page.exports(null)
+    expect(button('publish-piece').disabled).toBe(true)
+    expect(words('publish-piece-note')).toBe('Export the piece first.')
+  })
+
+  it('says the MP3 is written from the exported WAV first, while the export has only a WAV', async () => {
+    const page = await setup({ exported: [wav(20 * MB)] })
+    expect(words('publish-source')).toBe(
+      'The export is a WAV, and a published piece is an MP3. Publish writes the MP3 from it first: the same sound, its peaks kept a decibel under full scale as an exported MP3’s are.',
+    )
     expect(screen.queryByTestId('publish-file')).toBeNull()
+    expect(button('publish-piece').disabled).toBe(false)
+    expect(screen.queryByTestId('publish-piece-note')).toBeNull()
+    expect(info('publish-piece')).toMatch(new RegExp(`^Writes the MP3 from the exported WAV and puts it on ${PLACE.name}`))
+    // Nothing is written until Publish is pressed.
+    expect(page.writeMp3).not.toHaveBeenCalled()
     expect(undescribedControls(page.container)).toEqual([])
   })
 
-  it('shows a picked MP3 with its length and size, sends it as it is, and lets it go on Render', async () => {
+  it('shows the exported MP3 with its length and size, and sends it as it is', async () => {
     const fake = fakePublish()
-    const page = await setup({ publish: fake, canRender: false })
-    expect(button('publish-piece').disabled).toBe(true)
-
-    await doing(() => page.soundcloud.pickFile(mp3(5 * MB)))
-    expect(words('publish-file')).toBe('ambient-town-2026-10-07-0636.mp36:01 · 5 MB')
+    // The export wrote both files: the MP3 is the one that is published.
+    const page = await setup({ publish: fake, exported: [wav(20 * MB), mp3(5 * MB)] })
+    const row = screen.getByTestId('publish-file')
+    expect(row.textContent).toBe('ambient-town-2026-10-07-0636.mp36:01 · 5 MB')
+    expect(row.getAttribute('title')).toBe('ambient-town-2026-10-07-0636.mp3 · 6:01 · 5 MB')
+    expect(info('publish-file')).toMatch(/^The exported MP3 that is published/)
+    expect(info('publish-file')).toMatch(/export it again/)
     expect(screen.queryByTestId('publish-source')).toBeNull()
+    // The file is the export's: nothing on this side picks another or lets it go.
+    expect(screen.queryByTestId('publish-file-clear')).toBeNull()
+    expect(row.compareDocumentPosition(screen.getByTestId('publish-piece')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(button('publish-piece').disabled).toBe(false)
+    expect(info('publish-piece')).toMatch(new RegExp(`^Puts ambient-town-2026-10-07-0636\\.mp3 on ${PLACE.name}`))
     expect(undescribedControls(page.container)).toEqual([])
 
-    await press('publish-file-clear')
-    expect(page.soundcloud.file).toBeNull()
-    expect(screen.queryByTestId('publish-file')).toBeNull()
-
-    await doing(() => page.soundcloud.pickFile(mp3(5 * MB)))
     await press('publish-piece')
-    expect(page.renderPiece).not.toHaveBeenCalled()
+    expect(page.writeMp3).not.toHaveBeenCalled()
     expect(fake.announced.map((piece) => piece.byteSize)).toEqual([5 * MB])
+    expect(words('publish-stage')).toBe('Published')
   })
 
   it('says above Publish that anyone can listen and save the file, and under whose name', async () => {
@@ -663,7 +727,8 @@ describe("the place's side", () => {
     const page = await setup({ signedIn: false })
     expect(chosen('place')).toBe(true)
     expect(screen.getByTestId('sign-in-form').textContent).toContain(`Sign in to publish on ${PLACE.name}.`)
-    expect(document.activeElement).toBe(screen.getByTestId('sign-in-email'))
+    // The Export panel puts the focus in the field that is marked for it, as the page comes on screen.
+    expect(screen.getByTestId('sign-in-email').hasAttribute('data-autofocus')).toBe(true)
     expect(screen.queryByTestId('publish-piece')).toBeNull()
     expect(undescribedControls(page.container)).toEqual([])
 
@@ -695,7 +760,7 @@ describe("the place's side", () => {
     expect(words('publish-site')).toContain('studio.example')
   })
 
-  it('says nothing of SoundCloud outside the switch: signed in, signed out, and while an upload there holds Publish back', async () => {
+  it('says nothing of SoundCloud outside the switch: signed in, signed out, before the piece is exported, and while an upload there holds Publish back', async () => {
     await setup({ soundcloud: CONNECTED, remembered: 'place', publish: fakePublish({ published: 2 }) })
     expect(button('publish-piece').disabled).toBe(false)
     expect(everyWord('destination-soundcloud')).not.toMatch(/soundcloud/i)
@@ -708,11 +773,17 @@ describe("the place's side", () => {
     expect(everyWord('destination-soundcloud')).not.toMatch(/soundcloud/i)
 
     cleanup()
-    const page = await setup({
-      soundcloud: CONNECTED,
-      remembered: 'soundcloud',
-      file: () => new Promise<RenderedFile>(() => {}),
-    })
+    await setup({ soundcloud: CONNECTED, remembered: 'place', exported: null })
+    expect(words('publish-piece-note')).toBe('Export the piece first.')
+    expect(everyWord('destination-soundcloud')).not.toMatch(/soundcloud/i)
+
+    cleanup()
+    await setup({ soundcloud: CONNECTED, remembered: 'place', exported: [wav(20 * MB)] })
+    expect(screen.getByTestId('publish-source')).toBeTruthy()
+    expect(everyWord('destination-soundcloud')).not.toMatch(/soundcloud/i)
+
+    cleanup()
+    const page = await setup({ soundcloud: CONNECTED, remembered: 'soundcloud' })
     await press('soundcloud-upload')
     await press('destination-place')
     expect(button('publish-piece').disabled).toBe(true)
@@ -732,32 +803,20 @@ describe('publishing', () => {
     const writeText = vi.fn(async (_text: string) => {})
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
     const fake = fakePublish()
-    let finish: (file: RenderedFile) => void = () => {}
-    const page = await setup({
-      publish: fake,
-      file: () => new Promise<RenderedFile>((resolve) => (finish = resolve)),
-    })
+    fake.state.holding = true
+    const page = await setup({ publish: fake, exported: [mp3(20 * MB)] })
     const stage = screen.getByTestId('publish-stage')
     expect(stage.getAttribute('role')).toBe('status')
     expect(stage.textContent).toBe('')
 
+    // The export has its MP3: nothing is written, and the file is on its way at the press.
     await press('publish-piece')
-    expect(stage.textContent).toBe('Rendering')
-    // One publish at a time: the button waits.
-    expect(button('publish-piece').disabled).toBe(true)
-    expect(page.renderPiece).toHaveBeenCalledExactlyOnceWith('mp3')
-    await page.progress(0.4)
-    const rendered = screen.getByTestId('publish-rendered') as HTMLProgressElement
-    expect(rendered.tagName).toBe('PROGRESS')
-    expect(rendered.getAttribute('aria-label')).toBeTruthy()
-    expect(rendered.value).toBeCloseTo(0.4)
-    expect(undescribedControls(page.container)).toEqual([])
-
-    fake.state.holding = true
-    await page.progress(null)
-    await doing(() => finish(mp3(20 * MB)))
     expect(stage.textContent).toBe('Sending 0 MB of 20 MB')
-    expect(screen.queryByTestId('publish-rendered')).toBeNull()
+    expect(page.writeMp3).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('publish-encoded')).toBeNull()
+    // One publish at a time: the button waits, and the line under it says for what.
+    expect(words('publish-piece-note')).toBe('A publish is running.')
+    expect(undescribedControls(page.container)).toEqual([])
     const progress = screen.getByTestId('publish-progress') as HTMLProgressElement
     expect(progress.tagName).toBe('PROGRESS')
     expect(progress.getAttribute('aria-label')).toBeTruthy()
@@ -795,21 +854,115 @@ describe('publishing', () => {
     expect(words('publish-copy')).toBe('Copy')
   })
 
-  it('stops on a render that clips, says by how much, and sends the same render at Publish anyway', async () => {
+  it('writes the MP3 from an exported WAV first, says how far that is, and then sends it', async () => {
+    const fake = fakePublish()
+    fake.state.holding = true
+    let finish: (file: RenderedFile) => void = () => {}
+    const page = await setup({
+      publish: fake,
+      exported: [wav(20 * MB)],
+      written: () => new Promise<RenderedFile>((resolve) => (finish = resolve)),
+    })
+    // An MP3 an export is writing is no publish: this side shows no bar for it.
+    await page.progress(0.5)
+    expect(words('publish-stage')).toBe('')
+    expect(screen.queryByTestId('publish-encoded')).toBeNull()
+    await page.progress(null)
+
+    await press('publish-piece')
+    expect(words('publish-stage')).toBe('Writing the MP3')
+    expect(page.writeMp3).toHaveBeenCalledTimes(1)
+    // One publish at a time: the button waits.
+    expect(button('publish-piece').disabled).toBe(true)
+    expect(words('publish-piece-note')).toBe('A publish is running.')
+    // The bar is there once the page says how far the writing is.
+    expect(screen.queryByTestId('publish-encoded')).toBeNull()
+    await page.progress(0.4)
+    const encoded = screen.getByTestId('publish-encoded') as HTMLProgressElement
+    expect(encoded.tagName).toBe('PROGRESS')
+    expect(encoded.getAttribute('aria-label')).toBe('How much of the MP3 is written')
+    expect(encoded.max).toBe(1)
+    expect(encoded.value).toBeCloseTo(0.4)
+    await page.progress(0.9)
+    expect((screen.getByTestId('publish-encoded') as HTMLProgressElement).value).toBeCloseTo(0.9)
+    // Nothing is sent, and nothing is asked of the server, until the MP3 is there.
+    expect(screen.queryByTestId('publish-progress')).toBeNull()
+    expect(fake.announced).toHaveLength(0)
+    expect(undescribedControls(page.container)).toEqual([])
+
+    await page.progress(null)
+    await doing(() => finish(mp3(20 * MB)))
+    expect(words('publish-stage')).toBe('Sending 0 MB of 20 MB')
+    expect(screen.queryByTestId('publish-encoded')).toBeNull()
+    expect((screen.getByTestId('publish-progress') as HTMLProgressElement).max).toBe(20 * MB)
+    // The MP3 is kept with the export's files: it is the file this side shows from now on.
+    expect(words('publish-file')).toBe('ambient-town-2026-10-07-0636.mp36:01 · 20 MB')
+    expect(screen.queryByTestId('publish-source')).toBeNull()
+
+    fake.state.holding = false
+    await page.release()
+    await run()
+    expect(words('publish-stage')).toBe('Published')
+    expect(fake.announced.map((piece) => piece.byteSize)).toEqual([20 * MB])
+    expect(page.writeMp3).toHaveBeenCalledTimes(1)
+    expect(undescribedControls(page.container)).toEqual([])
+  })
+
+  it('says why the MP3 could not be written, and lets Publish be pressed again', async () => {
+    const fake = fakePublish()
+    const busy = 'An export is running. Publish when it is done.'
+    const page = await setup({
+      publish: fake,
+      exported: [wav(20 * MB)],
+      written: () => Promise.reject(new Error(busy)),
+    })
+    await press('publish-piece')
+    expect(words('publish-stage')).toBe('Failed')
+    expect(words('publish-error')).toBe(busy)
+    expect(fake.announced).toHaveLength(0)
+    expect(button('publish-piece').disabled).toBe(false)
+    // The export is the WAV it was: the next press writes the MP3.
+    expect(screen.getByTestId('publish-source')).toBeTruthy()
+    expect(undescribedControls(page.container)).toEqual([])
+  })
+
+  it('stops on an exported file that clips, says by how much, and sends the same file at Publish anyway', async () => {
     const fake = fakePublish()
     // A peak of 1.2 is 1.6 dB over full scale.
-    const page = await setup({ publish: fake, file: mp3(3 * MB, 1.2) })
+    const page = await setup({ publish: fake, exported: [mp3(3 * MB, 1.2)] })
     await press('publish-piece')
-    expect(words('publish-clipped')).toContain('clips by 1.6 dB')
+    expect(words('publish-stage')).toBe('Clips')
+    expect(words('publish-clipped')).toBe(
+      'ambient-town-2026-10-07-0636.mp3 clips by 1.6 dB. Export again with the master lower, or publish it as it is.',
+    )
+    expect(info('publish-anyway')).toMatch(/^Publishes the exported file as it is, clipping and all/)
+    expect(info('publish-anyway')).toMatch(/lower the master and export again/)
     expect(fake.announced).toHaveLength(0)
     expect(undescribedControls(page.container)).toEqual([])
 
     await press('publish-anyway')
-    expect(fake.announced).toHaveLength(1)
-    expect(page.renderPiece).toHaveBeenCalledTimes(1)
+    expect(fake.announced.map((piece) => piece.byteSize)).toEqual([3 * MB])
+    expect(page.writeMp3).not.toHaveBeenCalled()
     expect(words('publish-stage')).toBe('Published')
     expect(screen.queryByTestId('publish-clipped')).toBeNull()
     expect(screen.queryByTestId('publish-anyway')).toBeNull()
+  })
+
+  it('stops on an MP3 written from the WAV that clips, and sends that MP3 at Publish anyway without writing another', async () => {
+    const fake = fakePublish()
+    const page = await setup({ publish: fake, exported: [wav(20 * MB, 1.2)], written: mp3(3 * MB, 1.2) })
+    await press('publish-piece')
+    expect(page.writeMp3).toHaveBeenCalledTimes(1)
+    expect(words('publish-stage')).toBe('Clips')
+    // The written MP3 is one of the export's files now, and is named as the one that clips.
+    expect(words('publish-clipped')).toMatch(/^ambient-town-2026-10-07-0636\.mp3 clips by 1\.6 dB\./)
+    expect(fake.announced).toHaveLength(0)
+    expect(undescribedControls(page.container)).toEqual([])
+
+    await press('publish-anyway')
+    expect(page.writeMp3).toHaveBeenCalledTimes(1)
+    expect(fake.announced.map((piece) => piece.byteSize)).toEqual([3 * MB])
+    expect(words('publish-stage')).toBe('Published')
   })
 
   it('says why a publish stopped', async () => {
@@ -825,18 +978,18 @@ describe('publishing', () => {
 
 describe('one transfer at a time', () => {
   it('holds Publish back while an upload to SoundCloud runs, and says why', async () => {
-    const page = await setup({
-      soundcloud: CONNECTED,
-      file: () => new Promise<RenderedFile>(() => {}),
-    })
+    const fake = fakePublish()
+    const page = await setup({ soundcloud: CONNECTED, publish: fake })
     await press('soundcloud-upload')
-    expect(words('soundcloud-stage')).toBe('Rendering')
+    expect(words('soundcloud-stage')).toBe('Sending 0 of 3 MB')
 
     await press('destination-place')
     expect(button('publish-piece').disabled).toBe(true)
     expect(info('publish-piece')).toMatch(/upload is running/i)
     expect(words('publish-piece-note')).toMatch(/upload is running/i)
-    expect(page.renderPiece).toHaveBeenCalledTimes(1)
+    await press('publish-piece')
+    expect(fake.announced).toHaveLength(0)
+    expect(page.writeMp3).not.toHaveBeenCalled()
   })
 
   it('holds Upload back while a publish runs, and says why', async () => {
@@ -920,30 +1073,65 @@ describe('the published pieces', () => {
 })
 
 describe('the header note about a publish', () => {
-  it('reads the stage while the panel is shut, keeps the end, and goes when the panel is opened on the place', async () => {
+  it('reads the stage while the page is not on screen, keeps the end, and goes when the page is shown on the place', async () => {
     const fake = fakePublish()
     fake.state.holding = true
     const page = await setup({ publish: fake })
     await press('publish-piece')
-    // The panel says it while it is open.
+    // The page says it while it is on screen.
     expect(screen.queryByTestId('publish-note')).toBeNull()
 
-    await press('soundcloud')
-    expect(screen.queryByTestId('soundcloud-panel')).toBeNull()
+    await page.shut()
+    expect(screen.queryByTestId('publish-page')).toBeNull()
     const note = screen.getByTestId('publish-note')
     expect(note.getAttribute('role')).toBe('status')
     expect(note.textContent).toBe('Publish: sending 0 MB of 3 MB')
+    expect(note.getAttribute('title')).toBe('Publish: sending 0 MB of 3 MB')
+    // The way back is the Export cell and its Publish page: there is no cell of its own to send the person to.
+    expect(info('publish-note')).toBe(`Where the publish to ${PLACE.name} is. It carries on with the panel shut. ${OPENS}`)
+    expect(info('publish-note')).not.toMatch(/Upload|status bar/)
     expect(undescribedControls(page.container)).toEqual([])
 
     fake.state.holding = false
     await page.release()
     await run()
-    expect(words('publish-note')).toBe('Published: open Upload for the address')
+    expect(words('publish-note')).toBe('Published: the address is under Export, Publish')
+    expect(info('publish-note')).toBe(
+      `The piece is on ${PLACE.name}, for anyone to listen to. ${OPENS} Its address is there.`,
+    )
     expect(screen.getByTestId('publish-note').className).not.toContain('text-al-danger')
+    expect(undescribedControls(page.container)).toEqual([])
 
-    await press('soundcloud')
+    await page.show()
     expect(screen.queryByTestId('publish-note')).toBeNull()
     expect(words('publish-address')).toBe(addressOf(fake.announced[0].uid))
+  })
+
+  it('says the MP3 is being written, then that the file clips and where it is published anyway', async () => {
+    let finish: (file: RenderedFile) => void = () => {}
+    const page = await setup({
+      exported: [wav(20 * MB, 1.2)],
+      written: () => new Promise<RenderedFile>((resolve) => (finish = resolve)),
+    })
+    await press('publish-piece')
+    await page.shut()
+    expect(words('publish-note')).toBe('Publish: writing the MP3')
+    expect(info('publish-note')).toContain(OPENS)
+    expect(undescribedControls(page.container)).toEqual([])
+
+    // A peak of 1.2 is 1.6 dB over full scale.
+    await doing(() => finish(mp3(3 * MB, 1.2)))
+    const note = screen.getByTestId('publish-note')
+    expect(note.textContent).toBe('Clips by 1.6 dB: open Export, Publish to publish it anyway')
+    expect(info('publish-note')).toBe(
+      `The exported file is over full scale, so nothing was sent. ${OPENS} Publish it as it is from there, or lower the master and export again.`,
+    )
+    expect(note.className).not.toContain('text-al-danger')
+    expect(undescribedControls(page.container)).toEqual([])
+
+    await page.show()
+    expect(screen.queryByTestId('publish-note')).toBeNull()
+    expect(button('publish-anyway').disabled).toBe(false)
   })
 
   it('keeps why a publish failed, in the danger tone', async () => {
@@ -951,7 +1139,7 @@ describe('the header note about a publish', () => {
     fake.state.holding = true
     const page = await setup({ publish: fake })
     await press('publish-piece')
-    await press('soundcloud')
+    await page.shut()
     fake.state.holding = false
     fake.state.down = true
     await page.release()
@@ -959,11 +1147,13 @@ describe('the header note about a publish', () => {
     const note = screen.getByTestId('publish-note')
     expect(note.textContent).toContain('The server could not be reached.')
     expect(note.className).toContain('text-al-danger')
+    expect(info('publish-note')).toBe(`Why the publish to ${PLACE.name} stopped. ${OPENS} Try again from there.`)
+    expect(undescribedControls(page.container)).toEqual([])
   })
 })
 
 describe("Find's command for the place", () => {
-  it('opens the panel with the place chosen, whatever was chosen before', async () => {
+  it('shows the Publish page with the place chosen, whatever was chosen before', async () => {
     const page = await setup({ soundcloud: CONNECTED, remembered: 'soundcloud', open: false })
     const command = page.command('panel.publish')
     expect(command.title).toContain(PLACE.name)
@@ -971,18 +1161,18 @@ describe("Find's command for the place", () => {
     // It is one more command: no other has its id or its name.
     expect(new Set(page.commands.map((each) => each.id)).size).toBe(page.commands.length)
     expect(new Set(page.commands.map((each) => each.title)).size).toBe(page.commands.length)
-    expect(screen.queryByTestId('soundcloud-panel')).toBeNull()
+    expect(screen.queryByTestId('publish-page')).toBeNull()
 
     await doing(() => command.run())
-    expect(screen.getByTestId('soundcloud-panel').getAttribute('aria-label')).toBe(`Publish on ${PLACE.name}`)
+    expect(screen.getByTestId('publish-page')).toBeTruthy()
     expect(chosen('place')).toBe(true)
     expect(button('publish-piece').disabled).toBe(false)
 
-    // With the panel open on SoundCloud, it turns it to the place and leaves it open.
+    // With the page on SoundCloud, it turns it to the place and leaves it on screen.
     await press('destination-soundcloud')
     await doing(() => page.command('panel.publish').run())
     expect(chosen('place')).toBe(true)
-    expect(screen.getByTestId('soundcloud-panel')).toBeTruthy()
+    expect(screen.getByTestId('publish-page')).toBeTruthy()
   })
 })
 
@@ -1005,7 +1195,7 @@ describe('on the live page', () => {
     window.sessionStorage.clear()
   })
 
-  it('has the switch in its Upload panel, and the place behind the command in Find, in a build with no server', async () => {
+  it('has the switch on the Publish page of its Export panel, and the place behind the command in Find, in a build with no server', async () => {
     // SoundCloud was chosen on an earlier visit, in this browser.
     window.localStorage.setItem(DESTINATION_KEY, 'soundcloud')
     render(<Live samples={[]} />)
@@ -1013,18 +1203,26 @@ describe('on the live page', () => {
     // Find, opened with its key, and the command by its name.
     await act(async () => void fireEvent.keyDown(window, { key: 'k', ctrlKey: true }))
     const field = await waitFor(() => screen.getByTestId('command-palette-input'))
-    await act(async () => void fireEvent.change(field, { target: { value: `upload panel for ${PLACE.name}` } }))
+    await act(async () => void fireEvent.change(field, { target: { value: `show publish for ${PLACE.name}` } }))
     await act(async () => void fireEvent.keyDown(field, { key: 'Enter' }))
 
-    const panel = await waitFor(() => screen.getByTestId('soundcloud-panel'))
-    expect(panel.getAttribute('aria-label')).toBe(`Publish on ${PLACE.name}`)
+    // The Export panel opens, turned to its Publish page, and the page is turned to the place.
+    const panel = await waitFor(() => screen.getByTestId('export-panel'))
+    expect(panel.getAttribute('aria-label')).toBe('Export')
+    expect(screen.getByTestId('export-page-publish').getAttribute('aria-checked')).toBe('true')
     expect(chosen('place')).toBe(true)
+    // Nothing is exported on a page that was just opened, and the panel says so above the switch.
+    const first = screen.getByTestId('publish-export-first')
+    expect(
+      first.compareDocumentPosition(screen.getByTestId('destination-place')) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
     expect(words('publish-unavailable')).toBe(NO_SERVER)
     expect(screen.getByTestId('publish-site').getAttribute('href')).toBe(PLACE_ADDRESS)
 
     // The other side is one press away, as it was before the switch.
     await act(async () => void fireEvent.click(screen.getByTestId('destination-soundcloud')))
-    expect(screen.getByTestId('soundcloud-panel').getAttribute('aria-label')).toBe('Upload to SoundCloud')
+    expect(chosen('soundcloud')).toBe(true)
     expect(screen.getByTestId('soundcloud-unavailable')).toBeTruthy()
+    expect(screen.queryByTestId('publish-unavailable')).toBeNull()
   }, 60_000)
 })

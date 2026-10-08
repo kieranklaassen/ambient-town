@@ -30,7 +30,7 @@ export { ShareEndedNote, sessionFailure, useShareEndedPanel } from './share-ende
 
 /**
  * Email and password. Signing in keeps the page as it is: what is playing
- * carries on. The Upload panel asks with the same form.
+ * carries on. The Export panel's Publish page asks with the same form.
  */
 export function SignInForm({
   sessions,

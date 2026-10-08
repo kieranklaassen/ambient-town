@@ -15,6 +15,13 @@ export interface ExportFile {
   format: 'wav' | 'mp3'
   name: string
   blob: Blob
+  /**
+   * How far under the render this file was turned down, dB: an MP3 written
+   * afterwards from an export's WAV, where that stands closer to full scale
+   * than an MP3 is held (`mp3OfExport`). Left out of a file that is the
+   * render as it is.
+   */
+  heldDb?: number
 }
 
 /** A finished export: its files, and what was measured of the sound in them. */
@@ -55,7 +62,7 @@ export interface ExportResult {
 
 export const EXPORT_MIME = { wav: 'audio/wav', mp3: 'audio/mpeg' } as const
 
-/** One file of an export with what was measured of its sound: what Upload sends on. */
+/** One file of an export with what was measured of its sound: what is uploaded or published. */
 export interface RenderedFile {
   blob: Blob
   name: string
@@ -71,6 +78,15 @@ export function renderedFile(
   file: ExportFile,
 ): RenderedFile {
   return { blob: file.blob, name: file.name, durationSec: result.durationSec, peak: result.peak, wave: result.wave }
+}
+
+/** The file of one kind an export wrote, with what was measured of its sound; null when it wrote none of that kind. */
+export function exportedFile(
+  result: Pick<ExportResult, 'files' | 'durationSec' | 'peak' | 'wave'>,
+  format: 'wav' | 'mp3',
+): RenderedFile | null {
+  const file = result.files.find((each) => each.format === format)
+  return file ? renderedFile(result, file) : null
 }
 
 const pad = (value: number): string => String(value).padStart(2, '0')
@@ -146,15 +162,16 @@ export function overFullScaleDb(peak: number): number {
  * goes over is clipped by whatever plays the file. A piece held at that
  * decibel by the master's limiter is not told, and where the limiter's Auto
  * gain sets the file's level the export holds an MP3 there itself
- * (`ceilingDb` in export-job.ts).
+ * (`ceilingDb` in export-job.ts). Neither is an MP3 written afterwards from
+ * the export's WAV, which is turned down to that decibel as it is written.
  */
 export function levelWarning(
   result: Pick<ExportResult, 'peak' | 'truePeak' | 'files'>,
 ): string | null {
   const over = overFullScaleDb(result.peak)
   if (over > 0) return `Clips by ${over.toFixed(1)} dB: lower the master and export again.`
-  const lossy = result.files.some((file) => file.format === 'mp3')
-  if (lossy && overLossyCeiling(result.truePeak)) {
+  const mp3 = result.files.find((file) => file.format === 'mp3')
+  if (mp3 && overLossyCeiling(result.truePeak * 10 ** (-(mp3.heldDb ?? 0) / 20))) {
     return `Peaks reach ${formatDb(levelDb(result.truePeak))}: the MP3 may clip. Lower the master a little.`
   }
   return null

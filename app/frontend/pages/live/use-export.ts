@@ -4,14 +4,14 @@ import type { BounceNotes } from '@/audio/bounce-notes'
 import type { LiveEngine } from '@/audio/live-engine'
 import {
   exportDoneNote,
-  renderedFile,
+  exportedFile,
   saveBlob,
   type ExportNote,
   type ExportResult,
   type RenderedFile,
 } from './export-file'
-import { runExport, type ExportProgress } from './export-job'
-import { uploadFormat, type ExportSettings } from './export-settings'
+import { mp3OfExport, runExport, type ExportProgress } from './export-job'
+import type { ExportSettings } from './export-settings'
 import type { SampleFaults } from './sample-faults'
 
 interface UseExportOptions {
@@ -22,21 +22,31 @@ interface UseExportOptions {
   notes: () => BounceNotes
   /** A sound that could not be read is not on its way: the export leaves it silent and says so. */
   faults: SampleFaults
-  /** The render and the hand-over of a file to the browser; a test stands in for them. */
+  /** The render, the MP3 written from an exported WAV and the hand-over of a file to the browser; a test stands in for them. */
   run?: typeof runExport
+  mp3?: typeof mp3OfExport
   save?: typeof saveBlob
 }
+
+/** What `writeMp3` says when there is nothing it could write one from. */
+export const NO_EXPORT = 'Nothing is exported yet. Export the piece first.'
 
 /**
  * The page's export: one render at a time, how far it is, the files it left
  * and the line that says what it did. Export hands the files to the browser
- * as downloads and Upload sends one on: there is one way of rendering.
+ * as downloads, and what is uploaded or published is one of those files:
+ * there is one way of rendering, and nothing is sent that was not exported.
  */
 export interface PageExport {
   /** A render is under way, as the page last drew it. */
   exporting: boolean
   /** The same as it is this moment, for whoever asks before the page has drawn again (an agent's tool). */
   running: () => boolean
+  /**
+   * What runs is `writeMp3`, not an export: the one thing here that leaves
+   * the last export's files as they are, so they can still be sent on.
+   */
+  writingMp3: boolean
   /** How far the export that is running is, and when it began on `Date.now`'s clock. */
   progress: ExportProgress | null
   startedAt: number | null
@@ -50,13 +60,13 @@ export interface PageExport {
    */
   exportAudio: (settings?: ExportSettings) => Promise<void>
   /**
-   * What Upload sends when no exported file was picked for it: an export as
-   * the panel is set, kept in the panel and not saved. Where the panel says
-   * both, the WAV goes up: SoundCloud makes its own smaller copies. Asked
-   * for a `format`, the one file is that kind whatever the panel says: a
-   * piece is published as an MP3.
+   * The MP3 of the last export, for a place that takes nothing else: the
+   * one it wrote, or one written now from its WAV, which is the same sound.
+   * A new one is kept with the export's files and is not saved to the
+   * downloads. Throws what to tell the person when there is no export, or
+   * when one is running.
    */
-  renderForUpload: (format?: 'wav' | 'mp3') => Promise<RenderedFile>
+  writeMp3: () => Promise<RenderedFile>
   /**
    * Another piece takes the field: what was exported, and the line about it,
    * were the one's that leaves. So is an export still rendering: its files
@@ -71,6 +81,7 @@ export function useExport({
   notes,
   faults,
   run = runExport,
+  mp3 = mp3OfExport,
   save = saveBlob,
 }: UseExportOptions): PageExport {
   const [exporting, setExporting] = useState(false)
@@ -79,17 +90,26 @@ export function useExport({
   const runningRef = useRef(false)
   // Counts the pieces that have taken the field: a render knows by it whether its piece is still there.
   const pieceRef = useRef(0)
+  const [writingMp3, setWritingMp3] = useState(false)
   const [progress, setProgress] = useState<ExportProgress | null>(null)
   const [startedAt, setStartedAt] = useState<number | null>(null)
   const [result, setResult] = useState<ExportResult | null>(null)
+  // The same as it is this moment, for a call that comes before the page has drawn again.
+  const resultRef = useRef<ExportResult | null>(null)
   const [note, setNote] = useState<ExportNote | null>(null)
+
+  /** The one place the kept export changes: state, and the ref the calls read at once. */
+  function keep(next: ExportResult | null) {
+    resultRef.current = next
+    setResult(next)
+  }
 
   /**
    * Renders the piece as `settings` say and keeps the files in the export
    * panel, with what was measured of them. Null when the sound is off or an
    * export is already running. A render that ends after another piece has
    * taken the field is handed back all the same, and is not kept: the panel
-   * is that piece's, and Upload would send the files up under its title.
+   * is that piece's, and its files would go up under that piece's title.
    */
   async function produce(settings: ExportSettings): Promise<ExportResult | null> {
     const engine = engineRef.current
@@ -101,11 +121,7 @@ export function useExport({
     const piece = pieceRef.current
     try {
       const rendered = await run(engine, settings, notes(), setProgress, undefined, faults)
-      if (pieceRef.current === piece) {
-        setResult(rendered)
-        // Why the last export stopped was said of the files that were not written: these were (a render for an upload).
-        setNote((last) => (last?.kind === 'error' ? null : last))
-      }
+      if (pieceRef.current === piece) keep(rendered)
       return rendered
     } finally {
       runningRef.current = false
@@ -124,27 +140,49 @@ export function useExport({
       for (const file of rendered.files) save(file.blob, file.name)
       setNote(exportDoneNote(rendered.files, rendered))
     } catch (error) {
-      // The panel says of the last export only that it failed. A render for an
-      // upload that fails says so in the Upload panel, and what was exported stays.
-      setResult(null)
+      // The panel says of the last export only that it failed.
+      keep(null)
       setNote({ kind: 'error', text: error instanceof Error ? error.message : String(error) })
     }
   }
 
-  async function renderForUpload(format: 'wav' | 'mp3' = uploadFormat(panel.format)): Promise<RenderedFile> {
-    if (!engineRef.current) throw new Error('The sound is off: start it to render the piece.')
-    const rendered = await produce({ ...panel, format })
-    if (!rendered) throw new Error('An export is running. Upload when it is done.')
-    return renderedFile(rendered, rendered.files[0])
+  async function writeMp3(): Promise<RenderedFile> {
+    const exported = resultRef.current
+    if (!exported) throw new Error(NO_EXPORT)
+    // An export that is rendering is about to replace these files: nothing of them is handed on meanwhile.
+    if (runningRef.current) throw new Error('An export is running. Publish when it is done.')
+    const written = exportedFile(exported, 'mp3')
+    if (written) return written
+    runningRef.current = true
+    setExporting(true)
+    setWritingMp3(true)
+    setStartedAt(Date.now())
+    setProgress({ phase: 'encoding', fraction: 0, renderedSec: 0, totalSec: 0 })
+    const piece = pieceRef.current
+    try {
+      const file = await mp3(exported, (fraction) =>
+        setProgress({ phase: 'encoding', fraction, renderedSec: 0, totalSec: 0 }),
+      )
+      const withMp3 = { ...exported, files: [...exported.files, file] }
+      // The export is still the one in the panel: no other was made meanwhile, and the piece is the one it was of.
+      if (pieceRef.current === piece && resultRef.current === exported) keep(withMp3)
+      return exportedFile(withMp3, 'mp3')!
+    } finally {
+      runningRef.current = false
+      setExporting(false)
+      setWritingMp3(false)
+      setProgress(null)
+      setStartedAt(null)
+    }
   }
 
   function forget() {
     pieceRef.current += 1
     setNote(null)
-    setResult(null)
+    keep(null)
   }
 
   const running = () => runningRef.current
 
-  return { exporting, running, progress, startedAt, result, note, exportAudio, renderForUpload, forget }
+  return { exporting, running, writingMp3, progress, startedAt, result, note, exportAudio, writeMp3, forget }
 }
