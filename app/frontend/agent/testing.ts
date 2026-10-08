@@ -1145,6 +1145,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       if (publishing.kind !== 'playable' && page.lastExport === null) return PUBLISH_EXPORT_FIRST
       return null
     },
+    // No press is ever stopped for size here.
+    stopped: null,
     // As the hook does: a piece Rails no longer has was gone already, which is what was asked for.
     unpublish: async (uid) => {
       if (!server) throw new Error(publishNote())

@@ -213,6 +213,12 @@ export interface Publish {
    */
   needs: string | null
   /**
+   * What a press stopped at once the piece was put together, with nothing
+   * sent: what `needs` says, for as long as that file is still the piece.
+   * null otherwise, whatever `needs` says of a press that has not been made.
+   */
+  stopped: string | null
+  /**
    * Publishes the piece as the chosen kind, with the text and the cover as
    * they are at the call: the export's MP3, written first where the export
    * has none, or the piece's own file, put together first, or the two as one
@@ -836,6 +842,7 @@ export function usePublish({
     file: exported?.mp3 ?? null,
     willEncode: kind !== 'playable' && exported !== null && exported.mp3 === null,
     needs,
+    stopped: carried?.piece != null ? needs : null,
     publish,
     unpublish,
   }

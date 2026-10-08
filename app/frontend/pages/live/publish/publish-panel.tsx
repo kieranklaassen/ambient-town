@@ -604,7 +604,7 @@ export function PublishNote({ publish, panelOpen }: { publish: Publish; panelOpe
 
   // A piece too large to send with its own file stops with no stage of its own: the line under Publish
   // says why, and so does this one while nobody has looked.
-  const refused = unseen && stage.kind === 'idle' && publish.kind !== 'audio' ? publish.needs : null
+  const refused = unseen && stage.kind === 'idle' ? publish.stopped : null
   const note =
     panelOpen || !(running || unseen)
       ? null
