@@ -6,8 +6,8 @@
 #
 # Each kept file says where it is (a blob's `service_name`), so what was kept on the disk
 # before the settings were made stays there and is sent from there. Nothing is moved by
-# setting them, and taking them away again leaves what is in the bucket out of reach until
-# they are back.
+# setting them, and taking them away again, or any one of them, leaves what is in the
+# bucket out of reach until all four are back.
 #
 # Covers and a published piece's file are not an account's own audio and stay on the disk.
 module ObjectStore
@@ -84,8 +84,9 @@ module ObjectStore
     end
 
     # Whether a kept file's own service can be asked for it at all. A file that went to the
-    # store is the store's whatever the settings say today: with them taken away again, or
-    # changed to what no service can be built from, there is nothing to ask.
+    # store is the store's whatever the settings say today: with them taken away again, only
+    # some of them left, or changed to what no service can be built from, the store has no
+    # entry in config/storage.yml and there is nothing to ask.
     def reaches?(attached)
       attached.service.present?
     rescue StandardError, LoadError

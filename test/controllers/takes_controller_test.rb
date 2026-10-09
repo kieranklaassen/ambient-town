@@ -212,10 +212,10 @@ class TakesControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "a take that went to the store is out of reach, and says so, once the store's settings are gone" do
+  test "a take that went to the store is out of reach, and says so, while the store's settings are not all there" do
     sign_in_as(@user)
     with_an_object_store { post takes_path, params: { uid: UID, audio: wav } }
-    # As the row stands on a server whose store is R2, started again without its settings.
+    # As the row stands on a server whose store is R2, started again with only some of its settings, or none.
     @user.takes.sole.audio.blob.update_column :service_name, "r2"
 
     get take_path(UID)

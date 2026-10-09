@@ -367,10 +367,31 @@ a commit or a note.
 only some of the four set, or an endpoint that is not an address like the
 one above, it keeps to its disk and says which is missing in its log, in a
 line that begins `Object store:`; `object_store:check` says the same and
-exits with an error. A bucket that cannot be reached while the server runs
-costs nothing that is on the volume: a file in the bucket is answered 503
-("The server could not reach where your audio is kept") until it can, and an
+exits with an error. The store is built from all four or not at all: with
+any of them missing nothing is asked of the bucket, under the key or any
+other (the S3 library, built without a key, would look for one of its own in
+`AWS_ACCESS_KEY_ID`, `~/.aws` and the machine's metadata address, so it is
+not built). A file that is in the bucket is then answered 503 ("The server
+could not reach where your audio is kept") until all four are back. The
+likely way into that state is a deploy from a shell the two secrets were
+not given to: `.kamal/secrets` hands them on empty, and the server starts
+with the address and the bucket's name alone.
+
+That is the server. The deploy itself stops in one case: `R2_BUCKET` set in
+`.kamal/deploy.env` and no `R2_ENDPOINT` line there at all. `config/deploy.yml`
+reads the address whenever the bucket is named, and Kamal ends with
+`KeyError` (`key not found: "R2_ENDPOINT"`) before anything is built. With
+the line there and nothing after its `=`, the deploy goes through and the
+server says `R2_ENDPOINT` is not set.
+
+A bucket that cannot be reached while the server runs costs nothing that is
+on the volume: a file in the bucket is answered 503 until it can, and an
 upload is answered 507 and can be sent again.
+
+The line that says where audio goes ("Audio that accounts keep goes to
+...", or the one that begins `Object store:`) is written whenever the app
+loads, so it is also the first line of what `bin/kamal app exec` prints for
+a `bin/rails` task: `db:version`, `db:rollback:primary`, a runner.
 
 **What it costs the server.** A file goes to the bucket through the server,
 which holds one slice of it at a time. Measured against a stand-in for the
@@ -385,7 +406,11 @@ the volume is sent by Thruster and holds none.
 **Take the settings away** (empty `R2_BUCKET` in `.kamal/deploy.env`, then
 deploy): audio kept from then on goes to the volume again. What went to the
 bucket meanwhile stays there, and is answered 503 until the settings are
-back; nothing is deleted on either side.
+back; the deploy deletes nothing on either side. One thing to leave alone
+until they are back, as under an older build below: deleting a sound, a
+take or an export whose file is in the bucket. It goes from the account,
+and its object stays in the bucket with nothing left that names it, since
+the job that removes the file has no store to ask.
 
 **By code alone: `bin/kamal rollback <VERSION>`** to a build from before
 this. That build knows no bucket: a file that was kept in the bucket is

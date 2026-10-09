@@ -367,6 +367,17 @@ class ExportsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "an export that went to the store is out of reach, and says so, while the store's settings are not all there" do
+    export = with_an_object_store { keep }
+    # As the row stands on a server whose store is R2, started again with only some of its settings, or none.
+    export.audio.blob.update_column :service_name, "r2"
+
+    get audio_export_path(UID)
+
+    assert_response :service_unavailable
+    assert_equal ObjectStore::UNREACHABLE, response.parsed_body["error"]
+  end
+
   test "an export deleted from the account is removed from the store" do
     export = with_an_object_store { keep }
     service, key = export.audio.service, export.audio.key

@@ -274,6 +274,17 @@ class LibrarySoundsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "a sound that went to the store is out of reach, and says so, while the store's settings are not all there" do
+    sample = with_an_object_store { add("Far") }
+    # As the row stands on a server whose store is R2, started again with only some of its settings, or none.
+    sample.audio_file.blob.update_column :service_name, "r2"
+
+    get audio_library_sound_path(sample)
+
+    assert_response :service_unavailable
+    assert_equal ObjectStore::UNREACHABLE, response.parsed_body["error"]
+  end
+
   test "a sound deleted from the library is removed from the store" do
     sample = with_an_object_store { add("Far") }
     service, key = sample.audio_file.service, sample.audio_file.key
