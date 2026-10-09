@@ -517,7 +517,8 @@ describe('bounce', () => {
     const [rendered] = offline
     expect(rendered.filters).toHaveLength(1)
     expect(rendered.filters[0].frequency.value).toBe(400)
-    expect(rendered.filters[0].Q.value).toBe(2)
+    // A low-pass's node reads its Q in decibels: the device's 2 is 6 dB over the passband.
+    expect(rendered.filters[0].Q.value).toBeCloseTo(20 * Math.log10(2), 9)
     // Set outright when the device is made, so nothing glides in at the start.
     expect(rendered.filters[0].frequency.events).toEqual([])
     // The bypassed delay is not rebuilt.
