@@ -36,13 +36,17 @@ class PublishedPiece < ApplicationRecord
   SentFile = Data.define(:path, :size, :received, :counter, :mp3) do
     alias_method :mp3?, :mp3
   end
-  # What makes a piece whole once a file's count is `:received`: that is all of that file,
-  # and the other file is all there. The database reads the other file's count as it
-  # stands when it writes this one, so of two last slices, one of each file, the later
-  # one finds the piece whole whichever it is.
-  WHOLE_ONCE = {
-    bytes_received: ":received = byte_size AND audio_bytes_received = COALESCE(audio_byte_size, 0)",
-    audio_bytes_received: ":received = audio_byte_size AND bytes_received = byte_size"
+  # What counting a slice writes, for each of the two counts: the count itself and, in the
+  # same update, the time of publishing where that makes the piece whole. A piece is whole
+  # once a file's count is `:received` when that is all of that file and the other file is
+  # all there. The database reads the other file's count as it stands when it writes this
+  # one, so of two last slices, one of each file, the later one finds the piece whole
+  # whichever it is. Each is written out whole, with no column's name put into it.
+  COUNTED = {
+    bytes_received: "bytes_received = :received, updated_at = :now, published_at = CASE WHEN " \
+      ":received = byte_size AND audio_bytes_received = COALESCE(audio_byte_size, 0) THEN :now END",
+    audio_bytes_received: "audio_bytes_received = :received, updated_at = :now, published_at = CASE WHEN " \
+      ":received = audio_byte_size AND bytes_received = byte_size THEN :now END"
   }.freeze
   # An MP3 at 320 kbps, which is what the page sends: how long an audio piece of the largest
   # size is. A playable piece's size says nothing of its length.
@@ -323,10 +327,8 @@ class PublishedPiece < ApplicationRecord
     # files as it went and the slice may have made one anew: that goes too, and the piece is
     # answered as gone.
     def count_received(file, received, on_top_of:)
-      counted = self.class.receiving.where(id: id, file.counter => on_top_of).update_all([
-        "#{file.counter} = :received, updated_at = :now, published_at = CASE WHEN #{WHOLE_ONCE.fetch(file.counter)} THEN :now END",
-        { received: received, now: Time.current }
-      ]) == 1
+      counted = self.class.receiving.where(id: id, file.counter => on_top_of)
+        .update_all([ COUNTED.fetch(file.counter), { received: received, now: Time.current } ]) == 1
 
       reload
       counted
