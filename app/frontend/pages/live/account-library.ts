@@ -155,6 +155,9 @@ export function useAccountLibrary({ served, server, signedIn, hosted }: Options)
   // The desktop app is served no list: it asks once someone is signed in. Signed out, there is none to show.
   // A page of the site was served the list for who was signed in then: it asks only when that changes.
   const listedFor = useRef<boolean | null>(hosted ? signedIn : null)
+  // The served list as it was at the last sign-out here: it was whoever signed out's, so the next to sign in is
+  // shown none of it. A page served again has another list, which is for whoever the server then knew.
+  const [left, setLeft] = useState<SampleItem[] | null>(null)
   useEffect(() => {
     if (hosted && listedFor.current === signedIn) return
     listedFor.current = signedIn
@@ -163,8 +166,9 @@ export function useAccountLibrary({ served, server, signedIn, hosted }: Options)
       asked.current += 1
       changed.current = asked.current
       setListed(null)
+      setLeft(served)
     }
-  }, [hosted, signedIn, refresh])
+  }, [hosted, signedIn, refresh, served])
 
   const change = useCallback(
     async (ask: (server: LibraryServer) => Promise<SampleItem[]>) => {
@@ -193,7 +197,7 @@ export function useAccountLibrary({ served, server, signedIn, hosted }: Options)
   const add = useCallback((name: string, file: File) => change((library) => library.add(name, file)), [change])
   const remove = useCallback((id: number) => change((library) => library.remove(id)), [change])
 
-  const samples = listed && listed.over === served ? listed.samples : signedIn ? served : NONE
+  const samples = listed && listed.over === served ? listed.samples : signedIn && served !== left ? served : NONE
   return {
     samples,
     state: server === null ? 'no-server' : signedIn ? 'ready' : 'signed-out',

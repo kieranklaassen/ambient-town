@@ -226,4 +226,65 @@ describe('useAccountLibrary', () => {
     await waitFor(() => expect(result.current.samples).toEqual([]))
     expect(server.list).not.toHaveBeenCalled()
   })
+
+  it('shows the next to sign in nothing of the list the page was served for whoever signed out of it', async () => {
+    const { server } = library([BELL])
+    const read = deferred<SampleItem[]>()
+    server.list.mockReturnValueOnce(read.promise)
+    // Served for whoever was signed in when the page loaded.
+    const served = [RAIN]
+    const { result, rerender } = renderHook(({ signedIn }) => useAccountLibrary({ served, server, signedIn, hosted: true }), {
+      initialProps: { signedIn: true },
+    })
+    rerender({ signedIn: false })
+    // The page was not served again after the sign-out (the request was lost), and someone else signs in on it.
+    rerender({ signedIn: true })
+    expect(result.current.samples).toEqual([])
+    expect(result.current.state).toBe('ready')
+
+    await act(async () => {
+      read.resolve([BELL])
+      await read.promise
+    })
+    expect(result.current.samples).toEqual([BELL])
+  })
+
+  it('still shows them nothing of it when their own list cannot be read', async () => {
+    const { server } = library([BELL])
+    server.list.mockRejectedValueOnce(new ServerError('The server could not be reached.', 0))
+    const served = [RAIN]
+    const { result, rerender } = renderHook(({ signedIn }) => useAccountLibrary({ served, server, signedIn, hosted: true }), {
+      initialProps: { signedIn: true },
+    })
+    rerender({ signedIn: false })
+    rerender({ signedIn: true })
+    await waitFor(() => expect(server.list).toHaveBeenCalledOnce())
+    expect(result.current.samples).toEqual([])
+  })
+
+  it('shows the list a page is served after a sign-out, whichever of the list and the sign-in it hears of first', async () => {
+    const { server } = library([BELL])
+    const read = deferred<SampleItem[]>()
+    server.list.mockReturnValue(read.promise)
+    const first = [RAIN]
+    const { result, rerender } = renderHook(({ served, signedIn }) => useAccountLibrary({ served, server, signedIn, hosted: true }), {
+      initialProps: { served: first, signedIn: true },
+    })
+    const empty: SampleItem[] = []
+    rerender({ served: first, signedIn: false })
+    expect(result.current.samples).toEqual([])
+
+    // Served again signed out, then a sign-in: the served list is the newer word, and it is empty.
+    rerender({ served: empty, signedIn: false })
+    rerender({ served: empty, signedIn: true })
+    expect(result.current.samples).toEqual([])
+
+    // Signed out again, and the server signs its owner straight back in: the list comes with the page, before the sign-in is known here.
+    rerender({ served: empty, signedIn: false })
+    const again = [BELL]
+    rerender({ served: again, signedIn: false })
+    expect(result.current.samples).toEqual([])
+    rerender({ served: again, signedIn: true })
+    expect(result.current.samples).toEqual([BELL])
+  })
 })
