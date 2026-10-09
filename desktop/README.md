@@ -303,15 +303,16 @@ shared with, and **End** ends one share. `docs/sharing.md` has who may do
 what, and what was and was not checked.
 
 **Publishing.** The Export panel's **Publish** page works here as on the
-site, through the account: a piece is published to the Square as audio or as
-playable, listed and deleted, and the exported file is uploaded to
+site, through the account: a piece is published to the Square as audio, as
+playable or as both, listed and deleted, and the exported file is uploaded to
 SoundCloud. Signed out, the page has the sign-in form. A piece's address, the
 Square and a track's link open in your browser. One thing is the site's:
 connecting a SoundCloud account is done there in a browser, the app says so
 with a link, and it shows the account when its window comes back to the
 front. A piece that plays a plug-in is exported through it here, so its audio
 is published as it sounds; published as playable it plays without the
-plug-in. `docs/publishing.md` and `docs/soundcloud.md` have the rest.
+plug-in, and published as both its recording has the plug-in and its live
+playing has not. `docs/publishing.md` and `docs/soundcloud.md` have the rest.
 
 **Your name** in Settings is the name other people see in place of your
 address. For the account that owns the site, **Invitations** there makes an

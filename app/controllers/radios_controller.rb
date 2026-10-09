@@ -1,10 +1,10 @@
-# The radio: a page that plays every audio piece published on the public place, one into the
-# next, without end, and the list of those pieces. The page draws the order and fades one piece
-# into the next. The server hands over the page and the list and nothing else: the audio and
-# the covers are fetched where the public place keeps them (PublicPiecesController). All of
-# it stands in front of early access and asks for nothing, as that place does. Unlike it,
-# the page is not rendered on the server: it is a canvas and a sound, and there is nothing
-# to read before its script arrives.
+# The radio: a page that plays every audio piece published on the public place, and the audio
+# beside every playable piece that has it, one into the next, without end, and the list of
+# those pieces. The page draws the order and fades one piece into the next. The server hands
+# over the page and the list and nothing else: the audio and the covers are fetched where the
+# public place keeps them (PublicPiecesController). All of it stands in front of early access
+# and asks for nothing, as that place does. Unlike it, the page is not rendered on the server:
+# it is a canvas and a sound, and there is nothing to read before its script arrives.
 class RadiosController < InertiaController
   TITLE = "Ambient Town Radio"
   # The sentence begins with the public place's name, which is written there as a title is.
@@ -71,13 +71,14 @@ class RadiosController < InertiaController
       RadioAddress.matches?(request) ? RadioAddress.site(request) : ""
     end
 
-    # What the radio plays: the published audio pieces, newest first, and of each only what
-    # the page says while it plays, with where its page, its audio and its covers are. A
-    # playable piece has no audio to fetch, and is left off: it is played by its own page. Of
-    # a cover the list says only whether there is one, so its attachment is read and its
-    # file's record is not.
+    # What the radio plays: the published pieces there is audio of, newest first, and of each
+    # only what the page says while it plays, with where its page, its audio and its covers
+    # are. A playable piece published with audio beside it is among them, and the radio plays
+    # that audio. One with none has no audio to fetch, and is left off: it is played by its
+    # own page. Of a cover the list says only whether there is one, so its attachment is read
+    # and its file's record is not.
     def on_air
-      audio = PublishedPiece.published.where(kind: "audio").newest_first
+      audio = PublishedPiece.published.with_audio.newest_first
       audio.includes(:user, :cover_attachment, :cover_small_attachment).limit(PIECE_LIMIT).map do |piece|
         piece.public_summary.slice(:slug, :title, :by, :durationSec).merge(
           path: site + public_piece_path(piece.slug), audio: public_piece_audio_path(piece.slug),

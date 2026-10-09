@@ -3457,12 +3457,12 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // Which of its two destinations that page is turned to: SoundCloud, or the site's public place.
   const [uploadTo, chooseUploadTo] = useDestination(browserStorage(), soundcloud.connection !== null)
   // A playable piece is the piece itself, as a save to a file writes it: put together at the press, from
-  // the piece as it then stands. Which piece is on the field and its edit mark say whether a file put
-  // together earlier is still the piece: the marks start over with every piece, so neither says it alone.
+  // the piece as it then stands. Which piece is on the field and its change mark say whether a file put
+  // together earlier is still the piece: the mark moves with every change, aging and length included.
   const packPieceRef = useRef(saved.pieceFile)
   packPieceRef.current = saved.pieceFile
   const pieceOnField = arrangement.piece
-  const pieceMark = arrangement.editMark
+  const pieceMark = arrangement.changeMark
   const playablePiece = useMemo(
     () => ({
       field: pieceOnField,

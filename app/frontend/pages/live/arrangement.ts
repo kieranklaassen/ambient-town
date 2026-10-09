@@ -1139,6 +1139,9 @@ export class Arrangement {
   private madeAgain = false
   // Tempo changes since this arrangement was put here; see `editMark`.
   private tempoEdits = 0
+  // The score `changeMark` last named, and the number it gave it.
+  private markedScore: Score | null = null
+  private scoreMarks = 0
   /**
    * The piece as it was when the open gesture first changed its length. Every
    * length the gesture tries is cut from this, so a handle dragged in and back
@@ -2253,6 +2256,21 @@ export class Arrangement {
     return (
       (this.document.history.peekUndo()?.lastSeq ?? 0) + this.tempoEdits / TEMPO_EDITS_PER_SEQ
     )
+  }
+
+  /**
+   * Names the score as it stands: another number for any change to it, an
+   * edit or what the app does by itself (strokes that age, a decoded length),
+   * and the same one while nothing has changed. Unlike `editMark` it never
+   * comes back to an earlier number.
+   */
+  get changeMark(): number {
+    const score = this.document.score
+    if (score !== this.markedScore) {
+      this.markedScore = score
+      this.scoreMarks += 1
+    }
+    return this.scoreMarks
   }
 
   // Internals -------------------------------------------------------------------

@@ -28,7 +28,7 @@ import type {
   PublishedList,
   PublishedPiece,
 } from '@/pages/live/publish/server'
-import { usePublish, type PlayableSource, type PublishSource } from '@/pages/live/publish/use-publish'
+import { usePublish, type PlayableSource, type PublishKind, type PublishSource } from '@/pages/live/publish/use-publish'
 import { ServerError, type Account } from '@/pages/live/saved-sessions'
 import type { CoverPalette, CoverPiece } from '@/pages/live/soundcloud/cover-art'
 import type { SoundcloudServer, SoundcloudStatus } from '@/pages/live/soundcloud/server'
@@ -154,6 +154,8 @@ function earlier(number: number): PublishedPiece {
     durationSec: 250,
     byteSize: 10 * MB,
     bytesReceived: 10 * MB,
+    audioByteSize: null,
+    audioBytesReceived: 0,
     publishedAt: '2026-10-01T08:00:00Z',
     publishedOn: '1 October 2026',
     address: addressOf(uid),
@@ -185,9 +187,13 @@ function fakePublish({ published = 0, name = 'Ada' as string | null } = {}) {
     if (state.down) throw new ServerError('The server could not be reached.', 0)
   }
   const publishedPieces = (): PublishedPiece[] => newestFirst.map((uid) => ({ ...rows.get(uid)! }))
+  // A piece with audio beside it is the two files together.
   const used = (): PublishUsed => {
     const pieces = publishedPieces()
-    return { pieces: pieces.length, bytes: pieces.reduce((sum, each) => sum + each.byteSize, 0) }
+    return {
+      pieces: pieces.length,
+      bytes: pieces.reduce((sum, each) => sum + each.byteSize + (each.audioByteSize ?? 0), 0),
+    }
   }
   const list = (): PublishedList => ({
     pieces: publishedPieces(),
@@ -215,19 +221,24 @@ function fakePublish({ published = 0, name = 'Ada' as string | null } = {}) {
         durationSec: piece.durationSec,
         byteSize: piece.byteSize,
         bytesReceived: 0,
+        audioByteSize: piece.audioByteSize,
+        audioBytesReceived: 0,
         publishedAt: null,
         publishedOn: null,
         address: addressOf(piece.uid),
       })
       return { ...rows.get(piece.uid)! }
     },
-    async sendSlice(uid, _offset, bytes) {
+    async sendSlice(uid, _offset, bytes, of = 'audio') {
       if (state.holding) await new Promise<void>((resolve) => waiting.push(resolve))
       reach()
       const piece = rows.get(uid)
       if (!piece) throw new ServerError('That piece is no longer being received.', 404)
-      piece.bytesReceived += bytes.size
-      if (piece.bytesReceived === piece.byteSize) {
+      // The audio's address takes the audio beside a playable piece, and the one file of any other piece.
+      if (of === 'audio' && piece.audioByteSize !== null) piece.audioBytesReceived += bytes.size
+      else piece.bytesReceived += bytes.size
+      // The byte that leaves nothing of the piece to come publishes it, whichever file it is of.
+      if (piece.bytesReceived === piece.byteSize && piece.audioBytesReceived === (piece.audioByteSize ?? 0)) {
         Object.assign(piece, { status: 'published', publishedAt: '2026-10-07T06:40:00Z', publishedOn: '7 October 2026' })
         newestFirst = [uid, ...newestFirst]
       }
@@ -351,7 +362,7 @@ interface Setup {
   exported?: RenderedFile[] | null
   /** What writing the MP3 from the exported WAV gives; a function is asked each time. */
   written?: RenderedFile | (() => Promise<RenderedFile>)
-  /** How large the piece's own file is, put together for a playable publish. */
+  /** How large the piece's own file is, put together for a publish as playable or as both. */
   pieceBytes?: number
   /** Putting the piece together, where a test holds it or has it fail; asked each time. */
   packs?: () => Promise<Uint8Array>
@@ -398,9 +409,9 @@ async function setup({
   } = { commands: [], show: nothing, exports: nothing, keep: nothing, progress: nothing, name: nothing, edit: nothing }
   // The page's putting the piece together as its file, for a playable publish: the piece as it stands when asked.
   const marked = { current: 1 }
-  const pack = vi.fn(async (): Promise<{ bytes: Uint8Array; field: number; mark: number }> => {
+  const pack = vi.fn(async (): Promise<{ bytes: Uint8Array; field: number; mark: number; passSec: number }> => {
     const mark = marked.current
-    return { bytes: packs ? await packs() : new Uint8Array(pieceBytes), field: 0, mark }
+    return { bytes: packs ? await packs() : new Uint8Array(pieceBytes), field: 0, mark, passSec: PASS_SEC }
   })
   // The page's own writing of an MP3 from the exported WAV: the MP3 is kept with the export's files.
   const writeMp3 = vi.fn(async (): Promise<RenderedFile> => {
@@ -1049,20 +1060,26 @@ describe('publishing', () => {
 })
 
 describe('a playable piece', () => {
-  const kind = (which: 'audio' | 'playable') => screen.getByTestId(`publish-kind-${which}`) as HTMLButtonElement
-  const isChosen = (which: 'audio' | 'playable') => kind(which).getAttribute('aria-checked') === 'true'
+  const kind = (which: PublishKind) => screen.getByTestId(`publish-kind-${which}`) as HTMLButtonElement
+  const isChosen = (which: PublishKind) => kind(which).getAttribute('aria-checked') === 'true'
   const AS_IT_STANDS =
     'The piece as it stands is published, not a recording: its strokes, sounds and scenes, with its recordings and audio files. Whoever opens it plays it live. Nothing is exported for it.'
 
-  it('has Audio and Playable over what a press sends, Audio at first, each saying what it publishes', async () => {
+  it('has Audio, Playable and Both over what a press sends, Audio at first, each saying what it publishes', async () => {
     const page = await setup()
     const group = kind('audio').parentElement!
     expect(group.getAttribute('role')).toBe('radiogroup')
     expect(group.getAttribute('aria-label')).toBe('What is published')
-    expect([...group.children].map((each) => each.textContent)).toEqual(['Audio', 'Playable'])
-    expect(kind('audio').getAttribute('role')).toBe('radio')
+    expect([...group.children].map((each) => each.textContent)).toEqual(['Audio', 'Playable', 'Both'])
+    expect([...group.children].map((each) => each.getAttribute('data-testid'))).toEqual([
+      'publish-kind-audio',
+      'publish-kind-playable',
+      'publish-kind-both',
+    ])
+    for (const which of ['audio', 'playable', 'both'] as const) expect(kind(which).getAttribute('role'), which).toBe('radio')
     expect(isChosen('audio')).toBe(true)
     expect(isChosen('playable')).toBe(false)
+    expect(isChosen('both')).toBe(false)
     expect(info('publish-kind-audio')).toBe(
       'Publishes a recording: the exported MP3, which sounds the same every time it is played. Chosen now.',
     )
@@ -1070,6 +1087,12 @@ describe('a playable piece', () => {
     expect(info('publish-kind-playable')).toMatch(/It needs no export/)
     expect(info('publish-kind-playable')).toMatch(/gives the piece away whole/)
     expect(info('publish-kind-playable')).not.toMatch(/Chosen now/)
+    expect(info('publish-kind-both')).toBe(
+      `Publishes one piece that is both: the piece itself, played live on its page, with the exported MP3 beside it for whoever would rather listen. ${PLACE.name}’s list and the radio play the recording. It needs the export, as Audio does, and gives the piece away whole, as Playable does.`,
+    )
+    expect(kind('both').getAttribute('data-lm-info-title')).toBe('Both')
+    // Nothing is said of Both until it is chosen: the exported file stands as it does for audio.
+    expect(screen.queryByTestId('publish-both')).toBeNull()
     // The choice stands over the file it is a choice about.
     expect(
       group.compareDocumentPosition(screen.getByTestId('publish-file')) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -1282,6 +1305,410 @@ describe('a playable piece', () => {
     await run()
     expect(words('publish-stage')).toBe('Published')
     expect(fake.announced[0].kind).toBe('audio')
+  })
+})
+
+describe('a piece published as both', () => {
+  const kind = (which: PublishKind) => screen.getByTestId(`publish-kind-${which}`) as HTMLButtonElement
+  const isChosen = (which: PublishKind) => kind(which).getAttribute('aria-checked') === 'true'
+  const before = (first: HTMLElement, second: HTMLElement): boolean =>
+    Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING)
+  const ONE_PIECE =
+    'One piece is published that is both: the piece as it stands, with its recordings and audio files, for whoever opens it to play live, and the exported file beside it to listen to.'
+  const ANYONE_BOTH = 'Anyone can play this or listen to it, and save the recording and the piece itself, with its recordings.'
+  /** What the limits say of a piece that is too large as the two files together. */
+  const tooLarge = (megabytes: number): string =>
+    `As both this is ${megabytes} MB, the piece with the audio of its recordings and sounds and the exported MP3 beside it, and a piece on ${PLACE.name} is 60 MB at most. Publish it as audio, or take recordings out of the piece.`
+
+  it('says that the two go as one piece, over the exported file, and that anyone can play it or listen to it and save both', async () => {
+    const page = await setup()
+    await press('publish-kind-both')
+    expect(isChosen('both')).toBe(true)
+    expect(isChosen('audio')).toBe(false)
+    expect(isChosen('playable')).toBe(false)
+    expect(info('publish-kind-both')).toMatch(/Chosen now\.$/)
+    expect(info('publish-kind-audio')).not.toMatch(/Chosen now/)
+
+    // The line that says what both is stands over the exported file, which is shown as it is for audio.
+    expect(words('publish-both')).toBe(ONE_PIECE)
+    const file = screen.getByTestId('publish-file')
+    expect(file.textContent).toBe('ambient-town-2026-10-07-0636.mp36:01 · 3 MB')
+    expect(before(kind('both').parentElement!, screen.getByTestId('publish-both'))).toBe(true)
+    expect(before(screen.getByTestId('publish-both'), file)).toBe(true)
+    expect(before(file, screen.getByTestId('publish-piece'))).toBe(true)
+    expect(screen.queryByTestId('publish-source')).toBeNull()
+
+    expect(words('publish-as')).toBe(`${ANYONE_BOTH} It is shown as by Ada.`)
+    expect(before(screen.getByTestId('publish-as'), screen.getByTestId('publish-piece'))).toBe(true)
+    expect(button('publish-piece').disabled).toBe(false)
+    expect(screen.queryByTestId('publish-piece-note')).toBeNull()
+    expect(info('publish-piece')).toBe(
+      `Puts the piece itself on ${PLACE.name}, as it stands at this press, with ambient-town-2026-10-07-0636.mp3 beside it and the cover and the text above. Anyone can play it there or listen to it, and save both. Delete, in the list under it, removes it again.`,
+    )
+    expect(undescribedControls(page.container)).toEqual([])
+    // Nothing is put together or written until Publish is pressed.
+    expect(page.pack).not.toHaveBeenCalled()
+    expect(page.writeMp3).not.toHaveBeenCalled()
+
+    // Playable has its own line and no file, and audio the file alone.
+    await press('publish-kind-playable')
+    expect(screen.queryByTestId('publish-both')).toBeNull()
+    expect(screen.queryByTestId('publish-file')).toBeNull()
+    await press('publish-kind-audio')
+    expect(screen.queryByTestId('publish-both')).toBeNull()
+    expect(screen.getByTestId('publish-file')).toBeTruthy()
+    expect(words('publish-as')).toBe('Anyone can listen to this and save the file. It is shown as by Ada.')
+  })
+
+  it('says under whose name it is shown only once the account has one, as the other two do', async () => {
+    const page = await setup({ publish: fakePublish({ name: null }) })
+    await press('publish-kind-both')
+    expect(button('publish-piece').disabled).toBe(true)
+    expect(words('publish-as')).toContain('Settings, Account')
+    expect(words('publish-as')).not.toContain('Anyone can')
+
+    await page.name('Ada')
+    expect(button('publish-piece').disabled).toBe(false)
+    expect(words('publish-as')).toBe(`${ANYONE_BOTH} It is shown as by Ada.`)
+  })
+
+  it('waits for the export as audio does: Publish is held back until the piece is exported, and says to export it first', async () => {
+    const fake = fakePublish()
+    const page = await setup({ publish: fake, exported: null })
+    await press('publish-kind-both')
+    expect(button('publish-piece').disabled).toBe(true)
+    expect(words('publish-piece-note')).toBe('Export the piece first.')
+    expect(info('publish-piece')).toBe(
+      'Nothing is exported yet, so there is no file to publish. Export the piece first, under Export in this panel: what is published is the exported file, as it was set and heard there.',
+    )
+    // The line says what both is. There is no file to show under it, and no WAV to write an MP3 from.
+    expect(words('publish-both')).toBe(ONE_PIECE)
+    expect(screen.queryByTestId('publish-file')).toBeNull()
+    expect(screen.queryByTestId('publish-source')).toBeNull()
+    expect(words('publish-stage')).toBe('')
+    expect(undescribedControls(page.container)).toEqual([])
+
+    await press('publish-piece')
+    expect(fake.announced).toHaveLength(0)
+    expect(page.pack).not.toHaveBeenCalled()
+    expect(page.writeMp3).not.toHaveBeenCalled()
+
+    // Playable alone waits for no export, and both does.
+    await press('publish-kind-playable')
+    expect(button('publish-piece').disabled).toBe(false)
+    await press('publish-kind-both')
+    expect(button('publish-piece').disabled).toBe(true)
+
+    // The piece is exported: Publish can be pressed, and says what goes beside the piece.
+    await page.exports([mp3(5 * MB)])
+    expect(button('publish-piece').disabled).toBe(false)
+    expect(screen.queryByTestId('publish-piece-note')).toBeNull()
+    expect(words('publish-file')).toBe('ambient-town-2026-10-07-0636.mp36:01 · 5 MB')
+    expect(info('publish-piece')).toMatch(/with ambient-town-2026-10-07-0636\.mp3 beside it/)
+  })
+
+  it('says the MP3 is written from the exported WAV first, under the line that says the two go as one', async () => {
+    const page = await setup({ exported: [wav(20 * MB)] })
+    await press('publish-kind-both')
+    expect(words('publish-both')).toBe(ONE_PIECE)
+    expect(words('publish-source')).toBe(
+      'The export is a WAV, and a published piece is an MP3. Publish writes the MP3 from it first: the same sound, its peaks kept a decibel under full scale as an exported MP3’s are.',
+    )
+    expect(before(screen.getByTestId('publish-both'), screen.getByTestId('publish-source'))).toBe(true)
+    expect(screen.queryByTestId('publish-file')).toBeNull()
+    expect(button('publish-piece').disabled).toBe(false)
+    expect(info('publish-piece')).toBe(
+      `Puts the piece itself on ${PLACE.name}, as it stands at this press, with the MP3 written from the exported WAV beside it and the cover and the text above. Anyone can play it there or listen to it, and save both. Delete, in the list under it, removes it again.`,
+    )
+    expect(page.writeMp3).not.toHaveBeenCalled()
+    expect(undescribedControls(page.container)).toEqual([])
+  })
+
+  it('puts the piece together, sends the two as one piece and ends on its address, with the piece in the list as Playable with its length', async () => {
+    const fake = fakePublish({ published: 1 })
+    fake.state.holding = true
+    const page = await setup({ publish: fake, pieceBytes: 20 * MB })
+    await press('publish-kind-both')
+    await press('publish-piece')
+    expect(page.pack).toHaveBeenCalledTimes(1)
+    // The export has its MP3: nothing is written for the publish.
+    expect(page.writeMp3).not.toHaveBeenCalled()
+    // One piece, a playable one, as long as its recording: the two files are counted together.
+    expect(fake.announced).toHaveLength(1)
+    expect(fake.announced[0]).toMatchObject({
+      kind: 'playable',
+      byteSize: 20 * MB,
+      audioByteSize: 3 * MB,
+      durationSec: 361.2,
+      wave: WAVE,
+    })
+    expect(words('publish-stage')).toBe('Sending 0 MB of 23 MB')
+    const progress = screen.getByTestId('publish-progress') as HTMLProgressElement
+    expect(progress.max).toBe(23 * MB)
+    expect(progress.value).toBe(0)
+    // The publish goes on as it was pressed: the choice waits for it.
+    for (const which of ['audio', 'playable', 'both'] as const) expect(kind(which).disabled, which).toBe(true)
+    expect(info('publish-kind-both')).toMatch(/Chosen now\. A publish is running, and goes on as it was pressed/)
+    expect(words('publish-piece-note')).toBe('A publish is running.')
+    expect(undescribedControls(page.container)).toEqual([])
+
+    await page.release()
+    expect(words('publish-stage')).toBe('Sending 8 MB of 23 MB')
+    expect((screen.getByTestId('publish-progress') as HTMLProgressElement).value).toBe(8 * MB)
+    fake.state.holding = false
+    await page.release()
+    await run()
+    expect(words('publish-stage')).toBe('Published')
+    const { uid } = fake.announced[0]
+    expect(words('publish-address')).toBe(addressOf(uid))
+    expect((screen.getByTestId('publish-open') as HTMLAnchorElement).getAttribute('href')).toBe(addressOf(uid))
+    expect(kind('audio').disabled).toBe(false)
+    expect(isChosen('both')).toBe(true)
+    // It is one of the account's pieces, and holds the two files.
+    expect(words('publish-room')).toContain('2 of 20 pieces')
+    expect(words('publish-room')).toContain('33 MB of 250 MB')
+
+    // It heads the list as a playable piece, with the length of its recording where one with none has no length.
+    const rows = screen.getAllByTestId('published-piece')
+    expect(rows).toHaveLength(2)
+    expect(rows[0].textContent).toContain('Low tide')
+    expect(rows[0].querySelector('p')!.textContent).toBe('Playable · 6:01 · 7 October 2026')
+    expect(rows[1].querySelector('p')!.textContent).toBe('4:10 · 1 October 2026')
+    const takeDown = screen.getAllByTestId('published-take-down')
+    expect(takeDown[0].getAttribute('data-lm-info')).toBe(
+      `Deletes “Low tide” from ${PLACE.name}, after asking: its page, its file, its audio and its covers are removed, and its address stops working. It cannot be undone.`,
+    )
+    expect(takeDown[1].getAttribute('data-lm-info')).toContain('its page, its audio and its covers are removed')
+    expect(undescribedControls(page.container)).toEqual([])
+
+    // Delete asks as it does of any piece, and says of this one that both files go.
+    await doing(() => fireEvent.click(takeDown[0]))
+    expect(words('published-ask')).toContain(`“Low tide” comes off ${PLACE.name}, and its address stops working. Delete it?`)
+    expect(info('published-yes')).toBe(
+      `Removes “Low tide” from ${PLACE.name}, with its file, its audio and its covers. Its address stops working at once. This cannot be undone: published again, the piece has a new address.`,
+    )
+    expect(fake.taken).toEqual([])
+    expect(undescribedControls(page.container)).toEqual([])
+
+    await press('published-yes')
+    expect(fake.taken).toEqual([uid])
+    expect(screen.getAllByTestId('published-piece')).toHaveLength(1)
+    expect(words('publish-room')).toContain('1 of 20 pieces')
+    expect(words('publish-room')).toContain('10 MB of 250 MB')
+    // The address of a piece that is gone is not shown as where it is.
+    expect(screen.queryByTestId('publish-address')).toBeNull()
+  })
+
+  it('says it is putting the piece together, then that it writes the MP3 from an exported WAV, then how much of the two is sent', async () => {
+    const fake = fakePublish()
+    fake.state.holding = true
+    let together: (bytes: Uint8Array) => void = () => {}
+    let finish: (file: RenderedFile) => void = () => {}
+    const page = await setup({
+      publish: fake,
+      exported: [wav(20 * MB)],
+      packs: () => new Promise<Uint8Array>((resolve) => (together = resolve)),
+      written: () => new Promise<RenderedFile>((resolve) => (finish = resolve)),
+    })
+    await press('publish-kind-both')
+    await press('publish-piece')
+    expect(words('publish-stage')).toBe('Putting the piece together')
+    expect(button('publish-piece').disabled).toBe(true)
+    expect(page.writeMp3).not.toHaveBeenCalled()
+
+    await doing(() => together(new Uint8Array(2 * MB)))
+    expect(words('publish-stage')).toBe('Writing the MP3')
+    expect(page.writeMp3).toHaveBeenCalledTimes(1)
+    await page.progress(0.4)
+    expect((screen.getByTestId('publish-encoded') as HTMLProgressElement).value).toBeCloseTo(0.4)
+    expect(fake.announced).toHaveLength(0)
+    expect(undescribedControls(page.container)).toEqual([])
+
+    await page.progress(null)
+    await doing(() => finish(mp3(20 * MB)))
+    expect(words('publish-stage')).toBe('Sending 0 MB of 22 MB')
+    expect(fake.announced[0]).toMatchObject({ kind: 'playable', byteSize: 2 * MB, audioByteSize: 20 * MB })
+    // The MP3 is kept with the export's files: it is the file this side shows from now on, under the same line.
+    expect(words('publish-both')).toBe(ONE_PIECE)
+    expect(words('publish-file')).toBe('ambient-town-2026-10-07-0636.mp36:01 · 20 MB')
+    expect(screen.queryByTestId('publish-source')).toBeNull()
+
+    fake.state.holding = false
+    await page.release()
+    await run()
+    expect(words('publish-stage')).toBe('Published')
+    expect(page.pack).toHaveBeenCalledTimes(1)
+    expect(page.writeMp3).toHaveBeenCalledTimes(1)
+    expect(screen.getAllByTestId('published-piece')[0].querySelector('p')!.textContent).toBe('Playable · 6:01 · 7 October 2026')
+  })
+
+  it('stops on an exported file that clips once the piece is put together, and sends the two at Publish anyway', async () => {
+    const fake = fakePublish()
+    // A peak of 1.2 is 1.6 dB over full scale.
+    const page = await setup({ publish: fake, exported: [mp3(3 * MB, 1.2)] })
+    await press('publish-kind-both')
+    await press('publish-piece')
+    expect(page.pack).toHaveBeenCalledTimes(1)
+    expect(words('publish-stage')).toBe('Clips')
+    expect(words('publish-clipped')).toBe(
+      'ambient-town-2026-10-07-0636.mp3 clips by 1.6 dB. Export again with the master lower, or publish it as it is.',
+    )
+    expect(fake.announced).toHaveLength(0)
+    expect(undescribedControls(page.container)).toEqual([])
+
+    await press('publish-anyway')
+    expect(page.pack).toHaveBeenCalledTimes(1)
+    expect(fake.announced.map((piece) => [piece.kind, piece.byteSize, piece.audioByteSize])).toEqual([['playable', 2 * MB, 3 * MB]])
+    expect(words('publish-stage')).toBe('Published')
+    expect(screen.queryByTestId('publish-clipped')).toBeNull()
+    expect(screen.queryByTestId('publish-anyway')).toBeNull()
+  })
+
+  it('stops on two files too large together with the line under Publish, until Audio is chosen or the piece is changed', async () => {
+    const fake = fakePublish()
+    // 58 MB of the piece and 3 MB of the MP3: each fits in a piece, and the two do not.
+    const page = await setup({ publish: fake, pieceBytes: 58 * MB })
+    await press('publish-kind-both')
+    await press('publish-piece')
+    expect(words('publish-piece-note')).toBe(tooLarge(61))
+    expect(info('publish-piece')).toBe(tooLarge(61))
+    expect(button('publish-piece').disabled).toBe(true)
+    expect(words('publish-stage')).toBe('')
+    expect(fake.announced).toHaveLength(0)
+    expect(undescribedControls(page.container)).toEqual([])
+
+    // It was said on the page, with the page on screen: shut, the top bar has nothing to add.
+    await page.shut()
+    expect(screen.queryByTestId('publish-note')).toBeNull()
+    await page.show()
+    expect(words('publish-piece-note')).toBe(tooLarge(61))
+
+    // Changed, the piece may be another size: Publish can be pressed, and looks again.
+    await page.edit()
+    expect(button('publish-piece').disabled).toBe(false)
+    expect(screen.queryByTestId('publish-piece-note')).toBeNull()
+    await press('publish-piece')
+    expect(words('publish-piece-note')).toBe(tooLarge(61))
+    expect(page.pack).toHaveBeenCalledTimes(2)
+
+    // As audio the exported MP3 goes alone, which is small enough.
+    await press('publish-kind-audio')
+    expect(button('publish-piece').disabled).toBe(false)
+    expect(screen.queryByTestId('publish-piece-note')).toBeNull()
+    await press('publish-piece')
+    await run()
+    expect(words('publish-stage')).toBe('Published')
+    expect(fake.announced.map((piece) => [piece.kind, piece.audioByteSize])).toEqual([['audio', null]])
+  })
+
+  it('holds Publish back on an exported MP3 that is too large by itself, with the line audio has for it, and puts nothing together', async () => {
+    const fake = fakePublish()
+    const page = await setup({ publish: fake, exported: [mp3(61 * MB)] })
+    const tooLargeAlone = `ambient-town-2026-10-07-0636.mp3 is 61 MB, and a piece on ${PLACE.name} is 60 MB at most. Export the piece with fewer passes and publish that.`
+    await press('publish-kind-both')
+
+    // It is said before any press: the piece's own file could only add to it.
+    expect(words('publish-piece-note')).toBe(tooLargeAlone)
+    expect(info('publish-piece')).toBe(tooLargeAlone)
+    expect(button('publish-piece').disabled).toBe(true)
+    expect(page.pack).not.toHaveBeenCalled()
+    expect(page.writeMp3).not.toHaveBeenCalled()
+    expect(fake.announced).toHaveLength(0)
+    expect(undescribedControls(page.container)).toEqual([])
+    // Nothing was pressed and nothing put together: shut, the top bar has nothing to say of it.
+    await page.shut()
+    expect(screen.queryByTestId('publish-note')).toBeNull()
+    await page.show()
+    expect(words('publish-piece-note')).toBe(tooLargeAlone)
+
+    // Audio says the same of the same file, and Playable alone waits for no MP3.
+    await press('publish-kind-audio')
+    expect(words('publish-piece-note')).toBe(tooLargeAlone)
+    await press('publish-kind-playable')
+    expect(screen.queryByTestId('publish-piece-note')).toBeNull()
+    expect(button('publish-piece').disabled).toBe(false)
+
+    // An export of a WAV alone that is too long for its MP3 to fit: said by its length, with no MP3 written to find out.
+    await press('publish-kind-both')
+    await page.exports([{ ...wav(1 * MB), durationSec: 41 * 60 }])
+    const tooLong = `At 41:00 the MP3 would be about 94 MB, and a piece on ${PLACE.name} is 60 MB at most. Export the piece with fewer passes and publish that.`
+    expect(words('publish-piece-note')).toBe(tooLong)
+    expect(button('publish-piece').disabled).toBe(true)
+    expect(page.pack).not.toHaveBeenCalled()
+    expect(page.writeMp3).not.toHaveBeenCalled()
+  })
+
+  it('says in the top bar that the two were too large together, when they were put together with the page shut', async () => {
+    let finish: (bytes: Uint8Array) => void = () => {}
+    const fake = fakePublish()
+    const page = await setup({ publish: fake, packs: () => new Promise<Uint8Array>((resolve) => (finish = resolve)) })
+    await press('publish-kind-both')
+    await press('publish-piece')
+    await page.shut()
+    expect(words('publish-note')).toBe('Publish: putting the piece together')
+
+    await doing(() => finish(new Uint8Array(58 * MB)))
+    expect(words('publish-note')).toBe(tooLarge(61))
+    const note = screen.getByTestId('publish-note')
+    expect(note.getAttribute('role')).toBe('status')
+    expect(note.getAttribute('title')).toBe(tooLarge(61))
+    expect(note.className).toContain('text-al-danger')
+    expect(info('publish-note')).toBe(`Why nothing was sent to ${PLACE.name}. ${OPENS}`)
+    expect(fake.announced).toHaveLength(0)
+    expect(undescribedControls(page.container)).toEqual([])
+
+    // Looked at, the line under Publish has it, and the top bar lets go of it.
+    await page.show()
+    expect(screen.queryByTestId('publish-note')).toBeNull()
+    expect(words('publish-piece-note')).toBe(tooLarge(61))
+    expect(isChosen('both')).toBe(true)
+    await page.shut()
+    expect(screen.queryByTestId('publish-note')).toBeNull()
+  })
+
+  it('says nothing in the top bar once the question about a file that clips is taken back with the export, as it says nothing for audio', async () => {
+    for (const which of ['audio', 'both'] as const) {
+      const page = await setup({ exported: [mp3(3 * MB, 1.2)] })
+      await press(`publish-kind-${which}`)
+      await press('publish-piece')
+      await page.shut()
+      expect(words('publish-note'), which).toBe('Clips by 1.6 dB: open Export, Publish to publish it anyway')
+
+      // Another piece takes the field, and the export goes with it: there is no file left to ask about.
+      await page.exports(null)
+      expect(screen.queryByTestId('publish-note')?.textContent, which).toBeUndefined()
+      cleanup()
+    }
+  })
+
+  it('says in the top bar how much of the two is sent with the page shut, and at the end that anyone can play the piece or listen to it', async () => {
+    const fake = fakePublish()
+    fake.state.holding = true
+    const page = await setup({ publish: fake })
+    await press('publish-kind-both')
+    await press('publish-piece')
+    expect(screen.queryByTestId('publish-note')).toBeNull()
+
+    await page.shut()
+    // 2 MB of the piece and 3 MB of the MP3.
+    expect(words('publish-note')).toBe('Publish: sending 0 MB of 5 MB')
+    expect(info('publish-note')).toBe(`Where the publish to ${PLACE.name} is. It carries on with the panel shut. ${OPENS}`)
+    await page.release()
+    expect(words('publish-note')).toBe('Publish: sending 2 MB of 5 MB')
+
+    fake.state.holding = false
+    await page.release()
+    await run()
+    expect(words('publish-note')).toBe('Published: the address is under Export, Publish')
+    expect(info('publish-note')).toBe(
+      `The piece is on ${PLACE.name}, for anyone to play or listen to. ${OPENS} Its address is there.`,
+    )
+    expect(screen.getByTestId('publish-note').className).not.toContain('text-al-danger')
+    expect(undescribedControls(page.container)).toEqual([])
+
+    await page.show()
+    expect(screen.queryByTestId('publish-note')).toBeNull()
+    expect(words('publish-address')).toBe(addressOf(fake.announced[0].uid))
   })
 })
 

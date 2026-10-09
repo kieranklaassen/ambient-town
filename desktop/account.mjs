@@ -11,7 +11,8 @@
 // takes and the audio files they use, who a session is shared with and a copy
 // of it, the account's name and the invitations to the site, the pieces the
 // account has published on the site's public place (the list, a piece
-// announced, its file in slices, a piece deleted) and the account's
+// announced, its file in slices, and its audio beside it when a playable
+// piece has one, a piece deleted) and the account's
 // SoundCloud (who is connected, a draft of the text, an upload and its
 // audio), and nothing else on that server. Connecting to SoundCloud is not on
 // the list: that is a browser's, on the site, where SoundCloud sends the
@@ -58,6 +59,8 @@ const AGENT_KEY_PATH = '/agent/key'
 const UID = '[A-Za-z0-9_-]{8,64}'
 /** Where a slice of a file lands: its byte offset, the one thing a path here says after a question mark. */
 const AT_OFFSET = '/audio\\?offset=\\d{1,12}'
+/** The same for the file of a playable piece that is published with audio beside it: the audio then goes to `/audio`. */
+const PIECE_AT_OFFSET = '/piece\\?offset=\\d{1,12}'
 
 /**
  * What the page may ask the server for: the saved sessions, their takes and
@@ -99,6 +102,7 @@ const ALLOWED = [
   ['GET', /^\/published$/],
   ['POST', /^\/published$/],
   ['PUT', new RegExp(`^/published/${UID}${AT_OFFSET}$`)],
+  ['PUT', new RegExp(`^/published/${UID}${PIECE_AT_OFFSET}$`)],
   ['DELETE', new RegExp(`^/published/${UID}$`)],
   ['GET', /^\/soundcloud\/connection$/],
   ['DELETE', /^\/soundcloud\/connection$/],

@@ -60,7 +60,7 @@ export function createPlayback() {
   const length = () => (known() ? sound!.duration : (state.piece?.durationSec ?? 0))
 
   function load(piece: PublicPiece, at: number, after = false) {
-    // A playable piece has no file to play here: it is played on its own page (stage.tsx).
+    // A playable piece with no audio beside it has no file to play here: it is played on its own page (stage.tsx).
     if (!sound || piece.audio === null) return
     followed = after
     sound.src = piece.audio
@@ -89,7 +89,8 @@ export function createPlayback() {
 
   /**
    * Plays the row after the loaded piece, in the list it was started from: the next one that
-   * is audio, since a playable piece is played on its own page. False at the end of the list.
+   * has audio, since a playable piece with none is played on its own page. False at the end
+   * of the list.
    */
   function next(): boolean {
     const at = rows.findIndex((row) => row.slug === state.piece?.slug)

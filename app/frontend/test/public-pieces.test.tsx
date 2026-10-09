@@ -144,6 +144,14 @@ const harbour = piece('harbour-7hk2pd', {
   wave: [],
   publishedOn: '8 October 2026',
 })
+/** A playable piece that was published with audio beside it: its file, and a recording of it with a wave and a length. */
+const estuary = piece('estuary-4vd8ns', {
+  title: 'Estuary',
+  kind: 'playable',
+  file: `${PLACE.path}/estuary-4vd8ns/piece`,
+  durationSec: 245,
+  publishedOn: '8 October 2026',
+})
 const ENGINE = '/vite-test/assets/playable-abc123.js'
 
 interface Answer {
@@ -239,6 +247,8 @@ const play = (of: PublicPiece, inside: HTMLElement = document.body) =>
   within(inside).getByRole('button', { name: new RegExp(`^(${PLAYER.play}|${PLAYER.pause}) ${of.title}$`) })
 const wave = (inside: HTMLElement) => inside.querySelector('.wave') as HTMLElement
 const bar = () => screen.getByRole('region', { name: PLAYER.bar })
+/** On a playable piece's page, the audio that was published beside it: its label and what plays it. */
+const recording = () => document.querySelector('.piece-recording') as HTMLElement
 const frame = () => act(() => new Promise<void>((drawn) => requestAnimationFrame(() => drawn())))
 /** Delete, on a piece of the visitor's own, where it is shown; the question it asks, and the question's two answers. */
 const remove = (of: PublicPiece) => screen.queryByRole('button', { name: `${OWN.delete} ${of.title}` })
@@ -259,6 +269,7 @@ beforeEach(() => {
     [fog.path, page(fog)],
     [dusk.path, page(dusk)],
     [harbour.path, page(harbour)],
+    [estuary.path, page(estuary)],
   ])
   inertia.heard.clear()
   inertia.asked.length = 0
@@ -1115,6 +1126,26 @@ describe('a piece of the visitor’s own', () => {
     expect(stage.close).toHaveBeenCalled()
   })
 
+  it('asks of a playable piece with audio beside it that its file and its audio go, and the recording that plays stops with it', async () => {
+    signedIn(estuary)
+    await opened(estuary.path)
+    fireEvent.click(play(estuary, recording()))
+    expect(sound().getAttribute('src')).toBe(estuary.audio)
+
+    fireEvent.click(remove(estuary)!)
+    expect(question(estuary)!.textContent).toContain(OWN.ask('Estuary', true, true))
+    expect(OWN.ask('Estuary', true, true)).toContain('its file, its audio and its cover')
+    // Of a playable piece with no audio it says the file alone, as before.
+    expect(OWN.ask('Harbour', true)).not.toContain('its audio')
+    answers.delete(estuary.path)
+    fireEvent.click(answer(estuary, OWN.yes))
+    await answered()
+
+    expect(account.asked.at(-1)).toEqual({ path: `/published/uid-${estuary.slug}`, method: 'DELETE', token: 'a token' })
+    expect(inertia.asked).toEqual([PLACE.path])
+    expect(screen.queryByRole('region', { name: PLAYER.bar })).toBeNull()
+  })
+
   it('deletes a playable piece from its row of the list', async () => {
     signedIn(harbour)
     answers.set(PLACE.path, list([harbour, tide]))
@@ -1258,6 +1289,98 @@ describe('a playable piece in the list', () => {
     fireEvent.ended(sound())
     expect(sound().getAttribute('src')).toBe(dusk.audio)
     expect(script.asked).toHaveLength(0)
+  })
+})
+
+describe('a playable piece with audio beside it, in the list', () => {
+  beforeEach(() => answers.set(PLACE.path, list([tide, harbour, estuary, dusk])))
+
+  it('has Play and its wave as an audio piece has, and says that it is playable where a length would be', () => {
+    open(PLACE.path)
+
+    expect(play(estuary, row(estuary)).getAttribute('aria-label')).toBe(`${PLAYER.play} ${estuary.title}`)
+    expect(play(estuary, row(estuary)).tagName).toBe('BUTTON')
+    // The wave is its recording's, a bar a number.
+    expect(wave(row(estuary)).querySelector('path')!.getAttribute('d')!.match(/M/g)).toHaveLength(4)
+    expect(row(estuary).querySelector('.piece-length')!.textContent).toBe(STAGE.kind)
+    expect(within(row(estuary)).queryByText('4:05')).toBeNull()
+    // Nothing in the row leads to its page but its title, and nothing says it is only played live.
+    expect(within(row(estuary)).queryByRole('link', { name: `${STAGE.open} ${estuary.title}` })).toBeNull()
+    expect(within(row(estuary)).getAllByRole('link')).toEqual([title(estuary)])
+    expect(title(estuary).getAttribute('href')).toBe(estuary.path)
+    expect(within(row(estuary)).queryByText(STAGE.row)).toBeNull()
+    expect(within(row(estuary)).getByText(estuary.publishedOn)).toBeTruthy()
+
+    // The playable piece with no audio beside it is as it was: a link that leads to its page, and no wave.
+    expect(within(row(harbour)).getByRole('link', { name: `${STAGE.open} ${harbour.title}` }).getAttribute('href')).toBe(harbour.path)
+    expect(within(row(harbour)).queryByRole('button')).toBeNull()
+    expect(wave(row(harbour))).toBeNull()
+    expect(row(harbour).querySelector('.piece-length')!.textContent).toBe(STAGE.kind)
+  })
+
+  it('plays its recording from the list at its Play, and opens nothing of the piece', () => {
+    open(PLACE.path)
+
+    fireEvent.click(play(estuary, row(estuary)))
+    expect(sound().getAttribute('src')).toBe(estuary.audio)
+    expect(sound().paused).toBe(false)
+    // The list stays where it is, and the piece itself is not asked for.
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(PLACE.title)
+    expect(script.asked).toHaveLength(0)
+    expect(script.fetched).toHaveLength(0)
+    fireEvent.playing(sound())
+    expect(play(estuary, row(estuary)).getAttribute('aria-label')).toBe(`${PLAYER.pause} ${estuary.title}`)
+    expect(within(bar()).getByRole('link', { name: estuary.title }).getAttribute('href')).toBe(estuary.path)
+    expect(bar().querySelector('.piece-times')!.textContent).toBe('0:00 / 4:05')
+
+    fireEvent.click(play(estuary, row(estuary)))
+    expect(sound().paused).toBe(true)
+  })
+
+  it('is loaded and played from the point of a press on its wave, which is then the slider', () => {
+    open(PLACE.path)
+    expect(within(row(estuary)).queryByRole('slider')).toBeNull()
+
+    press(wave(row(estuary)), 0.5)
+
+    expect(sound().getAttribute('src')).toBe(estuary.audio)
+    expect(sound().currentTime).toBe(122.5)
+    expect(sound().paused).toBe(false)
+    expect(within(row(estuary)).getByRole('slider').getAttribute('aria-label')).toBe(`${PLAYER.seek} ${estuary.title}`)
+  })
+
+  it('plays when the piece before it ends, with the playable piece that has no audio passed over, and the row after it plays when it ends', () => {
+    open(PLACE.path)
+    fireEvent.click(play(tide, row(tide)))
+    fireEvent.playing(sound())
+
+    fireEvent.ended(sound())
+    expect(sound().getAttribute('src')).toBe(estuary.audio)
+    expect(sound().paused).toBe(false)
+    expect(within(bar()).getByRole('link', { name: estuary.title })).toBeTruthy()
+    expect(script.asked).toHaveLength(0)
+
+    fireEvent.playing(sound())
+    fireEvent.ended(sound())
+    expect(sound().getAttribute('src')).toBe(dusk.audio)
+  })
+
+  it('goes on playing on the way to its page by its title, where its stage stands unopened over the recording that plays', () => {
+    open(PLACE.path)
+    fireEvent.click(play(estuary, row(estuary)))
+    fireEvent.playing(sound())
+    const playing = sound()
+
+    fireEvent.click(title(estuary))
+
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(estuary.title)
+    expect(sound()).toBe(playing)
+    expect(sound().getAttribute('src')).toBe(estuary.audio)
+    expect(sound().paused).toBe(false)
+    // The page was reached by the title: the piece is not opened, and the recording's own Play shows that it plays.
+    expect(script.asked).toHaveLength(0)
+    expect(stagePlay(estuary).getAttribute('aria-label')).toBe(`${STAGE.play} ${estuary.title}`)
+    expect(play(estuary, recording()).getAttribute('data-state')).toBe('playing')
   })
 })
 
@@ -1645,5 +1768,223 @@ describe('a playable piece’s page', () => {
 
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(harbour.title)
     expect(screen.queryByRole('region', { name: `${STAGE.label} ${harbour.title}` })).toBeNull()
+  })
+})
+
+describe('the page of a playable piece that was published with audio beside it', () => {
+  it('shows the stage, and under it the recording: its label, Play, the wave, the length and the browser’s own control on the piece’s audio', () => {
+    open(estuary.path)
+
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(estuary.title)
+    // The stage is as any playable piece's, before a press.
+    expect(within(stageOf(estuary)).getByText(STAGE.lead)).toBeTruthy()
+    expect(stagePlay(estuary).getAttribute('aria-label')).toBe(`${STAGE.play} ${estuary.title}`)
+    expect(script.asked).toHaveLength(0)
+
+    expect(document.querySelectorAll('.piece-recording')).toHaveLength(1)
+    expect(recording().querySelector('.label')!.textContent).toBe(STAGE.recording)
+    expect(recording().firstElementChild).toBe(recording().querySelector('.label'))
+    const control = play(estuary, recording())
+    expect(control.tagName).toBe('BUTTON')
+    expect(control.getAttribute('aria-label')).toBe(`${PLAYER.play} ${estuary.title}`)
+    expect(control.getAttribute('data-state')).toBe('stopped')
+    expect(wave(recording()).querySelector('path')!.getAttribute('d')!.match(/M/g)).toHaveLength(4)
+    expect(recording().querySelector('.piece-length')!.textContent).toBe('4:05')
+    expect(recording().querySelectorAll('audio[controls]')).toHaveLength(1)
+    expect(own().closest('.piece-recording')).toBe(recording())
+    expect(own().getAttribute('src')).toBe(estuary.audio)
+    expect(own().getAttribute('preload')).toBe('none')
+    // The page arrived with its script, so the control is never shown: the page's own player is what plays.
+    expect(own().hidden).toBe(true)
+
+    // It stands under the stage, over the line that says the piece is playable and when it was published.
+    const date = screen.getByText(`${STAGE.kind} · ${PIECE.published} ${estuary.publishedOn}`)
+    expect(stageOf(estuary).compareDocumentPosition(recording()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(recording().compareDocumentPosition(date) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // Nothing is asked of the server for the sound until a play is pressed.
+    expect(sound().getAttribute('src')).toBeNull()
+    expect(screen.queryByRole('region', { name: PLAYER.bar })).toBeNull()
+  })
+
+  it('names the recording as a group by its line of words, which tells its Play from the stage’s of the same name', () => {
+    open(estuary.path)
+
+    const group = screen.getByRole('group', { name: STAGE.recording })
+    expect(group).toBe(recording())
+    // The name is the line of words itself, and nothing else on the page has its id.
+    const label = recording().querySelector('.label')!
+    expect(group.getAttribute('aria-labelledby')).toBe(label.id)
+    expect(document.querySelectorAll(`[id="${label.id}"]`)).toHaveLength(1)
+
+    // Two buttons on the page are named alike: the stage's plays the piece, the group's plays the recording.
+    const named = screen.getAllByRole('button', { name: `${PLAYER.play} ${estuary.title}` })
+    expect(named).toEqual([stagePlay(estuary), play(estuary, group)])
+    expect(within(group).getAllByRole('button')).toEqual([play(estuary, group)])
+    expect(group.contains(stagePlay(estuary))).toBe(false)
+    expect(within(stageOf(estuary)).queryByRole('group', { name: STAGE.recording })).toBeNull()
+
+    // The one in the group is the recording's: it loads the audio, and the piece is left unopened.
+    fireEvent.click(within(group).getByRole('button', { name: `${PLAYER.play} ${estuary.title}` }))
+    expect(sound().getAttribute('src')).toBe(estuary.audio)
+    expect(script.asked).toHaveLength(0)
+  })
+
+  it('shows no recording on the page of a playable piece that has none', () => {
+    open(harbour.path)
+
+    expect(stageOf(harbour)).toBeTruthy()
+    expect(document.querySelector('.piece-recording')).toBeNull()
+    expect(screen.queryByRole('group', { name: STAGE.recording })).toBeNull()
+    expect(screen.queryByText(STAGE.recording)).toBeNull()
+    expect(document.querySelector('audio[controls]')).toBeNull()
+    expect(document.querySelector('.wave')).toBeNull()
+    expect(document.querySelector('.piece-length')).toBeNull()
+    // Play is the stage's alone.
+    expect(screen.getAllByRole('button', { name: new RegExp(`^${STAGE.play} ${harbour.title}$`) })).toEqual([stagePlay(harbour)])
+  })
+
+  it('shows the recording where the page has no script named for it and so no stage', () => {
+    answers.set(estuary.path, { ...page(estuary), props: { ...page(estuary).props, engine: null } })
+    open(estuary.path)
+
+    expect(screen.queryByRole('region', { name: `${STAGE.label} ${estuary.title}` })).toBeNull()
+    expect(recording().querySelector('.label')!.textContent).toBe(STAGE.recording)
+    expect(own().getAttribute('src')).toBe(estuary.audio)
+  })
+
+  it('plays the recording through the page’s player at its Play, pauses it at the next press, and opens nothing of the piece', () => {
+    open(estuary.path)
+
+    fireEvent.click(play(estuary, recording()))
+    expect(sound().getAttribute('src')).toBe(estuary.audio)
+    expect(sound().paused).toBe(false)
+    expect(play(estuary, recording()).getAttribute('data-state')).toBe('loading')
+    fireEvent.playing(sound())
+    expect(play(estuary, recording()).getAttribute('data-state')).toBe('playing')
+    expect(play(estuary, recording()).getAttribute('aria-label')).toBe(`${PLAYER.pause} ${estuary.title}`)
+    // The browser's own control is not what plays: there is one sound, in the element the layout holds.
+    expect(own().paused).toBe(true)
+    expect(script.asked).toHaveLength(0)
+    expect(stagePlay(estuary).getAttribute('aria-label')).toBe(`${STAGE.play} ${estuary.title}`)
+    // The bar at the foot shows it as it shows any piece that plays.
+    expect(within(bar()).getByRole('link', { name: estuary.title }).getAttribute('href')).toBe(estuary.path)
+    expect(bar().querySelector('.piece-times')!.textContent).toBe('0:00 / 4:05')
+
+    fireEvent.click(play(estuary, recording()))
+    expect(sound().paused).toBe(true)
+    expect(sound().getAttribute('src')).toBe(estuary.audio)
+    expect(play(estuary, recording()).getAttribute('data-state')).toBe('stopped')
+  })
+
+  it('seeks in the recording with a press on its wave, and stops at its end: played from its own page it is alone', () => {
+    answers.set(PLACE.path, list([estuary, dusk]))
+    open(estuary.path)
+    fireEvent.click(play(estuary, recording()))
+    fireEvent.playing(sound())
+    expect(within(recording()).getByRole('slider')).toBe(wave(recording()))
+
+    press(wave(recording()), 0.2)
+    expect(sound().currentTime).toBe(49)
+
+    set(sound(), 'paused', true)
+    fireEvent.ended(sound())
+    expect(sound().getAttribute('src')).toBe(estuary.audio)
+    expect(play(estuary, recording()).getAttribute('data-state')).toBe('stopped')
+  })
+
+  it('stops the stage when the recording is played, and pauses the recording when the stage is played: one sound at a time', async () => {
+    open(estuary.path)
+    fireEvent.click(stagePlay(estuary))
+    expect(script.asked.at(-1)!.options.url).toBe(estuary.file)
+    const stage = await arrive()
+    expect(stage.play).toHaveBeenCalledTimes(1)
+    expect(stagePlay(estuary).getAttribute('aria-label')).toBe(`${STAGE.stop} ${estuary.title}`)
+    expect(sound().getAttribute('src')).toBeNull()
+
+    // Play on the recording: the piece on the stage stops.
+    fireEvent.click(play(estuary, recording()))
+    await act(async () => {})
+    expect(stage.stop).toHaveBeenCalledTimes(1)
+    expect(sound().getAttribute('src')).toBe(estuary.audio)
+    expect(sound().paused).toBe(false)
+    expect(stagePlay(estuary).getAttribute('aria-label')).toBe(`${STAGE.play} ${estuary.title}`)
+
+    // Play on the stage: the recording is paused where it is, and the piece plays without being opened again.
+    fireEvent.playing(sound())
+    fireEvent.click(stagePlay(estuary))
+    expect(sound().paused).toBe(true)
+    expect(sound().getAttribute('src')).toBe(estuary.audio)
+    expect(stage.play).toHaveBeenCalledTimes(2)
+    expect(script.asked).toHaveLength(1)
+    expect(play(estuary, recording()).getAttribute('data-state')).toBe('stopped')
+  })
+
+  it('leaves the sound to the recording when it was started while the piece opened: the last press has it', async () => {
+    open(estuary.path)
+    fireEvent.click(stagePlay(estuary))
+    fireEvent.click(play(estuary, recording()))
+    expect(sound().paused).toBe(false)
+
+    const stage = await arrive()
+    expect(stage.play).not.toHaveBeenCalled()
+    expect(sound().paused).toBe(false)
+    expect(stagePlay(estuary).getAttribute('aria-label')).toBe(`${STAGE.play} ${estuary.title}`)
+  })
+
+  it('is rendered with the stage and the browser’s own control under the label, and hides the control once the script has the page', async () => {
+    const complaints = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const answer = page(estuary)
+    const container = document.createElement('div')
+    const markup = renderToString(<Site first={answer} />)
+    container.innerHTML = markup
+    document.body.append(container)
+    expect(markup).toContain(STAGE.lead)
+    expect(markup).toContain(STAGE.recording)
+    expect(recording().querySelector('.label')!.textContent).toBe(STAGE.recording)
+    expect(own().closest('.piece-recording')).toBe(recording())
+    expect(own().getAttribute('src')).toBe(estuary.audio)
+    expect(own().getAttribute('preload')).toBe('none')
+    expect(own().hidden).toBe(false)
+
+    let root: ReturnType<typeof hydrateRoot> | undefined
+    await act(async () => {
+      root = hydrateRoot(container, <Site first={answer} />, { onRecoverableError: (error) => console.error(error) })
+    })
+
+    expect(complaints.mock.calls).toEqual([])
+    expect(own().hidden).toBe(true)
+    // Nothing was started on it, so nothing is loaded: the bar at the foot waits for a play.
+    expect(sound().getAttribute('src')).toBeNull()
+    expect(screen.queryByRole('region', { name: PLAYER.bar })).toBeNull()
+
+    await act(async () => root?.unmount())
+    container.remove()
+  })
+
+  it('carries on a recording started on the browser’s own control from the same second, and pauses the control', async () => {
+    const answer = page(estuary)
+    const container = document.createElement('div')
+    container.innerHTML = renderToString(<Site first={answer} />)
+    document.body.append(container)
+    // Played on the control before the script arrived.
+    own().currentTime = 42
+    set(own(), 'paused', false)
+
+    let root: ReturnType<typeof hydrateRoot> | undefined
+    await act(async () => {
+      root = hydrateRoot(container, <Site first={answer} />)
+    })
+
+    expect(sound().getAttribute('src')).toBe(estuary.audio)
+    expect(sound().currentTime).toBe(42)
+    expect(sound().paused).toBe(false)
+    expect(own().paused).toBe(true)
+    expect(own().hidden).toBe(true)
+    expect(within(bar()).getByRole('link', { name: estuary.title })).toBeTruthy()
+    // The piece itself is left unopened: what was pressed was the recording.
+    expect(script.asked).toHaveLength(0)
+
+    await act(async () => root?.unmount())
+    container.remove()
   })
 })

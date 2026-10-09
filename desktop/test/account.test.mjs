@@ -129,7 +129,7 @@ function standIn() {
     if (request.url === '/published' && request.method === 'GET') return answer(200, { pieces: state.published })
     if (request.url === '/published' && request.method === 'POST') return answer(201, { uid: 'announced', status: 'receiving' })
     if (request.url === '/soundcloud/uploads' && request.method === 'POST') return answer(201, { uid: 'created', status: 'receiving' })
-    if (/^\/(published|soundcloud\/uploads)\/[^/]+\/audio\?offset=\d+$/.test(request.url) && request.method === 'PUT') {
+    if (/^\/((published|soundcloud\/uploads)\/[^/]+\/audio|published\/[^/]+\/piece)\?offset=\d+$/.test(request.url) && request.method === 'PUT') {
       return answer(200, { bytes_received: Number(new URL(request.url, 'http://x').searchParams.get('offset')) + body.length })
     }
     if (/^\/published\/[^/]+$/.test(request.url) && request.method === 'DELETE') return answer(200, { pieces: [] })
@@ -491,6 +491,9 @@ describe('signed in', () => {
       ['POST', '/published'],
       ['PUT', `/published/${uid}/audio?offset=0`, `/published/${uid}/audio?offset=`, `/published/a b/audio?offset=0`, `/published/${uid}/audio?offset=1e3`],
       ['PUT', `/published/${uid}/audio?offset=8388608`],
+      // The file of a playable piece that has audio beside it, which then goes to the address above.
+      ['PUT', `/published/${uid}/piece?offset=0`, `/published/${uid}/piece?offset=`, `/published/${uid}/piece`, `/published/${uid}/cover?offset=0`],
+      ['PUT', `/published/${uid}/piece?offset=8388608`],
       ['DELETE', `/published/${uid}`, '/published/short', `/published/${uid}%2Faudio`],
       ['GET', '/soundcloud/connection'],
       ['DELETE', '/soundcloud/connection'],
@@ -720,6 +723,10 @@ describe('signed in', () => {
       ['PUT', '/published/0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11/audio?offset=0&x=1'],
       ['PUT', '/published/../device/audio?offset=0'],
       ['PUT', '/published/short/audio?offset=0'],
+      ['PUT', '/published/0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11/piece?offset=-1'],
+      ['POST', '/published/0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11/piece?offset=0'],
+      // An upload to SoundCloud is audio and nothing else.
+      ['PUT', '/soundcloud/uploads/0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11/piece?offset=0'],
       ['POST', '/published/0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11/audio?offset=0'],
       // The library and the kept exports: nothing after a path but a slice's offset, and no file by this way.
       ['GET', '/library?x=1'],

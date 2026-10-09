@@ -164,7 +164,12 @@ async function read(bytes: Uint8Array, mayBeWrapped: boolean, options: UnzipOpti
     const inside = [...entries].filter(
       ([name]) => name.toLowerCase().endsWith(`.${SESSION_FILE_EXTENSION}`) && !isHiddenEntry(name),
     )
-    if (mayBeWrapped && inside.length === 1) return read(inside[0][1], false, options)
+    if (mayBeWrapped && inside.length === 1) {
+      // The wrap and what it holds share one limit: the session is unpacked from what the wrap left of it.
+      const unpacked = [...entries.values()].reduce((sum, entry) => sum + entry.length, 0)
+      const most = options.most === undefined ? undefined : options.most - unpacked
+      return read(inside[0][1], false, most === undefined ? {} : { most })
+    }
     throw new SessionFileError(
       inside.length > 1
         ? 'This zip holds more than one session. Unzip it and open the one you want.'

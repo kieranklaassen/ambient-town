@@ -1,7 +1,8 @@
 # The public place for published pieces: the list, a piece's own page, and its file and its
 # covers, for anyone. An audio piece's file is its MP3, which the page plays. A playable
 # piece's is the piece itself, which the visitor's browser plays live with the instrument's
-# own engine: its page is told where that script is. All of it stands in front of early
+# own engine: its page is told where that script is. A playable piece published with audio
+# beside it has both, and its page plays either. All of it stands in front of early
 # access and asks for nothing, as the landing page does (WelcomesController), and the pages
 # are rendered on the server. Nothing is here but what `PublishedPiece.published` finds: a
 # piece that is still arriving, one that was taken down and an address nobody was given are
@@ -77,12 +78,13 @@ class PublicPiecesController < InertiaController
   end
 
   # The path that is sent is the server's own, the pieces' folder, the account's number and
-  # the row's (PublishedPiece#path): nothing a visitor or the publishing page wrote is in it.
-  # A playable piece has no audio to send: what is heard of it is made in the browser.
+  # the row's (PublishedPiece#audio_path): nothing a visitor or the publishing page wrote is
+  # in it. A playable piece has audio to send only where some was published beside it: what
+  # is heard of it otherwise is made in the browser.
   def audio
-    return not_there if @piece.playable?
+    return not_there unless @piece.audio?
 
-    send_stored @piece.path, type: AUDIO_CONTENT_TYPE, filename: "#{@piece.slug}.mp3"
+    send_stored @piece.audio_path, type: AUDIO_CONTENT_TYPE, filename: "#{@piece.slug}.mp3"
   end
 
   # A playable piece's own file, at a path the server made in the same way. The script that
@@ -134,13 +136,13 @@ class PublicPiecesController < InertiaController
       render file: Rails.public_path.join("404.html"), status: :not_found, layout: false
     end
 
-    # What anyone is shown of a piece, with where its page, its file and its covers are. The
-    # file is under the name of what it is: an audio piece has `audio` and no `file`, and a
-    # playable piece the other way round.
+    # What anyone is shown of a piece, with where its page, its files and its covers are. A
+    # file is under the name of what it is: an audio piece has `audio` and no `file`, a
+    # playable piece the other way round, and a playable piece with audio beside it both.
     def summary(piece)
       piece.public_summary.merge(
         path: public_piece_path(piece.slug),
-        audio: (public_piece_audio_path(piece.slug) unless piece.playable?),
+        audio: (public_piece_audio_path(piece.slug) if piece.audio?),
         file: (public_piece_file_path(piece.slug) if piece.playable?),
         cover: (public_piece_cover_path(piece.slug) if piece.cover.attached?),
         coverSmall: (public_piece_small_cover_path(piece.slug) if piece.cover_small.attached?)

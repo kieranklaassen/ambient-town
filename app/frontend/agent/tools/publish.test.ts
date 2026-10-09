@@ -118,6 +118,8 @@ function earlier(count: number, title: string): PublishedPiece {
     durationSec: 61.24,
     byteSize: 2_449_600,
     bytesReceived: 2_449_600,
+    audioByteSize: null,
+    audioBytesReceived: 0,
     publishedAt: `2026-10-0${count}T09:00:00.000Z`,
     publishedOn: `${count} October 2026`,
     address: `${PLACE_ADDRESS}/earlier-${count}`,
@@ -174,6 +176,7 @@ describe('get_published', () => {
         kind: 'audio',
         title: 'High water',
         address: `${PLACE_ADDRESS}/piece-1`,
+        audio: true,
         lengthSec: 32,
         bytes: 1_280_000,
         publishedOn: '7 October 2026',
@@ -184,6 +187,7 @@ describe('get_published', () => {
         kind: 'audio',
         title: 'Low tide',
         address: `${PLACE_ADDRESS}/earlier-3`,
+        audio: true,
         lengthSec: 61.2,
         bytes: 2_449_600,
         publishedOn: '3 October 2026',
@@ -410,7 +414,9 @@ describe('set_published', () => {
     const host = await withPiece()
     // Nothing is exported: as audio there is no file to send.
     expect((await call(host, 'get_published')).needs).toContain(EXPORT_FIRST)
-    expect((await call(host, 'get_published')).needs).toMatch(/A playable piece \(set_published\) waits for no export/)
+    expect((await call(host, 'get_published')).needs).toMatch(
+      /A piece published as playable alone \(set_published\) waits for no export/,
+    )
 
     const set = await call(host, 'set_published', { kind: 'playable' })
     expect(set.kind).toBe('playable')
@@ -438,6 +444,157 @@ describe('set_published', () => {
     expect(read.publish).toMatchObject({ stage: 'done', title: 'A small town' })
     expect(read.pieces).toEqual([expect.objectContaining({ pieceId: 'made-up-uid-1', kind: 'playable', title: 'A small town' })])
     expectNothingPrivate(read)
+  })
+
+  it('chooses both as the panel\'s switch does, says that it waits for the export, and publishes nothing', async () => {
+    const host = await withPiece()
+    const set = await call(host, 'set_published', { kind: 'both' })
+    expect(set.kind).toBe('both')
+    // Both is the piece with its recording beside it, and the recording is the export's: there is none yet.
+    expect(set.needs).toContain(EXPORT_FIRST)
+    expect(set.needs).toMatch(/Export the piece first.*export_audio exports it.*Publish is the person's own press/)
+    expect(set.writesMp3).toBe(false)
+    expect(set.publish).toEqual({ stage: 'idle' })
+    expect(host.log).toEqual(['publish as both'])
+    expect(host.publishRun.pieces).toEqual([])
+
+    // get_published says the same of the choice, and of what stands in the way of the press.
+    const read = await call(host, 'get_published')
+    expect(read.kind).toBe('both')
+    expect(read.needs).toBe(set.needs)
+    expect(read.pieces).toEqual([])
+    expect(read.publish).toEqual({ stage: 'idle' })
+
+    // The same again changes nothing, and with nothing it only reports.
+    await call(host, 'set_published', { kind: 'both' })
+    expect((await call(host, 'set_published')).kind).toBe('both')
+    expect(host.log).toEqual(['publish as both'])
+
+    // Exported as a WAV alone, nothing stands in the way, and a press writes the MP3 first as it does for audio.
+    exportOn(host, ['wav'])
+    const ready = await call(host, 'get_published')
+    expect(ready.needs).toBeUndefined()
+    expect(ready.writesMp3).toBe(true)
+    exportOn(host)
+    expect((await call(host, 'get_published')).writesMp3).toBe(false)
+    // Playable alone writes none, whatever the export has.
+    exportOn(host, ['wav'])
+    expect((await call(host, 'set_published', { kind: 'playable' })).writesMp3).toBe(false)
+    expect((await call(host, 'set_published', { kind: 'both' })).writesMp3).toBe(true)
+    expect(host.log).toEqual(['publish as both', 'publish as playable', 'publish as both'])
+    expect(host.publishRun.pieces).toEqual([])
+  })
+
+  it('leaves a press with nothing exported failed on the line that says to export first, with nothing put together', async () => {
+    const host = await withPiece()
+    await call(host, 'set_published', { kind: 'both' })
+    await personPublishes(host, 'Low tide')
+
+    expect(host.log).toEqual(['publish as both', 'publish'])
+    const read = await call(host, 'get_published')
+    expect(read.publish).toEqual({ stage: 'failed', error: EXPORT_FIRST })
+    expect(read.pieces).toEqual([])
+  })
+
+  it('is one playable piece with audio in get_published once the person has pressed: the piece itself went up with the export\'s MP3 beside it', async () => {
+    const host = await withExport()
+    await call(host, 'set_published', { kind: 'both' })
+    const land = holdSend(host)
+    const pressed = personPublishes(host, 'Low tide')
+    await vi.waitFor(() => expect(host.publish.stage.kind).toBe('sending'))
+    // The two files are sent as one piece, and counted together.
+    expect((await call(host, 'get_published')).publish).toEqual({ stage: 'sending', sentBytes: 0, totalBytes: 8192 + 1_280_000 })
+    land()
+    await pressed
+
+    // The export's own MP3 went up beside the piece: nothing was rendered or written for it.
+    expect(host.log).toEqual(['publish as both', 'publish', 'put the piece together', 'send the piece', `send ${MP3}`])
+    const read = await call(host, 'get_published')
+    expect(read.publish).toEqual({
+      stage: 'done',
+      pieceId: 'made-up-uid-1',
+      title: 'Low tide',
+      address: `${PLACE_ADDRESS}/piece-1`,
+    })
+    // One piece of the account's, as long as its recording, and its bytes are the two files'.
+    expect(read.used).toEqual({ pieces: 1, bytes: 8192 + 1_280_000 })
+    expect(read.pieces).toEqual([
+      {
+        pieceId: 'made-up-uid-1',
+        kind: 'playable',
+        title: 'Low tide',
+        address: `${PLACE_ADDRESS}/piece-1`,
+        audio: true,
+        lengthSec: 32,
+        bytes: 8192 + 1_280_000,
+        publishedOn: '7 October 2026',
+        publishedAt: '2026-10-07T12:00:01.000Z',
+      },
+    ])
+    // The choice stays as it was set.
+    expect(read.kind).toBe('both')
+    expect(host.publishRun.pieces[0]).toMatchObject({ kind: 'playable', byteSize: 8192, audioByteSize: 1_280_000 })
+    expect((await call(host, 'get_state')).published).toEqual({
+      publish: 'done',
+      address: `${PLACE_ADDRESS}/piece-1`,
+      pieces: 1,
+      limit: 20,
+    })
+    expectNothingPrivate(read)
+
+    // Taken down, both files are the account's room again.
+    const down = await call(host, 'unpublish_piece', { pieceId: 'made-up-uid-1' })
+    expect(down.used).toEqual({ pieces: 0, bytes: 0 })
+    expect(down.pieces).toEqual([])
+  })
+
+  it('has the MP3 written at the press for an export that is only a WAV, once the piece is put together, and sends the two', async () => {
+    const host = await withPiece()
+    exportOn(host, ['wav'])
+    await call(host, 'set_published', { kind: 'both' })
+
+    await personPublishes(host, 'Low tide')
+    expect(host.log).toEqual([
+      'publish as both',
+      'publish',
+      'put the piece together',
+      'write mp3',
+      'send the piece',
+      `send ${MP3}`,
+    ])
+    const read = await call(host, 'get_published')
+    expect(read.publish).toMatchObject({ stage: 'done', title: 'Low tide' })
+    // The piece is as long as the export, and its bytes are its own file's and the written MP3's.
+    expect(read.pieces).toEqual([
+      expect.objectContaining({ kind: 'playable', title: 'Low tide', audio: true, lengthSec: 32, bytes: 8192 + 1_280_000 }),
+    ])
+    // The MP3 stays with the export's files: the next press writes none.
+    expect(read.writesMp3).toBe(false)
+    await host.pressPublish()
+    expect(host.log.filter((entry) => entry === 'write mp3')).toHaveLength(1)
+  })
+
+  it('says of each piece whether there is audio of it: of an audio piece and of one published as both, and not of one that is only playable', async () => {
+    const host = await withExport()
+    await personPublishes(host, 'As audio')
+    await call(host, 'set_published', { kind: 'playable' })
+    await personPublishes(host, 'As playable')
+    await call(host, 'set_published', { kind: 'both' })
+    await personPublishes(host, 'As both')
+
+    const read = await call(host, 'get_published')
+    expect(read.pieces.map((piece: Row) => [piece.title, piece.kind, piece.audio, piece.bytes])).toEqual([
+      ['As both', 'playable', true, 8192 + 1_280_000],
+      ['As playable', 'playable', false, 8192],
+      ['As audio', 'audio', true, 1_280_000],
+    ])
+    expect(read.used).toEqual({ pieces: 3, bytes: 8192 + 1_280_000 + 8192 + 1_280_000 })
+    // A piece Rails lists from before a playable piece could have audio beside it is as it says its kind.
+    host.publishRun.pieces = [earlier(1, 'Low tide'), { ...earlier(2, 'A small town'), kind: 'playable' }]
+    expect((await call(host, 'get_published')).pieces.map((piece: Row) => [piece.kind, piece.audio])).toEqual([
+      ['audio', true],
+      ['playable', false],
+    ])
   })
 
   it('is refused while a publish runs, which goes on as it was pressed', async () => {
@@ -475,6 +632,19 @@ describe('set_published', () => {
     const { description } = agentTool('set_published')!
     expect(description).toMatch(/anyone can save the piece whole/)
     expect(description).toMatch(/This publishes nothing: the press is the person's/)
+  })
+
+  it('says in its description what both is: one piece, which needs the export and gives the piece away', () => {
+    const { description, input } = agentTool('set_published')!
+    expect(input.properties!.kind.enum).toEqual(['audio', 'playable', 'both'])
+    expect(description).toMatch(/Audio, Playable or Both, the switch over the file/)
+    expect(description).toMatch(/both is one piece that is the two together/)
+    expect(description).toMatch(/It needs the export as audio does, and gives the piece away as playable does/)
+    // And the reading tool says what each piece's audio and bytes are, and what kind a press would publish.
+    const reads = agentTool('get_published')!.description
+    expect(reads).toMatch(/audio \(whether there is a recording of it to listen to: true for an audio piece, and for a playable piece that was published as both\)/)
+    expect(reads).toMatch(/bytes \(all of it, the audio beside a playable piece included\)/)
+    expect(reads).toMatch(/kind is what a press of Publish would publish, audio, playable or both/)
   })
 })
 
@@ -783,10 +953,15 @@ describe('publishing in the parity matrix', () => {
     expect(publish[0].note).toMatch(/an export that is still to be made is export_audio's/)
     expect(publish[0].note).toMatch(/An export that is only a WAV has its MP3 written at the press/)
     expect(publish[0].note).toMatch(/a playable piece is put together as its file at the press/)
-    // The choice between the two kinds is the agent's too, in a row of its own.
-    const kind = rows.filter((row) => row.where === `${side}, Audio and Playable over the file`)
+    expect(publish[0].note).toMatch(/published as both, the two go up as one piece/)
+    // The choice between audio, playable and both is the agent's too, in a row of its own.
+    const kind = rows.filter((row) => row.where === `${side}, Audio, Playable and Both over the file`)
     expect(kind.map((row) => row.tools)).toEqual([['set_published', 'get_published']])
+    expect(kind[0].action).toBe('Choose whether the piece is published as audio, as a playable piece or as both')
     expect(kind[0].note).toMatch(/gives the piece away whole, which the agent says/)
+    expect(kind[0].note).toMatch(/Both is one piece that is playable and has the recording beside it/)
+    // No row is left that names the switch as it was with two cells.
+    expect(rows.filter((row) => row.where.includes('Audio and Playable'))).toEqual([])
     // That row is the thirteenth only a person can do. Publish anyway is the person's as well, and its
     // row names the tool that reads by how much the file clips.
     expect(coverageCounts().personOnly).toBe(13)
@@ -826,6 +1001,12 @@ describe('publishing in the parity matrix', () => {
     const takeDown = rows.filter((row) => row.tools.includes('unpublish_piece'))
     expect(takeDown).toHaveLength(1)
     expect(takeDown[0].note).toMatch(/Cannot be undone; the agent is told to ask first/)
+    // The row of the list says what the tool gives of each piece, whether there is audio of it among it.
+    const listed = rows.filter((row) => row.where === `${side}, Your published pieces`)
+    expect(listed.map((row) => row.tools)).toEqual([['get_published']])
+    expect(listed[0].note).toBe(
+      'Each with its pieceId, kind, whether there is audio of it, title, address, length, size and date, the newest first.',
+    )
   })
 
   it('has the switch between the two destinations as a view, read by the two reading tools', () => {

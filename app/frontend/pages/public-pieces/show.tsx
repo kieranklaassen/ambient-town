@@ -30,7 +30,9 @@ interface ShowProps {
  * takes its place: one sound, with one set of controls.
  *
  * A playable piece has no file to hand that control. Its page is its stage (stage.tsx): the
- * piece itself, played live once Play is pressed, across the page under its title.
+ * piece itself, played live once Play is pressed, across the page under its title. One that
+ * was published with audio beside it has that under the stage as an audio piece has its own,
+ * the browser's control included.
  *
  * On a piece of the visitor's own, Delete stands beside Copy link (delete.tsx). The page of
  * a piece that was deleted has nothing left to show, so it leads to the list.
@@ -42,25 +44,10 @@ export default function Show({ title, piece, engine }: ShowProps) {
 Show.layout = Layout
 
 function Audio({ title, piece }: ShowProps) {
-  const playback = usePlayback()
-  const scripted = useScripted()
-  const own = useRef<HTMLAudioElement>(null)
   const [copied, copy] = useCopy(piece)
   const deleting = useDelete(piece, toTheList)
-  // Played from its own page a piece is alone: nothing follows it.
-  const alone = [piece]
 
   useTitle(title)
-
-  // A control that was started before the script arrived is taken over: the player carries
-  // on from its second, playing if it was playing, and the control is paused. On a page that
-  // a visit brought the control was never shown, so there is nothing to take.
-  useEffect(() => {
-    const control = own.current
-    if (!control || (control.paused && control.currentTime === 0)) return
-    playback.adopt(piece, control.currentTime, !control.paused)
-    control.pause()
-  }, [playback, piece])
 
   return (
     <main className="wrap pieces-page">
@@ -77,12 +64,7 @@ function Audio({ title, piece }: ShowProps) {
               {PIECE.by} {piece.by}
             </p>
           )}
-          <div className="piece-sound">
-            <Play piece={piece} rows={alone} />
-            <Wave piece={piece} rows={alone} />
-            <span className="piece-length">{clock(piece.durationSec)}</span>
-          </div>
-          {piece.audio && <audio ref={own} className="piece-own" controls preload="none" src={piece.audio} hidden={scripted} />}
+          <Sound piece={piece} />
           <p className="piece-date">
             {PIECE.published} {piece.publishedOn}
           </p>
@@ -106,7 +88,46 @@ function Audio({ title, piece }: ShowProps) {
   )
 }
 
-/** A playable piece's page: its title, its stage across the page, then its cover, where it has one, beside what was written about it. */
+/**
+ * A piece's audio on its own page: play, the wave and the length, and the browser's own
+ * control for a page whose script has not arrived or does not run. Once the script has the
+ * page that control is hidden and the page's player takes its place.
+ */
+function Sound({ piece }: { piece: PublicPiece }) {
+  const playback = usePlayback()
+  const scripted = useScripted()
+  const own = useRef<HTMLAudioElement>(null)
+  // Played from its own page a piece is alone: nothing follows it.
+  const alone = [piece]
+
+  // A control that was started before the script arrived is taken over: the player carries
+  // on from its second, playing if it was playing, and the control is paused. On a page that
+  // a visit brought the control was never shown, so there is nothing to take.
+  useEffect(() => {
+    const control = own.current
+    if (!control || (control.paused && control.currentTime === 0)) return
+    playback.adopt(piece, control.currentTime, !control.paused)
+    control.pause()
+  }, [playback, piece])
+
+  return (
+    <>
+      <div className="piece-sound">
+        <Play piece={piece} rows={alone} />
+        <Wave piece={piece} rows={alone} />
+        <span className="piece-length">{clock(piece.durationSec)}</span>
+      </div>
+      {piece.audio && <audio ref={own} className="piece-own" controls preload="none" src={piece.audio} hidden={scripted} />}
+    </>
+  )
+}
+
+/**
+ * A playable piece's page: its title, its stage across the page, then its cover, where it
+ * has one, beside what was written about it. A piece that was published with audio beside
+ * it has that first among what is written: the stage and the audio are one sound at a time,
+ * and the last press has it (stage.tsx).
+ */
 function Playable({ title, piece, engine }: ShowProps) {
   const [copied, copy] = useCopy(piece)
   const deleting = useDelete(piece, toTheList)
@@ -131,6 +152,15 @@ function Playable({ title, piece, engine }: ShowProps) {
           <img className="piece-cover" src={piece.cover} width={1400} height={1400} alt={`${PIECE.cover} ${piece.title}`} decoding="async" />
         )}
         <div className="piece-about">
+          {piece.audio && (
+            // Its play is named as the stage's is: the group's line of words tells the two apart.
+            <div className="piece-recording" role="group" aria-labelledby="piece-recording-label">
+              <p className="label" id="piece-recording-label">
+                {STAGE.recording}
+              </p>
+              <Sound piece={piece} />
+            </div>
+          )}
           <p className="piece-date">
             {STAGE.kind} · {PIECE.published} {piece.publishedOn}
           </p>

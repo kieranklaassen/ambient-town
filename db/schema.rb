@@ -133,6 +133,8 @@ ActiveRecord::Schema[8.1].define(version: 2026_10_08_213000) do
   end
 
   create_table "published_pieces", force: :cascade do |t|
+    t.bigint "audio_byte_size"
+    t.bigint "audio_bytes_received", default: 0, null: false
     t.bigint "byte_size", null: false
     t.bigint "bytes_received", default: 0, null: false
     t.datetime "created_at", null: false

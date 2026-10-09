@@ -43,6 +43,8 @@ export const STAGE = {
   kind: 'Playable',
   /** In the list, where an audio piece has its wave. */
   row: 'Played live, by itself or by you',
+  /** Over the audio that was published beside a playable piece, on its page. */
+  recording: 'Or listen to it, as its maker recorded it',
   /** The list's way to a playable piece's page, followed by the piece's title. */
   open: 'Open and play',
   /** The stage, to a reader; followed by the piece's title. Play, in it, is the button's name. */
@@ -86,9 +88,12 @@ export const STAGE = {
 export const OWN = {
   /** On the piece. To a reader it is followed by the piece's title. */
   delete: 'Delete',
-  /** The question Delete asks first. A playable piece has a file where an audio piece has its audio. */
-  ask: (title: string, playable: boolean) =>
-    `Delete “${title}” from ${PLACE.name}? Its page, its ${playable ? 'file' : 'audio'} and its cover are removed, and its address stops working. This cannot be undone.`,
+  /**
+   * The question Delete asks first. A playable piece has a file where an audio piece has its
+   * audio, and one that was published with audio beside it has both.
+   */
+  ask: (title: string, playable: boolean, audio = !playable) =>
+    `Delete “${title}” from ${PLACE.name}? Its page, its ${playable ? (audio ? 'file, its audio' : 'file') : 'audio'} and its cover are removed, and its address stops working. This cannot be undone.`,
   /** The two answers. */
   yes: 'Delete',
   keep: 'Keep',

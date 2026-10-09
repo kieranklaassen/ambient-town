@@ -2101,8 +2101,9 @@ function socketTexts(bytes) {
  * confirmed; any other is told it is not signed in. `handshakes` is every one
  * as it arrived: its address, its Origin and its Authorization. And what the
  * account publishes (`published`): a piece announced with a form, its audio
- * counted slice by slice and published at the last byte, and a piece taken
- * down; and its SoundCloud, to which no account is connected.
+ * counted slice by slice and published at the last byte (of the piece's own
+ * file and of the audio beside it, where it was announced with both), and a
+ * piece taken down; and its SoundCloud, to which no account is connected.
  */
 async function standInAccount({ email, password, name = null }) {
   // What the server says of who is signed in: the address, the name other people see, an id that is not the address, and whether it invites.
@@ -2168,7 +2169,7 @@ async function standInAccount({ email, password, name = null }) {
   const publishedList = (at) => ({
     pieces: published,
     limits: { pieces: 20, bytes: 250 * 1_048_576, piece_bytes: 60 * 1_048_576 },
-    used: { pieces: published.length, bytes: published.reduce((sum, piece) => sum + piece.bytes_received, 0) },
+    used: { pieces: published.length, bytes: published.reduce((sum, piece) => sum + piece.bytes_received + piece.audio_bytes_received, 0) },
     place: `${at}/square`,
     name: account.name,
   })
@@ -2268,6 +2269,9 @@ async function standInAccount({ email, password, name = null }) {
             duration: Number(form.get('duration')),
             byte_size: Number(form.get('byte_size')),
             bytes_received: 0,
+            // The audio beside a playable piece, where it was announced with one.
+            audio_byte_size: form.has('audio_byte_size') ? Number(form.get('audio_byte_size')) : null,
+            audio_bytes_received: 0,
             published_at: null,
             published_on: null,
             address: `${at}/square/piece-${published.length + 1}`,
@@ -2278,13 +2282,17 @@ async function standInAccount({ email, password, name = null }) {
           answer(201, piece)
         })
       }
-      const [, uid, slice, offset] = /^\/published\/([^/?]+)(\/audio\?offset=(\d+))?$/.exec(url) ?? []
+      const [, uid, slice, of, offset] = /^\/published\/([^/?]+)(\/(audio|piece)\?offset=(\d+))?$/.exec(url) ?? []
       const piece = published.find((each) => each.uid === uid)
       if (piece && method === 'PUT' && slice) {
-        if (Number(offset) !== piece.bytes_received) return answer(409, { error: 'Not there.', bytes_received: piece.bytes_received })
-        piece.bytes_received += raw.length
-        // Published by the server itself when it has counted the last byte.
-        if (piece.bytes_received === piece.byte_size) {
+        // A piece with audio beside it takes its own file at `/piece` and the audio at `/audio`; any other has the one file, at `/audio`.
+        const both = piece.audio_byte_size !== null
+        if (of === 'piece' && !both) return answer(404, { error: 'That piece has one file.' })
+        const counted = both && of === 'audio' ? 'audio_bytes_received' : 'bytes_received'
+        if (Number(offset) !== piece[counted]) return answer(409, { error: 'Not there.', bytes_received: piece[counted] })
+        piece[counted] += raw.length
+        // Published by the server itself when it has counted the last byte of all there is.
+        if (piece.bytes_received === piece.byte_size && (!both || piece.audio_bytes_received === piece.audio_byte_size)) {
           Object.assign(piece, { status: 'published', published_at: '2026-10-08T12:00:00Z', published_on: '8 October 2026' })
         }
         return answer(200, piece)
@@ -2668,6 +2676,32 @@ describe(
       assert.ok(piece.byte_size > 10000 && piece.cover > 1000, JSON.stringify(piece))
       assert.ok(account.asked.includes('POST /published') && account.asked.includes(`PUT /published/${piece.uid}/audio?offset=0`))
       assert.equal((await call('get_published')).pieces[0].address, `${account.url}/square/piece-1`)
+
+      await page.getByTestId('published-take-down').click()
+      await page.getByTestId('published-yes').click()
+      await page.getByTestId('published-piece').waitFor({ state: 'detached' })
+      assert.deepEqual(account.published, [])
+
+      // As both: one playable piece with the export's MP3 beside it. The piece's own file has an address
+      // of its own on the server, which the shell lets through as it does the audio's.
+      await page.getByTestId('publish-kind-both').click()
+      assert.equal(await page.getByTestId('publish-kind-both').getAttribute('aria-checked'), 'true')
+      await page.getByTestId('publish-piece').click()
+      for (let tries = 0; tries < 1200 && account.published[0]?.status !== 'published'; tries += 1) {
+        if ((await page.getByTestId('publish-anyway').count()) > 0) await page.getByTestId('publish-anyway').click()
+        if ((await page.getByTestId('publish-error').count()) > 0) assert.fail(await page.getByTestId('publish-error').textContent())
+        await new Promise((done) => setTimeout(done, 100))
+      }
+      const [both] = account.published
+      assert.deepEqual(
+        [account.published.length, both.kind, both.status, both.bytes_received, both.audio_bytes_received],
+        [1, 'playable', 'published', both.byte_size, both.audio_byte_size],
+      )
+      assert.ok(both.byte_size > 100 && both.audio_byte_size > 10000, JSON.stringify(both))
+      assert.ok(account.asked.includes(`PUT /published/${both.uid}/piece?offset=0`) && account.asked.includes(`PUT /published/${both.uid}/audio?offset=0`))
+      await page.getByTestId('published-piece').waitFor()
+      const listed = (await call('get_published')).pieces[0]
+      assert.deepEqual([listed.kind, listed.audio, listed.bytes], ['playable', true, both.byte_size + both.audio_byte_size])
 
       await page.getByTestId('published-take-down').click()
       await page.getByTestId('published-yes').click()
