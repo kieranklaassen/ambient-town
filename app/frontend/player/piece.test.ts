@@ -68,3 +68,77 @@ describe('where the player finds a sound the piece names by id alone', () => {
     expect(await pieceSoundUrl(1_000_099_999, known)).toBeNull()
   })
 })
+
+describe('a piece whose sounds stop coming', () => {
+  /** What the watch says, as the test waits on it. */
+  async function watched(seconds: number) {
+    vi.resetModules()
+    const { watchStall } = await import('./piece')
+    const stall = watchStall(seconds)
+    let late = false
+    void stall.late.then(() => (late = true))
+    const isLate = async () => {
+      await Promise.resolve()
+      return late
+    }
+    return { stall, isLate }
+  }
+
+  it('is late once that many seconds have gone by with no sound made ready, and not before', async () => {
+    vi.useFakeTimers()
+    try {
+      const { stall, isLate } = await watched(3)
+      await vi.advanceTimersByTimeAsync(2900)
+      expect(await isLate()).toBe(false)
+      await vi.advanceTimersByTimeAsync(200)
+      expect(await isLate()).toBe(true)
+      stall.stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('starts its wait again at each sound that is made ready, however long they take together', async () => {
+    vi.useFakeTimers()
+    try {
+      const { stall, isLate } = await watched(3)
+      for (let sound = 0; sound < 6; sound += 1) {
+        await vi.advanceTimersByTimeAsync(2000)
+        stall.moved()
+      }
+      expect(await isLate()).toBe(false)
+      await vi.advanceTimersByTimeAsync(3100)
+      expect(await isLate()).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('counts the seconds the page lived, so a machine that slept has not waited', async () => {
+    vi.useFakeTimers()
+    try {
+      const { isLate } = await watched(3)
+      await vi.advanceTimersByTimeAsync(1100)
+      // The clock goes on an hour with no timer run: asleep, or a page whose timers were held back.
+      vi.setSystemTime(Date.now() + 3_600_000)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(await isLate()).toBe(false)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(await isLate()).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('says nothing once it is stopped', async () => {
+    vi.useFakeTimers()
+    try {
+      const { stall, isLate } = await watched(2)
+      stall.stop()
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(await isLate()).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
