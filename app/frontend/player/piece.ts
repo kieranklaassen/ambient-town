@@ -45,6 +45,9 @@ import type { PlayedPiece } from './bridge'
 import { memoryShelf } from './shelf'
 import { workerClock } from './worker-clock'
 
+/** Why a sound is silent that was given up on (`STALLED_SECONDS`). */
+const TOO_LONG = 'It took too long to make ready.'
+
 /** A sound of the piece that has no audio here, and why, in words for whoever put the piece in their page. */
 export interface SilentSound {
   name: string
@@ -84,6 +87,56 @@ export interface OpenPieceOptions {
    * that would pass it is refused before it is unpacked.
    */
   most?: number
+  /**
+   * How long the piece waits with none of its sounds made ready before it goes
+   * on without the ones still on their way, in seconds. `STALLED_SECONDS`
+   * unless given.
+   */
+  stalledSeconds?: number
+}
+
+/**
+ * How long a piece waits with no sound made ready before it plays without the
+ * ones still on their way, in seconds. A fetch that never ends, or a render
+ * that never comes back, would otherwise keep the whole piece from opening
+ * with nothing said. A sound the engine is given after that is heard all the
+ * same.
+ */
+export const STALLED_SECONDS = 45
+
+/** What `Stall.late` resolves to. */
+const LATE = Symbol('late')
+
+/** A watch on loads that go on side by side: whether any of them still ends. */
+export interface Stall {
+  /** One of them ended: the wait starts again. */
+  moved(): void
+  /** Resolves once `seconds` have gone by with none ending. Never rejects. */
+  readonly late: Promise<typeof LATE>
+  /** Stops the watch. `late` is left as it is. */
+  stop(): void
+}
+
+/**
+ * Starts a watch. It counts seconds as the page lives them, not the clock's:
+ * a machine that slept, or a page whose timers the browser held back, has not
+ * waited, and a sound is not given up on for that.
+ */
+export function watchStall(seconds: number, everyMs = 1000): Stall {
+  let quiet = 0
+  let tell: (late: typeof LATE) => void = () => {}
+  const late = new Promise<typeof LATE>((resolve) => (tell = resolve))
+  const timer = setInterval(() => {
+    quiet += 1
+    if (quiet < seconds) return
+    clearInterval(timer)
+    tell(LATE)
+  }, everyMs)
+  return {
+    moved: () => void (quiet = 0),
+    late,
+    stop: () => clearInterval(timer),
+  }
 }
 
 /**
@@ -220,6 +273,8 @@ export async function openPiece(bytes: Uint8Array, options: OpenPieceOptions = {
     const all = [...wanted, ...variants.keys()]
     let ready = 0
     options.progress?.(0, all.length)
+    const stall = watchStall(options.stalledSeconds ?? STALLED_SECONDS)
+    closers.push(() => stall.stop())
     await Promise.all(
       all.map(async (sampleId) => {
         const variant = variants.get(sampleId)
@@ -230,9 +285,12 @@ export async function openPiece(bytes: Uint8Array, options: OpenPieceOptions = {
           quiet.add(name)
         }
         try {
-          const url = variant?.url ?? (await pieceSoundUrl(sampleId, urlOf))
+          const url = variant?.url ?? (await Promise.race([pieceSoundUrl(sampleId, urlOf), stall.late]))
+          if (url === LATE) return miss(TOO_LONG)
           if (url === null) return miss('Its audio is not with the piece.')
-          const loaded = await loader.load(sampleId, url)
+          const loaded = await Promise.race([loader.load(sampleId, url), stall.late])
+          // The piece goes on without a sound that never comes, and says which.
+          if (loaded === LATE) return miss(TOO_LONG)
           // A variant is as long as its sound: only the sound tells the piece its length.
           if (loaded && !variant) arrangement.sourceLoaded(sampleId, loaded.durationSec)
           else if (!loaded) miss('Its audio is somewhere this player cannot fetch it from.')
@@ -240,10 +298,12 @@ export async function openPiece(bytes: Uint8Array, options: OpenPieceOptions = {
           miss(failure instanceof Error && failure.message ? failure.message : 'Its audio could not be read.')
         } finally {
           ready += 1
+          stall.moved()
           options.progress?.(ready, all.length)
         }
       }),
     )
+    stall.stop()
     live.engine.scheduler.refresh()
     await live.whenRendered()
 

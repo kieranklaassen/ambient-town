@@ -18,7 +18,7 @@ import { createSampleRegion } from '@/pages/live/timeline-model'
 
 import { START_LEAD_SEC } from './bridge'
 import type { OpenedPiece } from './piece'
-import { HAND_BACK_SECONDS, PRESS_AGAIN, UNPACKS_TO_MOST, openStage, type StageOptions, type StageProgress } from './stage'
+import { HAND_BACK_SECONDS, PRESS_AGAIN, UNPACKS_TO_MOST, beginStage, openStage, type StageOptions, type StageProgress } from './stage'
 import { OUT_ALPHA, type FieldPalette } from './view'
 import { DRIFT, DRIFT_BARS, STAY_BARS } from './wander'
 
@@ -190,6 +190,75 @@ describe('opening a piece on its stage', () => {
     expect(made).toHaveBeenCalledTimes(1)
   })
 
+  it('begins opening a piece ahead of a press, and wakes its sound from the press that comes', async () => {
+    const context = { state: 'suspended', resumed: 0, resume: async () => void ((context.resumed += 1), (context.state = 'running')), close: async () => {} }
+    const begun = beginStage({
+      url: '/square/town/piece',
+      context: () => context as unknown as AudioContext,
+      fetch: () => new Promise<ArrayBuffer>(() => {}),
+    })
+    // The piece is still on its way, and nothing has asked the browser for sound.
+    expect(context.resumed).toBe(0)
+    begun.wake()
+    expect(context.resumed).toBe(1)
+    // A context that sounds already is left alone.
+    begun.wake()
+    expect(context.resumed).toBe(1)
+  })
+
+  it('leaves the browser alone for a piece begun with no press: the context it makes is not asked to run, nor the phone’s sound taken, until a press', () => {
+    const made: Made[] = []
+    class Made {
+      state = 'suspended'
+      resumed = 0
+      constructor() {
+        made.push(this)
+      }
+      resume = async () => void ((this.resumed += 1), (this.state = 'running'))
+      close = async () => void (this.state = 'closed')
+    }
+    vi.stubGlobal('AudioContext', Made)
+    // Safari's session, as an iPhone has it before anything asks for another.
+    const session = { type: 'auto' }
+    Object.defineProperty(navigator, 'audioSession', { value: session, configurable: true })
+    try {
+      const begun = beginStage({ url: '/square/town/piece', fetch: () => new Promise<ArrayBuffer>(() => {}) })
+      expect(made).toHaveLength(1)
+      expect(made[0]!.resumed).toBe(0)
+      expect(session.type).toBe('auto')
+      // The press: the phone sounds whatever its ring switch says, and the context is asked to run.
+      begun.wake()
+      expect(session.type).toBe('playback')
+      expect(made[0]!.resumed).toBe(1)
+    } finally {
+      Reflect.deleteProperty(navigator, 'audioSession')
+    }
+  })
+
+  it('tells how much of the file has come while it is fetched, and never more than all of it', async () => {
+    const parts = [new Uint8Array(400), new Uint8Array(400), new Uint8Array(400)]
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        const part = parts.shift()
+        if (part) controller.enqueue(part)
+        else controller.close()
+      },
+    })
+    // The server said 1,000 bytes and 1,200 came: what a packed answer unpacks to.
+    vi.stubGlobal('fetch', async () => new Response(body, { headers: { 'Content-Length': '1000' } }))
+    const { told } = await stageOn(town(), { fetch: undefined })
+    const file = told.filter((progress) => progress.step === 'file')
+    expect(file[0]).toEqual({ step: 'file' })
+    expect(file.at(-1)).toEqual({ step: 'file', got: 1000, of: 1000 })
+    for (const progress of file) expect(progress.got ?? 0).toBeLessThanOrEqual(1000)
+  })
+
+  it('reads a file whose length the server did not say whole, and tells nothing of how much has come', async () => {
+    vi.stubGlobal('fetch', async () => new Response(new Uint8Array(300)))
+    const { told } = await stageOn(town(), { fetch: undefined })
+    expect(told.filter((progress) => progress.step === 'file')).toEqual([{ step: 'file' }])
+  })
+
   it('tells how far it has got: the file, then its sounds as they are made ready', async () => {
     const { told } = await stageOn()
     expect(told).toEqual([
@@ -321,6 +390,17 @@ describe('playing', () => {
     await vi.advanceTimersByTimeAsync(2000)
     await asked
     expect(stage.state).toMatchObject({ playing: false, said: PRESS_AGAIN })
+  })
+
+  it('asks the browser for the sound before it waits for anything, so the ask is inside the press', async () => {
+    const played = town({ sound: false })
+    const { stage } = await stageOn(played)
+    const resume = vi.spyOn(played.piece.live.context, 'resume')
+    played.allow()
+    void stage.play()
+    // Nothing has been awaited: the press is still on the stack.
+    expect(resume).toHaveBeenCalledTimes(1)
+    expect(played.piece.live.context.state).toBe('running')
   })
 
   it('says nothing of it once a later press starts the piece', async () => {

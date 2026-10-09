@@ -10,13 +10,13 @@ import {
 } from 'react'
 
 // Types alone: nothing of the engine is in this page's script (stage-engine.ts).
-import type { Stage as OpenedStage, StageOptions, StageProgress, StageState } from '@/player/stage'
+import type { Stage as OpenedStage, StageOpening, StageOptions, StageProgress, StageState } from '@/player/stage'
 import type { FieldPalette } from '@/player/view'
 
 import { STAGE } from './copy'
 import type { PublicPiece } from './piece'
 import { usePlayback, usePlaying } from './player'
-import { askedToPlay, engineAt, engineAtHand, forgetAsked, type StageEngine } from './stage-engine'
+import { askedToPlay, engineAt, engineAtHand, forgetAsked, opensAhead, type StageEngine } from './stage-engine'
 
 /** What a key moves a dial by. */
 const DIAL_STEP = 0.05
@@ -44,12 +44,15 @@ interface StageProps {
 
 /**
  * A playable piece, on its own page: the field, Play, and once the piece is open what plays
- * it. Nothing of the piece is fetched until Play is pressed. From then it plays by itself
- * (player/wander.ts) until a control is touched, and By itself hands it back. Leaving the
- * page stops it and lets go of everything it held.
+ * it. The piece is opened ahead of its Play, once the page is at rest and in sight: its file
+ * is fetched and its sounds are made ready while the visitor reads, so the press starts it at
+ * once, and a press that comes sooner starts it when it is open. Where the visitor has asked
+ * the browser to spare their data nothing of the piece is fetched until Play is pressed. Once
+ * started it plays by itself (player/wander.ts) until a control is touched, and By itself
+ * hands it back. Leaving the page stops it and lets go of everything it held.
  *
- * It is rendered on the server as it stands before a press: the field with a sentence over
- * it, and Play.
+ * It is rendered on the server as it stands before any of that: the field with a sentence
+ * over it, and Play.
  */
 export function Stage({ piece, engine }: StageProps) {
   const playback = usePlayback()
@@ -58,10 +61,15 @@ export function Stage({ piece, engine }: StageProps) {
   const [stage, setStage] = useState<OpenedStage | null>(null)
   const [opening, setOpening] = useState<StageProgress | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
+  /** Play was pressed while the piece was still on its way: it starts when it is open. */
+  const [pressed, setPressed] = useState(false)
   /** Each opening has a number: one that was overtaken, or whose page was left, is closed when it arrives. */
   const turn = useRef(0)
   const held = useRef<OpenedStage | null>(null)
+  /** The opening that is under way, for a press to wake. */
+  const under = useRef<StageOpening | null>(null)
   const busy = useRef(false)
+  const wanted = useRef(false)
 
   const state = useSyncExternalStore<StageState | null>(
     useCallback((changed: () => void) => stage?.subscribe(changed) ?? (() => {}), [stage]),
@@ -69,77 +77,131 @@ export function Stage({ piece, engine }: StageProps) {
     () => null,
   )
 
-  const open = useCallback(() => {
-    if (busy.current || held.current || piece.file === null) return
-    busy.current = true
-    const mine = ++turn.current
-    setFailed(null)
-    setOpening({ step: 'file' })
-    const options: StageOptions = {
-      url: piece.file,
-      palette: paletteOf(document.documentElement),
-      progress: (progress) => {
-        if (turn.current === mine) setOpening(progress)
-      },
-    }
-    // A browser that will not make an audio context, or a script that is not the one that plays
-    // a piece, fails as any opening does: the line says so and Play can be pressed again.
-    const start = (loaded: StageEngine): Promise<OpenedStage> => {
-      try {
-        return loaded.openStage(options)
-      } catch {
-        return Promise.reject(new Error(STAGE.cannot))
+  /**
+   * Opens the piece. With `play` it is a press of Play, and the piece starts once it is
+   * open; without, it is opened ahead of one and waits for it.
+   */
+  const open = useCallback(
+    (play: boolean) => {
+      if (held.current || piece.file === null) return
+      if (play) {
+        wanted.current = true
+        setPressed(true)
+        // A piece that was begun with no press has an audio context the browser keeps off: it
+        // is asked to sound here, inside the press, which is where some browsers want that asked.
+        under.current?.wake()
       }
-    }
-    // With the script at hand the piece's audio context is made inside this press, which is
-    // what some browsers ask before they let it sound.
-    const atHand = engineAtHand(engine)
-    const arriving = atHand
-      ? start(atHand)
-      : engineAt(engine).then(
-          // Overtaken while the script was on its way: the piece is not fetched for nobody.
-          (loaded) => (turn.current === mine ? start(loaded) : Promise.reject(new Error(STAGE.cannot))),
-          // The browser's own words for a script it could not fetch name the script's address.
-          () => Promise.reject(new Error(STAGE.noScript)),
-        )
-    arriving.then(
-      (opened) => {
-        if (turn.current !== mine) return void opened.close()
-        forgetAsked()
-        busy.current = false
-        held.current = opened
-        setOpening(null)
-        setStage(opened)
-        // One sound at a time, and the last press has it: an audio piece that was started in
-        // the bar at the foot while this one opened goes on, and this one waits for its Play.
-        if (playback.playing().status === 'stopped') void opened.play()
-      },
-      (failure: unknown) => {
-        if (turn.current !== mine) return
-        busy.current = false
-        setOpening(null)
-        setFailed(failure instanceof Error && failure.message ? failure.message : STAGE.cannot)
-      },
-    )
-  }, [engine, piece.file, playback])
+      if (busy.current) return
+      busy.current = true
+      const mine = ++turn.current
+      setFailed(null)
+      setOpening({ step: 'file' })
+      const options: StageOptions = {
+        url: piece.file,
+        palette: paletteOf(document.documentElement),
+        progress: (progress) => {
+          if (turn.current === mine) setOpening(progress)
+        },
+      }
+      // A browser that will not make an audio context, or a script that is not the one that plays
+      // a piece, fails as any opening does: the line says so and Play can be pressed again.
+      const start = (loaded: StageEngine): Promise<OpenedStage> => {
+        try {
+          const begun = loaded.beginStage(options)
+          if (turn.current === mine) under.current = begun
+          // A press that came while the script was on its way is over by now. The ask is made all the
+          // same: most browsers go by whether the page was ever pressed, and one that wants the ask
+          // inside a press says so when the piece is played.
+          if (wanted.current) begun.wake()
+          return begun.opened
+        } catch {
+          return Promise.reject(new Error(STAGE.cannot))
+        }
+      }
+      // With the script at hand a press makes the piece's audio context inside itself, which is
+      // what some browsers ask before they let it sound.
+      const atHand = engineAtHand(engine)
+      const arriving = atHand
+        ? start(atHand)
+        : engineAt(engine).then(
+            // Overtaken while the script was on its way: the piece is not fetched for nobody.
+            (loaded) => (turn.current === mine ? start(loaded) : Promise.reject(new Error(STAGE.cannot))),
+            // The browser's own words for a script it could not fetch name the script's address.
+            () => Promise.reject(new Error(STAGE.noScript)),
+          )
+      arriving.then(
+        (opened) => {
+          if (turn.current !== mine) return void opened.close()
+          const play = wanted.current
+          if (play) forgetAsked()
+          busy.current = false
+          wanted.current = false
+          under.current = null
+          held.current = opened
+          setOpening(null)
+          setPressed(false)
+          setStage(opened)
+          // One sound at a time, and the last press has it: an audio piece that was started in
+          // the bar at the foot while this one opened goes on, and this one waits for its Play.
+          if (play && playback.playing().status === 'stopped') void opened.play()
+        },
+        (failure: unknown) => {
+          if (turn.current !== mine) return
+          busy.current = false
+          wanted.current = false
+          under.current = null
+          setOpening(null)
+          setPressed(false)
+          setFailed(failure instanceof Error && failure.message ? failure.message : STAGE.cannot)
+        },
+      )
+    },
+    [engine, piece.file, playback],
+  )
 
-  // The script is asked for once the page is at rest, so a press finds it there. The piece is not.
+  // Once the page is at rest and in sight the script is asked for, so a press finds it there,
+  // and with it the piece is opened ahead of its Play (`opensAhead`).
   useEffect(() => {
-    const ask = () => void engineAt(engine).catch(() => {})
+    let left = false
+    let waiting: number | null = null
     const idle = typeof requestIdleCallback === 'function'
-    const waiting = idle ? requestIdleCallback(ask) : window.setTimeout(ask, 200)
-    return () => (idle ? cancelIdleCallback(waiting) : window.clearTimeout(waiting))
-  }, [engine])
+    const ask = () => {
+      waiting = null
+      void engineAt(engine).then(
+        () => {
+          if (!left && opensAhead()) open(false)
+        },
+        () => {},
+      )
+    }
+    const rest = () => {
+      if (document.visibilityState !== 'visible') return
+      document.removeEventListener('visibilitychange', rest)
+      waiting = idle ? requestIdleCallback(ask) : window.setTimeout(ask, 200)
+    }
+    document.addEventListener('visibilitychange', rest)
+    rest()
+    return () => {
+      left = true
+      document.removeEventListener('visibilitychange', rest)
+      if (waiting === null) return
+      if (idle) cancelIdleCallback(waiting)
+      else window.clearTimeout(waiting)
+    }
+  }, [engine, open])
 
   // Leaving the page stops the piece. An opening still on its way is closed when it arrives.
   useEffect(
     () => () => {
       turn.current += 1
       busy.current = false
+      wanted.current = false
+      under.current = null
       void held.current?.close()
       held.current = null
       setStage(null)
       setOpening(null)
+      setPressed(false)
     },
     [],
   )
@@ -148,7 +210,7 @@ export function Stage({ piece, engine }: StageProps) {
   useEffect(() => {
     if (!askedToPlay(piece.slug)) return
     playback.pause()
-    open()
+    open(true)
   }, [open, piece.slug, playback])
 
   // One sound at a time: an audio piece that starts from the bar at the foot stops this one.
@@ -164,11 +226,13 @@ export function Stage({ piece, engine }: StageProps) {
     // One sound at a time: an audio piece that plays in the bar at the foot gives way.
     playback.pause()
     if (stage) void stage.play()
-    else open()
+    else open(true)
   }
 
   const playing = state?.playing ?? false
-  const status = opening !== null ? 'loading' : playing ? 'playing' : 'stopped'
+  // A piece that is opened ahead of its Play is not waited for by anyone: Play reads as Play until it is pressed.
+  const awaited = opening !== null && pressed
+  const status = awaited ? 'loading' : playing ? 'playing' : 'stopped'
 
   return (
     <section className="stage" aria-label={`${STAGE.label} ${piece.title}`} data-self={state?.byItself || undefined}>
@@ -188,7 +252,7 @@ export function Stage({ piece, engine }: StageProps) {
           className="piece-play"
           type="button"
           data-state={status}
-          aria-busy={opening !== null || undefined}
+          aria-busy={awaited || undefined}
           aria-label={`${playing ? STAGE.stop : STAGE.play} ${piece.title}`}
           onClick={press}
         >
@@ -296,7 +360,10 @@ export function Stage({ piece, engine }: StageProps) {
 function said(state: StageState | null, opening: StageProgress | null, failed: string | null): string {
   if (failed !== null) return failed
   if (opening !== null) {
-    return opening.step === 'sounds' && opening.of > 0 ? STAGE.sounds(opening.ready, opening.of) : STAGE.opening
+    if (opening.step === 'sounds') return opening.of > 0 ? STAGE.sounds(opening.ready, opening.of) : STAGE.opening
+    // Its file, while it is still on its way: once all of it has come the piece is being opened.
+    const { got, of } = opening
+    return got !== undefined && of !== undefined && got < of ? STAGE.fetching(got, of) : STAGE.opening
   }
   if (!state) return ''
   if (state.said !== null) return state.said

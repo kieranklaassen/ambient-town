@@ -77,17 +77,19 @@ const script = vi.hoisted(() => ({
   thrown: null as unknown,
   /** The script itself cannot be fetched. */
   lost: false,
-  asked: [] as { options: { url: string; progress?: (progress: unknown) => void }; arrive: (stage: unknown) => void; fail: (why: unknown) => void }[],
+  /** Each piece it was asked to begin opening, with how often a press woke its sound. */
+  asked: [] as { options: { url: string; progress?: (progress: unknown) => void }; arrive: (stage: unknown) => void; fail: (why: unknown) => void; woken: number }[],
   fetched: [] as string[],
 }))
 
 vi.mock('@/pages/public-pieces/stage-engine', async (original) => {
   const engine = {
-    openStage: (options: (typeof script.asked)[number]['options']) => {
+    beginStage: (options: (typeof script.asked)[number]['options']) => {
       if (script.thrown !== null) throw script.thrown
-      return new Promise((arrive, fail) => {
-        script.asked.push({ options, arrive, fail })
-      })
+      const asked = { options, arrive: (_stage: unknown) => {}, fail: (_why: unknown) => {}, woken: 0 }
+      const opened = new Promise((arrive, fail) => Object.assign(asked, { arrive, fail }))
+      script.asked.push(asked)
+      return { opened, wake: () => void (asked.woken += 1) }
     },
   }
   return {
@@ -1234,6 +1236,9 @@ const stagePlay = (of: PublicPiece) => within(stageOf(of)).getByRole('button', {
 const line = (of: PublicPiece) => within(stageOf(of)).getByRole('status').textContent
 const group = (of: PublicPiece, name: string) => within(within(stageOf(of)).getByRole('group', { name }))
 
+/** The page has been at rest for as long as it waits before it asks for the script and, with it, the piece. */
+const atRest = () => act(() => new Promise<void>((rested) => setTimeout(rested, 260)))
+
 /** A playable piece's page, opened, with Play pressed and the piece arrived. */
 async function onStage(first: Partial<StageState> = {}) {
   open(harbour.path)
@@ -1425,14 +1430,101 @@ describe('a playable piece’s page', () => {
     expect(markup).not.toContain('<audio controls')
   })
 
-  it('asks for the script once the page is at rest, and not for the piece', async () => {
-    vi.useFakeTimers()
+  it('asks for the script once the page is at rest, and opens the piece ahead of its Play', async () => {
     open(harbour.path)
 
-    await act(() => vi.advanceTimersByTimeAsync(500))
+    await atRest()
+    expect(script.fetched).toContain(ENGINE)
+    expect(script.asked).toHaveLength(1)
+    expect(script.asked[0]!.options.url).toBe(harbour.file)
+    // Nobody waits for it yet: Play reads as Play, and the line says how far the piece has got.
+    expect(stagePlay(harbour).getAttribute('data-state')).toBe('stopped')
+    expect(stagePlay(harbour).getAttribute('aria-busy')).toBeNull()
+    expect(line(harbour)).toBe(STAGE.opening)
+    act(() => script.asked[0]!.options.progress?.({ step: 'sounds', ready: 3, of: 4 }))
+    expect(line(harbour)).toBe(STAGE.sounds(3, 4))
+  })
+
+  it('stands ready and silent once a piece that was opened ahead is open, and plays at the press without opening it again', async () => {
+    open(harbour.path)
+    await atRest()
+    const stage = await arrive()
+
+    expect(stage.play).not.toHaveBeenCalled()
+    expect(line(harbour)).toBe(STAGE.ready)
+    expect(within(stageOf(harbour)).queryByText(STAGE.lead)).toBeNull()
+    expect(group(harbour, STAGE.scenes).getByRole('button', { name: 'Dawn' })).toBeTruthy()
+
+    fireEvent.click(stagePlay(harbour))
+    expect(stage.play).toHaveBeenCalledTimes(1)
+    expect(script.asked).toHaveLength(1)
+  })
+
+  it('wakes the sound inside a press that comes while the piece is still opening ahead, and plays it once it is open', async () => {
+    open(harbour.path)
+    await atRest()
+    expect(script.asked[0]!.woken).toBe(0)
+
+    fireEvent.click(stagePlay(harbour))
+    expect(script.asked).toHaveLength(1)
+    expect(script.asked[0]!.woken).toBe(1)
+    expect(stagePlay(harbour).getAttribute('data-state')).toBe('loading')
+    expect(stagePlay(harbour).getAttribute('aria-busy')).toBe('true')
+
+    const stage = await arrive()
+    expect(stage.play).toHaveBeenCalledTimes(1)
+    expect(stagePlay(harbour).getAttribute('data-state')).toBe('playing')
+  })
+
+  it('opens nothing ahead where the visitor has asked the browser to spare their data: the script alone is asked for', async () => {
+    vi.stubGlobal('navigator', Object.create(navigator, { connection: { value: { saveData: true } } }))
+    open(harbour.path)
+
+    await atRest()
     expect(script.fetched).toContain(ENGINE)
     expect(script.asked).toHaveLength(0)
-    vi.useRealTimers()
+    expect(line(harbour)).toBe('')
+
+    fireEvent.click(stagePlay(harbour))
+    expect(script.asked).toHaveLength(1)
+  })
+
+  it('opens nothing ahead on a page that is not in sight, until it is', async () => {
+    const sight = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    open(harbour.path)
+
+    await atRest()
+    expect(script.fetched).toHaveLength(0)
+    expect(script.asked).toHaveLength(0)
+
+    sight.mockReturnValue('visible')
+    document.dispatchEvent(new Event('visibilitychange'))
+    await atRest()
+    expect(script.asked).toHaveLength(1)
+  })
+
+  it('says why a piece that was opened ahead could not be opened, and opens it again at the press', async () => {
+    open(harbour.path)
+    await atRest()
+
+    await act(async () => script.asked[0]!.fail(new Error('The piece could not be fetched (404).')))
+    expect(line(harbour)).toBe('The piece could not be fetched (404).')
+
+    fireEvent.click(stagePlay(harbour))
+    expect(script.asked).toHaveLength(2)
+    const stage = await arrive()
+    expect(stage.play).toHaveBeenCalledTimes(1)
+  })
+
+  it('closes a piece that was opened ahead when its page is left, having played nothing', async () => {
+    answers.set(PLACE.path, list([tide, harbour]))
+    open(harbour.path)
+    await atRest()
+
+    fireEvent.click(within(screen.getByRole('banner')).getByRole('link', { name: PLACE.title }))
+    const stage = await arrive()
+    expect(stage.close).toHaveBeenCalledTimes(1)
+    expect(stage.play).not.toHaveBeenCalled()
   })
 
   it('opens the piece from its file on Play, inside the press when the script is at hand, and says how far it has got', async () => {
@@ -1444,6 +1536,17 @@ describe('a playable piece’s page', () => {
     expect(line(harbour)).toBe(STAGE.opening)
     expect(stagePlay(harbour).getAttribute('data-state')).toBe('loading')
     expect(stagePlay(harbour).getAttribute('aria-busy')).toBe('true')
+
+    // Its file as it comes, in megabytes, and that it is being opened once all of it is here.
+    act(() => script.asked[0]!.options.progress?.({ step: 'file', got: 3 * 1024 * 1024, of: 24 * 1024 * 1024 }))
+    expect(line(harbour)).toBe('Fetching the piece: 3 of 24 MB')
+    act(() => script.asked[0]!.options.progress?.({ step: 'file', got: 1024 * 1024, of: 2.5 * 1024 * 1024 }))
+    expect(line(harbour)).toBe('Fetching the piece: 1.0 of 2.5 MB')
+    // A piece of a few strokes is under a megabyte, which would read as 0.0 of 0.0 of them: it is counted in kB.
+    act(() => script.asked[0]!.options.progress?.({ step: 'file', got: 12 * 1024, of: 48 * 1024 }))
+    expect(line(harbour)).toBe('Fetching the piece: 12 of 48 kB')
+    act(() => script.asked[0]!.options.progress?.({ step: 'file', got: 24 * 1024 * 1024, of: 24 * 1024 * 1024 }))
+    expect(line(harbour)).toBe(STAGE.opening)
 
     act(() => script.asked[0]!.options.progress?.({ step: 'sounds', ready: 1, of: 4 }))
     expect(line(harbour)).toBe(STAGE.sounds(1, 4))
