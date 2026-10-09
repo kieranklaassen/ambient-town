@@ -461,7 +461,8 @@ export default function SampleBrowser({ remote = null, samples, library, factory
     e.preventDefault()
     const { name, audio_file: file } = data
     if (!file) return
-    if (!library) return setUploadError(LIBRARY_UNAVAILABLE['no-server'])
+    // No library, or one with no server behind it, which is what a page with no server is handed.
+    if (!library || library.state === 'no-server') return setUploadError(LIBRARY_UNAVAILABLE['no-server'])
     setUploadError(null)
     // The library says why it refused a file (`library.error`); a file it took leaves the row empty for the next.
     void library.add(name.trim(), file).then(

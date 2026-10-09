@@ -168,7 +168,11 @@ export function useAccountLibrary({ served, server, signedIn, hosted }: Options)
 
   const change = useCallback(
     async (ask: (server: LibraryServer) => Promise<SampleItem[]>) => {
-      if (!server) throw new ServerError(LIBRARY_UNAVAILABLE['no-server'], 0)
+      if (!server) {
+        // Kept for the tab as a refusal of the server's is: a page with no server has this library all the same.
+        setError(LIBRARY_UNAVAILABLE['no-server'])
+        throw new ServerError(LIBRARY_UNAVAILABLE['no-server'], 0)
+      }
       const turn = ++asked.current
       changed.current = turn
       setBusy((count) => count + 1)

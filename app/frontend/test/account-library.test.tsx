@@ -38,6 +38,13 @@ function library(start: SampleItem[] = []) {
 
 const FILE = new File([new Uint8Array(8)], 'bell.wav', { type: 'audio/wav' })
 
+/** An answer that comes when the test says so. */
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((settle) => (resolve = settle))
+  return { promise, resolve }
+}
+
 describe('useAccountLibrary', () => {
   it('shows a page of the site the list it was served, and asks nothing at first', () => {
     const { server } = library([RAIN])
@@ -128,10 +135,95 @@ describe('useAccountLibrary', () => {
     expect(result.current.samples).toEqual([BELL])
   })
 
-  it('has no library where the page has no server, and says so to whoever tries', async () => {
+  it('has no library where the page has no server, and says so to whoever tries and on the page', async () => {
     const served: SampleItem[] = []
     const { result } = renderHook(() => useAccountLibrary({ served, server: null, signedIn: false, hosted: false }))
     expect(result.current.state).toBe('no-server')
-    await expect(result.current.add('Bell', FILE)).rejects.toMatchObject({ message: LIBRARY_UNAVAILABLE['no-server'] })
+    let refused: unknown
+    await act(async () => {
+      refused = await result.current.add('Bell', FILE).catch((error: unknown) => error)
+    })
+    expect((refused as Error).message).toBe(LIBRARY_UNAVAILABLE['no-server'])
+    expect(result.current.error).toBe(LIBRARY_UNAVAILABLE['no-server'])
+    expect(result.current.busy).toBe(false)
+  })
+
+  it('shows the list an add answered with, whatever list was read while the file was on its way', async () => {
+    const { server } = library([RAIN])
+    const served = [RAIN]
+    const { result } = renderHook(() => useAccountLibrary({ served, server, signedIn: true, hosted: true }))
+
+    // The window came back to the front while the file went up: the list read then is from before the sound was kept.
+    const kept = deferred<SampleItem[]>()
+    server.add.mockReturnValueOnce(kept.promise)
+    let adding!: Promise<void>
+    act(() => {
+      adding = result.current.add('Bell', FILE)
+      result.current.refresh()
+    })
+    await waitFor(() => expect(server.list).toHaveBeenCalledOnce())
+    await act(async () => {
+      kept.resolve([BELL, RAIN])
+      await adding
+    })
+    expect(result.current.samples).toEqual([BELL, RAIN])
+  })
+
+  it('leaves the list an add answered with when a list read before it answers after it', async () => {
+    const { server } = library([RAIN])
+    const served = [RAIN]
+    const { result } = renderHook(() => useAccountLibrary({ served, server, signedIn: true, hosted: true }))
+
+    const kept = deferred<SampleItem[]>()
+    const read = deferred<SampleItem[]>()
+    server.add.mockReturnValueOnce(kept.promise)
+    server.list.mockReturnValueOnce(read.promise)
+    let adding!: Promise<void>
+    act(() => {
+      adding = result.current.add('Bell', FILE)
+      result.current.refresh()
+    })
+    await act(async () => {
+      kept.resolve([BELL, RAIN])
+      await adding
+    })
+    await act(async () => {
+      read.resolve([RAIN])
+      await read.promise
+    })
+    expect(result.current.samples).toEqual([BELL, RAIN])
+  })
+
+  it('asks for the list on a page of the site when someone signs in on it, and has none to show once they sign out', async () => {
+    const { server } = library([RAIN])
+    const served: SampleItem[] = []
+    const { result, rerender } = renderHook(({ signedIn }) => useAccountLibrary({ served, server, signedIn, hosted: true }), {
+      initialProps: { signedIn: false },
+    })
+    expect(result.current.state).toBe('signed-out')
+    expect(server.list).not.toHaveBeenCalled()
+
+    // Signed in from the File cell: the page is not served again, so it has to ask.
+    rerender({ signedIn: true })
+    await waitFor(() => expect(result.current.samples).toEqual([RAIN]))
+    expect(result.current.state).toBe('ready')
+    expect(server.list).toHaveBeenCalledOnce()
+
+    rerender({ signedIn: false })
+    await waitFor(() => expect(result.current.samples).toEqual([]))
+    expect(result.current.state).toBe('signed-out')
+  })
+
+  it('shows nothing of the list a page of the site was served once whoever it was served for signs out', async () => {
+    const { server } = library([RAIN])
+    const served = [RAIN]
+    const { result, rerender } = renderHook(({ signedIn }) => useAccountLibrary({ served, server, signedIn, hosted: true }), {
+      initialProps: { signedIn: true },
+    })
+    expect(result.current.samples).toEqual([RAIN])
+
+    rerender({ signedIn: false })
+    await waitFor(() => expect(result.current.samples).toEqual([]))
+    expect(server.list).not.toHaveBeenCalled()
   })
 })
