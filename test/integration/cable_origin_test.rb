@@ -50,7 +50,10 @@ class CableOriginTest < ActiveSupport::TestCase
 
   private
     # A browser's request for a socket at /cable. Answers the status the app gives it:
-    # -1 for a socket it took, which it then writes on by itself.
+    # -1 for a socket it took, which it then writes on by itself. The answer's body is
+    # closed, as a web server closes it: that is what ends the request for Rails, and a
+    # request left open here would be ended by the next request in this process, in the
+    # middle of another test, taking what that test keeps in Current with it.
     def handshake(origin:, token: nil)
       env = Rack::MockRequest.env_for "http://www.example.com/cable",
         "HTTP_HOST" => "www.example.com",
@@ -63,7 +66,9 @@ class CableOriginTest < ActiveSupport::TestCase
       env["HTTP_AUTHORIZATION"] = "Bearer #{token}" if token
       env["rack.hijack"] = -> { @theirs }
 
-      Rails.application.call(env).first
+      status, _headers, body = Rails.application.call(env)
+      body.close if body.respond_to?(:close)
+      status
     end
 
     # What the server says first on a socket it took, after its answer to the handshake.

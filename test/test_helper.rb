@@ -18,6 +18,13 @@ module ActiveSupport
     # Setup all fixtures in test/fixtures/*.yml for all tests in alphabetical order.
     fixtures :all
 
+    # A request a test makes ends when its answer's body is closed. One left open is ended
+    # by the next request in the same process, which may be in another test, and takes with
+    # it what that test keeps in Current. So it fails here, in the test that left it.
+    teardown do
+      assert_not Rails.application.executor.active?, "This test left a request open: close the body of what the app answered."
+    end
+
     # Add more helper methods to be used by all tests here...
   end
 end

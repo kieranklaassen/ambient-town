@@ -1013,7 +1013,7 @@ class PublishedPiecesControllerTest < ActionDispatch::IntegrationTest
       put_slice uid, 0, bytes
       assert_equal "published", response.parsed_body["status"]
 
-      PublishedPiece.find_by!(uid: uid, user: Current.user)
+      answered_piece
     end
 
     # A playable piece with audio beside it, announced and sent whole as the page does it:
@@ -1025,7 +1025,13 @@ class PublishedPiecesControllerTest < ActionDispatch::IntegrationTest
       put_slice uid, 0, MP3
       assert_equal "published", response.parsed_body["status"]
 
-      PublishedPiece.find_by!(uid: uid, user: Current.user)
+      answered_piece
+    end
+
+    # The piece the last answer is about, by the address the answer gives it. Whose it is
+    # would have to be read from Current, which is a request's to keep and not a test's.
+    def answered_piece
+      PublishedPiece.find_by!(slug: response.parsed_body.fetch("address").split("/").last)
     end
 
     # A row as a finished publish leaves it, without its audio: the limits count rows. One

@@ -752,9 +752,12 @@ newer image, past the two columns for the audio beside a playable piece and
 then past `kind` (once `db:version` reads `20261008210000`: the kept
 exports' migration is newer and is stepped back first, as its own last
 resort says), and `bin/kamal rollback <VERSION>` straight after: between the
-two the newer build runs without its columns, and the Square answers 500
-while the front page and `/up` still answer (a rehearsal on 2026-10-08
-measured it for `kind` alone, with `STEP=1`, when that was the newest). The audio pieces stay as they are. A playable piece left in would be an audio piece
+two the newer build runs without its columns, and the Square and the Radio
+answer 500 (`/square`, `/radio` and `/radio/pieces`) while the front page
+and `/up` still answer (rehearsals on 2026-10-08 measured it: the Square for
+`kind` alone, with `STEP=1`, when that was the newest, and the Square and
+the Radio for the two columns of the audio beside a playable piece, below).
+The audio pieces stay as they are. A playable piece left in would be an audio piece
 with no audio for good: a step forward makes every row audio again, and its
 `.ambient` file stays on the volume with nothing to remove it. SQLite takes
 the column out by building the table again, and the migration reads the
@@ -776,7 +779,9 @@ Then `bin/kamal app exec 'bin/rails db:rollback:primary STEP=1'` from the
 newer image (once `db:version` reads `20261008210000`: the kept exports'
 migration is newer and is stepped back first, as its own last resort says),
 and `bin/kamal rollback <VERSION>` straight after: between the
-two the newer build runs without its two columns. Every other piece stays
+two the newer build runs without its two columns, and `/square`, `/radio`
+and `/radio/pieces` answer 500 while the front page and `/up` still answer
+(the rehearsal of 2026-10-08 measured it). Every other piece stays
 as it is. A piece left in with audio beside it would be a playable piece
 alone from then on, with the length and the wave of a recording it no
 longer has, and its `.mp3` stays on the volume with nothing to remove it:
