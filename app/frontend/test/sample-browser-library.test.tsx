@@ -116,13 +116,17 @@ describe('SampleBrowser Library tab', () => {
   })
 
   it('says there is no account where the page has none, when a file is uploaded', () => {
-    for (const account of [undefined, library({ state: 'no-server', add: vi.fn<AccountLibrary['add']>(async () => Promise.reject(new Error(LIBRARY_UNAVAILABLE['no-server']))) })]) {
+    // A page with no server is handed a library all the same, one with nothing behind it: the static build is.
+    const add = vi.fn<AccountLibrary['add']>(async () => Promise.reject(new Error(LIBRARY_UNAVAILABLE['no-server'])))
+    for (const account of [undefined, library({ state: 'no-server', add })]) {
       const view = show({ samples: [], library: account })
       expect(screen.queryByTestId('library-delete')).toBeNull()
+      expect(screen.queryByTestId('library-error')).toBeNull()
       choose(FILE)
       fireEvent.submit(form())
-      if (!account) expect(screen.getByTestId('library-error').textContent).toBe(LIBRARY_UNAVAILABLE['no-server'])
+      expect(screen.getByTestId('library-error').textContent).toBe(LIBRARY_UNAVAILABLE['no-server'])
       view.unmount()
     }
+    expect(add).not.toHaveBeenCalled()
   })
 })

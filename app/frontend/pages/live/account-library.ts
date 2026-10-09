@@ -122,6 +122,8 @@ export function useAccountLibrary({ served, server, signedIn, hosted }: Options)
   const [error, setError] = useState<string | null>(null)
   // Answers come back in any order: only the one asked for last is the list.
   const asked = useRef(0)
+  // The last add or delete asked: its answer is the list after it, whatever list was read meanwhile.
+  const changed = useRef(0)
   const alive = useRef(true)
   useEffect(() => {
     alive.current = true
@@ -131,8 +133,11 @@ export function useAccountLibrary({ served, server, signedIn, hosted }: Options)
   }, [])
 
   const take = useCallback(
-    (turn: number, samples: SampleItem[]) => {
-      if (alive.current && turn === asked.current) setListed({ over: served, samples })
+    (turn: number, samples: SampleItem[], change = false) => {
+      if (!alive.current || turn !== (change ? changed.current : asked.current)) return
+      // A list read before this answer came is older than it.
+      asked.current += 1
+      setListed({ over: served, samples })
     },
     [served],
   )
@@ -148,23 +153,32 @@ export function useAccountLibrary({ served, server, signedIn, hosted }: Options)
   }, [server, signedIn, take])
 
   // The desktop app is served no list: it asks once someone is signed in. Signed out, there is none to show.
+  // A page of the site was served the list for who was signed in then: it asks only when that changes.
+  const listedFor = useRef<boolean | null>(hosted ? signedIn : null)
   useEffect(() => {
-    if (hosted) return
+    if (hosted && listedFor.current === signedIn) return
+    listedFor.current = signedIn
     if (signedIn) refresh()
     else {
       asked.current += 1
+      changed.current = asked.current
       setListed(null)
     }
   }, [hosted, signedIn, refresh])
 
   const change = useCallback(
     async (ask: (server: LibraryServer) => Promise<SampleItem[]>) => {
-      if (!server) throw new ServerError(LIBRARY_UNAVAILABLE['no-server'], 0)
+      if (!server) {
+        // Kept for the tab as a refusal of the server's is: a page with no server has this library all the same.
+        setError(LIBRARY_UNAVAILABLE['no-server'])
+        throw new ServerError(LIBRARY_UNAVAILABLE['no-server'], 0)
+      }
       const turn = ++asked.current
+      changed.current = turn
       setBusy((count) => count + 1)
       setError(null)
       try {
-        take(turn, await ask(server))
+        take(turn, await ask(server), true)
       } catch (failure) {
         const message = failure instanceof Error ? failure.message : 'The library could not be changed.'
         if (alive.current) setError(message)
@@ -179,7 +193,7 @@ export function useAccountLibrary({ served, server, signedIn, hosted }: Options)
   const add = useCallback((name: string, file: File) => change((library) => library.add(name, file)), [change])
   const remove = useCallback((id: number) => change((library) => library.remove(id)), [change])
 
-  const samples = listed && listed.over === served ? listed.samples : signedIn || hosted ? served : NONE
+  const samples = listed && listed.over === served ? listed.samples : signedIn ? served : NONE
   return {
     samples,
     state: server === null ? 'no-server' : signedIn ? 'ready' : 'signed-out',

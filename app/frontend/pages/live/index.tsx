@@ -437,10 +437,14 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const [libraryServer] = useState(() =>
     agentServer !== undefined ? railsLibraryServer() : desktopAccountShell ? railsLibraryServer(desktopSend(desktopAccountShell)) : null,
   )
+  // Who is signed in follows the saved sessions below, which take a sign-in on this page as it happens.
+  const [librarySignedIn, setLibrarySignedIn] = useState(
+    () => (hosted ? (servedAccount ?? null) : desktopAccount.account) !== null,
+  )
   const accountLibrary = useAccountLibrary({
     served: servedSamples,
     server: libraryServer,
-    signedIn: (hosted ? (servedAccount ?? null) : desktopAccount.account) !== null,
+    signedIn: librarySignedIn,
     hosted,
   })
   const samples = accountLibrary.samples
@@ -646,6 +650,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   }, [syncSession, hosted, desktopAccount.look, refreshLibrary])
   // The agent's model is reached through the account: signed out, the window says so.
   const signedIn = saved.account !== null
+  useEffect(() => setLibrarySignedIn(signedIn), [signedIn])
   // The desktop app has no server: its shell asks the model, with a key it found on this machine.
   // Signed in to the account there, the shell can give the account that key to keep.
   const agentKey = useAgentKey(findDesktopAgent, signedIn)
