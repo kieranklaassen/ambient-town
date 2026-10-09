@@ -206,6 +206,35 @@ describe('opening a piece on its stage', () => {
     expect(context.resumed).toBe(1)
   })
 
+  it('leaves the browser alone for a piece begun with no press: the context it makes is not asked to run, nor the phone’s sound taken, until a press', () => {
+    const made: Made[] = []
+    class Made {
+      state = 'suspended'
+      resumed = 0
+      constructor() {
+        made.push(this)
+      }
+      resume = async () => void ((this.resumed += 1), (this.state = 'running'))
+      close = async () => void (this.state = 'closed')
+    }
+    vi.stubGlobal('AudioContext', Made)
+    // Safari's session, as an iPhone has it before anything asks for another.
+    const session = { type: 'auto' }
+    Object.defineProperty(navigator, 'audioSession', { value: session, configurable: true })
+    try {
+      const begun = beginStage({ url: '/square/town/piece', fetch: () => new Promise<ArrayBuffer>(() => {}) })
+      expect(made).toHaveLength(1)
+      expect(made[0]!.resumed).toBe(0)
+      expect(session.type).toBe('auto')
+      // The press: the phone sounds whatever its ring switch says, and the context is asked to run.
+      begun.wake()
+      expect(session.type).toBe('playback')
+      expect(made[0]!.resumed).toBe(1)
+    } finally {
+      Reflect.deleteProperty(navigator, 'audioSession')
+    }
+  })
+
   it('tells how much of the file has come while it is fetched, and never more than all of it', async () => {
     const parts = [new Uint8Array(400), new Uint8Array(400), new Uint8Array(400)]
     const body = new ReadableStream<Uint8Array>({
