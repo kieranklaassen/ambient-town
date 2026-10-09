@@ -79,6 +79,7 @@ answers to. `OWNER_EMAIL` is what you sign in with.
 | `OWNER_PASSWORD` | The password you sign in with. Read once, when the owner account is created. |
 | `EARLY_ACCESS_PASSWORD` | Optional. One password in front of the whole site; unset, the site opens for anyone who has the address. |
 | `ANTHROPIC_API_KEY` | Optional. The server's key for the agent's chat, used for anyone signed in whose account keeps none of its own. Unset, each person pastes their own API key in the agent window (it is kept encrypted with their account, under keys derived from the Rails secret, so it needs nothing else set here). |
+| `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Optional. The key to the object store an account's audio is kept in, asked for only where `R2_BUCKET` is set in `.kamal/deploy.env` ("An object store for an account's audio", below). Unset, audio is kept on the volume. |
 | `SOUNDCLOUD_CLIENT_ID`, `SOUNDCLOUD_CLIENT_SECRET` | Optional. The SoundCloud app that an upload to SoundCloud goes through; unset, the Export panel's Publish page says which to add. Register the app with the redirect address `https://ambient.town/soundcloud/callback` (`docs/soundcloud.md`). |
 
 Both local files are ignored by Git. Never commit registry tokens, the Rails
@@ -241,7 +242,20 @@ no restart.
 
 The volume `ambient_live_storage` (mounted at `/rails/storage`) holds the
 SQLite databases and every uploaded sample. It is the only copy of the
-library; back it up with the rest of the server.
+library; back it up with the rest of the server. With an object store set up
+("An object store for an account's audio", below), an account's audio that
+is kept from then on is in the bucket instead: the library's sounds, the
+takes and audio files of saved pieces, and the exports. What was on the
+volume before stays on it.
+
+An export made by someone who is signed in is kept in their account as well
+as saved to their downloads: a row in the table `exports` and its WAV or MP3
+with the rest of an account's audio. While its slices arrive it is a plain
+file under `storage/exports/<account id>/`, and one that goes an hour
+without a slice is removed. An account holds 100 exports and 5 GB of them at
+most, 1,200 MB in one file; on the volume, an export the disk has no room
+for twice over, with 500 MB to spare, is refused before a byte is sent
+(`docs/account-audio.md`).
 
 A piece on its way to SoundCloud is staged there too, under
 `storage/soundcloud/`: at most one file per account, up to 500 MB, until
@@ -281,6 +295,157 @@ rest of `storage/`. An account holds 20 pieces and 250 MB of them at most,
 and a publish the disk has no room for, with 500 MB to spare, is refused
 before a byte of its file is sent. "The Square: published pieces, and the
 way back", below, has the rest.
+
+## An object store for an account's audio (Cloudflare R2)
+
+Without anything set, an account's audio is kept on the volume, as it always
+was. With a bucket set up, what an account keeps **from then on** goes to
+the bucket and not to the server's disk: the sounds of its library, the takes
+and audio files of its saved pieces, and its exports. The server still hands
+every file out itself, at its own addresses, so the bucket stays private,
+needs no public address and no CORS rule, and a browser or a Mac app from
+before the change reads the files as it did.
+
+Nothing is moved. A file that was kept on the volume stays there and is
+served from there; each kept file says where it is (`service_name` on its
+Active Storage blob). Moving what is already on the volume into the bucket
+is a step of its own, not written yet.
+
+What stays on the volume whatever is set: the databases, a published
+piece's file and its covers (the Square reads them from the disk), the Mac
+app's disk image, a piece on its way to SoundCloud, and an export or a build
+while its slices arrive.
+
+**Set it up.** These are yours to make; no value of them belongs in a chat,
+a commit or a note.
+
+1. In Cloudflare, under R2: create a bucket (any name, for example
+   `ambient-town-audio`; leave it private, with no public access and no
+   custom domain). Then create an **API token** for R2 with **Object Read &
+   Write**, limited to that one bucket. Cloudflare shows three things once:
+   an **Access Key ID**, a **Secret Access Key**, and the account's S3
+   address, `https://<account id>.r2.cloudflarestorage.com`.
+2. On the machine that deploys, in `.kamal/deploy.env`:
+
+   ```bash
+   R2_ENDPOINT=https://<account id>.r2.cloudflarestorage.com
+   R2_BUCKET=ambient-town-audio
+   ```
+
+   The endpoint is the address up to the bucket's name: no path, and not the
+   bucket's own address.
+3. In `.kamal/secrets` on the same machine, add the two lines that
+   `.kamal/secrets.example` has for them, and give the shell the values
+   before a deploy, as the other secrets are given:
+
+   ```bash
+   export R2_ACCESS_KEY_ID='the Access Key ID'
+   export R2_SECRET_ACCESS_KEY='the Secret Access Key'
+   ```
+
+   `config/deploy.yml` asks for those two only where `R2_BUCKET` is set, so
+   a deployment without a store needs neither line.
+4. Deploy. Then ask the server whether it reaches the bucket:
+
+   ```bash
+   bin/kamal app exec 'bin/rails object_store:check'
+   ```
+
+   It says how many kept files are where, puts a small file of its own in the
+   bucket, reads it back whole and in part, and removes it: "It took a file,
+   handed it back whole and in part, and removed it." Anything else is the
+   reason it could not, in the bucket's own words.
+
+| Setting | Where | What it is |
+|---|---|---|
+| `R2_ENDPOINT` | `.kamal/deploy.env` | `https://<account id>.r2.cloudflarestorage.com` |
+| `R2_BUCKET` | `.kamal/deploy.env` | The bucket's name. |
+| `R2_ACCESS_KEY_ID` | `.kamal/secrets` | The token's Access Key ID. |
+| `R2_SECRET_ACCESS_KEY` | `.kamal/secrets` | The token's Secret Access Key. |
+
+**When something is wrong with the settings, the server still starts.** With
+only some of the four set, or an endpoint that is not an address like the
+one above, it keeps to its disk and says which is missing in its log, in a
+line that begins `Object store:`; `object_store:check` says the same and
+exits with an error. The store is built from all four or not at all: with
+any of them missing nothing is asked of the bucket, under the key or any
+other (the S3 library, built without a key, would look for one of its own in
+`AWS_ACCESS_KEY_ID`, `~/.aws` and the machine's metadata address, so it is
+not built). A file that is in the bucket is then answered 503 ("The server
+could not reach where your audio is kept") until all four are back. The
+likely way into that state is a deploy from a shell the two secrets were
+not given to: `.kamal/secrets` hands them on empty, and the server starts
+with the address and the bucket's name alone.
+
+That is the server. The deploy itself stops in one case: `R2_BUCKET` set in
+`.kamal/deploy.env` and no `R2_ENDPOINT` line there at all. `config/deploy.yml`
+reads the address whenever the bucket is named, and Kamal ends with
+`KeyError` (`key not found: "R2_ENDPOINT"`) before anything is built. With
+the line there and nothing after its `=`, the deploy goes through and the
+server says `R2_ENDPOINT` is not set.
+
+A bucket that cannot be reached while the server runs costs nothing that is
+on the volume: a file in the bucket is answered 503 until it can, and an
+upload is answered 507 and can be sent again.
+
+The line that says where audio goes ("Audio that accounts keep goes to
+...", or the one that begins `Object store:`) is written whenever the app
+loads, so it is also the first line of what `bin/kamal app exec` prints for
+a `bin/rails` task: `db:version`, `db:rollback:primary`, a runner.
+
+**What it costs the server.** A file goes to the bucket through the server,
+which holds one slice of it at a time. Measured against a stand-in for the
+S3 API with the image's memory settings, the server's memory went from 159
+MB to 197 MB while a 300 MB export arrived and went to the store, and from
+173 MB to 191 MB while it was sent back out. A download from the bucket
+holds one of Puma's three threads for as long as it takes, where a file on
+the volume is sent by Thruster and holds none.
+
+### The way back
+
+**Take the settings away** (empty `R2_BUCKET` in `.kamal/deploy.env`, then
+deploy): audio kept from then on goes to the volume again. What went to the
+bucket meanwhile stays there, and is answered 503 until the settings are
+back; the deploy deletes nothing on either side. One thing to leave alone
+until they are back, as under an older build below: deleting a sound, a
+take or an export whose file is in the bucket. It goes from the account,
+and its object stays in the bucket with nothing left that names it, since
+the job that removes the file has no store to ask.
+
+**By code alone: `bin/kamal rollback <VERSION>`** to a build from before
+this. That build knows no bucket: a file that was kept in the bucket is
+answered with an error by it (its sound is silent, its take does not open),
+and is there again under the newer build. What is on the volume is as it
+was. One thing to leave alone while the older build runs: deleting a sound
+or a take whose file is in the bucket. The older build removes its row and
+then fails at the file, so the object stays in the bucket with nothing left
+that names it. (Run against the build before this one: asking such a file's
+store for anything raises `KeyError`, "Missing configuration for the r2
+Active Storage service", and a delete raises it after the row is gone.) The
+table `exports` is ignored by that build, with one difference, the
+same as for the Square: removing an account that keeps exports is refused by
+the database there, since the table's foreign key names the account. Remove
+such an account under the newer build.
+
+**By code and schema: a last resort.** Only when the table `exports` itself
+is the trouble. It loses every kept export; nothing else.
+
+1. From the newer build's console, remove them, which removes each one's
+   file from the volume or the bucket with its row:
+
+   ```ruby
+   Export.destroy_all
+   ```
+
+2. `bin/kamal app exec 'bin/rails db:version'` reads `20261008213000` for
+   `storage/production.sqlite3` while this is the newest migration. Step it
+   back once, `bin/kamal app exec 'bin/rails db:rollback:primary STEP=1'`,
+   and it reads `20261008210000`.
+3. Straight after, `bin/kamal rollback <VERSION>`.
+
+This migration is newer than the Square's three and sharing's four, so their
+last resorts begin with these steps: a schema is stepped back from its
+newest migration.
 
 ## Stations: one account open in several places
 
@@ -409,13 +574,16 @@ have to go first. In this order:
    Square's table, and between steps 4 and 5 on a schema it does not know,
    where it can neither list nor save a piece.
 3. Step back past every migration that came after these four. Today those
-   are the Square's three: do steps 2 and 3 of its own way back ("The Square:
+   are the kept exports' one and the Square's three. First the exports':
+   steps 1 and 2 of its last resort ("An object store for an account's
+   audio", above), which remove every kept export and step the schema back
+   once. Then steps 2 and 3 of the Square's own way back ("The Square:
    published pieces, and the way back", below), which take every piece down
    and then step the schema back three times. `STEP=4` straight away would
-   instead take out the Square's columns and drop its table with the rows
-   still in it, leave every piece's files and covers behind, and stop three
-   migrations short, with the accounts' names, who saved each piece last and which save
-   was the owner's own still there.
+   instead drop the exports' table and the Square's with their rows still in
+   them, leave every kept export's file and every piece's files and covers
+   behind, and stop four migrations short, with all four of sharing's still
+   there.
 4. `bin/kamal app exec 'bin/rails db:version'` lists the four databases, the
    first of them `storage/production.sqlite3`. It reads `20261005090300`
    when the four are the newest. Then, from the image that has the
@@ -554,10 +722,15 @@ trouble. It loses every published piece. In this order:
    schema back three times, first past the two columns for the audio beside
    a playable piece, then past the column `kind` and then past the table:
    `bin/kamal app exec 'bin/rails db:rollback:primary STEP=3'`
-   (three times while these three are the newest migrations; the task is
+   (three times once these three are the newest migrations; the task is
    named for the database, as for sharing above). `bin/kamal app exec
    'bin/rails db:version'` reads `20261008210000` for
    `storage/production.sqlite3` before it and `20261005090300` after.
+   Where it reads `20261008213000`, the kept exports' migration is still
+   there and is newer: step that one back first, as steps 1 and 2 of its
+   last resort say ("An object store for an account's audio", above), or
+   `STEP=3` would drop the exports' table with its rows and stop one
+   migration short.
 4. Straight after, `bin/kamal rollback <VERSION>` to the earlier build.
 
 Pick a quiet moment for it: a piece published between steps 2 and 3 is left
@@ -576,7 +749,9 @@ PublishedPiece.where(kind: "playable").destroy_all
 
 Then `bin/kamal app exec 'bin/rails db:rollback:primary STEP=2'` from the
 newer image, past the two columns for the audio beside a playable piece and
-then past `kind`, and `bin/kamal rollback <VERSION>` straight after: between the
+then past `kind` (once `db:version` reads `20261008210000`: the kept
+exports' migration is newer and is stepped back first, as its own last
+resort says), and `bin/kamal rollback <VERSION>` straight after: between the
 two the newer build runs without its columns, and the Square answers 500
 while the front page and `/up` still answer (a rehearsal on 2026-10-08
 measured it for `kind` alone, with `STEP=1`, when that was the newest). The audio pieces stay as they are. A playable piece left in would be an audio piece
@@ -598,7 +773,9 @@ PublishedPiece.where.not(audio_byte_size: nil).destroy_all
 ```
 
 Then `bin/kamal app exec 'bin/rails db:rollback:primary STEP=1'` from the
-newer image, and `bin/kamal rollback <VERSION>` straight after: between the
+newer image (once `db:version` reads `20261008210000`: the kept exports'
+migration is newer and is stepped back first, as its own last resort says),
+and `bin/kamal rollback <VERSION>` straight after: between the
 two the newer build runs without its two columns. Every other piece stays
 as it is. A piece left in with audio beside it would be a playable piece
 alone from then on, with the length and the wave of a recording it no
@@ -698,3 +875,8 @@ played, or as its recording where it was published as Both, and loses none;
 the third shows a piece published as Both as a
 playable piece alone, and loses none. The schema is stepped back only after the pieces it
 would lose have been taken down.
+
+Back to a build from before an account's audio could be kept in an object
+store, or before exports were kept: read "The way back" under "An object
+store for an account's audio". That build cannot read a file that is in the
+bucket, and loses none; the newer build has them again.

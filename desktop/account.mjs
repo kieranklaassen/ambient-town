@@ -67,8 +67,9 @@ const PIECE_AT_OFFSET = '/piece\\?offset=\\d{1,12}'
  * their audio files; of one saved session, who it is shared with, a copy of
  * it, and its audio by way of it, which is how the audio of a session someone
  * else shared is reached; the account's name; the invitations the site's
- * owner makes; the account's published pieces; and the account's SoundCloud,
- * short of connecting it. One line for each method and path, with nothing
+ * owner makes; the account's published pieces; the account's SoundCloud,
+ * short of connecting it; the account's library of sounds; and the exports
+ * it keeps. One line for each method and path, with nothing
  * before or after what the line says.
  */
 const ALLOWED = [
@@ -110,7 +111,28 @@ const ALLOWED = [
   ['GET', new RegExp(`^/soundcloud/uploads/${UID}$`)],
   ['PUT', new RegExp(`^/soundcloud/uploads/${UID}${AT_OFFSET}$`)],
   ['POST', new RegExp(`^/soundcloud/uploads/${UID}/retry$`)],
+  ['GET', /^\/library$/],
+  ['POST', /^\/library$/],
+  ['DELETE', /^\/library\/\d+$/],
+  ['GET', /^\/exports$/],
+  ['POST', /^\/exports$/],
+  ['PUT', new RegExp(`^/exports/${UID}${AT_OFFSET}$`)],
+  ['DELETE', new RegExp(`^/exports/${UID}$`)],
 ]
+
+/**
+ * The audio the page asks for by an address of its own, as it asks a page of
+ * the site's (`main.mjs` hands such a request here): a sound of the library,
+ * and an export the account keeps. It is passed on as it arrives, so a long
+ * file is never held whole.
+ */
+const AUDIO = [/^\/library\/\d+\/audio$/, new RegExp(`^/exports/${UID}/audio$`)]
+
+/** True for a path whose audio the shell fetches from the account for the page. */
+export const isAccountAudio = (path) => typeof path === 'string' && AUDIO.some((shape) => shape.test(path))
+
+/** What of the server's answer about a file is passed on to the page with it. */
+const AUDIO_HEADERS = ['content-type', 'content-length', 'content-range', 'accept-ranges', 'content-disposition']
 
 const allowed = (method, path) =>
   typeof method === 'string' && typeof path === 'string' && ALLOWED.some(([verb, shape]) => verb === method && shape.test(path))
@@ -396,10 +418,10 @@ export class Account {
    * One request of the page's to the account, with the token added here.
    * `json` is sent as JSON; `form` is fields, any of them a list, with the
    * files that go with them (`files`: each a field, name, type and bytes);
-   * `bytes` is sent as it is, as a slice of a piece's audio is. Answers
-   * `{ status, type, body }` with the answer's bytes, `status` 0 when the
-   * server could not be reached, a 401 of its own making when nobody is
-   * signed in and a 403 when the path is not the page's to ask.
+   * `bytes` is sent as it is, as a slice of a piece's audio or of an export
+   * is. Answers `{ status, type, body }` with the answer's bytes, `status` 0
+   * when the server could not be reached, a 401 of its own making when
+   * nobody is signed in and a 403 when the path is not the page's to ask.
    */
   async request({ method, path, json, form, bytes: raw } = {}) {
     const refuse = (status, error) => ({
@@ -445,6 +467,38 @@ export class Account {
     // The sign-in was ended somewhere else: signed out here too, so the page says so.
     if (response.status === 401) this.#write({ account: null, token: null, seen: true })
     return { status: response.status, type: response.headers.get('content-type') ?? '', body: bytes }
+  }
+
+  /**
+   * A sound of the library or a kept export, for the page's own request for
+   * it (`isAccountAudio`): the server's answer with its body still arriving,
+   * so the page is handed the file as it comes. `range` is the part the page
+   * asked for, if it asked for one. Signed out, or asked for anything else,
+   * the answer is the shell's own refusal; a server that cannot be reached
+   * is answered 502.
+   */
+  async audio(path, range) {
+    const refuse = (status, error) =>
+      new Response(JSON.stringify({ error }), { status, headers: { 'content-type': 'application/json' } })
+    if (!isAccountAudio(path)) return refuse(403, 'The app does not ask the account for that.')
+    if (!this.#kept.token) return refuse(401, NOT_SIGNED_IN)
+
+    let response
+    try {
+      response = await this.#send('GET', path, {
+        headers: { ...this.#bearer(), Accept: '*/*', ...(typeof range === 'string' && range !== '' ? { Range: range } : {}) },
+      })
+    } catch {
+      return refuse(502, `${serverName(this.#server)} could not be reached.`)
+    }
+    // The sign-in was ended somewhere else: signed out here too, as for any request of the page's.
+    if (response.status === 401) this.#write({ account: null, token: null, seen: true })
+    const headers = {}
+    for (const name of AUDIO_HEADERS) {
+      const said = response.headers.get(name)
+      if (said !== null) headers[name] = said
+    }
+    return new Response(response.body, { status: response.status, headers })
   }
 
   /**

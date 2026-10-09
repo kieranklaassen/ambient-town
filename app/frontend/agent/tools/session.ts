@@ -36,6 +36,7 @@ import {
   string,
   type AgentTool,
 } from '../tool'
+import { describeKeptBriefly, keptHint } from './kept-exports'
 import { describePublishedBriefly, publishHint } from './publish'
 import {
   AUDIO_HELD,
@@ -286,9 +287,14 @@ export function describeState(host: AgentHost) {
   }
   hints.push(...stationHints(host, remote))
   if (state.unplayable) hints.push(state.unplayable)
-  if (!host.server) {
+  if (!host.libraryServer) {
     hints.push(
       'This is the static build: there is no server, so the uploaded library is empty and nothing can be uploaded. Factory and made sounds, presets and chains all work.',
+    )
+  } else if (!host.server && state.library === 'signed-out') {
+    // The desktop app: its library is the account's, and is listed once someone is signed in.
+    hints.push(
+      'Nobody is signed in, so the account\'s library is not listed here and nothing can be added to it: signing in, under File, is the person\'s. Factory and made sounds, presets and chains all work.',
     )
   }
   if (!host.made.saved) hints.push('The browser refused to store what was made: it lasts for this visit only.')
@@ -321,6 +327,8 @@ export function describeState(host: AgentHost) {
   if (uploading) hints.push(uploading)
   const publishing = publishHint(host)
   if (publishing) hints.push(publishing)
+  const keeping = keptHint(host)
+  if (keeping) hints.push(keeping)
   // On a remote the session is put aside, and the state says nothing of it.
   const sharing = remote ? null : sharingHint(state.session)
   if (sharing) hints.push(sharing)
@@ -487,6 +495,10 @@ export function describeState(host: AgentHost) {
     soundcloud: describeSoundcloudBriefly(host),
     // The page's other side: where a publish to the site's public place is, and how many pieces the account has there once that was read (get_published has the rest).
     published: describePublishedBriefly(host),
+    // The exports the account keeps: whether an export is sent there, and where the last one's files stand (get_kept_exports has the rest).
+    kept: describeKeptBriefly(host),
+    // The account's library, the Library tab: whether a sound can be added to it here (ready), or why not.
+    library: { state: state.library },
     view: {
       theme: state.scheme,
       browser: state.browser,

@@ -32,6 +32,11 @@ Rails.application.routes.draw do
   resource :account, only: :update
   resources :account_invitations, only: %i[ index create destroy ], path: "invitations"
   resources :samples, only: %i[ create destroy ]
+  # The same library as a page or the desktop app asks for it with `fetch`: its list, a sound
+  # added or taken out, and a sound's audio (LibrarySoundsController).
+  resources :library_sounds, only: %i[ index create destroy ], path: "library" do
+    member { get :audio }
+  end
   resources :arrangements, only: %i[ index show create update destroy ] do
     # Who a piece is shared with, which is its owner's to see and change. `mine` is the share
     # of whoever asks, which a person it is shared with ends to take the piece off their list:
@@ -70,6 +75,15 @@ Rails.application.routes.draw do
         put :audio
         post :retry
       end
+    end
+  end
+
+  # The exports an account keeps (ExportsController): the list with its limits, a file
+  # announced, its bytes put after it in slices, its audio handed back, and one deleted.
+  resources :exports, only: %i[ index create destroy ], param: :uid do
+    member do
+      put :audio
+      get :audio, action: :download
     end
   end
 

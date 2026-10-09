@@ -88,6 +88,7 @@ function mount(engine: LiveEngine | null = {} as LiveEngine) {
       }),
   )
   const save = vi.fn()
+  const exported = vi.fn<(result: ExportResult) => void>()
   const engineRef = { current: engine }
   const hook = renderHook(() =>
     useExport({
@@ -98,6 +99,7 @@ function mount(engine: LiveEngine | null = {} as LiveEngine) {
       run,
       mp3,
       save,
+      exported,
     }),
   )
   const page = () => hook.result.current
@@ -112,7 +114,7 @@ function mount(engine: LiveEngine | null = {} as LiveEngine) {
       await exported
     })
   }
-  return { asked, run, writing, mp3, save, hook, page, exportAs }
+  return { asked, run, writing, mp3, save, exported, hook, page, exportAs }
 }
 
 describe('the page’s export', () => {
@@ -269,6 +271,36 @@ describe('the page’s export', () => {
       await exported
     })
     expect(page().result?.files.map((file) => file.name)).toEqual(['piece.wav'])
+  })
+
+  it('says each export once its files are saved, for the account to keep, and not one whose piece has left or that failed', async () => {
+    const { asked, save, exported, page, exportAs } = mount()
+    await exportAs()
+    expect(exported).toHaveBeenCalledExactlyOnceWith(page().result)
+    // The downloads have the file by then.
+    expect(save.mock.invocationCallOrder[0]).toBeLessThan(exported.mock.invocationCallOrder[0])
+
+    // Another piece takes the field while a render runs: its files go to the downloads only.
+    let running = Promise.resolve()
+    act(() => {
+      running = page().exportAudio()
+    })
+    act(() => page().forget())
+    await act(async () => {
+      asked[1].done()
+      await running
+    })
+    expect(save).toHaveBeenCalledTimes(2)
+    expect(exported).toHaveBeenCalledTimes(1)
+
+    act(() => {
+      running = page().exportAudio()
+    })
+    await act(async () => {
+      asked[2].fail(new Error('A sound is still loading. Try again in a moment.'))
+      await running
+    })
+    expect(exported).toHaveBeenCalledTimes(1)
   })
 })
 

@@ -26,6 +26,13 @@ interface UseExportOptions {
   run?: typeof runExport
   mp3?: typeof mp3OfExport
   save?: typeof saveBlob
+  /**
+   * Hears of an export once its files are written and saved, where they are
+   * the panel's: the account keeps them from there (`use-kept-exports.ts`).
+   * An export whose piece left the field meanwhile went to the downloads
+   * only, and is not said.
+   */
+  exported?: (result: ExportResult) => void
 }
 
 /** What `writeMp3` says when there is nothing it could write one from. */
@@ -83,6 +90,7 @@ export function useExport({
   run = runExport,
   mp3 = mp3OfExport,
   save = saveBlob,
+  exported,
 }: UseExportOptions): PageExport {
   const [exporting, setExporting] = useState(false)
   // Set as a render begins, before anything is waited for: `exporting` is a
@@ -139,6 +147,7 @@ export function useExport({
       if (!rendered) return
       for (const file of rendered.files) save(file.blob, file.name)
       setNote(exportDoneNote(rendered.files, rendered))
+      if (resultRef.current === rendered) exported?.(rendered)
     } catch (error) {
       // The panel says of the last export only that it failed.
       keep(null)

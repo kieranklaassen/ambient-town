@@ -184,6 +184,44 @@ class SoundFilesControllerTest < ActionDispatch::IntegrationTest
     assert_equal file_fixture("tone.wav").binread, response.body
   end
 
+  test "with an object store, a file is kept there and handed back from there as it was uploaded" do
+    sign_in_as(@user)
+
+    with_an_object_store do
+      post sound_files_path, params: { uid: UID, audio: audio }
+      assert_response :created
+    end
+
+    file = @user.sound_files.sole
+    assert_equal "far", file.audio.blob.service_name
+    assert_not File.exist?(ActiveStorage::Blob.service.path_for(file.audio.key))
+
+    get sound_file_path(UID)
+    assert_response :success
+    assert_equal "application/octet-stream", response.media_type
+    assert_equal file_fixture("tone.wav").binread, response.body
+    assert_equal file_fixture("tone.wav").size.to_s, response.headers["Content-Length"]
+  end
+
+  test "a file the store would not take is not in the account, and is taken when sent again" do
+    sign_in_as(@user)
+
+    with_an_object_store do
+      while_the_store_is_out_of_reach do
+        assert_no_difference -> { SoundFile.count } do
+          post sound_files_path, params: { uid: UID, audio: audio }
+        end
+        assert_response :insufficient_storage
+        assert_equal AccountEndpoint::NOT_STORED, response.parsed_body["error"]
+      end
+
+      post sound_files_path, params: { uid: UID, audio: audio }
+      assert_response :created
+      get sound_file_path(UID)
+      assert_equal file_fixture("tone.wav").binread, response.body
+    end
+  end
+
   private
     def audio
       fixture_file_upload("tone.wav", "audio/wav")

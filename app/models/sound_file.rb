@@ -14,7 +14,7 @@ class SoundFile < ApplicationRecord
   UNCLAIMED_FOR = 1.hour
 
   belongs_to :user
-  has_one_attached :audio
+  has_one_attached :audio, service: ObjectStore.for_attachment
 
   validates :uid, format: { with: UID, message: "is not a sound file's id" }, uniqueness: { scope: :user_id }
   validate :audio_must_be_attached

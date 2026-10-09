@@ -237,7 +237,7 @@ export const soundTools: AgentTool[] = [
     name: 'save_sound_to_library',
     title: 'Keep a sound in the library',
     description:
-      'Uploads a sound to the server\'s library as a WAV file, so it is there on every device the person signs in on: what the Library tab\'s Upload does with a file. Works for any sound, made ones included. Only in the Rails app (get_state says server: true).',
+      'Uploads a sound to the account\'s library as a WAV file, so it is there wherever the person signs in, on the website and in the desktop app: what the Library tab\'s Upload does with a file. Works for any sound, made ones included. Needs the person signed in (get_state says library.state: "ready"); the static build in a browser has no library.',
     area: 'sounds',
     input: object(
       {
@@ -248,7 +248,7 @@ export const soundTools: AgentTool[] = [
     ),
     needsAudio: true,
     run: async (args: { soundId: number; name?: string }, host) => {
-      if (!host.server) fail('There is no server in this build, so there is no library to upload to.')
+      if (!host.libraryServer) fail('There is no server in this build, so there is no library to upload to.')
       needEngine(host)
       const sound = findSound(host, args.soundId)
       const loaded = (await host.loadSample(sound.id, sound.url)) ?? fail(`"${sound.name}" could not be loaded.`)
@@ -264,12 +264,12 @@ export const soundTools: AgentTool[] = [
     name: 'delete_library_sound',
     title: 'Delete from the library',
     description:
-      'Deletes an uploaded sample from the server\'s library for good: the × on a Library row. Its strokes stay on the timeline and fall silent. This cannot be undone, so ask the person first.',
+      'Deletes an uploaded sample from the account\'s library for good, on the website and in the desktop app alike: the × on a Library row. Its strokes stay on the timeline and fall silent. This cannot be undone, so ask the person first.',
     area: 'sounds',
     input: object({ soundId: SOUND_ID }, ['soundId']),
     consequential: true,
     run: async (args: { soundId: number }, host) => {
-      if (!host.server) fail('There is no server in this build, so there is no library to delete from.')
+      if (!host.libraryServer) fail('There is no server in this build, so there is no library to delete from.')
       const sound = findSound(host, args.soundId)
       if (sound.source !== 'library') {
         fail(`"${sound.name}" is a ${sound.source} sound, not a library upload. A made sound is removed with delete_sound, a take with delete_take.`)

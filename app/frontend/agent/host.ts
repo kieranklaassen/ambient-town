@@ -67,6 +67,8 @@ import type { Invitations } from '@/pages/live/use-invitations'
 import type { NewerSave, OpenedSession, SessionFile } from '@/pages/live/use-saved-sessions'
 import type { WatchedFolderStatus } from '@/pages/live/watched-folder'
 import type { DisplaySize } from '@/pages/live/display-size'
+import type { LibraryState } from '@/pages/live/account-library'
+import type { KeptExports } from '@/pages/live/kept-exports/use-kept-exports'
 import type { Publish } from '@/pages/live/publish/use-publish'
 import type { Scheme } from '@/pages/live/scheme-switch'
 import type { Soundcloud } from '@/pages/live/soundcloud/use-soundcloud'
@@ -633,6 +635,8 @@ export interface AgentPageState {
   exportFadeInSec: number
   /** Every sound the browser lists, across its tabs. */
   sounds: readonly SoundEntry[]
+  /** Whether the account's library can be added to: it can, nobody is signed in, or the page has no server to ask. */
+  library: LibraryState
   /** The folder opened under Local by hand, by its name; null while none is. */
   localFolderName: string | null
   /**
@@ -713,6 +717,14 @@ export type AgentSoundcloud = Omit<Soundcloud, 'disconnect' | 'refresh' | 'scene
  */
 export type AgentPublish = Omit<Publish, 'publish'>
 
+/**
+ * The exports the account keeps, as the Export panel has them: whether an
+ * export is sent there, where the files of the last one stand, and the list
+ * to save from and delete from. What the page itself does when an export is
+ * written, and when another piece takes the field, is left out.
+ */
+export type AgentKeptExports = Omit<KeptExports, 'exported' | 'forget'>
+
 /** One throw of the hand: the strokes it laid, whether the throw before was taken back first, and which throw it was. */
 export interface HandThrow {
   laid: readonly SampleRegion[]
@@ -723,6 +735,8 @@ export interface HandThrow {
 export interface AgentHost {
   /** True in the Rails app: there is a server behind the library and uploads. False in the static build. */
   readonly server: boolean
+  /** True where the account's library can be asked: the Rails app, and the desktop app, which reaches the same account through its shell. */
+  readonly libraryServer: boolean
   readonly arrangement: Arrangement
   readonly made: MadeLibrary
   /** Strokes an agent has proposed and nobody has answered: the ghosts on the field. */
@@ -755,6 +769,8 @@ export interface AgentHost {
   readonly soundcloud: AgentSoundcloud
   /** The Publish page's other side, the site's public place. It is the page's as last rendered, so a tool reads it again after `settle()`. */
   readonly publish: AgentPublish
+  /** The exports the account keeps. It is the page's as last rendered, so a tool reads it again after `settle()`. */
+  readonly keptExports: AgentKeptExports
   /** The page's station among the account's; null where it has none (`AgentPageState.station`). */
   readonly station: AgentStation | null
   /** Gives the account a name, as Your name in Settings does: resolves null once the server has kept it, or with why it did not. Null where there is no account to name. */
@@ -916,7 +932,7 @@ export interface AgentHost {
   lookAtWatchedFolder(): Promise<void>
   /** Has the desktop app stop watching its folder. Nothing in the folder is touched; nothing happens outside the desktop app. */
   stopWatchingFolder(): Promise<void>
-  /** Sends audio to the server's library; rejects in the static build. */
+  /** Sends audio to the account's library; rejects with the server's sentence when it is refused (nobody is signed in), and where there is no server. */
   uploadSample(name: string, wav: ArrayBuffer): Promise<void>
   deleteLibrarySample(sampleId: number): Promise<void>
 

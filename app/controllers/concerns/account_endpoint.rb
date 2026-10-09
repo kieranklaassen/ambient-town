@@ -42,24 +42,67 @@ module AccountEndpoint
       end
     rescue ActiveRecord::RecordNotUnique
       render json: { uid: record.uid }
-    rescue SystemCallError, ActiveStorage::IntegrityError
+    rescue SystemCallError, ActiveStorage::IntegrityError, *ObjectStore.errors
       not_stored record
     end
 
     # The row of a kept audio file is written before its bytes are. Where the disk
-    # would not take the bytes the row goes again: left there, it would say the
-    # account has audio that nobody can fetch, and the page would never send it again.
+    # would not take the bytes, or the object store would not, the row goes again: left
+    # there, it would say the account has audio that nobody can fetch, and the page would
+    # never send it again.
     def not_stored(record)
       record.destroy if record&.persisted?
       render_error NOT_STORED, :insufficient_storage
     end
 
-    # A kept audio file, as bytes to save. It is handed over as the file it is
-    # on disk, so the web server in front sends it or Rack reads it a piece at a
-    # time: read whole first, a long recording would be held in memory once for
-    # every fetch of it. The storage is the disk of config/storage.yml.
+    # A kept audio file, as bytes to save. One on the server's disk is handed over as the
+    # file it is, so the web server in front sends it or Rack reads it a piece at a time:
+    # read whole first, a long recording would be held in memory once for every fetch of
+    # it. One in the object store is passed on from there a piece at a time (StoredFile).
+    # Either way the answer has its length and a part of it can be asked for.
     def send_audio(audio, **options)
+      return render_error(ObjectStore::UNREACHABLE, :service_unavailable) unless ObjectStore.reaches?(audio)
+      return send_from_the_store(audio, **options) if ObjectStore.holds?(audio)
+
       hand_to_the_server_in_front
       send_file audio.service.path_for(audio.key), disposition: "attachment", **options
+    end
+
+    # The page asks the server and never the store: the bucket stays closed to everyone but
+    # the server, an account's audio is reached by its sign-in alone, and a page or an app
+    # from before there was a store fetches as it always did. The cost is that the bytes
+    # pass through here, and one of the server's threads is held for as long as the
+    # download takes.
+    def send_from_the_store(audio, type:, filename:)
+      size = audio.byte_size
+      ranges = Rack::Utils.get_byte_ranges(request.headers["Range"], size)
+
+      if ranges&.empty?
+        response.headers["Content-Range"] = "bytes */#{size}"
+        return head :range_not_satisfiable
+      end
+
+      # One part is sent as that part. Several at once are answered with the whole file,
+      # which is what a client that asks for them has to be ready for.
+      part = ranges&.one? ? ranges.first : (0..size - 1)
+      file = StoredFile.new(audio.blob, part)
+
+      response.headers.merge! "Content-Type" => type, "Content-Length" => part.size.to_s, "Accept-Ranges" => "bytes",
+        "Content-Disposition" => ActionDispatch::Http::ContentDisposition.format(disposition: "attachment", filename: filename),
+        # The server in front compresses what it does not know to be compressed, and an
+        # answer it compresses has neither length nor parts (ServerInFront).
+        "Content-Encoding" => "identity",
+        # An answer with neither of these is read through to the end and held whole, to
+        # work out a tag for it, before its first byte goes out.
+        "Last-Modified" => audio.blob.created_at.httpdate, "ETag" => %("#{audio.blob.checksum}")
+      response.headers["Content-Range"] = "bytes #{part.begin}-#{part.end}/#{size}" if part.size < size
+
+      self.status = part.size < size ? :partial_content : :ok
+      self.response_body = file
+    rescue ActiveStorage::FileNotFoundError
+      # As far out of reach as a file that is gone from the disk, and answered the same.
+      raise ActionController::MissingFile, "not in the object store"
+    rescue *ObjectStore.errors
+      render_error ObjectStore::UNREACHABLE, :service_unavailable
     end
 end

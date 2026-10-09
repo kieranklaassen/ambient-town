@@ -1,6 +1,6 @@
-import { router, useForm } from '@inertiajs/react'
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type FormEvent, type ReactNode } from 'react'
 import { FooterNote, FooterTitle, GroupHeader, KindCells, ListFooter, LOADED_ROW, Matched, MoreRow, PlayCell, ProgressLine, ScopeChips, SearchRow, StarCell, countOf, scopeInUse, scopeRows, useDoublePress, useFolds, useListKeys, type ListScope, type PreviewModeProps, type ScopeChip } from './browser-list'
+import { LIBRARY_UNAVAILABLE, type AccountLibrary } from './account-library'
 import { holdDrawerFoot } from './drawer-foot'
 import { filesToLocalSamples, localFolderMode, pickLocalFolderSamples, revokeLocalSampleUrls, type KnownLocalSound } from './local-folder'
 import { NO_FAULTS, type SampleFaults } from './sample-faults'
@@ -90,7 +90,7 @@ const MODE_INFO: Record<BrowserMode, { tab: string; pane: string }> = {
 const TAB_INFO: Record<BrowserTab, string> = {
   factory: 'Lists the sounds that ship with the app, under their kind: the factory bank and, where there are packs, a hundred more to each pack. Each is rendered in the page the first time it is used.',
   made: 'Lists the sounds made in the app, kept in this browser: the ones the agent made, from New sound or its own pane, and the ones generated with the row of kinds. They are painted with, played and deleted like any other.',
-  library: 'Lists the samples uploaded to your library on the server. The row under the tabs uploads an audio file.',
+  library: 'Lists the samples of your library, kept in your account: the same list on the website and in the desktop app, read again when the window comes back to the front. The row under the tabs uploads an audio file.',
   local: 'Lists audio files from a folder on this computer, read where they are and not uploaded: WAV, AIFF, MP3, M4A, FLAC, Ogg, Opus and CAF. Open the folder again on a later visit to get them back.',
   takes: 'Lists what you recorded from the live input, newest last, kept in this browser. A take is painted with like any sample and can be saved as a WAV file.',
 }
@@ -181,6 +181,8 @@ interface SampleBrowserProps extends PreviewModeProps {
    */
   remote?: { main: string | null; library: boolean } | null
   samples: SampleItem[]
+  /** The account's library, for the Library tab's Upload row and the × on its rows. Left out, there is no account here: Upload says so and no row has a ×. */
+  library?: Pick<AccountLibrary, 'state' | 'busy' | 'error' | 'add' | 'remove'>
   /** The sounds that ship with the app; none hides the Factory tab. */
   factorySamples?: readonly FactorySampleItem[]
   /** The packs that have factory sounds, for the Factory tab's Pack bar: with none there is no bar. Left out, the ones the library has. */
@@ -312,7 +314,7 @@ export function initialBrowserView(samples: readonly SampleItem[], factorySample
   return { mode: 'samples', tab: samples.length === 0 && factorySamples.length > 0 ? 'factory' : 'library' }
 }
 
-export default function SampleBrowser({ remote = null, samples, factorySamples = NO_FACTORY_SAMPLES, soundPacks = SOUND_PACKS, onFetchSoundPacks = loadSoundPacks, madeSamples, generate, make, makeReady = false, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, onClean, onPull, takesPersistent = true, presets, chains, effects, localSamples, localFolderName, watchedFolder, enabled, playingSampleId, readingSampleId = null, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, onOpenChain, onLayAcross, layNote = null, onGrab, onDragChange, brushColours, inPiece, sampleInfo, sampleFaults = NO_FAULTS, previewMode = false, onPreviewModeChange, className = '', style, children }: SampleBrowserProps) {
+export default function SampleBrowser({ remote = null, samples, library, factorySamples = NO_FACTORY_SAMPLES, soundPacks = SOUND_PACKS, onFetchSoundPacks = loadSoundPacks, madeSamples, generate, make, makeReady = false, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, onClean, onPull, takesPersistent = true, presets, chains, effects, localSamples, localFolderName, watchedFolder, enabled, playingSampleId, readingSampleId = null, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, onOpenChain, onLayAcross, layNote = null, onGrab, onDragChange, brushColours, inPiece, sampleInfo, sampleFaults = NO_FAULTS, previewMode = false, onPreviewModeChange, className = '', style, children }: SampleBrowserProps) {
   const list = useRef<HTMLDivElement>(null)
   const madeWays = { make: make !== undefined && makeReady, generate: generate !== undefined }
   const fileInput = useRef<HTMLInputElement>(null)
@@ -332,7 +334,10 @@ export default function SampleBrowser({ remote = null, samples, factorySamples =
   const [localError, setLocalError] = useState<string | null>(null)
   const [loadingLocal, setLoadingLocal] = useState(false)
   const folderMode = localFolderMode()
-  const { data, setData, post, processing, errors, reset } = useForm<{ name: string; audio_file: File | null }>({ name: '', audio_file: null })
+  // The Library tab's Upload row: the name, the file chosen, and why the last upload from this row was refused.
+  const [data, setUpload] = useState<{ name: string; audio_file: File | null }>({ name: '', audio_file: null })
+  const [uploadError, setUploadError] = useState<string | null>(null)
+  const processing = library?.busy ?? false
   // The Factory tab's Pack bar: every factory sound, the bank's own, or one pack's.
   const [soundPack, setSoundPack] = useState<SoundPackChoice>(() => storedSoundPack(soundPacks))
   const chooseSoundPack = (choice: SoundPackChoice) => { setSoundPack(choice); keepSoundPack(choice) }
@@ -454,7 +459,15 @@ export default function SampleBrowser({ remote = null, samples, factorySamples =
 
   function upload(e: FormEvent) {
     e.preventDefault()
-    post('/samples', { forceFormData: true, onSuccess: () => { reset(); if (fileInput.current) fileInput.current.value = '' } })
+    const { name, audio_file: file } = data
+    if (!file) return
+    if (!library) return setUploadError(LIBRARY_UNAVAILABLE['no-server'])
+    setUploadError(null)
+    // The library says why it refused a file (`library.error`); a file it took leaves the row empty for the next.
+    void library.add(name.trim(), file).then(
+      () => { setUpload({ name: '', audio_file: null }); if (fileInput.current) fileInput.current.value = '' },
+      () => {},
+    )
   }
   function onDragStart(event: DragEvent<HTMLLIElement>, sample: SampleItem) {
     setSampleDragData(event.dataTransfer, { sampleId: sample.id, name: sample.name, url: sample.url })
@@ -583,8 +596,8 @@ export default function SampleBrowser({ remote = null, samples, factorySamples =
           {tab === 'made' && onDeleteMade && (
             <button type="button" disabled={madeInUse?.has(sample.id)} title={madeInUse?.has(sample.id) ? 'In use: remove its strokes, and any sound made from it, first' : 'Delete this sound'} onClick={(event) => { event.stopPropagation(); twoPresses.press(`made:${sample.id}`, () => onDeleteMade(sample)) }} aria-label={twoPresses.armed === `made:${sample.id}` ? `Delete ${sample.name}: press again` : `Delete ${sample.name}`} className={`al-cell w-5 border-l border-r-0 al-on-hover hover:text-al-danger ${twoPresses.armed === `made:${sample.id}` ? 'al-cell--armed' : ''}`} data-testid="made-delete" {...infoProps('Delete sound', madeInUse?.has(sample.id) ? 'Held while this sound is in use. Remove its strokes from the field, and delete any sound made from it, and it can go.' : infoText('Deletes this made sound and its recipe for good. Undo does not bring it back.', TWO_PRESSES_INFO))}>×</button>
           )}
-          {tab === 'library' && (
-            <button type="button" onClick={(event) => { event.stopPropagation(); twoPresses.press(`library:${sample.id}`, () => router.delete(`/samples/${sample.id}`)) }} aria-label={twoPresses.armed === `library:${sample.id}` ? `Delete ${sample.name}: press again` : `Delete ${sample.name}`} className={`al-cell w-5 border-l border-r-0 al-on-hover hover:text-al-danger ${twoPresses.armed === `library:${sample.id}` ? 'al-cell--armed' : ''}`} data-testid="library-delete" {...infoProps('Delete sample', infoText('Deletes this sample from your library on the server for good. Strokes painted with it stay on the field and fall silent.', TWO_PRESSES_INFO))}>×</button>
+          {tab === 'library' && library?.state === 'ready' && (
+            <button type="button" disabled={library.busy} onClick={(event) => { event.stopPropagation(); twoPresses.press(`library:${sample.id}`, () => void library.remove(sample.id).catch(() => {})) }} aria-label={twoPresses.armed === `library:${sample.id}` ? `Delete ${sample.name}: press again` : `Delete ${sample.name}`} className={`al-cell w-5 border-l border-r-0 al-on-hover hover:text-al-danger ${twoPresses.armed === `library:${sample.id}` ? 'al-cell--armed' : ''}`} data-testid="library-delete" {...infoProps('Delete sample', infoText('Deletes this sample from your library for good, on the website and in the desktop app alike. Strokes painted with it stay on the field and fall silent.', TWO_PRESSES_INFO))}>×</button>
           )}
           {take && onSaveTake && (
             <button type="button" onClick={(event) => { event.stopPropagation(); onSaveTake(sample) }} aria-label={`Save ${sample.name} as a WAV file`} title="Save this take as a WAV file" className="al-cell w-5 border-l border-r-0 al-on-hover" data-testid="take-save" {...infoProps('Save take', 'Saves this take as a WAV file in your downloads, as it was recorded. Takes live in this browser only, so a file is how one leaves it.')}>↓</button>
@@ -670,17 +683,19 @@ export default function SampleBrowser({ remote = null, samples, factorySamples =
         takesPersistent ? null : (
           <p className="shrink-0 px-1.5 text-[10px] leading-5 text-al-danger shadow-[inset_0_-1px_0_var(--color-al-border)]" data-testid="takes-not-kept" {...infoProps('Takes not kept', 'The browser has refused the page its storage, or it is full, so takes are gone once the page closes. Save the ones you want as WAV files with the arrow on their rows.')}>This browser is not keeping takes: they last until the page closes.</p>
         )
+      ) : tab === 'library' && library?.state === 'signed-out' ? (
+        <p className="shrink-0 border-b border-al-border px-1.5 text-[10px] leading-5 text-al-muted" data-testid="library-signed-out" {...infoProps('Library', 'Your library is kept in your account, so it is the same list on the website and in the desktop app. Nobody is signed in here: sign in, and its sounds are listed and a file can be added.')}>{LIBRARY_UNAVAILABLE['signed-out']}</p>
       ) : tab === 'library' ? (
-        <form onSubmit={upload} className="shrink-0 border-b border-al-border" data-testid="sample-upload-form" {...infoProps('Upload', 'Adds an audio file from this computer to your library: name it, choose the file, then press Upload. A red line under the row says why an upload was refused.')}>
+        <form onSubmit={upload} className="shrink-0 border-b border-al-border" data-testid="sample-upload-form" {...infoProps('Upload', 'Adds an audio file from this computer to your library, which is kept in your account: name it, choose the file, then press Upload. It is then in the desktop app and on the website alike. A red line under the row says why an upload or a delete was refused.')}>
           <div className="al-bar flex h-5">
-            <input type="text" placeholder="Name" value={data.name} onChange={(e) => setData('name', e.target.value)} className="al-field min-w-0 flex-1 border-r border-al-border" aria-label="Sample name" {...infoProps('Sample name', 'What the uploaded sample is called in your library. Left empty, it takes the name of the file.')} />
+            <input type="text" placeholder="Name" value={data.name} onChange={(e) => setUpload((upload) => ({ ...upload, name: e.target.value }))} className="al-field min-w-0 flex-1 border-r border-al-border" aria-label="Sample name" {...infoProps('Sample name', 'What the uploaded sample is called in your library. Left empty, it takes the name of the file.')} />
             <label className="al-cell w-10 cursor-pointer" title={data.audio_file?.name ?? 'Choose an audio file'} {...infoProps('File', data.audio_file ? `Chosen for upload: ${data.audio_file.name}. A click chooses another file.` : 'Chooses the audio file to upload: WAV, MP3, M4A, FLAC, OGG or AIFF, up to 50 MB.')}>
               <span className="truncate">{data.audio_file ? data.audio_file.name : 'File'}</span>
-              <input ref={fileInput} type="file" accept="audio/*" onChange={(e) => setData('audio_file', e.target.files?.[0] ?? null)} className="sr-only" />
+              <input ref={fileInput} type="file" accept="audio/*" onChange={(e) => { const file = e.target.files?.[0] ?? null; setUpload((upload) => ({ ...upload, audio_file: file })) }} className="sr-only" />
             </label>
             <button type="submit" disabled={processing || !data.audio_file} className={`al-cell w-[60px] border-r-0 ${data.audio_file ? 'al-cell--on' : ''}`} {...infoProps('Upload', processing ? 'Sending the file to your library now.' : data.audio_file ? 'Sends the chosen file to your library on the server. It is then listed below, ready to paint with.' : 'Waits for a file: choose one with File, and Upload sends it to your library on the server.')}>Upload</button>
           </div>
-          {errors.audio_file && <p className="px-1.5 text-[10px] leading-5 text-al-danger">{errors.audio_file}</p>}
+          {(uploadError ?? library?.error) && <p className="px-1.5 text-[10px] leading-5 text-al-danger" role="alert" data-testid="library-error">{uploadError ?? library?.error}</p>}
         </form>
       ) : (
         <div className="shrink-0 border-b border-al-border" data-testid="local-folder-controls" {...infoProps('Local folder', 'Lists audio files straight from this computer, without uploading them. A red line under the row says what went wrong when a folder could not be read; a file that cannot be decoded says so on its own row.')}>

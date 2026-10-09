@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test'
 
-import { ACCOUNT_FILE, Account, DEFAULT_SERVER, multipart, serverName, serverOrigin } from '../account.mjs'
+import { ACCOUNT_FILE, Account, DEFAULT_SERVER, isAccountAudio, multipart, serverName, serverOrigin } from '../account.mjs'
 
 const EMAIL = 'owner@example.com'
 /** What the server says of that account: its address, the name other people see, an id that is not the address, and whether it makes invitations. */
@@ -21,6 +21,9 @@ const KEY = 'sk-ant-api03-made-up-for-the-tests-0001'
 const OTHER_KEY = 'sk-ant-api03-made-up-for-the-tests-0002'
 /** Shaped as a Claude Code login is: the server keeps none of those. */
 const LOGIN = 'sk-ant-oat01-made-up-login-token-0003'
+/** An export the account keeps, by the id the page gave it, and the audio the server has of it and of a library sound. */
+const EXPORT = 'made-up-export-0001'
+const AUDIO = Buffer.from(Array.from({ length: 64 }, (_, at) => at))
 const NOT_A_KEY = 'A Claude Code login is not an API key. Create an API key in the Claude Console and send that.'
 
 /** A server that answers as the Rails app does for a device, and keeps what it was asked. */
@@ -34,6 +37,7 @@ function standIn() {
     published: [{ uid: '0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11', title: 'Dusk', status: 'published' }],
     takes: new Map(),
     files: new Map(),
+    library: [],
     up: true,
     // The API key the account keeps, whether the server's model is Anthropic's
     // (it keeps no key otherwise), and where it sends a request for the key on to, if anywhere.
@@ -130,6 +134,38 @@ function standIn() {
     }
     if (/^\/published\/[^/]+$/.test(request.url) && request.method === 'DELETE') return answer(200, { pieces: [] })
     if (request.url.startsWith('/soundcloud/')) return answer(200, { configured: true })
+    // The account's library of sounds, and the exports it keeps.
+    if (request.url === '/library' && request.method === 'GET') return answer(200, { samples: state.library })
+    if (request.url === '/library' && request.method === 'POST') {
+      const sample = { id: 12, name: 'Rain', bytes: body.length, type: 'audio/wav', url: '/library/12/audio' }
+      state.library = [sample]
+      return answer(201, { sample, samples: state.library })
+    }
+    if (request.url === '/library/12' && request.method === 'DELETE') {
+      state.library = []
+      return answer(200, { samples: [] })
+    }
+    if (request.url === '/exports' && request.method === 'GET') return answer(200, { exports: [], limits: {}, used: {} })
+    if (request.url === '/exports' && request.method === 'POST') return answer(201, { ...JSON.parse(body.toString()), status: 'receiving', bytes_received: 0 })
+    if (request.url === `/exports/${EXPORT}/audio?offset=0` && request.method === 'PUT') {
+      return answer(200, { uid: EXPORT, status: 'kept', bytes_received: body.length })
+    }
+    if (request.url === `/exports/${EXPORT}` && request.method === 'DELETE') return answer(200, { exports: [] })
+    // A file the server sends a part of when a part is asked for, slowly enough to be seen arriving.
+    if ((request.url === '/library/12/audio' || request.url === `/exports/${EXPORT}/audio`) && request.method === 'GET') {
+      const part = /^bytes=(\d+)-(\d+)$/.exec(request.headers.range ?? '')
+      const sent = part ? AUDIO.subarray(Number(part[1]), Number(part[2]) + 1) : AUDIO
+      response.writeHead(part ? 206 : 200, {
+        'Content-Type': 'audio/wav',
+        'Content-Length': sent.length,
+        'Accept-Ranges': 'bytes',
+        'Content-Disposition': 'attachment; filename="Rain.wav"',
+        'Set-Cookie': 'not=for-the-page',
+        ...(part ? { 'Content-Range': `bytes ${part[1]}-${part[2]}/${AUDIO.length}` } : {}),
+      })
+      response.write(sent.subarray(0, 4))
+      return setTimeout(() => response.end(sent.subarray(4)), 20)
+    }
     return answer(404, { error: 'That saved session is gone.' })
   })
   return {
@@ -156,6 +192,7 @@ beforeEach(() => {
   rails.state.tokens.clear()
   rails.state.account = { ...ACCOUNT }
   rails.state.up = true
+  rails.state.library = []
   rails.state.agentKey = null
   rails.state.anthropic = true
   rails.state.moved = null
@@ -562,7 +599,100 @@ describe('signed in', () => {
     assert.deepEqual(account.status().account, ACCOUNT)
   })
 
-  it('asks for nothing but the saved sessions, their audio and their shares, the account’s name, the invitations and what it publishes', async () => {
+  it('lists the library, adds a sound to it as a form and takes one out', async () => {
+    const audio = Uint8Array.from([82, 73, 70, 70, 0, 13, 10, 255])
+    const added = await account.request({
+      method: 'POST',
+      path: '/library',
+      form: { fields: { name: 'Rain' }, files: [{ field: 'audio', name: 'Rain.wav', type: 'audio/wav', bytes: audio }] },
+    })
+    assert.equal(added.status, 201)
+    const form = await new Response(rails.state.asked[0].body, { headers: { 'Content-Type': rails.state.asked[0].headers['content-type'] } }).formData()
+    assert.equal(form.get('name'), 'Rain')
+    assert.deepEqual(new Uint8Array(await form.get('audio').arrayBuffer()), audio)
+    assert.equal(text(await account.request({ method: 'GET', path: '/library' })).samples[0].url, '/library/12/audio')
+    assert.deepEqual(text(await account.request({ method: 'DELETE', path: '/library/12' })), { samples: [] })
+  })
+
+  it('announces an export, sends a slice of it as it is at its offset, lists the kept ones and deletes one', async () => {
+    const announced = await account.request({ method: 'POST', path: '/exports', json: { uid: EXPORT, name: 'Dusk.wav', content_type: 'audio/wav', byte_size: 6 } })
+    assert.equal(announced.status, 201)
+    const slice = Uint8Array.from([82, 73, 70, 70, 13, 10])
+    // A slice that is a part of a longer file: only its own bytes are sent.
+    const whole = new Uint8Array(12)
+    whole.set(slice, 3)
+    const sent = await account.request({ method: 'PUT', path: `/exports/${EXPORT}/audio?offset=0`, bytes: whole.subarray(3, 9) })
+    assert.equal(sent.status, 200)
+    assert.equal(text(sent).status, 'kept')
+    const asked = rails.state.asked[1]
+    assert.equal(asked.headers['content-type'], 'application/octet-stream')
+    assert.deepEqual(new Uint8Array(asked.body), slice)
+    assert.match(asked.headers.authorization, /^Bearer made-up-token-\d+$/)
+
+    assert.equal((await account.request({ method: 'GET', path: '/exports' })).status, 200)
+    assert.equal((await account.request({ method: 'DELETE', path: `/exports/${EXPORT}` })).status, 200)
+    // Nothing to send, and what is no slice of a file, are refused here.
+    rails.state.asked.length = 0
+    assert.equal((await account.request({ method: 'PUT', path: `/exports/${EXPORT}/audio?offset=0`, bytes: new Uint8Array(0) })).status, 422)
+    assert.equal((await account.request({ method: 'PUT', path: `/exports/${EXPORT}/audio?offset=0`, bytes: 'RIFF' })).status, 422)
+    assert.deepEqual(rails.state.asked, [])
+  })
+
+  it('fetches a library sound and a kept export for the page’s own request, whole or in part, as it arrives', async () => {
+    for (const path of ['/library/12/audio', `/exports/${EXPORT}/audio`]) {
+      assert.equal(isAccountAudio(path), true)
+      const whole = await account.audio(path)
+      assert.equal(whole.status, 200)
+      assert.equal(whole.headers.get('content-type'), 'audio/wav')
+      assert.equal(whole.headers.get('content-length'), '64')
+      assert.equal(whole.headers.get('accept-ranges'), 'bytes')
+      assert.match(whole.headers.get('content-disposition'), /Rain\.wav/)
+      // Nothing else the server said goes to the page with the file.
+      assert.equal(whole.headers.get('set-cookie'), null)
+      // The file is handed on as it comes: the first read has its first bytes only.
+      const reader = whole.body.getReader()
+      const first = await reader.read()
+      assert.equal(first.value.length < 64, true)
+      const rest = []
+      for (let next = await reader.read(); !next.done; next = await reader.read()) rest.push(...next.value)
+      assert.deepEqual([...first.value, ...rest], [...AUDIO])
+    }
+    assert.match(rails.state.asked[0].headers.authorization, /^Bearer made-up-token-\d+$/)
+    assert.equal(rails.state.asked[0].headers.range, undefined)
+
+    const part = await account.audio('/library/12/audio', 'bytes=8-15')
+    assert.equal(part.status, 206)
+    assert.equal(part.headers.get('content-range'), 'bytes 8-15/64')
+    assert.deepEqual([...new Uint8Array(await part.arrayBuffer())], [8, 9, 10, 11, 12, 13, 14, 15])
+    assert.equal(rails.state.asked.at(-1).headers.range, 'bytes=8-15')
+  })
+
+  it('fetches no other file that way, and none for a sign-in that has ended', async () => {
+    for (const path of ['/library/12', '/library/12/audio?x=1', '/library/../device', '/exports/short/audio', '/takes/0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11', '/agent/key', undefined]) {
+      assert.equal(isAccountAudio(path), false, String(path))
+      assert.equal((await account.audio(path)).status, 403, String(path))
+    }
+    assert.deepEqual(rails.state.asked, [])
+
+    rails.state.tokens.clear()
+    assert.equal((await account.audio('/library/12/audio')).status, 401)
+    assert.equal(account.status().account, null)
+    assert.equal((await account.audio('/library/12/audio')).status, 401)
+    assert.equal(rails.state.asked.length, 1)
+  })
+
+  it('says so when the server cannot be reached for a file, and stays signed in', async () => {
+    // The same sign-in, kept for a server nothing answers at.
+    writeFileSync(join(dir, ACCOUNT_FILE), readFileSync(join(dir, ACCOUNT_FILE), 'utf8').replace(url, 'http://127.0.0.1:9'))
+    const away = make({ server: 'http://127.0.0.1:9' })
+    assert.deepEqual(away.status().account, ACCOUNT)
+    const answer = await away.audio('/library/12/audio')
+    assert.equal(answer.status, 502)
+    assert.match((await answer.json()).error, /could not be reached/)
+    assert.deepEqual(away.status().account, ACCOUNT)
+  })
+
+  it('asks for nothing but the saved sessions, their audio and their shares, the account’s name, the invitations, what it publishes, its library and the exports it keeps', async () => {
     for (const [method, path] of [
       ['GET', '/'],
       ['GET', '/device'],
@@ -598,6 +728,17 @@ describe('signed in', () => {
       // An upload to SoundCloud is audio and nothing else.
       ['PUT', '/soundcloud/uploads/0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11/piece?offset=0'],
       ['POST', '/published/0b0e7f52-5d0c-4d53-9d58-0c9f4f6f2a11/audio?offset=0'],
+      // The library and the kept exports: nothing after a path but a slice's offset, and no file by this way.
+      ['GET', '/library?x=1'],
+      ['PATCH', '/library/12'],
+      ['DELETE', '/library/12/audio'],
+      ['GET', '/library/12/audio'],
+      ['GET', `/exports/${EXPORT}/audio`],
+      ['PUT', `/exports/${EXPORT}/audio`],
+      ['PUT', `/exports/${EXPORT}/audio?offset=0&x=1`],
+      ['PUT', `/exports/${EXPORT}/audio?offset=-1`],
+      ['PUT', '/exports/../device/audio?offset=0'],
+      ['DELETE', '/exports/short'],
       // The account's API key is the shell's to ask about, never the page's.
       ['GET', '/agent/key'],
       ['POST', '/agent/key'],

@@ -40,6 +40,10 @@ gem "ruby-vips", "~> 2.0"
 # One API for the LLM providers behind the agent window [https://rubyllm.com]
 gem "ruby_llm", "~> 2.0"
 
+# The S3 API, which is how an object store is spoken to (ObjectStore, config/storage.yml).
+# Loaded only where one is set up: Active Storage requires it when it builds that service.
+gem "aws-sdk-s3", "~> 1.200", require: false
+
 group :development, :test do
   # See https://guides.rubyonrails.org/debugging_rails_applications.html#debugging-with-the-debug-gem
   gem "debug", platforms: %i[ mri windows ], require: "debug/prelude"

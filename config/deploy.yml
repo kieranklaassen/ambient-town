@@ -56,11 +56,25 @@ env:
     # panel then says which to add and the rest of the app is unchanged.
     - SOUNDCLOUD_CLIENT_ID
     - SOUNDCLOUD_CLIENT_SECRET
+<% unless ENV["R2_BUCKET"].to_s.strip.empty? %>
+    # The key the server is let into the object store with, where one is set up
+    # (R2_BUCKET in .kamal/deploy.env). Asked for only then, so a deployment
+    # without a store needs no line for them in .kamal/secrets.
+    - R2_ACCESS_KEY_ID
+    - R2_SECRET_ACCESS_KEY
+<% end %>
   clear:
     APP_HOSTS: <%= ENV.fetch("KAMAL_PROXY_HOSTS") %>
     OWNER_EMAIL: <%= ENV.fetch("OWNER_EMAIL") %>
     # "true" puts the login page in front of the instrument too.
     AMBIENT_OWNER_ONLY: <%= ENV.fetch("AMBIENT_OWNER_ONLY", "false") %>
+<% unless ENV["R2_BUCKET"].to_s.strip.empty? %>
+    # The object store an account's audio is kept in: a bucket spoken to in the
+    # S3 API, such as one of Cloudflare R2. Without these the audio is kept on
+    # the volume below, as it always was. DEPLOYING.md has the steps.
+    R2_ENDPOINT: <%= ENV.fetch("R2_ENDPOINT") %>
+    R2_BUCKET: <%= ENV.fetch("R2_BUCKET") %>
+<% end %>
 
     # Run the Solid Queue Supervisor inside the web server's Puma process to do jobs.
     SOLID_QUEUE_IN_PUMA: true
@@ -72,7 +86,8 @@ aliases:
   dbc: app exec --interactive --reuse "bin/rails dbconsole --include-password"
 
 # The SQLite databases and the uploaded samples (Active Storage on disk) live
-# here. Back this volume up: it is the only copy of the library.
+# here. Back this volume up: it is the only copy of the library, and of all an
+# account's audio that was kept before an object store was set up.
 volumes:
   - "ambient_live_storage:/rails/storage"
 

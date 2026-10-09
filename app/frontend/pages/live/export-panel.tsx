@@ -48,14 +48,28 @@ import { useSwitchedOff } from './use-station-notes'
 const PANEL_WIDTH = 340
 
 /**
- * The panel's two pages, in the order they are done: the export, and then
- * what the exported file is published to.
+ * The panel's pages, in the order they are done: the export, then what the
+ * exported file is published to, and what the account keeps of the exports
+ * made so far.
  */
-export type ExportPage = 'export' | 'publish'
+export type ExportPage = 'export' | 'publish' | 'kept'
 
-const PAGES: readonly { page: ExportPage; label: string }[] = [
-  { page: 'export', label: 'Export' },
-  { page: 'publish', label: 'Publish' },
+const PAGES: readonly { page: ExportPage; label: string; info: string }[] = [
+  {
+    page: 'export',
+    label: 'Export',
+    info: 'The first step: what kind of file the piece is exported to, its shape and its length, the export itself, and the files it wrote, to play back and save.',
+  },
+  {
+    page: 'publish',
+    label: 'Publish',
+    info: 'The second step: where the exported file goes from here, to your SoundCloud account or to the public place on this site, with a cover and text made from the piece. It sends the file that was exported, so it waits for an export.',
+  },
+  {
+    page: 'kept',
+    label: 'Kept',
+    info: 'The exports your account keeps, from the website and from the desktop app alike: each to play, to save on this computer and to delete. An export made while you are signed in is kept there as well as saved to your downloads.',
+  },
 ]
 
 /** What the Publish page says at its top while there is no exported file to send. */
@@ -312,6 +326,14 @@ interface ExportPanelProps {
    * itself (a playable piece), which waits for no export. True unless given.
    */
   publishNeedsExport?: boolean
+  /**
+   * What stands under the exported files on the Export page: whether exports
+   * are kept in the account, and where each file of this one stands
+   * (`kept-exports/kept-panel.tsx`). Without it nothing is said there.
+   */
+  keeping?: ReactNode
+  /** What stands on the Kept page: the exports the account keeps. Without it the panel has no such page. */
+  kept?: ReactNode
   /** An upload or a publish is on its way: the cell says so of itself. */
   sending?: boolean
   /**
@@ -348,11 +370,14 @@ export default function ExportPanel({
   onPageChange,
   publish,
   publishNeedsExport = true,
+  keeping,
+  kept,
   sending = false,
   writingMp3 = false,
 }: ExportPanelProps) {
-  // A panel that was handed nothing to publish with has the one page.
-  const page: ExportPage = publish === undefined ? 'export' : asked
+  // A panel that was handed nothing to publish with, and no account's exports, has the one page.
+  const pages = PAGES.filter((each) => each.page === 'export' || (each.page === 'publish' ? publish !== undefined : kept !== undefined))
+  const page: ExportPage = pages.some((each) => each.page === asked) ? asked : 'export'
   // On a remote there is nothing to export here: the piece sounds on the main station.
   const nothing =
     useSwitchedOff('export')?.info ??
@@ -484,9 +509,9 @@ export default function ExportPanel({
         )
       }
     >
-      {publish !== undefined && (
+      {pages.length > 1 && (
         <div className="al-bar flex h-5 border-b border-al-border" role="radiogroup" aria-label="Page">
-          {PAGES.map((each) => (
+          {pages.map((each) => (
             <button
               key={each.page}
               type="button"
@@ -495,12 +520,7 @@ export default function ExportPanel({
               onClick={() => onPageChange?.(each.page)}
               className={`al-cell flex-1 last:border-r-0 ${page === each.page ? 'al-cell--on' : ''}`}
               data-testid={`export-page-${each.page}`}
-              {...infoProps(
-                each.label,
-                each.page === 'export'
-                  ? 'The first step: what kind of file the piece is exported to, its shape and its length, the export itself, and the files it wrote, to play back and save.'
-                  : 'The second step: where the exported file goes from here, to your SoundCloud account or to the public place on this site, with a cover and text made from the piece. It sends the file that was exported, so it waits for an export.',
-              )}
+              {...infoProps(each.label, each.info)}
             >
               {each.label}
             </button>
@@ -508,7 +528,9 @@ export default function ExportPanel({
         </div>
       )}
 
-      {page === 'publish' ? (
+      {page === 'kept' ? (
+        kept
+      ) : page === 'publish' ? (
         <>
           {rendering && progress ? (
             <PanelNote testId="publish-exporting">{progressLine(progress)}</PanelNote>
@@ -853,6 +875,7 @@ export default function ExportPanel({
           )}
 
           {files}
+          {files && keeping}
           {files && publish !== undefined && (
             <div className="al-bar flex h-5 border-b border-al-border">
               <button

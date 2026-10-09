@@ -94,8 +94,12 @@ import MakeRow from './make-row'
 import type { TakeSummary } from '@/audio/take-store'
 import { isTakeSampleId } from '@/audio/takes'
 import DeviceStrip, { type ActiveSound } from './device-strip'
-import { exportedFile, saveBlob, saveCover, summarizeExport } from './export-file'
+import { exportedFile, saveBlob, saveCover, summarizeExport, type ExportResult } from './export-file'
 import ExportPanel, { type ExportPage } from './export-panel'
+import { KeepingLines, KeptPage } from './kept-exports/kept-panel'
+import { railsKeptExportsServer } from './kept-exports/server'
+import { useKeptExports } from './kept-exports/use-kept-exports'
+import { railsLibraryServer, useAccountLibrary } from './account-library'
 import {
   passesToComeRound,
   readStoredExportChoices,
@@ -192,7 +196,6 @@ import SessionControls, {
 import { findSessionFiles, onDesktopFileRequest, type DesktopFileRequest } from './session-files'
 import { SharedNote, useSharedNote } from './shared-note'
 import { BrowserCell, MenuCell } from './shell-cells'
-import { visitInTurn } from './server-visit'
 import { droppedStroke, noRoomAcross, strokeAcross, type DraggedSample, type SampleDragPayload } from './sample-drag'
 import { NO_FAULTS, withoutFaults, type SampleFaults } from './sample-faults'
 import type { SampleItem } from './sample-library'
@@ -421,7 +424,7 @@ function OutputMeter({ live }: { live: boolean }) {
   )
 }
 
-export default function Live({ samples, agent: agentServer, account: servedAccount, desktopApp }: LiveProps) {
+export default function Live({ samples: servedSamples, agent: agentServer, account: servedAccount, desktopApp }: LiveProps) {
   const engineRef = useRef<LiveEngine | null>(null)
   // The Rails app is behind the page: there is somewhere to sign in and save. The static build has none.
   const [sessionServer] = useState(() => (agentServer !== undefined ? railsSessionServer() : null))
@@ -430,6 +433,26 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const desktopAccount = useDesktopAccount(desktopAccountShell)
   // The page is the Rails app's own: its sessions are the account's first, and its top bar has a cell for each of New, Open and Save.
   const hosted = sessionServer !== null
+  // The account's library of sounds: the Rails app lists it with the page, the desktop app asks through its shell once signed in.
+  const [libraryServer] = useState(() =>
+    agentServer !== undefined ? railsLibraryServer() : desktopAccountShell ? railsLibraryServer(desktopSend(desktopAccountShell)) : null,
+  )
+  const accountLibrary = useAccountLibrary({
+    served: servedSamples,
+    server: libraryServer,
+    signedIn: (hosted ? (servedAccount ?? null) : desktopAccount.account) !== null,
+    hosted,
+  })
+  const samples = accountLibrary.samples
+  const refreshLibrary = accountLibrary.refresh
+  // And the exports the account keeps, asked the same two ways. A kept file is fetched at its own address in both.
+  const [keptExportsServer] = useState(() =>
+    agentServer !== undefined
+      ? railsKeptExportsServer()
+      : desktopAccountShell
+        ? railsKeptExportsServer(desktopSend(desktopAccountShell))
+        : null,
+  )
   // A session also goes to a file on disk: through the desktop app's shell, or the browser's own dialogs.
   const [sessionFiles] = useState(findSessionFiles)
   // It also holds the SoundCloud sign-in and sends a piece there.
@@ -611,6 +634,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       last = Date.now()
       if (!hosted) desktopAccount.look()
       void syncSession()
+      // A sound added to the library on another machine is listed here now.
+      refreshLibrary()
     }
     window.addEventListener('focus', look)
     document.addEventListener('visibilitychange', look)
@@ -618,7 +643,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
       window.removeEventListener('focus', look)
       document.removeEventListener('visibilitychange', look)
     }
-  }, [syncSession, hosted, desktopAccount.look])
+  }, [syncSession, hosted, desktopAccount.look, refreshLibrary])
   // The agent's model is reached through the account: signed out, the window says so.
   const signedIn = saved.account !== null
   // The desktop app has no server: its shell asks the model, with a key it found on this machine.
@@ -873,6 +898,9 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   instrumentPicksRef.current ??= createPickTurns()
   const instrumentPicks = instrumentPicksRef.current
   const [exportOpen, setExportOpen] = useState(false)
+  // What the account's kept exports do with an export that was just written; set where they are, further down.
+  const keepExportRef = useRef<(result: ExportResult) => void>(() => {})
+  const forgetKeptRef = useRef<() => void>(() => {})
   // How many passes of the loop an export holds.
   const [keptExportPasses, setExportPasses] = useState(() => readStoredExportPasses(browserStorage()))
   // A long piece has room for fewer passes in one export: the panel shows what an export would hold.
@@ -1537,6 +1565,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     settings: exportSettings,
     notes: () => ({ held: noteRouter.latchedNotes, chords: chords.playingPlan }),
     faults: sampleFaults,
+    // The account keeps an export that was made signed in (`keptExports`, further down): it hears of each here.
+    exported: (result) => keepExportRef.current(result),
   })
   // With Realign on, how many passes it takes the sounds to be back together: a loop of that length closes as the piece does.
   const exportComesRound = useMemo(
@@ -2726,25 +2756,13 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     changeLocalSamples([], null)
   }
 
-  /** Sends audio to the server's library, as the Library tab's Upload does with a file. */
+  /** Sends audio to the account's library, as the Library tab's Upload does with a file. */
   function uploadSample(name: string, wav: ArrayBuffer): Promise<void> {
-    const form = new FormData()
-    form.append('name', name)
-    form.append('audio_file', new File([wav], `${name}.wav`, { type: 'audio/wav' }))
-    return visitInTurn((ends) =>
-      router.post('/samples', form, {
-        // The page stays as it is: the engine and the session are not the server's to reset.
-        preserveState: true,
-        preserveScroll: true,
-        ...ends,
-      }),
-    )
+    return accountLibrary.add(name, new File([wav], `${name}.wav`, { type: 'audio/wav' }))
   }
 
   function deleteLibrarySample(sampleId: number): Promise<void> {
-    return visitInTurn((ends) =>
-      router.delete(`/samples/${sampleId}`, { preserveState: true, preserveScroll: true, ...ends }),
-    )
+    return accountLibrary.remove(sampleId)
   }
 
   /** Decodes a sound and tells the arrangement its real length; its strokes then take it. */
@@ -3194,6 +3212,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     setRenamingMarkerId(null)
     setUnplayableNote(null)
     forgetExport()
+    forgetKeptRef.current()
     setSessionError(null)
     // A sound that could not be fetched for the last session may be there for this one.
     failedLoadsRef.current.clear()
@@ -3419,6 +3438,22 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   // upload and a publish show while it is not on screen.
   const [exportPage, setExportPage] = useState<ExportPage>('export')
   const publishShown = exportOpen && exportPage === 'publish'
+  // The exports the account keeps: an export made signed in is sent there as well as saved, and the
+  // panel's Kept page lists them all, whichever machine made them.
+  const keptExports = useKeptExports({
+    server: keptExportsServer,
+    signedIn,
+    madeOn: desktopAccountShell ? 'Mac app' : 'Website',
+    shown: exportOpen && exportPage === 'kept',
+    storage: browserStorage(),
+    // The list of saved sessions is asked for: refused as this was, it shows the page signed out.
+    onSignedOut: () => void saved.refresh().catch(() => {}),
+  })
+  const sessionNameRef = useRef<string | null>(null)
+  sessionNameRef.current = saved.current?.name ?? null
+  const keepExport = keptExports.exported
+  keepExportRef.current = (result) => keepExport(result, sessionNameRef.current)
+  forgetKeptRef.current = keptExports.forget
   // Which of its two destinations that page is turned to: SoundCloud, or the site's public place.
   const [uploadTo, chooseUploadTo] = useDestination(browserStorage(), soundcloud.connection !== null)
   // A playable piece is the piece itself, as a save to a file writes it: put together at the press, from
@@ -4813,6 +4848,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     },
     exportNote,
     lastExport: exportSummary,
+    library: accountLibrary.state,
     exportPasses,
     exportMeetsAfterPasses: exportComesRound,
     exportFormat: exportChoices.format,
@@ -4843,6 +4879,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
   const { publish: _press, ...agentPublish } = publish
   const page: AgentHost = {
     server: agentServer !== undefined,
+    libraryServer: libraryServer !== null,
     arrangement,
     made,
     proposals,
@@ -4855,6 +4892,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
     push: push.connection,
     soundcloud,
     publish: agentPublish,
+    keptExports,
     station: stationAgent.station,
     accountName,
     // Not the invitation that was made: its address ends in the token that opens it, and is the note's alone to show.
@@ -5929,6 +5967,8 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
             publish={publishPage}
             // A playable piece is the piece as it stands: the Publish page asks for no export for it.
             publishNeedsExport={publishNeedsExport}
+            keeping={<KeepingLines kept={keptExports} />}
+            kept={keptExports.state === 'no-server' ? undefined : <KeptPage kept={keptExports} shown={exportOpen && exportPage === 'kept'} outputDeviceId={audioOutput.activeId} />}
             sending={sending}
             writingMp3={writingMp3}
           />
@@ -5991,6 +6031,7 @@ export default function Live({ samples, agent: agentServer, account: servedAccou
           // On a remote the lists are the main station's sounds, and nothing is made, uploaded or deleted from here.
           remote={remoteSounds ? { main: remotePresses.mainName, library: remoteSounds.offer.library } : null}
           samples={remoteSounds?.lists.library ?? samples}
+          library={accountLibrary}
           factorySamples={remoteSounds?.lists.factory ?? factoryItems}
           madeSamples={remoteSounds?.lists.made ?? madeSamples}
           generate={remoteSounds ? undefined : generate.controls}
