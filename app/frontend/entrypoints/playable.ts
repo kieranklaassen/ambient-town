@@ -3,4 +3,4 @@
 // own. The page asks for it by its address only once a visitor is on a playable piece's page,
 // so the list, an audio piece's page and the process that renders them on the server carry
 // none of the engine.
-export { openStage } from '../player/stage'
+export { beginStage, openStage } from '../player/stage'

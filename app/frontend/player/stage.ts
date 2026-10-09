@@ -41,11 +41,34 @@ export const UNPACKS_TO_MOST = 256 * 1024 * 1024
  * the file is the owner's to fetch. The sounds a piece names are fetched with
  * nothing of the visitor's (`piece.ts`).
  */
-async function fetchFile(url: string): Promise<ArrayBuffer> {
+async function fetchFile(url: string, told?: (got: number, of: number) => void): Promise<ArrayBuffer> {
   const response = await fetch(url, { credentials: 'same-origin' })
   if (!response.ok) throw new Error(`The piece could not be fetched (${response.status}).`)
-  return response.arrayBuffer()
+  const of = Number(response.headers.get('Content-Length'))
+  // With no length to count towards, or no body to read in parts, the file is read whole and nothing is told.
+  if (!told || !response.body || !(of > 0)) return response.arrayBuffer()
+  // A piece with recordings in it is tens of megabytes: how much of it has come is told as it comes.
+  const reader = response.body.getReader()
+  const parts: Uint8Array<ArrayBuffer>[] = []
+  let got = 0
+  let last = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    parts.push(value)
+    got += value.length
+    const now = Date.now()
+    if (now - last < FILE_TOLD_EVERY_MS) continue
+    last = now
+    // A length that was that of a packed answer is passed by what unpacks from it: it is never told as more than all.
+    told(Math.min(got, of), of)
+  }
+  told(of, of)
+  return new Blob(parts).arrayBuffer()
 }
+
+/** How often the page is told how much of the file has come, in milliseconds. */
+const FILE_TOLD_EVERY_MS = 100
 
 /** Said when the browser kept the sound off: it starts sound only from inside a press, and the piece took a while to open. */
 export const PRESS_AGAIN = 'Press Play once more. This browser starts sound only from a press.'
@@ -87,8 +110,11 @@ export interface StageState {
   said: string | null
 }
 
-/** How far opening a piece has got. */
-export type StageProgress = { step: 'file' } | { step: 'sounds'; ready: number; of: number }
+/**
+ * How far opening a piece has got: its file, with how many bytes of it have come and of how
+ * many once that is known, then its sounds as they are made ready.
+ */
+export type StageProgress = { step: 'file'; got?: number; of?: number } | { step: 'sounds'; ready: number; of: number }
 
 export interface StageOptions {
   /** Where the piece's file is. */
@@ -142,15 +168,49 @@ function colourOf(palette: FieldPalette, colour: number | null): string {
   return palette.strokes[colour === null ? last : (colour - 1) % 6] ?? palette.strokes[last]!
 }
 
+/** A piece on its way to a stage, from the moment it is asked for. */
+export interface StageOpening {
+  /** The stage, once the piece is open. Rejects with what to tell the visitor. */
+  readonly opened: Promise<Stage>
+  /**
+   * Lets the sound start. Called from inside a press, whether or not the piece
+   * is open yet: a piece that was asked for with no press has an audio context
+   * the browser keeps off until one says so.
+   */
+  wake(): void
+}
+
 /**
- * Opens the piece at `url` and stands a stage on it. The audio context is
- * made here, before anything is waited for: called from a press, the browser
- * lets it sound. Throws what to tell the visitor when the piece cannot be
- * fetched or is not one this build can play.
+ * Starts opening the piece at `url`. The audio context is made here, before
+ * anything is waited for: called from a press, the browser lets it sound.
+ * Called with no press, ahead of one, the piece is made ready all the same
+ * (its file fetched, its sounds rendered) on a context that waits, and `wake`
+ * from the press that comes starts the sound.
+ */
+export function beginStage(options: StageOptions): StageOpening {
+  const context = (options.context ?? (() => LiveEngine.openContext()))()
+  return {
+    opened: standOn(options, context),
+    wake: () => void wake(context),
+  }
+}
+
+/**
+ * Opens the piece at `url` and stands a stage on it: `beginStage`, for
+ * whoever has no press to pass on. Throws what to tell the visitor when the
+ * piece cannot be fetched or is not one this build can play.
  */
 export function openStage(options: StageOptions): Promise<Stage> {
-  const context = (options.context ?? (() => LiveEngine.openContext()))()
-  return standOn(options, context)
+  return beginStage(options).opened
+}
+
+/**
+ * Asks the browser to let the context sound, where it does not: one that waits for a press,
+ * or one a phone took the sound from. Refused, it is asked again by the next press.
+ */
+function wake(context: AudioContext): Promise<void> {
+  if (context.state === 'running' || context.state === 'closed') return Promise.resolve()
+  return context.resume().catch(() => {})
 }
 
 async function standOn(options: StageOptions, context: AudioContext): Promise<Stage> {
@@ -161,7 +221,7 @@ async function standOn(options: StageOptions, context: AudioContext): Promise<St
   const bridge = startBridge({
     self: DEAF,
     host: null,
-    fetch: options.fetch ?? fetchFile,
+    fetch: options.fetch ?? ((url) => fetchFile(url, (got, of) => options.progress?.({ step: 'file', got, of }))),
     async open(bytes) {
       const piece = await (options.open ?? openPiece)(bytes, {
         context,
@@ -290,6 +350,9 @@ async function standOn(options: StageOptions, context: AudioContext): Promise<St
     },
     async play() {
       said = null
+      // Asked here, before anything is waited for: some browsers let a context sound only from inside
+      // the press itself, and a piece that was opened ahead of its press has one that still waits.
+      void wake(piece.live.context)
       // By itself a piece with scenes starts in its first, which is where its way through them begins.
       const first = byItself && rig.snapshot.scene === null ? bridge.state.scenes[0]?.id : undefined
       try {

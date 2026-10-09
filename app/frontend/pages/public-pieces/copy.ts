@@ -37,6 +37,14 @@ export const PLAYER = {
   cannot: 'This piece cannot be played. It may have been taken down, or this browser cannot play it.',
 }
 
+/** A megabyte, as the server's limits count one. */
+const MEGABYTE = 1024 * 1024
+
+/** A number of bytes in megabytes: to one place where the whole is under ten of them, whole otherwise. */
+function megabytes(bytes: number, whole: number): string {
+  return (bytes / MEGABYTE).toFixed(whole < 10 * MEGABYTE ? 1 : 0)
+}
+
 /** A playable piece: the piece itself, played live in the page (stage.tsx). */
 export const STAGE = {
   /** What a playable piece is called where an audio piece shows its length. */
@@ -56,6 +64,8 @@ export const STAGE = {
   play: 'Play',
   stop: 'Stop',
   opening: 'Opening the piece',
+  /** While its file is on its way, once the server has said how large it is: how much has come, of how much. */
+  fetching: (got: number, of: number) => `Fetching the piece: ${megabytes(got, of)} of ${megabytes(of, of)} MB`,
   /** While its sounds are made ready: how many are, of how many. */
   sounds: (ready: number, of: number) => `Making its sounds ready: ${ready} of ${of}`,
   ready: 'Ready',

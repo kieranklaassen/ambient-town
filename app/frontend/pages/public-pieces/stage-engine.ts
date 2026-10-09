@@ -1,5 +1,5 @@
 // Types alone: nothing of the engine is in the pages' own script. It is asked for by its address.
-import type { Stage, StageOptions } from '@/player/stage'
+import type { StageOpening, StageOptions } from '@/player/stage'
 
 /**
  * The script that plays a playable piece (entrypoints/playable.ts, player/stage.ts), as a
@@ -8,7 +8,7 @@ import type { Stage, StageOptions } from '@/player/stage'
  * the engine, and it is fetched only where a playable piece is shown.
  */
 export interface StageEngine {
-  openStage(options: StageOptions): Promise<Stage>
+  beginStage(options: StageOptions): StageOpening
 }
 
 /** Each script is asked for once, and is at hand from then on. */
@@ -41,6 +41,17 @@ export function engineAt(url: string): Promise<StageEngine> {
  */
 export function engineAtHand(url: string): StageEngine | null {
   return engines.get(url) ?? null
+}
+
+/**
+ * Whether a piece may be made ready before its Play is pressed: its file fetched and its
+ * sounds rendered while the visitor is still reading the page, so that the press starts it at
+ * once. Not where the visitor has asked the browser to spare their data: the file is fetched
+ * then only for a press, as an audio piece's is.
+ */
+export function opensAhead(): boolean {
+  const connection = typeof navigator === 'undefined' ? undefined : (navigator as { connection?: { saveData?: boolean } }).connection
+  return connection?.saveData !== true
 }
 
 /** How long a press of play in the list still counts once its piece's page is there, in milliseconds. */
