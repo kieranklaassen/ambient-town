@@ -45,6 +45,12 @@ function megabytes(bytes: number, whole: number): string {
   return (bytes / MEGABYTE).toFixed(whole < 10 * MEGABYTE ? 1 : 0)
 }
 
+/** How much of a file has come, of how much: in kB where the whole is under a megabyte, which would read as 0.0 of them. */
+function counted(got: number, of: number): string {
+  if (of < MEGABYTE) return `${Math.round(got / 1024)} of ${Math.round(of / 1024)} kB`
+  return `${megabytes(got, of)} of ${megabytes(of, of)} MB`
+}
+
 /** A playable piece: the piece itself, played live in the page (stage.tsx). */
 export const STAGE = {
   /** What a playable piece is called where an audio piece shows its length. */
@@ -65,7 +71,7 @@ export const STAGE = {
   stop: 'Stop',
   opening: 'Opening the piece',
   /** While its file is on its way, once the server has said how large it is: how much has come, of how much. */
-  fetching: (got: number, of: number) => `Fetching the piece: ${megabytes(got, of)} of ${megabytes(of, of)} MB`,
+  fetching: (got: number, of: number) => `Fetching the piece: ${counted(got, of)}`,
   /** While its sounds are made ready: how many are, of how many. */
   sounds: (ready: number, of: number) => `Making its sounds ready: ${ready} of ${of}`,
   ready: 'Ready',

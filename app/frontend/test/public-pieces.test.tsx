@@ -1542,6 +1542,9 @@ describe('a playable piece’s page', () => {
     expect(line(harbour)).toBe('Fetching the piece: 3 of 24 MB')
     act(() => script.asked[0]!.options.progress?.({ step: 'file', got: 1024 * 1024, of: 2.5 * 1024 * 1024 }))
     expect(line(harbour)).toBe('Fetching the piece: 1.0 of 2.5 MB')
+    // A piece of a few strokes is under a megabyte, which would read as 0.0 of 0.0 of them: it is counted in kB.
+    act(() => script.asked[0]!.options.progress?.({ step: 'file', got: 12 * 1024, of: 48 * 1024 }))
+    expect(line(harbour)).toBe('Fetching the piece: 12 of 48 kB')
     act(() => script.asked[0]!.options.progress?.({ step: 'file', got: 24 * 1024 * 1024, of: 24 * 1024 * 1024 }))
     expect(line(harbour)).toBe(STAGE.opening)
 

@@ -137,7 +137,7 @@ One sound plays at a time: Play on the stage pauses an audio piece in the bar at
 
 - **Play reads as Play all the while**, and the line beside it says how far the piece has got. Nobody is waiting yet, so the button is not marked as busy until it is pressed.
 - **Pressed while the piece is still opening**, Play is marked as loading and the piece starts when it is open. Pressed once it is open ("Ready"), it starts at once.
-- **Its file is counted as it comes**: "Fetching the piece: 12 of 47 MB", where the server says how large it is. A piece with recordings in it is tens of megabytes, since a recording is kept as 32-bit WAV, and the line showed nothing while such a file was on its way.
+- **Its file is counted as it comes**: "Fetching the piece: 12 of 47 MB", where the server says how large it is. A file under a megabyte is counted in kB. A piece with recordings in it is tens of megabytes, since a recording is kept as 32-bit WAV, and the line showed nothing while such a file was on its way.
 - **Not where the visitor has asked the browser to spare their data** (`Save-Data`, as Chromium has it): nothing of the piece is fetched there until Play is pressed, as nothing of an audio piece is. Nor on a page that is not in sight, such as a tab opened in the background, until it is.
 - **A piece that could not be opened ahead** says why in the line, and Play opens it again.
 - **Leaving the page** closes a piece that was opened ahead as it closes one that plays, and one still on its way is closed when it arrives.
