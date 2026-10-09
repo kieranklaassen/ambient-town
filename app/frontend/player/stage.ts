@@ -15,7 +15,8 @@
 // only once a visitor asks for a playable piece, so the list and an audio
 // piece's page carry none of the engine.
 
-import { LiveEngine } from '@/audio/live-engine'
+import { DEFAULT_OUTPUT, openOutputContext } from '@/audio/audio-output'
+import { preferPlaybackSession } from '@/audio/audio-session'
 import { BEATS_PER_BAR } from '@/audio/tempo'
 import { energyOf, isIn, soundTrack } from '@/pages/live/perform'
 
@@ -60,8 +61,8 @@ async function fetchFile(url: string, told?: (got: number, of: number) => void):
     const now = Date.now()
     if (now - last < FILE_TOLD_EVERY_MS) continue
     last = now
-    // A length that was that of a packed answer is passed by what unpacks from it: it is never told as more than all.
-    told(Math.min(got, of), of)
+    // A length that was that of a packed answer is passed by what unpacks from it: all is told only once all has come.
+    if (got < of) told(got, of)
   }
   told(of, of)
   return new Blob(parts).arrayBuffer()
@@ -188,7 +189,8 @@ export interface StageOpening {
  * from the press that comes starts the sound.
  */
 export function beginStage(options: StageOptions): StageOpening {
-  const context = (options.context ?? (() => LiveEngine.openContext()))()
+  // Not `LiveEngine.openContext`: that takes the phone's sound and asks to run, which only a press may do (`wake`).
+  const context = (options.context ?? (() => openOutputContext(DEFAULT_OUTPUT)))()
   return {
     opened: standOn(options, context),
     wake: () => void wake(context),
@@ -209,7 +211,10 @@ export function openStage(options: StageOptions): Promise<Stage> {
  * or one a phone took the sound from. Refused, it is asked again by the next press.
  */
 function wake(context: AudioContext): Promise<void> {
-  if (context.state === 'running' || context.state === 'closed') return Promise.resolve()
+  if (context.state === 'closed') return Promise.resolve()
+  // On an iPhone or an iPad: sound whatever the ring switch says, as a music app does.
+  preferPlaybackSession()
+  if (context.state === 'running') return Promise.resolve()
   return context.resume().catch(() => {})
 }
 
