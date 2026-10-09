@@ -396,7 +396,8 @@ class ExportsControllerTest < ActionDispatch::IntegrationTest
       put_slice uid, 0, bytes
       assert_equal "kept", response.parsed_body["status"]
 
-      Export.find_by!(uid: uid, user: Current.user)
+      # The account of setup, not Current's: what a test keeps there is gone when a request clears it.
+      Export.find_by!(uid: uid, user: @user)
     end
 
     def with_forgery_protection

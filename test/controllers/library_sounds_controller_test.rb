@@ -292,7 +292,8 @@ class LibrarySoundsControllerTest < ActionDispatch::IntegrationTest
       post library_sounds_path, params: { name: name, audio: wav }
       assert_response :created
 
-      Current.user.samples.find(response.parsed_body.dig("sample", "id"))
+      # By its id alone, not through Current: what a test keeps there is gone when a request clears it.
+      Sample.find(response.parsed_body.dig("sample", "id"))
     end
 
     def with_forgery_protection
