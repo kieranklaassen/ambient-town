@@ -174,6 +174,12 @@ interface BrushClick {
 const TAP_SLOP_PX = 10
 /** and is over within this long. A hand resting on the field is no tap. */
 const TAP_MS = 600
+/**
+ * A finger that rests this long on the body of a stroke it has taken hold of asks for the stroke's menu, as a long
+ * press is the right-click of a touch screen. It may stray as far as a tap does meanwhile, and the stroke stays
+ * where it is; further, it is a drag.
+ */
+export const STROKE_HOLD_MS = 500
 /** Two fingers take the view once either has moved this far: a hand laid on the field is no pinch. */
 const PINCH_SLOP_PX = 8
 /** Two fingers that land within this long of each other are a pinch: what the first had begun is taken back. */
@@ -315,6 +321,20 @@ interface HandDrag {
   pointerId: number
   selectedBefore: string | null
   followed: boolean
+}
+
+/** A finger whose rest asked for a stroke's menu, for as long as it stays down: what its press had changed. */
+interface MenuHand extends HandDrag {
+  clipId: string
+}
+
+/** A finger resting on the stroke it took hold of: where it landed, and the timer that makes a long press of it. */
+interface StrokeHold {
+  pointerId: number
+  clipId: string
+  x: number
+  y: number
+  timer: number
 }
 
 /** A finger on the field: where it landed, where it is, and whether it has gone to holding the view. */
@@ -530,8 +550,17 @@ interface TimelineProps {
   sittingOut?: ReadonlySet<string>
   /** The chord each stroke that takes chords in turn is on in the playing pass, by the stroke's id: said on the stroke. */
   chordTags?: ReadonlyMap<string, string>
-  /** A stroke was asked for its menu (a right-click on it), at this place in the window. Left out, a right-click is the browser's. */
+  /**
+   * A stroke was asked for its menu, at this place in the window: a right-click on it, or a finger that rested on
+   * it (`STROKE_HOLD_MS`). Left out, a right-click is the browser's and a finger's rest is only a hold.
+   */
   onStrokeMenu?: (clipId: string, at: { x: number; y: number }) => void
+  /**
+   * The finger whose rest asked for this stroke's menu was no finger after all: the system took the touch back,
+   * or the pen came down beside it and it was the palm of the hand that holds the pen. The menu it asked for is
+   * not wanted, if it is still open; the selection is given back by the field.
+   */
+  onStrokeMenuTakeBack?: (clipId: string) => void
   /** How much a stroke's height on the field does to its sound, 0..1. */
   depth: number
   /** Where the playhead is: read and listened to, so that its moving renders only the playhead again. */
@@ -705,6 +734,7 @@ export default function Timeline({
   sittingOut,
   chordTags,
   onStrokeMenu,
+  onStrokeMenuTakeBack,
   depth,
   playhead,
   startSec,
@@ -1022,6 +1052,65 @@ export default function Timeline({
     if (hand.followed) onFollowResume?.()
   }
 
+  // A finger resting on the body of a stroke, until it strays, lifts or has rested long enough.
+  const strokeHoldRef = useRef<StrokeHold | null>(null)
+  const strokeHeldRef = useRef<(hold: StrokeHold) => void>(() => {})
+  // The finger whose rest asked for a stroke's menu, until it lifts: it may yet turn out to be a palm.
+  const menuHandRef = useRef<MenuHand | null>(null)
+  const takeMenuBackRef = useRef<(hand: MenuHand) => void>(() => {})
+
+  /**
+   * The rest that asked for a menu was a palm's, or a touch the system took back: the menu goes, and the
+   * selection is as it was. Only what the rest itself changed goes back: a stroke picked since is somebody's own.
+   */
+  takeMenuBackRef.current = (hand) => {
+    onStrokeMenuTakeBack?.(hand.clipId)
+    if (selectedIdRef.current === hand.clipId) {
+      handBack(hand)
+      return
+    }
+    // Another touch has taken hold of a stroke since, with this one's still selected: should that one be taken
+    // back too (the same hand, as a rule), what it gives back is what was there before this one.
+    const later = handDragRef.current
+    if (later?.selectedBefore === hand.clipId) {
+      later.selectedBefore = hand.selectedBefore
+      later.followed ||= hand.followed
+    }
+  }
+
+  /** The finger on a stroke is no long press: it moved, it lifted, or another press took its place. */
+  function letGoOfHold() {
+    const hold = strokeHoldRef.current
+    if (!hold) return
+    window.clearTimeout(hold.timer)
+    strokeHoldRef.current = null
+  }
+  useEffect(() => letGoOfHold, [])
+
+  /**
+   * The finger has rested on the stroke: a long press, which asks for the stroke's menu where the finger landed.
+   * The press is no drag after all, so the stroke is let go of, where it has stood all along; it stays selected,
+   * as a right-click selects. The finger does nothing more to the field until it lifts. Should it turn out to
+   * be a palm before then (the pen comes down on the field, the system takes the touch back), the menu is taken
+   * back and the selection is as it was (`takeMenuBackRef`).
+   */
+  strokeHeldRef.current = (hold) => {
+    if (strokeHoldRef.current !== hold) return
+    letGoOfHold()
+    if (!onStrokeMenu || onPerformPress) return
+    // Still the press it was: not taken back for a pinch or a pen, and its stroke still on the field.
+    if (clipDrag.pointerId() !== hold.pointerId || clipDrag.strokeId() !== hold.clipId) return
+    if (!regionsRef.current.some((region) => region.id === hold.clipId)) return
+    // With the pen at work anywhere on the screen, a touch at rest is the hand that holds it: it asks for nothing,
+    // and keeps the hold it has.
+    if (pencil && penWatch.seen && penWatch.atWork()) return
+    const hand = handDragRef.current
+    handDragRef.current = null
+    clipDrag.cancel()
+    menuHandRef.current = hand?.pointerId === hold.pointerId ? { ...hand, clipId: hold.clipId } : null
+    onStrokeMenu(hold.clipId, { x: hold.x, y: hold.y })
+  }
+
   // The pointer whose edit on the field made following wait while the view ran with the playhead, as a
   // stroke's press does (`HandDrag`): the eraser, a sketch, the brush once it is on its way.
   const editFollowedRef = useRef<number | null>(null)
@@ -1049,6 +1138,12 @@ export default function Timeline({
       clearWaitTimer()
       palmsRef.current.add(gesture.pointerId)
       gestureRef.current = null
+    }
+    // A hand that rested long enough to ask for a stroke's menu, and is still down, was the pen's own too.
+    const menuHand = menuHandRef.current
+    if (menuHand) {
+      menuHandRef.current = null
+      takeMenuBackRef.current(menuHand)
     }
     const hand = handDragRef.current
     handDragRef.current = null
@@ -1332,10 +1427,17 @@ export default function Timeline({
 
   // A finger that lifts where the room does not hear it (the stroke under it
   // went, say) is still gone: forgotten once the room's own handlers have had it.
+  // The finger whose rest opened a stroke's menu lifts over that menu as a rule: lifted, it was a finger and
+  // the menu is its own; taken back by the system, it was none, and the menu goes with it.
   useEffect(() => {
     const lifted = (event: PointerEvent) => {
       if (event.pointerType !== 'touch') return
       const id = event.pointerId
+      const menuHand = menuHandRef.current
+      if (menuHand?.pointerId === id) {
+        menuHandRef.current = null
+        if (event.type === 'pointercancel') takeMenuBackRef.current(menuHand)
+      }
       const finger = fingersRef.current.get(id)
       if (!finger) return
       window.setTimeout(() => {
@@ -1745,12 +1847,23 @@ export default function Timeline({
 
   /**
    * A right-click on a stroke asks for the stroke's menu (`stroke-menu.tsx`), whatever tool is in hand, and
-   * selects it. Anywhere else on the field it is the browser's, and so is a long press of a finger, which is how
-   * a finger takes hold of a stroke: a touch screen has the menu from Chords on the stroke's row.
+   * selects it. Anywhere else on the field it is the browser's.
+   *
+   * A finger asks by resting on a stroke it has taken hold of, which the field times itself (`STROKE_HOLD_MS`):
+   * not every browser says a long press. Where one says it sooner, while the finger is still at rest on its
+   * stroke, that is the long press. Said later, the menu is open already and stays (`context-menu.tsx`). A
+   * finger that has begun to drag, or holds a handle, or works with another tool than Select, keeps what it is
+   * doing: its long press is the browser's.
    */
   function handleFieldContextMenu(event: ReactMouseEvent<HTMLDivElement>) {
     if (!onStrokeMenu || onPerformPress) return
-    if ((event.nativeEvent as Partial<PointerEvent>).pointerType === 'touch') return
+    if ((event.nativeEvent as Partial<PointerEvent>).pointerType === 'touch') {
+      const hold = strokeHoldRef.current
+      if (!hold || strokeUnder(event.target)?.id !== hold.clipId) return
+      event.preventDefault()
+      strokeHeldRef.current(hold)
+      return
+    }
     const pressed = strokeUnder(event.target)
     if (!pressed || !regionsRef.current.some((region) => region.id === pressed.id)) return
     event.preventDefault()
@@ -2447,11 +2560,27 @@ export default function Timeline({
     onFollowHold('edit')
     // How it takes hold is read before the press selects the stroke.
     const hand = handOn(pointerKind(event), clip.id)
+    // A finger on the body of the stroke may be a long press; on a handle it is at work, however still it is.
+    const rests =
+      pointerKind(event) === 'touch' &&
+      onStrokeMenu !== undefined &&
+      clipDrag.targetAt(event, clip, fades, hand) === 'move'
     onSelect(clip.id)
+    letGoOfHold()
     clipDrag.onPointerDown(event, clip, fades, hand)
+    if (!rests || clipDrag.pointerId() !== event.pointerId) return
+    const hold: StrokeHold = {
+      pointerId: event.pointerId,
+      clipId: clip.id,
+      x: event.clientX,
+      y: event.clientY,
+      timer: window.setTimeout(() => strokeHeldRef.current(hold), STROKE_HOLD_MS),
+    }
+    strokeHoldRef.current = hold
   }
 
   function handleStrokePointerUp(event: ReactPointerEvent<HTMLElement>) {
+    if (strokeHoldRef.current?.pointerId === event.pointerId) letGoOfHold()
     clipDrag.onPointerUp(event)
     if (handDragRef.current?.pointerId === event.pointerId) handDragRef.current = null
   }
@@ -2462,6 +2591,7 @@ export default function Timeline({
    * and a hand's selection with it.
    */
   function handleStrokePointerCancel(event: ReactPointerEvent<HTMLElement>) {
+    if (strokeHoldRef.current?.pointerId === event.pointerId) letGoOfHold()
     if (clipDrag.pointerId() !== event.pointerId) return
     const hand = handDragRef.current
     handDragRef.current = null
@@ -2475,6 +2605,14 @@ export default function Timeline({
     clip: SampleRegion,
     fades: ClipFades,
   ) {
+    // A finger that may yet be a long press is at rest until it strays further than a tap does, and the stroke
+    // with it: a fingertip that only wobbles moves nothing and leaves no step for undo. Past that it is a drag,
+    // measured from where it landed, and no long press however long it then rests.
+    const hold = strokeHoldRef.current
+    if (hold?.pointerId === event.pointerId) {
+      if (Math.hypot(event.clientX - hold.x, event.clientY - hold.y) <= TAP_SLOP_PX) return
+      letGoOfHold()
+    }
     clipDrag.onPointerMove(event)
     if (clipDrag.isDragging() || gestureRef.current || palmsRef.current.has(event.pointerId)) return
     const tool = toolOf(event)

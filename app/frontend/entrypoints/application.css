@@ -7191,3 +7191,40 @@ html.al-number-dragging * {
 .al-context-menu > [role='group']:last-child > :last-child {
   border-block-end-width: 0;
 }
+
+/* A menu of more rows than the window is tall is scrolled inside itself, so its last rows can still be reached. */
+.al-context-menu {
+  max-block-size: calc(100dvh - 8px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/*
+  Under a finger a row and a cell are two cells of the module tall, as the
+  hand's own are, and a cell in a row of cells is no narrower than that: a
+  row of more cells than fit goes on to a second line. A row that has words
+  beside its cells (Every, passes) keeps them on its one line: its cells are
+  a little narrower, and the words stay in the middle of the row. Headings
+  and notes are read, not pressed, and keep their height.
+*/
+@media (pointer: coarse) {
+  .al-context-menu {
+    font-size: 12px;
+  }
+
+  .al-context-menu .al-cell {
+    block-size: 40px;
+  }
+
+  .al-context-menu .al-bar > .al-cell {
+    min-inline-size: 40px;
+  }
+
+  .al-context-menu .al-bar:has(> span) > .al-cell {
+    min-inline-size: 32px;
+  }
+
+  .al-context-menu .al-bar > span {
+    block-size: 40px;
+  }
+}
