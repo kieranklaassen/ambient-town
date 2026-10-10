@@ -74,7 +74,7 @@ export function mix(from: string, to: string, share: number): string {
 }
 
 /** How much of a colour's lightness a tinted ground takes, against all of its hue. */
-const TINT_LIGHTNESS = 0.4
+const TINT_LIGHTNESS = 0.22
 
 /**
  * A ground taking on a colour: `share` of the colour's hue and strength, and

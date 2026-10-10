@@ -27,7 +27,7 @@ import { seededRandom } from '@kieranklaassen/live-mix'
 import { PUSH_SCREEN_FONT } from '@/push/screen'
 import { strokeGainDb } from '../timeline-clips'
 import { LOOP_LENGTH_SEC, ROOM_ROWS } from '../timeline-model'
-import { BAND_FALL, BAND_RISE, bandSpan } from './cover-band'
+import { BAND_FALL, BAND_LEAD, BAND_RISE, bandSpan } from './cover-band'
 import { withAlpha } from './cover-colour'
 import { groundOf, textureOf, type CoverGround, type CoverTexture } from './cover-ground'
 import { STYLE_MARKS, type CoverStyle } from './cover-styles'
@@ -115,12 +115,14 @@ export interface CoverPool {
 /**
  * One mark of a style other than Brush. A line and a shape hold their points
  * as x and y in turn; a line has round ends and joins, and a shape is filled.
+ * A shape with `soft` has no hard edge: it is blurred by that much of the
+ * side, as a band of Brush is.
  */
 export type CoverMark =
   | { kind: 'dot'; x: number; y: number; r: number; color: string; alpha: number }
   | ({ kind: 'pool' } & CoverPool)
   | { kind: 'line'; points: number[]; width: number; color: string; alpha: number }
-  | { kind: 'shape'; points: number[]; color: string; alpha: number }
+  | { kind: 'shape'; points: number[]; color: string; alpha: number; soft?: number }
 
 /**
  * Colour laid over the flat ground: a fade across the whole square, at an
@@ -143,12 +145,17 @@ export interface CoverGrain {
 /**
  * Noise over the whole square, in light and dark and no colour: `amount` is
  * how strong (1 is film's grain), `cell` the side of one grain of it, and
- * `seed` which noise it is.
+ * `seed` which noise it is. `light` and `dark` are how much of that strength
+ * its light grains and its dark ones have, 0 to 1: on a dark ground the light
+ * grains are held back and on a light ground the dark ones, so the grain is
+ * seen and the ground keeps its depth.
  */
 export interface CoverNoise {
   seed: number
   amount: number
   cell: number
+  light: number
+  dark: number
 }
 
 /**
@@ -302,7 +309,7 @@ export function coverScene(piece: CoverPiece, look: CoverLook): CoverScene {
     ...ground,
     bands: style === 'brush' ? placed : [],
     marks: style === 'brush' ? [] : STYLE_MARKS[style](placed, { draws, ink: palette.ink }),
-    ...textureOf(look.texture ?? 'tape', ground.washes.length > 0, draws('grain'), draws('noise')),
+    ...textureOf(look.texture ?? 'tape', ground.background, ground.washes.length > 0, draws('grain'), draws('noise')),
     title: { lines: titleLines(look.title), color: palette.ink },
   }
 }
@@ -357,7 +364,8 @@ const TITLE_ALPHA = 0.9
 function bandEdge(band: CoverBand, size: number): { x: number; half: number }[] {
   const full = (band.height * size) / 2
   const span = bandSpan(band)
-  const left = span.left * size
+  // The left end is said as it always was (the place, less the lead, each in pixels), so Brush is painted to the last bit as before.
+  const left = band.x * size - BAND_LEAD * band.height * size
   const fullest = span.fullest * size
   const right = span.right * size
   const edge: { x: number; half: number }[] = []
@@ -411,11 +419,14 @@ function paintWash(context: CoverContext, wash: CoverWash, size: number): void {
   context.fillRect(0, 0, size, size)
 }
 
-/** The outline a line or a shape holds, as a path. */
-function trace(context: CoverContext, points: readonly number[], size: number): void {
+/** A soft shape's outline is this many squares to the left of its shadow: off the canvas, however far past the edge the shape reaches. */
+const SHADOW_AWAY = 3
+
+/** The outline a line or a shape holds, as a path, `shift` pixels to the left of where it is. */
+function trace(context: CoverContext, points: readonly number[], size: number, shift = 0): void {
   context.beginPath()
-  context.moveTo(points[0] * size, points[1] * size)
-  for (let at = 2; at < points.length; at += 2) context.lineTo(points[at] * size, points[at + 1] * size)
+  context.moveTo(points[0] * size - shift, points[1] * size)
+  for (let at = 2; at < points.length; at += 2) context.lineTo(points[at] * size - shift, points[at + 1] * size)
 }
 
 function paintMark(context: CoverContext, mark: CoverMark, size: number): void {
@@ -437,13 +448,26 @@ function paintMark(context: CoverContext, mark: CoverMark, size: number): void {
       trace(context, mark.points, size)
       context.stroke()
       return
-    case 'shape':
+    case 'shape': {
       if (mark.points.length < 6) return
       context.globalAlpha = mark.alpha
       context.fillStyle = mark.color
-      trace(context, mark.points, size)
+      // A soft shape is painted as a band is: as the shadow of its outline, which is itself off the canvas.
+      const away = mark.soft ? size * SHADOW_AWAY : 0
+      if (mark.soft) {
+        context.shadowColor = mark.color
+        context.shadowBlur = mark.soft * size * 2
+        context.shadowOffsetX = away
+      }
+      trace(context, mark.points, size, away)
       context.closePath()
       context.fill()
+      if (mark.soft) {
+        context.shadowColor = 'transparent'
+        context.shadowBlur = 0
+        context.shadowOffsetX = 0
+      }
+    }
   }
 }
 
@@ -453,7 +477,11 @@ const NOISE_TILE = 256
 const NOISE_DEPTH = 0.2
 
 /** The last tile made, and the noise it is of: the panel paints the same scene again with every letter typed in the Title. */
-let lastTile: { seed: number; amount: number; tile: HTMLCanvasElement } | null = null
+let lastTile: { noise: CoverNoise; tile: HTMLCanvasElement } | null = null
+
+/** Whether two noises give the same tile: the size of a grain is set when the tile is laid, not when it is made. */
+const sameTile = (a: CoverNoise, b: CoverNoise) =>
+  a.seed === b.seed && a.amount === b.amount && a.light === b.light && a.dark === b.dark
 
 /**
  * A tile of noise: each grain white or black at an alpha of its own, so that
@@ -462,7 +490,7 @@ let lastTile: { seed: number; amount: number; tile: HTMLCanvasElement } | null =
  * drawn without it.
  */
 function noiseTile(noise: CoverNoise): HTMLCanvasElement | null {
-  if (lastTile && lastTile.seed === noise.seed && lastTile.amount === noise.amount) return lastTile.tile
+  if (lastTile && sameTile(lastTile.noise, noise)) return lastTile.tile
   if (typeof document === 'undefined') return null
   const tile = document.createElement('canvas')
   tile.width = NOISE_TILE
@@ -479,10 +507,10 @@ function noiseTile(noise: CoverNoise): HTMLCanvasElement | null {
     image.data[at] = tone
     image.data[at + 1] = tone
     image.data[at + 2] = tone
-    image.data[at + 3] = Math.abs(grain) * depth
+    image.data[at + 3] = Math.abs(grain) * depth * (grain > 0 ? noise.light : noise.dark)
   }
   context.putImageData(image, 0, 0)
-  lastTile = { seed: noise.seed, amount: noise.amount, tile }
+  lastTile = { noise, tile }
   return tile
 }
 

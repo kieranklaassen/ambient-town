@@ -240,8 +240,10 @@ describe('Stream', () => {
 
   it('runs from edge to edge, swells where the piece plays and thins to a thread where it does not', () => {
     const [shape] = only(marksOf('stream', alone({ startSec: 8, durationSec: 8 })), 'shape')
-    expect(Math.min(...xs(shape.points))).toBe(0)
-    expect(Math.max(...xs(shape.points))).toBe(1)
+    // It runs on past both sides, as thick as it is at the side, so its soft edge is never seen there.
+    expect(Math.min(...xs(shape.points))).toBeLessThan(-0.1)
+    expect(Math.max(...xs(shape.points))).toBeGreaterThan(1.1)
+    expect(shape.points[1]).toBe(shape.points[3])
     // The outline is its upper edge left to right, then its lower edge back: the same x twice, top and bottom.
     const half = shape.points.length / 4
     const thick = (at: number) => ys(shape.points)[2 * half - 1 - at] - ys(shape.points)[at]
@@ -265,6 +267,19 @@ describe('Stream', () => {
     // The chords alone lie along the bottom of the room.
     for (const shape of only(marksOf('stream', piece({ strokes: [], chords: ['Dm', 'G', 'Am', 'G'] })), 'shape')) {
       expect(Math.max(...ys(shape.points))).toBeLessThan(0.97)
+    }
+  })
+
+  it('is paint and not a chart: each layer is soft at its edge and short of solid', () => {
+    for (const shape of only(marksOf('stream'), 'shape')) {
+      expect(shape.soft).toBeGreaterThan(0.005)
+      expect(shape.soft).toBeLessThan(0.03)
+      expect(shape.alpha).toBeLessThan(0.9)
+      expect(shape.alpha).toBeGreaterThan(0.6)
+    }
+    // The other styles' shapes keep their edge.
+    for (const style of ['rings', 'ridges'] as const) {
+      for (const shape of only(marksOf(style), 'shape')) expect(shape.soft).toBeUndefined()
     }
   })
 

@@ -209,6 +209,20 @@ describe('the texture', () => {
     }
   })
 
+  it('holds back the grains that would grey the ground: the light ones on a dark field, the dark ones on a light field', () => {
+    const dark = textured('film').noise!
+    expect(dark.light).toBeLessThan(dark.dark)
+    expect(dark.light).toBeGreaterThan(0.4)
+    expect(dark.dark).toBeLessThanOrEqual(1)
+    const light = scene({ texture: 'film', palette: PAPER }).noise!
+    expect(light.dark).toBeLessThan(light.light)
+    expect(light.dark).toBeGreaterThan(0.4)
+    expect(light.light).toBeLessThanOrEqual(1)
+    // A palette that is not hex counts as a mid grey: neither is held back more than the other.
+    const named = scene({ texture: 'film', palette: { background: 'black', ink: 'white', brushes: ['teal'] } }).noise!
+    expect(named.light).toBe(named.dark)
+  })
+
   it('seeds its noise from the piece and the variation', () => {
     const seed = (patch: Parameters<typeof look>[0], of = piece()) => scene({ texture: 'film', ...patch }, of).noise!.seed
     expect(seed({})).toBe(seed({}))
@@ -289,7 +303,9 @@ describe('painting a ground, a style and a texture', () => {
     const streamed = recorder()
     paintCover(streamed.context, stream, size)
     expect(streamed.fills.map((fill) => fill.fill)).toEqual(stream.marks.map((mark) => mark.color))
-    expect(streamed.fills[0]).toMatchObject({ left: 0, right: size })
+    // Its paint lands from past one side of the square to past the other.
+    expect(streamed.fills[0].left).toBeLessThan(0)
+    expect(streamed.fills[0].right).toBeGreaterThan(size)
 
     const haze = scene({ style: 'haze', texture: 'none' })
     const hazed = recorder()
@@ -298,10 +314,54 @@ describe('painting a ground, a style and a texture', () => {
     expect((hazed.rects[1].fill as RecordedGradient).kind).toBe('radial')
   })
 
-  it('leaves no shadow on the marks of a style: only Brush is painted as one', () => {
+  it('leaves no shadow on the marks of a style with hard edges', () => {
     const { context, order } = recorder()
     paintCover(context, scene({ style: 'grains', texture: 'none' }), 400)
     expect(order).toContain('fill')
+    expect(context.shadowOffsetX).toBe(0)
+    expect(context.shadowBlur).toBe(0)
+    expect(context.shadowColor).toBe('transparent')
+  })
+
+  it('paints a soft shape as a band is painted: as the shadow of an outline that is off the canvas', () => {
+    const size = 1000
+    const drawn = scene({ style: 'stream', texture: 'none' })
+    const first = drawn.marks[0] as Extract<(typeof drawn.marks)[number], { kind: 'shape' }>
+    // What the canvas is told at each fill: where the outline itself is, and the shadow it throws.
+    const { context } = recorder()
+    const seen: { left: number; right: number; offset: number; blur: number; shadow: string }[] = []
+    let xs: number[] = []
+    const { beginPath, moveTo, lineTo, fill } = context
+    context.beginPath = () => {
+      xs = []
+      beginPath.call(context)
+    }
+    context.moveTo = (x, y) => {
+      xs.push(x)
+      moveTo.call(context, x, y)
+    }
+    context.lineTo = (x, y) => {
+      xs.push(x)
+      lineTo.call(context, x, y)
+    }
+    context.fill = () => {
+      seen.push({
+        left: Math.min(...xs),
+        right: Math.max(...xs),
+        offset: context.shadowOffsetX,
+        blur: context.shadowBlur,
+        shadow: context.shadowColor,
+      })
+      fill.call(context)
+    }
+    paintCover(context, drawn, size)
+    expect(seen).toHaveLength(drawn.marks.length)
+    // The outline is wholly off the canvas to the left, and its shadow is thrown back by as much.
+    expect(seen[0].right).toBeLessThan(0)
+    expect(seen[0].left + seen[0].offset).toBeCloseTo(Math.min(...first.points.filter((_, at) => at % 2 === 0)) * size)
+    expect(seen[0].blur).toBeCloseTo(first.soft! * size * 2)
+    expect(seen[0].shadow).toBe(first.color)
+    // Nothing after it is painted with that shadow: the title is not blurred.
     expect(context.shadowOffsetX).toBe(0)
     expect(context.shadowBlur).toBe(0)
     expect(context.shadowColor).toBe('transparent')
@@ -369,11 +429,19 @@ describe('painting a ground, a style and a texture', () => {
         strongest = Math.max(strongest, data[at + 3])
       }
       const grains = data.length / 4
-      // As much lightened as darkened: the picture keeps its own lightness.
+      // As many light grains as dark ones.
       expect(light / grains).toBeGreaterThan(0.48)
       expect(light / grains).toBeLessThan(0.52)
       expect(faint / grains).toBeGreaterThan(0.6)
       expect(strongest).toBeLessThanOrEqual(0.2 * 255)
+      // On this dark field the light grains are the fainter: the strongest of them is under the strongest dark one.
+      let lightest = 0
+      let darkest = 0
+      for (let at = 0; at < data.length; at += 4) {
+        if (data[at] === 255) lightest = Math.max(lightest, data[at + 3])
+        else darkest = Math.max(darkest, data[at + 3])
+      }
+      expect(lightest).toBeLessThan(darkest * 0.8)
     })
 
     it('is as coarse against the square at any size, and makes the tile once for a scene painted again', () => {

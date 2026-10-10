@@ -307,6 +307,11 @@ const STREAM_THREAD = 0.0028
 const STREAM_SWAY = 0.5
 /** The stream keeps this far from the top and the bottom of the square. */
 const STREAM_MARGIN = 0.04
+/** A layer is paint, not a chart: its edge is blurred this much of the side, and it is this far from solid. */
+const STREAM_SOFT = 0.012
+const STREAM_ALPHA = 0.8
+/** How far past each side of the square a layer runs. */
+const STREAM_PAST = 0.2
 
 /** A run of numbers with each one eased toward its neighbours, `passes` times over. */
 function eased(values: number[], passes: number): number[] {
@@ -361,14 +366,18 @@ const stream: StyleMarks = (bands) => {
     let edge = clamp(middles[at], half + STREAM_MARGIN, 1 - half - STREAM_MARGIN) - half
     return [edge, ...thick.map((value) => (edge += value))]
   })
+  const end = times.length - 1
   return layers.map(([color], layer): CoverMark => {
-    const upper: number[] = []
-    const lower: number[] = []
+    // Each layer runs on past both sides of the square as it is at the side, so its soft edge is only above and below.
+    const upper = [-STREAM_PAST, edges[0][layer]]
+    const lower = [-STREAM_PAST, edges[0][layer + 1]]
     times.forEach((time, at) => {
       upper.push(time, edges[at][layer])
       lower.unshift(time, edges[at][layer + 1])
     })
-    return { kind: 'shape', points: [...upper, ...lower], color, alpha: 0.92 }
+    upper.push(1 + STREAM_PAST, edges[end][layer])
+    lower.unshift(1 + STREAM_PAST, edges[end][layer + 1])
+    return { kind: 'shape', points: [...upper, ...lower], color, alpha: STREAM_ALPHA, soft: STREAM_SOFT }
   })
 }
 

@@ -252,9 +252,28 @@ export interface Texture {
   noise: CoverNoise | null
 }
 
-/** The texture of a cover. `fades` is whether its ground is more than one flat colour. */
-export function textureOf(texture: CoverTexture, fades: boolean, random: () => number, seed: () => number): Texture {
-  const noise = (of: { amount: number; cell: number }): CoverNoise => ({ ...of, seed: Math.floor(seed() * 0x7fffffff) })
+/** A grain of the kind the ground hides (light on light, dark on dark) keeps all its strength; the kind that shows keeps this much at the least. */
+const NOISE_HELD = 0.45
+
+/**
+ * The texture of a cover. `ground` is the colour under the picture and
+ * `fades` whether that ground is more than one flat colour.
+ */
+export function textureOf(
+  texture: CoverTexture,
+  ground: string,
+  fades: boolean,
+  random: () => number,
+  seed: () => number,
+): Texture {
+  // Light grains on a dark ground lift it toward grey, and dark ones on a light ground dirty it: each is held back by how far the ground is from its own tone.
+  const lightness = lightnessOf(ground)
+  const noise = (of: { amount: number; cell: number }): CoverNoise => ({
+    ...of,
+    seed: Math.floor(seed() * 0x7fffffff),
+    light: NOISE_HELD + (1 - NOISE_HELD) * lightness,
+    dark: NOISE_HELD + (1 - NOISE_HELD) * (1 - lightness),
+  })
   switch (texture) {
     case 'tape':
       return { grain: tapeOf(random), noise: fades ? noise(DITHER) : null }
