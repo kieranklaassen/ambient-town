@@ -1392,6 +1392,24 @@ describe('runExport', () => {
     expect(gone).toEqual([true, false, false])
   })
 
+  it('tells the render which variants are on their way, so it waits for one a stroke plays', async () => {
+    const document = new ScoreDocument(createArrangementScore())
+    document.apply({ type: 'batch', ops: soundOps(document.score, { sampleId: 7, name: 'Take 1' }) })
+    const painted = { document } as unknown as LiveEngine
+    const { deps: with_ } = deps(DEFAULT_EXPORT_SETTINGS)
+    const render = with_.render
+    const loading: boolean[] = []
+    with_.render = async (live, options) => {
+      loading.push(options.loading?.(900) === true, options.loading?.(901) === true)
+      return render(live, options)
+    }
+    await runExport(painted, DEFAULT_EXPORT_SETTINGS, NO_NOTES, undefined, with_, undefined, (sampleId) => sampleId === 900)
+    expect(loading).toEqual([true, false])
+    // Told of none, none is waited for: a variant without audio plays the sound as it is listed.
+    await runExport(painted, DEFAULT_EXPORT_SETTINGS, NO_NOTES, undefined, with_)
+    expect(loading).toEqual([true, false, false, false])
+  })
+
   it('names a silent sound as the piece that was exported has it, though another piece is open by the end', async () => {
     const document = new ScoreDocument(createArrangementScore())
     document.apply({ type: 'batch', ops: soundOps(document.score, { sampleId: 7, name: 'Take 1' }) })

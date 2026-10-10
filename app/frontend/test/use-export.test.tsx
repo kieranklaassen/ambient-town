@@ -68,8 +68,13 @@ const RUNNING = 'An export is running. Publish when it is done.'
  * The hook over an engine that is there, with renders, and writings of an
  * MP3, that wait to be told how they end. `ready` is what the page has an
  * export wait for first: its loops rendered at the tempo of the piece.
+ * `loading` is what it says of a sound that is on its way.
  */
-function mount(engine: LiveEngine | null = {} as LiveEngine, ready?: () => Promise<void>) {
+function mount(
+  engine: LiveEngine | null = {} as LiveEngine,
+  ready?: () => Promise<void>,
+  loading?: (sampleId: number) => boolean,
+) {
   const asked: Asked[] = []
   const run = vi.fn(
     (_live: LiveEngine, settings: ExportSettings) =>
@@ -97,6 +102,7 @@ function mount(engine: LiveEngine | null = {} as LiveEngine, ready?: () => Promi
       settings: DEFAULT_EXPORT_SETTINGS,
       notes: () => NO_NOTES,
       faults: NO_FAULTS,
+      loading,
       ready,
       run,
       mp3,
@@ -303,6 +309,30 @@ describe('the page’s export', () => {
       await running
     })
     expect(exported).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('the page’s export of a piece whose variants are on their way', () => {
+  it('hands the render what the page says is loading, so it waits for a variant a stroke plays', async () => {
+    const loading = (sampleId: number) => sampleId === 900
+    const { run, exportAs } = mount(undefined, undefined, loading)
+    await exportAs()
+    expect(run.mock.calls[0][6]).toBe(loading)
+  })
+
+  it('says a render that was refused for one failed, in the render’s words', async () => {
+    const { asked, save, page } = mount(undefined, undefined, () => true)
+    let exported = Promise.resolve()
+    act(() => {
+      exported = page().exportAudio()
+    })
+    await act(async () => {
+      asked[0].fail(new Error('A sound is still loading. Try again in a moment.'))
+      await exported
+    })
+    expect(save).not.toHaveBeenCalled()
+    expect(page().note).toEqual({ kind: 'error', text: 'A sound is still loading. Try again in a moment.' })
+    expect(page().exporting).toBe(false)
   })
 })
 
