@@ -304,8 +304,8 @@ describe('list_sounds', () => {
     expect(ids(await call(host, 'list_sounds', { query: 'ferry' }))).toEqual([FERRY.id])
     expect(ids(await call(host, 'list_sounds', { query: 'HORN quay' }))).toEqual([FERRY.id])
     expect(ids(await call(host, 'list_sounds', { query: 'quay' }))).toEqual([MADE.sampleId, FERRY.id, GULLS.id])
-    // "tide" is only in the made sound's description.
-    expect(ids(await call(host, 'list_sounds', { query: 'tide' }))).toEqual([MADE.sampleId])
+    // "quayside" is only in the made sound's description.
+    expect(ids(await call(host, 'list_sounds', { query: 'quayside' }))).toEqual([MADE.sampleId])
   })
 
   it('wants every word of the query, not any of them', async () => {
