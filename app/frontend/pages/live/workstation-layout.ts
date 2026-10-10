@@ -390,6 +390,7 @@ function fallbackLayout(intent: WorkstationPaneIntent): WorkstationLayout {
   const fallback: WorkstationLayout = {
     ...FALLBACK_LAYOUT,
     infoCols: intent.infoView ? Math.min(FALLBACK_LAYOUT.browserCols, MAX_INFO_COLS) : 0,
+    infoCornerRows: intent.infoView ? Math.min(FALLBACK_LAYOUT.deviceRows, INFO_CORNER_ROWS) : 0,
   }
   // A browser that is put away gives the field its columns from the first render too.
   if (intent.browser === false) {

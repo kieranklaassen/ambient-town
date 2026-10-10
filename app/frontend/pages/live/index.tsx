@@ -6497,7 +6497,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
                   col: 1,
                   span: layout.browserCols,
                   row: layout.contentStart,
-                  rows: layout.contentRows,
+                  rows: layout.browser === 'pane' ? layout.browserRows : layout.contentRows,
                 })}
               />
             )}
