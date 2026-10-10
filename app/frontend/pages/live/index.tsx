@@ -186,6 +186,7 @@ import { keyLine } from './info-keys'
 import { installNumberDrag } from './number-drag'
 import InfoPane from './info-pane'
 import KeyControl from './key-control'
+import { OtherKnobMenu } from './knob-lfo-menu'
 import SampleBrowser, { initialBrowserView, type BrowserView } from './sample-browser'
 import { SavedEffectPresetsProvider, fittedEffectPreset, moveOffShippedNames, moveStar } from './saved-effect-presets'
 import { railsSessionServer, type Account } from './saved-sessions'
@@ -1608,6 +1609,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     settings: exportSettings,
     notes: () => ({ held: noteRouter.latchedNotes, chords: chords.playingPlan }),
     faults: sampleFaults,
+    // A variant a stroke plays may still be on its way where the piece was just opened: the export waits for it.
+    loading: (sampleId) => sampleLoadingRef.current?.isLoading(sampleId) ?? false,
     // The loops that keep time have been rendered at the tempo the piece has now.
     ready: generate.followed,
     // The account keeps an export that was made signed in (`keptExports`, further down): it hears of each here.
@@ -6036,6 +6039,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         data-lm-theme={scheme}
       >
         <Head title="Ambient Town" />
+        {/* A right-click on a knob that is not an effect's: a menu with one note that says where LFOs go. */}
+        <OtherKnobMenu />
         <PullWindow
           enabled={started}
           pull={{

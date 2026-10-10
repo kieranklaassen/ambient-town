@@ -460,7 +460,7 @@ const chainOrder = () =>
     ...screen
       .getByTestId('device-chain')
       .querySelectorAll(
-        '[data-testid="flow-notes"], [data-testid="flow-audio"], section.lm-device, [role="list"], .al-add',
+        '[data-testid="flow-notes"], [data-testid="flow-audio"], section.lm-device, section.lm-plate, [role="list"], .al-add',
       ),
   ]
     .filter((element) => !element.closest('[hidden]') && !element.parentElement!.closest('[role="list"]'))
@@ -1451,6 +1451,26 @@ describe('DeviceStrip with audio', () => {
     fireEvent.doubleClick(screen.getByTestId('instrument-string-machine'))
     expect(onInstrumentChange).toHaveBeenCalledWith('string-machine')
     expect(screen.queryByTestId('sound-picker')).toBeNull()
+  })
+
+  it('draws the instrument as a plate: its knobs, its display, standing as the effects after it do', async () => {
+    const { live } = await buildEngine()
+    const { container, rerender } = render(<Strip live={live} />)
+    const panel = () => screen.getByTestId('instrument-panel')
+    expect(panel().matches('section.lm-plate.lm-plate--spread.lm-plate--upright')).toBe(true)
+    // Every knob is on the plate: there is no cell to open the rest, and no lamp to switch an instrument off.
+    expect(screen.getByTestId('instrument-panel-gain')).toBeTruthy()
+    expect(screen.queryByTestId('instrument-panel-more')).toBeNull()
+    expect(screen.queryByTestId('instrument-panel-power')).toBeNull()
+    // The Sine is the app's own core, so its display is the app's, and it says what it draws.
+    const display = screen.getByTestId('instrument-panel-display')
+    expect(display.getAttribute('data-lm-display')).toBe(live.synth.device.id)
+    expect(display.getAttribute('data-lm-info')).toContain('what the Sine makes')
+    expect(undescribedControls(container)).toEqual([])
+    // In a bar too low for an upright plate it lies flat, as an effect does.
+    rerender(<Strip live={live} rows={DEFAULT_DEVICE_ROWS - 1} />)
+    expect(panel().classList.contains('lm-plate--upright')).toBe(false)
+    expect(undescribedControls(container)).toEqual([])
   })
 
   it('locks the Instrument block while an instrument loads and reports a failure', async () => {
