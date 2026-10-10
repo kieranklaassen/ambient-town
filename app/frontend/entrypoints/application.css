@@ -6445,7 +6445,7 @@ html.al-number-dragging * {
 }
 
 /* The larger name takes a twelfth more of the row: it is given back by the gaps beside it, so a long name is cut no sooner than it was. */
-.al-list li > .flex-1 {
+.al-list li > span.flex-1 {
   gap: 4px;
   padding-inline: 4px 2px;
 }
