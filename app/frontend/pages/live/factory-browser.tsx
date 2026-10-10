@@ -517,7 +517,7 @@ export function PresetBrowser({
           waiting={packsWaiting}
           failed={packsFailed}
           onFetch={() => fetchPacks(true)}
-          bankInfo={`The list holds the ${PRESETS.length} factory presets alone, twenty for each instrument. All packs adds the ${PACKS.length} packs, a hundred presets each.`}
+          bankInfo={`The list holds the ${PRESETS.length} factory presets alone, twenty or more for each instrument. All packs adds the ${PACKS.length} packs, a hundred presets each.`}
           allInfo={`Which presets the list holds. A pack is a hundred presets across every instrument that share one idea of sound; there are ${PACKS.length}.`}
         />
       )}

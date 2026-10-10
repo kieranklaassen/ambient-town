@@ -2091,7 +2091,8 @@ describe('SampleBrowser with the factory bank', () => {
     )
     expect(screen.getByTestId('browser-tab-factory').getAttribute('aria-selected')).toBe('true')
     const rows = screen.getAllByTestId('sample-row')
-    expect(rows).toHaveLength(FACTORY_SAMPLES.length)
+    // The bank is more than a list draws at first; the rest is drawn as the view nears it.
+    expect(rows).toHaveLength(drawnAtFirst(FACTORY_SAMPLES.length))
     const [first] = FACTORY_SAMPLE_ITEMS
     expect(rows[0].textContent).toContain(first.name)
     expect(rows[0].title).toContain(first.description)
@@ -2253,9 +2254,14 @@ describe('SampleBrowser with the factory bank', () => {
     expect(screen.queryByTestId('sample-count')).toBeNull()
 
     const [first] = screen.getAllByTestId('sample-group')
+    // The first group's rows lead the list until it is folded, and then the next group's do. The count alone
+    // cannot say so: a list draws so many rows at first, and the bank is more than that folded or not.
+    expect(groups[1].rows[0].name).not.toBe(groups[0].rows[0].name)
+    expect(sampleRows()[0].textContent).toContain(groups[0].rows[0].name)
     fireEvent.click(first)
     expect(first.getAttribute('aria-expanded')).toBe('false')
-    expect(sampleRows()).toHaveLength(FACTORY_SAMPLE_ITEMS.length - groups[0].rows.length)
+    expect(sampleRows()).toHaveLength(drawnAtFirst(FACTORY_SAMPLE_ITEMS.length - groups[0].rows.length))
+    expect(sampleRows()[0].textContent).toContain(groups[1].rows[0].name)
     // A search shows every match, folded or not, as one list with no heads.
     const name = groups[0].rows[0].name
     fireEvent.change(search, { target: { value: name } })
@@ -2281,7 +2287,7 @@ describe('SampleBrowser with the factory bank', () => {
     fireEvent.click(screen.getByTestId(`sample-kind-${other.kind}`))
     expect(sampleNames()).toEqual(other.rows.map((sample) => sample.name))
     fireEvent.click(screen.getByTestId(`sample-kind-${other.kind}`))
-    expect(sampleRows()).toHaveLength(FACTORY_SAMPLE_ITEMS.length)
+    expect(sampleRows()).toHaveLength(drawnAtFirst(FACTORY_SAMPLE_ITEMS.length))
 
     // A name only one sound has leaves the other kinds with nothing: they dim.
     fireEvent.change(screen.getByTestId('sample-filter'), { target: { value: one.rows[0].name } })

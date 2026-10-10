@@ -29,7 +29,6 @@ import {
   DeviceChainView,
   chainDropIndex,
   deviceSkin,
-  freshDeviceId,
   groupDevices,
   infoProps,
   infoText,
@@ -42,7 +41,7 @@ import {
   type InsertHost,
 } from '@kieranklaassen/live-mix/react'
 
-import { MASTER_LIMITER, addedEffectIndex } from '@/audio/arrangement-score'
+import { MASTER_LIMITER, addedEffectIndex, freshDeviceId } from '@/audio/arrangement-score'
 import { BRUSH_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import { ownKey } from '@/audio/own-key'
 import type { DeviceChannel } from './device-strip'
@@ -442,7 +441,7 @@ function useAddEffect(
     if (arbiter && owner !== null && !onAdd) {
       const index =
         at === undefined ? addedEffectIndex(arbiter.score, owner) : pinnedInScore(arbiter, host, pinned) + at
-      const fresh = scoreDeviceFromPatch(freshDeviceId(arbiter, id), effect)
+      const fresh = scoreDeviceFromPatch(freshDeviceId(arbiter.score, id), effect)
       arbiter.apply({ type: 'device.add', owner, device: fresh, ...(index !== undefined ? { index } : {}) })
       if (!live) return
       await live.whenRendered()
@@ -486,7 +485,7 @@ function useAddEffect(
     const scored = arbiter?.deviceIdFor(old)
     if (arbiter && scored !== undefined) {
       // One edit: the new effect takes the place, and one undo brings the old one back as it was.
-      const fresh = scoreDeviceFromPatch(freshDeviceId(arbiter, id), effect)
+      const fresh = scoreDeviceFromPatch(freshDeviceId(arbiter.score, id), effect)
       arbiter.apply({ type: 'device.replace', id: scored, device: fresh })
       if (!live) return
       await live.whenRendered()
