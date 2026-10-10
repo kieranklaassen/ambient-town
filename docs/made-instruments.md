@@ -13,15 +13,70 @@ and 61 MB of sample memory (sixteen million samples).
 
 ## Where it is
 
-**Your instruments**, at the head of the browser's **Presets**. Each row is
-one instrument, with how many keys were sampled and the memory it takes.
+In the browser's **Presets**, in the same list as the app's own presets:
+the first rows under **Made**, at the head of the list, ahead of the
+presets made in the app. Each row is one instrument, with how many keys
+were sampled and the memory it takes. It is a row like any other: the
+search finds it, the star keeps it under Starred, and what it is loaded on
+is said on it.
 
-- A press on the row puts it under the keys, in place of the instrument
-  there. It is one undo step.
-- The pencil renames it. A piece finds it by its id, so a new name loses
-  nothing.
-- **×**, pressed twice, deletes it for good. The one this piece plays
-  cannot be deleted until another instrument is under the keys.
+- **The play cell** at the left of the row, or **Audition** at the foot of
+  the list, plays it beside the piece without loading it: its sampled keys
+  one after the other, lowest first (of many, eight spread from the lowest
+  to the highest), through the Zone Sampler, with its sounds as they are
+  edited now.
+- A double press on the row, Return, or **Load onto Keys** puts it under
+  the keys, in place of the instrument there. It is one undo step.
+- **×** at the end of the row deletes it for good (on a touch screen it is
+  pressed twice). Its recording stays under Takes, and a line under the
+  list says so. The one this piece plays is not deleted: the line says to
+  pick another instrument for the keys first. A saved piece that plays it
+  carries a copy of it and puts it back when it is opened.
+- With its row picked, the foot of the list has **Edit sounds**, **Rename**,
+  and **sfz** and **dsp** (`docs/instrument-files.md`). A piece finds an
+  instrument by its id, so a new name loses nothing.
+- **Instrument file**, the row at the head of the list, opens an `.sfz` or a
+  `.dspreset` file (`docs/instrument-files.md`).
+
+## Edit sounds
+
+**Edit sounds** opens the sounds of an instrument in a window: a list of
+them at the left, and the picked one as a wave, as it was made.
+
+- **Drag an end** of the wave to set where the sound starts or stops. What
+  is left out is dimmed. A double-click puts that end back.
+- **Drag a top corner** along the top edge to fade it in or out. The line
+  over the wave is how loud it plays from its start to its end. A
+  double-click takes the fade away.
+- **Start**, **End**, **Fade in**, **Fade out** set the same in seconds, to a
+  thousandth, and **Level** sets the sound's level beside the others, from
+  -24 to +12 dB.
+- **Hear** plays the picked sound once as it is edited, at the pitch it was
+  recorded at.
+- **Fades to all** gives every sound of the instrument the picked sound's
+  fades. **Reset** puts the picked sound back as it was made, **Reset all**
+  every sound.
+- **1×, 4×, 16×** zoom the wave. **Close**, Esc or a press on the dimmed
+  page shuts the window; an edit is kept as it is made.
+
+An edit is a few numbers on the sound in the instrument's recipe (`edit`:
+`start`, `end`, `fadeIn`, `fadeOut` in frames of the take, and `gainDb`).
+**The recording is never changed**, so every edit can be put back. A trim
+hands the Zone Sampler the shorter sound, so a trimmed instrument takes
+less of its memory; a fade is a straight line written into a copy of the
+sound as it is handed over; the level is added to the level of the sound's
+zones. A zone's own start, end and loop are moved with a trimmed start,
+and a loop the trim cuts into is let go.
+
+**An edit is the instrument's, not one piece's.** The instrument is one
+thing, by its id, wherever it is played:
+
+- The open piece, if it plays the instrument, plays it as edited at once:
+  the Zone Sampler is handed the sounds again.
+- A piece exported or published afterwards is rendered with the edit.
+- Another saved piece that plays the instrument plays it as edited the next
+  time it is opened here, since it finds the instrument in the library.
+- An edit is not on the undo history. Reset undoes it.
 
 Under the instrument in the device strip, a line says which made
 instrument plays and how much of the 61 MB it uses, for example
@@ -56,13 +111,21 @@ Two things, and nothing else about a piece changed.
 2. In the session's `made` list, after the made sounds, the recipe of that
    instrument: an entry with `kind: "instrument"` (`id`, `name`, `from`,
    `take`, `sounds`, `zones`, `createdAt`, and `attackSec` / `releaseSec`
-   where a file set them). Its take is in `takes` with the others.
+   where a file set them). Its take is in `takes` with the others. Where a
+   sound was edited, the sound carries `edit`, and the instrument
+   `editedAt`, the time of its last edit.
 
-A piece that plays no made instrument is saved byte for byte as before.
+A piece that plays no made instrument is saved byte for byte as before,
+and so is one that plays an instrument none of whose sounds was ever
+edited.
 
 Opening a piece adds its instrument to the library here if no instrument
 with that id is in it. One that is here already is left as it is: the
-library's copy wins.
+library's copy wins. There is one exception: where the piece's copy was
+edited later than the library's (`editedAt`), the edits of its sounds are
+taken over, so an instrument edited on one machine is the same instrument
+when its piece is opened on another. The name and the take stay the
+library's.
 
 ## When the instrument is not here
 
@@ -92,6 +155,10 @@ thins it until it fits (`docs/instrument-files.md`).
   name counts only while the Zone Sampler is under the keys, and
   `list_instruments` answers `playing: null`. The instrument stays in the
   library of the machine that made it.
+- **A build from before Edit sounds, a piece with an edited instrument.** It
+  opens and plays the instrument, with every sound whole and unfaded: that
+  build passes over `edit` and `editedAt`. If it has the instrument in its
+  library it keeps its own copy, which has no edits.
 
 ## Other formats
 
@@ -100,8 +167,10 @@ There is no reader for any other instrument format.
 
 ## For agents
 
-`list_instruments`, `load_instrument`, `rename_instrument` and
-`delete_instrument`; `docs/agent-native.md` has each.
+`list_instruments`, `audition_instrument`, `load_instrument`,
+`rename_instrument`, `delete_instrument` and `edit_instrument_sounds`
+(trims, fades and levels in seconds, one sound or every sound, `reset`,
+`hear`); `docs/agent-native.md` has each.
 
 ## In the Mac app
 

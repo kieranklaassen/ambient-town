@@ -1,15 +1,18 @@
 import { describe, expect, it } from 'vitest'
 
 import type { LiveEngine } from '@/audio/live-engine'
+import { instrumentPatchId } from '@/audio/instrument-preview'
 import type { MadeInstrument } from '@/audio/made-instruments'
 import { NO_MADE_INSTRUMENT } from '@/pages/live/use-made-instrument'
 import { takeSampleId } from '@/audio/takes'
 
 import { runTool } from '../run'
-import { createTestHost, type TestHost } from '../testing'
+import { STAND_IN_SAMPLE_RATE, createTestHost, type TestHost } from '../testing'
 import { AUDIO_OFF } from './shared'
 
 type Row = Record<string, any>
+
+const round3 = (value: number) => Math.round(value * 1000) / 1000
 
 const engine = {} as unknown as LiveEngine
 
@@ -49,8 +52,120 @@ describe('list_instruments', () => {
     host.made.saveInstrument(FELT)
     expect(await call(host, 'list_instruments')).toEqual({
       playing: null,
-      instruments: [{ id: FELT.id, name: 'Felt', from: 'played', zones: 2, sampledKeys: ['C2', 'G2'], memory: '2.0 MB', takeId: FELT.take }],
+      instruments: [{ id: FELT.id, name: 'Felt', from: 'played', zones: 2, sampledKeys: ['C2', 'G2'], memory: '2.0 MB', takeId: FELT.take, sounds: 2, soundsEdited: 0 }],
     })
+  })
+})
+
+describe('audition_instrument', () => {
+  it('previews a made instrument on its row, and stop_audition stops it', async () => {
+    const host = createTestHost()
+    host.made.saveInstrument(FELT)
+    expect(await refusal(host, 'audition_instrument', { instrument: 'Felt' })).toBe(AUDIO_OFF)
+    host.attach(engine)
+    expect(await call(host, 'audition_instrument', { instrument: 'felt' })).toEqual({ previewing: 'Felt' })
+    expect(host.log).toContain('preview instrument Felt')
+    expect(host.state().previewingId).toBe(instrumentPatchId(FELT.id))
+    await call(host, 'stop_audition')
+    expect(host.state().previewingId).toBeNull()
+    expect(await refusal(host, 'audition_instrument', { instrument: 'Glass' })).toMatch(/No made instrument has the id or name "Glass"/)
+  })
+})
+
+describe('edit_instrument_sounds', () => {
+  /** A sound of `FELT` at the stand-in's rate: 262144 frames at 48 kHz. */
+  const MADE_SEC = Math.round((262144 / STAND_IN_SAMPLE_RATE) * 1000) / 1000
+
+  it('reports the sounds of an instrument in seconds, as they were made', async () => {
+    const host = createTestHost()
+    host.made.saveInstrument(FELT)
+    expect(await call(host, 'edit_instrument_sounds', { instrument: 'Felt' })).toEqual({
+      instrument: { id: FELT.id, name: 'Felt' },
+      playing: false,
+      sounds: [
+        { name: 'C2', keys: ['C2'], madeSec: MADE_SEC, startSec: 0, endSec: MADE_SEC, playsSec: MADE_SEC, fadeInSec: 0, fadeOutSec: 0, gainDb: 0, edited: false },
+        { name: 'G2', keys: ['G2'], madeSec: MADE_SEC, startSec: 0, endSec: MADE_SEC, playsSec: MADE_SEC, fadeInSec: 0, fadeOutSec: 0, gainDb: 0, edited: false },
+      ],
+      soundsEdited: 0,
+    })
+  })
+
+  it('trims and fades one sound and sets its level, and the library keeps it', async () => {
+    const host = createTestHost()
+    host.made.saveInstrument(FELT)
+    const edited = await call(host, 'edit_instrument_sounds', { instrument: 'Felt', sound: 'G2', startSec: 0.5, endSec: 3, fadeInSec: 0.01, fadeOutSec: 0.25, gainDb: -4.5 })
+    expect(edited.sounds[1]).toEqual({ name: 'G2', keys: ['G2'], madeSec: MADE_SEC, startSec: 0.5, endSec: 3, playsSec: 2.5, fadeInSec: 0.01, fadeOutSec: 0.25, gainDb: -4.5, edited: true })
+    expect(edited.sounds[0].edited).toBe(false)
+    expect(edited.soundsEdited).toBe(1)
+    expect(host.made.instrument(FELT.id)!.sounds[1]!.edit).toEqual({ start: 24000, end: 144000, fadeIn: 480, fadeOut: 12000, gainDb: -4.5 })
+    expect(host.made.instrument(FELT.id)!.editedAt).toBeGreaterThan(0)
+    expect(host.log).toContain('edit instrument Felt G2')
+    expect((await call(host, 'list_instruments')).instruments[0]).toMatchObject({ sounds: 2, soundsEdited: 1, memory: '1.5 MB' })
+    // A later change is laid over what the sound has: the trim stays.
+    const again = await call(host, 'edit_instrument_sounds', { instrument: FELT.id, sound: 'G2', fadeOutSec: 0 })
+    expect(again.sounds[1]).toMatchObject({ startSec: 0.5, endSec: 3, fadeOutSec: 0, gainDb: -4.5 })
+    // endSec 0 is the end as it was made.
+    expect((await call(host, 'edit_instrument_sounds', { instrument: 'Felt', sound: 'G2', endSec: 0 })).sounds[1].endSec).toBe(MADE_SEC)
+  })
+
+  it('holds what is asked inside the sound', async () => {
+    const host = createTestHost()
+    host.made.saveInstrument(FELT)
+    const held = await call(host, 'edit_instrument_sounds', { instrument: 'Felt', sound: 'C2', startSec: 2, fadeInSec: 60, fadeOutSec: 60 })
+    expect(held.sounds[0]).toMatchObject({ startSec: 2, endSec: MADE_SEC, fadeInSec: round3(MADE_SEC - 2), fadeOutSec: round3(MADE_SEC - 2) })
+    expect(await refusal(host, 'edit_instrument_sounds', { instrument: 'Felt', sound: 'C2', gainDb: 40 })).toMatch(/gainDb/)
+    expect(await refusal(host, 'edit_instrument_sounds', { instrument: 'Felt', sound: 'C2', startSec: -1 })).toMatch(/startSec/)
+  })
+
+  it('gives every sound the same fades with no sound named, and keeps a trim one sound\'s own', async () => {
+    const host = createTestHost()
+    host.made.saveInstrument(FELT)
+    const all = await call(host, 'edit_instrument_sounds', { instrument: 'Felt', fadeInSec: 0.005, fadeOutSec: 0.1, gainDb: 2 })
+    expect(all.sounds.map((one: Row) => [one.fadeInSec, one.fadeOutSec, one.gainDb])).toEqual([[0.005, 0.1, 2], [0.005, 0.1, 2]])
+    expect(all.soundsEdited).toBe(2)
+    expect(host.log).toContain('edit instrument Felt every sound')
+    expect(await refusal(host, 'edit_instrument_sounds', { instrument: 'Felt', startSec: 0.2 })).toBe('startSec and endSec are one sound\'s own: name it with sound. Fades and a level can go to every sound at once.')
+  })
+
+  it('puts one sound back as it was made, or every sound', async () => {
+    const host = createTestHost()
+    host.made.saveInstrument(FELT)
+    await call(host, 'edit_instrument_sounds', { instrument: 'Felt', fadeOutSec: 0.1 })
+    const one = await call(host, 'edit_instrument_sounds', { instrument: 'Felt', sound: 'C2', reset: true })
+    expect(one.sounds.map((sound: Row) => sound.edited)).toEqual([false, true])
+    const none = await call(host, 'edit_instrument_sounds', { instrument: 'Felt', reset: true })
+    expect(none.soundsEdited).toBe(0)
+    expect(host.made.instrument(FELT.id)!.sounds.some((sound) => sound.edit)).toBe(false)
+    expect(await refusal(host, 'edit_instrument_sounds', { instrument: 'Felt', sound: 'C2', reset: true, fadeInSec: 0.1 })).toBe('reset puts a sound back as it was made: give it alone, or the changes without it.')
+  })
+
+  it('says where the piece plays the instrument, and hands the edit to what plays', async () => {
+    const host = createTestHost({ engine })
+    host.made.saveInstrument(FELT)
+    await call(host, 'load_instrument', { instrument: 'Felt' })
+    const edited = await call(host, 'edit_instrument_sounds', { instrument: 'Felt', sound: 'C2', endSec: 1 })
+    expect(edited.playing).toBe(true)
+    expect(host.page.madeInstrument.instrument?.sounds[0]!.edit).toEqual({ end: 48000 })
+  })
+
+  it('hears one sound as it is edited, and needs it named and audio on', async () => {
+    const idle = createTestHost()
+    idle.made.saveInstrument(FELT)
+    expect(await refusal(idle, 'edit_instrument_sounds', { instrument: 'Felt', sound: 'C2', hear: true })).toBe(AUDIO_OFF)
+    const host = createTestHost({ engine })
+    host.made.saveInstrument(FELT)
+    expect(await refusal(host, 'edit_instrument_sounds', { instrument: 'Felt', hear: true })).toBe('hear plays one sound: name it with sound.')
+    const heard = await call(host, 'edit_instrument_sounds', { instrument: 'Felt', sound: 'C2', fadeInSec: 0.02, hear: true })
+    expect(heard.hearing).toBe('C2')
+    expect(host.log).toContain('hear instrument Felt C2')
+  })
+
+  it('fails for an instrument or a sound that is not there', async () => {
+    const host = createTestHost()
+    host.made.saveInstrument(FELT)
+    expect(await refusal(host, 'edit_instrument_sounds', { instrument: 'Glass' })).toMatch(/No made instrument has the id or name "Glass"/)
+    expect(await refusal(host, 'edit_instrument_sounds', { instrument: 'Felt', sound: 'D9', fadeInSec: 0.1 })).toBe('“Felt” has no sound called “D9”: it has “C2”, “G2”.')
+    expect(await refusal(host, 'edit_instrument_sounds', { instrument: 'Felt', sound: 'D9' })).toBe('"Felt" has no sound called "D9": it has "C2", "G2".')
   })
 })
 

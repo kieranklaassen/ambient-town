@@ -35,8 +35,8 @@ recording are one picker, and Instrument is in its list.
   `Instrument`, with a number if that is taken.
 - Beside the name, **the memory** the notes take of the Zone Sampler's
   61 MB (`1.0 of 61.0 MB`). When it is full no more notes are taken.
-- **Stop** makes the instrument: it goes into **Your instruments** at the
-  head of the browser's Presets (`docs/made-instruments.md`) and under the
+- **Stop** makes the instrument: it goes to the head of the browser's
+  Presets, under **Made** (`docs/made-instruments.md`), and under the
   keys, in one undo step for the keys' instrument. Its sounds are one take
   under Takes, named as the instrument is. With nothing caught, nothing is
   made, and a note says so.

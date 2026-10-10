@@ -8,7 +8,7 @@ import { isPatch, type Patch, type StorageLike } from '@kieranklaassen/live-mix'
 
 import { currentDeviceId, withCurrentPatchIds } from '@/audio/device-ids'
 import type { ChainPatch, PresetPatch } from '@/audio/factory'
-import { instrumentName, isMadeInstrument, type MadeInstrument } from '@/audio/made-instruments'
+import { instrumentName, isMadeInstrument, withEditedSounds, type MadeInstrument, type SoundEdit } from '@/audio/made-instruments'
 import {
   MADE_SAMPLE_ID_BASE,
   isMadeSampleId,
@@ -468,6 +468,21 @@ export class MadeLibrary {
     if (!kept || next === '') return false
     if (next !== kept.name) this.saveInstrument({ ...kept, name: next })
     return true
+  }
+
+  /**
+   * Changes how one sound of an instrument plays (`SoundEdit`), or every
+   * sound of it when `sound` is null; a null `change` puts a sound back as it
+   * was made. The instrument is the same one, by its id, so every piece that
+   * plays it plays it as edited. Answers the instrument as it now is, or
+   * undefined where there is no such instrument or no such sound.
+   */
+  editInstrumentSounds(id: string, sound: string | null, change: SoundEdit | null, now = Date.now()): MadeInstrument | undefined {
+    const kept = this.instrument(id)
+    if (!kept || (sound !== null && !kept.sounds.some((one) => one.name === sound))) return undefined
+    const next = withEditedSounds(kept, sound, change, now)
+    if (next !== kept) this.saveInstrument(next)
+    return next
   }
 
   removeInstrument(id: string): boolean {

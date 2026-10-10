@@ -122,9 +122,10 @@ import { LinkOfferNote, useLinkOffers } from './link-offer-note'
 import { type LiveInputState } from './live-input-controls'
 import { linkInputsHere } from './live-input-settings'
 import { revokeLocalSampleUrls } from './local-folder'
+import type { InstrumentFormat } from '@/audio/instrument-files'
+import { instrumentPatchId, instrumentStamp, renderInstrumentPreview } from '@/audio/instrument-preview'
 import { ZONE_INSTRUMENT } from '@/audio/made-instruments'
 import { MadeLibrary, followOtherTabs, madeSampleItem } from './made-library'
-import MadeInstrumentRows from './made-instrument-rows'
 import { madeInstrumentLine, useMadeInstrument } from './use-made-instrument'
 import MapOverlay from './map-overlay'
 import MapPanel from './map-panel'
@@ -308,13 +309,16 @@ import { readRecordMode, storeRecordMode, type RecordModeId } from './record-mod
 import { singGridSec, useSing } from './use-sing'
 import { useFreeze } from './use-freeze'
 import CleanWindow from './clean-window'
+import InstrumentEditorWindow from './instrument-editor'
 import PullWindow from './pull-window'
 import { usePullInstrument } from './use-pull-instrument'
 import { useClean } from './use-clean'
 import { useGrains } from './use-grains'
 import { useOpenWindow } from './use-open-window'
 import { useSampleInstrument } from './use-sample-instrument'
+import { useInstrumentEditor } from './use-instrument-editor'
 import { useInstrumentFiles } from './use-instrument-files'
+import { InstrumentActions, InstrumentFileRow, InstrumentNote, instrumentDeleted, instrumentInUse } from './your-instruments'
 import { useWalk, useWalkInbox } from './use-walk'
 import { useAnswer } from './use-answer'
 import { usePrompt } from './use-prompt'
@@ -901,6 +905,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const [instrumentId, setInstrumentId] = useState(BUILT_IN_INSTRUMENT)
   const [instrumentLoadingId, setInstrumentLoadingId] = useState<string | null>(null)
   const [instrumentError, setInstrumentError] = useState<string | null>(null)
+  // What the last delete of an instrument of the person's own, or the last opening of its sounds, had to say: the line under the preset list.
+  const [instrumentNotice, setInstrumentNotice] = useState<string | null>(null)
   // Every instrument pick takes a turn, so an older one it took over from leaves the state alone.
   const instrumentPicksRef = useRef<PickTurns | null>(null)
   instrumentPicksRef.current ??= createPickTurns()
@@ -1938,10 +1944,77 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     }
   }
 
-  /** Deletes a made instrument from the library; its take stays under Takes. Answers why it cannot go, or null. */
+  /**
+   * Deletes a made instrument from the library; its take stays under Takes. The one this piece plays is not
+   * deleted. Either way the line under the preset list says what happened. Answers why it cannot go, or null.
+   */
   function deleteMadeInstrument(id: string): string | null {
-    if (namedInstrument?.id === id) return 'This piece plays it: pick another instrument first, then delete it.'
-    return made.removeInstrument(id) ? null : 'That instrument is not in the library.'
+    const instrument = made.instrument(id)
+    if (namedInstrument?.id === id) {
+      sayOfInstrument(instrumentInUse(instrument?.name ?? namedInstrument.name))
+      return 'This piece plays it: pick another instrument first, then delete it.'
+    }
+    if (!instrument || !made.removeInstrument(id)) return 'That instrument is not in the library.'
+    if (factory.preview.previewingId === instrumentPatchId(id) || factory.preview.renderingId === instrumentPatchId(id)) factory.preview.stop()
+    sayOfInstrument(instrumentDeleted(instrument.name))
+    return null
+  }
+
+  /**
+   * Opens a made instrument's sounds in Edit sounds; why it could not is the line under the preset list.
+   * A preview that is sounding stops: in the window one sound is heard at a time, as it is edited.
+   */
+  async function openInstrumentEditor(id: string, sound?: string): Promise<string | null> {
+    const refused = await instrumentEditor.open(id, sound)
+    if (refused === null) stopAuditions()
+    sayOfInstrument(refused)
+    return refused
+  }
+
+  /**
+   * The line under the preset list about a delete or an edit. An older line about a file gives way to it,
+   * so one press puts the line away; one that waits on Load less stays under it, since it holds a file.
+   */
+  function sayOfInstrument(line: string | null) {
+    if (line !== null && !instrumentFiles.canThin) instrumentFiles.dismiss()
+    setInstrumentNotice(line)
+  }
+
+  // A file opened or written says its own under the list: the line about a delete before it gives way.
+  function importInstrumentFiles(files: File[]) {
+    setInstrumentNotice(null)
+    return instrumentFiles.importFiles(files)
+  }
+  function exportMadeInstrument(id: string, format: InstrumentFormat) {
+    setInstrumentNotice(null)
+    return instrumentFiles.exportInstrument(id, format)
+  }
+
+  /**
+   * Plays a made instrument beside the piece without loading it: its sampled keys one after the other, lowest
+   * first, through the Zone Sampler the keys would play it through, with its sounds as they are edited now.
+   * Answers why it could not be heard, or null.
+   */
+  async function previewMadeInstrument(id: string): Promise<string | null> {
+    if (!engineRef.current) return 'Audio has not started yet: click anywhere on the page once, then try again.'
+    const instrument = made.instrument(id)
+    if (!instrument) return 'That instrument is not in the library.'
+    let failed: string | null = null
+    await factory.preview.play({
+      id: instrumentPatchId(id),
+      cacheKey: `instrument:${instrumentStamp(instrument)}`,
+      render: async ({ sampleRate, signal }) => {
+        try {
+          const take = await takes.audio(instrument.take).catch(() => null)
+          if (!take) throw new Error(`The recording that holds the sounds of “${instrument.name}” is not in this browser, so it cannot be heard.`)
+          return await renderInstrumentPreview(instrument, take, { sampleRate, signal })
+        } catch (failure) {
+          failed = failure instanceof Error ? failure.message : String(failure)
+          throw failure
+        }
+      },
+    })
+    return failed
   }
 
   // Every sound with a stroke on the field gets decoded once there is an
@@ -2299,6 +2372,14 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     takeAudio: (sampleId) => takes.audio(sampleId),
     encodeWav,
     save: saveBlob,
+  })
+  // Edit sounds: the sounds of a made instrument in a window, each as a wave, to set where it starts and stops and how it fades.
+  const instrumentEditor = useInstrumentEditor({
+    engineRef,
+    made,
+    instruments: madeLibrary.instruments,
+    takeAudio: (sampleId) => takes.audio(sampleId),
+    onHear: stopAuditions,
   })
   // Walk. On a remote, Catch records from this station's own microphone and sends the file to the main station;
   // on the main station each part is taken, and the whole catch kept as a take.
@@ -3657,7 +3738,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   }
 
   // A sheet, a menu or a header panel is open over the page: keys and map clicks are for it.
-  const overlayOpen = shortcutsOpen || paletteOpen || settingsOpen || sessionPanel !== null || publishShown || clean.sound !== null || pull.sound !== null
+  const overlayOpen = shortcutsOpen || paletteOpen || settingsOpen || sessionPanel !== null || publishShown || clean.sound !== null || pull.sound !== null || instrumentEditor.instrument !== null
 
   // Key Map and MIDI Map: in either mode a click picks a control, and the
   // next key or controller move is given to it.
@@ -3927,6 +4008,10 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         }
         if (pull.sound !== null) {
           pull.close()
+          return
+        }
+        if (instrumentEditor.instrument !== null) {
+          instrumentEditor.close()
           return
         }
         if (sessionPanel !== null) {
@@ -5030,11 +5115,19 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     changeInstrument: (id) => changeInstrument(id, AGENT_AUTHOR),
     loadMadeInstrument: (id) => loadMadeInstrument(id, AGENT_AUTHOR),
     deleteMadeInstrument,
+    previewMadeInstrument,
+    instrumentSounds: instrumentEditor.sounds,
+    editInstrumentSounds: instrumentEditor.editInSeconds,
+    hearInstrumentSound: instrumentEditor.hearSound,
     loadPreset: (preset) => factory.loadPreset(preset, AGENT_AUTHOR),
     loadChain: (chain, channel, sound) => factory.loadChain(chain, { channel, sound }, AGENT_AUTHOR),
     previewPreset: factory.previewPreset,
     previewChain: factory.previewChain,
-    stopPreview: factory.preview.stop,
+    stopPreview: () => {
+      factory.preview.stop()
+      // A sound heard from Edit sounds plays through the same voice.
+      instrumentEditor.hear(null)
+    },
     setControl: changeControl,
     setMapMode: (mode) => (mode === null ? mapping.leave() : mapping.enter(mode)),
     pickMapTarget: mapping.select,
@@ -5774,6 +5867,21 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             onClose: pull.close,
           }}
         />
+        <InstrumentEditorWindow
+          enabled={started}
+          editor={{
+            instrument: instrumentEditor.instrument,
+            take: instrumentEditor.take,
+            sound: instrumentEditor.sound,
+            hearing: instrumentEditor.hearing,
+            note: instrumentEditor.note,
+            playing: instrumentEditor.instrument !== null && madeInstrument.named?.id === instrumentEditor.instrument.id,
+            onPick: instrumentEditor.pick,
+            onEdit: instrumentEditor.edit,
+            onHear: instrumentEditor.hear,
+            onClose: instrumentEditor.close,
+          }}
+        />
         <CleanWindow
           enabled={started}
           clean={{
@@ -6088,22 +6196,42 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
               made={madeLibrary.presets}
               onDelete={(preset) => made.removePatch(preset.id)}
               reveal={madeInWords?.kind === 'instrument' ? String(madeInWords.id) : null}
-              under={
-                <MadeInstrumentRows
+              instruments={madeLibrary.instruments}
+              playingInstrumentId={madeInstrument.named?.id ?? null}
+              onLoadInstrument={(id) => void loadMadeInstrument(id)}
+              onPreviewInstrument={(id) => void previewMadeInstrument(id)}
+              onDeleteInstrument={remoteSounds ? undefined : (id) => void deleteMadeInstrument(id)}
+              instrumentActions={(instrument) => (
+                <InstrumentActions
+                  key={instrument.id}
+                  instrument={instrument}
                   enabled={started}
-                  instruments={madeLibrary.instruments}
-                  playingId={madeInstrument.named?.id ?? null}
-                  onLoad={(id) => void loadMadeInstrument(id)}
+                  onEdit={remoteSounds ? undefined : (id) => void openInstrumentEditor(id)}
                   onRename={(id, name) => void made.renameInstrument(id, name)}
-                  onDelete={remoteSounds ? undefined : (id) => void deleteMadeInstrument(id)}
-                  onExport={remoteSounds ? undefined : (id, format) => void instrumentFiles.exportInstrument(id, format)}
-                  onImport={remoteSounds ? undefined : (files) => void instrumentFiles.importFiles(files)}
-                  note={instrumentFiles.note}
-                  onThin={instrumentFiles.canThin ? () => void instrumentFiles.thin() : null}
-                  onDismissNote={instrumentFiles.dismiss}
+                  onExport={remoteSounds ? undefined : (id, format) => void exportMadeInstrument(id, format)}
+                />
+              )}
+              note={
+                <InstrumentNote
+                  note={instrumentNotice ?? instrumentFiles.note}
+                  onThin={instrumentNotice === null && instrumentFiles.canThin ? () => void instrumentFiles.thin() : null}
+                  onDismiss={() => {
+                    // The line about a delete or an edit goes first; a file waiting on Load less under it stays until it is put away too.
+                    if (instrumentNotice !== null) setInstrumentNotice(null)
+                    else instrumentFiles.dismiss()
+                  }}
                 />
               }
-              make={stationNotes.off ? <SwitchedOffLine what="chain" /> : makeRow}
+              make={
+                stationNotes.off ? (
+                  <SwitchedOffLine what="chain" />
+                ) : (
+                  <>
+                    {makeRow}
+                    {!remoteSounds && <InstrumentFileRow enabled={started} onImport={(files) => void importInstrumentFiles(files)} />}
+                  </>
+                )
+              }
               previewMode={previewMode}
               onPreviewModeChange={changePreviewMode}
             />

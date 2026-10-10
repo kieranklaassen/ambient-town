@@ -31,7 +31,7 @@ import {
 } from '@kieranklaassen/live-mix/dsp'
 
 import type { LaidInstrument } from './instrument-zones'
-import { ZONE_CAPACITY, instrumentName, layInstrumentSheet, megabytes, type MadeInstrument, type SheetSound } from './made-instruments'
+import { ZONE_CAPACITY, instrumentMap, instrumentName, layInstrumentSheet, megabytes, soundAudio, type MadeInstrument, type SheetSound } from './made-instruments'
 
 /** The file kinds an instrument is read from and written as. */
 export type InstrumentFormat = 'sfz' | 'dspreset'
@@ -304,14 +304,14 @@ export function writeInstrumentFiles(
   format: InstrumentFormat,
   encode: (audio: PlanarAudio) => ArrayBuffer,
 ): WrittenInstrumentFiles {
-  const [left, right] = take.channels
   const paths = new Map<string, string>()
   const files: InstrumentFileEntry[] = []
   const taken = new Set<string>()
   const warnings: string[] = []
   for (const sound of instrument.sounds) {
-    const end = sound.start + sound.frames
-    if (!left || end > left.length) {
+    // As it plays: cut and faded as it was edited here, so the file sounds as the instrument does.
+    const audio = soundAudio(sound, take)
+    if (!audio) {
       warnings.push(`The sound “${sound.name}” is not whole in the instrument's recording, so it was left out.`)
       continue
     }
@@ -320,11 +320,9 @@ export function writeInstrumentFiles(
     for (let count = 2; taken.has(path.toLowerCase()); count += 1) path = `samples/${stem} ${count}.wav`
     taken.add(path.toLowerCase())
     paths.set(sound.name, path)
-    const channels = [left.subarray(sound.start, end)]
-    if (sound.channels === 2 && right) channels.push(right.subarray(sound.start, end))
-    files.push({ name: path, bytes: new Uint8Array(encode({ sampleRate: take.sampleRate, channels })) })
+    files.push({ name: path, bytes: new Uint8Array(encode(audio)) })
   }
-  const map: ZoneMap = { name: instrument.name, zones: instrument.zones.filter((zone) => paths.has(zone.sample)).map((zone) => ({ ...zone, sample: paths.get(zone.sample)! })) }
+  const map: ZoneMap = { name: instrument.name, zones: instrumentMap(instrument).zones.filter((zone) => paths.has(zone.sample)).map((zone) => ({ ...zone, sample: paths.get(zone.sample)! })) }
   const options = { sampleRate: () => take.sampleRate }
   const written = format === 'sfz' ? writeSfz(map, options) : writeDspreset(map, options)
   warnings.push(...written.warnings)

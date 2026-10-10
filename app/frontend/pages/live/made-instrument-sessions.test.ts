@@ -132,6 +132,39 @@ describe('a session saved with a made instrument', () => {
     expect(made.snapshot.instruments).toEqual([{ ...FELT, name: 'Felt, renamed here' }])
   })
 
+  it('takes the edits of a copy that was edited later, and keeps the name and the take it has here', () => {
+    const made = new MadeLibrary(storage())
+    made.saveInstrument({ ...FELT, name: 'Felt, renamed here', take: takeSampleId(30) })
+    const edited: MadeInstrument = { ...FELT, sounds: [{ ...FELT.sounds[0]!, edit: { start: 4800, fadeOut: 2400 } }, FELT.sounds[1]!], editedAt: 1790000005000 }
+    adoptMadeInstruments([edited], made, new Map([[FELT.take, takeSampleId(31)]]))
+    expect(made.snapshot.instruments).toEqual([{ ...edited, name: 'Felt, renamed here', take: takeSampleId(30) }])
+    // The same copy again, and one edited earlier, change nothing: the later edit is the instrument.
+    const earlier: MadeInstrument = { ...FELT, sounds: [FELT.sounds[0]!, { ...FELT.sounds[1]!, edit: { fadeIn: 480 } }], editedAt: 1790000001000 }
+    adoptMadeInstruments([edited, earlier, FELT], made)
+    expect(made.instrument(FELT.id)?.sounds).toEqual(edited.sounds)
+    // A later copy with a sound put back takes the edit away here too.
+    adoptMadeInstruments([{ ...FELT, editedAt: 1790000009000 }], made)
+    expect(made.instrument(FELT.id)?.sounds).toEqual(FELT.sounds)
+    expect(made.instrument(FELT.id)?.editedAt).toBe(1790000009000)
+  })
+
+  it('carries an edited instrument as it is edited, and one never edited byte for byte as before', () => {
+    const made = new MadeLibrary(storage())
+    made.saveInstrument(FELT)
+    const before = JSON.stringify(packSession(pieceWith(FELT), made, [FELT_TAKE]))
+    const edited = made.editInstrumentSounds(FELT.id, 'C3', { fadeOut: 4800 }, 1790000002000)!
+    const after = packSession(pieceWith(FELT), made, [FELT_TAKE])
+    expect(after.made).toEqual([edited])
+    expect(edited.sounds[1]).toEqual({ ...FELT.sounds[1]!, edit: { fadeOut: 4800 } })
+    // Put back, the recipe says nothing of an edit but when: the sounds and the piece are as they were.
+    const back = made.editInstrumentSounds(FELT.id, null, null, 1790000003000)!
+    expect(back.sounds).toEqual(FELT.sounds)
+    expect(JSON.stringify(packSession(pieceWith(FELT), made, [FELT_TAKE]).score)).toBe(JSON.stringify(JSON.parse(before).score))
+    // No such instrument or sound: nothing is changed and nothing is answered.
+    expect(made.editInstrumentSounds('nobody', null, { fadeIn: 1 })).toBeUndefined()
+    expect(made.editInstrumentSounds(FELT.id, 'B9', { fadeIn: 1 })).toBeUndefined()
+  })
+
   it('opens when the instrument is missing: the piece goes on naming it, and nothing is made up', () => {
     const made = new MadeLibrary(storage())
     made.saveInstrument(FELT)
