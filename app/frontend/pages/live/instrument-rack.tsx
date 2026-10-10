@@ -160,7 +160,7 @@ export default function InstrumentRack({
             'Made instrument',
             made.missing
               ? 'The piece plays an instrument of your own making that is not here. The piece is whole all the same: the keys play the Zone Sampler\'s own tones until the instrument is back, or another is picked.'
-              : 'The piece plays an instrument of your own making through the Zone Sampler: its name, and how much of the sampler\'s memory its sounds take. The knobs beside it shape it; the instrument itself is under Presets, Your instruments.',
+              : 'The piece plays an instrument of your own making through the Zone Sampler: its name, and how much of the sampler\'s memory its sounds take. The knobs beside it shape it; the instrument itself is at the head of Presets, under Made, where Edit sounds trims and fades its sounds.',
           )}
         >
           {made.line}
