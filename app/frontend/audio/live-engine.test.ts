@@ -355,7 +355,7 @@ describe('LiveEngine graph', () => {
     expect(auditionNode.port.posted.count).toBe(0)
 
     // The level goes with the word to play, so no frame of the sound is at another.
-    live.playSample(7, { preview: true })
+    live.playSample(7, { atPreviewVolume: true })
     expect(last()).toEqual({ type: 'play-sample', level: 0.25 })
     // What is sounding follows the level.
     live.setPreviewLevel(0.5)
@@ -372,7 +372,7 @@ describe('LiveEngine graph', () => {
 
     // A preview that played out is followed no longer.
     vi.useFakeTimers()
-    live.playSample(7, { preview: true })
+    live.playSample(7, { atPreviewVolume: true })
     expect(last()).toEqual({ type: 'play-sample', level: 0.3 })
     vi.advanceTimersByTime(2000)
     live.setPreviewLevel(0.6)
@@ -381,10 +381,10 @@ describe('LiveEngine graph', () => {
 
     // At the foot of the fader a row starts at nothing; where the fader rests it is told no level at all.
     live.setPreviewLevel(0)
-    live.playSample(7, { preview: true })
+    live.playSample(7, { atPreviewVolume: true })
     expect(last()).toEqual({ type: 'play-sample', level: 0 })
     live.setPreviewLevel(1)
-    live.playSample(7, { preview: true })
+    live.playSample(7, { atPreviewVolume: true })
     expect(last()).toEqual({ type: 'play-sample' })
     // The voice still goes straight into the master: no node stands between them to be set late.
     expect(ctx.gains.length).toBe(gains)
@@ -3924,7 +3924,7 @@ describe('LiveEngine previews and rendered samples', () => {
     const { ctx, live } = await build()
     live.setPreviewLevel(0.25)
     expect(live.previewLevel).toBe(0.25)
-    live.playPreview(rendered())
+    live.playPreview(rendered(), undefined, { atPreviewVolume: true })
     // The gain is the preview's own, made at the level: nothing of it sounds at another.
     const gain = ctx.gains.at(-1)!
     expect(gain.gain.value).toBe(0.25)
@@ -3941,8 +3941,15 @@ describe('LiveEngine previews and rendered samples', () => {
     // With nothing sounding the level is only kept, for the next preview.
     live.setPreviewLevel(2)
     expect(gain.gain.lastEvent('setTargetAtTime')?.args[0]).toBe(0.5)
-    live.playPreview(rendered())
+    live.playPreview(rendered(), undefined, { atPreviewVolume: true })
     expect(ctx.gains.at(-1)!.gain.value).toBe(2)
+
+    // What a tool plays to be judged by its level is heard as it is, and stays so while the level moves.
+    live.playPreview(rendered())
+    const plain = ctx.gains.at(-1)!
+    expect(plain.gain.value).toBe(1)
+    live.setPreviewLevel(0.1)
+    expect(plain.gain.lastEvent('setTargetAtTime')).toBeUndefined()
 
     // Under nothing is nothing, and what is no number is the preview as it was made.
     live.setPreviewLevel(-3)

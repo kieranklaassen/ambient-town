@@ -2541,6 +2541,8 @@ describe('useFactoryPreview', () => {
     expect(render.mock.calls[0][0].sampleRate).toBe(44100)
     expect(engine.playPreview).toHaveBeenCalledTimes(1)
     expect(engine.playPreview.mock.calls[0][0]).toBe(audio)
+    // A row heard before it is used: at the preview volume, and it follows it.
+    expect(engine.playPreview.mock.calls[0][2]).toEqual({ atPreviewVolume: true })
     expect(onStart).toHaveBeenCalledTimes(1)
     expect(hook.result.current.previewingId).toBe('warm')
     expect(hook.result.current.renderingId).toBeNull()

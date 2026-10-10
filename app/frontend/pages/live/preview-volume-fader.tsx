@@ -20,8 +20,8 @@ export interface PreviewVolumeProps {
 const UNITY = [normalizeValue(DEFAULT_PREVIEW_VOLUME_DB, PREVIEW_VOLUME_MIN_DB, PREVIEW_VOLUME_MAX_DB, 'fader')] as const
 
 const INFO =
-  'How loud the browser plays what you hear from a row: a sample, a preset, a chain or an effect. What is sounding follows it. Nothing in the piece changes, and painting sounds as loud as the stroke will.'
-const KEPT = 'One setting for all four lists, remembered in this browser and not saved with a piece.'
+  'How loud a row is heard before you use it: a sample, a preset, a chain, an effect or an instrument, here and in the pickers. What is sounding follows it. Nothing in the piece changes, and painting sounds as loud as the stroke will.'
+const KEPT = 'One setting, remembered in this browser and not saved with a piece.'
 
 interface PreviewVolumeFaderProps {
   /** Where the fader stands, in dB. */

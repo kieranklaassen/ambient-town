@@ -124,7 +124,7 @@ describe('the preview volume at the foot of the browser', () => {
       expect(resolveInfo(part)!.title).toBe('Preview volume')
     }
     const text = resolveInfo(slider())!.text
-    expect(text).toContain('How loud the browser plays what you hear from a row: a sample, a preset, a chain or an effect.')
+    expect(text).toContain('How loud a row is heard before you use it: a sample, a preset, a chain, an effect or an instrument, here and in the pickers.')
     expect(text).toContain('Nothing in the piece changes, and painting sounds as loud as the stroke will.')
     expect(text).toContain('remembered in this browser and not saved with a piece')
     expect(resolveInfo(level())!.text).toContain('0.0 is a preview as loud as it was made, −∞ is silent')

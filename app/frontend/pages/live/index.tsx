@@ -2685,7 +2685,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       // A sound whose audio is not here (a pack's sound while the packs cannot be fetched) plays nothing,
       // and has no length to end the mark on: its row is not marked as playing.
       if (!engine.sample(sample.id)) return
-      engine.playSample(sample.id, { preview: true })
+      engine.playSample(sample.id, { atPreviewVolume: true })
       markSamplePlaying(sample.id)
     } catch {
       if (ask === auditionAskRef.current) setPlayingSampleId(null)

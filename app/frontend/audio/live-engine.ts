@@ -667,7 +667,7 @@ export class LiveEngine {
   private readonly renderListeners = new Set<() => void>()
   private renderCountValue = 0
   private readonly stopFollowing: () => void
-  private preview: { source: AudioBufferSourceNode; gain: GainNode } | null = null
+  private preview: { source: AudioBufferSourceNode; gain: GainNode; follows: boolean } | null = null
   // Set while the audition voice plays a sample: when the sound will have run its length.
   private sampleEnd: ReturnType<typeof setTimeout> | null = null
   // Keeps the level the master limiter's Auto gain found the piece's own (`found-level.ts`).
@@ -1592,19 +1592,24 @@ export class LiveEngine {
   /**
    * Play rendered audio into the master, beside whatever is sounding: no
    * track, instrument or effect of the session is touched. One preview at a
-   * time, at the preview level; `onEnded` is called when it has played out,
-   * not when it is stopped.
+   * time; `onEnded` is called when it has played out, not when it is stopped.
+   *
+   * `atPreviewVolume` is a row being heard before it is used (a preset, a
+   * chain, an effect, an instrument): it sounds at the preview level and
+   * follows it. Left out, the audio is heard as it is: what a tool plays to
+   * be judged by its level (a cleaned sound, a sound being trimmed).
    */
-  playPreview(audio: PlanarAudio, onEnded?: () => void): void {
+  playPreview(audio: PlanarAudio, onEnded?: () => void, { atPreviewVolume = false }: { atPreviewVolume?: boolean } = {}): void {
     this.stopPreview()
     if ((audio.channels[0]?.length ?? 0) === 0) return
     const source = this.context.createBufferSource()
     const gain = this.context.createGain()
-    gain.gain.value = this.previewLevelValue
+    // The gain is this preview's own, made at its level: nothing of it sounds at another.
+    if (atPreviewVolume) gain.gain.value = this.previewLevelValue
     source.buffer = this.audioBuffer(audio)
     source.connect(gain)
     gain.connect(this.engine.master.input)
-    const playing = { source, gain }
+    const playing = { source, gain, follows: atPreviewVolume }
     source.onended = () => {
       if (this.preview !== playing) return
       this.preview = null
@@ -1624,7 +1629,7 @@ export class LiveEngine {
     const { source, gain } = playing
     const now = this.context.currentTime
     source.onended = () => gain.disconnect()
-    // From the level it has, which is the preview level or on its way there.
+    // From the level it has, which may be the preview level or on its way there.
     gain.gain.cancelScheduledValues(now)
     gain.gain.setValueAtTime(gain.gain.value, now)
     gain.gain.linearRampToValueAtTime(0, now + PREVIEW_STOP_FADE_SEC)
@@ -1645,7 +1650,7 @@ export class LiveEngine {
    */
   setPreviewLevel(level: number): void {
     this.previewLevelValue = Number.isFinite(level) ? Math.max(0, level) : 1
-    const gain = this.preview?.gain.gain
+    const gain = this.preview?.follows ? this.preview.gain.gain : undefined
     if (gain) {
       const now = this.context.currentTime
       gain.cancelScheduledValues(now)
@@ -2923,22 +2928,23 @@ export class LiveEngine {
 
   /**
    * Auditions a loaded sample through the audition core's single sample voice, into the master.
-   * `preview` is a row of the browser being heard: it sounds at the preview level. Left out, the
-   * sound is as loud as a stroke of it, which is what painting with it is to sound like.
+   * `atPreviewVolume` is a sound being heard before it is used (a row of the browser): it sounds
+   * at the preview level. Left out, the sound is as loud as a stroke of it, which is what painting
+   * with it is to sound like.
    *
    * The level goes to the voice with the word to play, and the voice takes both between two
    * blocks: a gain after the voice, set as it starts, lands a frame late on some blocks in
    * Chromium, and that frame of a quiet preview was heard at the level before, as a click.
    */
-  playSample(sampleId: number, { preview = false }: { preview?: boolean } = {}): void {
+  playSample(sampleId: number, { atPreviewVolume = false }: { atPreviewVolume?: boolean } = {}): void {
     const loaded = this.sample(sampleId)
     if (!loaded) return
     if (this.voiceSampleId !== sampleId) {
       loadSampleIntoInstrument(this.audition, loaded.buffer)
       this.voiceSampleId = sampleId
     }
-    this.voicePreviews = preview
-    playInstrumentSample(this.audition, preview ? this.previewLevelValue : 1)
+    this.voicePreviews = atPreviewVolume
+    playInstrumentSample(this.audition, atPreviewVolume ? this.previewLevelValue : 1)
     // The voice plays it once and does not say when it is done.
     this.dropSampleEnd()
     this.sampleEnd = setTimeout(() => {
