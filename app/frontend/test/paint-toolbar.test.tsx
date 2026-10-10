@@ -1915,7 +1915,7 @@ describe('Chords', () => {
   /** The line the page hands the cell for a stroke of that sound with these chords, in a piece left in its own key. */
   const line = (steps: number[], every: number) => chordsLine({ sampleId: drone.id, chords: { steps, every } }, 0)
   /** What the cell says it opens, last in its info text whatever the stroke plays. */
-  const OPENS = "Opens the stroke's menu, where its chords are set: the same menu a right-click on the stroke opens."
+  const OPENS = "Opens the stroke's menu, where its chords are set: the same menu a right-click on the stroke, or a finger held on it, opens."
 
   it('stands on the selected stroke\'s row after Reverse and Again, before Duplicate, and hands over the cell that was pressed', () => {
     const onChordsSelected = vi.fn()
