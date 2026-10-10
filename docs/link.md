@@ -39,9 +39,13 @@ The tempo is saved with the arrangement and with a saved session, and an
 opened session brings its own. A tempo set here, in Find, by the agent or on
 a controller, is an undo step: undo puts the tempo back, and with it the loop
 and every stroke and marker where they were, while the playhead stays on its
-beat as it does when a tempo is set. Tempos set within half a second of each
-other are one step, so an encoder turned is taken back in one go. A tempo
-that comes from a Link session is not a step (below). Arrangements saved
+beat as it does when a tempo is set. Each tempo typed in Find or set by the
+agent is a step of its own. A controller's run is one step: an encoder's
+clicks within half a second of each other, and the taps of a tapped tempo,
+so either is taken back in one go. A tempo set while a stroke is dragged or
+a figure typed is still a step of its own, with what the drag goes on to do
+as another after it. A tempo that comes from a Link session is not a step
+(below). Arrangements saved
 before there was a tempo open at 120, exactly as they were.
 
 In the top bar **Link** sits after the pass count. Where the window is too

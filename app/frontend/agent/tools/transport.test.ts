@@ -635,6 +635,37 @@ describe('set_tempo', () => {
     expect(await call(host, 'undo')).toEqual({ undone: 1, strokes: 0, canUndo: false, canRedo: true })
   })
 
+  it('is a step of its own each time: two tempos set one after the other are taken back one at a time', async () => {
+    const host = createTestHost()
+    await paint(host, 4)
+    const steps = host.arrangement.undoSteps.length
+    await call(host, 'set_tempo', { bpm: 100 })
+    await call(host, 'set_tempo', { bpm: 90 })
+    expect(host.arrangement.undoSteps).toHaveLength(steps + 2)
+    expect(await call(host, 'undo')).toMatchObject({ undone: 1, bpm: 100 })
+    expect(await call(host, 'undo')).toMatchObject({ undone: 1, bpm: 120 })
+  })
+
+  it('keeps the playhead on its beat where the loop gets shorter under it: carried first, folded after', async () => {
+    const host = createTestHost()
+    await paint(host, 4)
+    await call(host, 'set_tempo', { bpm: 60 })
+    // Beat 40 and beat 36 of 64, at a second a beat.
+    host.page.playheadSec = 40
+    host.page.startSec = 36
+    await call(host, 'undo')
+    // At 120 those are 20 s and 18 s into a loop of 32.
+    expect(host.page.playheadSec).toBe(20)
+    expect(host.page.startSec).toBe(18)
+    host.page.playheadSec = 30
+    await call(host, 'set_tempo', { bpm: 240 })
+    expect(host.page.playheadSec).toBe(15)
+    // Past the end of the loop as it now is, it is folded into it, as the page folds it.
+    await call(host, 'set_tempo', { bpm: 120 })
+    await call(host, 'set_length', { bars: 8 })
+    expect(host.page.playheadSec).toBe(14)
+  })
+
   it('keeps a ghost and a sketch on their beats through an undo of the tempo', async () => {
     const host = createTestHost()
     await paint(host, 4)

@@ -448,6 +448,7 @@ describe('the tempo and the tape', () => {
   it('takes the tempo that Tap Tempo is tapped at', async () => {
     const made = await rig()
     const { push, host, clock } = made
+    const steps = host.arrangement.undoSteps.length
     push.tap('tapTempo')
     expect(said(made)).toBe('Tap again, in time')
     expect(host.arrangement.bpm).toBe(120)
@@ -464,6 +465,10 @@ describe('the tempo and the tape', () => {
     push.tap('tapTempo')
     expect(said(made)).toBe('Tap again, in time')
     expect(host.arrangement.bpm).toBe(109)
+    // The taps of one tempo are one undo step, not one for each figure on the way.
+    expect(host.arrangement.undoSteps).toHaveLength(steps + 1)
+    host.arrangement.undo()
+    expect(host.arrangement.bpm).toBe(120)
   })
 
   it('pushes and pulls the tape with the swing encoder of a Push 2, and lets it go with the hand', async () => {

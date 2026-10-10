@@ -47,6 +47,7 @@ import {
   MAX_BARS,
   MAX_BPM,
   MIN_BPM,
+  TEMPO_TURN_MS,
   barsLabel,
 } from '@/audio/tempo'
 import type { ChordTools } from '@/pages/live/chords-panel'
@@ -749,7 +750,8 @@ export class PushScript {
     }
     const span = this.taps[this.taps.length - 1] - this.taps[0]
     const bpm = clamp(Math.round(60000 / (span / (this.taps.length - 1))), MIN_BPM, MAX_BPM)
-    this.say(`Tempo ${tempoText(page.setTempo(bpm))}`)
+    // The taps of one tempo are one undo step, however slowly they come.
+    this.say(`Tempo ${tempoText(page.setTempo(bpm, PUSH_TAP_GAP_MS))}`)
   }
 
   private tape(page: AgentHost, steps: number): void {
@@ -1590,7 +1592,7 @@ export class PushScript {
         if (this.smallMode === 'tape') this.tape(page, steps)
         else {
           const bpm = clamp(Math.round(page.arrangement.bpm) + steps, MIN_BPM, MAX_BPM)
-          this.say(`Tempo ${tempoText(page.setTempo(bpm))}`)
+          this.say(`Tempo ${tempoText(page.setTempo(bpm, TEMPO_TURN_MS))}`)
         }
         return
       case 'jog': {

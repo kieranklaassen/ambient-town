@@ -1371,21 +1371,27 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   /**
    * The field's tempo. Every stroke stays on its beat, and so do the playhead
    * and what sounds; in a Link session a tempo set here is the session's.
-   * Set here it is an undo step; the session's is not. Returns the tempo the
-   * field now has.
+   * Set here it is an undo step; the session's is not. A control under a hand
+   * says how far apart two tempos of its one run may be (`runMs`: an encoder's
+   * clicks, a tempo's taps), and the run is the one step. Returns the tempo
+   * the field now has.
    */
   const changeTempo = useCallback(
-    (next: number, from: 'here' | 'session' = 'here'): number => {
+    (next: number, from: 'here' | 'session' = 'here', runMs = 0): number => {
       const before = arrangement.bpm
       const wanted = clampBpm(next)
-      if (wanted === before) return before
+      if (wanted === before) {
+        // Nothing to change, and the run it is part of goes on.
+        if (runMs > 0 && !remotePresses.remotely()) arrangement.setTempo(wanted, from, runMs)
+        return before
+      }
       if (remotePresses.remotely()) {
         // On a remote the tempo is the main station's to set, which moves its clock with it: the change
         // comes back as an edit of the piece.
         remotePresses.send('set_tempo', { bpm: wanted })
         return before
       }
-      carryTempo(before, wanted, () => void arrangement.setTempo(wanted, from), from)
+      carryTempo(before, wanted, () => void arrangement.setTempo(wanted, from, runMs), from)
       return wanted
     },
     [arrangement, carryTempo, remotePresses.remotely, remotePresses.send],
@@ -5284,7 +5290,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     holdTape,
     setZoom: changeZoom,
     setFollow: changeFollow,
-    setTempo: changeTempo,
+    setTempo: (next, runMs) => changeTempo(next, 'here', runMs),
     tempoFollowed: generate.followed,
     setLink: changeLink,
     loadSample: ensureSampleLoaded,

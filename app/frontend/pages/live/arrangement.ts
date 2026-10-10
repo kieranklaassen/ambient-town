@@ -1178,6 +1178,80 @@ function tempoLeftBy(op: Operation): number | null {
   return bpm
 }
 
+/**
+ * What the gesture of a tempo set here begins with, before its number. Such a
+ * step is never part of another gesture's, so it holds the tempo and what
+ * follows from it and nothing else.
+ */
+const TEMPO_GESTURE = 'tempo-'
+
+/**
+ * What a step that only set the tempo is to leave as it found it, once that
+ * step has been taken back or brought back: `was` is the piece before the
+ * replay and `now` the piece after it. The step wrote every stroke of a sound
+ * that keeps time whole (`clipPatch`), and with it how old the stroke was
+ * then: the row it had sunk to, what it had faded by at the back wall, and
+ * that it had not aged away. A stroke is as old as it has grown since,
+ * whatever the step says. And the step gave a length to the sounds that
+ * keep time whose length the document knew when the tempo was set: one
+ * decoded since, or first used since, has the length it has at the tempo
+ * the piece is at now.
+ */
+function keptThroughTempoOps(was: Score, now: Score): Operation[] {
+  const ops: Operation[] = []
+  const by = tempoOf(was) / tempoOf(now)
+  if (by !== 1) {
+    const lengths = new Map(was.sources.map((source) => [source.id, source.durationSec]))
+    for (const source of now.sources) {
+      const sampleId = sampleIdOf(source.id)
+      if (sampleId === null || source.durationSec == null || !keepsTime(sampleId)) continue
+      // The step wrote the others.
+      if (lengths.get(source.id) !== source.durationSec) continue
+      ops.push({
+        type: 'source.update',
+        id: source.id,
+        patch: { durationSec: source.durationSec * by },
+      })
+    }
+  }
+  const clips = new Map<string, Clip>()
+  for (const { track } of brushTracksOf(was)) {
+    for (const clip of track.clips) clips.set(clip.id, clip)
+  }
+  for (const { track } of brushTracksOf(now)) {
+    for (const clip of track.clips) {
+      const earlier = clips.get(clip.id)
+      if (!earlier || earlier === clip) continue
+      const before = paintOf(earlier)
+      const after = paintOf(clip)
+      if (
+        before.row === after.row &&
+        before.gainDb === after.gainDb &&
+        before.gone === after.gone
+      ) {
+        continue
+      }
+      const raw = clip.meta?.paint
+      const paint: JsonObject =
+        typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? { ...raw } : {}
+      paint.row = before.row
+      // As `paintMeta` writes them.
+      if (before.gainDb !== 0) paint.gain = before.gainDb
+      else delete paint.gain
+      if (before.gone) paint.gone = true
+      else delete paint.gone
+      ops.push({
+        type: 'clip.update',
+        track: track.id,
+        id: clip.id,
+        // Silent while it is gone, as `goneOp` leaves it.
+        patch: { ...(before.gone ? { muted: true } : {}), meta: { ...clip.meta, paint } },
+      })
+    }
+  }
+  return ops
+}
+
 /** The gesture depth changes share when no other one is open. */
 const DEPTH_GESTURE = 'depth'
 /** The gesture changes of the vibe's amount share when no other one is open. */
@@ -1285,7 +1359,7 @@ export class Arrangement {
   private madeAgain = false
   // Tempo changes that were no undo step (a Link session's) since this arrangement was put here; see `editMark`.
   private tempoEdits = 0
-  // The run of tempos set here that is going on: an encoder's clicks are one undo step.
+  // The run of tempos set here that is going on: an encoder's clicks, or a tempo's taps, are one undo step.
   private tempoTurn: { gesture: string; atMs: number } | null = null
   private tempoTurns = 0
   /** How the page carries a tempo that an undo or a redo brings back; see `onTempoReplayed`. */
@@ -1802,17 +1876,28 @@ export class Arrangement {
    * played at the tempo of the piece, so it and its strokes are as many beats
    * long as they were, and the page renders it again there (use-generate.ts).
    *
-   * Set here it is an undo step, and tempos that follow one another with no
-   * more than `CONTROL_TURN_MS` between two of them are the one step: an
-   * encoder turned from 120 to 96 is taken back in one go. In an open gesture
-   * it is part of that gesture's step. From a Link `session` it is no step at
-   * all (see the top of this file). Returns the tempo the field now has.
+   * Set here it is an undo step of its own, sealed on both sides: two tempos
+   * typed in Find are two steps. A control under a hand says how far apart
+   * two tempos of its one run may be (`runMs`: an encoder's clicks, a tempo's
+   * taps), and that run is the one step, so an encoder turned from 120 to 96
+   * is taken back in one go. Under an open gesture it is still a step of its
+   * own, and what the gesture goes on to do is another after it: an Escape
+   * that takes back what was typed does not take a tempo with it. From a Link
+   * `session` it is no step at all (see the top of this file). Returns the
+   * tempo the field now has.
    */
-  setTempo(bpm: number, by: TempoFrom = 'here', nowMs: number = Date.now()): number {
+  setTempo(bpm: number, by: TempoFrom = 'here', runMs = 0, nowMs: number = Date.now()): number {
     const score = this.document.score
     const from = tempoOf(score)
     const next = clampBpm(bpm)
-    if (next === from) return from
+    const run = by === 'here' && runMs > 0
+    const turn = run ? this.tempoTurn : null
+    const goesOn = turn !== null && nowMs - turn.atMs <= runMs
+    if (next === from) {
+      // A click or a tap that leaves the figure where it is: its run goes on all the same.
+      if (goesOn) turn.atMs = nowMs
+      return from
+    }
     const beat = beatSecAt(next)
     const stretch = from / next
     const moved = settledStrokes(score).map((stroke) => ({
@@ -1858,20 +1943,22 @@ export class Arrangement {
       return next
     }
     const op: Operation = { type: 'batch', ops, label }
-    if (this.gesture) {
-      this.document.apply(op, { gesture: this.gesture, label, atMs: nowMs })
-      return next
-    }
-    const turn = this.tempoTurn
-    if (!turn || nowMs - turn.atMs > CONTROL_TURN_MS) {
-      this.tempoTurns += 1
-      this.tempoTurn = { gesture: `tempo-${this.tempoTurns}`, atMs: nowMs }
-      // Sealed in front: the run does not join whatever came before it.
-      this.document.endGesture()
-    } else {
+    // Under a name of its own, never the open gesture's: the history joins what shares a name, so
+    // the tempo is a step by itself and what the gesture does next is another one after it.
+    let gesture: string
+    if (goesOn) {
       turn.atMs = nowMs
+      gesture = turn.gesture
+    } else {
+      this.tempoTurns += 1
+      gesture = `${TEMPO_GESTURE}${this.tempoTurns}`
+      this.tempoTurn = run ? { gesture, atMs: nowMs } : null
+      // Sealed in front: it does not join whatever came before it.
+      this.document.endGesture()
     }
-    this.document.apply(op, { gesture: this.tempoTurn!.gesture, label, atMs: nowMs })
+    this.document.apply(op, { gesture, label, atMs: nowMs })
+    // And behind, where it is no part of a run: the next tempo is another step.
+    if (!run) this.document.endGesture()
     return next
   }
 
@@ -2171,10 +2258,10 @@ export class Arrangement {
     this.tempoTurn = null
     const before = this.strokes
     try {
-      const { done: undone, retimed } = this.replayAtItsTempo('undo')
+      const { done: undone, tempoOnly } = this.replayAtItsTempo('undo')
       // What an undo puts back was just handled: it sits the next pass of age out.
       // A tempo taken back moves every stroke and handles none, as setting it did.
-      if (undone && !retimed) this.touch(before, this.strokes)
+      if (undone && !tempoOnly) this.touch(before, this.strokes)
       return undone
     } finally {
       // The pointer is still down: what it goes on to do is one step again, not one for each move.
@@ -2188,21 +2275,28 @@ export class Arrangement {
    * tempo was set here: the field takes the tempo before the document says it
    * changed, as in `setTempo`, and the page carries the change through what
    * plays (`onTempoReplayed`), with the step and what settles after it as the
-   * one change. `retimed` says the tempo moved.
+   * one change. `tempoOnly` says the step was a tempo set here and nothing
+   * else: what it wrote besides the tempo is how old the strokes were when it
+   * was set and how long the sounds were that the document knew then, and the
+   * piece keeps what it has learned of both since (`keptThroughTempoOps`).
    */
-  private replayAtItsTempo(kind: 'undo' | 'redo'): { done: boolean; retimed: boolean } {
+  private replayAtItsTempo(kind: 'undo' | 'redo'): { done: boolean; tempoOnly: boolean } {
     const { history } = this.document
     const step = kind === 'undo' ? history.peekUndo() : history.peekRedo()
     const from = this.bpm
     const to = (step && tempoLeftBy(kind === 'undo' ? step.inverse : step.op)) ?? from
+    const tempoOnly = step?.gesture?.startsWith(TEMPO_GESTURE) === true
     let done = false
     const take = () => {
+      const was = this.document.score
       done = this.replay(kind)
-      if (done) this.settle()
+      if (!done) return
+      if (tempoOnly) this.amend(keptThroughTempoOps(was, this.document.score), 'Kept through a tempo')
+      this.settle()
     }
     if (to === from) {
       take()
-      return { done, retimed: false }
+      return { done, tempoOnly }
     }
     const change = () => {
       setFieldTempo(to)
@@ -2215,7 +2309,7 @@ export class Arrangement {
     }
     if (this.tempoCarrier) this.tempoCarrier(from, to, change)
     else change()
-    return { done, retimed: this.bpm !== from }
+    return { done, tempoOnly }
   }
 
   /**
@@ -2261,8 +2355,8 @@ export class Arrangement {
     this.tempoTurn = null
     const before = this.strokes
     try {
-      const { done: redone, retimed } = this.replayAtItsTempo('redo')
-      if (redone && !retimed) this.touch(before, this.strokes)
+      const { done: redone, tempoOnly } = this.replayAtItsTempo('redo')
+      if (redone && !tempoOnly) this.touch(before, this.strokes)
       return redone
     } finally {
       this.resumeGesture(held)
