@@ -4310,6 +4310,36 @@ describe('a stroke that takes chords in turn', () => {
     expect(new Arrangement(parseScore(saved)).strokes[0].chords).toEqual({ steps: [0, 3], every: 64 })
   })
 
+  it('of a sound that keeps time keeps its chords across a tempo change, and the audio of each chord is as long as the sound is there', () => {
+    const pulse = FACTORY_SAMPLES.find((each) => each.sound.bpm !== undefined && !each.sound.kit && chordMoves(each.sound).length >= 2)!
+    const [up, down] = chordMoves(pulse.sound)
+    const LENGTH = pulse.sound.durationSec
+    const turns = { steps: [0, up, down], every: 2 }
+    const arrangement = new Arrangement()
+    arrangement.ensureSound({ sampleId: pulse.id, name: pulse.name, url: pulse.url })
+    // Twice round the pulse, from the top of the piece.
+    arrangement.commit(
+      [stroke({ sampleId: pulse.id, name: pulse.name, url: pulse.url, id: 'p', startSec: 0, sourceDurationSec: LENGTH, offsetSec: 0, durationSec: 2 * LENGTH, chords: turns })],
+      'Paint',
+    )
+    const ids = [String(pulse.id), String(variantOnChord(pulse.id, undefined, up)), String(variantOnChord(pulse.id, undefined, down))]
+    const lengths = () => ids.map((id) => arrangement.score.sources.find((source) => source.id === id)?.durationSec)
+    const clipOf = () => track(arrangement.score, pulse.id).clips[0]
+    expect(lengths()).toEqual([LENGTH, LENGTH, LENGTH])
+    expect(clipOf().turns).toEqual({ sourceIds: ids, every: 2 })
+    const saved = arrangement.serialize()
+
+    arrangement.setTempo(60)
+    // The same chords in the same turns, twice round a sound that is twice as long, and every chord's audio with it.
+    expect(clipOf().turns).toEqual({ sourceIds: ids, every: 2 })
+    expect(clipOf()).toMatchObject({ durationSec: 4 * LENGTH, loop: true, loopEndSec: 2 * LENGTH, meta: { paint: { bpm: 60, chords: turns } } })
+    expect(lengths()).toEqual([2 * LENGTH, 2 * LENGTH, 2 * LENGTH])
+    expect(arrangement.strokes[0]).toMatchObject({ chords: turns, durationSec: 4 * LENGTH, sourceDurationSec: 2 * LENGTH })
+
+    arrangement.setTempo(120)
+    expect(arrangement.serialize()).toBe(saved)
+  })
+
   it('leaves a piece with none exactly as it was saved before there were chords', () => {
     const arrangement = painted([laid({ id: 'a' }), laid({ id: 'b', startSec: 8 })])
     const saved = arrangement.serialize()

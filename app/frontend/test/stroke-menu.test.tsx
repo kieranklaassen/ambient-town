@@ -49,7 +49,7 @@ const CHOICES = chordChoices(pad.id)
 /** Three chords the sound can be put on that are not its own, lowest first. */
 const [LOW, MID, HIGH] = CHOICES.filter((step) => step !== 0)
 /** A sound of the library that is made of another sound's audio: it has no chord to move. */
-const cloud = FACTORY_SAMPLES.find((sample) => chordChoices(sample.id).length === 0)!
+const cloud = FACTORY_SAMPLES.find((sample) => sample.sound.source !== undefined && chordChoices(sample.id).length === 0)!
 
 /** The name of a chord of the sound in a piece left in its own key. */
 const named = (step: number, shift = 0, sample: FactorySample = pad) => chordNameOf(sample.id, step, shift)!
@@ -896,6 +896,19 @@ describe('StrokeMenu, a stroke whose sound has no chords', () => {
       '"Far bell" is still arriving: its chords can be changed once it is here.',
     )
     expect(offered()).toEqual([])
+  })
+
+  it('says of a loop played on a kit that its keys are drums, and offers no chord', () => {
+    const beat = FACTORY_SAMPLES.find((sample) => sample.sound.kit)!
+    setup({ of: stroke({}, beat) })
+    expect(screen.getByTestId('stroke-menu-chords-held').textContent).toBe(
+      `"${beat.name}" is played on a kit: its keys are drums, so it has no chord to change.`,
+    )
+    expect(offered()).toEqual([])
+    expect(cells('turn')).toEqual([])
+    expect(has('chords-random')).toBe(false)
+    expect(aside()).toBeNull()
+    expect(undescribedControls(document.body)).toEqual([])
   })
 })
 

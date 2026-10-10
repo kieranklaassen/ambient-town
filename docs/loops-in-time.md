@@ -31,6 +31,11 @@ long and are exactly what the bank ships.
 - The two kits, **Drum Kit** and **Glitch Kit**, have a drum or a fault on
   every key and not a note. **Scale** leaves them alone: its info text says
   so while one is the instrument, and every key plays its own drum.
+- **Chords** on a stroke (`docs/stroke-chords.md`): a pulse on a pitched
+  instrument takes chords in turn like any sound of notes, and the audio of
+  each chord follows the tempo with the stroke. A loop played on a kit has
+  no chord under it: the stroke's right-click menu says so in place of the
+  chords, and so does the agent.
 
 ## How it is done
 
