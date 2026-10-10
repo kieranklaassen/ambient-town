@@ -63,6 +63,7 @@ import {
 import { DEFAULT_REVERB_SETTINGS } from '@/pages/live/reverb-controls'
 import { TOOL_BAR_DB } from '@/pages/live/strip-tool-cells'
 import { useChords } from '@/pages/live/use-chords'
+import { UPRIGHT_PLATE_ROWS } from '@/pages/live/upright-plates'
 import { SwitchedOffContext } from '@/pages/live/use-station-notes'
 import {
   DEFAULT_DEVICE_ROWS,
@@ -465,7 +466,8 @@ const chainOrder = () =>
 
 describe('knobRows', () => {
   it('gives a knob three cells of height under the one-row title bar', () => {
-    expect(knobRows(DEFAULT_DEVICE_ROWS)).toBe(2)
+    expect(knobRows(DEFAULT_DEVICE_ROWS)).toBe(4)
+    expect(knobRows(7)).toBe(2)
     expect(knobRows(MIN_DEVICE_ROWS)).toBe(1)
     expect(knobRows(6)).toBe(1)
     expect(knobRows(10)).toBe(3)
@@ -998,17 +1000,21 @@ describe('DeviceStrip before audio starts', () => {
   })
 
   it('shows the legend of the two arrows once the strip leaves room for it', () => {
-    // At its default height the column is full: the way back, the name, the strip.
-    const { rerender } = render(<Strip rows={DEFAULT_DEVICE_ROWS} />)
+    // In a bar of seven rows the column is full: the way back, the name, the strip.
+    const { rerender } = render(<Strip rows={7} />)
     expect(screen.queryByTestId('flow-legend')).toBeNull()
     rerender(<Strip rows={MIN_DEVICE_ROWS} />)
     expect(screen.queryByTestId('flow-legend')).toBeNull()
     // One row more and it lies on it, the two arrows side by side.
-    rerender(<Strip rows={DEFAULT_DEVICE_ROWS + 1} />)
+    rerender(<Strip rows={8} />)
     expect(screen.getByTestId('flow-legend').textContent).toBe('notesaudio')
     expect(screen.getByTestId('flow-legend').getAttribute('data-inline')).toBe('true')
-    // With two rows free it is one arrow under the other.
-    rerender(<Strip rows={DEFAULT_DEVICE_ROWS + 2} />)
+    // With two rows free it is one arrow under the other,
+    rerender(<Strip rows={9} />)
+    expect(screen.getByTestId('flow-legend').getAttribute('data-inline')).toBeNull()
+    // and so it is at the bar's default height, which leaves it eight.
+    rerender(<Strip rows={DEFAULT_DEVICE_ROWS} />)
+    expect(screen.getByTestId('flow-legend').textContent).toBe('notesaudio')
     expect(screen.getByTestId('flow-legend').getAttribute('data-inline')).toBeNull()
     // The Plug-ins list has no strip, so the legend has the room at any height.
     rerender(<Strip rows={DEFAULT_DEVICE_ROWS} plugins={hostProps().plugins} />)
@@ -1660,6 +1666,43 @@ describe('DeviceStrip with audio', () => {
       expect(undescribedControls(document.body)).toEqual([])
     },
   )
+
+  it('says on the chain that its effects stand upright where the bar has fifteen rows for them', () => {
+    // The default height is the one an upright plate takes.
+    expect(DEFAULT_DEVICE_ROWS).toBe(UPRIGHT_PLATE_ROWS)
+    const { rerender } = render(<Strip />)
+    const upright = () => screen.getByTestId('device-chain').hasAttribute('data-upright')
+    expect(upright()).toBe(true)
+    rerender(<Strip rows={DEFAULT_DEVICE_ROWS + 3} />)
+    expect(upright()).toBe(true)
+    // A bar dragged a row lower, and any lower one, lays them flat.
+    rerender(<Strip rows={DEFAULT_DEVICE_ROWS - 1} />)
+    expect(upright()).toBe(false)
+    rerender(<Strip rows={MIN_DEVICE_ROWS} />)
+    expect(upright()).toBe(false)
+    // Across a narrow shell the side takes the first row: the chain under it needs its fifteen.
+    rerender(<Strip rows={DEFAULT_DEVICE_ROWS} narrow />)
+    expect(upright()).toBe(false)
+    rerender(<Strip rows={DEFAULT_DEVICE_ROWS + 1} narrow />)
+    expect(upright()).toBe(true)
+  })
+
+  it('draws an effect upright at the bar’s default height, and flat in a lower bar', async () => {
+    const { ctx, live } = await buildEngine()
+    registerFake(live, ctx, 'repeat', 'Repeat', 'delay')
+    const { rerender } = render(<Strip live={live} />)
+    await addEffect('instrument', 'Repeat')
+    await waitFor(() => expect(live.synth.strip.inserts.map((d) => d.id)).toEqual(['repeat']))
+    const plates = () => [...screen.getByTestId('instrument-chain').querySelectorAll('.lm-plate')]
+    expect(plates()).toHaveLength(1)
+    expect(plates()[0].classList.contains('lm-plate--upright')).toBe(true)
+    // The same effect in a bar of fourteen rows lies flat, and stands again when the bar is dragged back up.
+    rerender(<Strip live={live} rows={DEFAULT_DEVICE_ROWS - 1} />)
+    expect(plates()).toHaveLength(1)
+    expect(plates()[0].classList.contains('lm-plate--upright')).toBe(false)
+    rerender(<Strip live={live} rows={DEFAULT_DEVICE_ROWS} />)
+    expect(plates()[0].classList.contains('lm-plate--upright')).toBe(true)
+  })
 
   it('says of an effect’s knob what the library says of its parameter', async () => {
     const { ctx, live } = await buildEngine()
@@ -3660,7 +3703,10 @@ describe('The mix', () => {
       'A name picks the sound on the field.',
       'Chain, at the foot, opens its chain.',
     ])
-    rerender(<Strip live={live} view="mix" rows={DEFAULT_DEVICE_ROWS} mix={{ channels }} />)
+    // The hints want eight rows under the bar's title: a bar dragged down to eight has the counts alone.
+    rerender(<Strip live={live} view="mix" rows={9} mix={{ channels }} />)
+    expect(screen.getByTestId('mix-hints').querySelectorAll('p')).toHaveLength(3)
+    rerender(<Strip live={live} view="mix" rows={8} mix={{ channels }} />)
     expect(screen.queryByTestId('mix-hints')).toBeNull()
     expect(screen.getByTestId('mix-sounds').textContent).toBe('2')
   })

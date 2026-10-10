@@ -6640,6 +6640,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             onOpenChange={setBarOpen}
             // By the bar's own width, not the shell's: the info view beside it takes from it.
             narrow={barIsNarrow(layout)}
+            // A bar taller than ten rows has larger pads, and more of them (`perform-size.ts`).
+            rows={layout.deviceRows}
+            cols={layout.colCount - layout.infoCols}
             rig={perform.rig}
             sounds={perform.sounds}
             onSetChange={perform.change}

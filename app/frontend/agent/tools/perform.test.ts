@@ -122,7 +122,7 @@ describe('get_perform', () => {
     await call(host, 'set_layout', { barOpen: false })
     const view = await call(host, 'set_layout', { stripView: 'perform' })
     // As the Perform cell does: the deck, at its own height, in a bar that is open.
-    expect(view).toMatchObject({ stripView: 'perform', barOpen: true, deviceRows: 10 })
+    expect(view).toMatchObject({ stripView: 'perform', barOpen: true, deviceRows: 20 })
     expect(host.page.stripView).toBe('perform')
     const shown = await call(host, 'get_perform')
     expect(shown.shown).toBe(true)

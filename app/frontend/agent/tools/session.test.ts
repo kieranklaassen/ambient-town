@@ -115,7 +115,7 @@ describe('get_state', () => {
       fullScreen: false,
       shortcutsOpen: false,
       browserCols: 12,
-      deviceRows: 7,
+      deviceRows: 15,
     })
   })
 
@@ -370,7 +370,7 @@ describe('set_layout', () => {
 
   it('sizes one pane and leaves the other as it was', async () => {
     const host = createTestHost()
-    expect(await call(host, 'set_layout', { browserCols: 20 })).toMatchObject({ browserCols: 20, deviceRows: 7 })
+    expect(await call(host, 'set_layout', { browserCols: 20 })).toMatchObject({ browserCols: 20, deviceRows: 15 })
     expect(await call(host, 'set_layout', { deviceRows: 10 })).toMatchObject({ browserCols: 20, deviceRows: 10 })
     expect(host.page.panes).toEqual({ browserCols: 20, deviceRows: 10 })
   })
@@ -399,7 +399,7 @@ describe('set_layout', () => {
     ]) {
       expect(await refusal(host, 'set_layout', args)).toContain('do not fit set_layout')
     }
-    expect(host.page.panes).toEqual({ browserCols: 12, deviceRows: 7 })
+    expect(host.page.panes).toEqual({ browserCols: 12, deviceRows: 15 })
   })
 
   it('refuses a list or a tab the browser does not have', async () => {
@@ -460,9 +460,9 @@ describe('set_layout', () => {
   it('keeps a height for each view of the bottom bar', async () => {
     const host = createTestHost()
     // The mix opens taller than the chain: its faders want the room.
-    expect(await call(host, 'set_layout', { stripView: 'mix' })).toMatchObject({ stripView: 'mix', deviceRows: 13 })
+    expect(await call(host, 'set_layout', { stripView: 'mix' })).toMatchObject({ stripView: 'mix', deviceRows: 18 })
     expect(await call(host, 'set_layout', { deviceRows: 16 })).toMatchObject({ stripView: 'mix', deviceRows: 16 })
-    expect(await call(host, 'set_layout', { stripView: 'chain' })).toMatchObject({ stripView: 'chain', deviceRows: 7 })
+    expect(await call(host, 'set_layout', { stripView: 'chain' })).toMatchObject({ stripView: 'chain', deviceRows: 15 })
     // A height given with a view is that view's.
     expect(await call(host, 'set_layout', { stripView: 'chain', deviceRows: 9 })).toMatchObject({ deviceRows: 9 })
     expect(await call(host, 'set_layout', { stripView: 'mix' })).toMatchObject({ stripView: 'mix', deviceRows: 16 })
@@ -538,7 +538,7 @@ describe('set_layout', () => {
       fullScreen: false,
       shortcutsOpen: true,
       browserCols: 18,
-      deviceRows: 13,
+      deviceRows: 18,
     })
   })
 
@@ -585,7 +585,7 @@ describe('set_layout', () => {
     expect(await call(host, 'set_layout', { barOpen: false })).toMatchObject({ browserShown: false, barOpen: false })
     expect(host.page.barOpen).toBe(false)
     // Their sizes are kept for when they come back.
-    expect(host.page.panes).toEqual({ browserCols: 12, deviceRows: 7 })
+    expect(host.page.panes).toEqual({ browserCols: 12, deviceRows: 15 })
     expect(await call(host, 'set_layout', { stripView: 'mix' })).toMatchObject({ browserShown: false, barOpen: false })
     expect(await call(host, 'set_layout', { browserShown: true, barOpen: true })).toMatchObject({
       browserShown: true,
@@ -639,7 +639,7 @@ describe('set_layout', () => {
       agentOpen: false,
     })
     // Only the pane that was named: the browser and the bottom bar keep their sizes.
-    expect(host.page.panes).toEqual({ browserCols: 12, deviceRows: 7 })
+    expect(host.page.panes).toEqual({ browserCols: 12, deviceRows: 15 })
     host.page.agentOpen = true
     expect((await call(host, 'set_layout', { agentCols: 12 })).agentOpen).toBe(true)
 
