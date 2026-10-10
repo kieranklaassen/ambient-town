@@ -15,7 +15,7 @@ import {
 } from '@kieranklaassen/live-mix'
 import { STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
 
-import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
+import { FACTORY_SAMPLES, isBassSound } from '@/audio/factory-sounds'
 import { LIVE_CONTROLS, liveControlsOf } from '@/audio/live-controls'
 import { HELD_NOTICE, type LiveEngine } from '@/audio/live-engine'
 import { STRIP_TOOLS } from '@/audio/strip-tools'
@@ -833,6 +833,18 @@ describe('set_strip_tools', () => {
     expect(chain.effects.map((effect: Result) => effect.deviceId)).toEqual(['ambient-eq', 'ambient-comp'])
     await ok(host, 'update_effect', { channel: 'sound', soundId: pad.id, index: 0, params: { clear: 0.8 } })
     expect(findStripHost(engine.arbiter.score, `brush-${pad.id}`)!.strip.inserts.at(-2)!.params.clear).toBe(0.8)
+  })
+
+  it('starts the EQ of a bass line from Drone, whatever kind it is listed as', async () => {
+    const { host, tools } = await audioHost()
+    const line = FACTORY_SAMPLES.find((sample) => isBassSound(sample.id) && sample.sound.kind === 'melodic')!
+    await ok(host, 'add_strokes', { strokes: [{ soundId: line.id, startSec: 0 }] })
+    expect(await ok(host, 'set_strip_tools', { channel: 'sound', soundId: line.id, eq: true })).toMatchObject({
+      tools: { eq: 'on' },
+      startsFrom: { eq: 'Drone' },
+    })
+    const drone = patchDeviceParams(descriptor('ambient-eq'), { deviceId: 'ambient-eq', preset: 'Drone' })
+    expect(tools.eq.at(-1)!.device.getParam('lowCut')).toBe(drone.lowCut)
   })
 
   it('bypasses with false and keeps the tool, and get_mix shows where each strip\'s tools stand', async () => {

@@ -161,6 +161,30 @@ describe('setStripTool on a painted sound', () => {
     expect(device.getParam('lowCut')).toBe(scored.params.lowCut)
   })
 
+  it('starts a bass line\'s EQ from Drone though its kind is melodic: which sound it is reaches the settings', async () => {
+    const line = FACTORY_SAMPLES.find((sample) => isBassSound(sample.id) && sample.sound.kind === 'melodic')!
+    const bell = FACTORY_SAMPLES.find((sample) => !isBassSound(sample.id) && sample.sound.kind === 'melodic')!
+    const made = await audio()
+    const { engine } = made
+    const written = async (sample: FactorySample, tools: 'one' | 'several') => {
+      made.host.ensureSound(sample.id, sample.name, sample.url)
+      await engine.whenRendered()
+      const asked = { channel: 'sound' as const, sampleId: sample.id, kind: sample.sound.kind }
+      expect(
+        tools === 'one'
+          ? await setStripTool(engine, { ...asked, tool: 'eq', on: true })
+          : await setStripTools(engine, { ...asked, tools: { eq: true, comp: true } }),
+      ).toBe('changed')
+      return findStripHost(engine.arbiter.score, brushTrackName(sample.id))!.strip.inserts.find(
+        (device) => device.deviceId === 'ambient-eq',
+      )!.params
+    }
+    const preset = (name: string) => patchDeviceParams(descriptor('ambient-eq'), { deviceId: 'ambient-eq', preset: name })
+    expect(await written(line, 'one')).toEqual(preset('Drone'))
+    expect(await written(bell, 'several')).toEqual(preset('Layer'))
+    expect(preset('Drone').lowCut).toBeLessThan(preset('Layer').lowCut)
+  })
+
   it('is one undo step, in the name of whoever switched it', async () => {
     const made = await audio()
     await withTrack(made)
