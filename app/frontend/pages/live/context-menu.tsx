@@ -22,7 +22,9 @@
 // since what it hangs over may clip it, and is kept whole inside the window.
 // A press outside it, Escape, another right-click, a resize or the window
 // losing the focus shuts it. Arrow keys walk its controls, Home and End go
-// to its ends.
+// to its ends. While the menu has the keyboard the page's own keys wait:
+// Space, Delete or a letter does nothing to what is behind it. Undo and redo
+// alone go on to the page.
 
 import {
   createContext,
@@ -168,7 +170,8 @@ export default function ContextMenu({ at, label, onClose, children, testId = 'co
     const step = event.key === 'ArrowDown' || event.key === 'ArrowRight' ? 1 : event.key === 'ArrowUp' || event.key === 'ArrowLeft' ? -1 : 0
     const end = event.key === 'Home' ? 'first' : event.key === 'End' ? 'last' : null
     if (step === 0 && end === null) {
-      // The page's keys are not for the menu's controls: only undo and redo go on to it.
+      // A key pressed in the menu is the menu's: the page's shortcuts do not hear it, so Space presses the control
+      // it is on and plays nothing. Only undo and redo go on to the page.
       const history = (event.metaKey || event.ctrlKey) && !event.altKey && ['z', 'y'].includes(event.key.toLowerCase())
       if (!history) event.stopPropagation()
       return

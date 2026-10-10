@@ -3162,14 +3162,14 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       setChordAsksEnded((counts) => new Map([...counts, ...ended.map((id) => [id, (counts.get(id) ?? 0) + 1] as const)]))
     }
     if (taking.size === 0 && given.length > 0 && rendered.every((stroke) => stroke !== null)) return
-    sayInPassing(
+    // A stroke that changed while the audio was made (an undo, another hand) stays as it now is, and nothing is said of it.
+    const said =
       took.length === 1
         ? `"${took[0].name}": ${chordsLine(took[0], keyShift)}.`
         : took.length > 1
           ? `${took.length} strokes were given their chords.`
-          : (refused[0]?.why ?? 'The audio of these chords could not be made.'),
-      'chords',
-    )
+          : (refused[0]?.why ?? (rendered.some((stroke) => stroke === null) ? 'The audio of these chords could not be made.' : null))
+    if (said) sayInPassing(said, 'chords')
   }
 
   // How many times Random was pressed for a stroke: each press draws other chords, the same ones for the same piece.

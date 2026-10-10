@@ -353,6 +353,63 @@ describe('ContextMenu, the keyboard', () => {
     }
   })
 
+  it('keeps the keys pressed in it from the page\'s shortcuts: Space, Delete and letters do nothing behind it', () => {
+    const heard = vi.fn()
+    window.addEventListener('keydown', heard)
+    try {
+      const { calls } = setup()
+      expect(document.activeElement).toBe(menu())
+      for (const name of [' ', 'Delete', 'Backspace', 'r', '0', 'v', 'Enter', 'F9', '?']) key(name)
+      key('ArrowDown')
+      expect(focused()).toBe('item-again')
+      // From a row or a cell as well: Space there is the control's own press.
+      for (const name of [' ', 'Delete', 'r']) key(name)
+      fireEvent.keyDown(document.activeElement!, { key: 'k', metaKey: true })
+      expect(heard).not.toHaveBeenCalled()
+      // None of them shut the menu or picked anything.
+      expect(calls.log).toEqual([])
+      expect(isOpen()).toBe(true)
+    } finally {
+      window.removeEventListener('keydown', heard)
+    }
+  })
+
+  it('lets undo and redo through to the page, by either platform\'s keys', () => {
+    const heard = vi.fn((event: KeyboardEvent) => `${event.metaKey ? 'Meta+' : ''}${event.ctrlKey ? 'Ctrl+' : ''}${event.shiftKey ? 'Shift+' : ''}${event.key}`)
+    window.addEventListener('keydown', heard)
+    try {
+      setup()
+      const at = () => document.activeElement!
+      fireEvent.keyDown(at(), { key: 'z', metaKey: true })
+      fireEvent.keyDown(at(), { key: 'Z', metaKey: true, shiftKey: true })
+      fireEvent.keyDown(at(), { key: 'z', ctrlKey: true })
+      fireEvent.keyDown(at(), { key: 'y', ctrlKey: true })
+      expect(heard.mock.results.map((each) => each.value)).toEqual(['Meta+z', 'Meta+Shift+Z', 'Ctrl+z', 'Ctrl+y'])
+      // A bare z, and the key with Alt held, are not undo.
+      fireEvent.keyDown(at(), { key: 'z' })
+      fireEvent.keyDown(at(), { key: 'z', metaKey: true, altKey: true })
+      expect(heard).toHaveBeenCalledTimes(4)
+      expect(isOpen()).toBe(true)
+    } finally {
+      window.removeEventListener('keydown', heard)
+    }
+  })
+
+  it('leaves the page its keys while the keyboard is somewhere else in the page', () => {
+    const heard = vi.fn()
+    window.addEventListener('keydown', heard)
+    try {
+      setup()
+      screen.getByTestId('opener').focus()
+      key(' ')
+      key('r')
+      expect(heard).toHaveBeenCalledTimes(2)
+      expect(isOpen()).toBe(true)
+    } finally {
+      window.removeEventListener('keydown', heard)
+    }
+  })
+
   it('is shut by Escape from a row or a cell as well', () => {
     const { calls } = setup()
     key('End')

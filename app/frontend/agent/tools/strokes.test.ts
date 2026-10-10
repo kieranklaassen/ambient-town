@@ -2362,6 +2362,61 @@ describe('strokes that take chords in turn', () => {
     expect(stored(host, id).variant).toBe(again)
   })
 
+  it('set_stroke_chords leaves a stroke whose chords changed while the audio was rendered: an undo meanwhile is not written back', async () => {
+    const { host, id } = await one()
+    await set(host, id, { steps: [0, 3], every: 2 })
+    host.attach({ sample: () => undefined } as unknown as LiveEngine)
+    let rendered = () => {}
+    const rendering = new Promise<void>((resolve) => {
+      rendered = resolve
+    })
+    host.loadSample = async () => {
+      await rendering
+      return null
+    }
+    const setting = runTool(host, 'set_stroke_chords', { strokeIds: [id], steps: [0, 3, 2], every: 2 }, 'script')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    // Meanwhile the person undoes the chords the stroke had: it is on its own chord again.
+    host.arrangement.undo()
+    expect(stored(host, id).chords).toBeUndefined()
+    const steps = host.arrangement.undoSteps.length
+    rendered()
+    const outcome = await setting
+    if (!outcome.ok) throw new Error(outcome.error)
+    const result = outcome.result as Row
+    expect(result.strokes).toEqual([])
+    expect(result.unchanged).toEqual([
+      { strokeId: id, name: stored(host, id).name, why: 'It was changed or taken off the field while the audio of its chords was rendered.' },
+    ])
+    // The undo stands: nothing was written over it, and no step was added.
+    expect(stored(host, id).chords).toBeUndefined()
+    expect(host.arrangement.undoSteps.length).toBe(steps)
+  })
+
+  it('set_stroke_chords still gives a stroke its chords when only another stroke changed meanwhile', async () => {
+    const { host, id, pad } = await one()
+    const [other] = await paint(host, [{ soundId: pad.soundId, startSec: 8, durationSec: 4 }])
+    host.attach({ sample: () => undefined } as unknown as LiveEngine)
+    let rendered = () => {}
+    const rendering = new Promise<void>((resolve) => {
+      rendered = resolve
+    })
+    host.loadSample = async () => {
+      await rendering
+      return null
+    }
+    const setting = runTool(host, 'set_stroke_chords', { strokeIds: [id], steps: [0, 3], every: 2 }, 'script')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    host.arrangement.commit(
+      host.arrangement.strokes.filter((each) => each.id !== (other.strokeId as string)),
+      'Delete stroke',
+    )
+    rendered()
+    const outcome = await setting
+    if (!outcome.ok) throw new Error(outcome.error)
+    expect(stored(host, id).chords).toEqual({ steps: [0, 3], every: 2 })
+  })
+
   it('vary_strokes leaves a stroke that was given other chords while its variant was rendered: the variant on those was never made', async () => {
     const { host, id } = await one()
     await set(host, id, { steps: [0, 3], every: 2 })
