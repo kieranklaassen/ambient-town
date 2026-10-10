@@ -2717,9 +2717,10 @@
     color: var(--lm-bg);
   }
 
-  /* Where the effects stand upright the end of the chain is an empty place on the board, as wide as seven cells: a large plus in a dashed frame, and the words under it. */
+  /* Where the effects stand upright the end of the chain is an empty place on the board, as wide as seven cells: a large plus in a dashed frame, and the words under it. It gives way to five cells before the chain scrolls, so a chain a cell or two over the room still fits. */
   .al-chain[data-upright] .al-add {
-    flex-basis: 140px;
+    flex: 0 1 140px;
+    min-inline-size: 100px;
     inline-size: 140px;
     padding: 8px;
     border-inline-end: 0;
