@@ -132,20 +132,24 @@ describe('a session saved with a made instrument', () => {
     expect(made.snapshot.instruments).toEqual([{ ...FELT, name: 'Felt, renamed here' }])
   })
 
-  it('takes the edits of a copy that was edited later, and keeps the name and the take it has here', () => {
+  it('never takes a piece\'s edits over an instrument that is already here, however late the piece says they were made', () => {
     const made = new MadeLibrary(storage())
-    made.saveInstrument({ ...FELT, name: 'Felt, renamed here', take: takeSampleId(30) })
+    const here: MadeInstrument = { ...FELT, name: 'Felt, renamed here', take: takeSampleId(30), sounds: [FELT.sounds[0]!, { ...FELT.sounds[1]!, edit: { fadeIn: 480 } }], editedAt: 1790000001000 }
+    made.saveInstrument(here)
+    // A piece from elsewhere, shared or sent as a file, with the same instrument edited otherwise and stamped later.
+    const theirs: MadeInstrument = { ...FELT, sounds: [{ ...FELT.sounds[0]!, edit: { start: 4800, fadeOut: 2400, gainDb: 12 } }, FELT.sounds[1]!], editedAt: 9990000000000 }
+    adoptMadeInstruments([theirs], made, new Map([[FELT.take, takeSampleId(31)]]))
+    expect(made.snapshot.instruments).toEqual([here])
+    // Nor does one with every sound put back take the edits made here away.
+    adoptMadeInstruments([{ ...FELT, editedAt: 9990000000001 }], made)
+    expect(made.snapshot.instruments).toEqual([here])
+  })
+
+  it('adds an instrument that is not here with its edits, as the piece carries it', () => {
+    const made = new MadeLibrary(storage())
     const edited: MadeInstrument = { ...FELT, sounds: [{ ...FELT.sounds[0]!, edit: { start: 4800, fadeOut: 2400 } }, FELT.sounds[1]!], editedAt: 1790000005000 }
     adoptMadeInstruments([edited], made, new Map([[FELT.take, takeSampleId(31)]]))
-    expect(made.snapshot.instruments).toEqual([{ ...edited, name: 'Felt, renamed here', take: takeSampleId(30) }])
-    // The same copy again, and one edited earlier, change nothing: the later edit is the instrument.
-    const earlier: MadeInstrument = { ...FELT, sounds: [FELT.sounds[0]!, { ...FELT.sounds[1]!, edit: { fadeIn: 480 } }], editedAt: 1790000001000 }
-    adoptMadeInstruments([edited, earlier, FELT], made)
-    expect(made.instrument(FELT.id)?.sounds).toEqual(edited.sounds)
-    // A later copy with a sound put back takes the edit away here too.
-    adoptMadeInstruments([{ ...FELT, editedAt: 1790000009000 }], made)
-    expect(made.instrument(FELT.id)?.sounds).toEqual(FELT.sounds)
-    expect(made.instrument(FELT.id)?.editedAt).toBe(1790000009000)
+    expect(made.snapshot.instruments).toEqual([{ ...edited, take: takeSampleId(31) }])
   })
 
   it('carries an edited instrument as it is edited, and one never edited byte for byte as before', () => {

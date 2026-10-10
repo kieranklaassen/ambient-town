@@ -101,8 +101,9 @@ export interface MadeInstrument {
   createdAt: number
   /**
    * When a sound of it was last edited, in milliseconds since the epoch; left
-   * out for one that never was. Of two copies of an instrument, the one
-   * edited later is the instrument (`saved-sessions.ts`, `adoptMadeInstruments`).
+   * out for one that never was. A record only: it is written by whoever
+   * saved the piece, so nothing is decided by it (`saved-sessions.ts`,
+   * `adoptMadeInstruments`).
    */
   editedAt?: number
 }
@@ -270,11 +271,6 @@ export function isMadeInstrument(value: unknown): value is MadeInstrument {
     (value.releaseSec === undefined || isNumber(value.releaseSec)) &&
     isNumber(value.createdAt)
   )
-}
-
-/** When an instrument was last edited, for telling two copies of it apart: 0 for one that never was. */
-export function editedStamp(instrument: Pick<MadeInstrument, 'editedAt'>): number {
-  return isNumber(instrument.editedAt) && instrument.editedAt > 0 ? instrument.editedAt : 0
 }
 
 /** What a piece says of its instrument, read from its meta; null where it names none. */

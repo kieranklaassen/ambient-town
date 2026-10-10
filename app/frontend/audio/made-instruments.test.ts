@@ -9,7 +9,6 @@ import {
   SOUND_FRAMES_MIN,
   SOUND_GAIN_MAX_DB,
   budgetLine,
-  editedStamp,
   instrumentBytes,
   instrumentMap,
   instrumentName,
@@ -270,9 +269,9 @@ describe('a sound edited after its instrument was made', () => {
 
   it('stamps the instrument when a sound changes, and only then', () => {
     const made = instrument()
-    expect(editedStamp(made)).toBe(0)
+    expect(made.editedAt).toBeUndefined()
     const edited = withEditedSounds(made, 'C3', { fadeOut: 12 }, 1234)
-    expect(editedStamp(edited)).toBe(1234)
+    expect(edited.editedAt).toBe(1234)
     expect(edited.sounds[1]).toBe(made.sounds[1])
     // The same edit again, a sound that is not there, and putting back a sound that was never edited change nothing.
     expect(withEditedSounds(edited, 'C3', { fadeOut: 12 }, 9999)).toBe(edited)

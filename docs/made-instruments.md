@@ -121,12 +121,13 @@ and so is one that plays an instrument none of whose sounds was ever
 edited.
 
 Opening a piece adds its instrument to the library here if no instrument
-with that id is in it. One that is here already is left as it is: the
-library's copy wins. There is one exception: where the piece's copy was
-edited later than the library's (`editedAt`), the edits of its sounds are
-taken over, so an instrument edited on one machine is the same instrument
-when its piece is opened on another. The name and the take stay the
-library's.
+with that id is in it, with the edits the piece carries. One that is here
+already is left as it is, its sounds' edits too: the library's copy wins,
+and a piece never changes an instrument of the library. A piece can be
+someone else's, shared or sent as a file, and an edit is the instrument's
+for every piece here that plays it, so `editedAt` is a record of when and
+decides nothing. An instrument edited on one machine therefore plays as it
+is in the library of another machine that already has it.
 
 ## When the instrument is not here
 
