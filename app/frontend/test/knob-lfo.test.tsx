@@ -13,7 +13,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import type { WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
-import { LiveMixProvider, findInfo } from '@kieranklaassen/live-mix/react'
+import { Knob, LiveMixProvider, findInfo } from '@kieranklaassen/live-mix/react'
 import { asAudioContext, createMockContext, type MockAudioContext } from '@kieranklaassen/live-mix/testing'
 
 import { registerStandIn, standIn, standInFor } from '@/agent/testing-engine'
@@ -21,6 +21,7 @@ import { MASTER_LIMITER } from '@/audio/arrangement-score'
 import { knobLfoOf, knobLfos } from '@/audio/knob-lfo'
 import { MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import EffectChain from '@/pages/live/effect-picker'
+import { OtherKnobMenu } from '@/pages/live/knob-lfo-menu'
 import { resetPickPrefs } from '@/pages/live/pick-prefs'
 
 import { undescribedControls } from './info-coverage'
@@ -241,6 +242,90 @@ describe('The right-click menu of a knob', () => {
     rightClick(knob(0, 'feedback'))
     fireEvent.click(screen.getByTestId('knob-menu-add-lfo'))
     expect(infoOf(knob(0, 'feedback'))!.text).toContain('An LFO moves it: Sine, 4.0 s, ±15%.')
+  })
+})
+
+describe('The right-click menu of a knob that is not an effect\'s', () => {
+  /** A knob outside every chain, as an instrument or the reverb draws one, on a page with the master's chain. */
+  function Page({ live }: { live: LiveEngine }) {
+    return (
+      <>
+        <OtherKnobMenu />
+        <Knob
+          label="Decay"
+          value={2}
+          defaultValue={2}
+          min={0}
+          max={10}
+          info="How long the sound rings."
+          onChange={() => {}}
+          data-testid="other-knob"
+        />
+        <Chain live={live} />
+      </>
+    )
+  }
+
+  it('opens with one note that says where LFOs go, and nothing to press', async () => {
+    const { live } = await build()
+    render(<Page live={live} />)
+    const event = fireEvent.contextMenu(screen.getByTestId('other-knob'), { clientX: 400, clientY: 300 })
+    // Prevented: the app's menu, not the browser's.
+    expect(event).toBe(false)
+    expect(menu().getAttribute('role')).toBe('menu')
+    expect(menu().getAttribute('aria-label')).toBe('Decay menu')
+    expect(screen.getByTestId('knob-menu-no-lfo').textContent).toBe(
+      'Decay takes no LFO. LFOs go on the knobs of effects.',
+    )
+    expect(within(menu()).queryAllByRole('menuitem')).toEqual([])
+    expect(menu().contains(document.activeElement)).toBe(true)
+    expect(undescribedControls(document.body)).toEqual([])
+    expect(knobLfos(live.arbiter.score)).toEqual([])
+    fireEvent.keyDown(menu(), { key: 'Escape' })
+    expect(screen.queryByTestId('knob-menu')).toBeNull()
+  })
+
+  it('opens from the knob\'s own button too, and for the menu key', async () => {
+    const { live } = await build()
+    render(<Page live={live} />)
+    fireEvent.contextMenu(within(screen.getByTestId('other-knob')).getByRole('slider'), { clientX: 0, clientY: 0 })
+    expect(screen.getByTestId('knob-menu-no-lfo').textContent).toContain('Decay takes no LFO')
+  })
+
+  it('leaves a knob of an effect to its own menu', async () => {
+    const { live } = await build()
+    render(<Page live={live} />)
+    rightClick(knob(0, 'feedback'))
+    expect(screen.getAllByTestId('knob-menu')).toHaveLength(1)
+    expect(within(menu()).getAllByRole('menuitem').map((row) => row.textContent)).toEqual(['Add LFO'])
+    expect(screen.queryByTestId('knob-menu-no-lfo')).toBeNull()
+    // A plug-in's knob keeps its held row, with its own reason.
+    rightClick(knob(1, 'size'))
+    expect(screen.getAllByTestId('knob-menu')).toHaveLength(1)
+    expect((screen.getByTestId('knob-menu-add-lfo') as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.queryByTestId('knob-menu-no-lfo')).toBeNull()
+  })
+
+  it('takes the place of an effect knob\'s menu, and gives it back', async () => {
+    const { live } = await build()
+    render(<Page live={live} />)
+    rightClick(knob(0, 'feedback'))
+    rightClick(screen.getByTestId('other-knob'))
+    expect(screen.getAllByTestId('knob-menu')).toHaveLength(1)
+    expect(screen.getByTestId('knob-menu-no-lfo')).toBeTruthy()
+    rightClick(knob(0, 'feedback'))
+    expect(screen.getAllByTestId('knob-menu')).toHaveLength(1)
+    expect(screen.queryByTestId('knob-menu-no-lfo')).toBeNull()
+    expect(screen.getByTestId('knob-menu-add-lfo')).toBeTruthy()
+  })
+
+  it('leaves a right-click that is on no knob alone', async () => {
+    const { live } = await build()
+    render(<Page live={live} />)
+    const item = document.querySelector<HTMLElement>(`[data-lm-insert="${MASTER_PINNED_INSERTS}"]`)!
+    expect(fireEvent.contextMenu(item, { clientX: 10, clientY: 10 })).toBe(true)
+    expect(fireEvent.contextMenu(document.body, { clientX: 10, clientY: 10 })).toBe(true)
+    expect(screen.queryByTestId('knob-menu')).toBeNull()
   })
 })
 

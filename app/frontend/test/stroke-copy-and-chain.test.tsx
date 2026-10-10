@@ -33,7 +33,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Arrangement } from '@/pages/live/arrangement'
 import type { PaintTool } from '@/pages/live/paint-tools'
 import { createPlayheadStore } from '@/pages/live/playhead-store'
-import Timeline from '@/pages/live/timeline'
+import Timeline, { STROKE_HOLD_MS } from '@/pages/live/timeline'
 import { ROW_PX, SNAP_SEC, createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 
 import { undescribedControls } from './info-coverage'
@@ -1064,7 +1064,7 @@ describe('A stroke right-clicked', () => {
     }
   })
 
-  it('is left alone under a finger, whose long press is how it takes hold of a stroke', () => {
+  it('is the browser\'s under a finger that has not taken hold of the stroke: its long press is asked for by resting', () => {
     const { arrangement, spies } = field()
     expect(rightClick(drawn('a'), BODY, 'touch')).toBe(true)
     expect(spies.onStrokeMenu).not.toHaveBeenCalled()
@@ -1078,6 +1078,272 @@ describe('A stroke right-clicked', () => {
   it('is the browser\'s where the page has no menu for a stroke, and selects nothing', () => {
     const { spies } = field({ menu: false })
     expect(rightClick(drawn('a'), BODY)).toBe(true)
+    expect(spies.onStrokeMenu).not.toHaveBeenCalled()
+    expect(selected()).toBe('')
+  })
+})
+
+// A touch screen has no right-click: a finger that rests on a stroke it has
+// taken hold of, half a second without straying, asks for the stroke's menu.
+// The press is then no drag: the stroke is as it stood and stays selected.
+describe('A finger that rests on a stroke', () => {
+  const TOUCH = { pointerType: 'touch', pointerId: 7, button: 0, buttons: 1 }
+  const TOOLS: readonly PaintTool[] = ['paint', 'erase', 'automate', 'sketch']
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  const land = (at: { clientX: number; clientY: number } = BODY, id = 'a') =>
+    fireEvent.pointerDown(drawn(id), { ...TOUCH, ...at })
+  const slide = (dx: number, dy: number) =>
+    fireEvent.pointerMove(drawn('a'), { ...TOUCH, clientX: BODY.clientX + dx, clientY: BODY.clientY + dy })
+  const lift = (dx = 0, dy = 0) =>
+    fireEvent.pointerUp(drawn('a'), { ...TOUCH, buttons: 0, clientX: BODY.clientX + dx, clientY: BODY.clientY + dy })
+  const wait = (ms: number) => act(() => void vi.advanceTimersByTime(ms))
+  /** The browser's own word of a long press, as some send it. False when the field took it for the menu. */
+  const longPress = () =>
+    fireEvent(
+      drawn('a'),
+      new PointerEvent('contextmenu', { bubbles: true, cancelable: true, pointerId: 7, pointerType: 'touch', ...BODY }),
+    )
+
+  it('asks for the stroke\'s menu where it landed, once it has rested the whole time, and not a moment sooner', () => {
+    const { arrangement, spies } = field()
+    const before = arrangement.undoSteps
+    land()
+    expect(selected()).toBe('a')
+    wait(STROKE_HOLD_MS - 1)
+    expect(spies.onStrokeMenu).not.toHaveBeenCalled()
+    wait(1)
+    expect(spies.onStrokeMenu).toHaveBeenCalledExactlyOnceWith('a', { x: BODY.clientX, y: BODY.clientY })
+    // Selected, as a right-click selects; as it stood, and nothing for undo.
+    expect(selected()).toBe('a')
+    expect(arrangement.strokes).toEqual([stroke()])
+    expect(arrangement.undoSteps).toEqual(before)
+    // It asks once, however long the finger stays.
+    wait(5000)
+    lift()
+    expect(spies.onStrokeMenu).toHaveBeenCalledTimes(1)
+    expect(spies.onSeek).not.toHaveBeenCalled()
+    expect(spies.onOpenChain).not.toHaveBeenCalled()
+  })
+
+  it('lets go of the stroke: the finger that slides on with the menu open moves nothing', () => {
+    const { arrangement, spies } = field()
+    const before = arrangement.undoSteps
+    land()
+    wait(STROKE_HOLD_MS)
+    expect(spies.onStrokeMenu).toHaveBeenCalledTimes(1)
+    slide(110, 40)
+    lift(110, 40)
+    expect(arrangement.strokes).toEqual([stroke()])
+    expect(arrangement.undoSteps).toEqual(before)
+    expect(selected()).toBe('a')
+  })
+
+  it('may wander as far as a tap does, and the stroke stays where it is under it: no step for undo', () => {
+    const { arrangement, spies } = field()
+    const before = arrangement.undoSteps
+    land()
+    // 8 px along and 6 down: 10 px from where it landed, and 8 px is more than half a step of the grid.
+    slide(8, 6)
+    expect(arrangement.strokes).toEqual([stroke()])
+    slide(-8, -6)
+    wait(STROKE_HOLD_MS)
+    expect(spies.onStrokeMenu).toHaveBeenCalledExactlyOnceWith('a', { x: BODY.clientX, y: BODY.clientY })
+    expect(arrangement.strokes).toEqual([stroke()])
+    expect(arrangement.undoSteps).toEqual(before)
+  })
+
+  it('leaves a tap that wobbles a tap: the stroke is selected, not nudged', () => {
+    const { arrangement } = field()
+    const before = arrangement.undoSteps
+    land()
+    slide(8, 0)
+    lift(8, 0)
+    expect(selected()).toBe('a')
+    expect(arrangement.strokes).toEqual([stroke()])
+    expect(arrangement.undoSteps).toEqual(before)
+  })
+
+  it('still nudges under a mouse, which has no long press to wait for', () => {
+    const { arrangement } = field()
+    press()
+    moveBy(8, 0)
+    letGo(8, 0)
+    expect(places(arrangement)).toEqual([{ id: 'a', startSec: 4.5, row: 3 }])
+  })
+
+  it('is a drag once it strays further, however long it then rests: the stroke moves and no menu is asked for', () => {
+    const { arrangement, spies } = field()
+    land()
+    slide(9, 6)
+    wait(STROKE_HOLD_MS * 4)
+    // Back where it landed is still a drag.
+    slide(0, 0)
+    wait(STROKE_HOLD_MS * 4)
+    slide(110, 40)
+    wait(STROKE_HOLD_MS * 4)
+    lift(110, 40)
+    expect(spies.onStrokeMenu).not.toHaveBeenCalled()
+    expect(places(arrangement)).toEqual([{ id: 'a', startSec: 8.5, row: 5 }])
+    expect(arrangement.undoSteps).toHaveLength(2)
+  })
+
+  it('is a tap when it lifts sooner: the stroke is selected and nothing is asked for afterwards', () => {
+    const { arrangement, spies } = field()
+    land()
+    wait(STROKE_HOLD_MS - 1)
+    lift()
+    wait(STROKE_HOLD_MS * 4)
+    expect(spies.onStrokeMenu).not.toHaveBeenCalled()
+    expect(selected()).toBe('a')
+    expect(arrangement.strokes).toEqual([stroke()])
+  })
+
+  it('times each press by itself: a tap and then a rest is one long press, from the second landing', () => {
+    const { spies } = field()
+    land()
+    wait(300)
+    lift()
+    land({ clientX: 200, clientY: 90 })
+    wait(300)
+    expect(spies.onStrokeMenu).not.toHaveBeenCalled()
+    wait(200)
+    expect(spies.onStrokeMenu).toHaveBeenCalledExactlyOnceWith('a', { x: 200, y: 90 })
+  })
+
+  it('asks nothing from a handle of the selected stroke, where a still finger is at work', () => {
+    const { arrangement, spies } = field()
+    // A tap selects it; then its end, 3 px inside, is held still.
+    land()
+    lift()
+    fireEvent.pointerDown(drawn('a'), { ...TOUCH, clientX: 297, clientY: 85 })
+    wait(STROKE_HOLD_MS * 4)
+    expect(spies.onStrokeMenu).not.toHaveBeenCalled()
+    // It has hold of the end: dragged, it trims.
+    fireEvent.pointerMove(drawn('a'), { ...TOUCH, clientX: 247, clientY: 85 })
+    fireEvent.pointerUp(drawn('a'), { ...TOUCH, buttons: 0, clientX: 247, clientY: 85 })
+    expect(arrangement.strokes[0].durationSec).toBe(6)
+    expect(spies.onStrokeMenu).not.toHaveBeenCalled()
+  })
+
+  it('asks from the body of the selected stroke as from one that was not', () => {
+    const { spies } = field()
+    land()
+    lift()
+    land()
+    wait(STROKE_HOLD_MS)
+    expect(spies.onStrokeMenu).toHaveBeenCalledExactlyOnceWith('a', { x: BODY.clientX, y: BODY.clientY })
+  })
+
+  it('is the tool\'s with any tool but Select in hand: a finger there paints, rubs out or draws, and asks for no menu', () => {
+    for (const tool of TOOLS) {
+      const { spies, view } = field({ tool })
+      land()
+      wait(STROKE_HOLD_MS * 4)
+      lift()
+      expect(spies.onStrokeMenu, tool).not.toHaveBeenCalled()
+      view.unmount()
+    }
+  })
+
+  it('asks nothing while the piece is performed: the press is the performance\'s', () => {
+    const { spies } = field({ performed: true })
+    land()
+    wait(STROKE_HOLD_MS * 4)
+    lift()
+    expect(spies.onStrokeMenu).not.toHaveBeenCalled()
+    expect(spies.onPerformPress).toHaveBeenCalledTimes(1)
+  })
+
+  it('is only a hold where the page has no menu for a stroke: the drag goes on after it', () => {
+    const { arrangement } = field({ menu: false })
+    land()
+    wait(STROKE_HOLD_MS * 4)
+    slide(110, 40)
+    lift(110, 40)
+    expect(places(arrangement)).toEqual([{ id: 'a', startSec: 8.5, row: 5 }])
+  })
+
+  it('asks nothing under a mouse or a pen that rests on a stroke: they have a right-click', () => {
+    for (const pointerType of ['mouse', 'pen']) {
+      const { spies, view } = field()
+      fireEvent.pointerDown(drawn('a'), { ...TOUCH, pointerType, ...BODY })
+      wait(STROKE_HOLD_MS * 4)
+      expect(spies.onStrokeMenu, pointerType).not.toHaveBeenCalled()
+      view.unmount()
+    }
+  })
+
+  it('takes the browser\'s own word of the long press for it, where one is sent sooner, and asks once', () => {
+    const { arrangement, spies } = field()
+    const before = arrangement.undoSteps
+    land()
+    wait(400)
+    // False: the browser's own long press is kept off the stroke.
+    expect(longPress()).toBe(false)
+    expect(spies.onStrokeMenu).toHaveBeenCalledExactlyOnceWith('a', { x: BODY.clientX, y: BODY.clientY })
+    expect(selected()).toBe('a')
+    wait(STROKE_HOLD_MS * 4)
+    lift()
+    expect(spies.onStrokeMenu).toHaveBeenCalledTimes(1)
+    expect(arrangement.strokes).toEqual([stroke()])
+    expect(arrangement.undoSteps).toEqual(before)
+  })
+
+  it('leaves the browser\'s word alone once the finger drags: the stroke is still in hand and moves', () => {
+    const { arrangement, spies } = field()
+    land()
+    slide(60, 0)
+    // True: left to the browser.
+    expect(longPress()).toBe(true)
+    slide(110, 40)
+    lift(110, 40)
+    expect(spies.onStrokeMenu).not.toHaveBeenCalled()
+    expect(places(arrangement)).toEqual([{ id: 'a', startSec: 8.5, row: 5 }])
+  })
+
+  it('asks nothing when the press is taken back by a second finger that lands with it: the two hold the view', () => {
+    const { spies } = field()
+    land()
+    expect(selected()).toBe('a')
+    wait(100)
+    fireEvent.pointerDown(screen.getByTestId('timeline-surface'), { ...TOUCH, pointerId: 8, clientX: 600, clientY: 300 })
+    // The press is taken back, and the selection with it.
+    expect(selected()).toBe('')
+    wait(STROKE_HOLD_MS * 4)
+    expect(spies.onStrokeMenu).not.toHaveBeenCalled()
+  })
+
+  it('asks nothing for a stroke an undo took off the field under the finger', () => {
+    const { arrangement, spies } = field()
+    land()
+    wait(100)
+    act(() => arrangement.undo())
+    expect(arrangement.strokes).toEqual([])
+    wait(STROKE_HOLD_MS * 4)
+    expect(spies.onStrokeMenu).not.toHaveBeenCalled()
+  })
+
+  it('asks nothing once the field is gone', () => {
+    const { spies, view } = field()
+    land()
+    view.unmount()
+    wait(STROKE_HOLD_MS * 4)
+    expect(spies.onStrokeMenu).not.toHaveBeenCalled()
+  })
+
+  it('asks nothing when the system takes the finger back', () => {
+    const { spies } = field()
+    land()
+    wait(100)
+    fireEvent.pointerCancel(drawn('a'), { ...TOUCH, buttons: 0, ...BODY })
+    wait(STROKE_HOLD_MS * 4)
     expect(spies.onStrokeMenu).not.toHaveBeenCalled()
     expect(selected()).toBe('')
   })

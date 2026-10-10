@@ -1,5 +1,5 @@
-// The menu of a stroke: a right-click on one, or Chords on the selected
-// stroke's row. What a stroke can be told in one press (again, backwards,
+// The menu of a stroke: a right-click on one, a finger that rests on one
+// (`STROKE_HOLD_MS` in `timeline.tsx`), or Chords on the selected stroke's row. What a stroke can be told in one press (again, backwards,
 // muted, gone), and the chords it takes in turn (`stroke-chords.ts`): which
 // chords, in what order, and how many passes each lasts.
 //

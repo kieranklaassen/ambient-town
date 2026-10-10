@@ -186,6 +186,7 @@ import { keyLine } from './info-keys'
 import { installNumberDrag } from './number-drag'
 import InfoPane from './info-pane'
 import KeyControl from './key-control'
+import { OtherKnobMenu } from './knob-lfo-menu'
 import SampleBrowser, { initialBrowserView, type BrowserView } from './sample-browser'
 import { SavedEffectPresetsProvider, fittedEffectPreset, moveOffShippedNames, moveStar } from './saved-effect-presets'
 import { railsSessionServer, type Account } from './saved-sessions'
@@ -1608,6 +1609,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     settings: exportSettings,
     notes: () => ({ held: noteRouter.latchedNotes, chords: chords.playingPlan }),
     faults: sampleFaults,
+    // A variant a stroke plays may still be on its way where the piece was just opened: the export waits for it.
+    loading: (sampleId) => sampleLoadingRef.current?.isLoading(sampleId) ?? false,
     // The loops that keep time have been rendered at the tempo the piece has now.
     ready: generate.followed,
     // The account keeps an export that was made signed in (`keptExports`, further down): it hears of each here.
@@ -3207,6 +3210,10 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const openStrokeMenu = useCallback((id: string, at: MenuAt) => {
     setSelectedId(id)
     setStrokeMenu({ id, at })
+  }, [])
+  // The rest that asked for it was a palm's (timeline.tsx): that stroke's menu is shut, if it is the one open.
+  const takeBackStrokeMenu = useCallback((id: string) => {
+    setStrokeMenu((menu) => (menu?.id === id ? null : menu))
   }, [])
   /** The menu of the selected stroke, opened without a pointer: under the stroke's top left corner, where it is on screen. */
   function openSelectedStrokeMenu(under?: Element | null) {
@@ -6032,6 +6039,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         data-lm-theme={scheme}
       >
         <Head title="Ambient Town" />
+        {/* A right-click on a knob that is not an effect's: a menu with one note that says where LFOs go. */}
+        <OtherKnobMenu />
         <PullWindow
           enabled={started}
           pull={{
@@ -6552,6 +6561,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           sittingOut={sittingOut}
           chordTags={chordTags}
           onStrokeMenu={openStrokeMenu}
+          onStrokeMenuTakeBack={takeBackStrokeMenu}
           clipFades={clipFades}
           sampleInfo={shownInfo}
           brushColours={brushColours}
