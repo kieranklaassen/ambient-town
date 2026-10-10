@@ -175,9 +175,9 @@ const TAP_SLOP_PX = 10
 /** and is over within this long. A hand resting on the field is no tap. */
 const TAP_MS = 600
 /**
- * A finger that rests this long on the body of a stroke it has taken hold of asks for the stroke's menu, as a long
- * press is the right-click of a touch screen. It may stray as far as a tap does meanwhile, and the stroke stays
- * where it is; further, it is a drag.
+ * A finger that rests this long on a stroke it has taken hold of, by its body or by a handle, asks for the stroke's
+ * menu, as a long press is the right-click of a touch screen. It may stray as far as a tap does meanwhile, and the
+ * stroke stays as it is; further, it is a drag of what it took hold of.
  */
 export const STROKE_HOLD_MS = 500
 /** Two fingers take the view once either has moved this far: a hand laid on the field is no pinch. */
@@ -1052,7 +1052,7 @@ export default function Timeline({
     if (hand.followed) onFollowResume?.()
   }
 
-  // A finger resting on the body of a stroke, until it strays, lifts or has rested long enough.
+  // A finger resting on a stroke, until it strays, lifts or has rested long enough.
   const strokeHoldRef = useRef<StrokeHold | null>(null)
   const strokeHeldRef = useRef<(hold: StrokeHold) => void>(() => {})
   // The finger whose rest asked for a stroke's menu, until it lifts: it may yet turn out to be a palm.
@@ -1852,8 +1852,8 @@ export default function Timeline({
    * A finger asks by resting on a stroke it has taken hold of, which the field times itself (`STROKE_HOLD_MS`):
    * not every browser says a long press. Where one says it sooner, while the finger is still at rest on its
    * stroke, that is the long press. Said later, the menu is open already and stays (`context-menu.tsx`). A
-   * finger that has begun to drag, or holds a handle, or works with another tool than Select, keeps what it is
-   * doing: its long press is the browser's.
+   * finger that has begun to drag, or works with another tool than Select, keeps what it is doing: its long
+   * press is the browser's.
    */
   function handleFieldContextMenu(event: ReactMouseEvent<HTMLDivElement>) {
     if (!onStrokeMenu || onPerformPress) return
@@ -2560,11 +2560,10 @@ export default function Timeline({
     onFollowHold('edit')
     // How it takes hold is read before the press selects the stroke.
     const hand = handOn(pointerKind(event), clip.id)
-    // A finger on the body of the stroke may be a long press; on a handle it is at work, however still it is.
-    const rests =
-      pointerKind(event) === 'touch' &&
-      onStrokeMenu !== undefined &&
-      clipDrag.targetAt(event, clip, fades, hand) === 'move'
+    // A finger on the stroke may be a long press, wherever on it: on a small stroke that is selected the handles
+    // leave it little else to rest on. What it took hold of (the body, an end, a fade, the level) it begins to
+    // drag once it has strayed further than a tap does.
+    const rests = pointerKind(event) === 'touch' && onStrokeMenu !== undefined
     onSelect(clip.id)
     letGoOfHold()
     clipDrag.onPointerDown(event, clip, fades, hand)
@@ -2606,8 +2605,8 @@ export default function Timeline({
     fades: ClipFades,
   ) {
     // A finger that may yet be a long press is at rest until it strays further than a tap does, and the stroke
-    // with it: a fingertip that only wobbles moves nothing and leaves no step for undo. Past that it is a drag,
-    // measured from where it landed, and no long press however long it then rests.
+    // with it: a fingertip that only wobbles moves, trims and fades nothing and leaves no step for undo. Past
+    // that it is a drag, measured from where it landed, and no long press however long it then rests.
     const hold = strokeHoldRef.current
     if (hold?.pointerId === event.pointerId) {
       if (Math.hypot(event.clientX - hold.x, event.clientY - hold.y) <= TAP_SLOP_PX) return

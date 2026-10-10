@@ -1217,18 +1217,87 @@ describe('A finger that rests on a stroke', () => {
     expect(spies.onStrokeMenu).toHaveBeenCalledExactlyOnceWith('a', { x: 200, y: 90 })
   })
 
-  it('asks nothing from a handle of the selected stroke, where a still finger is at work', () => {
+  // A selected stroke shows its handles, and under a finger they reach far: on a phone they leave a short stroke
+  // almost nothing else to rest on. So a rest asks from a handle too.
+  // Each with where a drag from it goes and what that leaves: the end 2 s sooner, the start 2 s later with the
+  // end where it was, a fade in, a lower level; and the stroke where it stood in every case.
+  const HANDLES = [
+    { part: 'its end', at: { clientX: 297, clientY: 85 }, to: { clientX: 247, clientY: 85 }, leaves: { startSec: 4, durationSec: 6 } },
+    { part: 'its start', at: { clientX: 103, clientY: 85 }, to: { clientX: 153, clientY: 85 }, leaves: { startSec: 6, durationSec: 6 } },
+    { part: 'its fade handle', at: { clientX: 110, clientY: 63 }, to: { clientX: 150, clientY: 63 }, leaves: { startSec: 4, durationSec: 8, fadeInSec: 1.6 } },
+    { part: 'its level grip', at: { clientX: 200, clientY: 75 }, to: { clientX: 200, clientY: 95 }, leaves: { startSec: 4, durationSec: 8, fadeInSec: 0 } },
+  ] as const
+
+  it('asks from a handle of the selected stroke as from its body: a second rest on the same stroke opens the menu again', () => {
+    for (const { part, at } of HANDLES) {
+      const { arrangement, spies, view } = field()
+      const before = arrangement.undoSteps
+      // The first rest selects it and asks; the finger lifts.
+      land()
+      wait(STROKE_HOLD_MS)
+      lift()
+      expect(spies.onStrokeMenu, part).toHaveBeenCalledTimes(1)
+      // The second lands on a handle, wobbles a little, and rests.
+      fireEvent.pointerDown(drawn('a'), { ...TOUCH, ...at })
+      fireEvent.pointerMove(drawn('a'), { ...TOUCH, clientX: at.clientX + 5, clientY: at.clientY + 4 })
+      wait(STROKE_HOLD_MS - 1)
+      expect(spies.onStrokeMenu, part).toHaveBeenCalledTimes(1)
+      wait(1)
+      expect(spies.onStrokeMenu, part).toHaveBeenLastCalledWith('a', { x: at.clientX, y: at.clientY })
+      expect(spies.onStrokeMenu, part).toHaveBeenCalledTimes(2)
+      // Nothing was trimmed or faded, and nothing is there for undo; sliding on with the menu open does nothing.
+      fireEvent.pointerMove(drawn('a'), { ...TOUCH, clientX: at.clientX - 60, clientY: at.clientY })
+      fireEvent.pointerUp(drawn('a'), { ...TOUCH, buttons: 0, clientX: at.clientX - 60, clientY: at.clientY })
+      expect(arrangement.strokes, part).toEqual([stroke()])
+      expect(arrangement.undoSteps, part).toEqual(before)
+      view.unmount()
+    }
+  })
+
+  it('has hold of that handle all the same: dragged past a tap\'s reach, the finger trims, fades or levels', () => {
+    for (const { part, at, to, leaves } of HANDLES) {
+      const { arrangement, spies, view } = field()
+      land()
+      lift()
+      fireEvent.pointerDown(drawn('a'), { ...TOUCH, ...at })
+      fireEvent.pointerMove(drawn('a'), { ...TOUCH, ...to })
+      wait(STROKE_HOLD_MS * 4)
+      fireEvent.pointerUp(drawn('a'), { ...TOUCH, buttons: 0, ...to })
+      const now = arrangement.strokes[0]
+      expect(now, part).toMatchObject({ ...leaves, row: 3 })
+      expect(now, part).not.toEqual(stroke())
+      expect(spies.onStrokeMenu, part).not.toHaveBeenCalled()
+      view.unmount()
+    }
+  })
+
+  it('still trims from the end of the selected stroke once the finger has strayed past a tap, measured from where it landed', () => {
     const { arrangement, spies } = field()
-    // A tap selects it; then its end, 3 px inside, is held still.
     land()
     lift()
     fireEvent.pointerDown(drawn('a'), { ...TOUCH, clientX: 297, clientY: 85 })
-    wait(STROKE_HOLD_MS * 4)
-    expect(spies.onStrokeMenu).not.toHaveBeenCalled()
-    // It has hold of the end: dragged, it trims.
+    // Inside the slop nothing is trimmed yet.
+    fireEvent.pointerMove(drawn('a'), { ...TOUCH, clientX: 290, clientY: 85 })
+    expect(arrangement.strokes[0].durationSec).toBe(8)
+    // Past it the end follows the finger, from where the finger landed; resting there afterwards asks for nothing.
     fireEvent.pointerMove(drawn('a'), { ...TOUCH, clientX: 247, clientY: 85 })
+    wait(STROKE_HOLD_MS * 4)
     fireEvent.pointerUp(drawn('a'), { ...TOUCH, buttons: 0, clientX: 247, clientY: 85 })
     expect(arrangement.strokes[0].durationSec).toBe(6)
+    expect(spies.onStrokeMenu).not.toHaveBeenCalled()
+  })
+
+  it('trims nothing under a tap that wobbles on the end of the selected stroke', () => {
+    const { arrangement, spies } = field()
+    const before = arrangement.undoSteps
+    land()
+    lift()
+    fireEvent.pointerDown(drawn('a'), { ...TOUCH, clientX: 297, clientY: 85 })
+    fireEvent.pointerMove(drawn('a'), { ...TOUCH, clientX: 288, clientY: 88 })
+    fireEvent.pointerUp(drawn('a'), { ...TOUCH, buttons: 0, clientX: 288, clientY: 88 })
+    wait(STROKE_HOLD_MS * 4)
+    expect(arrangement.strokes).toEqual([stroke()])
+    expect(arrangement.undoSteps).toEqual(before)
     expect(spies.onStrokeMenu).not.toHaveBeenCalled()
   })
 
