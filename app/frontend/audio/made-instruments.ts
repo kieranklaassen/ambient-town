@@ -12,6 +12,14 @@
 //   recipe  { id, name, take, sounds: where each sound lies in the take, zones }
 //   take    sound 1 | sound 2 | sound 3 ...   (one or two channels, one rate)
 //
+// A sound can be edited after the instrument is made: where it starts and
+// ends, how long it takes to rise and to fall, and its level. An edit is a
+// few numbers beside the sound in the recipe (`SoundEdit`); the take is never
+// altered, so an edit can always be taken back. What the Zone Sampler is
+// handed is cut and faded from the take as the recipe says (`instrumentSamples`,
+// `instrumentMap`), so the keys, an export and a file written for another
+// tool all play the sound as it was edited.
+//
 // A piece names the instrument it plays (`INSTRUMENT_META` in
 // arrangement-score.ts); the recipe and the take travel with a saved piece
 // as a made sound's recipe and its take do (saved-sessions.ts).
@@ -42,6 +50,24 @@ export type InstrumentOrigin = 'played' | 'pulled' | 'imported'
 
 export const INSTRUMENT_ORIGINS: readonly InstrumentOrigin[] = ['played', 'pulled', 'imported']
 
+/**
+ * What was changed on a sound after its instrument was made. Frames count
+ * from the sound's own start, at the take's rate. Every field left out is as
+ * the sound was made.
+ */
+export interface SoundEdit {
+  /** The first frame that plays (default 0). */
+  start?: number
+  /** One past the last frame that plays (default, and 0: the end of the sound). */
+  end?: number
+  /** How many frames it takes to rise from silence, from where it starts. */
+  fadeIn?: number
+  /** How many frames it takes to fall to silence, to where it ends. */
+  fadeOut?: number
+  /** Its level in dB beside the others of its instrument (default 0). */
+  gainDb?: number
+}
+
 /** One sound of an instrument: where it lies in the instrument's take. */
 export interface InstrumentSound {
   /** What the zones call it. */
@@ -51,6 +77,8 @@ export interface InstrumentSound {
   frames: number
   /** How many of the take's channels it is: a mono sound in a stereo take is its left channel. */
   channels: 1 | 2
+  /** What was changed on it since it was made; left out for a sound as it was made. */
+  edit?: SoundEdit
 }
 
 /** A made instrument, as it is kept in the library and carried by a saved piece. */
@@ -71,6 +99,12 @@ export interface MadeInstrument {
   releaseSec?: number
   /** Milliseconds since the epoch. */
   createdAt: number
+  /**
+   * When a sound of it was last edited, in milliseconds since the epoch; left
+   * out for one that never was. Of two copies of an instrument, the one
+   * edited later is the instrument (`saved-sessions.ts`, `adoptMadeInstruments`).
+   */
+  editedAt?: number
 }
 
 /** What a piece says of the instrument it plays: enough to find it, and to name it where it is missing. */
@@ -115,6 +149,85 @@ function isSound(value: unknown): value is InstrumentSound {
   )
 }
 
+/** The lowest and highest level an edit gives a sound, in dB. */
+export const SOUND_GAIN_MIN_DB = -24
+export const SOUND_GAIN_MAX_DB = 12
+/** The fewest frames an edited sound keeps: a trim never cuts a sound away whole. */
+export const SOUND_FRAMES_MIN = 16
+
+const frameCount = (value: unknown): number => (isNumber(value) && value > 0 ? Math.round(value) : 0)
+
+/**
+ * A sound's edit with every field in range, as it plays: read leniently, so
+ * a recipe written by another build, or by hand, never fails to load for the
+ * sake of an edit. `start` to `end` is at least `SOUND_FRAMES_MIN` frames
+ * (or the whole of a sound shorter than that), and each fade fits inside it.
+ */
+export function soundEdit(sound: Pick<InstrumentSound, 'frames' | 'edit'>): Required<SoundEdit> {
+  const edit: SoundEdit = isRecord(sound.edit) ? sound.edit : {}
+  const frames = Math.max(1, Math.round(sound.frames))
+  const least = Math.min(SOUND_FRAMES_MIN, frames)
+  const asked = frameCount(edit.end)
+  const end = Math.max(least, asked === 0 ? frames : Math.min(frames, asked))
+  const start = Math.min(frameCount(edit.start), end - least)
+  const length = end - start
+  return {
+    start,
+    end,
+    fadeIn: Math.min(frameCount(edit.fadeIn), length),
+    fadeOut: Math.min(frameCount(edit.fadeOut), length),
+    gainDb: isNumber(edit.gainDb) ? Math.min(SOUND_GAIN_MAX_DB, Math.max(SOUND_GAIN_MIN_DB, edit.gainDb)) : 0,
+  }
+}
+
+/** How many frames of a sound play: all of it, or what its edit leaves. */
+export function soundFrames(sound: Pick<InstrumentSound, 'frames' | 'edit'>): number {
+  const { start, end } = soundEdit(sound)
+  return end - start
+}
+
+/** True when a sound plays otherwise than it was made. */
+export function isSoundEdited(sound: Pick<InstrumentSound, 'frames' | 'edit'>): boolean {
+  const edit = soundEdit(sound)
+  return edit.start > 0 || edit.end < Math.max(1, Math.round(sound.frames)) || edit.fadeIn > 0 || edit.fadeOut > 0 || edit.gainDb !== 0
+}
+
+/**
+ * A sound with its edit changed: `change` is laid over the edit it has, and
+ * null takes every edit away. What is kept is only what differs from the
+ * sound as it was made, so a sound put back by hand is the same recipe as
+ * one that was never touched.
+ */
+export function withSoundEdit(sound: InstrumentSound, change: SoundEdit | null): InstrumentSound {
+  const { edit: _before, ...made } = sound
+  if (change === null) return made
+  const next = soundEdit({ frames: sound.frames, edit: { ...(isRecord(sound.edit) ? sound.edit : {}), ...change } })
+  const kept: SoundEdit = {}
+  if (next.start > 0) kept.start = next.start
+  if (next.end < Math.max(1, Math.round(sound.frames))) kept.end = next.end
+  if (next.fadeIn > 0) kept.fadeIn = next.fadeIn
+  if (next.fadeOut > 0) kept.fadeOut = next.fadeOut
+  if (next.gainDb !== 0) kept.gainDb = Math.round(next.gainDb * 10) / 10
+  return Object.keys(kept).length === 0 ? made : { ...made, edit: kept }
+}
+
+/**
+ * An instrument with one sound's edit changed (`withSoundEdit`), or every
+ * sound's when `name` is null, stamped as edited at `now`. The same object
+ * when there is no such sound or nothing would change.
+ */
+export function withEditedSounds(instrument: MadeInstrument, name: string | null, change: SoundEdit | null, now = Date.now()): MadeInstrument {
+  let changed = false
+  const sounds = instrument.sounds.map((sound) => {
+    if (name !== null && sound.name !== name) return sound
+    const next = withSoundEdit(sound, change)
+    if (JSON.stringify(next.edit ?? null) === JSON.stringify(sound.edit ?? null)) return sound
+    changed = true
+    return next
+  })
+  return changed ? { ...instrument, sounds, editedAt: now } : instrument
+}
+
 const ZONE_NUMBERS = ['tuneCents', 'loKey', 'hiKey', 'loVel', 'hiVel', 'gainDb', 'pan', 'pitchTrack', 'start', 'end'] as const
 
 function isZone(value: unknown): value is Zone {
@@ -148,15 +261,20 @@ export function isMadeInstrument(value: unknown): value is MadeInstrument {
   )
 }
 
+/** When an instrument was last edited, for telling two copies of it apart: 0 for one that never was. */
+export function editedStamp(instrument: Pick<MadeInstrument, 'editedAt'>): number {
+  return isNumber(instrument.editedAt) && instrument.editedAt > 0 ? instrument.editedAt : 0
+}
+
 /** What a piece says of its instrument, read from its meta; null where it names none. */
 export function madeInstrumentRefFrom(value: unknown): MadeInstrumentRef | null {
   if (!isRecord(value) || typeof value.id !== 'string' || value.id === '') return null
   return { id: value.id, name: typeof value.name === 'string' ? value.name : 'Instrument' }
 }
 
-/** The sample memory an instrument takes in the device, in bytes: four a frame a channel. */
-export function instrumentBytes(sounds: readonly Pick<InstrumentSound, 'frames' | 'channels'>[]): number {
-  return sounds.reduce((bytes, sound) => bytes + sound.frames * sound.channels * 4, 0)
+/** The sample memory an instrument takes in the device, in bytes: four a frame a channel, of what its edits leave of each sound. */
+export function instrumentBytes(sounds: readonly Pick<InstrumentSound, 'frames' | 'channels' | 'edit'>[]): number {
+  return sounds.reduce((bytes, sound) => bytes + soundFrames(sound) * sound.channels * 4, 0)
 }
 
 /** A size as the screen writes it: "3.2 MB". */
@@ -169,34 +287,102 @@ export function budgetLine(bytes: number, budgetBytes = ZONE_BUDGET_BYTES): stri
   return `${(bytes / (1024 * 1024)).toFixed(1)} of ${megabytes(budgetBytes)}`
 }
 
-/** An instrument's zone map: the zones under the instrument's name. */
-export function instrumentMap(instrument: Pick<MadeInstrument, 'name' | 'zones'>): ZoneMap {
-  return { name: instrument.name, zones: instrument.zones.map((zone) => ({ ...zone })) }
+/**
+ * A zone as it plays an edited sound. The device is handed the sound cut to
+ * what plays (`instrumentSamples`), so the frames a zone counts from the
+ * sound's start are counted from the cut instead: a start or an end of the
+ * zone's own is held inside the cut, and a loop that no longer lies in it is
+ * left out. The sound's level is added to the zone's.
+ */
+function editedZone(zone: Zone, sound: InstrumentSound): Zone {
+  const edit = soundEdit(sound)
+  const length = edit.end - edit.start
+  const next: Zone = { ...zone }
+  if (edit.gainDb !== 0) next.gainDb = (zone.gainDb ?? 0) + edit.gainDb
+  if (edit.start === 0 && edit.end >= sound.frames) return next
+  // Where a frame of the whole sound is in the cut one, held inside it.
+  const place = (frame: number) => Math.min(length, Math.max(0, frame - edit.start))
+  const start = place(zone.start ?? 0)
+  const end = place(zone.end || sound.frames)
+  delete next.start
+  delete next.end
+  // A zone whose own stretch lies outside the cut plays the cut whole.
+  if (end > start) {
+    if (start > 0) next.start = start
+    if (end < length) next.end = end
+  }
+  if (zone.loop) {
+    const from = place(zone.loop.start ?? 0)
+    const to = place(zone.loop.end || zone.end || sound.frames)
+    if (to > from) next.loop = { ...zone.loop, start: from, end: to }
+    else delete next.loop
+  }
+  return next
 }
 
-/** The size of each sound, for a plan made before any audio is read. */
+/** An instrument's zone map: the zones under the instrument's name, each as its sound's edit leaves it. */
+export function instrumentMap(instrument: Pick<MadeInstrument, 'name' | 'zones'> & Partial<Pick<MadeInstrument, 'sounds'>>): ZoneMap {
+  const edited = new Map((instrument.sounds ?? []).filter(isSoundEdited).map((sound) => [sound.name, sound]))
+  return {
+    name: instrument.name,
+    zones: instrument.zones.map((zone) => {
+      const sound = edited.get(zone.sample)
+      return sound ? editedZone(zone, sound) : { ...zone }
+    }),
+  }
+}
+
+/** The size of each sound as it plays, for a plan made before any audio is read. */
 export function instrumentSizes(instrument: Pick<MadeInstrument, 'sounds'>, sampleRate: number): Record<string, ZoneSampleInfo> {
   const sizes: Record<string, ZoneSampleInfo> = {}
-  for (const sound of instrument.sounds) sizes[sound.name] = { frames: sound.frames, channels: sound.channels, sampleRate }
+  for (const sound of instrument.sounds) sizes[sound.name] = { frames: soundFrames(sound), channels: sound.channels, sampleRate }
   return sizes
 }
 
 /**
- * The instrument's sounds cut out of its take: views into the take's
- * channels, which the device copies as it loads. A sound that runs past the
- * end of the take (a take cut short elsewhere) is left out, and its zones are
- * then named missing by the load.
+ * One channel of a sound as its edit leaves it: the stretch that plays, a
+ * view into the take where nothing but the ends were moved, and a copy with
+ * the fades and the level written into it otherwise. The fades are straight
+ * lines, from silence at the start and to silence at the end.
+ */
+function editedChannel(channel: Float32Array, sound: InstrumentSound, edit: Required<SoundEdit>): Float32Array {
+  const view = channel.subarray(sound.start + edit.start, sound.start + edit.end)
+  if (edit.fadeIn === 0 && edit.fadeOut === 0) return view
+  const out = view.slice()
+  for (let index = 0; index < edit.fadeIn; index += 1) out[index]! *= index / edit.fadeIn
+  for (let index = 0; index < edit.fadeOut; index += 1) out[out.length - 1 - index]! *= index / edit.fadeOut
+  return out
+}
+
+/**
+ * One sound of an instrument cut out of its take as it plays: trimmed and
+ * faded as its edit says. Its level is not in the audio: the zones carry it
+ * (`instrumentMap`), so `level` true writes it in for a listen outside the
+ * device. Null for a sound that runs past the end of the take.
+ */
+export function soundAudio(sound: InstrumentSound, take: PlanarAudio, level = false): PlanarAudio | null {
+  const [left, right] = take.channels
+  if (!left || sound.start + sound.frames > left.length) return null
+  const edit = soundEdit(sound)
+  const channels = [editedChannel(left, sound, edit)]
+  if (sound.channels === 2 && right) channels.push(editedChannel(right, sound, edit))
+  if (!level || edit.gainDb === 0) return { sampleRate: take.sampleRate, channels }
+  const gain = 10 ** (edit.gainDb / 20)
+  return { sampleRate: take.sampleRate, channels: channels.map((channel) => channel.map((value) => value * gain)) }
+}
+
+/**
+ * The instrument's sounds cut out of its take, each as its edit leaves it:
+ * views into the take's channels, which the device copies as it loads, and
+ * copies only where a fade was written in. A sound that runs past the end of
+ * the take (a take cut short elsewhere) is left out, and its zones are then
+ * named missing by the load.
  */
 export function instrumentSamples(instrument: Pick<MadeInstrument, 'sounds'>, take: PlanarAudio): Record<string, ZoneSample> {
   const samples: Record<string, ZoneSample> = {}
-  const [left, right] = take.channels
-  if (!left) return samples
   for (const sound of instrument.sounds) {
-    const end = sound.start + sound.frames
-    if (end > left.length) continue
-    const channels = [left.subarray(sound.start, end)]
-    if (sound.channels === 2 && right) channels.push(right.subarray(sound.start, end))
-    samples[sound.name] = { channels, sampleRate: take.sampleRate }
+    const audio = soundAudio(sound, take)
+    if (audio) samples[sound.name] = { channels: audio.channels, sampleRate: audio.sampleRate }
   }
   return samples
 }

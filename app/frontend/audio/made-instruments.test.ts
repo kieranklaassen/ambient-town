@@ -6,7 +6,10 @@ import {
   ZONE_BUDGET_BYTES,
   ZONE_CAPACITY,
   ZONE_INSTRUMENT,
+  SOUND_FRAMES_MIN,
+  SOUND_GAIN_MAX_DB,
   budgetLine,
+  editedStamp,
   instrumentBytes,
   instrumentMap,
   instrumentName,
@@ -14,10 +17,16 @@ import {
   instrumentSizes,
   instrumentSummary,
   isMadeInstrument,
+  isSoundEdited,
   keyFileName,
   keyName,
   layInstrumentSheet,
   madeInstrumentRefFrom,
+  soundAudio,
+  soundEdit,
+  soundFrames,
+  withEditedSounds,
+  withSoundEdit,
   type MadeInstrument,
 } from './made-instruments'
 import { takeSampleId } from './takes'
@@ -129,5 +138,145 @@ describe('the take that holds an instrument\'s sounds', () => {
     const samples = instrumentSamples(instrument(), { sampleRate: 48000, channels: [tone(120, 0)] })
     expect(Object.keys(samples)).toEqual(['C3'])
     expect(instrumentSamples(instrument(), { sampleRate: 48000, channels: [] })).toEqual({})
+  })
+})
+
+describe('a sound edited after its instrument was made', () => {
+  const ramp = (frames: number, from = 0) => Float32Array.from({ length: frames }, (_, index) => from + index)
+
+  it('plays whole and unchanged while it has no edit, as a view into the take', () => {
+    const take = { sampleRate: 48000, channels: [ramp(160)] }
+    const [c3] = instrument().sounds
+    expect(isSoundEdited(c3!)).toBe(false)
+    expect(soundFrames(c3!)).toBe(100)
+    const audio = soundAudio(c3!, take)!
+    expect(audio.channels[0]!.buffer).toBe(take.channels[0]!.buffer)
+    expect([...audio.channels[0]!.subarray(0, 3)]).toEqual([0, 1, 2])
+  })
+
+  it('starts later and ends sooner, never down to nothing', () => {
+    const [c3] = instrument().sounds
+    const cut = withSoundEdit(c3!, { start: 20, end: 70 })
+    expect(cut.edit).toEqual({ start: 20, end: 70 })
+    expect(soundFrames(cut)).toBe(50)
+    expect(isSoundEdited(cut)).toBe(true)
+    const take = { sampleRate: 48000, channels: [ramp(160)] }
+    const audio = soundAudio(cut, take)!
+    expect(audio.channels[0]!.length).toBe(50)
+    expect(audio.channels[0]![0]).toBe(20)
+    expect(audio.channels[0]![49]).toBe(69)
+    // A start dragged past the end stops short of it; an end of 0 is the sound's own.
+    const past = soundEdit(withSoundEdit(c3!, { start: 500 }))
+    expect(past.end - past.start).toBe(SOUND_FRAMES_MIN)
+    expect(soundEdit(withSoundEdit(cut, { end: 0 })).end).toBe(100)
+  })
+
+  it('rises from silence and falls to it in straight lines, written into a copy and never into the take', () => {
+    const take = { sampleRate: 48000, channels: [new Float32Array(160).fill(1)] }
+    const [c3] = instrument().sounds
+    const faded = withSoundEdit(c3!, { fadeIn: 10, fadeOut: 20 })
+    const audio = soundAudio(faded, take)!
+    const out = audio.channels[0]!
+    expect(out.buffer).not.toBe(take.channels[0]!.buffer)
+    expect(out[0]).toBe(0)
+    expect(out[5]).toBeCloseTo(0.5)
+    expect(out[10]).toBe(1)
+    expect(out[99]).toBe(0)
+    expect(out[89]).toBeCloseTo(0.5)
+    expect(out[79]).toBe(1)
+    expect([...take.channels[0]!].every((value) => value === 1)).toBe(true)
+  })
+
+  it('fades from where it now starts and to where it now ends, on both channels of a stereo sound', () => {
+    const take = { sampleRate: 48000, channels: [new Float32Array(160).fill(1), new Float32Array(160).fill(-1)] }
+    const [, g3] = instrument().sounds
+    const audio = soundAudio(withSoundEdit(g3!, { start: 10, end: 50, fadeIn: 4, fadeOut: 4 }), take)!
+    expect(audio.channels).toHaveLength(2)
+    expect(audio.channels[0]!.length).toBe(40)
+    expect([audio.channels[0]![0], audio.channels[0]![2], audio.channels[0]![4]]).toEqual([0, 0.5, 1])
+    expect([audio.channels[1]![39], audio.channels[1]![37], audio.channels[1]![35]]).toEqual([-0, -0.5, -1])
+  })
+
+  it('keeps a fade inside what is left of the sound, and a level inside its range', () => {
+    const [c3] = instrument().sounds
+    const edit = soundEdit(withSoundEdit(c3!, { start: 40, end: 60, fadeIn: 500, fadeOut: 500, gainDb: 99 }))
+    expect(edit).toEqual({ start: 40, end: 60, fadeIn: 20, fadeOut: 20, gainDb: SOUND_GAIN_MAX_DB })
+  })
+
+  it('is the sound as it was made again once every edit is put back', () => {
+    const [c3] = instrument().sounds
+    const edited = withSoundEdit(c3!, { start: 20, fadeOut: 9, gainDb: -3 })
+    expect(withSoundEdit(edited, { start: 0, fadeOut: 0, gainDb: 0 })).toEqual(c3)
+    expect(withSoundEdit(edited, null)).toEqual(c3)
+    expect('edit' in withSoundEdit(edited, null)).toBe(false)
+  })
+
+  it('reads an edit it cannot make sense of as none, so the instrument still loads', () => {
+    const odd = { ...instrument().sounds[0]!, edit: { start: 'soon', end: -4, fadeIn: Number.NaN, gainDb: null } as never }
+    expect(soundEdit(odd)).toEqual({ start: 0, end: 100, fadeIn: 0, fadeOut: 0, gainDb: 0 })
+    expect(isSoundEdited(odd)).toBe(false)
+    expect(isMadeInstrument(instrument({ sounds: [odd] }))).toBe(true)
+    expect(soundEdit({ frames: 100, edit: 'none' as never })).toEqual({ start: 0, end: 100, fadeIn: 0, fadeOut: 0, gainDb: 0 })
+  })
+
+  it('takes less sample memory once it is cut, and the list says so', () => {
+    const cut = withEditedSounds(instrument(), 'C3', { start: 50 }, 7)
+    expect(instrumentBytes(instrument().sounds)).toBe(100 * 4 + 60 * 2 * 4)
+    expect(instrumentBytes(cut.sounds)).toBe(50 * 4 + 60 * 2 * 4)
+    expect(instrumentSizes(cut, 48000).C3).toEqual({ frames: 50, channels: 1, sampleRate: 48000 })
+  })
+
+  it('hands the device the cut sound and zones that count their frames from the cut', () => {
+    const made = instrument({
+      zones: [
+        { sample: 'C3', rootKey: 48, start: 10, end: 90, loop: { start: 30, end: 80, crossfade: 4 } },
+        { sample: 'G3', rootKey: 55, gainDb: -2 },
+      ],
+    })
+    const edited = withEditedSounds(withEditedSounds(made, 'C3', { start: 20, end: 70 }, 5), 'G3', { gainDb: -4 }, 6)
+    const map = instrumentMap(edited)
+    // The zone's own start lay before the cut and its end after it: it plays the cut whole. Its loop is held inside.
+    expect(map.zones[0]).toEqual({ sample: 'C3', rootKey: 48, loop: { start: 10, end: 50, crossfade: 4 } })
+    expect(map.zones[1]).toEqual({ sample: 'G3', rootKey: 55, gainDb: -6 })
+    const samples = instrumentSamples(edited, { sampleRate: 48000, channels: [ramp(160), ramp(160)] })
+    expect(samples.C3!.channels[0]!.length).toBe(50)
+    expect(samples.C3!.channels[0]![0]).toBe(20)
+    // The recipe's own zones are as they were made: only what is handed over is moved.
+    expect(edited.zones).toEqual(made.zones)
+    const plan = planZoneLoad(map, instrumentSizes(edited, 48000), ZONE_CAPACITY)
+    expect(plan.ok && plan.problems).toEqual([])
+  })
+
+  it('keeps a zone\'s own later start and earlier end inside the cut, and lets go of a loop the cut took away', () => {
+    const made = instrument({ zones: [{ sample: 'C3', rootKey: 48, start: 40, end: 60, loop: { start: 80, end: 95 } }], sounds: [instrument().sounds[0]!] })
+    const map = instrumentMap(withEditedSounds(made, 'C3', { start: 20, end: 70 }, 5))
+    expect(map.zones[0]).toEqual({ sample: 'C3', rootKey: 48, start: 20, end: 40 })
+  })
+
+  it('stamps the instrument when a sound changes, and only then', () => {
+    const made = instrument()
+    expect(editedStamp(made)).toBe(0)
+    const edited = withEditedSounds(made, 'C3', { fadeOut: 12 }, 1234)
+    expect(editedStamp(edited)).toBe(1234)
+    expect(edited.sounds[1]).toBe(made.sounds[1])
+    // The same edit again, a sound that is not there, and putting back a sound that was never edited change nothing.
+    expect(withEditedSounds(edited, 'C3', { fadeOut: 12 }, 9999)).toBe(edited)
+    expect(withEditedSounds(made, 'B9', { fadeOut: 12 }, 9999)).toBe(made)
+    expect(withEditedSounds(made, null, null, 9999)).toBe(made)
+    // Every sound at once.
+    const all = withEditedSounds(made, null, { fadeOut: 6 }, 77)
+    expect(all.sounds.map((sound) => sound.edit)).toEqual([{ fadeOut: 6 }, { fadeOut: 6 }])
+    expect(withEditedSounds(all, null, null, 78).sounds).toEqual(made.sounds)
+  })
+
+  it('writes the level into the audio only for a listen outside the device', () => {
+    const take = { sampleRate: 48000, channels: [new Float32Array(160).fill(0.5)] }
+    const quiet = withSoundEdit(instrument().sounds[0]!, { gainDb: -6.02 })
+    expect(soundAudio(quiet, take)!.channels[0]![0]).toBe(0.5)
+    expect(soundAudio(quiet, take, true)!.channels[0]![0]).toBeCloseTo(0.25, 2)
+  })
+
+  it('is left out, as before, when it runs past the end of its take', () => {
+    expect(soundAudio(instrument().sounds[1]!, { sampleRate: 48000, channels: [ramp(120)] })).toBeNull()
   })
 })

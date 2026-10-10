@@ -1,15 +1,16 @@
 // Made instruments: instruments of the person's own, kept in their library
 // and played through the Zone Sampler (`audio/made-instruments.ts`). The tools
-// that list, load, rename and delete them.
+// that list, preview, load, rename and delete them, and that edit their sounds.
 
 import { INSTRUMENT_FORMATS, type InstrumentFormat } from '@/audio/instrument-files'
 import { GUIDE_HI_KEY, GUIDE_LO_KEY, LAYER_GAP_DB, PLAYED_AGAIN, ROUND_ROBIN_MAX, type PlayedAgain } from '@/audio/instrument-zones'
-import { INSTRUMENT_NAME_MAX, instrumentBytes, instrumentName, keyName, megabytes, type MadeInstrument } from '@/audio/made-instruments'
+import { INSTRUMENT_NAME_MAX, SOUND_GAIN_MAX_DB, SOUND_GAIN_MIN_DB, instrumentBytes, instrumentName, isSoundEdited, keyName, megabytes, type MadeInstrument } from '@/audio/made-instruments'
 
 import type { AgentHost } from '../host'
+import { soundTimes, type SoundEditSec } from '@/pages/live/use-instrument-editor'
 import { PULL_HITS_FROM, PULL_MAX_SEC, momentName } from '@/pages/live/use-pull-instrument'
 
-import { NO_ARGUMENTS, boolean, choice, fail, integer, list, object, round, string, type AgentTool } from '../tool'
+import { NO_ARGUMENTS, boolean, choice, fail, integer, list, number, object, round, string, type AgentTool } from '../tool'
 import { findSound, needEngine } from './shared'
 
 /** One instrument of the library as an agent is told of it. */
@@ -25,6 +26,38 @@ export function describeInstrument(instrument: MadeInstrument) {
     memory: megabytes(instrumentBytes(instrument.sounds)),
     // The take that holds its sounds, listed under Takes.
     takeId: instrument.take,
+    // How many of its sounds are trimmed, faded or set to a level of their own (edit_instrument_sounds reads and changes them).
+    sounds: instrument.sounds.length,
+    soundsEdited: instrument.sounds.filter(isSoundEdited).length,
+  }
+}
+
+/**
+ * An instrument's sounds as an agent is told of them: times in seconds from
+ * the start of each sound as it was made, at the rate of its recording.
+ */
+export function describeSounds(host: AgentHost, instrument: MadeInstrument, sampleRate: number) {
+  return {
+    instrument: { id: instrument.id, name: instrument.name },
+    // True where the open piece plays it: an edit is under the keys as soon as it is made.
+    playing: host.state().madeInstrument.named?.id === instrument.id,
+    // In the order they lie in the instrument's recording. madeSec is how long a sound was made; playsSec is what its trim leaves.
+    sounds: instrument.sounds.map((sound) => {
+      const times = soundTimes(sound, sampleRate)
+      return {
+        name: sound.name,
+        keys: [...new Set(instrument.zones.filter((zone) => zone.sample === sound.name).map((zone) => keyName(zone.rootKey)))],
+        madeSec: round(times.madeSec),
+        startSec: round(times.startSec),
+        endSec: round(times.endSec),
+        playsSec: round(times.endSec - times.startSec),
+        fadeInSec: round(times.fadeInSec),
+        fadeOutSec: round(times.fadeOutSec),
+        gainDb: times.gainDb,
+        edited: times.edited,
+      }
+    }),
+    soundsEdited: instrument.sounds.filter(isSoundEdited).length,
   }
 }
 
@@ -227,7 +260,7 @@ export const instrumentTools: AgentTool[] = [
     name: 'import_instrument',
     title: 'Load less of an opened instrument file',
     description:
-      'Instrument files, at the head of Presets, Your instruments: Open files and Folder open an .sfz or a .dspreset file together with the samples it names as a made instrument, which goes into the library and under the keys. Choosing the files is the person\'s: a browser shows its file picker only to them, so this tool cannot open one. What it does is the rest: without arguments it reports what the last opening or export said (what the file asks for that is not played, samples that were not picked, what did not fit), and whether an instrument waits because it needs more than the Zone Sampler\'s sample memory. loadLess true loads that one thinned until it fits, in this order: stereo folded to mono, one take of each round robin, one velocity layer, every other sampled key; the keys left out play the nearest one kept. dismiss true puts the note away and lets a waiting instrument go. No other instrument format is read. Fails when loadLess is asked and nothing waits.',
+      'Instrument file, the row at the head of the list in Presets: Open files and Folder open an .sfz or a .dspreset file together with the samples it names as a made instrument, which goes into the library and under the keys. Choosing the files is the person\'s: a browser shows its file picker only to them, so this tool cannot open one. What it does is the rest: without arguments it reports what the last opening or export said (what the file asks for that is not played, samples that were not picked, what did not fit), and whether an instrument waits because it needs more than the Zone Sampler\'s sample memory. loadLess true loads that one thinned until it fits, in this order: stereo folded to mono, one take of each round robin, one velocity layer, every other sampled key; the keys left out play the nearest one kept. dismiss true puts the note away and lets a waiting instrument go. No other instrument format is read. Fails when loadLess is asked and nothing waits.',
     area: 'devices',
     input: object({
       loadLess: boolean('Load the instrument that did not fit, thinned until it does.'),
@@ -245,7 +278,7 @@ export const instrumentTools: AgentTool[] = [
       }
       if (!args.loadLess) return told()
       needEngine(host)
-      if (!host.state().instrumentFiles.waiting) fail('No instrument is waiting to be loaded thinned: the person opens one with Open files or Folder under Presets, Your instruments.')
+      if (!host.state().instrumentFiles.waiting) fail('No instrument is waiting to be loaded thinned: the person opens one with Open files or Folder at the head of the list in Presets.')
       const outcome = await host.thinInstrument()
       await host.settle()
       if (!outcome.instrument) fail(outcome.report.join(' '))
@@ -256,7 +289,7 @@ export const instrumentTools: AgentTool[] = [
     name: 'export_instrument',
     title: 'Export a made instrument as SFZ or .dspreset',
     description:
-      'Writes a made instrument out as a file other samplers read, with its samples: the sfz and dsp cells on its row under Presets, Your instruments. format "sfz" writes an .sfz text file, "dspreset" a .dspreset one; either comes with every sound as a WAV file under samples/, all in one zip handed to the person\'s downloads. Nothing goes to a server. said lists what the format could not hold. Fails when there is no such instrument, or when the take that holds its sounds is not in this browser.',
+      'Writes a made instrument out as a file other samplers read, with its samples: the sfz and dsp cells at the foot of Presets once its row is picked. Each sound is written as it is edited now. format "sfz" writes an .sfz text file, "dspreset" a .dspreset one; either comes with every sound as a WAV file under samples/, all in one zip handed to the person\'s downloads. Nothing goes to a server. said lists what the format could not hold. Fails when there is no such instrument, or when the take that holds its sounds is not in this browser.',
     area: 'devices',
     input: object({ instrument: INSTRUMENT, format: choice('The kind of instrument file to write.', INSTRUMENT_FORMATS) }, ['instrument', 'format']),
     run: async (args: { instrument: string; format: InstrumentFormat }, host) => {
@@ -271,17 +304,83 @@ export const instrumentTools: AgentTool[] = [
     name: 'list_instruments',
     title: 'List the made instruments',
     description:
-      'The instruments of the person\'s own making, as the browser lists them under Presets, Your instruments: each with its id, name, where it came from (played into the live input, pulled out of a recording, or imported from a file), how many zones it has, the keys that were sampled, the sample memory it takes, and the take that holds its sounds. playing is the one this piece plays through the Zone Sampler, or null; here false means the piece names an instrument that is not in this library, with why: the piece is whole all the same, and the keys play the Zone Sampler\'s own tones.',
+      'The instruments of the person\'s own making, as the browser lists them at the head of Presets, under Made, ahead of the made presets: each with its id, name, where it came from (played into the live input, pulled out of a recording, or imported from a file), how many zones it has, the keys that were sampled, the sample memory it takes, the take that holds its sounds, and how many of its sounds are edited (edit_instrument_sounds). playing is the one this piece plays through the Zone Sampler, or null; here false means the piece names an instrument that is not in this library, with why: the piece is whole all the same, and the keys play the Zone Sampler\'s own tones.',
     area: 'devices',
     input: NO_ARGUMENTS,
     readOnly: true,
     run: (_args: Record<string, never>, host) => describeInstruments(host),
   },
   {
+    name: 'audition_instrument',
+    title: 'Preview a made instrument',
+    description:
+      'Plays a made instrument beside the session without loading it: the play cell on its row under Presets, Made. Its sampled keys sound one after the other, lowest first (of many, eight spread from the lowest to the highest), through the Zone Sampler the keys would play it through, with its sounds as they are edited now. stop_audition stops it. You cannot hear it; the person does. Fails when there is no such instrument, or when the recording that holds its sounds is not in this browser.',
+    area: 'devices',
+    input: object({ instrument: INSTRUMENT }, ['instrument']),
+    needsAudio: true,
+    run: async (args: { instrument: string }, host) => {
+      needEngine(host)
+      const instrument = findInstrument(host, args.instrument)
+      const refused = await host.previewMadeInstrument(instrument.id)
+      await host.settle()
+      if (refused) fail(refused)
+      return { previewing: instrument.name }
+    },
+  },
+  {
+    name: 'edit_instrument_sounds',
+    title: 'Edit the sounds of a made instrument',
+    description:
+      `Edit sounds, at the foot of Presets once an instrument of the person's own is picked: where each sound of the instrument starts and stops, how it fades in and out, and its level beside the others. Times are seconds from the start of the sound as it was made. startSec and endSec trim it (endSec 0 is its end as it was made); fadeInSec and fadeOutSec are straight fades inside what the trim leaves, from where it starts and to where it stops, each held to that length; gainDb is its level, ${SOUND_GAIN_MIN_DB} to ${SOUND_GAIN_MAX_DB}, 0 as it was made. sound names one sound (the answer lists them, with the keys each plays on); left out, the change goes to every sound, which is how one fade is given to all of them. reset true puts the sound, or every sound, back as it was made. hear true plays the named sound once as it is edited now, at the pitch it was recorded at, beside the piece (stop_audition stops it). With only the instrument it reports its sounds. The recording that holds the sounds is never changed, so every edit can be put back. An edit is the instrument's from then on, not one piece's: the open piece plays it so at once if it plays that instrument, an exported or published piece made afterwards carries it, and a saved piece that plays the instrument plays it as edited when it is next opened here. It is not on the undo history; reset undoes it. You cannot hear the sounds; the person does. Fails when there is no such instrument or sound, or when the recording that holds its sounds is not in this browser.`,
+    area: 'devices',
+    input: object(
+      {
+        instrument: INSTRUMENT,
+        sound: string('One sound of the instrument, by its name. Left out, a change goes to every sound.'),
+        startSec: number('Where the sound starts, in seconds from the start of the sound as it was made.', { minimum: 0 }),
+        endSec: number('Where the sound stops, in seconds from the start of the sound as it was made; 0 is its end as it was made.', { minimum: 0 }),
+        fadeInSec: number('How long it takes to rise from silence, in seconds; 0 takes the fade away.', { minimum: 0 }),
+        fadeOutSec: number('How long it takes to fall to silence, in seconds; 0 takes the fade away.', { minimum: 0 }),
+        gainDb: number('Its level beside the other sounds, in dB; 0 as it was made.', { minimum: SOUND_GAIN_MIN_DB, maximum: SOUND_GAIN_MAX_DB }),
+        reset: boolean('Put the sound, or every sound, back as it was made.'),
+        hear: boolean('Play the named sound once as it is edited now.'),
+      },
+      ['instrument'],
+    ),
+    run: async (args: { instrument: string; sound?: string; startSec?: number; endSec?: number; fadeInSec?: number; fadeOutSec?: number; gainDb?: number; reset?: boolean; hear?: boolean }, host) => {
+      const instrument = findInstrument(host, args.instrument)
+      const change: SoundEditSec = {}
+      if (args.startSec !== undefined) change.startSec = args.startSec
+      if (args.endSec !== undefined) change.endSec = args.endSec
+      if (args.fadeInSec !== undefined) change.fadeInSec = args.fadeInSec
+      if (args.fadeOutSec !== undefined) change.fadeOutSec = args.fadeOutSec
+      if (args.gainDb !== undefined) change.gainDb = args.gainDb
+      const changes = Object.keys(change).length > 0
+      if (args.reset && changes) fail('reset puts a sound back as it was made: give it alone, or the changes without it.')
+      if (args.hear && args.sound === undefined) fail('hear plays one sound: name it with sound.')
+      if (args.sound === undefined && (args.startSec !== undefined || args.endSec !== undefined) && instrument.sounds.length > 1) {
+        fail('startSec and endSec are one sound\'s own: name it with sound. Fades and a level can go to every sound at once.')
+      }
+      if (args.hear) needEngine(host)
+      const outcome = args.reset || changes ? await host.editInstrumentSounds(instrument.id, args.sound ?? null, args.reset ? null : change) : await host.instrumentSounds(instrument.id)
+      await host.settle()
+      if (outcome.refused !== undefined) fail(outcome.refused)
+      if (args.sound !== undefined && !outcome.instrument.sounds.some((sound) => sound.name === args.sound)) {
+        fail(`"${instrument.name}" has no sound called "${args.sound}": it has ${instrument.sounds.map((sound) => `"${sound.name}"`).join(', ')}.`)
+      }
+      if (args.hear && args.sound !== undefined) {
+        const silent = await host.hearInstrumentSound(instrument.id, args.sound)
+        await host.settle()
+        if (silent) fail(silent)
+      }
+      return { ...describeSounds(host, outcome.instrument, outcome.sampleRate), ...(args.hear ? { hearing: args.sound } : {}) }
+    },
+  },
+  {
     name: 'load_instrument',
     title: 'Play a made instrument under the keys',
     description:
-      'Puts a made instrument under the keys: a press on its row under Presets, Your instruments. The keys\' instrument becomes the Zone Sampler playing it, the piece names it from then on and is saved with it, and it is one undo step. The Zone Sampler\'s knobs (set_instrument_params: tune, fine, attack, release, tone, velocity, volume) shape it. Fails when there is no such instrument.',
+      'Puts a made instrument under the keys: a double press on its row under Presets, Made, or Load onto Keys at the foot of the list. The keys\' instrument becomes the Zone Sampler playing it, the piece names it from then on and is saved with it, and it is one undo step. The Zone Sampler\'s knobs (set_instrument_params: tune, fine, attack, release, tone, velocity, volume) shape it. Fails when there is no such instrument.',
     area: 'devices',
     input: object({ instrument: INSTRUMENT }, ['instrument']),
     needsAudio: true,
@@ -296,7 +395,7 @@ export const instrumentTools: AgentTool[] = [
   {
     name: 'rename_instrument',
     title: 'Rename a made instrument',
-    description: `Gives a made instrument another name, at most ${INSTRUMENT_NAME_MAX} characters: the pencil on its row. A piece that plays it finds it all the same, by its id. Fails when the name is empty or another instrument has it.`,
+    description: `Gives a made instrument another name, at most ${INSTRUMENT_NAME_MAX} characters: Rename at the foot of Presets once its row is picked. A piece that plays it finds it all the same, by its id. Fails when the name is empty or another instrument has it.`,
     area: 'devices',
     input: object({ instrument: INSTRUMENT, name: string('The new name.') }, ['instrument', 'name']),
     run: async (args: { instrument: string; name: string }, host) => {
@@ -314,7 +413,7 @@ export const instrumentTools: AgentTool[] = [
     name: 'delete_instrument',
     title: 'Delete a made instrument',
     description:
-      'Deletes a made instrument from the library: the × on its row. It cannot be undone, so ask the person first. The take that holds its sounds stays under Takes (delete_take removes that). The instrument this piece plays cannot be deleted: pick another instrument first (set_instrument). Another piece that plays it still opens, and says the instrument is not here.',
+      'Deletes a made instrument from the library: the × on its row under Presets, Made. It cannot be undone, so ask the person first. The take that holds its sounds stays under Takes (delete_take removes that). The instrument this piece plays cannot be deleted, and the line under the list says so: pick another instrument first (set_instrument). A saved piece that plays it carries a copy of it and puts it back in the library when it is opened; a piece that came without it still opens, and says the instrument is not here.',
     area: 'devices',
     input: object({ instrument: INSTRUMENT }, ['instrument']),
     consequential: true,

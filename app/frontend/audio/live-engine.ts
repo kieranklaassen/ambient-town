@@ -586,6 +586,8 @@ export class LiveEngine {
   private fedInstrument: NoteDevice | null = null
   // The made instrument the Zone Sampler plays, the device that was last handed it, and how that load went.
   private zoneInstrumentValue: ZoneInstrument | null = null
+  /** Counts each made instrument handed over: one whose sounds were edited is another load of the same id. */
+  private zoneInstrumentLoad = 0
   private zonesFed: { device: NoteDevice; zones: ZoneInstrument } | null = null
   private zonePlanValue: ZonePlan | null = null
   // `notesDelivered` calls waiting for a sine core's answer, by the id each sent.
@@ -1311,7 +1313,10 @@ export class LiveEngine {
    */
   setZoneInstrument(zones: ZoneInstrument | null): ZonePlan | null {
     // Another instrument, or none: how the one before loaded says nothing of it.
-    if (zones !== this.zoneInstrumentValue) this.zonePlanValue = null
+    if (zones !== this.zoneInstrumentValue) {
+      this.zonePlanValue = null
+      this.zoneInstrumentLoad += 1
+    }
     this.zoneInstrumentValue = zones
     this.feedInstrument()
     return this.zonePlanValue
@@ -2263,8 +2268,8 @@ export class LiveEngine {
   async callVoice(): Promise<NoteDevice> {
     const playing = instrumentOf(this.renderer.rendered ?? this.document.score)
     const id = playing?.deviceId ?? BUILT_IN_INSTRUMENT
-    // A made instrument is part of what the voice is: another one is another voice.
-    const key = `${id} ${JSON.stringify(playing?.params ?? {})} ${id === ZONE_INSTRUMENT ? (this.zoneInstrumentValue?.id ?? '') : ''}`
+    // A made instrument is part of what the voice is: another one is another voice, and so is the same one with its sounds edited.
+    const key = `${id} ${JSON.stringify(playing?.params ?? {})} ${id === ZONE_INSTRUMENT ? `${this.zoneInstrumentValue?.id ?? ''} ${this.zoneInstrumentLoad}` : ''}`
     if (this.callVoiceValue?.key !== key) {
       const before = this.callVoiceValue
       void before?.voice.then((voice) => voice?.dispose())

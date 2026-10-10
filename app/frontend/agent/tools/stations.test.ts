@@ -143,6 +143,7 @@ const SENT_ON: Record<string, unknown> = {
   get_mix: {},
   get_channel: { channel: 'master' },
   audition_instrument_preset: { deviceId: 'sine', preset: 'none' },
+  audition_instrument: { instrument: 'none' },
   audition_effect_preset: { deviceId: 'tape-echo', preset: 'none' },
   note_on: { notes: [60] },
   play_notes: { notes: [{ note: 60, atSec: 0, durSec: 0.1 }] },
