@@ -21,7 +21,7 @@ Once a pen has been seen, with the **Pencil** cell lit:
 | The pen | Draw with Erase or Automate picked | Does what that tool does |
 | A finger | Tap a stroke | Selects it. Its handles show under any tool |
 | A finger | Drag a stroke | Moves it, wherever on it the finger lands |
-| A finger | Rest on a stroke for half a second, with Select in hand | Opens the stroke's menu, as a right-click does (`docs/stroke-chords.md`) |
+| A finger | Rest on a stroke for half a second | Opens the stroke's menu, as a right-click does (`docs/stroke-chords.md`) |
 | A finger | Drag the ends, the top corners or the level grip of the selected stroke | Trims, fades and levels it, as the Select tool does |
 | A finger | Tap the open field | Lets go of the selection and puts the playhead there, when the finger lifts |
 | A finger | Drag across the open field, zoomed in | Carries the loop along under it |
@@ -81,9 +81,12 @@ does; where two are in reach it takes the nearer. Any other stroke it moves,
 wherever it lands on it: tap first, then trim.
 
 **A finger that rests on a stroke** is the right-click a touch screen does
-not have: half a second on the body of a stroke, with the tool that takes
-hold of strokes (Select, or any tool with Pencil lit), and the stroke's menu
-opens where the finger landed, with the stroke selected. Until then the
+not have: half a second on the body of a stroke, wherever a finger takes
+hold of strokes, and the stroke's menu opens where the finger landed, with
+the stroke selected. A finger takes hold of strokes with the Select tool in
+hand, and with any tool once a pen has been seen and Pencil is lit. A touch
+screen opens in focus mode with the brush in hand, so on a phone Select is
+picked first, from the bar under the field. Until then the
 stroke stays where it is while the finger strays no further than a tap may
 (10 px), so a fingertip that wobbles nudges nothing; past that it is a drag,
 measured from where the finger landed, and no long press however long it
@@ -93,8 +96,9 @@ it: lifting it presses nothing there, and the next tap in the menu is the
 first press. Some browsers say a long press themselves (an Android phone
 does, after the time set in its own settings): where that word comes before
 the half second it opens the menu then; where it comes after, the menu
-stays. With the brush, the eraser, Automate or Sketch in hand a finger does
-what the tool does, and the menu is reached from Chords on the selected
+stays. Where a finger does what the tool does (the brush, the eraser,
+Automate or Sketch in hand, with no pen seen or Pencil off) it paints, rubs
+out or draws as before, and the menu is reached from Chords on the selected
 stroke's row. While the piece is performed a press plays, and there is no
 menu.
 
@@ -106,7 +110,10 @@ heard until it lifts. A pen that only hovers keeps no touch out, so the other
 hand can select while it waits over the screen. A hand that landed first
 and took hold of a stroke lets go of it when the pen comes down, or when the
 tablet takes the touch back on seeing the pen: the stroke goes back where it
-stood, and the selection to what it was. A finger resting on the open field is
+stood, and the selection to what it was. A hand that had rested on the stroke
+long enough to ask for its menu, and is still down, is the same hand: the menu
+is shut again and the selection given back. Once it has lifted it was a
+finger, and its menu stays. A finger resting on the open field is
 no tap: a tap is under 600 ms and moves under 10 px, and it gives way to
 another finger that comes down meanwhile.
 
@@ -174,6 +181,8 @@ stroke. In headless Chromium, with touches made by the DevTools protocol
 (`/mnt/project-files/ambient-live/stroke-chords/check-finger.mjs`), the
 browser says no long press itself, and makes a click of the lift on whatever
 is under the finger by then, which is why the menu takes no click whose press
-did not begin in it. An Android phone is expected to say the long press, and
+did not begin in it: each lift is read for whether it ends a press that began
+in the menu, so a second finger at work there does not let the first one's
+lift through. An Android phone is expected to say the long press, and
 both orders of that word and the half second are in the tests; what Safari on
 an iPhone sends has not been seen.

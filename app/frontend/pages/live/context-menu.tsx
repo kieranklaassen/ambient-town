@@ -28,9 +28,9 @@
 //
 // A menu can be asked for by a finger's long press (a stroke's is: `STROKE_HOLD_MS`
 // in `timeline.tsx`). The finger is still down when the menu opens, with the menu
-// under it. So a pointer presses a control only when its press began in the menu:
-// the finger that opened it lifts and presses nothing, and the browser's own word
-// of that long press, which can come after the menu is open, does not shut it.
+// under it. So a pointer presses a control only when its own press began in the
+// menu: the finger that opened it lifts and presses nothing, and the browser's own
+// word of that long press, which can come after the menu is open, does not shut it.
 
 import {
   createContext,
@@ -94,6 +94,10 @@ export default function ContextMenu({ at, label, onClose, children, testId = 'co
   const [place, setPlace] = useState<{ left: number; top: number } | null>(null)
   const closeRef = useRef(onClose)
   closeRef.current = onClose
+  // The pointers that have pressed in the menu and not lifted since, by id; and whether the pointer that
+  // lifted last was one of them, until the click that follows a lift has been read.
+  const pressedRef = useRef(new Set<number>())
+  const liftRef = useRef<'own' | 'other' | null>(null)
 
   useLayoutEffect(() => {
     setHost(document.querySelector<HTMLElement>('[data-lm-theme]') ?? document.body)
@@ -152,8 +156,8 @@ export default function ContextMenu({ at, label, onClose, children, testId = 'co
       shut()
     }
     // Another right-click is another menu, or the browser's own: this one goes either way. A finger's long press
-    // is none: a finger that pressed elsewhere has shut the menu already, so this is the one that opened it, or
-    // one at rest in it.
+    // is no right-click of that kind. A finger that landed after the menu opened has shut it by landing, or is in
+    // it; so this is the finger under which the menu opened saying so late, or one that was at rest before that.
     const onContextMenu = (event: MouseEvent) => {
       const finger = (event as Partial<PointerEvent>).pointerType === 'touch'
       if (finger || menuRef.current?.contains(event.target as Node | null)) {
@@ -162,14 +166,26 @@ export default function ContextMenu({ at, label, onClose, children, testId = 'co
       }
       shut()
     }
+    // A pointer lifts, wherever it is by then: its click, if it makes one, is the next.
+    const onPointerUp = (event: PointerEvent) => {
+      liftRef.current = pressedRef.current.delete(event.pointerId) ? 'own' : 'other'
+    }
+    // One the system takes back makes no click.
+    const onPointerCancel = (event: PointerEvent) => {
+      pressedRef.current.delete(event.pointerId)
+    }
     document.addEventListener('keydown', onKeyDown, true)
     document.addEventListener('pointerdown', onPointerDown, true)
+    document.addEventListener('pointerup', onPointerUp, true)
+    document.addEventListener('pointercancel', onPointerCancel, true)
     document.addEventListener('contextmenu', onContextMenu, true)
     window.addEventListener('resize', shut)
     window.addEventListener('blur', shut)
     return () => {
       document.removeEventListener('keydown', onKeyDown, true)
       document.removeEventListener('pointerdown', onPointerDown, true)
+      document.removeEventListener('pointerup', onPointerUp, true)
+      document.removeEventListener('pointercancel', onPointerCancel, true)
       document.removeEventListener('contextmenu', onContextMenu, true)
       window.removeEventListener('resize', shut)
       window.removeEventListener('blur', shut)
@@ -195,21 +211,25 @@ export default function ContextMenu({ at, label, onClose, children, testId = 'co
     controls[next].focus()
   }
 
-  // Whether a pointer has pressed in the menu since it opened or since its last click.
-  const pressedRef = useRef(false)
-
-  /** A click a pointer made without pressing in the menu first is the lift of the finger that opened it: nobody's. */
+  /**
+   * A click a pointer made without pressing in the menu first is the lift of the finger that opened it: nobody's.
+   * A click comes straight after its pointer's lift, so the last lift says whose it is, and another finger at
+   * work in the menu does not let the opening finger's through.
+   */
   function handleClickCapture(event: ReactMouseEvent<HTMLDivElement>) {
     // The keyboard's click (Return or Space on a control) has no press: it names no kind of pointer, and where a
     // browser's click says nothing of pointers at all, it has no count. (A finger's click can have no count too.)
     const kind = (event.nativeEvent as Partial<PointerEvent>).pointerType
     const byPointer = kind === undefined ? event.detail > 0 : kind !== ''
-    if (byPointer && !pressedRef.current) {
-      event.preventDefault()
-      event.stopPropagation()
-      return
-    }
-    pressedRef.current = false
+    if (!byPointer) return
+    const lift = liftRef.current
+    liftRef.current = null
+    // Where no lift was said since the press, any press in the menu answers for the click.
+    const own = lift === null ? pressedRef.current.size > 0 : lift === 'own'
+    if (lift === null) pressedRef.current.clear()
+    if (own) return
+    event.preventDefault()
+    event.stopPropagation()
   }
 
   // A press can hold the control it was on (a cell that takes something off has nothing left to take off), and a
@@ -235,8 +255,9 @@ export default function ContextMenu({ at, label, onClose, children, testId = 'co
         className="al-context-menu fixed z-40 bg-al-panel text-[11px] text-al-text outline outline-al-rule focus:outline-al-rule"
         style={{ left: place?.left ?? at.x, top: place?.top ?? at.y, width: MENU_WIDTH, maxWidth: '100vw', visibility: place ? 'visible' : 'hidden' }}
         onKeyDown={handleKeyDown}
-        onPointerDownCapture={() => {
-          pressedRef.current = true
+        onPointerDownCapture={(event) => {
+          pressedRef.current.add(event.pointerId)
+          liftRef.current = null
         }}
         onClickCapture={handleClickCapture}
         onClick={keepKeyboard}

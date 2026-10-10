@@ -323,6 +323,11 @@ interface HandDrag {
   followed: boolean
 }
 
+/** A finger whose rest asked for a stroke's menu, for as long as it stays down: what its press had changed. */
+interface MenuHand extends HandDrag {
+  clipId: string
+}
+
 /** A finger resting on the stroke it took hold of: where it landed, and the timer that makes a long press of it. */
 interface StrokeHold {
   pointerId: number
@@ -550,6 +555,12 @@ interface TimelineProps {
    * it (`STROKE_HOLD_MS`). Left out, a right-click is the browser's and a finger's rest is only a hold.
    */
   onStrokeMenu?: (clipId: string, at: { x: number; y: number }) => void
+  /**
+   * The finger whose rest asked for this stroke's menu was no finger after all: the system took the touch back,
+   * or the pen came down beside it and it was the palm of the hand that holds the pen. The menu it asked for is
+   * not wanted, if it is still open; the selection is given back by the field.
+   */
+  onStrokeMenuTakeBack?: (clipId: string) => void
   /** How much a stroke's height on the field does to its sound, 0..1. */
   depth: number
   /** Where the playhead is: read and listened to, so that its moving renders only the playhead again. */
@@ -723,6 +734,7 @@ export default function Timeline({
   sittingOut,
   chordTags,
   onStrokeMenu,
+  onStrokeMenuTakeBack,
   depth,
   playhead,
   startSec,
@@ -1043,6 +1055,18 @@ export default function Timeline({
   // A finger resting on the body of a stroke, until it strays, lifts or has rested long enough.
   const strokeHoldRef = useRef<StrokeHold | null>(null)
   const strokeHeldRef = useRef<(hold: StrokeHold) => void>(() => {})
+  // The finger whose rest asked for a stroke's menu, until it lifts: it may yet turn out to be a palm.
+  const menuHandRef = useRef<MenuHand | null>(null)
+  const takeMenuBackRef = useRef<(hand: MenuHand) => void>(() => {})
+
+  /**
+   * The rest that asked for a menu was a palm's, or a touch the system took back: the menu goes, and the
+   * selection is as it was. Only what the rest itself changed goes back: a stroke picked since is somebody's own.
+   */
+  takeMenuBackRef.current = (hand) => {
+    onStrokeMenuTakeBack?.(hand.clipId)
+    if (selectedIdRef.current === hand.clipId) handBack(hand)
+  }
 
   /** The finger on a stroke is no long press: it moved, it lifted, or another press took its place. */
   function letGoOfHold() {
@@ -1056,7 +1080,9 @@ export default function Timeline({
   /**
    * The finger has rested on the stroke: a long press, which asks for the stroke's menu where the finger landed.
    * The press is no drag after all, so the stroke is let go of, where it has stood all along; it stays selected,
-   * as a right-click selects. The finger does nothing more to the field until it lifts.
+   * as a right-click selects. The finger does nothing more to the field until it lifts. Should it turn out to
+   * be a palm before then (the pen comes down on the field, the system takes the touch back), the menu is taken
+   * back and the selection is as it was (`takeMenuBackRef`).
    */
   strokeHeldRef.current = (hold) => {
     if (strokeHoldRef.current !== hold) return
@@ -1065,8 +1091,10 @@ export default function Timeline({
     // Still the press it was: not taken back for a pinch or a pen, and its stroke still on the field.
     if (clipDrag.pointerId() !== hold.pointerId || clipDrag.strokeId() !== hold.clipId) return
     if (!regionsRef.current.some((region) => region.id === hold.clipId)) return
+    const hand = handDragRef.current
     handDragRef.current = null
     clipDrag.cancel()
+    menuHandRef.current = hand?.pointerId === hold.pointerId ? { ...hand, clipId: hold.clipId } : null
     onStrokeMenu(hold.clipId, { x: hold.x, y: hold.y })
   }
 
@@ -1097,6 +1125,12 @@ export default function Timeline({
       clearWaitTimer()
       palmsRef.current.add(gesture.pointerId)
       gestureRef.current = null
+    }
+    // A hand that rested long enough to ask for a stroke's menu, and is still down, was the pen's own too.
+    const menuHand = menuHandRef.current
+    if (menuHand) {
+      menuHandRef.current = null
+      takeMenuBackRef.current(menuHand)
     }
     const hand = handDragRef.current
     handDragRef.current = null
@@ -1380,10 +1414,17 @@ export default function Timeline({
 
   // A finger that lifts where the room does not hear it (the stroke under it
   // went, say) is still gone: forgotten once the room's own handlers have had it.
+  // The finger whose rest opened a stroke's menu lifts over that menu as a rule: lifted, it was a finger and
+  // the menu is its own; taken back by the system, it was none, and the menu goes with it.
   useEffect(() => {
     const lifted = (event: PointerEvent) => {
       if (event.pointerType !== 'touch') return
       const id = event.pointerId
+      const menuHand = menuHandRef.current
+      if (menuHand?.pointerId === id) {
+        menuHandRef.current = null
+        if (event.type === 'pointercancel') takeMenuBackRef.current(menuHand)
+      }
       const finger = fingersRef.current.get(id)
       if (!finger) return
       window.setTimeout(() => {
@@ -1796,9 +1837,10 @@ export default function Timeline({
    * selects it. Anywhere else on the field it is the browser's.
    *
    * A finger asks by resting on a stroke it has taken hold of, which the field times itself (`STROKE_HOLD_MS`):
-   * not every browser says a long press. Where one does, and the finger is still at rest on its stroke, that is
-   * the long press, a little sooner or later than the field's own. A finger that has begun to drag, or holds a
-   * handle, or has another tool than Select, keeps what it is doing: its long press is the browser's.
+   * not every browser says a long press. Where one says it sooner, while the finger is still at rest on its
+   * stroke, that is the long press. Said later, the menu is open already and stays (`context-menu.tsx`). A
+   * finger that has begun to drag, or holds a handle, or works with another tool than Select, keeps what it is
+   * doing: its long press is the browser's.
    */
   function handleFieldContextMenu(event: ReactMouseEvent<HTMLDivElement>) {
     if (!onStrokeMenu || onPerformPress) return
