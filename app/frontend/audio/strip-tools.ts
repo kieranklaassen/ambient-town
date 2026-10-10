@@ -36,6 +36,7 @@ import {
 } from '@kieranklaassen/live-mix'
 
 import { INPUT_TRACK, MASTER_LIMITER, SYNTH_TRACK, soundStripOwner } from './arrangement-score'
+import { isBassSound } from './factory-sounds'
 import type { EffectChannel, EffectHost, LiveEngine } from './live-engine'
 
 export type StripToolId = 'eq' | 'comp' | 'limit'
@@ -115,19 +116,25 @@ const SOUND_EQ: Record<SoundKind, string> = {
 /**
  * The device preset a tool starts from on a channel. A sound's EQ goes by its
  * kind: a drone keeps its weight, a texture loses its rumble, anything else
- * sustained is cut as one layer among several.
+ * sustained is cut as one layer among several. A sound written wholly in the
+ * bass (`sampleId` says which sound it is) is no layer over a bass: the cut
+ * that clears a layer, at 90 Hz, is over its fundamentals, so it keeps its
+ * weight as a drone does.
  */
 export function stripToolPreset(
   tool: StripToolId,
   channel: EffectChannel,
   kind: SoundKind | null = null,
+  sampleId: number | null = null,
 ): string {
   switch (tool) {
-    case 'eq':
+    case 'eq': {
       if (channel === 'instrument') return 'Keys'
       if (channel === 'input') return 'Voice'
       if (channel === 'master') return 'Master'
-      return kind ? SOUND_EQ[kind] : 'Layer'
+      const preset = kind ? SOUND_EQ[kind] : 'Layer'
+      return preset === 'Layer' && sampleId !== null && isBassSound(sampleId) ? 'Drone' : preset
+    }
     case 'comp':
       if (channel === 'instrument') return 'Keys'
       if (channel === 'input') return 'Mic'
@@ -280,7 +287,7 @@ export async function setStripTools(
   const params = (tool: StripTool) =>
     patchDeviceParams(live.engine.devices.get(tool.deviceId)!, {
       deviceId: tool.deviceId,
-      preset: stripToolPreset(tool.id, channel, kind),
+      preset: stripToolPreset(tool.id, channel, kind, sampleId),
     })
 
   const owner = scoreOwner(live, channel, sampleId)
