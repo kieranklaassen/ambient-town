@@ -45,6 +45,11 @@ Knobs of **effects**, on every channel: a painted sound, Keys, the Mic and
 the Master. Not yet: the instrument's own knobs, the mixer's faders and the
 master reverb's four knobs.
 
+A right-click on a knob that takes none (an instrument's own, the master
+reverb's, an input's) still opens the menu, with one note in it: that the
+knob takes no LFO, and that LFOs go on the knobs of effects. A right-click
+on a knob never does nothing.
+
 Of the effects, the ones that can move their own parameters on the audio
 thread: the app's own 54, from Plate Reverb to Vowel Reverb. These cannot
 yet, and their menu holds **Add LFO** dimmed and says why: a hosted plug-in,
