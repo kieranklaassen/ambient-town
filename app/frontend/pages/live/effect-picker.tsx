@@ -56,6 +56,7 @@ import EffectPresets, {
   type EffectPreview,
 } from './effect-presets'
 import { keyLine, keysLine } from './info-keys'
+import { useKnobLfo } from './knob-lfo-menu'
 import { shortcutLabel } from './keymap'
 import { presetSlug } from './instrument-presets'
 import type { MadeEffectPreset } from './made-library'
@@ -1539,6 +1540,8 @@ export default function EffectChain({
   const zone = useRef<HTMLDivElement>(null)
   const [swapping, setSwapping] = useState<Device | null>(null)
   const [dropAt, setDropAt] = useState<DropAt | null>(null)
+  // A right-click on a knob of the chain: the menu with its LFO, and the LFO's settings.
+  const knobLfo = useKnobLfo(live, inserts)
   const upright = useUprightPlates()
 
   const shown = inserts.slice(skip)
@@ -1629,6 +1632,7 @@ export default function EffectChain({
         if (!item || !chain || !zone.current) return
         focusAfterRemoved(zone.current, chain, chainItems(chain).indexOf(item), item)
       }}
+      onContextMenu={knobLfo.onContextMenu}
       data-receiving={receiving || undefined}
       data-testid={`${testId}-zone`}
       inert={inert}
@@ -1670,6 +1674,7 @@ export default function EffectChain({
           </>
         )}
         dropAt={typeof dropAt === 'number' ? dropAt : null}
+        knobHint={knobLfo.hint}
         skin={deviceSkin}
         upright={upright}
         showAdd={false}
@@ -1694,6 +1699,7 @@ export default function EffectChain({
         preview={preview}
         testId={`${testId}-add`}
       />
+      {knobLfo.layer}
     </div>
   )
 }
