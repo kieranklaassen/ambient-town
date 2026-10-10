@@ -64,6 +64,7 @@ import {
   ParamLane,
   ScoreDocument,
   canHoldRender,
+  clipSourceOnPass,
   defaultStrip,
   encodeWav,
   groupDestination,
@@ -180,9 +181,11 @@ export interface BrushVariant {
 
 /**
  * A sound's strokes as a render plays them, with the audio of the variants
- * they name. A stroke whose variant has no audio here (it is still being
- * rendered, or could not be) plays the sound as it is listed: a file has no
- * stroke that is silent for that.
+ * they name: the one a stroke plays, and for a stroke that takes chords in
+ * turn (`pages/live/stroke-chords.ts`) the one of each chord. A stroke whose
+ * variant has no audio here (it is still being rendered, or could not be)
+ * plays the sound as it is listed, and a chord that has none plays what the
+ * stroke starts on: a file has no stroke that is silent for that.
  */
 export function playedVariants(
   sampleId: number,
@@ -191,14 +194,20 @@ export function playedVariants(
 ): { clips: Clip[]; variants: BrushVariant[] } {
   const own = sampleSourceId(sampleId)
   const variants = new Map<string, BrushVariant | null>()
-  const played = clips.map((clip) => {
-    if (clip.sourceId === own) return { ...clip }
-    if (!variants.has(clip.sourceId)) {
-      const variant = Number(clip.sourceId)
+  /** The source as the render has it: itself where its audio is here, else `otherwise`. */
+  const had = (sourceId: string, otherwise: string): string => {
+    if (sourceId === own) return own
+    if (!variants.has(sourceId)) {
+      const variant = Number(sourceId)
       const buffer = Number.isSafeInteger(variant) ? audio(variant) : null
-      variants.set(clip.sourceId, buffer ? { sampleId: variant, buffer } : null)
+      variants.set(sourceId, buffer ? { sampleId: variant, buffer } : null)
     }
-    return variants.get(clip.sourceId) ? { ...clip } : { ...clip, sourceId: own }
+    return variants.get(sourceId) ? sourceId : otherwise
+  }
+  const played = clips.map((clip): Clip => {
+    const sourceId = had(clip.sourceId, own)
+    if (!clip.turns) return { ...clip, sourceId }
+    return { ...clip, sourceId, turns: { ...clip.turns, sourceIds: clip.turns.sourceIds.map((each) => had(each, sourceId)) } }
   })
   return { clips: played, variants: [...variants.values()].filter((variant) => variant !== null) }
 }
@@ -561,7 +570,9 @@ export function loopLeadPasses(
 /**
  * The brushes with `passes` passes of the loop laid end to end: pass `n`
  * (from 0) has, `n` loops along, the strokes that sound on it with this
- * seed. No clip keeps a chance, so the render plays exactly what is laid out.
+ * seed, each on the audio it plays on that pass (a stroke that takes chords
+ * in turn plays another every so many). No clip keeps a chance or its turns,
+ * so the render plays exactly what is laid out.
  *
  * A sound whose lane loops at a length of its own is laid out at that length
  * for as long as the field's passes last, and its chances are drawn on its
@@ -602,7 +613,9 @@ export function unrollPasses(
         const startSec = clip.startSec + pass * laneSec
         if (own && startSec >= totalSec) continue
         if (!strokeSounds({ id: clip.id, chance: clip.chance ?? 1 }, pass, seed)) continue
-        const { chance: _chance, ...played } = clip
+        const { chance: _chance, turns: _turns, ...laid } = clip
+        // The render's clock counts no passes: what the stroke plays on this one is written out.
+        const played = { ...laid, sourceId: clipSourceOnPass(clip, pass) }
         clips.push({
           ...played,
           id: passClipId(clip.id, pass),

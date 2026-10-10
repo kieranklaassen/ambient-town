@@ -148,6 +148,8 @@ describe('the routes of a station in control mode', () => {
       'get_performance',
       'get_live_input',
       'get_audio_output',
+      // The chords a stroke takes in turn are audio, rendered where it sounds.
+      'set_stroke_chords',
     ]
     expect(main.filter((tool) => where(toolRoute(tool)) !== 'main')).toEqual([])
   })
@@ -380,6 +382,7 @@ describe('a command of Find on a station in control mode', () => {
       onDeal: nothing,
       onScatter: nothing,
       onNewInHand: nothing,
+      onStrokeChords: nothing,
       bpm: 90,
       onTempo: nothing,
       loopEnabled: true,
@@ -398,7 +401,7 @@ describe('a command of Find on a station in control mode', () => {
     const { result } = renderHook(() => usePaletteCommands(page()))
     const commands = result.current.map((command) => command.id)
     expect(commands.length).toBeGreaterThan(80)
-    expect(commands).toEqual(expect.arrayContaining(['mix.merge.7.9', 'mix.split.8', 'panel.publish']))
+    expect(commands).toEqual(expect.arrayContaining(['mix.merge.7.9', 'mix.split.8', 'panel.publish', 'stroke.chords']))
     const unrouted = commands.filter((id) => findRoute(id) === null)
     expect(
       unrouted,
@@ -434,6 +437,8 @@ describe('a command of Find on a station in control mode', () => {
       ['station.play', 'here'],
       // The panel turned to the public place: what the account has there is read and taken down on any station.
       ['panel.publish', 'here'],
+      // The menu of a stroke's chords opens on this page; what is set in it is set_stroke_chords, on the main station.
+      ['stroke.chords', 'here'],
       ['hand.new', 'refuse'],
       ['panel.export', 'refuse'],
       ['panel.upload', 'refuse'],

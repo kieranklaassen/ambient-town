@@ -2,7 +2,10 @@
 // commit to the arrangement, one undo step per call, exactly as a drag or a
 // key press is.
 
+import { seededRandom } from '@kieranklaassen/live-mix'
+
 import { VARY_KINDS, VARY_STEP, factorySample, variantChanges, variantOf, variantUrl, type VaryAmounts } from '@/audio/factory-sounds'
+import { factoryShift } from '@/audio/generated-sounds'
 import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
 import { clampChance, soundPasses, soundingPasses, strokeSounds } from '@/audio/passes'
 import { MAX_LOOP_LENGTH_SEC } from '@/audio/tempo'
@@ -16,6 +19,26 @@ import {
 } from '@/pages/live/paint-depth'
 import { PAINT_TOOLS, type PaintTool } from '@/pages/live/paint-tools'
 import { AGE_FADE_DB_PER_ROW, AGE_ROWS, passesLeft } from '@/pages/live/stroke-age'
+import {
+  CHORD_PASS_CHOICES,
+  CHORD_STEP_RANGE,
+  DEFAULT_CHORD_PASSES,
+  MAX_CHORD_PASSES,
+  MAX_STROKE_CHORDS,
+  chordChoices,
+  chordNameOf,
+  chordStepOnPass,
+  chordStepWords,
+  chordsRefusal,
+  cleanChords,
+  randomChords,
+  sameChords,
+  strokeAudioIds,
+  strokesGivenChords,
+  withChords,
+  type StrokeChords,
+  MAX_CHORD_SOUNDS,
+} from '@/pages/live/stroke-chords'
 import { strokesVariedAgain } from '@/pages/live/stroke-variants'
 import {
   MIN_CLIP_SEC,
@@ -88,6 +111,9 @@ const CHANCE_MIN = 0.05
 
 /** How many passes ahead a stroke left to chance is told about. */
 const PASSES_TOLD = 16
+
+/** How many times random chords are drawn for a stroke before it keeps the ones it has (set_stroke_chords). */
+const RANDOM_DRAWS = 8
 
 export const STROKE_FIELDS = {
   startSec: number('Where it starts on the timeline, in seconds from 0 up to the loop\'s length (loopLengthSec).', {
@@ -197,15 +223,42 @@ export function laidAndOffered(host: AgentHost): SampleRegion[] {
  * agent lays, a ghost it proposes and a sketch it fills are there when they
  * can sound. One that cannot be rendered is left to the page, as a sound is.
  */
-export async function variantsRendered(host: AgentHost, strokes: readonly Pick<SampleRegion, 'variant' | 'url'>[]): Promise<void> {
+export async function variantsRendered(
+  host: AgentHost,
+  strokes: readonly (Pick<SampleRegion, 'variant' | 'url'> & Partial<Pick<SampleRegion, 'sampleId' | 'chords'>>)[],
+): Promise<void> {
   if (!host.engine()) return
-  const wanted = new Map(strokes.flatMap((stroke) => (stroke.variant === undefined ? [] : [[stroke.variant, stroke]] as const)))
+  // A stroke that takes chords in turn plays one audio for each (stroke-chords.ts): all of them, where its sound is said.
+  const wanted = new Map(
+    strokes.flatMap((stroke) => {
+      const ids = stroke.sampleId === undefined ? (stroke.variant === undefined ? [] : [stroke.variant]) : strokeAudioIds({ ...stroke, sampleId: stroke.sampleId })
+      return ids.filter((id) => id !== stroke.sampleId).map((id) => [id, stroke] as const)
+    }),
+  )
   await Promise.all(
     [...wanted].map(([variant, stroke]) => {
       const which = variantOf(variant)
       return which ? host.loadSample(variant, variantUrl(stroke.url, which)).catch(() => null) : null
     }),
   )
+}
+
+/**
+ * The chords a stroke takes in turn (set_stroke_chords): each as steps along
+ * the key from its sound's own chord, with its name in the piece's key, how
+ * many passes each lasts, and the one it is on in the pass that is playing.
+ * Nothing for a stroke that stays on one chord of its own.
+ */
+function describeChords(stroke: SampleRegion, pass: number, shift: number) {
+  if (!stroke.chords) return {}
+  const named = (step: number) => chordNameOf(stroke.sampleId, step, shift) ?? chordStepWords(step)
+  return {
+    chords: {
+      steps: [...stroke.chords.steps],
+      names: stroke.chords.steps.map(named),
+      ...(stroke.chords.steps.length > 1 ? { everyPasses: stroke.chords.every, onThisPass: named(chordStepOnPass(stroke, pass)) } : {}),
+    },
+  }
 }
 
 /**
@@ -238,7 +291,8 @@ export function describeIn(host: AgentHost) {
     const place = strokePlace(stroke, depth)
     const lasts = age > 0 ? { passesLeft: passesLeft(stroke, age) } : {}
     const on = passes.get(stroke.sampleId) ?? pass
-    const described = { ...describeStroke(stroke), ...describeChance(stroke, on, seed), ...lasts }
+    const shift = factoryShift(host.state().scale)
+    const described = { ...describeStroke(stroke), ...describeChords(stroke, on, shift), ...describeChance(stroke, on, seed), ...lasts }
     if (place.depth <= 0) return described
     return {
       ...described,
@@ -350,7 +404,7 @@ export const strokeTools: AgentTool[] = [
     name: 'list_strokes',
     title: 'List strokes',
     description:
-      `The strokes on the timeline: each with its id, sound, start, length, row and brush size, its own level in dB when that is not 0 (gainDb), fades, mute, reverse and level automation, and its place: what its row does to it in the depth of the field (level in dB, pan from -1 left to 1 right, top end in Hz, what it sends into the room in dB against its own level). A stroke in front has no place. A stroke left to chance also has its chance, whether it sounds on the pass that is playing (soundsThisPass; on screen one that sits out is drawn faint), and which of the first ${PASSES_TOLD} passes it sounds on with the seed the piece has (soundsOnPasses); for a sound whose lane has a length of its own (set_realign) both count that lane's passes. Also the size of the field, its depth, the seed and the pass, and how fast its strokes age (ageRows, see set_age); while they do, each stroke says how many more passes of the loop it has left alone (passesLeft). Filter by sound or time span.`,
+      `The strokes on the timeline: each with its id, sound, start, length, row and brush size, its own level in dB when that is not 0 (gainDb), fades, mute, reverse and level automation, and its place: what its row does to it in the depth of the field (level in dB, pan from -1 left to 1 right, top end in Hz, what it sends into the room in dB against its own level). A stroke in front has no place. A stroke left to chance also has its chance, whether it sounds on the pass that is playing (soundsThisPass; on screen one that sits out is drawn faint), and which of the first ${PASSES_TOLD} passes it sounds on with the seed the piece has (soundsOnPasses); for a sound whose lane has a length of its own (set_realign) both count that lane's passes. A stroke that takes chords in turn says them (chords: steps along the key from its sound's own chord, their names in the piece's key, everyPasses, and onThisPass; set_stroke_chords). Also the size of the field, its depth, the seed and the pass, and how fast its strokes age (ageRows, see set_age); while they do, each stroke says how many more passes of the loop it has left alone (passesLeft). Filter by sound or time span.`,
     area: 'strokes',
     input: object({
       soundId: SOUND_ID,
@@ -513,7 +567,7 @@ export const strokeTools: AgentTool[] = [
         host,
         asked.flatMap((stroke) => {
           const change = given.get(stroke.id)
-          return change ? [{ variant: change.variant, url: stroke.url }] : []
+          return change ? [{ ...stroke, variant: change.variant }] : []
         }),
       )
       samePiece(host, piece, 'no stroke was varied')
@@ -545,6 +599,93 @@ export const strokeTools: AgentTool[] = [
               : factorySample(stroke.sampleId)
                 ? 'The piece holds as many variants as it may and has no other of this sound.'
                 : 'It is not of a factory sound: a made sound, a file or a take plays as it is.',
+          })),
+        ...(isHeard(host) ? {} : { note: NOTHING_SOUNDS }),
+      }
+    },
+  },
+  {
+    name: 'set_stroke_chords',
+    title: 'Set the chords of strokes',
+    description:
+      `Sets the chords strokes play: the Chords part of a stroke's menu (a right-click on the stroke, or Chords on the selected stroke's row). A stroke of a factory sound loops on one chord; with steps it takes several in turn, the first for its first passes, the next for the ones after, round and round, so one stroke is a progression. A step is how far a chord is along the key from the chord the sound is written on: 0 its own, 2 a third up, 3 a fourth up, -2 a third down, -3 a fourth down, 1 and -1 a step (${CHORD_STEP_RANGE[0]} to ${CHORD_STEP_RANGE[1]}); every chord is one of the piece's key, and list_strokes and the answer name each one (C, Am, F). every is how many passes of the stroke's lane a chord lasts (default ${DEFAULT_CHORD_PASSES}; the menu offers ${CHORD_PASS_CHOICES.join(', ')}): a pass is one time round the loop, or round the sound's own lane where Realign gave it one, counted from Stop, so which chord sounds on a pass is the same every time and an export of several passes has the changes in it. One step holds the stroke on that chord for good. random draws four chords nobody chose for each stroke, starting on its own, from the piece's seed. Empty steps, or neither steps nor random, takes the chords off. The chord inside one pass does not change: for a progression inside the loop, lay several strokes and hold each on its chord. Only factory sounds have chords: a made sound, a file or a take is audio, and such a stroke is listed under unchanged with why, as is one whose sound cannot be put on a chord asked for (the answer says which it can take). A piece holds ${MAX_CHORD_SOUNDS} chords of sounds between all its strokes (two strokes on the same chord of the same sound share one): past that the strokes asked first are given theirs and the rest are listed under unchanged. The audio of each chord is rendered before the strokes change, so one that is sounding does not fall silent. Again (vary_strokes) keeps a stroke's chords. All strokes of one call are one undo step.`,
+    area: 'strokes',
+    input: object(
+      {
+        strokeIds: list('The strokes to give these chords.', STROKE_ID, { minItems: 1, maxItems: 64 }),
+        steps: list(
+          'The chords in turn, each as steps along the key from the sound\'s own chord. Empty takes the chords off.',
+          integer('Steps along the key: 0 its own chord, 2 a third up, -2 a third down, 3 a fourth up.', { minimum: CHORD_STEP_RANGE[0], maximum: CHORD_STEP_RANGE[1] }),
+          { maxItems: MAX_STROKE_CHORDS },
+        ),
+        every: integer(`How many passes each chord lasts (default ${DEFAULT_CHORD_PASSES}).`, { minimum: 1, maximum: MAX_CHORD_PASSES }),
+        random: boolean('Draw four chords nobody chose for each stroke, in place of steps.'),
+      },
+      ['strokeIds'],
+    ),
+    run: async (args: { strokeIds: string[]; steps?: number[]; every?: number; random?: boolean }, host) => {
+      // The piece this call is made on: the chords are worked out for that one.
+      const piece = host.arrangement.piece
+      const asked = [...new Set(args.strokeIds)].map((id) => findStroke(host, id))
+      if (args.random && args.steps && args.steps.length > 0) fail('Give steps or random, not both.')
+      const shift = factoryShift(host.state().scale)
+      const every = args.every ?? DEFAULT_CHORD_PASSES
+      const said = args.steps && args.steps.length > 0 ? cleanChords({ steps: args.steps, every }) : undefined
+      const seed = host.arrangement.snapshot.seed
+      const chordsOf = (stroke: SampleRegion): StrokeChords | undefined => {
+        if (!args.random) return said
+        // Drawn for the stroke from the piece's seed and what it now takes, so asking again draws others. A draw
+        // that comes out as the chords it has is drawn again: left there, every call after would draw them too.
+        let drawn: StrokeChords | undefined
+        for (let again = 0; again < RANDOM_DRAWS; again += 1) {
+          const from = seededRandom(seed, 'chords', stroke.id, JSON.stringify(stroke.chords ?? null), ...(again > 0 ? [again] : []))
+          drawn = randomChords(stroke.sampleId, from, 4, every)
+          if (!drawn || !sameChords(drawn, stroke.chords)) break
+        }
+        return drawn
+      }
+      // Random has nothing to draw from for a sound with fewer than two chords to stand on.
+      const fewChords = asked.filter((stroke) => args.random && chordChoices(stroke.sampleId).length < 2)
+      const { given, refused } = strokesGivenChords(
+        host.arrangement.strokes,
+        asked.filter((stroke) => !fewChords.includes(stroke)).map((stroke) => ({ id: stroke.id, chords: chordsOf(stroke) })),
+        shift,
+      )
+      // Rendered before the strokes take them, so none falls silent in a loop that is playing.
+      await variantsRendered(host, given)
+      samePiece(host, piece, 'no chords were set')
+      const taking = new Map(given.map((stroke) => [stroke.id, stroke]))
+      // A stroke given another sound or variant meanwhile, or taken off, is left as it now is.
+      const took = new Set<string>()
+      const next = host.arrangement.strokes.map((stroke) => {
+        const to = taking.get(stroke.id)
+        if (!to || stroke.sampleId !== to.sampleId || stroke.variant !== to.variant) return stroke
+        took.add(stroke.id)
+        return withChords(stroke, to.chords)
+      })
+      if (took.size > 0) {
+        host.arrangement.commit(next, next.some((stroke) => took.has(stroke.id) && stroke.chords) ? 'Set chords' : 'Take chords off')
+      }
+      await host.settle()
+      const now = new Map(host.arrangement.strokes.map((stroke) => [stroke.id, stroke]))
+      const describe = describeIn(host)
+      const why = new Map(refused.map((each) => [each.strokeId, each.why]))
+      return {
+        // In the order they were named, so the answer lines up with the call.
+        strokes: asked.flatMap((stroke) => {
+          const held = took.has(stroke.id) ? now.get(stroke.id) : undefined
+          return held ? [describe(held)] : []
+        }),
+        unchanged: asked
+          .filter((stroke) => !took.has(stroke.id))
+          .map((stroke) => ({
+            strokeId: stroke.id,
+            name: stroke.name,
+            why:
+              why.get(stroke.id) ??
+              (fewChords.includes(stroke)
+                ? (chordsRefusal(stroke) ?? 'Its sound has one chord it can be put on, so there is nothing to draw from.')
+                : 'It was changed or taken off the field while the audio of its chords was rendered.'),
           })),
         ...(isHeard(host) ? {} : { note: NOTHING_SOUNDS }),
       }

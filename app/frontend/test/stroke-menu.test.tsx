@@ -1,0 +1,840 @@
+// @vitest-environment jsdom
+//
+// The menu of a stroke (`pages/live/stroke-menu.tsx`): the four things a
+// stroke is told in one press, and its chords, which are set a turn at a
+// time while the menu stays open. The strokes here are of factory sounds as
+// the library has them, so the chords the menu offers and the names it gives
+// them are the ones a person sees. The shell the menu stands in is in
+// context-menu.test.tsx, and what chords are in stroke-chords.test.ts.
+//
+// Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
+// a page, and `entrypoints/` files are Vite entries.
+
+import { resolveInfo } from '@kieranklaassen/live-mix/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { useState } from 'react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import {
+  FACTORY_SAMPLES,
+  FACTORY_SAMPLE_ID_BASE,
+  factorySample,
+  isFactorySampleId,
+  variantChanges,
+  variantSampleId,
+  type FactorySample,
+} from '@/audio/factory-sounds'
+import { shortcutLabel } from '@/pages/live/keymap'
+import {
+  CHORD_PASS_CHOICES,
+  DEFAULT_CHORD_PASSES,
+  MAX_STROKE_CHORDS,
+  chordChoices,
+  chordNameOf,
+  chordStepWords,
+  randomChords,
+  withChords,
+  type StrokeChords,
+} from '@/pages/live/stroke-chords'
+import StrokeMenu, { chordToAdd } from '@/pages/live/stroke-menu'
+import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
+
+import { undescribedControls } from './info-coverage'
+
+afterEach(cleanup)
+
+// The first sound of the library, a drone: it can be put on its own chord and on five others.
+const [pad] = FACTORY_SAMPLES
+const CHOICES = chordChoices(pad.id)
+/** Three chords the sound can be put on that are not its own, lowest first. */
+const [LOW, MID, HIGH] = CHOICES.filter((step) => step !== 0)
+/** A sound of the library that is made of another sound's audio: it has no chord to move. */
+const cloud = FACTORY_SAMPLES.find((sample) => chordChoices(sample.id).length === 0)!
+
+/** The name of a chord of the sound in a piece left in its own key. */
+const named = (step: number, shift = 0, sample: FactorySample = pad) => chordNameOf(sample.id, step, shift)!
+
+let strokes = 0
+function stroke(overrides: Partial<SampleRegion> = {}, sample: Pick<FactorySample, 'id' | 'name' | 'url'> = pad): SampleRegion {
+  strokes += 1
+  return {
+    ...createSampleRegion({ sampleId: sample.id, name: sample.name, url: sample.url, startSec: 0 }),
+    id: `s${strokes}`,
+    ...overrides,
+  }
+}
+
+interface Spies {
+  onAgain: ReturnType<typeof vi.fn>
+  onReverse: ReturnType<typeof vi.fn>
+  onMute: ReturnType<typeof vi.fn>
+  onDelete: ReturnType<typeof vi.fn>
+  onChords: ReturnType<typeof vi.fn<(chords: StrokeChords | undefined) => void>>
+  onRandom: ReturnType<typeof vi.fn<() => StrokeChords | undefined>>
+  onClose: ReturnType<typeof vi.fn>
+}
+
+/**
+ * The menu on a page that holds its stroke, as the live page does: the
+ * stroke takes the chords it is given (`takes`; the page gives them once
+ * their audio is made, and until then the stroke is as it was), and the menu
+ * is there until it asks to be shut.
+ */
+function Page({
+  laid,
+  shift,
+  againHeld,
+  takes,
+  spies,
+}: {
+  laid: SampleRegion
+  shift: number
+  againHeld?: string
+  takes: boolean
+  spies: Spies
+}) {
+  const [held, setHeld] = useState(laid)
+  const [open, setOpen] = useState(true)
+  return (
+    <div data-lm-theme="graphite">
+      {open && (
+        <StrokeMenu
+          at={{ x: 100, y: 50 }}
+          stroke={held}
+          shift={shift}
+          againHeld={againHeld}
+          onAgain={spies.onAgain}
+          onReverse={spies.onReverse}
+          onMute={spies.onMute}
+          onDelete={spies.onDelete}
+          onChords={(chords) => {
+            spies.onChords(chords)
+            if (takes) setHeld((was) => withChords(was, chords))
+          }}
+          onRandom={() => {
+            const drawn = spies.onRandom()
+            if (drawn && takes) setHeld((was) => withChords(was, drawn))
+            return drawn
+          }}
+          onClose={() => {
+            spies.onClose()
+            setOpen(false)
+          }}
+        />
+      )}
+    </div>
+  )
+}
+
+function setup({
+  of = stroke(),
+  shift = 0,
+  againHeld,
+  takes = true,
+  random = () => undefined,
+}: {
+  of?: SampleRegion
+  shift?: number
+  againHeld?: string
+  takes?: boolean
+  /** What Random draws; nothing unless the test says. */
+  random?: () => StrokeChords | undefined
+} = {}) {
+  const spies: Spies = {
+    onAgain: vi.fn(),
+    onReverse: vi.fn(),
+    onMute: vi.fn(),
+    onDelete: vi.fn(),
+    onChords: vi.fn(),
+    onRandom: vi.fn(random),
+    onClose: vi.fn(),
+  }
+  const view = render(<Page laid={of} shift={shift} againHeld={againHeld} takes={takes} spies={spies} />)
+  return { spies, view }
+}
+
+const cell = (id: string) => screen.getByTestId(`stroke-menu-${id}`) as HTMLButtonElement
+const has = (id: string) => screen.queryByTestId(`stroke-menu-${id}`) !== null
+const press = (id: string) => fireEvent.click(cell(id))
+const isOpen = () => screen.queryByTestId('stroke-menu') !== null
+const lit = (id: string) => cell(id).getAttribute('aria-checked') === 'true'
+/** What the info view would say with the pointer on a row or a cell of the menu. */
+const infoOf = (id: string) => resolveInfo(cell(id), document.body)
+
+/** The cells of a row of the menu, by what follows `stroke-menu-` in their test ids: `chord` is the chords offered, not the row they stand in. */
+function cells(prefix: string): HTMLButtonElement[] {
+  return [...screen.getByTestId('stroke-menu').querySelectorAll<HTMLButtonElement>(`button[data-testid^="stroke-menu-${prefix}-"]`)]
+}
+/** The turns the menu shows, as the chords' names in order. */
+const turns = () => cells('turn').filter((each) => /-turn-\d+$/.test(each.dataset.testid ?? '')).map((each) => each.textContent)
+/** Which turn is the picked one. */
+const pickedTurn = () => cells('turn').findIndex((each) => each.getAttribute('aria-checked') === 'true')
+/** The chords the menu offers, as steps, in the order of their cells. */
+const offered = () => cells('chord').map((each) => Number(each.dataset.testid?.replace('stroke-menu-chord-', '')))
+/** The lengths of a chord the menu offers, in passes. */
+const everies = () => cells('every').map((each) => Number(each.textContent))
+const aside = () => screen.queryByTestId('stroke-menu-chords-aside')?.textContent ?? null
+/** What `onChords` was last called with. */
+const asked = (spies: Spies) => spies.onChords.mock.calls.at(-1)?.[0]
+
+describe('the sound these strokes are of', () => {
+  it('is a factory sound with several chords to be put on, its own among them', () => {
+    expect(isFactorySampleId(pad.id)).toBe(true)
+    expect(CHOICES.length).toBeGreaterThanOrEqual(4)
+    expect(CHOICES).toContain(0)
+    expect(new Set(CHOICES.map((step) => named(step))).size).toBe(CHOICES.length)
+    expect([LOW, MID, HIGH].every((step) => step !== 0 && CHOICES.includes(step))).toBe(true)
+    expect(chordChoices(cloud.id)).toEqual([])
+  })
+})
+
+describe('StrokeMenu, the four rows', () => {
+  const ROWS = [
+    ['again', 'onAgain', 'Again', 'stroke.vary'],
+    ['reverse', 'onReverse', 'Reverse', 'stroke.reverse'],
+    ['mute', 'onMute', 'Mute', 'stroke.mute'],
+    ['delete', 'onDelete', 'Delete', 'stroke.delete'],
+  ] as const
+
+  it('is the menu of that stroke, with again, reverse, mute and delete in that order, each with its key', () => {
+    setup({ of: stroke({ name: 'Low hum' }) })
+    expect(screen.getByRole('menu', { name: 'Stroke Low hum' })).toBe(screen.getByTestId('stroke-menu'))
+    // The rows, and then the cells of the chords that do a thing: every other cell is a choice.
+    const rows = [...screen.getByTestId('stroke-menu').querySelectorAll('[role="menuitem"]')]
+    expect(rows.map((row) => row.getAttribute('data-testid'))).toEqual([
+      ...ROWS.map(([id]) => `stroke-menu-${id}`),
+      'stroke-menu-turn-add',
+      'stroke-menu-turn-remove',
+      'stroke-menu-chords-random',
+      'stroke-menu-chords-reset',
+    ])
+    for (const choice of screen.getByTestId('stroke-menu').querySelectorAll('[role="menuitemradio"]')) {
+      expect(['true', 'false']).toContain(choice.getAttribute('aria-checked'))
+    }
+    for (const [id, , label, action] of ROWS) {
+      expect([...cell(id).children].map((part) => part.textContent), id).toEqual([label, shortcutLabel(action)])
+      expect(cell(id).disabled, id).toBe(false)
+    }
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+
+  it('does the one thing each row says, once, and shuts the menu', () => {
+    for (const [id, handler] of ROWS) {
+      const { spies } = setup()
+      press(id)
+      for (const [, each] of ROWS) expect(spies[each], `${id}: ${each}`).toHaveBeenCalledTimes(each === handler ? 1 : 0)
+      expect(spies.onClose, id).toHaveBeenCalledTimes(1)
+      expect(isOpen(), id).toBe(false)
+      // None of them is about the chords.
+      expect(spies.onChords, id).not.toHaveBeenCalled()
+      expect(spies.onRandom, id).not.toHaveBeenCalled()
+      cleanup()
+    }
+  })
+
+  it('holds Again on a stroke whose sound does not vary, and says why', () => {
+    const why = 'This stroke plays as it is: only factory sounds vary.'
+    const { spies } = setup({ of: stroke({}, { id: 7, name: 'Rain', url: '/rain.wav' }), againHeld: why })
+    expect(cell('again').disabled).toBe(true)
+    expect(cell('again').title).toBe(why)
+    expect(infoOf('again')).toEqual({ title: 'Again', text: why })
+    press('again')
+    expect(spies.onAgain).not.toHaveBeenCalled()
+    expect(spies.onClose).not.toHaveBeenCalled()
+    expect(isOpen()).toBe(true)
+    // The other three are the stroke's whatever its sound is.
+    for (const id of ['reverse', 'mute', 'delete']) expect(cell(id).disabled, id).toBe(false)
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+
+  it('says what Again does where it can be pressed, and that the chords stay', () => {
+    setup()
+    expect(cell('again').title).toBe('')
+    expect(infoOf('again')?.title).toBe('Again')
+    expect(infoOf('again')?.text).toContain('another variant of its sound')
+    expect(infoOf('again')?.text).toContain('Its chords stay as they are set here')
+  })
+
+  it('reads Reverse and Mute for a stroke that is neither, and says what each would do', () => {
+    setup()
+    expect(cell('reverse').firstElementChild?.textContent).toBe('Reverse')
+    expect(cell('mute').firstElementChild?.textContent).toBe('Mute')
+    expect(infoOf('reverse')).toEqual({ title: 'Reverse', text: 'Plays this stroke backwards.' })
+    expect(infoOf('mute')).toEqual({ title: 'Mute', text: 'Leaves this stroke out of playback. It stays on the field.' })
+    expect(infoOf('delete')?.text).toContain('Undo brings it back')
+  })
+
+  it('reads Play forwards for a reversed stroke and Unmute for a muted one, and still calls the same handlers', () => {
+    const { spies } = setup({ of: stroke({ reversed: true, muted: true }) })
+    expect(cell('reverse').firstElementChild?.textContent).toBe('Play forwards')
+    expect(cell('mute').firstElementChild?.textContent).toBe('Unmute')
+    expect(infoOf('reverse')).toEqual({ title: 'Reverse', text: 'Plays this stroke forwards again.' })
+    expect(infoOf('mute')).toEqual({ title: 'Unmute', text: 'Lets this stroke sound again.' })
+    expect(undescribedControls(document.body)).toEqual([])
+    press('reverse')
+    expect(spies.onReverse).toHaveBeenCalledTimes(1)
+    cleanup()
+    const muted = setup({ of: stroke({ muted: true }) })
+    // One of the two alone changes that row alone.
+    expect(cell('reverse').firstElementChild?.textContent).toBe('Reverse')
+    press('mute')
+    expect(muted.spies.onMute).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('StrokeMenu, the chords of a stroke that has none of its own', () => {
+  it('shows one turn, on the sound\'s own chord, and nothing about how long a chord lasts', () => {
+    setup()
+    expect(screen.getByTestId('stroke-menu-chords').getAttribute('aria-label')).toBe('Chords')
+    expect(turns()).toEqual([named(0)])
+    expect(pickedTurn()).toBe(0)
+    expect(has('turn-1')).toBe(false)
+    expect(has('every')).toBe(false)
+    expect(everies()).toEqual([])
+    expect(aside()).toBe(named(0))
+    expect(has('chords-held')).toBe(false)
+  })
+
+  it('offers every chord the sound can be put on, lowest first, by its name, with the one it is on lit', () => {
+    setup()
+    expect(offered()).toEqual(CHOICES)
+    expect(cells('chord').map((each) => each.textContent)).toEqual(CHOICES.map((step) => named(step)))
+    for (const step of CHOICES) expect(lit(`chord-${step}`), String(step)).toBe(step === 0)
+  })
+
+  it('holds what has nothing to do yet: there is no turn to take away and no chords to take off', () => {
+    const { spies } = setup()
+    expect(cell('turn-remove').disabled).toBe(true)
+    expect(cell('turn-remove').title).toBe('There is one chord: it has no turn to take away.')
+    expect(infoOf('turn-remove')).toEqual({ title: 'Take a turn away', text: 'There is one chord: it has no turn to take away.' })
+    expect(cell('chords-reset').disabled).toBe(true)
+    expect(cell('chords-reset').title).toBe('This stroke has no chords of its own to take off.')
+    expect(infoOf('chords-reset')?.text).toBe('This stroke has no chords of its own to take off.')
+    press('turn-remove')
+    press('chords-reset')
+    expect(spies.onChords).not.toHaveBeenCalled()
+    // Adding a turn and drawing chords are open to it.
+    expect(cell('turn-add').disabled).toBe(false)
+    expect(cell('chords-random').disabled).toBe(false)
+  })
+
+  it('says in the info view what every row and cell does', () => {
+    setup()
+    expect(undescribedControls(document.body)).toEqual([])
+    expect(infoOf('turn-0')?.title).toBe('Turn 1')
+    expect(infoOf('turn-0')?.text).toContain(`on every pass: ${named(0)}, its own chord.`)
+    expect(infoOf(`chord-${HIGH}`)?.title).toBe(named(HIGH))
+    expect(infoOf(`chord-${HIGH}`)?.text).toContain(`Puts this stroke on ${named(HIGH)}: ${chordStepWords(HIGH)} from the chord its sound is written on`)
+    expect(infoOf('chord-0')?.text).toContain(`Puts this stroke on ${named(0)}: the chord its sound is written on`)
+    expect(infoOf('turn-add')?.title).toBe('Add a turn')
+    expect(infoOf('turn-add')?.text).toContain('A pass is one time round the loop')
+    expect(infoOf('chords-random')?.title).toBe('Random chords')
+    expect(infoOf('chords-random')?.text).toContain(`changing every ${DEFAULT_CHORD_PASSES} passes`)
+  })
+
+  it('starts a stroke that plays a variant on the chord its variant drew', () => {
+    // The first seed whose variant is on another chord than the sound's, one the menu offers.
+    const variants = Array.from({ length: 200 }, (_, n) => variantSampleId(pad.sound, n + 1, { chords: 100 }))
+    const variant = variants.find((id) => {
+      const drew = variantChanges(id)?.chordSteps ?? 0
+      return drew !== 0 && CHOICES.includes(drew)
+    })!
+    const drew = variantChanges(variant)!.chordSteps
+    expect(drew).not.toBe(0)
+    setup({ of: stroke({ variant }) })
+    expect(turns()).toEqual([named(drew)])
+    expect(lit(`chord-${drew}`)).toBe(true)
+    expect(lit('chord-0')).toBe(false)
+    expect(aside()).toBe(named(drew))
+    // It is the variant's chord, not chords of the stroke's own: there is nothing to take off.
+    expect(cell('chords-reset').disabled).toBe(true)
+  })
+})
+
+describe('StrokeMenu, a chord pressed', () => {
+  it('puts the stroke on that chord for every pass, and leaves the menu open', () => {
+    const { spies } = setup()
+    press(`chord-${HIGH}`)
+    expect(spies.onChords).toHaveBeenCalledExactlyOnceWith({ steps: [HIGH], every: 1 })
+    expect(spies.onClose).not.toHaveBeenCalled()
+    expect(isOpen()).toBe(true)
+    // The menu shows it: the turn is on that chord, its cell is lit, and the heading says so.
+    expect(turns()).toEqual([named(HIGH)])
+    expect(lit(`chord-${HIGH}`)).toBe(true)
+    expect(lit('chord-0')).toBe(false)
+    expect(aside()).toBe(named(HIGH))
+    expect(has('every')).toBe(false)
+    // The stroke has chords of its own now, which Reset would take off.
+    expect(cell('chords-reset').disabled).toBe(false)
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+
+  it('goes on to another chord under the next press, each press its own ask', () => {
+    const { spies } = setup()
+    press(`chord-${HIGH}`)
+    press(`chord-${LOW}`)
+    press('chord-0')
+    expect(spies.onChords.mock.calls.map(([chords]) => chords)).toEqual([
+      { steps: [HIGH], every: 1 },
+      { steps: [LOW], every: 1 },
+      { steps: [0], every: 1 },
+    ])
+    expect(turns()).toEqual([named(0)])
+    expect(isOpen()).toBe(true)
+  })
+
+  it('shows what was asked for here before the stroke has taken it, while its audio is made', () => {
+    const { spies } = setup({ takes: false })
+    press(`chord-${MID}`)
+    expect(spies.onChords).toHaveBeenCalledExactlyOnceWith({ steps: [MID], every: 1 })
+    expect(turns()).toEqual([named(MID)])
+    expect(lit(`chord-${MID}`)).toBe(true)
+    expect(aside()).toBe(named(MID))
+  })
+})
+
+describe('StrokeMenu, turns', () => {
+  it('adds a turn on a chord the stroke is not on, lasting four passes, and shows how long a chord lasts', () => {
+    const { spies } = setup()
+    const added = chordToAdd([0], CHOICES)
+    expect(added).not.toBe(0)
+    expect(DEFAULT_CHORD_PASSES).toBe(4)
+    press('turn-add')
+    expect(spies.onChords).toHaveBeenCalledExactlyOnceWith({ steps: [0, added], every: 4 })
+    expect(spies.onClose).not.toHaveBeenCalled()
+    expect(isOpen()).toBe(true)
+    // The new turn is the picked one: a chord pressed next is its chord.
+    expect(turns()).toEqual([named(0), named(added)])
+    expect(pickedTurn()).toBe(1)
+    expect(lit(`chord-${added}`)).toBe(true)
+    expect(lit('chord-0')).toBe(false)
+    // The Every row is there now, at four, with the word that says what the figures count.
+    expect(has('every')).toBe(true)
+    expect(everies()).toEqual([...CHORD_PASS_CHOICES])
+    expect(everies()).toEqual([1, 2, 4, 8])
+    expect(everies().filter((every) => lit(`every-${every}`))).toEqual([4])
+    expect(screen.getByTestId('stroke-menu-every').textContent).toBe('Every1248passes')
+    expect(aside()).toBe(`${named(0)} ${named(added)} · every 4`)
+    expect(cell('turn-remove').disabled).toBe(false)
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+
+  it('keeps how long a chord lasts when a further turn is added', () => {
+    const { spies } = setup({ of: stroke({ chords: { steps: [0, HIGH], every: 2 } }) })
+    const added = chordToAdd([0, HIGH], CHOICES)
+    press('turn-add')
+    expect(asked(spies)).toEqual({ steps: [0, HIGH, added], every: 2 })
+    expect(pickedTurn()).toBe(2)
+    expect(lit('every-2')).toBe(true)
+  })
+
+  it('shows the turns a stroke has, the first of them picked', () => {
+    setup({ of: stroke({ chords: { steps: [0, HIGH, LOW, HIGH], every: 8 } }) })
+    expect(turns()).toEqual([named(0), named(HIGH), named(LOW), named(HIGH)])
+    expect(pickedTurn()).toBe(0)
+    expect(lit('chord-0')).toBe(true)
+    expect(lit('every-8')).toBe(true)
+    expect(aside()).toBe(`${named(0)} ${named(HIGH)} ${named(LOW)} ${named(HIGH)} · every 8`)
+    expect(infoOf('turn-2')?.title).toBe('Turn 3')
+    expect(infoOf('turn-2')?.text).toContain(`on turn 3 of 4: ${named(LOW)}, ${chordStepWords(LOW)} from the sound's own.`)
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+
+  it('picks a turn under a press, which asks nothing of the stroke, and lights the chord that turn is on', () => {
+    const { spies } = setup({ of: stroke({ chords: { steps: [0, HIGH, LOW], every: 4 } }) })
+    press('turn-2')
+    expect(pickedTurn()).toBe(2)
+    expect(CHOICES.filter((step) => lit(`chord-${step}`))).toEqual([LOW])
+    press('turn-1')
+    expect(pickedTurn()).toBe(1)
+    expect(CHOICES.filter((step) => lit(`chord-${step}`))).toEqual([HIGH])
+    expect(spies.onChords).not.toHaveBeenCalled()
+    expect(isOpen()).toBe(true)
+    // A chord then says which turn it would move.
+    expect(infoOf(`chord-${MID}`)?.text).toContain(`Puts turn 2 on ${named(MID)}`)
+  })
+
+  it('puts the picked turn on the chord pressed, and leaves the other turns and their length alone', () => {
+    const { spies } = setup({ of: stroke({ chords: { steps: [0, HIGH, LOW], every: 4 } }) })
+    press('turn-1')
+    press(`chord-${MID}`)
+    expect(spies.onChords).toHaveBeenCalledExactlyOnceWith({ steps: [0, MID, LOW], every: 4 })
+    expect(turns()).toEqual([named(0), named(MID), named(LOW)])
+    // The turn stays picked, so the next chord is its chord again.
+    expect(pickedTurn()).toBe(1)
+    press(`chord-${HIGH}`)
+    expect(asked(spies)).toEqual({ steps: [0, HIGH, LOW], every: 4 })
+    press('turn-0')
+    press(`chord-${MID}`)
+    expect(asked(spies)).toEqual({ steps: [MID, HIGH, LOW], every: 4 })
+    press('turn-2')
+    press('chord-0')
+    expect(asked(spies)).toEqual({ steps: [MID, HIGH, 0], every: 4 })
+    expect(spies.onChords).toHaveBeenCalledTimes(4)
+    expect(aside()).toBe(`${named(MID)} ${named(HIGH)} ${named(0)} · every 4`)
+    expect(isOpen()).toBe(true)
+  })
+
+  it('takes the picked turn away, and picks the one before it', () => {
+    const { spies } = setup({ of: stroke({ chords: { steps: [0, HIGH, LOW], every: 4 } }) })
+    press('turn-1')
+    press('turn-remove')
+    expect(spies.onChords).toHaveBeenCalledExactlyOnceWith({ steps: [0, LOW], every: 4 })
+    expect(turns()).toEqual([named(0), named(LOW)])
+    expect(pickedTurn()).toBe(0)
+    expect(has('every')).toBe(true)
+    expect(isOpen()).toBe(true)
+  })
+
+  it('goes back to one chord on every pass when one turn is left, and has no turn more to take away', () => {
+    const { spies } = setup({ of: stroke({ chords: { steps: [0, HIGH, LOW], every: 8 } }) })
+    // The first turn is the picked one: it goes, and the first of what is left is picked.
+    press('turn-remove')
+    expect(asked(spies)).toEqual({ steps: [HIGH, LOW], every: 8 })
+    expect(pickedTurn()).toBe(0)
+    press('turn-remove')
+    expect(asked(spies)).toEqual({ steps: [LOW], every: 1 })
+    expect(turns()).toEqual([named(LOW)])
+    expect(has('every')).toBe(false)
+    expect(aside()).toBe(named(LOW))
+    expect(cell('turn-remove').disabled).toBe(true)
+    press('turn-remove')
+    expect(spies.onChords).toHaveBeenCalledTimes(2)
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+
+  it('adds turns up to eight, none on the chord of the turn before it, and holds + there', () => {
+    const { spies } = setup()
+    expect(MAX_STROKE_CHORDS).toBe(8)
+    for (let n = 1; n < MAX_STROKE_CHORDS; n += 1) {
+      expect(cell('turn-add').disabled, `${n} turns`).toBe(false)
+      press('turn-add')
+    }
+    const { steps, every } = asked(spies)!
+    expect(steps).toHaveLength(8)
+    expect(every).toBe(4)
+    expect(steps.every((step) => CHOICES.includes(step))).toBe(true)
+    expect(steps.filter((step, index) => index > 0 && step === steps[index - 1])).toEqual([])
+    // Each chord the sound has is used before one comes round again.
+    expect(new Set(steps.slice(0, CHOICES.length)).size).toBe(CHOICES.length)
+    expect(turns()).toHaveLength(8)
+    expect(pickedTurn()).toBe(7)
+    expect(cell('turn-add').disabled).toBe(true)
+    expect(cell('turn-add').title).toBe('A stroke takes 8 chords in turn at the most.')
+    expect(infoOf('turn-add')).toEqual({ title: 'Add a turn', text: 'A stroke takes 8 chords in turn at the most.' })
+    press('turn-add')
+    expect(spies.onChords).toHaveBeenCalledTimes(7)
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+
+  it('holds + on a stroke that came with eight turns, and lets one go again', () => {
+    const steps = [0, HIGH, 0, LOW, 0, MID, 0, HIGH]
+    const { spies } = setup({ of: stroke({ chords: { steps, every: 2 } }) })
+    expect(cell('turn-add').disabled).toBe(true)
+    press('turn-remove')
+    expect(asked(spies)).toEqual({ steps: steps.slice(1), every: 2 })
+    expect(cell('turn-add').disabled).toBe(false)
+  })
+})
+
+describe('StrokeMenu, how long a chord lasts', () => {
+  it('is set by a press on its cell, for all the turns, with the menu left open', () => {
+    const { spies } = setup({ of: stroke({ chords: { steps: [0, HIGH], every: 4 } }) })
+    press('every-8')
+    expect(spies.onChords).toHaveBeenCalledExactlyOnceWith({ steps: [0, HIGH], every: 8 })
+    expect(everies().filter((every) => lit(`every-${every}`))).toEqual([8])
+    expect(aside()).toBe(`${named(0)} ${named(HIGH)} · every 8`)
+    expect(isOpen()).toBe(true)
+    press('every-1')
+    expect(asked(spies)).toEqual({ steps: [0, HIGH], every: 1 })
+    expect(lit('every-1')).toBe(true)
+    // One pass is a pass.
+    expect(screen.getByTestId('stroke-menu-every').textContent).toBe('Every1248pass')
+    expect(aside()).toBe(`${named(0)} ${named(HIGH)} · every 1`)
+  })
+
+  it('says in the info view what each length means, in passes', () => {
+    setup({ of: stroke({ chords: { steps: [0, HIGH], every: 4 } }) })
+    expect(infoOf('every-1')?.title).toBe('Every pass')
+    expect(infoOf('every-1')?.text).toContain('moves to its next chord every pass.')
+    expect(infoOf('every-4')?.title).toBe('Every 4 passes')
+    expect(infoOf('every-4')?.text).toContain('moves to its next chord every 4 passes.')
+    expect(infoOf('every-4')?.text).toContain('Passes are counted from Stop')
+  })
+
+  it('offers a length nobody set here, beside the usual four, on a stroke that has it', () => {
+    const { spies } = setup({ of: stroke({ chords: { steps: [0, HIGH], every: 3 } }) })
+    expect(everies()).toEqual([1, 2, 3, 4, 8])
+    expect(lit('every-3')).toBe(true)
+    expect(infoOf('every-3')?.title).toBe('Every 3 passes')
+    // Once another is picked it is one of the usual four, and the odd one is gone.
+    press('every-2')
+    expect(asked(spies)).toEqual({ steps: [0, HIGH], every: 2 })
+    expect(everies()).toEqual([1, 2, 4, 8])
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+})
+
+describe('StrokeMenu, Random and Reset', () => {
+  /** What Random draws for this sound from numbers that are always the same. */
+  const drawn = randomChords(pad.id, () => 0.5)!
+
+  it('asks for chords nobody chose and shows what was drawn, from its first turn', () => {
+    expect(drawn.steps).toHaveLength(4)
+    expect(drawn.steps[0]).toBe(0)
+    const { spies } = setup({ of: stroke({ chords: { steps: [LOW, HIGH], every: 2 } }), random: () => drawn })
+    press('turn-1')
+    press('chords-random')
+    expect(spies.onRandom).toHaveBeenCalledTimes(1)
+    // The page gives the stroke what it drew: the menu asks for no chords of its own.
+    expect(spies.onChords).not.toHaveBeenCalled()
+    expect(turns()).toEqual(drawn.steps.map((step) => named(step)))
+    expect(pickedTurn()).toBe(0)
+    expect(everies().filter((every) => lit(`every-${every}`))).toEqual([drawn.every])
+    expect(aside()).toBe(`${drawn.steps.map((step) => named(step)).join(' ')} · every ${drawn.every}`)
+    expect(spies.onClose).not.toHaveBeenCalled()
+    expect(isOpen()).toBe(true)
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+
+  it('draws again under each press, and shows the last', () => {
+    const second: StrokeChords = { steps: [0, LOW, MID], every: 4 }
+    const draws = [drawn, second]
+    const { spies } = setup({ random: () => draws.shift() })
+    press('chords-random')
+    expect(turns()).toEqual(drawn.steps.map((step) => named(step)))
+    press('chords-random')
+    expect(spies.onRandom).toHaveBeenCalledTimes(2)
+    expect(turns()).toEqual(second.steps.map((step) => named(step)))
+    // What is set next starts from what was drawn.
+    press('turn-2')
+    press(`chord-${HIGH}`)
+    expect(spies.onChords).toHaveBeenCalledExactlyOnceWith({ steps: [0, LOW, HIGH], every: 4 })
+  })
+
+  it('shows what it did where nothing was drawn', () => {
+    const { spies } = setup({ of: stroke({ chords: { steps: [LOW, HIGH], every: 2 } }), random: () => undefined })
+    press('chords-random')
+    expect(spies.onRandom).toHaveBeenCalledTimes(1)
+    expect(turns()).toEqual([named(LOW), named(HIGH)])
+    expect(lit('every-2')).toBe(true)
+    expect(spies.onChords).not.toHaveBeenCalled()
+  })
+
+  it('keeps the keyboard when a press holds the cell it was on: Escape still shuts the menu', async () => {
+    const { spies } = setup({ of: stroke({ chords: { steps: [LOW, HIGH], every: 4 } }) })
+    const reset = cell('chords-reset')
+    // As a click with the mouse does it: the cell has the focus, and is held once it has taken the chords off.
+    reset.focus()
+    expect(document.activeElement).toBe(reset)
+    press('chords-reset')
+    expect(reset.disabled).toBe(true)
+    await vi.waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('stroke-menu')))
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    expect(spies.onClose).toHaveBeenCalledTimes(1)
+    expect(isOpen()).toBe(false)
+  })
+
+  it('lets Reset take back a chord the stroke has not taken yet: its audio is still being made', () => {
+    // The page gives the stroke its chords once their audio is there: until then the stroke is as it was laid.
+    const { spies } = setup({ takes: false })
+    expect(cell('chords-reset').disabled).toBe(true)
+    press(`chord-${HIGH}`)
+    expect(turns()).toEqual([named(HIGH)])
+    expect(cell('chords-reset').disabled).toBe(false)
+    press('chords-reset')
+    expect(spies.onChords.mock.calls).toEqual([[{ steps: [HIGH], every: 1 }], [undefined]])
+    expect(turns()).toEqual([named(0)])
+    expect(cell('chords-reset').disabled).toBe(true)
+  })
+
+  it('takes the chords off with Reset: the stroke is on its own chord again, on every pass', () => {
+    const { spies } = setup({ of: stroke({ chords: { steps: [LOW, HIGH, MID], every: 8 } }) })
+    expect(cell('chords-reset').disabled).toBe(false)
+    expect(cell('chords-reset').title).toBe('')
+    expect(infoOf('chords-reset')).toEqual({
+      title: 'Reset chords',
+      text: 'Takes the chords off: the stroke plays the one chord its sound, or its variant, is on, on every pass.',
+    })
+    press('turn-2')
+    press('chords-reset')
+    expect(spies.onChords).toHaveBeenCalledTimes(1)
+    expect(spies.onChords.mock.calls[0]).toEqual([undefined])
+    expect(turns()).toEqual([named(0)])
+    expect(pickedTurn()).toBe(0)
+    expect(lit('chord-0')).toBe(true)
+    expect(has('every')).toBe(false)
+    expect(aside()).toBe(named(0))
+    expect(spies.onClose).not.toHaveBeenCalled()
+    expect(isOpen()).toBe(true)
+    // With none left to take off it is held again.
+    expect(cell('chords-reset').disabled).toBe(true)
+    press('chords-reset')
+    expect(spies.onChords).toHaveBeenCalledTimes(1)
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+
+  it('takes off a chord the stroke is held on, as it does chords in turn', () => {
+    const { spies } = setup({ of: stroke({ chords: { steps: [HIGH], every: 1 } }) })
+    expect(turns()).toEqual([named(HIGH)])
+    expect(cell('chords-reset').disabled).toBe(false)
+    press('chords-reset')
+    expect(spies.onChords.mock.calls).toEqual([[undefined]])
+    expect(turns()).toEqual([named(0)])
+  })
+
+  it('takes off turns that were added here before the stroke has taken them', () => {
+    const { spies } = setup({ takes: false })
+    press('turn-add')
+    expect(cell('chords-reset').disabled).toBe(false)
+    press('chords-reset')
+    expect(asked(spies)).toBeUndefined()
+    expect(spies.onChords).toHaveBeenCalledTimes(2)
+    expect(turns()).toEqual([named(0)])
+  })
+})
+
+describe('StrokeMenu, a stroke whose sound has no chords', () => {
+  it('says that a stroke of audio has none, and offers no chord, turn or length', () => {
+    const rain = { id: 7, name: 'Rain', url: '/rain.wav' }
+    expect(isFactorySampleId(rain.id)).toBe(false)
+    const { spies } = setup({ of: stroke({}, rain), againHeld: 'This stroke plays as it is: only factory sounds vary.' })
+    expect(screen.getByTestId('stroke-menu-chords-held').textContent).toBe('"Rain" is audio: only factory sounds have chords to change.')
+    expect(offered()).toEqual([])
+    expect(cells('turn')).toEqual([])
+    expect(everies()).toEqual([])
+    expect(has('chords-random')).toBe(false)
+    expect(has('chords-reset')).toBe(false)
+    expect(aside()).toBeNull()
+    // The heading stays, so the menu says where chords would be.
+    expect(screen.getByTestId('stroke-menu-chords').firstElementChild?.textContent).toBe('Chords')
+    expect(undescribedControls(document.body)).toEqual([])
+    // What is not about chords is the stroke's all the same.
+    press('mute')
+    expect(spies.onMute).toHaveBeenCalledTimes(1)
+    expect(isOpen()).toBe(false)
+  })
+
+  it('says so of audio that was given chords somewhere else too, and shows none of them', () => {
+    setup({ of: stroke({ chords: { steps: [0, 3], every: 4 } }, { id: 42, name: 'Take 3', url: '/take.wav' }) })
+    expect(isFactorySampleId(42)).toBe(false)
+    expect(screen.getByTestId('stroke-menu-chords-held').textContent).toContain('"Take 3" is audio')
+    expect(offered()).toEqual([])
+    expect(aside()).toBeNull()
+  })
+
+  it('says why of a factory sound made of another sound\'s audio, and of one that has not arrived', () => {
+    setup({ of: stroke({}, cloud) })
+    expect(isFactorySampleId(cloud.id)).toBe(true)
+    expect(screen.getByTestId('stroke-menu-chords-held').textContent).toBe(
+      `"${cloud.name}" is made of another sound's audio and has no chord to move.`,
+    )
+    expect(offered()).toEqual([])
+    expect(undescribedControls(document.body)).toEqual([])
+    cleanup()
+    // A sound of a pack that is not fetched yet: its number is the library's, its notes are not here.
+    const later = { id: FACTORY_SAMPLE_ID_BASE + 900_000, name: 'Far bell', url: 'factory:far-bell' }
+    expect(isFactorySampleId(later.id)).toBe(true)
+    expect(factorySample(later.id)).toBeUndefined()
+    setup({ of: stroke({}, later) })
+    expect(screen.getByTestId('stroke-menu-chords-held').textContent).toBe(
+      '"Far bell" is still arriving: its chords can be changed once it is here.',
+    )
+    expect(offered()).toEqual([])
+  })
+})
+
+describe('StrokeMenu, the names of the chords', () => {
+  it('are said beside the heading in the key of the piece, in order', () => {
+    const chords: StrokeChords = { steps: [0, HIGH, LOW], every: 2 }
+    setup({ of: stroke({ chords }) })
+    expect(aside()).toBe(`${chords.steps.map((step) => chordNameOf(pad.id, step, 0)).join(' ')} · every 2`)
+    cleanup()
+    // The same stroke in a piece two semitones up: every chord is named a tone higher.
+    setup({ of: stroke({ chords }), shift: 2 })
+    expect(aside()).toBe(`${chords.steps.map((step) => chordNameOf(pad.id, step, 2)).join(' ')} · every 2`)
+    expect(chordNameOf(pad.id, 0, 2)).not.toBe(chordNameOf(pad.id, 0, 0))
+  })
+
+  it('are the same on the turns and on the chords offered, whatever the key', () => {
+    for (const shift of [0, 2, -5]) {
+      setup({ of: stroke({ chords: { steps: [LOW, 0], every: 4 } }), shift })
+      expect(turns(), String(shift)).toEqual([chordNameOf(pad.id, LOW, shift), chordNameOf(pad.id, 0, shift)])
+      expect(cells('chord').map((each) => each.textContent), String(shift)).toEqual(CHOICES.map((step) => chordNameOf(pad.id, step, shift)))
+      expect(infoOf(`chord-${LOW}`)?.title, String(shift)).toBe(chordNameOf(pad.id, LOW, shift))
+      cleanup()
+    }
+  })
+
+  it('are one chord\'s name alone for a stroke on one chord', () => {
+    setup({ of: stroke({ chords: { steps: [HIGH], every: 1 } }), shift: 2 })
+    expect(aside()).toBe(chordNameOf(pad.id, HIGH, 2))
+  })
+})
+
+describe('chordToAdd', () => {
+  /** Every list of up to four turns of these chords. */
+  function lists(choices: readonly number[], longest: number): number[][] {
+    let last: number[][] = [[]]
+    const all: number[][] = []
+    for (let length = 1; length <= longest; length += 1) {
+      last = last.flatMap((list) => choices.map((step) => [...list, step]))
+      all.push(...last)
+    }
+    return all
+  }
+  /** The chords of every sound of the library that has more than one, each set once. */
+  const SOUNDS = [...new Map(FACTORY_SAMPLES.map((sample) => chordChoices(sample.id)).filter((choices) => choices.length > 1).map((choices) => [choices.join(), choices])).values()]
+
+  it('is a fourth up from the sound\'s own chord where the sound can go there, the nearest of the usual moves', () => {
+    expect(chordToAdd([0], [-3, -2, -1, 0, 1, 2, 3])).toBe(3)
+    // Then a third down, a third up, a fourth down, a step either way.
+    expect(chordToAdd([0, 3], [-3, -2, -1, 0, 1, 2, 3])).toBe(-2)
+    expect(chordToAdd([0, 3, -2], [-3, -2, -1, 0, 1, 2, 3])).toBe(2)
+    expect(chordToAdd([0, 3, -2, 2], [-3, -2, -1, 0, 1, 2, 3])).toBe(-3)
+    expect(chordToAdd([0, 3, -2, 2, -3], [-3, -2, -1, 0, 1, 2, 3])).toBe(1)
+    expect(chordToAdd([0, 3, -2, 2, -3, 1], [-3, -2, -1, 0, 1, 2, 3])).toBe(-1)
+    // A sound that cannot go a fourth up starts on the next of them it can.
+    expect(chordToAdd([0], [-2, 0, 1])).toBe(-2)
+    expect(chordToAdd([0], [0, 1])).toBe(1)
+    // And its own chord is the last it comes to.
+    expect(chordToAdd([3, -2, 2, -3, 1, -1], [-3, -2, -1, 0, 1, 2, 3])).toBe(0)
+  })
+
+  it('never repeats the turn before it, for any turns of any sound of the library', () => {
+    expect(SOUNDS.length).toBeGreaterThan(1)
+    for (const choices of SOUNDS) {
+      for (const steps of lists(choices, 4)) {
+        const added = chordToAdd(steps, choices)
+        expect(added, `${steps} of ${choices}`).not.toBe(steps[steps.length - 1])
+        expect(choices, `${steps} of ${choices}`).toContain(added)
+      }
+    }
+  })
+
+  it('prefers a chord the turns do not have, while the sound has one', () => {
+    for (const choices of SOUNDS) {
+      for (const steps of lists(choices, 4)) {
+        const added = chordToAdd(steps, choices)
+        const unused = choices.filter((step) => !steps.includes(step))
+        if (unused.length > 0) expect(unused, `${steps} of ${choices}`).toContain(added)
+      }
+    }
+  })
+
+  it('comes round to a chord the turns have once they have them all, still not the last one', () => {
+    const all = [-3, -1, 0, 1, 2, 3]
+    expect(chordToAdd([0, 3, 2, -3, 1, -1], all)).toBe(3)
+    expect(chordToAdd([0, 2, -3, 1, -1, 3], all)).toBe(2)
+    // Two chords take turns with each other.
+    expect(chordToAdd([0, 1], [0, 1])).toBe(0)
+    expect(chordToAdd([0, 1, 0], [0, 1])).toBe(1)
+  })
+
+  it('has only the chord there is where the sound has one, and its own where there are no turns', () => {
+    expect(chordToAdd([0], [0])).toBe(0)
+    expect(chordToAdd([2], [])).toBe(2)
+    expect(chordToAdd([], [])).toBe(0)
+    expect(chordToAdd([], [-3, 0, 3])).toBe(3)
+  })
+})

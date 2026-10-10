@@ -13,6 +13,7 @@ import {
   AGENT_AUTHOR,
   controlTargetKey,
   encodeWav,
+  seededRandom,
   type Author,
   type PatchDevice,
   type PerformCue,
@@ -26,7 +27,7 @@ import { LiveMixProvider, Meter, infoProps, infoText, themes } from '@kieranklaa
 import { findDesktopAgent } from '@/agent/desktop'
 import { generateAndKeep } from '@/agent/tools/generating'
 import { fillSketchWith } from '@/agent/tools/sketches'
-import { GENERATED_KIND_LABELS } from '@/audio/generated-sounds'
+import { GENERATED_KIND_LABELS, factoryShift } from '@/audio/generated-sounds'
 import { BEAT_SEC, beatSecAt, clampBpm, loopLengthAt } from '@/audio/tempo'
 import CommandPalette from './command-palette'
 import { palettePlaces, type PaletteAsk } from './palette'
@@ -335,6 +336,20 @@ import { useMapping } from './use-mapping'
 import { useOutsideAgent } from './use-outside-agent'
 import { useRenderCount } from './use-render-count'
 import { againLine, keepVary, nextVariant, soundsAhead, storedVary, strokesVariedAgain, variantToLay } from './stroke-variants'
+import {
+  chordNameOf,
+  chordStepWords,
+  chordTurnOnPass,
+  chordsLine,
+  chordsRefusal,
+  randomChords,
+  strokeAudioIds,
+  strokesGivenChords,
+  withChords,
+  type StrokeChords,
+} from './stroke-chords'
+import StrokeMenu from './stroke-menu'
+import type { MenuAt } from './context-menu'
 import { useStrokeAge } from './use-stroke-age'
 import { takesNamed, useTakes } from './use-takes'
 import { useFocusMode } from './use-focus-mode'
@@ -1143,8 +1158,11 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const pieceVariants = useMemo(() => {
     const urls = new Map<number, string>()
     for (const stroke of regions) {
-      const variant = stroke.variant === undefined ? null : variantOf(stroke.variant)
-      if (stroke.variant !== undefined && variant) urls.set(stroke.variant, variantUrl(stroke.url, variant))
+      // The variant it plays, and for a stroke that takes chords in turn (stroke-chords.ts) the one of each chord.
+      for (const id of strokeAudioIds(stroke)) {
+        const variant = id === stroke.sampleId ? null : variantOf(id)
+        if (variant) urls.set(id, variantUrl(stroke.url, variant))
+      }
     }
     return urls
   }, [regions])
@@ -1628,6 +1646,28 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     }
     return out
   }, [regions, lanePasses, pass, seed, silentSounds])
+  // How far the factory sounds are moved to sit in the piece's key: a chord is named in that key.
+  const keyShift = factoryShift(scale)
+  // The chord each stroke that takes chords in turn is on, on the pass its lane is in (stroke-chords.ts): the
+  // stroke says it, with which of its turns that is. The engine reads the same pass for the audio it plays.
+  const chordTags = useMemo(() => {
+    const tags = new Map<string, string>()
+    if (!regions.some((region) => region.chords)) return tags
+    const passes = new Map(
+      lanePasses.split(' ').map((entry): [number, number] => {
+        const [sampleId, on] = entry.split(',')
+        return [Number(sampleId), Number(on)]
+      }),
+    )
+    for (const region of regions) {
+      if (!region.chords) continue
+      const turn = chordTurnOnPass(region.chords, passes.get(region.sampleId) ?? pass)
+      const step = region.chords.steps[turn]
+      const name = chordNameOf(region.sampleId, step, keyShift) ?? chordStepWords(step)
+      tags.set(region.id, region.chords.steps.length > 1 ? `${name} ${turn + 1}/${region.chords.steps.length}` : name)
+    }
+    return tags
+  }, [regions, lanePasses, pass, keyShift])
 
   const changeZoom = useCallback((next: number) => {
     const kept = clampZoom(next)
@@ -2820,9 +2860,10 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // field: two undo and three redo, as in a drawing app, with no key seen pressed and the cell for it maybe put
   // away. And Again: the stroke it varied stands where it stood. Again's line is a sentence, so it stands where
   // the status bar has its hint, and among the top bar's notes only where there is no status bar.
-  const [tapNote, setTapNote] = useState<{ says: string; of: 'tap' | 'again' } | null>(null)
+  // So is what a stroke's chords were set to (stroke-chords.ts): the stroke shows one chord of them at a time.
+  const [tapNote, setTapNote] = useState<{ says: string; of: 'tap' | 'again' | 'chords' } | null>(null)
   const tapNoteTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  function sayInPassing(says: string, of: 'tap' | 'again') {
+  function sayInPassing(says: string, of: 'tap' | 'again' | 'chords') {
     if (tapNoteTimer.current !== null) clearTimeout(tapNoteTimer.current)
     setTapNote({ says, of })
     tapNoteTimer.current = setTimeout(
@@ -2830,7 +2871,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         tapNoteTimer.current = null
         setTapNote(null)
       },
-      of === 'again' ? AGAIN_NOTE_MS : TAP_NOTE_MS,
+      of === 'tap' ? TAP_NOTE_MS : AGAIN_NOTE_MS,
     )
   }
   /**
@@ -2895,6 +2936,16 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // Again takes a moment for a long sound that was not made ready: a second press meanwhile is let go, so each one is the next after the one before.
   const varyingRef = useRef(false)
 
+  /** Every audio a stroke plays, rendered and in the engine: its variant, and each of its chords (stroke-chords.ts). */
+  async function strokeAudioReady(stroke: Pick<SampleRegion, 'sampleId' | 'variant' | 'chords' | 'url'>): Promise<void> {
+    await Promise.all(
+      strokeAudioIds(stroke).map((id) => {
+        const variant = id === stroke.sampleId ? null : variantOf(id)
+        return variant ? ensureSampleLoaded(id, variantUrl(stroke.url, variant)) : null
+      }),
+    )
+  }
+
   /**
    * Again: the selected stroke, or the strokes just laid, take another variant of their sounds
    * (`variantAgain`), in one undo step. The audio is rendered first, so a stroke that is sounding plays what
@@ -2924,7 +2975,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           if (!stroke || !variant) return null
           const url = variantUrl(stroke.url, variant)
           try {
-            await ensureSampleLoaded(change.variant, url)
+            // A stroke that takes chords in turn plays the variant on each of them: all of that is made first.
+            await strokeAudioReady({ ...stroke, variant: change.variant })
             return change
           } catch {
             // One whose audio could not be made is not given to a stroke.
@@ -2948,6 +3000,95 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     } finally {
       varyingRef.current = false
     }
+  }
+
+  // The chords of strokes (stroke-chords.ts) -----------------------------------------------------------------------
+
+  // The newest ask for each stroke: one asked again while its audio was being made is let go for the newer.
+  const chordAsksRef = useRef({ count: 0, of: new Map<string, number>() })
+
+  /**
+   * Gives strokes chords, each its own (undefined takes a stroke's off), in one undo step. The audio of every
+   * chord is rendered first, so a stroke that is sounding plays what it had until the others are there. A line
+   * says what the stroke plays now, or why it took none.
+   */
+  async function giveChords(asked: readonly { id: string; chords: StrokeChords | undefined }[]) {
+    if (asked.length === 0) return
+    // On a remote the audio is the main station's to make: the ask goes there, a stroke at a time, by its id.
+    if (remotePresses.remotely()) {
+      for (const { id, chords } of asked) {
+        remotePresses.send('set_stroke_chords', { strokeIds: [id], steps: [...(chords?.steps ?? [])], ...(chords ? { every: chords.every } : {}) })
+      }
+      return
+    }
+    const piece = arrangement.piece
+    const asks = chordAsksRef.current
+    const ask = (asks.count += 1)
+    for (const { id } of asked) asks.of.set(id, ask)
+    const { given, refused } = strokesGivenChords(arrangement.strokes, asked, keyShift)
+    const rendered = await Promise.all(
+      given.map(async (stroke) => {
+        try {
+          await strokeAudioReady(stroke)
+          return stroke
+        } catch {
+          // Chords whose audio could not be made are not given to a stroke.
+          return null
+        }
+      }),
+    )
+    const newest = (id: string) => asks.of.get(id) === ask
+    const taking = new Map(rendered.flatMap((stroke) => (stroke && newest(stroke.id) ? [[stroke.id, stroke] as const] : [])))
+    for (const { id } of asked) if (newest(id)) asks.of.delete(id)
+    // The strokes may have changed while the audio was made: only one still of that sound and variant takes them.
+    if (arrangement.piece !== piece) return
+    const took: SampleRegion[] = []
+    const next = arrangement.strokes.map((stroke) => {
+      const to = taking.get(stroke.id)
+      if (!to || stroke.sampleId !== to.sampleId || stroke.variant !== to.variant) return stroke
+      const now = withChords(stroke, to.chords)
+      took.push(now)
+      return now
+    })
+    if (took.length > 0) arrangement.commit(next, took.some((stroke) => stroke.chords) ? 'Set chords' : 'Take chords off')
+    if (taking.size === 0 && given.length > 0 && rendered.every((stroke) => stroke !== null)) return
+    sayInPassing(
+      took.length === 1
+        ? `"${took[0].name}": ${chordsLine(took[0], keyShift)}.`
+        : took.length > 1
+          ? `${took.length} strokes were given their chords.`
+          : (refused[0]?.why ?? 'The audio of these chords could not be made.'),
+      'chords',
+    )
+  }
+
+  // How many times Random was pressed for a stroke: each press draws other chords, the same ones for the same piece.
+  const randomChordsRef = useRef(new Map<string, number>())
+  /** Random: chords nobody chose for a stroke, drawn from the piece's seed (`randomChords`). What it drew, or undefined for a sound with too few. */
+  function giveRandomChords(stroke: SampleRegion): StrokeChords | undefined {
+    const press = randomChordsRef.current.get(stroke.id) ?? 0
+    randomChordsRef.current.set(stroke.id, press + 1)
+    const drawn = randomChords(stroke.sampleId, seededRandom(arrangement.snapshot.seed, 'chords', stroke.id, press))
+    if (drawn) void giveChords([{ id: stroke.id, chords: drawn }])
+    else sayInPassing(chordsRefusal(stroke) ?? `"${stroke.name}" has one chord it can be put on.`, 'chords')
+    return drawn
+  }
+
+  // The stroke's menu: a right-click on it, Chords on its row, or the command (stroke-menu.tsx).
+  const [strokeMenu, setStrokeMenu] = useState<{ id: string; at: MenuAt } | null>(null)
+  const menuStroke = strokeMenu ? (regions.find((stroke) => stroke.id === strokeMenu.id) ?? null) : null
+  const openStrokeMenu = useCallback((id: string, at: MenuAt) => {
+    setSelectedId(id)
+    setStrokeMenu({ id, at })
+  }, [])
+  /** The menu of the selected stroke, opened without a pointer: under the stroke's top left corner, where it is on screen. */
+  function openSelectedStrokeMenu(under?: Element | null) {
+    if (!selected) {
+      sayInPassing('Chords are a stroke\'s: select one first.', 'chords')
+      return
+    }
+    const box = (under ?? document.querySelector(`[data-region="${CSS.escape(selected.id)}"]`))?.getBoundingClientRect()
+    setStrokeMenu({ id: selected.id, at: box ? { x: box.left, y: box.bottom } : { x: 120, y: 120 } })
   }
 
   function addClip(clip: SampleRegion) {
@@ -3992,6 +4133,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     onDeal: dealHand,
     onScatter: () => void scatterTheHand(),
     onNewInHand: () => void newHandSound(),
+    onStrokeChords: () => openSelectedStrokeMenu(),
     bpm,
     onTempo: (next) => void changeTempo(next, 'here'),
     loopEnabled,
@@ -5310,8 +5452,13 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           className="truncate px-1.5 text-[10px] text-al-muted"
           role="status"
           title={tapNote.says}
-          data-testid={tapNote.of === 'again' ? 'again-note' : 'tap-note'}
-          {...(tapNote.of === 'again'
+          data-testid={tapNote.of === 'again' ? 'again-note' : tapNote.of === 'chords' ? 'chords-note' : 'tap-note'}
+          {...(tapNote.of === 'chords'
+            ? infoProps(
+                'Chords',
+                'The chords of a stroke were set. This line says which chords it now takes in turn and how many passes each lasts, or why it took none, and goes after a moment.',
+              )
+            : tapNote.of === 'again'
             ? infoProps(
                 'Again',
                 infoText(
@@ -5461,7 +5608,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
 
   // What the tool in hand does, or what a press would do to what is under the pointer: the status bar's line.
   // What Again just did stands there while it passes.
-  const againSays = tapNote?.of === 'again' ? tapNote.says : null
+  const againSays = tapNote && tapNote.of !== 'tap' ? tapNote.says : null
   const hint =
     againSays ??
     (proposalHover
@@ -6215,6 +6362,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           })}
           regions={regions}
           sittingOut={sittingOut}
+          chordTags={chordTags}
+          onStrokeMenu={openStrokeMenu}
           clipFades={clipFades}
           sampleInfo={shownInfo}
           brushColours={brushColours}
@@ -6407,6 +6556,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
               onAutomateSelected={() => setTool('automate')}
               depth={depth}
               onDepthChange={(amount) => arrangement.setDepth(amount)}
+              onChordsSelected={(cell) => openSelectedStrokeMenu(cell)}
+              selectedChords={selected?.chords ? chordsLine(selected, keyShift) : null}
               vary={{
                 amounts: vary,
                 onChange: changeVary,
@@ -6834,6 +6985,23 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             {historyCells}
             {settingsCell}
           </StatusBar>
+        )}
+        {strokeMenu && menuStroke && (
+          <StrokeMenu
+            // Another stroke, or the same one asked for again, is a menu of its own: what it shows starts from that stroke.
+            key={`${strokeMenu.id} ${strokeMenu.at.x} ${strokeMenu.at.y}`}
+            at={strokeMenu.at}
+            stroke={menuStroke}
+            shift={keyShift}
+            againHeld={factorySample(menuStroke.sampleId) === undefined ? 'This stroke plays as it is: only factory sounds vary.' : undefined}
+            onAgain={() => void varyAgain()}
+            onReverse={() => changeClip(reverseClip(menuStroke))}
+            onMute={() => changeClip({ ...menuStroke, muted: !menuStroke.muted })}
+            onDelete={() => removeClip(menuStroke.id)}
+            onChords={(chords) => void giveChords([{ id: menuStroke.id, chords }])}
+            onRandom={() => giveRandomChords(menuStroke)}
+            onClose={() => setStrokeMenu(null)}
+          />
         )}
         <Grit scheme={scheme} />
       </main>

@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-373 things a person can do: 360 an agent can do too, through 201 tools, and 13 only a person can.
+379 things a person can do: 366 an agent can do too, through 202 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
@@ -668,6 +668,12 @@ message.
 | Set how much a new stroke's pattern changes | Toolbar, beside the brush size: Vary, Pattern | `set_brush`, `add_strokes`, `list_strokes` | vary.pattern. Rests spread evenly through a phrase, neighbouring notes changing places, a chord without one of its upper notes. |
 | Set how far a new stroke's touch varies | Toolbar, beside the brush size: Vary, Touch | `set_brush`, `add_strokes`, `list_strokes` | vary.touch. Each note a little harder or softer, early or late, a few cents off; a held chord taken up at another moment. With all four kinds at 0 every stroke is its sound as listed. |
 | Vary a stroke again: another variant of its sound | Again beside Vary and on the selected stroke's row; the V key | `vary_strokes` | The person's press takes the selected stroke, or with none selected the strokes just laid; the tool takes stroke ids. Each stroke plays the next variant of its sound after the one it plays, one with other notes before one that differs by its touch alone, in one undo step. Refresh a stroke that sounds the same as the last, or reroll a take until it fits. Only factory sounds vary. |
+| Give a stroke several chords to take in turn | The stroke's menu, Chords: a right-click on a stroke, Chords on the selected stroke's row, or Find; + adds a turn, a chord of the key under it sets the picked turn, − takes one away | `set_stroke_chords`, `list_strokes` | steps, each how far along the key from the sound's own chord (0 its own, 2 a third up, -3 a fourth down). The stroke plays the first for its first passes, the next after, round and round; its tag on the field and list_strokes say which it is on. Only factory sounds have chords. Each press in the menu is an undo step; a call is one. |
+| Hold a stroke on another chord of the key | The stroke's menu, Chords: with one turn, a chord of the key under it | `set_stroke_chords` | One step. The sound is played again on that chord and stays there on every pass. |
+| Set how many passes a stroke stays on each of its chords | The stroke's menu, Chords, Every: 1, 2, 4 or 8 | `set_stroke_chords` | every, a whole number of passes of the stroke's lane (the loop, or the sound's own length where Realign gave it one), counted from Stop. Send the steps with it. |
+| Draw chords nobody chose for a stroke | The stroke's menu, Chords, Random | `set_stroke_chords` | random: four chords the sound can stand on, the first its own, drawn from the piece's seed. Each press, and each call, draws others. |
+| Take the chords off a stroke | The stroke's menu, Chords, Reset | `set_stroke_chords` | Empty steps: the stroke plays the one chord its sound, or its variant, is on. |
+| Open a stroke's menu | A right-click on a stroke, with any tool in hand; Chords on the selected stroke's row; Find, Chords of the selected stroke | `select_stroke`, `vary_strokes`, `update_strokes`, `remove_strokes`, `set_stroke_chords` | The menu is the person's way to things that each have a tool: Again (vary_strokes), Reverse and Mute (update_strokes), Delete (remove_strokes), and the stroke's chords (set_stroke_chords). A right-click selects the stroke. |
 | Paint a stroke; drop a sound on the field | Timeline drag, with a mouse, a finger or a pen; drag from browser | `add_strokes` |  |
 | Lay a sound as one stroke across the whole piece | Browser, Samples, with the list focused: Return on the picked row | `add_strokes` | startSec 0 and durationSec the loop's length (loopLengthSec in get_state), no row: it takes the first free one, as Return does. A sound shorter than the piece repeats inside the stroke. With no rows free the whole way Return lays nothing; add_strokes without a row puts the stroke in the top rows, on what is there, so look at list_strokes first. |
 | Select a stroke | Timeline click | `select_stroke` |  |
@@ -1052,6 +1058,7 @@ message.
 | `add_strokes` | Paint strokes |  |
 | `update_strokes` | Edit strokes |  |
 | `vary_strokes` | Vary strokes again |  |
+| `set_stroke_chords` | Set the chords of strokes |  |
 | `remove_strokes` | Delete strokes |  |
 | `duplicate_strokes` | Duplicate strokes |  |
 | `erase_span` | Erase part of the field |  |

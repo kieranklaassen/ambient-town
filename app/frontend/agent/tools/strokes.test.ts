@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { NO_VARY } from '@/audio/factory-sounds'
+import { NO_VARY, variantOf, variantOnChord } from '@/audio/factory-sounds'
+import { factoryShift } from '@/audio/generated-sounds'
 import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
 import { soundingPasses } from '@/audio/passes'
 import { DEFAULT_BPM, MAX_LOOP_LENGTH_SEC, setFieldTempo } from '@/audio/tempo'
 import { DEFAULT_VIBE_AMOUNT, VIBES } from '@/audio/vibes'
 import { strokePlace } from '@/pages/live/paint-depth'
+import { MAX_CHORD_SOUNDS, chordChoices, chordNameOf, chordStepWords, strokeAudioIds } from '@/pages/live/stroke-chords'
 import { MIN_CLIP_SEC } from '@/pages/live/timeline-clips'
 import {
   DEFAULT_STROKE_ROWS,
@@ -1851,5 +1853,512 @@ describe('strokes that vary from their sound', () => {
     expect(variant).toBeDefined()
     expect(await refusal(host, 'add_strokes', { strokes: [{ soundId: variant, startSec: 8 }] })).toContain('There is no sound')
     expect(await refusal(host, 'set_brush', { soundId: variant })).toContain('There is no sound')
+  })
+})
+
+describe('strokes that take chords in turn', () => {
+  /** Every chord a step can say: three either way of the sound's own. */
+  const REACH = [-3, -2, -1, 0, 1, 2, 3]
+
+  /** Whether a sound can be put on each of these chords, as steps from its own. */
+  function takes(sound: Row, steps: number[]): boolean {
+    return steps.every((step) => chordChoices(sound.soundId).includes(step))
+  }
+
+  /**
+   * A page for chords. `pad` and `other` are factory sounds that can each be
+   * put a third up (2), a fourth up (3) and a fourth down (-3); `out` is a
+   * chord in reach that `pad` cannot be put on and `other` can. `fixed` is a
+   * factory sound made of another sound's audio, which has no chord to move,
+   * and sound 7 is a file, Rain, which has none either.
+   */
+  async function chordSetup() {
+    const host = createTestHost({ library: [{ id: 7, name: 'Rain', url: '/samples/rain.wav' }] })
+    const sounds = (await call(host, 'list_sounds', { source: 'factory' })).sounds as Row[]
+    const pad = sounds.find((sound) => takes(sound, [-3, 2, 3]) && !takes(sound, REACH))
+    const out = pad && REACH.find((step) => !takes(pad, [step]))
+    const other = sounds.find((sound) => sound !== pad && out !== undefined && takes(sound, [-3, 2, 3, out]))
+    const fixed = sounds.find((sound) => chordChoices(sound.soundId).length === 0)
+    if (!pad || out === undefined || !other || !fixed) throw new Error('the factory bank has no sounds of the chords these tests set')
+    return { host, sounds, pad, other, fixed, out }
+  }
+
+  /** One stroke of the pad, 0 to 4 s. */
+  async function one() {
+    const context = await chordSetup()
+    const [stroke] = await paint(context.host, [{ soundId: context.pad.soundId, startSec: 0, durationSec: 4 }])
+    return { ...context, id: stroke.strokeId as string }
+  }
+
+  /** The chords of a sound by name in the key the piece is in, as the tools say them. */
+  function named(host: TestHost, sound: Row, steps: number[]): string[] {
+    return steps.map((step) => chordNameOf(sound.soundId, step, factoryShift(host.state().scale)) as string)
+  }
+
+  /** Sets chords on one stroke and gives back how the answer describes them. */
+  async function set(host: TestHost, strokeId: string, args: Row): Promise<Row> {
+    const result = await call(host, 'set_stroke_chords', { strokeIds: [strokeId], ...args })
+    expect(result.unchanged).toEqual([])
+    return result.strokes[0].chords
+  }
+
+  it('set_stroke_chords gives strokes chords to take in turn, in one undo step, and says what each plays', async () => {
+    const { host, pad, other } = await chordSetup()
+    const painted = await paint(host, [
+      { soundId: pad.soundId, startSec: 0, durationSec: 4 },
+      { soundId: pad.soundId, startSec: 8, durationSec: 4 },
+      { soundId: other.soundId, startSec: 16, durationSec: 4 },
+    ])
+    const [first, second, third] = painted.map((stroke) => stroke.strokeId)
+    const steps = host.arrangement.undoSteps.length
+    const result = await call(host, 'set_stroke_chords', { strokeIds: [third, first, third], steps: [0, 2, 3], every: 2 })
+    // In the order they were named, each once.
+    expect((result.strokes as Row[]).map((stroke) => stroke.strokeId)).toEqual([third, first])
+    expect(result.unchanged).toEqual([])
+    // Each says its chords as steps and by name in the piece's key, how many passes each lasts, and the one this pass is on.
+    const [ofOther, ofPad] = (result.strokes as Row[]).map((stroke) => stroke.chords)
+    expect(ofOther).toEqual({ steps: [0, 2, 3], names: named(host, other, [0, 2, 3]), everyPasses: 2, onThisPass: named(host, other, [0])[0] })
+    expect(ofPad).toEqual({ steps: [0, 2, 3], names: named(host, pad, [0, 2, 3]), everyPasses: 2, onThisPass: named(host, pad, [0])[0] })
+    // A name is a chord of the key (Dm, F, G), not the step in words, and three chords are three of them.
+    for (const name of ofPad.names) expect(name).toMatch(/^[A-G]/)
+    expect(new Set(ofPad.names).size).toBe(3)
+    // The stroke keeps them as steps and passes, and is otherwise as it was laid; the one left out has none.
+    expect(stored(host, first).chords).toEqual({ steps: [0, 2, 3], every: 2 })
+    expect(stored(host, third).chords).toEqual({ steps: [0, 2, 3], every: 2 })
+    expect(stored(host, first)).toMatchObject({ sampleId: pad.soundId, startSec: 0, durationSec: 4 })
+    expect(stored(host, first).variant).toBeUndefined()
+    expect(stored(host, second).chords).toBeUndefined()
+    // One step, however many strokes: undo puts every one back.
+    expect(host.arrangement.undoSteps.length).toBe(steps + 1)
+    expect(host.arrangement.undoLabel).toBe('Set chords')
+    await call(host, 'undo')
+    expect(painted.map((stroke) => stored(host, stroke.strokeId).chords)).toEqual([undefined, undefined, undefined])
+    await call(host, 'redo')
+    expect(stored(host, first).chords).toEqual({ steps: [0, 2, 3], every: 2 })
+  })
+
+  it('set_stroke_chords lasts each chord four passes unless it is told how many', async () => {
+    const { host, id } = await one()
+    expect((await set(host, id, { steps: [0, 2] })).everyPasses).toBe(4)
+    expect(stored(host, id).chords).toEqual({ steps: [0, 2], every: 4 })
+    // Any whole number of passes from 1 to 64, not only the ones the menu offers.
+    for (const every of [1, 3, 64]) {
+      expect((await set(host, id, { steps: [0, 2], every })).everyPasses).toBe(every)
+      expect(stored(host, id).chords).toEqual({ steps: [0, 2], every })
+    }
+    // Up to eight chords, and one may come back among them.
+    const eight = [0, 2, 0, 3, 0, 2, 0, -3]
+    expect((await set(host, id, { steps: eight })).steps).toEqual(eight)
+    expect(stored(host, id).chords).toEqual({ steps: eight, every: 4 })
+  })
+
+  it('set_stroke_chords holds a stroke on one chord: one step, or the same step all through', async () => {
+    const { host, pad, id } = await one()
+    // Held, there are no passes to count: the answer names the chord and no more.
+    expect(await set(host, id, { steps: [2] })).toEqual({ steps: [2], names: named(host, pad, [2]) })
+    expect(stored(host, id).chords).toEqual({ steps: [2], every: 1 })
+    expect(host.arrangement.undoLabel).toBe('Set chords')
+    // How many passes says nothing of one chord.
+    await set(host, id, { steps: [3], every: 8 })
+    expect(stored(host, id).chords).toEqual({ steps: [3], every: 1 })
+    // The same chord all through is that chord held.
+    expect(await set(host, id, { steps: [-3, -3, -3], every: 8 })).toEqual({ steps: [-3], names: named(host, pad, [-3]) })
+    expect(stored(host, id).chords).toEqual({ steps: [-3], every: 1 })
+  })
+
+  it('set_stroke_chords takes the chords off: with the sound’s own chord alone, with no steps, or with neither steps nor random', async () => {
+    const { host, id } = await one()
+    for (const off of [{ steps: [0] }, { steps: [0, 0], every: 2 }, { steps: [] }, {}, { random: false }]) {
+      await set(host, id, { steps: [0, 2, 3] })
+      expect(stored(host, id).chords).toEqual({ steps: [0, 2, 3], every: 4 })
+      const steps = host.arrangement.undoSteps.length
+      const result = await call(host, 'set_stroke_chords', { strokeIds: [id], ...off })
+      // The stroke is back on its one chord, and says nothing of chords.
+      expect(stored(host, id).chords).toBeUndefined()
+      expect((result.strokes as Row[]).map((stroke) => stroke.strokeId)).toEqual([id])
+      expect(result.strokes[0]).not.toHaveProperty('chords')
+      expect(result.unchanged).toEqual([])
+      expect(host.arrangement.undoSteps.length).toBe(steps + 1)
+      expect(host.arrangement.undoLabel).toBe('Take chords off')
+    }
+    // A stroke that has none loses nothing: no step is taken.
+    const steps = host.arrangement.undoSteps.length
+    await call(host, 'set_stroke_chords', { strokeIds: [id] })
+    await call(host, 'set_stroke_chords', { strokeIds: [id], steps: [0] })
+    expect(host.arrangement.undoSteps.length).toBe(steps)
+    // Undo brings back the chords that were taken off.
+    await call(host, 'undo')
+    expect(stored(host, id).chords).toEqual({ steps: [0, 2, 3], every: 4 })
+  })
+
+  it('set_stroke_chords counts the steps from the sound’s own chord for a stroke whose variant is on another', async () => {
+    const { host, pad } = await chordSetup()
+    // Vary at its most in chords: a stroke is laid on a chord its seed drew.
+    await call(host, 'set_brush', { vary: { chords: 100, touch: 50 } })
+    const painted = await paint(
+      host,
+      Array.from({ length: 6 }, (_, index) => ({ soundId: pad.soundId, startSec: index * 4, durationSec: 4 })),
+    )
+    const moved = painted.find((stroke) => stroke.variant.plays?.chordSteps)
+    if (!moved) throw new Error('of six variants at the most of chords none is on another chord')
+    const id = moved.strokeId as string
+    const variant = stored(host, id).variant
+    // Step 0 is the sound's chord, which this stroke is not on: it is held there.
+    expect(await set(host, id, { steps: [0] })).toEqual({ steps: [0], names: named(host, pad, [0]) })
+    expect(stored(host, id).chords).toEqual({ steps: [0], every: 1 })
+    // The chord its variant drew is the one it is on anyway: held there is no chords at all.
+    const result = await call(host, 'set_stroke_chords', { strokeIds: [id], steps: [moved.variant.plays.chordSteps] })
+    expect(result.unchanged).toEqual([])
+    expect(stored(host, id).chords).toBeUndefined()
+    // Chords are said beside the variant, which the stroke keeps all the while.
+    await set(host, id, { steps: [0, 2] })
+    expect(stored(host, id).variant).toBe(variant)
+    expect(strokeAudioIds(stored(host, id)).map((sampleId) => variantOf(sampleId)?.chord)).toEqual([0, 2])
+  })
+
+  it('set_stroke_chords with random draws four chords nobody chose, from the sound’s own, the same for the same seed and stroke', async () => {
+    const { host, pad, id } = await one()
+    const draw = async (extra: Row = {}) => {
+      const said = await set(host, id, { random: true, ...extra })
+      const kept = stored(host, id).chords as { steps: number[]; every: number }
+      expect(said.steps).toEqual(kept.steps)
+      return kept
+    }
+    const first = await draw()
+    expect(first.steps).toHaveLength(4)
+    expect(first.every).toBe(4)
+    // It comes in as it was laid, on chords its sound can be put on, never one twice running, and comes round to its start by another.
+    expect(first.steps[0]).toBe(0)
+    expect(takes(pad, first.steps)).toBe(true)
+    first.steps.forEach((step, index) => expect(step).not.toBe(first.steps[(index + 1) % first.steps.length]))
+    expect(host.arrangement.undoLabel).toBe('Set chords')
+    // Asked again it is drawn from the seed, the stroke and the chords it now takes: the same presses draw the same chords.
+    const second = await draw()
+    await call(host, 'set_stroke_chords', { strokeIds: [id] })
+    expect(await draw()).toEqual(first)
+    expect(await draw()).toEqual(second)
+    // Each lasts as many passes as the call says.
+    expect((await draw({ every: 2 })).every).toBe(2)
+    // Another seed is another draw: eight seeds do not all draw one pattern.
+    const drawn = new Set<string>()
+    for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
+      await call(host, 'set_seed', { seed })
+      await call(host, 'set_stroke_chords', { strokeIds: [id] })
+      drawn.add((await draw()).steps.join(' '))
+    }
+    expect(drawn.size).toBeGreaterThan(1)
+  })
+
+  it('set_stroke_chords with random never draws the chords a stroke has: asked again, it takes others', async () => {
+    const { host, id } = await one()
+    // A stroke of a known id, so that what is drawn is the same on every run. A draw is seeded by the chords the
+    // stroke has: left on a draw that came out as those very chords, it would draw them on every call after.
+    // With each of these seeds the first draw of the second press is the chords of the first, and is drawn again.
+    host.arrangement.commit(
+      host.arrangement.strokes.map((stroke) => (stroke.id === id ? { ...stroke, id: 'drone' } : stroke)),
+      'Paint stroke',
+    )
+    for (const seed of [262, 293, 321, 508, 703]) {
+      await call(host, 'set_seed', { seed })
+      await call(host, 'set_stroke_chords', { strokeIds: ['drone'] })
+      for (let press = 1; press <= 12; press += 1) {
+        const had = stored(host, 'drone').chords
+        const steps = host.arrangement.undoSteps.length
+        await call(host, 'set_stroke_chords', { strokeIds: ['drone'], random: true })
+        expect(stored(host, 'drone').chords, `seed ${seed}, press ${press}`).not.toEqual(had)
+        expect(host.arrangement.undoSteps.length, `seed ${seed}, press ${press}`).toBe(steps + 1)
+      }
+    }
+  })
+
+  it('set_stroke_chords leaves a stroke whose sound has no chord to move as it is, says why, and gives the others theirs', async () => {
+    const { host, pad, fixed } = await chordSetup()
+    const painted = await paint(host, [
+      { soundId: 7, startSec: 0, durationSec: 4 },
+      { soundId: pad.soundId, startSec: 8, durationSec: 4 },
+      { soundId: fixed.soundId, startSec: 16, durationSec: 4 },
+    ])
+    const [rain, first, made] = painted.map((stroke) => stroke.strokeId)
+    const unchanged = [
+      { strokeId: rain, name: 'Rain', why: '"Rain" is audio: only factory sounds have chords to change.' },
+      { strokeId: made, name: fixed.name, why: `"${fixed.name}" is made of another sound's audio and has no chord to move.` },
+    ]
+    const steps = host.arrangement.undoSteps.length
+    const result = await call(host, 'set_stroke_chords', { strokeIds: [rain, first, made], steps: [0, 2] })
+    expect((result.strokes as Row[]).map((stroke) => stroke.strokeId)).toEqual([first])
+    expect(result.unchanged).toEqual(unchanged)
+    expect(stored(host, first).chords).toEqual({ steps: [0, 2], every: 4 })
+    expect(stored(host, rain).chords).toBeUndefined()
+    expect(stored(host, made).chords).toBeUndefined()
+    expect(host.arrangement.undoSteps.length).toBe(steps + 1)
+    // Random has nothing to draw from for them either, and says the same.
+    const drawn = await call(host, 'set_stroke_chords', { strokeIds: [rain, first, made], random: true })
+    expect((drawn.strokes as Row[]).map((stroke) => stroke.strokeId)).toEqual([first])
+    expect(drawn.strokes[0].chords.steps).toHaveLength(4)
+    expect(drawn.unchanged).toEqual(unchanged)
+    // No step is taken where no stroke took chords.
+    const before = host.arrangement.undoSteps.length
+    const none = await call(host, 'set_stroke_chords', { strokeIds: [rain, made], steps: [2] })
+    expect(none.strokes).toEqual([])
+    expect(none.unchanged).toEqual(unchanged)
+    expect(host.arrangement.undoSteps.length).toBe(before)
+  })
+
+  it('set_stroke_chords leaves a stroke off a chord its sound cannot be put on, and names the ones it can take', async () => {
+    const { host, pad, other, out } = await chordSetup()
+    const [stroke, second] = await paint(host, [
+      { soundId: pad.soundId, startSec: 0, durationSec: 4 },
+      { soundId: other.soundId, startSec: 8, durationSec: 4 },
+    ])
+    const result = await call(host, 'set_stroke_chords', { strokeIds: [stroke.strokeId, second.strokeId], steps: [0, out] })
+    // The other sound can be put there, and is.
+    expect((result.strokes as Row[]).map((each) => each.strokeId)).toEqual([second.strokeId])
+    expect(stored(host, second.strokeId).chords).toEqual({ steps: [0, out], every: 4 })
+    // The pad takes none of the chords asked, and is told each chord it can take, as a step and by name.
+    const can = chordChoices(pad.soundId)
+    const canTake = can.map((step, index) => `${step} (${named(host, pad, can)[index]})`).join(', ')
+    expect(result.unchanged).toEqual([
+      {
+        strokeId: stroke.strokeId,
+        name: pad.name,
+        why: `"${pad.name}" cannot be put ${chordStepWords(out)} (${out}): its sound can take ${canTake}.`,
+      },
+    ])
+    expect(can).not.toContain(out)
+    expect(can.length).toBeGreaterThan(1)
+    expect(stored(host, stroke.strokeId).chords).toBeUndefined()
+    // Any of those it takes.
+    await set(host, stroke.strokeId, { steps: can })
+    expect(stored(host, stroke.strokeId).chords).toEqual({ steps: can, every: 4 })
+  })
+
+  it('set_stroke_chords gives the strokes asked first theirs where the piece would hold more chords of sounds than it may', async () => {
+    const { host, sounds } = await chordSetup()
+    // Four chords are four sounds to hold, the sound's own among them: a stroke more than the piece has room for.
+    const pads = sounds.filter((sound) => takes(sound, [-3, 2, 3])).slice(0, MAX_CHORD_SOUNDS / 4 + 1)
+    expect(pads).toHaveLength(MAX_CHORD_SOUNDS / 4 + 1)
+    const painted = await paint(
+      host,
+      pads.map((sound, index) => ({ soundId: sound.soundId, startSec: index * 2, durationSec: 2 })),
+    )
+    const ids = painted.map((stroke) => stroke.strokeId as string)
+    const last = ids[ids.length - 1]
+    const result = await call(host, 'set_stroke_chords', { strokeIds: ids, steps: [0, 2, 3, -3] })
+    expect((result.strokes as Row[]).map((stroke) => stroke.strokeId)).toEqual(ids.slice(0, -1))
+    expect(result.unchanged).toEqual([
+      {
+        strokeId: last,
+        name: pads[pads.length - 1].name,
+        why: `The piece holds as many chords of sounds as it may (${MAX_CHORD_SOUNDS}): take chords off another stroke first.`,
+      },
+    ])
+    expect(stored(host, last).chords).toBeUndefined()
+    // With the chords off another stroke there is room for its own.
+    await call(host, 'set_stroke_chords', { strokeIds: [ids[0]] })
+    await set(host, last, { steps: [0, 2, 3, -3] })
+    expect(stored(host, last).chords).toEqual({ steps: [0, 2, 3, -3], every: 4 })
+  })
+
+  it('set_stroke_chords refuses what it cannot set, and sets nothing', async () => {
+    const { host, id } = await one()
+    const steps = host.arrangement.undoSteps.length
+    const refused = (args: Row) => refusal(host, 'set_stroke_chords', args)
+    expect(await refused({ strokeIds: ['nothing'], steps: [0, 2] })).toContain('There is no stroke "nothing"')
+    // One stroke that is not there refuses the call for the ones that are.
+    expect(await refused({ strokeIds: [id, 'nothing'], steps: [0, 2] })).toContain('There is no stroke "nothing"')
+    expect(await refused({ strokeIds: [], steps: [0, 2] })).toContain('strokeIds')
+    expect(await refused({ steps: [0, 2] })).toContain('strokeIds')
+    // A step is a whole number from a fourth down to a fourth up.
+    for (const step of [4, -4, 1.5, 'up']) {
+      const error = await refused({ strokeIds: [id], steps: [0, step] })
+      expect(error).toContain('do not fit set_stroke_chords')
+      expect(error).toContain('steps[1]')
+    }
+    // Eight chords at the most.
+    expect(await refused({ strokeIds: [id], steps: [0, 2, 0, 2, 0, 2, 0, 2, 0] })).toContain('steps expected at most 8 items')
+    // A chord lasts a whole number of passes, 1 to 64.
+    for (const every of [0, 65, 2.5, -4]) {
+      const error = await refused({ strokeIds: [id], steps: [0, 2], every })
+      expect(error).toContain('do not fit set_stroke_chords')
+      expect(error).toContain('every')
+    }
+    // Chords are said or drawn.
+    expect(await refused({ strokeIds: [id], steps: [0, 2], random: true })).toBe('Give steps or random, not both.')
+    expect(stored(host, id).chords).toBeUndefined()
+    expect(host.arrangement.undoSteps.length).toBe(steps)
+  })
+
+  it('set_stroke_chords renders the audio of each chord before the stroke takes them, and leaves a stroke changed meanwhile as it is', async () => {
+    const { host, pad, other } = await chordSetup()
+    const [stroke, second] = await paint(host, [
+      { soundId: pad.soundId, startSec: 0, durationSec: 4 },
+      { soundId: other.soundId, startSec: 8, durationSec: 4 },
+    ])
+    host.attach({ sample: () => undefined } as unknown as LiveEngine)
+    let rendered = () => {}
+    const rendering = new Promise<void>((resolve) => {
+      rendered = resolve
+    })
+    const asked: number[] = []
+    host.loadSample = async (sampleId) => {
+      asked.push(sampleId)
+      await rendering
+      return null
+    }
+    const setting = runTool(host, 'set_stroke_chords', { strokeIds: [stroke.strokeId, second.strokeId], steps: [0, 2, 3] }, 'script')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    // Still on its one chord: the audio is not there yet.
+    expect(stored(host, stroke.strokeId).chords).toBeUndefined()
+    // A chord is audio of its own, the sound put on that chord. The sound's own chord is the sound, which is there.
+    expect(asked).toEqual([
+      variantOnChord(pad.soundId, undefined, 2),
+      variantOnChord(pad.soundId, undefined, 3),
+      variantOnChord(other.soundId, undefined, 2),
+      variantOnChord(other.soundId, undefined, 3),
+    ])
+    expect(asked.map((sampleId) => variantOf(sampleId)?.chord)).toEqual([2, 3, 2, 3])
+    // Meanwhile the person takes the second stroke off.
+    host.arrangement.commit(
+      host.arrangement.strokes.filter((each) => each.id !== second.strokeId),
+      'Delete stroke',
+    )
+    rendered()
+    const outcome = await setting
+    if (!outcome.ok) throw new Error(outcome.error)
+    const result = outcome.result as Row
+    expect((result.strokes as Row[]).map((each) => each.strokeId)).toEqual([stroke.strokeId])
+    expect(stored(host, stroke.strokeId).chords).toEqual({ steps: [0, 2, 3], every: 4 })
+    // What was rendered is what the stroke now plays.
+    expect(strokeAudioIds(stored(host, stroke.strokeId))).toEqual([pad.soundId, asked[0], asked[1]])
+    expect(result.unchanged).toEqual([
+      {
+        strokeId: second.strokeId,
+        name: second.name,
+        why: 'It was changed or taken off the field while the audio of its chords was rendered.',
+      },
+    ])
+  })
+
+  it('set_stroke_chords sets none on a piece that took the field while the chords were rendered', async () => {
+    const { host, id } = await one()
+    host.attach({ sample: () => undefined } as unknown as LiveEngine)
+    let rendered = () => {}
+    const rendering = new Promise<void>((resolve) => {
+      rendered = resolve
+    })
+    host.loadSample = async () => {
+      await rendering
+      return null
+    }
+    const setting = runTool(host, 'set_stroke_chords', { strokeIds: [id], steps: [0, 2] }, 'script')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    host.newSession()
+    rendered()
+    expect(await setting).toEqual({ ok: false, error: 'Another piece took the field while this was read, so no chords were set.' })
+    // The new piece is as it was started.
+    expect(host.arrangement.snapshot.strokes).toEqual([])
+    expect(host.arrangement.snapshot.canUndo).toBe(false)
+  })
+
+  it('list_strokes says the chords a stroke takes in turn and the one the pass is on, and nothing of chords for a stroke that has none', async () => {
+    const { host, pad } = await chordSetup()
+    const [stroke, plain] = await paint(host, [
+      { soundId: pad.soundId, startSec: 0, durationSec: 4 },
+      { soundId: pad.soundId, startSec: 8, durationSec: 4 },
+    ])
+    const listed = async (strokeId: string) =>
+      ((await call(host, 'list_strokes')).strokes as Row[]).find((each) => each.strokeId === strokeId) as Row
+    expect(await listed(stroke.strokeId)).not.toHaveProperty('chords')
+    await set(host, stroke.strokeId, { steps: [0, 2, 3], every: 2 })
+    const names = named(host, pad, [0, 2, 3])
+    expect((await listed(stroke.strokeId)).chords).toEqual({ steps: [0, 2, 3], names, everyPasses: 2, onThisPass: names[0] })
+    expect(await listed(plain.strokeId)).not.toHaveProperty('chords')
+    // Two passes on each chord, round and round: the seventh pass is back on the first.
+    const turns = [0, 0, 1, 1, 2, 2, 0, 0, 1, 1]
+    for (const [index, turn] of turns.entries()) {
+      await call(host, 'set_pass', { pass: index + 1 })
+      expect((await listed(stroke.strokeId)).chords.onThisPass, `pass ${index + 1}`).toBe(names[turn])
+    }
+    // An edit leaves the chords where they are.
+    const moved = await update(host, stroke.strokeId, { startSec: 2, reversed: true })
+    expect(moved.chords.steps).toEqual([0, 2, 3])
+    expect(stored(host, stroke.strokeId).chords).toEqual({ steps: [0, 2, 3], every: 2 })
+    // Held on one chord it names that chord, and has no passes to count.
+    await set(host, stroke.strokeId, { steps: [3] })
+    expect((await listed(stroke.strokeId)).chords).toEqual({ steps: [3], names: [names[2]] })
+    // With the chords off it says nothing of them again.
+    await call(host, 'set_stroke_chords', { strokeIds: [stroke.strokeId] })
+    expect(await listed(stroke.strokeId)).not.toHaveProperty('chords')
+  })
+
+  it('list_strokes names a stroke’s chords in the key the piece is in', async () => {
+    const { host, pad, id } = await one()
+    const inC = (await set(host, id, { steps: [0, 2, 3] })).names
+    expect(inC).toEqual(named(host, pad, [0, 2, 3]))
+    // The key moved up a tone: the steps stay, and every chord is the one a tone above.
+    await call(host, 'set_play_tools', { root: 2 })
+    const [stroke] = (await call(host, 'list_strokes')).strokes
+    expect(stroke.chords.steps).toEqual([0, 2, 3])
+    expect(stroke.chords.names).toEqual(named(host, pad, [0, 2, 3]))
+    expect(stroke.chords.onThisPass).toBe(stroke.chords.names[0])
+    inC.forEach((name: string, index: number) => expect(stroke.chords.names[index]).not.toBe(name))
+  })
+
+  it('list_strokes counts the passes of the sound’s own lane where Realign gave it one', async () => {
+    const { host, pad, other } = await chordSetup()
+    const [, stroke] = await paint(host, [
+      { soundId: pad.soundId, startSec: 0, durationSec: 4 },
+      { soundId: other.soundId, startSec: 8, durationSec: 4 },
+    ])
+    await set(host, stroke.strokeId, { steps: [0, 2], every: 1 })
+    const names = named(host, other, [0, 2])
+    // The second sound used is given a lane longer than the field, so it falls behind the field's passes.
+    await call(host, 'set_realign', { every: 'never' })
+    const apart: number[] = []
+    for (let pass = 1; pass <= 12; pass += 1) {
+      await call(host, 'set_pass', { pass })
+      const lanes = (await call(host, 'get_state')).realign.lanes as Row[]
+      const lane = lanes.find((each) => each.soundId === other.soundId) as Row
+      const [, listed] = (await call(host, 'list_strokes')).strokes
+      // A chord a pass: the odd passes of its lane on the first, the even ones on the second.
+      expect(listed.chords.onThisPass, `pass ${pass}, its lane's pass ${lane.pass}`).toBe(names[(lane.pass - 1) % 2])
+      if ((pass - lane.pass) % 2 !== 0) apart.push(pass)
+    }
+    // On some of those passes the field's own count would have said the other chord.
+    expect(apart.length).toBeGreaterThan(0)
+  })
+
+  it('vary_strokes keeps the chords of a stroke, and renders each of them on its new variant', async () => {
+    const { host, pad, id } = await one()
+    await set(host, id, { steps: [0, 2, 3], every: 2 })
+    const names = named(host, pad, [0, 2, 3])
+    host.attach({ sample: () => undefined } as unknown as LiveEngine)
+    const asked: number[] = []
+    host.loadSample = async (sampleId) => {
+      asked.push(sampleId)
+      return null
+    }
+    const { varied, unchanged } = await call(host, 'vary_strokes', { strokeIds: [id] })
+    expect(unchanged).toEqual([])
+    // Another variant of the sound, on the chords the stroke had.
+    const variant = stored(host, id).variant
+    expect(variant).toBeDefined()
+    expect(stored(host, id).chords).toEqual({ steps: [0, 2, 3], every: 2 })
+    expect(varied[0].variant).toMatchObject({ chords: 40, speed: 25, pattern: 50, touch: 50 })
+    expect(varied[0].chords).toEqual({ steps: [0, 2, 3], names, everyPasses: 2, onThisPass: names[0] })
+    // Each chord is the new variant put on it, and all three were rendered before the stroke took the variant.
+    const audio = strokeAudioIds(stored(host, id))
+    expect(audio).toEqual([0, 2, 3].map((step) => variantOnChord(pad.soundId, variant, step)))
+    expect(audio.map((sampleId) => variantOf(sampleId)?.chord)).toEqual([0, 2, 3])
+    expect([...asked].sort()).toEqual([...audio].sort())
+    // Asked again it goes on to the next variant, and still has its chords.
+    await call(host, 'vary_strokes', { strokeIds: [id] })
+    expect(stored(host, id).variant).not.toBe(variant)
+    expect(stored(host, id).chords).toEqual({ steps: [0, 2, 3], every: 2 })
+    // With the chords off, the variant stays.
+    const again = stored(host, id).variant
+    await call(host, 'set_stroke_chords', { strokeIds: [id] })
+    expect(stored(host, id).chords).toBeUndefined()
+    expect(stored(host, id).variant).toBe(again)
   })
 })

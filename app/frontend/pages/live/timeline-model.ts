@@ -81,6 +81,19 @@ export interface SampleRegion {
    * that plays the sound as it is listed.
    */
   variant?: number
+  /**
+   * The chords it takes in turn, pass after pass (`stroke-chords.ts`). Absent
+   * on a stroke that stays on the chord its sound, or its variant, is on.
+   */
+  chords?: StrokeChords
+}
+
+/** The chords of a stroke, as it keeps them (`stroke-chords.ts`). */
+export interface StrokeChords {
+  /** Each chord in turn, as steps along the key from the sound's own: −3 to 3, one or more. */
+  steps: readonly number[]
+  /** How many passes of the stroke's lane a chord lasts: a whole number from 1. */
+  every: number
 }
 
 export function clampTime(sec: number, loopLengthSec: number): number {
