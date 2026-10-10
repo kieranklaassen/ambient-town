@@ -55,6 +55,7 @@ import { loadPackChains, loadPacks } from '@/audio/factory-packs'
 import {
   clampVaryAmounts,
   factorySample,
+  heldDurationSec,
   isVariantSampleId,
   keepsTime,
   laidDurationSec,
@@ -1775,7 +1776,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         name,
         url,
         colour: colourSample(sampleId),
-        durationSec: engineRef.current?.sample(sampleId)?.durationSec ?? null,
+        durationSec: heldDurationSec(arrangement.bpm, sampleId, engineRef.current?.sample(sampleId)?.durationSec),
       })
     },
     [arrangement, colourSample],
@@ -2775,7 +2776,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         resetSchedule,
         setSampleInfo,
         setSampleFaults,
-        sourceLoaded: (id, durationSec) => arrangement.sourceLoaded(id, durationSec),
+        sourceLoaded: (id, durationSec) => arrangement.sourceLoaded(id, heldDurationSec(arrangement.bpm, id, durationSec) ?? durationSec),
       },
       sampleId,
       audio,
@@ -2890,8 +2891,10 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     try {
       const loaded = await ensureSampleLoaded(sampleId, url)
       if (loaded) {
-        arrangement.sourceLoaded(sampleId, loaded.durationSec)
-        proposals.sourceLoaded(sampleId, loaded.durationSec)
+        // What came back may be the render of the tempo before, still in the engine until the new one lands.
+        const durationSec = heldDurationSec(arrangement.bpm, sampleId, loaded.durationSec) ?? loaded.durationSec
+        arrangement.sourceLoaded(sampleId, durationSec)
+        proposals.sourceLoaded(sampleId, durationSec)
       }
     } catch {
       // Unreachable sample: its strokes stay on the field, silent, at the length they have.

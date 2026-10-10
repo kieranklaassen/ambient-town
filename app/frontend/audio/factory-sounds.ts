@@ -26,6 +26,7 @@ import {
   VARIATION_KINDS,
   describeVariant,
   loadFactoryPackSounds,
+  soundAtTempo,
   varySound,
   type FactoryPack,
   type FactorySound,
@@ -285,6 +286,32 @@ export function factorySoundFromUrl(url: string): FactorySound | undefined {
 export function keepsTime(sampleId: number): boolean {
   const of = variantSoundSampleId(sampleId) ?? sampleId
   return samplesById.get(of)?.sound.bpm !== undefined
+}
+
+/**
+ * How long a sound that keeps time is with the piece at `bpm`, by its sample
+ * id or by a variant's (a variant is as long as its sound); undefined for
+ * every other sound. This is the length the piece holds for it, whatever
+ * audio is loaded: for a moment after the tempo moves that is still the
+ * render of the tempo before, and its length is not the sound's any more.
+ */
+export function timedDurationSec(sampleId: number, bpm: number): number | undefined {
+  const of = variantSoundSampleId(sampleId) ?? sampleId
+  const sound = samplesById.get(of)?.sound
+  if (!sound || sound.bpm === undefined || !Number.isFinite(bpm) || bpm <= 0) return undefined
+  return soundAtTempo(sound, bpm).durationSec
+}
+
+/**
+ * The length the piece holds for a sound whose loaded audio is `loadedSec`
+ * long, with the piece at `bpm`: the audio's, and nothing while none is
+ * loaded. For a sound that keeps time it is its length at that tempo
+ * (`timedDurationSec`), so the piece is never told the length of a render
+ * that is about to be replaced.
+ */
+export function heldDurationSec(bpm: number, sampleId: number, loadedSec: number | undefined): number | null {
+  if (loadedSec === undefined) return null
+  return timedDurationSec(sampleId, bpm) ?? loadedSec
 }
 
 /**

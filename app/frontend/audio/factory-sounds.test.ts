@@ -332,6 +332,27 @@ describe('a factory sound that keeps time', () => {
     expect(sounds.laidDurationSec(plain.id, undefined, 5)).toBeNull()
   })
 
+  it('is held by the piece at its length at the tempo of the piece, whatever audio is loaded', async () => {
+    const { sounds } = await opened()
+    const { timed, plain } = pair(sounds)
+    const written = timed.sound.durationSec
+    const variant = sounds.variantSampleId(timed.sound, 7, { touch: 25 })
+    // As many beats long at any tempo: at 96 a loop written at 120 is a quarter longer.
+    expect(sounds.timedDurationSec(timed.id, 120)).toBe(written)
+    expect(sounds.timedDurationSec(timed.id, 96)).toBeCloseTo(written * 1.25, 9)
+    expect(sounds.timedDurationSec(variant, 96)).toBeCloseTo(written * 1.25, 9)
+    expect(sounds.timedDurationSec(plain.id, 96)).toBeUndefined()
+    expect(sounds.timedDurationSec(42, 96)).toBeUndefined()
+    expect(sounds.timedDurationSec(timed.id, 0)).toBeUndefined()
+    // The tempo has moved to 96 and the render of 120 is still what the engine holds: the piece is not told its length.
+    expect(sounds.heldDurationSec(96, timed.id, written)).toBeCloseTo(written * 1.25, 9)
+    expect(sounds.heldDurationSec(96, variant, written)).toBeCloseTo(written * 1.25, 9)
+    // Nothing is held for a sound with no audio yet, and every other sound is as long as its audio.
+    expect(sounds.heldDurationSec(96, timed.id, undefined)).toBeNull()
+    expect(sounds.heldDurationSec(96, plain.id, 7.5)).toBe(7.5)
+    expect(sounds.heldDurationSec(96, plain.id, undefined)).toBeNull()
+  })
+
   it('of a pack is known to keep time once the packs have arrived, and not before', async () => {
     const { sounds, fake } = await opened()
     const { timed } = pair(sounds)
