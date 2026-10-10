@@ -378,8 +378,8 @@ seconds, and bring the bank to 176 sounds and 453 MB decoded at 44.1 kHz.
 What is held is the same 61 (232 MB): the loops are at the end of the list,
 so on such a machine they are kept in the store and read back when used.
 
-The 68 bass sounds (201 to 268: notes of 2 to 6 seconds, held tones of 8,
-lines of 8 to 16) are 475 seconds of audio and bring the bank to 244 sounds
+The 68 bass sounds (201 to 268: notes of 2 to 6 seconds, held tones of 6 to
+16, lines of 4 to 16) are 475 seconds of audio and bring the bank to 244 sounds
 and 613 MB decoded at 44.1 kHz. They stand in the list after the first
 hundred, so what is held is still the same 61. On the first visit they are
 rendered about as fast for their length as the rest: in the two runs of the

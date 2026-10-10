@@ -466,7 +466,7 @@ export const mixTools: AgentTool[] = [
         tools: stripToolStates(engine, args.channel, sampleId),
         // What a tool that was just added starts from, so the caller knows what it set.
         startsFrom: Object.fromEntries(
-          wanted.map((tool) => [tool.id, stripToolPreset(tool.id, args.channel, kind)]),
+          wanted.map((tool) => [tool.id, stripToolPreset(tool.id, args.channel, kind, sampleId)]),
         ),
         effects: engine.effectIds(args.channel, sampleId),
       }

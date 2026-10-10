@@ -2254,9 +2254,14 @@ describe('SampleBrowser with the factory bank', () => {
     expect(screen.queryByTestId('sample-count')).toBeNull()
 
     const [first] = screen.getAllByTestId('sample-group')
+    // The first group's rows lead the list until it is folded, and then the next group's do. The count alone
+    // cannot say so: a list draws so many rows at first, and the bank is more than that folded or not.
+    expect(groups[1].rows[0].name).not.toBe(groups[0].rows[0].name)
+    expect(sampleRows()[0].textContent).toContain(groups[0].rows[0].name)
     fireEvent.click(first)
     expect(first.getAttribute('aria-expanded')).toBe('false')
     expect(sampleRows()).toHaveLength(drawnAtFirst(FACTORY_SAMPLE_ITEMS.length - groups[0].rows.length))
+    expect(sampleRows()[0].textContent).toContain(groups[1].rows[0].name)
     // A search shows every match, folded or not, as one list with no heads.
     const name = groups[0].rows[0].name
     fireEvent.change(search, { target: { value: name } })

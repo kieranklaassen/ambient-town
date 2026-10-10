@@ -377,6 +377,21 @@ export function keepsTime(sampleId: number): boolean {
   return samplesById.get(of)?.sound.bpm !== undefined
 }
 
+/** The highest note of a sound that is all bass: E3, 165 Hz in the key the bank is written in. */
+const BASS_TOP_NOTE = 52
+
+/**
+ * True for a factory sound written wholly in the bass (a bass note, a bass
+ * line), by its sample id or by a variant's: every note it plays is E3 or
+ * lower. Not one played on a kit, whose notes say which drum, nor one made of
+ * another sound's audio, whose notes say how far that audio is moved.
+ */
+export function isBassSound(sampleId: number): boolean {
+  const sound = samplesById.get(variantSoundSampleId(sampleId) ?? sampleId)?.sound
+  if (!sound || sound.kit || sound.source !== undefined || sound.phrase.notes.length === 0) return false
+  return sound.phrase.notes.every((note) => note.note <= BASS_TOP_NOTE)
+}
+
 /**
  * The tempo a row or a stroke says for a sound: the one found in its audio,
  * to the whole beat, and nothing where none was found. Nothing for a sound
