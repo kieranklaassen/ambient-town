@@ -411,8 +411,11 @@ describe('layoutWorkstation', () => {
     expect(layoutWorkstation(unmeasured, { browserCols: 12, deviceRows: 6, infoView: true })).toEqual({
       ...FALLBACK_LAYOUT,
       infoCols: 12,
+      // As tall as the fallback's bar, or the corner would be a hole beside it until the shell is measured.
+      infoCornerRows: FALLBACK_LAYOUT.deviceRows,
     })
     expect(FALLBACK_LAYOUT.infoCols).toBe(0)
+    expect(FALLBACK_LAYOUT.infoCornerRows).toBe(0)
   })
 
   it('keeps a docked agent pane in the fallback, so the first render already has it', () => {

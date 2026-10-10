@@ -6497,6 +6497,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
                   col: 1,
                   span: layout.browserCols,
                   row: layout.contentStart,
+                  // As tall as the browser it lies over, which beside the bar is taller than the field.
                   rows: layout.browser === 'pane' ? layout.browserRows : layout.contentRows,
                 })}
               />

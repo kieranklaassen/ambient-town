@@ -387,6 +387,7 @@ function fallbackLayout(intent: WorkstationPaneIntent): WorkstationLayout {
   if (intent.focus) {
     return focusLayout(FALLBACK_LAYOUT.colCount, FALLBACK_LAYOUT.rowCount, { narrow: false, short: false }, mixerRows(intent))
   }
+  // The fallback's bar is lower than the corner's most, so the info view in it is as tall as the bar.
   const fallback: WorkstationLayout = {
     ...FALLBACK_LAYOUT,
     infoCols: intent.infoView ? Math.min(FALLBACK_LAYOUT.browserCols, MAX_INFO_COLS) : 0,
