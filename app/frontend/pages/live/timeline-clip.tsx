@@ -19,6 +19,7 @@ import {
   type ClipFades,
 } from './timeline-clips'
 import { DEFAULT_STROKE_ROWS, ROW_PX, type SampleRegion } from './timeline-model'
+import { shownBpm } from '@/audio/factory-sounds'
 import { chanceLabel } from '@/audio/passes'
 
 /** Hit marks closer together than this blur into a band, so the rest are dropped. */
@@ -184,9 +185,12 @@ export default memo(function TimelineClip({
     return passHits(analysis.onsetsSec, from, audible, audible * pxPerSec)
   }, [analysis, from, clip.durationSec, pass, pxPerSec])
 
+  // The tempo found in its sound. A sound that keeps time says none: it is at the piece's.
+  const bpm = shownBpm(clip.sampleId, analysis?.tempo)
+
   const tags = useMemo(() => {
     const list: string[] = []
-    if (analysis?.tempo) list.push(`${Math.round(analysis.tempo.bpm)} bpm`)
+    if (bpm !== null) list.push(`${bpm} bpm`)
     const gain = gainTag(clip.rows, clip.gainDb)
     if (gain) list.push(gain)
     // A stroke left to chance says how often it sounds.
@@ -194,7 +198,7 @@ export default memo(function TimelineClip({
     // One that takes chords in turn says which it is on.
     if (chord) list.push(chord)
     return list
-  }, [analysis, clip.rows, clip.gainDb, clip.chance, chord])
+  }, [bpm, clip.rows, clip.gainDb, clip.chance, chord])
 
   const automation = useMemo(
     () => (clip.automation.length > 0 ? { label: 'Level', points: clip.automation } : null),
@@ -213,7 +217,7 @@ export default memo(function TimelineClip({
         infoText(
           info,
           infoTitle === undefined &&
-            strokeNotes(clip, { crossfade, bpm: analysis?.tempo ? Math.round(analysis.tempo.bpm) : null }),
+            strokeNotes(clip, { crossfade, bpm }),
         ),
       )}
       title={`${clip.name} @ ${clip.startSec.toFixed(2)}s · ${clip.durationSec.toFixed(2)}s${
