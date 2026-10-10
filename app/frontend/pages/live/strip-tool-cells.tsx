@@ -140,7 +140,7 @@ function Cells({ live, channel, sampleId, kind = null, name, id, devices }: Cell
             aria-label={`${tool.name} on ${name}`}
             title={
               shared.fault ??
-              `${tool.name}: ${tool.does}. Click to add it, set for ${stripToolPreset(tool.id, channel, kind)}.`
+              `${tool.name}: ${tool.does}. Click to add it, set for ${stripToolPreset(tool.id, channel, kind, sampleId ?? null)}.`
             }
             disabled={shared.disabled}
             onClick={() => set(tool, true, false)}
@@ -153,7 +153,7 @@ function Cells({ live, channel, sampleId, kind = null, name, id, devices }: Cell
               infoText(
                 TOOL_INFO[tool.id],
                 shared.fault && faultInfo(shared.fault),
-                `Not on this channel yet. Adds it after the other effects of the channel, starting from its ${stripToolPreset(tool.id, channel, kind)} preset, and switches it on.`,
+                `Not on this channel yet. Adds it after the other effects of the channel, starting from its ${stripToolPreset(tool.id, channel, kind, sampleId ?? null)} preset, and switches it on.`,
                 !live && (mixOff?.info ?? 'Works once audio has started.'),
               ),
             )}

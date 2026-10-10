@@ -383,6 +383,39 @@ describe('a variant of a factory sound', () => {
   })
 })
 
+describe('a factory sound written wholly in the bass', () => {
+  const byNumber = (sounds: Awaited<ReturnType<typeof opened>>['sounds'], number: number) =>
+    sounds.FACTORY_SAMPLES.find((sample) => sample.sound.number === number)!
+
+  it('is told by its notes: none over E3, on an instrument that has pitches, in audio of its own', async () => {
+    const { sounds } = await opened()
+    for (const sample of sounds.FACTORY_SAMPLES) {
+      const { sound } = sample
+      const pitched = !sound.kit && sound.source === undefined && sound.phrase.notes.length > 0
+      const low = sound.phrase.notes.every((note) => note.note <= 52)
+      expect(sounds.isBassSound(sample.id), sound.id).toBe(pitched && low)
+    }
+    // Every sound of the bank's bass (201 to 268) is one, and so are the low drones that were there before.
+    for (let number = 201; number <= 268; number += 1) expect(sounds.isBassSound(byNumber(sounds, number).id), String(number)).toBe(true)
+    // A pad that climbs out of the bass is not, however low it starts; nor is a loop on a kit, whose low notes are drums.
+    const climbs = sounds.FACTORY_SAMPLES.find(
+      ({ sound }) => !sound.kit && sound.phrase.notes.some((note) => note.note <= 45) && sound.phrase.notes.some((note) => note.note > 52),
+    )!
+    expect(sounds.isBassSound(climbs.id), climbs.sound.id).toBe(false)
+    const onAKit = sounds.FACTORY_SAMPLES.find(({ sound }) => sound.kit)!
+    expect(sounds.isBassSound(onAKit.id), onAKit.sound.id).toBe(false)
+  })
+
+  it('is told by a variant\u2019s id too, and is no id that is not a factory sound\u2019s', async () => {
+    const { sounds } = await opened()
+    const line = byNumber(sounds, 251)
+    expect(sounds.isBassSound(sounds.variantSampleId(line.sound, 7, { touch: 25 }))).toBe(true)
+    for (const other of [41, -3, 0, 2_000_000_000, 1_000_099_999, Number.NaN]) {
+      expect(sounds.isBassSound(other), String(other)).toBe(false)
+    }
+  })
+})
+
 describe('a factory sound that keeps time', () => {
   /** The first sound of the bank with a tempo of its own (a pulse, a drum loop), and the first with none. */
   const pair = (sounds: Awaited<ReturnType<typeof opened>>['sounds']) => ({

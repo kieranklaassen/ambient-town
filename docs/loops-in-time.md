@@ -2,14 +2,20 @@
 
 Some sounds of the factory bank are written on a beat: the drum loops, the
 glitch loops and the pulses, listed under **Beat loop** (two sparse ones read
-as phrases and are under **Melodic**). Such a sound is played at the tempo of
-the piece. Change the tempo and it follows, and a stroke of it is as many
-beats long as it was.
+as phrases and are under **Melodic**), and the bass lines, 26 of them under
+**Beat loop** and 9 under **Melodic**. Such a sound is played at
+the tempo of the piece. Change the tempo and it follows, and a stroke of it
+is as many beats long as it was.
 
 Nothing on the screen says tempo or bars (`time-not-bars`): the tempo is set
 in Find (`tempo 96`), by the agent's `set_tempo`, or by Ableton Link. A piece
 that never touches it is at 120, where these sounds are 2, 4 or 8 seconds
-long and are exactly what the bank ships.
+long (a bass line 4, 8 or 16) and are exactly what the bank ships.
+
+A bass line differs from the loops on a kit in having pitches: it follows the
+key of the piece as well as its tempo, and its strokes take chords, which a
+loop on a kit does not (`chordsRefusal`). One bass line, "Slow sub line",
+is written on no beat and keeps its seconds like any pad.
 
 ## What a person sees
 
