@@ -139,6 +139,9 @@ class AmbientInstrumentProcessor extends AudioWorkletProcessor {
       case 'zones':
         // The library's zone-device messages; the sine core holds no instrument of zones.
         break
+      case 'modulate':
+        // The library's message for an LFO worked out on the audio thread; nothing puts one on the sine core's knobs yet.
+        break
       case 'dispose':
         this.running = false
         this.release()

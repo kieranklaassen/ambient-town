@@ -102,9 +102,17 @@ function ids(result: Row): number[] {
 
 describe('list_sounds', () => {
   it('lists the factory sounds with id, kind, length and how many strokes each has', async () => {
-    const result = await call(createTestHost(), 'list_sounds', { limit: 200 })
+    const host = createTestHost()
+    const result = await call(host, 'list_sounds', { limit: 200 })
     expect(result.total).toBe(FACTORY_SAMPLES.length)
-    expect(ids(result)).toEqual(FACTORY_SAMPLES.map((sample) => sample.id))
+    // However many the bank holds: one call gives at most 200, and the rest is read on with offset.
+    const listed = ids(result)
+    while (listed.length < result.total) {
+      const more = ids(await call(host, 'list_sounds', { offset: listed.length, limit: 200 }))
+      expect(more.length).toBeGreaterThan(0)
+      listed.push(...more)
+    }
+    expect(listed).toEqual(FACTORY_SAMPLES.map((sample) => sample.id))
     const [first] = FACTORY_SAMPLES
     expect(result.sounds[0]).toEqual({
       soundId: first.id,
@@ -134,9 +142,10 @@ describe('list_sounds', () => {
     const host = createTestHost({ library: [FERRY] })
     host.made.saveSound(MADE)
     const [file] = withLocalFiles(host, 'field-recording.wav')
-    const result = await call(host, 'list_sounds', { limit: 200 })
+    // Read from where the bank ends, whatever its size: one call may not reach that far.
+    const result = await call(host, 'list_sounds', { offset: FACTORY_SAMPLES.length, limit: 200 })
     expect(result.total).toBe(FACTORY_SAMPLES.length + 3)
-    expect(result.sounds.slice(-3)).toEqual([
+    expect(result.sounds).toEqual([
       {
         soundId: MADE.sampleId,
         name: 'Quay pad',

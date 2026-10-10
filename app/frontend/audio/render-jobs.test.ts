@@ -291,8 +291,10 @@ describe('runRenderJob', () => {
   const shortest = [...FACTORY_SOUNDS].sort((a, b) => a.durationSec - b.durationSec)[0]
 
   it('plays a sound that keeps time at the tempo its job names: twice as long at half the tempo, every note twice as far in', async () => {
-    // The one whose notes are furthest apart, so each attack is measured clear of the note before it.
-    const sound = [...timedSounds].sort((a, b) => clearance(b) - clearance(a))[0]
+    // The one whose notes are furthest apart, so each attack is measured clear of the note before it: of those
+    // with notes enough well inside the loop to measure (a loop of one drum struck once has none).
+    const inside = (sound: FactorySound) => strikes(sound).filter((atSec) => atSec >= 0.1 && atSec <= sound.durationSec - 0.1)
+    const sound = timedSounds.filter((each) => inside(each).length >= 3).sort((a, b) => clearance(b) - clearance(a))[0]
     const half = sound.bpm! / 2
     const [written, slow, direct] = await Promise.all([
       runRenderJob(soundJob(sound, 0, sound.bpm), context),
@@ -308,16 +310,17 @@ describe('runRenderJob', () => {
     expect(slow.channels[0]).toEqual(direct.channels[0])
 
     // A few notes well inside the loop, clear of its seam: each is struck where it is written, and twice as far in at half the tempo.
-    const struck = strikes(sound).filter((atSec) => atSec >= 0.1 && atSec <= sound.durationSec - 0.1).slice(0, 4)
+    const struck = inside(sound).slice(0, 4)
     expect(struck.length).toBeGreaterThanOrEqual(2)
     for (const atSec of struck) {
-      expect(Math.abs(attackNear(written, atSec) - atSec), `struck at ${atSec} s as written`).toBeLessThan(0.01)
-      expect(Math.abs(attackNear(slow, 2 * atSec) - 2 * atSec), `struck at ${2 * atSec} s at half the tempo`).toBeLessThan(0.01)
+      // A drum or a string takes a moment to speak (a brush is at its steepest 13 ms in): each is near where it is written.
+      const behind = attackNear(written, atSec) - atSec
+      const behindSlow = attackNear(slow, 2 * atSec) - 2 * atSec
+      expect(Math.abs(behind), `struck at ${atSec} s as written`).toBeLessThan(0.02)
+      expect(Math.abs(behindSlow), `struck at ${2 * atSec} s at half the tempo`).toBeLessThan(0.02)
+      // Nothing is stretched: a note speaks as fast as it did, so its attack is as far behind where it is written at either tempo.
+      expect(Math.abs(behindSlow - behind), `the note at ${atSec} s speaks as fast`).toBeLessThan(0.001)
     }
-    // Nothing is stretched: a note speaks as fast as it did, so its attack is as far behind where it is written at either tempo.
-    const behind = attackNear(written, struck[0]) - struck[0]
-    const behindSlow = attackNear(slow, 2 * struck[0]) - 2 * struck[0]
-    expect(Math.abs(behindSlow - behind)).toBeLessThan(0.001)
   })
 
   it('renders a factory sound exactly as the page did before jobs', async () => {

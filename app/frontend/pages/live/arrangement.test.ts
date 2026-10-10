@@ -3806,6 +3806,8 @@ describe('strokes of a sound that keeps time', () => {
     stroke({
       ...sound,
       id: 'p',
+      // On rows of its own: a stroke that lies over another takes a fade from it, and these are the stroke's own.
+      row: 12,
       sourceDurationSec: LENGTH,
       offsetSec: LENGTH / 4,
       durationSec: LENGTH / 2,
