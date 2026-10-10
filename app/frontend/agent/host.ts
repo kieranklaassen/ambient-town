@@ -921,7 +921,7 @@ export interface AgentHost {
   setTempo(bpm: number): number
   /**
    * Resolves once the tempo the piece has now has been followed by the sounds
-   * that keep time (drum loops, pulses): each one in use has been rendered at
+   * that keep time (drum loops, pulses, bass lines): each one in use has been rendered at
    * it and is under its strokes. At once where nothing had to follow.
    */
   tempoFollowed(): Promise<void>

@@ -23,6 +23,7 @@ import type { EffectChannel, EffectHost, LiveEngine } from '@/audio/live-engine'
 import { isMadeSampleId } from '@/audio/made-sounds'
 import { describeStart, keyName, sizeWord, startSpace, type PieceStart } from '@/audio/piece-start'
 import { isTakeSampleId } from '@/audio/takes'
+import { isUnknownDevice } from '@/audio/unknown-devices'
 import { LOOP_LENGTH_SEC, TEMPO_BPM, bpmLabel } from '@/audio/tempo'
 import { vibeOf, vibeStrength, type VibeSetting } from '@/audio/vibes'
 import { DEVICE_CHANNELS, type ActiveSound } from '@/pages/live/device-strip'
@@ -333,7 +334,10 @@ export const DEVICES: readonly DeviceDescriptor[] = [SINE_DESCRIPTOR, ...STOCK_W
 export function listDevices(host: AgentHost): readonly DeviceDescriptor[] {
   const engine = host.engine()
   if (!engine) return DEVICES
-  const listed = engine.engine.devices.list().filter((device) => device.id !== SINE_DESCRIPTOR.id)
+  // A stand-in for a device this build does not have is no device to take: it is there for the piece that names it.
+  const listed = engine.engine.devices
+    .list()
+    .filter((device) => device.id !== SINE_DESCRIPTOR.id && !isUnknownDevice(device))
   return [SINE_DESCRIPTOR, ...listed]
 }
 
@@ -350,6 +354,19 @@ export function isChannelOnly(descriptor: DeviceDescriptor): boolean {
 /** How a channel's devices are looked up: the shipped ones, then whatever else the engine has. */
 export function describeDevice(host: AgentHost): (deviceId: string) => DeviceDescriptor | undefined {
   return (deviceId) => describeFactoryDevice(deviceId) ?? host.engine()?.engine.devices.get(deviceId)
+}
+
+/**
+ * The same, for a device about to be put on a channel: a stand-in for one
+ * this build does not have (`audio/unknown-devices.ts`) is kept where a piece
+ * has it and cannot be picked, so it is no device here.
+ */
+export function describePickable(host: AgentHost): (deviceId: string) => DeviceDescriptor | undefined {
+  const describe = describeDevice(host)
+  return (deviceId) => {
+    const descriptor = describe(deviceId)
+    return isUnknownDevice(descriptor) ? undefined : descriptor
+  }
 }
 
 export function findDeviceDescriptor(host: AgentHost, deviceId: string): DeviceDescriptor {
