@@ -80,6 +80,20 @@ function dragged(part: Part, frame: number, edit: Required<SoundEdit>, frames: n
   return { fadeOut: Math.max(0, edit.end - Math.max(frame, edit.start)) }
 }
 
+/** How loud a sound plays from its start to its end, as a path over 0 to 100: the fades multiply where they overlap, as they do in the audio. */
+function envelopePath(edit: Required<SoundEdit>, frames: number): string {
+  const x = (frame: number) => (frame / frames) * 100
+  const { start, end, fadeIn, fadeOut } = edit
+  if (fadeIn + fadeOut <= end - start) return `M${x(start)} 100L${x(start + fadeIn)} 0L${x(end - fadeOut)} 0L${x(end)} 100`
+  const steps = 32
+  const points = Array.from({ length: steps + 1 }, (_, index) => {
+    const frame = start + ((end - start) * index) / steps
+    const gain = (fadeIn > 0 ? Math.min(1, (frame - start) / fadeIn) : 1) * (fadeOut > 0 ? Math.min(1, (end - frame) / fadeOut) : 1)
+    return `${x(frame)} ${100 - gain * 100}`
+  })
+  return `M${x(start)} 100L${points.join('L')}L${x(end)} 100`
+}
+
 const PART_INFO: Record<Part, { title: string; text: string }> = {
   start: {
     title: 'Trim start',
@@ -175,7 +189,10 @@ export default function InstrumentEditorWindow({ enabled, editor }: { enabled: b
     const channels = take.channels.slice(0, sound.channels).map((channel) => channel.subarray(start, start + frames))
     return grainWavePath(grainWave(channels, GRAIN_WAVE_COLUMNS * Math.min(zoom, 4)))
   }, [take, sound?.name, sound?.channels, start, frames, zoom])
-  if (!instrument || !take || !sound) return null
+  if (!instrument || !take || !sound) {
+    if (drag) setDrag(null)
+    return null
+  }
 
   const rate = take.sampleRate
   const kept = soundEdit(sound)
@@ -335,7 +352,7 @@ export default function InstrumentEditorWindow({ enabled, editor }: { enabled: b
                 <path d={wave} stroke="var(--lm-muted)" strokeWidth="1" vectorEffect="non-scaling-stroke" data-testid="instrument-editor-wave-path" />
                 {/* How loud it plays from its start to its end: up through the fade in, level, down through the fade out. */}
                 <path
-                  d={`M${(edit.start / frames) * 100} 100L${((edit.start + edit.fadeIn) / frames) * 100} 0L${((edit.end - edit.fadeOut) / frames) * 100} 0L${(edit.end / frames) * 100} 100`}
+                  d={envelopePath(edit, frames)}
                   stroke="var(--lm-accent)"
                   strokeWidth="1"
                   vectorEffect="non-scaling-stroke"
