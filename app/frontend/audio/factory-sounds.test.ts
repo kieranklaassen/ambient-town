@@ -401,6 +401,19 @@ describe('a factory sound that keeps time', () => {
     }
   })
 
+  it('says no tempo on a row or a stroke: it is at the piece\u2019s, which the page does not show', async () => {
+    const { sounds } = await opened()
+    const { timed, plain } = pair(sounds)
+    const found = { bpm: 95.6 }
+    expect(sounds.shownBpm(timed.id, found)).toBeNull()
+    expect(sounds.shownBpm(sounds.variantSampleId(timed.sound, 7, { touch: 25 }), found)).toBeNull()
+    // Every other sound says the tempo found in its audio, to the whole beat, and nothing where none was found.
+    expect(sounds.shownBpm(plain.id, found)).toBe(96)
+    expect(sounds.shownBpm(42, found)).toBe(96)
+    expect(sounds.shownBpm(42, null)).toBeNull()
+    expect(sounds.shownBpm(42, undefined)).toBeNull()
+  })
+
   it('is told by a variant\u2019s id too: a variant keeps time when its sound does', async () => {
     const { sounds } = await opened()
     const { timed, plain } = pair(sounds)
