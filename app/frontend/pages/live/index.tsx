@@ -3128,6 +3128,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     const asks = chordAsksRef.current
     const ask = (asks.count += 1)
     for (const { id } of asked) asks.of.set(id, ask)
+    const madeFrom = new Map(arrangement.strokes.map((stroke) => [stroke.id, stroke.chords]))
     const { given, refused } = strokesGivenChords(arrangement.strokes, asked, keyShift)
     const rendered = await Promise.all(
       given.map(async (stroke) => {
@@ -3145,12 +3146,12 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     // The asks this one was the last word on: each ends here, with the stroke on those chords or not.
     const ended = asked.filter(({ id }) => newest(id)).map(({ id }) => id)
     for (const id of ended) asks.of.delete(id)
-    // The strokes may have changed while the audio was made: only one still of that sound and variant takes them.
+    // The strokes may have changed while the audio was made: only one still of that sound, variant and chords takes them.
     if (arrangement.piece !== piece) return
     const took: SampleRegion[] = []
     const next = arrangement.strokes.map((stroke) => {
       const to = taking.get(stroke.id)
-      if (!to || stroke.sampleId !== to.sampleId || stroke.variant !== to.variant) return stroke
+      if (!to || stroke.sampleId !== to.sampleId || stroke.variant !== to.variant || !sameChords(stroke.chords, madeFrom.get(stroke.id))) return stroke
       const now = withChords(stroke, to.chords)
       took.push(now)
       return now

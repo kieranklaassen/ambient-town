@@ -657,11 +657,12 @@ export const strokeTools: AgentTool[] = [
       await variantsRendered(host, given)
       samePiece(host, piece, 'no chords were set')
       const taking = new Map(given.map((stroke) => [stroke.id, stroke]))
-      // A stroke given another sound or variant meanwhile, or taken off, is left as it now is.
+      const madeFrom = new Map(asked.map((stroke) => [stroke.id, stroke.chords]))
+      // A stroke given another sound, variant or chords meanwhile, or taken off, is left as it now is.
       const took = new Set<string>()
       const next = host.arrangement.strokes.map((stroke) => {
         const to = taking.get(stroke.id)
-        if (!to || stroke.sampleId !== to.sampleId || stroke.variant !== to.variant) return stroke
+        if (!to || stroke.sampleId !== to.sampleId || stroke.variant !== to.variant || !sameChords(stroke.chords, madeFrom.get(stroke.id))) return stroke
         took.add(stroke.id)
         return withChords(stroke, to.chords)
       })

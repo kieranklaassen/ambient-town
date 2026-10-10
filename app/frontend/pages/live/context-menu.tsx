@@ -167,7 +167,12 @@ export default function ContextMenu({ at, label, onClose, children, testId = 'co
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     const step = event.key === 'ArrowDown' || event.key === 'ArrowRight' ? 1 : event.key === 'ArrowUp' || event.key === 'ArrowLeft' ? -1 : 0
     const end = event.key === 'Home' ? 'first' : event.key === 'End' ? 'last' : null
-    if (step === 0 && end === null) return
+    if (step === 0 && end === null) {
+      // The page's keys are not for the menu's controls: only undo and redo go on to it.
+      const history = (event.metaKey || event.ctrlKey) && !event.altKey && ['z', 'y'].includes(event.key.toLowerCase())
+      if (!history) event.stopPropagation()
+      return
+    }
     const controls = [...(menuRef.current?.querySelectorAll<HTMLElement>(CONTROLS) ?? [])]
     if (controls.length === 0) return
     event.preventDefault()
