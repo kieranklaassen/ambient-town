@@ -270,7 +270,7 @@ function Published({ publish }: { publish: Publish }) {
   if (publish.pieces.length === 0) return null
   return (
     <>
-      <p className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim">Your published pieces</p>
+      <p className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim">Your published pieces</p>
       {error && (
         <PanelNote tone="error" testId="published-error">
           {error}

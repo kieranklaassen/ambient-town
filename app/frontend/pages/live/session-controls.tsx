@@ -725,7 +725,7 @@ function SavePanel({ sessions, onClose }: { sessions: SavedSessions; onClose: ()
       }}
       data-testid="save-session-form"
     >
-      <p className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim">
+      <p className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim">
         {current ? 'Save session' : 'Save session as'}
       </p>
       {ended && (

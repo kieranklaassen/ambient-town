@@ -301,7 +301,7 @@ interface StripProps {
   maxLevel?: number
   meter: MeterSource | null
   bars?: readonly ('peak' | 'rms')[]
-  /** The colour the head of the strip wears: the colour of the sound it carries. */
+  /** The colour the head of the strip wears, and its meter: the colour of the sound it carries, or the channel's own (`--al-ch-*`). */
   hue?: string
   effects: number
   /** The plate colour of each effect that has a look of its own, in chain order; null for one that has none. */
@@ -474,6 +474,7 @@ function Strip({
     return (
       <section
         className={`al-strip al-strip--side ${quiet ? 'al-strip--quiet' : ''} ${off ? 'al-strip--off' : ''}`}
+        style={hue ? ({ '--al-strip-hue': hue } as CSSProperties) : undefined}
         aria-label={`${name} strip`}
         data-testid={testId}
         data-side=""
@@ -983,6 +984,7 @@ export default function MixView({
       id="keys"
       name="Keys"
       icon={<KeysIcon />}
+      hue="var(--al-ch-keys)"
       note={instrument}
       disabled={!s}
       quiet={s ? s.mute || s.implicitlyMuted : false}
@@ -1025,6 +1027,7 @@ export default function MixView({
       id="mic"
       name="Mic"
       icon={<MicIcon />}
+      hue="var(--al-ch-mic)"
       note={mic.on ? 'On' : 'Off'}
       off={!mic.on}
       disabled={!s}
@@ -1077,6 +1080,7 @@ export default function MixView({
       id="master"
       name="Master"
       icon={<SpeakerIcon />}
+      hue="var(--al-ch-master)"
       note="To speakers"
       wide
       disabled={!live}

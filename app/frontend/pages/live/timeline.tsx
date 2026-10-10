@@ -2708,7 +2708,8 @@ export default function Timeline({
                   majorColumns={0}
                   majorRows={2}
                   className="al-surface touch-none border-b border-al-border select-none"
-                  style={{ cursor: fieldCursor, height: fieldPx }}
+                  // How deep the field is, for the air drawn over its lower rows (`al-surface`): set with Depth, never as it plays.
+                  style={{ cursor: fieldCursor, height: fieldPx, ['--al-depth' as string]: depth }}
                   data-rows={ROOM_ROWS}
                   data-row-px={rowPx}
                   onDragOver={(event) => {
@@ -2743,7 +2744,7 @@ export default function Timeline({
                       widthPx={Math.min(loopPx, size.width / zoom)}
                       note={emptyNote}
                     >
-                      <span className="bg-al-sunken px-2">
+                      <span className="al-invite bg-al-sunken px-2">
                         {tool === 'sketch' && onSketchDraw
                           ? 'Drag across the field where a sound should be, then say what it is'
                           : (emptyLine ??

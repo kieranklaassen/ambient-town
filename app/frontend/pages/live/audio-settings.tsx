@@ -241,7 +241,7 @@ export default function AudioRows({ audio }: { audio: AudioSettings }) {
   return (
     <>
       <p
-        className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
+        className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
         {...infoProps(
           'Audio',
           'The rows below pick the device the sound goes out to, the device the live input comes in from, and the buffer the output is asked for. They belong to this computer, not to the piece, and are kept in this browser.',

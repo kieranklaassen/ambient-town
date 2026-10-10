@@ -3818,8 +3818,8 @@
 }
 
 /* A working cell is always a cell that is on, so the ring is drawn with the on state's own shadows. */
-.workstation-shell [aria-pressed='true'].al-tool--working,
-.workstation-shell [aria-pressed='true'].al-tool--working:hover:not(:disabled) {
+.workstation-shell [aria-pressed='true'].al-cell--on.al-tool--working,
+.workstation-shell [aria-pressed='true'].al-cell--on.al-tool--working:hover:not(:disabled) {
   box-shadow:
     inset var(--al-gap-cut) 0 0 var(--lm-bar),
     inset 0 0 0 1px var(--lm-meter-warm),
@@ -6132,4 +6132,863 @@ html.al-number-dragging * {
   cursor: ns-resize !important;
   user-select: none !important;
   -webkit-user-select: none !important;
+}
+
+/*
+  Design pass one: hierarchy and quiet. Three inks and no more. What is read
+  (a sound's name, a value, the tool in hand) is in the text ink; what labels
+  it or can be pressed is in the muted ink; what is furniture (a count, a
+  length, a caption before a value, a scale, a star not yet given) is in the
+  quiet ink. A line is drawn only where two like things would otherwise run
+  together, and then it is the quiet line: where a change of ground or a gap
+  already separates, there is none. No colour is added here.
+
+  Both are derived from the theme's own tokens, so every theme carries them.
+  The quiet ink is the dim one brought a third of the way to the muted one:
+  the dim ink alone is under 3 to 1 on the bar's ground in Sand and Groovebox.
+  Unlayered, as the hierarchy above is: these decide over the utilities a row
+  or a cell is written with.
+*/
+.workstation-shell {
+  --al-ink-quiet: color-mix(in srgb, var(--lm-dim) 68%, var(--lm-muted));
+  --al-line-quiet: color-mix(in srgb, var(--lm-text) 8%, transparent);
+  /* A step under the pane: where a pane keeps what works on its list, so the list itself is what stands up. */
+  --al-ground-low: color-mix(in srgb, var(--lm-panel) 22%, var(--lm-bar));
+}
+
+/* ---- Lists: rows stand on the pane with no rule under each ---- */
+
+.al-list li,
+.al-list li + button,
+.al-list > button,
+.al-pick__row,
+.al-palette__row {
+  border-block-end-color: transparent;
+}
+
+/* The play cell and what a row can do are furniture until the row is pointed at. */
+.al-list li > .al-cell:first-child {
+  border-inline-end-color: transparent;
+  color: var(--al-ink-quiet);
+}
+
+.al-list li:is(:hover, [aria-current='true'], [data-picked]) > .al-cell:first-child:not(.al-cell--on) {
+  color: var(--lm-text);
+}
+
+.al-list li .al-bar > .al-cell {
+  border-inline-start-color: transparent;
+}
+
+/* A star not yet given is nearly the ground: twenty of them at rest were the busiest column of the list. */
+.al-star:not(.al-star--on) {
+  color: color-mix(in srgb, var(--al-ink-quiet) 38%, transparent);
+}
+
+.al-list li:hover .al-star:not(.al-star--on),
+.al-pick__row:hover .al-star:not(.al-star--on),
+.al-star:not(.al-star--on):focus-visible {
+  color: var(--lm-muted);
+}
+
+.al-star:not(.al-star--on):hover {
+  color: var(--lm-text);
+}
+
+@media (hover: none) {
+  .al-star:not(.al-star--on) {
+    color: var(--al-ink-quiet);
+  }
+}
+
+/* The head of a group: a ground of its own and spaced capitals, as the head of a pane has. */
+.al-list [data-pinned-head],
+.al-pick__list [data-pinned-head] {
+  border-block-end-color: transparent;
+  background: var(--lm-head);
+}
+
+.al-list [data-pinned-head] button,
+.al-browser h3 {
+  letter-spacing: 0.1em;
+}
+
+/* ---- Figures: one face, one size, one ink, wherever a thing is counted ---- */
+
+.al-chip > span + span,
+.al-kind__count,
+.al-pick-chip__count,
+[data-pinned-head] > span:last-child,
+.al-browser h3 > span + span {
+  color: var(--al-ink-quiet);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  opacity: 1;
+}
+
+.al-cell--on > span + span,
+.al-pick-chip--on .al-pick-chip__count {
+  color: var(--lm-muted);
+}
+
+/* ---- The browser: what narrows the list is one block, its rows told apart by the quiet line ---- */
+
+.al-browser > div:not(.al-search, .al-list) {
+  border-block-end-color: var(--al-line-quiet);
+  box-shadow: none;
+}
+
+.al-browser > .al-browser__group-end {
+  border-block-end-width: 0;
+}
+
+.al-chip,
+.al-kind {
+  border-inline-end-color: transparent;
+  border-block-end-color: var(--al-line-quiet);
+}
+
+.al-browser .al-bar > span:first-child,
+.al-browser .al-bar > .al-cell {
+  border-inline-color: var(--al-line-quiet);
+}
+
+/* What narrows the list stands a step under the pane, and the list on the pane: the eye goes to the list. */
+.al-browser > div:not(.al-list, .al-search, :first-child),
+.al-browser > .al-bar:not(:first-child) {
+  background-color: var(--al-ground-low);
+}
+
+/* A caption before a value (Pack, Onto, New in) is furniture; the value is what is read. */
+.al-browser .al-bar > span:first-child {
+  color: var(--al-ink-quiet);
+}
+
+/* ---- The bars: cells of a group are told apart by the quiet line, groups by the gap ---- */
+
+.al-top .al-topbar,
+.al-toolbar,
+.al-statusbar,
+.al-strokebar {
+  --color-al-border: var(--al-line-quiet);
+}
+
+:is(.al-top .al-topbar, .al-toolbar, .al-statusbar, .al-strokebar) :is(.al-cell, .al-keep-source) {
+  border-color: var(--al-line-quiet);
+}
+
+/*
+  A value in a bar stands on the bar's own block, in the text ink, beside its
+  caption: a well for every number made the bars a row of light and dark
+  teeth. It is raised under the pointer, as a cell is, and sunken while it is
+  typed in. The one well left in the top bar is the time.
+*/
+:is(.al-top .al-topbar, .al-toolbar, .al-strokebar) .al-field:not(:focus) {
+  background-color: transparent;
+}
+
+:is(.al-top .al-topbar, .al-toolbar, .al-strokebar) .al-field:hover:not(:focus, :disabled) {
+  background-color: var(--lm-raised);
+}
+
+/* A caption before a value: Length, Realign, Vibe, Depth, Age, Seed, Key. */
+.al-toolbar label > span:first-child,
+.al-toolbar [role='radiogroup'] > span:first-child,
+.al-toolbar [role='group'] > span:first-child,
+.al-topbar [data-testid='master-key'] > span:first-child {
+  color: var(--al-ink-quiet);
+}
+
+/* ---- A strip: its rows are its own, with a line only under its head and over its foot ---- */
+
+.al-strip__row {
+  border-block-end-color: transparent;
+}
+
+.al-strip > .al-strip__name,
+.al-strip > .al-strip__note {
+  padding-inline: 6px;
+}
+
+.al-strip > .al-strip__note {
+  border-block-end-color: var(--al-line-quiet);
+  color: var(--al-ink-quiet);
+}
+
+.al-strip__pan > span:first-child,
+.al-strip__readout > span:first-child {
+  color: var(--al-ink-quiet);
+}
+
+.al-strip__cells > .al-cell {
+  border-inline-end-color: var(--al-line-quiet);
+}
+
+.al-mix .al-strip__scale {
+  color: var(--al-ink-quiet);
+}
+
+.al-strip__foot,
+.al-strip__db {
+  border-block-start-color: var(--al-line-quiet);
+}
+
+/* The Mix's side column: what it counts, then how it is worked, set at its foot as one quiet paragraph. */
+.al-mix-side > div > div {
+  border-block-end-color: transparent;
+}
+
+.al-mix-side [data-testid='mix-hints'] {
+  padding-block-start: 5px;
+  border-block-start: 1px solid var(--al-line-quiet);
+  /* Sentences to be read: the muted ink, where the dim one was 3.6 to 1. */
+  color: var(--lm-muted);
+  text-wrap: balance;
+}
+
+/*
+  Before the first sound is painted the Mix shows where its strip will stand:
+  the outline of a strip beside the keys, with the sentence in it. It is as
+  wide as a strip, so the gap's own measure still decides whether it shows.
+*/
+.al-bottom .al-mix__gap {
+  justify-content: flex-start;
+  padding: 0;
+}
+
+.al-mix__gap > span:not([data-testid]) {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  inline-size: 80px;
+  block-size: 100%;
+  padding: 0 10px;
+  overflow: hidden;
+  border: 1px dashed color-mix(in srgb, var(--lm-muted) 45%, transparent);
+  border-block-start: 0;
+  color: var(--lm-muted);
+  font-size: 10px;
+  line-height: 14px;
+  text-align: center;
+  text-wrap: balance;
+  white-space: normal;
+}
+
+@container (max-width: 157px) {
+  .al-mix__gap > span:not([data-testid]) {
+    display: none;
+  }
+}
+
+/*
+  The status bar's line is a sentence to be read, on the bar's own ground,
+  where the muted ink alone is 4.3 to 1 in Sand: it is brought a fifth of the
+  way to the text ink.
+*/
+.al-statusbar > p {
+  color: color-mix(in srgb, var(--lm-muted) 80%, var(--lm-text));
+}
+
+/* ---- Panels over the page: the same quiet lines, and a head for each section ---- */
+
+/* The head of a section in a panel (`al-heading`): the head's ground and spaced capitals, and what it reads out beside its name as figures. */
+.al-heading {
+  border-block-end-color: transparent;
+  background: var(--lm-head);
+  color: var(--lm-muted);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.al-heading > span {
+  color: var(--al-ink-quiet);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+[data-testid='settings-panel'] :is(.al-cell, .al-tab, p, div, span) {
+  border-color: var(--al-line-quiet);
+}
+
+[data-testid='settings-panel'] [role='tabpanel'] span:first-child:not(:only-child) {
+  color: var(--al-ink-quiet);
+}
+
+[data-testid='settings-panel'] > div:last-child {
+  border-block-end-color: var(--lm-border);
+}
+
+.al-palette__in {
+  border-block-end-color: var(--al-line-quiet);
+}
+
+.al-palette__foot {
+  border-block-start: 1px solid var(--al-line-quiet);
+}
+
+/*
+  Three sizes go with the three inks. A name in a list is what the pane is
+  for: it is a size up, 12px in its 20px row. A caption before a value is a
+  size down, 10px. Figures are 9px in the figures' face.
+*/
+.al-list li,
+.al-pick__row {
+  font-size: 12px;
+}
+
+.al-list li .al-cell,
+.al-list li .al-step {
+  font-size: var(--lm-font-size);
+}
+
+.al-toolbar label > span:first-child,
+.al-toolbar [role='radiogroup'] > span:first-child,
+.al-toolbar [role='group'] > span:first-child,
+.al-topbar [data-testid='master-key'] > span:first-child,
+.al-browser .al-bar > span:first-child {
+  font-size: 10px;
+}
+
+/*
+  The browser's two rows of tabs said the same thing twice: a row of words
+  with a line of the accent under one. The first is the pane's head and keeps
+  the line. The second says where the list comes from: its chosen tab stands
+  on the pane's own ground, joined to the rows it heads, and the others a
+  step under it.
+*/
+.al-browser > .al-bar:not(:first-child)[role='tablist'] > [role='tab'].al-cell--on,
+.al-browser > .al-bar:not(:first-child)[role='tablist'] > [role='tab'].al-cell--on:hover:not(:disabled) {
+  background: var(--lm-panel);
+  box-shadow: inset 0 1px 0 var(--lm-light);
+}
+
+/*
+  Design pass two: alive. The field is the stage, so it is given air: near
+  the top it is clear and a little lit, and lower down, where a stroke
+  sounds further off, a haze of the theme's own hue lies over it, as deep
+  as Depth is set. The ruler and the playhead carry a little light. A kind
+  of sound has a colour of its own wherever its glyph stands, a channel has
+  one its strip, its meter and its picker share, and the accent is kept
+  for one lit thing in a region: what is in hand.
+
+  Every colour is derived from the theme's tokens. The kinds take the
+  brush hues (the same six a stroke is painted in), brought toward each
+  hue's ink until they read on a pane: how far differs by theme, since a
+  light theme's brush colours are pale on its panes.
+*/
+.workstation-shell {
+  --al-kind-share: 80%;
+  --al-kind-drone: color-mix(in srgb, var(--lm-brush-2) var(--al-kind-share), var(--lm-brush-ink-2));
+  --al-kind-pad: color-mix(in srgb, var(--lm-brush-4) var(--al-kind-share), var(--lm-brush-ink-4));
+  --al-kind-texture: color-mix(in srgb, var(--lm-brush-6) var(--al-kind-share), var(--lm-brush-ink-6));
+  --al-kind-oneshot: color-mix(in srgb, var(--lm-brush-5) var(--al-kind-share), var(--lm-brush-ink-5));
+  --al-kind-melodic: color-mix(in srgb, var(--lm-brush-1) var(--al-kind-share), var(--lm-brush-ink-1));
+  --al-kind-beat: color-mix(in srgb, var(--lm-brush-3) var(--al-kind-share), var(--lm-brush-ink-3));
+  /* A channel's own colour: Keys, Mic and Master. A sound's channel wears the colour its strokes are painted in. */
+  --al-ch-keys: var(--lm-automation);
+  --al-ch-mic: var(--lm-meter-lufs);
+  --al-ch-master: color-mix(in srgb, var(--lm-text) 78%, var(--lm-panel));
+  /* The air of the field: the pane's ground with a breath of the accent in it. */
+  --al-air: color-mix(in srgb, var(--lm-accent) 16%, var(--lm-panel));
+  /* What is switched on without being in hand: a ground lifted off the panel. */
+  --al-on: color-mix(in srgb, var(--lm-text) 13%, var(--lm-panel));
+  /* How thick the haze lies over the lowest strokes: less in a light theme, whose inks have less to give. */
+  --al-haze: 30%;
+}
+
+.workstation-shell[data-lm-theme='water'] {
+  --al-kind-share: 80%;
+}
+
+.workstation-shell[data-lm-theme='dusk'],
+.workstation-shell[data-lm-theme='night'] {
+  --al-kind-share: 62%;
+}
+
+.workstation-shell[data-lm-theme='paper'] {
+  --al-kind-share: 12%;
+  --al-haze: 15%;
+}
+
+.workstation-shell[data-lm-theme='sand'],
+.workstation-shell[data-lm-theme='mist'] {
+  --al-kind-share: 42%;
+  --al-haze: 22%;
+}
+
+.workstation-shell[data-lm-theme='groovebox'] {
+  --al-kind-share: 28%;
+  --al-haze: 22%;
+}
+
+.workstation-shell[data-lm-theme='chalk'] {
+  --al-kind-share: 48%;
+  --al-haze: 22%;
+}
+
+/* ---- The field: air ---- */
+
+/* Under the strokes: a little light at the top of the field, where a sound is near, and the air gathering toward its foot. */
+.al-surface::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background:
+    radial-gradient(120% 70% at 50% 0%, color-mix(in srgb, var(--lm-text) 7%, transparent), transparent 70%),
+    linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--lm-accent) 7%, transparent),
+      transparent 34%,
+      color-mix(in srgb, var(--al-air) calc(var(--al-depth, 1) * 46%), transparent)
+    );
+  pointer-events: none;
+}
+
+/*
+  Far: the haze, over the strokes of the lower rows and under the one that
+  is selected, its handles and the playhead. It is a still picture: Depth
+  sets how thick it is, and nothing about it changes as the piece plays.
+*/
+.al-surface::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: linear-gradient(
+    to bottom,
+    transparent 20%,
+    color-mix(in srgb, var(--al-air) calc(var(--al-depth, 1) * var(--al-haze)), transparent)
+  );
+  pointer-events: none;
+}
+
+/* A stroke has a body: more of its colour in its ground, a lit upper edge, and a little of it let out onto the field. */
+.al-surface .lm-stroke {
+  background: color-mix(in srgb, var(--lm-stroke-brush) 17%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--lm-stroke-brush) 38%, transparent),
+    0 0 14px color-mix(in srgb, var(--lm-stroke-brush) 16%, transparent),
+    0 1px 2px var(--lm-shade);
+}
+
+.al-surface .lm-stroke--selected {
+  background: color-mix(in srgb, var(--lm-stroke-brush) 26%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--lm-stroke-brush) 55%, transparent),
+    0 0 20px color-mix(in srgb, var(--lm-stroke-brush) 30%, transparent),
+    0 1px 2px var(--lm-shade);
+}
+
+/* ---- The ruler and the playhead: a little light ---- */
+
+.workstation-shell [data-testid='timeline-ruler'] {
+  background: linear-gradient(var(--lm-head), var(--lm-panel));
+}
+
+/* While the loop is on, its brace lights the ruler under it. */
+.workstation-shell [data-testid='timeline-ruler']:has(> [data-lit='true']) {
+  background:
+    linear-gradient(color-mix(in srgb, var(--lm-accent) 20%, transparent), transparent 75%),
+    linear-gradient(var(--lm-head), var(--lm-panel));
+}
+
+.workstation-shell [data-testid='timeline-ruler'] .font-mono {
+  border-inline-start-color: color-mix(in srgb, var(--lm-text) 22%, transparent);
+  color: var(--lm-muted);
+}
+
+/* The playhead is a line of light: the line itself, and a glow that is part of its own layer. */
+.al-playhead[data-testid='playhead'] {
+  box-shadow:
+    0 0 6px color-mix(in srgb, var(--lm-playhead) 55%, transparent),
+    0 0 18px color-mix(in srgb, var(--lm-accent) 35%, transparent);
+}
+
+/* ---- The empty field: an invitation ---- */
+
+.al-surface > [data-testid='timeline-empty'] {
+  container-type: inline-size;
+  z-index: 2;
+}
+
+.al-surface > [data-testid='timeline-empty'] > span {
+  gap: 20px;
+}
+
+.al-invite {
+  max-inline-size: min(100%, 21em);
+  padding: 0;
+  background: transparent;
+  color: color-mix(in srgb, var(--lm-text) 86%, var(--lm-sunken));
+  font-family: var(--font-ui);
+  font-size: clamp(16px, 3.4cqi, 30px);
+  line-height: 1.25;
+  letter-spacing: 0.005em;
+  text-wrap: balance;
+}
+
+/* Where the piece starts: a caption, and beside it what can be pressed, as buttons. */
+.al-start {
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+}
+
+.al-start > .al-start__line {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--lm-muted);
+  font-size: 12px;
+}
+
+.al-start > .al-start__press {
+  gap: 6px;
+  margin: 0;
+  border: 0;
+  background: transparent;
+}
+
+.al-start__press > .al-cell,
+.al-start__press > .al-cell.border-r-0 {
+  min-block-size: 24px;
+  padding-inline: 12px;
+  border: 1px solid color-mix(in srgb, var(--lm-text) 34%, transparent);
+  border-radius: 2px;
+  background: var(--lm-raised);
+  color: var(--lm-text);
+  font-size: 12px;
+  box-shadow:
+    inset 0 1px 0 var(--lm-light),
+    0 1px 2px var(--lm-shade);
+}
+
+.al-start__press > .al-cell:hover:not(:disabled) {
+  border-color: var(--lm-accent);
+  background: color-mix(in srgb, var(--lm-accent) 18%, var(--lm-raised));
+}
+
+/* ---- Kinds of sound: one colour each, wherever the glyph stands ---- */
+
+.workstation-shell .lm-sound-icon--drone { color: var(--al-kind-drone); }
+.workstation-shell .lm-sound-icon--pad { color: var(--al-kind-pad); }
+.workstation-shell .lm-sound-icon--texture { color: var(--al-kind-texture); }
+.workstation-shell .lm-sound-icon--oneshot { color: var(--al-kind-oneshot); }
+.workstation-shell .lm-sound-icon--melodic { color: var(--al-kind-melodic); }
+.workstation-shell .lm-sound-icon--beat { color: var(--al-kind-beat); }
+
+/* On a stroke, and on what is in hand, the glyph is in the ink of what it stands on. */
+.workstation-shell .lm-stroke .lm-sound-icon,
+.workstation-shell .al-cell--here .lm-sound-icon,
+.workstation-shell .al-strip--selected > .al-strip__name .lm-sound-icon {
+  color: inherit;
+}
+
+/*
+  A cell that narrows the samples to a kind, or makes a sound of one: a pip
+  of the kind before its name. The cells are found by what they are
+  (`sample-kind-…`, `generate-…`): the kinds of an effect are other things.
+*/
+:is([data-testid^='sample-kind-'], [data-testid^='generate-']) {
+  --al-kind: var(--lm-dim);
+}
+
+:is([data-testid^='sample-kind-'], [data-testid^='generate-'])[data-testid$='-drone'] { --al-kind: var(--al-kind-drone); }
+:is([data-testid^='sample-kind-'], [data-testid^='generate-'])[data-testid$='-pad'] { --al-kind: var(--al-kind-pad); }
+:is([data-testid^='sample-kind-'], [data-testid^='generate-'])[data-testid$='-texture'] { --al-kind: var(--al-kind-texture); }
+:is([data-testid^='sample-kind-'], [data-testid^='generate-']):is([data-testid$='-oneshot'], [data-testid$='-hit']) { --al-kind: var(--al-kind-oneshot); }
+:is([data-testid^='sample-kind-'], [data-testid^='generate-']):is([data-testid$='-melodic'], [data-testid$='-phrase']) { --al-kind: var(--al-kind-melodic); }
+:is([data-testid^='sample-kind-'], [data-testid^='generate-'])[data-testid$='-beat'] { --al-kind: var(--al-kind-beat); }
+
+.al-cell:is([data-testid='generate-drone'], [data-testid='generate-pad'], [data-testid='generate-texture'], [data-testid='generate-oneshot'], [data-testid='generate-hit'], [data-testid='generate-melodic'], [data-testid='generate-phrase'], [data-testid='generate-beat'])::before,
+.al-kind[data-testid^='sample-kind-'] > span:first-child::before {
+  content: '';
+  display: inline-block;
+  flex: 0 0 auto;
+  inline-size: 2px;
+  block-size: 8px;
+  margin-inline-end: 5px;
+  background: var(--al-kind);
+  vertical-align: -1px;
+}
+
+.al-cell:is([data-testid='generate-drone'], [data-testid='generate-pad'], [data-testid='generate-texture'], [data-testid='generate-oneshot'], [data-testid='generate-hit'], [data-testid='generate-melodic'], [data-testid='generate-phrase'], [data-testid='generate-beat']):disabled::before,
+.al-kind[data-testid^='sample-kind-']:disabled > span:first-child::before {
+  opacity: 0.45;
+}
+
+/* ---- Channels: Keys, Mic and Master have a colour, as a sound has ---- */
+
+/* The head of a strip: a band of its colour, and a breath of it down the head. */
+.al-mix .al-strip:not(.al-strip--selected, .al-strip--drop) > .al-strip__name {
+  background:
+    linear-gradient(color-mix(in srgb, var(--al-strip-hue, transparent) 20%, transparent), transparent),
+    linear-gradient(var(--lm-head), var(--lm-panel));
+  box-shadow: inset 0 3px 0 var(--al-strip-hue, var(--lm-edge));
+}
+
+/*
+  Its meter is lit in the same colour up to where it warms. Where the zones
+  change is set by the meter itself, on its own element (`--lm-meter-warm-at`,
+  `--lm-meter-hot-at`): the kit's stylesheet declares neither, so each is
+  read here with the place a meter with no zones would put it.
+*/
+.al-strip .lm-meter--segments.lm-meter--vertical .lm-meter__fill:not(.lm-meter__fill--lufs) {
+  background: linear-gradient(
+    to top,
+    var(--al-strip-hue, var(--lm-meter)) 0 var(--lm-meter-warm-at, 100%),
+    var(--lm-meter-warm) var(--lm-meter-warm-at, 100%) var(--lm-meter-hot-at, 100%),
+    var(--lm-meter-hot) var(--lm-meter-hot-at, 100%)
+  );
+}
+
+.al-strip .lm-meter--segments.lm-meter--horizontal .lm-meter__fill:not(.lm-meter__fill--lufs) {
+  background: linear-gradient(
+    to right,
+    var(--al-strip-hue, var(--lm-meter)) 0 var(--lm-meter-warm-at, 100%),
+    var(--lm-meter-warm) var(--lm-meter-warm-at, 100%) var(--lm-meter-hot-at, 100%),
+    var(--lm-meter-hot) var(--lm-meter-hot-at, 100%)
+  );
+}
+
+/* The selected strip keeps the accent on its head and its edge; its meter stays in its own colour. */
+
+/* Onto: each channel's cell wears its colour as a band at its head, as its strip does in the Mix. */
+[data-testid$='-target-instrument'] { --al-ch: var(--al-ch-keys); }
+[data-testid$='-target-input'] { --al-ch: var(--al-ch-mic); }
+[data-testid$='-target-master'] { --al-ch: var(--al-ch-master); }
+
+.workstation-shell [role='radiogroup'][aria-label='Onto'] > [role='radio'][data-testid].al-cell.al-cell {
+  background-image: linear-gradient(var(--al-ch), var(--al-ch));
+  background-position: top;
+  background-size: 100% 2px;
+  background-repeat: no-repeat;
+}
+
+/* Strokes is many sounds: the colours a stroke is painted in, side by side. */
+.workstation-shell [role='radiogroup'][aria-label='Onto'] > [role='radio'][data-testid$='-target-sound'].al-cell.al-cell {
+  background-image: linear-gradient(
+    to right,
+    var(--lm-brush-1) 0 25%,
+    var(--lm-brush-2) 0 50%,
+    var(--lm-brush-5) 0 75%,
+    var(--lm-brush-4) 0
+  );
+}
+
+/* The channel the bottom bar is in: the accent, as before, with the channel's colour at its head. */
+.al-here:has(option[value='instrument']:checked) { --al-ch: var(--al-ch-keys); }
+.al-here:has(option[value='input']:checked) { --al-ch: var(--al-ch-mic); }
+.al-here:has(option[value='master']:checked) { --al-ch: var(--al-ch-master); }
+
+.al-here:has(> select) {
+  background:
+    linear-gradient(var(--al-ch, var(--lm-accent)), var(--al-ch, var(--lm-accent))) 0 0 / 4px 100% no-repeat,
+    linear-gradient(var(--lm-bar), var(--lm-bar)) 4px 0 / 1px 100% no-repeat,
+    var(--lm-accent);
+  padding-inline-start: 10px;
+}
+
+/* ---- The accent, with intent ---- */
+
+/*
+  A toggle that is on, or a cell whose panel is open, is not in hand: it
+  stands on a lifted ground in the text ink, with a lamp of the accent along
+  its top. The fill of the accent is left to the one thing in hand.
+*/
+.workstation-shell [aria-pressed='true'].al-cell--on,
+.workstation-shell [aria-pressed='true'].al-cell--on:hover:not(:disabled) {
+  background: var(--al-on);
+  color: var(--lm-text);
+  box-shadow:
+    inset var(--al-gap-cut) 0 0 var(--lm-bar),
+    inset 0 2px 0 var(--lm-accent);
+}
+
+:is(.al-top, .al-statusbar, .al-toolbar) [aria-pressed='true'].al-cell--on,
+:is(.al-top, .al-statusbar, .al-toolbar) [aria-pressed='true'].al-cell--on:hover:not(:disabled),
+:is(.al-top, .al-statusbar, .al-toolbar) [aria-expanded='true'].al-cell--on,
+:is(.al-top, .al-statusbar, .al-toolbar) [aria-expanded='true'].al-cell--on:hover:not(:disabled) {
+  background: var(--al-on);
+  color: var(--lm-text);
+  box-shadow:
+    inset var(--al-gap-cut) 0 0 var(--lm-bar),
+    inset 0 4px 0 var(--lm-accent);
+}
+
+/* The arrow to a strip's chain is quiet until the strip is pointed at or is the one selected. */
+.al-strip__chain > .al-arrow {
+  color: var(--al-ink-quiet);
+}
+
+.al-strip__chain:hover > .al-arrow,
+.al-strip__chain:focus-visible > .al-arrow,
+.al-strip--selected .al-strip__chain > .al-arrow {
+  color: var(--lm-accent);
+}
+
+/*
+  Design pass three: light and touch. What is a lamp looks lit: the audio
+  lamp beside the name, Record's dot, a meter's clip lamp, a star that is
+  given. A meter's slot shows its segments unlit, in the colour they light
+  in, and a lit segment has a highlight. A fader's cap carries its strip's
+  colour on its line. A cell answers the press as well as the pointer, and
+  lets go of a hover over a tenth of a second; nothing here moves by itself,
+  and with reduced motion asked for nothing eases at all.
+*/
+.workstation-shell {
+  /* The ground of a cell while it is pressed: a step into the panel. */
+  --al-press: color-mix(in srgb, var(--lm-sunken) 60%, var(--lm-panel));
+}
+
+/* ---- Touch: a cell answers the press ---- */
+
+.workstation-shell .al-cell:active:not(:disabled, .al-cell--on, .al-record--on, .al-pad, .al-add__cell),
+.workstation-shell .al-tab:active:not(.al-tab--on) {
+  background-color: var(--al-press);
+  color: var(--lm-text);
+  box-shadow: inset 0 1px 2px var(--lm-shade-in);
+}
+
+/* In a bar the press is written with the cut of the cell's group, and clear of the two pixels the row's gaps cover. */
+.workstation-shell :is(.al-top .al-topbar, .al-statusbar, .al-toolbar) .al-cell:active:not(:disabled, .al-cell--on, .al-record--on) {
+  background-color: var(--al-press);
+  box-shadow:
+    inset var(--al-gap-cut) 0 0 var(--lm-bar),
+    inset 0 4px 3px var(--lm-shade-in);
+}
+
+/* What is filled (in hand, or the accent's own) darkens a little under the press. */
+.workstation-shell :is(.al-cell--on, .al-record--on):active:not(:disabled, .al-pad, .al-add__cell) {
+  filter: brightness(0.9);
+}
+
+.al-start__press > .al-cell:active:not(:disabled) {
+  background: var(--al-press);
+  box-shadow: inset 0 1px 2px var(--lm-shade-in);
+}
+
+/* A row of a list under the pointer is raised, and pressed it goes in. */
+.al-list li:active,
+.al-pick__row:active {
+  background-color: var(--al-press);
+}
+
+/*
+  The pointer arriving is answered at once; leaving, the cell lets go over a
+  tenth of a second. Only colours ease, never a size or a place.
+*/
+@media (prefers-reduced-motion: no-preference) {
+  .workstation-shell .al-cell:not(.al-pad, .al-add__cell),
+  .workstation-shell .al-tab,
+  .workstation-shell .al-star,
+  .al-list li,
+  .al-pick__row,
+  .al-strip__chain > .al-arrow {
+    transition:
+      background-color 110ms ease-out,
+      color 110ms ease-out;
+  }
+
+  .workstation-shell .al-cell:is(:hover, :active, :focus-visible),
+  .workstation-shell .al-tab:is(:hover, :active),
+  .workstation-shell .al-star:hover,
+  .al-list li:is(:hover, :active),
+  .al-pick__row:is(:hover, :active),
+  .al-strip__chain:hover > .al-arrow {
+    transition-duration: 0s;
+  }
+}
+
+/* ---- Lamps ---- */
+
+/* The audio lamp beside the name: lit once the audio has started. */
+.al-topbar__name > [data-audio-status='live'] {
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--lm-accent) 28%, transparent),
+    0 0 7px color-mix(in srgb, var(--lm-accent) 70%, transparent);
+}
+
+/* The name of the piece's instrument stands on the head's ground, as the head of a pane does. */
+.al-top .al-topbar > .al-topbar__name {
+  background-image: linear-gradient(var(--lm-head), var(--lm-panel));
+}
+
+/* Record's dot glows a little at rest, as an armed lamp does; while a take runs the whole cell is the lamp. */
+.al-record:not(.al-record--on, :disabled) > svg {
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--lm-danger) 75%, transparent));
+}
+
+.workstation-shell :is(.al-top .al-topbar, .al-top .al-topbar__cells) > .al-record--on {
+  box-shadow:
+    inset var(--al-gap-cut) 0 0 var(--lm-bar),
+    inset 0 0 9px color-mix(in srgb, var(--lm-text) 45%, transparent);
+}
+
+/* The transport is what the top bar is for: its glyphs are a size up, in the text ink. */
+.al-topbar__cells > :is([data-testid='transport-play-pause'], [data-testid='transport-stop'], [data-testid='transport-record']) > svg {
+  inline-size: 12px;
+  block-size: 12px;
+}
+
+.al-topbar__cells > :is([data-testid='transport-play-pause'], [data-testid='transport-stop']):not(.al-cell--on, :disabled) {
+  color: var(--lm-text);
+}
+
+/* The time is the bar's one well: it goes in. */
+.al-topbar__cells > [data-testid='playhead-readout'] {
+  box-shadow: inset 0 4px 3px var(--lm-shade-in);
+}
+
+/* A meter's clip lamp, lit. */
+.lm-meter__clip[data-on]:not(.lm-plate *) {
+  box-shadow: 0 0 5px var(--lm-meter-hot);
+}
+
+/* A star that is given. */
+.al-star--on > svg {
+  filter: drop-shadow(0 0 2px color-mix(in srgb, var(--lm-accent) 60%, transparent));
+}
+
+/* ---- Meters ---- */
+
+/* The slot of a strip's meter shows its segments unlit, in the colour they light in. */
+.al-strip .lm-meter--segments.lm-meter--vertical .lm-meter__bar {
+  background-image: repeating-linear-gradient(
+    to top,
+    color-mix(in srgb, var(--al-strip-hue, var(--lm-meter)) 15%, transparent) 0 2px,
+    transparent 2px 3px
+  );
+}
+
+.al-strip .lm-meter--segments.lm-meter--horizontal .lm-meter__bar {
+  background-image: repeating-linear-gradient(
+    to right,
+    color-mix(in srgb, var(--al-strip-hue, var(--lm-meter)) 15%, transparent) 0 2px,
+    transparent 2px 3px
+  );
+}
+
+/* The line on a fader's cap is the colour of its strip. */
+.al-strip .lm-fader--cap.lm-fader--vertical .lm-fader__thumb {
+  background:
+    linear-gradient(var(--al-strip-hue, var(--lm-accent)), var(--al-strip-hue, var(--lm-accent))) center / 100% 2px no-repeat,
+    repeating-linear-gradient(to bottom, transparent 0 2px, color-mix(in srgb, var(--lm-cap-edge) 55%, transparent) 2px 3px),
+    var(--lm-cap);
+}
+
+/* ---- The bars: seated against the taller bottom bar ---- */
+
+/* A line of light along the top of the window, and the status bar's own along its top: the two bars close the page as a frame does. */
+.al-top {
+  box-shadow: inset 0 1px 0 var(--lm-light);
+}
+
+.al-statusbar {
+  box-shadow: inset 0 1px 0 var(--lm-light);
 }
