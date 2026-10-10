@@ -13,7 +13,7 @@
 import { infoProps, resolveInfo } from '@kieranklaassen/live-mix/react'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useRef, useState } from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   FACTORY_SAMPLES,
@@ -33,6 +33,7 @@ import {
   chordNameOf,
   chordStepWords,
   randomChords,
+  strokesGivenChords,
   withChords,
   type StrokeChords,
 } from '@/pages/live/stroke-chords'
@@ -41,6 +42,18 @@ import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-mod
 
 import { undescribedControls } from './info-coverage'
 
+// The chords the library stops offering in a test while it still plays them: what a change to how it names the
+// chord a sound is on leaves a stroke saved before it. Empty outside the tests that say so.
+const dropped = vi.hoisted(() => new Set<number>())
+vi.mock('@kieranklaassen/live-mix/dsp', async (original) => {
+  const actual = await original<typeof import('@kieranklaassen/live-mix/dsp')>()
+  return {
+    ...actual,
+    chordMoves: (sound: Parameters<typeof actual.chordMoves>[0]) => actual.chordMoves(sound).filter((step) => !dropped.has(step)),
+  }
+})
+afterEach(() => dropped.clear())
+
 afterEach(cleanup)
 
 // The first sound of the library, a drone: it can be put on its own chord and on five others.
@@ -48,6 +61,10 @@ const [pad] = FACTORY_SAMPLES
 const CHOICES = chordChoices(pad.id)
 /** Three chords the sound can be put on that are not its own, lowest first. */
 const [LOW, MID, HIGH] = CHOICES.filter((step) => step !== 0)
+/** A chord the sound is offered that the tests below do not otherwise press: the one the library stops offering in some. */
+const WAS = CHOICES.find((step) => step !== 0 && ![LOW, MID, HIGH].includes(step))!
+/** A chord in reach that the library cannot put the sound on: the one that would stand on the seventh of the key. */
+const NEVER = [-3, -2, -1, 1, 2, 3].find((step) => !CHOICES.includes(step))!
 /** A sound of the library that is made of another sound's audio: it has no chord to move. */
 const cloud = FACTORY_SAMPLES.find((sample) => sample.sound.source !== undefined && chordChoices(sample.id).length === 0)!
 
@@ -184,6 +201,9 @@ describe('the sound these strokes are of', () => {
     expect(CHOICES).toContain(0)
     expect(new Set(CHOICES.map((step) => named(step))).size).toBe(CHOICES.length)
     expect([LOW, MID, HIGH].every((step) => step !== 0 && CHOICES.includes(step))).toBe(true)
+    expect(CHOICES).toContain(WAS)
+    expect(NEVER).toBeDefined()
+    expect(CHOICES).not.toContain(NEVER)
     expect(chordChoices(cloud.id)).toEqual([])
   })
 })
@@ -846,6 +866,98 @@ describe('StrokeMenu, when the stroke changes under it', () => {
   it('leaves no control without its Info text', () => {
     changing()
     expect(undescribedControls(document.body)).toEqual([])
+  })
+})
+
+describe('StrokeMenu, a turn on a chord the sound is no longer offered', () => {
+  // A piece saved when the sound was offered that chord: the library still plays it there, and the stroke keeps it.
+  beforeEach(() => dropped.add(WAS))
+  const laid = () => stroke({ chords: { steps: [WAS, MID], every: 4 } })
+  const offeredNow = () => chordChoices(pad.id)
+  /** Whether the stroke would take what the menu last asked for it. */
+  const taken = (of: SampleRegion, spies: Spies) => strokesGivenChords([of], [{ id: of.id, chords: asked(spies) }], 0)
+  const said = (step: number) => `${named(step)} is not among the chords this sound is offered: the turn stays there until it is put on one of the chords below.`
+
+  it('names the turn like any other, lights no chord for it, and offers the chords the sound is offered now', () => {
+    setup({ of: laid() })
+    expect(offeredNow()).toEqual(CHOICES.filter((step) => step !== WAS))
+    expect(turns()).toEqual([named(WAS), named(MID)])
+    expect(pickedTurn()).toBe(0)
+    expect(aside()).toBe(`${named(WAS)} ${named(MID)} · every 4`)
+    expect(offered()).toEqual(offeredNow())
+    expect(offeredNow().filter((step) => lit(`chord-${step}`))).toEqual([])
+    press('turn-1')
+    expect(offeredNow().filter((step) => lit(`chord-${step}`))).toEqual([MID])
+  })
+
+  it('says in the info view that the chord is not one the sound is offered, on that turn and no other', () => {
+    setup({ of: laid() })
+    expect(infoOf('turn-0')?.text).toBe(
+      `The chord this stroke plays on turn 1 of 2: ${named(WAS)}, ${chordStepWords(WAS)} from the sound's own. A press picks this turn, and a chord below then puts it somewhere else. ${said(WAS)}`,
+    )
+    expect(infoOf('turn-1')?.text).not.toContain('is not among the chords')
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+
+  it('changes the other turns around it, and the stroke takes each ask', () => {
+    const of = laid()
+    const { spies } = setup({ of })
+    press('turn-1')
+    press(`chord-${HIGH}`)
+    expect(asked(spies)).toEqual({ steps: [WAS, HIGH], every: 4 })
+    expect(taken(of, spies)).toMatchObject({ given: [{ chords: { steps: [WAS, HIGH], every: 4 } }], refused: [] })
+    press('turn-add')
+    expect(asked(spies)?.steps.slice(0, 2)).toEqual([WAS, HIGH])
+    expect(asked(spies)?.steps).toHaveLength(3)
+    // A turn is never added on it: it is not one of the chords offered.
+    expect(asked(spies)?.steps[2]).not.toBe(WAS)
+    expect(taken(of, spies).refused).toEqual([])
+    press('every-2')
+    expect(asked(spies)).toMatchObject({ every: 2 })
+    expect(taken(of, spies).refused).toEqual([])
+    expect(turns()[0]).toBe(named(WAS))
+  })
+
+  it('puts that turn somewhere else under a chord pressed, after which the menu has no cell to put it back', () => {
+    const of = laid()
+    const { spies } = setup({ of })
+    press(`chord-${LOW}`)
+    expect(spies.onChords).toHaveBeenCalledExactlyOnceWith({ steps: [LOW, MID], every: 4 })
+    expect(taken(of, spies).refused).toEqual([])
+    expect(turns()).toEqual([named(LOW), named(MID)])
+    expect(offered()).toEqual(offeredNow())
+    expect(has(`chord-${WAS}`)).toBe(false)
+    expect(infoOf('turn-0')?.text).not.toContain('is not among the chords')
+  })
+
+  it('holds a stroke that is on it alone, and lets a turn be added beside it', () => {
+    const of = stroke({ chords: { steps: [WAS], every: 1 } })
+    const { spies } = setup({ of })
+    expect(turns()).toEqual([named(WAS)])
+    expect(aside()).toBe(named(WAS))
+    press('turn-add')
+    expect(asked(spies)).toMatchObject({ every: DEFAULT_CHORD_PASSES })
+    expect(asked(spies)?.steps[0]).toBe(WAS)
+    expect(taken(of, spies).refused).toEqual([])
+  })
+
+  it('says the same of a turn on a chord the library cannot put the sound on, which the stroke keeps only until its turns change', () => {
+    // As a piece written by hand has it: that turn is the sound's own chord under another name.
+    const of = stroke({ chords: { steps: [NEVER, MID], every: 4 } })
+    const { spies } = setup({ of })
+    expect(turns()).toEqual([named(NEVER), named(MID)])
+    expect(infoOf('turn-0')?.text).toContain(said(NEVER))
+    // Its other turn changed with that one left: the stroke takes none of it.
+    press('turn-1')
+    press(`chord-${HIGH}`)
+    expect(asked(spies)).toEqual({ steps: [NEVER, HIGH], every: 4 })
+    expect(taken(of, spies).given).toEqual([])
+    expect(taken(of, spies).refused[0].why).toContain(`cannot be put ${chordStepWords(NEVER)} (${NEVER})`)
+    // That turn put on a chord below, it does.
+    press('turn-0')
+    press(`chord-${LOW}`)
+    expect(asked(spies)).toEqual({ steps: [LOW, HIGH], every: 4 })
+    expect(taken(of, spies).refused).toEqual([])
   })
 })
 
