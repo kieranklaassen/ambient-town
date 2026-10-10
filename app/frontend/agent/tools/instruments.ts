@@ -361,6 +361,7 @@ export const instrumentTools: AgentTool[] = [
       if (args.sound === undefined && (args.startSec !== undefined || args.endSec !== undefined) && instrument.sounds.length > 1) {
         fail('startSec and endSec are one sound\'s own: name it with sound. Fades and a level can go to every sound at once.')
       }
+      if (args.hear && (args.reset || changes)) needEngine(host)
       const outcome = args.reset || changes ? await host.editInstrumentSounds(instrument.id, args.sound ?? null, args.reset ? null : change) : await host.instrumentSounds(instrument.id)
       await host.settle()
       if (outcome.refused !== undefined) fail(outcome.refused)
