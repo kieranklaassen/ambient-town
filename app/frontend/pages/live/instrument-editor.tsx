@@ -11,6 +11,7 @@ import {
   isSoundEdited,
   keyName,
   soundEdit,
+  withSoundEdit,
   type InstrumentSound,
   type MadeInstrument,
   type SoundEdit,
@@ -71,13 +72,13 @@ function keysOf(instrument: MadeInstrument, name: string): string | null {
   return lo === hi ? keyName(lo) : `${keyName(lo)} to ${keyName(hi)}`
 }
 
-/** The change a drag of `part` to `frame` asks for, held so that the sound keeps a length and its other end stays put. */
+/** The change a drag of `part` to `frame` asks for, held so that the sound keeps a length, its other end stays put and a fade stops where the other begins. */
 function dragged(part: Part, frame: number, edit: Required<SoundEdit>, frames: number): SoundEdit {
   const least = Math.min(SOUND_FRAMES_MIN, frames)
   if (part === 'start') return { start: Math.max(0, Math.min(frame, edit.end - least)) }
   if (part === 'end') return { end: Math.max(edit.start + least, Math.min(frame, frames)) }
-  if (part === 'fade-in') return { fadeIn: Math.max(0, Math.min(frame, edit.end) - edit.start) }
-  return { fadeOut: Math.max(0, edit.end - Math.max(frame, edit.start)) }
+  if (part === 'fade-in') return { fadeIn: Math.max(0, Math.min(frame, edit.end - edit.fadeOut) - edit.start) }
+  return { fadeOut: Math.max(0, edit.end - Math.max(frame, edit.start + edit.fadeIn)) }
 }
 
 const PART_INFO: Record<Part, { title: string; text: string }> = {
@@ -91,11 +92,11 @@ const PART_INFO: Record<Part, { title: string; text: string }> = {
   },
   'fade-in': {
     title: 'Fade in',
-    text: 'Drag along the top edge to set how long the sound takes to rise from silence, from where it starts. A double-click takes the fade away. With the keys on it, Left and Right move it by a thousandth of a second, ten with Shift.',
+    text: 'Drag along the top edge to set how long the sound takes to rise from silence, from where it starts; it stops where the fade out begins. A double-click takes the fade away. With the keys on it, Left and Right move it by a thousandth of a second, ten with Shift.',
   },
   'fade-out': {
     title: 'Fade out',
-    text: 'Drag along the top edge to set how long the sound takes to fall to silence, to where it stops. A double-click takes the fade away. With the keys on it, Left and Right move it by a thousandth of a second, ten with Shift.',
+    text: 'Drag along the top edge to set how long the sound takes to fall to silence, to where it stops; it stops where the fade in ends. A double-click takes the fade away. With the keys on it, Left and Right move it by a thousandth of a second, ten with Shift.',
   },
 }
 
@@ -175,11 +176,16 @@ export default function InstrumentEditorWindow({ enabled, editor }: { enabled: b
     const channels = take.channels.slice(0, sound.channels).map((channel) => channel.subarray(start, start + frames))
     return grainWavePath(grainWave(channels, GRAIN_WAVE_COLUMNS * Math.min(zoom, 4)))
   }, [take, sound?.name, sound?.channels, start, frames, zoom])
-  if (!instrument || !take || !sound) return null
+  if (!instrument || !take || !sound) {
+    // A drag the window was shut under is let go of: it is not painted when the window opens again.
+    if (drag) setDrag(null)
+    return null
+  }
 
   const rate = take.sampleRate
   const kept = soundEdit(sound)
-  const edit = drag && drag.sound === sound.name ? soundEdit({ frames, edit: { ...(sound.edit ?? {}), ...drag.change } }) : kept
+  // A drag is shown as it would be kept, so a fade stops where the other begins while it is dragged too.
+  const edit = drag && drag.sound === sound.name ? soundEdit(withSoundEdit(sound, drag.change)) : kept
   const sec = (count: number) => count / rate
   const at = (frame: number) => `${(frame / frames) * 100}%`
   const edited = instrument.sounds.filter(isSoundEdited).length
@@ -413,24 +419,24 @@ export default function InstrumentEditorWindow({ enabled, editor }: { enabled: b
             label="Fade in"
             value={sec(edit.fadeIn)}
             min={0}
-            max={sec(edit.end - edit.start)}
+            max={sec(edit.end - edit.start - edit.fadeOut)}
             step={FIELD_STEP_SEC}
             write={secondsField}
             unit="s"
             onCommit={(value) => onEdit(sound.name, { fadeIn: Math.round(value * rate) })}
-            info="How long the sound takes to rise from silence, in seconds from where it starts. A few thousandths take a click off a start that was cut into the sound. The left knob on the top edge sets the same."
+            info="How long the sound takes to rise from silence, in seconds from where it starts; at most up to where the fade out begins. A few thousandths take a click off a start that was cut into the sound. The left knob on the top edge sets the same."
             testId="instrument-editor-fade-in-field"
           />
           <FigureCell
             label="Fade out"
             value={sec(edit.fadeOut)}
             min={0}
-            max={sec(edit.end - edit.start)}
+            max={sec(edit.end - edit.start - edit.fadeIn)}
             step={FIELD_STEP_SEC}
             write={secondsField}
             unit="s"
             onCommit={(value) => onEdit(sound.name, { fadeOut: Math.round(value * rate) })}
-            info="How long the sound takes to fall to silence, in seconds to where it stops. The right knob on the top edge sets the same."
+            info="How long the sound takes to fall to silence, in seconds to where it stops; at most back to where the fade in ends. The right knob on the top edge sets the same."
             testId="instrument-editor-fade-out-field"
           />
           <FigureCell

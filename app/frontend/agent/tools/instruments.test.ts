@@ -112,7 +112,12 @@ describe('edit_instrument_sounds', () => {
     const host = createTestHost()
     host.made.saveInstrument(FELT)
     const held = await call(host, 'edit_instrument_sounds', { instrument: 'Felt', sound: 'C2', startSec: 2, fadeInSec: 60, fadeOutSec: 60 })
-    expect(held.sounds[0]).toMatchObject({ startSec: 2, endSec: MADE_SEC, fadeInSec: round3(MADE_SEC - 2), fadeOutSec: round3(MADE_SEC - 2) })
+    // The two fades never overlap: given together the fade in is kept and the fade out has what is left.
+    expect(held.sounds[0]).toMatchObject({ startSec: 2, endSec: MADE_SEC, fadeInSec: round3(MADE_SEC - 2), fadeOutSec: 0 })
+    // Given alone, a fade is held to where the other begins, and the answer says what it came to.
+    await call(host, 'edit_instrument_sounds', { instrument: 'Felt', sound: 'C2', fadeInSec: 0.25 })
+    const alone = await call(host, 'edit_instrument_sounds', { instrument: 'Felt', sound: 'C2', fadeOutSec: 60 })
+    expect(alone.sounds[0]).toMatchObject({ fadeInSec: 0.25, fadeOutSec: round3(MADE_SEC - 2 - 0.25) })
     expect(await refusal(host, 'edit_instrument_sounds', { instrument: 'Felt', sound: 'C2', gainDb: 40 })).toMatch(/gainDb/)
     expect(await refusal(host, 'edit_instrument_sounds', { instrument: 'Felt', sound: 'C2', startSec: -1 })).toMatch(/startSec/)
   })

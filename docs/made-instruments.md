@@ -46,8 +46,9 @@ them at the left, and the picked one as a wave, as it was made.
 - **Drag an end** of the wave to set where the sound starts or stops. What
   is left out is dimmed. A double-click puts that end back.
 - **Drag a top corner** along the top edge to fade it in or out. The line
-  over the wave is how loud it plays from its start to its end. A
-  double-click takes the fade away.
+  over the wave is how loud it plays from its start to its end. The two
+  fades never overlap: one stops where the other begins. A double-click
+  takes the fade away.
 - **Start**, **End**, **Fade in**, **Fade out** set the same in seconds, to a
   thousandth, and **Level** sets the sound's level beside the others, from
   -24 to +12 dB.
@@ -120,12 +121,13 @@ and so is one that plays an instrument none of whose sounds was ever
 edited.
 
 Opening a piece adds its instrument to the library here if no instrument
-with that id is in it. One that is here already is left as it is: the
-library's copy wins. There is one exception: where the piece's copy was
-edited later than the library's (`editedAt`), the edits of its sounds are
-taken over, so an instrument edited on one machine is the same instrument
-when its piece is opened on another. The name and the take stay the
-library's.
+with that id is in it, with the edits the piece carries. One that is here
+already is left as it is, its sounds' edits too: the library's copy wins,
+and a piece never changes an instrument of the library. A piece can be
+someone else's, shared or sent as a file, and an edit is the instrument's
+for every piece here that plays it, so `editedAt` is a record of when and
+decides nothing. An instrument edited on one machine therefore plays as it
+is in the library of another machine that already has it.
 
 ## When the instrument is not here
 

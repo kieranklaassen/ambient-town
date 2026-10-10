@@ -101,8 +101,9 @@ export interface MadeInstrument {
   createdAt: number
   /**
    * When a sound of it was last edited, in milliseconds since the epoch; left
-   * out for one that never was. Of two copies of an instrument, the one
-   * edited later is the instrument (`saved-sessions.ts`, `adoptMadeInstruments`).
+   * out for one that never was. A record only: it is written by whoever
+   * saved the piece, so nothing is decided by it (`saved-sessions.ts`,
+   * `adoptMadeInstruments`).
    */
   editedAt?: number
 }
@@ -161,7 +162,9 @@ const frameCount = (value: unknown): number => (isNumber(value) && value > 0 ? M
  * A sound's edit with every field in range, as it plays: read leniently, so
  * a recipe written by another build, or by hand, never fails to load for the
  * sake of an edit. `start` to `end` is at least `SOUND_FRAMES_MIN` frames
- * (or the whole of a sound shorter than that), and each fade fits inside it.
+ * (or the whole of a sound shorter than that), and the two fades fit inside
+ * it without overlapping: the fade in first, the fade out in what is left.
+ * So the sound rises, holds and falls, and is drawn as it plays.
  */
 export function soundEdit(sound: Pick<InstrumentSound, 'frames' | 'edit'>): Required<SoundEdit> {
   const edit: SoundEdit = isRecord(sound.edit) ? sound.edit : {}
@@ -171,11 +174,12 @@ export function soundEdit(sound: Pick<InstrumentSound, 'frames' | 'edit'>): Requ
   const end = Math.max(least, asked === 0 ? frames : Math.min(frames, asked))
   const start = Math.min(frameCount(edit.start), end - least)
   const length = end - start
+  const fadeIn = Math.min(frameCount(edit.fadeIn), length)
   return {
     start,
     end,
-    fadeIn: Math.min(frameCount(edit.fadeIn), length),
-    fadeOut: Math.min(frameCount(edit.fadeOut), length),
+    fadeIn,
+    fadeOut: Math.min(frameCount(edit.fadeOut), length - fadeIn),
     gainDb: isNumber(edit.gainDb) ? Math.min(SOUND_GAIN_MAX_DB, Math.max(SOUND_GAIN_MIN_DB, edit.gainDb)) : 0,
   }
 }
@@ -194,14 +198,22 @@ export function isSoundEdited(sound: Pick<InstrumentSound, 'frames' | 'edit'>): 
 
 /**
  * A sound with its edit changed: `change` is laid over the edit it has, and
- * null takes every edit away. What is kept is only what differs from the
- * sound as it was made, so a sound put back by hand is the same recipe as
- * one that was never touched.
+ * null takes every edit away. A fade in changed by itself stops where the
+ * fade out begins, as a fade out does where the fade in ends (`soundEdit`):
+ * changing one fade never shortens the other. What is kept is only what
+ * differs from the sound as it was made, so a sound put back by hand is the
+ * same recipe as one that was never touched.
  */
 export function withSoundEdit(sound: InstrumentSound, change: SoundEdit | null): InstrumentSound {
   const { edit: _before, ...made } = sound
   if (change === null) return made
-  const next = soundEdit({ frames: sound.frames, edit: { ...(isRecord(sound.edit) ? sound.edit : {}), ...change } })
+  const asked: SoundEdit = { ...(isRecord(sound.edit) ? sound.edit : {}), ...change }
+  if (change.fadeIn !== undefined && change.fadeOut === undefined) {
+    const { start, end } = soundEdit({ frames: sound.frames, edit: asked })
+    const fadeOut = Math.min(frameCount(asked.fadeOut), end - start)
+    asked.fadeIn = Math.min(frameCount(asked.fadeIn), end - start - fadeOut)
+  }
+  const next = soundEdit({ frames: sound.frames, edit: asked })
   const kept: SoundEdit = {}
   if (next.start > 0) kept.start = next.start
   if (next.end < Math.max(1, Math.round(sound.frames))) kept.end = next.end
@@ -259,11 +271,6 @@ export function isMadeInstrument(value: unknown): value is MadeInstrument {
     (value.releaseSec === undefined || isNumber(value.releaseSec)) &&
     isNumber(value.createdAt)
   )
-}
-
-/** When an instrument was last edited, for telling two copies of it apart: 0 for one that never was. */
-export function editedStamp(instrument: Pick<MadeInstrument, 'editedAt'>): number {
-  return isNumber(instrument.editedAt) && instrument.editedAt > 0 ? instrument.editedAt : 0
 }
 
 /** What a piece says of its instrument, read from its meta; null where it names none. */

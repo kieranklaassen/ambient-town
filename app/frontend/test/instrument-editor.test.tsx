@@ -206,6 +206,40 @@ describe('the Edit sounds window', () => {
     expect(editor.onEdit).toHaveBeenLastCalledWith('C3', { fadeOut: 300 })
   })
 
+  it('stops a fade where the other begins, on the wave as it is dragged and in what is kept', () => {
+    const edited = withEditedSounds(FELT, 'C3', { start: 100, end: 900, fadeOut: 300 })
+    const editor = tools({}, edited)
+    show(editor)
+    const wave = widen()
+    const fadeIn = drag('instrument-editor-fade-in', 800)
+    expect([wave.dataset.fadeIn, wave.dataset.fadeOut]).toEqual(['500', '300'])
+    // The line over the wave rises, holds and falls: it never runs back on itself.
+    expect(screen.getByTestId('instrument-editor-shape').getAttribute('d')).toBe('M10 100L60 0L60 0L90 100')
+    fireEvent.pointerUp(fadeIn, { pointerId: 1 })
+    expect(editor.onEdit).toHaveBeenLastCalledWith('C3', { fadeIn: 500 })
+    cleanup()
+
+    const other = tools({}, withEditedSounds(FELT, 'C3', { start: 100, end: 900, fadeIn: 200 }))
+    show(other)
+    widen()
+    fireEvent.pointerUp(drag('instrument-editor-fade-out', 150), { pointerId: 1 })
+    expect(other.onEdit).toHaveBeenLastCalledWith('C3', { fadeOut: 600 })
+  })
+
+  it('lets go of a drag the window was shut under: it is not painted when the window opens again', () => {
+    const editor = tools()
+    const view = show(editor)
+    const page = (now: InstrumentEditorTools) => <div data-lm-theme="graphite"><InstrumentEditorWindow enabled editor={now} /></div>
+    drag('instrument-editor-fade-in', 250)
+    widen()
+    fireEvent.pointerMove(screen.getByTestId('instrument-editor-fade-in'), { pointerId: 1, clientX: 250 })
+    expect(screen.getByTestId('instrument-editor-wave').dataset.fadeIn).toBe('250')
+    view.rerender(page({ ...editor, instrument: null, take: null, sound: null }))
+    expect(screen.queryByTestId('instrument-editor')).toBeNull()
+    view.rerender(page(editor))
+    expect(screen.getByTestId('instrument-editor-wave').dataset.fadeIn).toBe('0')
+  })
+
   it('puts an end or a fade back with a double-click, and nudges with the arrow keys', () => {
     const edited = withEditedSounds(FELT, 'C3', { start: 100, end: 900, fadeIn: 50, fadeOut: 60 })
     const editor = tools({}, edited)
@@ -391,5 +425,18 @@ describe('the hook behind the window', () => {
     await act(async () => expect(await hook.result.current.hearSound('felt', 'C4')).toBeNull())
     expect(played[0]!.channels[0]!.length).toBe(2000)
     await act(async () => expect(await hook.result.current.hearSound('felt', 'D9')).toMatch(/has no sound called “D9”/))
+  })
+
+  it('stops a sound heard with the window shut when the instrument is edited: what sounds on is never the sound as it was', async () => {
+    const { hook, live, end } = editor()
+    await act(async () => void (await hook.result.current.hearSound('felt', 'C4')))
+    expect(live.stopPreview).not.toHaveBeenCalled()
+    await act(async () => void (await hook.result.current.editInSeconds('felt', 'C4', { startSec: 0.5 })))
+    expect(live.stopPreview).toHaveBeenCalledTimes(1)
+    // Once a sound has ended by itself there is nothing left to stop.
+    await act(async () => void (await hook.result.current.hearSound('felt', 'C4')))
+    act(() => end())
+    await act(async () => void (await hook.result.current.editInSeconds('felt', 'C4', { startSec: 0 })))
+    expect(live.stopPreview).toHaveBeenCalledTimes(1)
   })
 })

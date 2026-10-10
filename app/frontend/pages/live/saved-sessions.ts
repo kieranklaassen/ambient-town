@@ -37,7 +37,7 @@ import {
   madeInstrumentOf,
   sampleSourceId,
 } from '@/audio/arrangement-score'
-import { editedStamp, isMadeInstrument, withSoundEdit, type MadeInstrument } from '@/audio/made-instruments'
+import { isMadeInstrument, type MadeInstrument } from '@/audio/made-instruments'
 import { isMadeSampleId, madeSoundUrl, type MadeSound } from '@/audio/made-sounds'
 import type { TakeSummary } from '@/audio/take-store'
 import { isTakeSampleId, takeUrl } from '@/audio/takes'
@@ -600,27 +600,16 @@ export function madeInstrumentsIn(score: Score, made: MadeLibrary): MadeInstrume
  * Brings the made instruments a saved session carries into this browser's
  * library, each with its take under the id that take has here (`moved`, from
  * `fetchTakes`). One the library already has, by its id, stays as it is here,
- * with one exception: where the session's copy was edited later than the
- * library's (`editedAt`), its sounds' edits are taken over, since of two
- * copies of an instrument the one edited later is the instrument. Its name
- * and its take stay the library's: an edit never touches the recording, so
- * the take here is the one the edits were made on.
+ * its sounds' edits too: a piece never changes an instrument of the library.
+ * The piece may be someone else's, shared or sent as a file, and an edit is
+ * the instrument's for every piece here that plays it, so what a piece says
+ * of an instrument that is already here is not taken over, however late it
+ * says the edit was made (`editedAt` is written by whoever saved it).
  */
 export function adoptMadeInstruments(recipes: readonly unknown[], made: MadeLibrary, moved: ReadonlyMap<number, number> = new Map()): void {
   for (const recipe of recipes) {
-    if (!isMadeInstrument(recipe)) continue
-    const kept = made.instrument(recipe.id)
-    if (!kept) {
-      made.saveInstrument({ ...recipe, take: moved.get(recipe.take) ?? recipe.take })
-      continue
-    }
-    if (editedStamp(recipe) <= editedStamp(kept)) continue
-    const edits = new Map(recipe.sounds.map((sound) => [sound.name, sound.edit]))
-    made.saveInstrument({
-      ...kept,
-      sounds: kept.sounds.map((sound) => withSoundEdit(withSoundEdit(sound, null), edits.get(sound.name) ?? null)),
-      editedAt: editedStamp(recipe),
-    })
+    if (!isMadeInstrument(recipe) || made.instrument(recipe.id)) continue
+    made.saveInstrument({ ...recipe, take: moved.get(recipe.take) ?? recipe.take })
   }
 }
 

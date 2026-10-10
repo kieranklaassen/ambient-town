@@ -9,7 +9,6 @@ import {
   SOUND_FRAMES_MIN,
   SOUND_GAIN_MAX_DB,
   budgetLine,
-  editedStamp,
   instrumentBytes,
   instrumentMap,
   instrumentName,
@@ -200,7 +199,22 @@ describe('a sound edited after its instrument was made', () => {
   it('keeps a fade inside what is left of the sound, and a level inside its range', () => {
     const [c3] = instrument().sounds
     const edit = soundEdit(withSoundEdit(c3!, { start: 40, end: 60, fadeIn: 500, fadeOut: 500, gainDb: 99 }))
-    expect(edit).toEqual({ start: 40, end: 60, fadeIn: 20, fadeOut: 20, gainDb: SOUND_GAIN_MAX_DB })
+    expect(edit).toEqual({ start: 40, end: 60, fadeIn: 20, fadeOut: 0, gainDb: SOUND_GAIN_MAX_DB })
+  })
+
+  it('never lets the two fades overlap: one changed by itself stops where the other begins', () => {
+    const [c3] = instrument().sounds
+    expect(c3!.frames).toBe(100)
+    expect(soundEdit(withSoundEdit(withSoundEdit(c3!, { fadeOut: 70 }), { fadeIn: 60 }))).toMatchObject({ fadeIn: 30, fadeOut: 70 })
+    expect(soundEdit(withSoundEdit(withSoundEdit(c3!, { fadeIn: 60 }), { fadeOut: 70 }))).toMatchObject({ fadeIn: 60, fadeOut: 40 })
+    // A trim that leaves less than the two fades keeps the fade in, and the fade out has what is left.
+    expect(soundEdit(withSoundEdit(withSoundEdit(c3!, { fadeIn: 30, fadeOut: 30 }), { end: 40 }))).toMatchObject({ end: 40, fadeIn: 30, fadeOut: 10 })
+    // A recipe written with fades that overlap is read the same way, and plays so.
+    const read = { ...c3!, edit: { fadeIn: 80, fadeOut: 80 } }
+    expect(soundEdit(read)).toMatchObject({ fadeIn: 80, fadeOut: 20 })
+    const out = soundAudio(read, { sampleRate: 48000, channels: [new Float32Array(160).fill(1)] })!.channels[0]!
+    expect(out[79]).toBeCloseTo(79 / 80, 6)
+    expect(out[80]).toBeCloseTo(19 / 20, 6)
   })
 
   it('is the sound as it was made again once every edit is put back', () => {
@@ -255,9 +269,9 @@ describe('a sound edited after its instrument was made', () => {
 
   it('stamps the instrument when a sound changes, and only then', () => {
     const made = instrument()
-    expect(editedStamp(made)).toBe(0)
+    expect(made.editedAt).toBeUndefined()
     const edited = withEditedSounds(made, 'C3', { fadeOut: 12 }, 1234)
-    expect(editedStamp(edited)).toBe(1234)
+    expect(edited.editedAt).toBe(1234)
     expect(edited.sounds[1]).toBe(made.sounds[1])
     // The same edit again, a sound that is not there, and putting back a sound that was never edited change nothing.
     expect(withEditedSounds(edited, 'C3', { fadeOut: 12 }, 9999)).toBe(edited)

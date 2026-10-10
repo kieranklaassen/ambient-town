@@ -2009,7 +2009,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           if (!take) throw new Error(`The recording that holds the sounds of “${instrument.name}” is not in this browser, so it cannot be heard.`)
           return await renderInstrumentPreview(instrument, take, { sampleRate, signal })
         } catch (failure) {
-          failed = failure instanceof Error ? failure.message : String(failure)
+          // Stopped, or replaced by another preview: that is no failure, and nothing is said of it.
+          if (!signal?.aborted) failed = failure instanceof Error ? failure.message : String(failure)
           throw failure
         }
       },

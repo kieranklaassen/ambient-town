@@ -92,25 +92,35 @@ export function useInstrumentEditor(options: UseInstrumentEditorOptions) {
   /** The instrument that is open, by id, with the recording that holds its sounds. */
   const [open, setOpen] = useState<{ id: string; take: PlanarAudio } | null>(null)
   const [picked, setPicked] = useState<string | null>(null)
-  const [hearing, setHearingState] = useState<string | null>(null)
-  const hearingRef = useRef<string | null>(null)
+  /** The sound of the open instrument that is being heard: what Hear shows. */
+  const [hearing, setHearing] = useState<string | null>(null)
+  /** What was last heard from here and may still be sounding, window open or not: an edit stops it. */
+  const sounding = useRef<symbol | null>(null)
   const [note, setNote] = useState<string | null>(null)
   /** Which opening is the latest: one overtaken by another opens nothing. */
   const asked = useRef(0)
 
-  const setHearing = useCallback((name: string | null) => {
-    hearingRef.current = name
-    setHearingState(name)
-  }, [])
-
   const stopHearing = useCallback(() => {
-    if (hearingRef.current === null) return
+    if (sounding.current === null) return
+    sounding.current = null
     engineRef.current?.stopPreview()
     setHearing(null)
-  }, [engineRef, setHearing])
+  }, [engineRef])
+
+  /** Plays `audio` beside the piece as what is heard from here; `shown` is the sound Hear shows it on, if the window is on its instrument. */
+  const sound = useCallback((engine: LiveEngine, audio: PlanarAudio, shown: string | null) => {
+    const mine = Symbol('heard')
+    sounding.current = mine
+    setHearing(shown)
+    engine.playPreview(audio, () => {
+      if (sounding.current !== mine) return
+      sounding.current = null
+      setHearing(null)
+    })
+  }, [])
 
   const instrument = open ? (instruments.find((one) => one.id === open.id) ?? null) : null
-  const sound = instrument ? (instrument.sounds.find((one) => one.name === picked) ?? instrument.sounds[0] ?? null) : null
+  const pickedSound = instrument ? (instrument.sounds.find((one) => one.name === picked) ?? instrument.sounds[0] ?? null) : null
 
   const close = useCallback(() => {
     asked.current += 1
@@ -190,13 +200,10 @@ export function useInstrumentEditor(options: UseInstrumentEditorOptions) {
       }
       optionsRef.current.onHear?.()
       setNote(null)
-      setHearing(name)
-      engine.playPreview(audio, () => {
-        if (hearingRef.current === name) setHearing(null)
-      })
+      sound(engine, audio, name)
       return null
     },
-    [engineRef, open, setHearing, stopHearing],
+    [engineRef, open, sound, stopHearing],
   )
 
   /** An instrument's sounds as they are edited, with the rate of the recording that holds them: what a tool reads. */
@@ -239,14 +246,10 @@ export function useInstrumentEditor(options: UseInstrumentEditorOptions) {
       if (!audio) return `“${soundName}” is not whole in the recording that holds it, so it cannot be heard.`
       stopHearing()
       optionsRef.current.onHear?.()
-      const shown = open?.id === id ? soundName : null
-      if (shown !== null) setHearing(shown)
-      engine.playPreview(audio, () => {
-        if (shown !== null && hearingRef.current === shown) setHearing(null)
-      })
+      sound(engine, audio, open?.id === id ? soundName : null)
       return null
     },
-    [engineRef, open, read, setHearing, stopHearing],
+    [engineRef, open, read, sound, stopHearing],
   )
 
   return {
@@ -255,7 +258,7 @@ export function useInstrumentEditor(options: UseInstrumentEditorOptions) {
     /** The recording that holds its sounds. */
     take: instrument && open ? open.take : null,
     /** The sound that is picked. */
-    sound,
+    sound: pickedSound,
     hearing,
     note,
     open: openInstrument,
