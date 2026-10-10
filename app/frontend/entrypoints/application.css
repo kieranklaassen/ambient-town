@@ -3818,8 +3818,8 @@
 }
 
 /* A working cell is always a cell that is on, so the ring is drawn with the on state's own shadows. */
-.workstation-shell [aria-pressed='true'].al-tool--working,
-.workstation-shell [aria-pressed='true'].al-tool--working:hover:not(:disabled) {
+.workstation-shell [aria-pressed='true'].al-cell--on.al-tool--working,
+.workstation-shell [aria-pressed='true'].al-cell--on.al-tool--working:hover:not(:disabled) {
   box-shadow:
     inset var(--al-gap-cut) 0 0 var(--lm-bar),
     inset 0 0 0 1px var(--lm-meter-warm),
@@ -6374,6 +6374,12 @@ html.al-number-dragging * {
   text-align: center;
   text-wrap: balance;
   white-space: normal;
+}
+
+@container (max-width: 157px) {
+  .al-mix__gap > span:not([data-testid]) {
+    display: none;
+  }
 }
 
 /*
