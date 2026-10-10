@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-381 things a person can do: 368 an agent can do too, through 203 tools, and 13 only a person can.
+382 things a person can do: 369 an agent can do too, through 203 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
@@ -526,6 +526,7 @@ message.
 | Change the colour scheme | Settings, Look, Colour scheme | `set_theme` |  |
 | Switch the browser between samples, presets and chains, and between its tabs | Browser tabs | `set_layout` |  |
 | Turn Preview on and off: whether a click on a browser row also plays it | Browser, Preview cell beside the search | `set_layout` | What a row sounds like is the agent's through audition_sound and audition_patch either way. |
+| Set the preview volume: how loud a browser row is heard | Browser, the fader at its foot | `set_layout` | previewVolumeDb; the level is in get_state. It turns what audition_sound and audition_patch play up and down too, never the piece. |
 | Resize the browser, the bottom bar and the docked agent pane | Pane dividers | `set_layout` |  |
 | Switch the bottom bar between the chain and the mix | Bottom bar: Chain at the foot of a strip, Mix at the head of a chain | `set_layout` | With stripView. |
 | Jump to the mixer along the bottom, and put it away again | M, or Mod+Alt+M; status bar, Mix; Find. In focus mode the mixer comes up under the field, and M, Esc or its fold cell puts it away | `set_layout` | With mixer. Shown, the bar opens on the mix. Put away, the bar is as it was before: on its chain, on the perform deck or folded; a mixer that was there all along is folded away. Focus mode is left as it was. |
@@ -623,7 +624,7 @@ message.
 | Show only the samples in the piece, the ones picked lately, or the starred | Browser, Samples: chips under the search (In this piece, All, Recent, Starred) | `list_sounds`, `get_picks` | Which chip is lit is the person's view. list_sounds gives each sound's strokes, so the ones in the piece are those with any. |
 | Star a sample, and take the star off | Sample row, the star at its end | `set_starred` | The key is sample:<id>, or sample:local:<file name> for a local file. |
 | Walk the list with the keys: the row above or below becomes the brush, Space plays or stops it | Browser, Samples, with the list focused: Up, Down, Space or Shift+Return | `set_brush`, `audition_sound`, `stop_audition` | The keys are the person's way through the list; the agent names the sound it means. |
-| Play and stop a sound | Sample row, its play cell (a click on the row with Preview on) | `audition_sound`, `stop_audition` | The agent cannot hear; get_sound with analyze measures instead. |
+| Play and stop a sound | Sample row, its play cell (a click on the row with Preview on) | `audition_sound`, `stop_audition` | The play cell also picks its row as the brush; audition_sound leaves the brush alone, and set_brush picks. The agent cannot hear; get_sound with analyze measures instead. |
 | Upload a sound to the library | Browser, Library, Upload | `save_sound_to_library` | The agent uploads any sound already in the app. Choosing a file from disk is the person's: the browser shows its file picker only to them. The library is the account's, so this needs the person signed in, on the website or in the desktop app. |
 | Delete a library sound | Library row, × | `delete_library_sound` | Cannot be undone; the agent is told to ask first. It goes from the library on the website and in the desktop app alike. |
 | See the same library on the website and in the desktop app, and whether a sound can be added to it here | Browser, Library: the list, and the line that says to sign in where nobody is | `list_sounds`, `get_state` | The library is kept in the account. get_state says under library.state whether it can be added to here (ready), nobody is signed in (signed-out) or the page has no server (no-server). The list is read again when the window comes back to the front; signing in is the person's. |

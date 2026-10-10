@@ -78,6 +78,7 @@ import {
 } from './picker'
 import { Flow } from './signal-flow'
 import { effectOnPreset, savedPresetNamed, useSavedEffectPresets } from './saved-effect-presets'
+import { useUprightPlates } from './upright-plates'
 import { usePickPrefs } from './use-pick-prefs'
 import { useRenderCount } from './use-render-count'
 import { warmTarget } from './warm-intent'
@@ -1538,6 +1539,7 @@ export default function EffectChain({
   const zone = useRef<HTMLDivElement>(null)
   const [swapping, setSwapping] = useState<Device | null>(null)
   const [dropAt, setDropAt] = useState<DropAt | null>(null)
+  const upright = useUprightPlates()
 
   const shown = inserts.slice(skip)
   // The master's limiter stays the last thing the mix passes: what is let go after it lands in front of it.
@@ -1669,6 +1671,7 @@ export default function EffectChain({
         )}
         dropAt={typeof dropAt === 'number' ? dropAt : null}
         skin={deviceSkin}
+        upright={upright}
         showAdd={false}
         className="shrink-0"
         data-testid={testId}

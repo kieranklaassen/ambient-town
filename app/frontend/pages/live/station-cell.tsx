@@ -43,7 +43,7 @@ function WalkCells({ walk, main }: { walk: Walk; main: string | null }) {
   const busy = walk.phase === 'opening' || walk.phase === 'sending'
   return (
     <>
-      <p className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim" {...infoProps(WALK.heading, WALK.info)}>
+      <p className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim" {...infoProps(WALK.heading, WALK.info)}>
         {WALK.label}
       </p>
       <div className="al-bar flex h-5 border-b border-al-border pointer-coarse:h-[41px]" data-testid="walk">
@@ -96,7 +96,7 @@ function StationList({ station, walk }: { station: StationNotes; walk?: Walk }) 
   return (
     <>
       <p
-        className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
+        className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
         {...infoProps(STATION_LIST, stationCell(role, main).info)}
       >
         {STATION_LIST}
@@ -136,7 +136,7 @@ function StationList({ station, walk }: { station: StationNotes; walk?: Walk }) 
         })}
       </ul>
       <p
-        className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
+        className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
         {...infoProps(STATION_SWITCH.heading, STATION_SWITCH.info)}
       >
         {STATION_SWITCH.label}

@@ -227,12 +227,15 @@ describe('SampleBrowser Made tab', () => {
     expect(props.onPickBrush).toHaveBeenCalledTimes(1)
     expect(props.onPickBrush).toHaveBeenCalledWith(GLASS)
 
+    // Play picks its row as a click on it does: the brush here is still Rain, so Glass pad is picked again.
     fireEvent.click(within(row('Glass pad')).getByLabelText('Play'))
     expect(props.onPlay).toHaveBeenCalledWith(GLASS)
+    expect(props.onPickBrush).toHaveBeenCalledTimes(2)
+    expect(props.onPickBrush).toHaveBeenLastCalledWith(GLASS)
+    // Stop is its own gesture: the brush stays what it was.
     fireEvent.click(within(row('Night bell')).getByLabelText('Stop'))
     expect(props.onStop).toHaveBeenCalledTimes(1)
-    // Play and Stop are their own gestures: the brush stays what it was.
-    expect(props.onPickBrush).toHaveBeenCalledTimes(1)
+    expect(props.onPickBrush).toHaveBeenCalledTimes(2)
   })
 
   it('drags a made sound by its made: url, which the field accepts', () => {

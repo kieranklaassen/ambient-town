@@ -8,7 +8,7 @@ The shell is laid out in 20px cells (`workstation-layout.ts`). Two things make a
 
 | Form | When | What changes |
 |---|---|---|
-| narrow | under 36 cells across (a phone upright, an iPad sharing its screen) | The browser is a drawer over the field. The info view is a strip above the bottom bar. The bottom bar's side column lies across a row of its own on top, and the open bar is that row taller (`BAR_SIDE_ROWS`), so a device has its seven rows on a phone too. |
+| narrow | under 36 cells across (a phone upright, an iPad sharing its screen) | The browser is a drawer over the field. The info view is a strip above the bottom bar. The bottom bar's side column lies across a row of its own on top, and the open bar is that row taller (`BAR_SIDE_ROWS`), so the view under it keeps the rows it was given: a chain has its fifteen, where its effects stand upright, on a phone too, as long as the screen leaves the field its six rows over the bar. |
 | short | under 28 rows down (a phone on its side) | Nothing of its own: see below. |
 | either | | The top bar is one row: playing, recording, undo and redo, in cells 30px wide so that all of them fit a phone drawn larger. The rest of its cells open under it from the Menu cell. The paint toolbar keeps the tools in one row and folds the piece's settings behind Piece. The browser starts put away and the bottom bar starts folded, so the field has the screen. |
 

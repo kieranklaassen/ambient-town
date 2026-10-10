@@ -104,6 +104,7 @@ import {
   MASTER_PINNED_INSERTS,
   PERFORM_SPACE_REST,
   PERFORM_SPACE_WET,
+  PREVIEW_LEVEL_GLIDE_SEC,
   PREVIEW_STOP_FADE_SEC,
   REJOIN_SETTLE_MS,
   SCHEDULE_LOOKAHEAD_SEC,
@@ -340,6 +341,55 @@ describe('LiveEngine graph', () => {
     live.playSample(7)
     expect(synthNode.port.posted.count).toBe(4)
     expect(keysNode.port.posted.count).toBe(0)
+  })
+
+  it('plays a row of the browser at the preview level from its first frame, and the brush while painting as it is', async () => {
+    const { ctx, live } = await build()
+    const [auditionNode] = ctx.workletNodes
+    const last = () => auditionNode.port.posted.calls.at(-1)?.[0]
+    await live.loadSample(7, new ArrayBuffer(2))
+    const gains = ctx.gains.length
+    expect(live.previewLevel).toBe(1)
+    // Nothing is sounding: the voice is told nothing.
+    live.setPreviewLevel(0.25)
+    expect(auditionNode.port.posted.count).toBe(0)
+
+    // The level goes with the word to play, so no frame of the sound is at another.
+    live.playSample(7, { atPreviewVolume: true })
+    expect(last()).toEqual({ type: 'play-sample', level: 0.25 })
+    // What is sounding follows the level.
+    live.setPreviewLevel(0.5)
+    expect(last()).toEqual({ type: 'sample-level', level: 0.5 })
+    live.stopSample()
+    live.setPreviewLevel(0.1)
+    expect(last()).toEqual({ type: 'stop-sample' })
+
+    // The brush heard while a stroke is painted is as loud as the stroke, wherever the level stands.
+    live.playSample(7)
+    expect(last()).toEqual({ type: 'play-sample' })
+    live.setPreviewLevel(0.3)
+    expect(last()).toEqual({ type: 'play-sample' })
+
+    // A preview that played out is followed no longer.
+    vi.useFakeTimers()
+    live.playSample(7, { atPreviewVolume: true })
+    expect(last()).toEqual({ type: 'play-sample', level: 0.3 })
+    vi.advanceTimersByTime(2000)
+    live.setPreviewLevel(0.6)
+    expect(last()).toEqual({ type: 'play-sample', level: 0.3 })
+    vi.useRealTimers()
+
+    // At the foot of the fader a row starts at nothing; where the fader rests it is told no level at all.
+    live.setPreviewLevel(0)
+    live.playSample(7, { atPreviewVolume: true })
+    expect(last()).toEqual({ type: 'play-sample', level: 0 })
+    live.setPreviewLevel(1)
+    live.playSample(7, { atPreviewVolume: true })
+    expect(last()).toEqual({ type: 'play-sample' })
+    // The voice still goes straight into the master: no node stands between them to be set late.
+    expect(ctx.gains.length).toBe(gains)
+    expect(auditionNode.isConnectedTo(asNode(live.engine.master.input))).toBe(true)
+    await live.close()
   })
 
   it('outputLevel reads the master meter and close disposes the engine', async () => {
@@ -3867,6 +3917,65 @@ describe('LiveEngine previews and rendered samples', () => {
     // Nothing to play is nothing played.
     live.playPreview({ sampleRate: 48000, channels: [] })
     expect(ctx.sources).toHaveLength(2)
+    await live.close()
+  })
+
+  it('plays a preview at the preview level, has it follow the level, and fades it from where it is', async () => {
+    const { ctx, live } = await build()
+    live.setPreviewLevel(0.25)
+    expect(live.previewLevel).toBe(0.25)
+    live.playPreview(rendered(), undefined, { atPreviewVolume: true })
+    // The gain is the preview's own, made at the level: nothing of it sounds at another.
+    const gain = ctx.gains.at(-1)!
+    expect(gain.gain.value).toBe(0.25)
+    expect(ctx.sources[0].reaches(asNode(live.engine.master.input))).toBe(true)
+
+    ctx.currentTime = 2
+    live.setPreviewLevel(0.5)
+    expect(gain.gain.lastEvent('setTargetAtTime')?.args).toEqual([0.5, 2, PREVIEW_LEVEL_GLIDE_SEC])
+
+    // Stopped long after the level moved, it fades from the level it came to: the engine reckons where the
+    // glide is and never reads it back from the node, whose `value` may still be the one it was made at.
+    ctx.currentTime = 3
+    live.stopPreview()
+    expect(gain.gain.value).toBe(0.25)
+    expect(gain.gain.lastEvent('setValueAtTime')?.args[0]).toBeCloseTo(0.5, 9)
+    expect(gain.gain.lastEvent('setValueAtTime')?.args[1]).toBe(3)
+    expect(gain.gain.lastEvent('linearRampToValueAtTime')?.args).toEqual([0, 3 + PREVIEW_STOP_FADE_SEC])
+    // With nothing sounding the level is only kept, for the next preview.
+    live.setPreviewLevel(2)
+    expect(gain.gain.lastEvent('setTargetAtTime')?.args[0]).toBe(0.5)
+    live.playPreview(rendered(), undefined, { atPreviewVolume: true })
+    expect(ctx.gains.at(-1)!.gain.value).toBe(2)
+
+    // Stopped part way through a glide, and through a second one begun before the first was over, it fades
+    // from where the glide had got to.
+    const gliding = ctx.gains.at(-1)!
+    ctx.currentTime = 5
+    live.setPreviewLevel(1)
+    ctx.currentTime = 5 + PREVIEW_LEVEL_GLIDE_SEC
+    const partWay = 1 + (2 - 1) * Math.exp(-1)
+    live.setPreviewLevel(0)
+    ctx.currentTime = 5 + 2 * PREVIEW_LEVEL_GLIDE_SEC
+    live.stopPreview()
+    expect(gliding.gain.lastEvent('setValueAtTime')?.args[0]).toBeCloseTo(partWay * Math.exp(-1), 9)
+    live.setPreviewLevel(2)
+
+    // What a tool plays to be judged by its level is heard as it is, and stays so while the level moves.
+    live.playPreview(rendered())
+    const plain = ctx.gains.at(-1)!
+    expect(plain.gain.value).toBe(1)
+    live.setPreviewLevel(0.1)
+    expect(plain.gain.lastEvent('setTargetAtTime')).toBeUndefined()
+    ctx.currentTime = 6
+    live.stopPreview()
+    expect(plain.gain.lastEvent('setValueAtTime')?.args).toEqual([1, 6])
+
+    // Under nothing is nothing, and what is no number is the preview as it was made.
+    live.setPreviewLevel(-3)
+    expect(live.previewLevel).toBe(0)
+    live.setPreviewLevel(Number.NaN)
+    expect(live.previewLevel).toBe(1)
     await live.close()
   })
 

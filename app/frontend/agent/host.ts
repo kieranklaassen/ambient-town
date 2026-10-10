@@ -170,6 +170,8 @@ export interface AgentPageState {
   scheme: Scheme
   /** Whether a click on a row of the browser plays it as well as picking it. */
   previewMode: boolean
+  /** How loud the browser's previews are, in dB: the fader at the foot of its pane. */
+  previewVolumeDb: number
   /** Whether the computer's letter keys play notes (true) or are shortcuts, as in Ableton Live. */
   computerKeys: boolean
   /** `deviceRows` is the height of the bottom bar's view that shows; each view keeps its own. */
@@ -823,6 +825,8 @@ export interface AgentHost {
   startAudio(): Promise<void>
   setScheme(scheme: Scheme): void
   setPreviewMode(on: boolean): void
+  /** Moves the browser's preview volume, in dB; it is kept across visits, and not saved with a piece. */
+  setPreviewVolume(db: number): void
   setComputerKeys(on: boolean): void
   setPencil(on: boolean): void
   setPanes(panes: { browserCols?: number; deviceRows?: number; agentCols?: number }): void
