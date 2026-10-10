@@ -7079,3 +7079,22 @@ html.al-number-dragging * {
 .al-statusbar {
   box-shadow: inset 0 1px 0 var(--lm-light);
 }
+
+/* ---- The right-click menu ---- */
+
+/*
+  A menu lies over whatever was pressed, so it is lifted off it: the bars'
+  line of light along its top, a rim of the text's ink outside its rule (a
+  shadow alone does not show on a dark field) and a shadow under it. Its last
+  row ends at the menu's own edge, not at a rule of its own beside it.
+*/
+.al-context-menu {
+  box-shadow:
+    inset 0 1px 0 var(--lm-light),
+    0 0 0 2px color-mix(in srgb, var(--lm-text) 16%, transparent),
+    0 12px 32px rgb(0 0 0 / 0.45);
+}
+
+.al-context-menu > :last-child {
+  border-block-end-width: 0;
+}
