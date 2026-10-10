@@ -716,7 +716,7 @@ describe('StrokeMenu, when the stroke changes under it', () => {
           at={{ x: 100, y: 50 }}
           stroke={held}
           shift={0}
-          refusals={refusals}
+          asksEnded={refusals}
           onAgain={() => {}}
           onReverse={() => {}}
           onMute={() => {}}

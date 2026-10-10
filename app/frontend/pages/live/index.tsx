@@ -3107,8 +3107,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
 
   // The newest ask for each stroke: one asked again while its audio was being made is let go for the newer.
   const chordAsksRef = useRef({ count: 0, of: new Map<string, number>() })
-  // How many asks have ended with a stroke not taking its chords: the stroke's menu reads it (stroke-menu.tsx).
-  const [chordRefusals, setChordRefusals] = useState(0)
+  // How many asks for each stroke's chords have ended, taken or not: the stroke's menu reads its own (stroke-menu.tsx).
+  const [chordAsksEnded, setChordAsksEnded] = useState<ReadonlyMap<string, number>>(new Map())
 
   /**
    * Gives strokes chords, each its own (undefined takes a stroke's off), in one undo step. The audio of every
@@ -3156,8 +3156,10 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       return now
     })
     if (took.length > 0) arrangement.commit(next, took.some((stroke) => stroke.chords) ? 'Set chords' : 'Take chords off')
-    // An ask that came to nothing: the stroke's menu, where it is open, goes back to what the stroke has.
-    if (ended.some((id) => !took.some((stroke) => stroke.id === id))) setChordRefusals((count) => count + 1)
+    // The stroke's menu, where it is open, goes back to what the stroke has, taken as asked or not.
+    if (ended.length > 0) {
+      setChordAsksEnded((counts) => new Map([...counts, ...ended.map((id) => [id, (counts.get(id) ?? 0) + 1] as const)]))
+    }
     if (taking.size === 0 && given.length > 0 && rendered.every((stroke) => stroke !== null)) return
     sayInPassing(
       took.length === 1
@@ -7154,7 +7156,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             at={strokeMenu.at}
             stroke={menuStroke}
             shift={keyShift}
-            refusals={chordRefusals}
+            asksEnded={chordAsksEnded.get(menuStroke.id) ?? 0}
             againHeld={factorySample(menuStroke.sampleId) === undefined ? 'This stroke plays as it is: only factory sounds vary.' : undefined}
             onAgain={() => void varyAgain()}
             onReverse={() => changeClip(reverseClip(menuStroke))}

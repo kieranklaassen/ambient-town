@@ -10,7 +10,7 @@
 // rendered first, so a stroke that is sounding plays what it had until the
 // other is there). Meanwhile the menu says what was asked for; whenever the
 // stroke's chords change (what was asked arrives, an undo, another hand) and
-// whenever an ask ends with the stroke not taking it, the menu says what the
+// whenever an ask ends, taken or not, the menu says what the
 // stroke has, so a press never builds on chords the stroke does not play.
 // The shell is `context-menu.tsx`.
 
@@ -38,8 +38,8 @@ interface StrokeMenuProps {
   stroke: SampleRegion
   /** How far the factory sounds are moved from their own key, in semitones: chords are named in the piece's key. */
   shift: number
-  /** How many asks for this stroke's chords have ended with the stroke not taking them (a full piece, audio that could not be made). */
-  refusals?: number
+  /** How many asks for this stroke's chords have ended, whether the stroke took them, took them as none of its own, or refused them. */
+  asksEnded?: number
   /** Why Again is held, where it is: the stroke's sound is one that does not vary. */
   againHeld?: string
   onAgain: () => void
@@ -67,15 +67,15 @@ export function chordToAdd(steps: readonly number[], choices: readonly number[])
 
 const PASS_NOTE = 'A pass is one time round the loop, or round the sound\'s own lane where Realign gave it one. Passes are counted from Stop.'
 
-export default function StrokeMenu({ at, stroke, shift, refusals = 0, againHeld, onAgain, onReverse, onMute, onDelete, onChords, onRandom, onClose }: StrokeMenuProps) {
+export default function StrokeMenu({ at, stroke, shift, asksEnded = 0, againHeld, onAgain, onReverse, onMute, onDelete, onChords, onRandom, onClose }: StrokeMenuProps) {
   // What the menu shows is what was last asked for here: the stroke takes it a moment later, once its audio is made.
   const has = chordsShown(stroke)
   const [draft, setDraft] = useState<StrokeChords>(has)
   const [turn, setTurn] = useState(0)
-  // The stroke's chords changed under the menu, or an ask came to nothing: it says what the stroke has again.
-  const [seen, setSeen] = useState({ has, refusals })
-  if (!sameChords(seen.has, has) || seen.refusals !== refusals) {
-    setSeen({ has, refusals })
+  // The stroke's chords changed under the menu, or an ask for them ended: it says what the stroke has again.
+  const [seen, setSeen] = useState({ has, asksEnded })
+  if (!sameChords(seen.has, has) || seen.asksEnded !== asksEnded) {
+    setSeen({ has, asksEnded })
     setDraft(has)
   }
   const choices = chordChoices(stroke.sampleId)
