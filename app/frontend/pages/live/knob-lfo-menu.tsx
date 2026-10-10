@@ -1,7 +1,9 @@
 // An LFO on any knob of an effect: a right-click on the knob opens the app's
 // menu with its one row (Add LFO, or LFO settings and Remove LFO for a knob
 // that has one), and the settings are a small panel that opens over the knob
-// from that row: the shape, the rate and how far it swings.
+// from that row: the shape, the rate and how far it swings. A knob that is not
+// an effect's takes no LFO, and its menu is one note that says so
+// (`OtherKnobMenu`): a right-click on a knob never does nothing.
 //
 // The LFO itself is two things the arrangement has always carried (a
 // modulator and a route, `audio/knob-lfo.ts`), so every edit here is an
@@ -44,7 +46,7 @@ import {
 import type { LiveEngine } from '@/audio/live-engine'
 import { ownKey } from '@/audio/own-key'
 
-import ContextMenu, { MenuItem, MenuNote } from './context-menu'
+import ContextMenu, { MenuItem, MenuNote, type MenuAt } from './context-menu'
 import { keysLine } from './info-keys'
 import { Keycap, pickerPlace, tabStops, type PickerPlace } from './picker'
 
@@ -80,6 +82,13 @@ export function knobSpotAt(target: EventTarget | null, inserts: readonly Device[
   if (!knob || !slot || !param) return null
   const device = inserts[Number(slot.getAttribute('data-lm-insert'))]
   return device && ownKey(device.params, param) ? { device, param, element: knob } : null
+}
+
+/** Where a knob's menu opens: at the pointer, or at the knob for the menu key, which has no pointer. */
+function menuAt(event: { clientX: number; clientY: number }, knob: HTMLElement): MenuAt {
+  if (event.clientX !== 0 || event.clientY !== 0) return { x: event.clientX, y: event.clientY }
+  const box = knob.getBoundingClientRect()
+  return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) }
 }
 
 function useScore(live: LiveEngine | null): Score | null {
@@ -132,15 +141,8 @@ export function useKnobLfo(live: LiveEngine | null, inserts: readonly Device[]):
     const spot = knobSpotAt(event.target, inserts)
     if (!spot) return
     event.preventDefault()
-    // The menu key has no pointer: the menu opens at the knob.
-    const box = spot.element.getBoundingClientRect()
-    const keyed = event.clientX === 0 && event.clientY === 0
     setPanel(null)
-    setMenu({
-      ...spot,
-      x: keyed ? Math.round(box.left + box.width / 2) : event.clientX,
-      y: keyed ? Math.round(box.top + box.height / 2) : event.clientY,
-    })
+    setMenu({ ...spot, ...menuAt(event, spot.element) })
   }
 
   const hint = useCallback((device: Device, param: string) => knobLfoHint(live, device, param), [live])
@@ -242,6 +244,37 @@ function KnobLfoMenu({
           testId="knob-menu-add-lfo"
         />
       )}
+    </ContextMenu>
+  )
+}
+
+/**
+ * The menu of a knob that takes no LFO: an instrument's own, the reverb's, an
+ * input's. A chain of effects answers for its own knobs first (`useKnobLfo`);
+ * a right-click on any other knob of the page comes here, and the menu says
+ * in one note where LFOs go. Rendered once, anywhere in the page.
+ */
+export function OtherKnobMenu() {
+  const [menu, setMenu] = useState<(MenuAt & { name: string }) | null>(null)
+
+  useEffect(() => {
+    const onContextMenu = (event: MouseEvent) => {
+      // Answered already: a chain of effects opened its own menu, or an open menu took the press.
+      if (event.defaultPrevented || !(event.target instanceof Element)) return
+      const knob = event.target.closest<HTMLElement>('.lm-knob')
+      if (!knob) return
+      event.preventDefault()
+      const name = knob.querySelector('[role="slider"]')?.getAttribute('aria-label') || 'This knob'
+      setMenu({ ...menuAt(event, knob), name })
+    }
+    document.addEventListener('contextmenu', onContextMenu)
+    return () => document.removeEventListener('contextmenu', onContextMenu)
+  }, [])
+
+  if (!menu) return null
+  return (
+    <ContextMenu at={menu} label={`${menu.name} menu`} onClose={() => setMenu(null)} testId="knob-menu">
+      <MenuNote testId="knob-menu-no-lfo">{menu.name} takes no LFO. LFOs go on the knobs of effects.</MenuNote>
     </ContextMenu>
   )
 }
