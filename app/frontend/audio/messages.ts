@@ -17,8 +17,11 @@ export type ParamId = (typeof PARAM)[keyof typeof PARAM]
 /** The instrument's own messages, beside the library's DeviceMessage set. */
 export type InstrumentMessage =
   | { type: 'load-sample'; frames: number; channels: 1 | 2; pcm: Float32Array }
-  | { type: 'play-sample' }
+  // `level` is how loud the sound is from its first frame, as a gain: left out, as it is.
+  | { type: 'play-sample'; level?: number }
   | { type: 'stop-sample' }
+  // Where the level of the sample that is playing goes from here.
+  | { type: 'sample-level'; level: number }
   // Answered with `synced` once everything sent before it has been handled.
   | { type: 'sync'; id: number }
 

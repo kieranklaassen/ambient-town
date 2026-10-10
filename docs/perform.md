@@ -95,6 +95,33 @@ see below), and the row says so: see "A row longer than the bar".
   The draws come from the piece's seed, so the same piece hands over the
   same way every time it is played from the start.
 
+### In a taller bar
+
+The deck was drawn for a bar ten rows tall, and the bar now starts at twenty
+(its divider still drags to any height, and Perform keeps its own). In a bar
+taller than ten rows the pads are larger, by whole cells, and more of them
+show before a list scrolls. The deck decides from the rows and columns the
+bar has (`perform-size.ts`), never from the window:
+
+- **Scenes**: a pad is a quarter of the rows its list has, from three cells
+  to six, so four rows of scenes and more show. At twenty rows a pad is four
+  cells (80px). A grown pad has its name in a larger hand, larger dots (a
+  second row of them for more sounds than one row holds), and twice the line
+  along its top while it waits. A name that does not fit on one line has two.
+- **Sounds in** and **Cues**: a cell is a sixth of the rows, a sound's up to
+  three cells and a cue up to four, so six rows show. At twenty rows both
+  are three cells (60px). In Edit a scene's sounds keep their two cells.
+- **Dials**: the pad is a square. Where the bar is wide enough it is as tall
+  as the block, up to twenty cells, with the three knobs together in a column
+  beside it. Where that would take the room of the other three blocks (the
+  scenes in three columns, the sounds in two, the cues in two), the knobs
+  stand in a row under the pad when that leaves the larger square. The knobs
+  are larger where three of them have the room (36 and 44px), and the puck is
+  larger.
+
+In ten rows and fewer, in a narrow bar and under a finger the deck is as it
+was drawn: none of this applies there.
+
 ### In a narrow bar, and under a finger
 
 A bar under 36 cells wide (a phone upright, an upright iPad with the info
@@ -146,11 +173,11 @@ side. They are not a stop for the Tab key (a key reaches every cell of the
 row by itself) and the agent has no tool for them: it reads and sets a scene
 without a screen.
 
-On a phone the open bar is eleven rows (220px, 235px at the 125% a phone
-opens at). The deck's first row takes 40px of that and stays put; the 180 to
-190px under it show the scenes and about two rows of the sounds, and the
-rest (the dials, the cues, how moves land: 660px in all, about 1000px in
-Edit) is a drag away.
+On a phone the open bar asks for twenty-one rows (420px: the deck's twenty
+and the row of the bar's side) and has as many of them as leave the field
+its six. The deck's first row takes 40px of that and stays put; what does
+not fit under it (the scenes, the sounds, the dials, the cues, how moves
+land: 660px in all, about 1000px in Edit) is a drag away.
 
 ## In focus mode: the perform bar
 

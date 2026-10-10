@@ -27,6 +27,7 @@ import RecordPanel, { type RecordTools } from './record-panel'
 import ReverbControls, { MasterControls, type ReverbSettings } from './reverb-controls'
 import { BarFoldCell } from './shell-cells'
 import { Flow, FlowLegend, Hint, InBlock, OutBlock, useStripLevel } from './signal-flow'
+import { UprightPlates, standsUpright } from './upright-plates'
 import type { PushHandle } from './use-push'
 import { useRenderCount } from './use-render-count'
 import { SwitchedOffLine } from './station-offer'
@@ -645,6 +646,8 @@ export default function DeviceStrip({
           className={`al-chain min-w-0 flex-1 overflow-x-auto ${view === 'chain' ? 'flex' : 'hidden'}`}
           style={{ '--lm-rack-rows': knobRows(bodyRows) } as CSSProperties}
           data-testid="device-chain"
+          // The effects stand upright where the bar has the rows for them.
+          data-upright={standsUpright(bodyRows) || undefined}
           data-channel={shown}
           // Tab can put the focus on a control the bar's edge cuts, and a browser does not scroll sideways
           // for one that is partly in view: the next key would turn a knob nobody sees.
@@ -658,6 +661,7 @@ export default function DeviceStrip({
               : `The ${shownLabel} channel as a signal chain: it starts on the left, passes each block in turn and ends in Out. The arrows between the blocks say whether notes or audio travel there.`,
           )}
         >
+          <UprightPlates value={standsUpright(bodyRows)}>
           {/* On a remote: where instruments and effects are chosen. Nothing on a station that plays. */}
           <SwitchedOffLine what="chain" className="w-60 shrink-0" />
           {/*
@@ -843,6 +847,7 @@ export default function DeviceStrip({
             </>
           )}
           {open === 'plugins' && plugins && <PluginsPanel {...plugins} />}
+          </UprightPlates>
         </div>
       </div>
     </section>

@@ -229,7 +229,7 @@ export default function PullWindow({ enabled, pull }: { enabled: boolean; pull: 
               'Make instrument',
               kept.length === 0
                 ? 'Waits for a moment to be kept: press one to hear it and again to keep it, or Keep all notes.'
-                : 'Makes an instrument of what is kept: it goes into Your instruments at the head of the browser\'s Presets and under the keys, and its sounds become one take under Takes. Each note reaches halfway to its neighbours. The window then shuts.',
+                : 'Makes an instrument of what is kept: it goes to the head of the browser\'s Presets, under Made, and under the keys, and its sounds become one take under Takes. Each note reaches halfway to its neighbours. The window then shuts.',
             )}
           >
             {making ? 'Making' : 'Make instrument'}

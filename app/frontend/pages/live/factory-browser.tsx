@@ -21,6 +21,8 @@ import {
 } from '@/audio/factory'
 import { CHAIN_PACKS, PACKS, PACK_CHAIN_COUNT, loadPackChains, loadPacks, packById } from '@/audio/factory-packs'
 import { FACTORY_SAMPLES, type FactorySample } from '@/audio/factory-sounds'
+import { instrumentIdOfPatch, instrumentPatchId } from '@/audio/instrument-preview'
+import type { MadeInstrument } from '@/audio/made-instruments'
 import { soundTempo } from '@/audio/render-jobs'
 import { DEVICE_CHANNELS, type ActiveSound, type DeviceChannel } from './device-strip'
 import type { PreviewModeProps } from './browser-list'
@@ -30,6 +32,7 @@ import type { FactorySampleItem } from './sample-browser'
 import type { FactoryPreview } from './use-factory-preview'
 import { usePackChains } from './use-pack-chains'
 import { usePackPresets } from './use-pack-presets'
+import { OWN_GROUP_INFO, instrumentRow } from './your-instruments'
 
 /** The factory sounds as the Samples tab lists them: kind and length are known before one is rendered. */
 export const FACTORY_SAMPLE_ITEMS: readonly FactorySampleItem[] = FACTORY_SAMPLES.map(
@@ -363,11 +366,30 @@ interface PresetBrowserProps extends PreviewModeProps {
   reveal?: string | null
   /** The row that makes a new preset in words: it heads the list, where what it makes is kept. */
   make?: ReactNode
-  /** What stands under the search and the packs, over the chips: the instruments of your own. The search stays the first row. */
-  under?: ReactNode
+  /**
+   * The instruments of the person's own: rows of the list like any preset,
+   * first under Made, ahead of the presets made in the app.
+   */
+  instruments?: readonly MadeInstrument[]
+  /** The one of them this piece plays, by id: its row is the loaded one, and its cross refuses. */
+  playingInstrumentId?: string | null
+  onLoadInstrument?: (id: string) => void
+  onPreviewInstrument?: (id: string) => void
+  /** The cross on an instrument's row; left out, their rows have none (a remote). */
+  onDeleteInstrument?: (id: string) => void
+  /** What a picked instrument has at the foot of the list beyond Audition and Load: Edit, Rename, and writing it out. */
+  instrumentActions?: (instrument: MadeInstrument) => ReactNode
+  /** Under the list: what the last thing done to an instrument had to say. */
+  note?: ReactNode
 }
 
-/** Instrument presets: the picked one loads, instrument and effects, onto the Keys channel. */
+const NO_INSTRUMENTS: readonly MadeInstrument[] = []
+
+/**
+ * Instrument presets: the picked one loads, instrument and effects, onto the
+ * Keys channel. The instruments of the person's own are rows of the same
+ * list, at its head under Made with the presets made in the app.
+ */
 export function PresetBrowser({
   enabled,
   canLoad,
@@ -382,11 +404,27 @@ export function PresetBrowser({
   onDelete,
   reveal,
   make,
-  under,
+  instruments = NO_INSTRUMENTS,
+  playingInstrumentId = null,
+  onLoadInstrument,
+  onPreviewInstrument,
+  onDeleteInstrument,
+  instrumentActions,
+  note,
   previewMode,
   onPreviewModeChange,
 }: PresetBrowserProps) {
-  const madeRows = useMemo(() => made.map(presetRow), [made])
+  // What was made here, in one group: the person's instruments as the library keeps them, then the presets made in the app.
+  const fixed = onDeleteInstrument === undefined
+  const madeRows = useMemo(
+    () => [...instruments.map((instrument) => instrumentRow(instrument, { playing: instrument.id === playingInstrumentId, fixed })), ...made.map(presetRow)],
+    [instruments, playingInstrumentId, fixed, made],
+  )
+  /** The instrument a row is, where it is one. */
+  const instrumentOf = (patch: PresetPatch) => {
+    const id = instrumentIdOfPatch(patch.id)
+    return id === null ? undefined : instruments.find((instrument) => instrument.id === id)
+  }
   const keys = channelLabel('instrument')
   const packPresets = usePackPresets()
   const { pack, choose: choosePack, failed: packsFailed, fetch: fetchPacks } = usePackChoice(PACK_CHOICE_STORAGE_KEY, PACKS, loadPacks)
@@ -408,9 +446,11 @@ export function PresetBrowser({
       rest: 'in other instruments',
     }
   }, [instrumentId, keys])
+  // The instrument the piece plays is the loaded row; a preset loaded since is, in its place.
+  const loadedRow = loadedId ?? (playingInstrumentId !== null ? instrumentPatchId(playingInstrumentId) : null)
   const loadedOn = useMemo(
-    () => (loadedId ? new Map([[loadedId, keys]]) : NOTHING_LOADED),
-    [loadedId, keys],
+    () => (loadedRow ? new Map([[loadedRow, keys]]) : NOTHING_LOADED),
+    [loadedRow, keys],
   )
   return (
     <PatchBrowser
@@ -420,9 +460,23 @@ export function PresetBrowser({
       context={context}
       rows={rows}
       made={madeRows}
-      onDelete={onDelete}
+      madeInfo={OWN_GROUP_INFO}
+      onDelete={
+        onDelete || onDeleteInstrument
+          ? (preset) => {
+              const id = instrumentIdOfPatch(preset.id)
+              if (id === null) onDelete?.(preset)
+              else onDeleteInstrument?.(id)
+            }
+          : undefined
+      }
       reveal={reveal}
       head={make}
+      footerActions={instrumentActions ? (row) => {
+        const instrument = instrumentOf(row.patch)
+        return instrument ? instrumentActions(instrument) : null
+      } : undefined}
+      note={note}
       categories={FACTORY_PRESET_CATEGORIES}
       enabled={enabled}
       canLoad={canLoad}
@@ -431,8 +485,16 @@ export function PresetBrowser({
       previewingId={preview.previewingId}
       renderingId={preview.renderingId}
       previewSec={preview.durationSec}
-      onLoad={onLoad}
-      onPreview={onPreview}
+      onLoad={(preset) => {
+        const id = instrumentIdOfPatch(preset.id)
+        if (id === null) onLoad(preset)
+        else onLoadInstrument?.(id)
+      }}
+      onPreview={(preset) => {
+        const id = instrumentIdOfPatch(preset.id)
+        if (id === null) onPreview(preset)
+        else onPreviewInstrument?.(id)
+      }}
       onStopPreview={preview.stop}
       loadLabel={`Load onto ${keys}`}
       loadHint={`Puts this instrument and its effects on ${keys}, in place of what is there`}
@@ -459,7 +521,6 @@ export function PresetBrowser({
           allInfo={`Which presets the list holds. A pack is a hundred presets across every instrument that share one idea of sound; there are ${PACKS.length}.`}
         />
       )}
-      {under}
     </PatchBrowser>
   )
 }

@@ -1393,7 +1393,7 @@ describe('show_channel', () => {
     expect(host.page.stripView).toBe('chain')
     expect(host.page.deviceChannel).toBe('master')
     // Each view keeps its height: the chain comes back as it was, and so will the mix.
-    expect(host.page.panes.deviceRows).toBe(7)
+    expect(host.page.panes.deviceRows).toBe(15)
     expect((await ok(host, 'set_layout', { stripView: 'mix' })).deviceRows).toBe(14)
   })
 
