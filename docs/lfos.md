@@ -46,9 +46,12 @@ the Master. Not yet: the instrument's own knobs, the mixer's faders and the
 master reverb's four knobs.
 
 Of the effects, the ones that can move their own parameters on the audio
-thread: the app's own 54, from Plate Reverb to Vowel Reverb. These cannot yet, and their menu holds **Add LFO** dimmed and
-says why: a hosted plug-in, and Filter, EQ Three, Parametric EQ, Compressor,
-Delay, Utility, Convolver reverb, Rack and Ducker.
+thread: the app's own 54, from Plate Reverb to Vowel Reverb. These cannot
+yet, and their menu holds **Add LFO** dimmed and says why: a hosted plug-in,
+and Filter, EQ Three, Parametric EQ, Compressor, Delay, Utility, Convolver
+reverb, Rack and Ducker. The Limiter takes none either: an export runs the
+Master's limiter over the finished file in one pass, with its knobs where
+they are set, so an LFO on it would be heard live and not be in the file.
 
 A knob that is a switch or a choice (a mode, a curve) can take one too: it is
 stepped between its places. Some effects start their sound over when such a
