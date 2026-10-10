@@ -584,7 +584,7 @@ describe('arrangement score', () => {
     expect(repairOps(document.score, without)).toEqual([])
     expect(document.score.master.inserts).toEqual([LIMITER])
     expect(isRenderable(document.score, without)).toBe(true)
-    expect(without.describe(MASTER_LIMITER)).toMatchObject({ unavailable: true, name: 'Ambient Limiter (not in this build)' })
+    expect(without.describe(MASTER_LIMITER)).toMatchObject({ unavailable: true, name: 'Ambient Limiter' })
   })
 
   it('keeps an instrument this build lacks under the keys, as a stand-in, with its settings and its effects', () => {
@@ -606,7 +606,7 @@ describe('arrangement score', () => {
     expect(instrumentOf(document.score)).toEqual(later)
     expect(findTrack(document.score, SYNTH_TRACK)?.strip.inserts.map((device) => device.id)).toEqual(['trim'])
     expect(registry.describe('no-such-instrument')).toMatchObject({
-      name: 'No Such Instrument (not in this build)',
+      name: 'No Such Instrument',
       category: 'instrument',
       unavailable: true,
     })

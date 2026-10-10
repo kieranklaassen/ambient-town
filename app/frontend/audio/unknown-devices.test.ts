@@ -5,7 +5,6 @@ import { isMissingNativeDevice } from '@kieranklaassen/live-mix/native'
 
 import { INPUT_TRACK, SYNTH_TRACK, createArrangementScore, instrumentOf, repairOps, soundOps } from './arrangement-score'
 import {
-  NOT_IN_THIS_BUILD,
   isUnknownDevice,
   isUnknownPreset,
   nameFromId,
@@ -83,12 +82,12 @@ describe('standing in for what a piece names that this build lacks', () => {
 
     standInForUnknown(score, devices)
     expect(devices.describe('wind-harp')).toMatchObject({
-      name: `Wind Harp (${NOT_IN_THIS_BUILD})`,
+      name: 'Wind Harp',
       category: 'instrument',
       unavailable: true,
       dynamicParams: true,
     })
-    expect(devices.describe('grain_cloud')).toMatchObject({ name: `Grain Cloud (${NOT_IN_THIS_BUILD})`, category: 'other', unavailable: true })
+    expect(devices.describe('grain_cloud')).toMatchObject({ name: 'Grain Cloud', category: 'other', unavailable: true })
     expect(isUnknownDevice(devices.describe('wind-harp'))).toBe(true)
     expect(isUnknownDevice(devices.describe('echo'))).toBe(false)
     // The preset of a stand-in and the preset this build's echo lacks are both names the registry now answers to.
@@ -148,12 +147,12 @@ describe('standing in for what a piece names that this build lacks', () => {
       params: Record<string, unknown>
     }
     expect(isMissingNativeDevice(harp)).toBe(true)
-    expect(harp.notice).toBe('This build does not have this instrument. It plays nothing and its settings are kept.')
+    expect(harp.notice).toBe('Not in this build. It plays nothing and its settings are kept.')
     expect(harp.getParam('tone')).toBe(0.4)
     expect(harp.params.anything).toMatchObject({ name: 'anything', min: 0, max: 1 })
     expect(Object.keys(harp.params)).toEqual([])
     const cloud = devices.describe('grain_cloud').create(context, { params: { size: 2 } }) as typeof harp
-    expect(cloud.notice).toBe('This build does not have this effect. Its sound passes through unchanged and its settings are kept.')
+    expect(cloud.notice).toBe('Not in this build. Its sound passes through unchanged and its settings are kept.')
     expect(cloud.output).toBe(cloud.input)
   })
 })

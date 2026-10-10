@@ -1591,7 +1591,7 @@ describe('LiveEngine follows the arrangement', () => {
     expect(standIn.id).toBe('an-instrument-of-a-later-build')
     expect(standIn.getParam('tone')).toBe(1)
     expect((standIn as { notice?: string }).notice).toBe(
-      'This build does not have this instrument. It plays nothing and its settings are kept.',
+      'Not in this build. It plays nothing and its settings are kept.',
     )
     expect(() => {
       live.noteOn(60, 261.6)

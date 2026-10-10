@@ -81,7 +81,7 @@ const LATER_SETTING = 'aSettingOfALaterBuild'
 const ANOTHER = 'tine-piano'
 const EFFECTS = ['tape-echo', 'hall-reverb']
 /** What this build says of the instrument, wherever it names it. */
-const LATER_NAME = 'An Instrument Of A Later Build (not in this build)'
+const LATER_NAME = 'An Instrument Of A Later Build'
 
 const here = dirname(fileURLToPath(import.meta.url))
 let engineModule: WebAssembly.Module
@@ -300,7 +300,7 @@ describe('a piece that names an instrument of a later build', () => {
     expect(standIn.id).toBe(LATER)
     expect(isMissingNativeDevice(standIn)).toBe(true)
     expect(isMissingNativeDevice(standIn) && standIn.notice).toBe(
-      'This build does not have this instrument. It plays nothing and its settings are kept.',
+      'Not in this build. It plays nothing and its settings are kept.',
     )
     expect(() => {
       live.noteOn(60, 261.6)
@@ -401,13 +401,20 @@ describe('a piece that names an instrument of a later build', () => {
         />
       </LiveMixProvider>,
     )
-    // The Instrument block and the panel both name it, and the panel says why the keys are silent.
+    // The Instrument block and the panel both name it, by its name alone, and each says once that it is not here.
     expect(screen.getByTestId('instrument-name').textContent).toBe(LATER_NAME)
     const panel = screen.getByTestId('instrument-panel')
     expect(panel.textContent).toContain(LATER_NAME)
     expect(screen.getByTestId('instrument-panel-notice').textContent).toBe(
-      'This build does not have this instrument. It plays nothing and its settings are kept.',
+      'Not in this build. It plays nothing and its settings are kept.',
     )
+    // The piece names no preset for it: the block says where a preset's name goes that it is not here, and holds the stepper.
+    expect(screen.getByTestId('instrument-preset').textContent).toBe('Not in this build')
+    expect(screen.getByTestId('preset-position').textContent).toBe('not in this build')
+    for (const cell of ['preset-previous', 'preset-next']) {
+      expect((screen.getByTestId(cell) as HTMLButtonElement).disabled).toBe(true)
+      expect(screen.getByTestId(cell).getAttribute('data-lm-info')).toContain('is not in this build')
+    }
     // The info view has the whole of it, and nothing in the rack is without its text.
     expect(panel.getAttribute('data-lm-info')).toContain('It stays in the piece with every setting')
     expect(undescribedControls(container)).toEqual([])
@@ -421,7 +428,7 @@ describe('a piece that names an instrument of a later build', () => {
         instrument: {
           deviceId: LATER,
           unavailable: true,
-          note: 'This build does not have this instrument. It plays nothing and its settings are kept.',
+          note: 'Not in this build. It plays nothing and its settings are kept.',
           params: { voices: 6, gather: 0.4 },
         },
         effects: EFFECTS.map((deviceId) => ({ deviceId })),
@@ -440,6 +447,42 @@ describe('a piece that names an instrument of a later build', () => {
     expect(await runTool(host, 'set_instrument', { deviceId: LATER }, 'script')).toMatchObject({
       ok: false,
       error: expect.stringContaining(`"${LATER}" is not in this build, so it cannot be picked`),
+    })
+  })
+})
+
+describe('the preset a piece keeps for an instrument of a later build', () => {
+  it('is named in the Instrument block, dim, with the stepper held, and stays in the piece', async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+    const host = createTestHost()
+    host.arrangement.replace(unpackSession(sessionByALaterBuild(), new MadeLibrary()))
+    const { document } = host.arrangement
+    const saved = instrumentOf(document.score)!
+    document.apply({ type: 'device.replace', id: saved.id, device: { ...saved, preset: 'Evening' } }, { history: false })
+    const live = await engineOn(document)
+    host.attach(live)
+
+    render(
+      <LiveMixProvider engine={live.engine} arbiter={live.arbiter}>
+        <InstrumentRack
+          live={live}
+          instrumentId={live.instrumentId}
+          loadingId={null}
+          error={null}
+          onInstrumentChange={() => {}}
+        />
+      </LiveMixProvider>,
+    )
+    const preset = screen.getByTestId('instrument-preset')
+    expect(preset.textContent).toBe('Evening')
+    expect(preset.querySelector('span')?.className).toContain('text-al-dim')
+    expect(preset.getAttribute('data-lm-info')).toContain(`${LATER_NAME} is not in this build`)
+    expect(screen.getByTestId('preset-position').textContent).toBe('not in this build')
+    expect((screen.getByTestId('preset-next') as HTMLButtonElement).disabled).toBe(true)
+    expect(instrumentOf(live.document.score)).toMatchObject({ deviceId: LATER, preset: 'Evening', params: { voices: 6, gather: 0.4 } })
+    expect(await runTool(host, 'get_channel', { channel: 'instrument' }, 'script')).toMatchObject({
+      ok: true,
+      result: { instrument: { deviceId: LATER, unavailable: true, preset: 'Evening' } },
     })
   })
 })
@@ -470,7 +513,7 @@ describe('a piece with an effect, a preset and a setting of a later build', () =
     expect(live.effectIds('instrument')).toEqual(['tape-echo', LATER_EFFECT, 'hall-reverb'])
     const standIn = live.synth.strip.inserts[1]
     expect(isMissingNativeDevice(standIn) && standIn.notice).toBe(
-      'This build does not have this effect. Its sound passes through unchanged and its settings are kept.',
+      'Not in this build. Its sound passes through unchanged and its settings are kept.',
     )
     // A wire: what goes in is what comes out.
     expect(standIn.output).toBe(standIn.input)
@@ -548,7 +591,7 @@ describe('a piece with an effect, a preset and a setting of a later build', () =
           {
             index: 1,
             deviceId: LATER_EFFECT,
-            name: 'An Effect Of A Later Build (not in this build)',
+            name: 'An Effect Of A Later Build',
             unavailable: true,
             params: { amount: 0.7 },
             preset: 'Wide',

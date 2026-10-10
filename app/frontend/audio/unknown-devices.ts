@@ -15,7 +15,8 @@
 //              on this machine has one (`registerMissingNativeDevices`): an
 //              instrument that plays nothing, an effect that passes its
 //              sound through. It holds on to every setting, to its preset's
-//              name and to its state, and its panel says why it is silent.
+//              name and to its state. It goes by its name alone, and its
+//              panel says that it is not in this build.
 //   a preset   its name, beside the presets of the device that no list shows
 //              (`retiredPresets`), with no settings of its own: the device
 //              plays on its own defaults under whatever was turned on top,
@@ -54,11 +55,15 @@ import {
 /** `DeviceDescriptor.kind` of the stand-in for a device this build does not have. */
 export const UNKNOWN_DEVICE_KIND = 'unknown'
 
-/** What follows the name of something this build lacks, wherever it is named. */
-export const NOT_IN_THIS_BUILD = 'not in this build'
+/**
+ * What is said of something this build lacks, once in each place it shows and
+ * never in its name: the first words of its panel's line, and what stands
+ * where the Instrument block names a preset when the piece keeps none for it.
+ */
+export const NOT_IN_THIS_BUILD = 'Not in this build'
 
-const INSTRUMENT_REASON = 'This build does not have this instrument.'
-const EFFECT_REASON = 'This build does not have this effect.'
+/** Why a stand-in is silent, as the first sentence of its notice; the library says the rest (what it does meanwhile). */
+const REASON = `${NOT_IN_THIS_BUILD}.`
 
 const INSTRUMENT_INFO =
   'The piece was saved with an instrument this build does not have, most likely by a newer build. The keys play nothing here. It stays in the piece with every setting, so a save from here keeps it and a build that has it plays it again. Pick another instrument to play; Undo brings this one back.'
@@ -94,10 +99,10 @@ function presetsOf(registry: DeviceRegistry): Map<string, Record<string, Record<
 }
 
 function standIn(id: string, instrument: boolean, presets: Record<string, Record<string, number>>): DeviceDescriptor {
-  const reason = instrument ? INSTRUMENT_REASON : EFFECT_REASON
   return {
     id,
-    name: `${nameFromId(id)} (${NOT_IN_THIS_BUILD})`,
+    // The name alone, wherever a name goes: that it is not here is said beside it.
+    name: nameFromId(id),
     kind: UNKNOWN_DEVICE_KIND,
     category: instrument ? 'instrument' : 'other',
     // What the info view says of its panel, and what a list of devices says of it.
@@ -108,7 +113,7 @@ function standIn(id: string, instrument: boolean, presets: Record<string, Record
     dynamicParams: true,
     unavailable: true,
     retiredPresets: presets,
-    create: (context, options) => new UnknownDevice(context, id, options.params, reason, instrument),
+    create: (context, options) => new UnknownDevice(context, id, options.params, REASON, instrument),
   }
 }
 
