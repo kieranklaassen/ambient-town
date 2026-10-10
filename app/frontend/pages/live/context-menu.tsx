@@ -300,8 +300,8 @@ export function MenuItem({ label, keys, held, info, onPick, testId }: MenuItemPr
       {...infoProps(info.title, held ?? info.text)}
     >
       <span className="min-w-0 truncate">{label}</span>
-      {/* Dim, so it does not read as a second name; on the row the pointer or the keyboard is on, the dim ink is too near its ground. */}
-      {keys && <span className="shrink-0 font-mono text-[9px] text-al-dim group-hover:text-al-muted group-focus-visible:text-al-muted">{keys}</span>}
+      {/* Dim, so it does not read as a second name; on the row the pointer or the keyboard is on, the dim ink is too near its ground. Under a finger there is no key to press, and it is not shown. */}
+      {keys && <span className="shrink-0 font-mono text-[9px] text-al-dim group-hover:text-al-muted group-focus-visible:text-al-muted pointer-coarse:hidden">{keys}</span>}
     </button>
   )
 }
