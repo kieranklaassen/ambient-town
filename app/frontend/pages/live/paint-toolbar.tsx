@@ -90,6 +90,14 @@ interface PaintToolbarProps {
   typing?: TypedStep;
   /** Switches to the automate tool with the stroke still selected. */
   onAutomateSelected: () => void;
+  /**
+   * Opens the selected stroke's menu, where its chords are set
+   * (`stroke-menu.tsx`), under the cell that was pressed; left out, the row
+   * has no such cell.
+   */
+  onChordsSelected?: (cell: Element) => void;
+  /** The chords the selected stroke takes in turn, in a line; null where it has none of its own. */
+  selectedChords?: string | null;
   /** How much a stroke's height on the field does to its sound, 0..1. */
   depth: number;
   onDepthChange: (depth: number) => void;
@@ -895,6 +903,8 @@ export default function PaintToolbar({
   onLevelSelected,
   typing,
   onAutomateSelected,
+  onChordsSelected,
+  selectedChords = null,
   depth,
   onDepthChange,
   vary,
@@ -1358,6 +1368,32 @@ export default function PaintToolbar({
             onPress={vary.onAgain}
             testId="vary-stroke"
           />
+        )}
+        {onChordsSelected && (
+          <button
+            type="button"
+            onClick={(event) => onChordsSelected(event.currentTarget)}
+            title={
+              selectedChords
+                ? `The selected stroke's chords: ${selectedChords}`
+                : "Set the chords the selected stroke plays"
+            }
+            aria-haspopup="menu"
+            className={`al-cell w-12 ${selectedChords ? "al-cell--on" : ""}`}
+            data-testid="stroke-chords"
+            {...infoProps(
+              "Chords",
+              infoText(
+                selectedChords
+                  ? // The line is "Am, F, changing every 4 passes" or "held on F": it reads after a colon either way.
+                    `The selected stroke's chords: ${selectedChords}.`
+                  : "The selected stroke stays on one chord. It can take several in turn, a new one every few passes of the loop, or be held on another chord of the key.",
+                "Opens the stroke's menu, where its chords are set: the same menu a right-click on the stroke opens.",
+              ),
+            )}
+          >
+            Chords
+          </button>
         )}
         <button
           type="button"
