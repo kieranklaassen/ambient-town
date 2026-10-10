@@ -70,6 +70,10 @@ export interface ExportDeps {
  * (sample-faults.ts). Such a sound will not load, so the export does not
  * wait for it: its strokes are silent in the files, as they are in the
  * piece, and the result says which and why.
+ *
+ * `loading` says whether a variant is on its way into the engine. The export
+ * waits for one that is, as it does for a sound: a moment sooner the strokes
+ * that play it would be in the files as the sound is listed.
  */
 export async function runExport(
   live: LiveEngine,
@@ -78,6 +82,7 @@ export async function runExport(
   onProgress: (progress: ExportProgress) => void = () => {},
   deps: ExportDeps = {},
   faults: SampleFaults = NO_FAULTS,
+  loading: (sampleId: number) => boolean = () => false,
 ): Promise<ExportResult> {
   const now = deps.now ?? (() => performance.now())
   const started = now()
@@ -117,6 +122,7 @@ export async function runExport(
     // An MP3's peaks are lifted by its encoding: where the limiter sets the file's level, it leaves room for that.
     ...(kinds.includes('mp3') ? { ceilingDb: LOSSY_PEAK_CEILING_DB } : {}),
     gone: (sampleId) => faults.has(sampleId),
+    loading,
     onProgress: (progress) => {
       renderedSec = progress.renderedSec
       totalSec = progress.totalSec
