@@ -4620,7 +4620,8 @@
   The perform deck (`perform-deck.tsx`): the bottom bar while a piece is
   performed. A head row that says how moves land, over blocks on the bar's
   ground: scenes, the sounds that are in, the dials, the cues. Its pads are
-  cells of the module, two and three rows tall, so a finger finds them.
+  cells of the module, two and three rows tall, so a finger finds them, and
+  taller in a bar of more than ten rows (see `data-tall`, further down).
   Unlayered, as the bars' own rules are.
 
   Three ways to be on, as everywhere: the scene the music is in is the one
@@ -5607,6 +5608,201 @@
       block-size: 120px;
     }
   }
+}
+
+/*
+  A bar taller than the ten rows the deck was drawn for (`perform-size.ts`):
+  there is room to play in, so the pads are larger, by whole cells, and more
+  of them show before a list scrolls. The deck says so itself (`data-tall`,
+  with how many cells each pad is tall and where the knobs stand), from the
+  rows the bar has, never the window's; it does not say it under a finger or
+  in a bar whose blocks are stacked, where every rule above stands as it is.
+*/
+.al-deck[data-tall] .al-deck__scenes {
+  flex-basis: 330px;
+}
+
+.al-deck[data-tall] .al-deck__sounds {
+  flex-basis: 290px;
+}
+
+.al-deck[data-tall] .al-deck__cues {
+  flex-basis: 200px;
+}
+
+.al-deck[data-tall] .al-deck__scenes .al-deck__grid {
+  grid-template-columns: repeat(auto-fill, minmax(var(--deck-scene-col), 1fr));
+  grid-auto-rows: var(--deck-scene);
+}
+
+.al-deck[data-tall] .al-deck__grid--two {
+  grid-auto-rows: var(--deck-sound);
+}
+
+.al-deck[data-tall] .al-deck__cues .al-deck__grid {
+  grid-template-columns: repeat(auto-fill, minmax(var(--deck-cue-col), 1fr));
+  grid-auto-rows: var(--deck-cue);
+}
+
+/* A scene's name that does not fit on one line has two, so it is read whole: the blocks beside a larger dial pad are narrower. */
+.al-deck[data-tall] .al-deck__scenes .al-pad__title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+/* Its number stays beside the name's first line. */
+.al-deck[data-tall] .al-deck__scenes .al-pad__top {
+  align-items: flex-start;
+}
+
+/* A scene pad of four cells and more: its name in a larger hand, its dots larger. */
+.al-deck[data-tall]:not([data-scene='3']) .al-deck__scenes .al-pad {
+  padding: 8px 10px 7px;
+  font-size: 13px;
+}
+
+.al-deck[data-tall]:not([data-scene='3']) .al-deck__scenes .al-pad__top {
+  line-height: 15px;
+}
+
+.al-deck[data-tall]:not([data-scene='3']) .al-deck__scenes .al-pad__n {
+  font-size: 10px;
+}
+
+/* More sounds than a row of dots holds have a second row: a taller pad has the room. */
+.al-deck[data-tall]:not([data-scene='3']) .al-deck__scenes .al-pad__dots {
+  flex: none;
+  flex-wrap: wrap;
+  gap: 2px 3px;
+  block-size: auto;
+  max-block-size: 18px;
+}
+
+.al-deck[data-tall]:not([data-scene='3']) .al-deck__scenes .al-pad__dots > i {
+  inline-size: 8px;
+  block-size: 8px;
+}
+
+.al-deck[data-tall]:not([data-scene='3']) .al-deck__scenes .al-pad__sub {
+  min-block-size: 12px;
+  font-size: 10px;
+  line-height: 12px;
+}
+
+/* The + after the scenes and after the cues is as large as the pads it stands among. */
+.al-deck[data-tall]:not([data-scene='3']) .al-deck__scenes .al-pad--empty,
+.al-deck[data-tall]:not([data-cue='2']) .al-deck__cues .al-pad--empty {
+  font-size: 18px;
+}
+
+/* A sound's cell of three cells: a larger dot, and its name in a larger hand. */
+.al-deck[data-tall]:not([data-sound='2']) .al-pad--row {
+  gap: 8px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.al-deck[data-tall]:not([data-sound='2']) .al-pad--row .al-pad__dot {
+  inline-size: 10px;
+  block-size: 10px;
+}
+
+.al-deck[data-tall]:not([data-sound='2']) .al-pad--row .al-pad__name {
+  line-height: 14px;
+}
+
+.al-deck[data-tall]:not([data-sound='2']) .al-pad--row .al-pad__sub {
+  font-size: 10px;
+  line-height: 12px;
+}
+
+/* A cue of three cells and more. */
+.al-deck[data-tall]:not([data-cue='2']) .al-deck__cues .al-pad:not(.al-pad--empty) {
+  padding: 8px 10px;
+  font-size: 12px;
+}
+
+.al-deck[data-tall]:not([data-cue='2']) .al-deck__cues .al-pad__name {
+  -webkit-line-clamp: 3;
+  line-height: 14px;
+}
+
+/* What waits for its line says so with twice the accent along its top, on a pad that has grown. */
+.al-deck[data-tall]:not([data-scene='3']) .al-deck__scenes .al-pad[data-next]:not(.al-cell--here),
+.al-deck[data-tall]:not([data-sound='2']) .al-pad--row[data-stand='coming'],
+.al-deck[data-tall]:not([data-sound='2']) .al-pad--row[data-stand='going'] {
+  box-shadow:
+    inset 0 6px 0 var(--lm-accent),
+    inset 0 -3px 0 var(--lm-shade-in);
+}
+
+/*
+  The pad for Energy and Tone is a square, as large as the block is tall where
+  the bar is wide enough for it, and the three knobs stand together beside it,
+  as tall as the pad, larger where there is room. Where the bar is not that
+  wide the knobs stand in a row under the pad, which leaves the larger square.
+*/
+.al-deck[data-tall] .al-deck__xy {
+  flex: none;
+  align-self: flex-start;
+  inline-size: var(--deck-xy);
+  block-size: var(--deck-xy);
+  /* Never taller than the block has, whatever the head above it takes. */
+  max-block-size: calc(100% - 16px);
+}
+
+.al-deck[data-tall] .al-deck__knobs {
+  flex: 0 0 var(--deck-knobs);
+  align-self: flex-start;
+  justify-content: center;
+  gap: var(--deck-knob-gap);
+  block-size: calc(var(--deck-xy) + 16px);
+  max-block-size: 100%;
+}
+
+.al-deck[data-tall][data-knobs='under'] .al-deck__dialrow {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.al-deck[data-tall][data-knobs='under'] .al-deck__xy {
+  max-block-size: calc(100% - 76px);
+  margin-block-end: 0;
+}
+
+.al-deck[data-tall][data-knobs='under'] .al-deck__knobs {
+  flex: 1 1 0;
+  flex-direction: row;
+  align-items: center;
+  align-self: stretch;
+  block-size: auto;
+  max-block-size: none;
+  padding-inline: 8px;
+}
+
+/* A larger square has a larger puck, and its two words stand a little further in. */
+.al-deck[data-tall] .al-deck__xy-x,
+.al-deck[data-tall] .al-deck__xy-y {
+  font-size: 10px;
+}
+
+.al-deck[data-tall] .al-deck__xy-x {
+  inset-block-end: 6px;
+  inset-inline-end: 8px;
+}
+
+.al-deck[data-tall] .al-deck__xy-y {
+  inset-block-start: 6px;
+  inset-inline-start: 8px;
+}
+
+.al-deck[data-tall] .al-deck__puck {
+  inline-size: 16px;
+  block-size: 16px;
+  margin: -8px 0 0 -8px;
 }
 
 /* The status bar's Perform cell while something is being performed: a dot of the accent before its word. */

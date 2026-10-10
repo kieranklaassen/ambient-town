@@ -86,7 +86,7 @@ describe('the bottom bar\'s view', () => {
     })
     // The mix: seven one-row lines of a strip around a fader eleven rows long.
     expect(DEFAULT_MIX_ROWS * WORKSTATION_CELL).toBe(360)
-    // The perform deck: a head row and a row of labels over eighteen rows for its pads.
+    // The perform deck: a head row, a row of labels, and eighteen rows for larger pads and more of them (`perform-size.ts`).
     expect(DEFAULT_PERFORM_ROWS * WORKSTATION_CELL).toBe(400)
   })
 
