@@ -33,6 +33,7 @@ export default function PlayToolsBar({
   onLatchChange,
   scaleOn,
   onScaleOnChange,
+  unlocked,
   scale,
   onScaleChange,
 }: PlayTools) {
@@ -67,9 +68,11 @@ export default function PlayToolsBar({
           data-testid="scale-toggle"
           {...infoProps(
             'Scale lock',
-            scaleOn
-              ? 'On: the keys, MIDI and a Push play only notes of the key and scale below. A key outside the scale plays its nearest note in it, and is dimmed on the keyboard. Off, every key plays its own note.'
-              : 'Snaps what the keys, MIDI and a Push play to the key and scale below: a key outside the scale plays its nearest note in it. The chords are in that key whether the lock is on or off.',
+            scaleOn && unlocked
+              ? 'On, and left alone by this instrument: its keys are drums, not notes, so every key plays its own. An instrument with notes plays only those of the key and scale below.'
+              : scaleOn
+                ? 'On: the keys, MIDI and a Push play only notes of the key and scale below. A key outside the scale plays its nearest note in it, and is dimmed on the keyboard. Off, every key plays its own note.'
+                : 'Snaps what the keys, MIDI and a Push play to the key and scale below: a key outside the scale plays its nearest note in it. The chords are in that key whether the lock is on or off.',
           )}
         >
           Scale

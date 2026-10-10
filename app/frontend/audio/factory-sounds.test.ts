@@ -318,6 +318,20 @@ describe('a factory sound that keeps time', () => {
     expect(sounds.keepsTime(unknown)).toBe(false)
   })
 
+  it('lays a stroke by its listed length, and any other sound by its loaded audio or not at all', async () => {
+    const { sounds } = await opened()
+    const { timed, plain } = pair(sounds)
+    // The listed length is the one at the tempo of the piece; the loaded audio may still be the tempo before's.
+    expect(sounds.laidDurationSec(timed.id, 4, 5)).toBe(5)
+    expect(sounds.laidDurationSec(timed.id, undefined, 5)).toBe(5)
+    expect(sounds.laidDurationSec(timed.id, 4, null)).toBe(4)
+    expect(sounds.laidDurationSec(timed.id, undefined, undefined)).toBeNull()
+    expect(sounds.laidDurationSec(sounds.variantSampleId(timed.sound, 7, { touch: 25 }), 4, 5)).toBe(5)
+    // A sound with no beat is laid by its audio once that is read: the length it is listed with is not handed on as its audio's.
+    expect(sounds.laidDurationSec(plain.id, 4, 5)).toBe(4)
+    expect(sounds.laidDurationSec(plain.id, undefined, 5)).toBeNull()
+  })
+
   it('of a pack is known to keep time once the packs have arrived, and not before', async () => {
     const { sounds, fake } = await opened()
     const { timed } = pair(sounds)

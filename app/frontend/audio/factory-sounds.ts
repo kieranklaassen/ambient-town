@@ -303,6 +303,22 @@ export function knownDurationSec(
   return keepsTime(sampleId) ? (listed ?? loadedSec) : (loadedSec ?? listed)
 }
 
+/**
+ * How long the audio of a sound is, for a stroke that is laid by it: the
+ * loaded audio's length, and nothing while it is not loaded. For a sound that
+ * keeps time it is the length the sound is listed with: its length at the
+ * tempo the piece has now, where the audio that is loaded may for a moment
+ * still be the tempo before's, and a stroke laid by that would keep it.
+ */
+export function laidDurationSec(
+  sampleId: number,
+  loadedSec: number | undefined,
+  listedSec: number | null | undefined,
+): number | null {
+  if (!keepsTime(sampleId)) return loadedSec ?? null
+  return listedSec ?? loadedSec ?? null
+}
+
 /** A factory sound as a sample, by its sample id; for a variant's id, the variant. */
 export function factorySample(sampleId: number): FactorySample | undefined {
   const sample = samplesById.get(sampleId)

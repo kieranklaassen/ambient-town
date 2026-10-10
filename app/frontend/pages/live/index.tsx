@@ -56,6 +56,8 @@ import {
   clampVaryAmounts,
   factorySample,
   isVariantSampleId,
+  keepsTime,
+  laidDurationSec,
   loadSoundPacks,
   variantOf,
   variantUrl,
@@ -4095,6 +4097,13 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     }
   }, [sampleDrag])
 
+  /** How long the audio of a sound is, for a stroke laid by it (`laidDurationSec`). */
+  function laidSec(soundId: number): number | null {
+    const loaded = shownInfo.get(soundId)?.durationSec
+    if (!keepsTime(soundId)) return loaded ?? null
+    return laidDurationSec(soundId, loaded, soundEntries.find((entry) => entry.id === soundId)?.durationSec)
+  }
+
   function handleDropSample(sample: SampleDragPayload, startSec: number, row: number) {
     if (remoteSounds && !remoteSounds.mayPaint(sample.sampleId)) {
       setSampleDrag(null)
@@ -4106,7 +4115,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       sample,
       { startSec, row, rows: sampleDrag?.sampleId === sample.sampleId ? sampleDrag.rows : brushRows },
       {
-        decodedSec: shownInfo.get(sample.sampleId)?.durationSec ?? null,
+        decodedSec: laidSec(sample.sampleId),
         knownSec: soundEntries.find((entry) => entry.id === sample.sampleId)?.durationSec ?? null,
       },
     )
@@ -4142,7 +4151,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       { sampleId: sample.id, name: sample.name, url: sample.url },
       arrangement.strokes,
       brushRows,
-      shownInfo.get(sample.id)?.durationSec ?? null,
+      laidSec(sample.id),
     )
     if (!region) {
       setLayNote(noRoomAcross(brushRows))
@@ -4340,7 +4349,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       throw: throwNumber,
       loopSec: loopLengthAt(bpm, bars),
       beatSec: beatSecAt(bpm),
-      decodedSec: (soundId) => shownInfo.get(soundId)?.durationSec ?? null,
+      decodedSec: laidSec,
     })
     sayOfHand(scatterLine(laid, again))
     if (laid.length === 0) {

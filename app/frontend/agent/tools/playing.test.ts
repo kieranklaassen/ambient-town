@@ -467,6 +467,13 @@ describe('set_play_tools', () => {
       const skipped = { on: true, skippedFor: 'a kit: its keys are drums' }
       expect((await call(host, 'note_on', { notes: [61] })).scaleLock).toMatchObject(skipped)
       expect((await call(host, 'note_off')).scaleLock).toMatchObject(skipped)
+      // And where the whole session is read, before audio has started too.
+      const quiet = createTestHost()
+      quiet.page.instrumentId = KIT_INSTRUMENTS[0]
+      await call(quiet, 'set_play_tools', { scaleLock: true })
+      expect((await call(quiet, 'get_state')).playing.scaleLock).toMatchObject(skipped)
+      quiet.page.instrumentId = 'grain-synth'
+      expect('skippedFor' in (await call(quiet, 'get_state')).playing.scaleLock).toBe(false)
     })
 
     it('plays every key of a kit as it is with the lock on: a drum on a key outside the scale can be played', async () => {
