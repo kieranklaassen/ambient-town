@@ -343,23 +343,29 @@ describe('chords asked for strokes of a piece', () => {
     }
   })
 
-  /** A sound that is offered five chords and not a sixth in reach: that one the library cannot put it on. */
-  const narrow = FACTORY_SAMPLES.find((each) => chordMoves(each.sound).length === 5)!
+  const REACH = [-3, -2, -1, 1, 2, 3]
+  /** A sound that is offered five chords, and a sixth in reach that the library cannot put it on. */
+  const narrow = FACTORY_SAMPLES.find(
+    (each) => chordMoves(each.sound).length === 5 && REACH.some((step) => !chordPlays({ sampleId: each.id, variant: undefined }, step)),
+  )!
   const [one, two, gone, also] = chordMoves(narrow.sound)
-  const never = [-3, -2, -1, 1, 2, 3].find((step) => !chordMoves(narrow.sound).includes(step)) as number
+  const never = REACH.find((step) => !chordPlays({ sampleId: narrow.id, variant: undefined }, step)) as number
   /** Vary as it is until somebody moves it, in per cent. */
   const VARY = { chords: 40, speed: 25, pattern: 50, touch: 50 }
-  /** The first variant of a sound of the bank whose seed drew a chord that passes `test`: the sample, the variant and the chord. */
-  function drawn(test: (sample: (typeof FACTORY_SAMPLES)[number], drew: number) => boolean) {
+  /**
+   * The first variant of a sound of the bank whose seed drew a chord that passes `test`: the sample, the variant
+   * and the chord. Null where no seed tried drew one.
+   */
+  function drawn(test: (sample: (typeof FACTORY_SAMPLES)[number], drew: number, variant: number) => boolean) {
     for (const sample of FACTORY_SAMPLES) {
       if (chordMoves(sample.sound).length < 3) continue
       for (let seed = 1; seed <= 120; seed += 1) {
         const variant = variantSampleId(sample.sound, seed, VARY)
         const drew = variantChanges(variant)?.chordSteps ?? 0
-        if (drew !== 0 && Math.abs(drew) <= 3 && test(sample, drew)) return { sample, variant, drew }
+        if (drew !== 0 && Math.abs(drew) <= 3 && test(sample, drew, variant)) return { sample, variant, drew }
       }
     }
-    throw new Error('no variant of the bank drew such a chord')
+    return null
   }
 
   it('leave a stroke on a chord its sound is no longer offered where the library still plays it, and change its other turns', () => {
@@ -425,7 +431,9 @@ describe('chords asked for strokes of a piece', () => {
   })
 
   it('keep the chord a variant drew that its sound is no longer offered, where saying it plays what the variant plays', () => {
-    const { sample, variant, drew } = drawn((each, step) => chordMoves(each.sound).includes(step))
+    const found = drawn((each, step) => chordMoves(each.sound).includes(step))
+    if (!found) throw new Error('no variant of the bank drew a chord its sound is offered')
+    const { sample, variant, drew } = found
     const laid = stroke({ variant }, sample)
     const next = chordMoves(sample.sound).find((step) => step !== drew) as number
     expect(ownChordStep(laid)).toBe(drew)
@@ -439,13 +447,19 @@ describe('chords asked for strokes of a piece', () => {
     expect(variantNotes(strokeAudioIds(given[0])[0])).toBe(variantNotes(variant))
   })
 
-  it('refuse the chord a variant drew where the library cannot put the sound there by name', () => {
+  it('refuse the chord a variant drew where the library cannot put the sound there by name', (context) => {
     // A seed's draw is tried on the notes as Speed and Pattern left them, a chord said on the notes as written:
     // some seeds land where the written notes cannot stand, and saying that chord would play the sound's own.
-    const { sample, variant, drew } = drawn((each, step) => !chordMoves(each.sound).includes(step))
+    // Chosen by what plays, not by what is offered: the library may offer a sound fewer chords than it plays.
+    const found = drawn((each, step, of) => !chordPlays({ sampleId: each.id, variant: of }, step))
+    // A library whose every drawn chord can also be said has no such variant: then there is nothing to refuse,
+    // and the test says it was skipped rather than pass on nothing.
+    if (!found) return context.skip()
+    const { sample, variant, drew } = found
     const laid = stroke({ variant }, sample)
-    const next = chordMoves(sample.sound)[0]
+    const next = chordMoves(sample.sound).find((step) => step !== drew) as number
     expect(ownChordStep(laid)).toBe(drew)
+    expect(chordChoices(sample.id)).not.toContain(drew)
     expect(chordPlays(laid, drew)).toBe(false)
     const { given, refused } = strokesGivenChords([laid], [{ id: laid.id, chords: { steps: [drew, next], every: 4 } }], 0)
     expect(given).toEqual([])

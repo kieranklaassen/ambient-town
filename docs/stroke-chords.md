@@ -37,8 +37,11 @@ The model is `pages/live/stroke-chords.ts`; the engine's part is
   may move to another of its turns, and once none of its turns is on it the
   stroke is not given it again. A stroke that is not on it is refused it.
   Where the library cannot put the sound on the chord, said it would be the
-  sound's own chord under another name, so such a chord is never kept: the
-  ask is refused with the chords the sound can take.
+  sound's own chord under another name. A stroke that came on such a chord
+  (a piece written by hand, the chord some seeds draw for a variant) stays
+  on it, and its turn names it, until that turn is put on a chord the sound
+  is offered; an ask that would leave it there beside other changes is
+  refused with the chords the sound can take.
 - **Its name** is the chord the library says the sound is written on
   (`soundDegree`), moved that many steps, in the key the piece plays it in:
   "Am", "F", "G" (`chordNameOf`).
