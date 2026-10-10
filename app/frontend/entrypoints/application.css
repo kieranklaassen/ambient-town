@@ -2717,6 +2717,40 @@
     color: var(--lm-bg);
   }
 
+  /* Where the effects stand upright the end of the chain is an empty place on the board, as wide as seven cells: a large plus in a dashed frame, and the words under it. */
+  .al-chain[data-upright] .al-add {
+    flex-basis: 140px;
+    inline-size: 140px;
+    padding: 8px;
+    border-inline-end: 0;
+    background: transparent;
+  }
+
+  .al-chain[data-upright] .al-add__cell {
+    flex: 1 1 auto;
+    flex-direction: column-reverse;
+    justify-content: center;
+    gap: 12px;
+    border: 1px dashed var(--lm-muted);
+    font-size: var(--lm-font-size);
+  }
+
+  .al-chain[data-upright] .al-add__cell:hover:not(:disabled) {
+    border-color: var(--lm-text);
+  }
+
+  .al-chain[data-upright] .al-add__cell > svg {
+    inline-size: 28px;
+    block-size: 28px;
+    stroke-width: 0.5;
+  }
+
+  .al-chain[data-upright] .al-add[data-open] .al-add__cell,
+  .al-chain[data-upright] .al-add[data-receiving] .al-add__cell {
+    border-style: solid;
+    border-color: var(--lm-accent);
+  }
+
   /* The swap and save cells among an effect's tools; what they look like while open is said beside the plate's tools, outside the layers. */
   .workstation-shell .lm-plate__tools :is(.al-swap, .al-save) {
     display: inline-flex;
