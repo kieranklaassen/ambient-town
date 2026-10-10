@@ -202,9 +202,9 @@ export type StripView = (typeof STRIP_VIEWS)[number]
 export type BarView = Exclude<StripView, 'perform'>
 
 export const DEFAULT_STRIP_VIEW: BarView = 'mix'
-/** Seven one-row lines of a mixer strip around a fader six rows long. */
+/** Eighteen rows: the seven one-row lines of a mixer strip around a fader eleven rows long. */
 export const DEFAULT_MIX_ROWS = 18
-/** A head row, a row of labels, and two rows of scene pads three cells tall, with two to spare. */
+/** Twenty rows: a head row and a row of labels over room for six rows of scene pads three cells tall. */
 export const DEFAULT_PERFORM_ROWS = 20
 /** The bar's height in rows for each view, until its divider is dragged. */
 export const DEFAULT_VIEW_ROWS: Readonly<Record<StripView, number>> = {

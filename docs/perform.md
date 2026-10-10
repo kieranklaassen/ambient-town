@@ -146,11 +146,11 @@ side. They are not a stop for the Tab key (a key reaches every cell of the
 row by itself) and the agent has no tool for them: it reads and sets a scene
 without a screen.
 
-On a phone the open bar is eleven rows (220px, 235px at the 125% a phone
-opens at). The deck's first row takes 40px of that and stays put; the 180 to
-190px under it show the scenes and about two rows of the sounds, and the
-rest (the dials, the cues, how moves land: 660px in all, about 1000px in
-Edit) is a drag away.
+On a phone the open bar asks for twenty-one rows (420px: the deck's twenty
+and the row of the bar's side) and has as many of them as leave the field
+its six. The deck's first row takes 40px of that and stays put; what does
+not fit under it (the scenes, the sounds, the dials, the cues, how moves
+land: 660px in all, about 1000px in Edit) is a drag away.
 
 ## In focus mode: the perform bar
 
