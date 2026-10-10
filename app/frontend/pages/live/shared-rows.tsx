@@ -68,7 +68,7 @@ export default function SharedRows({ sessions, run }: SharedRowsProps) {
 
   return (
     <div data-testid="shared-sessions">
-      <p className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim">Shared with you</p>
+      <p className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim">Shared with you</p>
       {copied && <PanelNote testId="shared-session-copied">{copiedNote(copied)}</PanelNote>}
       <ul className="max-h-[200px] overflow-y-auto bg-al-sunken">
         {shared.map((row) => {
