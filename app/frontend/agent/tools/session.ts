@@ -7,6 +7,7 @@ import { chordNames } from '@/audio/chords'
 import { currentPickKey } from '@/audio/device-ids'
 import { linkSenderLabel, parseLinkInputId } from '@/audio/link-receive'
 import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
+import { unknownLine, unknownPartChannel, unknownPartName, unknownParts } from '@/audio/unknown-devices'
 import { maxExportPasses } from '@/audio/passes'
 import { performanceNotes, shownMemoryBytes, type PerformanceReading } from '@/audio/performance'
 import { PLUGIN_SPACE, START_SPACES, keyName } from '@/audio/piece-start'
@@ -290,6 +291,12 @@ export function describeState(host: AgentHost) {
   }
   hints.push(...stationHints(host, remote))
   if (state.unplayable) hints.push(state.unplayable)
+  // What the piece holds that this build does not have: kept as it came, silent or passed through here.
+  const unknown = engine ? unknownParts(host.arrangement.document.score, engine.engine.devices) : []
+  const unknownHint = unknownLine(unknown)
+  if (unknownHint) {
+    hints.push(`${unknownHint} An instrument among them plays nothing here and an effect passes its sound through; saving keeps them, and a build that has them plays them again. Do not replace them unless asked.`)
+  }
   if (!host.libraryServer) {
     hints.push(
       'This is the static build: there is no server, so the uploaded library is empty and nothing can be uploaded. Factory and made sounds, presets and chains all work.',
@@ -436,6 +443,8 @@ export function describeState(host: AgentHost) {
         name: instrument?.name ?? state.instrumentId,
         loading: state.instrumentLoadingId,
         error: state.instrumentError,
+        // An instrument this build does not have, kept in the piece: the keys play nothing here.
+        ...(instrument?.unavailable ? { unavailable: true } : {}),
       },
       effects: engine
         ? {
@@ -533,6 +542,20 @@ export function describeState(host: AgentHost) {
     // Only where the site has a Mac app to download: the page it is downloaded from. Getting it is the person's.
     ...(state.desktopApp ? { desktopApp: { url: absoluteUrl(state.desktopApp.url) } } : {}),
     server: host.server,
+    // What the piece holds that this build does not have, each where it is; left out for a piece this build has all of.
+    ...(unknown.length > 0
+      ? {
+          notInThisBuild: unknown.map((part) => ({
+            what: part.kind,
+            says: unknownPartName(part),
+            deviceId: part.deviceId,
+            // The channel get_channel reads it on.
+            ...unknownPartChannel(part),
+            ...(part.kind === 'preset' ? { preset: part.preset } : {}),
+            ...(part.kind === 'settings' ? { params: part.params } : {}),
+          })),
+        }
+      : {}),
     hints,
   }
   return remote ? onRemote(whole, host, remote) : whole
@@ -582,7 +605,7 @@ export const sessionTools: AgentTool[] = [
     name: 'get_state',
     title: 'Read the session',
     description:
-      'The whole session at a glance: whether audio runs, the transport, when the piece comes round and where each sound\'s lane is (realign), how much is on the timeline and how many proposed strokes wait on it, the tool and brush with its size and Vary, the instrument and effects, scale lock and chords, the live input, what an export is set to and what the last one wrote, what has been made, how many scenes and cues there are to perform the piece with and whether it is being performed (perform; get_perform has the rest), the layout, which station of the account this is and where what is done on it is heard (station; get_stations has the rest), whose piece is on the field where it is someone else\'s, shared with the account (session.whose), who saved it since (session.newerInAccount.savedBy) and that a share of it ended (session.ended), and, where the site has a Mac app to download, the page it is downloaded from (desktopApp: tell the person the address; downloading and installing are theirs). Call it first, and again whenever you are unsure what the person sees. Lists are elsewhere: list_strokes, list_sounds, list_patches, get_mix, get_channel.',
+      'The whole session at a glance: whether audio runs, the transport, when the piece comes round and where each sound\'s lane is (realign), how much is on the timeline and how many proposed strokes wait on it, the tool and brush with its size and Vary, the instrument and effects, scale lock and chords, the live input, what an export is set to and what the last one wrote, what has been made, how many scenes and cues there are to perform the piece with and whether it is being performed (perform; get_perform has the rest), the layout, which station of the account this is and where what is done on it is heard (station; get_stations has the rest), whose piece is on the field where it is someone else\'s, shared with the account (session.whose), who saved it since (session.newerInAccount.savedBy) and that a share of it ended (session.ended), what the piece holds that this build does not have (notInThisBuild: an instrument, effect, preset or setting a newer build saved, kept in the piece as it came), and, where the site has a Mac app to download, the page it is downloaded from (desktopApp: tell the person the address; downloading and installing are theirs). Call it first, and again whenever you are unsure what the person sees. Lists are elsewhere: list_strokes, list_sounds, list_patches, get_mix, get_channel.',
     area: 'session',
     input: NO_ARGUMENTS,
     readOnly: true,

@@ -23,6 +23,7 @@ import {
   DEFAULT_MASTER_GAIN,
   EARLIER_MASTER_LIMITER_PARAMS,
   INPUT_TRACK,
+  KEPT_META,
   LIMITER_AUTO_GAIN,
   LOOP_LENGTH_SEC,
   MASTER_LIMITER,
@@ -42,12 +43,15 @@ import {
   instrumentOf,
   isArrangementScore,
   isRenderable,
+  keptParamsOf,
   masterLimiterOf,
   repairOps,
+  restoreOps,
   soundMeta,
   soundOps,
   upgradeOps,
 } from './arrangement-score'
+import { standInForUnknown } from './unknown-devices'
 
 /** An instrument as the engine's registry lists one; nothing here makes it. */
 function instrument(id: string): DeviceDescriptor {
@@ -444,31 +448,105 @@ describe('arrangement score', () => {
     expect(document.score.sources).toEqual([{ id: '-2', meta: { local: true, name: 'Rain on the roof.m4a' } }])
   })
 
-  it('repairs what the registry no longer has, and leaves a sound document alone', () => {
+  it('moves a setting the device has no parameter for off the device and keeps it with the piece, and leaves a sound document alone', () => {
     const document = withSound(7)
     expect(repairOps(document.score, devices)).toEqual([])
     expect(isRenderable(document.score, devices)).toBe(true)
 
     document.apply({
       type: 'device.add',
-      owner: 'brush-7',
-      device: { id: 'gone', deviceId: 'no-such-device', params: {}, bypass: false },
-    })
-    document.apply({
-      type: 'device.add',
       owner: 'master',
-      device: { id: 'trim', deviceId: 'utility', preset: 'No Such Preset', params: { pan: 0.5, old: 1 }, bypass: false },
+      device: { id: 'trim', deviceId: 'utility', params: { pan: 0.5, later: 3, alsoLater: 1 }, bypass: false },
     })
     expect(isRenderable(document.score, devices)).toBe(false)
     for (const op of repairOps(document.score, devices)) document.apply(op)
     expect(isRenderable(document.score, devices)).toBe(true)
-    expect(findTrack(document.score, 'brush-7')?.strip.inserts.map((device) => device.id)).toEqual([
-      'brush-7-trim',
-    ])
     expect(document.score.master.inserts).toEqual([
       LIMITER,
       { id: 'trim', deviceId: 'utility', params: { pan: 0.5 }, bypass: false },
     ])
+    // Off the device, and in what a save writes.
+    expect(document.score.meta?.[KEPT_META]).toEqual({
+      params: { trim: { deviceId: 'utility', params: { later: 3, alsoLater: 1 } } },
+    })
+    expect(keptParamsOf(parseScore(serializeScore(document.score)))).toEqual({
+      trim: { deviceId: 'utility', params: { later: 3, alsoLater: 1 } },
+    })
+    // Asked again, and by a build that has no more than this one: nothing.
+    expect(repairOps(document.score, devices)).toEqual([])
+    expect(restoreOps(document.score, devices)).toEqual([])
+  })
+
+  it('gives a kept setting back to the device in a build that has the parameter, within its range', () => {
+    const document = withSound(7)
+    document.apply({
+      type: 'device.add',
+      owner: 'master',
+      device: { id: 'trim', deviceId: 'utility', params: { pan: 0.5, later: 3, alsoLater: 1 }, bypass: false },
+    })
+    for (const op of repairOps(document.score, devices)) document.apply(op)
+
+    // The later build: its utility has one of the two.
+    const utility = devices.describe('utility')
+    const later = new DeviceRegistry([
+      ...devices.list().filter((device) => device.id !== 'utility'),
+      { ...utility, params: { ...utility.params, later: { id: 900, name: 'Later', min: 0, max: 2, default: 1, taper: 'linear', unit: '' } } },
+    ])
+    for (const op of restoreOps(document.score, later)) document.apply(op)
+    expect(document.score.master.inserts[1]).toEqual({
+      id: 'trim',
+      deviceId: 'utility',
+      // A value from when the knob reached further stops where its range does now.
+      params: { pan: 0.5, later: 2 },
+      bypass: false,
+    })
+    expect(keptParamsOf(document.score)).toEqual({ trim: { deviceId: 'utility', params: { alsoLater: 1 } } })
+    expect(isRenderable(document.score, later)).toBe(true)
+    expect(restoreOps(document.score, later)).toEqual([])
+  })
+
+  it('leaves a kept setting where the device was given a value since, and lets go of one whose device has left', () => {
+    const document = withSound(7)
+    const add = (id: string, deviceId: string) =>
+      document.apply({ type: 'device.add', owner: 'master', device: { id, deviceId, params: { later: 3 }, bypass: false } })
+    add('trim', 'utility')
+    add('trim-2', 'utility')
+    for (const op of repairOps(document.score, devices)) document.apply(op)
+    expect(Object.keys(keptParamsOf(document.score))).toEqual(['trim', 'trim-2'])
+
+    const utility = devices.describe('utility')
+    const later = new DeviceRegistry([
+      ...devices.list().filter((device) => device.id !== 'utility'),
+      { ...utility, params: { ...utility.params, later: { id: 900, name: 'Later', min: 0, max: 4, default: 1, taper: 'linear', unit: '' } } },
+    ])
+    // Turned in a build that has the knob, with the kept value still beside it: the turn stands.
+    document.apply({ type: 'device.setParam', device: 'trim', param: 'later', value: 0.25 })
+    document.apply({ type: 'device.remove', id: 'trim-2' })
+    for (const op of restoreOps(document.score, later)) document.apply(op)
+    expect(document.score.master.inserts[1].params).toEqual({ later: 0.25 })
+    expect(document.score.meta?.[KEPT_META]).toBeUndefined()
+  })
+
+  it('takes nothing out of a piece for a device or a preset the registry lacks: those are stood in for, not mended', () => {
+    const document = withSound(7)
+    document.apply({
+      type: 'device.add',
+      owner: 'brush-7',
+      device: { id: 'gone', deviceId: 'no-such-device', params: { amount: 1 }, bypass: false },
+    })
+    document.apply({
+      type: 'device.add',
+      owner: 'master',
+      device: { id: 'trim', deviceId: 'utility', preset: 'No Such Preset', params: { pan: 0.5 }, bypass: false },
+    })
+    expect(repairOps(document.score, devices)).toEqual([])
+    // Without a stand-in the piece is one this build cannot render, and is set aside whole.
+    expect(isRenderable(document.score, devices)).toBe(false)
+
+    const withStandIns = new DeviceRegistry(devices.list())
+    standInForUnknown(document.score, withStandIns)
+    expect(repairOps(document.score, withStandIns)).toEqual([])
+    expect(isRenderable(document.score, withStandIns)).toBe(true)
   })
 
   it('leaves alone a device saved under the name its preset had before it was renamed', () => {
@@ -498,38 +576,40 @@ describe('arrangement score', () => {
     expect(document.score.master.inserts).toContainEqual(saved)
   })
 
-  it('takes the limiter out for a build that has none, and plays the rest', () => {
+  it('keeps the limiter in a piece for a build that has none, as a stand-in, and plays the rest', () => {
     const without = new DeviceRegistry([...libraryDevices.list(), instrument(BUILT_IN_INSTRUMENT)])
     const document = withSound(7)
     expect(isRenderable(document.score, without)).toBe(false)
-    for (const op of repairOps(document.score, without)) document.apply(op)
-    expect(document.score.master.inserts).toEqual([])
+    standInForUnknown(document.score, without)
+    expect(repairOps(document.score, without)).toEqual([])
+    expect(document.score.master.inserts).toEqual([LIMITER])
     expect(isRenderable(document.score, without)).toBe(true)
+    expect(without.describe(MASTER_LIMITER)).toMatchObject({ unavailable: true, name: 'Ambient Limiter (not in this build)' })
   })
 
-  it('puts the sine core back under the keys when the instrument is one this build lacks', () => {
+  it('keeps an instrument this build lacks under the keys, as a stand-in, with its settings and its effects', () => {
+    const registry = new DeviceRegistry(devices.list())
     const document = withSound(7)
     const playing = instrumentOf(document.score)!
-    document.apply({
-      type: 'device.replace',
-      id: playing.id,
-      device: { id: 'gone-1', deviceId: 'no-such-instrument', params: { tone: 0.4 }, bypass: false },
-    })
+    const later = { id: 'later-1', deviceId: 'no-such-instrument', preset: 'Its own', params: { tone: 0.4 }, bypass: false }
+    document.apply({ type: 'device.replace', id: playing.id, device: later })
     document.apply({
       type: 'device.add',
       owner: SYNTH_TRACK,
       device: { id: 'trim', deviceId: 'utility', params: { pan: 0.5 }, bypass: false },
     })
-    expect(isRenderable(document.score, devices)).toBe(false)
+    expect(isRenderable(document.score, registry)).toBe(false)
 
-    for (const op of repairOps(document.score, devices)) document.apply(op)
-    expect(isRenderable(document.score, devices)).toBe(true)
-    expect(instrumentOf(document.score)).toMatchObject({ deviceId: BUILT_IN_INSTRUMENT, params: {} })
-    // The track's own effects are another matter: they stay.
-    expect(findTrack(document.score, SYNTH_TRACK)?.strip.inserts.map((device) => device.id)).toEqual([
-      'trim',
-    ])
-    expect(repairOps(document.score, devices)).toEqual([])
+    standInForUnknown(document.score, registry)
+    expect(repairOps(document.score, registry)).toEqual([])
+    expect(isRenderable(document.score, registry)).toBe(true)
+    expect(instrumentOf(document.score)).toEqual(later)
+    expect(findTrack(document.score, SYNTH_TRACK)?.strip.inserts.map((device) => device.id)).toEqual(['trim'])
+    expect(registry.describe('no-such-instrument')).toMatchObject({
+      name: 'No Such Instrument (not in this build)',
+      category: 'instrument',
+      unavailable: true,
+    })
   })
 
   it('keeps every setting of a device whose parameters are only known once it is loaded', () => {

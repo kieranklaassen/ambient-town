@@ -67,6 +67,7 @@ import { mergeOps, splitOps } from '@/pages/live/channel-merge'
 import {
   DEFAULT_MASTER_GAIN,
   INPUT_TRACK,
+  KEPT_META,
   MASTER_LIMITER,
   SYNTH_TRACK,
   brushLaneId,
@@ -1311,31 +1312,44 @@ describe('LiveEngine follows the arrangement', () => {
     expect(live.clips.members).toEqual([brush?.track.strip])
   })
 
-  it('drops an effect this build no longer has and plays the rest', async () => {
+  it('keeps an effect this build does not have in its chain as a stand-in, and a setting it lacks beside its device', async () => {
     const saved = new ScoreDocument(createArrangementScore())
     for (const op of soundOps(saved.score, { sampleId: 7, name: 'Rain' })) saved.apply(op)
     saved.apply({ type: 'clip.add', track: 'brush-7', clip: clip('a', 7, 4) })
     saved.apply({
       type: 'device.add',
       owner: 'brush-7',
-      device: { id: 'gone-1', deviceId: 'a-device-that-left', params: { amount: 1 }, bypass: false },
+      device: { id: 'later-1', deviceId: 'a-device-of-a-later-build', params: { amount: 1 }, bypass: false },
     })
     saved.apply({
       type: 'device.add',
       owner: 'master',
-      device: { id: 'trim-1', deviceId: 'utility', params: { gainDb: -3, vanished: 2 }, bypass: false },
+      device: { id: 'trim-1', deviceId: 'utility', params: { gainDb: -3, later: 2 }, bypass: false },
     })
 
     const { live } = await build(undefined, saved)
     expect(live.unplayable).toBeNull()
     const track = findTrack(live.document.score, 'brush-7')!
-    expect(track.strip.inserts.map((device) => device.deviceId)).toEqual(['utility'])
+    expect(track.strip.inserts.map((device) => [device.deviceId, device.params])).toEqual([
+      ['utility', {}],
+      ['a-device-of-a-later-build', { amount: 1 }],
+    ])
+    // On the graph it is a wire that holds its settings: the sound of the track passes through it.
+    const [, standIn] = live.brushTrack(7)?.track.strip.inserts ?? []
+    expect(standIn?.id).toBe('a-device-of-a-later-build')
+    expect(standIn?.getParam('amount')).toBe(1)
+    expect(standIn?.output).toBe(standIn?.input)
+    expect(live.engine.devices.describe('a-device-of-a-later-build')).toMatchObject({ unavailable: true })
+    // The setting the utility of this build has no parameter for is off the device, and kept with the piece.
     expect(live.document.score.master.inserts.map((device) => [device.id, device.params])).toEqual([
       ['ambient-limiter-1', { ceiling: -0.3, gain: 0, release: 1.5, ride: 1, autoGain: 12 }],
       ['trim-1', { gainDb: -3 }],
     ])
+    expect(live.document.score.meta?.[KEPT_META]).toEqual({
+      params: { 'trim-1': { deviceId: 'utility', params: { later: 2 } } },
+    })
     expect(live.brushTrack(7)?.track.clips.all()).toHaveLength(1)
-    // The repair is not something to undo.
+    // None of it is something to undo.
     expect(live.document.canUndo).toBe(saved.canUndo)
   })
 
@@ -1417,7 +1431,8 @@ describe('LiveEngine follows the arrangement', () => {
 
     const playable = live.playable(old)!
     expect(playable.tracks.map((track) => track.id)).toEqual([SYNTH_TRACK, INPUT_TRACK])
-    expect(playable.master.inserts.map((device) => device.id)).toEqual(['ambient-limiter-1'])
+    // The device this build lacks stays where it was saved: it is stood in for, not taken out.
+    expect(playable.master.inserts.map((device) => device.id)).toEqual(['ambient-limiter-1', 'gone-1'])
     // What was handed in is left as it was.
     expect(old.tracks).toEqual([])
 
@@ -1448,7 +1463,8 @@ describe('LiveEngine follows the arrangement', () => {
     written.apply({
       type: 'device.add',
       owner: 'master',
-      device: { id: 'gone-1', deviceId: 'a-device-that-left', params: { amount: 1 }, bypass: false },
+      // An id of its own: the registry is the one every engine of this file shares, and a device stood in for once stays stood in for.
+      device: { id: 'gone-1', deviceId: 'a-device-that-left-meanwhile', params: { amount: 1 }, bypass: false },
     })
     const old = parseScore(written.serialize())
     old.tracks = []
@@ -1456,9 +1472,9 @@ describe('LiveEngine follows the arrangement', () => {
     const { live, said } = await buildAsAnotherPieceArrives(new ScoreDocument(createArrangementScore()), old)
     expect(live.unplayable).toBeNull()
     expect(live.document.score.tracks.map((track) => track.id)).toEqual([SYNTH_TRACK, INPUT_TRACK])
-    expect(live.document.score.master.inserts.map((device) => device.id)).toEqual(['ambient-limiter-1'])
-    // And it is on the graph: the master has its limiter after the three the engine pins there.
-    expect(live.engine.master.inserts).toHaveLength(MASTER_PINNED_INSERTS + 1)
+    expect(live.document.score.master.inserts.map((device) => device.id)).toEqual(['ambient-limiter-1', 'gone-1'])
+    // And it is on the graph: the master has its limiter and the stand-in after the three the engine pins there.
+    expect(live.engine.master.inserts).toHaveLength(MASTER_PINNED_INSERTS + 2)
     // As it came it could not be made, which was said once, before it was brought up.
     expect(said).toBe(1)
     await live.close()
@@ -1557,17 +1573,32 @@ describe('LiveEngine follows the arrangement', () => {
     await live.close()
   })
 
-  it('puts the sine core under the keys when the saved instrument is one this build lacks', async () => {
+  it('keeps an instrument this build lacks under the keys, silent, with its settings and its preset\'s name', async () => {
     const saved = new ScoreDocument(createArrangementScore())
     saved.apply({
       type: 'device.replace',
       id: instrumentOf(saved.score)!.id,
-      device: { id: 'left-1', deviceId: 'an-instrument-that-left', params: { tone: 1 }, bypass: false },
+      device: { id: 'later-1', deviceId: 'an-instrument-of-a-later-build', preset: 'Its own', params: { tone: 1 }, bypass: false },
     })
+    const before = saved.serialize()
+
     const { live } = await build(undefined, saved)
     expect(live.unplayable).toBeNull()
-    expect(live.instrumentId).toBe(BUILT_IN_INSTRUMENT)
-    expect(instrumentOf(live.document.score)).toMatchObject({ deviceId: BUILT_IN_INSTRUMENT, params: {} })
+    // The piece is as it was saved, and the instrument it names is under the keys as a stand-in.
+    expect(live.document.serialize()).toBe(before)
+    expect(live.instrumentId).toBe('an-instrument-of-a-later-build')
+    const standIn = live.synth.device
+    expect(standIn.id).toBe('an-instrument-of-a-later-build')
+    expect(standIn.getParam('tone')).toBe(1)
+    expect((standIn as { notice?: string }).notice).toBe(
+      'This build does not have this instrument. It plays nothing and its settings are kept.',
+    )
+    expect(() => {
+      live.noteOn(60, 261.6)
+      live.noteOff(60)
+    }).not.toThrow()
+    // It cannot be had twice either: a call is answered by a voice that sounds, not by a second stand-in.
+    expect((await live.callVoice()).id).not.toBe('an-instrument-of-a-later-build')
     await live.close()
   })
 

@@ -37,6 +37,7 @@ import { usePassingLine } from './use-passing-line'
 import type { AgentHost, AgentLinkState, AgentPageState, SoundEntry } from '@/agent/host'
 import { findRoute, keymapRoute } from '@/agent/station-routes'
 import { isArrangementScore, soundStripOwner } from '@/audio/arrangement-score'
+import { UNKNOWN_INFO, unknownLine, unknownParts } from '@/audio/unknown-devices'
 import { clampFadeSec } from '@/audio/bounce'
 import { clampFadeInSec } from '@/audio/fade-in'
 import { newPieceScore } from '@/audio/piece-start'
@@ -4827,6 +4828,14 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
 
   // The ref does not re-render; `started` flips once the engine exists.
   const live = started ? engineRef.current : null
+  // What the piece holds that this build does not have (an instrument, an effect, a preset or a setting of a
+  // later build): kept as it came, and said for as long as it is there. Read again each time the graph has
+  // caught up with the piece.
+  const unknownNote = useMemo(
+    () => (live ? unknownLine(unknownParts(arrangement.document.score, live.engine.devices)) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [live, arrangement, rendered],
+  )
 
   // The agent ---------------------------------------------------------------------
   //
@@ -5696,6 +5705,17 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           )}
         >
           {unplayableNote}
+        </p>
+      )}
+      {unknownNote && (
+        <p
+          className="truncate px-1.5 text-[10px] text-al-muted"
+          title={unknownNote}
+          role="status"
+          data-testid="unknown-note"
+          {...infoProps('Not in this build', UNKNOWN_INFO)}
+        >
+          {unknownNote}
         </p>
       )}
       {outsideAgent.note && (

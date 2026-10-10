@@ -125,6 +125,7 @@ import {
   soundOps,
 } from './arrangement-score'
 import { REVERB_PARAMS } from './live-controls'
+import { isUnknownDevice, nameFromId } from './unknown-devices'
 import { VIBE_META, type VibeSetting } from './vibes'
 import {
   BRUSH_PINNED_INSERTS,
@@ -881,9 +882,10 @@ function brushOf(offline: LiveEngine, sampleId: number): BrushTrack {
 
 /**
  * Whether the captured instrument can be made again for the file. One the
- * registry no longer has, or a hosted plug-in that is not available, stops
- * the export before anything is built: the offline arrangement would mend
- * itself around it and render without a word.
+ * registry does not have, a hosted plug-in that is not available, or one of
+ * a later build that this one only keeps (`unknown-devices.ts`), stops the
+ * export before anything is built: the file would be without its notes, and
+ * nothing would say so.
  */
 function checkInstrument(registry: DeviceRegistry, state: InstrumentState): void {
   const descriptor = registry.get(state.id)
@@ -891,7 +893,9 @@ function checkInstrument(registry: DeviceRegistry, state: InstrumentState): void
   throw new Error(
     isNativeDeviceId(state.id)
       ? `The export stopped: the plug-in instrument ${descriptor?.name ?? nativePluginName(state.id)} is not available.`
-      : `The instrument "${state.id}" cannot be rendered to a file.`,
+      : isUnknownDevice(descriptor)
+        ? `The export stopped: this build does not have the instrument ${nameFromId(state.id)}, so the notes it plays would be missing from the file.`
+        : `The instrument "${state.id}" cannot be rendered to a file.`,
   )
 }
 

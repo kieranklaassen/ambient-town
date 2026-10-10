@@ -144,6 +144,7 @@ import {
   isArrangementScore,
   isRenderable,
   repairOps,
+  restoreOps,
   soundStrip,
   upgradeOps,
 } from './arrangement-score'
@@ -197,6 +198,7 @@ import { ReelPlayer, type ReelPlayerOptions } from './reel-player'
 import { TakeRecorder, type TakeRecorderOptions } from './take-recorder'
 import { BEAT_SEC } from './tempo'
 import { ToneStage } from './tone-stage'
+import { standInForUnknown } from './unknown-devices'
 import { VibeStage } from './vibe-stage'
 import {
   MEDIUM_DEVICE,
@@ -2331,7 +2333,8 @@ export class LiveEngine {
       const before = this.callVoiceValue
       void before?.voice.then((voice) => voice?.dispose())
       const voice = (async (): Promise<NoteDevice | null> => {
-        if (id === BUILT_IN_INSTRUMENT || this.engine.devices.describe(id).kind === 'native') return null
+        const descriptor = id === BUILT_IN_INSTRUMENT ? null : this.engine.devices.describe(id)
+        if (!descriptor || descriptor.kind === 'native' || descriptor.unavailable) return null
         try {
           const device = await this.engine.devices.create(id, this.context, { params: { ...playing?.params } })
           if (!isNoteDevice(device)) {
@@ -3071,9 +3074,10 @@ export class LiveEngine {
 /**
  * Leaves `document` in a state the engine can render. An arrangement saved
  * without an instrument track or before the master had its limiter is given
- * them, and effects this build no longer has are taken out; a document that
- * still cannot be rendered, or that this app did not write, is replaced by an
- * empty arrangement and returned as text so the caller can keep it.
+ * them, and whatever it names that this build does not have is stood in for
+ * and stays in it; a document that still cannot be rendered, or that this app
+ * did not write, is replaced by an empty arrangement and returned as text so
+ * the caller can keep it.
  */
 function makePlayable(document: ScoreDocument, engine: Engine): string | null {
   if (bringUpToDate(document, engine.devices)) return null
@@ -3083,13 +3087,20 @@ function makePlayable(document: ScoreDocument, engine: Engine): string | null {
 }
 
 /**
- * Brings an arrangement written by an earlier build up to this one, in
- * place. False when it still cannot be rendered, or this app did not write it.
+ * Brings an arrangement written by another build up to this one, in place.
+ * One from an earlier build is given what a new one starts with. One from a
+ * later build keeps what this one does not have: its devices and presets as
+ * stand-ins in the registry (`standInForUnknown`), and the settings this
+ * build's devices have no parameter for beside them (`repairOps`), which a
+ * build that has the parameter takes back (`restoreOps`). None of it is an
+ * undo step. False when it still cannot be rendered, or this app did not
+ * write it.
  */
 function bringUpToDate(document: ScoreDocument, devices: DeviceRegistry): boolean {
   if (!isArrangementScore(document.score)) return false
+  standInForUnknown(document.score, devices)
   // Saved by an earlier build: it gets what a new one starts with (the instrument track, the master's limiter).
-  const upgrades = upgradeOps(document.score)
+  const upgrades = [...upgradeOps(document.score), ...restoreOps(document.score, devices)]
   if (upgrades.length > 0) {
     document.apply(
       { type: 'batch', ops: upgrades, label: 'Bring up to this build' },
@@ -3099,7 +3110,7 @@ function bringUpToDate(document: ScoreDocument, devices: DeviceRegistry): boolea
   const repairs = repairOps(document.score, devices)
   if (repairs.length > 0) {
     document.apply(
-      { type: 'batch', ops: repairs, label: 'Drop effects this build lacks' },
+      { type: 'batch', ops: repairs, label: 'Keep settings this build lacks' },
       { history: false },
     )
   }
