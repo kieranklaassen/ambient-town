@@ -53,6 +53,7 @@ import {
   activeSoundOf,
   allPatches,
   describeDevice,
+  describePickable,
   findDeviceDescriptor,
   findPatch,
   findSound,
@@ -105,7 +106,7 @@ function pluginKnobs(host: AgentHost, patch: Pick<Patch, 'instrument' | 'effects
 
 /** The patch, checked, with a device named by an id it had before it was renamed under the id of today. */
 function checkedPatch<T extends Patch>(host: AgentHost, patch: T): T {
-  const problems = [...checkPatch(patch, describeDevice(host)), ...pluginKnobs(host, patch)]
+  const problems = [...checkPatch(patch, describePickable(host)), ...pluginKnobs(host, patch)]
   if (problems.length > 0) {
     fail(`The patch will not load: ${problems.map((problem) => `${problem.path} ${problem.message}`).join('; ')}. See get_device for a device's parameters and presets.`)
   }

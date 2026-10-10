@@ -18,7 +18,11 @@ type Row = Record<string, any>
 
 // These tools only ask that audio has started: what they do goes through the host.
 // get_state also reads which effects each channel has.
-const engine = { effectIds: () => [] } as unknown as LiveEngine
+// As much of an engine as get_state reads: no effects, and a registry that has every device asked of it.
+const engine = {
+  effectIds: () => [],
+  engine: { devices: { get: (id: string) => ({ id, name: id, kind: 'test' }) } },
+} as unknown as LiveEngine
 
 const SOUND = FACTORY_SAMPLES[0].id
 const ACCOUNT = 'kieran@example.com'

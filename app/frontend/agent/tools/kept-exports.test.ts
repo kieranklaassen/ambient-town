@@ -13,7 +13,11 @@ import { keptHint } from './kept-exports'
 
 type Row = Record<string, any>
 
-const engine = { effectIds: () => [] } as unknown as LiveEngine
+// As much of an engine as get_state reads: no effects, and a registry that has every device asked of it.
+const engine = {
+  effectIds: () => [],
+  engine: { devices: { get: (id: string) => ({ id, name: id, kind: 'test' }) } },
+} as unknown as LiveEngine
 const ACCOUNT = 'kieran@example.com'
 const WAV = 'ambient-town-2026-10-08-2130.wav'
 const MP3 = 'ambient-town-2026-10-08-2130.mp3'

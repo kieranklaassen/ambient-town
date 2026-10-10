@@ -5,6 +5,7 @@ import { DeviceRegistry, parseScore, serializeScore, type Score } from '@kierank
 import { INSTRUMENT_META, createArrangementScore, instrumentOf, madeInstrumentOf, repairOps } from '@/audio/arrangement-score'
 import { ZONE_INSTRUMENT, type MadeInstrument } from '@/audio/made-instruments'
 import { takeSampleId } from '@/audio/takes'
+import { standInForUnknown } from '@/audio/unknown-devices'
 import before from '@/test/fixtures/session-before-instruments.json'
 
 import { Arrangement } from './arrangement'
@@ -205,13 +206,15 @@ describe('a build from before made instruments, given a piece saved with one', (
     expect(isMadeSound(FELT)).toBe(false)
   })
 
-  it('finds no Zone Sampler in its registry and puts the keys back on the sine core, as it does for any instrument it lacks', () => {
+  it('put the keys back on the sine core where it found no Zone Sampler; a registry without one now keeps it, as a stand-in', () => {
     const score: Score = parseScore(pieceWith(FELT))
-    // A registry as that build has it: without the Zone Sampler.
+    // A registry as that build has it: without the Zone Sampler. That build took the instrument out
+    // of the piece (it is out and cannot be mended); the same registry in this build takes nothing out.
     const older = new DeviceRegistry()
-    const ops = repairOps(score, older)
-    const replaced = ops.find((op) => op.type === 'device.replace')
-    expect(replaced).toMatchObject({ type: 'device.replace', device: { deviceId: 'sine' } })
+    expect(repairOps(score, older)).toEqual([])
+    standInForUnknown(score, older)
+    expect(older.describe(instrumentOf(score)!.deviceId)).toMatchObject({ unavailable: true, category: 'instrument' })
+    expect(madeInstrumentOf(score)).toEqual({ id: FELT.id, name: 'Felt' })
   })
 
   it('writes its library without touching the instruments, which have a key of their own', () => {
