@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 
 import type { PlanarAudio } from '@kieranklaassen/live-mix'
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
@@ -176,6 +176,17 @@ export default function InstrumentEditorWindow({ enabled, editor }: { enabled: b
     const channels = take.channels.slice(0, sound.channels).map((channel) => channel.subarray(start, start + frames))
     return grainWavePath(grainWave(channels, GRAIN_WAVE_COLUMNS * Math.min(zoom, 4)))
   }, [take, sound?.name, sound?.channels, start, frames, zoom])
+  const open = Boolean(instrument && take && sound)
+  // The focus goes back where it was when the window shuts: to the Edit sounds cell it was opened from.
+  useEffect(() => {
+    if (!open) return
+    const before = document.activeElement
+    return () => {
+      // What took the focus meanwhile keeps it: only a focus that went with the window is put back.
+      const active = document.activeElement
+      if ((!active || active === document.body) && before instanceof HTMLElement && before.isConnected) before.focus()
+    }
+  }, [open])
   if (!instrument || !take || !sound) {
     // A drag the window was shut under is let go of: it is not painted when the window opens again.
     if (drag) setDrag(null)
@@ -255,7 +266,7 @@ export default function InstrumentEditorWindow({ enabled, editor }: { enabled: b
         role="dialog"
         aria-modal="true"
         aria-labelledby="instrument-editor-title"
-        className="flex w-full max-w-[960px] flex-col border border-al-border bg-al-panel text-[11px]"
+        className="al-sounds flex w-full max-w-[960px] flex-col border border-al-border bg-al-panel text-[11px]"
         data-testid="instrument-editor"
         data-instrument-id={instrument.id}
         {...infoProps(
@@ -263,8 +274,8 @@ export default function InstrumentEditorWindow({ enabled, editor }: { enabled: b
           'The sounds of an instrument of your own, each as a wave: where it starts and stops, how it fades in and out, and its level beside the others. An edit is kept as it is made and is the instrument\'s from then on: every piece that plays it plays it so. The recording that holds the sounds is never changed, so Reset puts a sound back as it was made.',
         )}
       >
-        <div className="al-bar flex h-5 shrink-0 items-stretch border-b border-al-border bg-al-raised">
-          <h2 id="instrument-editor-title" className="flex min-w-0 flex-1 items-center truncate px-1.5 text-[10px] text-al-text" data-testid="instrument-editor-title">
+        <div className="al-bar al-sounds__head flex shrink-0 items-stretch border-b border-al-border bg-al-raised" data-testid="instrument-editor-head">
+          <h2 id="instrument-editor-title" className="al-sounds__title flex min-w-0 items-center truncate px-1.5 text-[10px] text-al-text" data-testid="instrument-editor-title">
             Edit sounds · {instrument.name} · {instrument.sounds.length} {instrument.sounds.length === 1 ? 'sound' : 'sounds'}
             {playing ? ' · on Keys now' : ''}
           </h2>
@@ -285,11 +296,11 @@ export default function InstrumentEditorWindow({ enabled, editor }: { enabled: b
             Close
           </button>
         </div>
-        <div className="flex h-[180px] shrink-0 items-stretch">
+        <div className="al-sounds__body flex shrink-0 items-stretch">
           <ul
             role="list"
             aria-label="The sounds of the instrument"
-            className="al-list w-[150px] shrink-0 overflow-y-auto border-r border-al-border bg-al-sunken"
+            className="al-list al-sounds__list shrink-0 overflow-y-auto bg-al-sunken"
             data-testid="instrument-editor-sounds"
             {...infoProps('Sounds', 'Every sound of the instrument, in the order they lie in its recording. A press picks one to edit. The figure is how long it plays; a mark says it was edited.')}
           >
@@ -323,7 +334,7 @@ export default function InstrumentEditorWindow({ enabled, editor }: { enabled: b
               )
             })}
           </ul>
-          <div className="relative min-w-0 flex-1 overflow-x-auto overflow-y-hidden bg-al-sunken" data-testid="instrument-editor-display">
+          <div className="relative min-h-0 min-w-0 flex-1 overflow-x-auto overflow-y-hidden bg-al-sunken" data-testid="instrument-editor-display">
             <div
               ref={waveRef}
               role="group"
@@ -390,7 +401,7 @@ export default function InstrumentEditorWindow({ enabled, editor }: { enabled: b
             </div>
           </div>
         </div>
-        <div className="al-bar flex h-5 shrink-0 items-stretch overflow-x-auto border-t border-al-border">
+        <div className="al-bar al-sounds__foot flex shrink-0 items-stretch border-t border-al-border" data-testid="instrument-editor-foot">
           <FigureCell
             label="Start"
             value={sec(edit.start)}
@@ -452,7 +463,7 @@ export default function InstrumentEditorWindow({ enabled, editor }: { enabled: b
             testId="instrument-editor-level"
           />
           <span
-            className="flex min-w-[80px] flex-1 items-center truncate border-r border-al-border px-1.5 font-mono text-[10px] text-al-muted"
+            className="al-sounds__readout flex min-w-[80px] items-center truncate border-r border-al-border px-1.5 font-mono text-[10px] text-al-muted"
             role="status"
             data-testid="instrument-editor-readout"
             {...infoProps(

@@ -2047,6 +2047,98 @@
 }
 
 /*
+  Edit sounds, the window over the page. Its foot wraps where the window is
+  not wide enough for it in one row, so every figure and every cell is in
+  the window and none is past its edge. In a narrow window (a phone has 366px
+  across for it at most) the title has a row of its own over the zooms and
+  Close, the sounds lie over the wave, three at a time, not beside it, so the
+  wave has the whole width, and what plays is said in a row of its own. Each
+  row is the 20px a row is with its line, as the one row was; the line between
+  two rows of the foot is drawn on the foot, in a gap of its own, and not on
+  its cells, so a lit cell does not break it.
+*/
+@layer components {
+  .al-sounds {
+    container-type: inline-size;
+  }
+
+  .al-sounds__head {
+    block-size: 20px;
+  }
+
+  .al-sounds__title {
+    flex: 1 1 0%;
+  }
+
+  .al-sounds__body {
+    block-size: 180px;
+  }
+
+  .al-sounds__list {
+    inline-size: 150px;
+    border-inline-end: 1px solid var(--color-al-border);
+  }
+
+  .al-sounds__foot {
+    flex-wrap: wrap;
+    row-gap: 1px;
+    background-image: repeating-linear-gradient(to bottom, transparent 0 19px, var(--color-al-border) 19px 20px);
+  }
+
+  .al-sounds__foot > * {
+    block-size: 19px;
+  }
+
+  .al-sounds__readout {
+    flex: 1 1 0%;
+  }
+
+  @container (max-width: 519px) {
+    .al-sounds__head {
+      flex-wrap: wrap;
+      block-size: auto;
+    }
+
+    .al-sounds__title {
+      flex-basis: 100%;
+      block-size: 20px;
+      border-block-end: 1px solid var(--color-al-border);
+    }
+
+    .al-sounds__head > .al-cell {
+      flex: 1 1 0;
+      block-size: 19px;
+    }
+
+    .al-sounds__head > .al-cell:first-of-type {
+      border-inline-start-width: 0;
+    }
+
+    .al-sounds__body {
+      flex-direction: column;
+    }
+
+    .al-sounds__list {
+      flex: none;
+      inline-size: auto;
+      block-size: 60px;
+      border-inline-end: 0;
+      border-block-end: 1px solid var(--color-al-border);
+    }
+
+    .al-sounds__foot > * {
+      flex-grow: 1;
+    }
+
+    /* What plays is said in a row of its own under the wave, over the figures: beside them it was cut to its first words. */
+    .al-sounds__readout {
+      order: -1;
+      flex-basis: 100%;
+    }
+  }
+}
+
+/*
   The browser's lists (r9): the search row that heads one, the chips and kind
   cells under it, the star that ends a row and the chips a chain's row names
   its effects with. As a drawer the pane can be as narrow as six cells (beside

@@ -240,6 +240,30 @@ describe('the Edit sounds window', () => {
     expect(screen.getByTestId('instrument-editor-wave').dataset.fadeIn).toBe('0')
   })
 
+  it('gives the focus back to what it was opened from when it shuts, unless something else has it', () => {
+    const editor = tools()
+    const page = (now: InstrumentEditorTools) => (
+      <div data-lm-theme="graphite">
+        <button type="button" data-testid="opener">Edit sounds</button>
+        <button type="button" data-testid="other">Rename</button>
+        <InstrumentEditorWindow enabled editor={now} />
+      </div>
+    )
+    const shut = { ...editor, instrument: null, take: null, sound: null }
+    const view = render(page(shut))
+    screen.getByTestId('opener').focus()
+    view.rerender(page(editor))
+    // A figure of the window has the focus when it shuts, and the focus goes with the window.
+    screen.getByTestId('instrument-editor-start').focus()
+    view.rerender(page(shut))
+    expect(document.activeElement).toBe(screen.getByTestId('opener'))
+    // The focus is left where it is when it has gone somewhere else by the time the window shuts.
+    view.rerender(page(editor))
+    screen.getByTestId('other').focus()
+    view.rerender(page(shut))
+    expect(document.activeElement).toBe(screen.getByTestId('other'))
+  })
+
   it('puts an end or a fade back with a double-click, and nudges with the arrow keys', () => {
     const edited = withEditedSounds(FELT, 'C3', { start: 100, end: 900, fadeIn: 50, fadeOut: 60 })
     const editor = tools({}, edited)
