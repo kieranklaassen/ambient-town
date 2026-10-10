@@ -333,6 +333,11 @@ url, a `sound` render job that brings its recipe, a key made from that recipe.
   back as one of the sound as listed. A variant's own source would be a
   recording to such a build (any sample id from the first take's on), one it
   cannot find. A piece with no variant is written as it always was.
+- **A stroke with chords plays a variant for each.** Chords on a stroke
+  (`docs/stroke-chords.md`) are the stroke's variant, or its sound, put on
+  each chord by name: audio of its own for each, rendered before the stroke
+  takes the chords, 32 of them in a piece at the most, and none of them
+  written into a saved piece.
 
 Vary opens at chords 40, speed 25, pattern 50 and touch 50 (`DEFAULT_VARY`).
 It opened at 10, 10, 10 and 25 until 2026-10-07, which read on the recipes

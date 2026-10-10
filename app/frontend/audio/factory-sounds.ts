@@ -115,6 +115,18 @@ const AMOUNT_LEVELS = 100 / VARY_STEP + 1
  */
 const KIND_PLACE: Readonly<Record<VariationKind, number>> = { chords: 0, speed: 1, pattern: 2, touch: 3 }
 const KIND_PLACES = 6
+/**
+ * The place after the kinds' says which chord of the key the variant is put
+ * on, where that was said and not drawn (pages/live/stroke-chords.ts): 0 for
+ * a chord left to the seed, as every variant was before a chord could be
+ * said, and `step + CHORD_LEVEL_OWN` for one that was. A build from before
+ * reads an id with a level here as no variant at all, so no such id is ever
+ * written into a saved piece (pages/live/saved-variants.ts).
+ */
+const CHORD_PLACE = 4
+const CHORD_LEVEL_OWN = 4
+/** How far a said chord is from the sound's own, in steps along the key: this many either way. */
+export const CHORD_STEP_REACH = 3
 const AMOUNTS_SPAN = AMOUNT_LEVELS ** KIND_PLACES
 /** A variant's seed is a whole number from 1 to this. */
 export const VARIANT_SEEDS = 999
@@ -124,8 +136,20 @@ const VARIANT_SPAN = VARIANT_SEEDS * AMOUNTS_SPAN
 export interface SoundVariant {
   number: number
   seed: number
-  /** Not all 0. */
+  /** Not all 0, unless a chord is said. */
   amounts: VaryAmounts
+  /**
+   * The chord of the key it is put on, as steps from the sound's own, where
+   * that was said: 0 is the sound's own chord and not the one the seed would
+   * draw. Absent, the chord is the seed's to draw, by the amount of chords.
+   */
+  chord?: number
+}
+
+/** A chord as a variant keeps it: whole steps from the sound's own, `CHORD_STEP_REACH` either way; anything else is the sound's own. */
+export function clampChordStep(step: number): number {
+  if (!Number.isFinite(step)) return 0
+  return Math.min(CHORD_STEP_REACH, Math.max(-CHORD_STEP_REACH, Math.round(step))) || 0
 }
 
 /** An amount as a variant keeps it: 0 to 100 per cent, on a step of `VARY_STEP`. */
@@ -153,12 +177,21 @@ export function clampVariantSeed(seed: number): number {
   return ((((Math.round(seed) - 1) % VARIANT_SEEDS) + VARIANT_SEEDS) % VARIANT_SEEDS) + 1
 }
 
-/** The sample id of a variant of `sound`, or of the sound itself at 0 in every kind. */
-export function variantSampleId(sound: FactorySound, seed: number, amounts: Partial<Record<VariationKind, number>>): number {
+/**
+ * The sample id of a variant of `sound`, or of the sound itself at 0 in every
+ * kind. With a `chord` said the variant is on that chord of the key: at 0 in
+ * every kind that is the sound itself moved there (its own chord is the sound
+ * itself), under one seed, since no seed has anything left to draw.
+ */
+export function variantSampleId(sound: FactorySound, seed: number, amounts: Partial<Record<VariationKind, number>>, chord?: number): number {
   const kept = clampVaryAmounts(amounts)
-  if (!variesAtAll(kept)) return factorySampleId(sound)
-  const packed = VARY_KINDS.reduce((sum, kind) => sum + (kept[kind] / VARY_STEP) * AMOUNT_LEVELS ** KIND_PLACE[kind], 0)
-  return VARIANT_SAMPLE_ID_BASE + sound.number * VARIANT_SPAN + (clampVariantSeed(seed) - 1) * AMOUNTS_SPAN + packed
+  const said = chord === undefined ? undefined : clampChordStep(chord)
+  if (!variesAtAll(kept) && !said) return factorySampleId(sound)
+  const packed =
+    VARY_KINDS.reduce((sum, kind) => sum + (kept[kind] / VARY_STEP) * AMOUNT_LEVELS ** KIND_PLACE[kind], 0) +
+    (said === undefined ? 0 : (said + CHORD_LEVEL_OWN) * AMOUNT_LEVELS ** CHORD_PLACE)
+  const kind = variesAtAll(kept) ? clampVariantSeed(seed) : 1
+  return VARIANT_SAMPLE_ID_BASE + sound.number * VARIANT_SPAN + (kind - 1) * AMOUNTS_SPAN + packed
 }
 
 /** What a variant's sample id says, or null for any other sample: also for one with an amount in a place this build has no kind for. */
@@ -169,9 +202,30 @@ export function variantOf(sampleId: number): SoundVariant | null {
   const packed = within % AMOUNTS_SPAN
   const levels = Array.from({ length: KIND_PLACES }, (_, place) => Math.floor(packed / AMOUNT_LEVELS ** place) % AMOUNT_LEVELS)
   const amounts = clampVaryAmounts(Object.fromEntries(VARY_KINDS.map((kind) => [kind, levels[KIND_PLACE[kind]] * VARY_STEP])))
-  const known = new Set(VARY_KINDS.map((kind) => KIND_PLACE[kind]))
-  if (!variesAtAll(amounts) || levels.some((level, place) => level > 0 && !known.has(place))) return null
-  return { number: Math.floor(rest / VARIANT_SPAN), seed: Math.floor(within / AMOUNTS_SPAN) + 1, amounts }
+  const known = new Set([...VARY_KINDS.map((kind) => KIND_PLACE[kind]), CHORD_PLACE])
+  if (levels.some((level, place) => level > 0 && !known.has(place))) return null
+  // The chord's place: nothing there is a chord left to the seed; a level past the reach was written by nothing here.
+  const level = levels[CHORD_PLACE]
+  if (level > CHORD_LEVEL_OWN + CHORD_STEP_REACH) return null
+  const chord = level === 0 ? undefined : level - CHORD_LEVEL_OWN
+  const seed = Math.floor(within / AMOUNTS_SPAN) + 1
+  // At 0 in every kind only a chord that moves the sound is a variant, and it is written under the one seed.
+  if (!variesAtAll(amounts) && (!chord || seed !== 1)) return null
+  return { number: Math.floor(rest / VARIANT_SPAN), seed, amounts, ...(chord === undefined ? {} : { chord }) }
+}
+
+/**
+ * The variant a stroke varies by, where `sampleId` is that variant put on a
+ * said chord: the same seed and amounts with the chord left to the seed, as
+ * a sample id, or undefined where that is the sound as it is listed. Any
+ * other variant's id is its own; null for a sample that is no variant.
+ */
+export function variantWithoutChord(sampleId: number): number | undefined | null {
+  const variant = variantOf(sampleId)
+  if (!variant) return null
+  if (variant.chord === undefined) return sampleId
+  if (!variesAtAll(variant.amounts)) return undefined
+  return sampleId - (variant.chord + CHORD_LEVEL_OWN) * AMOUNT_LEVELS ** CHORD_PLACE
 }
 
 export function isVariantSampleId(sampleId: number): boolean {
@@ -189,29 +243,57 @@ export function variantSoundSampleId(sampleId: number): number | null {
   return variant ? FACTORY_SAMPLE_ID_BASE + variant.number : null
 }
 
+/**
+ * The audio of a stroke of the factory sound `sampleId` put on a said chord,
+ * as a sample id: `variant` is what the stroke varies by (a variant with its
+ * chord left to the seed), or undefined for the sound as listed, and `step`
+ * the chord, in steps from the sound's own. The sound's own chord of the
+ * sound as listed is the sound. Worked out from the numbers alone, so a
+ * piece can name the chord of a pack's sound before the pack has arrived.
+ * Null for a sample that is no factory sound, or a `variant` of another one.
+ */
+export function variantOnChord(sampleId: number, variant: number | undefined, step: number): number | null {
+  if (!isFactorySampleId(sampleId)) return null
+  const said = clampChordStep(step)
+  const level = (said + CHORD_LEVEL_OWN) * AMOUNT_LEVELS ** CHORD_PLACE
+  if (variant === undefined) {
+    return said === 0 ? sampleId : VARIANT_SAMPLE_ID_BASE + (sampleId - FACTORY_SAMPLE_ID_BASE) * VARIANT_SPAN + level
+  }
+  const of = variantOf(variant)
+  if (!of || of.chord !== undefined || FACTORY_SAMPLE_ID_BASE + of.number !== sampleId) return null
+  return variant + level
+}
+
 const VARIANT_MARK = '~'
 const AMOUNT_MARK = '-'
 
 /**
  * A variant's url, from its sound's: `factory:<sound>~<seed>~<chords>-<speed>-<pattern>-<touch>`,
- * the amounts in per cent, in the order of their places. Nothing is fetched for it either.
+ * the amounts in per cent, in the order of their places, and `~<steps>` after
+ * them where its chord was said (`~2`, `~-3`, `~0` for the sound's own).
+ * Nothing is fetched for it either.
  */
-export function variantUrl(soundUrl: string, variant: Pick<SoundVariant, 'seed' | 'amounts'>): string {
+export function variantUrl(soundUrl: string, variant: Pick<SoundVariant, 'seed' | 'amounts' | 'chord'>): string {
   const amounts = [...VARY_KINDS].sort((a, b) => KIND_PLACE[a] - KIND_PLACE[b]).map((kind) => variant.amounts[kind])
-  return `${soundUrl}${VARIANT_MARK}${variant.seed}${VARIANT_MARK}${amounts.join(AMOUNT_MARK)}`
+  const chord = variant.chord === undefined ? '' : `${VARIANT_MARK}${clampChordStep(variant.chord)}`
+  return `${soundUrl}${VARIANT_MARK}${variant.seed}${VARIANT_MARK}${amounts.join(AMOUNT_MARK)}${chord}`
 }
 
-/** A `factory:` url taken apart: the sound's id, and the seed and amounts when it names a variant. */
-function readFactoryUrl(url: string): { soundId: string; seed?: number; amounts?: VaryAmounts } | null {
+/** A `factory:` url taken apart: the sound's id, and the seed, the amounts and a said chord when it names a variant. */
+function readFactoryUrl(url: string): { soundId: string; seed?: number; amounts?: VaryAmounts; chord?: number } | null {
   if (!isFactoryUrl(url)) return null
-  const [soundId, seed, packed, ...more] = url.slice(FACTORY_URL_SCHEME.length).split(VARIANT_MARK)
+  const [soundId, seed, packed, said, ...more] = url.slice(FACTORY_URL_SCHEME.length).split(VARIANT_MARK)
   if (seed === undefined) return { soundId }
   if (packed === undefined || more.length > 0 || !/^[1-9]\d*$/.test(seed) || Number(seed) > VARIANT_SEEDS) return null
   const given = packed.split(AMOUNT_MARK)
   // An amount for every kind this build has, each on a step: anything else was not written by `variantUrl`.
   if (given.length !== VARY_KINDS.length || given.some((amount) => !/^(0|[1-9]\d*)$/.test(amount) || Number(amount) > 100 || Number(amount) % VARY_STEP !== 0)) return null
+  // A said chord as `variantUrl` writes it: whole steps inside the reach.
+  if (said !== undefined && !(/^(0|-?[1-9])$/.test(said) && Math.abs(Number(said)) <= CHORD_STEP_REACH)) return null
+  const chord = said === undefined ? undefined : Number(said)
   const amounts = clampVaryAmounts(Object.fromEntries(VARY_KINDS.map((kind) => [kind, Number(given[KIND_PLACE[kind]])])))
-  return variesAtAll(amounts) ? { soundId, seed: Number(seed), amounts } : null
+  if (!variesAtAll(amounts) && (!chord || Number(seed) !== 1)) return null
+  return { soundId, seed: Number(seed), amounts, ...(chord === undefined ? {} : { chord }) }
 }
 
 // The variants asked for so far, by sample id: each is worked out once.
@@ -224,13 +306,13 @@ const variantsById = new Map<number, FactorySample>()
  * sound's. The recipe is varied as it is written and moved into the piece's
  * key when it is rendered, like the sound's own.
  */
-function variantSample(of: FactorySample, seed: number, amounts: VaryAmounts): FactorySample {
-  const id = variantSampleId(of.sound, seed, amounts)
+function variantSample(of: FactorySample, seed: number, amounts: VaryAmounts, chord?: number): FactorySample {
+  const id = variantSampleId(of.sound, seed, amounts, chord)
   const known = variantsById.get(id)
   if (known) return known
-  const url = variantUrl(of.url, { seed, amounts })
+  const url = variantUrl(of.url, { seed, amounts, chord })
   const sound: FactorySound = {
-    ...varySound(of.sound, variation(seed, amounts)),
+    ...varySound(of.sound, variation(seed, amounts, chord)),
     id: url.slice(FACTORY_URL_SCHEME.length),
   }
   const sample: FactorySample = { id, name: of.name, url, sound }
@@ -238,16 +320,23 @@ function variantSample(of: FactorySample, seed: number, amounts: VaryAmounts): F
   return sample
 }
 
-/** A seed and amounts in per cent as the library takes them: each amount 0 to 1. */
-function variation(seed: number, amounts: VaryAmounts): SoundVariation {
-  return { seed, chords: amounts.chords / 100, speed: amounts.speed / 100, pattern: amounts.pattern / 100, touch: amounts.touch / 100 }
+/** A seed and amounts in per cent as the library takes them: each amount 0 to 1, and the chord where one was said. */
+function variation(seed: number, amounts: VaryAmounts, chord?: number): SoundVariation {
+  return {
+    seed,
+    chords: amounts.chords / 100,
+    speed: amounts.speed / 100,
+    pattern: amounts.pattern / 100,
+    touch: amounts.touch / 100,
+    ...(chord === undefined ? {} : { chord }),
+  }
 }
 
 /** What a variant does to its sound, in numbers (which chord, how fast, how many rests), or null for a sample that is no variant of a sound that is known. */
 export function variantChanges(sampleId: number): VariantChanges | null {
   const variant = variantOf(sampleId)
   const of = variant ? samplesById.get(FACTORY_SAMPLE_ID_BASE + variant.number) : undefined
-  return variant && of ? describeVariant(of.sound, variation(variant.seed, variant.amounts)) : null
+  return variant && of ? describeVariant(of.sound, variation(variant.seed, variant.amounts, variant.chord)) : null
 }
 
 /**
@@ -260,7 +349,7 @@ export function variantNotes(sampleId: number): string | null {
   const variant = variantOf(sampleId)
   const of = samplesById.get(variant ? FACTORY_SAMPLE_ID_BASE + variant.number : sampleId)
   if (!of) return null
-  const played = variant ? varySound(of.sound, { ...variation(variant.seed, variant.amounts), touch: 0 }) : of.sound
+  const played = variant ? varySound(of.sound, { ...variation(variant.seed, variant.amounts, variant.chord), touch: 0 }) : of.sound
   return JSON.stringify(played.phrase.notes.map((note) => [note.atSec, note.durSec, note.note, note.gain ?? null]))
 }
 
@@ -274,7 +363,7 @@ export function factorySoundFromUrl(url: string): FactorySound | undefined {
   const sound = soundsById.get(named.soundId)
   if (!sound || named.seed === undefined || named.amounts === undefined) return sound
   const of = samplesById.get(factorySampleId(sound))
-  return of ? variantSample(of, named.seed, named.amounts).sound : undefined
+  return of ? variantSample(of, named.seed, named.amounts, named.chord).sound : undefined
 }
 
 /**
@@ -352,7 +441,7 @@ export function factorySample(sampleId: number): FactorySample | undefined {
   if (sample) return sample
   const variant = variantOf(sampleId)
   const of = variant ? samplesById.get(FACTORY_SAMPLE_ID_BASE + variant.number) : undefined
-  return variant && of ? variantSample(of, variant.seed, variant.amounts) : undefined
+  return variant && of ? variantSample(of, variant.seed, variant.amounts, variant.chord) : undefined
 }
 
 /** The packs that have sounds, in the library's order: known before any of their sounds are. */

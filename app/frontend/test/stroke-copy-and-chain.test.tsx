@@ -9,6 +9,10 @@
 // And one thing it does that a clip does not: while the piece is performed a
 // press on it is handed to the performance, and no tool does anything to it.
 //
+// A right-click on it selects it and asks the page for the stroke's menu
+// (stroke-menu.test.tsx) where the pointer is; and a stroke that takes chords
+// in turn says on itself which chord it is on.
+//
 // Then a stroke an undo takes off the field while it is held: the drag ends
 // with it, since no stroke is left for the pointer to be let go of.
 //
@@ -95,6 +99,7 @@ interface Spies {
   onSeek: ReturnType<typeof vi.fn>
   onErase: ReturnType<typeof vi.fn>
   onPerformPress: ReturnType<typeof vi.fn<(clip: SampleRegion) => void>>
+  onStrokeMenu: ReturnType<typeof vi.fn<(clipId: string, at: { x: number; y: number }) => void>>
 }
 
 /** The field on an arrangement, with the page's own wiring between them. */
@@ -103,6 +108,8 @@ function Field({
   tool,
   brush,
   performed,
+  menu,
+  chordTags,
   spies,
 }: {
   arrangement: Arrangement
@@ -110,6 +117,10 @@ function Field({
   brush: boolean
   /** The piece is being performed: a press on a stroke is the performance's. */
   performed: boolean
+  /** The page has a menu for a stroke, as the live page has: a right-click on one asks for it. */
+  menu: boolean
+  /** The chord each stroke that takes chords in turn is on in the playing pass, by the stroke's id. */
+  chordTags?: ReadonlyMap<string, string>
   spies: Spies
 }) {
   const [regions, setRegions] = useState(arrangement.strokes)
@@ -161,6 +172,8 @@ function Field({
         }}
         onOpenChain={spies.onOpenChain}
         onPerformPress={performed ? spies.onPerformPress : undefined}
+        onStrokeMenu={menu ? spies.onStrokeMenu : undefined}
+        chordTags={chordTags}
         onPaintTakeBack={(id) => {
           if (lastPaint.current?.clipId === id) arrangement.undoSince(lastPaint.current.before)
           if (arrangement.strokes.some((item) => item.id === id)) remove(id)
@@ -181,12 +194,35 @@ function field({
   tool = 'select',
   brush = true,
   performed = false,
-}: { strokes?: readonly SampleRegion[]; tool?: PaintTool; brush?: boolean; performed?: boolean } = {}) {
+  menu = true,
+  chordTags,
+}: {
+  strokes?: readonly SampleRegion[]
+  tool?: PaintTool
+  brush?: boolean
+  performed?: boolean
+  menu?: boolean
+  chordTags?: ReadonlyMap<string, string>
+} = {}) {
   const arrangement = new Arrangement()
   arrangement.commit(strokes, 'Paint')
-  const spies: Spies = { onOpenChain: vi.fn(), onSeek: vi.fn(), onErase: vi.fn(), onPerformPress: vi.fn() }
+  const spies: Spies = {
+    onOpenChain: vi.fn(),
+    onSeek: vi.fn(),
+    onErase: vi.fn(),
+    onPerformPress: vi.fn(),
+    onStrokeMenu: vi.fn(),
+  }
   const view = render(
-    <Field arrangement={arrangement} tool={tool} brush={brush} performed={performed} spies={spies} />,
+    <Field
+      arrangement={arrangement}
+      tool={tool}
+      brush={brush}
+      performed={performed}
+      menu={menu}
+      chordTags={chordTags}
+      spies={spies}
+    />,
   )
   return { arrangement, spies, view }
 }
@@ -899,5 +935,190 @@ describe('A stroke that changes while it is held', () => {
     letGo(100, 0, CTRL)
     expect(one(arrangement, copy.id)).toMatchObject({ startSec: 8, muted: true })
     expect(one(arrangement, 'a')).toMatchObject({ startSec: 4, muted: false })
+  })
+})
+
+// A right-click on a stroke is the stroke's menu, whatever tool is in hand:
+// the field selects the stroke and tells the page where the pointer was, and
+// the page opens the menu there (stroke-menu.tsx).
+describe('A stroke right-clicked', () => {
+  const TOOLS: readonly PaintTool[] = ['select', 'paint', 'erase', 'automate', 'sketch']
+  /** A place on the open field, clear of the stroke: 24 s along, on row 15. */
+  const OPEN = { clientX: 600, clientY: 300 }
+
+  /**
+   * A right-click as a browser sends it: a pointer event of its own, which
+   * says what kind of pointer asked. False when the field kept the browser's
+   * own menu from opening.
+   */
+  function rightClick(on: Element, at: { clientX: number; clientY: number }, pointerType = 'mouse'): boolean {
+    return fireEvent(
+      on,
+      new PointerEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, pointerId: 1, pointerType, ...at }),
+    )
+  }
+
+  it('is selected and asks for its menu where the pointer is, whatever tool is in hand, in place of the browser\'s menu', () => {
+    for (const tool of TOOLS) {
+      const { arrangement, spies, view } = field({ tool })
+      const before = arrangement.undoSteps
+      expect(selected(), tool).toBe('')
+      expect(rightClick(drawn('a'), BODY), tool).toBe(false)
+      expect(spies.onStrokeMenu, tool).toHaveBeenCalledExactlyOnceWith('a', { x: BODY.clientX, y: BODY.clientY })
+      expect(selected(), tool).toBe('a')
+      // The tool does nothing to it: not moved, not painted over, not rubbed out, and no step for undo.
+      expect(arrangement.strokes, tool).toEqual([stroke()])
+      expect(arrangement.undoSteps, tool).toEqual(before)
+      expect(spies.onErase, tool).not.toHaveBeenCalled()
+      expect(spies.onSeek, tool).not.toHaveBeenCalled()
+      expect(spies.onOpenChain, tool).not.toHaveBeenCalled()
+      expect(undescribedControls(view.container)).toEqual([])
+      view.unmount()
+    }
+  })
+
+  it('asks for the menu of the one under the pointer, of several, and selects it in place of the one that was', () => {
+    const { spies } = field({ strokes: [stroke(), stroke({ id: 'b', startSec: 16, row: 10 })] })
+    press()
+    letGo(0, 0)
+    expect(selected()).toBe('a')
+    // `b` runs from 400 px to 600 px along, 200 px to 240 px down.
+    expect(rightClick(drawn('b'), { clientX: 480, clientY: 225 })).toBe(false)
+    expect(spies.onStrokeMenu).toHaveBeenCalledExactlyOnceWith('b', { x: 480, y: 225 })
+    expect(selected()).toBe('b')
+    // Asked again somewhere else on it, it is asked for there.
+    rightClick(drawn('b'), { clientX: 520, clientY: 210 })
+    expect(spies.onStrokeMenu).toHaveBeenLastCalledWith('b', { x: 520, y: 210 })
+    expect(spies.onStrokeMenu).toHaveBeenCalledTimes(2)
+  })
+
+  it('is the stroke\'s from whatever is drawn on it: its name, its wave', () => {
+    const { spies } = field()
+    const inside = drawn('a').querySelector('.lm-stroke__name')
+    expect(inside).not.toBeNull()
+    expect(rightClick(inside!, BODY)).toBe(false)
+    expect(spies.onStrokeMenu).toHaveBeenCalledExactlyOnceWith('a', { x: BODY.clientX, y: BODY.clientY })
+    expect(selected()).toBe('a')
+  })
+
+  it('opens in a browser whose right-click says nothing of the pointer that asked', () => {
+    const { spies } = field()
+    // A plain mouse event, as some browsers still send.
+    expect(fireEvent.contextMenu(drawn('a'), BODY)).toBe(false)
+    expect(spies.onStrokeMenu).toHaveBeenCalledExactlyOnceWith('a', { x: BODY.clientX, y: BODY.clientY })
+    expect(selected()).toBe('a')
+  })
+
+  it('opens under a pen as under the mouse', () => {
+    const { spies } = field()
+    expect(rightClick(drawn('a'), BODY, 'pen')).toBe(false)
+    expect(spies.onStrokeMenu).toHaveBeenCalledExactlyOnceWith('a', { x: BODY.clientX, y: BODY.clientY })
+  })
+
+  it('opens under a Ctrl-click on a Mac, which is the right-click there, and leaves the stroke where it stood', () => {
+    vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue(MAC)
+    const { arrangement, spies } = field()
+    const before = arrangement.undoSteps
+    // The main button with Ctrl held: the press takes hold of the stroke, and the menu is asked for before it is let go.
+    press(CTRL)
+    expect(
+      fireEvent(
+        drawn('a'),
+        new PointerEvent('contextmenu', { bubbles: true, cancelable: true, button: 0, pointerId: 1, pointerType: 'mouse', ctrlKey: true, ...BODY }),
+      ),
+    ).toBe(false)
+    letGo(0, 0, CTRL)
+    expect(spies.onStrokeMenu).toHaveBeenCalledExactlyOnceWith('a', { x: BODY.clientX, y: BODY.clientY })
+    expect(selected()).toBe('a')
+    expect(arrangement.strokes).toEqual([stroke()])
+    expect(arrangement.undoSteps).toEqual(before)
+  })
+
+  it('is the browser\'s on the open field: nothing is asked for, and the stroke that was selected stays', () => {
+    for (const tool of TOOLS) {
+      const { arrangement, spies, view } = field({ tool })
+      rightClick(drawn('a'), BODY)
+      expect(selected(), tool).toBe('a')
+      const before = arrangement.undoSteps
+      // True: the right-click is left to the browser.
+      expect(rightClick(screen.getByTestId('timeline-surface'), OPEN), tool).toBe(true)
+      expect(spies.onStrokeMenu, tool).toHaveBeenCalledTimes(1)
+      expect(selected(), tool).toBe('a')
+      expect(arrangement.strokes, tool).toEqual([stroke()])
+      expect(arrangement.undoSteps, tool).toEqual(before)
+      expect(spies.onSeek, tool).not.toHaveBeenCalled()
+      view.unmount()
+    }
+  })
+
+  it('is the browser\'s while the piece is performed: the field is played then, and no stroke is selected', () => {
+    for (const tool of TOOLS) {
+      const { arrangement, spies, view } = field({ tool, performed: true })
+      expect(rightClick(drawn('a'), BODY), tool).toBe(true)
+      expect(spies.onStrokeMenu, tool).not.toHaveBeenCalled()
+      expect(selected(), tool).toBe('')
+      // It is no press of the performance either.
+      expect(spies.onPerformPress, tool).not.toHaveBeenCalled()
+      expect(arrangement.strokes, tool).toEqual([stroke()])
+      view.unmount()
+    }
+  })
+
+  it('is left alone under a finger, whose long press is how it takes hold of a stroke', () => {
+    const { arrangement, spies } = field()
+    expect(rightClick(drawn('a'), BODY, 'touch')).toBe(true)
+    expect(spies.onStrokeMenu).not.toHaveBeenCalled()
+    expect(selected()).toBe('')
+    expect(arrangement.strokes).toEqual([stroke()])
+    // The same place under the mouse is the menu.
+    expect(rightClick(drawn('a'), BODY)).toBe(false)
+    expect(spies.onStrokeMenu).toHaveBeenCalledTimes(1)
+  })
+
+  it('is the browser\'s where the page has no menu for a stroke, and selects nothing', () => {
+    const { spies } = field({ menu: false })
+    expect(rightClick(drawn('a'), BODY)).toBe(true)
+    expect(spies.onStrokeMenu).not.toHaveBeenCalled()
+    expect(selected()).toBe('')
+  })
+})
+
+// The page says which chord each stroke with chords is on in the pass that
+// plays (`chordTags`): the stroke shows it beside its name.
+describe('A stroke that takes chords in turn', () => {
+  const TWO = [stroke(), stroke({ id: 'b', startSec: 16, row: 10 })]
+  const metas = (id: string) => [...drawn(id).querySelectorAll('.lm-stroke__meta')].map((each) => each.textContent)
+
+  it('says the chord it is on, on itself and in its title, and a stroke with none says nothing', () => {
+    const { view } = field({ strokes: TWO, chordTags: new Map([['a', 'F 2/4']]) })
+    expect(drawn('a').dataset.chord).toBe('F 2/4')
+    expect(metas('a')).toContain('F 2/4')
+    expect(drawn('a').title).toMatch(/ · on F 2\/4$/)
+    expect(drawn('b').hasAttribute('data-chord')).toBe(false)
+    expect(metas('b')).not.toContain('F 2/4')
+    expect(drawn('b').title).not.toContain(' on ')
+    expect(undescribedControls(view.container)).toEqual([])
+  })
+
+  it('says nothing of chords where the page hands the field none, or none for that stroke', () => {
+    field({ strokes: TWO })
+    expect(drawn('a').hasAttribute('data-chord')).toBe(false)
+    expect(drawn('a').title).not.toContain(' on ')
+    cleanup()
+    field({ strokes: TWO, chordTags: new Map([['gone', 'G']]) })
+    expect(drawn('a').hasAttribute('data-chord')).toBe(false)
+    expect(drawn('b').hasAttribute('data-chord')).toBe(false)
+  })
+
+  it('says each stroke\'s own chord, and still opens its menu under a right-click', () => {
+    // One on the first of two chords, and one held on a chord, which has no turn to say.
+    const { spies } = field({ strokes: TWO, chordTags: new Map([['a', 'Dm 1/2'], ['b', 'G']]) })
+    expect(drawn('a').dataset.chord).toBe('Dm 1/2')
+    expect(metas('a')).toContain('Dm 1/2')
+    expect(drawn('b').dataset.chord).toBe('G')
+    expect(metas('b')).toContain('G')
+    expect(drawn('b').title).toMatch(/ · on G$/)
+    fireEvent.contextMenu(drawn('b'), { clientX: 480, clientY: 225 })
+    expect(spies.onStrokeMenu).toHaveBeenCalledExactlyOnceWith('b', { x: 480, y: 225 })
   })
 })

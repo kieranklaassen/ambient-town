@@ -25,7 +25,9 @@ import {
   setFieldTempo,
 } from '@/audio/tempo'
 import { DEFAULT_CHORDS, withChord } from '@/audio/chords'
-import { FACTORY_SAMPLES, variantSampleId } from '@/audio/factory-sounds'
+import { chordMoves } from '@kieranklaassen/live-mix/dsp'
+
+import { FACTORY_SAMPLES, variantOnChord, variantSampleId } from '@/audio/factory-sounds'
 import { defaultLiveControls, liveControlsOf } from '@/audio/live-controls'
 import { DEFAULT_SCALE_LOCK } from '@/audio/play-tools'
 import { realignHorizonSec, realignPlan } from '@/audio/realign'
@@ -47,6 +49,7 @@ import {
 import { strokePlace } from './paint-depth'
 import { playableSet, soundTrack, storableSet } from './perform'
 import { automationBreakpoints } from './regions-to-clips'
+import { strokeAudioIds } from './stroke-chords'
 import { effectiveFades, eraseSpan, reverseClip, strokeGainDb } from './timeline-clips'
 import { ROOM_ROWS, createSampleRegion, type SampleRegion } from './timeline-model'
 
@@ -4148,5 +4151,171 @@ describe('strokes of a sound that keeps time', () => {
     expect(byId(arrangement, 'p')).toEqual(slower(timed({ startSec: 14 }), 2))
     expect(byId(arrangement, 'a')).toEqual(stroke({ startSec: 6 }))
     expect(clipOf(arrangement, pulse.id, 'p').loop ?? false).toBe(false)
+  })
+})
+
+describe('a stroke that takes chords in turn', () => {
+  const bank = FACTORY_SAMPLES.find((each) => chordMoves(each.sound).length >= 3) ?? FACTORY_SAMPLES[0]
+  const [one, two, three] = chordMoves(bank.sound)
+  const variant = variantSampleId(bank.sound, 471, { pattern: 35, touch: 25 })
+  const sound = { sampleId: bank.id, name: bank.name, url: bank.url }
+  const laid = (overrides: Partial<SampleRegion> = {}) =>
+    stroke({ ...sound, sourceDurationSec: bank.sound.durationSec, offsetSec: 0, durationSec: 4, ...overrides })
+  const chords = { steps: [0, one, two], every: 4 }
+  const onChord = (step: number, of?: number) => String(variantOnChord(bank.id, of, step))
+
+  function painted(strokes: SampleRegion[]): Arrangement {
+    const arrangement = new Arrangement()
+    arrangement.ensureSound(sound)
+    arrangement.commit(strokes, 'Paint')
+    return arrangement
+  }
+
+  it('stays one clip on its sound\u2019s track, which names the audio of each chord and has a source for each', () => {
+    const arrangement = painted([laid({ id: 'plain' }), laid({ id: 'turning', startSec: 8, chords })])
+    const [plain, turning] = track(arrangement.score, bank.id).clips
+    expect('turns' in plain).toBe(false)
+    expect((plain.meta?.paint as JsonObject).chords).toBeUndefined()
+    expect(turning.sourceId).toBe(String(bank.id))
+    expect(turning.turns).toEqual({ sourceIds: [String(bank.id), onChord(one), onChord(two)], every: 4 })
+    expect((turning.meta?.paint as JsonObject).chords).toEqual(chords)
+    // One track, one sound on the mixer: a chord is not a sound of its own.
+    expect(arrangement.score.tracks.filter((each) => each.kind === 'audio' && each.clips.length > 0)).toHaveLength(1)
+    const sources = arrangement.score.sources.filter((source) => [onChord(one), onChord(two)].includes(source.id))
+    expect(sources.map((source) => source.url)).toEqual([`${bank.url}~1~0-0-0-0~${one}`, `${bank.url}~1~0-0-0-0~${two}`])
+    for (const source of sources) expect(source.meta).toEqual({ of: bank.id })
+    expect(arrangement.strokes.map((each) => each.chords)).toEqual([undefined, chords])
+  })
+
+  it('is given chords, other chords and none by an edit: one step back each, and the clip is the same clip', () => {
+    const arrangement = painted([laid({ id: 'a' })])
+    const clipOf = () => track(arrangement.score, bank.id).clips[0]
+    arrangement.commit([laid({ id: 'a', chords })], 'Set chords')
+    expect(clipOf().id).toBe('a')
+    expect(clipOf().turns?.sourceIds).toHaveLength(3)
+    // How long a chord lasts, and which chords: the turns follow the paint.
+    arrangement.commit([laid({ id: 'a', chords: { steps: [0, one, two], every: 2 } })], 'Set chords')
+    expect(clipOf().turns).toEqual({ sourceIds: [String(bank.id), onChord(one), onChord(two)], every: 2 })
+    arrangement.commit([laid({ id: 'a', chords: { steps: [three, 0], every: 1 } })], 'Set chords')
+    expect(clipOf().sourceId).toBe(onChord(three))
+    expect(clipOf().turns).toEqual({ sourceIds: [onChord(three), String(bank.id)] })
+    expect(arrangement.score.sources.map((source) => source.id)).toContain(onChord(three))
+    // Held on one chord it plays that chord's audio and takes no turns.
+    arrangement.commit([laid({ id: 'a', chords: { steps: [two], every: 1 } })], 'Set chords')
+    expect(clipOf().sourceId).toBe(onChord(two))
+    expect('turns' in clipOf()).toBe(false)
+    expect(arrangement.strokes[0].chords).toEqual({ steps: [two], every: 1 })
+    arrangement.commit([laid({ id: 'a' })], 'Take chords off')
+    expect(clipOf().sourceId).toBe(String(bank.id))
+    expect('turns' in clipOf()).toBe(false)
+    expect((clipOf().meta?.paint as JsonObject).chords).toBeUndefined()
+    expect(arrangement.strokes).toEqual([laid({ id: 'a' })])
+    // Back through every step, and forward again.
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.strokes[0].chords).toEqual({ steps: [two], every: 1 })
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.strokes[0].chords).toEqual({ steps: [three, 0], every: 1 })
+    expect(clipOf().turns).toEqual({ sourceIds: [onChord(three), String(bank.id)] })
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.strokes[0].chords).toEqual(chords)
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.strokes).toEqual([laid({ id: 'a' })])
+    expect('turns' in clipOf()).toBe(false)
+    expect(arrangement.redo()).toBe(true)
+    expect(clipOf().turns).toEqual({ sourceIds: [String(bank.id), onChord(one), onChord(two)], every: 4 })
+  })
+
+  it('that varies plays its variant on each chord, and keeps its chords when it is given another variant', () => {
+    const arrangement = painted([laid({ id: 'a', variant, chords })])
+    const clipOf = () => track(arrangement.score, bank.id).clips[0]
+    expect(clipOf().turns?.sourceIds).toEqual([onChord(0, variant), onChord(one, variant), onChord(two, variant)])
+    expect(clipOf().sourceId).toBe(onChord(0, variant))
+    expect(arrangement.strokes).toEqual([laid({ id: 'a', variant, chords })])
+    const other = variantSampleId(bank.sound, 9, { speed: 60, pattern: 30 })
+    arrangement.commit([laid({ id: 'a', variant: other, chords })], 'Again')
+    expect(clipOf().turns?.sourceIds).toEqual([onChord(0, other), onChord(one, other), onChord(two, other)])
+    expect(arrangement.strokes).toEqual([laid({ id: 'a', variant: other, chords })])
+    for (const id of strokeAudioIds(arrangement.strokes[0])) expect(arrangement.score.sources.map((source) => source.id)).toContain(String(id))
+  })
+
+  it('comes back through a save exactly as it was, saved on its sound with no turns and no source for a chord', () => {
+    const strokes = [
+      laid({ id: 'a', chords }),
+      laid({ id: 'b', startSec: 8, variant, chords: { steps: [one, 0], every: 2 } }),
+      laid({ id: 'c', startSec: 16, chords: { steps: [two], every: 1 } }),
+      laid({ id: 'd', startSec: 24, variant }),
+      laid({ id: 'e', startSec: 32 }),
+    ]
+    const arrangement = painted(strokes)
+    expect(arrangement.strokes).toEqual(strokes)
+    const text = arrangement.serialize()
+    const saved = parseScore(text)
+    expect(saved.sources.map((source) => source.id)).toEqual([String(bank.id)])
+    expect(text).not.toContain('"turns"')
+    expect(track(saved, bank.id).clips.map((clip) => [clip.id, clip.sourceId, (clip.meta?.paint as JsonObject).variant, (clip.meta?.paint as JsonObject).chords])).toEqual([
+      ['a', String(bank.id), undefined, chords],
+      ['b', String(bank.id), String(variant), { steps: [one, 0], every: 2 }],
+      ['c', String(bank.id), undefined, { steps: [two], every: 1 }],
+      ['d', String(bank.id), String(variant), undefined],
+      ['e', String(bank.id), undefined, undefined],
+    ])
+    const restored = new Arrangement(parseScore(text))
+    expect(restored.strokes).toEqual(strokes)
+    expect(restored.score).toEqual(arrangement.score)
+    expect(restored.serialize()).toBe(text)
+    // And put in place of another piece, as a saved session opened is.
+    const opened = painted([laid({ id: 'z' })])
+    opened.replace(parseScore(text))
+    expect(opened.strokes).toEqual(strokes)
+    expect(opened.serialize()).toBe(text)
+    // A piece saved as the document holds it opens the same, and is saved on its sound.
+    const held = new Arrangement(parseScore(serializeScore(arrangement.score)))
+    expect(held.strokes).toEqual(strokes)
+    expect(held.serialize()).toBe(text)
+  })
+
+  it('is a stroke of its sound, or of its variant, to a build from before there were chords', () => {
+    const saved = parseScore(
+      painted([laid({ id: 'a', chords }), laid({ id: 'b', startSec: 8, variant, chords: { steps: [one, 0], every: 2 } })]).serialize(),
+    )
+    // Such a build reads a stroke by the words of the paint it knows: without the chords they say what they said before.
+    const plain = parseScore(painted([laid({ id: 'a' }), laid({ id: 'b', startSec: 8, variant })]).serialize())
+    const without = (score: Score) =>
+      track(score, bank.id).clips.map((clip) => {
+        const { chords: _, ...paint } = clip.meta?.paint as JsonObject
+        return { ...clip, meta: { ...clip.meta, paint } }
+      })
+    expect(without(saved)).toEqual(track(plain, bank.id).clips)
+    expect(saved.sources).toEqual(plain.sources)
+    // And the piece it saves again has lost nothing but the chords it never read.
+    expect(new Arrangement(plain).strokes).toEqual([laid({ id: 'a' }), laid({ id: 'b', startSec: 8, variant })])
+  })
+
+  it('reads no chords on a stroke of what is no factory sound, and none it cannot keep', () => {
+    const take = new Arrangement()
+    take.ensureSound({ sampleId: 7, name: 'Rain', url: '/rain.wav' })
+    take.commit([{ ...stroke({ id: 'r' }), chords }], 'Paint')
+    expect('turns' in track(take.score, 7).clips[0]).toBe(false)
+    expect(take.strokes[0].chords).toBeUndefined()
+    const saved = JSON.parse(painted([laid({ id: 'a', chords })]).serialize())
+    for (const odd of [null, 4, [], { steps: [] }, { steps: ['a', 1] }]) {
+      ;(track(saved, bank.id).clips[0].meta?.paint as JsonObject).chords = odd as never
+      const opened = new Arrangement(parseScore(saved))
+      expect(opened.strokes, JSON.stringify(odd)).toEqual([laid({ id: 'a' })])
+      expect(opened.score.sources.map((source) => source.id)).toEqual([String(bank.id)])
+    }
+    // Steps out of reach are kept inside it, as the stroke would keep them.
+    ;(track(saved, bank.id).clips[0].meta?.paint as JsonObject).chords = { steps: [0, 40], every: 500 }
+    expect(new Arrangement(parseScore(saved)).strokes[0].chords).toEqual({ steps: [0, 3], every: 64 })
+  })
+
+  it('leaves a piece with none exactly as it was saved before there were chords', () => {
+    const arrangement = painted([laid({ id: 'a' }), laid({ id: 'b', startSec: 8 })])
+    const saved = arrangement.serialize()
+    expect(saved).not.toContain('chords":{"steps')
+    expect(saved).not.toContain('"turns"')
+    expect(saved).toBe(serializeScore(arrangement.score))
+    expect(arrangement.strokes.every((each) => !('chords' in each))).toBe(true)
   })
 })
