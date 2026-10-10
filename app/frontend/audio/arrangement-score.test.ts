@@ -15,7 +15,7 @@ import {
   validateScore,
   type DeviceDescriptor,
 } from '@kieranklaassen/live-mix'
-import { STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
+import { STOCK_WASM_DEVICES, registerStockWasmDevices } from '@kieranklaassen/live-mix/dsp'
 
 import {
   BUILT_IN_INSTRUMENT,
@@ -43,7 +43,9 @@ import {
   instrumentOf,
   isArrangementScore,
   isRenderable,
+  keptFor,
   keptParamsOf,
+  keptRenameOps,
   masterLimiterOf,
   repairOps,
   restoreOps,
@@ -505,26 +507,128 @@ describe('arrangement score', () => {
     expect(restoreOps(document.score, later)).toEqual([])
   })
 
-  it('leaves a kept setting where the device was given a value since, and lets go of one whose device has left', () => {
+  /** A build whose utility has the knob `later`, up to `max`. */
+  function withLaterKnob(max: number): DeviceRegistry {
+    const utility = devices.describe('utility')
+    return new DeviceRegistry([
+      ...devices.list().filter((device) => device.id !== 'utility'),
+      { ...utility, params: { ...utility.params, later: { id: 900, name: 'Later', min: 0, max, default: 1, taper: 'linear', unit: '' } } },
+    ])
+  }
+
+  it('leaves a kept setting where the device was given a value since, and holds on to one whose device has left', () => {
     const document = withSound(7)
     const add = (id: string, deviceId: string) =>
       document.apply({ type: 'device.add', owner: 'master', device: { id, deviceId, params: { later: 3 }, bypass: false } })
     add('trim', 'utility')
     add('trim-2', 'utility')
-    for (const op of repairOps(document.score, devices)) document.apply(op)
+    for (const op of repairOps(document.score, devices)) document.apply(op, { history: false })
     expect(Object.keys(keptParamsOf(document.score))).toEqual(['trim', 'trim-2'])
 
-    const utility = devices.describe('utility')
-    const later = new DeviceRegistry([
-      ...devices.list().filter((device) => device.id !== 'utility'),
-      { ...utility, params: { ...utility.params, later: { id: 900, name: 'Later', min: 0, max: 4, default: 1, taper: 'linear', unit: '' } } },
-    ])
+    const later = withLaterKnob(4)
     // Turned in a build that has the knob, with the kept value still beside it: the turn stands.
     document.apply({ type: 'device.setParam', device: 'trim', param: 'later', value: 0.25 })
     document.apply({ type: 'device.remove', id: 'trim-2' })
-    for (const op of restoreOps(document.score, later)) document.apply(op)
+    for (const op of restoreOps(document.score, later)) document.apply(op, { history: false })
     expect(document.score.master.inserts[1].params).toEqual({ later: 0.25 })
+    // The one whose device was taken off stays kept: the undo that brings the device back finds it.
+    expect(keptParamsOf(document.score)).toEqual({ 'trim-2': { deviceId: 'utility', params: { later: 3 } } })
+    document.undo()
+    for (const op of restoreOps(document.score, later)) document.apply(op, { history: false })
+    expect(document.score.master.inserts.find((device) => device.id === 'trim-2')?.params).toEqual({ later: 3 })
     expect(document.score.meta?.[KEPT_META]).toBeUndefined()
+  })
+
+  it('hands no new device the instance id that settings are kept under', () => {
+    const document = withSound(7)
+    document.apply({
+      type: 'device.add',
+      owner: 'master',
+      device: { id: 'utility-1', deviceId: 'utility', params: { later: 3 }, bypass: false },
+    })
+    for (const op of repairOps(document.score, devices)) document.apply(op, { history: false })
+    document.apply({ type: 'device.remove', id: 'utility-1' })
+    // The id is free in the document, and is not handed out: what is kept under it was another device's.
+    const id = freshDeviceId(document.score, 'utility')
+    expect(id).toBe('utility-2')
+    document.apply({ type: 'device.add', owner: 'master', device: { id, deviceId: 'utility', params: {}, bypass: false } })
+    for (const op of restoreOps(document.score, withLaterKnob(4))) document.apply(op, { history: false })
+    expect(document.score.master.inserts.find((device) => device.id === id)?.params).toEqual({})
+  })
+
+  it('holds a kept setting to the device it was taken off: the same kind, on the same preset', () => {
+    const document = withSound(7)
+    document.apply({
+      type: 'device.add',
+      owner: 'master',
+      device: { id: 'trim', deviceId: 'utility', preset: 'Init', params: { later: 3 }, bypass: false },
+    })
+    const presets = new DeviceRegistry([
+      ...devices.list().filter((device) => device.id !== 'utility'),
+      { ...devices.describe('utility'), presets: { Init: {}, Other: {} } },
+    ])
+    for (const op of repairOps(document.score, presets)) document.apply(op, { history: false })
+    const kept = keptParamsOf(document.score)
+    expect(kept).toEqual({ trim: { deviceId: 'utility', preset: 'Init', params: { later: 3 } } })
+    const trim = document.score.master.inserts[1]
+    expect(keptFor(kept, trim)).toEqual(kept.trim)
+    // Another preset loaded since: the setting was the other sound's, and waits for it.
+    expect(keptFor(kept, { ...trim, preset: 'Other' })).toBeNull()
+    expect(keptFor(kept, { ...trim, preset: undefined })).toBeNull()
+    // Another kind of device under the id, or another device.
+    expect(keptFor(kept, { ...trim, deviceId: 'tape-echo' })).toBeNull()
+    expect(keptFor(kept, { ...trim, id: 'trim-2' })).toBeNull()
+  })
+
+  it('keeps a setting for a device a piece names by an id it had before, and finds it under the id of today', () => {
+    const stock = new DeviceRegistry()
+    registerStockWasmDevices(stock)
+    stock.register(instrument(BUILT_IN_INSTRUMENT))
+    const document = withSound(7)
+    document.apply({
+      type: 'device.add',
+      owner: 'master',
+      device: { id: 'verb', deviceId: 'dattorro', params: { later: 3 }, bypass: false },
+    })
+    for (const op of repairOps(document.score, stock)) document.apply(op, { history: false })
+    const kept = keptParamsOf(document.score)
+    expect(kept).toEqual({ verb: { deviceId: 'plate-reverb', params: { later: 3 } } })
+    // As the piece comes in it still names the former id; the arrangement moves it on to the id of today.
+    expect(keptFor(kept, document.score.master.inserts[1])).toEqual(kept.verb)
+    expect(keptFor(kept, { ...document.score.master.inserts[1], deviceId: 'plate-reverb' })).toEqual(kept.verb)
+  })
+
+  it('leaves what another build wrote under the entry as it is, and moves kept settings with a device given a new id', () => {
+    const document = withSound(7)
+    document.apply({
+      type: 'device.add',
+      owner: 'master',
+      device: { id: 'trim', deviceId: 'utility', params: { later: 3 }, bypass: false },
+    })
+    // A later build's own keeping: a key this build does not read, and an entry in a shape it does not read.
+    document.apply({ type: 'score.setMeta', patch: { [KEPT_META]: { lanes: ['a'], params: { other: { shape: 2 } } } } })
+    for (const op of repairOps(document.score, devices)) document.apply(op, { history: false })
+    expect(document.score.meta?.[KEPT_META]).toEqual({
+      lanes: ['a'],
+      params: { other: { shape: 2 }, trim: { deviceId: 'utility', params: { later: 3 } } },
+    })
+
+    expect(keptRenameOps(document.score, new Map([['nothing-kept', 'x']]))).toEqual([])
+    for (const op of keptRenameOps(document.score, new Map([['trim', 'utility-4']]))) document.apply(op)
+    expect(document.score.meta?.[KEPT_META]).toEqual({
+      lanes: ['a'],
+      params: { other: { shape: 2 }, 'utility-4': { deviceId: 'utility', params: { later: 3 } } },
+    })
+    // Given back in a build that has the knob, the entry keeps what was not this build's to read.
+    document.apply({ type: 'device.remove', id: 'trim' })
+    document.apply({
+      type: 'device.add',
+      owner: 'master',
+      device: { id: 'utility-4', deviceId: 'utility', params: {}, bypass: false },
+    })
+    for (const op of restoreOps(document.score, withLaterKnob(4))) document.apply(op, { history: false })
+    expect(document.score.master.inserts.find((device) => device.id === 'utility-4')?.params).toEqual({ later: 3 })
+    expect(document.score.meta?.[KEPT_META]).toEqual({ lanes: ['a'], params: { other: { shape: 2 } } })
   })
 
   it('takes nothing out of a piece for a device or a preset the registry lacks: those are stood in for, not mended', () => {

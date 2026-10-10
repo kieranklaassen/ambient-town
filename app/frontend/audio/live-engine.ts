@@ -198,7 +198,7 @@ import { ReelPlayer, type ReelPlayerOptions } from './reel-player'
 import { TakeRecorder, type TakeRecorderOptions } from './take-recorder'
 import { BEAT_SEC } from './tempo'
 import { ToneStage } from './tone-stage'
-import { standInForUnknown } from './unknown-devices'
+import { standInForUnknown, unknownInPatch } from './unknown-devices'
 import { VibeStage } from './vibe-stage'
 import {
   MEDIUM_DEVICE,
@@ -1427,6 +1427,9 @@ export class LiveEngine {
     // The renderer refuses a document that names a device it cannot make.
     const [issue] = validatePatch(preset, this.engine.devices)
     if (issue) throw new Error(`"${preset.name}" cannot be loaded: ${issue.path} ${issue.message}`)
+    // Nor does a load put on a channel what a piece only keeps: a stand-in, or a preset known by name alone.
+    const lacking = unknownInPatch(preset, this.engine.devices)
+    if (lacking) throw new Error(`"${preset.name}" cannot be loaded: ${lacking}`)
     const pick = ++this.instrumentPick
     await this.proveInstrument(settings.deviceId)
     for (const effect of preset.effects) await this.tryDevice(effect.deviceId)
@@ -1599,6 +1602,8 @@ export class LiveEngine {
     // The renderer refuses a document that names a device it cannot make.
     const [issue] = validatePatch(chain, this.engine.devices)
     if (issue) throw new Error(`"${chain.name}" cannot be loaded: ${issue.path} ${issue.message}`)
+    const lacking = unknownInPatch(chain, this.engine.devices)
+    if (lacking) throw new Error(`"${chain.name}" cannot be loaded: ${lacking}`)
     const label = `Load ${chain.name}`
     const ops = chainOps(this.document.score, owner, chain, pinned, (device) => this.namedParams(device))
     const applied = this.write({ type: 'batch', ops, label }, label, author)

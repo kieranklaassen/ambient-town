@@ -39,6 +39,7 @@ import {
   type DeviceDescriptor,
   type DeviceRegistry,
   type ParamSpec,
+  type PatchDevice,
   type Score,
 } from '@kieranklaassen/live-mix'
 import { MissingNativeDevice, isNativeDeviceId } from '@kieranklaassen/live-mix/native'
@@ -49,6 +50,7 @@ import {
   SYNTH_TRACK,
   brushSampleId,
   channelSampleId,
+  keptFor,
   keptParamsOf,
 } from './arrangement-score'
 
@@ -72,7 +74,7 @@ const EFFECT_INFO =
 
 /** What the info view says of the line that names what a piece holds that this build lacks (`unknownLine`). */
 export const UNKNOWN_INFO =
-  'The piece holds something this build does not have, most likely saved by a newer one. It is kept as it came, so a save from here loses nothing: an instrument plays nothing, an effect passes its sound through, a preset or a setting waits with its device. A build that has it plays it again.'
+  'The piece holds something this build does not have, most likely saved by a newer one. It is kept as it came, so a save from here loses nothing: an instrument plays nothing, an effect passes its sound through, a preset waits with its device, which plays on its own settings meanwhile. A build that has it plays it again.'
 
 /** True for the stand-in of a device this build does not have, by its registry descriptor. */
 export function isUnknownDevice(descriptor: Pick<DeviceDescriptor, 'kind'> | undefined): boolean {
@@ -89,13 +91,23 @@ export function nameFromId(id: string): string {
   return words.map((word) => word[0].toUpperCase() + word.slice(1)).join(' ')
 }
 
-/** The preset names this module added to a registry's devices, by device id: each table is the descriptor's own `retiredPresets`. */
-const unknownPresets = new WeakMap<DeviceRegistry, Map<string, Record<string, Record<string, number>>>>()
+/**
+ * What this module added to one device of a registry: the table that is its
+ * descriptor's `retiredPresets`, and which of its names were added here.
+ * The table of a device of this build also holds the presets the device has
+ * retired itself, which are not unknown: they load as they always did.
+ */
+interface AddedPresets {
+  table: Record<string, Record<string, number>>
+  names: Set<string>
+}
 
-function presetsOf(registry: DeviceRegistry): Map<string, Record<string, Record<string, number>>> {
-  let tables = unknownPresets.get(registry)
-  if (!tables) unknownPresets.set(registry, (tables = new Map()))
-  return tables
+const unknownPresets = new WeakMap<DeviceRegistry, Map<string, AddedPresets>>()
+
+function presetsOf(registry: DeviceRegistry): Map<string, AddedPresets> {
+  let added = unknownPresets.get(registry)
+  if (!added) unknownPresets.set(registry, (added = new Map()))
+  return added
 }
 
 function standIn(id: string, instrument: boolean, presets: Record<string, Record<string, number>>): DeviceDescriptor {
@@ -149,30 +161,32 @@ class UnknownDevice extends MissingNativeDevice {
  * plug-ins). Asking again changes nothing.
  */
 export function standInForUnknown(score: Score, registry: DeviceRegistry): void {
-  const tables = presetsOf(registry)
+  const added = presetsOf(registry)
   for (const { device, slot, owner } of allDevices(score)) {
     const id = device.deviceId
-    // A hosted plug-in that is not here has the library's own stand-in.
-    if (isNativeDeviceId(id) || id === BUILT_IN_INSTRUMENT) continue
-    const known = registry.get(id)
-    if (!known) {
+    // A hosted plug-in that is not here has the library's own stand-in, and the sine core is made by hand.
+    if (!registry.get(id) && !isNativeDeviceId(id) && id !== BUILT_IN_INSTRUMENT) {
       const table: Record<string, Record<string, number>> = {}
       // The device of a track that plays notes is an instrument; a return's is an effect like an insert.
       const instrument = slot === 'device' && score.tracks.some((track) => track.id === owner)
       registry.register(standIn(id, instrument, table))
-      tables.set(id, table)
+      added.set(id, { table, names: new Set() })
     }
     if (device.preset === undefined) continue
     const descriptor = registry.get(id)
     if (!descriptor || hasPreset(descriptor, device.preset)) continue
-    let table = tables.get(descriptor.id)
-    if (!table) {
-      // A device of this build: the library's descriptor is left as it is, and a copy with a table of its own takes its place.
-      table = { ...(descriptor.retiredPresets as Record<string, Record<string, number>> | undefined) }
+    let mine = added.get(descriptor.id)
+    if (!mine || descriptor.retiredPresets !== mine.table) {
+      // A device of this build (or one registered again since): its descriptor is left as it is, and a
+      // copy with a table of its own takes its place, holding what the device retired and what was added here.
+      const table = { ...(descriptor.retiredPresets as Record<string, Record<string, number>> | undefined) }
+      mine = { table, names: new Set(mine?.names) }
+      for (const name of mine.names) table[name] ??= {}
       registry.register({ ...descriptor, retiredPresets: table }, { replace: true })
-      tables.set(descriptor.id, table)
+      added.set(descriptor.id, mine)
     }
-    table[device.preset] = {}
+    mine.table[device.preset] = {}
+    mine.names.add(device.preset)
   }
 }
 
@@ -181,8 +195,32 @@ export function isUnknownPreset(registry: DeviceRegistry, deviceId: string, pres
   if (preset === undefined) return false
   const descriptor = registry.get(deviceId)
   if (!descriptor || isUnknownDevice(descriptor)) return false
-  const table = unknownPresets.get(registry)?.get(descriptor.id)
-  return table !== undefined && Object.prototype.hasOwnProperty.call(table, preset)
+  return unknownPresets.get(registry)?.get(descriptor.id)?.names.has(preset) ?? false
+}
+
+/**
+ * What a preset or a chain about to be loaded names that this build only
+ * keeps and cannot pick (a stand-in, or a preset known by its name alone),
+ * worded for a refusal; null when it names nothing of the kind. The registry
+ * outlives the piece that brought a stand-in, and a load must not depend on
+ * which pieces were opened before it.
+ */
+export function unknownInPatch(
+  patch: { instrument?: PatchDevice; effects: readonly PatchDevice[] },
+  registry: DeviceRegistry,
+): string | null {
+  const devices = [...(patch.instrument ? [patch.instrument] : []), ...patch.effects]
+  for (const device of devices) {
+    const descriptor = registry.get(device.deviceId)
+    if (isUnknownDevice(descriptor)) {
+      const what = descriptor?.category === 'instrument' ? 'instrument' : 'effect'
+      return `this build does not have the ${what} ${nameFromId(device.deviceId)}`
+    }
+    if (descriptor && isUnknownPreset(registry, device.deviceId, device.preset)) {
+      return `this build does not have the preset ${device.preset} of ${descriptor.name}`
+    }
+  }
+  return null
 }
 
 /** One thing a piece holds that this build does not have, and where it is. */
@@ -220,10 +258,8 @@ export function unknownParts(score: Score, registry: DeviceRegistry): UnknownPar
     if (isUnknownPreset(registry, device.deviceId, device.preset)) {
       parts.push({ kind: 'preset', ...at, name: descriptor.name, preset: device.preset! })
     }
-    const held = kept[device.id]
-    if (held && held.deviceId === device.deviceId) {
-      parts.push({ kind: 'settings', ...at, name: descriptor.name, params: Object.keys(held.params) })
-    }
+    const held = keptFor(kept, device)
+    if (held) parts.push({ kind: 'settings', ...at, name: descriptor.name, params: Object.keys(held.params) })
   }
   // A sort that keeps the document's order within a kind.
   return parts.sort((a, b) => PART_ORDER[a.kind] - PART_ORDER[b.kind])
@@ -263,13 +299,18 @@ export function unknownPartChannel(
 const NAMED_IN_A_LINE = 2
 
 /**
- * One line for everything a piece holds that this build does not have, or
- * null for a piece it has all of: the first two by name, the rest counted.
+ * One line for the instruments, effects and presets a piece holds that this
+ * build does not have, or null for a piece it has all of: the first two by
+ * name, the rest counted. A kept setting is not in it: this build cannot
+ * tell a knob a later build added from one an earlier build had and dropped,
+ * and a piece from before would carry the line for good. It is in the list
+ * all the same (`unknownParts`), for whatever asks.
  */
 export function unknownLine(parts: readonly UnknownPart[]): string | null {
-  if (parts.length === 0) return null
-  const named = parts.slice(0, NAMED_IN_A_LINE).map(unknownPartName)
-  const more = parts.length - named.length
+  const said = parts.filter((part) => part.kind !== 'settings')
+  if (said.length === 0) return null
+  const named = said.slice(0, NAMED_IN_A_LINE).map(unknownPartName)
+  const more = said.length - named.length
   const list = more > 0 ? `${named.join(', ')} and ${more} more` : named.join(' and ')
-  return `This build does not have ${list}: ${parts.length === 1 ? 'it is kept in the piece as it came' : 'they are kept in the piece as they came'}.`
+  return `This build does not have ${list}: ${said.length === 1 ? 'it is kept in the piece as it came' : 'they are kept in the piece as they came'}.`
 }

@@ -3,12 +3,13 @@ import { describe, expect, it } from 'vitest'
 import { DeviceRegistry, ScoreDocument, hasPreset, validateScore, type DeviceDescriptor } from '@kieranklaassen/live-mix'
 import { isMissingNativeDevice } from '@kieranklaassen/live-mix/native'
 
-import { INPUT_TRACK, SYNTH_TRACK, createArrangementScore, instrumentOf, repairOps, soundOps } from './arrangement-score'
+import { BUILT_IN_INSTRUMENT, INPUT_TRACK, SYNTH_TRACK, createArrangementScore, instrumentOf, repairOps, soundOps } from './arrangement-score'
 import {
   isUnknownDevice,
   isUnknownPreset,
   nameFromId,
   standInForUnknown,
+  unknownInPatch,
   unknownLine,
   unknownPartChannel,
   unknownPartName,
@@ -138,6 +139,70 @@ describe('standing in for what a piece names that this build lacks', () => {
     expect(isUnknownPreset(registry(), 'echo', 'Wide')).toBe(false)
   })
 
+  it('does not call a preset the device itself retired unknown, beside one that is', () => {
+    const devices = registry()
+    devices.register(known('tape', 'Tape', { retiredPresets: { 'Studio master': { amount: 0.3 } } }))
+    const document = later()
+    const add = (id: string, preset: string) =>
+      document.apply({ type: 'device.add', owner: 'master', device: { id, deviceId: 'tape', preset, params: {}, bypass: false } })
+    add('tape-1', 'Studio master')
+    add('tape-2', 'Of a later build')
+    standInForUnknown(document.score, devices)
+    // The retired preset loads as it always did, with its own settings; only the other is kept by name alone.
+    expect(devices.describe('tape').retiredPresets?.['Studio master']).toEqual({ amount: 0.3 })
+    expect(isUnknownPreset(devices, 'tape', 'Studio master')).toBe(false)
+    expect(isUnknownPreset(devices, 'tape', 'Of a later build')).toBe(true)
+    expect(unknownParts(document.score, devices).filter((part) => part.deviceId === 'tape')).toEqual([
+      { kind: 'preset', owner: 'master', device: 'tape-2', deviceId: 'tape', name: 'Tape', preset: 'Of a later build' },
+    ])
+  })
+
+  it('keeps the names it added when the device is registered again by someone else', () => {
+    const devices = registry()
+    const document = later()
+    standInForUnknown(document.score, devices)
+    expect(hasPreset(devices.describe('echo'), 'Wide')).toBe(true)
+    // As a host does when it finds the device again: the descriptor is replaced, and with it the added name.
+    devices.register(known('echo', 'Echo'), { replace: true })
+    expect(hasPreset(devices.describe('echo'), 'Wide')).toBe(false)
+    standInForUnknown(later('Dusk', 'Narrow').score, devices)
+    for (const name of ['Wide', 'Narrow']) {
+      expect(hasPreset(devices.describe('echo'), name)).toBe(true)
+      expect(isUnknownPreset(devices, 'echo', name)).toBe(true)
+    }
+  })
+
+  it('keeps a preset the sine core is named with, though the core itself is never stood in for', () => {
+    const devices = registry()
+    devices.register(known(BUILT_IN_INSTRUMENT, 'Sine', { category: 'instrument', presets: {} }))
+    const document = new ScoreDocument(createArrangementScore())
+    const sine = instrumentOf(document.score)!
+    document.apply({ type: 'device.replace', id: sine.id, device: { ...sine, preset: 'Of a later build' } })
+    expect(validateScore(document.score, { devices }).length).toBeGreaterThan(0)
+    standInForUnknown(document.score, devices)
+    expect(validateScore(document.score, { devices })).toEqual([])
+    expect(isUnknownDevice(devices.describe(BUILT_IN_INSTRUMENT))).toBe(false)
+    expect(unknownParts(document.score, devices)).toEqual([
+      { kind: 'preset', owner: SYNTH_TRACK, device: sine.id, deviceId: BUILT_IN_INSTRUMENT, name: 'Sine', preset: 'Of a later build' },
+    ])
+  })
+
+  it('names what a preset or a chain about to be loaded holds that this build only keeps', () => {
+    const devices = registry()
+    standInForUnknown(later().score, devices)
+    expect(unknownInPatch({ effects: [{ deviceId: 'echo', params: {} }] }, devices)).toBeNull()
+    expect(unknownInPatch({ effects: [{ deviceId: 'echo', params: {} }, { deviceId: 'grain_cloud', params: {} }] }, devices)).toBe(
+      'this build does not have the effect Grain Cloud',
+    )
+    expect(unknownInPatch({ instrument: { deviceId: 'wind-harp', params: {} }, effects: [] }, devices)).toBe(
+      'this build does not have the instrument Wind Harp',
+    )
+    expect(unknownInPatch({ effects: [{ deviceId: 'echo', preset: 'Wide', params: {} }] }, devices)).toBe(
+      'this build does not have the preset Wide of Echo',
+    )
+    expect(unknownInPatch({ effects: [{ deviceId: 'echo', preset: 'Init', params: {} }] }, devices)).toBeNull()
+  })
+
   it('makes a stand-in that holds its settings, plays nothing, passes sound through and binds any knob asked of it', () => {
     const devices = registry()
     standInForUnknown(later().score, devices)
@@ -212,9 +277,11 @@ describe('what a piece holds that this build lacks', () => {
     expect(unknownLine(found.slice(0, 2))).toBe(
       'This build does not have the instrument Wind Harp and the effect Grain Cloud: they are kept in the piece as they came.',
     )
+    // A kept setting is in the list and not in the line: a piece from before a knob left would carry it for good.
     expect(unknownLine(found)).toBe(
-      'This build does not have the instrument Wind Harp, the effect Grain Cloud and 2 more: they are kept in the piece as they came.',
+      'This build does not have the instrument Wind Harp, the effect Grain Cloud and 1 more: they are kept in the piece as they came.',
     )
+    expect(unknownLine(found.filter((part) => part.kind === 'settings'))).toBeNull()
     expect(unknownPartName({ kind: 'settings', owner: 'master', device: 'echo-1', deviceId: 'echo', name: 'Echo', params: ['a', 'b'] })).toBe(
       '2 settings of Echo',
     )

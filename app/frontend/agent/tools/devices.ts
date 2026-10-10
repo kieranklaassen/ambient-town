@@ -7,7 +7,6 @@
 import {
   AGENT_AUTHOR,
   MASTER_OWNER,
-  allDevices,
   capturePreset,
   clampParam,
   createPatchDevice,
@@ -25,7 +24,7 @@ import {
 } from '@kieranklaassen/live-mix'
 import { isMissingNativeDevice } from '@kieranklaassen/live-mix/native'
 
-import { addedEffectIndex, instrumentOf } from '@/audio/arrangement-score'
+import { addedEffectIndex, freshDeviceId, instrumentOf } from '@/audio/arrangement-score'
 import { isUnknownDevice, isUnknownPreset } from '@/audio/unknown-devices'
 import {
   KNOB_LFO_DEFAULT,
@@ -69,6 +68,7 @@ import {
   CHANNEL_ARGUMENTS,
   PATCH_DEVICE,
   describeDevice,
+  describePickable,
   findDeviceDescriptor,
   findSound,
   needEngine,
@@ -211,7 +211,7 @@ function effectAt(target: EffectHost, index: number): Device {
 }
 
 function checkEffect(host: AgentHost, device: PatchDevice): void {
-  const problems = checkPatch({ effects: [device] }, describeDevice(host))
+  const problems = checkPatch({ effects: [device] }, describePickable(host))
   if (problems.length > 0) {
     fail(`${problems.map((problem) => `${problem.path.replace('effects[0].', '')} ${problem.message}`).join('; ')}. See get_device.`)
   }
@@ -276,7 +276,7 @@ function savedPresets(host: AgentHost, deviceId: string): Record<string, Readonl
 }
 
 function checkInstrument(host: AgentHost, device: PatchDevice): void {
-  const problems = checkPatch({ instrument: device, effects: [] }, describeDevice(host))
+  const problems = checkPatch({ instrument: device, effects: [] }, describePickable(host))
   if (problems.length > 0) {
     fail(`${problems.map((problem) => `${problem.path.replace('instrument.', '')} ${problem.message}`).join('; ')}. See get_device.`)
   }
@@ -299,13 +299,6 @@ function pinnedInScore(engine: LiveEngine, target: EffectHost): number {
   return target.host.inserts
     .slice(0, target.pinned)
     .filter((device) => engine.arbiter.deviceIdFor(device) !== undefined).length
-}
-
-function freshDeviceId(arbiter: Arbiter, deviceId: string): string {
-  const taken = new Set(allDevices(arbiter.score).map((location) => location.device.id))
-  let n = 1
-  while (taken.has(`${deviceId}-${n}`)) n += 1
-  return `${deviceId}-${n}`
 }
 
 const NO_PLUGIN_HOST =
@@ -413,7 +406,7 @@ export const deviceTools: AgentTool[] = [
       if (!choice) {
         // One the piece holds that this build does not have is kept where it is, and cannot be picked.
         if (isUnknownDevice(engine.engine.devices.get(args.deviceId))) {
-          fail(`"${args.deviceId}" is not in this build, so it cannot be picked. A piece that names it keeps it, and undo brings it back to the keys where it was. The instruments are: ${choices.map((entry) => entry.id).join(', ')}.`)
+          fail(`"${args.deviceId}" is not in this build, so it cannot be picked. A piece that names it keeps it as it came. The instruments are: ${choices.map((entry) => entry.id).join(', ')}.`)
         }
         fail(`"${args.deviceId}" is not an instrument. The instruments are: ${choices.map((entry) => entry.id).join(', ')}.`)
       }
@@ -575,7 +568,7 @@ export const deviceTools: AgentTool[] = [
       const count = effectsOf(target).length
       const index = Math.min(args.index ?? count, count)
       const owner = scoreOwner(engine, target)
-      const written = owner !== null ? scoreDeviceFromPatch(freshDeviceId(engine.arbiter, effect.deviceId), effect) : null
+      const written = owner !== null ? scoreDeviceFromPatch(freshDeviceId(engine.arbiter.score, effect.deviceId), effect) : null
       if (owner !== null && written !== null) {
         // With no index it goes where the Add effect cell puts it.
         const last = args.index === undefined ? addedEffectIndex(engine.arbiter.score, owner) : undefined
@@ -841,7 +834,7 @@ export const deviceTools: AgentTool[] = [
       })
       checkEffect(host, effect)
       const id = engine.arbiter.deviceIdFor(old)
-      const written = id !== undefined ? scoreDeviceFromPatch(freshDeviceId(engine.arbiter, effect.deviceId), effect) : null
+      const written = id !== undefined ? scoreDeviceFromPatch(freshDeviceId(engine.arbiter.score, effect.deviceId), effect) : null
       if (id !== undefined && written !== null) {
         applyScored(
           engine.arbiter,

@@ -35,7 +35,7 @@ import {
   type SoundKind,
 } from '@kieranklaassen/live-mix'
 
-import { INPUT_TRACK, MASTER_LIMITER, SYNTH_TRACK, soundStripOwner } from './arrangement-score'
+import { INPUT_TRACK, MASTER_LIMITER, SYNTH_TRACK, freshDeviceId, soundStripOwner } from './arrangement-score'
 import type { EffectChannel, EffectHost, LiveEngine } from './live-engine'
 
 export type StripToolId = 'eq' | 'comp' | 'limit'
@@ -238,13 +238,6 @@ export type SetStripToolOutcome = 'changed' | 'unchanged' | 'held' | 'unavailabl
 
 /** Tools being made for a chain that is not in the document: a second click must not make a second. */
 const making = new WeakMap<object, Set<StripToolId>>()
-
-function freshDeviceId(score: Score, deviceId: string): string {
-  const taken = new Set(allDevices(score).map((location) => location.device.id))
-  let n = 1
-  while (taken.has(`${deviceId}-${n}`)) n += 1
-  return `${deviceId}-${n}`
-}
 
 /** The device ids of the tools after this one in signal order. */
 function laterTools(channel: EffectChannel, tool: StripTool): readonly string[] {

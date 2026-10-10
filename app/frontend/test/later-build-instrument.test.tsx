@@ -608,4 +608,32 @@ describe('a piece with an effect, a preset and a setting of a later build', () =
     expect(live.effectIds('instrument')).toEqual(['tape-echo', LATER_EFFECT, 'hall-reverb'])
     expect(chainOf(host.arrangement.document.score, SYNTH_TRACK)[1]).toEqual(KEYS_CHAIN[1])
   })
+
+  it('keeps what it stands in for out of what can be picked: no tool adds it, no list has it, no chain loads with it', async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+    const host = createTestHost()
+    host.arrangement.replace(parseScore(withMoreOfALaterBuild()))
+    const live = await engineOn(host.arrangement.document)
+    host.attach(live)
+    const before = host.arrangement.serialize()
+
+    // The registry has a stand-in under the id for as long as the page lives, whichever piece is on the field by then.
+    expect(live.engine.devices.has(LATER_EFFECT)).toBe(true)
+    expect(await runTool(host, 'add_effect', { channel: 'master', deviceId: LATER_EFFECT }, 'script')).toMatchObject({ ok: false })
+    const listed = await runTool(host, 'list_devices', {}, 'script')
+    expect(listed).toMatchObject({ ok: true })
+    expect(JSON.stringify(listed)).not.toContain(LATER_EFFECT)
+    expect(JSON.stringify(listed)).not.toContain(LATER)
+
+    await expect(
+      live.loadChain('master', { id: 'from-elsewhere', name: 'From elsewhere', effects: [{ deviceId: LATER_EFFECT, params: {} }] }),
+    ).rejects.toThrow('"From elsewhere" cannot be loaded: this build does not have the effect An Effect Of A Later Build')
+    await expect(
+      live.loadChain('master', { id: 'from-elsewhere', name: 'From elsewhere', effects: [{ deviceId: 'hall-reverb', preset: LATER_PRESET, params: {} }] }),
+    ).rejects.toThrow(`this build does not have the preset ${LATER_PRESET} of Hall Reverb`)
+    await expect(
+      live.loadPreset({ id: 'from-elsewhere', name: 'From elsewhere', instrument: { deviceId: LATER, params: {} }, effects: [] }),
+    ).rejects.toThrow('"From elsewhere" cannot be loaded')
+    expect(host.arrangement.serialize()).toBe(before)
+  })
 })
