@@ -1,0 +1,321 @@
+// @vitest-environment jsdom
+//
+// An LFO on a knob of an effect, from the knob's right-click menu: the menu's
+// rows, the small panel of settings, and what each writes to the arrangement.
+// On the real engine over the library's recording mocks, with stand-ins for
+// the effects: one of the app's own, which moves its parameters by itself,
+// and one as a plug-in host would add it, which does not.
+
+import { readFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+
+import type { WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
+import { LiveMixProvider, findInfo } from '@kieranklaassen/live-mix/react'
+import { asAudioContext, createMockContext, type MockAudioContext } from '@kieranklaassen/live-mix/testing'
+
+import { registerStandIn, standIn, standInFor } from '@/agent/testing-engine'
+import { MASTER_LIMITER } from '@/audio/arrangement-score'
+import { knobLfoOf, knobLfos } from '@/audio/knob-lfo'
+import { MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
+import EffectChain from '@/pages/live/effect-picker'
+import { resetPickPrefs } from '@/pages/live/pick-prefs'
+
+import { undescribedControls } from './info-coverage'
+
+vi.mock('@/audio/instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
+vi.mock('@/audio/engine.wasm?url', () => ({ default: '/engine.wasm' }))
+
+afterEach(() => {
+  cleanup()
+  window.localStorage.clear()
+  resetPickPrefs()
+})
+
+const here = dirname(fileURLToPath(import.meta.url))
+let engineModule: WebAssembly.Module
+let plateModule: WebAssembly.Module
+
+const mockNodeFactory: WorkletNodeFactory = (context, name, options) =>
+  (context as unknown as MockAudioContext).createWorkletNode(name, options) as unknown as AudioWorkletNode
+
+beforeAll(async () => {
+  engineModule = await WebAssembly.compile(await readFile(join(here, '../audio/engine.wasm')))
+  plateModule = await WebAssembly.compile(
+    await readFile(join(here, '../../../node_modules/@kieranklaassen/live-mix/dist/wasm/plate-reverb.wasm')),
+  )
+})
+
+/** The engine with a tape echo on the master, and after it an effect a plug-in host found. */
+async function build() {
+  const { LiveEngine } = await import('@/audio/live-engine')
+  const ctx = createMockContext({ sampleRate: 48000 })
+  const live = await LiveEngine.create(asAudioContext(ctx) as AudioContext, {
+    instrument: { wasm: engineModule, createNode: mockNodeFactory },
+    plate: { wasm: plateModule, createNode: mockNodeFactory, processorUrl: '/wasm-device.js' },
+    // Every arrangement has the master's limiter, and node cannot load its module.
+    register: (devices) => standInFor(devices, MASTER_LIMITER),
+  })
+  const echoes = standIn(live, ctx, 'tape-echo')
+  registerStandIn(live, ctx, {
+    id: 'native:test-verb',
+    name: 'Test Verb',
+    kind: 'native',
+    category: 'plugin',
+    description: 'A plug-in the host found.',
+    version: 1,
+    params: { size: { id: 0, name: 'Size', min: 0, max: 1, default: 0.5 } },
+  })
+  await live.addEffect('master', { deviceId: 'tape-echo' })
+  await live.addEffect('master', { deviceId: 'native:test-verb' })
+  await live.whenRendered()
+  const id = live.arbiter.deviceIdFor(echoes[0].device)!
+  return { live, echo: echoes[0], id }
+}
+
+function Chain({ live }: { live: LiveEngine }) {
+  return (
+    <LiveMixProvider engine={live.engine} arbiter={live.arbiter}>
+      <EffectChain
+        strip={live.engine.master}
+        live={live}
+        channel="master"
+        channelLabel="Master"
+        after="Reverb"
+        pinned={MASTER_PINNED_INSERTS}
+        data-testid="master-chain"
+      />
+    </LiveMixProvider>
+  )
+}
+
+/** The knob of an effect of the master's chain, counted among the effects that are shown. */
+function knob(index: number, param: string): HTMLElement {
+  const found = document.querySelector<HTMLElement>(
+    `[data-lm-insert="${MASTER_PINNED_INSERTS + index}"] [data-lm-param="${param}"]`,
+  )
+  if (!found) throw new Error(`no knob "${param}" on effect ${index}`)
+  return found
+}
+
+function rightClick(element: HTMLElement) {
+  fireEvent.contextMenu(element, { clientX: 400, clientY: 300 })
+}
+
+const infoOf = (element: Element) => findInfo(element, document.body)?.entry
+
+const menu = () => screen.getByTestId('knob-menu')
+const panel = () => screen.getByTestId('knob-lfo-panel')
+
+describe('The right-click menu of a knob', () => {
+  it('offers Add LFO on a knob of one of the app\'s own effects, and nothing is written until it is picked', async () => {
+    const { live, id } = await build()
+    render(<Chain live={live} />)
+    rightClick(knob(0, 'feedback'))
+    expect(menu().getAttribute('role')).toBe('menu')
+    expect(menu().getAttribute('aria-label')).toBe('Tape Echo Feedback menu')
+    const rows = within(menu()).getAllByRole('menuitem')
+    expect(rows.map((row) => row.textContent)).toEqual(['Add LFO'])
+    // The keys are the menu's while it is open.
+    expect(menu().contains(document.activeElement)).toBe(true)
+    expect(infoOf(rows[0])).toMatchObject({ title: 'Add LFO' })
+    expect(infoOf(rows[0])!.text).toContain('sine, 4.0 s, ±15%')
+    expect(knobLfoOf(live.arbiter.score, id, 'feedback')).toBeNull()
+    expect(undescribedControls(document.body)).toEqual([])
+    // Escape leaves it, and the keys go back to the knob.
+    fireEvent.keyDown(menu(), { key: 'Escape' })
+    expect(screen.queryByTestId('knob-menu')).toBeNull()
+    expect(knobLfos(live.arbiter.score)).toEqual([])
+  })
+
+  it('adds the LFO in one undo step and opens its settings at once', async () => {
+    const { live, echo, id } = await build()
+    render(<Chain live={live} />)
+    rightClick(knob(0, 'feedback'))
+    fireEvent.click(screen.getByTestId('knob-menu-add-lfo'))
+    expect(screen.queryByTestId('knob-menu')).toBeNull()
+    expect(knobLfoOf(live.arbiter.score, id, 'feedback')).toMatchObject({ shape: 'sine', rateHz: 0.25, depth: 0.15 })
+    expect(panel().getAttribute('role')).toBe('dialog')
+    expect(panel().getAttribute('aria-label')).toBe('LFO on Tape Echo Feedback')
+    expect(screen.getByTestId('knob-lfo-shape-sine').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('knob-lfo-rate-value').textContent).toBe('4.0 s')
+    expect(screen.getByTestId('knob-lfo-depth-value').textContent).toBe('±15%')
+    expect(undescribedControls(document.body)).toEqual([])
+    // The effect itself has it, to work out on the audio thread, and the knob shows it.
+    await act(async () => {
+      await live.whenRendered()
+    })
+    expect(echo.modulations.feedback.routes).toHaveLength(1)
+    expect(knob(0, 'feedback').querySelector('.lm-knob--modulated, .lm-knob__modulation-now')).not.toBeNull()
+    // One step: an undo takes it off again, and with nothing left to set the panel goes.
+    act(() => {
+      live.arbiter.undo()
+    })
+    expect(knobLfoOf(live.arbiter.score, id, 'feedback')).toBeNull()
+    expect(screen.queryByTestId('knob-lfo-panel')).toBeNull()
+  })
+
+  it('names the LFO of a knob that has one, and opens its settings or takes it off', async () => {
+    const { live, id } = await build()
+    render(<Chain live={live} />)
+    rightClick(knob(0, 'time'))
+    fireEvent.click(screen.getByTestId('knob-menu-add-lfo'))
+    fireEvent.keyDown(panel(), { key: 'Escape' })
+    expect(screen.queryByTestId('knob-lfo-panel')).toBeNull()
+
+    rightClick(knob(0, 'time'))
+    expect(within(menu()).getAllByRole('menuitem').map((row) => row.textContent)).toEqual([
+      'LFO: Sine, 4.0 s, ±15%',
+      'Remove LFO',
+    ])
+    expect(undescribedControls(document.body)).toEqual([])
+    fireEvent.click(screen.getByTestId('knob-menu-lfo-settings'))
+    expect(panel().getAttribute('aria-label')).toBe('LFO on Tape Echo Time')
+    fireEvent.keyDown(panel(), { key: 'Escape' })
+
+    rightClick(knob(0, 'time'))
+    fireEvent.click(screen.getByTestId('knob-menu-remove-lfo'))
+    expect(knobLfoOf(live.arbiter.score, id, 'time')).toBeNull()
+    expect(screen.queryByTestId('knob-lfo-panel')).toBeNull()
+    // Its own step: undo brings it back.
+    act(() => {
+      live.arbiter.undo()
+    })
+    expect(knobLfoOf(live.arbiter.score, id, 'time')).toMatchObject({ shape: 'sine' })
+  })
+
+  it('says why a plug-in\'s knob cannot take one, on a row that cannot be pressed', async () => {
+    const { live } = await build()
+    render(<Chain live={live} />)
+    rightClick(knob(1, 'size'))
+    const row = screen.getByTestId('knob-menu-add-lfo') as HTMLButtonElement
+    expect(row.disabled).toBe(true)
+    expect(infoOf(row)!.text).toContain('This effect cannot take an LFO yet')
+    expect(undescribedControls(document.body)).toEqual([])
+    expect(knobLfos(live.arbiter.score)).toEqual([])
+  })
+
+  it('opens at the knob when it is asked for by the menu key, which has no pointer', async () => {
+    const { live } = await build()
+    render(<Chain live={live} />)
+    fireEvent.contextMenu(knob(0, 'feedback'), { clientX: 0, clientY: 0 })
+    expect(within(menu()).getAllByRole('menuitem')).toHaveLength(1)
+  })
+
+  it('leaves a right-click that is not on a knob alone', async () => {
+    const { live } = await build()
+    render(<Chain live={live} />)
+    const item = document.querySelector<HTMLElement>(`[data-lm-insert="${MASTER_PINNED_INSERTS}"]`)!
+    const event = fireEvent.contextMenu(item, { clientX: 10, clientY: 10 })
+    // Not prevented: the browser's own menu, as before.
+    expect(event).toBe(true)
+    expect(screen.queryByTestId('knob-menu')).toBeNull()
+  })
+
+  it('tells in the knob\'s own info what a right-click does, and what moves it once something does', async () => {
+    const { live } = await build()
+    render(<Chain live={live} />)
+    expect(infoOf(knob(0, 'feedback'))!.text).toContain('Right-click to put an LFO on it.')
+    // A plug-in's knob says nothing of it.
+    expect(infoOf(knob(1, 'size'))!.text).not.toContain('LFO')
+    rightClick(knob(0, 'feedback'))
+    fireEvent.click(screen.getByTestId('knob-menu-add-lfo'))
+    expect(infoOf(knob(0, 'feedback'))!.text).toContain('An LFO moves it: Sine, 4.0 s, ±15%.')
+  })
+})
+
+describe('The LFO panel', () => {
+  async function opened(param = 'feedback') {
+    const built = await build()
+    render(<Chain live={built.live} />)
+    rightClick(knob(0, param))
+    fireEvent.click(screen.getByTestId('knob-menu-add-lfo'))
+    return built
+  }
+
+  it('sets the shape at a press, each press a step of its own', async () => {
+    const { live, id } = await opened()
+    for (const shape of ['triangle', 'rampUp', 'rampDown', 'square', 'steps', 'drift', 'sine'] as const) {
+      fireEvent.click(screen.getByTestId(`knob-lfo-shape-${shape}`))
+      expect(knobLfoOf(live.arbiter.score, id, 'feedback')).toMatchObject({ shape, rateHz: 0.25, depth: 0.15 })
+      expect(screen.getByTestId(`knob-lfo-shape-${shape}`).getAttribute('aria-pressed')).toBe('true')
+      expect(panel().querySelectorAll('[data-lfo-shape][aria-pressed="true"]')).toHaveLength(1)
+    }
+    // One LFO all along: nothing gathers in the piece.
+    expect(live.arbiter.score.modulators).toHaveLength(1)
+    expect(live.arbiter.score.routes).toHaveLength(1)
+    act(() => {
+      live.arbiter.undo()
+    })
+    expect(knobLfoOf(live.arbiter.score, id, 'feedback')).toMatchObject({ shape: 'drift' })
+  })
+
+  it('steps through the shapes with Left and Right', async () => {
+    await opened()
+    const cell = (shape: string) => screen.getByTestId(`knob-lfo-shape-${shape}`)
+    expect(document.activeElement).toBe(cell('sine'))
+    fireEvent.keyDown(cell('sine'), { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(cell('triangle'))
+    fireEvent.keyDown(cell('triangle'), { key: 'ArrowLeft' })
+    fireEvent.keyDown(cell('sine'), { key: 'ArrowLeft' })
+    expect(document.activeElement).toBe(cell('sine'))
+  })
+
+  it('sets the rate and the depth with their faders, and shows each as it is', async () => {
+    const { live, id } = await opened()
+    const rate = within(screen.getByTestId('knob-lfo-rate')).getByRole('slider')
+    const depth = within(screen.getByTestId('knob-lfo-depth')).getByRole('slider')
+    fireEvent.keyDown(rate, { key: 'ArrowUp' })
+    fireEvent.keyUp(rate, { key: 'ArrowUp' })
+    const faster = knobLfoOf(live.arbiter.score, id, 'feedback')!
+    expect(faster.rateHz).toBeGreaterThan(0.25)
+    expect(faster.depth).toBe(0.15)
+    fireEvent.keyDown(depth, { key: 'ArrowUp' })
+    fireEvent.keyUp(depth, { key: 'ArrowUp' })
+    const deeper = knobLfoOf(live.arbiter.score, id, 'feedback')!
+    expect(deeper.depth).toBeGreaterThan(0.15)
+    expect(deeper.rateHz).toBe(faster.rateHz)
+    expect(screen.getByTestId('knob-lfo-depth-value').textContent).toBe(`±${Math.round(deeper.depth * 100)}%`)
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+
+  it('takes the LFO off with Remove LFO and closes', async () => {
+    const { live, echo, id } = await opened()
+    await act(async () => {
+      await live.whenRendered()
+    })
+    expect(Object.keys(echo.modulations)).toEqual(['feedback'])
+    fireEvent.click(screen.getByTestId('knob-lfo-remove'))
+    expect(screen.queryByTestId('knob-lfo-panel')).toBeNull()
+    expect(knobLfoOf(live.arbiter.score, id, 'feedback')).toBeNull()
+    expect(live.arbiter.score.modulators).toEqual([])
+    await act(async () => {
+      await live.whenRendered()
+    })
+    expect(echo.modulations).toEqual({})
+  })
+
+  it('closes at Escape and at a press outside it, keeping what was set', async () => {
+    const { live, id } = await opened()
+    fireEvent.click(screen.getByTestId('knob-lfo-shape-square'))
+    fireEvent.keyDown(panel(), { key: 'Escape' })
+    expect(screen.queryByTestId('knob-lfo-panel')).toBeNull()
+    expect(knobLfoOf(live.arbiter.score, id, 'feedback')).toMatchObject({ shape: 'square' })
+
+    rightClick(knob(0, 'feedback'))
+    fireEvent.click(screen.getByTestId('knob-menu-lfo-settings'))
+    expect(panel()).toBeTruthy()
+    fireEvent.pointerDown(document.body)
+    expect(screen.queryByTestId('knob-lfo-panel')).toBeNull()
+  })
+
+  it('keeps Tab inside it', async () => {
+    await opened()
+    const stops = [...panel().querySelectorAll<HTMLElement>('button, [role="slider"]')].filter((stop) => stop.tabIndex >= 0)
+    stops.at(-1)!.focus()
+    fireEvent.keyDown(stops.at(-1)!, { key: 'Tab' })
+    expect(panel().contains(document.activeElement)).toBe(true)
+  })
+})

@@ -231,6 +231,9 @@ const MIX = {
   audition_effect_preset: MAIN,
   add_effect: refuse('chain'),
   update_effect: refuse('chain'),
+  // An LFO on a knob is part of the chain, and is worked out by the effect that sounds.
+  set_knob_lfo: refuse('chain'),
+  remove_knob_lfo: refuse('chain'),
   move_effect: refuse('chain'),
   remove_effect: refuse('chain'),
   replace_effect: refuse('chain'),

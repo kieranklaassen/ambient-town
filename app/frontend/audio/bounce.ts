@@ -69,7 +69,9 @@ import {
   groupDestination,
   holdRenderAt,
   isAlignmentDelay,
+  isModulatedDevice,
   renderOffline,
+  scoreDeviceModulations,
   type Breakpoint,
   type ChannelStrip,
   type Clip,
@@ -78,6 +80,7 @@ import {
   type Engine,
   type OfflineContextFactory,
   type Operation,
+  type ParamModulation,
   type PlanarAudio,
   type Score,
   type WavBitDepth,
@@ -162,6 +165,12 @@ export interface DeviceState {
    * keeps besides its parameters (a loaded sample, a mode with no knob).
    */
   state?: string
+  /**
+   * The LFOs on its knobs, by parameter, as the effect's worklet works them
+   * out: `params` holds where each knob is set, and this what swings it. From
+   * the top of the clock, so the same piece exports the same every time.
+   */
+  modulations?: Record<string, ParamModulation>
 }
 
 export interface StripState {
@@ -281,11 +290,35 @@ export type PluginStates = ReadonlyMap<Device, string>
 
 const NO_STATES: PluginStates = new Map()
 
-function deviceState(device: Device, states: PluginStates = NO_STATES): DeviceState {
+/** What moves a device's knobs in the arrangement, for the render to make it with; nothing for a device nothing moves. */
+type Moved = (device: Device) => Record<string, ParamModulation> | undefined
+
+const UNMOVED: Moved = () => undefined
+
+/** The LFOs the arrangement routes onto the knobs of the engine's devices. */
+function movedIn(live: LiveEngine): Moved {
+  const score = live.document.score
+  if (score.routes.length === 0) return UNMOVED
+  return (device) => {
+    const id = live.arbiter.deviceIdFor(device)
+    // Only what the device moves itself: the engine's matrix sends values from the page, which a render has no clock for.
+    if (id === undefined || !isModulatedDevice(device)) return undefined
+    const found = scoreDeviceModulations(score, id)
+    return Object.keys(found).length > 0 ? found : undefined
+  }
+}
+
+function deviceState(device: Device, states: PluginStates = NO_STATES, moved: Moved = UNMOVED): DeviceState {
   const params: Record<string, number> = {}
   for (const name of Object.keys(device.params)) params[name] = device.getParam(name)
   const state = states.get(device)
-  return state === undefined ? { id: device.id, params } : { id: device.id, params, state }
+  const modulations = moved(device)
+  return {
+    id: device.id,
+    params,
+    ...(state === undefined ? {} : { state }),
+    ...(modulations === undefined ? {} : { modulations }),
+  }
 }
 
 /**
@@ -298,13 +331,14 @@ function effectsOf(
   inserts: readonly Device[],
   pinned: number,
   states: PluginStates = NO_STATES,
+  moved: Moved = UNMOVED,
 ): DeviceState[] {
   return inserts
     .slice(pinned)
     .filter(
       (device) => !device.bypass && !isAlignmentDelay(device) && !isMissingNativeDevice(device),
     )
-    .map((device) => deviceState(device, states))
+    .map((device) => deviceState(device, states, moved))
 }
 
 /**
@@ -344,7 +378,7 @@ function stripState(strip: ChannelStrip): StripState {
   }
 }
 
-function instrumentState(live: LiveEngine, states: PluginStates): InstrumentState {
+function instrumentState(live: LiveEngine, states: PluginStates, moved: Moved): InstrumentState {
   const sampleId = live.instrumentSample
   const buffer = sampleId === null ? null : (live.sample(sampleId)?.buffer ?? null)
   const device = deviceState(live.synth.device, states)
@@ -354,7 +388,7 @@ function instrumentState(live: LiveEngine, states: PluginStates): InstrumentStat
     ...(device.state === undefined ? {} : { state: device.state }),
     keyGain: live.keyGain,
     strip: stripState(live.synth.strip),
-    effects: effectsOf(live.synth.strip.inserts, 0, states),
+    effects: effectsOf(live.synth.strip.inserts, 0, states, moved),
     sample: sampleId !== null && buffer ? { id: sampleId, buffer } : null,
     zones: live.zoneInstrument,
   }
@@ -366,6 +400,7 @@ function instrumentState(live: LiveEngine, states: PluginStates): InstrumentStat
  */
 export function captureMix(live: LiveEngine, states: PluginStates = NO_STATES): MixState {
   const master = live.engine.master
+  const moved = movedIn(live)
   const plate = deviceState(live.plate)
   // A performance is not the piece: with the Space dial turned, the mix goes in as composed. By where the
   // graph has the dial: on its way back to rest the dial reads at rest and the plate is not there yet.
@@ -375,11 +410,11 @@ export function captureMix(live: LiveEngine, states: PluginStates = NO_STATES): 
     masterLevel: master.targetLevel,
     plate,
     plateBypass: live.plate.bypass,
-    masterEffects: effectsOf(master.inserts, MASTER_PINNED_INSERTS, states),
+    masterEffects: effectsOf(master.inserts, MASTER_PINNED_INSERTS, states, moved),
     vibe: { ...live.vibe },
     clips: {
       strip: stripState(live.clips.strip),
-      effects: effectsOf(live.clips.strip.inserts, 0, states),
+      effects: effectsOf(live.clips.strip.inserts, 0, states, moved),
     },
     brushes: live.brushTracks().map(({ sampleId, track, automation }) => {
       const { clips, variants } = playedVariants(
@@ -396,16 +431,16 @@ export function captureMix(live: LiveEngine, states: PluginStates = NO_STATES): 
         ...(variants.length > 0 ? { variants } : {}),
         automation: automation.breakpoints.map((point) => ({ ...point })),
         strip: stripState(track.strip),
-        effects: effectsOf(track.strip.inserts, BRUSH_PINNED_INSERTS, states),
+        effects: effectsOf(track.strip.inserts, BRUSH_PINNED_INSERTS, states, moved),
         ...(channel?.shared ? { channel: channel.channel } : {}),
       }
     }),
     channels: live.channelBuses().map(({ sampleId, bus }) => ({
       sampleId,
       strip: stripState(bus.strip),
-      effects: effectsOf(bus.strip.inserts, 0, states),
+      effects: effectsOf(bus.strip.inserts, 0, states, moved),
     })),
-    instrument: instrumentState(live, states),
+    instrument: instrumentState(live, states, moved),
     seed: seedOf(live.document.score),
   }
 }
@@ -709,6 +744,8 @@ async function createEffects(
       const device = await registry.create(effect.id, context, {
         params: effect.params,
         ...(effect.state === undefined ? {} : { state: effect.state }),
+        // Made moving: a message sent after it is made may reach its worklet when the render is over.
+        ...(effect.modulations === undefined ? {} : { modulations: effect.modulations }),
       })
       created.push(device)
       if (isMissingNativeDevice(device)) {

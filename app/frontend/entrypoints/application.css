@@ -2460,6 +2460,88 @@
     outline: 0;
   }
 
+  /*
+    The right-click menu (`context-menu.tsx`): the pickers' panel, as wide as
+    the note under Record, with rows of the module. It has no bar to rest on:
+    it opens where the pointer is.
+  */
+  .al-menu {
+    z-index: 45;
+    overflow: visible;
+  }
+
+  .al-menu:focus {
+    outline: 0;
+  }
+
+  .al-menu__section {
+    display: flex;
+    flex-direction: column;
+    border-block-start: 1px solid var(--lm-border);
+  }
+
+  /* What the menu is opened on, in its first line. */
+  .al-menu__note {
+    color: var(--lm-text);
+  }
+
+  /*
+    The LFO of a knob (`knob-lfo-menu.tsx`): a head, the shapes as cells of one
+    row, then a row each for the rate and the depth: the name, a fader the
+    width that is left, and the value in the mixer's figures.
+  */
+  .al-lfo__shapes {
+    display: flex;
+    flex: 0 0 20px;
+    box-sizing: border-box;
+    border-block-end: 1px solid var(--lm-grid-line-strong);
+  }
+
+  .al-lfo__shapes > .al-cell {
+    flex: 1 1 0;
+    padding: 0;
+  }
+
+  .al-lfo__shapes > .al-cell:last-child {
+    border-inline-end: 0;
+  }
+
+  .al-lfo__shapes > .al-cell:focus-visible {
+    outline: 1px solid var(--lm-accent);
+    outline-offset: -1px;
+  }
+
+  .al-lfo__row {
+    display: flex;
+    flex: 0 0 20px;
+    align-items: center;
+    gap: 6px;
+    box-sizing: border-box;
+    padding: 0 6px;
+    border-block-end: 1px solid var(--lm-grid-line-strong);
+  }
+
+  .al-lfo__name {
+    flex: 0 0 34px;
+    color: var(--lm-muted);
+  }
+
+  .al-lfo__row .lm-fader {
+    flex: 1 1 0;
+    min-inline-size: 0;
+  }
+
+  .al-lfo__row .lm-fader--horizontal .lm-fader__track {
+    height: 8px;
+  }
+
+  .al-lfo__value {
+    flex: 0 0 48px;
+    font-family: var(--lm-font-mono);
+    font-variant-numeric: tabular-nums;
+    text-align: end;
+  }
+
   /* The plates of a chain, as its strip shows them: as many as fit beside the name. */
   .al-channel-panel__plates {
     flex: 0 1 auto;
