@@ -20,7 +20,7 @@ import {
   type Score,
   type StorageLike,
 } from '@kieranklaassen/live-mix'
-import { isKitInstrument } from '@kieranklaassen/live-mix/dsp'
+import { isKitInstrument, soundAtTempo } from '@kieranklaassen/live-mix/dsp'
 import { nativeDeviceId } from '@kieranklaassen/live-mix/native'
 import { LiveMixProvider, Meter, infoProps, infoText, themes } from '@kieranklaassen/live-mix/react'
 
@@ -63,7 +63,7 @@ import {
   variantUrl,
   type VaryAmounts,
 } from '@/audio/factory-sounds'
-import { soundJob } from '@/audio/render-jobs'
+import { soundJob, soundTempo } from '@/audio/render-jobs'
 import { AUDITION_MAX_FRAMES, auditionSeconds } from '@/audio/instrument'
 import {
   KEY_MAP_STORAGE_KEY,
@@ -369,6 +369,16 @@ function browserStorage(): StorageLike | null {
     // Storage access can throw in sandboxed frames; the map then lives for the session only.
     return null
   }
+}
+
+/**
+ * How long a sound's audio is at `bpm`. A sound that keeps time is as long as
+ * it is at that tempo: the audio in the engine may for a moment still be the
+ * render for the tempo before.
+ */
+function lengthAtTempo(sampleId: number, loadedSec: number, bpm: number): number {
+  const sound = keepsTime(sampleId) ? factorySample(sampleId)?.sound : undefined
+  return sound ? soundAtTempo(sound, soundTempo(sound, bpm)).durationSec : loadedSec
 }
 
 /** What the header's status dot says when it is pointed at. A station with no engine of its own says it in `remoteDot`. */
@@ -1770,12 +1780,13 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   /** Gives a sound its track in the arrangement, with what the field knows about it. */
   const ensureSound = useCallback(
     (sampleId: number, name: string, url: string) => {
+      const loadedSec = engineRef.current?.sample(sampleId)?.durationSec
       arrangement.ensureSound({
         sampleId,
         name,
         url,
         colour: colourSample(sampleId),
-        durationSec: engineRef.current?.sample(sampleId)?.durationSec ?? null,
+        durationSec: loadedSec === undefined ? null : lengthAtTempo(sampleId, loadedSec, arrangement.bpm),
       })
     },
     [arrangement, colourSample],
@@ -2890,8 +2901,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     try {
       const loaded = await ensureSampleLoaded(sampleId, url)
       if (loaded) {
-        arrangement.sourceLoaded(sampleId, loaded.durationSec)
-        proposals.sourceLoaded(sampleId, loaded.durationSec)
+        const durationSec = lengthAtTempo(sampleId, loaded.durationSec, arrangement.bpm)
+        arrangement.sourceLoaded(sampleId, durationSec)
+        proposals.sourceLoaded(sampleId, durationSec)
       }
     } catch {
       // Unreachable sample: its strokes stay on the field, silent, at the length they have.
