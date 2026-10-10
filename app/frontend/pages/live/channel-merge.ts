@@ -35,7 +35,6 @@
 
 import {
   STRIP_PARAM_RANGES,
-  allDevices,
   defaultStrip,
   findTrack,
   groupDestination,
@@ -54,9 +53,11 @@ import {
   channelGroupName,
   channelGroupOf,
   channelOf,
+  keptRenameOps,
   mergedInto,
   sampleSourceId,
   soundMeta,
+  takenDeviceIds,
 } from '@/audio/arrangement-score'
 
 /** Which of the two chains of effects a merge keeps: the one of the channel that stays, or of the one merged into it. */
@@ -211,11 +212,14 @@ interface MovedChain {
 
 function movedChain(score: Score, devices: readonly ScoreDevice[], taken: Set<string>): MovedChain {
   const out: MovedChain = { devices: [], after: [] }
+  // The id each device had, to the one it gets: the settings a build keeps beside a device go with it.
+  const renames = new Map<string, string>()
   for (const device of devices) {
     let n = 1
     while (taken.has(`${device.deviceId}-${n}`)) n += 1
     const id = `${device.deviceId}-${n}`
     taken.add(id)
+    renames.set(device.id, id)
     out.devices.push({ ...device, id, params: { ...device.params } })
     const names = (target: ParamTarget): boolean => target.kind === 'device' && target.device === device.id
     const renamed = (target: ParamTarget): ParamTarget =>
@@ -228,6 +232,7 @@ function movedChain(score: Score, devices: readonly ScoreDevice[], taken: Set<st
       out.after.push({ type: 'route.add', route: { ...route, target: renamed(route.target) } })
     }
   }
+  out.after.push(...keptRenameOps(score, renames))
   return out
 }
 
@@ -250,7 +255,7 @@ export function mergeOps(score: Score, from: number, into: number, keep: KeptCha
   if (channelOf(score, from) !== from || channelOf(score, into) !== into) return []
   const goingBus = channelGroupOf(score, from)
   const stayingBus = channelGroupOf(score, into)
-  const taken = new Set(allDevices(score).map(({ device }) => device.id))
+  const taken = takenDeviceIds(score)
   const ops: Operation[] = []
   const after: Operation[] = []
 
@@ -338,7 +343,7 @@ export function splitOps(score: Score, sampleId: number): ChannelSplit | null {
     ops.push(...stripOps(track.id, track.strip, withoutBus(track.strip, bus.strip)))
   }
   if (dissolve) {
-    const taken = new Set(allDevices(score).map(({ device }) => device.id))
+    const taken = takenDeviceIds(score)
     const moved = movedChain(score, bus.strip.inserts, taken)
     ops.push(...stripOps(own.id, own.strip, withoutBus(own.strip, bus.strip)))
     for (const device of moved.devices) ops.push({ type: 'device.add', owner: own.id, device })

@@ -81,7 +81,7 @@ does; where two are in reach it takes the nearer. Any other stroke it moves,
 wherever it lands on it: tap first, then trim.
 
 **A finger that rests on a stroke** is the right-click a touch screen does
-not have: half a second on the body of a stroke, wherever a finger takes
+not have: half a second anywhere on a stroke, wherever a finger takes
 hold of strokes, and the stroke's menu opens where the finger landed, with
 the stroke selected. A finger takes hold of strokes with the Select tool in
 hand, and with any tool once a pen has been seen and Pencil is lit. A touch
@@ -90,8 +90,11 @@ picked first, from the bar under the field. Until then the
 stroke stays where it is while the finger strays no further than a tap may
 (10 px), so a fingertip that wobbles nudges nothing; past that it is a drag,
 measured from where the finger landed, and no long press however long it
-then rests. A finger on a handle of the selected stroke is at work and opens
-nothing. The finger is still down when the menu opens, with the menu under
+then rests. It asks from a handle of the selected stroke as from its body:
+on a phone the handles of a short stroke leave little else to rest on. So an
+end, a fade or the level is also dragged only once the finger has strayed
+those 10 px, and a tap that wobbles on one trims nothing.
+The finger is still down when the menu opens, with the menu under
 it: lifting it presses nothing there, and the next tap in the menu is the
 first press. Some browsers say a long press themselves (an Android phone
 does, after the time set in its own settings): where that word comes before

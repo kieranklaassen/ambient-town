@@ -7,7 +7,6 @@
 import {
   AGENT_AUTHOR,
   MASTER_OWNER,
-  allDevices,
   capturePreset,
   clampParam,
   createPatchDevice,
@@ -21,10 +20,12 @@ import {
   type Device,
   type Operation,
   type PatchDevice,
+  type ScoreDevice,
 } from '@kieranklaassen/live-mix'
 import { isMissingNativeDevice } from '@kieranklaassen/live-mix/native'
 
-import { addedEffectIndex } from '@/audio/arrangement-score'
+import { addedEffectIndex, freshDeviceId, instrumentOf } from '@/audio/arrangement-score'
+import { isUnknownDevice, isUnknownPreset } from '@/audio/unknown-devices'
 import {
   KNOB_LFO_DEFAULT,
   KNOB_LFO_RATE,
@@ -67,6 +68,7 @@ import {
   CHANNEL_ARGUMENTS,
   PATCH_DEVICE,
   describeDevice,
+  describePickable,
   findDeviceDescriptor,
   findSound,
   needEngine,
@@ -118,10 +120,28 @@ function lfosOf(engine: LiveEngine, id: string | undefined) {
   }
 }
 
+/**
+ * What a tool says of a device that is not here: a hosted plug-in this machine cannot load, or an instrument
+ * or effect this build does not have. Its stand-in has no knobs, so params are the settings the piece keeps
+ * for it, as they were saved; nothing for a device that is here.
+ */
+function notHere(device: Device, scored: ScoreDevice | null | undefined) {
+  if (!isMissingNativeDevice(device)) return {}
+  return {
+    unavailable: true,
+    note: device.notice,
+    params: { ...scored?.params },
+    ...(scored?.preset !== undefined ? { preset: scored.preset } : {}),
+  }
+}
+
 export function describeEffects(engine: LiveEngine, target: EffectHost) {
+  const { score } = engine.arbiter
   return effectsOf(target).map((device, index) => {
     const id = engine.arbiter.deviceIdFor(device)
-    const scored = id === undefined ? undefined : findDevice(engine.arbiter.score, id)?.device
+    const scored = id === undefined ? undefined : findDevice(score, id)?.device
+    // A preset this build's effect lacks is kept by name: the effect is on its own defaults under what was turned.
+    const unknownPreset = isUnknownPreset(engine.engine.devices, device.id, scored?.preset)
     return {
       index,
       deviceId: device.id,
@@ -130,6 +150,8 @@ export function describeEffects(engine: LiveEngine, target: EffectHost) {
       params: paramValues(device),
       ...lfosOf(engine, id),
       ...(isEditorDevice(device) ? { hasOwnWindow: true } : {}),
+      ...notHere(device, scored),
+      ...(unknownPreset ? { presetNotInThisBuild: scored?.preset } : {}),
     }
   })
 }
@@ -143,7 +165,13 @@ async function describeChannel(host: AgentHost, { channel, sound, target }: Chan
     channel,
     ...(sound ? { sound: { soundId: sound.id, name: sound.name } } : {}),
     ...(channel === 'instrument'
-      ? { instrument: { deviceId: engine.instrumentId, params: paramValues(engine.synth.device) } }
+      ? {
+          instrument: {
+            deviceId: engine.instrumentId,
+            params: paramValues(engine.synth.device),
+            ...notHere(engine.synth.device, instrumentOf(engine.arbiter.score)),
+          },
+        }
       : {}),
     effects: describeEffects(engine, current),
     undoable: scoreOwner(engine, current) !== null,
@@ -183,7 +211,7 @@ function effectAt(target: EffectHost, index: number): Device {
 }
 
 function checkEffect(host: AgentHost, device: PatchDevice): void {
-  const problems = checkPatch({ effects: [device] }, describeDevice(host))
+  const problems = checkPatch({ effects: [device] }, describePickable(host))
   if (problems.length > 0) {
     fail(`${problems.map((problem) => `${problem.path.replace('effects[0].', '')} ${problem.message}`).join('; ')}. See get_device.`)
   }
@@ -248,7 +276,7 @@ function savedPresets(host: AgentHost, deviceId: string): Record<string, Readonl
 }
 
 function checkInstrument(host: AgentHost, device: PatchDevice): void {
-  const problems = checkPatch({ instrument: device, effects: [] }, describeDevice(host))
+  const problems = checkPatch({ instrument: device, effects: [] }, describePickable(host))
   if (problems.length > 0) {
     fail(`${problems.map((problem) => `${problem.path.replace('instrument.', '')} ${problem.message}`).join('; ')}. See get_device.`)
   }
@@ -271,13 +299,6 @@ function pinnedInScore(engine: LiveEngine, target: EffectHost): number {
   return target.host.inserts
     .slice(0, target.pinned)
     .filter((device) => engine.arbiter.deviceIdFor(device) !== undefined).length
-}
-
-function freshDeviceId(arbiter: Arbiter, deviceId: string): string {
-  const taken = new Set(allDevices(arbiter.score).map((location) => location.device.id))
-  let n = 1
-  while (taken.has(`${deviceId}-${n}`)) n += 1
-  return `${deviceId}-${n}`
 }
 
 const NO_PLUGIN_HOST =
@@ -331,7 +352,7 @@ export const deviceTools: AgentTool[] = [
     name: 'get_channel',
     title: 'Read a channel',
     description:
-      'What is on a channel of the device strip: its effects in order, each with its place (index), whether it is bypassed and every parameter value; for the instrument channel also the instrument and its settings. "undoable" says whether edits to this chain are on the undo history: every channel\'s are, the live input\'s too, as long as the arrangement holds the chain.',
+      'What is on a channel of the device strip: its effects in order, each with its place (index), whether it is bypassed and every parameter value; for the instrument channel also the instrument and its settings. An instrument or effect marked unavailable is not here (a plug-in this machine cannot load, or one this build does not have, saved by a newer build): note says what it does meanwhile, params are the settings the piece keeps for it, and it stays in the piece, so leave it unless asked. presetNotInThisBuild names a preset the effect lacks in this build: the effect is on its own defaults and the piece keeps the name. "undoable" says whether edits to this chain are on the undo history: every channel\'s are, the live input\'s too, as long as the arrangement holds the chain.',
     area: 'devices',
     input: object(CHANNEL_ARGUMENTS, ['channel']),
     readOnly: true,
@@ -383,6 +404,10 @@ export const deviceTools: AgentTool[] = [
       const choices = instrumentChoices(engine.engine.devices.list())
       const choice = choices.find((entry) => entry.id === args.deviceId)
       if (!choice) {
+        // One the piece holds that this build does not have is kept where it is, and cannot be picked.
+        if (isUnknownDevice(engine.engine.devices.get(args.deviceId))) {
+          fail(`"${args.deviceId}" is not in this build, so it cannot be picked. A piece that names it keeps it as it came. The instruments are: ${choices.map((entry) => entry.id).join(', ')}.`)
+        }
         fail(`"${args.deviceId}" is not an instrument. The instruments are: ${choices.map((entry) => entry.id).join(', ')}.`)
       }
       if (host.state().instrumentLoadingId !== null) fail('Another instrument is still loading. Try again in a moment.')
@@ -543,7 +568,7 @@ export const deviceTools: AgentTool[] = [
       const count = effectsOf(target).length
       const index = Math.min(args.index ?? count, count)
       const owner = scoreOwner(engine, target)
-      const written = owner !== null ? scoreDeviceFromPatch(freshDeviceId(engine.arbiter, effect.deviceId), effect) : null
+      const written = owner !== null ? scoreDeviceFromPatch(freshDeviceId(engine.arbiter.score, effect.deviceId), effect) : null
       if (owner !== null && written !== null) {
         // With no index it goes where the Add effect cell puts it.
         const last = args.index === undefined ? addedEffectIndex(engine.arbiter.score, owner) : undefined
@@ -809,7 +834,7 @@ export const deviceTools: AgentTool[] = [
       })
       checkEffect(host, effect)
       const id = engine.arbiter.deviceIdFor(old)
-      const written = id !== undefined ? scoreDeviceFromPatch(freshDeviceId(engine.arbiter, effect.deviceId), effect) : null
+      const written = id !== undefined ? scoreDeviceFromPatch(freshDeviceId(engine.arbiter.score, effect.deviceId), effect) : null
       if (id !== undefined && written !== null) {
         applyScored(
           engine.arbiter,

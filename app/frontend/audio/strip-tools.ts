@@ -35,7 +35,8 @@ import {
   type SoundKind,
 } from '@kieranklaassen/live-mix'
 
-import { INPUT_TRACK, MASTER_LIMITER, SYNTH_TRACK, soundStripOwner } from './arrangement-score'
+import { INPUT_TRACK, MASTER_LIMITER, SYNTH_TRACK, freshDeviceId, soundStripOwner } from './arrangement-score'
+import { isBassSound } from './factory-sounds'
 import type { EffectChannel, EffectHost, LiveEngine } from './live-engine'
 
 export type StripToolId = 'eq' | 'comp' | 'limit'
@@ -115,19 +116,25 @@ const SOUND_EQ: Record<SoundKind, string> = {
 /**
  * The device preset a tool starts from on a channel. A sound's EQ goes by its
  * kind: a drone keeps its weight, a texture loses its rumble, anything else
- * sustained is cut as one layer among several.
+ * sustained is cut as one layer among several. A sound written wholly in the
+ * bass (`sampleId` says which sound it is) is no layer over a bass: the cut
+ * that clears a layer, at 90 Hz, is over its fundamentals, so it keeps its
+ * weight as a drone does.
  */
 export function stripToolPreset(
   tool: StripToolId,
   channel: EffectChannel,
   kind: SoundKind | null = null,
+  sampleId: number | null = null,
 ): string {
   switch (tool) {
-    case 'eq':
+    case 'eq': {
       if (channel === 'instrument') return 'Keys'
       if (channel === 'input') return 'Voice'
       if (channel === 'master') return 'Master'
-      return kind ? SOUND_EQ[kind] : 'Layer'
+      const preset = kind ? SOUND_EQ[kind] : 'Layer'
+      return preset === 'Layer' && sampleId !== null && isBassSound(sampleId) ? 'Drone' : preset
+    }
     case 'comp':
       if (channel === 'instrument') return 'Keys'
       if (channel === 'input') return 'Mic'
@@ -239,13 +246,6 @@ export type SetStripToolOutcome = 'changed' | 'unchanged' | 'held' | 'unavailabl
 /** Tools being made for a chain that is not in the document: a second click must not make a second. */
 const making = new WeakMap<object, Set<StripToolId>>()
 
-function freshDeviceId(score: Score, deviceId: string): string {
-  const taken = new Set(allDevices(score).map((location) => location.device.id))
-  let n = 1
-  while (taken.has(`${deviceId}-${n}`)) n += 1
-  return `${deviceId}-${n}`
-}
-
 /** The device ids of the tools after this one in signal order. */
 function laterTools(channel: EffectChannel, tool: StripTool): readonly string[] {
   const tools = stripToolsFor(channel)
@@ -280,7 +280,7 @@ export async function setStripTools(
   const params = (tool: StripTool) =>
     patchDeviceParams(live.engine.devices.get(tool.deviceId)!, {
       deviceId: tool.deviceId,
-      preset: stripToolPreset(tool.id, channel, kind),
+      preset: stripToolPreset(tool.id, channel, kind, sampleId),
     })
 
   const owner = scoreOwner(live, channel, sampleId)
