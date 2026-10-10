@@ -347,7 +347,7 @@ import { useMixerKey } from './use-mixer-key'
 import { useWatchedFolder } from './use-watched-folder'
 import { LONG_RECORDING_BYTES, sameSamples, watchedIds, watchedSamples, type WatchedFile } from './watched-folder'
 import { useWorkstationPanes } from './use-workstation-panes'
-import { barIsNarrow, paneVars, readStoredSwitch, storeSwitch } from './workstation-layout'
+import { barIsNarrow, LOW_BROWSER_ROWS, paneVars, readStoredSwitch, storeSwitch } from './workstation-layout'
 
 interface LiveProps {
   samples: SampleItem[]
@@ -6152,7 +6152,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           // Put away it stays as it is, its list and its search kept, and is back at once.
           className={`relative sg-col-1 sg-span-1 sg-row-1 sg-rows-1 ${
             layout.browser === 'hidden' ? 'hidden' : layout.browser === 'drawer' ? `al-drawer ${sampleDrag ? 'al-drawer--away' : ''}` : ''
-          }`}
+          }${layout.browser === 'pane' && layout.contentRows < LOW_BROWSER_ROWS ? ' al-browser--low' : ''}`}
           style={paneVars({
             col: 1,
             span: layout.browserCols,

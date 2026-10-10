@@ -12,6 +12,8 @@ import {
   DEFAULT_PERFORM_ROWS,
   DEFAULT_STRIP_VIEW,
   DEFAULT_VIEW_ROWS,
+  STRIP_VIEWS,
+  defaultViewRows,
   FALLBACK_LAYOUT,
   FOCUS_STORAGE_KEY,
   FOLDED_DEVICE_ROWS,
@@ -88,6 +90,20 @@ describe('the bottom bar\'s view', () => {
     expect(DEFAULT_MIX_ROWS * WORKSTATION_CELL).toBe(360)
     // The perform deck: a head row, a row of labels, and eighteen rows for larger pads and more of them (`perform-size.ts`).
     expect(DEFAULT_PERFORM_ROWS * WORKSTATION_CELL).toBe(400)
+  })
+
+  it('gives a tall view way in a low window, down to a chain\'s height and no further', () => {
+    // 900 px and up: every view has its own height.
+    expect(STRIP_VIEWS.map((view) => defaultViewRows(view, 45))).toEqual([15, 18, 20])
+    expect(defaultViewRows('perform', 60)).toBe(DEFAULT_PERFORM_ROWS)
+    // 800 px: the perform deck comes down to the mix's eighteen.
+    expect(STRIP_VIEWS.map((view) => defaultViewRows(view, 40))).toEqual([15, 18, 18])
+    // 768 px: both come down to seventeen.
+    expect(STRIP_VIEWS.map((view) => defaultViewRows(view, 38))).toEqual([15, 17, 17])
+    // A chain's fifteen is the floor, so its effects stand upright wherever the shell has the rows.
+    expect(STRIP_VIEWS.map((view) => defaultViewRows(view, 30))).toEqual([15, 15, 15])
+    // Before the shell is measured.
+    expect(STRIP_VIEWS.map((view) => defaultViewRows(view, 0))).toEqual([15, 18, 20])
   })
 
   it('knows a view from anything else', () => {

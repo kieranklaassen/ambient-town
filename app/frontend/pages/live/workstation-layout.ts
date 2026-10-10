@@ -212,6 +212,21 @@ export const DEFAULT_VIEW_ROWS: Readonly<Record<StripView, number>> = {
   mix: DEFAULT_MIX_ROWS,
   perform: DEFAULT_PERFORM_ROWS,
 }
+/**
+ * A view taller than a chain gives way in a low window: until its divider is
+ * dragged it has at most 44% of the shell's rows (all twenty of the perform
+ * deck from a window 900 px high, eighteen at 800, seventeen at 768), and
+ * never fewer than a chain's fifteen, so the field and the browser's lists
+ * keep the rest. A shell not measured yet (no rows) gives the view its own.
+ */
+export const DEFAULT_BAR_SHARE = 0.44
+export function defaultViewRows(view: StripView, rowCount: number): number {
+  const own = DEFAULT_VIEW_ROWS[view]
+  if (rowCount <= 0) return own
+  return Math.min(own, Math.max(DEFAULT_DEVICE_ROWS, Math.round(rowCount * DEFAULT_BAR_SHARE)))
+}
+/** A browser pane of fewer rows than this is low: what stands around its list gives way to the list (`al-browser--low`). */
+export const LOW_BROWSER_ROWS = 24
 export const STRIP_VIEW_STORAGE_KEY = 'ambient-live.strip-view'
 
 export function isStripView(value: unknown): value is StripView {

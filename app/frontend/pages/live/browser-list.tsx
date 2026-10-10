@@ -534,7 +534,7 @@ export function FooterTitle({ name, meta }: { name: string; meta?: string }) {
 /** One line on how the row sounds: two lines of it at most, the rest in its tooltip. */
 export function FooterNote({ children }: { children: string }) {
   return (
-    <p className="shrink-0 border-b border-al-line px-1.5 py-0.5 text-[10px] leading-4 text-al-muted" title={children}>
+    <p className="al-foot-note shrink-0 border-b border-al-line px-1.5 py-0.5 text-[10px] leading-4 text-al-muted" title={children}>
       <span className="line-clamp-2">{children}</span>
     </p>
   )
