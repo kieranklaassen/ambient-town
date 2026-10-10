@@ -37,7 +37,7 @@ import { usePassingLine } from './use-passing-line'
 import type { AgentHost, AgentLinkState, AgentPageState, SoundEntry } from '@/agent/host'
 import { findRoute, keymapRoute } from '@/agent/station-routes'
 import { isArrangementScore, soundStripOwner } from '@/audio/arrangement-score'
-import { UNKNOWN_INFO, unknownLine, unknownParts } from '@/audio/unknown-devices'
+import { unknownInfo, unknownLine, unknownParts, unknownShortLine } from '@/audio/unknown-devices'
 import { clampFadeSec } from '@/audio/bounce'
 import { clampFadeInSec } from '@/audio/fade-in'
 import { newPieceScore } from '@/audio/piece-start'
@@ -4838,11 +4838,14 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // What the piece holds that this build does not have (an instrument, an effect, a preset or a setting of a
   // later build): kept as it came, and said for as long as it is there. Read again each time the graph has
   // caught up with the piece.
-  const unknownNote = useMemo(
-    () => (live ? unknownLine(unknownParts(arrangement.document.score, live.engine.devices)) : null),
+  // The line shown leads with the names, since a laptop's window gives it under 150px; the whole sentence is its
+  // title, and the info view names every part.
+  const unknownNote = useMemo(() => {
+    const parts = live ? unknownParts(arrangement.document.score, live.engine.devices) : []
+    const short = unknownShortLine(parts)
+    return short ? { short, whole: unknownLine(parts) ?? short, info: unknownInfo(parts) } : null
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [live, arrangement, rendered],
-  )
+  }, [live, arrangement, rendered])
 
   // The agent ---------------------------------------------------------------------
   //
@@ -5717,12 +5720,12 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       {unknownNote && (
         <p
           className="truncate px-1.5 text-[10px] text-al-muted"
-          title={unknownNote}
+          title={unknownNote.whole}
           role="status"
           data-testid="unknown-note"
-          {...infoProps('Not in this build', UNKNOWN_INFO)}
+          {...infoProps('Not in this build', unknownNote.info)}
         >
-          {unknownNote}
+          {unknownNote.short}
         </p>
       )}
       {outsideAgent.note && (

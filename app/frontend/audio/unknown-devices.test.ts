@@ -10,7 +10,10 @@ import {
   nameFromId,
   standInForUnknown,
   unknownInPatch,
+  UNKNOWN_INFO,
+  unknownInfo,
   unknownLine,
+  unknownShortLine,
   unknownPartChannel,
   unknownPartName,
   unknownParts,
@@ -282,6 +285,26 @@ describe('what a piece holds that this build lacks', () => {
       'This build does not have the instrument Wind Harp, the effect Grain Cloud and 1 more: they are kept in the piece as they came.',
     )
     expect(unknownLine(found.filter((part) => part.kind === 'settings'))).toBeNull()
+  })
+
+  it('says it with the names first where room is short, and names every part in the info view', () => {
+    const { found } = parts()
+    const preset = { kind: 'preset', owner: 'master', device: 'hall-1', deviceId: 'hall', name: 'Hall Reverb', preset: 'Dusk' } as const
+    expect(unknownShortLine([])).toBeNull()
+    expect(unknownShortLine(found.slice(0, 1))).toBe('Wind Harp is not in this build')
+    expect(unknownShortLine(found.slice(0, 2))).toBe('Wind Harp and Grain Cloud are not in this build')
+    expect(unknownShortLine([...found.slice(0, 2), preset])).toBe('Wind Harp, Grain Cloud and 1 more are not in this build')
+    expect(unknownShortLine([preset])).toBe('preset Dusk of Hall Reverb is not in this build')
+    expect(unknownShortLine(found.filter((part) => part.kind === 'settings'))).toBeNull()
+    expect(unknownInfo([])).toBe(UNKNOWN_INFO)
+    expect(unknownInfo(found.slice(0, 1))).toBe(`This build does not have the instrument Wind Harp. ${UNKNOWN_INFO}`)
+    expect(unknownInfo([...found.slice(0, 2), preset])).toBe(
+      `This build does not have the instrument Wind Harp, the effect Grain Cloud and the preset Dusk of Hall Reverb. ${UNKNOWN_INFO}`,
+    )
+    expect(unknownInfo(Array.from({ length: 8 }, () => preset))).toContain('and 2 more. The piece holds')
+  })
+
+  it('names a kept setting for whatever asks', () => {
     expect(unknownPartName({ kind: 'settings', owner: 'master', device: 'echo-1', deviceId: 'echo', name: 'Echo', params: ['a', 'b'] })).toBe(
       '2 settings of Echo',
     )
