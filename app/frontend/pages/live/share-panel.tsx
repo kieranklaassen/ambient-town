@@ -174,7 +174,7 @@ export default function SharePanel({ sessions, piece, onDone }: SharePanelProps)
           {error}
         </PanelNote>
       )}
-      <p className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim">Shared with</p>
+      <p className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim">Shared with</p>
       {people !== null &&
         (people.length === 0 ? (
           <PanelNote testId="piece-shares-empty">Nobody yet.</PanelNote>

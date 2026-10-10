@@ -6133,3 +6133,328 @@ html.al-number-dragging * {
   user-select: none !important;
   -webkit-user-select: none !important;
 }
+
+/*
+  Design pass one: hierarchy and quiet. Three inks and no more. What is read
+  (a sound's name, a value, the tool in hand) is in the text ink; what labels
+  it or can be pressed is in the muted ink; what is furniture (a count, a
+  length, a caption before a value, a scale, a star not yet given) is in the
+  quiet ink. A line is drawn only where two like things would otherwise run
+  together, and then it is the quiet line: where a change of ground or a gap
+  already separates, there is none. No colour is added here.
+
+  Both are derived from the theme's own tokens, so every theme carries them.
+  The quiet ink is the dim one brought a third of the way to the muted one:
+  the dim ink alone is under 3 to 1 on the bar's ground in Sand and Groovebox.
+  Unlayered, as the hierarchy above is: these decide over the utilities a row
+  or a cell is written with.
+*/
+.workstation-shell {
+  --al-ink-quiet: color-mix(in srgb, var(--lm-dim) 68%, var(--lm-muted));
+  --al-line-quiet: color-mix(in srgb, var(--lm-text) 8%, transparent);
+  /* A step under the pane: where a pane keeps what works on its list, so the list itself is what stands up. */
+  --al-ground-low: color-mix(in srgb, var(--lm-panel) 22%, var(--lm-bar));
+}
+
+/* ---- Lists: rows stand on the pane with no rule under each ---- */
+
+.al-list li,
+.al-list li + button,
+.al-list > button,
+.al-pick__row,
+.al-palette__row {
+  border-block-end-color: transparent;
+}
+
+/* The play cell and what a row can do are furniture until the row is pointed at. */
+.al-list li > .al-cell:first-child {
+  border-inline-end-color: transparent;
+  color: var(--al-ink-quiet);
+}
+
+.al-list li:is(:hover, [aria-current='true'], [data-picked]) > .al-cell:first-child:not(.al-cell--on) {
+  color: var(--lm-text);
+}
+
+.al-list li .al-bar > .al-cell {
+  border-inline-start-color: transparent;
+}
+
+/* A star not yet given is nearly the ground: twenty of them at rest were the busiest column of the list. */
+.al-star:not(.al-star--on) {
+  color: color-mix(in srgb, var(--al-ink-quiet) 38%, transparent);
+}
+
+.al-list li:hover .al-star:not(.al-star--on),
+.al-pick__row:hover .al-star:not(.al-star--on),
+.al-star:not(.al-star--on):focus-visible {
+  color: var(--lm-muted);
+}
+
+.al-star:not(.al-star--on):hover {
+  color: var(--lm-text);
+}
+
+@media (hover: none) {
+  .al-star:not(.al-star--on) {
+    color: var(--al-ink-quiet);
+  }
+}
+
+/* The head of a group: a ground of its own and spaced capitals, as the head of a pane has. */
+.al-list [data-pinned-head],
+.al-pick__list [data-pinned-head] {
+  border-block-end-color: transparent;
+  background: var(--lm-head);
+}
+
+.al-list [data-pinned-head] button,
+.al-browser h3 {
+  letter-spacing: 0.1em;
+}
+
+/* ---- Figures: one face, one size, one ink, wherever a thing is counted ---- */
+
+.al-chip > span + span,
+.al-kind__count,
+.al-pick-chip__count,
+[data-pinned-head] > span:last-child,
+.al-browser h3 > span + span {
+  color: var(--al-ink-quiet);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  opacity: 1;
+}
+
+.al-cell--on > span + span,
+.al-pick-chip--on .al-pick-chip__count {
+  color: var(--lm-muted);
+}
+
+/* ---- The browser: what narrows the list is one block, its rows told apart by the quiet line ---- */
+
+.al-browser > div:not(.al-search, .al-list) {
+  border-block-end-color: var(--al-line-quiet);
+  box-shadow: none;
+}
+
+.al-browser > .al-browser__group-end {
+  border-block-end-width: 0;
+}
+
+.al-chip,
+.al-kind {
+  border-inline-end-color: transparent;
+  border-block-end-color: var(--al-line-quiet);
+}
+
+.al-browser .al-bar > span:first-child,
+.al-browser .al-bar > .al-cell {
+  border-inline-color: var(--al-line-quiet);
+}
+
+/* What narrows the list stands a step under the pane, and the list on the pane: the eye goes to the list. */
+.al-browser > div:not(.al-list, .al-search, :first-child),
+.al-browser > .al-bar:not(:first-child) {
+  background-color: var(--al-ground-low);
+}
+
+/* A caption before a value (Pack, Onto, New in) is furniture; the value is what is read. */
+.al-browser .al-bar > span:first-child {
+  color: var(--al-ink-quiet);
+}
+
+/* ---- The bars: cells of a group are told apart by the quiet line, groups by the gap ---- */
+
+.al-top .al-topbar,
+.al-toolbar,
+.al-statusbar,
+.al-strokebar {
+  --color-al-border: var(--al-line-quiet);
+}
+
+:is(.al-top .al-topbar, .al-toolbar, .al-statusbar, .al-strokebar) :is(.al-cell, .al-keep-source) {
+  border-color: var(--al-line-quiet);
+}
+
+/*
+  A value in a bar stands on the bar's own block, in the text ink, beside its
+  caption: a well for every number made the bars a row of light and dark
+  teeth. It is raised under the pointer, as a cell is, and sunken while it is
+  typed in. The one well left in the top bar is the time.
+*/
+:is(.al-top .al-topbar, .al-toolbar, .al-strokebar) .al-field:not(:focus) {
+  background-color: transparent;
+}
+
+:is(.al-top .al-topbar, .al-toolbar, .al-strokebar) .al-field:hover:not(:focus, :disabled) {
+  background-color: var(--lm-raised);
+}
+
+/* A caption before a value: Length, Realign, Vibe, Depth, Age, Seed, Key. */
+.al-toolbar label > span:first-child,
+.al-toolbar [role='radiogroup'] > span:first-child,
+.al-toolbar [role='group'] > span:first-child,
+.al-topbar [data-testid='master-key'] > span:first-child {
+  color: var(--al-ink-quiet);
+}
+
+/* ---- A strip: its rows are its own, with a line only under its head and over its foot ---- */
+
+.al-strip__row {
+  border-block-end-color: transparent;
+}
+
+.al-strip > .al-strip__name,
+.al-strip > .al-strip__note {
+  padding-inline: 6px;
+}
+
+.al-strip > .al-strip__note {
+  border-block-end-color: var(--al-line-quiet);
+  color: var(--al-ink-quiet);
+}
+
+.al-strip__pan > span:first-child,
+.al-strip__readout > span:first-child {
+  color: var(--al-ink-quiet);
+}
+
+.al-strip__cells > .al-cell {
+  border-inline-end-color: var(--al-line-quiet);
+}
+
+.al-mix .al-strip__scale {
+  color: var(--al-ink-quiet);
+}
+
+.al-strip__foot,
+.al-strip__db {
+  border-block-start-color: var(--al-line-quiet);
+}
+
+/* The Mix's side column: what it counts, then how it is worked, set at its foot as one quiet paragraph. */
+.al-mix-side > div > div {
+  border-block-end-color: transparent;
+}
+
+.al-mix-side [data-testid='mix-hints'] {
+  padding-block-start: 5px;
+  border-block-start: 1px solid var(--al-line-quiet);
+  /* Sentences to be read: the muted ink, where the dim one was 3.6 to 1. */
+  color: var(--lm-muted);
+  text-wrap: balance;
+}
+
+/*
+  Before the first sound is painted the Mix shows where its strip will stand:
+  the outline of a strip beside the keys, with the sentence in it. It is as
+  wide as a strip, so the gap's own measure still decides whether it shows.
+*/
+.al-bottom .al-mix__gap {
+  justify-content: flex-start;
+  padding: 0;
+}
+
+.al-mix__gap > span:not([data-testid]) {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  inline-size: 80px;
+  block-size: 100%;
+  padding: 0 10px;
+  overflow: hidden;
+  border: 1px dashed color-mix(in srgb, var(--lm-muted) 45%, transparent);
+  border-block-start: 0;
+  color: var(--lm-muted);
+  font-size: 10px;
+  line-height: 14px;
+  text-align: center;
+  text-wrap: balance;
+  white-space: normal;
+}
+
+/*
+  The status bar's line is a sentence to be read, on the bar's own ground,
+  where the muted ink alone is 4.3 to 1 in Sand: it is brought a fifth of the
+  way to the text ink.
+*/
+.al-statusbar > p {
+  color: color-mix(in srgb, var(--lm-muted) 80%, var(--lm-text));
+}
+
+/* ---- Panels over the page: the same quiet lines, and a head for each section ---- */
+
+/* The head of a section in a panel (`al-heading`): the head's ground and spaced capitals, and what it reads out beside its name as figures. */
+.al-heading {
+  border-block-end-color: transparent;
+  background: var(--lm-head);
+  color: var(--lm-muted);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.al-heading > span {
+  color: var(--al-ink-quiet);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+[data-testid='settings-panel'] :is(.al-cell, .al-tab, p, div, span) {
+  border-color: var(--al-line-quiet);
+}
+
+[data-testid='settings-panel'] [role='tabpanel'] span:first-child:not(:only-child) {
+  color: var(--al-ink-quiet);
+}
+
+[data-testid='settings-panel'] > div:last-child {
+  border-block-end-color: var(--lm-border);
+}
+
+.al-palette__in {
+  border-block-end-color: var(--al-line-quiet);
+}
+
+.al-palette__foot {
+  border-block-start: 1px solid var(--al-line-quiet);
+}
+
+/*
+  Three sizes go with the three inks. A name in a list is what the pane is
+  for: it is a size up, 12px in its 20px row. A caption before a value is a
+  size down, 10px. Figures are 9px in the figures' face.
+*/
+.al-list li,
+.al-pick__row {
+  font-size: 12px;
+}
+
+.al-list li .al-cell,
+.al-list li .al-step {
+  font-size: var(--lm-font-size);
+}
+
+.al-toolbar label > span:first-child,
+.al-toolbar [role='radiogroup'] > span:first-child,
+.al-toolbar [role='group'] > span:first-child,
+.al-topbar [data-testid='master-key'] > span:first-child,
+.al-browser .al-bar > span:first-child {
+  font-size: 10px;
+}
+
+/*
+  The browser's two rows of tabs said the same thing twice: a row of words
+  with a line of the accent under one. The first is the pane's head and keeps
+  the line. The second says where the list comes from: its chosen tab stands
+  on the pane's own ground, joined to the rows it heads, and the others a
+  step under it.
+*/
+.al-browser > .al-bar:not(:first-child)[role='tablist'] > [role='tab'].al-cell--on,
+.al-browser > .al-bar:not(:first-child)[role='tablist'] > [role='tab'].al-cell--on:hover:not(:disabled) {
+  background: var(--lm-panel);
+  box-shadow: inset 0 1px 0 var(--lm-light);
+}
