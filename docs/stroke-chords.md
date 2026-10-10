@@ -59,8 +59,8 @@ playing and its turn ("F 2/4").
 - **A right-click on a stroke** opens its menu (`stroke-menu.tsx`): Again,
   Reverse, Mute, Delete, and Chords. On a touch screen a finger that rests
   on the stroke for half a second opens it too, wherever a finger takes hold
-  of strokes: with the Select tool, or with any tool once a pen is in use
-  (`docs/pencil.md`). The row of turns says the chords in
+  of strokes: with the Select tool, or with any tool once a pen has been seen
+  and Pencil is lit (`docs/pencil.md`). The row of turns says the chords in
   order; a press on one picks it, and a press on a chord of the key puts that
   turn there. `+` adds a turn, `−` takes the picked one away, Every sets how
   many passes each lasts (1, 2, 4 or 8; four until somebody says otherwise),

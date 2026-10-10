@@ -1065,7 +1065,17 @@ export default function Timeline({
    */
   takeMenuBackRef.current = (hand) => {
     onStrokeMenuTakeBack?.(hand.clipId)
-    if (selectedIdRef.current === hand.clipId) handBack(hand)
+    if (selectedIdRef.current === hand.clipId) {
+      handBack(hand)
+      return
+    }
+    // Another touch has taken hold of a stroke since, with this one's still selected: should that one be taken
+    // back too (the same hand, as a rule), what it gives back is what was there before this one.
+    const later = handDragRef.current
+    if (later?.selectedBefore === hand.clipId) {
+      later.selectedBefore = hand.selectedBefore
+      later.followed ||= hand.followed
+    }
   }
 
   /** The finger on a stroke is no long press: it moved, it lifted, or another press took its place. */
@@ -1091,6 +1101,9 @@ export default function Timeline({
     // Still the press it was: not taken back for a pinch or a pen, and its stroke still on the field.
     if (clipDrag.pointerId() !== hold.pointerId || clipDrag.strokeId() !== hold.clipId) return
     if (!regionsRef.current.some((region) => region.id === hold.clipId)) return
+    // With the pen at work anywhere on the screen, a touch at rest is the hand that holds it: it asks for nothing,
+    // and keeps the hold it has.
+    if (pencil && penWatch.seen && penWatch.atWork()) return
     const hand = handDragRef.current
     handDragRef.current = null
     clipDrag.cancel()

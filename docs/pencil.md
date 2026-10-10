@@ -111,9 +111,11 @@ hand can select while it waits over the screen. A hand that landed first
 and took hold of a stroke lets go of it when the pen comes down, or when the
 tablet takes the touch back on seeing the pen: the stroke goes back where it
 stood, and the selection to what it was. A hand that had rested on the stroke
-long enough to ask for its menu, and is still down, is the same hand: the menu
-is shut again and the selection given back. Once it has lifted it was a
-finger, and its menu stays. A finger resting on the open field is
+long enough to ask for its menu, and is still down when the pen comes down on
+the field or the tablet takes the touch back, is the same hand: the menu is
+shut again and the selection given back. Once it has lifted it was a finger,
+and its menu stays. A touch that has rested its half second while the pen is
+at work anywhere on the screen asks for no menu. A finger resting on the open field is
 no tap: a tap is under 600 ms and moves under 10 px, and it gives way to
 another finger that comes down meanwhile.
 

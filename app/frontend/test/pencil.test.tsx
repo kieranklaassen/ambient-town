@@ -857,6 +857,53 @@ describe('A hand that rested on a stroke until its menu was asked for', () => {
     expect(onField[0]).toEqual(clip)
   })
 
+  it('is taken back once: the tablet taking the touch back after the pen has come down does nothing more', () => {
+    const { spies, surface, clip } = rested()
+    fireEvent.pointerDown(surface, { ...PEN, clientX: 500, clientY: 300, pressure: 0.3 })
+    const picks = spies.onSelect.mock.calls.length
+    fireEvent.pointerCancel(document.body, { ...PALM, clientX: 210, clientY: 80 })
+    expect(spies.onStrokeMenuTakeBack).toHaveBeenCalledExactlyOnceWith(clip.id)
+    expect(spies.onSelect.mock.calls.length).toBe(picks)
+  })
+
+  it('asks for no menu while the pen is at work anywhere on the screen: a rest beside a pen on the toolbar is its hand', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const clip = stroke()
+    const { spies } = field({ initial: [clip], tool: 'select', menu: true })
+    act(() => penSeen())
+    // The hand settles on a stroke while the pen hovers, and then the pen presses a cell of the toolbar.
+    fireEvent.pointerDown(drawn(clip.id), { ...PALM, clientX: 200, clientY: 70 })
+    act(() => void vi.advanceTimersByTime(200))
+    act(() => penWatch.note({ type: 'pointerdown', ...PEN }, clock))
+    rest()
+    expect(spies.onStrokeMenu).not.toHaveBeenCalled()
+    expect(spies.onStrokeMenuTakeBack).not.toHaveBeenCalled()
+    // It holds the stroke as it did before there was a long press: a pen on the field takes that back.
+    expect(selected()).toBe(clip.id)
+  })
+
+  it('with two touches of one hand, the first with the menu and the second on another stroke, gives back what was there before the first', () => {
+    const SECOND = { ...PALM, pointerId: 23 }
+    for (const how of ['pen', 'cancel'] as const) {
+      const { spies, surface, clip, view } = rested('select', false)
+      clock += 1000
+      fireEvent.pointerDown(drawn('other'), { ...SECOND, clientX: 550, clientY: 210 })
+      expect(selected(), how).toBe('other')
+      if (how === 'pen') {
+        fireEvent.pointerDown(surface, { ...PEN, clientX: 500, clientY: 300, pressure: 0.3 })
+      } else {
+        fireEvent.pointerCancel(document.body, { ...PALM, clientX: 210, clientY: 80 })
+        fireEvent.pointerCancel(drawn('other'), { ...SECOND, clientX: 550, clientY: 210 })
+      }
+      expect(spies.onStrokeMenuTakeBack, how).toHaveBeenCalledExactlyOnceWith(clip.id)
+      // The first's pick, the second's, and then nothing selected, as before either; following goes on once.
+      expect(spies.onSelect.mock.calls.slice(0, 3), how).toEqual([[clip.id], ['other'], [null]])
+      expect(spies.onFollowResume, how).toHaveBeenCalledTimes(1)
+      view.unmount()
+      vi.useRealTimers()
+    }
+  })
+
   it('gives back only its own selection: a stroke a finger has picked since stays picked', () => {
     const { spies, clip } = rested()
     clock += 1000

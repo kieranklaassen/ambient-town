@@ -713,6 +713,21 @@ describe('ContextMenu, opened under a finger that is still down', () => {
     expect(isOpen()).toBe(true)
   })
 
+  it('keeps the opening finger\'s lift in mind when another presses before its click comes', () => {
+    const { calls } = setup()
+    const OPENER = { pointerType: 'touch', pointerId: 7 }
+    const SECOND = { pointerType: 'touch', pointerId: 8 }
+    // The opener has lifted over a cell, and its click is still on its way when a second finger presses a row.
+    fireEvent.pointerUp(screen.getByTestId('cell-one'), OPENER)
+    fireEvent.pointerDown(screen.getByTestId('item-again'), SECOND)
+    expect(lift('cell-one')).toBe(false)
+    expect(calls.log).toEqual([])
+    // The second finger's own lift and click are its own.
+    fireEvent.pointerUp(screen.getByTestId('item-again'), SECOND)
+    expect(lift('item-again')).toBe(true)
+    expect(calls.log).toEqual(['shut', 'again'])
+  })
+
   it('reads a lift wherever it lands: the opening finger that has slid off the menu makes no click of the next tap either', () => {
     const { calls } = setup()
     const OPENER = { pointerType: 'touch', pointerId: 7 }

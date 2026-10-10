@@ -213,8 +213,8 @@ export default function ContextMenu({ at, label, onClose, children, testId = 'co
 
   /**
    * A click a pointer made without pressing in the menu first is the lift of the finger that opened it: nobody's.
-   * A click comes straight after its pointer's lift, so the last lift says whose it is, and another finger at
-   * work in the menu does not let the opening finger's through.
+   * A click comes after its pointer's lift and before any other lift, so the last lift says whose it is, and
+   * another finger at work in the menu does not let the opening finger's through.
    */
   function handleClickCapture(event: ReactMouseEvent<HTMLDivElement>) {
     // The keyboard's click (Return or Space on a control) has no press: it names no kind of pointer, and where a
@@ -256,8 +256,9 @@ export default function ContextMenu({ at, label, onClose, children, testId = 'co
         style={{ left: place?.left ?? at.x, top: place?.top ?? at.y, width: MENU_WIDTH, maxWidth: '100vw', visibility: place ? 'visible' : 'hidden' }}
         onKeyDown={handleKeyDown}
         onPointerDownCapture={(event) => {
+          // The last lift is left as it was said: the click of a finger that has just lifted may still be on its
+          // way when another presses.
           pressedRef.current.add(event.pointerId)
-          liftRef.current = null
         }}
         onClickCapture={handleClickCapture}
         onClick={keepKeyboard}
