@@ -83,8 +83,8 @@ describe('the bottom bar\'s view', () => {
       perform: DEFAULT_PERFORM_ROWS,
     })
     expect(DEFAULT_MIX_ROWS * WORKSTATION_CELL).toBe(260)
-    // The perform deck: a head row, a row of labels and two rows of pads, with two to spare.
-    expect(DEFAULT_PERFORM_ROWS * WORKSTATION_CELL).toBe(200)
+    // The perform deck: a head row, a row of labels, and eighteen rows for larger pads and more of them (`perform-size.ts`).
+    expect(DEFAULT_PERFORM_ROWS * WORKSTATION_CELL).toBe(400)
   })
 
   it('knows a view from anything else', () => {

@@ -64,6 +64,7 @@ import {
   standingLine,
   type DeckSound,
 } from './perform-view'
+import { DECK_CELL_PX, PLAIN_DECK_ROWS, deckSize } from './perform-size'
 import { NUMBER_DRAG_INFO } from './number-drag'
 import { BarFoldCell } from './shell-cells'
 import { useValue } from './value-store'
@@ -99,6 +100,12 @@ interface PerformDeckProps {
    * how moves land is then a block of its own under the cues, and the head keeps one row.
    */
   narrow?: boolean
+  /**
+   * The rows and the columns the bar has, in cells of the module. In a bar taller than the ten rows the deck was
+   * drawn for, its pads are larger and more of them show (`perform-size.ts`). Left out, the deck is as it was drawn.
+   */
+  rows?: number
+  cols?: number
   rig: PerformRig
   /** The painted sounds in the order they were first used, then the keys. */
   sounds: readonly DeckSound[]
@@ -180,6 +187,28 @@ function useAside() {
   return { well, row, before, after, turn }
 }
 
+const FINGER_QUERY = '(pointer: coarse)'
+
+function watchFinger(changed: () => void): () => void {
+  if (typeof window === 'undefined' || !window.matchMedia) return () => {}
+  const query = window.matchMedia(FINGER_QUERY)
+  query.addEventListener?.('change', changed)
+  return () => query.removeEventListener?.('change', changed)
+}
+
+function isFinger(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.matchMedia?.(FINGER_QUERY).matches === true
+  } catch {
+    return false
+  }
+}
+
+/** The screen is worked with a finger: there the stylesheet gives every cell of the deck 40px, and the deck keeps those. */
+function useFinger(): boolean {
+  return useSyncExternalStore(watchFinger, isFinger, () => false)
+}
+
 function usePerformState(rig: PerformRig): PerformSnapshot {
   return useSyncExternalStore(rig.subscribe, () => rig.snapshot)
 }
@@ -230,6 +259,8 @@ export default function PerformDeck({
   open = true,
   onOpenChange,
   narrow = false,
+  rows = PLAIN_DECK_ROWS,
+  cols = 0,
   rig,
   sounds,
   onSetChange,
@@ -245,6 +276,9 @@ export default function PerformDeck({
   const clock = useValue(rig.clock)
   const hit = useFlash(rig)
   const aside = useAside()
+  const finger = useFinger()
+  // Larger pads in a taller bar: null where the deck is as it was drawn (ten rows or fewer, stacked, under a finger).
+  const size = open && !narrow ? deckSize(rows, cols, finger) : null
   const { set } = state
   const [editing, setEditing] = useState(false)
   const [pickedId, setPickedId] = useState<string | null>(null)
@@ -274,8 +308,9 @@ export default function PerformDeck({
     const body = aside.row.current
     if (body && getComputedStyle(body).flexDirection === 'column' && showsSomeOf(body, list))
       bringIntoSight(body, pad, 'down')
-    // Edit and a narrow bar lay the list out anew, in fewer columns, which moves the scene as well.
-  }, [sightId, sightAt, open, editing, narrow])
+    // Edit and a narrow bar lay the list out anew, in fewer columns, which moves the scene as well; so does a bar
+    // dragged taller or lower, whose pads change their height.
+  }, [sightId, sightAt, open, editing, narrow, size?.scene])
 
   const change = (next: PerformSet, label: string) => onSetChange(storableSet(next), label)
 
@@ -369,10 +404,17 @@ export default function PerformDeck({
   return (
     <section
       className={`workstation-region lm-pane al-bottom al-deck ${className}`}
-      style={style}
+      style={size ? { ...style, ...sizeVars(size, editing) } : style}
       data-testid="perform-deck"
       data-fill-block-end={fillsFoot ? '' : undefined}
       data-narrow={narrow ? '' : undefined}
+      // A taller bar: how many cells a scene pad, a sound's cell and a cue are tall, and where the knobs stand.
+      data-tall={size ? '' : undefined}
+      data-scene={size?.scene}
+      // In Edit the cells under Sounds are a scene's settings, as its form's rows are, and keep their two cells.
+      data-sound={size ? (editing ? 2 : size.sound) : undefined}
+      data-cue={size?.cue}
+      data-knobs={size?.knobs}
       aria-label="Perform"
       // Return held down comes again and again, and the browser presses the cell in focus for each one. A cue pad
       // then played a voice for every repeat, all of them on the one beat; Capture kept a scene for each; and a
@@ -570,7 +612,7 @@ export default function PerformDeck({
                   >
                     <span className="al-pad__top">
                       <span className="al-pad__n">{index + 1}</span>
-                      <span className="truncate">{scene.name}</span>
+                      <span className="al-pad__title truncate">{scene.name}</span>
                     </span>
                     <span className="al-pad__dots" aria-hidden="true">
                       {sceneDots(scene, sounds).map((dot) => (
@@ -668,7 +710,7 @@ export default function PerformDeck({
               <div className="al-deck__block al-deck__dials">
                 <h3 className="al-deck__label">Dials</h3>
                 <div className="al-deck__dialrow">
-                  <DialPad rig={rig} state={state} />
+                  <DialPad rig={rig} state={state} inset={size?.puckInsetPx ?? PUCK_INSET} />
                   <div className="al-deck__knobs">
                     {PERFORM_DIALS.map((dial) => (
                       <div key={dial.id} data-map-macro={performDialMacro(dial.id)} aria-label={`${dial.name} dial`}>
@@ -679,7 +721,7 @@ export default function PerformDeck({
                           min={0}
                           max={100}
                           step={1}
-                          size={28}
+                          size={size?.knobPx ?? 28}
                           hideValue
                           bipolar={dial.rest === 0.5}
                           info={infoText(DIAL_INFO[dial.id], 'A scene can set it. A double click, or Delete with the keys on it, puts it back at rest.')}
@@ -801,8 +843,24 @@ export default function PerformDeck({
 /** How far in from the pad's edges the ends of its two dials are, in pixels: half the puck and a little air. */
 const PUCK_INSET = 8
 
-/** Energy across and Tone up: one finger on both. */
-function DialPad({ rig, state }: { rig: PerformRig; state: PerformSnapshot }) {
+/** The deck's sizes for the stylesheet: the heights of its pads and the square of its dial pad. */
+function sizeVars(size: NonNullable<ReturnType<typeof deckSize>>, editing: boolean): CSSProperties {
+  const vars: CSSProperties & Record<string, string> = {
+    '--deck-scene': `${size.scene * DECK_CELL_PX}px`,
+    '--deck-scene-col': `${size.sceneColPx}px`,
+    '--deck-sound': `${(editing ? 2 : size.sound) * DECK_CELL_PX}px`,
+    '--deck-cue': `${size.cue * DECK_CELL_PX}px`,
+    '--deck-cue-col': `${size.cueColPx}px`,
+    '--deck-xy': `${size.padPx}px`,
+    // The column the knobs have beside the pad: wider for a larger knob.
+    '--deck-knobs': `${size.knobPx > 28 ? 80 : 64}px`,
+    '--deck-knob-gap': `${size.knobGapPx}px`,
+  }
+  return vars
+}
+
+/** Energy across and Tone up: one finger on both. `inset` is how far in from the pad's edges the dials end. */
+function DialPad({ rig, state, inset }: { rig: PerformRig; state: PerformSnapshot; inset: number }) {
   const ref = useRef<HTMLDivElement | null>(null)
   const held = useRef<number | null>(null)
   const energy = state.dials[ENERGY_DIAL] ?? 1
@@ -810,10 +868,10 @@ function DialPad({ rig, state }: { rig: PerformRig; state: PerformSnapshot }) {
 
   function put(event: ReactPointerEvent) {
     const box = ref.current?.getBoundingClientRect()
-    if (!box || box.width <= 2 * PUCK_INSET || box.height <= 2 * PUCK_INSET) return
+    if (!box || box.width <= 2 * inset || box.height <= 2 * inset) return
     // The puck stays whole inside the pad, so the ends of each dial are that far in from its edges.
-    rig.dial(ENERGY_DIAL, (event.clientX - box.left - PUCK_INSET) / (box.width - 2 * PUCK_INSET))
-    rig.dial(TONE_DIAL, 1 - (event.clientY - box.top - PUCK_INSET) / (box.height - 2 * PUCK_INSET))
+    rig.dial(ENERGY_DIAL, (event.clientX - box.left - inset) / (box.width - 2 * inset))
+    rig.dial(TONE_DIAL, 1 - (event.clientY - box.top - inset) / (box.height - 2 * inset))
   }
 
   function step(event: { key: string; shiftKey: boolean; preventDefault: () => void }) {
@@ -878,8 +936,8 @@ function DialPad({ rig, state }: { rig: PerformRig; state: PerformSnapshot }) {
         className="al-deck__puck"
         aria-hidden="true"
         style={{
-          insetInlineStart: `calc(${PUCK_INSET}px + (100% - ${2 * PUCK_INSET}px) * ${energy})`,
-          insetBlockStart: `calc(${PUCK_INSET}px + (100% - ${2 * PUCK_INSET}px) * ${1 - tone})`,
+          insetInlineStart: `calc(${inset}px + (100% - ${2 * inset}px) * ${energy})`,
+          insetBlockStart: `calc(${inset}px + (100% - ${2 * inset}px) * ${1 - tone})`,
         }}
       />
     </div>
