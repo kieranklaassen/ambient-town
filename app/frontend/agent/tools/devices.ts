@@ -25,6 +25,18 @@ import {
 import { isMissingNativeDevice } from '@kieranklaassen/live-mix/native'
 
 import { addedEffectIndex } from '@/audio/arrangement-score'
+import {
+  KNOB_LFO_DEFAULT,
+  KNOB_LFO_RATE,
+  KNOB_LFO_SHAPES,
+  describeKnobLfo,
+  knobLfoBlock,
+  knobLfoOf,
+  knobLfos,
+  removeKnobLfoOp,
+  setKnobLfoOp,
+  type KnobLfoShape,
+} from '@/audio/knob-lfo'
 import { currentDeviceId } from '@/audio/device-ids'
 import { describeFactoryDevice } from '@/audio/factory'
 import { checkPatch } from '@/audio/made-render'
@@ -40,9 +52,11 @@ import type { AgentHost } from '../host'
 import {
   NO_ARGUMENTS,
   boolean,
+  choice,
   fail,
   integer,
   list,
+  number,
   object,
   round,
   string,
@@ -93,6 +107,17 @@ function effectsOf(target: EffectHost): readonly Device[] {
   return target.host.inserts.slice(target.pinned)
 }
 
+/** The LFOs on an effect's knobs, by parameter; nothing for an effect that has none. params stay where the knobs are set. */
+function lfosOf(engine: LiveEngine, id: string | undefined) {
+  const found = id === undefined ? [] : knobLfos(engine.arbiter.score, id)
+  if (found.length === 0) return {}
+  return {
+    lfos: Object.fromEntries(
+      found.map((lfo) => [lfo.param, { shape: lfo.shape, rateHz: round(lfo.rateHz, 4), depth: round(lfo.depth, 4) }]),
+    ),
+  }
+}
+
 export function describeEffects(engine: LiveEngine, target: EffectHost) {
   return effectsOf(target).map((device, index) => {
     const id = engine.arbiter.deviceIdFor(device)
@@ -103,6 +128,7 @@ export function describeEffects(engine: LiveEngine, target: EffectHost) {
       name: describeFactoryDevice(device.id)?.name ?? engine.engine.devices.get(device.id)?.name ?? device.id,
       bypass: scored?.bypass ?? device.bypass,
       params: paramValues(device),
+      ...lfosOf(engine, id),
       ...(isEditorDevice(device) ? { hasOwnWindow: true } : {}),
     }
   })
@@ -605,6 +631,84 @@ export const deviceTools: AgentTool[] = [
         }
         if (args.bypass !== undefined) device.bypass = args.bypass
       }
+      return describeChannel(host, resolved)
+    },
+  },
+  {
+    name: 'set_knob_lfo',
+    title: 'Put an LFO on an effect\'s knob',
+    description:
+      `Puts an LFO on one knob of an effect, or changes the one it has: a right-click on the knob, Add LFO, and the small panel that opens (shape, rate, depth). The LFO swings the value around where the knob is set, by itself; the knob's own value in params does not change. shape is one of ${KNOB_LFO_SHAPES.join(', ')} (steps jumps to a random place each cycle, drift glides between them). rateHz is cycles a second on the clock, not on the tempo (${KNOB_LFO_RATE.min} to ${KNOB_LFO_RATE.max}; 0.25 is once in 4 seconds). depth is how far it swings each way, as a share of the knob's travel (0 to 1). A new one starts as ${describeKnobLfo(KNOB_LFO_DEFAULT).toLowerCase()}; give only what should change. One LFO a knob, any number of knobs; saved with the piece, in an export, one undo step. An effect that is a plug-in, or one of the plain filter, EQ, compressor and delay, cannot take one and the tool says so. Returns the chain, each effect with its lfos.`,
+    area: 'devices',
+    input: object(
+      {
+        ...CHANNEL_ARGUMENTS,
+        index: EFFECT_INDEX,
+        param: string("The knob, by its parameter's name (see get_channel)."),
+        shape: choice('The shape of the swing.', KNOB_LFO_SHAPES),
+        rateHz: number('Cycles a second.', { minimum: KNOB_LFO_RATE.min, maximum: KNOB_LFO_RATE.max }),
+        depth: number("How far it swings each way, as a share of the knob's travel.", { minimum: 0, maximum: 1 }),
+      },
+      ['channel', 'index', 'param'],
+    ),
+    needsAudio: true,
+    run: async (
+      args: {
+        channel: 'instrument' | 'sound' | 'input' | 'master'
+        soundId?: number
+        index: number
+        param: string
+        shape?: KnobLfoShape
+        rateHz?: number
+        depth?: number
+      },
+      host,
+    ) => {
+      const engine = needEngine(host)
+      const resolved = await resolveChannel(host, args)
+      const device = effectAt(resolved.target, args.index)
+      const id = engine.arbiter.deviceIdFor(device)
+      if (!ownKey(device.params, args.param)) {
+        fail(`"${device.id}" has no parameter "${args.param}"; it has ${Object.keys(device.params).join(', ')}.`)
+      }
+      const block = knobLfoBlock(device, id !== undefined, args.param)
+      if (block !== null || id === undefined) fail(block ?? 'This effect is not kept with the piece.')
+      const had = knobLfoOf(engine.arbiter.score, id, args.param) !== null
+      const op = setKnobLfoOp(engine.arbiter.score, id, args.param, {
+        ...(args.shape !== undefined ? { shape: args.shape } : {}),
+        ...(args.rateHz !== undefined ? { rateHz: args.rateHz } : {}),
+        ...(args.depth !== undefined ? { depth: args.depth } : {}),
+      })
+      if (op) applyScored(engine.arbiter, op, had ? 'Change LFO' : 'Add LFO')
+      return { ...(await describeChannel(host, resolved)), changed: op !== null }
+    },
+  },
+  {
+    name: 'remove_knob_lfo',
+    title: 'Take the LFO off an effect\'s knob',
+    description:
+      "Takes the LFO off one knob of an effect: a right-click on the knob, Remove LFO, or Remove LFO in its panel. The knob stays where it is set, and undo brings the LFO back. Returns the chain as it is now.",
+    area: 'devices',
+    input: object(
+      {
+        ...CHANNEL_ARGUMENTS,
+        index: EFFECT_INDEX,
+        param: string("The knob, by its parameter's name (see get_channel: an effect's lfos names the knobs that have one)."),
+      },
+      ['channel', 'index', 'param'],
+    ),
+    needsAudio: true,
+    run: async (
+      args: { channel: 'instrument' | 'sound' | 'input' | 'master'; soundId?: number; index: number; param: string },
+      host,
+    ) => {
+      const engine = needEngine(host)
+      const resolved = await resolveChannel(host, args)
+      const device = effectAt(resolved.target, args.index)
+      const id = engine.arbiter.deviceIdFor(device)
+      const op = id === undefined ? null : removeKnobLfoOp(engine.arbiter.score, id, args.param)
+      if (!op) fail(`There is no LFO on "${args.param}" of that effect. get_channel lists each effect's lfos.`)
+      applyScored(engine.arbiter, op, 'Remove LFO')
       return describeChannel(host, resolved)
     },
   },
