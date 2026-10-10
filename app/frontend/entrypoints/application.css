@@ -6825,3 +6825,164 @@ html.al-number-dragging * {
 .al-strip--selected .al-strip__chain > .al-arrow {
   color: var(--lm-accent);
 }
+
+/*
+  Design pass three: light and touch. What is a lamp looks lit: the audio
+  lamp beside the name, Record's dot, a meter's clip lamp, a star that is
+  given. A meter's slot shows its segments unlit, in the colour they light
+  in, and a lit segment has a highlight. A fader's cap carries its strip's
+  colour on its line. A cell answers the press as well as the pointer, and
+  lets go of a hover over a tenth of a second; nothing here moves by itself,
+  and with reduced motion asked for nothing eases at all.
+*/
+.workstation-shell {
+  /* The ground of a cell while it is pressed: a step into the panel. */
+  --al-press: color-mix(in srgb, var(--lm-sunken) 60%, var(--lm-panel));
+}
+
+/* ---- Touch: a cell answers the press ---- */
+
+.workstation-shell .al-cell:active:not(:disabled, .al-cell--on, .al-record--on, .al-pad, .al-add__cell),
+.workstation-shell .al-tab:active:not(.al-tab--on) {
+  background-color: var(--al-press);
+  color: var(--lm-text);
+  box-shadow: inset 0 1px 2px var(--lm-shade-in);
+}
+
+/* In a bar the press is written with the cut of the cell's group, and clear of the two pixels the row's gaps cover. */
+.workstation-shell :is(.al-top .al-topbar, .al-statusbar, .al-toolbar) .al-cell:active:not(:disabled, .al-cell--on, .al-record--on) {
+  background-color: var(--al-press);
+  box-shadow:
+    inset var(--al-gap-cut) 0 0 var(--lm-bar),
+    inset 0 4px 3px var(--lm-shade-in);
+}
+
+/* What is filled (in hand, or the accent's own) darkens a little under the press. */
+.workstation-shell :is(.al-cell--on, .al-record--on):active:not(:disabled, .al-pad, .al-add__cell) {
+  filter: brightness(0.9);
+}
+
+.al-start__press > .al-cell:active:not(:disabled) {
+  background: var(--al-press);
+  box-shadow: inset 0 1px 2px var(--lm-shade-in);
+}
+
+/* A row of a list under the pointer is raised, and pressed it goes in. */
+.al-list li:active,
+.al-pick__row:active {
+  background-color: var(--al-press);
+}
+
+/*
+  The pointer arriving is answered at once; leaving, the cell lets go over a
+  tenth of a second. Only colours ease, never a size or a place.
+*/
+@media (prefers-reduced-motion: no-preference) {
+  .workstation-shell .al-cell:not(.al-pad, .al-add__cell),
+  .workstation-shell .al-tab,
+  .workstation-shell .al-star,
+  .al-list li,
+  .al-pick__row,
+  .al-strip__chain > .al-arrow {
+    transition:
+      background-color 110ms ease-out,
+      color 110ms ease-out;
+  }
+
+  .workstation-shell .al-cell:is(:hover, :active, :focus-visible),
+  .workstation-shell .al-tab:is(:hover, :active),
+  .workstation-shell .al-star:hover,
+  .al-list li:is(:hover, :active),
+  .al-pick__row:is(:hover, :active),
+  .al-strip__chain:hover > .al-arrow {
+    transition-duration: 0s;
+  }
+}
+
+/* ---- Lamps ---- */
+
+/* The audio lamp beside the name: lit once the audio has started. */
+.al-topbar__name > [data-audio-status='live'] {
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--lm-accent) 28%, transparent),
+    0 0 7px color-mix(in srgb, var(--lm-accent) 70%, transparent);
+}
+
+/* The name of the piece's instrument stands on the head's ground, as the head of a pane does. */
+.al-top .al-topbar > .al-topbar__name {
+  background-image: linear-gradient(var(--lm-head), var(--lm-panel));
+}
+
+/* Record's dot glows a little at rest, as an armed lamp does; while a take runs the whole cell is the lamp. */
+.al-record:not(.al-record--on, :disabled) > svg {
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--lm-danger) 75%, transparent));
+}
+
+.workstation-shell :is(.al-top .al-topbar, .al-top .al-topbar__cells) > .al-record--on {
+  box-shadow:
+    inset var(--al-gap-cut) 0 0 var(--lm-bar),
+    inset 0 0 9px color-mix(in srgb, var(--lm-text) 45%, transparent);
+}
+
+/* The transport is what the top bar is for: its glyphs are a size up, in the text ink. */
+.al-topbar__cells > :is([data-testid='transport-play-pause'], [data-testid='transport-stop'], [data-testid='transport-record']) > svg {
+  inline-size: 12px;
+  block-size: 12px;
+}
+
+.al-topbar__cells > :is([data-testid='transport-play-pause'], [data-testid='transport-stop']):not(.al-cell--on, :disabled) {
+  color: var(--lm-text);
+}
+
+/* The time is the bar's one well: it goes in. */
+.al-topbar__cells > [data-testid='playhead-readout'] {
+  box-shadow: inset 0 4px 3px var(--lm-shade-in);
+}
+
+/* A meter's clip lamp, lit. */
+.lm-meter__clip[data-on]:not(.lm-plate *) {
+  box-shadow: 0 0 5px var(--lm-meter-hot);
+}
+
+/* A star that is given. */
+.al-star--on > svg {
+  filter: drop-shadow(0 0 2px color-mix(in srgb, var(--lm-accent) 60%, transparent));
+}
+
+/* ---- Meters ---- */
+
+/* The slot of a strip's meter shows its segments unlit, in the colour they light in. */
+.al-strip .lm-meter--segments.lm-meter--vertical .lm-meter__bar {
+  background-image: repeating-linear-gradient(
+    to top,
+    color-mix(in srgb, var(--al-strip-hue, var(--lm-meter)) 15%, transparent) 0 2px,
+    transparent 2px 3px
+  );
+}
+
+.al-strip .lm-meter--segments.lm-meter--horizontal .lm-meter__bar {
+  background-image: repeating-linear-gradient(
+    to right,
+    color-mix(in srgb, var(--al-strip-hue, var(--lm-meter)) 15%, transparent) 0 2px,
+    transparent 2px 3px
+  );
+}
+
+/* The line on a fader's cap is the colour of its strip. */
+.al-strip .lm-fader--cap.lm-fader--vertical .lm-fader__thumb {
+  background:
+    linear-gradient(var(--al-strip-hue, var(--lm-accent)), var(--al-strip-hue, var(--lm-accent))) center / 100% 2px no-repeat,
+    repeating-linear-gradient(to bottom, transparent 0 2px, color-mix(in srgb, var(--lm-cap-edge) 55%, transparent) 2px 3px),
+    var(--lm-cap);
+}
+
+/* ---- The bars: seated against the taller bottom bar ---- */
+
+/* A line of light along the top of the window, and the status bar's own along its top: the two bars close the page as a frame does. */
+.al-top {
+  box-shadow: inset 0 1px 0 var(--lm-light);
+}
+
+.al-statusbar {
+  box-shadow: inset 0 1px 0 var(--lm-light);
+}
