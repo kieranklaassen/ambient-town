@@ -292,9 +292,12 @@ describe('runRenderJob', () => {
 
   it('plays a sound that keeps time at the tempo its job names: twice as long at half the tempo, every note twice as far in', async () => {
     // The one whose notes are furthest apart, so each attack is measured clear of the note before it: of those
-    // with notes enough well inside the loop to measure (a loop of one drum struck once has none).
+    // with notes enough well inside the loop to measure (a loop of one drum struck once has none). A loop on a
+    // kit, where a hit starts the same wave whenever it falls: on a bass whose oscillators run on between notes
+    // a note begins wherever in a cycle of 11 or 23 ms they are, so its attack moves by milliseconds with the
+    // tempo (and with nothing else changed, from one note to the next), though nothing is stretched.
     const inside = (sound: FactorySound) => strikes(sound).filter((atSec) => atSec >= 0.1 && atSec <= sound.durationSec - 0.1)
-    const sound = timedSounds.filter((each) => inside(each).length >= 3).sort((a, b) => clearance(b) - clearance(a))[0]
+    const sound = timedSounds.filter((each) => each.kit === true && inside(each).length >= 3).sort((a, b) => clearance(b) - clearance(a))[0]
     const half = sound.bpm! / 2
     const [written, slow, direct] = await Promise.all([
       runRenderJob(soundJob(sound, 0, sound.bpm), context),
