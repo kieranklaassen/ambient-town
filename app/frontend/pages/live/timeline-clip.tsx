@@ -126,8 +126,8 @@ export function strokeNotes(
   if (clip.chords) {
     notes.push(
       clip.chords.steps.length > 1
-        ? `It takes ${clip.chords.steps.length} chords in turn, a new one every ${clip.chords.every === 1 ? 'pass' : `${clip.chords.every} passes`}; its tag says which it is on. A right-click sets them.`
-        : 'It is held on another chord of the key than its sound is written on. A right-click sets it.',
+        ? `It takes ${clip.chords.steps.length} chords in turn, a new one every ${clip.chords.every === 1 ? 'pass' : `${clip.chords.every} passes`}; its tag says which it is on. A right-click, or a finger held on it, sets them.`
+        : 'It is held on another chord of the key than its sound is written on. A right-click, or a finger held on it, sets it.',
     )
   }
   if (isClipLooping(clip)) notes.push('It is longer than its sound, so it repeats it.')

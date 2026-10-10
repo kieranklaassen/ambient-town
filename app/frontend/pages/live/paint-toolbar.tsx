@@ -1388,7 +1388,7 @@ export default function PaintToolbar({
                   ? // The line is "Am, F, changing every 4 passes" or "held on F": it reads after a colon either way.
                     `The selected stroke's chords: ${selectedChords}.`
                   : "The selected stroke stays on one chord. It can take several in turn, a new one every few passes of the loop, or be held on another chord of the key.",
-                "Opens the stroke's menu, where its chords are set: the same menu a right-click on the stroke opens.",
+                "Opens the stroke's menu, where its chords are set: the same menu a right-click on the stroke, or a finger held on it, opens.",
               ),
             )}
           >
