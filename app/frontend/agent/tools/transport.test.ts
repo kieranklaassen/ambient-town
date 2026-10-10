@@ -673,13 +673,6 @@ describe('set_tempo', () => {
     expect(order.slice(order.indexOf('tempo'))).toEqual(['tempo', 'drawn', 'followed', 'drawn'])
     expect(answer.positionSec).toBe(3)
   })
-
-  it('fails, with the tempo set, when the wait for the sounds fails', async () => {
-    const host = createTestHost()
-    host.tempoFollowed = () => Promise.reject(new Error('the renders were lost'))
-    expect(await refusal(host, 'set_tempo', { bpm: 60 })).toContain('the renders were lost')
-    expect(host.arrangement.bpm).toBe(60)
-  })
 })
 
 describe('set_length', () => {

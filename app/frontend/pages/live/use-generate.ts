@@ -100,8 +100,13 @@ function useSettled<T>(value: T, ms: number): T {
   return settled
 }
 
-/** How long `followed` waits at most for a tempo that keeps moving (a Link session being dragged) to stand still, in milliseconds. */
-const FOLLOWED_WAIT_MS = 5000
+/**
+ * How long `followed` waits at most, in milliseconds: for a tempo that keeps
+ * moving (a Link session being dragged) to stand still, and then for the
+ * renders at it. A render that never ends (a worker that died) holds an
+ * export, or the tool that set the tempo, no longer than this.
+ */
+export const FOLLOWED_WAIT_MS = 5000
 
 /** Where a factory sound's audio was rendered: the shift, and the tempo as its job names it. */
 interface Rendered {
@@ -284,11 +289,20 @@ export function useGenerate(
       // The page is drawn with the settled tempo before following it is queued: let that happen.
       await new Promise((resolve) => setTimeout(resolve, 0))
       // One change is followed after another: wait for the last in line, and for any that joined meanwhile.
-      let line: Promise<void>
-      do {
-        line = following.current
-        await line
-      } while (line !== following.current)
+      const inLine = async () => {
+        let line: Promise<void>
+        do {
+          line = following.current
+          await line
+        } while (line !== following.current)
+      }
+      // A render that never ends is not waited for past the deadline: whoever waits goes on with the piece as it is.
+      let late: ReturnType<typeof setTimeout> | undefined
+      const givenUp = new Promise<void>((resolve) => {
+        late = setTimeout(resolve, Math.max(0, deadline - Date.now()))
+      })
+      await Promise.race([inLine(), givenUp])
+      clearTimeout(late)
     }, []),
     noteFactoryRender: useCallback(
       (sampleId: number, renderedAt: number, renderedBpm?: number) => {
