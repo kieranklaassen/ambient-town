@@ -2,12 +2,21 @@ import { useMemo, type ReactNode } from 'react'
 
 import type { DeviceDescriptor } from '@kieranklaassen/live-mix'
 import { STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
-import { DevicePanel, infoProps } from '@kieranklaassen/live-mix/react'
+import {
+  DEVICE_SKINS,
+  DevicePanel,
+  DevicePlate,
+  deviceSkin,
+  infoProps,
+  type DeviceSkin,
+} from '@kieranklaassen/live-mix/react'
 
 import { BUILT_IN_INSTRUMENT, type LiveEngine } from '@/audio/live-engine'
 import EffectChain from './effect-picker'
 import type { EffectPreview } from './effect-presets'
 import InstrumentBlock, { type PresetPreview } from './instrument-picker'
+import { SINE_SKIN } from './sine-display'
+import { useUprightPlates } from './upright-plates'
 import { useRenderCount } from './use-render-count'
 
 export interface InstrumentChoice {
@@ -41,6 +50,12 @@ export function instrumentChoices(
     .map(({ id, name, description }) => ({ id, name, description: description ?? name }))
     .sort((a, b) => a.name.localeCompare(b.name))
   return [SINE, ...listed]
+}
+
+/** The library's skins and the sine core's own (`sine-display.ts`): the first thing a new piece plays is a plate like the rest. */
+export const INSTRUMENT_SKINS: Readonly<Record<string, DeviceSkin>> = {
+  ...DEVICE_SKINS,
+  [BUILT_IN_INSTRUMENT]: SINE_SKIN,
 }
 
 /** Knob size every generated panel in the strip uses: two rows of knobs in the default height. */
@@ -111,6 +126,10 @@ export default function InstrumentRack({
   // with the arrangement: a swap, a load or an undo can put another device there.
   useRenderCount(live)
   const device = live?.synth.device ?? null
+  // The instrument stands as the effects after it do: upright where the bar has the rows, flat where it has not.
+  const upright = useUprightPlates()
+  // A plug-in that is not here has no plate: its panel says why it is silent.
+  const skin = device ? deviceSkin(device, INSTRUMENT_SKINS) : null
 
   return (
     <>
@@ -126,17 +145,33 @@ export default function InstrumentRack({
       />
       {live && device ? (
         <>
-          <DevicePanel
-            key={instrumentId}
-            device={device}
-            title={current.name}
-            showBypass={false}
-            // The instrument's presets are picked in the Instrument block, with the instrument.
-            showPresets={false}
-            knobSize={STRIP_KNOB_SIZE}
-            className="lm-device--rack shrink-0"
-            data-testid="instrument-panel"
-          />
+          {skin ? (
+            <DevicePlate
+              key={instrumentId}
+              device={device}
+              skin={skin}
+              title={current.name}
+              upright={upright}
+              // An instrument's knobs are all played: every one is on the plate, with no cell to open the rest.
+              spread
+              showBypass={false}
+              // The instrument's presets are picked in the Instrument block, with the instrument.
+              showPresets={false}
+              className="shrink-0"
+              data-testid="instrument-panel"
+            />
+          ) : (
+            <DevicePanel
+              key={instrumentId}
+              device={device}
+              title={current.name}
+              showBypass={false}
+              showPresets={false}
+              knobSize={STRIP_KNOB_SIZE}
+              className="lm-device--rack shrink-0"
+              data-testid="instrument-panel"
+            />
+          )}
           {between}
           <EffectChain
             strip={live.synth}
