@@ -9,7 +9,7 @@ import {
   DEFAULT_AGENT_COLS,
   DEFAULT_BROWSER_COLS,
   DEFAULT_STRIP_VIEW,
-  DEFAULT_VIEW_ROWS,
+  defaultViewRows,
   HEADER_ROWS,
   MIN_DEVICE_ROWS,
   NARROW_INFO_STORAGE_KEY,
@@ -117,7 +117,8 @@ interface StripPane {
   view: StripView
   /** The chain or the mix, whichever showed last: what the device strip is on under the perform deck. */
   bar: BarView
-  rows: Readonly<Record<StripView, number>>
+  /** The height a view was dragged or set to; a view without one has its default for this window (`defaultViewRows`). */
+  rows: Readonly<Partial<Record<StripView, number>>>
 }
 
 function stripPaneOn(view: StripView, bar: BarView): Pick<StripPane, 'view' | 'bar'> {
@@ -145,10 +146,12 @@ export function useWorkstationPanes(
   const [browserCols, setBrowserCols] = useState(DEFAULT_BROWSER_COLS)
   const [strip, setStrip] = useState<StripPane>(() => ({
     ...stripPaneOn(readStoredStripView(storage), DEFAULT_STRIP_VIEW),
-    rows: DEFAULT_VIEW_ROWS,
+    rows: {},
   }))
   // In focus mode the bar is the device strip's alone (the perform deck is the bar on the field's foot there).
-  const deviceRows = strip.rows[focus ? strip.bar : strip.view]
+  const shownView = focus ? strip.bar : strip.view
+  const shellRows = cellPx > 0 ? Math.floor(shellSize.heightPx / cellPx) : 0
+  const deviceRows = strip.rows[shownView] ?? defaultViewRows(shownView, shellRows)
   /** The height of the view that shows; the other view keeps its own. */
   const setDeviceRows = useCallback(
     (rows: number) => {
