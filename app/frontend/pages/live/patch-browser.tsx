@@ -53,6 +53,17 @@ export interface PatchRow<T extends Patch> {
   under?: string
   /** The person's own, in a list that is not all made here: its row can be deleted, as a made one can. */
   own?: boolean
+  /** A row of the person's own whose cross is left out: a list that deletes nothing of theirs from where it is shown. */
+  fixed?: boolean
+  /** What this row is, in the info view and on its cells, where it is not one of the list's noun: "instrument", among presets. */
+  what?: string
+  /** For the info view, what a preview of this row is, where it is not the list's. */
+  auditionInfo?: string
+  /** For the info view, what loading this row does, where it is not what the list's rows do. */
+  loadInfo?: string
+  /** What the cross on this row says it deletes, and for the info view what it takes away, where they are not the list's. */
+  deleteNoun?: string
+  deleteInfo?: string
 }
 
 export interface PatchGroup<T extends Patch> {
@@ -178,6 +189,12 @@ interface PatchBrowserProps<T extends Patch> extends PreviewModeProps {
   children?: ReactNode
   /** What heads the list itself, under everything that narrows it: the row that makes a new one. */
   head?: ReactNode
+  /** For the info view, what the Made group holds, where that is more than patches made in the app. */
+  madeInfo?: string
+  /** More actions for the picked row, on a line of their own at the foot of the list over Audition; nothing for a row that has none. */
+  footerActions?: (row: PatchRow<T>) => ReactNode
+  /** A line under the list, over its foot: what the last thing done to the list had to say. Under the list, so no row moves for it. */
+  note?: ReactNode
 }
 
 const NOTHING_MADE: readonly PatchRow<never>[] = []
@@ -275,9 +292,9 @@ interface ListRowProps<T extends Patch> {
 }
 
 function ListRow<T extends Patch>({
-  row: { patch, detail, steps },
+  row: { patch, detail, steps, what, auditionInfo: rowAuditionInfo, deleteNoun: rowDeleteNoun, deleteInfo: rowDeleteInfo },
   noun,
-  rowTitle,
+  rowTitle: listRowTitle,
   where,
   loading,
   playing,
@@ -292,18 +309,24 @@ function ListRow<T extends Patch>({
   previewMode,
   filter,
   previewSec,
-  auditionInfo,
+  auditionInfo: listAuditionInfo,
   detailInfo,
   rowsUnder,
   unfolded,
   nested,
   draggable,
   dragInfo,
-  deleteInfo,
-  deleteNoun,
+  deleteInfo: listDeleteInfo,
+  deleteNoun: listDeleteNoun,
   acts,
 }: ListRowProps<T>) {
   const soundOff = useSoundOffInfo()
+  // A row that is not one of the list's noun says what it is, and what its own preview and its own cross do.
+  const one = what ?? noun
+  const rowTitle = what ? `${what.charAt(0).toUpperCase()}${what.slice(1)}` : listRowTitle
+  const auditionInfo = rowAuditionInfo ?? listAuditionInfo
+  const deleteNoun = rowDeleteNoun ?? listDeleteNoun
+  const deleteInfo = rowDeleteInfo ?? listDeleteInfo
   // A chain of two effects or more names them under its name, on a line of their own that runs on to another where the list is too narrow for them all.
   const tall = steps !== undefined && steps.length > 1
   // A chain of one effect names it beside its own name, and under it where the list is too narrow for both.
@@ -341,7 +364,7 @@ function ListRow<T extends Patch>({
               : playing
                 ? 'Stops the preview. Nothing else changes.'
                 : infoText(
-                    `Plays this ${noun} beside what you have, without loading it: nothing in the session changes. It picks the row too${
+                    `Plays this ${one} beside what you have, without loading it: nothing in the session changes. It picks the row too${
                       loadable ? ', so Return then loads what you are hearing' : ''
                     }.`,
                     auditionInfo,
@@ -386,8 +409,8 @@ function ListRow<T extends Patch>({
           infoText(
             `${
               isPicked
-                ? `Picked: the foot of the list says what this ${noun} is and holds its actions.`
-                : `Picks this ${noun}: the foot of the list then says what it is and holds its actions.`
+                ? `Picked: the foot of the list says what this ${one} is and holds its actions.`
+                : `Picks this ${one}: the foot of the list then says what it is and holds its actions.`
             }${previewMode && enabled ? ' With Preview on, a click plays it too.' : ''}${
               loadable ? ` A double-click loads it outright, as ${loadLabel} at the foot does.` : ''
             }`,
@@ -451,7 +474,7 @@ function ListRow<T extends Patch>({
             {...infoProps(
               `Delete ${deleteNoun}`,
               infoText(
-                deleteInfo ?? `Deletes this made ${noun} from the list for good. Whatever it was loaded onto keeps its devices.`,
+                deleteInfo ?? `Deletes this made ${one} from the list for good. Whatever it was loaded onto keeps its devices.`,
                 TWO_PRESSES_INFO,
               ),
             )}
@@ -516,6 +539,9 @@ export default function PatchBrowser<T extends Patch>({
   onPreviewModeChange,
   children,
   head,
+  madeInfo,
+  footerActions,
+  note,
 }: PatchBrowserProps<T>) {
   const soundOff = useSoundOffInfo()
   const plural = things ?? `${thing}s`
@@ -648,14 +674,14 @@ export default function PatchBrowser<T extends Patch>({
   )
   const sounding = (id: string) => previewingId === id || renderingId === id
   /** What a play cell or Audition does now, for the info view; `idle` is what it says while nothing of the row sounds. */
-  const auditionText = (id: string, idle: string) =>
+  const auditionText = (id: string, idle: string, own?: string) =>
     !enabled
       ? soundOff
       : renderingId === id
         ? 'Calls the preview off while it is still being rendered.'
         : previewingId === id
           ? 'Stops the preview. Nothing else changes.'
-          : infoText(idle, auditionInfo)
+          : infoText(idle, own ?? auditionInfo)
   const drawn =
     more && more.rows === rows && more.filter === filter && more.scope === scope && more.kind === narrowed
       ? more.count
@@ -813,7 +839,7 @@ export default function PatchBrowser<T extends Patch>({
         picked={pickedId === id}
         starred={starred.has(key)}
         armed={twoPresses.armed === key}
-        deletable={Boolean((group.made || row.own) && onDelete)}
+        deletable={Boolean((group.made || row.own) && !row.fixed && onDelete)}
         enabled={enabled}
         loadable={loadable}
         loadLabel={loadLabel}
@@ -939,7 +965,7 @@ export default function PatchBrowser<T extends Patch>({
                   testId={`${noun}-group`}
                   info={
                     group.made
-                      ? `The ${plural} made in the app: written by the agent, or saved from a channel as it was set.${onDelete ? ' Their rows can be deleted.' : ''}`
+                      ? (madeInfo ?? `The ${plural} made in the app: written by the agent, or saved from a channel as it was set.${onDelete ? ' Their rows can be deleted.' : ''}`)
                       : (groupInfo ?? `One category of the factory ${plural}.`)
                   }
                 />
@@ -985,10 +1011,11 @@ export default function PatchBrowser<T extends Patch>({
           {error}
         </p>
       )}
+      {note}
       <ListFooter
         testId={`${noun}-footer`}
         press={doublePress.props}
-        infoTitle={picked ? `Picked ${noun}` : `No ${noun} picked`}
+        infoTitle={picked ? `Picked ${picked.what ?? noun}` : `No ${noun} picked`}
         info={
           picked
             ? `What you picked in the list: its name, what kind of thing it is and a line on how it sounds, with Audition and ${loadLabel} for it.`
@@ -1029,6 +1056,7 @@ export default function PatchBrowser<T extends Patch>({
               </div>
             )}
             {picked.patch.description && <FooterNote>{picked.patch.description}</FooterNote>}
+            {footerActions?.(picked)}
             <div className="al-bar flex h-5 shrink-0">
               <button
                 type="button"
@@ -1046,7 +1074,8 @@ export default function PatchBrowser<T extends Patch>({
                   sounding(picked.patch.id) ? 'Stop' : 'Audition',
                   auditionText(
                     picked.patch.id,
-                    `Plays the picked ${noun} before you load it, as the play cell on its row does.${loadable ? ' Return then loads it.' : ''}`,
+                    `Plays the picked ${picked.what ?? noun} before you load it, as the play cell on its row does.${loadable ? ' Return then loads it.' : ''}`,
+                    picked.auditionInfo,
                   ),
                 )}
               >
@@ -1069,7 +1098,7 @@ export default function PatchBrowser<T extends Patch>({
                         ? (holdInfo ?? `Held for now: the picked ${noun} has nowhere to load.`)
                         : loadingId !== null
                           ? `Held while another ${noun} loads.`
-                          : (loadInfo ?? `${loadHint}.`),
+                          : (picked.loadInfo ?? loadInfo ?? `${loadHint}.`),
                 )}
               >
                 <span className="truncate">{loadingId === picked.patch.id ? 'Loading…' : loadLabel}</span>
