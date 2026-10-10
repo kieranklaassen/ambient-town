@@ -200,12 +200,16 @@ describe('a variant of a factory sound', () => {
     const { sounds } = await opened()
     const [sample] = sounds.FACTORY_SAMPLES
     const id = sounds.variantSampleId(sample.sound, 12, some)
-    // The fifth place of the amounts is free for a kind to come: an id with something there is not ours to play.
+    // The sixth place of the amounts is free for a kind to come: an id with something there is not ours to play.
     const levels = 100 / sounds.VARY_STEP + 1
-    expect(sounds.variantOf(id + levels ** 4)).toBeNull()
+    expect(sounds.variantOf(id + levels ** 5)).toBeNull()
     // Nor is it taken for a variant of the sound: a stroke that names it is read as the sound as listed.
-    expect(sounds.variantSoundSampleId(id + levels ** 4)).toBeNull()
-    expect(sounds.factorySample(id + levels ** 4)).toBeUndefined()
+    expect(sounds.variantSoundSampleId(id + levels ** 5)).toBeNull()
+    expect(sounds.factorySample(id + levels ** 5)).toBeUndefined()
+    // The fifth place says a chord, seven of them: a level past those was written by nothing here.
+    expect(sounds.variantOf(id + 7 * levels ** 4)?.chord).toBe(sounds.CHORD_STEP_REACH)
+    expect(sounds.variantOf(id + 8 * levels ** 4)).toBeNull()
+    expect(sounds.factorySample(id + 8 * levels ** 4)).toBeUndefined()
   })
 
   it('is a sample of its own: the sound by name, another recipe under another id and url', async () => {
@@ -253,13 +257,117 @@ describe('a variant of a factory sound', () => {
       '~12~10-0-35-25-5',
       '~12~10-0-35-105',
       '~12~10-0-35-12',
-      '~12~10-0-35-25~3',
+      '~12~10-0-35-25~4',
+      '~12~10-0-35-25~-4',
+      '~12~10-0-35-25~+2',
+      '~12~10-0-35-25~-0',
+      '~12~10-0-35-25~2.0',
+      '~12~10-0-35-25~',
+      '~12~10-0-35-25~2~1',
+      '~12~0-0-0-0~0',
+      '~2~0-0-0-0~2',
       '~1e2~10-0-35-25',
       '~-4~10-0-35-25',
       `~${sounds.VARIANT_SEEDS + 1}~10-0-35-25`,
     ]
     for (const tail of tails) expect(sounds.factorySoundFromUrl(`${sample.url}${tail}`), tail).toBeUndefined()
     expect(sounds.factorySoundFromUrl('factory:no-such-sound~12~10-0-35-25')).toBeUndefined()
+  })
+
+  it('says a chord in a place of its own, and reads back with it', async () => {
+    const { sounds } = await opened()
+    const [sample] = sounds.FACTORY_SAMPLES
+    const base = sounds.variantSampleId(sample.sound, 471, some)
+    const steps = [-3, -2, -1, 0, 1, 2, 3]
+    const ids = steps.map((step) => sounds.variantSampleId(sample.sound, 471, some, step))
+    // Seven ids of their own, none of them the variant with its chord left to the seed.
+    expect(new Set([base, ...ids]).size).toBe(8)
+    for (const [index, id] of ids.entries()) {
+      expect(sounds.variantOf(id)).toEqual({ number: sample.sound.number, seed: 471, amounts: some, chord: steps[index] })
+      expect(Number.isSafeInteger(id)).toBe(true)
+      expect(sounds.variantSoundSampleId(id)).toBe(sample.id)
+      // The variant it is a chord of: the same seed and amounts.
+      expect(sounds.variantWithoutChord(id)).toBe(base)
+      expect(sounds.variantOnChord(sample.id, base, steps[index])).toBe(id)
+    }
+    // A variant whose chord was never said has nothing in that place: it is the id it always was.
+    expect(sounds.variantOf(base)).toEqual({ number: sample.sound.number, seed: 471, amounts: some })
+    expect(sounds.variantWithoutChord(base)).toBe(base)
+    // A chord past the reach is the furthest one that way; what is no number is the sound's own.
+    expect(sounds.variantSampleId(sample.sound, 471, some, 9)).toBe(ids[6])
+    expect(sounds.variantSampleId(sample.sound, 471, some, -9)).toBe(ids[0])
+    expect(sounds.variantSampleId(sample.sound, 471, some, Number.NaN)).toBe(ids[3])
+    expect(sounds.clampChordStep(2.4)).toBe(2)
+    expect(Object.is(sounds.clampChordStep(-0.2), 0)).toBe(true)
+    // The highest-numbered sound, the last seed, every kind full and the furthest chord still hold exactly.
+    const last = { ...sample.sound, number: 25_100 }
+    const far = sounds.variantSampleId(last, sounds.VARIANT_SEEDS, all, 3)
+    expect(Number.isSafeInteger(far)).toBe(true)
+    expect(sounds.variantOf(far)).toEqual({ number: 25_100, seed: sounds.VARIANT_SEEDS, amounts: all, chord: 3 })
+  })
+
+  it('on a said chord with every kind at 0 is the sound moved there, under one seed, and its own chord is the sound', async () => {
+    const { sounds } = await opened()
+    const [sample] = sounds.FACTORY_SAMPLES
+    const moved = sounds.variantSampleId(sample.sound, 9, sounds.NO_VARY, 2)
+    expect(moved).not.toBe(sample.id)
+    // No seed has anything to draw, so every seed is the one id.
+    expect(sounds.variantSampleId(sample.sound, 471, {}, 2)).toBe(moved)
+    expect(sounds.variantOf(moved)).toEqual({ number: sample.sound.number, seed: 1, amounts: sounds.NO_VARY, chord: 2 })
+    expect(sounds.variantOnChord(sample.id, undefined, 2)).toBe(moved)
+    // The variant it is a chord of is the sound as listed.
+    expect(sounds.variantWithoutChord(moved)).toBeUndefined()
+    // Its own chord, said or not, is the sound itself.
+    expect(sounds.variantSampleId(sample.sound, 9, sounds.NO_VARY, 0)).toBe(sample.id)
+    expect(sounds.variantOnChord(sample.id, undefined, 0)).toBe(sample.id)
+    // A sample that is no variant has no variant to give back.
+    expect(sounds.variantWithoutChord(sample.id)).toBeNull()
+    // An id with a chord under another seed, or with its own chord, at 0 in every kind was written by nothing here.
+    const levels = 100 / sounds.VARY_STEP + 1
+    expect(sounds.variantOf(moved + levels ** 6)).toBeNull()
+    expect(sounds.variantOf(moved - 2 * levels ** 4)).toBeNull()
+  })
+
+  it('is put on a chord from the numbers alone, and only for the sound it is a variant of', async () => {
+    const { sounds } = await opened()
+    const [sample, other] = sounds.FACTORY_SAMPLES
+    const base = sounds.variantSampleId(sample.sound, 12, some)
+    // A variant of another sound, a variant that already says a chord, and what is no factory sound.
+    expect(sounds.variantOnChord(other.id, base, 2)).toBeNull()
+    expect(sounds.variantOnChord(sample.id, sounds.variantSampleId(sample.sound, 12, some, 1), 2)).toBeNull()
+    expect(sounds.variantOnChord(7, undefined, 2)).toBeNull()
+    expect(sounds.variantOnChord(sample.id, 7, 2)).toBeNull()
+    // The same id as the one made from the sound, whatever has arrived: a pack's sound that is not here yet too.
+    const unfetched = sounds.FACTORY_SAMPLES[0].id + 20_000
+    const ahead = sounds.variantOnChord(unfetched, undefined, -3)
+    expect(sounds.variantOf(ahead ?? 0)).toEqual({ number: unfetched - sounds.FACTORY_SAMPLES[0].id + sample.sound.number, seed: 1, amounts: sounds.NO_VARY, chord: -3 })
+    expect(sounds.variantSoundSampleId(ahead ?? 0)).toBe(unfetched)
+  })
+
+  it('on a said chord is a sample of its own, with the chord at the end of its url', async () => {
+    const { sounds, dsp } = await opened()
+    const sample = sounds.FACTORY_SAMPLES.find((each) => dsp.chordMoves(each.sound).includes(2)) ?? sounds.FACTORY_SAMPLES[0]
+    const base = sounds.variantSampleId(sample.sound, 12, some)
+    const id = sounds.variantOnChord(sample.id, base, 2) ?? 0
+    const variant = sounds.factorySample(id)
+    expect(variant?.id).toBe(id)
+    expect(variant?.name).toBe(sample.name)
+    expect(variant?.url).toBe(`${sample.url}~12~10-0-35-25~2`)
+    expect(variant?.sound.durationSec).toBe(sample.sound.durationSec)
+    // The library's own answer for that seed, those amounts and that chord.
+    expect(variant?.sound.phrase).toEqual(dsp.varySound(sample.sound, { seed: 12, chords: 0.1, speed: 0, pattern: 0.35, touch: 0.25, chord: 2 }).phrase)
+    expect(sounds.variantChanges(id)?.chordSteps).toBe(2)
+    expect(sounds.factorySoundFromUrl(variant?.url ?? '')).toBe(variant?.sound)
+    // The sound as listed on that chord: one seed, every kind at 0.
+    const moved = sounds.factorySample(sounds.variantOnChord(sample.id, undefined, 2) ?? 0)
+    expect(moved?.url).toBe(`${sample.url}~1~0-0-0-0~2`)
+    expect(moved?.sound.phrase).toEqual(dsp.varySound(sample.sound, { seed: 1, chords: 0, speed: 0, pattern: 0, touch: 0, chord: 2 }).phrase)
+    expect(moved?.sound.phrase.notes).not.toEqual(sample.sound.phrase.notes)
+    expect(sounds.factorySoundFromUrl(moved?.url ?? '')).toBe(moved?.sound)
+    // The variant's own chord said: `~0`, and another sample than the variant whose seed drew its chord.
+    expect(sounds.variantUrl(sample.url, { seed: 12, amounts: some, chord: 0 })).toBe(`${sample.url}~12~10-0-35-25~0`)
+    expect(sounds.variantUrl(sample.url, { seed: 12, amounts: some, chord: -3 })).toBe(`${sample.url}~12~10-0-35-25~-3`)
+    expect(sounds.factorySoundFromUrl(`${sample.url}~12~10-0-35-25~0`)).toBe(sounds.factorySample(sounds.variantOnChord(sample.id, base, 0) ?? 0)?.sound)
   })
 
   it('of a pack’s sound is there once the packs have arrived, and waited for until then', async () => {

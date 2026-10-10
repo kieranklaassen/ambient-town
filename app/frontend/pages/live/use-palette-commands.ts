@@ -35,6 +35,8 @@ export interface PaletteActions {
   onDeal: () => void
   onScatter: () => void
   onNewInHand: () => void
+  /** Opens the selected stroke's menu, where its chords are set (`stroke-menu.tsx`): the keyboard's way to a right-click on it. */
+  onStrokeChords: () => void
   /** The piece's tempo, in beats a minute, and what sets it: the tempo has no control on the page, so Find is where a person sets it. */
   bpm: number
   onTempo: (bpm: number) => void
@@ -318,6 +320,14 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
         group: 'The hand',
         words: 'focus generate make seed fresh',
         run: () => now().onNewInHand(),
+      },
+      {
+        id: 'stroke.chords',
+        title: 'Chords of the selected stroke',
+        group: 'Editing',
+        words: 'chord chords progression pattern harmony change turns passes random menu right click options',
+        disabled: !strokeSelected,
+        run: () => now().onStrokeChords(),
       },
       {
         id: 'strip.mix',
