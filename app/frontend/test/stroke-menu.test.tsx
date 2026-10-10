@@ -12,7 +12,7 @@
 
 import { infoProps, resolveInfo } from '@kieranklaassen/live-mix/react'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
@@ -697,26 +697,41 @@ describe('StrokeMenu, Random and Reset', () => {
 describe('StrokeMenu, when the stroke changes under it', () => {
   /**
    * The menu on a page where the stroke can be put back as it was laid while
-   * the menu is open (an undo), and where an ask can come to nothing
-   * (`refuses`: the page counts it and the stroke stays as it was).
+   * the menu is open (an undo), where an ask can come to nothing (`refuses`:
+   * the stroke stays as it was), and where the audio can take its time
+   * (`waits`: the newest ask ends on a press of "arrive", the ones before it
+   * let go). The page counts every ask that ends, as the Live page does.
    */
-  function Changing({ laid, refuses, onChords, random }: { laid: SampleRegion; refuses: boolean; onChords: (chords: StrokeChords | undefined) => void; random?: StrokeChords }) {
+  function Changing({ laid, refuses, waits, onChords, random }: { laid: SampleRegion; refuses: boolean; waits: boolean; onChords: (chords: StrokeChords | undefined) => void; random?: StrokeChords }) {
     const [held, setHeld] = useState(laid)
-    const [refusals, setRefusals] = useState(0)
+    const [ended, setEnded] = useState(0)
+    const newest = useRef<{ chords: StrokeChords | undefined } | null>(null)
+    const end = (chords: StrokeChords | undefined) => {
+      if (!refuses) setHeld((was) => withChords(was, chords))
+      setEnded((count) => count + 1)
+    }
     const give = (chords: StrokeChords | undefined) => {
-      if (refuses) setRefusals((count) => count + 1)
-      else setHeld((was) => withChords(was, chords))
+      if (waits) newest.current = { chords }
+      else end(chords)
+    }
+    const arrive = () => {
+      const ask = newest.current
+      newest.current = null
+      if (ask) end(ask.chords)
     }
     return (
       <div data-lm-theme="graphite">
         <button type="button" onClick={() => setHeld(laid)} data-testid="undo" {...infoProps('Undo', 'Puts the stroke back as it was laid.')}>
           Undo
         </button>
+        <button type="button" onClick={arrive} data-testid="arrive" {...infoProps('Arrive', 'Ends the newest ask: its audio is made.')}>
+          Arrive
+        </button>
         <StrokeMenu
           at={{ x: 100, y: 50 }}
           stroke={held}
           shift={0}
-          asksEnded={refusals}
+          asksEnded={ended}
           onAgain={() => {}}
           onReverse={() => {}}
           onMute={() => {}}
@@ -735,10 +750,10 @@ describe('StrokeMenu, when the stroke changes under it', () => {
     )
   }
 
-  function changing({ laid = stroke(), refuses = false, random }: { laid?: SampleRegion; refuses?: boolean; random?: StrokeChords } = {}) {
+  function changing({ laid = stroke(), refuses = false, waits = false, random }: { laid?: SampleRegion; refuses?: boolean; waits?: boolean; random?: StrokeChords } = {}) {
     const onChords = vi.fn<(chords: StrokeChords | undefined) => void>()
-    render(<Changing laid={laid} refuses={refuses} onChords={onChords} random={random} />)
-    return { onChords, undo: () => fireEvent.click(screen.getByTestId('undo')) }
+    render(<Changing laid={laid} refuses={refuses} waits={waits} onChords={onChords} random={random} />)
+    return { onChords, undo: () => fireEvent.click(screen.getByTestId('undo')), arrive: () => fireEvent.click(screen.getByTestId('arrive')) }
   }
 
   it('says what the stroke has after an undo, and the next press builds on that', () => {
@@ -792,6 +807,32 @@ describe('StrokeMenu, when the stroke changes under it', () => {
     changing({ refuses: true, random: { steps: [0, HIGH, LOW, MID], every: DEFAULT_CHORD_PASSES } })
     press('chords-random')
     expect(turns()).toEqual([named(0)])
+  })
+
+  it('says one chord once turns that are all the sound\'s own have arrived as none', () => {
+    const { onChords, arrive } = changing({ waits: true })
+    press('turn-add')
+    // The turn that was added is put on the sound's own chord before the first ask has arrived.
+    press('chord-0')
+    expect(onChords).toHaveBeenLastCalledWith({ steps: [0, 0], every: DEFAULT_CHORD_PASSES })
+    expect(turns()).toEqual([named(0), named(0)])
+    arrive()
+    // The stroke took that as no chords of its own, which is what it had: the menu says so all the same.
+    expect(turns()).toEqual([named(0)])
+    expect(has('every-4')).toBe(false)
+    press('turn-add')
+    expect(onChords).toHaveBeenLastCalledWith({ steps: [0, chordToAdd([0], CHOICES)], every: DEFAULT_CHORD_PASSES })
+  })
+
+  it('says what was asked for until it arrives, and the same once it has', () => {
+    const { arrive } = changing({ waits: true })
+    press('turn-add')
+    press(`chord-${HIGH}`)
+    expect(turns()).toEqual([named(0), named(HIGH)])
+    arrive()
+    expect(turns()).toEqual([named(0), named(HIGH)])
+    expect(lit('every-4')).toBe(true)
+    expect(pickedTurn()).toBe(1)
   })
 
   it('still says what was asked for while the stroke has not taken it yet', () => {
