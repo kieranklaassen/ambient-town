@@ -132,36 +132,47 @@ describe('Return in the Samples list', () => {
     expect(props.onLayAcross).toHaveBeenCalledTimes(1)
   })
 
-  it('lays the sound heard from its play cell, not the brush that was picked before', () => {
-    const { props } = show()
+  it('lays the sound heard from its play cell: the cell picks its row, so Return is for it', () => {
+    const { props, rerender } = show()
     fireEvent.click(within(row('Air.aif')).getByTestId('sample-play'))
+    // What is heard is what is picked, picked before it sounds, and the click leaves the keys with the list.
+    expect(props.onPickBrush).toHaveBeenCalledExactlyOnceWith(AIR)
     expect(props.onPlay).toHaveBeenCalledExactlyOnceWith(AIR)
-    // The play cell does not pick the brush, and the click leaves the keys with the list.
-    expect(props.onPickBrush).not.toHaveBeenCalled()
+    expect(props.onPickBrush.mock.invocationCallOrder[0]).toBeLessThan(props.onPlay.mock.invocationCallOrder[0])
     expect(document.activeElement).toBe(list())
+    // The page makes it the brush.
+    rerender(<SampleBrowser {...props} brushSampleId={AIR.id} />)
     fireEvent.keyDown(list(), { key: 'Enter' })
     expect(props.onLayAcross).toHaveBeenCalledExactlyOnceWith(AIR)
   })
 
-  it('goes back to the brush once a row is clicked, and lays nothing for a heard sound that cannot be read', () => {
-    const { props } = show()
-    fireEvent.click(within(row('Air.aif')).getByTestId('sample-play'))
-    // The brush's own row clicked again: Return is for the brush once more.
-    fireEvent.click(row('Rain.mp3'))
-    fireEvent.keyDown(list(), { key: 'Enter' })
-    expect(props.onLayAcross).toHaveBeenCalledExactlyOnceWith(RAIN)
-    fireEvent.click(within(row('Broken.m4a')).getByTestId('sample-play'))
-    fireEvent.keyDown(list(), { key: 'Enter' })
-    expect(props.onLayAcross).toHaveBeenCalledTimes(1)
-  })
-
-  it('forgets what was heard when the brush changes', () => {
+  it('goes on from the row that was heard with the arrow keys', () => {
     const { props, rerender } = show()
     fireEvent.click(within(row('Air.aif')).getByTestId('sample-play'))
+    rerender(<SampleBrowser {...props} brushSampleId={AIR.id} />)
+    props.onPickBrush.mockClear()
+    // Air is the first row: Down from it is Broken, not the row after the brush that was picked before.
+    fireEvent.keyDown(list(), { key: 'ArrowDown' })
+    expect(props.onPickBrush).toHaveBeenCalledExactlyOnceWith(BROKEN)
+  })
+
+  it('leaves the pick where it is when a play cell stops its sound, or is pressed on the brush', () => {
+    const { props } = show({ playingSampleId: AIR.id })
+    fireEvent.click(within(row('Air.aif')).getByTestId('sample-play'))
+    expect(props.onStop).toHaveBeenCalledTimes(1)
+    fireEvent.click(within(row('Rain.mp3')).getByTestId('sample-play'))
+    expect(props.onPlay).toHaveBeenCalledExactlyOnceWith(RAIN)
+    expect(props.onPickBrush).not.toHaveBeenCalled()
+  })
+
+  it('lays nothing for a heard sound that cannot be read', () => {
+    const { props, rerender } = show()
+    // Its play cell picks it as any row's does: the page tries to read it again.
+    fireEvent.click(within(row('Broken.m4a')).getByTestId('sample-play'))
+    expect(props.onPickBrush).toHaveBeenCalledExactlyOnceWith(BROKEN)
     rerender(<SampleBrowser {...props} brushSampleId={BROKEN.id} />)
-    rerender(<SampleBrowser {...props} brushSampleId={RAIN.id} />)
     fireEvent.keyDown(list(), { key: 'Enter' })
-    expect(props.onLayAcross).toHaveBeenCalledExactlyOnceWith(RAIN)
+    expect(props.onLayAcross).not.toHaveBeenCalled()
   })
 
   it('goes from the search into the list with Return or Down: onto the brush where the search left it, else onto the best match', () => {

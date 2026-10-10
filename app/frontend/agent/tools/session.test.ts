@@ -101,6 +101,7 @@ describe('get_state', () => {
       theme: 'graphite',
       browser: { mode: 'samples', tab: 'factory' },
       previewMode: true,
+      previewVolumeDb: 0,
       infoView: true,
       stripView: 'chain',
       mixer: false,
@@ -485,6 +486,21 @@ describe('set_layout', () => {
     expect((await call(host, 'set_layout', { previewMode: true })).previewMode).toBe(true)
   })
 
+  it('sets the browser\u2019s preview volume, inside the fader\u2019s travel, and leaves it alone when not named', async () => {
+    const host = createTestHost()
+    expect((await call(host, 'get_state')).view.previewVolumeDb).toBe(0)
+    expect((await call(host, 'set_layout', { previewVolumeDb: -12.5 })).previewVolumeDb).toBe(-12.5)
+    expect(host.page.previewVolumeDb).toBe(-12.5)
+    expect((await call(host, 'set_layout', { browserMode: 'presets' })).previewVolumeDb).toBe(-12.5)
+    // The foot of the fader is silence, the head 6 dB over the sound as it was made.
+    expect((await call(host, 'set_layout', { previewVolumeDb: -60 })).previewVolumeDb).toBe(-60)
+    expect((await call(host, 'set_layout', { previewVolumeDb: 6 })).previewVolumeDb).toBe(6)
+    expect(await refusal(host, 'set_layout', { previewVolumeDb: 12 })).toContain('do not fit set_layout')
+    expect(await refusal(host, 'set_layout', { previewVolumeDb: -61 })).toContain('do not fit set_layout')
+    expect(await refusal(host, 'set_layout', { previewVolumeDb: 'loud' })).toContain('do not fit set_layout')
+    expect(host.page.previewVolumeDb).toBe(6)
+  })
+
   it('hides and shows the info view, and leaves it alone when not named', async () => {
     const host = createTestHost()
     expect((await call(host, 'get_state')).view.infoView).toBe(true)
@@ -508,6 +524,7 @@ describe('set_layout', () => {
       theme: 'water',
       browser: { mode: 'samples', tab: 'local' },
       previewMode: true,
+      previewVolumeDb: 0,
       infoView: true,
       stripView: 'mix',
       mixer: true,
