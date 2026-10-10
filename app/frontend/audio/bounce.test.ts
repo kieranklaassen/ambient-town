@@ -86,6 +86,7 @@ import {
   scheduleNotes,
   trimToSound,
   undecodedSamples,
+  undecodedVariants,
   unrollPasses,
   wholeFileLimiter,
   type BrushState,
@@ -1026,25 +1027,65 @@ describe('a bounce of strokes that play variants of their sound', () => {
     expect(played[1].buffer).toBe(live.sample(VARIANT)?.buffer)
   })
 
-  it('plays the sound as it is listed where a variant has no audio yet: no stroke of the file is silent for it', async () => {
+  it('plays the sound as it is listed where a variant has no audio and none is coming: no stroke of the file is silent for it', async () => {
     const { live } = await build()
     await varied(live, false)
     const [seven] = captureMix(live).brushes
     expect(seven.clips.map((played) => played.sourceId)).toEqual(['7', '7'])
     expect(seven.variants).toBeUndefined()
-    await bounce(live, { devices, createContext })
+    // The variant the stroke names is kept beside it, for whoever knows whether it is on its way.
+    expect(seven.missing).toEqual([VARIANT])
+    expect(undecodedVariants(captureMix(live))).toEqual([VARIANT])
+    // Told nothing of it, or that another sound is loading, the render takes it to be one that will not come.
+    await bounce(live, { devices, createContext, loading: (sampleId) => sampleId === 7 })
     expect(offline[0].sources.map((source) => source.startCalls.calls[0]?.[0] as number).sort()).toEqual([0, 2])
+  })
+
+  it('waits for a variant that is on its way, as it waits for a sound: the file is not made with the sound as listed in its place', async () => {
+    const { live } = await build()
+    await varied(live, false)
+    const loading = (sampleId: number) => sampleId === VARIANT
+    await expect(bounce(live, { devices, createContext, loading })).rejects.toThrow(/still loading/)
+    expect(offline).toHaveLength(0)
+
+    // It has arrived: nothing is missing, and the stroke plays its own audio.
+    await live.loadSample(VARIANT, new ArrayBuffer(4))
+    expect(captureMix(live).brushes[0].missing).toBeUndefined()
+    expect(undecodedVariants(captureMix(live))).toEqual([])
+    await bounce(live, { devices, createContext, loading })
+    const played = offline[0].sources
+      .map((source) => ({ at: source.startCalls.calls[0]?.[0] as number, buffer: source.buffer }))
+      .sort((a, b) => a.at - b.at)
+    expect(played.map((each) => each.buffer)).toEqual([live.sample(7)?.buffer, live.sample(VARIANT)?.buffer])
+  })
+
+  it('does not wait for the variant of a sound that has no stroke left', async () => {
+    const { live } = await build()
+    await varied(live, false)
+    await live.loadSample(9, new ArrayBuffer(4))
+    await paint(live, clip('b', 9, 1))
+    await edit(
+      live,
+      { type: 'clip.remove', track: brushTrackName(7), id: 'a' },
+      { type: 'clip.remove', track: brushTrackName(7), id: 'v' },
+    )
+    expect(undecodedVariants(captureMix(live))).toEqual([])
+    await bounce(live, { devices, createContext, loading: (sampleId) => sampleId === VARIANT })
+    expect(offline).toHaveLength(1)
   })
 
   it('reads the variants off the strokes alone', () => {
     const audio = {} as AudioBuffer
-    const { clips, variants } = playedVariants(
+    const { clips, variants, missing } = playedVariants(
       7,
       [clip('a', 7), clip('b', 7, 2, { sourceId: '900' }), clip('c', 7, 4, { sourceId: '900' }), clip('d', 7, 6, { sourceId: '901' })],
       (sampleId) => (sampleId === 900 ? audio : null),
     )
     expect(clips.map((played) => played.sourceId)).toEqual(['7', '900', '900', '7'])
     expect(variants).toEqual([{ sampleId: 900, buffer: audio }])
+    // The one that had no audio, once however many strokes name it.
+    expect(missing).toEqual([901])
+    expect(playedVariants(7, [clip('a', 7)], () => null).missing).toEqual([])
   })
 })
 
@@ -1218,10 +1259,12 @@ describe('a bounce of a stroke that takes chords in turn', () => {
       clip('start', 7, 6, { sourceId: '903', turns: { sourceIds: ['903', '901'], every: 4 } }),
     ]
     const before = JSON.stringify(strokes)
-    const { clips, variants } = playedVariants(7, strokes, (sampleId) => {
+    const { clips, variants, missing } = playedVariants(7, strokes, (sampleId) => {
       asked.push(sampleId)
       return sampleId === 900 ? first : sampleId === 901 ? second : null
     })
+    // The chords that had no audio: a render waits for one that is on its way.
+    expect(missing).toEqual([902, 903])
     expect(clips.map((played) => [played.id, played.sourceId, played.turns])).toEqual([
       ['plain', '7', undefined],
       ['all', '7', { sourceIds: ['7', '900', '901'], every: 2 }],

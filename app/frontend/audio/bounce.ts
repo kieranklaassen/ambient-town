@@ -55,7 +55,10 @@
 // Not in a bounce: what is played by hand (the keys, MIDI, the live input).
 // A sound that has strokes and no audio stops a bounce while it is still
 // loading. One that is known to be gone (`BounceOptions.gone`) does not: its
-// strokes are silent in the file, as they are when the piece plays.
+// strokes are silent in the file, as they are when the piece plays. A variant
+// that strokes play stops one too while it is on its way
+// (`BounceOptions.loading`): with no audio and none coming, its strokes play
+// the sound as it is listed.
 //
 // Boundary rule (plan KTD-8 / R16): this module imports nothing from Inertia,
 // pages, or server-derived state.
@@ -195,13 +198,15 @@ export interface BrushVariant {
  * turn (`pages/live/stroke-chords.ts`) the one of each chord. A stroke whose
  * variant has no audio here (it is still being rendered, or could not be)
  * plays the sound as it is listed, and a chord that has none plays what the
- * stroke starts on: a file has no stroke that is silent for that.
+ * stroke starts on: a file has no stroke that is silent for that. `missing`
+ * is the variants that had none: a render waits for one that is on its way
+ * (`BounceOptions.loading`).
  */
 export function playedVariants(
   sampleId: number,
   clips: readonly Clip[],
   audio: (sampleId: number) => AudioBuffer | null,
-): { clips: Clip[]; variants: BrushVariant[] } {
+): { clips: Clip[]; variants: BrushVariant[]; missing: number[] } {
   const own = sampleSourceId(sampleId)
   const variants = new Map<string, BrushVariant | null>()
   /** The source as the render has it: itself where its audio is here, else `otherwise`. */
@@ -219,7 +224,11 @@ export function playedVariants(
     if (!clip.turns) return { ...clip, sourceId }
     return { ...clip, sourceId, turns: { ...clip.turns, sourceIds: clip.turns.sourceIds.map((each) => had(each, sourceId)) } }
   })
-  return { clips: played, variants: [...variants.values()].filter((variant) => variant !== null) }
+  return {
+    clips: played,
+    variants: [...variants.values()].filter((variant) => variant !== null),
+    missing: [...variants].flatMap(([sourceId, variant]) => (variant === null ? [Number(sourceId)] : [])),
+  }
 }
 
 /** One sound's part of the mix: its strokes, its level lane, its mixer row and its effects. */
@@ -235,6 +244,8 @@ export interface BrushState {
    * when every stroke plays the sound as it is listed.
    */
   variants?: BrushVariant[]
+  /** The variants its strokes name that have no audio here, so that those strokes play the sound as it is listed. Absent when there is none. */
+  missing?: number[]
   automation: Breakpoint[]
   strip: StripState
   effects: DeviceState[]
@@ -427,7 +438,7 @@ export function captureMix(live: LiveEngine, states: PluginStates = NO_STATES): 
       effects: effectsOf(live.clips.strip.inserts, 0, states, moved),
     },
     brushes: live.brushTracks().map(({ sampleId, track, automation }) => {
-      const { clips, variants } = playedVariants(
+      const { clips, variants, missing } = playedVariants(
         sampleId,
         track.clips.all(),
         (variant) => live.sample(variant)?.buffer ?? null,
@@ -439,6 +450,7 @@ export function captureMix(live: LiveEngine, states: PluginStates = NO_STATES): 
         buffer: live.sample(sampleId)?.buffer ?? null,
         clips,
         ...(variants.length > 0 ? { variants } : {}),
+        ...(missing.length > 0 ? { missing } : {}),
         automation: automation.breakpoints.map((point) => ({ ...point })),
         strip: stripState(track.strip),
         effects: effectsOf(track.strip.inserts, BRUSH_PINNED_INSERTS, states, moved),
@@ -729,6 +741,15 @@ export function undecodedSamples(mix: MixState): number[] {
   return mix.brushes
     .filter((brush) => brush.clips.length > 0 && brush.buffer === null)
     .map((brush) => brush.sampleId)
+}
+
+/**
+ * The variants that strokes name and that have no audio in the engine
+ * (`BrushState.missing`). The strokes of one play the sound as it is listed;
+ * one that is on its way (`BounceOptions.loading`) cannot be rendered yet.
+ */
+export function undecodedVariants(mix: MixState): number[] {
+  return mix.brushes.flatMap((brush) => (brush.clips.length > 0 ? (brush.missing ?? []) : []))
 }
 
 // A render starts at time zero, so a ramp from unity would be heard on the
@@ -1171,6 +1192,14 @@ export interface BounceOptions {
    * audio is taken to be loading, and stops the render. Default: none is.
    */
   gone?: (sampleId: number) => boolean
+  /**
+   * True for a variant that is on its way into the engine: rendered now, its
+   * strokes would be in the file as the sound is listed, so it stops the
+   * render as a sound that is loading does. A variant without audio that is
+   * not on its way (its render failed) plays the sound as listed. Default:
+   * none is.
+   */
+  loading?: (sampleId: number) => boolean
   /** Device-loading overrides and the context factory, which tests replace. */
   devices?: LiveEngineDeviceOptions
   createContext?: OfflineContextFactory
@@ -1382,7 +1411,12 @@ export async function renderBounce(
   // they are live. Any other without audio is on its way. Read before the
   // layers are cut: a band's own track goes by a number that is no sound's.
   const silent = undecodedSamples({ ...mix, brushes: laid })
-  if (silent.some((sampleId) => !options.gone?.(sampleId))) {
+  // A variant on its way is waited for as its sound is: the file would have the sound as listed under its strokes.
+  const awaited = undecodedVariants({ ...mix, brushes: laid })
+  if (
+    silent.some((sampleId) => !options.gone?.(sampleId)) ||
+    awaited.some((variant) => options.loading?.(variant) === true)
+  ) {
     throw new Error('A sound is still loading. Try again in a moment.')
   }
   // A loop is its passes and no more, behind its lead-in, and a fade-out is
