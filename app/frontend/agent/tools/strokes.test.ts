@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { NO_VARY } from '@/audio/factory-sounds'
+import { FACTORY_SAMPLES, NO_VARY } from '@/audio/factory-sounds'
 import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
 import { soundingPasses } from '@/audio/passes'
 import { DEFAULT_BPM, MAX_LOOP_LENGTH_SEC, setFieldTempo } from '@/audio/tempo'
@@ -463,6 +463,75 @@ describe('add_strokes', () => {
     const [stroke] = await paint(host, [{ soundId: 7, startSec: 2 }])
     expect(stroke).toMatchObject({ durationSec: 5.5, endSec: 7.5 })
     expect(stroke.soundNotDecodedYet).toBeUndefined()
+  })
+
+  describe('with a sound that keeps time', () => {
+    // Found by what they are: the bank's sounds that keep time are still being written.
+    const TIMED = FACTORY_SAMPLES.find((sample) => sample.sound.bpm !== undefined)!
+    const PLAIN = FACTORY_SAMPLES.find((sample) => sample.sound.bpm === undefined)!
+
+    /** The page lists `soundId` with this length: for a sound that keeps time, its length at the tempo the piece has now. */
+    function listedAt(host: TestHost, soundId: number, durationSec: number | undefined): void {
+      const state = host.state
+      host.state = () => {
+        const now = state()
+        return { ...now, sounds: now.sounds.map((sound) => (sound.id === soundId ? { ...sound, durationSec } : sound)) }
+      }
+    }
+
+    /** An engine that has decoded nothing, on a page that says which sounds were loaded to be measured. */
+    function loads(host: TestHost): number[] {
+      const asked: number[] = []
+      host.attach({ sample: () => undefined } as unknown as LiveEngine)
+      host.loadSample = async (id) => {
+        asked.push(id)
+        return null
+      }
+      return asked
+    }
+
+    it('paints one pass at the length the sound is listed with, not the length of the audio the page has loaded', async () => {
+      const { host } = await setup()
+      // The tempo has just moved: the list has the pulse at its new length, and the page still the render for the tempo before.
+      const listed = TIMED.sound.durationSec * 1.5
+      listedAt(host, TIMED.id, listed)
+      host.page.sampleInfo = new Map([[TIMED.id, { peaks: null, analysis: null, durationSec: TIMED.sound.durationSec }]])
+      const [stroke] = await paint(host, [{ soundId: TIMED.id, startSec: 2 }], { snap: false })
+      expect(stroke.durationSec).toBeCloseTo(listed, 6)
+      expect(stored(host, stroke.strokeId).sourceDurationSec).toBe(listed)
+    })
+
+    it('reads that length from the list without loading the sound', async () => {
+      const { host } = await setup()
+      const asked = loads(host)
+      const listed = TIMED.sound.durationSec * 1.5
+      listedAt(host, TIMED.id, listed)
+      const [stroke] = await paint(host, [{ soundId: TIMED.id, startSec: 2 }], { snap: false })
+      expect(stored(host, stroke.strokeId).sourceDurationSec).toBe(listed)
+      // What would be loaded now could be the render for the tempo before, and a wait for nothing.
+      expect(asked).toEqual([])
+    })
+
+    it('goes by the audio the page has loaded where the list has no length for it', async () => {
+      const { host } = await setup()
+      listedAt(host, TIMED.id, undefined)
+      host.page.sampleInfo = new Map([[TIMED.id, { peaks: null, analysis: null, durationSec: 5.5 }]])
+      const [stroke] = await paint(host, [{ soundId: TIMED.id, startSec: 2 }], { snap: false })
+      expect(stored(host, stroke.strokeId).sourceDurationSec).toBe(5.5)
+    })
+
+    it('still paints a sound with no beat to it at the length of its audio, loading it to know', async () => {
+      const { host } = await setup()
+      expect(PLAIN.sound.durationSec).not.toBe(9.5)
+      host.page.sampleInfo = new Map([[PLAIN.id, { peaks: null, analysis: null, durationSec: 9.5 }]])
+      const [decoded] = await paint(host, [{ soundId: PLAIN.id, startSec: 2 }], { snap: false })
+      expect(stored(host, decoded.strokeId).sourceDurationSec).toBe(9.5)
+      // One the page has not decoded is loaded for its length, as it always was.
+      host.page.sampleInfo = new Map()
+      const asked = loads(host)
+      await paint(host, [{ soundId: PLAIN.id, startSec: 16 }], { snap: false })
+      expect(asked).toEqual([PLAIN.id])
+    })
   })
 
   it('gives two calls made at once a free row each', async () => {

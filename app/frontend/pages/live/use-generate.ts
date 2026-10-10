@@ -1,6 +1,9 @@
 // Generating sounds from the browser pane, and the key of the piece as the
 // one key its sounds are in: a generated sound is made again when the key
 // changes, and a factory sound is rendered and named where the key puts it.
+// The tempo of the piece is followed the same way by the factory sounds that
+// keep time (a drum loop, a pulse): each is rendered again at the tempo once
+// it has stood still a moment, and swapped under its strokes.
 // The page's Generate row calls what the agent's generate_sound tool calls.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -16,6 +19,8 @@ import { factorySample } from '@/audio/factory-sounds'
 import { factoryShift, pieceKey, type GeneratedKind } from '@/audio/generated-sounds'
 import type { MadeSound } from '@/audio/made-sounds'
 import type { ScaleLock } from '@/audio/play-tools'
+import { soundTempo } from '@/audio/render-jobs'
+import { DEFAULT_BPM } from '@/audio/tempo'
 
 import { factorySampleItems, factorySoundName, packSampleItems } from './factory-browser'
 import type { FactorySampleItem, GenerateControls } from './sample-browser'
@@ -31,10 +36,77 @@ export interface Generate {
   bankItems: readonly FactorySampleItem[]
   /** How far the factory sounds are moved now, for whoever renders one. */
   shift: () => number
-  /** A factory sound was rendered at this shift: it is rendered again when the key moves on. */
-  noteFactoryRender: (sampleId: number, shift: number) => void
+  /**
+   * The tempo the factory sounds that keep time are played at now: the
+   * piece's, once it has stood still for `TEMPO_SETTLE_MS`.
+   */
+  tempo: number
+  /**
+   * A factory sound was rendered at this shift, and at this tempo as its job
+   * names it (`soundTempo`): it is rendered again when the key moves on, or
+   * the tempo where it keeps time.
+   */
+  noteFactoryRender: (sampleId: number, shift: number, bpm?: number) => void
   /** The shift a factory sound's audio was last rendered at, where one was noted. */
   renderedShift: (sampleId: number) => number | undefined
+  /** The tempo it was rendered at, as its job named it, where its shift was noted. */
+  renderedTempo: (sampleId: number) => number | undefined
+  /**
+   * Resolves once the key and the tempo the piece has now have been followed:
+   * the tempo has settled, and every sound in use that had to be rendered
+   * again for it is under its strokes. What an export, or a tool that has
+   * just set the tempo, waits for.
+   */
+  followed: () => Promise<void>
+}
+
+/**
+ * How long the tempo has to stand still before the sounds that keep time are
+ * rendered at it, in milliseconds, once it is on the move. A tempo dragged in
+ * a Link session comes as a run of values a few hundredths apart: each would
+ * be a render of every such sound in the piece, wanted for a moment and never
+ * heard. A tempo that moves after standing still that long is taken up at
+ * once: one typed into Find, one the agent set, the tempo of a piece that
+ * was just opened.
+ */
+export const TEMPO_SETTLE_MS = 300
+
+/**
+ * The value once it has settled. A change after `ms` of standing still is
+ * taken at once; the changes that follow it closely are waited out, and the
+ * last of them is taken when the value has stayed what it is for `ms`.
+ */
+function useSettled<T>(value: T, ms: number): T {
+  const [settled, setSettled] = useState(value)
+  const last = useRef(value)
+  // On the move: it changed less than `ms` ago. The timer that says it has stopped.
+  const moving = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => {
+    if (Object.is(value, last.current)) return
+    last.current = value
+    if (moving.current === null) setSettled(value)
+    else clearTimeout(moving.current)
+    moving.current = setTimeout(() => {
+      moving.current = null
+      setSettled(last.current)
+    }, ms)
+  }, [value, ms])
+  useEffect(
+    () => () => {
+      if (moving.current !== null) clearTimeout(moving.current)
+    },
+    [],
+  )
+  return settled
+}
+
+/** How long `followed` waits at most for a tempo that keeps moving (a Link session being dragged) to stand still, in milliseconds. */
+const FOLLOWED_WAIT_MS = 5000
+
+/** Where a factory sound's audio was rendered: the shift, and the tempo as its job names it. */
+interface Rendered {
+  shift: number
+  bpm: number | undefined
 }
 
 /**
@@ -45,8 +117,10 @@ export interface Generate {
 export type FactoryRenderer = (
   sound: FactorySound,
   shift: number,
-  /** Aborted once the key has moved on: a render for the key before that has not started is then not made. */
+  /** Aborted once the key or the tempo has moved on: a render for the one before that has not started is then not made. */
   signal: AbortSignal,
+  /** The tempo of the piece: what a sound that keeps time is played at. */
+  bpm: number,
 ) => Promise<PlanarAudio> | null | undefined
 
 /**
@@ -59,6 +133,8 @@ export function useGenerate(
   madeSounds: readonly MadeSound[],
   host: () => AgentHost | null,
   renderFactory?: FactoryRenderer,
+  /** The tempo of the piece. */
+  bpm: number = DEFAULT_BPM,
 ): Generate {
   const renderFactoryRef = useRef(renderFactory)
   renderFactoryRef.current = renderFactory
@@ -67,6 +143,11 @@ export function useGenerate(
   const shift = factoryShift(scale)
   const shiftRef = useRef(shift)
   shiftRef.current = shift
+  const tempo = useSettled(bpm, TEMPO_SETTLE_MS)
+  const tempoRef = useRef(tempo)
+  tempoRef.current = tempo
+  const bpmRef = useRef(bpm)
+  bpmRef.current = bpm
 
   const [busy, setBusy] = useState<GeneratedKind | number | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -88,11 +169,11 @@ export function useGenerate(
     [host],
   )
 
-  // The sounds whose audio was rendered for a key: sample id, and the shift it was rendered at.
-  const factoryRenders = useRef(new Map<number, number>())
-  // One key change is followed at a time, in the order the changes came.
+  // The sounds whose audio was rendered for a key and a tempo: sample id, and where it was rendered.
+  const factoryRenders = useRef(new Map<number, Rendered>())
+  // One change of key or tempo is followed at a time, in the order the changes came.
   const following = useRef<Promise<void>>(Promise.resolve())
-  // What stops the wait for the renders of the key being followed now.
+  // What stops the wait for the renders of the key and tempo being followed now.
   const followed = useRef<AbortController | null>(null)
   const follow = useCallback(() => {
     following.current = following.current
@@ -101,7 +182,7 @@ export function useGenerate(
         if (!page) return
         await followKey(page)
         // Strokes painted with a factory sound go by its name in the key of the piece.
-        for (const item of factorySampleItems(shiftRef.current)) {
+        for (const item of factorySampleItems(shiftRef.current, bpmRef.current)) {
           page.arrangement.soundRenamed(item.id, item.name)
         }
         // Of the packs' thousands only the ones the piece uses have strokes to rename.
@@ -116,29 +197,33 @@ export function useGenerate(
           // Where there are render workers, every sound that has to follow starts rendering now, side by side.
           const ahead = new Map<number, Promise<PlanarAudio>>()
           const started = shiftRef.current
+          const startedAt = tempoRef.current
+          const movedOn = () => shiftRef.current !== started || tempoRef.current !== startedAt
+          // A sound with no beat to it is in the same place at every tempo, so only the key moves it.
+          const behind = (sound: FactorySound, renderedAt: Rendered) =>
+            renderedAt.shift !== started || renderedAt.bpm !== soundTempo(sound, startedAt)
           for (const [sampleId, renderedAt] of factoryRenders.current) {
             const sound = factorySample(sampleId)?.sound
-            if (renderedAt === started || !sound || !page.engine()?.sample(sampleId)) continue
-            const rendering = renderFactoryRef.current?.(sound, started, key.signal)
+            if (!sound || !behind(sound, renderedAt) || !page.engine()?.sample(sampleId)) continue
+            const rendering = renderFactoryRef.current?.(sound, started, key.signal, startedAt)
             if (!rendering) continue
-            // One that is given up on below (the key moved again) fails or lands unheard.
+            // One that is given up on below (the key or the tempo moved again) fails or lands unheard.
             rendering.catch(() => {})
             ahead.set(sampleId, rendering)
           }
           for (const [sampleId, renderedAt] of [...factoryRenders.current]) {
-            const now = shiftRef.current
-            // The key moved on between two sounds: the next change in line renders the rest there.
-            if (now !== started) break
+            // The key or the tempo moved on between two sounds: the next change in line renders the rest there.
+            if (movedOn()) break
             const engine = page.engine()
             const sound = factorySample(sampleId)?.sound
-            if (renderedAt === now || !sound || !engine?.sample(sampleId)) continue
+            if (!sound || !behind(sound, renderedAt) || !engine?.sample(sampleId)) continue
             const audio = await (ahead.get(sampleId) ??
-              renderFactoryRef.current?.(sound, now, key.signal) ??
-              renderSound(sound, page.renderContext(), now))
-            // The key moved on while this rendered: the next change in line renders it there.
-            if (shiftRef.current !== now) break
+              renderFactoryRef.current?.(sound, started, key.signal, startedAt) ??
+              renderSound(sound, page.renderContext(), started, startedAt))
+            // It moved on while this rendered: the next change in line renders it there.
+            if (movedOn()) break
             await page.adoptSample(sampleId, audio, true)
-            factoryRenders.current.set(sampleId, now)
+            factoryRenders.current.set(sampleId, { shift: started, bpm: soundTempo(sound, startedAt) })
           }
         } finally {
           key.abort()
@@ -148,10 +233,10 @@ export function useGenerate(
       .catch(() => {})
   }, [host])
   useEffect(() => {
-    // The key moved: whatever is still rendering for the key before is not waited for.
+    // The key or the tempo moved: whatever is still rendering for the one before is not waited for.
     followed.current?.abort()
     follow()
-  }, [root, mode, follow])
+  }, [root, mode, tempo, follow])
 
   const controls = useMemo<GenerateControls>(() => {
     const key = pieceKey({ root, scale: scale.scale })
@@ -175,7 +260,8 @@ export function useGenerate(
   }, [root, scale.scale, busy, error, run, madeSounds])
 
   const packs = usePackSamples()
-  const bankItems = useMemo(() => factorySampleItems(shift), [shift])
+  // At the tempo the piece has, not the one its sounds were last rendered at: a stroke painted now is as long as the sound is about to be.
+  const bankItems = useMemo(() => factorySampleItems(shift, bpm), [shift, bpm])
   const factoryItems = useMemo(
     () => (packs.length === 0 ? bankItems : [...bankItems, ...packSampleItems(packs, shift)]),
     [bankItems, packs, shift],
@@ -186,12 +272,35 @@ export function useGenerate(
     factoryItems,
     bankItems,
     shift: useCallback(() => shiftRef.current, []),
-    renderedShift: useCallback((sampleId: number) => factoryRenders.current.get(sampleId), []),
+    tempo,
+    renderedShift: useCallback((sampleId: number) => factoryRenders.current.get(sampleId)?.shift, []),
+    renderedTempo: useCallback((sampleId: number) => factoryRenders.current.get(sampleId)?.bpm, []),
+    followed: useCallback(async () => {
+      // The tempo is taken up once it has stood still, and following it is queued a render of the page after that.
+      const deadline = Date.now() + FOLLOWED_WAIT_MS
+      while (!Object.is(bpmRef.current, tempoRef.current) && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, TEMPO_SETTLE_MS / 4))
+      }
+      // The page is drawn with the settled tempo before following it is queued: let that happen.
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      // One change is followed after another: wait for the last in line, and for any that joined meanwhile.
+      let line: Promise<void>
+      do {
+        line = following.current
+        await line
+      } while (line !== following.current)
+    }, []),
     noteFactoryRender: useCallback(
-      (sampleId: number, renderedAt: number) => {
-        factoryRenders.current.set(sampleId, renderedAt)
-        // The key moved on while it rendered, and the change was followed before this sound was there to follow it.
-        if (renderedAt !== shiftRef.current) follow()
+      (sampleId: number, renderedAt: number, renderedBpm?: number) => {
+        factoryRenders.current.set(sampleId, { shift: renderedAt, bpm: renderedBpm })
+        const sound = factorySample(sampleId)?.sound
+        // The key or the tempo moved on while it rendered, and the change was followed before this sound was there to follow it.
+        if (
+          renderedAt !== shiftRef.current ||
+          (sound && renderedBpm !== soundTempo(sound, tempoRef.current))
+        ) {
+          follow()
+        }
       },
       [follow],
     ),

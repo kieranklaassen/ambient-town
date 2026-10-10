@@ -2,7 +2,7 @@
 // commit to the arrangement, one undo step per call, exactly as a drag or a
 // key press is.
 
-import { VARY_KINDS, VARY_STEP, factorySample, variantChanges, variantOf, variantUrl, type VaryAmounts } from '@/audio/factory-sounds'
+import { VARY_KINDS, VARY_STEP, factorySample, keepsTime, variantChanges, variantOf, variantUrl, type VaryAmounts } from '@/audio/factory-sounds'
 import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
 import { clampChance, soundPasses, soundingPasses, strokeSounds } from '@/audio/passes'
 import { MAX_LOOP_LENGTH_SEC } from '@/audio/tempo'
@@ -321,6 +321,9 @@ export function withFields(stroke: SampleRegion, fields: StrokeFields, snap: boo
 
 /** How long one pass of a sound is, decoding it when there is an engine to do it. */
 export async function sourceDuration(host: AgentHost, sound: SoundEntry): Promise<number | undefined> {
+  // A sound that keeps time is as long as its tempo makes it: the length it is listed with is the one
+  // at the tempo the piece has now, where the audio that is loaded may still be the tempo before's.
+  if (keepsTime(sound.id) && sound.durationSec != null) return sound.durationSec
   const known = host.state().sampleInfo.get(sound.id)?.durationSec
   if (known !== undefined) return known
   if (host.engine()) {

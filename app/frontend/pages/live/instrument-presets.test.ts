@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { ParamSpec, Preset } from '@kieranklaassen/live-mix'
+import { KIT_INSTRUMENTS } from '@kieranklaassen/live-mix/dsp'
 
 import {
   atDefaults,
@@ -132,6 +133,24 @@ describe('devicePresetPatch', () => {
       instrument: { deviceId: 'ember', preset: 'Warm pad' },
       effects: [],
     })
+  })
+
+  it('plays a kit’s preset on a beat and not on the pad’s held chord: its keys are drums', () => {
+    expect(KIT_INSTRUMENTS.length).toBeGreaterThan(0)
+    for (const id of KIT_INSTRUMENTS) {
+      expect(devicePresetPatch({ id, name: 'Kit' }, 'Tight'), id).toEqual({
+        id: `device-preset:${id}:Tight`,
+        name: 'Kit · Tight',
+        category: 'drum',
+        description: '',
+        instrument: { deviceId: id, preset: 'Tight' },
+        effects: [],
+      })
+    }
+    // Every other instrument holds the pad’s chord, as it always did.
+    for (const id of ['ember', 'mallets', 'sampler', 'a-kit-of-nobody']) {
+      expect(devicePresetPatch({ id, name: 'Other' }, 'Tight').category, id).toBe('pad')
+    }
   })
 })
 

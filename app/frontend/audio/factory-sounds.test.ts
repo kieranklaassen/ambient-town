@@ -274,3 +274,106 @@ describe('a variant of a factory sound', () => {
     expect(sounds.factorySample(id)?.sound).toBe(known)
   })
 })
+
+describe('a factory sound that keeps time', () => {
+  /** The first sound of the bank with a tempo of its own (a pulse, a drum loop), and the first with none. */
+  const pair = (sounds: Awaited<ReturnType<typeof opened>>['sounds']) => ({
+    timed: sounds.FACTORY_SAMPLES.find((sample) => sample.sound.bpm !== undefined)!,
+    plain: sounds.FACTORY_SAMPLES.find((sample) => sample.sound.bpm === undefined)!,
+  })
+
+  it('is told from one with no beat to it by its sample id', async () => {
+    const { sounds } = await opened()
+    const { timed, plain } = pair(sounds)
+    expect(sounds.keepsTime(timed.id)).toBe(true)
+    expect(sounds.keepsTime(plain.id)).toBe(false)
+    // Every sound of the bank is one or the other by its recipe, and by nothing else.
+    for (const sample of sounds.FACTORY_SAMPLES) {
+      expect(sounds.keepsTime(sample.id), sample.sound.id).toBe(sample.sound.bpm !== undefined)
+    }
+  })
+
+  it('is told by a variant\u2019s id too: a variant keeps time when its sound does', async () => {
+    const { sounds } = await opened()
+    const { timed, plain } = pair(sounds)
+    const ofTimed = sounds.variantSampleId(timed.sound, 7, { touch: 25 })
+    const ofPlain = sounds.variantSampleId(plain.sound, 7, { touch: 25 })
+    expect(sounds.keepsTime(ofTimed)).toBe(true)
+    expect(sounds.keepsTime(ofPlain)).toBe(false)
+    // The variant's own recipe still says the tempo it is written at: that is what it is rendered from (render-jobs.ts).
+    expect(sounds.factorySample(ofTimed)?.sound.bpm).toBe(timed.sound.bpm)
+    expect(sounds.factorySample(ofPlain)?.sound.bpm).toBeUndefined()
+  })
+
+  it('is not an id that is no factory sound\u2019s', async () => {
+    const { sounds } = await opened()
+    const { timed } = pair(sounds)
+    // An upload, a file of this computer, a made sound, a take, a number of the bank's range no sound has, and no number at all.
+    for (const other of [41, -3, 0, 2_000_000_000, 3_000_000_001, 1_000_099_999, Number.NaN]) {
+      expect(sounds.keepsTime(other), String(other)).toBe(false)
+    }
+    // Nor a variant of a sound nothing knows, though its id reads as a variant's.
+    const unknown = sounds.variantSampleId({ ...timed.sound, number: 25_100 }, 7, { touch: 25 })
+    expect(sounds.variantOf(unknown)).not.toBeNull()
+    expect(sounds.keepsTime(unknown)).toBe(false)
+  })
+
+  it('of a pack is known to keep time once the packs have arrived, and not before', async () => {
+    const { sounds, fake } = await opened()
+    const { timed } = pair(sounds)
+    // A pack's drum loop: a recipe of the bank that keeps time, under an id and a number of the pack's.
+    const packed: FactorySound = { ...timed.sound, id: `${fake[0].pack}-test-9`, number: 1009, pack: fake[0].pack }
+    library.fetch = () => Promise.resolve([...fake, packed])
+    const sampleId = sounds.factorySampleId(packed)
+    const variant = sounds.variantSampleId(packed, 7, { touch: 25 })
+    expect(sounds.keepsTime(sampleId)).toBe(false)
+    await sounds.loadSoundPacks()
+    expect(sounds.keepsTime(sampleId)).toBe(true)
+    expect(sounds.keepsTime(variant)).toBe(true)
+    expect(sounds.keepsTime(sounds.factorySampleId(fake[0]))).toBe(fake[0].bpm !== undefined)
+  })
+
+  describe('and how long one pass of it is known to be', () => {
+    it('is the length it is listed with before the length of the audio that is loaded, as it is for a variant of it', async () => {
+      const { sounds } = await opened()
+      const { timed } = pair(sounds)
+      // The list says its length at the tempo of now; what is loaded may still be the render for the tempo before.
+      expect(sounds.knownDurationSec(timed.id, 4, 6)).toBe(6)
+      expect(sounds.knownDurationSec(sounds.variantSampleId(timed.sound, 7, { touch: 25 }), 4, 6)).toBe(6)
+    })
+
+    it('is the length of the loaded audio before the listed one for every other sound', async () => {
+      const { sounds } = await opened()
+      const { plain } = pair(sounds)
+      // A sound with no beat, a variant of one, an upload, a made sound: the audio is the sound, and the list may be a guess.
+      for (const other of [plain.id, sounds.variantSampleId(plain.sound, 7, { touch: 25 }), 41, 2_000_000_000]) {
+        expect(sounds.knownDurationSec(other, 4, 6), String(other)).toBe(4)
+      }
+    })
+
+    it('is whichever of the two there is when the other is missing, and nothing when both are', async () => {
+      const { sounds } = await opened()
+      const { timed, plain } = pair(sounds)
+      for (const id of [timed.id, plain.id, 41]) {
+        expect(sounds.knownDurationSec(id, 4, undefined), String(id)).toBe(4)
+        // A list that says null has no length to give (a file not yet decoded): that is no length, not one of nothing.
+        expect(sounds.knownDurationSec(id, 4, null), String(id)).toBe(4)
+        expect(sounds.knownDurationSec(id, undefined, 6), String(id)).toBe(6)
+        expect(sounds.knownDurationSec(id, undefined, undefined), String(id)).toBeUndefined()
+        expect(sounds.knownDurationSec(id, undefined, null), String(id)).toBeUndefined()
+      }
+    })
+
+    it('goes by the list for a pack’s sound that keeps time only once the packs have arrived', async () => {
+      const { sounds, fake } = await opened()
+      const { timed } = pair(sounds)
+      const packed: FactorySound = { ...timed.sound, id: `${fake[0].pack}-test-9`, number: 1009, pack: fake[0].pack }
+      library.fetch = () => Promise.resolve([...fake, packed])
+      const sampleId = sounds.factorySampleId(packed)
+      // Not yet known to keep time, it is taken as any other sound is.
+      expect(sounds.knownDurationSec(sampleId, 4, 6)).toBe(4)
+      await sounds.loadSoundPacks()
+      expect(sounds.knownDurationSec(sampleId, 4, 6)).toBe(6)
+    })
+  })
+})

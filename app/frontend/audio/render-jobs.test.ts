@@ -3,7 +3,8 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 
-import { FACTORY_SOUNDS, peakOf, type RenderPatchOptions } from '@kieranklaassen/live-mix/dsp'
+import type { PlanarAudio } from '@kieranklaassen/live-mix'
+import { FACTORY_SOUNDS, peakOf, type FactorySound, type RenderPatchOptions } from '@kieranklaassen/live-mix/dsp'
 
 import { BUILT_IN_INSTRUMENT } from './arrangement-score'
 import { CHAINS, PRESETS, renderSound } from './factory'
@@ -17,6 +18,7 @@ import {
   renderJobKey,
   runRenderJob,
   soundJob,
+  soundTempo,
   stampOf,
   type RenderJob,
 } from './render-jobs'
@@ -54,10 +56,57 @@ const recipe = (over: Partial<MadeSound> = {}): MadeSound => ({
   ...over,
 })
 
+// The bank's sounds that keep time are found by what they are, never by name: more are written all the time.
+const timedSounds = FACTORY_SOUNDS.filter((sound) => sound.bpm !== undefined)
+/** A sound that keeps time (a pulse, a drum loop), and one with no beat to it. */
+const timed = timedSounds[0]
+const untimed = FACTORY_SOUNDS.find((sound) => sound.bpm === undefined)!
+
 describe('stampOf', () => {
   it('is the same for the same value and differs when anything in it does', () => {
     expect(stampOf({ a: 1, b: [2, 3] })).toBe(stampOf({ a: 1, b: [2, 3] }))
     expect(stampOf({ a: 1, b: [2, 3] })).not.toBe(stampOf({ a: 1, b: [2, 4] }))
+  })
+})
+
+describe('soundTempo', () => {
+  it('is nothing for a sound with no beat to it, whatever the tempo of the piece', () => {
+    for (const bpm of [40, 60, 90, 120, 240]) expect(soundTempo(untimed, bpm)).toBeUndefined()
+  })
+
+  it('is nothing at the tempo a sound is written at, and the tempo of the piece at any other', () => {
+    expect(timed.bpm).toBeGreaterThan(0)
+    // At its own tempo the render is the one it always was, and goes by the name it always had.
+    expect(soundTempo(timed, timed.bpm)).toBeUndefined()
+    expect(soundTempo(timed, 90)).toBe(90)
+    expect(soundTempo(timed, 98.46)).toBe(98.46)
+    expect(soundTempo(timed, timed.bpm! / 2)).toBe(timed.bpm! / 2)
+  })
+
+  it('is nothing where there is no tempo to play the sound at', () => {
+    expect(soundTempo(timed, undefined)).toBeUndefined()
+    // A tempo that is no number would be a render named "NaNbpm", kept for good and never asked for again.
+    expect(soundTempo(timed, Number.NaN)).toBeUndefined()
+    expect(soundTempo(timed, Number.POSITIVE_INFINITY)).toBeUndefined()
+  })
+})
+
+describe('soundJob', () => {
+  it('carries a tempo only for a sound that keeps time, played at another tempo than it is written at', () => {
+    // Strictly: a job with no tempo has no `bpm` at all, as every job written before sounds kept time.
+    expect(soundJob(timed, 2, 90)).toStrictEqual({ kind: 'sound', soundId: timed.id, transpose: 2, bpm: 90 })
+    expect(soundJob(timed, 2, timed.bpm)).toStrictEqual({ kind: 'sound', soundId: timed.id, transpose: 2 })
+    expect(soundJob(timed, 2)).toStrictEqual({ kind: 'sound', soundId: timed.id, transpose: 2 })
+    expect(soundJob(timed, 2, Number.NaN)).toStrictEqual({ kind: 'sound', soundId: timed.id, transpose: 2 })
+    expect(soundJob(untimed, 2, 90)).toStrictEqual({ kind: 'sound', soundId: untimed.id, transpose: 2 })
+  })
+
+  it('still brings the recipe of a pack\u2019s sound, beside the tempo it is played at', () => {
+    const packed = { ...timed, id: 'some-pack-test-2', number: 1002, pack: 'some-pack' }
+    const job = soundJob(packed, 2, 90)
+    expect(job).toStrictEqual({ kind: 'sound', soundId: packed.id, transpose: 2, bpm: 90, sound: packed })
+    expect(job.sound).toBe(packed)
+    expect(soundJob(packed, 2, packed.bpm)).toStrictEqual({ kind: 'sound', soundId: packed.id, transpose: 2, sound: packed })
   })
 })
 
@@ -94,6 +143,28 @@ describe('renderJobKey', () => {
     expect(renderJobKey(soundJob({ ...packed, durationSec: packed.durationSec + 1 }, 2))).not.toBe(renderJobKey(job))
     // Without its recipe nothing here knows it: it has no name, and is not rendered.
     expect(renderJobKey({ kind: 'sound', soundId: packed.id })).toBeNull()
+  })
+
+  it('names a sound that keeps time apart at every tempo, and as it always was at the tempo it is written at', () => {
+    // The name it had before sounds kept time: what this browser kept under it is still found.
+    const before = renderJobKey({ kind: 'sound', soundId: timed.id, transpose: 0 })
+    expect(before).toMatch(/:0$/)
+    expect(renderJobKey(soundJob(timed, 0))).toBe(before)
+    expect(renderJobKey(soundJob(timed, 0, timed.bpm))).toBe(before)
+
+    const at90 = renderJobKey(soundJob(timed, 0, 90))
+    expect(at90).not.toBe(before)
+    expect(at90).toBe(`${before}:90bpm`)
+    expect(renderJobKey(soundJob(timed, 0, 100))).not.toBe(at90)
+    expect(renderJobKey(soundJob(timed, 0, 90.5))).not.toBe(at90)
+    // The key of the piece is still part of the name.
+    expect(renderJobKey(soundJob(timed, 3, 90))).not.toBe(at90)
+    expect(renderJobKey(soundJob(timed, 3, 90))).toBe(`${renderJobKey(soundJob(timed, 3))}:90bpm`)
+  })
+
+  it('names a sound with no beat to it the same at every tempo', () => {
+    const before = renderJobKey({ kind: 'sound', soundId: untimed.id, transpose: 0 })
+    for (const bpm of [40, 60, 90, 120, 240]) expect(renderJobKey(soundJob(untimed, 0, bpm))).toBe(before)
   })
 
   it('names a preset by its patch and by what its sample instrument plays', () => {
@@ -167,10 +238,87 @@ describe('renderJobKey', () => {
   })
 })
 
+/** When the notes of one pass of a sound are struck, in seconds from where its render starts, as it is written. */
+function strikes(sound: FactorySound): number[] {
+  const skipSec = sound.skipSec ?? 0
+  const within = sound.phrase.notes
+    .map((note) => Math.round((note.atSec - skipSec) * 1e6) / 1e6)
+    .filter((atSec) => atSec >= 0 && atSec < sound.durationSec)
+  return [...new Set(within)].sort((a, b) => a - b)
+}
+
+/** The shortest time between two strikes of a sound: how clear each attack stands of the one before. */
+function clearance(sound: FactorySound): number {
+  const struck = strikes(sound)
+  return Math.min(sound.durationSec, ...struck.slice(1).map((atSec, index) => atSec - struck[index]))
+}
+
+/**
+ * When the attack nearest `atSec` is, in seconds: where an envelope follower
+ * (it rises at once and falls over ten milliseconds) climbs fastest, looked
+ * for from 30 ms before `atSec` to 60 ms after it.
+ */
+function attackNear(audio: PlanarAudio, atSec: number): number {
+  const [samples] = audio.channels
+  const release = Math.exp(-1 / (0.01 * audio.sampleRate))
+  const step = Math.round(0.003 * audio.sampleRate)
+  const from = Math.max(0, Math.round((atSec - 0.03) * audio.sampleRate) - step)
+  const to = Math.min(samples.length, Math.round((atSec + 0.06) * audio.sampleRate))
+  // The follower starts far enough before the window to have settled by the time it is read.
+  const lead = Math.max(0, from - Math.round(0.1 * audio.sampleRate))
+  const envelope = new Float32Array(to - lead)
+  let level = 0
+  for (let index = lead; index < to; index += 1) {
+    const size = Math.abs(samples[index])
+    level = size > level ? size : level * release
+    envelope[index - lead] = level
+  }
+  let steepest = 0
+  let at = from
+  for (let index = from + step; index < to; index += 1) {
+    const rise = envelope[index - lead] - envelope[index - step - lead]
+    if (rise > steepest) {
+      steepest = rise
+      at = index
+    }
+  }
+  return at / audio.sampleRate
+}
+
 describe('runRenderJob', () => {
   const context = { sampleRate: 48000, compile, sliceMs: 0 }
   // The shortest factory sound: the test renders it twice.
   const shortest = [...FACTORY_SOUNDS].sort((a, b) => a.durationSec - b.durationSec)[0]
+
+  it('plays a sound that keeps time at the tempo its job names: twice as long at half the tempo, every note twice as far in', async () => {
+    // The one whose notes are furthest apart, so each attack is measured clear of the note before it.
+    const sound = [...timedSounds].sort((a, b) => clearance(b) - clearance(a))[0]
+    const half = sound.bpm! / 2
+    const [written, slow, direct] = await Promise.all([
+      runRenderJob(soundJob(sound, 0, sound.bpm), context),
+      runRenderJob(soundJob(sound, 0, half), context),
+      renderSound(sound, context, 0, half),
+    ])
+    const seconds = (audio: PlanarAudio) => audio.channels[0].length / audio.sampleRate
+    expect(seconds(written)).toBeCloseTo(sound.durationSec, 3)
+    // As many beats long as it was: twice the seconds, to within a few milliseconds.
+    expect(Math.abs(seconds(slow) - 2 * seconds(written))).toBeLessThan(0.003)
+    expect(peakOf(slow.channels)).toBeGreaterThan(0.05)
+    // The page renders it the same way where it has no workers (use-generate.ts).
+    expect(slow.channels[0]).toEqual(direct.channels[0])
+
+    // A few notes well inside the loop, clear of its seam: each is struck where it is written, and twice as far in at half the tempo.
+    const struck = strikes(sound).filter((atSec) => atSec >= 0.1 && atSec <= sound.durationSec - 0.1).slice(0, 4)
+    expect(struck.length).toBeGreaterThanOrEqual(2)
+    for (const atSec of struck) {
+      expect(Math.abs(attackNear(written, atSec) - atSec), `struck at ${atSec} s as written`).toBeLessThan(0.01)
+      expect(Math.abs(attackNear(slow, 2 * atSec) - 2 * atSec), `struck at ${2 * atSec} s at half the tempo`).toBeLessThan(0.01)
+    }
+    // Nothing is stretched: a note speaks as fast as it did, so its attack is as far behind where it is written at either tempo.
+    const behind = attackNear(written, struck[0]) - struck[0]
+    const behindSlow = attackNear(slow, 2 * struck[0]) - 2 * struck[0]
+    expect(Math.abs(behindSlow - behind)).toBeLessThan(0.001)
+  })
 
   it('renders a factory sound exactly as the page did before jobs', async () => {
     const [job, direct] = await Promise.all([

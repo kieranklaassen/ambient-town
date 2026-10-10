@@ -914,6 +914,12 @@ export interface AgentHost {
   setFollow(follow: boolean): void
   /** The field's tempo: strokes keep their beats. Returns the tempo it now has. */
   setTempo(bpm: number): number
+  /**
+   * Resolves once the tempo the piece has now has been followed by the sounds
+   * that keep time (drum loops, pulses): each one in use has been rendered at
+   * it and is under its strokes. At once where nothing had to follow.
+   */
+  tempoFollowed(): Promise<void>
   /** Ableton Link: joins or leaves the session, and its two switches. Nothing in a browser tab. */
   setLink(change: { enabled?: boolean; startStopSync?: boolean; audio?: boolean }): Promise<void>
 

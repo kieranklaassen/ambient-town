@@ -1781,6 +1781,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     setFollow: (follow) => {
       page.follow = follow ? 'on' : 'off'
     },
+    tempoFollowed: async () => {},
     setTempo: (bpm) => {
       const before = arrangement.bpm
       const next = arrangement.setTempo(bpm)

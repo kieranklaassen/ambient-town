@@ -250,6 +250,9 @@ export async function openPiece(bytes: Uint8Array, options: OpenPieceOptions = {
         factoryShift: () => shift,
         factoryShiftOf: () => undefined,
         factoryRendered: () => {},
+        // A drum loop or a pulse is played at the tempo the piece was saved at.
+        factoryTempo: () => arrangement.bpm,
+        factoryTempoOf: () => undefined,
       },
       { budgetBytes: predictedBudgetBytes(deviceMemory) },
     )

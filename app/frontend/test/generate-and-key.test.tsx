@@ -3,7 +3,8 @@
 // Generating sounds from the browser pane and the key of the piece in the
 // header: the Generate row under the Factory and Made tabs, Another on a
 // generated row, the header's Key fields, the factory sounds listed in the
-// key, and the hook that has generated and factory sounds follow the key.
+// key, and the hook that has generated and factory sounds follow the key,
+// and the factory sounds that keep time follow the tempo.
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
@@ -25,7 +26,7 @@ import SampleBrowser, {
   type FactorySampleItem,
   type GenerateControls,
 } from '@/pages/live/sample-browser'
-import { useGenerate, type FactoryRenderer } from '@/pages/live/use-generate'
+import { TEMPO_SETTLE_MS, useGenerate, type FactoryRenderer } from '@/pages/live/use-generate'
 
 import { undescribedControls } from './info-coverage'
 
@@ -452,5 +453,299 @@ describe('useGenerate', () => {
       expect(host.arrangement.strokes.map((stroke) => stroke.name)).toEqual(['Low drone D', bell.name]),
     )
     expect(host.made.sound(FIRST)).toEqual(bell)
+  })
+
+  describe('the tempo of the piece', () => {
+    // Found by what it is: the bank's sounds that keep time are still being written.
+    const PULSE = FACTORY_SAMPLES.find((sample) => sample.sound.bpm !== undefined)!
+    /** The tempo the pulse is written at, which is the tempo a new piece has. */
+    const WRITTEN = PULSE.sound.bpm!
+    const loaded = () => ({ sampleRate: 48_000, channels: [new Float32Array(4800).fill(0.1)] })
+    const rendered = () => ({ sampleRate: 48_000, channels: [new Float32Array(2400).fill(0.2)] })
+
+    /**
+     * The hook on a page whose audio runs, with the pulse and the drone loaded
+     * as the page loaded them at the tempo it opened at.
+     */
+    async function mounted(renderer?: FactoryRenderer) {
+      const { host, engine } = await createAudioTestHost()
+      // The page gives the hook one way to reach it for as long as it is up: the hook follows a change, not a render.
+      const page = () => host
+      const hook = renderHook(
+        ({ bpm }) => useGenerate(C_MAJOR, host.made.snapshot.sounds, page, renderer, bpm),
+        { initialProps: { bpm: host.arrangement.bpm } },
+      )
+      await engine.adoptSample(PULSE.id, loaded())
+      await engine.adoptSample(LOW_DRONE.id, loaded())
+      act(() => {
+        hook.result.current.noteFactoryRender(PULSE.id, 0)
+        hook.result.current.noteFactoryRender(LOW_DRONE.id, 0)
+      })
+      /**
+       * The piece goes to another tempo, as the header's field, the agent or a
+       * Link session sets it. From here the clock the tempo settles by is the
+       * test's to move; only that one, so the engine and React run as they do.
+       */
+      const setTempo = (bpm: number) => {
+        if (!vi.isFakeTimers()) vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+        act(() => void host.arrangement.setTempo(bpm))
+        hook.rerender({ bpm: host.arrangement.bpm })
+      }
+      /**
+       * That much time passes. With `last` the clock is the real one again from
+       * then on, before anything the hook starts gets a turn: a render and the
+       * engine taking it in wait on timers of their own.
+       */
+      const pass = async (ms: number, last = false) => {
+        await act(async () => {
+          vi.advanceTimersByTime(ms)
+          if (last) vi.useRealTimers()
+          for (let turn = 0; turn < 20; turn += 1) await Promise.resolve()
+        })
+      }
+      /** A moment of real time, for what should not happen to have had its chance. */
+      const moment = () =>
+        act(async () => {
+          await new Promise((done) => setTimeout(done, 50))
+        })
+      const close = async () => {
+        vi.useRealTimers()
+        hook.unmount()
+        await engine.close()
+      }
+      return { host, engine, hook, setTempo, pass, moment, close }
+    }
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('is followed at once by a loaded sound that keeps time, when the tempo had stood still', async () => {
+      expect(LOW_DRONE.sound.bpm).toBeUndefined()
+      const renderer = vi.fn<FactoryRenderer>(async () => rendered())
+      const { engine, hook, setTempo, pass, close } = await mounted(renderer)
+      try {
+        expect(hook.result.current.tempo).toBe(WRITTEN)
+        // Rendered at the tempo it is written at, its job named no tempo.
+        expect(hook.result.current.renderedTempo(PULSE.id)).toBeUndefined()
+        const droneBefore = engine.sample(LOW_DRONE.id)
+
+        // One typed into Find, one the agent set, the tempo of a piece just opened: nothing is waited for.
+        setTempo(90)
+        expect(hook.result.current.tempo).toBe(90)
+        await pass(0, true)
+        await waitFor(() => expect(engine.sample(PULSE.id)?.durationSec).toBe(0.05))
+        // Asked for once, at the tempo of now and in the key of now, and swapped under its strokes.
+        expect(renderer.mock.calls.map(([sound, shift, , bpm]) => [sound.id, shift, bpm])).toEqual([
+          [PULSE.sound.id, 0, 90],
+        ])
+        expect(hook.result.current.renderedTempo(PULSE.id)).toBe(90)
+        expect(hook.result.current.renderedShift(PULSE.id)).toBe(0)
+        // The drone has no beat to it: it is the same sound at 90, and is left as it is.
+        expect(engine.sample(LOW_DRONE.id)).toBe(droneBefore)
+        expect(hook.result.current.renderedTempo(LOW_DRONE.id)).toBeUndefined()
+      } finally {
+        await close()
+      }
+    })
+
+    it('waits three tenths of a second', () => {
+      // Long enough for a tempo dragged in a Link session to stop, short enough not to be heard as a wait.
+      expect(TEMPO_SETTLE_MS).toBe(300)
+    })
+
+    it('renders at the first and at the last of a run of tempos a few milliseconds apart, and at none between', async () => {
+      const renderer = vi.fn<FactoryRenderer>(async () => rendered())
+      const { engine, hook, setTempo, pass, close } = await mounted(renderer)
+      try {
+        // A tempo dragged in a Link session: a value every twenty milliseconds, for longer than the wait.
+        for (let step = 1; step <= 25; step += 1) {
+          setTempo(WRITTEN - step)
+          await pass(20)
+          // The first is taken at once; while it keeps moving the rest are waited out.
+          expect(hook.result.current.tempo).toBe(WRITTEN - 1)
+        }
+        await pass(TEMPO_SETTLE_MS - 21)
+        expect(hook.result.current.tempo).toBe(WRITTEN - 1)
+        await pass(1, true)
+        expect(hook.result.current.tempo).toBe(WRITTEN - 25)
+        await waitFor(() => expect(hook.result.current.renderedTempo(PULSE.id)).toBe(WRITTEN - 25))
+        expect(engine.sample(PULSE.id)?.durationSec).toBe(0.05)
+        expect(renderer.mock.calls.map(([sound, , , bpm]) => [sound.id, bpm])).toEqual([
+          [PULSE.sound.id, WRITTEN - 1],
+          [PULSE.sound.id, WRITTEN - 25],
+        ])
+      } finally {
+        await close()
+      }
+    })
+
+    it('comes back with a tempo that came back to where it stood before the wait was over', async () => {
+      const renderer = vi.fn<FactoryRenderer>(async () => rendered())
+      const { hook, setTempo, pass, close } = await mounted(renderer)
+      try {
+        setTempo(90)
+        await pass(100)
+        // The move back is one of a run: it is taken once the tempo has stood still.
+        setTempo(WRITTEN)
+        expect(hook.result.current.tempo).toBe(90)
+        await pass(TEMPO_SETTLE_MS, true)
+        expect(hook.result.current.tempo).toBe(WRITTEN)
+        // The pulse went to 90 with the first move, so it is rendered again where the piece now is.
+        await waitFor(() =>
+          expect(renderer.mock.calls.map(([sound, , , bpm]) => [sound.id, bpm])).toEqual([
+            [PULSE.sound.id, 90],
+            [PULSE.sound.id, WRITTEN],
+          ]),
+        )
+        await waitFor(() => expect(hook.result.current.renderedTempo(PULSE.id)).toBeUndefined())
+      } finally {
+        await close()
+      }
+    })
+
+    it('does not render a sound with no beat to it again when only the tempo moved', async () => {
+      const renderer = vi.fn<FactoryRenderer>(async () => rendered())
+      const { engine, hook, setTempo, pass, moment, close } = await mounted(renderer)
+      try {
+        // Only the drone is loaded: nothing on the page keeps time.
+        engine.forgetSample(PULSE.id)
+        const droneBefore = engine.sample(LOW_DRONE.id)
+        setTempo(90)
+        await pass(TEMPO_SETTLE_MS, true)
+        await moment()
+        expect(hook.result.current.tempo).toBe(90)
+        expect(renderer).not.toHaveBeenCalled()
+        expect(engine.sample(LOW_DRONE.id)).toBe(droneBefore)
+        expect(hook.result.current.renderedShift(LOW_DRONE.id)).toBe(0)
+      } finally {
+        await close()
+      }
+    })
+
+    it('says no tempo for the render at the tempo the sound is written at, when the piece comes back to it', async () => {
+      const renderer = vi.fn<FactoryRenderer>(async () => rendered())
+      const { engine, hook, setTempo, pass, close } = await mounted(renderer)
+      try {
+        setTempo(90)
+        await pass(TEMPO_SETTLE_MS, true)
+        await waitFor(() => expect(hook.result.current.renderedTempo(PULSE.id)).toBe(90))
+        renderer.mockImplementation(async () => loaded())
+        setTempo(WRITTEN)
+        await pass(TEMPO_SETTLE_MS, true)
+        await waitFor(() => expect(engine.sample(PULSE.id)?.durationSec).toBe(0.1))
+        expect(renderer.mock.calls.map(([sound, , , bpm]) => [sound.id, bpm])).toEqual([
+          [PULSE.sound.id, 90],
+          [PULSE.sound.id, WRITTEN],
+        ])
+        // As the loader's job names it (render-jobs.ts): nothing, at the tempo the sound is written at.
+        expect(hook.result.current.renderedTempo(PULSE.id)).toBeUndefined()
+      } finally {
+        await close()
+      }
+    })
+
+    it('renders the sound itself, at the tempo, where the page cannot render it elsewhere', async () => {
+      const { engine, hook, setTempo, pass, close } = await mounted(() => null)
+      try {
+        setTempo(WRITTEN / 2)
+        await pass(TEMPO_SETTLE_MS, true)
+        // As many beats long as it was: twice the seconds at half the tempo.
+        await waitFor(
+          () => expect(engine.sample(PULSE.id)?.durationSec).toBeCloseTo(2 * PULSE.sound.durationSec, 2),
+          { timeout: 10_000 },
+        )
+        expect(hook.result.current.renderedTempo(PULSE.id)).toBe(WRITTEN / 2)
+      } finally {
+        await close()
+      }
+    })
+
+    it('renders again a sound that keeps time that finished loading after the tempo had moved on', async () => {
+      const renderer = vi.fn<FactoryRenderer>(async () => rendered())
+      const { engine, hook, setTempo, pass, moment, close } = await mounted(renderer)
+      try {
+        engine.forgetSample(PULSE.id)
+        setTempo(90)
+        await pass(TEMPO_SETTLE_MS, true)
+        await moment()
+        // It was not loaded when the change was followed, so nothing was rendered for it then.
+        expect(renderer).not.toHaveBeenCalled()
+        // The page rendered it at the tempo before while that change went by, and adopts it only now.
+        const stale = await engine.adoptSample(PULSE.id, loaded())
+        act(() => hook.result.current.noteFactoryRender(PULSE.id, 0))
+        await waitFor(() => expect(engine.sample(PULSE.id)?.durationSec).toBe(0.05))
+        expect(engine.sample(PULSE.id)).not.toBe(stale)
+        expect(renderer.mock.calls.map(([sound, , , bpm]) => [sound.id, bpm])).toEqual([[PULSE.sound.id, 90]])
+
+      } finally {
+        await close()
+      }
+    })
+
+    it('has nothing more to do for a sound rendered where the tempo is, nor for one with no beat to it', async () => {
+      const renderer = vi.fn<FactoryRenderer>(async () => rendered())
+      const { host, engine, hook, setTempo, pass, moment, close } = await mounted(renderer)
+      try {
+        engine.forgetSample(PULSE.id)
+        setTempo(90)
+        await pass(TEMPO_SETTLE_MS, true)
+        await moment()
+        // Following a change names every factory stroke again: none of that happens for a sound that is where it should be.
+        const renamed = vi.spyOn(host.arrangement, 'soundRenamed')
+        const settled = await engine.adoptSample(PULSE.id, rendered())
+        act(() => hook.result.current.noteFactoryRender(PULSE.id, 0, 90))
+        // The drone's job names no tempo at any tempo of the piece (render-jobs.ts).
+        act(() => hook.result.current.noteFactoryRender(LOW_DRONE.id, 0))
+        await moment()
+        expect(renamed).not.toHaveBeenCalled()
+        expect(renderer).not.toHaveBeenCalled()
+        expect(engine.sample(PULSE.id)).toBe(settled)
+        // What the page said is kept as it said it: the loader names the audio in the engine by it (sample-loader.ts).
+        expect(hook.result.current.renderedTempo(PULSE.id)).toBe(90)
+        expect(hook.result.current.renderedShift(PULSE.id)).toBe(0)
+        expect(hook.result.current.renderedTempo(LOW_DRONE.id)).toBeUndefined()
+      } finally {
+        await close()
+      }
+    })
+
+    it('stops waiting for the renders of a tempo the piece has already left, and does not take one that lands late', async () => {
+      const asks: Array<{ bpm: number; signal: AbortSignal; land: (frames: number) => void }> = []
+      const renderer: FactoryRenderer = (_sound, _shift, signal, bpm) =>
+        new Promise((resolve) => {
+          // This one is past stopping (a worker has it): it lands whatever the signal says.
+          asks.push({
+            bpm,
+            signal,
+            land: (frames) => resolve({ sampleRate: 48_000, channels: [new Float32Array(frames).fill(0.2)] }),
+          })
+        })
+      const { engine, hook, setTempo, pass, moment, close } = await mounted(renderer)
+      try {
+        const pulseBefore = engine.sample(PULSE.id)
+        setTempo(90)
+        await pass(TEMPO_SETTLE_MS, true)
+        await waitFor(() => expect(asks).toHaveLength(1))
+        expect(asks[0].bpm).toBe(90)
+        expect(asks[0].signal.aborted).toBe(false)
+
+        // The tempo moves again while that one renders: it is left at once.
+        setTempo(100)
+        await pass(TEMPO_SETTLE_MS, true)
+        expect(asks[0].signal.aborted).toBe(true)
+        // It lands all the same, for a tempo the piece has left: the engine is not given it.
+        asks[0].land(2400)
+        await waitFor(() => expect(asks).toHaveLength(2))
+        await moment()
+        expect(engine.sample(PULSE.id)).toBe(pulseBefore)
+        expect(asks[1].bpm).toBe(100)
+        asks[1].land(1200)
+        await waitFor(() => expect(hook.result.current.renderedTempo(PULSE.id)).toBe(100))
+        expect(engine.sample(PULSE.id)?.durationSec).toBe(0.025)
+      } finally {
+        await close()
+      }
+    })
   })
 })

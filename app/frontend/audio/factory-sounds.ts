@@ -276,6 +276,33 @@ export function factorySoundFromUrl(url: string): FactorySound | undefined {
   return of ? variantSample(of, named.seed, named.amounts).sound : undefined
 }
 
+/**
+ * True for a factory sound that keeps time (a drum loop, a pulse: one with a
+ * `bpm` of its own), by its sample id or by a variant's. Such a sound is
+ * rendered at the tempo of the piece, so its length goes with the tempo, and
+ * a stroke of it is as many beats long at any tempo (arrangement.ts).
+ */
+export function keepsTime(sampleId: number): boolean {
+  const of = variantSoundSampleId(sampleId) ?? sampleId
+  return samplesById.get(of)?.sound.bpm !== undefined
+}
+
+/**
+ * How long one pass of a sound is, from what is known of it: the length of
+ * the audio that is loaded, else the length it is listed with. For a sound
+ * that keeps time the listed length comes first: it is the sound's length at
+ * the tempo the piece has now, and the audio that is loaded may for a moment
+ * still be the one rendered for the tempo before.
+ */
+export function knownDurationSec(
+  sampleId: number,
+  loadedSec: number | undefined,
+  listedSec: number | null | undefined,
+): number | undefined {
+  const listed = listedSec ?? undefined
+  return keepsTime(sampleId) ? (listed ?? loadedSec) : (loadedSec ?? listed)
+}
+
 /** A factory sound as a sample, by its sample id; for a variant's id, the variant. */
 export function factorySample(sampleId: number): FactorySample | undefined {
   const sample = samplesById.get(sampleId)

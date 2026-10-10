@@ -8,6 +8,8 @@ export interface PlayTools {
   onLatchChange: (on: boolean) => void
   scaleOn: boolean
   onScaleOnChange: (on: boolean) => void
+  /** The instrument is a kit: its keys are drums and not pitches, so the lock leaves them alone while it is on. */
+  unlocked?: boolean
   /** Kept while the lock is off: the generated chords are in this key either way. */
   scale: ScaleLock
   onScaleChange: (scale: ScaleLock) => void

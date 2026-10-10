@@ -620,6 +620,66 @@ describe('set_tempo', () => {
     }
     expect(host.arrangement.bpm).toBe(120)
   })
+
+  /** A moment in which a call that waits for nothing would have answered. */
+  const moment = () => new Promise((resolve) => setTimeout(resolve, 20))
+
+  it('does not answer before the sounds that keep time have followed the tempo, and answers once they have', async () => {
+    const host = createTestHost()
+    // The page renders its drum loops and pulses again at the tempo, and says when they are under their strokes.
+    let follow = () => {}
+    const following = new Promise<void>((resolve) => {
+      follow = resolve
+    })
+    let askedAt: number | null = null
+    host.tempoFollowed = () => {
+      askedAt = host.arrangement.bpm
+      return following
+    }
+    let answered = false
+    const setting = call(host, 'set_tempo', { bpm: 60 }).then((answer) => {
+      answered = true
+      return answer
+    })
+    await moment()
+    // The tempo is the piece's already, and it is that tempo the page is asked to have followed.
+    expect(host.arrangement.bpm).toBe(60)
+    expect(askedAt).toBe(60)
+    expect(answered).toBe(false)
+    follow()
+    expect(await setting).toMatchObject({ bpm: 60, loopLengthSec: 64 })
+    expect(answered).toBe(true)
+  })
+
+  it('lets the page be drawn at the new tempo before it asks, and again before it answers', async () => {
+    const host = createTestHost()
+    const order: string[] = []
+    const { setTempo, settle } = host
+    host.setTempo = (bpm) => {
+      order.push('tempo')
+      return setTempo(bpm)
+    }
+    host.settle = () => {
+      order.push('drawn')
+      return settle()
+    }
+    host.tempoFollowed = async () => {
+      order.push('followed')
+      // The loop went on playing while the renders were waited for.
+      host.page.playheadSec = 3
+    }
+    const answer = await call(host, 'set_tempo', { bpm: 60 })
+    // The page hears of the tempo when it is drawn (the wait reads it there), and the answer is read from the page as it is after the wait.
+    expect(order.slice(order.indexOf('tempo'))).toEqual(['tempo', 'drawn', 'followed', 'drawn'])
+    expect(answer.positionSec).toBe(3)
+  })
+
+  it('fails, with the tempo set, when the wait for the sounds fails', async () => {
+    const host = createTestHost()
+    host.tempoFollowed = () => Promise.reject(new Error('the renders were lost'))
+    expect(await refusal(host, 'set_tempo', { bpm: 60 })).toContain('the renders were lost')
+    expect(host.arrangement.bpm).toBe(60)
+  })
 })
 
 describe('set_length', () => {

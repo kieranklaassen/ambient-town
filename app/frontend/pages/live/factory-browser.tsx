@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
   FACTORY_CHAIN_CATEGORIES,
   FACTORY_PRESET_CATEGORIES,
+  soundAtTempo,
   transposeFactorySound,
   transposeWords,
   type FactoryPack,
@@ -20,6 +21,7 @@ import {
 } from '@/audio/factory'
 import { CHAIN_PACKS, PACKS, PACK_CHAIN_COUNT, loadPackChains, loadPacks, packById } from '@/audio/factory-packs'
 import { FACTORY_SAMPLES, type FactorySample } from '@/audio/factory-sounds'
+import { soundTempo } from '@/audio/render-jobs'
 import { DEVICE_CHANNELS, type ActiveSound, type DeviceChannel } from './device-strip'
 import type { PreviewModeProps } from './browser-list'
 import PatchBrowser, { type PatchContext, type PatchRow } from './patch-browser'
@@ -43,20 +45,23 @@ export const FACTORY_SAMPLE_ITEMS: readonly FactorySampleItem[] = FACTORY_SAMPLE
 
 /**
  * The factory sounds as listed when the piece is `shift` semitones from the
- * bank's own key: each named and described where it then sounds ("Low drone
- * D" is "Low drone A" in E minor). The id stays, so it is the same sound to
- * the strokes painted with it.
+ * bank's own key and at `bpm`: each named and described where it then sounds
+ * ("Low drone D" is "Low drone A" in E minor), and a sound that keeps time
+ * (a drum loop, a pulse) as long as it is at that tempo, which is as many
+ * beats as it is written. The id stays, so it is the same sound to the
+ * strokes painted with it.
  */
-export function factorySampleItems(shift: number): readonly FactorySampleItem[] {
-  if (shift === 0) return FACTORY_SAMPLE_ITEMS
+export function factorySampleItems(shift: number, bpm?: number): readonly FactorySampleItem[] {
+  const timed = FACTORY_SAMPLES.some(({ sound }) => soundTempo(sound, bpm) !== undefined)
+  if (shift === 0 && !timed) return FACTORY_SAMPLE_ITEMS
   return FACTORY_SAMPLES.map(({ id, url, sound }) => {
-    const moved = transposeFactorySound(sound, shift)
+    const moved = shift === 0 ? sound : transposeFactorySound(sound, shift)
     return {
       id,
       name: moved.name,
       url,
       kind: sound.kind,
-      durationSec: sound.durationSec,
+      durationSec: soundAtTempo(sound, soundTempo(sound, bpm)).durationSec,
       description: moved.description,
     }
   })

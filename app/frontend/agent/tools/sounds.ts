@@ -4,7 +4,7 @@
 import { encodeWav } from '@kieranklaassen/live-mix'
 
 import { planarFromSample } from '@/audio/factory'
-import { soundPackById, soundPacksArrived } from '@/audio/factory-sounds'
+import { keepsTime, knownDurationSec, soundPackById, soundPacksArrived } from '@/audio/factory-sounds'
 import { isWatchedUrl } from '@/audio/local-file-url'
 import { measureLevel } from '@/audio/made-render'
 
@@ -71,8 +71,11 @@ export function describeSound(host: AgentHost, sound: SoundEntry) {
     name: sound.name,
     source: sound.source,
     kind: info?.analysis?.kind ?? sound.kind ?? null,
-    durationSec: round(info?.durationSec ?? sound.durationSec ?? used?.durationSec ?? 0, 2) || null,
+    durationSec:
+      round(knownDurationSec(sound.id, info?.durationSec, sound.durationSec) ?? used?.durationSec ?? 0, 2) || null,
     ...(tempo ? { bpm: round(tempo.bpm, 1) } : {}),
+    // A drum loop or a pulse: it is played at the tempo of the piece, so its length goes with set_tempo.
+    ...(keepsTime(sound.id) ? { keepsTime: true } : {}),
     ...(sound.description ? { description: sound.description } : {}),
     ...(sound.pack ? { pack: sound.pack } : {}),
     strokes: used?.strokes ?? 0,
@@ -97,7 +100,7 @@ export const soundTools: AgentTool[] = [
     name: 'list_sounds',
     title: 'List sounds',
     description:
-      'The sounds there are to paint with, as the browser lists them: factory sounds that ship with the app, made sounds (yours and earlier ones), the uploaded library, the local folder, and takes recorded from the live input. Each has its id, kind (texture, pad, drone, oneshot, melodic, beat), length, and how many strokes of it are on the timeline; a factory sound of a pack names its pack. A sound that was tried and could not be read says why under unreadable: a file that is not audio the app decodes, or one that has gone. The factory bank alone is a hundred sounds and every pack that has sounds holds a hundred more (list_packs), so filter: total says how many match, and when that is more than came back, narrow by pack, kind or query, raise limit, or read on with offset. When the packs\' sounds could not be fetched (the page is offline) a note says so, and of the factory sounds only the bank\'s are listed.',
+      'The sounds there are to paint with, as the browser lists them: factory sounds that ship with the app, made sounds (yours and earlier ones), the uploaded library, the local folder, and takes recorded from the live input. Each has its id, kind (texture, pad, drone, oneshot, melodic, beat), length, and how many strokes of it are on the timeline; a factory sound of a pack names its pack. One with keepsTime is a loop written on a beat (drums, glitches, a pulse): it is played at the tempo of the piece, so its length here is its length at that tempo and a stroke of it stays as many beats long when set_tempo moves. A sound that was tried and could not be read says why under unreadable: a file that is not audio the app decodes, or one that has gone. The factory bank alone is a hundred sounds and every pack that has sounds holds a hundred more (list_packs), so filter: total says how many match, and when that is more than came back, narrow by pack, kind or query, raise limit, or read on with offset. When the packs\' sounds could not be fetched (the page is offline) a note says so, and of the factory sounds only the bank\'s are listed.',
     area: 'sounds',
     input: object({
       source: choice('Only sounds from here; take is what was recorded from the live input.', ['factory', 'made', 'library', 'local', 'take']),

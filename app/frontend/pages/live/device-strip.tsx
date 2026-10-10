@@ -683,7 +683,7 @@ export default function DeviceStrip({
                 onNoteOff={onNoteOff}
                 compact
                 computerKeys={play.computerKeys}
-                lock={play.scaleOn ? play.scale : null}
+                lock={play.scaleOn && !play.unlocked ? play.scale : null}
                 latched={play.latched}
                 shown={play.shown}
               />
