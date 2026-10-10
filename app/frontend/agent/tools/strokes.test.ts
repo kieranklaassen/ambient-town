@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { FACTORY_SAMPLES, NO_VARY, variantOf, variantOnChord } from '@/audio/factory-sounds'
 import { factoryShift } from '@/audio/generated-sounds'
@@ -19,6 +19,18 @@ import {
 import { runTool } from '../run'
 import { AGENT_TOOLS } from '.'
 import { createTestHost, type TestHost, type TestHostOptions } from '../testing'
+
+// The chords the library stops offering in a test while it still plays them: what a change to how it names the
+// chord a sound is on leaves a stroke saved before it. Empty outside the tests that say so.
+const dropped = vi.hoisted(() => new Set<number>())
+vi.mock('@kieranklaassen/live-mix/dsp', async (original) => {
+  const actual = await original<typeof import('@kieranklaassen/live-mix/dsp')>()
+  return {
+    ...actual,
+    chordMoves: (sound: Parameters<typeof actual.chordMoves>[0]) => actual.chordMoves(sound).filter((step) => !dropped.has(step)),
+  }
+})
+afterEach(() => dropped.clear())
 
 type Row = Record<string, any>
 
@@ -2199,6 +2211,55 @@ describe('strokes that take chords in turn', () => {
     // Any of those it takes.
     await set(host, stroke.strokeId, { steps: can })
     expect(stored(host, stroke.strokeId).chords).toEqual({ steps: can, every: 4 })
+  })
+
+  it('set_stroke_chords lets a stroke keep a chord its sound is no longer offered where the library still plays it, and changes its other turns', async () => {
+    const { host, pad } = await chordSetup()
+    const [stroke, beside] = await paint(host, [
+      { soundId: pad.soundId, startSec: 0, durationSec: 4 },
+      { soundId: pad.soundId, startSec: 8, durationSec: 4 },
+    ])
+    // The stroke is put a fourth up while its sound is offered that, and then the library offers it no more.
+    await set(host, stroke.strokeId, { steps: [3, 2] })
+    dropped.add(3)
+    expect(chordChoices(pad.soundId)).not.toContain(3)
+    const result = await call(host, 'set_stroke_chords', { strokeIds: [stroke.strokeId, beside.strokeId], steps: [-3, 3, 2, 3], every: 2 })
+    // The stroke that is on it keeps it, by name, on whichever turns, and takes the turns around it.
+    expect((result.strokes as Row[]).map((each) => each.strokeId)).toEqual([stroke.strokeId])
+    expect(result.strokes[0].chords).toMatchObject({ steps: [-3, 3, 2, 3], names: named(host, pad, [-3, 3, 2, 3]), everyPasses: 2 })
+    expect(stored(host, stroke.strokeId).chords).toEqual({ steps: [-3, 3, 2, 3], every: 2 })
+    // The stroke of the same sound beside it is not on it, and is not given it.
+    expect((result.unchanged as Row[]).map((each) => each.strokeId)).toEqual([beside.strokeId])
+    expect(result.unchanged[0].why).toContain(`cannot be put ${chordStepWords(3)} (3)`)
+    expect(stored(host, beside.strokeId).chords).toBeUndefined()
+    // Once none of its turns is on it, it is not given it again.
+    await set(host, stroke.strokeId, { steps: [2, -3] })
+    const back = await call(host, 'set_stroke_chords', { strokeIds: [stroke.strokeId], steps: [3, -3] })
+    expect(back.strokes).toEqual([])
+    expect(back.unchanged[0].why).toContain(`cannot be put ${chordStepWords(3)} (3)`)
+    expect(stored(host, stroke.strokeId).chords).toEqual({ steps: [2, -3], every: 4 })
+    // An undo brings it back.
+    await call(host, 'undo', {})
+    expect(stored(host, stroke.strokeId).chords).toEqual({ steps: [-3, 3, 2, 3], every: 2 })
+  })
+
+  it('set_stroke_chords leaves a stroke as it is where a chord it is on is one the library cannot put its sound on', async () => {
+    const { host, pad, out } = await chordSetup()
+    const [stroke] = await paint(host, [{ soundId: pad.soundId, startSec: 0, durationSec: 4 }])
+    // As a piece written by hand has it: that turn plays the sound's own chord under another name.
+    host.arrangement.commit(
+      host.arrangement.strokes.map((each) => (each.id === stroke.strokeId ? { ...each, chords: { steps: [out, 2], every: 4 } } : each)),
+      'Open a saved piece',
+    )
+    const steps = host.arrangement.undoSteps.length
+    const result = await call(host, 'set_stroke_chords', { strokeIds: [stroke.strokeId], steps: [out, 3] })
+    expect(result.strokes).toEqual([])
+    expect(result.unchanged[0].why).toContain(`cannot be put ${chordStepWords(out)} (${out})`)
+    expect(stored(host, stroke.strokeId).chords).toEqual({ steps: [out, 2], every: 4 })
+    expect(host.arrangement.undoSteps.length).toBe(steps)
+    // With that turn on a chord the sound is offered, it takes them.
+    await set(host, stroke.strokeId, { steps: [-3, 3] })
+    expect(stored(host, stroke.strokeId).chords).toEqual({ steps: [-3, 3], every: 4 })
   })
 
   it('set_stroke_chords gives the strokes asked first theirs where the piece would hold more chords of sounds than it may', async () => {
