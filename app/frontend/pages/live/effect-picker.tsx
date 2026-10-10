@@ -79,6 +79,7 @@ import {
 } from './picker'
 import { Flow } from './signal-flow'
 import { effectOnPreset, savedPresetNamed, useSavedEffectPresets } from './saved-effect-presets'
+import { useUprightPlates } from './upright-plates'
 import { usePickPrefs } from './use-pick-prefs'
 import { useRenderCount } from './use-render-count'
 import { warmTarget } from './warm-intent'
@@ -1541,6 +1542,7 @@ export default function EffectChain({
   const [dropAt, setDropAt] = useState<DropAt | null>(null)
   // A right-click on a knob of the chain: the menu with its LFO, and the LFO's settings.
   const knobLfo = useKnobLfo(live, inserts)
+  const upright = useUprightPlates()
 
   const shown = inserts.slice(skip)
   // The master's limiter stays the last thing the mix passes: what is let go after it lands in front of it.
@@ -1674,6 +1676,7 @@ export default function EffectChain({
         dropAt={typeof dropAt === 'number' ? dropAt : null}
         knobHint={knobLfo.hint}
         skin={deviceSkin}
+        upright={upright}
         showAdd={false}
         className="shrink-0"
         data-testid={testId}

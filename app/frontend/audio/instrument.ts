@@ -80,8 +80,14 @@ export function loadSampleIntoInstrument(device: InstrumentDevice, audioBuffer: 
   )
 }
 
-export function playInstrumentSample(device: InstrumentDevice): void {
-  device.postMessage({ type: 'play-sample' } satisfies InstrumentMessage)
+/** Plays the loaded sample from its start, at `level` (a gain; 1 is the sound as it is) from its first frame. */
+export function playInstrumentSample(device: InstrumentDevice, level = 1): void {
+  device.postMessage((level === 1 ? { type: 'play-sample' } : { type: 'play-sample', level }) satisfies InstrumentMessage)
+}
+
+/** Takes the sample that is playing to `level`, quickly and without a step. With none playing it does nothing. */
+export function setInstrumentSampleLevel(device: InstrumentDevice, level: number): void {
+  device.postMessage({ type: 'sample-level', level } satisfies InstrumentMessage)
 }
 
 export function stopInstrumentSample(device: InstrumentDevice): void {

@@ -1,0 +1,339 @@
+import { describe, expect, it } from 'vitest'
+
+import { chordMoves, chordName, keyChord, soundDegree } from '@kieranklaassen/live-mix/dsp'
+
+import { FACTORY_SAMPLES, variantChanges, variantOf, variantOnChord, variantSampleId, variantSoundSampleId } from '@/audio/factory-sounds'
+
+import {
+  CHORD_PASS_CHOICES,
+  CHORD_STEP_RANGE,
+  DEFAULT_CHORD_PASSES,
+  MAX_CHORD_PASSES,
+  MAX_CHORD_SOUNDS,
+  MAX_STROKE_CHORDS,
+  chordChoices,
+  chordNameOf,
+  chordSoundsInUse,
+  chordStepOnPass,
+  chordStepWords,
+  chordTurnOnPass,
+  chordsLine,
+  chordsRefusal,
+  chordsShown,
+  clampChordPasses,
+  cleanChords,
+  ownChordStep,
+  randomChords,
+  sameChords,
+  strokeAudioId,
+  strokeAudioIds,
+  strokeAudioOnPass,
+  strokeChordsToJson,
+  strokesGivenChords,
+  withChords,
+  type StrokeChords,
+} from './stroke-chords'
+import { createSampleRegion, type SampleRegion } from './timeline-model'
+
+/** A sound of the bank that can be put on plenty of chords, and one made of another sound's audio if the bank has one. */
+const pad = FACTORY_SAMPLES.reduce((best, each) => (chordMoves(each.sound).length > chordMoves(best.sound).length ? each : best))
+const moves = chordMoves(pad.sound)
+const [first, second, third] = moves
+/** A chord the sound cannot take, where it has one inside the reach. */
+const out = [-3, -2, -1, 1, 2, 3].find((step) => !moves.includes(step))
+
+let strokes = 0
+function stroke(more: Partial<SampleRegion> = {}, sample = pad): SampleRegion {
+  strokes += 1
+  return { ...createSampleRegion({ sampleId: sample.id, name: sample.name, url: sample.url, startSec: 0 }), id: `s${strokes}`, ...more }
+}
+
+/** Numbers from 0 up to 1, the same ones every time. */
+function numbers(seed = 1): () => number {
+  let at = seed
+  return () => {
+    at = (at * 1103515245 + 12345) % 2147483648
+    return at / 2147483648
+  }
+}
+
+describe('the chords a stroke keeps', () => {
+  it('are whole steps inside the reach, so many at the most, each lasting a whole number of passes', () => {
+    expect(cleanChords({ steps: [0, 2.4, -9, 9], every: 3.6 })).toEqual({ steps: [0, 2, -3, 3], every: 4 })
+    expect(cleanChords({ steps: [0, 1], every: 0 })).toEqual({ steps: [0, 1], every: 1 })
+    expect(cleanChords({ steps: [0, 1], every: 1000 })).toEqual({ steps: [0, 1], every: MAX_CHORD_PASSES })
+    // With nothing said of how long a chord lasts, it lasts a pass.
+    expect(cleanChords({ steps: [0, 1] })).toEqual({ steps: [0, 1], every: 1 })
+    expect(cleanChords({ steps: [0, 1], every: 'four' })).toEqual({ steps: [0, 1], every: 1 })
+    const many = Array.from({ length: 12 }, (_, n) => (n % 2 === 0 ? 0 : 1))
+    expect(cleanChords({ steps: many, every: 2 })?.steps).toHaveLength(MAX_STROKE_CHORDS)
+    expect(clampChordPasses(Number.NaN)).toBe(1)
+    expect(CHORD_PASS_CHOICES).toContain(DEFAULT_CHORD_PASSES)
+    expect(CHORD_STEP_RANGE).toEqual([-3, 3])
+  })
+
+  it('are one chord held where every turn is the same chord, and how long it lasts says nothing', () => {
+    expect(cleanChords({ steps: [2, 2, 2], every: 8 })).toEqual({ steps: [2], every: 1 })
+    expect(cleanChords({ steps: [2], every: 4 })).toEqual({ steps: [2], every: 1 })
+    // Its own chord said is kept: for a variant that is another chord than the one its seed drew.
+    expect(cleanChords({ steps: [0], every: 1 })).toEqual({ steps: [0], every: 1 })
+  })
+
+  it('are none for what is not a list of chords', () => {
+    for (const given of [undefined, null, 4, 'Am F', [], [0, 1], {}, { steps: [] }, { steps: 'x' }, { steps: [0, '1'] }, { steps: [0, Number.NaN] }, { every: 4 }]) {
+      expect(cleanChords(given), JSON.stringify(given)).toBeUndefined()
+    }
+  })
+
+  it('are written as plain steps and passes, and compared by them', () => {
+    const chords: StrokeChords = { steps: [0, 3, -2], every: 4 }
+    expect(strokeChordsToJson(chords)).toEqual({ steps: [0, 3, -2], every: 4 })
+    expect(strokeChordsToJson(chords).steps).not.toBe(chords.steps)
+    expect(cleanChords(JSON.parse(JSON.stringify(strokeChordsToJson(chords))))).toEqual(chords)
+    expect(sameChords(chords, { steps: [0, 3, -2], every: 4 })).toBe(true)
+    expect(sameChords(chords, { steps: [0, 3, -2], every: 2 })).toBe(false)
+    expect(sameChords(chords, { steps: [0, 3], every: 4 })).toBe(false)
+    expect(sameChords(chords, { steps: [0, 3, 2], every: 4 })).toBe(false)
+    expect(sameChords(undefined, undefined)).toBe(true)
+    expect(sameChords(chords, undefined)).toBe(false)
+  })
+})
+
+describe('a stroke given chords', () => {
+  it('keeps them, and is as it was laid when it is held on the chord it is on anyway', () => {
+    const plain = stroke()
+    const given = withChords(plain, { steps: [0, first], every: 4 })
+    expect(given.chords).toEqual({ steps: [0, first], every: 4 })
+    expect(given.id).toBe(plain.id)
+    expect(withChords(plain, { steps: [first], every: 9 }).chords).toEqual({ steps: [first], every: 1 })
+    // Its own chord, and no chords, are the stroke with no word of chords on it.
+    expect('chords' in withChords(given, { steps: [0], every: 1 })).toBe(false)
+    expect('chords' in withChords(given, undefined)).toBe(false)
+    expect('chords' in withChords(given, { steps: [], every: 1 })).toBe(false)
+    expect(chordsShown(plain)).toEqual({ steps: [0], every: 1 })
+    expect(chordsShown(given)).toBe(given.chords)
+  })
+
+  it('that plays a variant is on the chord its seed drew until a chord is said, its own included', () => {
+    // A variant whose seed moved it to another chord, and one it left where it was.
+    const amounts = { chords: 100 }
+    const seeds = Array.from({ length: 200 }, (_, n) => n + 1)
+    const movedSeed = seeds.find((seed) => {
+      const steps = variantChanges(variantSampleId(pad.sound, seed, amounts))?.chordSteps ?? 0
+      return steps !== 0 && Math.abs(steps) <= 3
+    })
+    const stillSeed = seeds.find((seed) => variantChanges(variantSampleId(pad.sound, seed, amounts))?.chordSteps === 0)
+    expect(movedSeed).toBeDefined()
+    expect(stillSeed).toBeDefined()
+    const moved = stroke({ variant: variantSampleId(pad.sound, movedSeed ?? 1, amounts) })
+    const drawn = variantChanges(moved.variant ?? 0)?.chordSteps ?? 0
+    expect(ownChordStep(moved)).toBe(drawn)
+    expect(chordsShown(moved)).toEqual({ steps: [drawn], every: 1 })
+    // Held on the chord the seed drew is nothing said.
+    expect('chords' in withChords(moved, { steps: [drawn], every: 1 })).toBe(false)
+    // Held on the sound's own chord is something said: the variant's notes on another chord than the seed's.
+    expect(withChords(moved, { steps: [0], every: 1 }).chords).toEqual({ steps: [0], every: 1 })
+    expect(ownChordStep(stroke({ variant: variantSampleId(pad.sound, stillSeed ?? 1, amounts) }))).toBe(0)
+    expect(ownChordStep(stroke())).toBe(0)
+  })
+})
+
+describe('the chord of a pass', () => {
+  const chords: StrokeChords = { steps: [0, first, second], every: 4 }
+
+  it('is read from the counted pass alone: each chord for so many passes, round and round', () => {
+    const turns = Array.from({ length: 26 }, (_, pass) => chordTurnOnPass(chords, pass))
+    expect(turns).toEqual([0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 0, 0])
+    expect(Array.from({ length: 5 }, (_, pass) => chordTurnOnPass({ steps: [0, 1], every: 1 }, pass))).toEqual([0, 1, 0, 1, 0])
+    // What is before the first pass, or part of one, is the pass it is in.
+    expect(chordTurnOnPass(chords, -3)).toBe(0)
+    expect(chordTurnOnPass(chords, 4.9)).toBe(1)
+    const given = stroke({ chords })
+    expect(chordStepOnPass(given, 5)).toBe(first)
+    expect(chordStepOnPass(given, 11)).toBe(second)
+    expect(chordStepOnPass(stroke(), 11)).toBe(0)
+  })
+
+  it('has audio of its own: the stroke’s sound, or its variant, on that chord', () => {
+    const plain = stroke()
+    expect(strokeAudioIds(plain)).toEqual([pad.id])
+    const given = stroke({ chords })
+    const ids = strokeAudioIds(given)
+    // Its own chord of the sound as listed is the sound; the others are the sound moved there.
+    expect(ids).toEqual([pad.id, variantOnChord(pad.id, undefined, first), variantOnChord(pad.id, undefined, second)])
+    expect(new Set(ids).size).toBe(3)
+    for (const id of ids.slice(1)) expect(variantSoundSampleId(id)).toBe(pad.id)
+    expect(strokeAudioId(given)).toBe(pad.id)
+    expect(strokeAudioOnPass(given, 0)).toBe(ids[0])
+    expect(strokeAudioOnPass(given, 6)).toBe(ids[1])
+    expect(strokeAudioOnPass(given, 9)).toBe(ids[2])
+    expect(strokeAudioOnPass(given, 12)).toBe(ids[0])
+    expect(strokeAudioOnPass(plain, 9)).toBe(pad.id)
+    // A stroke that varies plays its variant on each chord: the same seed and amounts, the chord said.
+    const variant = variantSampleId(pad.sound, 471, { pattern: 35, touch: 25 })
+    const varied = stroke({ variant, chords })
+    const variedIds = strokeAudioIds(varied)
+    expect(variedIds.map((id) => variantOf(id)?.chord)).toEqual([0, first, second])
+    for (const id of variedIds) expect(variantOf(id)).toMatchObject({ seed: 471, amounts: { pattern: 35, touch: 25 } })
+    expect(variedIds).not.toContain(variant)
+    expect(strokeAudioIds(stroke({ variant }))).toEqual([variant])
+    // Held on one chord it plays one audio, on every pass.
+    const held = stroke({ chords: { steps: [first], every: 1 } })
+    expect(strokeAudioIds(held)).toEqual([ids[1]])
+    expect(strokeAudioOnPass(held, 7)).toBe(ids[1])
+  })
+
+  it('is the sound itself for a stroke of anything but a factory sound, whatever it says of chords', () => {
+    const take = { ...stroke({ chords }), sampleId: 12 }
+    expect(strokeAudioIds(take)).toEqual([12])
+    expect(strokeAudioOnPass(take, 6)).toBe(12)
+  })
+
+  it('is shared between strokes that play the same chord of the same sound, and counted once', () => {
+    const a = stroke({ chords })
+    const b = stroke({ chords: { steps: [first, 0], every: 2 } })
+    const c = stroke({ chords: { steps: [third], every: 1 } })
+    expect(chordSoundsInUse([stroke()])).toEqual([])
+    expect(chordSoundsInUse([a]).sort()).toEqual([...strokeAudioIds(a)].sort())
+    expect(chordSoundsInUse([a, b])).toHaveLength(3)
+    expect(chordSoundsInUse([a, b, c, stroke()])).toHaveLength(4)
+  })
+})
+
+describe('the chords a sound can be put on', () => {
+  it('are the library’s moves for it and its own, lowest first, and none for what has no chord to move', () => {
+    const choices = chordChoices(pad.id)
+    expect(choices).toEqual([...moves, 0].sort((a, b) => a - b))
+    expect(choices).toContain(0)
+    expect(choices.length).toBeGreaterThan(2)
+    // A variant's own id is not a sound to ask of, nor a take's.
+    expect(chordChoices(12)).toEqual([])
+    expect(chordChoices(pad.id + 20_000)).toEqual([])
+    expect(chordsRefusal(stroke())).toBeNull()
+    expect(chordsRefusal({ sampleId: 12, name: 'Take 1' })).toBe('"Take 1" is audio: only factory sounds have chords to change.')
+    expect(chordsRefusal({ sampleId: pad.id + 20_000, name: 'Far pad' })).toBe('"Far pad" is still arriving: its chords can be changed once it is here.')
+    const borrowed = FACTORY_SAMPLES.find((each) => soundDegree(each.sound) === null)
+    if (borrowed) {
+      expect(chordChoices(borrowed.id)).toEqual([])
+      expect(chordsRefusal({ sampleId: borrowed.id, name: borrowed.name })).toBe(`"${borrowed.name}" is made of another sound's audio and has no chord to move.`)
+    }
+  })
+
+  it('are named in the key the piece plays the sound in, by the note the sound is written on', () => {
+    const degree = soundDegree(pad.sound) ?? 0
+    expect(chordNameOf(pad.id, 0, 0)).toBe(chordName(keyChord({ root: 0, mode: 'major' }, degree)))
+    expect(chordNameOf(pad.id, first, 0)).toBe(chordName(keyChord({ root: 0, mode: 'major' }, degree + first)))
+    // Moved two semitones up, and seven down: every chord moves with the key.
+    expect(chordNameOf(pad.id, first, 2)).toBe(chordName(keyChord({ root: 2, mode: 'major' }, degree + first)))
+    expect(chordNameOf(pad.id, first, -7)).toBe(chordName(keyChord({ root: 5, mode: 'major' }, degree + first)))
+    expect(chordNameOf(pad.id, 0, 0)).not.toBe(chordNameOf(pad.id, first, 0))
+    expect(chordNameOf(12, 0, 0)).toBeNull()
+    expect(chordStepWords(0)).toBe('its own chord')
+    expect(chordStepWords(3)).toBe('a fourth up')
+    expect(chordStepWords(-2)).toBe('a third down')
+    expect(chordStepWords(40)).toBe('a fourth up')
+  })
+
+  it('are said in a line that passes', () => {
+    const name = (step: number) => chordNameOf(pad.id, step, 0)
+    expect(chordsLine(stroke(), 0)).toBe('its own chord')
+    expect(chordsLine(stroke({ chords: { steps: [first], every: 1 } }), 0)).toBe(`held on ${name(first)}`)
+    expect(chordsLine(stroke({ chords: { steps: [0, first], every: 4 } }), 0)).toBe(`${name(0)}, ${name(first)}, changing every 4 passes`)
+    expect(chordsLine(stroke({ chords: { steps: [0, first], every: 1 } }), 0)).toBe(`${name(0)}, ${name(first)}, changing every pass`)
+  })
+})
+
+describe('chords nobody chose', () => {
+  it('start on the sound’s own chord, never stay on a chord, and come round to the start by another one', () => {
+    const choices = chordChoices(pad.id)
+    for (let seed = 1; seed <= 60; seed += 1) {
+      const drawn = randomChords(pad.id, numbers(seed))
+      expect(drawn?.every).toBe(DEFAULT_CHORD_PASSES)
+      const steps = drawn?.steps ?? []
+      expect(steps).toHaveLength(4)
+      expect(steps[0]).toBe(0)
+      for (const [index, step] of steps.entries()) {
+        expect(choices).toContain(step)
+        expect(step).not.toBe(steps[(index + 1) % steps.length])
+      }
+    }
+  })
+
+  it('are the same for the same numbers and others for others, as long and as slow as asked', () => {
+    expect(randomChords(pad.id, numbers(7))).toEqual(randomChords(pad.id, numbers(7)))
+    const patterns = new Set(Array.from({ length: 40 }, (_, seed) => JSON.stringify(randomChords(pad.id, numbers(seed + 1))?.steps)))
+    expect(patterns.size).toBeGreaterThan(3)
+    expect(randomChords(pad.id, numbers(3), 6, 2)).toMatchObject({ every: 2 })
+    expect(randomChords(pad.id, numbers(3), 6, 2)?.steps).toHaveLength(6)
+    expect(randomChords(pad.id, numbers(3), 40)?.steps).toHaveLength(MAX_STROKE_CHORDS)
+    expect(randomChords(pad.id, numbers(3), 1)?.steps).toHaveLength(2)
+    // A number at the very top of the range is still one of the choices.
+    expect(randomChords(pad.id, () => 1)?.steps).toHaveLength(4)
+  })
+
+  it('are none for a sound with no chord to move', () => {
+    expect(randomChords(12, numbers())).toBeUndefined()
+    expect(randomChords(pad.id + 20_000, numbers())).toBeUndefined()
+  })
+})
+
+describe('chords asked for strokes of a piece', () => {
+  it('are given to each stroke that can take them, as it then is', () => {
+    const a = stroke()
+    const b = stroke({ chords: { steps: [0, first], every: 2 } })
+    const { given, refused } = strokesGivenChords(
+      [a, b],
+      [
+        { id: a.id, chords: { steps: [0, first, 0, second], every: 4 } },
+        { id: b.id, chords: undefined },
+        { id: 'nobody', chords: { steps: [0, first], every: 1 } },
+      ],
+      0,
+    )
+    expect(refused).toEqual([])
+    expect(given.map((each) => each.id)).toEqual([a.id, b.id])
+    expect(given[0].chords).toEqual({ steps: [0, first, 0, second], every: 4 })
+    expect('chords' in given[1]).toBe(false)
+  })
+
+  it('are refused for a sound with no chord to move and for a chord the sound cannot take, with why', () => {
+    const take = { ...stroke(), sampleId: 12, name: 'Take 1' }
+    const a = stroke()
+    const asked = [
+      { id: take.id, chords: { steps: [0, 1], every: 4 } },
+      { id: a.id, chords: { steps: [0, first], every: 4 } },
+    ]
+    const { given, refused } = strokesGivenChords([take, a], asked, 0)
+    expect(given.map((each) => each.id)).toEqual([a.id])
+    expect(refused).toEqual([{ strokeId: take.id, name: 'Take 1', why: chordsRefusal(take) }])
+    // Chords taken off a take are nothing to refuse.
+    expect(strokesGivenChords([take], [{ id: take.id, chords: undefined }], 0).refused).toEqual([])
+    if (out !== undefined) {
+      const far = strokesGivenChords([a], [{ id: a.id, chords: { steps: [0, out], every: 4 } }], 0)
+      expect(far.given).toEqual([])
+      expect(far.refused[0].why).toContain(`cannot be put ${chordStepWords(out)} (${out})`)
+      expect(far.refused[0].why).toContain(`0 (${chordNameOf(pad.id, 0, 0)})`)
+    }
+  })
+
+  it('stop at as many chords of sounds as a piece may hold, the ones asked first given first', () => {
+    // Strokes of other sounds, each wanting two chords of sounds of its own.
+    const wide = FACTORY_SAMPLES.filter((each) => chordMoves(each.sound).length >= 2).slice(0, MAX_CHORD_SOUNDS / 2 + 1)
+    expect(wide.length).toBe(MAX_CHORD_SOUNDS / 2 + 1)
+    const all = wide.map((sample) => stroke({}, sample))
+    const asked = all.map((each, index) => {
+      const [one, two] = chordMoves(wide[index].sound)
+      return { id: each.id, chords: { steps: [one, two], every: 4 } }
+    })
+    const { given, refused } = strokesGivenChords(all, asked, 0)
+    expect(given).toHaveLength(MAX_CHORD_SOUNDS / 2)
+    expect(chordSoundsInUse(given)).toHaveLength(MAX_CHORD_SOUNDS)
+    expect(refused).toEqual([{ strokeId: all[all.length - 1].id, name: all[all.length - 1].name, why: expect.stringContaining(`as many chords of sounds as it may (${MAX_CHORD_SOUNDS})`) }])
+    // A piece that is full still lets a stroke change to chords it holds no more audio for, and take chords off.
+    const full = given
+    const last = full[full.length - 1]
+    const fewer = strokesGivenChords(full, [{ id: last.id, chords: { steps: [last.chords?.steps[0] ?? 0], every: 1 } }], 0)
+    expect(fewer.refused).toEqual([])
+    expect(strokesGivenChords(full, [{ id: last.id, chords: undefined }], 0).refused).toEqual([])
+  })
+})

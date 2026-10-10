@@ -218,7 +218,10 @@ function KnobLfoMenu({
               title: 'Remove LFO',
               text: 'Takes the LFO off this knob. The knob stays where it is set, and undo brings the LFO back.',
             }}
-            onPick={() => applyStep(live, removeKnobLfoOp(score, id, spot.param), 'Remove LFO')}
+            onPick={() => {
+              const at = live.arbiter.deviceIdFor(spot.device)
+              if (at !== undefined) applyStep(live, removeKnobLfoOp(live.arbiter.score, at, spot.param), 'Remove LFO')
+            }}
             testId="knob-menu-remove-lfo"
           />
         </>
@@ -230,7 +233,10 @@ function KnobLfoMenu({
             text: `Puts an LFO on this knob: it swings the value around where the knob is set, by itself, and is saved with the piece. It starts as ${describeKnobLfo(KNOB_LFO_DEFAULT).toLowerCase()} and its settings open at once.`,
           }}
           onPick={() => {
-            applyStep(live, setKnobLfoOp(score, id, spot.param), 'Add LFO')
+            // The piece as it is at the press, not as the menu was drawn: an agent may have taken the effect out meanwhile.
+            const at = live.arbiter.deviceIdFor(spot.device)
+            if (at === undefined) return
+            applyStep(live, setKnobLfoOp(live.arbiter.score, at, spot.param), 'Add LFO')
             onSettings()
           }}
           testId="knob-menu-add-lfo"

@@ -157,6 +157,24 @@ describe('The right-click menu of a knob', () => {
     expect(screen.queryByTestId('knob-lfo-panel')).toBeNull()
   })
 
+  it('holds its row once the effect has left the piece while the menu is open, and writes nothing', async () => {
+    const { live, id } = await build()
+    render(<Chain live={live} />)
+    rightClick(knob(0, 'feedback'))
+    // Something else takes the effect out: an agent, or an undo from the keyboard.
+    await act(async () => {
+      live.arbiter.apply({ type: 'device.remove', id }, { label: 'Remove effect' })
+      await live.whenRendered()
+    })
+    const row = screen.getByTestId('knob-menu-add-lfo') as HTMLButtonElement
+    expect(row.disabled).toBe(true)
+    expect(infoOf(row)?.text).toMatch(/not kept with the piece/)
+    fireEvent.click(row)
+    expect(live.arbiter.score.modulators).toEqual([])
+    expect(live.arbiter.score.routes).toEqual([])
+    expect(screen.queryByTestId('knob-lfo-panel')).toBeNull()
+  })
+
   it('names the LFO of a knob that has one, and opens its settings or takes it off', async () => {
     const { live, id } = await build()
     render(<Chain live={live} />)

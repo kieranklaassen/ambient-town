@@ -21,6 +21,8 @@
 //               the stroke has aged away)
 //   gone        it aged away (`stroke-age.ts`): off the field and silent,
 //               but still in the document until the next edit takes it out
+//   chords      the chords it takes in turn and how many passes each lasts
+//               (`stroke-chords.ts`); the clip's `turns` name their audio
 //
 // The key of the scale bar and the chord loop are in the document too, as
 // entries of its own `meta`, so a chord swapped is saved and undone like a
@@ -85,6 +87,7 @@ import {
   emptyPerformSet,
   normalisePerformSet,
   sameJson,
+  sameTurns,
   serializeScore,
   type ApplyOptions,
   type Author,
@@ -128,7 +131,7 @@ import {
 } from '@/audio/arrangement-score'
 import { chordsFromJson, chordsToJson, type ChordSetup } from '@/audio/chords'
 import type { MadeInstrumentRef } from '@/audio/made-instruments'
-import { variantOf, variantSoundSampleId, variantUrl } from '@/audio/factory-sounds'
+import { isFactorySampleId, variantOf, variantSoundSampleId, variantUrl, variantWithoutChord } from '@/audio/factory-sounds'
 import { withCurrentIds } from '@/audio/device-ids'
 import {
   LIVE_CONTROLS,
@@ -180,6 +183,7 @@ import { DEFAULT_DEPTH_AMOUNT, clampDepthAmount } from './paint-depth'
 import { channelChoice, mergeOps, splitOps, type KeptChain } from './channel-merge'
 import { automationBreakpoints, regionToClip } from './regions-to-clips'
 import { withVariantsHeld, withVariantsSaved } from './saved-variants'
+import { cleanChords, sameChords, strokeAudioIds, strokeChordsToJson } from './stroke-chords'
 import { DEFAULT_AGE_ROWS, ageStrokesBy, clampAgeRows, type AgeRows } from './stroke-age'
 import {
   applySourceDuration,
@@ -195,6 +199,7 @@ import {
   clampStrokeGainDb,
   type AutomationPoint,
   type SampleRegion,
+  type StrokeChords,
 } from './timeline-model'
 
 // Strokes out of the document ---------------------------------------------------
@@ -216,6 +221,8 @@ interface Paint {
   muted: boolean
   /** It aged away: not on the field any more. */
   gone: boolean
+  /** The chords it takes in turn (`stroke-chords.ts`), where it says any. */
+  chords: StrokeChords | undefined
 }
 
 /**
@@ -261,6 +268,7 @@ function paintOf(clip: Clip): Paint {
     offsetSec: typeof paint.off === 'number' ? Math.max(0, paint.off) : null,
     muted: paint.mute === true,
     gone: paint.gone === true,
+    chords: cleanChords(paint.chords),
   }
 }
 
@@ -323,14 +331,23 @@ function strokeOf(
     automation: paint.automation,
     fixedLength: paint.fixedLength,
     ...variantOfClip(clip, sampleId),
+    // Only a factory sound has chords to take: what a clip of anything else says of them is not read.
+    ...(paint.chords && isFactorySampleId(sampleId) ? { chords: paint.chords } : {}),
   }
 }
 
-/** The variant a clip plays: its source, where that is a variant of its sound and not the sound's own. */
+/**
+ * The variant a clip varies by: its source, where that is a variant of its
+ * sound and not the sound's own. A clip with chords names the audio of its
+ * first chord, which is that variant put on the chord: the variant is the one
+ * under it, or none where the sound as listed was put there.
+ */
 function variantOfClip(clip: Clip, sampleId: number): Pick<SampleRegion, 'variant'> {
   if (clip.sourceId === sampleSourceId(sampleId)) return {}
-  const variant = Number(clip.sourceId)
-  return variantSoundSampleId(variant) === sampleId ? { variant } : {}
+  const named = Number(clip.sourceId)
+  if (variantSoundSampleId(named) !== sampleId) return {}
+  const variant = variantWithoutChord(named)
+  return variant == null ? {} : { variant }
 }
 
 // A stroke is rebuilt only when its clip or its sound changed, so React keeps
@@ -549,6 +566,8 @@ function paintMeta(stroke: SampleRegion, z: number): JsonObject {
   if (stroke.reversed) paint.off = stroke.offsetSec
   if (stroke.sourceDurationSec == null) paint.pending = true
   if (stroke.muted) paint.mute = true
+  // The chords are the stroke's own word; the clip's turns only say them again for the engine.
+  if (stroke.chords) paint.chords = strokeChordsToJson(stroke.chords)
   return paint
 }
 
@@ -578,6 +597,8 @@ function clipPatch(current: Clip, wanted: Clip): ClipPatch | null {
   }
   // Another variant of its sound, or the sound as it is listed.
   if (current.sourceId !== wanted.sourceId) patch.sourceId = wanted.sourceId
+  // The chords it takes in turn, or none any more.
+  if (!sameTurns(current.turns, wanted.turns)) patch.turns = wanted.turns ?? null
   // A stroke's place: a part of it the stroke no longer has is taken off the clip.
   for (const field of CLIP_PLACEMENT_KEYS) {
     if (current[field] !== wanted[field]) patch[field] = wanted[field] ?? null
@@ -1044,6 +1065,7 @@ function sameStroke(a: SampleRegion, b: SampleRegion): boolean {
   return (
     a.sampleId === b.sampleId &&
     a.variant === b.variant &&
+    sameChords(a.chords, b.chords) &&
     a.startSec === b.startSec &&
     a.durationSec === b.durationSec &&
     a.offsetSec === b.offsetSec &&
@@ -2378,21 +2400,24 @@ export class Arrangement {
     const ops: Operation[] = []
     const seen = new Set<number>()
     for (const stroke of next) {
-      const variant = stroke.variant === undefined ? null : variantOf(stroke.variant)
-      if (stroke.variant === undefined || !variant || seen.has(stroke.variant)) continue
-      seen.add(stroke.variant)
-      const score = this.document.score
-      if (sourceOf(score, stroke.variant)) continue
-      const durationSec = stroke.sourceDurationSec ?? sourceOf(score, stroke.sampleId)?.durationSec
-      ops.push({
-        type: 'source.add',
-        source: {
-          id: sampleSourceId(stroke.variant),
-          url: variantUrl(stroke.url, variant),
-          ...(durationSec != null ? { durationSec } : {}),
-          meta: { of: stroke.sampleId },
-        },
-      })
+      // Every audio the stroke plays that is not its sound's own: its variant, and each of its chords.
+      for (const id of strokeAudioIds(stroke)) {
+        const variant = id === stroke.sampleId ? null : variantOf(id)
+        if (!variant || seen.has(id)) continue
+        seen.add(id)
+        const score = this.document.score
+        if (sourceOf(score, id)) continue
+        const durationSec = stroke.sourceDurationSec ?? sourceOf(score, stroke.sampleId)?.durationSec
+        ops.push({
+          type: 'source.add',
+          source: {
+            id: sampleSourceId(id),
+            url: variantUrl(stroke.url, variant),
+            ...(durationSec != null ? { durationSec } : {}),
+            meta: { of: stroke.sampleId },
+          },
+        })
+      }
     }
     if (ops.length > 0) this.amend(ops, 'Add variant')
   }

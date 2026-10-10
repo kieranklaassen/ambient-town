@@ -12,7 +12,7 @@ import { useTwoPresses } from '../use-two-presses'
 import type { KeptExport } from './server'
 import { KEEP_SIGNED_OUT, type KeepingFile, type KeptExports } from './use-kept-exports'
 
-const HEADING = 'flex h-5 items-center justify-between gap-2 border-b border-al-border px-1.5 text-al-dim'
+const HEADING = 'al-heading flex h-5 items-center justify-between gap-2 border-b border-al-border px-1.5 text-al-dim'
 const HEADING_LINE = 'min-w-0 truncate font-mono text-[10px]'
 
 /** What the line of one file says. */

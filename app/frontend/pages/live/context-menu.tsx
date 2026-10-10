@@ -1,21 +1,30 @@
-// A STAND-IN for the shell "Chords on loops" brings (ambient-live #367): the
-// same file name, the same parts and props, so that this file is dropped for
-// that one when it is on main and nothing that uses it changes.
+// A menu that opens where the pointer asked for it: the right-click menu of
+// the app. There is one shell for all of them, so every menu opens, closes
+// and takes the keyboard the same way; what a menu holds is its owner's.
 //
-// The app's one right-click menu: a shell that knows nothing of what it is
-// opened on. Whatever has entries of its own renders a `ContextMenu` with
-// its rows where its own thing is right-clicked; nothing is registered
-// anywhere, and only one is open at a time, since opening one is a press
-// outside the other.
+// To give a thing a menu, render `ContextMenu` with where it was asked for
+// (`at`, from the `contextmenu` event's clientX and clientY) and fill it with
+// the parts below:
 //
-// It portals into the themed shell (a plate cuts off what leaves it), keeps
-// itself whole inside the window, takes the keys while it is open (the
-// arrows, Home, End, Escape) and gives the focus back to what had it. A
-// press outside, Escape, another right-click, a resize or the window losing
-// the focus shuts it.
+//   MenuItem     a row that does one thing and shuts the menu: its name on
+//                the left, its key on the right
+//   MenuSection  a headed group of rows, for a part of the menu that is
+//                about one thing
+//   MenuCells    a row of small cells side by side: a choice of a few, or
+//                steps that are set one after another. A cell leaves the
+//                menu open unless it says `shuts`
+//   MenuCell     one cell of such a row
+//   MenuNote     a line of text: why something is held, what a row means
 //
-// Rows are the module's 20 px, in the pickers' own look, with no icons and a
-// hairline between groups.
+// Every row and cell is a control like any other: it carries its own Info
+// text (`info`), and an action that has a key shows it from the keymap
+// (`keys`, a `shortcutLabel`). The menu is rendered into the themed shell,
+// since what it hangs over may clip it, and is kept whole inside the window.
+// A press outside it, Escape, another right-click, a resize or the window
+// losing the focus shuts it. Arrow keys walk its controls, Home and End go
+// to its ends. While the menu has the keyboard the page's own keys wait:
+// Space, Delete or a letter does nothing to what is behind it. Undo and redo
+// alone go on to the page.
 
 import {
   createContext,
@@ -24,216 +33,291 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type KeyboardEvent as ReactKeyboardEvent,
+  type KeyboardEvent,
   type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
 
 import { infoProps } from '@kieranklaassen/live-mix/react'
 
-import { cursorStep } from './picker'
+/** Where a menu was asked for: the pointer's place in the window, in px. */
+export interface MenuAt {
+  x: number
+  y: number
+}
 
-const MENU_WIDTH = 240
+/** A menu's width in px: a whole number of 20px cells. */
+export const MENU_WIDTH = 240
+/** How near the window's edge a menu may come, in px. */
+const MENU_EDGE = 4
 
-/** What a row or a cell says in the info view. */
+/** What a control says in the info view: its title and its text. */
 export interface MenuInfo {
   title: string
   text: string
 }
 
-const MenuClose = createContext<() => void>(() => {})
+const CloseContext = createContext<() => void>(() => {})
 
-/** The rows the arrows step through: what can be pressed, in order. */
-function stopsOf(menu: HTMLElement): HTMLElement[] {
-  return [...menu.querySelectorAll<HTMLElement>('button[data-menu-row]:not(:disabled)')]
+/**
+ * Where the menu's top left corner goes so that all of it is inside a window
+ * `width` by `height`: at the pointer, moved left and up by what would hang
+ * out, and never past the top left.
+ */
+export function menuPlace(at: MenuAt, size: { width: number; height: number }, window: { width: number; height: number }): { left: number; top: number } {
+  const left = Math.max(MENU_EDGE, Math.min(at.x, window.width - size.width - MENU_EDGE))
+  const top = Math.max(MENU_EDGE, Math.min(at.y, window.height - size.height - MENU_EDGE))
+  return { left, top }
 }
 
-export interface ContextMenuProps {
-  /** Where the pointer was: the menu's corner, moved in where it would leave the window. */
-  at: { x: number; y: number }
-  /** What the menu is of, for a reader that cannot see where it opened. */
+interface ContextMenuProps {
+  at: MenuAt
+  /** What it is a menu of, for a screen reader and for tests: "Stroke Warm pad". */
   label: string
   onClose: () => void
   children: ReactNode
   testId?: string
 }
 
-export default function ContextMenu({ at, label, onClose, children, testId = 'context-menu' }: ContextMenuProps) {
-  const menuRef = useRef<HTMLDivElement | null>(null)
-  const [host] = useState<HTMLElement>(
-    () => document.querySelector<HTMLElement>('[data-lm-theme]') ?? document.body,
-  )
-  const [place, setPlace] = useState<{ left: number; top: number } | null>(null)
-  const close = useRef(onClose)
-  close.current = onClose
+const CONTROLS = 'button:not(:disabled)'
 
-  // Its own size is only known once it is drawn: it is placed before it is seen.
+export default function ContextMenu({ at, label, onClose, children, testId = 'context-menu' }: ContextMenuProps) {
+  const menuRef = useRef<HTMLDivElement>(null)
+  const [host, setHost] = useState<HTMLElement | null>(null)
+  const [place, setPlace] = useState<{ left: number; top: number } | null>(null)
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
+
+  useLayoutEffect(() => {
+    setHost(document.querySelector<HTMLElement>('[data-lm-theme]') ?? document.body)
+  }, [])
+
+  // Measured once it is in the page, and again when what it holds changes its height.
   useLayoutEffect(() => {
     const menu = menuRef.current
     if (!menu) return
-    const { width, height } = menu.getBoundingClientRect()
-    const room = {
-      width: document.documentElement.clientWidth || width,
-      height: document.documentElement.clientHeight || height,
+    const fit = () => {
+      const box = menu.getBoundingClientRect()
+      const next = menuPlace(at, { width: box.width, height: box.height }, { width: document.documentElement.clientWidth, height: document.documentElement.clientHeight })
+      setPlace((was) => (was && was.left === next.left && was.top === next.top ? was : next))
     }
-    setPlace({
-      left: Math.round(Math.max(0, Math.min(at.x, room.width - width))),
-      top: Math.round(Math.max(0, Math.min(at.y, room.height - height))),
-    })
-  }, [at.x, at.y])
+    fit()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(fit)
+    observer.observe(menu)
+    return () => observer.disconnect()
+  }, [at, host])
 
-  // The keys are the menu's while it is open, and go back to what had them.
+  // The keyboard is the menu's while it is open, and goes back to where it was. It is taken once the menu has its
+  // place: until then the menu is hidden, and a browser gives the focus to nothing it does not draw.
+  // It is asked for again a frame later: a right-click on a thing that takes the focus itself (a button, a knob) can
+  // leave it there after the menu is drawn. What had it last is what gets it back.
+  const placed = place !== null
   useEffect(() => {
-    const menu = menuRef.current
-    if (!menu) return
-    let cameFrom: HTMLElement | null = null
+    if (!placed) return
+    let before: HTMLElement | null = null
     const take = () => {
-      const active = document.activeElement
-      if (menu.contains(active)) return
-      if (active instanceof HTMLElement && active !== document.body) cameFrom = active
-      ;(stopsOf(menu)[0] ?? menu).focus()
+      const menu = menuRef.current
+      const has = document.activeElement
+      if (!menu || menu.contains(has)) return
+      if (has instanceof HTMLElement) before = has
+      menu.focus({ preventScroll: true })
     }
     take()
-    // The press that opened it may still hand the focus to what was pressed (a knob takes it on a
-    // right-click, after the menu is drawn): the menu takes it from there, and gives it back to that.
-    const frame = requestAnimationFrame(take)
+    const frame = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(take) : null
     return () => {
-      cancelAnimationFrame(frame)
-      const active = document.activeElement
-      // A press elsewhere keeps the focus it took.
-      if (active && active !== document.body && !menu.contains(active)) return
-      if (cameFrom?.isConnected) cameFrom.focus()
+      if (frame !== null) cancelAnimationFrame(frame)
+      if (before && before.isConnected) before.focus({ preventScroll: true })
     }
-  }, [])
+  }, [placed])
 
   useEffect(() => {
-    const shut = () => close.current()
-    const outside = (event: Event) => {
-      if (menuRef.current?.contains(event.target as Node | null)) return
-      shut()
-    }
-    // Escape shuts it wherever the keys are: nothing under an open menu takes it for its own.
-    const escape = (event: KeyboardEvent) => {
+    const shut = () => closeRef.current()
+    // Escape shuts it wherever the keyboard is, and is nobody else's while it is open.
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Escape') return
       event.preventDefault()
       event.stopPropagation()
       shut()
     }
-    document.addEventListener('pointerdown', outside, true)
-    document.addEventListener('contextmenu', outside, true)
-    document.addEventListener('keydown', escape, true)
+    const onPointerDown = (event: PointerEvent) => {
+      if (menuRef.current?.contains(event.target as Node | null)) return
+      shut()
+    }
+    // Another right-click is another menu, or the browser's own: this one goes either way.
+    const onContextMenu = (event: MouseEvent) => {
+      if (menuRef.current?.contains(event.target as Node | null)) {
+        event.preventDefault()
+        return
+      }
+      shut()
+    }
+    document.addEventListener('keydown', onKeyDown, true)
+    document.addEventListener('pointerdown', onPointerDown, true)
+    document.addEventListener('contextmenu', onContextMenu, true)
     window.addEventListener('resize', shut)
     window.addEventListener('blur', shut)
     return () => {
-      document.removeEventListener('pointerdown', outside, true)
-      document.removeEventListener('contextmenu', outside, true)
-      document.removeEventListener('keydown', escape, true)
+      document.removeEventListener('keydown', onKeyDown, true)
+      document.removeEventListener('pointerdown', onPointerDown, true)
+      document.removeEventListener('contextmenu', onContextMenu, true)
       window.removeEventListener('resize', shut)
       window.removeEventListener('blur', shut)
     }
   }, [])
 
-  function handleKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
-    // The page's own keys (space, delete, the note keys) are not for a menu that is open.
-    event.stopPropagation()
-    const menu = menuRef.current
-    if (!menu) return
-    const stops = stopsOf(menu)
-    const at = stops.indexOf(document.activeElement as HTMLElement)
-    switch (event.key) {
-      case 'ArrowDown':
-      case 'ArrowUp':
-        event.preventDefault()
-        stops[cursorStep(at, event.key === 'ArrowDown' ? 1 : -1, stops.length)]?.focus()
-        return
-      case 'Home':
-      case 'End':
-        event.preventDefault()
-        stops[event.key === 'Home' ? 0 : stops.length - 1]?.focus()
-        return
-      case 'Tab':
-        // Tab does not leave an open menu.
-        event.preventDefault()
-        if (stops.length > 0) stops[(at + (event.shiftKey ? -1 : 1) + stops.length) % stops.length].focus()
-        return
+  function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const step = event.key === 'ArrowDown' || event.key === 'ArrowRight' ? 1 : event.key === 'ArrowUp' || event.key === 'ArrowLeft' ? -1 : 0
+    const end = event.key === 'Home' ? 'first' : event.key === 'End' ? 'last' : null
+    if (step === 0 && end === null) {
+      // A key pressed in the menu is the menu's: the page's shortcuts do not hear it, so Space presses the control
+      // it is on and plays nothing. Only undo and redo go on to the page.
+      const history = (event.metaKey || event.ctrlKey) && !event.altKey && ['z', 'y'].includes(event.key.toLowerCase())
+      if (!history) event.stopPropagation()
+      return
     }
+    const controls = [...(menuRef.current?.querySelectorAll<HTMLElement>(CONTROLS) ?? [])]
+    if (controls.length === 0) return
+    event.preventDefault()
+    event.stopPropagation()
+    const now = controls.indexOf(document.activeElement as HTMLElement)
+    const next = end === 'first' ? 0 : end === 'last' ? controls.length - 1 : now < 0 ? (step > 0 ? 0 : controls.length - 1) : (now + step + controls.length) % controls.length
+    controls[next].focus()
   }
 
+  // A press can hold the control it was on (a cell that takes something off has nothing left to take off), and a
+  // held control has no keyboard: the menu takes it back, so Escape and the arrows still go somewhere.
+  function keepKeyboard() {
+    setTimeout(() => {
+      const menu = menuRef.current
+      if (!menu) return
+      const at = document.activeElement
+      const lost = !(at instanceof HTMLElement) || !menu.contains(at) || (at instanceof HTMLButtonElement && at.disabled)
+      if (lost) menu.focus({ preventScroll: true })
+    }, 0)
+  }
+
+  if (!host) return null
   return createPortal(
-    <MenuClose.Provider value={onClose}>
+    <CloseContext.Provider value={onClose}>
       <div
         ref={menuRef}
         role="menu"
         aria-label={label}
         tabIndex={-1}
-        className="al-pick al-menu"
-        style={{
-          left: place?.left ?? at.x,
-          top: place?.top ?? at.y,
-          width: MENU_WIDTH,
-          visibility: place ? undefined : 'hidden',
-        }}
+        className="fixed z-40 bg-al-panel text-[11px] text-al-text outline outline-al-rule focus:outline-al-rule"
+        style={{ left: place?.left ?? at.x, top: place?.top ?? at.y, width: MENU_WIDTH, maxWidth: '100vw', visibility: place ? 'visible' : 'hidden' }}
         onKeyDown={handleKeyDown}
-        onKeyUp={(event) => event.stopPropagation()}
-        // A right-click on the menu itself is not one on what lies under it.
-        onContextMenu={(event) => event.preventDefault()}
+        onClick={keepKeyboard}
         data-testid={testId}
       >
         {children}
       </div>
-    </MenuClose.Provider>,
+    </CloseContext.Provider>,
     host,
   )
 }
 
-export interface MenuItemProps {
+interface MenuItemProps {
   label: string
-  /** The keys that do the same, as `shortcutLabel(action)` gives them. */
+  /** The action's key, as the keymap says it (`shortcutLabel`); left out for one that has none. */
   keys?: string
-  /** Why the row cannot be pressed now; it is drawn dim and says so in the info view. */
+  /** Why it cannot be pressed now; left out, it can. */
   held?: string
   info: MenuInfo
   onPick: () => void
   testId?: string
 }
 
-/** A row that acts and shuts the menu. */
+/** A row that does one thing and shuts the menu. */
 export function MenuItem({ label, keys, held, info, onPick, testId }: MenuItemProps) {
-  const close = useContext(MenuClose)
+  const close = useContext(CloseContext)
   return (
     <button
       type="button"
       role="menuitem"
-      data-menu-row=""
-      className="al-pick__row al-channel-panel__row"
       disabled={held !== undefined}
+      title={held}
       onClick={() => {
         close()
         onPick()
       }}
+      className="al-cell group flex h-5 w-full justify-between gap-2 border-b px-1.5 text-left"
       data-testid={testId}
-      {...infoProps(info.title, held ? `${info.text}\n${held}` : info.text)}
+      {...infoProps(info.title, held ?? info.text)}
     >
-      <span className="min-w-0 flex-1 truncate">{label}</span>
-      {keys ? <span className="shrink-0 text-al-dim">{keys}</span> : null}
+      <span className="min-w-0 truncate">{label}</span>
+      {/* Dim, so it does not read as a second name; on the row the pointer or the keyboard is on, the dim ink is too near its ground. */}
+      {keys && <span className="shrink-0 font-mono text-[9px] text-al-dim group-hover:text-al-muted group-focus-visible:text-al-muted">{keys}</span>}
     </button>
   )
 }
 
-/** A group of rows under a title, with a hairline above it. */
-export function MenuSection({ title, aside, children }: { title: string; aside?: string; children: ReactNode }) {
+/** A headed group of rows: a part of the menu that is about one thing. `aside` is said at the right of the heading. */
+export function MenuSection({ title, aside, children, testId }: { title: string; aside?: string; children: ReactNode; testId?: string }) {
   return (
-    <div role="group" aria-label={title} className="al-menu__section">
-      <div className="al-channel-panel__head">
-        <span className="min-w-0 flex-1 truncate">{title}</span>
-        {aside ? <span className="shrink-0 text-al-dim">{aside}</span> : null}
-      </div>
+    <div role="group" aria-label={title} data-testid={testId}>
+      <p className="flex h-5 items-center justify-between gap-2 border-b border-al-border px-1.5 text-[9px] uppercase tracking-wide text-al-dim">
+        <span>{title}</span>
+        {aside && <span className="min-w-0 truncate font-mono normal-case tracking-normal" data-testid={testId ? `${testId}-aside` : undefined}>{aside}</span>}
+      </p>
       {children}
     </div>
   )
 }
 
-/** A line of words: what the menu is about, or why it has nothing to offer. */
-export function MenuNote({ children }: { children: ReactNode }) {
-  return <p className="al-channel-panel__note al-menu__note">{children}</p>
+/** A row of cells side by side, under a word that says what they set. */
+export function MenuCells({ label, children, testId }: { label?: string; children: ReactNode; testId?: string }) {
+  return (
+    <div className="al-bar flex min-h-5 flex-wrap items-stretch border-b border-al-border" data-testid={testId}>
+      {label && <span className="flex h-5 w-[60px] shrink-0 items-center px-1.5 text-[10px] text-al-muted">{label}</span>}
+      {children}
+    </div>
+  )
+}
+
+interface MenuCellProps {
+  label: string
+  /** It is the one that is chosen, or the step that is being set: said for a cell that is a choice, left out for one that does a thing. */
+  on?: boolean
+  held?: string
+  /** A press shuts the menu; left out, the menu stays open for the next press. */
+  shuts?: boolean
+  info: MenuInfo
+  onPick: () => void
+  /** How wide, as a Tailwind width; left out, it takes an equal share of the row. */
+  width?: string
+  testId?: string
+}
+
+/** One cell of a row of cells. */
+export function MenuCell({ label, on, held, shuts = false, info, onPick, width, testId }: MenuCellProps) {
+  const close = useContext(CloseContext)
+  return (
+    <button
+      type="button"
+      role={on === undefined ? 'menuitem' : 'menuitemradio'}
+      aria-checked={on}
+      disabled={held !== undefined}
+      title={held}
+      onClick={() => {
+        if (shuts) close()
+        onPick()
+      }}
+      className={`al-cell h-5 ${width ?? 'min-w-0 flex-1'} ${on ? 'al-cell--on' : ''}`}
+      data-testid={testId}
+      {...infoProps(info.title, held ?? info.text)}
+    >
+      <span className="truncate">{label}</span>
+    </button>
+  )
+}
+
+/** A line of text in a menu: why something is held, or what a row means. */
+export function MenuNote({ children, testId }: { children: ReactNode; testId?: string }) {
+  return (
+    <p className="border-b border-al-border px-1.5 py-0.5 text-[10px] leading-4 text-al-muted" data-testid={testId}>
+      {children}
+    </p>
+  )
 }

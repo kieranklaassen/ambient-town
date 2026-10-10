@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-385 things a person can do: 372 an agent can do too, through 205 tools, and 13 only a person can.
+392 things a person can do: 379 an agent can do too, through 206 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
@@ -526,6 +526,7 @@ message.
 | Change the colour scheme | Settings, Look, Colour scheme | `set_theme` |  |
 | Switch the browser between samples, presets and chains, and between its tabs | Browser tabs | `set_layout` |  |
 | Turn Preview on and off: whether a click on a browser row also plays it | Browser, Preview cell beside the search | `set_layout` | What a row sounds like is the agent's through audition_sound and audition_patch either way. |
+| Set the preview volume: how loud a browser row is heard | Browser, the fader at its foot | `set_layout` | previewVolumeDb; the level is in get_state. It turns what audition_sound and audition_patch play up and down too, never the piece. |
 | Resize the browser, the bottom bar and the docked agent pane | Pane dividers | `set_layout` |  |
 | Switch the bottom bar between the chain and the mix | Bottom bar: Chain at the foot of a strip, Mix at the head of a chain | `set_layout` | With stripView. |
 | Jump to the mixer along the bottom, and put it away again | M, or Mod+Alt+M; status bar, Mix; Find. In focus mode the mixer comes up under the field, and M, Esc or its fold cell puts it away | `set_layout` | With mixer. Shown, the bar opens on the mix. Put away, the bar is as it was before: on its chain, on the perform deck or folded; a mixer that was there all along is folded away. Focus mode is left as it was. |
@@ -623,7 +624,7 @@ message.
 | Show only the samples in the piece, the ones picked lately, or the starred | Browser, Samples: chips under the search (In this piece, All, Recent, Starred) | `list_sounds`, `get_picks` | Which chip is lit is the person's view. list_sounds gives each sound's strokes, so the ones in the piece are those with any. |
 | Star a sample, and take the star off | Sample row, the star at its end | `set_starred` | The key is sample:<id>, or sample:local:<file name> for a local file. |
 | Walk the list with the keys: the row above or below becomes the brush, Space plays or stops it | Browser, Samples, with the list focused: Up, Down, Space or Shift+Return | `set_brush`, `audition_sound`, `stop_audition` | The keys are the person's way through the list; the agent names the sound it means. |
-| Play and stop a sound | Sample row, its play cell (a click on the row with Preview on) | `audition_sound`, `stop_audition` | The agent cannot hear; get_sound with analyze measures instead. |
+| Play and stop a sound | Sample row, its play cell (a click on the row with Preview on) | `audition_sound`, `stop_audition` | The play cell also picks its row as the brush; audition_sound leaves the brush alone, and set_brush picks. The agent cannot hear; get_sound with analyze measures instead. |
 | Upload a sound to the library | Browser, Library, Upload | `save_sound_to_library` | The agent uploads any sound already in the app. Choosing a file from disk is the person's: the browser shows its file picker only to them. The library is the account's, so this needs the person signed in, on the website or in the desktop app. |
 | Delete a library sound | Library row, × | `delete_library_sound` | Cannot be undone; the agent is told to ask first. It goes from the library on the website and in the desktop app alike. |
 | See the same library on the website and in the desktop app, and whether a sound can be added to it here | Browser, Library: the list, and the line that says to sign in where nobody is | `list_sounds`, `get_state` | The library is kept in the account. get_state says under library.state whether it can be added to here (ready), nobody is signed in (signed-out) or the page has no server (no-server). The list is read again when the window comes back to the front; signing in is the person's. |
@@ -668,6 +669,12 @@ message.
 | Set how much a new stroke's pattern changes | Toolbar, beside the brush size: Vary, Pattern | `set_brush`, `add_strokes`, `list_strokes` | vary.pattern. Rests spread evenly through a phrase, neighbouring notes changing places, a chord without one of its upper notes. |
 | Set how far a new stroke's touch varies | Toolbar, beside the brush size: Vary, Touch | `set_brush`, `add_strokes`, `list_strokes` | vary.touch. Each note a little harder or softer, early or late, a few cents off; a held chord taken up at another moment. With all four kinds at 0 every stroke is its sound as listed. |
 | Vary a stroke again: another variant of its sound | Again beside Vary and on the selected stroke's row; the V key | `vary_strokes` | The person's press takes the selected stroke, or with none selected the strokes just laid; the tool takes stroke ids. Each stroke plays the next variant of its sound after the one it plays, one with other notes before one that differs by its touch alone, in one undo step. Refresh a stroke that sounds the same as the last, or reroll a take until it fits. Only factory sounds vary. |
+| Give a stroke several chords to take in turn | The stroke's menu, Chords: a right-click on a stroke, Chords on the selected stroke's row, or Find; + adds a turn, a chord of the key under it sets the picked turn, − takes one away | `set_stroke_chords`, `list_strokes` | steps, each how far along the key from the sound's own chord (0 its own, 2 a third up, -3 a fourth down). The stroke plays the first for its first passes, the next after, round and round; its tag on the field and list_strokes say which it is on. Only factory sounds have chords. Each press in the menu is an undo step; a call is one. |
+| Hold a stroke on another chord of the key | The stroke's menu, Chords: with one turn, a chord of the key under it | `set_stroke_chords` | One step. The sound is played again on that chord and stays there on every pass. |
+| Set how many passes a stroke stays on each of its chords | The stroke's menu, Chords, Every: 1, 2, 4 or 8 | `set_stroke_chords` | every, a whole number of passes of the stroke's lane (the loop, or the sound's own length where Realign gave it one), counted from Stop. Send the steps with it. |
+| Draw chords nobody chose for a stroke | The stroke's menu, Chords, Random | `set_stroke_chords` | random: four chords the sound can stand on, the first its own, drawn from the piece's seed. Each press, and each call, draws others. |
+| Take the chords off a stroke | The stroke's menu, Chords, Reset | `set_stroke_chords` | Empty steps: the stroke plays the one chord its sound, or its variant, is on. |
+| Open a stroke's menu | A right-click on a stroke, with any tool in hand; Chords on the selected stroke's row; Find, Chords of the selected stroke | `select_stroke`, `vary_strokes`, `update_strokes`, `remove_strokes`, `set_stroke_chords` | The menu is the person's way to things that each have a tool: Again (vary_strokes), Reverse and Mute (update_strokes), Delete (remove_strokes), and the stroke's chords (set_stroke_chords). A right-click selects the stroke. |
 | Paint a stroke; drop a sound on the field | Timeline drag, with a mouse, a finger or a pen; drag from browser | `add_strokes` |  |
 | Lay a sound as one stroke across the whole piece | Browser, Samples, with the list focused: Return on the picked row | `add_strokes` | startSec 0 and durationSec the loop's length (loopLengthSec in get_state), no row: it takes the first free one, as Return does. A sound shorter than the piece repeats inside the stroke. With no rows free the whole way Return lays nothing; add_strokes without a row puts the stroke in the top rows, on what is there, so look at list_strokes first. |
 | Select a stroke | Timeline click | `select_stroke` |  |
@@ -1064,6 +1071,7 @@ message.
 | `add_strokes` | Paint strokes |  |
 | `update_strokes` | Edit strokes |  |
 | `vary_strokes` | Vary strokes again |  |
+| `set_stroke_chords` | Set the chords of strokes |  |
 | `remove_strokes` | Delete strokes |  |
 | `duplicate_strokes` | Duplicate strokes |  |
 | `erase_span` | Erase part of the field |  |
