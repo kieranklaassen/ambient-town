@@ -3212,6 +3212,10 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     setSelectedId(id)
     setStrokeMenu({ id, at })
   }, [])
+  // The rest that asked for it was a palm's (timeline.tsx): that stroke's menu is shut, if it is the one open.
+  const takeBackStrokeMenu = useCallback((id: string) => {
+    setStrokeMenu((menu) => (menu?.id === id ? null : menu))
+  }, [])
   /** The menu of the selected stroke, opened without a pointer: under the stroke's top left corner, where it is on screen. */
   function openSelectedStrokeMenu(under?: Element | null) {
     if (!selected) {
@@ -6577,6 +6581,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           sittingOut={sittingOut}
           chordTags={chordTags}
           onStrokeMenu={openStrokeMenu}
+          onStrokeMenuTakeBack={takeBackStrokeMenu}
           clipFades={clipFades}
           sampleInfo={shownInfo}
           brushColours={brushColours}
