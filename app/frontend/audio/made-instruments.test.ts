@@ -215,6 +215,10 @@ describe('a sound edited after its instrument was made', () => {
     const out = soundAudio(read, { sampleRate: 48000, channels: [new Float32Array(160).fill(1)] })!.channels[0]!
     expect(out[79]).toBeCloseTo(79 / 80, 6)
     expect(out[80]).toBeCloseTo(19 / 20, 6)
+    // A fade in changed by itself on such a recipe stops at the fade out that plays, and leaves it as it plays.
+    expect(soundEdit(withSoundEdit(read, { fadeIn: 90 }))).toMatchObject({ fadeIn: 80, fadeOut: 20 })
+    expect(soundEdit(withSoundEdit(read, { fadeIn: 50 }))).toMatchObject({ fadeIn: 50, fadeOut: 20 })
+    expect(soundEdit(withSoundEdit(read, { fadeOut: 30 }))).toMatchObject({ fadeIn: 80, fadeOut: 20 })
   })
 
   it('is the sound as it was made again once every edit is put back', () => {
