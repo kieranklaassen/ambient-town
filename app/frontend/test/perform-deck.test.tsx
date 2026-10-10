@@ -1771,6 +1771,89 @@ describe('in the shell', () => {
     expect(undescribedControls(document.body)).toEqual([])
   })
 
+  describe('in a bar taller than the ten rows it was drawn for', () => {
+    afterEach(() => vi.unstubAllGlobals())
+
+    const SET = { scenes: [DAWN, NIGHT], cues: [{ id: 'bowl', name: 'Bowl', sample: '21' }] }
+    const knob = () => cell('dial-space').querySelector<HTMLElement>('.lm-knob__control')!
+
+    it('is as it was drawn in ten rows, and with no rows said', () => {
+      deck({ set: SET })
+      for (const name of ['data-tall', 'data-scene', 'data-sound', 'data-cue', 'data-knobs']) {
+        expect(cell('deck').hasAttribute(name), name).toBe(false)
+      }
+      expect(cell('deck').style.getPropertyValue('--deck-scene')).toBe('')
+      expect(knob().style.width).toBe('28px')
+      cleanup()
+      deck({ set: SET, rows: 10, cols: 60 })
+      expect(cell('deck').hasAttribute('data-tall')).toBe(false)
+      expect(knob().style.width).toBe('28px')
+    })
+
+    it('says how tall its pads are and where the knobs stand, and keeps the place it is given', () => {
+      deck({ set: SET, rows: 20, cols: 60, style: { height: 400 } })
+      const section = cell('deck')
+      expect(section.hasAttribute('data-tall')).toBe(true)
+      expect(section.dataset).toMatchObject({ scene: '4', sound: '3', cue: '3', knobs: 'under' })
+      expect(section.style.height).toBe('400px')
+      expect(section.style.getPropertyValue('--deck-scene')).toBe('80px')
+      expect(section.style.getPropertyValue('--deck-sound')).toBe('60px')
+      expect(section.style.getPropertyValue('--deck-cue')).toBe('60px')
+      expect(section.style.getPropertyValue('--deck-xy')).toBe('264px')
+      expect(knob().style.width).toBe('44px')
+      // Every cell is there as in ten rows, each with what it says in the info view.
+      for (const id of ['scene-1', 'scene-2', 'scene-add', 'sound-11', 'sound-keys', 'pad', 'dial-energy', 'dial-space', 'dial-tone', 'cue-1', 'cue-add']) {
+        expect(cell(id), id).toBeTruthy()
+      }
+      expect(undescribedControls(document.body)).toEqual([])
+    })
+
+    it('has the knobs beside the pad in a bar wide enough for a square as tall as the block', () => {
+      deck({ set: SET, rows: 20, cols: 78 })
+      expect(cell('deck').dataset.knobs).toBe('beside')
+      expect(cell('deck').style.getPropertyValue('--deck-xy')).toBe('344px')
+    })
+
+    it('keeps a scene\'s sounds two cells in Edit, where they are its settings', () => {
+      deck({ set: SET, rows: 20, cols: 60 })
+      press('edit')
+      expect(cell('deck').dataset).toMatchObject({ scene: '4', sound: '2', cue: '3' })
+      expect(cell('deck').style.getPropertyValue('--deck-sound')).toBe('40px')
+      press('edit')
+      expect(cell('deck').dataset.sound).toBe('3')
+    })
+
+    it('is as it was drawn under a finger, in a narrow bar and folded', () => {
+      vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(pointer: coarse)' }))
+      deck({ set: SET, rows: 20, cols: 60 })
+      expect(cell('deck').hasAttribute('data-tall')).toBe(false)
+      expect(knob().style.width).toBe('28px')
+      cleanup()
+      vi.unstubAllGlobals()
+      deck({ set: SET, rows: 20, cols: 30, narrow: true })
+      expect(cell('deck').hasAttribute('data-tall')).toBe(false)
+      cleanup()
+      deck({ set: SET, rows: 20, cols: 60, open: false })
+      expect(cell('deck').hasAttribute('data-tall')).toBe(false)
+    })
+
+    it('reads the pad by its own ends: its corners are 0 and 100 of both dials', () => {
+      const { rig } = deck({ set: SET, rows: 20, cols: 60 })
+      const pad = cell('pad')
+      pad.getBoundingClientRect = () => ({ left: 0, top: 0, width: 264, height: 264, right: 264, bottom: 264, x: 0, y: 0, toJSON: () => ({}) })
+      // The dials end 10px in from the pad's edges there, half its larger puck and a little air.
+      fireEvent.pointerDown(pad, { button: 0, pointerId: 1, clientX: 10, clientY: 254 })
+      expect(rig.snapshot.dials.energy).toBe(0)
+      expect(rig.snapshot.dials.tone).toBe(0)
+      fireEvent.pointerMove(pad, { pointerId: 1, clientX: 254, clientY: 10 })
+      expect(rig.snapshot.dials.energy).toBe(1)
+      expect(rig.snapshot.dials.tone).toBe(1)
+      fireEvent.pointerMove(pad, { pointerId: 1, clientX: 132, clientY: 132 })
+      expect(rig.snapshot.dials.energy).toBeCloseTo(0.5, 5)
+      expect(rig.snapshot.dials.tone).toBeCloseTo(0.5, 5)
+    })
+  })
+
   it('stands on the foot of the page unless a bar is under it, and takes the place it is given', () => {
     deck({ className: 'a-place', style: { height: 200 } })
     expect(cell('deck').hasAttribute('data-fill-block-end')).toBe(true)

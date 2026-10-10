@@ -8,7 +8,8 @@ not a SoundFont, not a packed or protected instrument.
 
 ## Opening one
 
-In the browser, **Presets**, at the head of **Your instruments**:
+In the browser, **Presets**, the row **Instrument file** at the head of the
+list:
 
 - **Open files** opens the file picker: pick the `.sfz` or `.dspreset` file
   **together with its samples**. A browser hands over only the files that
@@ -54,8 +55,10 @@ opened so far: no instrument made by another tool has been tried.
 
 ## Writing one out
 
-On an instrument's row under **Your instruments**, the **sfz** and **dsp**
-cells write it as an `.sfz` or a `.dspreset` file. Either way the downloads
+With an instrument's row picked under **Presets**, **Made**, the **sfz** and
+**dsp** cells at the foot of the list write it as an `.sfz` or a
+`.dspreset` file, each sound as it is edited now
+(`docs/made-instruments.md`, Edit sounds). Either way the downloads
 get one zip, named for the instrument, holding a folder with the instrument
 file and `samples/` with each sound as a WAV file. Nothing is sent
 anywhere. The note says what was written and anything the format could not

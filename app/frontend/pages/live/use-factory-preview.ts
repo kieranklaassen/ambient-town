@@ -99,8 +99,11 @@ export function useFactoryPreview({ engineRef, onStart }: UseFactoryPreviewOptio
       }
       if (engineRef.current !== engine) return
       onStartRef.current?.()
-      engine.playPreview(audio, () =>
-        setPreviewingId((current) => (current === request.id ? null : current)),
+      // A row heard before it is used: at the preview volume.
+      engine.playPreview(
+        audio,
+        () => setPreviewingId((current) => (current === request.id ? null : current)),
+        { atPreviewVolume: true },
       )
       setDurationSec((audio.channels[0]?.length ?? 0) / audio.sampleRate)
       setPreviewingId(request.id)
