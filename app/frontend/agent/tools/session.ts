@@ -1,6 +1,8 @@
 // The session as a whole: what is on screen, starting audio, the look and
 // layout of the page, saving, and the sessions saved to the account.
 
+import { isKitInstrument } from '@kieranklaassen/live-mix/dsp'
+
 import { chordNames } from '@/audio/chords'
 import { currentPickKey } from '@/audio/device-ids'
 import { linkSenderLabel, parseLinkInputId } from '@/audio/link-receive'
@@ -448,6 +450,8 @@ export function describeState(host: AgentHost) {
       heldNotes: state.latched,
       scaleLock: {
         on: state.scaleOn,
+        // As set_play_tools says it: a kit's keys are drums, and the lock leaves them alone.
+        ...(state.scaleOn && isKitInstrument(state.instrumentId) ? { skippedFor: 'a kit: its keys are drums' } : {}),
         root: state.scale.root,
         rootName: NOTE_NAMES[state.scale.root],
         scale: state.scale.scale,

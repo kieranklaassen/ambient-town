@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { KIT_INSTRUMENTS, isKitInstrument } from '@kieranklaassen/live-mix/dsp'
+
 import { CHORD_FEELS, DEFAULT_CHORDS, chordColours, chordRing } from '@/audio/chords'
 import type { LiveEngine } from '@/audio/live-engine'
 
@@ -434,6 +436,74 @@ describe('set_play_tools', () => {
     // C is not in D major; C sharp is.
     await call(host, 'note_on', { notes: [61, 60] })
     expect(host.log).toEqual(['note on 61', 'note on 59'])
+  })
+
+  describe('with a kit under the keys', () => {
+    it('says the scale lock leaves it alone, while the lock is on and the instrument is a kit', async () => {
+      expect(KIT_INSTRUMENTS.length).toBeGreaterThan(0)
+      for (const kit of KIT_INSTRUMENTS) {
+        const host = createTestHost()
+        const other = host.page.instrumentId
+        expect(isKitInstrument(other)).toBe(false)
+        host.page.instrumentId = kit
+        // The lock is still on, for the instrument that comes after the kit: only what it does now is said.
+        expect((await call(host, 'set_play_tools', { scaleLock: true })).scaleLock, kit).toEqual({
+          ...C_MAJOR,
+          on: true,
+          skippedFor: 'a kit: its keys are drums',
+        })
+        // Off, there is nothing it skips.
+        expect('skippedFor' in (await call(host, 'set_play_tools', { scaleLock: false })).scaleLock, kit).toBe(false)
+        // Nor on any other instrument, where it is on and holds.
+        host.page.instrumentId = other
+        expect('skippedFor' in (await call(host, 'set_play_tools', { scaleLock: true })).scaleLock, kit).toBe(false)
+      }
+    })
+
+    it('says it with every answer that names the playing tools', async () => {
+      const host = createTestHost({ engine })
+      host.page.instrumentId = KIT_INSTRUMENTS[0]
+      await call(host, 'set_play_tools', { scaleLock: true })
+      const skipped = { on: true, skippedFor: 'a kit: its keys are drums' }
+      expect((await call(host, 'note_on', { notes: [61] })).scaleLock).toMatchObject(skipped)
+      expect((await call(host, 'note_off')).scaleLock).toMatchObject(skipped)
+      // And where the whole session is read, before audio has started too.
+      const quiet = createTestHost()
+      quiet.page.instrumentId = KIT_INSTRUMENTS[0]
+      await call(quiet, 'set_play_tools', { scaleLock: true })
+      expect((await call(quiet, 'get_state')).playing.scaleLock).toMatchObject(skipped)
+      quiet.page.instrumentId = 'grain-synth'
+      expect('skippedFor' in (await call(quiet, 'get_state')).playing.scaleLock).toBe(false)
+    })
+
+    it('plays every key of a kit as it is with the lock on: a drum on a key outside the scale can be played', async () => {
+      for (const kit of KIT_INSTRUMENTS) {
+        const host = createTestHost({ engine })
+        const other = host.page.instrumentId
+        host.page.instrumentId = kit
+        await call(host, 'set_play_tools', { scaleLock: true })
+        expect(host.noteRouter.lock, kit).toBeNull()
+        // C sharp is not in C major, and is a drum of its own.
+        await call(host, 'note_on', { notes: [61] })
+        await call(host, 'note_off')
+        expect(host.log, kit).toEqual(['note on 61', 'note off 61'])
+        // A key set under the kit does not lock it either.
+        await call(host, 'set_play_tools', { root: 2, scale: 'minor' })
+        expect(host.noteRouter.lock, kit).toBeNull()
+
+        // The lock was on all along: an instrument with pitches for keys is held to the key again once the page is drawn with it.
+        host.page.instrumentId = other
+        await host.settle()
+        expect(host.noteRouter.lock, kit).toEqual({ root: 2, scale: 'minor' })
+        host.log.length = 0
+        await call(host, 'note_on', { notes: [61] })
+        expect(host.log, kit).toEqual(['note on 60'])
+        // And a kit put under the keys while the lock is on is let go by it.
+        host.page.instrumentId = kit
+        await host.settle()
+        expect(host.noteRouter.lock, kit).toBeNull()
+      }
+    })
   })
 
   it('shows up in get_state', async () => {

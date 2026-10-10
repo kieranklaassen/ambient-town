@@ -36,6 +36,7 @@ inside the page from the click to the row's play cell saying it sounds.
 | All 34 ready, later visits | never | 0.7 to 1.0 s after audio starts |
 | All 100 factory sounds rendered and kept, first visit | | 39.5 s after audio starts (the 34 took 15.8 s the same hour) |
 | Play on any of the 100, later visits | | 17 to 29 ms held in memory, 27 to 67 ms read back from the store |
+| All 176 rendered and kept, first visit (the bank with its 76 loops that keep time, 2026-10-10, four cores) | | 31.6 s after audio starts; 0.2 s on the next visit |
 
 What still waits: a click on a sound in the first seconds of the very first
 visit, before the background reached it. It then takes what the render takes
@@ -371,6 +372,11 @@ the browser reports 8 GB, 61 of them are held (232 MB, in the RAM cell under
 Sounds) and the other 39 are rendered and kept in the store only: the last
 of the list, since the bank is made ready in its own order. The 34 the bank began with were 138 MB and all held.
 
+The 76 loops that keep time (`docs/loops-in-time.md`) are short, 2 to 8
+seconds, and bring the bank to 176 sounds and 453 MB decoded at 44.1 kHz.
+What is held is the same 61 (232 MB): the loops are at the end of the list,
+so on such a machine they are kept in the store and read back when used.
+
 The store keeps up to 1 GB of rendered audio (`RENDER_STORE_BUDGET_BYTES`)
 and drops what was used longest ago.
 
@@ -378,9 +384,11 @@ and drops what was used longest ago.
 
 Factory sounds are rendered in the key of the piece, so the key is part of a
 factory sound's render (`transpose` on the job, the last part of its key in
-the store). Every key is its own set of 100 renders, about 340 MB: the store
-holds the three or so keys used last, and going back to one of them reads
-its sounds back instead of rendering them.
+the store). Every key is its own set of 176 renders, about 450 MB: the store
+holds the two keys used last, and going back to one of them reads its sounds
+back instead of rendering them. A loop that keeps time is also one render
+for each tempo it has been played at; at 120 it has the key it would have
+had without a tempo.
 
 When the key changes, a factory sound the piece or the brush uses is
 rendered again at once, by the workers, all of them side by side

@@ -161,7 +161,7 @@ export function chordSoundsInUse(strokes: readonly Sounding[]): number[] {
  * The chords a sound can be put on, as steps from its own, lowest first, its
  * own (0) among them. Empty for anything that has no chord to move: a sound
  * that is not a factory sound, one that is not known yet, one made of another
- * sound's audio. Never the chord on the seventh of the key, which has no
+ * sound's audio, one played on a kit, whose keys are drums. Never the chord on the seventh of the key, which has no
  * fifth above it, and none that would take the sound out of its range.
  */
 export function chordChoices(sampleId: number): number[] {
@@ -177,7 +177,10 @@ export function chordChoices(sampleId: number): number[] {
 export function chordsRefusal(stroke: Pick<SampleRegion, 'sampleId' | 'name'>): string | null {
   if (chordChoices(stroke.sampleId).length > 0) return null
   if (!isFactorySampleId(stroke.sampleId)) return `"${stroke.name}" is audio: only factory sounds have chords to change.`
-  if (!factorySample(stroke.sampleId)) return `"${stroke.name}" is still arriving: its chords can be changed once it is here.`
+  const sound = factorySample(stroke.sampleId)?.sound
+  if (!sound) return `"${stroke.name}" is still arriving: its chords can be changed once it is here.`
+  // A loop played on a kit (Drum Kit, Glitch Kit): its notes say which drum, so there is no chord under it.
+  if (sound.kit) return `"${stroke.name}" is played on a kit: its keys are drums, so it has no chord to change.`
   return `"${stroke.name}" is made of another sound's audio and has no chord to move.`
 }
 
