@@ -46,8 +46,9 @@ them at the left, and the picked one as a wave, as it was made.
 - **Drag an end** of the wave to set where the sound starts or stops. What
   is left out is dimmed. A double-click puts that end back.
 - **Drag a top corner** along the top edge to fade it in or out. The line
-  over the wave is how loud it plays from its start to its end. A
-  double-click takes the fade away.
+  over the wave is how loud it plays from its start to its end. The two
+  fades never overlap: one stops where the other begins. A double-click
+  takes the fade away.
 - **Start**, **End**, **Fade in**, **Fade out** set the same in seconds, to a
   thousandth, and **Level** sets the sound's level beside the others, from
   -24 to +12 dB.
