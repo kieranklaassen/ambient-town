@@ -598,8 +598,55 @@ describe('set_tempo', () => {
     })
     expect(host.arrangement.strokes[0].startSec).toBe(8)
     expect((await call(host, 'get_state')).transport).toMatchObject({ bpm: 60, loopLengthSec: 64, snapSec: 1 })
-    // Not an undo step.
-    expect(host.arrangement.undoSteps).toHaveLength(1)
+    // An undo step of its own, after the stroke's.
+    expect(host.arrangement.undoSteps).toHaveLength(2)
+    expect(host.arrangement.undoLabel).toBe('Change tempo')
+  })
+
+  it('is taken back by undo and brought back by redo: the tempo, the strokes, the playhead and where it was put', async () => {
+    const host = createTestHost()
+    await paint(host, 4)
+    host.page.playheadSec = 8
+    host.page.startSec = 2
+    await call(host, 'set_tempo', { bpm: 60 })
+    expect(host.page.startSec).toBe(4)
+
+    // The step says the tempo it left the piece at, with the loop and the beat there.
+    expect(await call(host, 'undo')).toEqual({
+      undone: 1,
+      strokes: 1,
+      canUndo: true,
+      canRedo: true,
+      bpm: 120,
+      loopLengthSec: 32,
+      beatSec: 0.5,
+    })
+    expect(host.arrangement.strokes[0].startSec).toBe(4)
+    // What the page holds in seconds went with the beats, as when the tempo was set.
+    expect(host.page.playheadSec).toBe(8)
+    expect(host.page.startSec).toBe(2)
+    expect((await call(host, 'get_state')).transport).toMatchObject({ bpm: 120, loopLengthSec: 32, snapSec: 0.5 })
+
+    expect(await call(host, 'redo')).toMatchObject({ redone: 1, bpm: 60, loopLengthSec: 64, beatSec: 1 })
+    expect(host.arrangement.strokes[0].startSec).toBe(8)
+    expect(host.page.playheadSec).toBe(16)
+    // A step with no tempo in it says nothing of one.
+    await call(host, 'undo')
+    expect(await call(host, 'undo')).toEqual({ undone: 1, strokes: 0, canUndo: false, canRedo: true })
+  })
+
+  it('keeps a ghost and a sketch on their beats through an undo of the tempo', async () => {
+    const host = createTestHost()
+    await paint(host, 4)
+    await call(host, 'set_tempo', { bpm: 60 })
+    const moved: number[][] = []
+    const proposals = host.proposals.tempoChanged.bind(host.proposals)
+    host.proposals.tempoChanged = (before, after) => {
+      moved.push([before, after])
+      proposals(before, after)
+    }
+    await call(host, 'undo')
+    expect(moved).toEqual([[60, 120]])
   })
 
   it('lets seek reach the end of the loop as long as it now is, and no further', async () => {

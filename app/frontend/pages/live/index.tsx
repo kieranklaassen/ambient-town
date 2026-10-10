@@ -1348,9 +1348,31 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     [sounds],
   )
   /**
+   * A change of tempo, carried through: `change` writes it to the piece, and
+   * the playhead, what sounds, the ghosts and the sketches stay on their
+   * beats. One made here is the session's too in a Link session; one the
+   * session made is not sent back to it.
+   */
+  const carryTempo = useCallback(
+    (before: number, wanted: number, change: () => void, from: 'here' | 'session') => {
+      const ratio = before / wanted
+      const engine = engineRef.current
+      if (engine) engine.retime(ratio, change)
+      else change()
+      // Nothing was there to change after all: nothing else moves.
+      if (arrangement.bpm !== wanted) return
+      retime(ratio)
+      proposals.tempoChanged(before, wanted)
+      sketches.tempoChanged(before, wanted)
+      if (from === 'here') linkRef.current?.tempoChanged(wanted)
+    },
+    [arrangement, linkRef, proposals, retime, sketches],
+  )
+  /**
    * The field's tempo. Every stroke stays on its beat, and so do the playhead
    * and what sounds; in a Link session a tempo set here is the session's.
-   * Returns the tempo the field now has.
+   * Set here it is an undo step; the session's is not. Returns the tempo the
+   * field now has.
    */
   const changeTempo = useCallback(
     (next: number, from: 'here' | 'session' = 'here'): number => {
@@ -1363,18 +1385,17 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         remotePresses.send('set_tempo', { bpm: wanted })
         return before
       }
-      const ratio = before / wanted
-      const engine = engineRef.current
-      if (engine) engine.retime(ratio, () => arrangement.setTempo(wanted))
-      else arrangement.setTempo(wanted)
-      retime(ratio)
-      proposals.tempoChanged(before, wanted)
-      sketches.tempoChanged(before, wanted)
-      if (from === 'here') linkRef.current?.tempoChanged(wanted)
+      carryTempo(before, wanted, () => void arrangement.setTempo(wanted, from), from)
       return wanted
     },
-    [arrangement, linkRef, proposals, remotePresses.remotely, remotePresses.send, retime, sketches],
+    [arrangement, carryTempo, remotePresses.remotely, remotePresses.send],
   )
+  // A tempo that an undo or a redo brings back is carried the same way, whoever asked for the step
+  // (the keys, a controller, the agent): it was set here, so in a Link session it is the session's again.
+  useEffect(() => {
+    arrangement.onTempoReplayed((before, after, change) => carryTempo(before, after, change, 'here'))
+    return () => arrangement.onTempoReplayed(null)
+  }, [arrangement, carryTempo])
   changeTempoRef.current = changeTempo
   // On a remote a tempo comes as an edit of the piece: what the page holds in seconds moves with the beats then, as `changeTempo` moves it here.
   const tempoSeen = useTempoArrived({

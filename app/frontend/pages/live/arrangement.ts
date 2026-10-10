@@ -44,13 +44,17 @@
 // The tempo is the document's own tempo map, and the loop is the piece's bars
 // of it (`meta.length`, sixteen unless it was made longer or shorter). A stroke belongs to its beat: when the tempo moves, every stroke's start
 // is rewritten to where that beat now is, and its sound plays at the speed and
-// pitch it always had. The tempo is not an undo step. It can come from an
-// Ableton Link session, and an undo that took the field out of the session's
-// tempo would be put straight back; so undo leaves it alone, and a stroke an
-// undo brings back from another tempo is put on its beat (`settle`). The
-// beats are an entry of the document's `meta` (`beats`, by clip id), written
-// in the same step as the clips: a stroke moved changes its clip's start and
-// its beat there, and nothing else the field knows about the clip.
+// pitch it always had. A tempo set here (typed in Find, by the agent, on a
+// controller) is an undo step: taking it back puts the tempo, the loop and
+// every stroke where they were, and the page carries that through what plays
+// as it does a tempo that is set (`onTempoReplayed`). One that comes from an
+// Ableton Link session is not: it is the session's, and an undo that took the
+// field out of the session's tempo would be put straight back; so undo steps
+// over it, and a stroke an undo brings back from another tempo is put on its
+// beat (`settle`). The beats are an entry of the document's `meta` (`beats`,
+// by clip id), written in the same step as the clips: a stroke moved changes
+// its clip's start and its beat there, and nothing else the field knows about
+// the clip.
 //
 // Some clip fields and one lane are derived from the strokes: the fades
 // after crossfades, the gain from the brush size, the stroke's level and the
@@ -1155,6 +1159,25 @@ function sameSounds(a: readonly ArrangementSound[], b: readonly ArrangementSound
 /** How many tempo changes fit between two undo steps in `editMark`. */
 const TEMPO_EDITS_PER_SEQ = 2 ** 20
 
+/** Where a tempo comes from: set here (typed in Find, by the agent, on a controller), or the Link session the field is in. */
+export type TempoFrom = 'here' | 'session'
+
+/**
+ * How the page carries a change of tempo that an undo or a redo makes:
+ * `change` makes it, and the piece was at `from` and is to be at `to`.
+ */
+export type TempoCarrier = (from: number, to: number, change: () => void) => void
+
+/** The tempo an operation leaves the piece at, where it sets one (the last it sets, a batch read in order); null when it sets none. */
+function tempoLeftBy(op: Operation): number | null {
+  if (op.type === 'tempo.set') return clampBpm(op.segments[0]?.bpm ?? DEFAULT_BPM)
+  if (op.type === 'score.replace') return tempoOf(op.score)
+  if (op.type !== 'batch') return null
+  let bpm: number | null = null
+  for (const part of op.ops) bpm = tempoLeftBy(part) ?? bpm
+  return bpm
+}
+
 /** The gesture depth changes share when no other one is open. */
 const DEPTH_GESTURE = 'depth'
 /** The gesture changes of the vibe's amount share when no other one is open. */
@@ -1260,8 +1283,13 @@ export class Arrangement {
   private piecesBefore = 0
   /** The load under way is of the piece that is on the field, as the main station has it: no other piece (`adopt`). */
   private madeAgain = false
-  // Tempo changes since this arrangement was put here; see `editMark`.
+  // Tempo changes that were no undo step (a Link session's) since this arrangement was put here; see `editMark`.
   private tempoEdits = 0
+  // The run of tempos set here that is going on: an encoder's clicks are one undo step.
+  private tempoTurn: { gesture: string; atMs: number } | null = null
+  private tempoTurns = 0
+  /** How the page carries a tempo that an undo or a redo brings back; see `onTempoReplayed`. */
+  private tempoCarrier: TempoCarrier | null = null
   // The score `changeMark` last named, and the number it gave it.
   private markedScore: Score | null = null
   private scoreMarks = 0
@@ -1504,6 +1532,7 @@ export class Arrangement {
     // Ended first: a pass that came round while the pointer was down ages the strokes as the gesture closes.
     const held = this.suspendGesture()
     this.controlTurn = null
+    this.tempoTurn = null
     this.lengthBase = null
     const made = edit(this.document.score)
     const done = some(made)
@@ -1772,10 +1801,14 @@ export class Arrangement {
    * sound that keeps time is the exception (a drum loop, a pulse): it is
    * played at the tempo of the piece, so it and its strokes are as many beats
    * long as they were, and the page renders it again there (use-generate.ts).
-   * Not an undo step (see the top of this file). Returns the tempo the field
-   * now has.
+   *
+   * Set here it is an undo step, and tempos that follow one another with no
+   * more than `CONTROL_TURN_MS` between two of them are the one step: an
+   * encoder turned from 120 to 96 is taken back in one go. In an open gesture
+   * it is part of that gesture's step. From a Link `session` it is no step at
+   * all (see the top of this file). Returns the tempo the field now has.
    */
-  setTempo(bpm: number): number {
+  setTempo(bpm: number, by: TempoFrom = 'here', nowMs: number = Date.now()): number {
     const score = this.document.score
     const from = tempoOf(score)
     const next = clampBpm(bpm)
@@ -1816,11 +1849,42 @@ export class Arrangement {
         markers: this.lengthBase.markers.map((marker) => ({ ...marker, sec: beats(marker.sec) })),
       }
     }
-    this.tempoEdits += 1
+    const label = 'Change tempo'
     // Before the document says it changed: whoever hears that reads the field at the new tempo.
     setFieldTempo(next)
-    this.amend(ops, 'Change tempo')
+    if (by === 'session') {
+      this.tempoEdits += 1
+      this.amend(ops, label)
+      return next
+    }
+    const op: Operation = { type: 'batch', ops, label }
+    if (this.gesture) {
+      this.document.apply(op, { gesture: this.gesture, label, atMs: nowMs })
+      return next
+    }
+    const turn = this.tempoTurn
+    if (!turn || nowMs - turn.atMs > CONTROL_TURN_MS) {
+      this.tempoTurns += 1
+      this.tempoTurn = { gesture: `tempo-${this.tempoTurns}`, atMs: nowMs }
+      // Sealed in front: the run does not join whatever came before it.
+      this.document.endGesture()
+    } else {
+      turn.atMs = nowMs
+    }
+    this.document.apply(op, { gesture: this.tempoTurn!.gesture, label, atMs: nowMs })
     return next
+  }
+
+  /**
+   * The page says how a tempo that an undo or a redo brings back is carried
+   * through what plays and what it holds in seconds, as it does for a tempo
+   * that is set: `carry` is called with the tempo before and after, and with
+   * `change`, which takes the step. The field is at the tempo after once
+   * `change` has run; where the step was refused it throws, with nothing
+   * changed. Null takes the page's word away, and the step is taken alone.
+   */
+  onTempoReplayed(carry: TempoCarrier | null): void {
+    this.tempoCarrier = carry
   }
 
   /** How many bars the field is. */
@@ -2104,17 +2168,54 @@ export class Arrangement {
     }
     const held = this.suspendGesture()
     this.controlTurn = null
+    this.tempoTurn = null
     const before = this.strokes
     try {
-      const undone = this.replay('undo')
-      if (undone) this.settle()
+      const { done: undone, retimed } = this.replayAtItsTempo('undo')
       // What an undo puts back was just handled: it sits the next pass of age out.
-      if (undone) this.touch(before, this.strokes)
+      // A tempo taken back moves every stroke and handles none, as setting it did.
+      if (undone && !retimed) this.touch(before, this.strokes)
       return undone
     } finally {
       // The pointer is still down: what it goes on to do is one step again, not one for each move.
       this.resumeGesture(held)
     }
+  }
+
+  /**
+   * An undo or a redo, and the derived parts brought back in line after it
+   * (`settle`). A step that leaves the piece at another tempo is one where a
+   * tempo was set here: the field takes the tempo before the document says it
+   * changed, as in `setTempo`, and the page carries the change through what
+   * plays (`onTempoReplayed`), with the step and what settles after it as the
+   * one change. `retimed` says the tempo moved.
+   */
+  private replayAtItsTempo(kind: 'undo' | 'redo'): { done: boolean; retimed: boolean } {
+    const { history } = this.document
+    const step = kind === 'undo' ? history.peekUndo() : history.peekRedo()
+    const from = this.bpm
+    const to = (step && tempoLeftBy(kind === 'undo' ? step.inverse : step.op)) ?? from
+    let done = false
+    const take = () => {
+      done = this.replay(kind)
+      if (done) this.settle()
+    }
+    if (to === from) {
+      take()
+      return { done, retimed: false }
+    }
+    const change = () => {
+      setFieldTempo(to)
+      try {
+        take()
+      } finally {
+        // Refused, or nothing was there to take: the field is read at the tempo the document has.
+        setFieldTempo(this.bpm)
+      }
+    }
+    if (this.tempoCarrier) this.tempoCarrier(from, to, change)
+    else change()
+    return { done, retimed: this.bpm !== from }
   }
 
   /**
@@ -2157,11 +2258,11 @@ export class Arrangement {
     if (!this.canRedo) return false
     const held = this.suspendGesture()
     this.controlTurn = null
+    this.tempoTurn = null
     const before = this.strokes
     try {
-      const redone = this.replay('redo')
-      if (redone) this.settle()
-      if (redone) this.touch(before, this.strokes)
+      const { done: redone, retimed } = this.replayAtItsTempo('redo')
+      if (redone && !retimed) this.touch(before, this.strokes)
       return redone
     } finally {
       this.resumeGesture(held)
@@ -2386,11 +2487,11 @@ export class Arrangement {
    * changes with every edit a person or an agent makes and comes back to what
    * it was when that edit is undone, so two readings that match mean nothing
    * was changed in between. What the app works out for itself (a decoded
-   * length) leaves it alone. A change of tempo moves it for good: undo does
-   * not take the tempo back.
+   * length) leaves it alone. A tempo that comes from a Link session moves it
+   * for good: that one is no undo step, and undo does not take it back.
    */
   get editMark(): number {
-    // A tempo change is no undo step and still an edit: it counts in the fraction.
+    // A session's tempo is no undo step and still an edit: it counts in the fraction.
     return (
       (this.document.history.peekUndo()?.lastSeq ?? 0) + this.tempoEdits / TEMPO_EDITS_PER_SEQ
     )
@@ -2423,6 +2524,7 @@ export class Arrangement {
     this.owed = []
     this.takenBack = null
     this.tempoEdits = 0
+    this.tempoTurn = null
     this.lengthBase = null
   }
 

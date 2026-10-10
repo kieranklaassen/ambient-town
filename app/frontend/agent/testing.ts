@@ -815,6 +815,20 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     // No station, as in the static build.
     station: null,
   }
+  // As on the page: a change of tempo is carried through what the page holds in seconds, one that is
+  // set and one that an undo or a redo brings back alike.
+  const carryTempo = (before: number, after: number) => {
+    // The playhead and where it was put stay on their beats.
+    page.playheadSec = (page.playheadSec * before) / after
+    page.startSec = (page.startSec * before) / after
+    // The ghosts and the sketches stay on theirs too.
+    proposals.tempoChanged(before, after)
+    sketches.tempoChanged(before, after)
+  }
+  arrangement.onTempoReplayed((before, after, change) => {
+    change()
+    if (arrangement.bpm === after) carryTempo(before, after)
+  })
   // As on the page: in a piece cut shorter than where the playhead stands, the
   // playhead is folded into what is left and the start marker goes to the start.
   arrangement.onChange(() => {
@@ -1802,12 +1816,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     setTempo: (bpm) => {
       const before = arrangement.bpm
       const next = arrangement.setTempo(bpm)
-      // The playhead and where it was put stay on their beats.
-      page.playheadSec = (page.playheadSec * before) / next
-      page.startSec = (page.startSec * before) / next
-      // As on the page: the ghosts and the sketches stay on theirs too.
-      proposals.tempoChanged(before, next)
-      sketches.tempoChanged(before, next)
+      carryTempo(before, next)
       return next
     },
     // A session of one, as the desktop app's host gives it: the switches take, and nobody else is there.
