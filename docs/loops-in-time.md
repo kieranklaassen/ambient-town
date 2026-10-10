@@ -15,6 +15,9 @@ long and are exactly what the bank ships.
 
 - In the browser a loop's length is its length at the tempo of the piece: a
   4 second loop reads 5 seconds at 96.
+- Neither its row nor a stroke of it says a tempo. A sound whose tempo the
+  page finds in its audio says it on both (`96 bpm`); for one of these that
+  would be the tempo of the piece (`shownBpm` in `audio/factory-sounds.ts`).
 - A stroke of one, painted to the length of the sound, is a whole number of
   times round it. With the piece's length in whole bars and snapping on
   beats, a loop painted from a bar line comes round on the bar lines.

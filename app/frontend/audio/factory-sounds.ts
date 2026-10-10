@@ -378,6 +378,17 @@ export function keepsTime(sampleId: number): boolean {
 }
 
 /**
+ * The tempo a row or a stroke says for a sound: the one found in its audio,
+ * to the whole beat, and nothing where none was found. Nothing for a sound
+ * that keeps time either: it is at the tempo of the piece whatever that is,
+ * and nothing on the page says the piece's tempo (time-text.ts).
+ */
+export function shownBpm(sampleId: number, tempo: { bpm: number } | null | undefined): number | null {
+  if (!tempo || keepsTime(sampleId)) return null
+  return Math.round(tempo.bpm)
+}
+
+/**
  * How long a sound that keeps time is with the piece at `bpm`, by its sample
  * id or by a variant's (a variant is as long as its sound); undefined for
  * every other sound. This is the length the piece holds for it, whatever

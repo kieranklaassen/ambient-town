@@ -21,7 +21,7 @@ import type { SoundKind } from '@kieranklaassen/live-mix'
 import type { FactoryPack } from '@kieranklaassen/live-mix/dsp'
 import { SOUND_KIND_LABELS, SoundIcon, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
-import { SOUND_PACKS, loadSoundPacks } from '@/audio/factory-sounds'
+import { SOUND_PACKS, loadSoundPacks, shownBpm } from '@/audio/factory-sounds'
 import { GENERATED_KINDS, GENERATED_KIND_LABELS, type GeneratedKind } from '@/audio/generated-sounds'
 
 import type { SampleItem } from './sample-library'
@@ -517,7 +517,8 @@ export default function SampleBrowser({ remote = null, samples, library, factory
       take,
       // What the sound was made as comes first, as its group has it: what is heard in it once it is read may be another kind.
       kind: described?.kind ?? info?.analysis?.kind,
-      bpm: info?.analysis?.tempo?.bpm,
+      // The tempo found in it; a sound that keeps time has the piece's, and the row says none.
+      bpm: shownBpm(sample.id, info?.analysis?.tempo),
       durationSec: info?.durationSec ?? described?.durationSec ?? take?.durationSec,
     }
   }
@@ -566,7 +567,7 @@ export default function SampleBrowser({ remote = null, samples, library, factory
           {kind && <SoundIcon kind={kind} label={SOUND_KIND_LABELS[kind]} className="shrink-0 text-al-muted" />}
           <span className={`min-w-0 flex-1 truncate ${fault ? 'text-al-dim' : ''}`}><Matched text={sample.name} query={filter} /></span>
           {fault && <span className="shrink-0 font-mono text-[9px] text-al-danger" data-testid="sample-unreadable">unreadable</span>}
-          {bpm != null && <span className="al-list__aside al-list__aside--yields shrink-0 font-mono text-[9px] text-al-muted">{Math.round(bpm)}</span>}
+          {bpm != null && <span className="al-list__aside al-list__aside--yields shrink-0 font-mono text-[9px] text-al-muted">{bpm}</span>}
           {durationSec != null && <span className={`al-list__aside shrink-0 font-mono text-[9px] ${isBrush ? 'text-al-muted' : 'text-al-dim'}`}>{formatLength(durationSec)}</span>}
           {/* The brush dot: its place is kept, and filled once the sound has a colour on the field. */}
           <span
