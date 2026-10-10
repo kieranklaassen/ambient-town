@@ -387,16 +387,24 @@ describe('a factory sound written wholly in the bass', () => {
   const byNumber = (sounds: Awaited<ReturnType<typeof opened>>['sounds'], number: number) =>
     sounds.FACTORY_SAMPLES.find((sample) => sample.sound.number === number)!
 
-  it('is told by its notes: none over E3, on an instrument that has pitches, in audio of its own', async () => {
+  it('is told by its notes: none over E3 and one under C3, on an instrument that has pitches, in audio of its own', async () => {
     const { sounds } = await opened()
     for (const sample of sounds.FACTORY_SAMPLES) {
       const { sound } = sample
       const pitched = !sound.kit && sound.source === undefined && sound.phrase.notes.length > 0
       const low = sound.phrase.notes.every((note) => note.note <= 52)
-      expect(sounds.isBassSound(sample.id), sound.id).toBe(pitched && low)
+      const reaches = sound.phrase.notes.some((note) => note.note < 48)
+      expect(sounds.isBassSound(sample.id), sound.id).toBe(pitched && low && reaches)
     }
-    // Every sound of the bank's bass (201 to 268) is one, and so are the low drones that were there before.
-    for (let number = 201; number <= 268; number += 1) expect(sounds.isBassSound(byNumber(sounds, number).id), String(number)).toBe(true)
+    // The bank's bass (201 to 268) is bass, all but a sound that is played up the neck, from C3: low, and no bass.
+    const upTheNeck: number[] = []
+    for (let number = 201; number <= 268; number += 1) {
+      const sample = byNumber(sounds, number)
+      if (sample.sound.phrase.notes.every((note) => note.note >= 48)) upTheNeck.push(number)
+      else expect(sounds.isBassSound(sample.id), String(number)).toBe(true)
+    }
+    expect(upTheNeck).toEqual([261])
+    for (const number of upTheNeck) expect(sounds.isBassSound(byNumber(sounds, number).id), String(number)).toBe(false)
     // A pad that climbs out of the bass is not, however low it starts; nor is a loop on a kit, whose low notes are drums.
     const climbs = sounds.FACTORY_SAMPLES.find(
       ({ sound }) => !sound.kit && sound.phrase.notes.some((note) => note.note <= 45) && sound.phrase.notes.some((note) => note.note > 52),
