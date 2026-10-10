@@ -32,6 +32,9 @@ import {
 import { BUILT_IN_INSTRUMENT, LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
 import { HITS_FIRST_KEY, hitKeys, keyReach, nextUsefulKey } from '@/audio/instrument-zones'
 import { ZONE_BUDGET_BYTES, ZONE_INSTRUMENT, instrumentBytes, keyName, type MadeInstrument } from '@/audio/made-instruments'
+import { instrumentPatchId } from '@/audio/instrument-preview'
+import { DEFAULT_PREVIEW_VOLUME_DB, clampPreviewVolume } from '@/pages/live/preview-volume'
+import { EDIT_NO_INSTRUMENT, editFromSeconds } from '@/pages/live/use-instrument-editor'
 import { IMPORT_NOTHING_WAITS } from '@/pages/live/use-instrument-files'
 import { WALK_AGENT_MIC, WALK_MAIN_NO_AUDIO, WALK_NOT_RECORDING, WALK_NOT_REMOTE } from '@/pages/live/use-walk'
 import { WalkInbox } from '@/audio/walk-catch'
@@ -104,6 +107,9 @@ const here = dirname(fileURLToPath(import.meta.url))
 const libraryWasm = join(here, '../../../node_modules/@kieranklaassen/live-mix/dist/wasm')
 
 /** Node cannot fetch the device modules' urls, so they are read from where they are committed. */
+/** The rate a made instrument's sounds are read at here, where no recording is behind one. */
+export const STAND_IN_SAMPLE_RATE = 48000
+
 export const compileFromDisk: NonNullable<RenderPatchOptions['compile']> = async (_source, descriptor) =>
   WebAssembly.compile(
     await readFile(
@@ -602,6 +608,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     audio: { started: engine !== null, status: engine ? 'live' : 'starting', error: null },
     scheme: 'graphite',
     previewMode: true,
+    previewVolumeDb: DEFAULT_PREVIEW_VOLUME_DB,
     computerKeys: true,
     panes: { browserCols: 12, deviceRows: DEFAULT_VIEW_ROWS.chain },
     stripView: 'chain',
@@ -1443,6 +1450,9 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     setPreviewMode: (on) => {
       page.previewMode = on
     },
+    setPreviewVolume: (db) => {
+      page.previewVolumeDb = clampPreviewVolume(db)
+    },
     setComputerKeys: (on) => {
       page.computerKeys = on
     },
@@ -1945,6 +1955,37 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       if (page.madeInstrument.named?.id === id) return 'This piece plays it: pick another instrument first, then delete it.'
       log.push(`delete instrument ${id}`)
       return made.removeInstrument(id) ? null : 'That instrument is not in the library.'
+    },
+    // With no audio behind it: the instrument's row is the one that previews.
+    previewMadeInstrument: async (id) => {
+      const instrument = made.instrument(id)
+      if (!instrument) return EDIT_NO_INSTRUMENT
+      log.push(`preview instrument ${instrument.name}`)
+      page.previewingId = instrumentPatchId(id)
+      return null
+    },
+    // No recording is behind an instrument here: its sounds are read at `STAND_IN_SAMPLE_RATE`.
+    instrumentSounds: async (id) => {
+      const instrument = made.instrument(id)
+      return instrument ? { instrument, sampleRate: STAND_IN_SAMPLE_RATE } : { refused: EDIT_NO_INSTRUMENT }
+    },
+    editInstrumentSounds: async (id, sound, change) => {
+      const instrument = made.instrument(id)
+      if (!instrument) return { refused: EDIT_NO_INSTRUMENT }
+      if (sound !== null && !instrument.sounds.some((one) => one.name === sound)) {
+        return { refused: `“${instrument.name}” has no sound called “${sound}”: it has ${instrument.sounds.map((one) => `“${one.name}”`).join(', ')}.` }
+      }
+      log.push(`edit instrument ${instrument.name} ${sound ?? 'every sound'}${change === null ? ' reset' : ''}`)
+      const next = made.editInstrumentSounds(id, sound, change === null ? null : editFromSeconds(change, STAND_IN_SAMPLE_RATE))
+      if (next && page.madeInstrument.named?.id === id) page.madeInstrument = { ...page.madeInstrument, instrument: next }
+      return next ? { instrument: next, sampleRate: STAND_IN_SAMPLE_RATE } : { refused: EDIT_NO_INSTRUMENT }
+    },
+    hearInstrumentSound: async (id, sound) => {
+      const instrument = made.instrument(id)
+      if (!instrument) return EDIT_NO_INSTRUMENT
+      if (!instrument.sounds.some((one) => one.name === sound)) return `“${instrument.name}” has no sound called “${sound}”.`
+      log.push(`hear instrument ${instrument.name} ${sound}`)
+      return null
     },
     // Walk with no microphone: on a station made a remote (`page.walk.remote`) a catch that ends is three seconds, kept by a main station that is not there.
     walkCatch: async (change) => {

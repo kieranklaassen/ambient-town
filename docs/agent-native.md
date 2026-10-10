@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-373 things a person can do: 360 an agent can do too, through 201 tools, and 13 only a person can.
+382 things a person can do: 369 an agent can do too, through 203 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
@@ -526,6 +526,7 @@ message.
 | Change the colour scheme | Settings, Look, Colour scheme | `set_theme` |  |
 | Switch the browser between samples, presets and chains, and between its tabs | Browser tabs | `set_layout` |  |
 | Turn Preview on and off: whether a click on a browser row also plays it | Browser, Preview cell beside the search | `set_layout` | What a row sounds like is the agent's through audition_sound and audition_patch either way. |
+| Set the preview volume: how loud a browser row is heard | Browser, the fader at its foot | `set_layout` | previewVolumeDb; the level is in get_state. It turns what audition_sound and audition_patch play up and down too, never the piece. |
 | Resize the browser, the bottom bar and the docked agent pane | Pane dividers | `set_layout` |  |
 | Switch the bottom bar between the chain and the mix | Bottom bar: Chain at the foot of a strip, Mix at the head of a chain | `set_layout` | With stripView. |
 | Jump to the mixer along the bottom, and put it away again | M, or Mod+Alt+M; status bar, Mix; Find. In focus mode the mixer comes up under the field, and M, Esc or its fold cell puts it away | `set_layout` | With mixer. Shown, the bar opens on the mix. Put away, the bar is as it was before: on its chain, on the perform deck or folded; a mixer that was there all along is folded away. Focus mode is left as it was. |
@@ -623,7 +624,7 @@ message.
 | Show only the samples in the piece, the ones picked lately, or the starred | Browser, Samples: chips under the search (In this piece, All, Recent, Starred) | `list_sounds`, `get_picks` | Which chip is lit is the person's view. list_sounds gives each sound's strokes, so the ones in the piece are those with any. |
 | Star a sample, and take the star off | Sample row, the star at its end | `set_starred` | The key is sample:<id>, or sample:local:<file name> for a local file. |
 | Walk the list with the keys: the row above or below becomes the brush, Space plays or stops it | Browser, Samples, with the list focused: Up, Down, Space or Shift+Return | `set_brush`, `audition_sound`, `stop_audition` | The keys are the person's way through the list; the agent names the sound it means. |
-| Play and stop a sound | Sample row, its play cell (a click on the row with Preview on) | `audition_sound`, `stop_audition` | The agent cannot hear; get_sound with analyze measures instead. |
+| Play and stop a sound | Sample row, its play cell (a click on the row with Preview on) | `audition_sound`, `stop_audition` | The play cell also picks its row as the brush; audition_sound leaves the brush alone, and set_brush picks. The agent cannot hear; get_sound with analyze measures instead. |
 | Upload a sound to the library | Browser, Library, Upload | `save_sound_to_library` | The agent uploads any sound already in the app. Choosing a file from disk is the person's: the browser shows its file picker only to them. The library is the account's, so this needs the person signed in, on the website or in the desktop app. |
 | Delete a library sound | Library row, × | `delete_library_sound` | Cannot be undone; the agent is told to ask first. It goes from the library on the website and in the desktop app alike. |
 | See the same library on the website and in the desktop app, and whether a sound can be added to it here | Browser, Library: the list, and the line that says to sign in where nobody is | `list_sounds`, `get_state` | The library is kept in the account. get_state says under library.state whether it can be added to here (ready), nobody is signed in (signed-out) or the page has no server (no-server). The list is read again when the window comes back to the front; signing in is the person's. |
@@ -731,13 +732,21 @@ message.
 | Load another instrument on one of its presets in one go | Instrument picker, a preset row under In other instruments | `set_instrument`, `set_instrument_params` | One edit for the person: the instrument starts on the preset. Two calls for the agent: the instrument, then the preset. |
 | Hear an instrument's preset before loading it | Instrument picker, a preset row's play cell | `audition_instrument_preset`, `stop_audition` | The agent cannot hear; get_device says what a preset sets. |
 | Turn the instrument's knobs | Instrument panel | `set_instrument_params` |  |
-| See the instruments of your own making, and which one the piece plays | Browser, Presets: Your instruments; the line under the instrument in the Keys chain | `list_instruments` | The line says how much of the Zone Sampler's memory the instrument takes, or that the piece names one that is not here. |
-| Play a made instrument under the keys | Browser, Presets: a row of Your instruments | `load_instrument` | By id or name. The piece names it from then on, and is saved with it. One undo step. |
-| Rename a made instrument | Browser, Presets: the pencil on its row | `rename_instrument` |  |
-| Open an instrument file as an instrument of your own: an .sfz or a .dspreset with its samples | Browser, Presets, Your instruments: Open files, or Folder for a whole folder | `import_instrument` | A browser shows its file picker only to a person. import_instrument reports what the opening said. No other instrument format is read. |
-| Load less of an instrument file that did not fit the sample memory, or put its note away | Browser, Presets, Your instruments: Load less and × on the note | `import_instrument` | loadLess true thins it until it fits: mono, one round robin take, one velocity layer, every other key. dismiss true. |
-| Export a made instrument as an SFZ or a .dspreset file with its samples | Browser, Presets: the sfz and dsp cells on its row | `export_instrument` | One zip in the person's downloads: the instrument file and each sound as a WAV. Nothing goes to a server. |
-| Delete a made instrument | Browser, Presets: the cross on its row; on a touch screen pressed twice | `delete_instrument` | Gone for good; its take stays under Takes. The one the piece plays cannot go. |
+| See the instruments of your own making, and which one the piece plays | Browser, Presets: the first rows under Made, each with its sampled keys and its memory; the line under the instrument in the Keys chain | `list_instruments` | They stand in the same list as the app's presets, ahead of the made presets. The line says how much of the Zone Sampler's memory the instrument takes, or that the piece names one that is not here. |
+| Hear a made instrument before loading it | Browser, Presets, Made: the play cell on its row; Audition at the foot of the list | `audition_instrument`, `stop_audition` | Its sampled keys one after the other, lowest first, with its sounds as they are edited now. The agent cannot hear it. |
+| Play a made instrument under the keys | Browser, Presets, Made: a double press on its row, Return, or Load onto Keys at the foot of the list | `load_instrument` | By id or name. The piece names it from then on, and is saved with it. One undo step. |
+| Rename a made instrument | Browser, Presets: Rename at the foot of the list, for the picked instrument | `rename_instrument` |  |
+| Open an instrument file as an instrument of your own: an .sfz or a .dspreset with its samples | Browser, Presets: the row Instrument file at the head of the list: Open files, or Folder for a whole folder | `import_instrument` | A browser shows its file picker only to a person. import_instrument reports what the opening said. No other instrument format is read. |
+| Load less of an instrument file that did not fit the sample memory, or put its note away | Browser, Presets: Load less and × on the line under the list | `import_instrument` | loadLess true thins it until it fits: mono, one round robin take, one velocity layer, every other key. dismiss true. |
+| Export a made instrument as an SFZ or a .dspreset file with its samples | Browser, Presets: sfz and dsp at the foot of the list, for the picked instrument | `export_instrument` | One zip in the person's downloads: the instrument file and each sound as a WAV, as it is edited now. Nothing goes to a server. |
+| Delete a made instrument | Browser, Presets, Made: the cross on its row; on a touch screen pressed twice | `delete_instrument` | Gone for good; its take stays under Takes. The one the piece plays cannot go, and the line under the list says so. A saved piece that plays it carries a copy and puts it back when it is opened. |
+| Open the sounds of a made instrument: see where each starts and stops, its fades and its level | Browser, Presets: Edit sounds at the foot of the list, for the picked instrument; in the window, the list of its sounds and the wave of the picked one | `edit_instrument_sounds` | With only the instrument it reports every sound, in seconds from the start of the sound as it was made. The window, its zoom (1×, 4×, 16×) and Close, Esc or the dimmed page are the eye's alone: an edit is kept as it is made. |
+| Trim a sound of a made instrument: set where the sample starts and where it stops | Edit sounds window: drag an end of the wave, or Left and Right with the keys on it; Start and End | `edit_instrument_sounds` | sound, startSec, endSec (0 is its end as made). The recording is never changed. An edit is the instrument's: every piece that plays it plays it so. |
+| Fade a sound of a made instrument in and out | Edit sounds window: drag a top corner of the wave along the top edge; Fade in and Fade out | `edit_instrument_sounds` | fadeInSec, fadeOutSec; 0 takes a fade away, as a double-click on its corner does. |
+| Set the level of one sound of a made instrument beside the others | Edit sounds window: Level | `edit_instrument_sounds` | gainDb, -24 to 12. The Zone Sampler's Volume sets the whole instrument. |
+| Give every sound of a made instrument the same fades | Edit sounds window: Fades to all | `edit_instrument_sounds` | Leave sound out: fadeInSec, fadeOutSec and gainDb then go to every sound. A trim is one sound's own. |
+| Hear one sound of a made instrument as it is edited | Edit sounds window: Hear | `edit_instrument_sounds`, `stop_audition` | hear true with sound. At the pitch it was recorded at. The agent cannot hear it. |
+| Put a sound of a made instrument, or every sound, back as it was made | Edit sounds window: Reset, Reset all; a double-click on an end of the wave puts that end back | `edit_instrument_sounds` | reset true, with sound or without. Edits are not on the undo history: this is how one is undone. |
 | Add an effect to the instrument, a sound, the input or the master, as it starts or on one of its presets | Add effect cell at the end of a chain; a row of its picker, return or a double-click; a preset name pressed beside the list | `add_effect` | add_effect takes the preset by name. |
 | Open a picker, search it and narrow it with its chips | Add effect cell; Instrument block | `list_devices`, `get_device`, `get_channel` | A picker is the person's view. The agent searches with query and category, reads a device's controls and presets with get_device, and what is already in the piece with get_channel. |
 | Star an effect, an instrument or a preset; see what is starred and what was picked lately | Pickers, the star of a row; Starred and Recent chips | `set_starred`, `get_picks` | Stars and recent picks are the person's own, kept in the browser, not in the arrangement. |
@@ -1112,6 +1121,8 @@ message.
 | `import_instrument` | Load less of an opened instrument file |  |
 | `export_instrument` | Export a made instrument as SFZ or .dspreset |  |
 | `list_instruments` | List the made instruments | reads only |
+| `audition_instrument` | Preview a made instrument | needs audio |
+| `edit_instrument_sounds` | Edit the sounds of a made instrument |  |
 | `load_instrument` | Play a made instrument under the keys | needs audio |
 | `rename_instrument` | Rename a made instrument |  |
 | `delete_instrument` | Delete a made instrument | cannot be undone |

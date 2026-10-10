@@ -31,6 +31,12 @@ class AmbientInstrumentProcessor extends AudioWorkletProcessor {
   private bypassMix = 0
   private bypassTarget = 0
   private readonly bypassStep: number
+  // How loud the sample voice is put out, as a gain: 1 but while a sample plays that was started
+  // at another level (a row of the browser, heard at its preview volume). It is set by the word
+  // to play, between two blocks, so the sound has its level from its first frame.
+  private sampleLevel = 1
+  private sampleLevelTarget = 1
+  private readonly sampleLevelStep: number
   // False once the device is disposed: `process` then ends the node.
   private running = true
   // The shared cells the engine's load is read from, and this processor's mark in them
@@ -54,6 +60,8 @@ class AmbientInstrumentProcessor extends AudioWorkletProcessor {
       engine.device_set_param(paramId, value)
     }
     this.bypassStep = 1 / Math.max(1, 0.005 * sampleRate)
+    // From silence to the sound as it is in 10 ms: heard at once, and no step.
+    this.sampleLevelStep = 1 / Math.max(1, 0.01 * sampleRate)
     const load = processorOptions.load
     this.load = load && load.slot > 0 ? new Int32Array(load.buffer) : null
     this.loadMark = load?.slot ?? 0
@@ -108,7 +116,11 @@ class AmbientInstrumentProcessor extends AudioWorkletProcessor {
         break
       }
       case 'play-sample':
+        this.sampleLevel = this.sampleLevelTarget = levelOf(message.level)
         engine.instrument_sample_play()
+        break
+      case 'sample-level':
+        this.sampleLevelTarget = levelOf(message.level)
         break
       case 'stop-sample':
         engine.instrument_sample_stop()
@@ -200,6 +212,16 @@ class AmbientInstrumentProcessor extends AudioWorkletProcessor {
       this.dryRight.fill(0)
     }
 
+    // The level is the sample voice's: once that voice is silent it is let go,
+    // so a note is as loud as it is struck. Asked before the block is made, since
+    // the block a sample ends in is still the sample's.
+    let levelled = this.sampleLevel !== 1 || this.sampleLevelTarget !== 1
+    if (levelled && engine.instrument_sample_playing() === 0) {
+      this.sampleLevel = 1
+      this.sampleLevelTarget = 1
+      levelled = false
+    }
+
     engine.device_process(frames)
 
     const outLeft = output[0]
@@ -207,20 +229,40 @@ class AmbientInstrumentProcessor extends AudioWorkletProcessor {
     if (this.bypassMix === this.bypassTarget && this.bypassMix === 0) {
       outLeft.set(this.outLeft)
       outRight?.set(this.outRight)
-      return true
-    }
-    for (let i = 0; i < frames; i += 1) {
-      if (this.bypassMix < this.bypassTarget) {
-        this.bypassMix = Math.min(this.bypassTarget, this.bypassMix + this.bypassStep)
-      } else if (this.bypassMix > this.bypassTarget) {
-        this.bypassMix = Math.max(this.bypassTarget, this.bypassMix - this.bypassStep)
+    } else {
+      for (let i = 0; i < frames; i += 1) {
+        if (this.bypassMix < this.bypassTarget) {
+          this.bypassMix = Math.min(this.bypassTarget, this.bypassMix + this.bypassStep)
+        } else if (this.bypassMix > this.bypassTarget) {
+          this.bypassMix = Math.max(this.bypassTarget, this.bypassMix - this.bypassStep)
+        }
+        const wet = 1 - this.bypassMix
+        outLeft[i] = this.outLeft[i] * wet + this.dryLeft[i] * this.bypassMix
+        if (outRight) outRight[i] = this.outRight[i] * wet + this.dryRight[i] * this.bypassMix
       }
-      const wet = 1 - this.bypassMix
-      outLeft[i] = this.outLeft[i] * wet + this.dryLeft[i] * this.bypassMix
-      if (outRight) outRight[i] = this.outRight[i] * wet + this.dryRight[i] * this.bypassMix
     }
+    if (levelled) this.level(outLeft, outRight, frames)
     return true
   }
+
+  // Everything the core put out in this block, at the sample's level: a note
+  // sounding under a levelled sample goes with it.
+  private level(left: Float32Array, right: Float32Array | null, frames: number): void {
+    for (let i = 0; i < frames; i += 1) {
+      if (this.sampleLevel < this.sampleLevelTarget) {
+        this.sampleLevel = Math.min(this.sampleLevelTarget, this.sampleLevel + this.sampleLevelStep)
+      } else if (this.sampleLevel > this.sampleLevelTarget) {
+        this.sampleLevel = Math.max(this.sampleLevelTarget, this.sampleLevel - this.sampleLevelStep)
+      }
+      left[i] *= this.sampleLevel
+      if (right) right[i] *= this.sampleLevel
+    }
+  }
+}
+
+/** A level as a gain: never under nothing, and the sound as it is where none or no number is given. */
+function levelOf(level: number | undefined): number {
+  return level !== undefined && Number.isFinite(level) ? Math.max(0, level) : 1
 }
 
 registerProcessor(INSTRUMENT_PROCESSOR_NAME, AmbientInstrumentProcessor)
