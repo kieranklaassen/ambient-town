@@ -113,7 +113,7 @@ export default function InvitationRows({ invitations }: { invitations: Invitatio
   return (
     <>
       <p
-        className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
+        className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
         {...infoProps(
           'Invitations',
           'An account on this site is made by an invitation, and only you make them: one for an email address, good once and for a week. No mail is sent: you send the invitation’s address on yourself.',

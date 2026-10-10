@@ -320,7 +320,7 @@ function OutsideAgentRows({ agent }: { agent: OutsideAgent }) {
   return (
     <>
       <p
-        className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
+        className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
         {...infoProps(
           'Outside agent',
           'Whether an agent outside the app, such as Claude Code or Codex, may work in it. It reaches the app over a bridge on this machine and uses the same tools as the agent window.',
@@ -397,7 +397,7 @@ function WatchedFolderRows({ watched }: { watched: WatchedFolder }) {
   return (
     <>
       <p
-        className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
+        className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
         {...infoProps(
           'Watched folder',
           'A folder on this computer whose audio files are listed under Local by themselves: each time the app opens, and a new recording a moment after it is finished. Made for the folder the Mac’s Voice Memos records into. The files are read where they are and never changed.',
@@ -544,7 +544,7 @@ function AccountKeyRows({ accountKey }: { accountKey: AccountKey }) {
   return (
     <>
       <p
-        className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
+        className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
         {...infoProps(
           'Agent key',
           'The Anthropic API key the agent asks its model with. Your account can keep one of your own, which comes before the server’s. It is kept encrypted on the server and never sent back to the page.',
@@ -596,7 +596,7 @@ function AccountNameRows({ accountName }: { accountName: AccountName }) {
   return (
     <>
       <p
-        className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
+        className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
         {...infoProps(
           'Your name',
           'What other people are shown of your account: a name, never its address. An account made by an invitation gave its name there; one from before has none until it is given here.',
@@ -632,7 +632,7 @@ function AgentKeyRows({ agentKey, signedIn }: { agentKey: AgentKey; signedIn: bo
   return (
     <>
       <p
-        className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
+        className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
         {...infoProps(
           'Agent key',
           'The Anthropic API key the agent window asks its model with. The app looks for one on this computer so that nothing has to be set up. The key leaves it to ask Anthropic for an answer and, when you send it there, for your own account to keep; it goes nowhere else.',
@@ -936,7 +936,7 @@ export default function SettingsMenu({
     look: (
       <>
         <p
-          className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
+          className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
           {...infoProps(
             'Colour scheme',
             'The rows below pick the colours the whole page is drawn in. The choice is kept in this browser.',
@@ -948,7 +948,7 @@ export default function SettingsMenu({
         {displaySize && (
           <>
             <p
-              className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
+              className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
               {...infoProps(
                 'Size',
                 'The row below picks how large the whole page is drawn on this touch screen. Larger is easier for a finger and shows less. The choice is kept in this browser.',
@@ -982,7 +982,7 @@ export default function SettingsMenu({
     audio: audio && <AudioRows audio={audio} />,
     link: link && (
       <>
-        <p className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim">Ableton Link</p>
+        <p className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim">Ableton Link</p>
         <button
           type="button"
           onClick={() => link.onStartStopSyncChange(!link.startStopSync)}
