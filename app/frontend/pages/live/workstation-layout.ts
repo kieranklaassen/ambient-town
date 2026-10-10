@@ -188,8 +188,8 @@ export function statusRowsFor(form: WorkstationForm): number {
 export const MAX_HEADER_ROWS = 4
 /** Six columns of the module: room for a sample's swatch, icon, name and length. */
 export const DEFAULT_BROWSER_COLS = 12
-/** A one-row title bar over six rows of controls: two rows of knobs, three cells each. */
-export const DEFAULT_DEVICE_ROWS = 7
+/** Fifteen rows: an effect standing upright, as a pedal on a board, is 300 px high (`upright-plates.ts`). */
+export const DEFAULT_DEVICE_ROWS = 15
 
 /**
  * What the bottom bar shows: one channel drawn as a signal chain, every
@@ -203,9 +203,9 @@ export type BarView = Exclude<StripView, 'perform'>
 
 export const DEFAULT_STRIP_VIEW: BarView = 'mix'
 /** Seven one-row lines of a mixer strip around a fader six rows long. */
-export const DEFAULT_MIX_ROWS = 13
+export const DEFAULT_MIX_ROWS = 18
 /** A head row, a row of labels, and two rows of scene pads three cells tall, with two to spare. */
-export const DEFAULT_PERFORM_ROWS = 10
+export const DEFAULT_PERFORM_ROWS = 20
 /** The bar's height in rows for each view, until its divider is dragged. */
 export const DEFAULT_VIEW_ROWS: Readonly<Record<StripView, number>> = {
   chain: DEFAULT_DEVICE_ROWS,
