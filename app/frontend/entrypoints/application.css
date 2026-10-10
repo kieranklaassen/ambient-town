@@ -6536,6 +6536,36 @@ html.al-number-dragging * {
   font-size: var(--lm-font-size);
 }
 
+/* The larger name takes a twelfth more of the row: it is given back by the gaps beside it, so a long name is cut no sooner than it was. */
+.al-list li > span.flex-1 {
+  gap: 4px;
+  padding-inline: 4px 2px;
+}
+
+/*
+  A browser pane of fewer than 24 rows is low (a laptop's window with the
+  bottom bar at its height): the list is what is left of it, so what stands
+  around the list gives way. The kinds lie in one row that scrolls sideways
+  in place of three or four, and the foot says what is picked in one line.
+*/
+.al-browser--low .al-kinds {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.al-browser--low .al-kinds::-webkit-scrollbar {
+  display: none;
+}
+
+.al-browser--low .al-kinds > .al-kind {
+  flex: 0 0 auto;
+}
+
+.al-browser--low .al-foot-note > span {
+  -webkit-line-clamp: 1;
+}
+
 .al-toolbar label > span:first-child,
 .al-toolbar [role='radiogroup'] > span:first-child,
 .al-toolbar [role='group'] > span:first-child,
