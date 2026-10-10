@@ -10,6 +10,8 @@ class RadioAddressTest < ActionDispatch::IntegrationTest
   # Pictures by their first bytes: the cover as the panel draws it, and the small one.
   JPEG = ("\xFF\xD8\xFF\xE0".b + Random.new(72).bytes(3_000)).freeze
   SMALL_JPEG = ("\xFF\xD8\xFF\xE0".b + Random.new(73).bytes(1_000)).freeze
+  # A piece's file by its first bytes: a zip, as the app writes one.
+  AMBIENT = ("PK\x03\x04".b + Random.new(74).bytes(19_996)).freeze
   SITE = "ambient.example".freeze
   RADIO = "radio.#{SITE}".freeze
 
@@ -49,6 +51,26 @@ class RadioAddressTest < ActionDispatch::IntegrationTest
     } ], props["pieces"].map { |piece| piece.slice("path", "audio", "cover", "coverSmall") }
   end
 
+  test "a playable piece is played where the page stands: its file is asked for there, as is the script that plays it" do
+    played = publish_playable
+
+    get "/"
+
+    props = inertia_props["props"]
+    assert_equal({ "path" => "http://#{SITE}/square/#{played.slug}", "audio" => nil, "file" => "/square/#{played.slug}/piece" },
+                 props["pieces"].first.slice("path", "audio", "file"))
+    assert_equal ViteRuby.instance.manifest.path_for(PublicPiecesController::ENGINE), props["engine"]
+    assert props["engine"].start_with?("/vite-test/assets/")
+
+    get props["pieces"].first["file"]
+    assert_response :success
+    assert_equal [ "application/zip", AMBIENT ], [ response.media_type, response.body.b ]
+
+    get props["engine"]
+    assert_response :success
+    assert_equal "text/javascript", response.media_type
+  end
+
   test "its list, the audio and the covers of a piece, and the health check are answered there" do
     with_early_access do
       get "/radio/pieces", headers: { "Accept" => "application/json" }
@@ -67,6 +89,11 @@ class RadioAddressTest < ActionDispatch::IntegrationTest
       get "/square/#{@piece.slug}/cover-small"
       assert_response :success
       assert_equal SMALL_JPEG, response.body.b
+
+      played = publish_playable
+      get "/square/#{played.slug}/piece"
+      assert_response :success
+      assert_equal AMBIENT, response.body.b
 
       get "/up"
       assert_response :success
@@ -180,6 +207,15 @@ class RadioAddressTest < ActionDispatch::IntegrationTest
       PublishedPiece.announce(users(:owner), form).tap do |piece|
         raise piece.errors.full_messages.to_sentence unless piece.persisted?
         piece.receive(StringIO.new(MP3), offset: 0, length: MP3.bytesize)
+      end
+    end
+
+    # A piece anyone can play live, with no audio beside it: announced and sent whole.
+    def publish_playable
+      form = { uid: "a-playable-piece-on-the-radio", title: "Tide table", kind: "playable", byte_size: AMBIENT.bytesize, duration: 32 }
+      PublishedPiece.announce(users(:other), form).tap do |piece|
+        raise piece.errors.full_messages.to_sentence unless piece.persisted?
+        piece.receive(StringIO.new(AMBIENT), offset: 0, length: AMBIENT.bytesize)
       end
     end
 

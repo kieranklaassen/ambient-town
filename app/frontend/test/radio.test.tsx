@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 //
 // The radio's page: what it says before a press, the strip that shows what plays, Play and
-// Skip, the keys, what the system is told, and the list read again while it plays.
+// Skip, the keys, what the system is told, the list read again while it plays, and a
+// playable piece played live in its turn.
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as a page. The
 // radio is proven against stand-ins beside its module (pages/radio/radio.test.ts), and
@@ -19,6 +20,32 @@ import { createMix } from '@/pages/radio/mix'
 import { pages } from '@/pages/radio/pages'
 import type { RadioPiece } from '@/pages/radio/piece'
 import { SKIP_SECONDS } from '@/pages/radio/radio'
+import type { Stage, StageOptions } from '@/player/stage'
+
+/**
+ * The script that plays a playable piece, which the page asks for by its address: a
+ * stand-in that keeps what it was asked for and with what, and opens a piece when a test
+ * says so.
+ */
+const engine = vi.hoisted(() => ({
+  asked: [] as string[],
+  begun: [] as { options: unknown; open: (stage: unknown) => void }[],
+}))
+
+vi.mock('@/pages/public-pieces/stage-engine', async (original) => ({
+  ...(await original<typeof import('@/pages/public-pieces/stage-engine')>()),
+  engineAt(url: string) {
+    engine.asked.push(url)
+    return Promise.resolve({
+      beginStage(options: unknown) {
+        let open: (stage: unknown) => void = () => {}
+        const opened = new Promise((resolve) => (open = resolve))
+        engine.begun.push({ options, open })
+        return { opened, wake() {} }
+      },
+    })
+  },
+}))
 
 function piece(slug: string, more: Partial<RadioPiece> = {}): RadioPiece {
   return {
@@ -38,14 +65,18 @@ const tide = piece('low-tide-k3x9qa', { title: 'Low tide', durationSec: 361.2 })
 const fog = piece('fog-b2m4zt', { title: 'Fog', by: 'Grace' })
 const dusk = piece('dusk-9qw1ee', { title: 'Dusk', by: null, cover: null, coverSmall: null })
 
+/** A playable piece published with no audio beside it: the radio is told where the piece itself is. */
+const town = piece('small-town-7hq2mx', { title: 'A small town', audio: null, file: `${PLACE.path}/small-town-7hq2mx/piece` })
+
 const TITLE = 'Ambient Town Radio'
 const LIST = `${RADIO.path}/pieces`
+const ENGINE = '/vite/assets/playable-abc123.js'
 const Show = pages['radio/show']
 
 function open(pieces: RadioPiece[] = [tide, fog, dusk]) {
   return render(
     <StrictMode>
-      <Show title={TITLE} pieces={pieces} list={LIST} square={PLACE.path} home="/" />
+      <Show title={TITLE} pieces={pieces} list={LIST} square={PLACE.path} home="/" engine={ENGINE} />
     </StrictMode>,
   )
 }
@@ -59,8 +90,14 @@ class Gain {
     setValueAtTime: (value: number, at: number) => void this.asked.push(['set', value, at]),
     linearRampToValueAtTime: (value: number, at: number) => void this.asked.push(['ramp', value, at]),
   }
+  /** What it was led into. */
+  into: unknown[] = []
   connect<Into>(into: Into): Into {
+    this.into.push(into)
     return into
+  }
+  disconnect() {
+    this.into.length = 0
   }
 }
 
@@ -124,6 +161,8 @@ async function tuned(pieces?: RadioPiece[]) {
 
 beforeEach(() => {
   Context.made = []
+  engine.asked.length = 0
+  engine.begun.length = 0
   vi.stubGlobal('AudioContext', Context)
   vi.stubGlobal(
     'ResizeObserver',
@@ -329,6 +368,130 @@ describe('Play and Skip', () => {
     fireEvent.keyDown(skip(), { key: 'ArrowRight' })
     fireEvent.keyDown(document.body, { key: 'ArrowRight', metaKey: true })
     expect(within(strip()).getByRole('link', { name: fog.title })).toBeTruthy()
+  })
+})
+
+describe('a playable piece', () => {
+  /** A piece open on its stage, as far as a deck asks of one. */
+  function staged() {
+    const seen = { plays: 0, stops: 0, closed: 0 }
+    const state = { playing: false }
+    const listeners = new Set<() => void>()
+    const to = (playing: boolean) => {
+      state.playing = playing
+      for (const listener of [...listeners]) listener()
+    }
+    const stage = {
+      state,
+      play: async () => (to(true), void (seen.plays += 1)),
+      stop: async () => (to(false), void (seen.stops += 1)),
+      subscribe: (listener: () => void) => (listeners.add(listener), () => void listeners.delete(listener)),
+      onBeat: () => () => {},
+      close: async () => void (seen.closed += 1),
+    } as unknown as Stage
+    return { stage, seen }
+  }
+
+  beforeEach(() => {
+    // jsdom's audio element reads no file, and says so.
+    vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
+  })
+
+  it('is counted with the rest, and nothing of it is asked for before a press', () => {
+    open([tide, town])
+
+    expect(screen.getByText(`2 ${DIAL.pieces}`)).toBeTruthy()
+    expect(engine.asked).toEqual([])
+  })
+
+  it('is said to be played live, where it follows and where it plays', async () => {
+    await tuned([tide, town, dusk])
+    const next = strip().querySelector('.radio-next') as HTMLElement
+    expect(within(next).getByText(`${ON_AIR.by} Ada · ${ON_AIR.live}`)).toBeTruthy()
+
+    engine.begun[0].open(staged().stage)
+    await settle()
+    fireEvent.click(skip())
+    await settle()
+    expect(within(strip()).getByRole('link', { name: town.title })).toBeTruthy()
+    expect(within(strip().querySelector('.radio-names') as HTMLElement).getByText(`${ON_AIR.by} Ada · ${ON_AIR.live}`)).toBeTruthy()
+  })
+
+  it('is made ready while the piece before it plays: by the script the page was told of, on the radio\'s own audio context', async () => {
+    await tuned([tide, town, dusk])
+    const [context] = Context.made
+
+    expect(engine.asked).toEqual([ENGINE])
+    expect(engine.begun).toHaveLength(1)
+    const options = engine.begun[0].options as StageOptions
+    expect(options.url).toBe(town.file)
+    expect(options.context?.()).toBe(context)
+    // A node of its own, made after the two decks' levels, and led nowhere until a deck takes the piece.
+    expect(Context.made).toHaveLength(1)
+    expect(options.output).toBe(context.gains[2])
+    expect(context.gains[2].into).toEqual([])
+    expect(decks().map((deck) => deck.getAttribute('src'))).toEqual([tide.audio, tide.audio])
+  })
+
+  it('is played live in its turn: a deck takes it into its own level, starts it, and the radio crosses it in as it does a file', async () => {
+    await tuned([tide, town, dusk])
+    const [context] = Context.made
+    const { stage, seen } = staged()
+    engine.begun[0].open(stage)
+    await settle()
+    expect(seen.plays).toBe(0)
+
+    fireEvent.click(skip())
+    await settle()
+    expect(seen.plays).toBe(1)
+    expect(context.gains[2].into).toEqual([context.gains[1]])
+    expect(context.gains[1].asked.at(-1)).toEqual(['ramp', 1, 10 + SKIP_SECONDS])
+    // The deck's element holds no file while the piece plays in its place.
+    expect(decks()[1].hasAttribute('src')).toBe(false)
+    expect(play().dataset.state).toBe('playing')
+    expect(document.title).toBe(`${town.title} · ${TITLE}`)
+    expect(engine.begun).toHaveLength(1)
+  })
+
+  it('is stopped at a pause and begun again at a play, and closed once the next piece has taken its place', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const flush = () => act(() => vi.advanceTimersByTimeAsync(1))
+    open([tide, town, dusk])
+    fireEvent.click(tune())
+    says(decks()[0], 'playing')
+    await flush()
+    const [context] = Context.made
+    const { stage, seen } = staged()
+    engine.begun[0].open(stage)
+    await flush()
+    fireEvent.click(skip())
+    await flush()
+    await act(() => vi.advanceTimersByTimeAsync(SKIP_SECONDS * 1000))
+
+    fireEvent.click(play())
+    await flush()
+    expect([seen.plays, seen.stops, play().dataset.state]).toEqual([1, 1, 'paused'])
+
+    fireEvent.click(play())
+    await flush()
+    expect([seen.plays, seen.stops, play().dataset.state]).toEqual([2, 1, 'playing'])
+
+    fireEvent.click(skip())
+    expect(decks()[0].getAttribute('src')).toBe(dusk.audio)
+    expect(seen.closed).toBe(0)
+    await act(() => vi.advanceTimersByTimeAsync(SKIP_SECONDS * 1000))
+    await flush()
+    expect(seen.closed).toBe(1)
+    expect(context.gains[2].into).toEqual([])
+  })
+
+  it('lets the piece after it go first when it is not ready at a Skip, and follows that one', async () => {
+    await tuned([tide, town, dusk])
+
+    fireEvent.click(skip())
+    expect(within(strip()).getByRole('link', { name: dusk.title })).toBeTruthy()
+    expect(within(strip().querySelector('.radio-next') as HTMLElement).getByText(town.title)).toBeTruthy()
+    expect(decks()[1].getAttribute('src')).toBe(dusk.audio)
   })
 })
 

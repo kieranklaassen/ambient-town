@@ -126,8 +126,6 @@ class PublishedPiece < ApplicationRecord
 
   scope :published, -> { where.not(published_at: nil) }
   scope :receiving, -> { where(published_at: nil) }
-  # The pieces there is audio of: the audio pieces, and the playable ones with audio beside them.
-  scope :with_audio, -> { where(kind: "audio").or(where.not(audio_byte_size: nil)) }
   # A total order: two pieces published in the same instant are still one before the other.
   scope :newest_first, -> { order(published_at: :desc, id: :desc) }
 

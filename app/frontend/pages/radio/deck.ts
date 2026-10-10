@@ -1,0 +1,231 @@
+import type { Stage } from '@/player/stage'
+
+import type { LivePiece, LivePieces } from './live'
+import type { Stand } from './mix'
+import type { RadioPiece } from './piece'
+import type { Sound } from './radio'
+
+/** What a play is refused with when another piece took its place, as an audio element says it. */
+const overtaken = () => new DOMException('Another piece took its place.', 'AbortError')
+
+/**
+ * One of the radio's two decks, as the page has it: an audio element, which plays a
+ * piece's audio, and the same deck playing a playable piece live in the element's place
+ * (live.ts). To the radio it is one thing either way (`Sound`, radio.ts), and says what an
+ * element says: that it plays, where it stands, that it has ended, that it cannot be played.
+ *
+ * A piece played live has no file and no end. Where it stands is how long it has sounded,
+ * by the audio clock. It says so on each of its beats, which the engine keeps by a clock
+ * that goes on in a tab nobody is looking at, as an element's own word does. A pause stops
+ * it, and a play after that begins it again from its start: it is made anew as it plays,
+ * and has no place to go on from.
+ *
+ * `at` is which of the mix's two levels the deck sounds through.
+ */
+export function createDeck(element: HTMLAudioElement, at: number, pieces: LivePieces, stand: Stand): Sound {
+  /** The deck plays a piece live, from when it is handed one until it is handed a file. */
+  let playsLive = false
+  let held: LivePiece | null = null
+  /** The piece's stage, once it is open. */
+  let stage: Stage | null = null
+  /** It is to sound: play was asked for, and pause has not been since. */
+  let wanted = false
+  /** A play that waits for the piece to be open and to sound. */
+  let asked: { resolve: () => void; reject: (refusal: unknown) => void } | null = null
+  /** When it began to sound, on the audio clock, and how long it had sounded before that. */
+  let since: number | null = null
+  let before = 0
+  /** It came to an end by itself: a piece whose loop is off plays through once. */
+  let over = false
+  /** The piece that is being started: a second play of it in that time waits on the first. */
+  let starting: LivePiece | null = null
+  let leave: (() => void)[] = []
+  const hearing = new Map<string, Map<() => void, () => void>>()
+
+  const now = () => stand.context()?.currentTime ?? 0
+
+  function tell(type: string) {
+    for (const heard of [...(hearing.get(type)?.keys() ?? [])]) heard()
+  }
+
+  function refuse() {
+    asked?.reject(overtaken())
+    asked = null
+  }
+
+  /** The piece cannot be played. The play that waited for it is no news: the radio is told as an element tells it. */
+  function fail() {
+    refuse()
+    wanted = false
+    tell('error')
+  }
+
+  /** Stops counting, and stops the piece where it plays. */
+  function hold() {
+    if (since !== null) before += Math.max(0, now() - since)
+    since = null
+    if (stage?.state.playing) void stage.stop()
+  }
+
+  /** Lets go of the piece that was played live, and closes it. */
+  function drop() {
+    const live = held
+    refuse()
+    for (const stop of leave.splice(0)) stop()
+    held = null
+    stage = null
+    wanted = false
+    since = null
+    live?.close()
+  }
+
+  /** Starts the piece that is open, from its start, and says so once it plays. */
+  async function sound() {
+    const live = held
+    const opened = stage
+    if (!live || !opened || starting === live) return
+    starting = live
+    await opened.play().finally(() => {
+      if (starting === live) starting = null
+    })
+    if (held !== live) return
+    // Paused while it was starting.
+    if (!wanted) return void opened.stop()
+    if (!opened.state.playing) return fail()
+    over = false
+    since = now()
+    asked?.resolve()
+    asked = null
+    tell('playing')
+  }
+
+  function listen(opened: Stage) {
+    leave = [
+      opened.subscribe(() => {
+        // It was sounding and no longer plays, and nobody here stopped it: it has played through.
+        if (stage !== opened || since === null || opened.state.playing) return
+        before += Math.max(0, now() - since)
+        since = null
+        wanted = false
+        over = true
+        tell('ended')
+      }),
+      opened.onBeat(() => {
+        if (stage === opened && since !== null) tell('timeupdate')
+      }),
+    ]
+  }
+
+  return {
+    get src() {
+      return playsLive ? '' : element.src
+    },
+    set src(source: string) {
+      drop()
+      playsLive = false
+      element.src = source
+    },
+
+    get preload() {
+      return element.preload
+    },
+    set preload(preload: string) {
+      element.preload = preload as HTMLMediaElement['preload']
+    },
+
+    get currentTime() {
+      if (!playsLive) return element.currentTime
+      return before + (since === null ? 0 : Math.max(0, now() - since))
+    },
+    set currentTime(seconds: number) {
+      if (!playsLive) {
+        element.currentTime = seconds
+        return
+      }
+      before = seconds
+      if (since !== null) since = now()
+    },
+
+    get duration() {
+      return playsLive ? Infinity : element.duration
+    },
+
+    get ended() {
+      return playsLive ? over : element.ended
+    },
+
+    open(piece: RadioPiece) {
+      drop()
+      playsLive = true
+      // The element lets go of its file: nothing of it is fetched or heard under the piece.
+      element.pause()
+      element.removeAttribute('src')
+      element.load()
+      before = 0
+      over = false
+      const live = pieces.claim(piece)
+      held = live
+      if (!live) return
+      const into = stand.input(at)
+      if (into) live.output.connect(into)
+      live.stage.then(
+        (opened) => {
+          if (held !== live) return
+          stage = opened
+          listen(opened)
+          if (wanted) void sound()
+        },
+        () => {
+          if (held === live) fail()
+        },
+      )
+    },
+
+    letGo() {
+      if (playsLive) drop()
+    },
+
+    play() {
+      if (!playsLive) return element.play()
+      if (!held) {
+        // Nothing can be played live here. Said after the radio has done what it was doing.
+        queueMicrotask(() => {
+          if (playsLive && !held) tell('error')
+        })
+        return Promise.reject(overtaken())
+      }
+      refuse()
+      wanted = true
+      if (since !== null) return Promise.resolve()
+      return new Promise<void>((resolve, reject) => {
+        asked = { resolve, reject }
+        if (stage) void sound()
+      })
+    },
+
+    pause() {
+      if (!playsLive) return element.pause()
+      wanted = false
+      refuse()
+      hold()
+    },
+
+    // The element's own word is passed on only while the deck plays a file: one that was
+    // just emptied for a piece played live still says that it paused.
+    addEventListener(type, heard) {
+      const passed = () => {
+        if (!playsLive) heard()
+      }
+      const of = hearing.get(type) ?? new Map<() => void, () => void>()
+      hearing.set(type, of)
+      of.set(heard, passed)
+      element.addEventListener(type, passed)
+    },
+    removeEventListener(type, heard) {
+      const passed = hearing.get(type)?.get(heard)
+      if (!passed) return
+      hearing.get(type)?.delete(heard)
+      element.removeEventListener(type, passed)
+    },
+  }
+}

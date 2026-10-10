@@ -80,6 +80,13 @@ export interface OpenPieceOptions {
    * it from here, and closes it. Unless given, one is made here.
    */
   context?: AudioContext
+  /**
+   * Where the piece sounds, in place of the context's own output: a node of `context`,
+   * which is then the caller's own and has other sound on it. Such a context is left
+   * open when the piece is closed, and when the piece cannot be opened. The radio plays
+   * a piece into its mix this way (`pages/radio/live.ts`).
+   */
+  output?: AudioNode
   /** Told as the piece's sounds are made ready: how many are, and of how many. */
   progress?: (ready: number, of: number) => void
   /**
@@ -172,13 +179,15 @@ async function fetchBytes(url: string): Promise<ArrayBuffer> {
  */
 export async function openPiece(bytes: Uint8Array, options: OpenPieceOptions = {}): Promise<OpenedPiece> {
   const given = options.context
+  // A context with other sound on it is its owner's to close.
+  const lent = given !== undefined && options.output !== undefined
   let file: Awaited<ReturnType<typeof readSessionFile>>
   try {
     file = await readSessionFile(bytes, options.most === undefined ? {} : { most: options.most })
     if (!isReadableSession(file)) throw new Error('This file is not a piece this player can read.')
   } catch (failure) {
     // A context that was handed over is this piece's to give back, whether or not there is a piece.
-    if (given && given.state !== 'closed') await given.close().catch(() => {})
+    if (given && !lent && given.state !== 'closed') await given.close().catch(() => {})
     throw failure
   }
 
@@ -208,8 +217,10 @@ export async function openPiece(bytes: Uint8Array, options: OpenPieceOptions = {
     let closed = false
     closers.push(async () => {
       closed = true
-      await live.close()
+      if (lent) live.dispose()
+      else await live.close()
     })
+    if (options.output) live.soundInto(options.output)
     if (live.unplayable !== null) throw new Error('This piece was saved by a version this player cannot play.')
 
     // The sounds: rendered or decoded here, each time, and kept nowhere.
@@ -348,7 +359,7 @@ export async function openPiece(bytes: Uint8Array, options: OpenPieceOptions = {
   } catch (failure) {
     await closeAll()
     // With no engine made yet there is still a context to give back.
-    if (context.state !== 'closed') await context.close().catch(() => {})
+    if (!lent && context.state !== 'closed') await context.close().catch(() => {})
     throw failure
   }
 }

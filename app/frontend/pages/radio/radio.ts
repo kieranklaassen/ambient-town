@@ -1,6 +1,6 @@
 import type { Mix } from './mix'
 import { createOrder } from './order'
-import type { RadioPiece } from './piece'
+import { playedLive, type RadioPiece } from './piece'
 
 /** How long one piece takes to give way to the next: both sound, one going down as the other comes up. */
 export const CROSSFADE_SECONDS = 16
@@ -38,6 +38,34 @@ export interface Sound {
   pause(): void
   addEventListener(type: string, heard: () => void): void
   removeEventListener(type: string, heard: () => void): void
+  /**
+   * Hands the deck a playable piece, to be played live in place of a file. The page's own
+   * decks can (deck.ts), and a radio is handed such pieces only where it was given what
+   * makes them ready (`Options.opener`).
+   */
+  open?(piece: RadioPiece): void
+  /** The deck is done with what it holds: a piece played live is closed. A file just stays. */
+  letGo?(): void
+}
+
+/** How far a playable piece has come towards sounding: on its way, there, or not to be had. */
+export type Readiness = 'opening' | 'ready' | 'gone'
+
+/**
+ * What makes playable pieces ready, apart from the decks (live.ts). A deck is handed a
+ * file twenty seconds before it is to sound. A playable piece takes longer: its file is
+ * fetched and every sound in it is rendered. So the one that comes up soonest is made
+ * ready from the moment the piece before it goes on the air, on no deck, and a deck takes
+ * it over when it is to sound.
+ */
+export interface Opener {
+  /**
+   * The playable piece that comes up soonest, to be made ready from now on. With none, or
+   * with another, a piece that was being made ready and that no deck took is let go.
+   */
+  want(piece: RadioPiece | null): void
+  /** How far a piece has come. `opening` too of one that nobody has asked for yet. */
+  state(piece: RadioPiece): Readiness
 }
 
 /** `off` is before the first press, and after the radio gave up. `loading` is from a press until the sound comes. */
@@ -62,6 +90,8 @@ interface Options {
   turn?: () => number | null
   /** Calls back after so many seconds. What comes back takes the call back. */
   later?: (then: () => void, seconds: number) => () => void
+  /** What makes playable pieces ready. With none, the radio plays the pieces there is audio of and no others. */
+  opener?: Opener
 }
 
 const timeout: NonNullable<Options['later']> = (then, seconds) => {
@@ -85,13 +115,20 @@ export type Radio = ReturnType<typeof createRadio>
  * piece gives way to the next when its turn is out, and a short one is begun again on the
  * other deck and crossed into itself until it is.
  *
+ * A playable piece with no audio beside it is played live (`playedLive`): a deck is handed
+ * the piece itself, and plays it with the instrument's engine into the same mix. It has no
+ * end, so it plays for its turn and gives way as a long piece does. It takes a while to be
+ * made ready, which is done ahead of time and apart from the decks (`Opener`).
+ *
  * Where a piece stands by the second is the element's own clock, read with `seconds()` and
  * never kept here.
  */
 export function createRadio(pieces: RadioPiece[], options: Options = {}) {
-  const { random = Math.random, later = timeout } = options
+  const { random = Math.random, later = timeout, opener } = options
   const drawn = options.turn ?? (() => Math.round(TURN_SECONDS.shortest + random() * (TURN_SECONDS.longest - TURN_SECONDS.shortest)))
-  const order = createOrder(pieces, random)
+  /** With nothing to make a playable piece ready, the radio is the pieces there is audio of. */
+  const playable = (list: RadioPiece[]) => (opener ? list : list.filter((piece) => !playedLive(piece)))
+  const order = createOrder(playable(pieces), random)
   let decks: Sound[] = []
   let mix: Mix | null = null
   /** The piece each deck holds. */
@@ -102,8 +139,8 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
   let leaving: number | null = null
   /** The piece the idle deck was handed ahead of time. */
   let cued: RadioPiece | null = null
-  /** A piece that was taken and has not sounded. It plays before the order is asked again. */
-  let held: RadioPiece | null = null
+  /** Pieces that were taken and have not sounded, the first to sound first. They play before the order is asked again. */
+  const held: RadioPiece[] = []
   /**
    * This browser plays only a deck that a press started, so the deck that was pressed plays
    * every piece, each when the one before it has ended, and nothing crosses.
@@ -123,26 +160,32 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
   let state: OnAir = { now: null, next: order.peek(), status: 'off', failed: false, count: order.size() }
   const listening = new Set<() => void>()
 
-  const set = (change: Partial<OnAir>) => {
-    const after = { ...state, ...change }
-    if ((Object.keys(after) as (keyof OnAir)[]).every((key) => after[key] === state[key])) return
-    state = after
-    for (const changed of listening) changed()
-  }
-
   const other = (deck: number) => 1 - deck
   /** The list is read anew while the radio plays, so a piece is known by its address and not by the object. */
   const is = (piece: RadioPiece | null, one: RadioPiece | null) => piece !== null && piece.slug === one?.slug
-  const peek = () => held ?? order.peek()
-  const take = () => {
-    const piece = held ?? order.take()
-    held = null
-    return piece
+  const peek = () => held[0] ?? order.peek()
+  const take = () => held.shift() ?? order.take()
+
+  /** The playable piece that comes up soonest after the one on the air: the one to be made ready. */
+  const coming = () => [...held, order.peek()].find((piece) => piece && playedLive(piece) && !is(piece, state.now)) ?? null
+
+  const set = (change: Partial<OnAir>) => {
+    const after = { ...state, ...change }
+    const same = (Object.keys(after) as (keyof OnAir)[]).every((key) => after[key] === state[key])
+    if (!same) state = after
+    // Asked for whether or not anything the page draws has changed. Nothing is made ready while the radio is off.
+    opener?.want(state.now ? coming() : null)
+    if (same) return
+    for (const changed of listening) changed()
   }
 
-  /** The element's own length once it has one. Until then, and for a stream with none, the server's. */
+  /** The element's own length once it has one. Until then, and for a stream with none, the server's. A piece played live has no end. */
   const known = (deck: number) => Number.isFinite(decks[deck]?.duration) && decks[deck].duration > 0
-  const length = (deck = live) => (known(deck) ? decks[deck].duration : (holds[deck]?.durationSec ?? 0))
+  const length = (deck = live) => {
+    const piece = holds[deck]
+    if (piece && playedLive(piece)) return Infinity
+    return known(deck) ? decks[deck].duration : (piece?.durationSec ?? 0)
+  }
   const crossfade = (seconds: number) => Math.min(CROSSFADE_SECONDS, seconds / PART_OF_A_PIECE)
   const sounding = () => state.status === 'playing' || state.status === 'loading'
 
@@ -187,16 +230,49 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
     return null
   }
 
+  /** Hands a deck what a piece is played from: its audio, or the piece itself where it is played live. */
+  function hand(deck: number, piece: RadioPiece) {
+    const sound = decks[deck]
+    sound.preload = 'auto'
+    if (piece.audio !== null) sound.src = piece.audio
+    else sound.open?.(piece)
+  }
+
   /** Hands a deck a piece, unless it holds that piece from the start already. */
   function put(deck: number, piece: RadioPiece) {
     const sound = decks[deck]
     if (is(holds[deck], piece) && is(cued, piece)) {
       if (sound.currentTime > 0) sound.currentTime = 0
     } else {
-      sound.preload = 'auto'
-      sound.src = piece.audio
+      hand(deck, piece)
     }
     holds[deck] = piece
+  }
+
+  /** A playable piece that cannot sound yet: it is on its way, or nobody has asked for it. */
+  const waits = (piece: RadioPiece) => playedLive(piece) && opener?.state(piece) === 'opening'
+
+  /**
+   * Looks at what is to sound next, before it is taken. A playable piece that could not be
+   * opened is passed over. One that is still being made ready gives its place to the first
+   * piece after it that can sound at once, and follows that one: it then has the length of
+   * another turn to be made ready in. With nothing that can go first it keeps its place,
+   * and is waited for.
+   */
+  function settle() {
+    const behind: RadioPiece[] = []
+    for (let left = order.size(); left > 0; left -= 1) {
+      const piece = peek()
+      if (!piece || !playedLive(piece) || behind.some((one) => is(one, piece))) break
+      const readiness = opener?.state(piece)
+      if (readiness === 'ready') break
+      take()
+      if (readiness === 'opening') behind.push(piece)
+    }
+    if (behind.length === 0) return
+    const first = peek()
+    const goes = first && !waits(first) && !behind.some((one) => is(one, first)) ? take() : null
+    held.unshift(...(goes ? [goes] : []), ...behind)
   }
 
   /** Plays a deck. A play that another piece overtook is refused too, and that one is no news. */
@@ -211,6 +287,7 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
   /** Stops a deck that is not to be heard any more. */
   function rest(deck: number) {
     decks[deck]?.pause()
+    decks[deck]?.letGo?.()
     mix?.fade(deck, 0, 0)
     if (leaving === deck) leaving = null
   }
@@ -227,7 +304,8 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
       unrest?.()
       alone = true
       // The piece begun again under itself is on the air already: nothing waits to sound.
-      if (!is(holds[deck], holds[leaving])) held = holds[deck]
+      const back = holds[deck]
+      if (back && !is(back, holds[leaving])) held.unshift(back)
       holds[deck] = null
       mix?.fade(deck, 0, 0)
       live = leaving
@@ -245,6 +323,7 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
    * place of a piece that would not.
    */
   function follow(seconds: number, same = alone) {
+    settle()
     const piece = take()
     if (!piece) return quiet(false)
 
@@ -282,15 +361,36 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
   }
 
   /**
+   * The piece on the air gives way to the next over so many seconds, where it can. With
+   * nothing to follow it, it plays to its end. A playable piece that would follow itself
+   * plays on instead, with another turn. And where a playable piece is to follow that is
+   * not ready, and nothing could go before it, the piece on the air plays on until it is.
+   */
+  function giveWay(seconds: number) {
+    settle()
+    const piece = peek()
+    if (piece && playedLive(piece) && is(piece, state.now)) {
+      take()
+      const more = drawn()
+      if (turn !== null && more !== null) turn += more
+    } else if (piece && !waits(piece)) {
+      return follow(seconds)
+    }
+    set({ next: peek() })
+  }
+
+  /**
    * The piece that plays is begun again, with more of its turn to come than its own length:
    * on the other deck, crossed into itself over so many seconds, or from its start on the
-   * one deck where nothing crosses. Its turn goes on from where the pass before it stood.
+   * one deck where nothing crosses. A piece played live is begun again where it is: it has
+   * ended, and there is nothing of it to cross. Its turn goes on from where the pass before
+   * it stood.
    */
   function again(seconds: number) {
     const piece = state.now
     if (!piece) return
     const over = began[live] + decks[live].currentTime
-    if (alone) {
+    if (alone || playedLive(piece)) {
       decks[live].currentTime = 0
     } else {
       across(piece, seconds)
@@ -316,12 +416,15 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
     else follow(0, true)
   }
 
-  /** Hands the idle deck a piece ahead of time, the next one unless another is named, so the server has sent its start when it is to sound. */
+  /**
+   * Hands the idle deck a piece ahead of time, the next one unless another is named, so the
+   * server has sent its start when it is to sound. A piece played live is not handed over
+   * ahead of time: it is made ready apart from the decks (`Opener`).
+   */
   function cue(piece = peek()) {
     const idle = other(live)
-    if (!piece || alone || leaving !== null || misses >= order.size()) return
-    decks[idle].preload = 'auto'
-    decks[idle].src = piece.audio
+    if (!piece || playedLive(piece) || alone || leaving !== null || misses >= order.size()) return
+    hand(idle, piece)
     holds[idle] = piece
     cued = piece
   }
@@ -338,17 +441,23 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
     const stop = closes(began[live], whole)
     if (alone) {
       // Nothing crosses here: a piece whose turn is out before its end is cut for the next. Its own end is heard as `ended`.
-      if (stop !== null && stop < whole && at >= stop && peek()) follow(0)
+      if (stop !== null && stop < whole && at >= stop) giveWay(0)
       return
     }
     const cross = crossfade(whole)
     const left = (stop ?? whole) - at
+    if (left > cross + CUE_SECONDS) return
+    // What follows is settled here, so that the deck beside this one is handed the piece that will sound.
+    if (stop !== null) {
+      settle()
+      set({ next: peek() })
+    }
     const wanted = stop === null ? state.now : peek()
-    if (!is(cued, wanted) && left <= cross + CUE_SECONDS) cue(wanted)
+    if (wanted && !is(cued, wanted)) cue(wanted)
     if (left > cross) return
-    if (stop === null) again(Math.max(left, 0))
-    // With nothing to follow it, a piece plays to its end.
-    else if (peek()) follow(Math.max(left, 0))
+    if (stop === null) return again(Math.max(left, 0))
+    // Past where it was to give way, it has played on for a piece that was not ready. It still goes down under that one, over what it has left.
+    giveWay(left < 0 ? Math.min(cross, whole - at) : left)
   }
 
   /** The playing deck came to its end with nothing crossed in: the piece again where its turn has more to come, or the next. */
@@ -394,6 +503,7 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
 
   /** Starts the radio at a press: the first piece, and the deck beside it made ready. */
   function begin() {
+    settle()
     const piece = take()
     if (!piece) return set({ failed: false })
     misses = 0
@@ -404,7 +514,10 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
     set({ now: piece, next: peek(), status: 'loading', failed: false })
     start(live)
     // The deck beside it is handed what sounds on it first: the next piece, or this one again.
-    cue(closes(0, length()) === null ? piece : peek())
+    // A piece played live is never handed over ahead of time, so where one follows the deck
+    // is handed this piece again: it too has then played in the press.
+    const beside = closes(0, length()) === null ? piece : peek()
+    cue(beside && playedLive(beside) ? piece : beside)
     // A deck that has played once in a press may play again without one, where a browser
     // asks that of each element. It is silent in the mix, and stopped as soon as it runs.
     const idle = other(live)
@@ -482,7 +595,7 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
 
     /** The list as the server has it now: a piece published since joins the round, one taken down leaves it. */
     update(list: RadioPiece[]) {
-      order.update(list)
+      order.update(playable(list))
       set({ next: peek(), count: order.size() })
     },
 
