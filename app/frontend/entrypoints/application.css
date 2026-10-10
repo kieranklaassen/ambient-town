@@ -6444,6 +6444,12 @@ html.al-number-dragging * {
   font-size: var(--lm-font-size);
 }
 
+/* The larger name takes a twelfth more of the row: it is given back by the gaps beside it, so a long name is cut no sooner than it was. */
+.al-list li > .flex-1 {
+  gap: 4px;
+  padding-inline: 4px 2px;
+}
+
 .al-toolbar label > span:first-child,
 .al-toolbar [role='radiogroup'] > span:first-child,
 .al-toolbar [role='group'] > span:first-child,
