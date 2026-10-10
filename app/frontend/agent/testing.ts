@@ -32,6 +32,7 @@ import {
 import { BUILT_IN_INSTRUMENT, LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
 import { HITS_FIRST_KEY, hitKeys, keyReach, nextUsefulKey } from '@/audio/instrument-zones'
 import { ZONE_BUDGET_BYTES, ZONE_INSTRUMENT, instrumentBytes, keyName, type MadeInstrument } from '@/audio/made-instruments'
+import { DEFAULT_PREVIEW_VOLUME_DB, clampPreviewVolume } from '@/pages/live/preview-volume'
 import { IMPORT_NOTHING_WAITS } from '@/pages/live/use-instrument-files'
 import { WALK_AGENT_MIC, WALK_MAIN_NO_AUDIO, WALK_NOT_RECORDING, WALK_NOT_REMOTE } from '@/pages/live/use-walk'
 import { WalkInbox } from '@/audio/walk-catch'
@@ -602,6 +603,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     audio: { started: engine !== null, status: engine ? 'live' : 'starting', error: null },
     scheme: 'graphite',
     previewMode: true,
+    previewVolumeDb: DEFAULT_PREVIEW_VOLUME_DB,
     computerKeys: true,
     panes: { browserCols: 12, deviceRows: DEFAULT_VIEW_ROWS.chain },
     stripView: 'chain',
@@ -1442,6 +1444,9 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     setPreviewMode: (on) => {
       page.previewMode = on
+    },
+    setPreviewVolume: (db) => {
+      page.previewVolumeDb = clampPreviewVolume(db)
     },
     setComputerKeys: (on) => {
       page.computerKeys = on

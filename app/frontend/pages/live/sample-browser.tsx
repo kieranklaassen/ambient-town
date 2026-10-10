@@ -6,6 +6,8 @@ import { filesToLocalSamples, localFolderMode, pickLocalFolderSamples, revokeLoc
 import { NO_FAULTS, type SampleFaults } from './sample-faults'
 import { sampleKey } from './pick-prefs'
 import { queryWords, searchRows } from './pick-search'
+import PreviewVolumeFader, { type PreviewVolumeProps } from './preview-volume-fader'
+import { DEFAULT_PREVIEW_VOLUME_DB } from './preview-volume'
 import { hideDragImage, setSampleDragData } from './sample-drag'
 import { ALL_SOUND_PACKS, SoundPackBar, inSoundPack, keepSoundPack, storedSoundPack, type SoundPackChoice } from './sound-pack-bar'
 import { ROWS_AT_A_TIME } from './patch-browser'
@@ -172,7 +174,7 @@ export interface GenerateControls {
   onAnother: (sample: SampleItem) => void
 }
 
-interface SampleBrowserProps extends PreviewModeProps {
+interface SampleBrowserProps extends PreviewModeProps, PreviewVolumeProps {
   /**
    * Set while this station is a remote: the lists are what the main station can play and the piece's
    * own sounds, so nothing is made, uploaded or opened from here, and an empty tab says the piece has
@@ -314,7 +316,7 @@ export function initialBrowserView(samples: readonly SampleItem[], factorySample
   return { mode: 'samples', tab: samples.length === 0 && factorySamples.length > 0 ? 'factory' : 'library' }
 }
 
-export default function SampleBrowser({ remote = null, samples, library, factorySamples = NO_FACTORY_SAMPLES, soundPacks = SOUND_PACKS, onFetchSoundPacks = loadSoundPacks, madeSamples, generate, make, makeReady = false, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, onClean, onPull, takesPersistent = true, presets, chains, effects, localSamples, localFolderName, watchedFolder, enabled, playingSampleId, readingSampleId = null, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, onOpenChain, onLayAcross, layNote = null, onGrab, onDragChange, brushColours, inPiece, sampleInfo, sampleFaults = NO_FAULTS, previewMode = false, onPreviewModeChange, className = '', style, children }: SampleBrowserProps) {
+export default function SampleBrowser({ remote = null, samples, library, factorySamples = NO_FACTORY_SAMPLES, soundPacks = SOUND_PACKS, onFetchSoundPacks = loadSoundPacks, madeSamples, generate, make, makeReady = false, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, onClean, onPull, takesPersistent = true, presets, chains, effects, localSamples, localFolderName, watchedFolder, enabled, playingSampleId, readingSampleId = null, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, onOpenChain, onLayAcross, layNote = null, onGrab, onDragChange, brushColours, inPiece, sampleInfo, sampleFaults = NO_FAULTS, previewMode = false, onPreviewModeChange, previewVolume = DEFAULT_PREVIEW_VOLUME_DB, onPreviewVolumeChange, className = '', style, children }: SampleBrowserProps) {
   const list = useRef<HTMLDivElement>(null)
   const madeWays = { make: make !== undefined && makeReady, generate: generate !== undefined }
   const fileInput = useRef<HTMLInputElement>(null)
@@ -412,15 +414,6 @@ export default function SampleBrowser({ remote = null, samples, library, factory
   useEffect(() => {
     if (list.current) list.current.scrollTop = 0
   }, [soundPack, tab, filter, scope, narrowed])
-  // The row whose play cell was pressed last, while the brush stays what it was: Return is for the sound being heard. Any pick of a brush lets it go.
-  const [heardId, setHeardId] = useState<number | null>(null)
-  // Let go as the list is drawn, not in an effect after it: a state set after every pick is one more drawing
-  // waiting behind each key, and with Down held React takes fifty of those in a row for a loop and throws.
-  const [heardUnder, setHeardUnder] = useState({ brushSampleId, tab })
-  if (heardUnder.brushSampleId !== brushSampleId || heardUnder.tab !== tab) {
-    setHeardUnder({ brushSampleId, tab })
-    setHeardId(null)
-  }
   const listKeys = useListKeys({
     container: list,
     rows: walkable,
@@ -440,9 +433,9 @@ export default function SampleBrowser({ remote = null, samples, library, factory
       if (brushSampleId !== sample.id) onPickBrush(sample)
       onPlay(sample)
     },
-    // The row of the play cell the focus is on, else the sound last heard from its play cell, else the brush. One that could not be read has nothing to lay.
-    onEnter: onLayAcross && ((picked, own) => {
-      const sample = (own ? undefined : activeList.find((entry) => entry.id === heardId)) ?? picked
+    // The row of the play cell the focus is on, else the brush: a play cell picks its row, so the brush is also the sound last heard.
+    // One that could not be read has nothing to lay.
+    onEnter: onLayAcross && ((sample) => {
       if (!sample || sampleFaults.has(sample.id)) return
       prefs.noteRecent(sampleKey(sample.id, sample.name))
       onLayAcross(sample)
@@ -554,7 +547,7 @@ export default function SampleBrowser({ remote = null, samples, library, factory
         onPointerDown={(event) => { if (event.button === 0 && !(event.target as HTMLElement).closest('button')) act.current.onGrab?.(sample) }}
         onDragStart={(event) => act.current.onDragStart(event, sample)}
         onDragEnd={() => act.current.onDragChange?.(null)}
-        onClick={(event) => { act.current.began(sample, event.detail); setHeardId(null); act.current.prefs.noteRecent(sampleKey(sample.id, sample.name)); act.current.onPickBrush(sample); if (previewMode && enabled) act.current.onPlay(sample) }}
+        onClick={(event) => { act.current.began(sample, event.detail); act.current.prefs.noteRecent(sampleKey(sample.id, sample.name)); act.current.onPickBrush(sample); if (previewMode && enabled) act.current.onPlay(sample) }}
         // On the row itself, not on one of its buttons: the click before it made the sound the brush.
         onDoubleClick={(event) => { if (!(event.target as HTMLElement).closest('button')) act.current.onOpenChain?.(sample) }}
         aria-current={isBrush ? 'true' : undefined}
@@ -568,7 +561,7 @@ export default function SampleBrowser({ remote = null, samples, library, factory
           ? infoProps('Cannot be read', infoText(fault, 'It stays listed so you can see why it is silent. Its play cell tries to read it again.'))
           : infoProps(ROW_TITLES[tab], infoText(`${click} Drag it onto the field to lay one stroke there: it shows as that stroke while you carry it. Let go just beside the field, it lands at the nearest place: left of the start is the start.${onLayAcross ? ' Return lays it across the whole piece, on the first rows free the whole way; with none free it lays nothing.' : ''}${onOpenChain ? ' A double-click opens its effects in the bottom bar.' : ''}`, marks && `On the row: ${marks}.`)))}
       >
-        <PlayCell playing={playing} rendering={reading} disabled={!enabled} onClick={() => { if (playing || reading) act.current.onStop(); else { setHeardId(sample.id); act.current.onPlay(sample) } }} label={playing || reading ? 'Stop' : 'Play'} testId="sample-play" info={!enabled ? 'Cannot play while sound is off or another sound is loading. Sound turns on with your first click on the page.' : fault && !reading ? 'Tries to read this sound again. It has no audio now, and the row says why.' : reading ? 'The sound is being read and plays as soon as it is there. A press calls it off.' : playing ? 'Stops this sound. The field plays on as it was.' : `Plays this sound once without making it the brush. Anything else being auditioned stops.${onLayAcross ? ' Return then lays the sound you heard across the piece, and makes it the brush.' : ''}`} />
+        <PlayCell playing={playing} rendering={reading} disabled={!enabled} onClick={() => { if (playing || reading) act.current.onStop(); else { /* What is heard is what is picked: the arrows go on from this row. */ if (!isBrush) act.current.onPickBrush(sample); act.current.onPlay(sample) } }} label={playing || reading ? 'Stop' : 'Play'} testId="sample-play" info={!enabled ? 'Cannot play while sound is off or another sound is loading. Sound turns on with your first click on the page.' : fault && !reading ? 'Tries to read this sound again. It has no audio now, and the row says why.' : reading ? 'The sound is being read and plays as soon as it is there. A press calls it off.' : playing ? 'Stops this sound. The field plays on as it was.' : `Plays this sound once${isBrush ? '' : ' and picks its row, so it is the brush and the arrow keys go on from it'}. Anything else being auditioned stops.${onLayAcross ? ' Return then lays the sound you heard across the piece.' : ''}`} />
         <span className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5">
           {kind && <SoundIcon kind={kind} label={SOUND_KIND_LABELS[kind]} className="shrink-0 text-al-muted" />}
           <span className={`min-w-0 flex-1 truncate ${fault ? 'text-al-dim' : ''}`}><Matched text={sample.name} query={filter} /></span>
@@ -755,6 +748,14 @@ export default function SampleBrowser({ remote = null, samples, library, factory
         )
       })()}
       </>)}
+      {onPreviewVolumeChange && (
+        <PreviewVolumeFader
+          db={previewVolume}
+          onChange={onPreviewVolumeChange}
+          // A remote has no sound of its own: a row played from it is heard on the main station, as loud as previews are there.
+          held={remote ? `Held on a remote: a row played from here is heard on ${remote.main?.trim() || 'the main station'}, at the preview volume set there.` : null}
+        />
+      )}
       {children}
     </aside>
   )

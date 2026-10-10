@@ -272,15 +272,19 @@
   }
 }
 
-.al-strip__pan .lm-fader--horizontal .lm-fader__track {
+/* A level along a row: a strip's in the side of the mix, and the preview volume at the foot of the browser. */
+.al-strip__pan .lm-fader--horizontal .lm-fader__track,
+.al-preview-volume .lm-fader--horizontal .lm-fader__track {
   height: 8px;
 }
 
-.al-strip__pan .lm-fader__fill {
+.al-strip__pan .lm-fader__fill,
+.al-preview-volume .lm-fader__fill {
   display: none;
 }
 
-.al-strip__pan .lm-fader--horizontal .lm-fader__thumb {
+.al-strip__pan .lm-fader--horizontal .lm-fader__thumb,
+.al-preview-volume .lm-fader--horizontal .lm-fader__thumb {
   top: -1px;
   bottom: -1px;
   width: 2px;
@@ -288,7 +292,8 @@
   transform: translateX(-1px);
 }
 
-.al-strip__pan .lm-fader--horizontal .lm-fader__tick {
+.al-strip__pan .lm-fader--horizontal .lm-fader__tick,
+.al-preview-volume .lm-fader--horizontal .lm-fader__tick {
   top: 0;
   bottom: 0;
   height: auto;
@@ -351,7 +356,8 @@
 */
 @media (pointer: coarse) {
   .al-strip .lm-fader--vertical .lm-fader__track::after,
-  .al-strip__pan .lm-fader--horizontal .lm-fader__track::after {
+  .al-strip__pan .lm-fader--horizontal .lm-fader__track::after,
+  .al-preview-volume .lm-fader--horizontal .lm-fader__track::after {
     position: absolute;
     content: '';
   }
@@ -360,7 +366,8 @@
     inset: 0 -8px;
   }
 
-  .al-strip__pan .lm-fader--horizontal .lm-fader__track::after {
+  .al-strip__pan .lm-fader--horizontal .lm-fader__track::after,
+  .al-preview-volume .lm-fader--horizontal .lm-fader__track::after {
     inset: -6px 0;
   }
 }

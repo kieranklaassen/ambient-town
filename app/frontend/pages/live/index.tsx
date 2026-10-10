@@ -212,6 +212,7 @@ import { readStoredComputerKeys, storeComputerKeys } from './computer-keys'
 import { readStoredPencil, storePencil, usePenSeen } from './pen-input'
 import { toggleStrip } from './mix-keys'
 import { readStoredPreviewMode, storePreviewMode } from './preview-mode'
+import { clampPreviewVolume, previewVolumeGain, readStoredPreviewVolume, storePreviewVolume } from './preview-volume'
 import { useDisplaySize } from './display-size'
 import Grit from './grit'
 import { readStoredScheme, storeScheme, type Scheme } from './scheme-switch'
@@ -888,6 +889,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const [followHeld, setFollowHeld] = useState(false)
   // Whether a click on a row of the browser plays it as well as picking it.
   const [previewMode, setPreviewMode] = useState(() => readStoredPreviewMode(browserStorage()))
+  // How loud the browser's previews are, in dB: the fader at the foot of its pane.
+  const [previewVolume, setPreviewVolume] = useState(() => readStoredPreviewVolume(browserStorage()))
   // Whether the computer's letter keys play notes or are shortcuts, as in Live (on N here: M is the mixer).
   const [computerKeys, setComputerKeys] = useState(() => readStoredComputerKeys(browserStorage()))
   // The pencil: on, a pen paints whatever tool is picked and a finger selects, once a pen has been seen.
@@ -1806,6 +1809,18 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     storePreviewMode(browserStorage(), on)
   }
 
+  function changePreviewVolume(db: number) {
+    const next = clampPreviewVolume(db)
+    setPreviewVolume(next)
+    storePreviewVolume(browserStorage(), next)
+    // Told at once, not after the page is drawn: what is sounding follows the fader as it moves.
+    engineRef.current?.setPreviewLevel(previewVolumeGain(next))
+  }
+  // An engine that has just come up is told where the fader stands.
+  useEffect(() => {
+    if (started) engineRef.current?.setPreviewLevel(previewVolumeGain(previewVolume))
+  }, [started, previewVolume])
+
   /**
    * The plug-ins the host knows have to be in the registry before the
    * arrangement is read, or the ones it uses would be taken for missing.
@@ -2589,7 +2604,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       // A sound whose audio is not here (a pack's sound while the packs cannot be fetched) plays nothing,
       // and has no length to end the mark on: its row is not marked as playing.
       if (!engine.sample(sample.id)) return
-      engine.playSample(sample.id)
+      engine.playSample(sample.id, { preview: true })
       markSamplePlaying(sample.id)
     } catch {
       if (ask === auditionAskRef.current) setPlayingSampleId(null)
@@ -4573,6 +4588,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     audio: { started, status: audioStatus, error: startError },
     scheme,
     previewMode,
+    previewVolumeDb: previewVolume,
     computerKeys,
     // The rows of the bar's view: across a narrow shell the bar's side is a row of its own over them.
     panes: { browserCols: layout.browserCols, deviceRows: layout.deviceRows - layout.barSideRows },
@@ -4930,6 +4946,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     startAudio: retryAudio,
     setScheme: changeScheme,
     setPreviewMode: changePreviewMode,
+    setPreviewVolume: changePreviewVolume,
     setComputerKeys: changeComputerKeys,
     setPencil: changePencil,
     setPanes,
@@ -6048,6 +6065,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           onViewChange={setBrowserView}
           previewMode={previewMode}
           onPreviewModeChange={changePreviewMode}
+          previewVolume={previewVolume}
+          onPreviewVolumeChange={changePreviewVolume}
           takes={remoteSounds?.lists.takes ?? takes.takes}
           takesInUse={takesInUse}
           takesPersistent={takes.persistent}

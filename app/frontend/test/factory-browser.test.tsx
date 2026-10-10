@@ -2113,7 +2113,7 @@ describe('SampleBrowser with the factory bank', () => {
     render(<SampleBrowser {...base} samples={[]} factorySamples={FACTORY_SAMPLE_ITEMS} onPickBrush={() => {}} {...overrides} />)
   const sampleRows = () => screen.getAllByTestId('sample-row')
 
-  it('leads each row with its play cell, which plays without picking the brush', () => {
+  it('leads each row with its play cell, which picks its row and plays it', () => {
     const onPlay = vi.fn()
     const onStop = vi.fn()
     const onPickBrush = vi.fn()
@@ -2128,9 +2128,12 @@ describe('SampleBrowser with the factory bank', () => {
     expect(sounding.getAttribute('aria-label')).toBe('Stop')
     fireEvent.click(idle)
     expect(onPlay).toHaveBeenCalledWith(first)
+    // What is heard is what is picked: the arrow keys go on from that row.
+    expect(onPickBrush).toHaveBeenCalledExactlyOnceWith(first)
     fireEvent.click(sounding)
     expect(onStop).toHaveBeenCalledTimes(1)
-    expect(onPickBrush).not.toHaveBeenCalled()
+    // Stopping a sound picks nothing.
+    expect(onPickBrush).toHaveBeenCalledTimes(1)
     // The row that sounds carries the line, as long as the sound is.
     const line = screen.getByTestId('row-progress')
     expect(sampleRows()[1].contains(line)).toBe(true)
