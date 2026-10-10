@@ -2971,6 +2971,31 @@ describe('bounce with the instrument', () => {
     }
   })
 
+  it('stops when the notes would play on an instrument this build does not have, and renders the strokes when nothing plays it', async () => {
+    const saved = new ScoreDocument(createArrangementScore())
+    saved.apply({
+      type: 'device.replace',
+      id: instrumentOf(saved.score)!.id,
+      device: { id: 'later-1', deviceId: 'an-instrument-no-export-has', params: { tone: 1 }, bypass: false },
+    })
+    const { live } = await build(saved)
+    try {
+      await arrange(live)
+      // The file would be the piece without its notes, and nothing in it would say so.
+      await expect(bounce(live, { devices, createContext, hold, notes: drone })).rejects.toThrow(
+        'The export stopped: this build does not have the instrument An Instrument No Export Has, so the notes it plays would be missing from the file.',
+      )
+      // With no notes for it, the piece is its strokes: they are rendered as they are heard.
+      const { audio } = await bounce(live, { devices, createContext, hold })
+      expect(audio.channels[0].length).toBeGreaterThan(0)
+      expect(holds).toEqual([])
+      // The piece still names the instrument, with its settings.
+      expect(instrumentOf(live.document.score)).toMatchObject({ deviceId: 'an-instrument-no-export-has', params: { tone: 1 } })
+    } finally {
+      await live.close()
+    }
+  })
+
   it('starts a hosted instrument in the file on the state it holds, not only on its knobs', async () => {
     const { live } = await build()
     const host = new FakePluginHost()
