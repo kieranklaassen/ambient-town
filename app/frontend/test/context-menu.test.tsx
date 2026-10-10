@@ -362,6 +362,66 @@ describe('ContextMenu, the keyboard', () => {
     expect(isOpen()).toBe(false)
   })
 
+  it('is shut by Escape with the keyboard somewhere else in the page, and the page does not hear that one either', () => {
+    const heard = vi.fn()
+    window.addEventListener('keydown', heard)
+    try {
+      const { calls } = setup()
+      const opener = screen.getByTestId('opener')
+      opener.focus()
+      expect(document.activeElement).toBe(opener)
+      expect(key('Escape')).toBe(false)
+      expect(calls.log).toEqual(['shut'])
+      expect(isOpen()).toBe(false)
+      expect(heard).not.toHaveBeenCalled()
+    } finally {
+      window.removeEventListener('keydown', heard)
+    }
+  })
+
+  it('leaves every other key to where the keyboard is when that is not the menu', () => {
+    const heard = vi.fn()
+    window.addEventListener('keydown', heard)
+    try {
+      setup()
+      screen.getByTestId('opener').focus()
+      key('ArrowDown')
+      key('v')
+      expect(isOpen()).toBe(true)
+      expect(focused()).toBe('opener')
+      expect(heard).toHaveBeenCalledTimes(2)
+    } finally {
+      window.removeEventListener('keydown', heard)
+    }
+  })
+
+  it('asks for the focus again a frame later, from a thing that took it as the menu was drawn, and gives it back to that', async () => {
+    const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+    setup({ initiallyOpen: false })
+    const opener = screen.getByTestId('opener')
+    fireEvent.click(opener)
+    expect(document.activeElement).toBe(menu())
+    // A right-click on a button or a knob: the browser gives it the focus after the menu has asked.
+    opener.focus()
+    expect(document.activeElement).toBe(opener)
+    await frame()
+    expect(document.activeElement).toBe(menu())
+    key('Escape')
+    expect(isOpen()).toBe(false)
+    expect(document.activeElement).toBe(opener)
+  })
+
+  it('asks once: a thing that takes the focus later keeps it', async () => {
+    const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+    setup()
+    await frame()
+    expect(document.activeElement).toBe(menu())
+    screen.getByTestId('opener').focus()
+    await frame()
+    await frame()
+    expect(focused()).toBe('opener')
+  })
+
   it('walks its rows and cells down and back up, past the ones that are held, and round at either end', () => {
     setup()
     const down: (string | undefined)[] = []

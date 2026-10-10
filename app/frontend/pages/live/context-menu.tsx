@@ -108,18 +108,36 @@ export default function ContextMenu({ at, label, onClose, children, testId = 'co
 
   // The keyboard is the menu's while it is open, and goes back to where it was. It is taken once the menu has its
   // place: until then the menu is hidden, and a browser gives the focus to nothing it does not draw.
+  // It is asked for again a frame later: a right-click on a thing that takes the focus itself (a button, a knob) can
+  // leave it there after the menu is drawn. What had it last is what gets it back.
   const placed = place !== null
   useEffect(() => {
     if (!placed) return
-    const before = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    menuRef.current?.focus({ preventScroll: true })
+    let before: HTMLElement | null = null
+    const take = () => {
+      const menu = menuRef.current
+      const has = document.activeElement
+      if (!menu || menu.contains(has)) return
+      if (has instanceof HTMLElement) before = has
+      menu.focus({ preventScroll: true })
+    }
+    take()
+    const frame = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(take) : null
     return () => {
+      if (frame !== null) cancelAnimationFrame(frame)
       if (before && before.isConnected) before.focus({ preventScroll: true })
     }
   }, [placed])
 
   useEffect(() => {
     const shut = () => closeRef.current()
+    // Escape shuts it wherever the keyboard is, and is nobody else's while it is open.
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      shut()
+    }
     const onPointerDown = (event: PointerEvent) => {
       if (menuRef.current?.contains(event.target as Node | null)) return
       shut()
@@ -132,11 +150,13 @@ export default function ContextMenu({ at, label, onClose, children, testId = 'co
       }
       shut()
     }
+    document.addEventListener('keydown', onKeyDown, true)
     document.addEventListener('pointerdown', onPointerDown, true)
     document.addEventListener('contextmenu', onContextMenu, true)
     window.addEventListener('resize', shut)
     window.addEventListener('blur', shut)
     return () => {
+      document.removeEventListener('keydown', onKeyDown, true)
       document.removeEventListener('pointerdown', onPointerDown, true)
       document.removeEventListener('contextmenu', onContextMenu, true)
       window.removeEventListener('resize', shut)
@@ -145,12 +165,6 @@ export default function ContextMenu({ at, label, onClose, children, testId = 'co
   }, [])
 
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.key === 'Escape') {
-      event.preventDefault()
-      event.stopPropagation()
-      onClose()
-      return
-    }
     const step = event.key === 'ArrowDown' || event.key === 'ArrowRight' ? 1 : event.key === 'ArrowUp' || event.key === 'ArrowLeft' ? -1 : 0
     const end = event.key === 'Home' ? 'first' : event.key === 'End' ? 'last' : null
     if (step === 0 && end === null) return
@@ -220,12 +234,13 @@ export function MenuItem({ label, keys, held, info, onPick, testId }: MenuItemPr
         close()
         onPick()
       }}
-      className="al-cell flex h-5 w-full justify-between gap-2 border-b px-1.5 text-left"
+      className="al-cell group flex h-5 w-full justify-between gap-2 border-b px-1.5 text-left"
       data-testid={testId}
       {...infoProps(info.title, held ?? info.text)}
     >
       <span className="min-w-0 truncate">{label}</span>
-      {keys && <span className="shrink-0 text-al-muted">{keys}</span>}
+      {/* Dim, so it does not read as a second name; on the row the pointer or the keyboard is on, the dim ink is too near its ground. */}
+      {keys && <span className="shrink-0 font-mono text-[9px] text-al-dim group-hover:text-al-muted group-focus-visible:text-al-muted">{keys}</span>}
     </button>
   )
 }
@@ -234,9 +249,9 @@ export function MenuItem({ label, keys, held, info, onPick, testId }: MenuItemPr
 export function MenuSection({ title, aside, children, testId }: { title: string; aside?: string; children: ReactNode; testId?: string }) {
   return (
     <div role="group" aria-label={title} data-testid={testId}>
-      <p className="flex h-5 items-center justify-between gap-2 border-b border-al-border bg-al-bg px-1.5 text-[10px] uppercase tracking-wide text-al-muted">
+      <p className="flex h-5 items-center justify-between gap-2 border-b border-al-border px-1.5 text-[9px] uppercase tracking-wide text-al-dim">
         <span>{title}</span>
-        {aside && <span className="min-w-0 truncate normal-case tracking-normal" data-testid={testId ? `${testId}-aside` : undefined}>{aside}</span>}
+        {aside && <span className="min-w-0 truncate font-mono normal-case tracking-normal" data-testid={testId ? `${testId}-aside` : undefined}>{aside}</span>}
       </p>
       {children}
     </div>
