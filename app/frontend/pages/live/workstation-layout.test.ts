@@ -22,6 +22,7 @@ import {
   MAX_DRAWER_COLS,
   MAX_HEADER_ROWS,
   INFO_VIEW_STORAGE_KEY,
+  INFO_CORNER_ROWS,
   MAX_INFO_COLS,
   MIN_FOCUS_ROWS,
   NARROW_COLS,
@@ -293,8 +294,9 @@ describe('layoutWorkstation', () => {
     expect(layoutWorkstation(size, { browserCols: 12, deviceRows: 6 }).infoCols).toBe(0)
     const shown = layoutWorkstation(size, { browserCols: 12, deviceRows: 6, infoView: true })
     expect(shown.infoCols).toBe(12)
-    // Nothing else moves: the corner is taken from the bottom bar alone.
-    expect({ ...shown, infoCols: 0 }).toEqual(layoutWorkstation(size, { browserCols: 12, deviceRows: 6 }))
+    // Nothing else moves: the corner is taken from the bottom bar alone. In a bar lower than the corner's ten rows it is as tall as the bar.
+    expect(shown).toMatchObject({ infoCornerRows: 6, browserRows: shown.contentRows })
+    expect({ ...shown, infoCols: 0, infoCornerRows: 0 }).toEqual(layoutWorkstation(size, { browserCols: 12, deviceRows: 6 }))
     expect(layoutWorkstation(size, { browserCols: 30, deviceRows: 6, infoView: true }).infoCols).toBe(MAX_INFO_COLS)
     // A narrower browser takes the info view with it.
     const slim = layoutWorkstation({ widthPx: 720, heightPx: 800, cellPx: 20 }, { browserCols: 11, deviceRows: 6, infoView: true })
@@ -305,6 +307,27 @@ describe('layoutWorkstation', () => {
     )
     // and beside a folded bar there is no corner to speak of.
     expect(layoutWorkstation(size, { browserCols: 12, deviceRows: 6, infoView: true, barOpen: false }).infoCols).toBe(0)
+  })
+
+  it('brings the browser down beside a tall bar to an info view of ten rows', () => {
+    const size = { widthPx: 1440, heightPx: 900, cellPx: 20 }
+    const tall = layoutWorkstation(size, { browserCols: 12, deviceRows: 18, infoView: true })
+    // The info view keeps the bar's last ten rows; the eight over them are the browser's.
+    expect(tall).toMatchObject({ infoCols: 12, infoCornerRows: INFO_CORNER_ROWS, deviceRows: 18 })
+    expect(tall.browserRows).toBe(tall.contentRows + 8)
+    // The field and the bar are where they were.
+    expect({ ...tall, infoCols: 0, infoCornerRows: 0, browserRows: tall.contentRows }).toEqual(
+      layoutWorkstation(size, { browserCols: 12, deviceRows: 18 }),
+    )
+    // A browser wider than the info view's most does not come down: the corner is as tall as the bar.
+    const wide = layoutWorkstation(size, { browserCols: 20, deviceRows: 18, infoView: true })
+    expect(wide).toMatchObject({ infoCols: MAX_INFO_COLS, infoCornerRows: 18, browserRows: wide.contentRows })
+    // So it is with the browser put away,
+    const away = layoutWorkstation(size, { browserCols: 12, deviceRows: 18, infoView: true, browser: false })
+    expect(away).toMatchObject({ infoCols: 12, infoCornerRows: 18, browserRows: away.contentRows })
+    // and without the info view the browser ends where the field does.
+    const plain = layoutWorkstation(size, { browserCols: 12, deviceRows: 18 })
+    expect(plain).toMatchObject({ infoCornerRows: 0, browserRows: plain.contentRows })
   })
 
   it('clamps the browser so the timeline keeps a minimum span', () => {

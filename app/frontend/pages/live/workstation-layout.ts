@@ -121,6 +121,15 @@ export interface WorkstationLayout {
    * bottom bar, which starts right after it. 0 while it is hidden.
    */
   infoCols: number
+  /**
+   * The info view's rows in its corner, counted up from the bar's foot. Under
+   * a browser of its own width it has what a text needs and no more
+   * (`INFO_CORNER_ROWS`), and the browser comes down beside the bar to meet
+   * it; otherwise it is as tall as the bar. 0 while it is hidden.
+   */
+  infoCornerRows: number
+  /** The browser pane's rows: the field's, and the rows of the bar that the info view under it leaves. */
+  browserRows: number
   colCount: number
   rowCount: number
   narrow: boolean
@@ -164,6 +173,8 @@ export const FALLBACK_LAYOUT: WorkstationLayout = {
   deviceRows: 7,
   barSideRows: 0,
   infoCols: 0,
+  infoCornerRows: 0,
+  browserRows: 21,
   colCount: 48,
   rowCount: 30,
   narrow: false,
@@ -257,6 +268,13 @@ export function storeStripView(storage: StorageLike | null, view: StripView): vo
  * characters.
  */
 export const MAX_INFO_COLS = 14
+/**
+ * The info view in its corner: a title row and nine rows of text, which is
+ * what the longer texts take at the browser's width; a longer one scrolls.
+ * The bar's rows over that are the browser's, so its lists run on down
+ * beside the bar.
+ */
+export const INFO_CORNER_ROWS = 10
 
 export const INFO_VIEW_STORAGE_KEY = 'ambient-live.info-view'
 
@@ -419,6 +437,8 @@ function focusLayout(colCount: number, rowCount: number, form: WorkstationForm, 
     deviceRows,
     barSideRows,
     infoCols: 0,
+    infoCornerRows: 0,
+    browserRows: contentRows,
     colCount,
     rowCount,
     narrow: form.narrow,
@@ -511,6 +531,14 @@ export function layoutWorkstation(
   const contentRows = rowCount - headerRows - statusRows - infoRows - deviceRows
   const deviceStart = contentStart + contentRows + infoRows
 
+  // The corner needs the bar's rows: beside a folded bar there is no room to say anything.
+  const infoCols =
+    intent.infoView && !narrow && barOpen ? Math.min(pane ? browserCols : DEFAULT_BROWSER_COLS, MAX_INFO_COLS) : 0
+  // Under a browser of its own width the info view is as tall as a text needs, and the browser has the rest of the bar's rows.
+  const meets = infoCols > 0 && pane && infoCols === browserCols
+  const infoCornerRows = infoCols === 0 ? 0 : meets ? Math.min(deviceRows, INFO_CORNER_ROWS) : deviceRows
+  const browserRows = contentRows + (meets ? deviceRows - infoCornerRows : 0)
+
   return {
     headerRows,
     statusRows,
@@ -524,9 +552,9 @@ export function layoutWorkstation(
     deviceStart,
     deviceRows,
     barSideRows,
-    // The corner needs the bar's rows: beside a folded bar there is no room to say anything.
-    infoCols:
-      intent.infoView && !narrow && barOpen ? Math.min(pane ? browserCols : DEFAULT_BROWSER_COLS, MAX_INFO_COLS) : 0,
+    infoCols,
+    infoCornerRows,
+    browserRows,
     colCount,
     rowCount,
     narrow,
