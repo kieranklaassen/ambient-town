@@ -5588,6 +5588,22 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const stationOffer = <StationOffer station={stationNotes} overField={layout.focus || layout.menuBar} />
   const offerOnField = layout.menuBar && !layout.focus && stationNotes.role === 'offered'
 
+  // What the piece holds that this build lacks is said for as long as it holds it. Under a one-row bar the
+  // notes lie over the tool row, where a line that stays would hide the tools for good: there it stands on
+  // the field's foot, with the offer.
+  const unknownNoteLine = unknownNote && (
+    <p
+      className="truncate px-1.5 text-[10px] text-al-muted"
+      title={unknownNote.whole}
+      role="status"
+      data-testid="unknown-note"
+      {...infoProps('Not in this build', unknownNote.info)}
+    >
+      {unknownNote.short}
+    </p>
+  )
+  const noteOnField = layout.menuBar && !layout.focus && unknownNote !== null
+
   // What the top bar has to say: the audio waiting or failing, a take, Keep, an export, an upload,
   // and a channel that has appeared on Link.
   const topBarNotes = (
@@ -5717,17 +5733,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           {unplayableNote}
         </p>
       )}
-      {unknownNote && (
-        <p
-          className="truncate px-1.5 text-[10px] text-al-muted"
-          title={unknownNote.whole}
-          role="status"
-          data-testid="unknown-note"
-          {...infoProps('Not in this build', unknownNote.info)}
-        >
-          {unknownNote.short}
-        </p>
-      )}
+      {!noteOnField && unknownNoteLine}
       {outsideAgent.note && (
         // An agent from outside has no window to speak in: what it does is said here.
         <p
@@ -6748,7 +6754,12 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             // here then is the mark on the field's corner, which opens the station list while the top bar is away.
             layout.focus ? <StationMark station={stationNotes} walk={walk} /> : (
             <>
-            {offerOnField && <div className="al-field-offer">{stationOffer}</div>}
+            {(offerOnField || noteOnField) && (
+              <div className="al-field-offer">
+                {offerOnField && stationOffer}
+                {noteOnField && unknownNoteLine}
+              </div>
+            )}
             <PaintToolbar
               tool={tool}
               onToolChange={setTool}

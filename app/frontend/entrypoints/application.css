@@ -3054,7 +3054,10 @@
   The stations' offer under a one-row bar: on the field's foot, as it is in
   focus mode. The bar's notes lie over the tool row there, and a press meant
   for a tool must not answer a question the browser remembers the answer to.
-  Its edge is a shadow, so its cells keep every pixel of its height.
+  Its edge is a shadow, so its cells keep every pixel of its height. The
+  line that names what this build lacks stands there too, under the offer:
+  it stays for as long as the piece holds the thing, and would hide the
+  tools for as long.
 */
 .al-field-offer {
   position: absolute;
@@ -3062,7 +3065,8 @@
   inset-inline: 0;
   z-index: 20;
   display: flex;
-  justify-content: flex-end;
+  flex-direction: column;
+  align-items: flex-end;
   pointer-events: none;
 }
 
