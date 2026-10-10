@@ -10,7 +10,7 @@
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
 
-import { resolveInfo } from '@kieranklaassen/live-mix/react'
+import { infoProps, resolveInfo } from '@kieranklaassen/live-mix/react'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -691,6 +691,120 @@ describe('StrokeMenu, Random and Reset', () => {
     expect(asked(spies)).toBeUndefined()
     expect(spies.onChords).toHaveBeenCalledTimes(2)
     expect(turns()).toEqual([named(0)])
+  })
+})
+
+describe('StrokeMenu, when the stroke changes under it', () => {
+  /**
+   * The menu on a page where the stroke can be put back as it was laid while
+   * the menu is open (an undo), and where an ask can come to nothing
+   * (`refuses`: the page counts it and the stroke stays as it was).
+   */
+  function Changing({ laid, refuses, onChords, random }: { laid: SampleRegion; refuses: boolean; onChords: (chords: StrokeChords | undefined) => void; random?: StrokeChords }) {
+    const [held, setHeld] = useState(laid)
+    const [refusals, setRefusals] = useState(0)
+    const give = (chords: StrokeChords | undefined) => {
+      if (refuses) setRefusals((count) => count + 1)
+      else setHeld((was) => withChords(was, chords))
+    }
+    return (
+      <div data-lm-theme="graphite">
+        <button type="button" onClick={() => setHeld(laid)} data-testid="undo" {...infoProps('Undo', 'Puts the stroke back as it was laid.')}>
+          Undo
+        </button>
+        <StrokeMenu
+          at={{ x: 100, y: 50 }}
+          stroke={held}
+          shift={0}
+          refusals={refusals}
+          onAgain={() => {}}
+          onReverse={() => {}}
+          onMute={() => {}}
+          onDelete={() => {}}
+          onChords={(chords) => {
+            onChords(chords)
+            give(chords)
+          }}
+          onRandom={() => {
+            if (random) give(random)
+            return random
+          }}
+          onClose={() => {}}
+        />
+      </div>
+    )
+  }
+
+  function changing({ laid = stroke(), refuses = false, random }: { laid?: SampleRegion; refuses?: boolean; random?: StrokeChords } = {}) {
+    const onChords = vi.fn<(chords: StrokeChords | undefined) => void>()
+    render(<Changing laid={laid} refuses={refuses} onChords={onChords} random={random} />)
+    return { onChords, undo: () => fireEvent.click(screen.getByTestId('undo')) }
+  }
+
+  it('says what the stroke has after an undo, and the next press builds on that', () => {
+    const { onChords, undo } = changing({ random: { steps: [0, HIGH, LOW, MID], every: DEFAULT_CHORD_PASSES } })
+    press('chords-random')
+    expect(turns()).toEqual([0, HIGH, LOW, MID].map((step) => named(step)))
+    undo()
+    // The stroke is on its own chord again, and so is the menu.
+    expect(turns()).toEqual([named(0)])
+    expect(has('every-4')).toBe(false)
+    press('turn-add')
+    // Two turns, not the four that were undone and one more.
+    expect(onChords).toHaveBeenLastCalledWith({ steps: [0, chordToAdd([0], CHOICES)], every: DEFAULT_CHORD_PASSES })
+    expect(turns()).toHaveLength(2)
+  })
+
+  it('follows an undo back to the chords the stroke had before, and how long each lasted', () => {
+    const laid = stroke({ chords: { steps: [0, LOW], every: 2 } })
+    const { undo } = changing({ laid })
+    press('every-8')
+    press('turn-add')
+    expect(turns()).toHaveLength(3)
+    expect(lit('every-8')).toBe(true)
+    undo()
+    expect(turns()).toEqual([named(0), named(LOW)])
+    expect(lit('every-2')).toBe(true)
+  })
+
+  it('keeps the turn that was picked where the stroke still has it, and the last one where it has fewer', () => {
+    const laid = stroke({ chords: { steps: [0, LOW], every: 2 } })
+    const { undo } = changing({ laid })
+    press('turn-add')
+    press('turn-add')
+    expect(pickedTurn()).toBe(3)
+    undo()
+    expect(pickedTurn()).toBe(1)
+  })
+
+  it('goes back to what the stroke has when an ask comes to nothing', () => {
+    const { onChords } = changing({ refuses: true })
+    press('turn-add')
+    // It was asked for, the stroke did not take it, and the menu does not say it has.
+    expect(onChords).toHaveBeenCalledTimes(1)
+    expect(turns()).toEqual([named(0)])
+    press(`chord-${HIGH}`)
+    expect(onChords).toHaveBeenLastCalledWith({ steps: [HIGH], every: 1 })
+    expect(lit('chord-0')).toBe(true)
+  })
+
+  it('goes back when what Random drew is not taken either', () => {
+    changing({ refuses: true, random: { steps: [0, HIGH, LOW, MID], every: DEFAULT_CHORD_PASSES } })
+    press('chords-random')
+    expect(turns()).toEqual([named(0)])
+  })
+
+  it('still says what was asked for while the stroke has not taken it yet', () => {
+    setup({ takes: false })
+    press('turn-add')
+    expect(turns()).toHaveLength(2)
+    press(`chord-${HIGH}`)
+    expect(turns()[1]).toBe(named(HIGH))
+  })
+
+  it('leaves no control without its Info text', () => {
+    changing()
+    expect(undescribedControls(document.body)).toEqual([])
   })
 })
 

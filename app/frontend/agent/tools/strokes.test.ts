@@ -7,7 +7,7 @@ import { soundingPasses } from '@/audio/passes'
 import { DEFAULT_BPM, MAX_LOOP_LENGTH_SEC, setFieldTempo } from '@/audio/tempo'
 import { DEFAULT_VIBE_AMOUNT, VIBES } from '@/audio/vibes'
 import { strokePlace } from '@/pages/live/paint-depth'
-import { MAX_CHORD_SOUNDS, chordChoices, chordNameOf, chordStepWords, strokeAudioIds } from '@/pages/live/stroke-chords'
+import { MAX_CHORD_SOUNDS, chordChoices, chordNameOf, chordStepWords, strokeAudioIds, withChords } from '@/pages/live/stroke-chords'
 import { MIN_CLIP_SEC } from '@/pages/live/timeline-clips'
 import {
   DEFAULT_STROKE_ROWS,
@@ -2360,5 +2360,43 @@ describe('strokes that take chords in turn', () => {
     await call(host, 'set_stroke_chords', { strokeIds: [id] })
     expect(stored(host, id).chords).toBeUndefined()
     expect(stored(host, id).variant).toBe(again)
+  })
+
+  it('vary_strokes leaves a stroke that was given other chords while its variant was rendered: the variant on those was never made', async () => {
+    const { host, id } = await one()
+    await set(host, id, { steps: [0, 3], every: 2 })
+    const before = stored(host, id).variant
+    host.attach({ sample: () => undefined } as unknown as LiveEngine)
+    let rendered = () => {}
+    const rendering = new Promise<void>((resolve) => {
+      rendered = resolve
+    })
+    const asked: number[] = []
+    host.loadSample = async (sampleId) => {
+      asked.push(sampleId)
+      await rendering
+      return null
+    }
+    const varying = runTool(host, 'vary_strokes', { strokeIds: [id] }, 'script')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(asked.map((sampleId) => variantOf(sampleId)?.chord)).toEqual([0, 3])
+    // Meanwhile the person puts the second turn on another chord.
+    host.arrangement.commit(
+      host.arrangement.strokes.map((each) => (each.id === id ? withChords(each, { steps: [0, 2], every: 2 }) : each)),
+      'Set chords',
+    )
+    const steps = host.arrangement.undoSteps.length
+    rendered()
+    const outcome = await varying
+    if (!outcome.ok) throw new Error(outcome.error)
+    const result = outcome.result as Row
+    expect(result.varied).toEqual([])
+    expect(result.unchanged).toEqual([
+      { strokeId: id, name: stored(host, id).name, why: 'It was changed or taken off the field while its variant was rendered.' },
+    ])
+    // It plays what it played, on the chords it was given: all of that audio is there.
+    expect(stored(host, id).variant).toBe(before)
+    expect(stored(host, id).chords).toEqual({ steps: [0, 2], every: 2 })
+    expect(host.arrangement.undoSteps.length).toBe(steps)
   })
 })

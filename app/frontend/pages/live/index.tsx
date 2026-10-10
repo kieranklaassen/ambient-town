@@ -348,6 +348,7 @@ import {
   chordsLine,
   chordsRefusal,
   randomChords,
+  sameChords,
   strokeAudioIds,
   strokesGivenChords,
   withChords,
@@ -3082,13 +3083,16 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           }
         }),
       )
-      // The strokes may have changed while the audio was made: only one that still plays what it played takes the other.
+      // The strokes may have changed while the audio was made: only one that still plays what it played takes the
+      // other, on the chords the audio was made for. One given other chords meanwhile is left: the variant on those
+      // was never made.
       if (arrangement.piece !== piece) return
       const taking = new Map(rendered.flatMap((change) => (change ? [[change.id, change] as const] : [])))
+      const madeFor = new Map(asked.map((stroke) => [stroke.id, stroke.chords]))
       const took: typeof varied = []
       const next = arrangement.strokes.map((stroke) => {
         const change = taking.get(stroke.id)
-        if (!change || stroke.variant !== change.was || stroke.chords !== asked.find((each) => each.id === stroke.id)?.chords) return stroke
+        if (!change || stroke.variant !== change.was || !sameChords(stroke.chords, madeFor.get(stroke.id))) return stroke
         took.push(change)
         return { ...stroke, variant: change.variant }
       })
@@ -3103,7 +3107,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
 
   // The newest ask for each stroke: one asked again while its audio was being made is let go for the newer.
   const chordAsksRef = useRef({ count: 0, of: new Map<string, number>() })
-  const [chordsSettled, setChordsSettled] = useState(0)
+  // How many asks have ended with a stroke not taking its chords: the stroke's menu reads it (stroke-menu.tsx).
+  const [chordRefusals, setChordRefusals] = useState(0)
 
   /**
    * Gives strokes chords, each its own (undefined takes a stroke's off), in one undo step. The audio of every
@@ -3137,11 +3142,11 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     )
     const newest = (id: string) => asks.of.get(id) === ask
     const taking = new Map(rendered.flatMap((stroke) => (stroke && newest(stroke.id) ? [[stroke.id, stroke] as const] : [])))
-    const settled = asked.some(({ id }) => newest(id))
-    for (const { id } of asked) if (newest(id)) asks.of.delete(id)
+    // The asks this one was the last word on: each ends here, with the stroke on those chords or not.
+    const ended = asked.filter(({ id }) => newest(id)).map(({ id }) => id)
+    for (const id of ended) asks.of.delete(id)
     // The strokes may have changed while the audio was made: only one still of that sound and variant takes them.
     if (arrangement.piece !== piece) return
-    if (settled) setChordsSettled((count) => count + 1)
     const took: SampleRegion[] = []
     const next = arrangement.strokes.map((stroke) => {
       const to = taking.get(stroke.id)
@@ -3151,6 +3156,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       return now
     })
     if (took.length > 0) arrangement.commit(next, took.some((stroke) => stroke.chords) ? 'Set chords' : 'Take chords off')
+    // An ask that came to nothing: the stroke's menu, where it is open, goes back to what the stroke has.
+    if (ended.some((id) => !took.some((stroke) => stroke.id === id))) setChordRefusals((count) => count + 1)
     if (taking.size === 0 && given.length > 0 && rendered.every((stroke) => stroke !== null)) return
     sayInPassing(
       took.length === 1
@@ -7147,13 +7154,13 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             at={strokeMenu.at}
             stroke={menuStroke}
             shift={keyShift}
+            refusals={chordRefusals}
             againHeld={factorySample(menuStroke.sampleId) === undefined ? 'This stroke plays as it is: only factory sounds vary.' : undefined}
             onAgain={() => void varyAgain()}
             onReverse={() => changeClip(reverseClip(menuStroke))}
             onMute={() => changeClip({ ...menuStroke, muted: !menuStroke.muted })}
             onDelete={() => removeClip(menuStroke.id)}
             onChords={(chords) => void giveChords([{ id: menuStroke.id, chords }])}
-            chordsSettled={chordsSettled}
             onRandom={() => giveRandomChords(menuStroke)}
             onClose={() => setStrokeMenu(null)}
           />

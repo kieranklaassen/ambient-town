@@ -571,11 +571,13 @@ export const strokeTools: AgentTool[] = [
         }),
       )
       samePiece(host, piece, 'no stroke was varied')
-      // A stroke edited or taken off meanwhile is left as it now is.
+      // A stroke edited or taken off meanwhile is left as it now is, as is one given other chords: the variant was
+      // rendered on the chords it had.
+      const madeFor = new Map(asked.map((stroke) => [stroke.id, stroke.chords]))
       const took = new Set<string>()
       const next = host.arrangement.strokes.map((stroke) => {
         const change = given.get(stroke.id)
-        if (!change || stroke.variant !== change.was || stroke.chords !== asked.find((each) => each.id === stroke.id)?.chords) return stroke
+        if (!change || stroke.variant !== change.was || !sameChords(stroke.chords, madeFor.get(stroke.id))) return stroke
         took.add(stroke.id)
         return { ...stroke, variant: change.variant }
       })
