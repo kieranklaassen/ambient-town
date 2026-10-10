@@ -6458,3 +6458,370 @@ html.al-number-dragging * {
   background: var(--lm-panel);
   box-shadow: inset 0 1px 0 var(--lm-light);
 }
+
+/*
+  Design pass two: alive. The field is the stage, so it is given air: near
+  the top it is clear and a little lit, and lower down, where a stroke
+  sounds further off, a haze of the theme's own hue lies over it, as deep
+  as Depth is set. The ruler and the playhead carry a little light. A kind
+  of sound has a colour of its own wherever its glyph stands, a channel has
+  one its strip, its meter and its picker share, and the accent is kept
+  for one lit thing in a region: what is in hand.
+
+  Every colour is derived from the theme's tokens. The kinds take the
+  brush hues (the same six a stroke is painted in), brought toward each
+  hue's ink until they read on a pane: how far differs by theme, since a
+  light theme's brush colours are pale on its panes.
+*/
+.workstation-shell {
+  --al-kind-share: 80%;
+  --al-kind-drone: color-mix(in srgb, var(--lm-brush-2) var(--al-kind-share), var(--lm-brush-ink-2));
+  --al-kind-pad: color-mix(in srgb, var(--lm-brush-4) var(--al-kind-share), var(--lm-brush-ink-4));
+  --al-kind-texture: color-mix(in srgb, var(--lm-brush-6) var(--al-kind-share), var(--lm-brush-ink-6));
+  --al-kind-oneshot: color-mix(in srgb, var(--lm-brush-5) var(--al-kind-share), var(--lm-brush-ink-5));
+  --al-kind-melodic: color-mix(in srgb, var(--lm-brush-1) var(--al-kind-share), var(--lm-brush-ink-1));
+  --al-kind-beat: color-mix(in srgb, var(--lm-brush-3) var(--al-kind-share), var(--lm-brush-ink-3));
+  /* A channel's own colour: Keys, Mic and Master. A sound's channel wears the colour its strokes are painted in. */
+  --al-ch-keys: var(--lm-automation);
+  --al-ch-mic: var(--lm-meter-lufs);
+  --al-ch-master: color-mix(in srgb, var(--lm-text) 78%, var(--lm-panel));
+  /* The air of the field: the pane's ground with a breath of the accent in it. */
+  --al-air: color-mix(in srgb, var(--lm-accent) 16%, var(--lm-panel));
+  /* What is switched on without being in hand: a ground lifted off the panel. */
+  --al-on: color-mix(in srgb, var(--lm-text) 13%, var(--lm-panel));
+  /* How thick the haze lies over the lowest strokes: less in a light theme, whose inks have less to give. */
+  --al-haze: 30%;
+}
+
+.workstation-shell[data-lm-theme='water'] {
+  --al-kind-share: 80%;
+}
+
+.workstation-shell[data-lm-theme='dusk'],
+.workstation-shell[data-lm-theme='night'] {
+  --al-kind-share: 62%;
+}
+
+.workstation-shell[data-lm-theme='paper'] {
+  --al-kind-share: 12%;
+  --al-haze: 15%;
+}
+
+.workstation-shell[data-lm-theme='sand'],
+.workstation-shell[data-lm-theme='mist'] {
+  --al-kind-share: 42%;
+  --al-haze: 22%;
+}
+
+.workstation-shell[data-lm-theme='groovebox'] {
+  --al-kind-share: 28%;
+  --al-haze: 22%;
+}
+
+.workstation-shell[data-lm-theme='chalk'] {
+  --al-kind-share: 48%;
+  --al-haze: 22%;
+}
+
+/* ---- The field: air ---- */
+
+/* Under the strokes: a little light at the top of the field, where a sound is near, and the air gathering toward its foot. */
+.al-surface::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background:
+    radial-gradient(120% 70% at 50% 0%, color-mix(in srgb, var(--lm-text) 7%, transparent), transparent 70%),
+    linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--lm-accent) 7%, transparent),
+      transparent 34%,
+      color-mix(in srgb, var(--al-air) calc(var(--al-depth, 1) * 46%), transparent)
+    );
+  pointer-events: none;
+}
+
+/*
+  Far: the haze, over the strokes of the lower rows and under the one that
+  is selected, its handles and the playhead. It is a still picture: Depth
+  sets how thick it is, and nothing about it changes as the piece plays.
+*/
+.al-surface::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: linear-gradient(
+    to bottom,
+    transparent 20%,
+    color-mix(in srgb, var(--al-air) calc(var(--al-depth, 1) * var(--al-haze)), transparent)
+  );
+  pointer-events: none;
+}
+
+/* A stroke has a body: more of its colour in its ground, a lit upper edge, and a little of it let out onto the field. */
+.al-surface .lm-stroke {
+  background: color-mix(in srgb, var(--lm-stroke-brush) 17%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--lm-stroke-brush) 38%, transparent),
+    0 0 14px color-mix(in srgb, var(--lm-stroke-brush) 16%, transparent),
+    0 1px 2px var(--lm-shade);
+}
+
+.al-surface .lm-stroke--selected {
+  background: color-mix(in srgb, var(--lm-stroke-brush) 26%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--lm-stroke-brush) 55%, transparent),
+    0 0 20px color-mix(in srgb, var(--lm-stroke-brush) 30%, transparent),
+    0 1px 2px var(--lm-shade);
+}
+
+/* ---- The ruler and the playhead: a little light ---- */
+
+.workstation-shell [data-testid='timeline-ruler'] {
+  background: linear-gradient(var(--lm-head), var(--lm-panel));
+}
+
+/* While the loop is on, its brace lights the ruler under it. */
+.workstation-shell [data-testid='timeline-ruler']:has(> [data-lit='true']) {
+  background:
+    linear-gradient(color-mix(in srgb, var(--lm-accent) 20%, transparent), transparent 75%),
+    linear-gradient(var(--lm-head), var(--lm-panel));
+}
+
+.workstation-shell [data-testid='timeline-ruler'] .font-mono {
+  border-inline-start-color: color-mix(in srgb, var(--lm-text) 22%, transparent);
+  color: var(--lm-muted);
+}
+
+/* The playhead is a line of light: the line itself, and a glow that is part of its own layer. */
+.al-playhead[data-testid='playhead'] {
+  box-shadow:
+    0 0 6px color-mix(in srgb, var(--lm-playhead) 55%, transparent),
+    0 0 18px color-mix(in srgb, var(--lm-accent) 35%, transparent);
+}
+
+/* ---- The empty field: an invitation ---- */
+
+.al-surface > [data-testid='timeline-empty'] {
+  container-type: inline-size;
+  z-index: 2;
+}
+
+.al-surface > [data-testid='timeline-empty'] > span {
+  gap: 20px;
+}
+
+.al-invite {
+  max-inline-size: min(100%, 21em);
+  padding: 0;
+  background: transparent;
+  color: color-mix(in srgb, var(--lm-text) 86%, var(--lm-sunken));
+  font-family: var(--font-ui);
+  font-size: clamp(16px, 3.4cqi, 30px);
+  line-height: 1.25;
+  letter-spacing: 0.005em;
+  text-wrap: balance;
+}
+
+/* Where the piece starts: a caption, and beside it what can be pressed, as buttons. */
+.al-start {
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+}
+
+.al-start > .al-start__line {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--lm-muted);
+  font-size: 12px;
+}
+
+.al-start > .al-start__press {
+  gap: 6px;
+  margin: 0;
+  border: 0;
+  background: transparent;
+}
+
+.al-start__press > .al-cell,
+.al-start__press > .al-cell.border-r-0 {
+  min-block-size: 24px;
+  padding-inline: 12px;
+  border: 1px solid color-mix(in srgb, var(--lm-text) 34%, transparent);
+  border-radius: 2px;
+  background: var(--lm-raised);
+  color: var(--lm-text);
+  font-size: 12px;
+  box-shadow:
+    inset 0 1px 0 var(--lm-light),
+    0 1px 2px var(--lm-shade);
+}
+
+.al-start__press > .al-cell:hover:not(:disabled) {
+  border-color: var(--lm-accent);
+  background: color-mix(in srgb, var(--lm-accent) 18%, var(--lm-raised));
+}
+
+/* ---- Kinds of sound: one colour each, wherever the glyph stands ---- */
+
+.workstation-shell .lm-sound-icon--drone { color: var(--al-kind-drone); }
+.workstation-shell .lm-sound-icon--pad { color: var(--al-kind-pad); }
+.workstation-shell .lm-sound-icon--texture { color: var(--al-kind-texture); }
+.workstation-shell .lm-sound-icon--oneshot { color: var(--al-kind-oneshot); }
+.workstation-shell .lm-sound-icon--melodic { color: var(--al-kind-melodic); }
+.workstation-shell .lm-sound-icon--beat { color: var(--al-kind-beat); }
+
+/* On a stroke, and on what is in hand, the glyph is in the ink of what it stands on. */
+.workstation-shell .lm-stroke .lm-sound-icon,
+.workstation-shell .al-cell--here .lm-sound-icon,
+.workstation-shell .al-strip--selected > .al-strip__name .lm-sound-icon {
+  color: inherit;
+}
+
+/*
+  A cell that narrows the samples to a kind, or makes a sound of one: a pip
+  of the kind before its name. The cells are found by what they are
+  (`sample-kind-…`, `generate-…`): the kinds of an effect are other things.
+*/
+:is([data-testid^='sample-kind-'], [data-testid^='generate-']) {
+  --al-kind: var(--lm-dim);
+}
+
+:is([data-testid^='sample-kind-'], [data-testid^='generate-'])[data-testid$='-drone'] { --al-kind: var(--al-kind-drone); }
+:is([data-testid^='sample-kind-'], [data-testid^='generate-'])[data-testid$='-pad'] { --al-kind: var(--al-kind-pad); }
+:is([data-testid^='sample-kind-'], [data-testid^='generate-'])[data-testid$='-texture'] { --al-kind: var(--al-kind-texture); }
+:is([data-testid^='sample-kind-'], [data-testid^='generate-']):is([data-testid$='-oneshot'], [data-testid$='-hit']) { --al-kind: var(--al-kind-oneshot); }
+:is([data-testid^='sample-kind-'], [data-testid^='generate-']):is([data-testid$='-melodic'], [data-testid$='-phrase']) { --al-kind: var(--al-kind-melodic); }
+:is([data-testid^='sample-kind-'], [data-testid^='generate-'])[data-testid$='-beat'] { --al-kind: var(--al-kind-beat); }
+
+.al-cell:is([data-testid='generate-drone'], [data-testid='generate-pad'], [data-testid='generate-texture'], [data-testid='generate-oneshot'], [data-testid='generate-hit'], [data-testid='generate-melodic'], [data-testid='generate-phrase'], [data-testid='generate-beat'])::before,
+.al-kind[data-testid^='sample-kind-'] > span:first-child::before {
+  content: '';
+  display: inline-block;
+  flex: 0 0 auto;
+  inline-size: 2px;
+  block-size: 8px;
+  margin-inline-end: 5px;
+  background: var(--al-kind);
+  vertical-align: -1px;
+}
+
+.al-cell:is([data-testid='generate-drone'], [data-testid='generate-pad'], [data-testid='generate-texture'], [data-testid='generate-oneshot'], [data-testid='generate-hit'], [data-testid='generate-melodic'], [data-testid='generate-phrase'], [data-testid='generate-beat']):disabled::before,
+.al-kind[data-testid^='sample-kind-']:disabled > span:first-child::before {
+  opacity: 0.45;
+}
+
+/* ---- Channels: Keys, Mic and Master have a colour, as a sound has ---- */
+
+/* The head of a strip: a band of its colour, and a breath of it down the head. */
+.al-mix .al-strip:not(.al-strip--selected, .al-strip--drop) > .al-strip__name {
+  background:
+    linear-gradient(color-mix(in srgb, var(--al-strip-hue, transparent) 20%, transparent), transparent),
+    linear-gradient(var(--lm-head), var(--lm-panel));
+  box-shadow: inset 0 3px 0 var(--al-strip-hue, var(--lm-edge));
+}
+
+/*
+  Its meter is lit in the same colour up to where it warms. Where the zones
+  change is set by the meter itself, on its own element (`--lm-meter-warm-at`,
+  `--lm-meter-hot-at`): the kit's stylesheet declares neither, so each is
+  read here with the place a meter with no zones would put it.
+*/
+.al-strip .lm-meter--segments.lm-meter--vertical .lm-meter__fill:not(.lm-meter__fill--lufs) {
+  background: linear-gradient(
+    to top,
+    var(--al-strip-hue, var(--lm-meter)) 0 var(--lm-meter-warm-at, 100%),
+    var(--lm-meter-warm) var(--lm-meter-warm-at, 100%) var(--lm-meter-hot-at, 100%),
+    var(--lm-meter-hot) var(--lm-meter-hot-at, 100%)
+  );
+}
+
+.al-strip .lm-meter--segments.lm-meter--horizontal .lm-meter__fill:not(.lm-meter__fill--lufs) {
+  background: linear-gradient(
+    to right,
+    var(--al-strip-hue, var(--lm-meter)) 0 var(--lm-meter-warm-at, 100%),
+    var(--lm-meter-warm) var(--lm-meter-warm-at, 100%) var(--lm-meter-hot-at, 100%),
+    var(--lm-meter-hot) var(--lm-meter-hot-at, 100%)
+  );
+}
+
+/* The selected strip keeps the accent on its head and its edge; its meter stays in its own colour. */
+
+/* Onto: each channel's cell wears its colour as a band at its head, as its strip does in the Mix. */
+[data-testid$='-target-instrument'] { --al-ch: var(--al-ch-keys); }
+[data-testid$='-target-input'] { --al-ch: var(--al-ch-mic); }
+[data-testid$='-target-master'] { --al-ch: var(--al-ch-master); }
+
+.workstation-shell [role='radiogroup'][aria-label='Onto'] > [role='radio'][data-testid].al-cell.al-cell {
+  background-image: linear-gradient(var(--al-ch), var(--al-ch));
+  background-position: top;
+  background-size: 100% 2px;
+  background-repeat: no-repeat;
+}
+
+/* Strokes is many sounds: the colours a stroke is painted in, side by side. */
+.workstation-shell [role='radiogroup'][aria-label='Onto'] > [role='radio'][data-testid$='-target-sound'].al-cell.al-cell {
+  background-image: linear-gradient(
+    to right,
+    var(--lm-brush-1) 0 25%,
+    var(--lm-brush-2) 0 50%,
+    var(--lm-brush-5) 0 75%,
+    var(--lm-brush-4) 0
+  );
+}
+
+/* The channel the bottom bar is in: the accent, as before, with the channel's colour at its head. */
+.al-here:has(option[value='instrument']:checked) { --al-ch: var(--al-ch-keys); }
+.al-here:has(option[value='input']:checked) { --al-ch: var(--al-ch-mic); }
+.al-here:has(option[value='master']:checked) { --al-ch: var(--al-ch-master); }
+
+.al-here:has(> select) {
+  background:
+    linear-gradient(var(--al-ch, var(--lm-accent)), var(--al-ch, var(--lm-accent))) 0 0 / 4px 100% no-repeat,
+    linear-gradient(var(--lm-bar), var(--lm-bar)) 4px 0 / 1px 100% no-repeat,
+    var(--lm-accent);
+  padding-inline-start: 10px;
+}
+
+/* ---- The accent, with intent ---- */
+
+/*
+  A toggle that is on, or a cell whose panel is open, is not in hand: it
+  stands on a lifted ground in the text ink, with a lamp of the accent along
+  its top. The fill of the accent is left to the one thing in hand.
+*/
+.workstation-shell [aria-pressed='true'].al-cell--on,
+.workstation-shell [aria-pressed='true'].al-cell--on:hover:not(:disabled) {
+  background: var(--al-on);
+  color: var(--lm-text);
+  box-shadow:
+    inset var(--al-gap-cut) 0 0 var(--lm-bar),
+    inset 0 2px 0 var(--lm-accent);
+}
+
+:is(.al-top, .al-statusbar, .al-toolbar) [aria-pressed='true'].al-cell--on,
+:is(.al-top, .al-statusbar, .al-toolbar) [aria-pressed='true'].al-cell--on:hover:not(:disabled),
+:is(.al-top, .al-statusbar, .al-toolbar) [aria-expanded='true'].al-cell--on,
+:is(.al-top, .al-statusbar, .al-toolbar) [aria-expanded='true'].al-cell--on:hover:not(:disabled) {
+  background: var(--al-on);
+  color: var(--lm-text);
+  box-shadow:
+    inset var(--al-gap-cut) 0 0 var(--lm-bar),
+    inset 0 4px 0 var(--lm-accent);
+}
+
+/* The arrow to a strip's chain is quiet until the strip is pointed at or is the one selected. */
+.al-strip__chain > .al-arrow {
+  color: var(--al-ink-quiet);
+}
+
+.al-strip__chain:hover > .al-arrow,
+.al-strip__chain:focus-visible > .al-arrow,
+.al-strip--selected .al-strip__chain > .al-arrow {
+  color: var(--lm-accent);
+}
