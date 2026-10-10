@@ -4,7 +4,7 @@ import type { LoadedSample, PlanarAudio } from '@kieranklaassen/live-mix'
 
 import { UnreadableAudio } from './audio-file'
 import { PRESETS } from './factory'
-import { FACTORY_SAMPLES } from './factory-sounds'
+import { FACTORY_SAMPLES, factorySample, variantSampleId } from './factory-sounds'
 import { madeSoundUrl, type MadeSound } from './made-sounds'
 import type { RenderJob } from './render-jobs'
 import type { RenderRunner } from './render-pool'
@@ -94,9 +94,11 @@ function setup({ budgetBytes = 10 * BYTES, lanes = 3, offThread = true } = {}) {
   const made = new Map<number, MadeSound>()
   const urls = new Map<number, string>(FACTORY_SAMPLES.map((sample) => [sample.id, sample.url]))
   const inUse = new Set<number>()
-  const state = { engine: engine as SampleEngine | null, spare: () => Promise.resolve(), shift: 0 }
+  const state = { engine: engine as SampleEngine | null, spare: () => Promise.resolve(), shift: 0, tempo: 120 }
   /** The shift each factory sound in the engine was rendered at, as the page keeps it. */
   const shifts = new Map<number, number>()
+  /** The tempo each was played at, as its job named it. */
+  const tempos = new Map<number, number | undefined>()
   const host = {
     engine: () => state.engine,
     renders: () => (state.engine ? renders : null),
@@ -111,7 +113,12 @@ function setup({ budgetBytes = 10 * BYTES, lanes = 3, offThread = true } = {}) {
     spare: () => state.spare(),
     factoryShift: () => state.shift,
     factoryShiftOf: (sampleId: number) => shifts.get(sampleId),
-    factoryRendered: vi.fn((sampleId: number, shift: number) => void shifts.set(sampleId, shift)),
+    factoryRendered: vi.fn((sampleId: number, shift: number, bpm?: number) => {
+      shifts.set(sampleId, shift)
+      tempos.set(sampleId, bpm)
+    }),
+    factoryTempo: () => state.tempo,
+    factoryTempoOf: (sampleId: number) => tempos.get(sampleId),
   } satisfies SampleLoaderHost
   const loader = new SampleLoader(host, { budgetBytes })
   const recipe = (sampleId: number, source: number | null): MadeSound => {
@@ -133,7 +140,7 @@ function setup({ budgetBytes = 10 * BYTES, lanes = 3, offThread = true } = {}) {
     urls.set(sampleId, madeSoundUrl(sampleId))
     return sound
   }
-  return { loader, engine, samples, run, read, renders, host, made, urls, inUse, state, recipe, shifts }
+  return { loader, engine, samples, run, read, renders, host, made, urls, inUse, state, recipe, shifts, tempos }
 }
 
 describe('predictedBudgetBytes', () => {
@@ -1173,6 +1180,244 @@ describe('SampleLoader', () => {
       expect(loader.audioKey(pad.id)).toBe(before)
       // One never loaded is named by what it would be rendered as.
       expect(loader.audioKey(bell.id)).toMatch(/:7$/)
+    })
+  })
+
+  describe('the tempo of the piece', () => {
+    // Found by what they are: the bank's sounds that keep time are still being written.
+    const timed = FACTORY_SAMPLES.find((sample) => sample.sound.bpm !== undefined)!
+    const plain = FACTORY_SAMPLES.find((sample) => sample.sound.bpm === undefined)!
+    /** The tempo the sound is written at: a piece at this one plays it as it always was. */
+    const WRITTEN = timed.sound.bpm!
+    /** A variant of the sound that keeps time: the same recipe played another way, a sample of its own. */
+    const variant = factorySample(variantSampleId(timed.sound, 7, { touch: 25 }))!
+    const jobs = (run: ReturnType<typeof setup>['run']) => run.mock.calls.map(([job]) => job)
+
+    it('renders a sound that keeps time at the tempo of the piece, and says which tempo the audio is at', async () => {
+      const { loader, run, host, state } = setup()
+      state.tempo = 90
+      await loader.load(timed.id, timed.url)
+      expect(run.mock.calls[0][0]).toStrictEqual({ kind: 'sound', soundId: timed.sound.id, transpose: 0, bpm: 90 })
+      expect(host.factoryRendered.mock.calls).toEqual([[timed.id, 0, 90]])
+    })
+
+    it('asks for one with no beat to it, and for any at the tempo it is written at, as it always did: no tempo is said', async () => {
+      const { loader, run, host, state } = setup()
+      state.tempo = 90
+      await loader.load(plain.id, plain.url)
+      state.tempo = WRITTEN
+      await loader.load(timed.id, timed.url)
+      // Strictly: neither job has a `bpm` at all, so each is the render this browser kept before sounds kept time.
+      expect(jobs(run)).toStrictEqual([
+        { kind: 'sound', soundId: plain.sound.id, transpose: 0 },
+        { kind: 'sound', soundId: timed.sound.id, transpose: 0 },
+      ])
+      // Told with two arguments, not with a third that is nothing: what follows the key was written against that.
+      expect(host.factoryRendered.mock.calls).toEqual([
+        [plain.id, 0],
+        [timed.id, 0],
+      ])
+    })
+
+    it('renders a variant of a sound that keeps time at the tempo too, from the variant\u2019s own recipe', async () => {
+      const { loader, run, host, urls, state } = setup()
+      urls.set(variant.id, variant.url)
+      state.tempo = 90
+      await loader.load(variant.id, variant.url)
+      // Nothing but the page knows a variant, so its job brings its recipe (render-jobs.ts).
+      expect(run.mock.calls[0][0]).toStrictEqual({
+        kind: 'sound',
+        soundId: variant.sound.id,
+        transpose: 0,
+        bpm: 90,
+        sound: variant.sound,
+      })
+      expect(host.factoryRendered.mock.calls).toEqual([[variant.id, 0, 90]])
+    })
+
+    it('renders it again when the tempo moves while it renders: what is taken in is at the tempo of now', async () => {
+      const { loader, engine, run, host, state } = setup()
+      state.tempo = 90
+      let release = () => {}
+      run.mockImplementationOnce(
+        (_job, sampleRate) =>
+          new Promise<PlanarAudio>((resolve) => {
+            release = () => resolve({ sampleRate, channels: [new Float32Array(FRAMES).fill(0.1)] })
+          }),
+      )
+      const loading = loader.load(timed.id, timed.url)
+      await settle()
+      state.tempo = 100
+      release()
+      await loading
+      expect(jobs(run)).toStrictEqual([
+        { kind: 'sound', soundId: timed.sound.id, transpose: 0, bpm: 90 },
+        { kind: 'sound', soundId: timed.sound.id, transpose: 0, bpm: 100 },
+      ])
+      // The render that landed late is for a tempo the piece has left: it is not what the engine is given.
+      expect(engine.adoptSample).toHaveBeenCalledTimes(1)
+      expect(engine.adoptSample.mock.calls[0][1].channels[0][0]).toBe(0.5)
+      expect(host.factoryRendered.mock.calls).toEqual([[timed.id, 0, 100]])
+    })
+
+    it('renders it again when the tempo moves back to the one it is written at while it renders', async () => {
+      const { loader, engine, run, host, state } = setup()
+      state.tempo = 90
+      let release = () => {}
+      run.mockImplementationOnce(
+        (_job, sampleRate) =>
+          new Promise<PlanarAudio>((resolve) => {
+            release = () => resolve({ sampleRate, channels: [new Float32Array(FRAMES).fill(0.1)] })
+          }),
+      )
+      const loading = loader.load(timed.id, timed.url)
+      await settle()
+      // No tempo is said for this one, and that is still another render than the one at 90.
+      state.tempo = WRITTEN
+      release()
+      await loading
+      expect(jobs(run)).toStrictEqual([
+        { kind: 'sound', soundId: timed.sound.id, transpose: 0, bpm: 90 },
+        { kind: 'sound', soundId: timed.sound.id, transpose: 0 },
+      ])
+      expect(engine.adoptSample.mock.calls[0][1].channels[0][0]).toBe(0.5)
+      expect(host.factoryRendered.mock.calls).toEqual([[timed.id, 0]])
+    })
+
+    it('renders a predicted sound again when the tempo moved while it waited for a moment to be taken in', async () => {
+      const { loader, engine, run, host, state } = setup()
+      state.tempo = 90
+      let spare: () => void = () => {}
+      state.spare = () => new Promise<void>((resolve) => (spare = resolve))
+      loader.preload(timed.id, timed.url, 'near')
+      await settle()
+      // Rendered, and not in the engine yet: whoever follows the tempo swaps only what the engine has.
+      expect(run).toHaveBeenCalledTimes(1)
+      expect(engine.sample(timed.id)).toBeUndefined()
+      state.tempo = 100
+      spare()
+      await settle()
+      expect(run.mock.calls[1][0]).toStrictEqual({ kind: 'sound', soundId: timed.sound.id, transpose: 0, bpm: 100 })
+      expect(engine.adoptSample).toHaveBeenCalledTimes(1)
+      expect(host.factoryRendered.mock.calls).toEqual([[timed.id, 0, 100]])
+    })
+
+    it('does not render a sound with no beat to it again when the tempo moves while it renders', async () => {
+      const { loader, engine, run, host, state } = setup()
+      let release = () => {}
+      run.mockImplementationOnce(
+        (_job, sampleRate) =>
+          new Promise<PlanarAudio>((resolve) => {
+            release = () => resolve({ sampleRate, channels: [new Float32Array(FRAMES).fill(0.1)] })
+          }),
+      )
+      const loading = loader.load(plain.id, plain.url)
+      await settle()
+      state.tempo = 90
+      release()
+      await loading
+      expect(run).toHaveBeenCalledTimes(1)
+      expect(engine.adoptSample.mock.calls[0][1].channels[0][0]).toBeCloseTo(0.1, 6)
+      expect(host.factoryRendered.mock.calls).toEqual([[plain.id, 0]])
+    })
+
+    it('makes predicted sounds that keep time ready again when the tempo moves, and leaves one with no beat to it, and one in use, alone', async () => {
+      const { loader, engine, run, samples, urls, inUse, state, tempos } = setup()
+      urls.set(variant.id, variant.url)
+      loader.preload(timed.id, timed.url)
+      loader.preload(plain.id, plain.url)
+      loader.preload(variant.id, variant.url)
+      await settle()
+      expect(loader.predictedIds.sort()).toEqual([timed.id, plain.id, variant.id].sort())
+      const plainBefore = samples.get(plain.id)
+      const variantBefore = samples.get(variant.id)
+      inUse.add(variant.id)
+      state.tempo = 90
+      loader.tempoMoved()
+      // The one only predicted is gone at once: nothing plays the old tempo by mistake.
+      expect(samples.has(timed.id)).toBe(false)
+      await settle()
+      expect(jobs(run)).toContainEqual({ kind: 'sound', soundId: timed.sound.id, transpose: 0, bpm: 90 })
+      expect(samples.has(timed.id)).toBe(true)
+      expect(tempos.get(timed.id)).toBe(90)
+      // The one with no beat to it is the same render at any tempo: the same audio stays, and nothing is rendered.
+      expect(samples.get(plain.id)).toBe(plainBefore)
+      expect(jobs(run).filter((job) => job.kind === 'sound' && job.soundId === plain.sound.id)).toHaveLength(1)
+      // The one in use keeps its audio until whoever follows the tempo swaps it under its strokes.
+      expect(samples.get(variant.id)).toBe(variantBefore)
+      expect(tempos.get(variant.id)).toBeUndefined()
+      expect(run).toHaveBeenCalledTimes(4)
+      expect(engine.adoptSample).toHaveBeenCalledTimes(4)
+
+      // A variant held on prediction alone follows as its sound does.
+      inUse.delete(variant.id)
+      state.tempo = 100
+      loader.tempoMoved()
+      expect(samples.has(variant.id)).toBe(false)
+      await settle()
+      expect(jobs(run)).toContainEqual({
+        kind: 'sound',
+        soundId: variant.sound.id,
+        transpose: 0,
+        bpm: 100,
+        sound: variant.sound,
+      })
+      expect(tempos.get(variant.id)).toBe(100)
+      expect(samples.get(plain.id)).toBe(plainBefore)
+    })
+
+    it('still makes every predicted factory sound ready again when the key moves, whether it keeps time or not', async () => {
+      const { loader, run, samples, state, shifts, tempos } = setup()
+      state.tempo = 90
+      loader.preload(timed.id, timed.url)
+      loader.preload(plain.id, plain.url)
+      await settle()
+      state.shift = 5
+      loader.keyMoved()
+      expect(samples.has(timed.id)).toBe(false)
+      expect(samples.has(plain.id)).toBe(false)
+      await settle()
+      // In the key of now, and still at the tempo of the piece.
+      expect(jobs(run)).toContainEqual({ kind: 'sound', soundId: timed.sound.id, transpose: 5, bpm: 90 })
+      expect(jobs(run)).toContainEqual({ kind: 'sound', soundId: plain.sound.id, transpose: 5 })
+      expect([shifts.get(timed.id), tempos.get(timed.id)]).toEqual([5, 90])
+      expect([shifts.get(plain.id), tempos.get(plain.id)]).toEqual([5, undefined])
+    })
+
+    it('names the audio in the engine by the tempo it was rendered at, not the tempo of now', async () => {
+      const { loader, urls, state } = setup()
+      urls.set(variant.id, variant.url)
+      state.tempo = 90
+      await loader.load(timed.id, timed.url)
+      const before = loader.audioKey(timed.id)
+      expect(before).toMatch(/:0:90bpm$/)
+      state.tempo = 100
+      expect(loader.audioKey(timed.id)).toBe(before)
+      // One never loaded is named by what it would be rendered as; one with no beat to it has no tempo in its name.
+      expect(loader.audioKey(variant.id)).toMatch(/:0:100bpm$/)
+      expect(loader.audioKey(plain.id)).toMatch(/:0$/)
+    })
+
+    it('names audio rendered at the tempo the sound is written at as it always was, though the tempo has moved since', async () => {
+      const { loader, state } = setup()
+      state.tempo = WRITTEN
+      await loader.load(timed.id, timed.url)
+      const before = loader.audioKey(timed.id)
+      expect(before).toMatch(/:0$/)
+      state.tempo = 90
+      expect(loader.audioKey(timed.id)).toBe(before)
+    })
+
+    it('names a sound made from one that keeps time by the tempo that one was rendered at', async () => {
+      const { loader, run, recipe, state } = setup()
+      const MADE = 2_000_000_020
+      recipe(MADE, timed.id)
+      state.tempo = 90
+      await loader.load(MADE, madeSoundUrl(MADE))
+      // Effects over a drum loop at 90 are not the same audio as over the loop at 120: the name of the loop is in its own.
+      const made = jobs(run).find((job) => job.kind === 'made') as Extract<RenderJob, { kind: 'made' }>
+      expect(made.source?.key).toMatch(/:0:90bpm$/)
+      expect(made.source?.key).toBe(loader.audioKey(timed.id))
     })
   })
 })

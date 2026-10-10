@@ -66,9 +66,10 @@ const RUNNING = 'An export is running. Publish when it is done.'
 
 /**
  * The hook over an engine that is there, with renders, and writings of an
- * MP3, that wait to be told how they end.
+ * MP3, that wait to be told how they end. `ready` is what the page has an
+ * export wait for first: its loops rendered at the tempo of the piece.
  */
-function mount(engine: LiveEngine | null = {} as LiveEngine) {
+function mount(engine: LiveEngine | null = {} as LiveEngine, ready?: () => Promise<void>) {
   const asked: Asked[] = []
   const run = vi.fn(
     (_live: LiveEngine, settings: ExportSettings) =>
@@ -96,6 +97,7 @@ function mount(engine: LiveEngine | null = {} as LiveEngine) {
       settings: DEFAULT_EXPORT_SETTINGS,
       notes: () => NO_NOTES,
       faults: NO_FAULTS,
+      ready,
       run,
       mp3,
       save,
@@ -301,6 +303,155 @@ describe('the page’s export', () => {
       await running
     })
     expect(exported).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('the page’s export of a piece whose sounds are following its tempo', () => {
+  /** A wait the test ends: the page's loops being rendered again at the tempo of the piece. */
+  function waiting() {
+    const waits: Array<{ done: () => void; fail: (error: Error) => void }> = []
+    const ready = vi.fn(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          waits.push({ done: resolve, fail: reject })
+        }),
+    )
+    return { waits, ready }
+  }
+
+  it('renders nothing before the sounds have followed, and renders once they have', async () => {
+    const { waits, ready } = waiting()
+    const { asked, run, save, page } = mount(undefined, ready)
+    let exported = Promise.resolve()
+    act(() => {
+      exported = page().exportAudio()
+    })
+    expect(ready).toHaveBeenCalledTimes(1)
+    // A render begun now would have the loops of the tempo before under strokes as long as the new one makes them.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+    expect(run).not.toHaveBeenCalled()
+
+    await act(async () => {
+      waits[0].done()
+      await Promise.resolve()
+    })
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(asked[0].settings).toEqual(DEFAULT_EXPORT_SETTINGS)
+    await act(async () => {
+      asked[0].done()
+      await exported
+    })
+    expect(save.mock.calls.map(([, name]) => name)).toEqual(['piece.wav'])
+    expect(page().note).toEqual({ kind: 'done', text: 'Saved piece.wav (0:12)' })
+    expect(page()).toMatchObject({ exporting: false, progress: null, startedAt: null })
+  })
+
+  it('is an export under way while it waits: the header says so, and a second ask in that moment runs none', async () => {
+    const { waits, ready } = waiting()
+    const { asked, run, save, page } = mount(undefined, ready)
+    let first = Promise.resolve()
+    let second = Promise.resolve()
+    act(() => {
+      const drawn = page()
+      first = drawn.exportAudio()
+      // Asked in the same tick, of the page as it was drawn: it is told as it is.
+      expect(drawn.running()).toBe(true)
+      second = drawn.exportAudio()
+    })
+    expect(page()).toMatchObject({ exporting: true, writingMp3: false })
+    expect(page().progress).toMatchObject({ phase: 'rendering', fraction: 0 })
+    expect(page().startedAt).not.toBeNull()
+    // And one asked once the page has drawn the wait, as a press on the header's button is.
+    let third = Promise.resolve()
+    act(() => {
+      third = page().exportAudio()
+    })
+    // Nor is anything of the export before handed on to a publish meanwhile.
+    await expect(page().writeMp3()).rejects.toThrow(NO_EXPORT)
+    expect(ready).toHaveBeenCalledTimes(1)
+    expect(run).not.toHaveBeenCalled()
+
+    await act(async () => {
+      waits[0].done()
+      await Promise.resolve()
+    })
+    expect(run).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      asked[0].done()
+      await Promise.all([first, second, third])
+    })
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(page().running()).toBe(false)
+  })
+
+  it('renders all the same when the wait fails: the piece is exported as it then is', async () => {
+    const { waits, ready } = waiting()
+    const { asked, run, save, page } = mount(undefined, ready)
+    let exported = Promise.resolve()
+    act(() => {
+      exported = page().exportAudio()
+    })
+    await act(async () => {
+      waits[0].fail(new Error('The renders were lost.'))
+      await Promise.resolve()
+    })
+    expect(run).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      asked[0].done()
+      await exported
+    })
+    expect(save.mock.calls.map(([, name]) => name)).toEqual(['piece.wav'])
+    // Nothing is said of the wait: the file is there.
+    expect(page().note).toEqual({ kind: 'done', text: 'Saved piece.wav (0:12)' })
+    expect(page().exporting).toBe(false)
+  })
+
+  it('waits again for every export, and for none that does not begin', async () => {
+    const { waits, ready } = waiting()
+    const { asked, run, page } = mount(undefined, ready)
+    for (const round of [0, 1]) {
+      let exported = Promise.resolve()
+      act(() => {
+        exported = page().exportAudio()
+      })
+      expect(ready).toHaveBeenCalledTimes(round + 1)
+      await act(async () => {
+        waits[round].done()
+        await Promise.resolve()
+      })
+      await act(async () => {
+        asked[round].done()
+        await exported
+      })
+    }
+    expect(run).toHaveBeenCalledTimes(2)
+
+    // With the sound off there is nothing to export, and nothing to wait for.
+    const off = waiting()
+    const silent = mount(null, off.ready)
+    await act(async () => {
+      await silent.page().exportAudio()
+    })
+    expect(off.ready).not.toHaveBeenCalled()
+    expect(silent.run).not.toHaveBeenCalled()
+  })
+
+  it('begins the render in the tick it was asked in where the page has nothing to wait for', async () => {
+    const { asked, run, page } = mount()
+    let exported = Promise.resolve()
+    act(() => {
+      exported = page().exportAudio()
+      // Before anything else gets a turn: a tool that asks for an export and reads the page next finds the render begun.
+      expect(run).toHaveBeenCalledTimes(1)
+    })
+    await act(async () => {
+      asked[0].done()
+      await exported
+    })
+    expect(page().result?.files.map((file) => file.name)).toEqual(['piece.wav'])
   })
 })
 

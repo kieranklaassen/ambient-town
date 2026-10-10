@@ -21,6 +21,7 @@ import {
   type Score,
   type StorageLike,
 } from '@kieranklaassen/live-mix'
+import { isKitInstrument } from '@kieranklaassen/live-mix/dsp'
 import { nativeDeviceId } from '@kieranklaassen/live-mix/native'
 import { LiveMixProvider, Meter, infoProps, infoText, themes } from '@kieranklaassen/live-mix/react'
 
@@ -55,7 +56,10 @@ import { loadPackChains, loadPacks } from '@/audio/factory-packs'
 import {
   clampVaryAmounts,
   factorySample,
+  heldDurationSec,
   isVariantSampleId,
+  keepsTime,
+  laidDurationSec,
   loadSoundPacks,
   variantOf,
   variantUrl,
@@ -724,11 +728,16 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // the key its generated and factory sounds are in.
   // Sounds are loaded and rendered through here; it is set up further down, so it is reached through a ref.
   const sampleLoadingRef = useRef<SampleLoading | null>(null)
-  const generate = useGenerate(scale, madeLibrary.sounds, agent.host, (sound, shift, signal) =>
-    // A factory sound that follows the key is rendered where every other is: off the page's thread, and kept.
-    sampleLoadingRef.current
-      ?.renders()
-      ?.audio(soundJob(sound, shift), 'now', signal),
+  const generate = useGenerate(
+    scale,
+    madeLibrary.sounds,
+    agent.host,
+    (sound, shift, signal, tempo) =>
+      // A factory sound that follows the key or the tempo is rendered where every other is: off the page's thread, and kept.
+      sampleLoadingRef.current
+        ?.renders()
+        ?.audio(soundJob(sound, shift, tempo), 'now', signal),
+    bpm,
   )
   const factoryItems = generate.factoryItems
   const bankItems = generate.bankItems
@@ -1006,8 +1015,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     [noteRouter],
   )
   useEffect(() => {
-    noteRouter.lock = scaleOn ? scale : null
-  }, [noteRouter, scaleOn, scale])
+    // A kit's keys are drums, not pitches: snapped to a scale, the drums on the keys outside it could not be played.
+    noteRouter.lock = scaleOn && !isKitInstrument(instrumentId) ? scale : null
+  }, [noteRouter, scaleOn, scale, instrumentId])
   useEffect(() => {
     noteRouter.latch = latch
   }, [noteRouter, latch])
@@ -1598,6 +1608,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     settings: exportSettings,
     notes: () => ({ held: noteRouter.latchedNotes, chords: chords.playingPlan }),
     faults: sampleFaults,
+    // The loops that keep time have been rendered at the tempo the piece has now.
+    ready: generate.followed,
     // The account keeps an export that was made signed in (`keptExports`, further down): it hears of each here.
     exported: (result) => keepExportRef.current(result),
   })
@@ -1805,7 +1817,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         name,
         url,
         colour: colourSample(sampleId),
-        durationSec: engineRef.current?.sample(sampleId)?.durationSec ?? null,
+        durationSec: heldDurationSec(arrangement.bpm, sampleId, engineRef.current?.sample(sampleId)?.durationSec),
       })
     },
     [arrangement, colourSample],
@@ -2529,6 +2541,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     factoryShift: generate.shift(),
     factoryShiftOf: generate.renderedShift,
     factoryRendered: generate.noteFactoryRender,
+    // The ones that keep time are rendered at the tempo of the piece, and follow that too.
+    factoryTempo: generate.tempo,
+    factoryTempoOf: generate.renderedTempo,
   })
   sampleLoadingRef.current = sampleLoading
   const { ensureSampleLoaded, preloadSample, retryFailed: retryPreloads } = sampleLoading
@@ -2802,7 +2817,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         resetSchedule,
         setSampleInfo,
         setSampleFaults,
-        sourceLoaded: (id, durationSec) => arrangement.sourceLoaded(id, durationSec),
+        sourceLoaded: (id, durationSec) => arrangement.sourceLoaded(id, heldDurationSec(arrangement.bpm, id, durationSec) ?? durationSec),
       },
       sampleId,
       audio,
@@ -2917,8 +2932,10 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     try {
       const loaded = await ensureSampleLoaded(sampleId, url)
       if (loaded) {
-        arrangement.sourceLoaded(sampleId, loaded.durationSec)
-        proposals.sourceLoaded(sampleId, loaded.durationSec)
+        // What came back may be the render of the tempo before, still in the engine until the new one lands.
+        const durationSec = heldDurationSec(arrangement.bpm, sampleId, loaded.durationSec) ?? loaded.durationSec
+        arrangement.sourceLoaded(sampleId, durationSec)
+        proposals.sourceLoaded(sampleId, durationSec)
       }
     } catch {
       // Unreachable sample: its strokes stay on the field, silent, at the length they have.
@@ -4339,6 +4356,13 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     }
   }, [sampleDrag])
 
+  /** How long the audio of a sound is, for a stroke laid by it (`laidDurationSec`). */
+  function laidSec(soundId: number): number | null {
+    const loaded = shownInfo.get(soundId)?.durationSec
+    if (!keepsTime(soundId)) return loaded ?? null
+    return laidDurationSec(soundId, loaded, soundEntries.find((entry) => entry.id === soundId)?.durationSec)
+  }
+
   function handleDropSample(sample: SampleDragPayload, startSec: number, row: number) {
     if (remoteSounds && !remoteSounds.mayPaint(sample.sampleId)) {
       setSampleDrag(null)
@@ -4350,7 +4374,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       sample,
       { startSec, row, rows: sampleDrag?.sampleId === sample.sampleId ? sampleDrag.rows : brushRows },
       {
-        decodedSec: shownInfo.get(sample.sampleId)?.durationSec ?? null,
+        decodedSec: laidSec(sample.sampleId),
         knownSec: soundEntries.find((entry) => entry.id === sample.sampleId)?.durationSec ?? null,
       },
     )
@@ -4386,7 +4410,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       { sampleId: sample.id, name: sample.name, url: sample.url },
       arrangement.strokes,
       brushRows,
-      shownInfo.get(sample.id)?.durationSec ?? null,
+      laidSec(sample.id),
     )
     if (!region) {
       setLayNote(noRoomAcross(brushRows))
@@ -4584,7 +4608,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       throw: throwNumber,
       loopSec: loopLengthAt(bpm, bars),
       beatSec: beatSecAt(bpm),
-      decodedSec: (soundId) => shownInfo.get(soundId)?.durationSec ?? null,
+      decodedSec: laidSec,
     })
     sayOfHand(scatterLine(laid, again))
     if (laid.length === 0) {
@@ -5233,6 +5257,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     setZoom: changeZoom,
     setFollow: changeFollow,
     setTempo: changeTempo,
+    tempoFollowed: generate.followed,
     setLink: changeLink,
     loadSample: ensureSampleLoaded,
     adoptSample: adoptMadeSample,
@@ -6940,6 +6965,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             onLatchChange: setLatch,
             scaleOn,
             onScaleOnChange: setScaleOn,
+            unlocked: isKitInstrument(instrumentId),
             scale,
             onScaleChange: (next) => arrangement.setKey(next),
             latched,

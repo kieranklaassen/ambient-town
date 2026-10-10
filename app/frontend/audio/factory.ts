@@ -243,14 +243,17 @@ export function renderChain(
 /**
  * A factory sound in full, ready to be kept as a sample: in the bank's own
  * key, or `transpose` semitones from it (the key of the piece, see
- * generated-sounds.ts).
+ * generated-sounds.ts). One that keeps time (a drum loop, a pulse) is played
+ * at `bpm`, the tempo of the piece, in place of the tempo it is written at:
+ * its notes come closer together or further apart, and nothing is stretched.
  */
 export function renderSound(
   sound: FactorySound,
   context: FactoryRenderContext,
   transpose = 0,
+  bpm?: number,
 ): Promise<PlanarAudio> {
-  return renderFactorySound(sound, { ...context, describe: describeFactoryDevice, transpose })
+  return renderFactorySound(sound, { ...context, describe: describeFactoryDevice, transpose, bpm })
 }
 
 /** The start of a decoded sample (all of it without `seconds`) as planar audio; the buffer is not copied. */

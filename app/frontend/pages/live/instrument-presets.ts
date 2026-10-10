@@ -1,4 +1,5 @@
 import type { ParamSpec, Preset, PresetSource } from '@kieranklaassen/live-mix'
+import { isKitInstrument } from '@kieranklaassen/live-mix/dsp'
 
 import type { PresetPatch } from '@/audio/factory'
 import { ownKey } from '@/audio/own-key'
@@ -100,8 +101,9 @@ export function devicePresetPatch(device: { id: string; name: string }, preset: 
   return {
     id: presetPreviewId(device.id, preset),
     name: `${device.name} · ${preset}`,
-    // Which phrase the preview plays: the pad's, which every instrument can hold.
-    category: 'pad',
+    // Which phrase the preview plays: the pad's, which every instrument can hold. A kit has drums
+    // for keys, and a held chord on one is five drums struck at once: it plays the kit's own beat.
+    category: isKitInstrument(device.id) ? 'drum' : 'pad',
     description: '',
     instrument: { deviceId: device.id, preset },
     effects: [],

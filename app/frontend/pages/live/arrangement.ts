@@ -120,6 +120,7 @@ import {
   madeInstrumentOf,
   mergedInto,
   mixUpgradeOps,
+  sampleIdOf,
   sampleSourceId,
   soundMeta,
   soundOps,
@@ -131,7 +132,7 @@ import {
 } from '@/audio/arrangement-score'
 import { chordsFromJson, chordsToJson, type ChordSetup } from '@/audio/chords'
 import type { MadeInstrumentRef } from '@/audio/made-instruments'
-import { isFactorySampleId, variantOf, variantSoundSampleId, variantUrl, variantWithoutChord } from '@/audio/factory-sounds'
+import { isFactorySampleId, keepsTime, variantOf, variantSoundSampleId, variantUrl, variantWithoutChord } from '@/audio/factory-sounds'
 import { withCurrentIds } from '@/audio/device-ids'
 import {
   LIVE_CONTROLS,
@@ -217,6 +218,12 @@ interface Paint {
   pending: boolean
   /** A reversed stroke's own offset; null on a clip that carries none. */
   offsetSec: number | null
+  /**
+   * The tempo the clip's lengths are in seconds of, on a stroke of a sound
+   * that keeps time; null on every other clip, whose lengths are seconds at
+   * any tempo.
+   */
+  bpm: number | null
   /** The user muted it. */
   muted: boolean
   /** It aged away: not on the field any more. */
@@ -266,6 +273,7 @@ function paintOf(clip: Clip): Paint {
     fixedLength: paint.fixed === true,
     pending: paint.pending === true,
     offsetSec: typeof paint.off === 'number' ? Math.max(0, paint.off) : null,
+    bpm: typeof paint.bpm === 'number' && paint.bpm > 0 ? paint.bpm : null,
     muted: paint.mute === true,
     gone: paint.gone === true,
     chords: cleanChords(paint.chords),
@@ -301,6 +309,32 @@ function startOf(clip: Clip, beat: number | null, bpm: number): number {
   return Math.abs(onBeat - clip.startSec) <= ON_BEAT_SEC ? clip.startSec : onBeat
 }
 
+/**
+ * How many times as long a clip's lengths are at `bpm` as they are written:
+ * 1 for every clip but a stroke of a sound that keeps time written at another
+ * tempo (an undo brought it back from there), which is as many beats long as
+ * it was.
+ */
+function stretchOf(paint: Paint, bpm: number): number {
+  return paint.bpm === null || paint.bpm === bpm ? 1 : paint.bpm / bpm
+}
+
+/**
+ * A stroke with everything it holds in seconds of its own (how long it is,
+ * where in its sound it starts, its fades) `by` times as long: a stroke of a
+ * sound that keeps time, at another tempo. Its start is its beat's to say.
+ */
+function stretched(stroke: SampleRegion, by: number): SampleRegion {
+  if (by === 1) return stroke
+  return {
+    ...stroke,
+    durationSec: stroke.durationSec * by,
+    offsetSec: stroke.offsetSec * by,
+    fadeInSec: stroke.fadeInSec * by,
+    fadeOutSec: stroke.fadeOutSec * by,
+  }
+}
+
 function strokeOf(
   clip: Clip,
   sampleId: number,
@@ -310,17 +344,18 @@ function strokeOf(
 ): SampleRegion {
   const paint = paintOf(clip)
   const reversed = clip.reversed === true
+  const stretch = stretchOf(paint, bpm)
   return {
     id: clip.id,
     sampleId,
     name: soundMeta(source).name ?? `Sample ${sampleId}`,
     url: source?.url ?? '',
     startSec: startOf(clip, beat, bpm),
-    durationSec: clip.durationSec,
-    offsetSec: reversed ? (paint.offsetSec ?? 0) : clip.offsetSec,
+    durationSec: clip.durationSec * stretch,
+    offsetSec: (reversed ? (paint.offsetSec ?? 0) : clip.offsetSec) * stretch,
     sourceDurationSec: paint.pending ? null : (source?.durationSec ?? null),
-    fadeInSec: paint.fadeInSec,
-    fadeOutSec: paint.fadeOutSec,
+    fadeInSec: paint.fadeInSec * stretch,
+    fadeOutSec: paint.fadeOutSec * stretch,
     row: paint.row,
     rows: paint.rows,
     gainDb: paint.gainDb,
@@ -554,8 +589,12 @@ export function ageRowsOf(score: Score): AgeRows {
 
 // Strokes into the document -------------------------------------------------------
 
-function paintMeta(stroke: SampleRegion, z: number): JsonObject {
+function paintMeta(stroke: SampleRegion, z: number, bpm?: number): JsonObject {
   const paint: JsonObject = { row: stroke.row, rows: stroke.rows, z }
+  // A sound that keeps time is rendered at the tempo of the piece, so a stroke
+  // of it is as many beats long at any tempo: its clip says which tempo its
+  // seconds are at, as the markers do (`strokeOf` reads it back).
+  if (bpm !== undefined && keepsTime(stroke.sampleId)) paint.bpm = bpm
   if (stroke.gainDb !== 0) paint.gain = stroke.gainDb
   if (stroke.fadeInSec > 0) paint.fadeIn = stroke.fadeInSec
   if (stroke.fadeOutSec > 0) paint.fadeOut = stroke.fadeOutSec
@@ -571,12 +610,22 @@ function paintMeta(stroke: SampleRegion, z: number): JsonObject {
   return paint
 }
 
-/** The clip a stroke is in the document: what it plays, and what the field knows about it. */
-export function strokeClip(stroke: SampleRegion, fades: ClipFades, z: number, depth = 0): Clip {
+/**
+ * The clip a stroke is in the document: what it plays, and what the field
+ * knows about it. `bpm` is the tempo the stroke is in seconds of, which the
+ * clip of a sound that keeps time carries.
+ */
+export function strokeClip(
+  stroke: SampleRegion,
+  fades: ClipFades,
+  z: number,
+  depth = 0,
+  bpm?: number,
+): Clip {
   const clip = regionToClip(stroke, fades, depth)
   if (stroke.muted) clip.muted = true
   if (stroke.chance < 1) clip.chance = clampChance(stroke.chance)
-  clip.meta = { paint: paintMeta(stroke, z) }
+  clip.meta = { paint: paintMeta(stroke, z, bpm) }
   return clip
 }
 
@@ -588,6 +637,9 @@ const PLAYED_FIELDS = [
   'fadeOutSec',
   'gainDb',
 ] as const
+
+/** What a clip holds in seconds of its own: on a stroke of a sound that keeps time, seconds of the tempo its meta names. */
+const TIMED_FIELDS = ['offsetSec', 'durationSec', 'fadeInSec', 'fadeOutSec'] as const
 
 /** The fields of `wanted` that differ from `current`, or null when the clip already matches. */
 function clipPatch(current: Clip, wanted: Clip): ClipPatch | null {
@@ -617,6 +669,18 @@ function clipPatch(current: Clip, wanted: Clip): ClipPatch | null {
     if (current.loopEndSec !== wanted.loopEndSec) patch.loopEndSec = wanted.loopEndSec
   }
   if (!sameJson(current.meta, wanted.meta)) patch.meta = wanted.meta ?? {}
+  // The lengths of a stroke of a sound that keeps time are seconds of the tempo
+  // its meta names, so a step that changes any of them, or the meta, writes all
+  // of them with it. Undo and redo put back only what a step wrote: a length
+  // put back without its tempo, or a tempo without its lengths, would be read
+  // at the wrong one once the tempo has moved since (`strokeOf`).
+  if (
+    paintOf(wanted).bpm !== null &&
+    (patch.meta !== undefined || TIMED_FIELDS.some((field) => patch[field] !== undefined))
+  ) {
+    for (const field of TIMED_FIELDS) patch[field] = wanted[field]
+    patch.meta = wanted.meta ?? {}
+  }
   return Object.keys(patch).length > 0 ? patch : null
 }
 
@@ -696,7 +760,13 @@ export function arrangementOps(
   for (const { sampleId, track } of brushTracksOf(score)) {
     const strokes = bySample.get(sampleId) ?? []
     const wanted = strokes.map((stroke) =>
-      strokeClip(stroke, fades.get(stroke.id) ?? stroke, stacking.get(stroke.id) ?? ++top, depth),
+      strokeClip(
+        stroke,
+        fades.get(stroke.id) ?? stroke,
+        stacking.get(stroke.id) ?? ++top,
+        depth,
+        bpm,
+      ),
     )
     const wantedIds = new Set(wanted.map((clip) => clip.id))
     const current = new Map(track.clips.map((clip) => [clip.id, clip]))
@@ -783,6 +853,37 @@ export function sweepOps(score: Score, beats: JsonObject = beatsOf(score)): Oper
   // hold: its own, or what the rest of the same step leaves there.
   if (Object.keys(left).length !== Object.keys(beats).length) {
     ops.push({ type: 'score.setMeta', patch: { [BEATS_META]: left } })
+  }
+  return ops
+}
+
+/**
+ * The strokes of sounds that keep time with the length of their sound `by`
+ * times what it was: what each is repeated by once the tempo has moved.
+ */
+function withSourcesStretched(strokes: readonly SampleRegion[], by: number): SampleRegion[] {
+  return strokes.map((stroke) =>
+    stroke.sourceDurationSec != null && keepsTime(stroke.sampleId)
+      ? { ...stroke, sourceDurationSec: stroke.sourceDurationSec * by }
+      : stroke,
+  )
+}
+
+/**
+ * The operations that give every sound that keeps time, and every variant of
+ * one, a length `by` times the one the document holds: the length it has
+ * rendered at a tempo that many times slower.
+ */
+function timedSourceOps(score: Score, by: number): Operation[] {
+  const ops: Operation[] = []
+  for (const source of score.sources) {
+    const sampleId = sampleIdOf(source.id)
+    if (sampleId === null || source.durationSec == null || !keepsTime(sampleId)) continue
+    ops.push({
+      type: 'source.update',
+      id: source.id,
+      patch: { durationSec: source.durationSec * by },
+    })
   }
   return ops
 }
@@ -1667,8 +1768,12 @@ export class Arrangement {
    * The field's tempo. Every stroke stays on its beat: its start is rewritten
    * to where that beat is at the new tempo, in the same change as the tempo
    * and the loop's new length. Lengths stay as they are, since the sound
-   * plays at its own speed, so a stroke near the end can ring past it. Not an
-   * undo step (see the top of this file). Returns the tempo the field now has.
+   * plays at its own speed, so a stroke near the end can ring past it. A
+   * sound that keeps time is the exception (a drum loop, a pulse): it is
+   * played at the tempo of the piece, so it and its strokes are as many beats
+   * long as they were, and the page renders it again there (use-generate.ts).
+   * Not an undo step (see the top of this file). Returns the tempo the field
+   * now has.
    */
   setTempo(bpm: number): number {
     const score = this.document.score
@@ -1676,13 +1781,17 @@ export class Arrangement {
     const next = clampBpm(bpm)
     if (next === from) return from
     const beat = beatSecAt(next)
+    const stretch = from / next
     const moved = settledStrokes(score).map((stroke) => ({
-      ...stroke,
+      ...(keepsTime(stroke.sampleId) ? stretched(stroke, stretch) : stroke),
       startSec: roundBeat(stroke.startSec / beatSecAt(from)) * beat,
     }))
     const ops = [
       ...tempoOps(score, next),
-      ...arrangementOps(score, moved, depthAmountOf(score), undefined, next),
+      // The length each sound that keeps time will have once it is rendered at the new tempo: its strokes
+      // repeat it by that length, and are written against it below. The render says it to the sample.
+      ...timedSourceOps(score, stretch),
+      ...arrangementOps(score, withSourcesStretched(moved, stretch), depthAmountOf(score), undefined, next),
     ]
     const markers = markersAtTempo(score, next)
     if (markers) ops.push({ type: 'score.setMeta', patch: { [MARKERS_META]: markers } })
@@ -1693,10 +1802,17 @@ export class Arrangement {
     // can still give back what it cut off at the other tempo.
     if (this.lengthBase) {
       const beats = (sec: number) => roundBeat(sec / beatSecAt(this.lengthBase!.bpm)) * beat
+      const kept = this.lengthBase.bpm / next
       this.lengthBase = {
         bpm: next,
         bars: this.lengthBase.bars,
-        strokes: this.lengthBase.strokes.map((stroke) => ({ ...stroke, startSec: beats(stroke.startSec) })),
+        strokes: withSourcesStretched(
+          this.lengthBase.strokes.map((stroke) => ({
+            ...(keepsTime(stroke.sampleId) ? stretched(stroke, kept) : stroke),
+            startSec: beats(stroke.startSec),
+          })),
+          kept,
+        ),
         markers: this.lengthBase.markers.map((marker) => ({ ...marker, sec: beats(marker.sec) })),
       }
     }
