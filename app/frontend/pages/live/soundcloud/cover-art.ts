@@ -1,10 +1,17 @@
 // The cover of a piece, drawn from the piece: a square the colour of the
 // field, with every stroke where it sits on it. Across is the loop from its
 // start to its end, down is the room from the front to the back, so the cover
-// is the field as the ear has it. Each stroke is one mark of a wide brush in
-// its sound's colour: it comes in, is fullest early, and thins out past its
-// end as the sound rings on; heavier the louder it plays, and softer and
-// longer in its ring the further back it is. The title sits small in a corner.
+// is the field as the ear has it. Each stroke is a band: it comes in, is
+// fullest early, and thins out past its end as the sound rings on; heavier
+// the louder it plays, and softer and longer in its ring the further back it
+// is. The title sits small in a corner.
+//
+// Three things about the picture are chosen beside the piece. The style is
+// how the bands are drawn: Brush paints each as one mark of a wide brush, and
+// the others make marks of their own from them (`cover-styles.ts`). The
+// ground is what is behind them and the texture what lies over them
+// (`cover-ground.ts`). A cover with none of the three named is Brush on the
+// plain field under tape, as every cover was before there was a choice.
 //
 // Scene first, pixels second. `coverScene` says what is in the picture as
 // plain data, in fractions of the square's side, so it can be read and
@@ -20,7 +27,16 @@ import { seededRandom } from '@kieranklaassen/live-mix'
 import { PUSH_SCREEN_FONT } from '@/push/screen'
 import { strokeGainDb } from '../timeline-clips'
 import { LOOP_LENGTH_SEC, ROOM_ROWS } from '../timeline-model'
+import { BAND_FALL, BAND_RISE, bandSpan } from './cover-band'
+import { withAlpha } from './cover-colour'
+import { groundOf, textureOf, type CoverGround, type CoverTexture } from './cover-ground'
+import { STYLE_MARKS, type CoverStyle } from './cover-styles'
 import { COVER_BYTE_LIMIT, COVER_SIZE, cut } from './track-text'
+
+export { COVER_GROUNDS, COVER_GROUND_WORDS, COVER_TEXTURES, COVER_TEXTURE_WORDS, isCoverGround, isCoverTexture } from './cover-ground'
+export type { CoverGround, CoverTexture } from './cover-ground'
+export { COVER_STYLES, COVER_STYLE_WORDS, isCoverStyle } from './cover-styles'
+export type { CoverStyle } from './cover-styles'
 
 /** A stroke as the cover needs it: fields of the page's own stroke, and its sound's colour. */
 export interface CoverStroke {
@@ -55,12 +71,18 @@ export interface CoverPalette {
   brushes: readonly string[]
 }
 
-/** What is not the piece's: the panel's title, which variation, and the theme. */
+/** What is not the piece's: the panel's title, which variation, the theme, and the three choices. */
 export interface CoverLook {
   title: string
   /** 0 is the piece's first cover; Another counts up. */
   variation: number
   palette: CoverPalette
+  /** How the bands are drawn. Brush when it is left out. */
+  style?: CoverStyle
+  /** What is behind them. The plain field when it is left out. */
+  ground?: CoverGround
+  /** What lies over the picture. Tape when it is left out. */
+  texture?: CoverTexture
 }
 
 /**
@@ -81,6 +103,33 @@ export interface CoverBand {
   tail: number
 }
 
+/** A pool of colour with no edge: all of it at its middle, thinning to nothing at `r`. */
+export interface CoverPool {
+  x: number
+  y: number
+  r: number
+  color: string
+  alpha: number
+}
+
+/**
+ * One mark of a style other than Brush. A line and a shape hold their points
+ * as x and y in turn; a line has round ends and joins, and a shape is filled.
+ */
+export type CoverMark =
+  | { kind: 'dot'; x: number; y: number; r: number; color: string; alpha: number }
+  | ({ kind: 'pool' } & CoverPool)
+  | { kind: 'line'; points: number[]; width: number; color: string; alpha: number }
+  | { kind: 'shape'; points: number[]; color: string; alpha: number }
+
+/**
+ * Colour laid over the flat ground: a fade across the whole square, at an
+ * angle (0 runs left to right, and it turns clockwise), or a pool.
+ */
+export type CoverWash =
+  | { kind: 'fade'; angle: number; stops: { at: number; color: string }[] }
+  | ({ kind: 'pool' } & CoverPool)
+
 /** One mark of the grain: a fibre or a speck, in the text colour or knocked out to the ground. */
 export interface CoverGrain {
   x: number
@@ -91,11 +140,29 @@ export interface CoverGrain {
   alpha: number
 }
 
-/** The picture as data. */
+/**
+ * Noise over the whole square, in light and dark and no colour: `amount` is
+ * how strong (1 is film's grain), `cell` the side of one grain of it, and
+ * `seed` which noise it is.
+ */
+export interface CoverNoise {
+  seed: number
+  amount: number
+  cell: number
+}
+
+/**
+ * The picture as data, in the order it is painted: the flat ground, the
+ * washes over it, the bands (Brush's) or the marks (every other style's), the
+ * grain and the noise, and the title.
+ */
 export interface CoverScene {
   background: string
+  washes: CoverWash[]
   bands: CoverBand[]
+  marks: CoverMark[]
   grain: CoverGrain[]
+  noise: CoverNoise | null
   title: { lines: string[]; color: string }
 }
 
@@ -121,11 +188,6 @@ const RING_MAX = 1.8
 /** A chord's band is this many rows tall, and they keep this far from the top and the bottom. */
 const CHORD_ROWS = 4
 const CHORD_MARGIN = 0.14
-
-const FIBRES = 520
-const SPECKS = 1400
-/** The thinnest mark: a pixel of the full-size cover. */
-const HAIR = 1 / COVER_SIZE
 
 /** The title is cut to two lines of this many characters. */
 const TITLE_LINES = 2
@@ -189,41 +251,6 @@ function titleLines(title: string): string[] {
   return kept.map((line) => cut(line, TITLE_LINE_CHARS))
 }
 
-/**
- * The grain over the whole square. Fibres are hairlines along the loop, as
- * on tape; specks are dust. Most are knocked out to the ground, so they show
- * where a band is and leave the bare ground alone.
- */
-function grainOf(random: () => number): CoverGrain[] {
-  const grain: CoverGrain[] = []
-  for (let index = 0; index < FIBRES; index += 1) {
-    const width = 0.03 + 0.3 * random() ** 2
-    const ground = random() < 0.7
-    grain.push({
-      // A fibre may start off the left edge, so the edge has as many as the middle.
-      x: random() * (1 + width) - width,
-      y: random(),
-      width,
-      height: HAIR,
-      tone: ground ? 'ground' : 'ink',
-      alpha: ground ? 0.1 + 0.25 * random() : 0.03 + 0.05 * random(),
-    })
-  }
-  for (let index = 0; index < SPECKS; index += 1) {
-    const size = HAIR * (1 + 2 * random())
-    const ground = random() < 0.6
-    grain.push({
-      x: random(),
-      y: random(),
-      width: size,
-      height: size,
-      tone: ground ? 'ground' : 'ink',
-      alpha: ground ? 0.15 + 0.35 * random() : 0.05 + 0.15 * random(),
-    })
-  }
-  return grain
-}
-
 /** The scene with another title set on it; the rest is the same scene. */
 export function withTitle(scene: CoverScene, title: string): CoverScene {
   return { ...scene, title: { ...scene.title, lines: titleLines(title) } }
@@ -268,10 +295,14 @@ export function coverScene(piece: CoverPiece, look: CoverLook): CoverScene {
     })
   }
 
+  const placed = againstTheLoudest(bands)
+  const style = look.style ?? 'brush'
+  const ground = groundOf(look.ground ?? 'plain', palette, placed, draws('ground'))
   return {
-    background: palette.background,
-    bands: againstTheLoudest(bands),
-    grain: grainOf(draws('grain')),
+    ...ground,
+    bands: style === 'brush' ? placed : [],
+    marks: style === 'brush' ? [] : STYLE_MARKS[style](placed, { draws, ink: palette.ink }),
+    ...textureOf(look.texture ?? 'tape', ground.washes.length > 0, draws('grain'), draws('noise')),
     title: { lines: titleLines(look.title), color: palette.ink },
   }
 }
@@ -282,10 +313,14 @@ export function coverScene(piece: CoverPiece, look: CoverLook): CoverScene {
 export type CoverContext = Pick<
   CanvasRenderingContext2D,
   | 'fillStyle'
+  | 'strokeStyle'
   | 'globalAlpha'
   | 'shadowColor'
   | 'shadowBlur'
   | 'shadowOffsetX'
+  | 'lineWidth'
+  | 'lineCap'
+  | 'lineJoin'
   | 'font'
   | 'textAlign'
   | 'textBaseline'
@@ -293,18 +328,16 @@ export type CoverContext = Pick<
   | 'beginPath'
   | 'moveTo'
   | 'lineTo'
+  | 'arc'
   | 'closePath'
   | 'fill'
+  | 'stroke'
   | 'fillText'
+  | 'createLinearGradient'
+  | 'createRadialGradient'
+  | 'drawImage'
 >
 
-/** A band comes in over this much of its height before its stroke starts. */
-const BAND_LEAD = 0.5
-/** It is fullest this far along its stroke. */
-const BAND_FULLEST = 0.38
-/** How its outline swells to there and thins out after: under 1 is blunt, over 1 is drawn out. */
-const BAND_RISE = 0.7
-const BAND_FALL = 1.5
 /** How many straight pieces each of the two is drawn in; the blur rounds them off. */
 const RISE_STEPS = 12
 const FALL_STEPS = 24
@@ -323,9 +356,10 @@ const TITLE_ALPHA = 0.9
  */
 function bandEdge(band: CoverBand, size: number): { x: number; half: number }[] {
   const full = (band.height * size) / 2
-  const left = band.x * size - BAND_LEAD * band.height * size
-  const fullest = (band.x + band.width * BAND_FULLEST) * size
-  const right = (band.x + band.width + band.tail) * size
+  const span = bandSpan(band)
+  const left = span.left * size
+  const fullest = span.fullest * size
+  const right = span.right * size
   const edge: { x: number; half: number }[] = []
   for (let step = 0; step <= RISE_STEPS; step += 1) {
     const along = step / RISE_STEPS
@@ -339,6 +373,131 @@ function bandEdge(band: CoverBand, size: number): { x: number; half: number }[] 
 }
 
 /**
+ * How a pool thins out from its middle to its rim: as a bell does, said in a
+ * few stops. The last is nothing at all, so a pool has no edge to see.
+ */
+const POOL_STOPS = [0, 0.14, 0.28, 0.42, 0.56, 0.7, 0.85, 1].map((at) => {
+  const rim = Math.exp(-4.2)
+  return { at, alpha: (Math.exp(-4.2 * at * at) - rim) / (1 - rim) }
+})
+
+function paintPool(context: CoverContext, pool: CoverPool, size: number): void {
+  const x = pool.x * size
+  const y = pool.y * size
+  const r = pool.r * size
+  const gradient = context.createRadialGradient(x, y, 0, x, y, r)
+  for (const stop of POOL_STOPS) gradient.addColorStop(stop.at, withAlpha(pool.color, stop.alpha))
+  context.globalAlpha = pool.alpha
+  context.fillStyle = gradient
+  context.fillRect(x - r, y - r, 2 * r, 2 * r)
+}
+
+function paintWash(context: CoverContext, wash: CoverWash, size: number): void {
+  if (wash.kind === 'pool') return paintPool(context, wash, size)
+  // The fade's line runs through the middle of the square and is as long as the square is across at that angle, so its ends reach the corners.
+  const across = Math.cos(wash.angle)
+  const down = Math.sin(wash.angle)
+  const half = ((Math.abs(across) + Math.abs(down)) * size) / 2
+  const middle = size / 2
+  const gradient = context.createLinearGradient(
+    middle - across * half,
+    middle - down * half,
+    middle + across * half,
+    middle + down * half,
+  )
+  for (const stop of wash.stops) gradient.addColorStop(stop.at, stop.color)
+  context.globalAlpha = 1
+  context.fillStyle = gradient
+  context.fillRect(0, 0, size, size)
+}
+
+/** The outline a line or a shape holds, as a path. */
+function trace(context: CoverContext, points: readonly number[], size: number): void {
+  context.beginPath()
+  context.moveTo(points[0] * size, points[1] * size)
+  for (let at = 2; at < points.length; at += 2) context.lineTo(points[at] * size, points[at + 1] * size)
+}
+
+function paintMark(context: CoverContext, mark: CoverMark, size: number): void {
+  switch (mark.kind) {
+    case 'pool':
+      return paintPool(context, mark, size)
+    case 'dot':
+      context.globalAlpha = mark.alpha
+      context.fillStyle = mark.color
+      context.beginPath()
+      context.arc(mark.x * size, mark.y * size, mark.r * size, 0, 2 * Math.PI)
+      context.fill()
+      return
+    case 'line':
+      if (mark.points.length < 4) return
+      context.globalAlpha = mark.alpha
+      context.strokeStyle = mark.color
+      context.lineWidth = mark.width * size
+      trace(context, mark.points, size)
+      context.stroke()
+      return
+    case 'shape':
+      if (mark.points.length < 6) return
+      context.globalAlpha = mark.alpha
+      context.fillStyle = mark.color
+      trace(context, mark.points, size)
+      context.closePath()
+      context.fill()
+  }
+}
+
+/** One tile of noise is this many grains a side; it is laid side by side over the square. */
+const NOISE_TILE = 256
+/** The lightest and the darkest a grain of the strongest noise is, as an alpha of white or of black. */
+const NOISE_DEPTH = 0.2
+
+/** The last tile made, and the noise it is of: the panel paints the same scene again with every letter typed in the Title. */
+let lastTile: { seed: number; amount: number; tile: HTMLCanvasElement } | null = null
+
+/**
+ * A tile of noise: each grain white or black at an alpha of its own, so that
+ * laid over a picture it lightens and darkens it and leaves its colours
+ * alone. Null where there is no canvas to make it on; the cover is then
+ * drawn without it.
+ */
+function noiseTile(noise: CoverNoise): HTMLCanvasElement | null {
+  if (lastTile && lastTile.seed === noise.seed && lastTile.amount === noise.amount) return lastTile.tile
+  if (typeof document === 'undefined') return null
+  const tile = document.createElement('canvas')
+  tile.width = NOISE_TILE
+  tile.height = NOISE_TILE
+  const context = tile.getContext('2d')
+  if (!context || typeof context.createImageData !== 'function') return null
+  const image = context.createImageData(NOISE_TILE, NOISE_TILE)
+  const random = seededRandom(noise.seed, 'cover-noise')
+  const depth = Math.min(1, noise.amount * NOISE_DEPTH) * 255
+  for (let at = 0; at < image.data.length; at += 4) {
+    // Two draws make a grain more often faint than strong, as film's is.
+    const grain = random() + random() - 1
+    const tone = grain > 0 ? 255 : 0
+    image.data[at] = tone
+    image.data[at + 1] = tone
+    image.data[at + 2] = tone
+    image.data[at + 3] = Math.abs(grain) * depth
+  }
+  context.putImageData(image, 0, 0)
+  lastTile = { seed: noise.seed, amount: noise.amount, tile }
+  return tile
+}
+
+function paintNoise(context: CoverContext, noise: CoverNoise, size: number): void {
+  const tile = noiseTile(noise)
+  if (!tile) return
+  // A grain is as large against the square at any size, so the small cover in the panel is the large one seen from further off.
+  const side = NOISE_TILE * noise.cell * size
+  context.globalAlpha = 1
+  for (let y = 0; y < size; y += side) {
+    for (let x = 0; x < size; x += side) context.drawImage(tile, x, y, side, side)
+  }
+}
+
+/**
  * Draws a scene over a whole canvas `size` pixels square. The context must be
  * as the canvas made it, with no scale or other transform on it: a shadow's
  * offset is in the canvas's own pixels whatever the transform.
@@ -348,6 +507,7 @@ export function paintCover(context: CoverContext, scene: CoverScene, size: numbe
   context.shadowColor = 'transparent'
   context.fillStyle = scene.background
   context.fillRect(0, 0, size, size)
+  for (const wash of scene.washes) paintWash(context, wash, size)
 
   // A band is painted as the shadow of its outline, and the outline itself
   // is off the canvas, two squares to the left: the shadow is the outline
@@ -374,11 +534,16 @@ export function paintCover(context: CoverContext, scene: CoverScene, size: numbe
   context.shadowBlur = 0
   context.shadowOffsetX = 0
 
+  context.lineCap = 'round'
+  context.lineJoin = 'round'
+  for (const mark of scene.marks) paintMark(context, mark, size)
+
   for (const mark of scene.grain) {
     context.globalAlpha = mark.alpha
     context.fillStyle = mark.tone === 'ink' ? scene.title.color : scene.background
     context.fillRect(mark.x * size, mark.y * size, mark.width * size, mark.height * size)
   }
+  if (scene.noise) paintNoise(context, scene.noise, size)
 
   const { lines, color } = scene.title
   context.globalAlpha = TITLE_ALPHA

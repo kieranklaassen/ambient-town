@@ -23,7 +23,14 @@ import { DEFAULT_EXPORT_SETTINGS } from '@/pages/live/export-settings'
 import type { PublishServer } from '@/pages/live/publish/server'
 import { usePublish, type PlayableSource, type PublishSource } from '@/pages/live/publish/use-publish'
 import { ServerError, type Account } from '@/pages/live/saved-sessions'
-import type { CoverPalette, CoverPiece } from '@/pages/live/soundcloud/cover-art'
+import {
+  COVER_GROUNDS,
+  COVER_STYLES,
+  COVER_TEXTURES,
+  type CoverPalette,
+  type CoverPiece,
+} from '@/pages/live/soundcloud/cover-art'
+import { recorder } from '@/pages/live/soundcloud/cover-testing'
 import type {
   NewUpload,
   Sharing,
@@ -33,7 +40,13 @@ import type {
 } from '@/pages/live/soundcloud/server'
 import PublishPage, { SoundcloudNote } from '@/pages/live/soundcloud/soundcloud-panel'
 import { pieceFacts, textFromFacts, type TextPiece, type TrackText } from '@/pages/live/soundcloud/track-text'
-import { useSoundcloud, type Soundcloud, type UploadSite } from '@/pages/live/soundcloud/use-soundcloud'
+import {
+  COVER_CHOICES_KEY,
+  FIRST_COVER,
+  useSoundcloud,
+  type Soundcloud,
+  type UploadSite,
+} from '@/pages/live/soundcloud/use-soundcloud'
 import { DESTINATION_KEY, useDestination } from '@/pages/live/upload-destination'
 import type { SavedSessions } from '@/pages/live/use-saved-sessions'
 
@@ -416,6 +429,7 @@ async function setup({
       piece: PIECE,
       cover: COVER,
       palette: GRAPHITE,
+      storage: window.localStorage,
     })
     held.soundcloud = soundcloud
     const publishShown = open && at === 'publish'
@@ -1018,6 +1032,130 @@ describe('the cover', () => {
     await setup({ fake: null })
     await press('soundcloud-download-cover')
     expect(words('soundcloud-cover-error')).toBe('This browser could not draw the cover.')
+  })
+
+  /** Which of a choice's cells is lit. */
+  const chosen = (choice: 'style' | 'ground' | 'texture', values: readonly string[]) =>
+    values.filter((value) => button(`cover-${choice}-${value}`).getAttribute('aria-checked') === 'true')
+
+  it('offers eight styles, four grounds and four textures, with the cover it always drew chosen', async () => {
+    const page = await setup({ fake: null })
+    expect(COVER_STYLES.map((style) => words(`cover-style-${style}`))).toEqual([
+      'Brush',
+      'Grains',
+      'Haze',
+      'Rings',
+      'Ridges',
+      'Stream',
+      'Dots',
+      'Threads',
+    ])
+    expect(COVER_GROUNDS.map((ground) => words(`cover-ground-${ground}`))).toEqual(['Plain', 'Fade', 'Mesh', 'Glow'])
+    expect(COVER_TEXTURES.map((texture) => words(`cover-texture-${texture}`))).toEqual(['Tape', 'Film', 'Paper', 'None'])
+    expect(chosen('style', COVER_STYLES)).toEqual(['brush'])
+    expect(chosen('ground', COVER_GROUNDS)).toEqual(['plain'])
+    expect(chosen('texture', COVER_TEXTURES)).toEqual(['tape'])
+    expect(button('cover-style-brush').className).toContain('al-tab--on')
+    expect(button('cover-ground-plain').className).toContain('al-cell--on')
+    expect(button('cover-style-rings').className).not.toContain('al-tab--on')
+    // Each group is one choice, said so to a screen reader.
+    for (const name of ['Cover style', 'Cover ground', 'Cover texture']) {
+      expect(screen.getByRole('radiogroup', { name })).toBeTruthy()
+    }
+    expect(undescribedControls(page.container)).toEqual([])
+  })
+
+  it('says what each draws when pointed at, and which is chosen', async () => {
+    await setup({ fake: null })
+    expect(screen.getByTestId('cover-style-rings').getAttribute('data-lm-info-title')).toBe('Style: Rings')
+    expect(info('cover-style-rings')).toMatch(/loop/i)
+    expect(info('cover-style-rings')).not.toContain('Chosen now.')
+    expect(info('cover-style-brush')).toContain('Chosen now.')
+    expect(screen.getByTestId('cover-ground-mesh').getAttribute('data-lm-info-title')).toBe('Ground: Mesh')
+    expect(screen.getByTestId('cover-texture-film').getAttribute('data-lm-info-title')).toBe('Texture: Film')
+    for (const id of ['cover-style-dots', 'cover-ground-glow', 'cover-texture-paper']) {
+      expect(info(id)).toContain('The browser remembers the choice for the next piece.')
+    }
+    expect(info('soundcloud-cover')).toContain('Style, Ground and Texture choose how.')
+  })
+
+  it('draws the cover in the style, on the ground and under the texture pressed, each alone', async () => {
+    const page = await setup({ fake: null })
+    const first = page.soundcloud.scene
+    await press('cover-style-ridges')
+    expect(chosen('style', COVER_STYLES)).toEqual(['ridges'])
+    expect(page.soundcloud.look).toEqual({ ...FIRST_COVER, style: 'ridges' })
+    expect(page.soundcloud.scene.bands).toEqual([])
+    expect(page.soundcloud.scene.marks.length).toBeGreaterThan(0)
+    expect(info('cover-style-ridges')).toContain('Chosen now.')
+
+    await press('cover-ground-fade')
+    expect(chosen('ground', COVER_GROUNDS)).toEqual(['fade'])
+    expect(chosen('style', COVER_STYLES)).toEqual(['ridges'])
+    expect(page.soundcloud.scene.washes).toHaveLength(1)
+
+    await press('cover-texture-none')
+    expect(chosen('texture', COVER_TEXTURES)).toEqual(['none'])
+    expect(page.soundcloud.scene.grain).toEqual([])
+    expect(page.soundcloud.look).toEqual({ style: 'ridges', ground: 'fade', texture: 'none' })
+
+    // Another draws the next one in the same style, and the title stays.
+    await type('soundcloud-title', 'Lower tide')
+    const before = page.soundcloud.scene
+    await press('soundcloud-another')
+    expect(chosen('style', COVER_STYLES)).toEqual(['ridges'])
+    expect(page.soundcloud.scene.marks).not.toEqual(before.marks)
+    expect(field('soundcloud-title').value).toBe('Lower tide')
+
+    await press('cover-style-brush')
+    await press('cover-ground-plain')
+    await press('cover-texture-tape')
+    await doing(() => page.soundcloud.setVariation(0))
+    await type('soundcloud-title', WRITTEN.title)
+    expect(page.soundcloud.scene).toEqual(first)
+    expect(undescribedControls(page.container)).toEqual([])
+  })
+
+  it('paints the cover on the page again in the style pressed', async () => {
+    const { context, strokes, fills, rects } = recorder()
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as unknown as CanvasRenderingContext2D)
+    await setup({ fake: null })
+    // Brush: a fill for each of the piece's two strokes, and no line.
+    expect(fills).toHaveLength(2)
+    expect(strokes).toHaveLength(0)
+    const painted = rects.length
+    await press('cover-style-threads')
+    expect(strokes.length).toBeGreaterThan(5)
+    expect(fills).toHaveLength(2)
+    expect(rects.length).toBeGreaterThan(painted)
+  })
+
+  it('remembers the choice in the browser and opens on it the next time', async () => {
+    await setup({ fake: null })
+    await press('cover-style-stream')
+    await press('cover-texture-paper')
+    expect(JSON.parse(window.localStorage.getItem(COVER_CHOICES_KEY)!)).toEqual({
+      style: 'stream',
+      ground: 'plain',
+      texture: 'paper',
+    })
+    cleanup()
+
+    await setup({ fake: null })
+    expect(chosen('style', COVER_STYLES)).toEqual(['stream'])
+    expect(chosen('ground', COVER_GROUNDS)).toEqual(['plain'])
+    expect(chosen('texture', COVER_TEXTURES)).toEqual(['paper'])
+  })
+
+  it('offers the same choices for a piece published on the site as for a track on SoundCloud', async () => {
+    window.localStorage.setItem(DESTINATION_KEY, 'place')
+    const page = await setup({})
+    expect(button('destination-place').getAttribute('aria-checked')).toBe('true')
+    expect(info('soundcloud-cover')).toMatch(/^The cover of the piece/)
+    await press('cover-style-haze')
+    expect(chosen('style', COVER_STYLES)).toEqual(['haze'])
+    expect(page.soundcloud.look.style).toBe('haze')
+    expect(undescribedControls(page.container)).toEqual([])
   })
 })
 

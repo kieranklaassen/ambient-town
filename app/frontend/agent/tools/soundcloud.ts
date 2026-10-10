@@ -13,6 +13,14 @@ import {
   TITLE_LIMIT,
   type TrackText,
 } from '@/pages/live/soundcloud/track-text'
+import {
+  COVER_GROUNDS,
+  COVER_STYLES,
+  COVER_TEXTURES,
+  type CoverGround,
+  type CoverStyle,
+  type CoverTexture,
+} from '@/pages/live/soundcloud/cover-art'
 import type { Sharing } from '@/pages/live/soundcloud/server'
 import { CARRY_ON, COVER_SKIPPED, isRunning, type TextAuthor } from '@/pages/live/soundcloud/use-soundcloud'
 
@@ -150,7 +158,7 @@ function describeSoundcloud(host: AgentHost) {
     // A draft on its way, or why the last one gave no text.
     ...(soundcloud.drafting ? { drafting: true } : {}),
     ...(soundcloud.draftError !== null ? { draftError: soundcloud.draftError } : {}),
-    cover: { variation: soundcloud.variation },
+    cover: { variation: soundcloud.variation, ...soundcloud.look },
     // The exported file that goes up; null until the piece is exported.
     file: soundcloud.file
       ? {
@@ -201,7 +209,7 @@ export const soundcloudTools: AgentTool[] = [
   {
     name: 'get_soundcloud',
     title: 'Read SoundCloud',
-    description: `The Export panel's Publish page as it stands on its SoundCloud side: what would go up to the person's SoundCloud account, and where its upload is. The same text and cover go with a publish on ${PLACE.name}, which get_published reads. account is the SoundCloud account that is connected; SoundCloud may not have given its username or its profile link. text is the title, the description and the tags, and writtenBy says of each whether it was written from the piece, drafted by the model, or edited; drafting is there while the model writes a draft, and draftError says why the last one gave no text. cover is the cover's variation number: no tool hands over the picture. file is the exported file that goes up, with its size and length: a file of the last export (export_audio writes them, and where it wrote a WAV and an MP3 set_soundcloud file chooses between them); null means the piece is not exported yet, and nothing can be uploaded until it is. sharing is what the panel is set to. upload is where the upload stands: its stage (idle, clipped, sending, publishing, done, failed, or interrupted, which the panel calls Cut off); sending with elsewhere is audio another tab sends, or this page did before a reload, and an upload from here takes its place; done, the track's link, sharing, length and what became of its cover; failed or interrupted, why; and canSendAgain while the server still has the file. needs is there when something on the account's side stands in the way of an upload, and says what it is and whose step it is: connecting and disconnecting the account are the person's alone. uploadsAt is there in a build that cannot upload (a copy with no server, or the desktop app before its account's site has answered): the address of the site where uploading is done, for the person to open in a browser and sign in. connectsAt is there in the desktop app, which uploads through the account but cannot connect it: the address of the site where the person connects their SoundCloud account, in a browser. This is also where you read the text the person would copy. With waitSec it first waits, up to ${SOUNDCLOUD_WAIT_MAX_SEC} seconds, for a running upload to end or, when no account is connected, for the person to connect one.`,
+    description: `The Export panel's Publish page as it stands on its SoundCloud side: what would go up to the person's SoundCloud account, and where its upload is. The same text and cover go with a publish on ${PLACE.name}, which get_published reads. account is the SoundCloud account that is connected; SoundCloud may not have given its username or its profile link. text is the title, the description and the tags, and writtenBy says of each whether it was written from the piece, drafted by the model, or edited; drafting is there while the model writes a draft, and draftError says why the last one gave no text. cover is how the cover is drawn, in words: its variation number, its style (how the strokes are drawn), its ground (what is behind them) and its texture (what lies over the picture); no tool hands over the picture. file is the exported file that goes up, with its size and length: a file of the last export (export_audio writes them, and where it wrote a WAV and an MP3 set_soundcloud file chooses between them); null means the piece is not exported yet, and nothing can be uploaded until it is. sharing is what the panel is set to. upload is where the upload stands: its stage (idle, clipped, sending, publishing, done, failed, or interrupted, which the panel calls Cut off); sending with elsewhere is audio another tab sends, or this page did before a reload, and an upload from here takes its place; done, the track's link, sharing, length and what became of its cover; failed or interrupted, why; and canSendAgain while the server still has the file. needs is there when something on the account's side stands in the way of an upload, and says what it is and whose step it is: connecting and disconnecting the account are the person's alone. uploadsAt is there in a build that cannot upload (a copy with no server, or the desktop app before its account's site has answered): the address of the site where uploading is done, for the person to open in a browser and sign in. connectsAt is there in the desktop app, which uploads through the account but cannot connect it: the address of the site where the person connects their SoundCloud account, in a browser. This is also where you read the text the person would copy. With waitSec it first waits, up to ${SOUNDCLOUD_WAIT_MAX_SEC} seconds, for a running upload to end or, when no account is connected, for the person to connect one.`,
     area: 'input',
     input: object({
       waitSec: WAIT_SEC('Wait up to this many seconds for a running upload to end, or for the person to connect an account.'),
@@ -223,7 +231,7 @@ export const soundcloudTools: AgentTool[] = [
   {
     name: 'set_soundcloud',
     title: 'Set up the SoundCloud track',
-    description: `Sets what the Export panel's Publish page holds for the track; give only what should change, and with nothing it only reports. The same text and cover go with a publish on ${PLACE.name} (get_published). title, description and tags are the text that goes up with the track. They start as text written from the piece (its key, chords, instrument, sounds, length and seed) and follow it; a field set here is edited, and stays as it was set. draft: true presses Draft: the model the agent window uses writes all three from the facts of the piece, in place of what is there. That needs the Rails app, the person signed in and a model key on the server; otherwise this says why and the text stays. Fields given with draft are set over the draft. coverVariation picks which cover of the piece is used: 0 is its first, and every other number is another drawing of the same strokes, which is what Another steps through. saveCover: true hands the cover to the person's browser as a JPEG file, as Download cover does. file chooses the audio that goes up, where the last export wrote both kinds: wav or mp3 is that file of it (export_audio writes them, get_state().export.last lists them), as the WAV and MP3 cells beside the file on the Publish page choose it. What was exported and measured is exactly what is sent, and the WAV goes unless the MP3 is chosen. sharing is who can hear the track the panel uploads next, private or public. You may set either for the person, but upload_to_soundcloud only uploads privately, and the panel goes back to private after each upload. The text and the cover work in the static build too. Returns the panel as get_soundcloud gives it.`,
+    description: `Sets what the Export panel's Publish page holds for the track; give only what should change, and with nothing it only reports. The same text and cover go with a publish on ${PLACE.name} (get_published). title, description and tags are the text that goes up with the track. They start as text written from the piece (its key, chords, instrument, sounds, length and seed) and follow it; a field set here is edited, and stays as it was set. draft: true presses Draft: the model the agent window uses writes all three from the facts of the piece, in place of what is there. That needs the Rails app, the person signed in and a model key on the server; otherwise this says why and the text stays. Fields given with draft are set over the draft. coverVariation picks which cover of the piece is used: 0 is its first, and every other number is another drawing of the same strokes, which is what Another steps through. coverStyle is how the strokes are drawn: brush (one mark of a wide soft brush each, where they sit in time and in the room), grains (a cloud of grains each), haze (pools of colour with no edge), rings (the loop as a circle, time going round from the top and the back of the room in the middle), ridges (a line for each depth of the room, lifted where a sound plays there), stream (one band across with a layer for each sound, as thick as the piece is full), dots (a screen of dots, each as large as the piece is loud at its place) or threads (a bundle of fine lines each). coverGround is what is behind them: plain (the field's colour), fade (a gradient between the piece's two leading colours), mesh (pools of its leading colours where those sounds sit) or glow (lit from where the piece is heaviest). coverTexture is what lies over the picture: tape (hairlines and dust), film (grain), paper (fibres and tooth) or none. The three are the Style, Ground and Texture cells by the cover; the browser remembers them for the next piece, and the piece itself does not carry them. saveCover: true hands the cover to the person's browser as a JPEG file, as Download cover does. file chooses the audio that goes up, where the last export wrote both kinds: wav or mp3 is that file of it (export_audio writes them, get_state().export.last lists them), as the WAV and MP3 cells beside the file on the Publish page choose it. What was exported and measured is exactly what is sent, and the WAV goes unless the MP3 is chosen. sharing is who can hear the track the panel uploads next, private or public. You may set either for the person, but upload_to_soundcloud only uploads privately, and the panel goes back to private after each upload. The text and the cover work in the static build too. Returns the panel as get_soundcloud gives it.`,
     area: 'input',
     input: object({
       title: string(`The name of the track, also set on the cover. Up to ${TITLE_LIMIT} characters.`, {
@@ -239,6 +247,9 @@ export const soundcloudTools: AgentTool[] = [
       ),
       draft: boolean('Ask the model for the title, the description and the tags (true).'),
       coverVariation: integer('Which cover of the piece: 0 is its first.', { minimum: 0 }),
+      coverStyle: choice('How the strokes are drawn on the cover.', COVER_STYLES),
+      coverGround: choice('What is behind them.', COVER_GROUNDS),
+      coverTexture: choice('What lies over the picture.', COVER_TEXTURES),
       saveCover: boolean("Save the cover as a JPEG file to the person's downloads (true)."),
       file: choice('The audio that goes up: that file of the last export.', ['wav', 'mp3']),
       sharing: choice('Who can hear the track the panel uploads next.', ['private', 'public']),
@@ -247,6 +258,9 @@ export const soundcloudTools: AgentTool[] = [
       args: Partial<TrackText> & {
         draft?: boolean
         coverVariation?: number
+        coverStyle?: CoverStyle
+        coverGround?: CoverGround
+        coverTexture?: CoverTexture
         saveCover?: boolean
         file?: 'wav' | 'mp3'
         sharing?: Sharing
@@ -282,6 +296,14 @@ export const soundcloudTools: AgentTool[] = [
         })
       }
       if (args.coverVariation !== undefined) host.soundcloud.setVariation(args.coverVariation)
+      const { coverStyle: style, coverGround: ground, coverTexture: texture } = args
+      if (style !== undefined || ground !== undefined || texture !== undefined) {
+        host.soundcloud.setLook({
+          ...(style !== undefined ? { style } : {}),
+          ...(ground !== undefined ? { ground } : {}),
+          ...(texture !== undefined ? { texture } : {}),
+        })
+      }
       if (args.sharing !== undefined) host.soundcloud.setSharing(args.sharing)
       // The cover that is saved is the one just set, with the title just set on it.
       await host.settle()

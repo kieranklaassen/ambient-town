@@ -18,11 +18,17 @@ import { ServerError } from '../saved-sessions'
 import {
   coverJpeg,
   coverScene,
+  isCoverGround,
+  isCoverStyle,
+  isCoverTexture,
   paintCover,
   withTitle,
+  type CoverGround,
   type CoverPalette,
   type CoverPiece,
   type CoverScene,
+  type CoverStyle,
+  type CoverTexture,
 } from './cover-art'
 import {
   WrongOffset,
@@ -163,6 +169,45 @@ interface UseSoundcloudOptions {
   cover: CoverPiece
   /** The theme's colours, for the cover. */
   palette: CoverPalette
+  /** Where the cover's style, ground and texture are remembered: the browser. Left out, they hold for this visit. */
+  storage?: Pick<Storage, 'getItem' | 'setItem'> | null
+}
+
+/** The three choices about the cover that are not the piece's: how it is drawn, on what, and under what. */
+export interface CoverChoices {
+  style: CoverStyle
+  ground: CoverGround
+  texture: CoverTexture
+}
+
+/** The cover every piece had before there was a choice, and the one a browser that has chosen nothing shows. */
+export const FIRST_COVER: CoverChoices = { style: 'brush', ground: 'plain', texture: 'tape' }
+
+/** Where the choices are remembered: in the browser, not in the piece. */
+export const COVER_CHOICES_KEY = 'ambient-live.cover'
+
+/** What the browser remembers of the choices; anything it does not know is the first cover's. */
+function readChoices(storage: Pick<Storage, 'getItem'> | null): CoverChoices {
+  try {
+    const stored: unknown = JSON.parse(storage?.getItem(COVER_CHOICES_KEY) ?? 'null')
+    if (typeof stored !== 'object' || stored === null) return FIRST_COVER
+    const { style, ground, texture } = stored as Record<string, unknown>
+    return {
+      style: isCoverStyle(style) ? style : FIRST_COVER.style,
+      ground: isCoverGround(ground) ? ground : FIRST_COVER.ground,
+      texture: isCoverTexture(texture) ? texture : FIRST_COVER.texture,
+    }
+  } catch {
+    return FIRST_COVER
+  }
+}
+
+function storeChoices(storage: Pick<Storage, 'setItem'> | null, choices: CoverChoices): void {
+  try {
+    storage?.setItem(COVER_CHOICES_KEY, JSON.stringify(choices))
+  } catch {
+    // Full or blocked storage: the choices hold for this visit.
+  }
 }
 
 export interface Soundcloud {
@@ -206,6 +251,10 @@ export interface Soundcloud {
   setVariation: (variation: number) => void
   /** The next cover. */
   another: () => void
+  /** How the cover is drawn, what is behind it and what lies over it. The browser remembers them; the piece does not. */
+  look: CoverChoices
+  /** Sets the choices given and leaves the others. */
+  setLook: (patch: Partial<CoverChoices>) => void
   /** The cover as it stands, with the Title on it, for a canvas to paint. */
   scene: CoverScene
   /** The cover as the file that goes up. Throws when this browser cannot draw it. */
@@ -382,6 +431,7 @@ export function useSoundcloud({
   piece,
   cover,
   palette,
+  storage = null,
 }: UseSoundcloudOptions): Soundcloud {
   const [status, setStatus] = useState<SoundcloudStatus | null>(null)
   const [serviceError, setServiceError] = useState<string | null>(null)
@@ -391,6 +441,7 @@ export function useSoundcloud({
   const [drafting, setDrafting] = useState(false)
   const [draftError, setDraftError] = useState<string | null>(null)
   const [variation, setVariation] = useState(0)
+  const [look, setLookState] = useState(() => readChoices(storage))
   const [sharing, setSharingState] = useState<Sharing>('private')
   // The stage, and whether it is this page's own doing (a question, a
   // transfer) or what Rails says of the latest upload.
@@ -450,11 +501,26 @@ export function useSoundcloud({
   // The cover -----------------------------------------------------------------------
 
   // The bands and the grain are the piece's: a letter typed in the Title sets the title on them again, no more.
-  const untitled = useMemo(() => coverScene(cover, { title: '', variation, palette }), [cover, variation, palette])
+  const untitled = useMemo(
+    () => coverScene(cover, { title: '', variation, palette, ...look }),
+    [cover, variation, palette, look],
+  )
   const scene = useMemo(() => withTitle(untitled, text.title), [untitled, text.title])
   const sceneRef = useRef(scene)
   sceneRef.current = scene
   const another = useCallback(() => setVariation((current) => current + 1), [])
+  const lookRef = useRef(look)
+  lookRef.current = look
+  const setLook = useCallback(
+    (patch: Partial<CoverChoices>) => {
+      const next = { ...lookRef.current, ...patch }
+      // Set from what stands now, not from what this render saw: two choices set in one go are both kept.
+      lookRef.current = next
+      storeChoices(storage, next)
+      setLookState(next)
+    },
+    [storage],
+  )
   const coverJpegNow = useCallback(() => coverFile(sceneRef.current), [])
 
   // What the server is asked ----------------------------------------------------------
@@ -788,6 +854,8 @@ export function useSoundcloud({
     variation,
     setVariation,
     another,
+    look,
+    setLook,
     scene,
     coverJpeg: coverJpegNow,
     file,

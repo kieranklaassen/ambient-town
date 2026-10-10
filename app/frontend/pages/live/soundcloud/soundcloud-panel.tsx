@@ -36,7 +36,16 @@ import {
 } from '../upload-destination'
 import type { SavedSessions } from '../use-saved-sessions'
 import { useSwitchedOff } from '../use-station-notes'
-import { paintCover, type CoverScene } from './cover-art'
+import {
+  COVER_GROUNDS,
+  COVER_GROUND_WORDS,
+  COVER_STYLES,
+  COVER_STYLE_WORDS,
+  COVER_TEXTURES,
+  COVER_TEXTURE_WORDS,
+  paintCover,
+  type CoverScene,
+} from './cover-art'
 import { CONNECTION_PATH, type Sharing, type SoundcloudConnection } from './server'
 import {
   COVER_SIZE,
@@ -121,15 +130,59 @@ function CoverCanvas({ scene, destination }: { scene: CoverScene; destination: D
       data-testid="soundcloud-cover"
       {...infoProps(
         'Cover',
-        `The cover of the ${WORDS[destination].piece}, drawn from the strokes on the field where they sit in time and in the room, in the colours of the theme, with the title on it. The same piece gives the same cover.`,
+        `The cover of the ${WORDS[destination].piece}, drawn from the strokes on the field where they sit in time and in the room, in the colours of the theme, with the title on it. Style, Ground and Texture choose how. The same piece gives the same cover.`,
       )}
     />
   )
 }
 
-/** The cover beside what can be done with it: another one, and the file. */
+/**
+ * One of the cover's two choices that stand under it, as a row of cells: the
+ * name of the choice, then what can be chosen, the chosen one lit.
+ */
+function CoverChoice<Value extends string>({
+  name,
+  values,
+  words,
+  chosen,
+  onChoose,
+}: {
+  name: 'Ground' | 'Texture'
+  values: readonly Value[]
+  words: Record<Value, { label: string; info: string }>
+  chosen: Value
+  onChoose: (value: Value) => void
+}) {
+  return (
+    <div className="flex h-5 border-b border-al-border">
+      <span className={LABEL}>{name}</span>
+      <div className="al-bar flex min-w-0 flex-1" role="radiogroup" aria-label={`Cover ${name.toLowerCase()}`}>
+        {values.map((value) => (
+          <button
+            key={value}
+            type="button"
+            role="radio"
+            aria-checked={chosen === value}
+            onClick={() => onChoose(value)}
+            className={`al-cell flex-1 first:border-l last:border-r-0 ${chosen === value ? 'al-cell--on' : ''}`}
+            data-testid={`cover-${name.toLowerCase()}-${value}`}
+            {...infoProps(
+              `${name}: ${words[value].label}`,
+              `${words[value].info}${chosen === value ? ' Chosen now.' : ''} The browser remembers the choice for the next piece.`,
+            )}
+          >
+            {words[value].label}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+/** The cover beside what can be done with it (another one, the file, its style), and its ground and texture under it. */
 function Cover({ soundcloud, destination }: { soundcloud: Soundcloud; destination: Destination }) {
   const [error, setError] = useState<string | null>(null)
+  const { look, setLook } = soundcloud
 
   async function download() {
     setError(null)
@@ -141,40 +194,78 @@ function Cover({ soundcloud, destination }: { soundcloud: Soundcloud; destinatio
   }
 
   return (
-    <div className="flex h-[140px] border-b border-al-border">
-      <CoverCanvas scene={soundcloud.scene} destination={destination} />
-      <div className="flex min-w-0 flex-1 flex-col">
-        <button
-          type="button"
-          onClick={soundcloud.another}
-          className="al-tab"
-          data-testid="soundcloud-another"
-          {...infoProps(
-            'Another',
-            'Draws a different cover from the same piece. The title and the rest of the text stay as they are.',
-          )}
-        >
-          Another
-        </button>
-        <button
-          type="button"
-          onClick={() => void download()}
-          className="al-tab"
-          data-testid="soundcloud-download-cover"
-          {...infoProps(
-            'Download cover',
-            `Saves the cover as a JPEG file, ${COVER_SIZE} pixels square, as it would go up to ${WORDS[destination].where}. Nothing is uploaded.`,
-          )}
-        >
-          Download cover
-        </button>
-        {error && (
-          <PanelNote tone="error" testId="soundcloud-cover-error">
-            {error}
-          </PanelNote>
-        )}
+    <>
+      <div className="flex h-[140px] border-b border-al-border">
+        <CoverCanvas scene={soundcloud.scene} destination={destination} />
+        <div className="flex min-w-0 flex-1 flex-col">
+          <button
+            type="button"
+            onClick={soundcloud.another}
+            className="al-tab"
+            data-testid="soundcloud-another"
+            {...infoProps(
+              'Another',
+              'Draws a different cover from the same piece, in the same style on the same ground. The title and the rest of the text stay as they are.',
+            )}
+          >
+            Another
+          </button>
+          <button
+            type="button"
+            onClick={() => void download()}
+            className="al-tab"
+            data-testid="soundcloud-download-cover"
+            {...infoProps(
+              'Download cover',
+              `Saves the cover as a JPEG file, ${COVER_SIZE} pixels square, as it would go up to ${WORDS[destination].where}. Nothing is uploaded.`,
+            )}
+          >
+            Download cover
+          </button>
+          <p className="al-heading flex h-5 shrink-0 items-center border-b border-al-border px-1.5 text-al-dim">Style</p>
+          <div className="grid grid-cols-2" role="radiogroup" aria-label="Cover style">
+            {COVER_STYLES.map((style, index) => (
+              <button
+                key={style}
+                type="button"
+                role="radio"
+                aria-checked={look.style === style}
+                onClick={() => setLook({ style })}
+                className={`al-tab ${index % 2 === 0 ? 'border-r border-al-border' : ''} ${
+                  look.style === style ? 'al-tab--on' : ''
+                }`}
+                data-testid={`cover-style-${style}`}
+                {...infoProps(
+                  `Style: ${COVER_STYLE_WORDS[style].label}`,
+                  `${COVER_STYLE_WORDS[style].info}${look.style === style ? ' Chosen now.' : ''} The browser remembers the choice for the next piece.`,
+                )}
+              >
+                {COVER_STYLE_WORDS[style].label}
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
-    </div>
+      <CoverChoice
+        name="Ground"
+        values={COVER_GROUNDS}
+        words={COVER_GROUND_WORDS}
+        chosen={look.ground}
+        onChoose={(ground) => setLook({ ground })}
+      />
+      <CoverChoice
+        name="Texture"
+        values={COVER_TEXTURES}
+        words={COVER_TEXTURE_WORDS}
+        chosen={look.texture}
+        onChoose={(texture) => setLook({ texture })}
+      />
+      {error && (
+        <PanelNote tone="error" testId="soundcloud-cover-error">
+          {error}
+        </PanelNote>
+      )}
+    </>
   )
 }
 

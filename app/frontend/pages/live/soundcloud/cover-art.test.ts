@@ -1,50 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
 import { LOOP_LENGTH_SEC, ROOM_ROWS } from '../timeline-model'
-import {
-  coverJpeg,
-  coverScene,
-  paintCover,
-  type CoverBand,
-  type CoverCanvas,
-  type CoverContext,
-  type CoverLook,
-  type CoverPalette,
-  type CoverPiece,
-  type CoverStroke,
-} from './cover-art'
+import { coverJpeg, coverScene, paintCover, type CoverBand, type CoverCanvas, type CoverStroke } from './cover-art'
+import { GRAPHITE, look, piece, recorder, stroke } from './cover-testing'
 import { COVER_BYTE_LIMIT, COVER_SIZE } from './track-text'
 
-/** The graphite theme's ground, text and six brushes. */
-const GRAPHITE: CoverPalette = {
-  background: '#232826',
-  ink: '#e6ebe8',
-  brushes: ['#5fb3a6', '#5a9ac0', '#a9b060', '#6fa070', '#d0b860', '#8f9994'],
-}
-
 const ROW = 1 / ROOM_ROWS
-
-function stroke(patch: Partial<CoverStroke> = {}): CoverStroke {
-  return { startSec: 4, durationSec: 8, row: 6, rows: 2, gainDb: 0, muted: false, brush: 1, ...patch }
-}
-
-/** Three strokes of two sounds, seed 7. */
-function piece(patch: Partial<CoverPiece> = {}): CoverPiece {
-  return {
-    strokes: [
-      stroke(),
-      stroke({ startSec: 12, durationSec: 16, row: 14, rows: 4, brush: 2 }),
-      stroke({ startSec: 20, durationSec: 6, row: 2, rows: 1, gainDb: -9 }),
-    ],
-    chords: ['Dm', 'G', 'Am', 'C'],
-    seed: 7,
-    ...patch,
-  }
-}
-
-function look(patch: Partial<CoverLook> = {}): CoverLook {
-  return { title: 'Low tide', variation: 0, palette: GRAPHITE, ...patch }
-}
 
 /** The one band of a piece with one stroke. */
 function bandOf(only: CoverStroke): CoverBand {
@@ -196,60 +157,6 @@ describe('the cover as a scene', () => {
 })
 
 // The painter ----------------------------------------------------------------------
-
-/**
- * A context that keeps what was drawn: each rectangle, each filled outline as
- * the box it takes up, and each text. As on a canvas, a shape drawn with a
- * shadow lands its paint the shadow's offset away, so every `x` is where the
- * paint is.
- */
-function recorder() {
-  const rects: { x: number; y: number; w: number; h: number; fill: string; alpha: number }[] = []
-  const fills: { left: number; right: number; top: number; bottom: number; fill: string; alpha: number }[] = []
-  const texts: { text: string; x: number; y: number; fill: string; font: string; shadowed: boolean }[] = []
-  let outline: { x: number; y: number }[] = []
-  const shadowed = () => !['transparent', 'rgba(0, 0, 0, 0)'].includes(context.shadowColor)
-  const shift = () => (shadowed() ? context.shadowOffsetX : 0)
-  const context: CoverContext = {
-    fillStyle: '#000',
-    globalAlpha: 1,
-    shadowColor: 'rgba(0, 0, 0, 0)',
-    shadowBlur: 0,
-    shadowOffsetX: 0,
-    font: '10px sans-serif',
-    textAlign: 'start',
-    textBaseline: 'alphabetic',
-    fillRect(x, y, w, h) {
-      rects.push({ x: x + shift(), y, w, h, fill: String(context.fillStyle), alpha: context.globalAlpha })
-    },
-    beginPath() {
-      outline = []
-    },
-    moveTo(x, y) {
-      outline.push({ x, y })
-    },
-    lineTo(x, y) {
-      outline.push({ x, y })
-    },
-    closePath() {},
-    fill() {
-      const xs = outline.map((point) => point.x + shift())
-      const ys = outline.map((point) => point.y)
-      fills.push({
-        left: Math.min(...xs),
-        right: Math.max(...xs),
-        top: Math.min(...ys),
-        bottom: Math.max(...ys),
-        fill: String(context.fillStyle),
-        alpha: context.globalAlpha,
-      })
-    },
-    fillText(text, x, y) {
-      texts.push({ text, x, y, fill: String(context.fillStyle), font: context.font, shadowed: shadowed() })
-    },
-  }
-  return { context, rects, fills, texts }
-}
 
 describe('painting the cover', () => {
   it('fills the whole square with the background first, 1400 pixels unless told otherwise', () => {
