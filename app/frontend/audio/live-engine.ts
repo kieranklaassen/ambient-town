@@ -1626,12 +1626,12 @@ export class LiveEngine {
     const playing = this.preview
     if (!playing) return
     this.preview = null
-    const { source, gain, follows } = playing
+    const { source, gain } = playing
     const now = this.context.currentTime
     source.onended = () => gain.disconnect()
-    // From the level it has: `value` keeps the level it started at, not where the preview fader's glide took it.
+    // From the level it has, which may be the preview level or on its way there.
     gain.gain.cancelScheduledValues(now)
-    gain.gain.setValueAtTime(follows ? this.previewLevelValue : gain.gain.value, now)
+    gain.gain.setValueAtTime(gain.gain.value, now)
     gain.gain.linearRampToValueAtTime(0, now + PREVIEW_STOP_FADE_SEC)
     source.stop(now + PREVIEW_STOP_FADE_SEC)
     this.auditionEnded()
