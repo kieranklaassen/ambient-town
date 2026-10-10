@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-388 things a person can do: 375 an agent can do too, through 204 tools, and 13 only a person can.
+392 things a person can do: 379 an agent can do too, through 206 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
@@ -757,6 +757,10 @@ message.
 | Open a picker, search it and narrow it with its chips | Add effect cell; Instrument block | `list_devices`, `get_device`, `get_channel` | A picker is the person's view. The agent searches with query and category, reads a device's controls and presets with get_device, and what is already in the piece with get_channel. |
 | Star an effect, an instrument or a preset; see what is starred and what was picked lately | Pickers, the star of a row; Starred and Recent chips | `set_starred`, `get_picks` | Stars and recent picks are the person's own, kept in the browser, not in the arrangement. |
 | Turn an effect's knobs, bypass it | Effect panel; a switch among the knobs (Off and On, or one of two) goes over at a press, or at Enter with the keys on it | `update_effect` |  |
+| Put an LFO on a knob of an effect, so the knob's value swings by itself | A right-click on the knob (or the menu key with the keys on it): Add LFO. Its settings open at once | `set_knob_lfo` | A modulation, in the modular way: a slow sine at first. One LFO a knob, on any number of knobs. Saved with the piece and in an export; one undo step. The app's own effects take one; a plug-in and the plain filter, EQ, compressor and delay do not yet, and the menu and the tool say so. |
+| Set an LFO's shape, its rate and its depth | A right-click on the knob, the row that names its LFO: a small panel with the shapes, Rate and Depth | `set_knob_lfo` | Shapes: sine, triangle, ramp up, ramp down, square, steps (a random place each cycle) and drift (a random glide). The rate is on the clock, not the tempo. The depth is a share of the knob's travel each way. A drag of a fader is one undo step. |
+| See which knobs an LFO moves, and how | The knob: a faint arc for the swing, a bright one that moves with the value, a dot at the foot of its ring; its line in the info view | `get_channel` | get_channel gives each effect its lfos, by knob: shape, rateHz and depth. params are where the knobs are set, not where the LFO has them at this moment. |
+| Take an LFO off a knob | A right-click on the knob: Remove LFO; Remove LFO in its panel | `remove_knob_lfo` |  |
 | Put a knob, a fader or a dial back to its default | A double-click on a knob, a fader or a dial; Delete or Backspace with the keys on it, after a click or a drag on it, or Tab. A switch among the knobs is pressed, so a double-click switches it twice: Delete with the keys on it puts it back, and Tab puts the keys on it without switching it | `update_effect`, `set_instrument_params`, `set_channel_mix`, `set_control`, `set_dial` | The agent sets the value itself: get_device has every knob's default, a strip's fader rests at 0 dB and its pan in the middle, and set_dial takes rest. One step of undo, as a turn is. |
 | Drag a point on an effect's display: an EQ band, a filter's cutoff, a compressor's threshold | Effect panel, the display on the plate; the wheel over a band sets its width, a double click puts the point back | `update_effect` | A point sets the same parameters as the knobs, and one drag is one undo step. The agent sets them by name. What the display draws while the sound plays is for the eye; of that the agent has, from get_mix, how many dB a strip's EQ, compressor or limiter is taking off. |
 | Pick one of an effect's own presets; step to the next one and the one before | Effect panel, the preset's name and ‹ ›; a row of the list the name opens | `update_effect` | The agent names the preset; get_device lists them in the order the cells step through. |
@@ -1114,6 +1118,8 @@ message.
 | `audition_effect_preset` | Preview an effect's own preset | needs audio |
 | `add_effect` | Add an effect | needs audio |
 | `update_effect` | Turn an effect's knobs | needs audio |
+| `set_knob_lfo` | Put an LFO on an effect's knob | needs audio |
+| `remove_knob_lfo` | Take the LFO off an effect's knob | needs audio |
 | `move_effect` | Reorder an effect | needs audio |
 | `remove_effect` | Remove an effect | needs audio |
 | `replace_effect` | Swap an effect for another | needs audio |
