@@ -246,6 +246,24 @@ describe('the bottom bar’s view and its height', () => {
   })
 })
 
+describe('a window that is not a whole number of rows tall', () => {
+  afterEach(() => {
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(SHELL.height)
+  })
+
+  it('says what is left under the last row, for the panes over the bottom bar to take', () => {
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(913)
+    const seen = mount()
+    expect(seen.panes!.layout.rowCount).toBe(45)
+    expect(seen.panes!.footSparePx).toBe(13)
+  })
+
+  it('has nothing left over at a whole number of rows', () => {
+    const seen = mount()
+    expect(seen.panes!.footSparePx).toBe(0)
+  })
+})
+
 describe('the bottom bar in a narrow shell', () => {
   const PHONE = { width: 393, height: 740 }
 

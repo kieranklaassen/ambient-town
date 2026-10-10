@@ -4,8 +4,10 @@ import type { ChannelStrip } from '@kieranklaassen/live-mix'
 import {
   DeviceFrame,
   Meter,
+  dbToMeterPosition,
   heldPeak,
   infoProps,
+  useMeter,
   useStripMeter,
   type MeterSnapshot,
   type MeterSource,
@@ -122,7 +124,22 @@ export function useHeldReading(db: number, holdMs: number, rest = -Infinity): nu
   return heldDb
 }
 
-/** One peak bar for a source; an empty bar while there is none. */
+/** Under this a reading is silence: a reverb's tail dies away through −100 and −200 dB long after it can be heard. */
+export const READING_FLOOR_DB = -90
+
+/** A meter's reading in dB to one decimal; "−∞" when there is nothing, or nothing that can be heard. */
+export function readingText(db: number): string {
+  return db > READING_FLOOR_DB ? db.toFixed(1).replace(/^-/, '−') : '−∞'
+}
+
+/** The marks beside the meter in Out, top to bottom, in dB on the meter's own scale. */
+const OUT_SCALE_DB = [0, -6, -12, -24, -36, -48] as const
+/** How long the number under Out's meter keeps the highest peak, in ms: as long as a strip's in the Mix. */
+const OUT_PEAK_HOLD_MS = 2000
+/** From this peak up the number takes the meter's hot colour, as a strip's does. */
+const OUT_PEAK_HOT_DB = -6
+
+/** One peak bar for a source, upright and lit in segments as a strip's is; an empty bar while there is none. */
 export function Level({
   source,
   label,
@@ -136,7 +153,7 @@ export function Level({
   'data-testid'?: string
 }) {
   const shared = {
-    orientation: 'horizontal',
+    look: 'segments',
     bars: ['peak'],
     showReadout: false,
     label,
@@ -144,6 +161,33 @@ export function Level({
     'data-testid': testId,
   } as const
   return source ? <Meter {...shared} source={source} /> : <Meter {...shared} reading={SILENT_READING} />
+}
+
+/** The highest peak of the last moments as a number, at a rate that can be read. */
+function OutPeak({ source, testId }: { source: MeterSource | null; testId: string }) {
+  return source ? <HeldPeak source={source} testId={testId} /> : <PeakNumber db={-Infinity} testId={testId} />
+}
+
+function HeldPeak({ source, testId }: { source: MeterSource; testId: string }) {
+  const reading = useMeter(source, { fps: 8 })
+  return <PeakNumber db={useHeldReading(reading.peakDb, OUT_PEAK_HOLD_MS)} testId={testId} />
+}
+
+function PeakNumber({ db, testId }: { db: number; testId: string }) {
+  return (
+    <output
+      className="al-out__peak"
+      data-hot={db >= OUT_PEAK_HOT_DB || undefined}
+      data-testid={testId}
+      {...infoProps(
+        'Peak',
+        'The highest peak that left here in the last two seconds, in dBFS: the number the mark on the meter holds. It turns to the hot colour from −6, as the meter does.',
+      )}
+    >
+      {readingText(db)}
+      <span aria-hidden="true"> dB</span>
+    </output>
+  )
 }
 
 const LINE = 'flex h-5 w-full shrink-0 items-center border-b border-al-line px-1.5 text-left text-[11px]'
@@ -176,7 +220,7 @@ export function OutBlock({
           ? 'The end of the chain. What leaves here is added to the other channels in the Master.'
           : 'The end of the Master chain and of the whole signal path. What leaves here is what you hear.'
       }
-      className="w-[100px] shrink-0"
+      className="al-out w-20 shrink-0"
       data-testid="device-out"
     >
       {onShowMaster ? (
@@ -205,7 +249,19 @@ export function OutBlock({
           Speakers
         </p>
       )}
-      <div className="flex h-5 items-center px-1.5">
+      {/* The level that leaves, as tall as the bar leaves it: the last thing the eye meets at the end of a chain. */}
+      <div className="al-out__well lm-well">
+        <div
+          className="al-out__scale"
+          aria-hidden="true"
+          {...infoProps('dB scale', 'The marks the meter is read against, in dBFS: 0 at the top is as loud as a signal can be before it clips.')}
+        >
+          {OUT_SCALE_DB.map((db) => (
+            <span key={db} data-fine={db === -6 || db === -36 || undefined} style={{ bottom: `${dbToMeterPosition(db) * 100}%` }}>
+              {db === 0 ? '0' : `−${-db}`}
+            </span>
+          ))}
+        </div>
         <Level
           source={level}
           label={`${name} output level`}
@@ -217,6 +273,7 @@ export function OutBlock({
           data-testid={`out-level-${channel}`}
         />
       </div>
+      <OutPeak source={level} testId={`out-peak-${channel}`} />
     </DeviceFrame>
   )
 }
