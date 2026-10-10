@@ -57,7 +57,9 @@ playing and its turn ("F 2/4").
 ## Setting them
 
 - **A right-click on a stroke** opens its menu (`stroke-menu.tsx`): Again,
-  Reverse, Mute, Delete, and Chords. The row of turns says the chords in
+  Reverse, Mute, Delete, and Chords. On a touch screen a finger that rests
+  on the stroke for half a second, with the Select tool, opens it too
+  (`docs/pencil.md`). The row of turns says the chords in
   order; a press on one picks it, and a press on a chord of the key puts that
   turn there. `+` adds a turn, `−` takes the picked one away, Every sets how
   many passes each lasts (1, 2, 4 or 8; four until somebody says otherwise),

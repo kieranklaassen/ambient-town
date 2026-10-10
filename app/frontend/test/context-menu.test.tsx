@@ -633,6 +633,103 @@ describe('ContextMenu, what shuts it', () => {
   })
 })
 
+// A menu a finger's long press asked for opens under the finger, which is
+// still down. Its lift is no press on what the menu put there, and the
+// browser's own word of the long press, where it comes late, is no right-click.
+describe('ContextMenu, opened under a finger that is still down', () => {
+  /** A click as a pointer makes it: counted, where the keyboard's is not. */
+  const lift = (testId: string) => fireEvent.click(screen.getByTestId(testId), { detail: 1 })
+  /** The browser's word of a finger's long press, on this element. False when the menu kept the browser's own off. */
+  const longPress = (on: Element) =>
+    fireEvent(on, new PointerEvent('contextmenu', { bubbles: true, cancelable: true, pointerId: 7, pointerType: 'touch' }))
+
+  it('presses nothing when the finger lifts on a row or a cell: its press did not begin in the menu', () => {
+    const { calls } = setup()
+    for (const id of ['item-again', 'item-delete', 'cell-one', 'cell-done']) {
+      // False: the click is taken, so nothing behind the menu hears it either.
+      expect(lift(id), id).toBe(false)
+    }
+    expect(calls.log).toEqual([])
+    expect(calls.onClose).not.toHaveBeenCalled()
+    expect(isOpen()).toBe(true)
+  })
+
+  it('presses nothing under a click that says a finger made it, which need not be counted', () => {
+    const { calls } = setup()
+    // As Chromium sends the lift of a finger that was down a while: a pointer's click with a count of none.
+    const lifted = (testId: string) =>
+      fireEvent(
+        screen.getByTestId(testId),
+        new PointerEvent('click', { bubbles: true, cancelable: true, pointerId: 7, pointerType: 'touch', detail: 0 }),
+      )
+    expect(lifted('item-again')).toBe(false)
+    expect(lifted('cell-one')).toBe(false)
+    expect(calls.log).toEqual([])
+    expect(isOpen()).toBe(true)
+    // The same click after a press in the menu is a tap.
+    fireEvent.pointerDown(screen.getByTestId('cell-one'))
+    expect(lifted('cell-one')).toBe(true)
+    expect(calls.log).toEqual(['one'])
+    // And the keyboard's, which names no pointer, needs no press.
+    fireEvent(screen.getByTestId('cell-two'), new PointerEvent('click', { bubbles: true, cancelable: true, pointerType: '', detail: 0 }))
+    expect(calls.log).toEqual(['one', 'two'])
+  })
+
+  it('takes the next press, which begins in the menu, and every press after it', () => {
+    const { calls } = setup()
+    lift('cell-one')
+    for (const id of ['cell-one', 'cell-two']) {
+      fireEvent.pointerDown(screen.getByTestId(id))
+      expect(lift(id), id).toBe(true)
+    }
+    expect(calls.log).toEqual(['one', 'two'])
+    fireEvent.pointerDown(screen.getByTestId('item-delete'))
+    lift('item-delete')
+    expect(calls.log).toEqual(['one', 'two', 'shut', 'delete'])
+  })
+
+  it('asks a press of each click: one press does not let a second lift through', () => {
+    const { calls } = setup()
+    fireEvent.pointerDown(screen.getByTestId('cell-one'))
+    lift('cell-one')
+    lift('cell-two')
+    expect(calls.log).toEqual(['one'])
+  })
+
+  it('takes a press that began on one control and was let go on it from anywhere in the menu', () => {
+    const { calls } = setup()
+    // The press lands on the heading; the click is the cell's (a hand that slid, or a test's shorthand).
+    fireEvent.pointerDown(screen.getByTestId('section'))
+    lift('cell-two')
+    expect(calls.log).toEqual(['two'])
+  })
+
+  it('still takes Return and Space on a control, which are clicks with no press and no count', () => {
+    const { calls } = setup()
+    lift('cell-one')
+    fireEvent.click(screen.getByTestId('cell-one'))
+    fireEvent.click(screen.getByTestId('cell-two'), { detail: 0 })
+    expect(calls.log).toEqual(['one', 'two'])
+  })
+
+  it('stays open when the browser says the long press after it is open, on what the finger first touched', () => {
+    const { calls } = setup()
+    // False: the browser's own menu, or its selection, is kept off.
+    expect(longPress(screen.getByTestId('elsewhere'))).toBe(false)
+    expect(longPress(document.body)).toBe(false)
+    expect(longPress(screen.getByTestId('item-again'))).toBe(false)
+    expect(calls.onClose).not.toHaveBeenCalled()
+    expect(calls.log).toEqual([])
+    expect(isOpen()).toBe(true)
+    // A mouse's right-click out there is still another menu.
+    fireEvent(
+      screen.getByTestId('elsewhere'),
+      new PointerEvent('contextmenu', { bubbles: true, cancelable: true, pointerId: 1, pointerType: 'mouse', button: 2 }),
+    )
+    expect(calls.onClose).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('MenuItem', () => {
   it('shuts the menu and then does its one thing, in that order', () => {
     const { calls } = setup()

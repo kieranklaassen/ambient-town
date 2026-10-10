@@ -25,6 +25,12 @@
 // to its ends. While the menu has the keyboard the page's own keys wait:
 // Space, Delete or a letter does nothing to what is behind it. Undo and redo
 // alone go on to the page.
+//
+// A menu can be asked for by a finger's long press (a stroke's is: `STROKE_HOLD_MS`
+// in `timeline.tsx`). The finger is still down when the menu opens, with the menu
+// under it. So a pointer presses a control only when its press began in the menu:
+// the finger that opened it lifts and presses nothing, and the browser's own word
+// of that long press, which can come after the menu is open, does not shut it.
 
 import {
   createContext,
@@ -34,6 +40,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
@@ -144,9 +151,12 @@ export default function ContextMenu({ at, label, onClose, children, testId = 'co
       if (menuRef.current?.contains(event.target as Node | null)) return
       shut()
     }
-    // Another right-click is another menu, or the browser's own: this one goes either way.
+    // Another right-click is another menu, or the browser's own: this one goes either way. A finger's long press
+    // is none: a finger that pressed elsewhere has shut the menu already, so this is the one that opened it, or
+    // one at rest in it.
     const onContextMenu = (event: MouseEvent) => {
-      if (menuRef.current?.contains(event.target as Node | null)) {
+      const finger = (event as Partial<PointerEvent>).pointerType === 'touch'
+      if (finger || menuRef.current?.contains(event.target as Node | null)) {
         event.preventDefault()
         return
       }
@@ -185,6 +195,23 @@ export default function ContextMenu({ at, label, onClose, children, testId = 'co
     controls[next].focus()
   }
 
+  // Whether a pointer has pressed in the menu since it opened or since its last click.
+  const pressedRef = useRef(false)
+
+  /** A click a pointer made without pressing in the menu first is the lift of the finger that opened it: nobody's. */
+  function handleClickCapture(event: ReactMouseEvent<HTMLDivElement>) {
+    // The keyboard's click (Return or Space on a control) has no press: it names no kind of pointer, and where a
+    // browser's click says nothing of pointers at all, it has no count. (A finger's click can have no count too.)
+    const kind = (event.nativeEvent as Partial<PointerEvent>).pointerType
+    const byPointer = kind === undefined ? event.detail > 0 : kind !== ''
+    if (byPointer && !pressedRef.current) {
+      event.preventDefault()
+      event.stopPropagation()
+      return
+    }
+    pressedRef.current = false
+  }
+
   // A press can hold the control it was on (a cell that takes something off has nothing left to take off), and a
   // held control has no keyboard: the menu takes it back, so Escape and the arrows still go somewhere.
   function keepKeyboard() {
@@ -208,6 +235,10 @@ export default function ContextMenu({ at, label, onClose, children, testId = 'co
         className="al-context-menu fixed z-40 bg-al-panel text-[11px] text-al-text outline outline-al-rule focus:outline-al-rule"
         style={{ left: place?.left ?? at.x, top: place?.top ?? at.y, width: MENU_WIDTH, maxWidth: '100vw', visibility: place ? 'visible' : 'hidden' }}
         onKeyDown={handleKeyDown}
+        onPointerDownCapture={() => {
+          pressedRef.current = true
+        }}
+        onClickCapture={handleClickCapture}
         onClick={keepKeyboard}
         data-testid={testId}
       >
