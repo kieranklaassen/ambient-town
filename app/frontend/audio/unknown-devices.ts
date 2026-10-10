@@ -314,3 +314,38 @@ export function unknownLine(parts: readonly UnknownPart[]): string | null {
   const list = more > 0 ? `${named.join(', ')} and ${more} more` : named.join(' and ')
   return `This build does not have ${list}: ${said.length === 1 ? 'it is kept in the piece as it came' : 'they are kept in the piece as they came'}.`
 }
+
+/** A part by its own name alone, for where room is short: "Flock", "preset Dusk of Hall Reverb". */
+function unknownPartShortName(part: UnknownPart): string {
+  return part.kind === 'preset' ? `preset ${part.preset} of ${part.name}` : part.name
+}
+
+/**
+ * The same line for where room is short (the status notes of a laptop's
+ * window have under 150px): the names come first, so that what is cut is
+ * the part that is the same for every piece. Null as `unknownLine` is.
+ */
+export function unknownShortLine(parts: readonly UnknownPart[]): string | null {
+  const said = parts.filter((part) => part.kind !== 'settings')
+  if (said.length === 0) return null
+  const named = said.slice(0, NAMED_IN_A_LINE).map(unknownPartShortName)
+  const more = said.length - named.length
+  const list = more > 0 ? `${named.join(', ')} and ${more} more` : named.join(' and ')
+  return `${list} ${said.length === 1 ? 'is' : 'are'} not in this build`
+}
+
+/** How many parts the info view names before it counts the rest. */
+const NAMED_IN_THE_INFO = 6
+
+/**
+ * What the info view says of that line: every part by name (the line has
+ * room for two, and for less in a narrow window), then what it means.
+ */
+export function unknownInfo(parts: readonly UnknownPart[]): string {
+  const said = parts.filter((part) => part.kind !== 'settings')
+  if (said.length === 0) return UNKNOWN_INFO
+  const named = said.slice(0, NAMED_IN_THE_INFO).map(unknownPartName)
+  const more = said.length - named.length
+  const list = more > 0 ? `${named.join(', ')} and ${more} more` : named.length > 1 ? `${named.slice(0, -1).join(', ')} and ${named[named.length - 1]}` : named[0]
+  return `This build does not have ${list}. ${UNKNOWN_INFO}`
+}
