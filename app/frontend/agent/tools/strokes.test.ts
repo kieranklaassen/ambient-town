@@ -2201,6 +2201,36 @@ describe('strokes that take chords in turn', () => {
     expect(stored(host, stroke.strokeId).chords).toEqual({ steps: can, every: 4 })
   })
 
+  it('set_stroke_chords lets a stroke keep a chord it is on already that its sound is not offered, and changes its other turns', async () => {
+    const { host, pad, out } = await chordSetup()
+    const [stroke, beside] = await paint(host, [
+      { soundId: pad.soundId, startSec: 0, durationSec: 4 },
+      { soundId: pad.soundId, startSec: 8, durationSec: 4 },
+    ])
+    // As a piece saved when the sound was offered that chord has it.
+    host.arrangement.commit(
+      host.arrangement.strokes.map((each) => (each.id === stroke.strokeId ? { ...each, chords: { steps: [out, 2], every: 4 } } : each)),
+      'Open a saved piece',
+    )
+    const result = await call(host, 'set_stroke_chords', { strokeIds: [stroke.strokeId, beside.strokeId], steps: [out, 3, -3], every: 2 })
+    // The stroke that is on it keeps it, by name, and takes the turns around it.
+    expect((result.strokes as Row[]).map((each) => each.strokeId)).toEqual([stroke.strokeId])
+    expect(result.strokes[0].chords).toMatchObject({ steps: [out, 3, -3], names: named(host, pad, [out, 3, -3]), everyPasses: 2 })
+    expect(stored(host, stroke.strokeId).chords).toEqual({ steps: [out, 3, -3], every: 2 })
+    // The stroke of the same sound beside it is not on it, and is not given it.
+    expect((result.unchanged as Row[]).map((each) => each.strokeId)).toEqual([beside.strokeId])
+    expect(result.unchanged[0].why).toContain(`cannot be put ${chordStepWords(out)} (${out})`)
+    expect(stored(host, beside.strokeId).chords).toBeUndefined()
+    // Once its turns have left it, it is not given it again.
+    await set(host, stroke.strokeId, { steps: [2, 3] })
+    const back = await call(host, 'set_stroke_chords', { strokeIds: [stroke.strokeId], steps: [out, 3] })
+    expect(back.strokes).toEqual([])
+    expect(stored(host, stroke.strokeId).chords).toEqual({ steps: [2, 3], every: 4 })
+    // An undo brings it back.
+    await call(host, 'undo', {})
+    expect(stored(host, stroke.strokeId).chords).toEqual({ steps: [out, 3, -3], every: 2 })
+  })
+
   it('set_stroke_chords gives the strokes asked first theirs where the piece would hold more chords of sounds than it may', async () => {
     const { host, sounds } = await chordSetup()
     // Four chords are four sounds to hold, the sound's own among them: a stroke more than the piece has room for.

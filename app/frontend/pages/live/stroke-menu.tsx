@@ -135,7 +135,7 @@ export default function StrokeMenu({ at, stroke, shift, asksEnded = 0, againHeld
                   on={index === picked}
                   info={{
                     title: `Turn ${index + 1}`,
-                    text: `The chord this stroke plays ${draft.steps.length === 1 ? 'on every pass' : `on turn ${index + 1} of ${draft.steps.length}`}: ${name(step)}, ${chordStepWords(step)}${step === 0 ? '' : ' from the sound\'s own'}. A press picks this turn, and a chord below then puts it somewhere else.`,
+                    text: `The chord this stroke plays ${draft.steps.length === 1 ? 'on every pass' : `on turn ${index + 1} of ${draft.steps.length}`}: ${name(step)}, ${chordStepWords(step)}${step === 0 ? '' : ' from the sound\'s own'}. A press picks this turn, and a chord below then puts it somewhere else.${choices.includes(step) ? '' : ` ${name(step)} is not among the chords this sound is offered: the turn keeps it until it is put somewhere else, and only Undo brings it back.`}`,
                   }}
                   onPick={() => setTurn(index)}
                   testId={`stroke-menu-turn-${index}`}

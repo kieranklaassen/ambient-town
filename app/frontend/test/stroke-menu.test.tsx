@@ -33,6 +33,7 @@ import {
   chordNameOf,
   chordStepWords,
   randomChords,
+  strokesGivenChords,
   withChords,
   type StrokeChords,
 } from '@/pages/live/stroke-chords'
@@ -48,6 +49,8 @@ const [pad] = FACTORY_SAMPLES
 const CHOICES = chordChoices(pad.id)
 /** Three chords the sound can be put on that are not its own, lowest first. */
 const [LOW, MID, HIGH] = CHOICES.filter((step) => step !== 0)
+/** A chord in reach that the sound is not offered: the one that would stand on the seventh of the key. */
+const GONE = [-3, -2, -1, 1, 2, 3].find((step) => !CHOICES.includes(step))!
 /** A sound of the library that is made of another sound's audio: it has no chord to move. */
 const cloud = FACTORY_SAMPLES.find((sample) => sample.sound.source !== undefined && chordChoices(sample.id).length === 0)!
 
@@ -184,6 +187,8 @@ describe('the sound these strokes are of', () => {
     expect(CHOICES).toContain(0)
     expect(new Set(CHOICES.map((step) => named(step))).size).toBe(CHOICES.length)
     expect([LOW, MID, HIGH].every((step) => step !== 0 && CHOICES.includes(step))).toBe(true)
+    expect(GONE).toBeDefined()
+    expect(CHOICES).not.toContain(GONE)
     expect(chordChoices(cloud.id)).toEqual([])
   })
 })
@@ -846,6 +851,75 @@ describe('StrokeMenu, when the stroke changes under it', () => {
   it('leaves no control without its Info text', () => {
     changing()
     expect(undescribedControls(document.body)).toEqual([])
+  })
+})
+
+describe('StrokeMenu, a turn on a chord the sound is not offered', () => {
+  // A piece saved when the sound was offered that chord: the stroke plays it, and keeps it.
+  const laid = () => stroke({ chords: { steps: [GONE, MID], every: 4 } })
+  /** Whether the stroke would take what the menu last asked for it. */
+  const taken = (of: SampleRegion, spies: Spies) => strokesGivenChords([of], [{ id: of.id, chords: asked(spies) }], 0)
+
+  it('names the turn like any other, lights no chord for it, and offers the same chords as ever', () => {
+    setup({ of: laid() })
+    expect(turns()).toEqual([named(GONE), named(MID)])
+    expect(pickedTurn()).toBe(0)
+    expect(aside()).toBe(`${named(GONE)} ${named(MID)} · every 4`)
+    expect(offered()).toEqual(CHOICES)
+    expect(CHOICES.filter((step) => lit(`chord-${step}`))).toEqual([])
+    press('turn-1')
+    expect(CHOICES.filter((step) => lit(`chord-${step}`))).toEqual([MID])
+  })
+
+  it('says in the info view that the chord is not one the sound is offered, on that turn and no other', () => {
+    setup({ of: laid() })
+    const said = `${named(GONE)} is not among the chords this sound is offered: the turn keeps it until it is put somewhere else, and only Undo brings it back.`
+    expect(infoOf('turn-0')?.text).toBe(
+      `The chord this stroke plays on turn 1 of 2: ${named(GONE)}, ${chordStepWords(GONE)} from the sound's own. A press picks this turn, and a chord below then puts it somewhere else. ${said}`,
+    )
+    expect(infoOf('turn-1')?.text).not.toContain('is not among the chords')
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+
+  it('changes the other turns around it, and the stroke takes each ask', () => {
+    const of = laid()
+    const { spies } = setup({ of })
+    press('turn-1')
+    press(`chord-${HIGH}`)
+    expect(asked(spies)).toEqual({ steps: [GONE, HIGH], every: 4 })
+    expect(taken(of, spies)).toMatchObject({ given: [{ chords: { steps: [GONE, HIGH], every: 4 } }], refused: [] })
+    press('turn-add')
+    expect(asked(spies)?.steps.slice(0, 2)).toEqual([GONE, HIGH])
+    expect(asked(spies)?.steps).toHaveLength(3)
+    // A turn is never added on it: it is not one of the chords offered.
+    expect(asked(spies)?.steps[2]).not.toBe(GONE)
+    expect(taken(of, spies).refused).toEqual([])
+    press('every-2')
+    expect(asked(spies)).toMatchObject({ every: 2 })
+    expect(taken(of, spies).refused).toEqual([])
+    expect(turns()[0]).toBe(named(GONE))
+  })
+
+  it('puts that turn somewhere else under a chord pressed, after which the menu has no way back to it', () => {
+    const of = laid()
+    const { spies } = setup({ of })
+    press(`chord-${LOW}`)
+    expect(spies.onChords).toHaveBeenCalledExactlyOnceWith({ steps: [LOW, MID], every: 4 })
+    expect(taken(of, spies).refused).toEqual([])
+    expect(turns()).toEqual([named(LOW), named(MID)])
+    expect(offered()).toEqual(CHOICES)
+    expect(infoOf('turn-0')?.text).not.toContain('is not among the chords')
+  })
+
+  it('holds a stroke that is on it alone, and lets a turn be added beside it', () => {
+    const of = stroke({ chords: { steps: [GONE], every: 1 } })
+    const { spies } = setup({ of })
+    expect(turns()).toEqual([named(GONE)])
+    expect(aside()).toBe(named(GONE))
+    press('turn-add')
+    expect(asked(spies)).toMatchObject({ every: DEFAULT_CHORD_PASSES })
+    expect(asked(spies)?.steps[0]).toBe(GONE)
+    expect(taken(of, spies).refused).toEqual([])
   })
 })
 

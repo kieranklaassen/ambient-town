@@ -330,6 +330,52 @@ describe('chords asked for strokes of a piece', () => {
     }
   })
 
+  it('leave a stroke on a chord it is on already that its sound is not offered, and change its other turns around it', () => {
+    // A sound that is not offered every chord in reach: the stroke was saved on the one it is not.
+    const sample = FACTORY_SAMPLES.find((each) => chordMoves(each.sound).length >= 2 && chordMoves(each.sound).length < 6)
+    if (!sample) throw new Error('every sound of the bank with chords is offered all of them')
+    const [one, two] = chordMoves(sample.sound)
+    const gone = [-3, -2, -1, 1, 2, 3].find((step) => !chordMoves(sample.sound).includes(step)) as number
+    expect(chordChoices(sample.id)).not.toContain(gone)
+    const on = stroke({ chords: { steps: [gone, one], every: 4 } }, sample)
+    // Another turn changed, a turn added on it again, another length: all given, the chord kept.
+    const changed = strokesGivenChords([on], [{ id: on.id, chords: { steps: [gone, two, gone], every: 2 } }], 0)
+    expect(changed.refused).toEqual([])
+    expect(changed.given.map((each) => each.chords)).toEqual([{ steps: [gone, two, gone], every: 2 }])
+    // Held on it alone, it takes a second turn.
+    const held = stroke({ chords: { steps: [gone], every: 1 } }, sample)
+    const more = strokesGivenChords([held], [{ id: held.id, chords: { steps: [gone, one], every: 4 } }], 0)
+    expect(more.refused).toEqual([])
+    expect(more.given[0].chords).toEqual({ steps: [gone, one], every: 4 })
+    // Once no turn of it is there, it is not given the chord again.
+    const [left] = strokesGivenChords([on], [{ id: on.id, chords: { steps: [two, one], every: 4 } }], 0).given
+    expect(left.chords).toEqual({ steps: [two, one], every: 4 })
+    const back = strokesGivenChords([left], [{ id: left.id, chords: { steps: [gone, one], every: 4 } }], 0)
+    expect(back.given).toEqual([])
+    expect(back.refused[0].why).toContain(`cannot be put ${chordStepWords(gone)} (${gone})`)
+    // The same within one call: what is asked second is asked of the stroke as the first ask left it.
+    const twice = strokesGivenChords(
+      [on],
+      [
+        { id: on.id, chords: { steps: [two, one], every: 4 } },
+        { id: on.id, chords: { steps: [gone, one], every: 4 } },
+      ],
+      0,
+    )
+    expect(twice.given.map((each) => each.chords)).toEqual([{ steps: [two, one], every: 4 }])
+    expect(twice.refused).toHaveLength(1)
+    // A stroke of the same sound that is not on it is refused it as ever, and so is another stroke beside the one that is.
+    const plain = stroke({}, sample)
+    const others = strokesGivenChords([on, plain], [{ id: plain.id, chords: { steps: [0, gone], every: 4 } }], 0)
+    expect(others.given).toEqual([])
+    expect(others.refused.map((each) => each.strokeId)).toEqual([plain.id])
+    // It keeps no chord but the ones it is on: one more its sound is not offered is still refused.
+    const far = [-3, -2, -1, 1, 2, 3].find((step) => step !== gone && !chordMoves(sample.sound).includes(step))
+    if (far !== undefined) {
+      expect(strokesGivenChords([on], [{ id: on.id, chords: { steps: [gone, far], every: 4 } }], 0).given).toEqual([])
+    }
+  })
+
   it('stop at as many chords of sounds as a piece may hold, the ones asked first given first', () => {
     // Strokes of other sounds, each wanting two chords of sounds of its own.
     const wide = FACTORY_SAMPLES.filter((each) => chordMoves(each.sound).length >= 2).slice(0, MAX_CHORD_SOUNDS / 2 + 1)

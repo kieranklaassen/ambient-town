@@ -26,9 +26,17 @@ The model is `pages/live/stroke-chords.ts`; the engine's part is
   and the agent say which of these it is (`chordsRefusal`). A pulse on a
   pitched instrument keeps time and takes chords like any sound of notes:
   each chord's audio follows the tempo with it (`docs/loops-in-time.md`).
-- **Its name** is the chord on the lowest note the sound is written on, in
-  the key the piece plays it in: "Am", "F", "G" (`chordNameOf`). A sound
-  written over another bass is named by its bass.
+- **A chord a stroke is on already stays its own.** A piece can hold a
+  stroke on a chord its sound is not offered: one saved when the library
+  offered that sound others. The stroke plays it, its menu names it in its
+  turn (the Info text says it is not among the chords offered, and no chord
+  below is lit for that turn), and the other turns can be changed around it,
+  by the menu and by `set_stroke_chords` alike (`strokesGivenChords`). A
+  turn that has left it is not given it again, short of an undo, and a
+  stroke that is not on it is refused it as before.
+- **Its name** is the chord the library says the sound is written on
+  (`soundDegree`), moved that many steps, in the key the piece plays it in:
+  "Am", "F", "G" (`chordNameOf`).
 - **Its audio** is a variant of the stroke's sound (`docs/preloading.md`,
   "Variants of a factory sound"): the variant the stroke varies by, with the
   chord said in place of the one its seed would draw. It has a sample id of
