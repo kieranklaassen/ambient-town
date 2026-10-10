@@ -30,6 +30,8 @@ class Deck extends EventTarget {
   opened: RadioPiece | null = null
   /** How many times it was told it is done with what it holds. */
   letGone = 0
+  /** How many times it was told of a press in which it has no file to play. */
+  presses = 0
   #src = ''
 
   get src() {
@@ -56,6 +58,10 @@ class Deck extends EventTarget {
   letGo() {
     this.letGone += 1
     this.opened = null
+  }
+
+  pressed() {
+    this.presses += 1
   }
 
   play(): Promise<void> {
@@ -925,6 +931,38 @@ describe('a playable piece, played live', () => {
 
     await settle()
     expect(decks[1].paused).toBe(true)
+    // Both decks played a file in the press: neither is told of it.
+    expect(decks.map((deck) => deck.presses)).toEqual([0, 0])
+  })
+
+  it('tells a deck of the first press where it plays no file in it, so its element may play one later: the deck that plays a piece live', async () => {
+    const { radio, decks } = rig([town, first, second], wings({ town: 'ready' }))
+
+    radio.play()
+    expect(decks[0].opened).toBe(town)
+    // The deck beside it is handed the next piece and plays it in the press, as ever.
+    expect([decks[1].src, decks[1].plays]).toEqual([first.audio, 1])
+    expect(decks.map((deck) => deck.presses)).toEqual([1, 0])
+  })
+
+  it('tells both decks of it where a playable piece is followed by another: neither has a file to play in the press', async () => {
+    const { radio, decks } = rig([town, playable('other'), first], wings({ town: 'ready', other: 'ready' }))
+
+    radio.play()
+    expect(decks[0].opened).toBe(town)
+    expect([decks[1].src, decks[1].opened, decks[1].plays]).toEqual(['', null, 0])
+    expect(decks.map((deck) => deck.presses)).toEqual([1, 1])
+  })
+
+  it('tells no deck of a press after the first', async () => {
+    const { radio, decks } = tuned([town, playable('other'), first], wings({ town: 'ready', other: 'ready' }))
+    await settle()
+    decks[0].says('playing')
+
+    radio.pause()
+    radio.play()
+    radio.skip()
+    expect(decks.map((deck) => deck.presses)).toEqual([1, 1])
   })
 
   it('comes up under the piece before it once it is ready: the deck is handed the piece itself, and the two are crossed as any two are', async () => {

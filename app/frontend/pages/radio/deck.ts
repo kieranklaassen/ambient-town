@@ -8,6 +8,29 @@ import type { Sound } from './radio'
 /** What a play is refused with when another piece took its place, as an audio element says it. */
 const overtaken = () => new DOMException('Another piece took its place.', 'AbortError')
 
+/** A twentieth of a second of silence, as a WAV file in an address: 400 frames, one channel, 8 bits, 8 kHz. */
+function silence(): string {
+  const frames = 400
+  const bytes = new Uint8Array(44 + frames).fill(128)
+  const view = new DataView(bytes.buffer)
+  const write = (at: number, text: string) => {
+    for (let letter = 0; letter < text.length; letter += 1) bytes[at + letter] = text.charCodeAt(letter)
+  }
+  write(0, 'RIFF')
+  view.setUint32(4, 36 + frames, true)
+  write(8, 'WAVEfmt ')
+  view.setUint32(16, 16, true)
+  view.setUint16(20, 1, true)
+  view.setUint16(22, 1, true)
+  view.setUint32(24, 8000, true)
+  view.setUint32(28, 8000, true)
+  view.setUint16(32, 1, true)
+  view.setUint16(34, 8, true)
+  write(36, 'data')
+  view.setUint32(40, frames, true)
+  return `data:audio/wav;base64,${btoa(String.fromCharCode(...bytes))}`
+}
+
 /**
  * One of the radio's two decks, as the page has it: an audio element, which plays a
  * piece's audio, and the same deck playing a playable piece live in the element's place
@@ -20,11 +43,18 @@ const overtaken = () => new DOMException('Another piece took its place.', 'Abort
  * it, and a play after that begins it again from its start: it is made anew as it plays,
  * and has no place to go on from.
  *
+ * A browser may let an element play by itself only once it has played in a press. The
+ * radio starts both elements in its first press with the files they are to play. A deck
+ * that has no file to play then, since it plays a piece live or waits for one, plays a
+ * moment of silence in that press in its place (`pressed`), so a file can follow later.
+ *
  * `at` is which of the mix's two levels the deck sounds through.
  */
 export function createDeck(element: HTMLAudioElement, at: number, pieces: LivePieces, stand: Stand): Sound {
   /** The deck plays a piece live, from when it is handed one until it is handed a file. */
   let playsLive = false
+  /** The element holds the moment of silence it played in a press, and no file of the radio's. */
+  let silent = false
   let held: LivePiece | null = null
   /** The piece's stage, once it is open. */
   let stage: Stage | null = null
@@ -118,11 +148,12 @@ export function createDeck(element: HTMLAudioElement, at: number, pieces: LivePi
 
   return {
     get src() {
-      return playsLive ? '' : element.src
+      return playsLive || silent ? '' : element.src
     },
     set src(source: string) {
       drop()
       playsLive = false
+      silent = false
       element.src = source
     },
 
@@ -157,6 +188,7 @@ export function createDeck(element: HTMLAudioElement, at: number, pieces: LivePi
     open(piece: RadioPiece) {
       drop()
       playsLive = true
+      silent = false
       // The element lets go of its file: nothing of it is fetched or heard under the piece.
       element.pause()
       element.removeAttribute('src')
@@ -185,6 +217,19 @@ export function createDeck(element: HTMLAudioElement, at: number, pieces: LivePi
       if (playsLive) drop()
     },
 
+    pressed() {
+      // Only where the element has no file of the radio's to play: one it holds is played by the radio itself.
+      if (!playsLive && !silent && element.getAttribute('src')) return
+      silent = true
+      element.src = silence()
+      void element.play().then(
+        () => {
+          if (silent || playsLive) element.pause()
+        },
+        () => {},
+      )
+    },
+
     play() {
       if (!playsLive) return element.play()
       if (!held) {
@@ -211,10 +256,11 @@ export function createDeck(element: HTMLAudioElement, at: number, pieces: LivePi
     },
 
     // The element's own word is passed on only while the deck plays a file: one that was
-    // just emptied for a piece played live still says that it paused.
+    // just emptied for a piece played live still says that it paused, and the moment of
+    // silence is nothing the radio handed over.
     addEventListener(type, heard) {
       const passed = () => {
-        if (!playsLive) heard()
+        if (!playsLive && !silent) heard()
       }
       const of = hearing.get(type) ?? new Map<() => void, () => void>()
       hearing.set(type, of)

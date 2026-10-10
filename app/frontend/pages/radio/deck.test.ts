@@ -31,6 +31,9 @@ class Element extends EventTarget {
   pause() {
     this.paused = true
   }
+  getAttribute(name: string) {
+    return name === 'src' && this.src !== '' ? this.src : null
+  }
   removeAttribute(name: string) {
     if (name === 'src') this.src = ''
   }
@@ -377,5 +380,71 @@ describe('a deck that is done with its piece', () => {
 
     deck.letGo?.()
     expect(element.src).toBe('/square/fog/audio')
+  })
+})
+
+describe('a deck in the first press', () => {
+  /** What the element was handed is a WAV file of so many frames of silence. */
+  function silenceOf(src: string) {
+    const [head, body] = src.split(',')
+    const bytes = Uint8Array.from(atob(body!), (letter) => letter.charCodeAt(0))
+    const text = (at: number) => String.fromCharCode(...bytes.slice(at, at + 4))
+    return { head, marks: [text(0), text(8), text(36)], frames: bytes.length - 44, sound: new Set(bytes.slice(44)) }
+  }
+
+  it('plays a moment of silence where it plays a piece live, and stops: its element has then played in the press', async () => {
+    const { deck, element, said, opens, seen } = rig()
+    deck.open(town)
+    void deck.play()
+    opens()
+    await settle()
+    said.length = 0
+
+    deck.pressed?.()
+    expect(silenceOf(element.src)).toEqual({ head: 'data:audio/wav;base64', marks: ['RIFF', 'WAVE', 'data'], frames: 400, sound: new Set([128]) })
+    expect(element.plays).toBe(1)
+    await settle()
+    expect(element.paused).toBe(true)
+
+    // The radio hears nothing of it, and the piece plays on.
+    for (const event of ['playing', 'timeupdate', 'pause', 'ended']) element.says(event)
+    expect(said).toEqual([])
+    expect([deck.src, deck.duration, seen.stops]).toEqual(['', Infinity, 0])
+  })
+
+  it('plays it where it has nothing to play yet, says nothing of it, and is its element again once it is handed a file', async () => {
+    const { deck, element, said } = rig()
+
+    deck.pressed?.()
+    expect(element.src.startsWith('data:audio/wav;base64,')).toBe(true)
+    expect(element.plays).toBe(1)
+    expect(deck.src).toBe('')
+    await settle()
+    expect(element.paused).toBe(true)
+    for (const event of ['playing', 'pause', 'ended']) element.says(event)
+    expect(said).toEqual([])
+
+    deck.src = '/square/fog/audio'
+    expect([element.src, deck.src]).toEqual(['/square/fog/audio', '/square/fog/audio'])
+    element.says('playing')
+    expect(said).toEqual(['playing'])
+  })
+
+  it('does nothing where it holds a file: the radio plays that one in the press itself', () => {
+    const { deck, element } = rig()
+    deck.src = '/square/fog/audio'
+
+    deck.pressed?.()
+    expect([element.src, element.plays]).toEqual(['/square/fog/audio', 0])
+  })
+
+  it('leaves a file alone that it was handed before the silence had started', async () => {
+    const { deck, element } = rig()
+
+    deck.pressed?.()
+    deck.src = '/square/fog/audio'
+    void deck.play()
+    await settle()
+    expect([element.src, element.paused]).toEqual(['/square/fog/audio', false])
   })
 })

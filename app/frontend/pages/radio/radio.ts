@@ -46,6 +46,12 @@ export interface Sound {
   open?(piece: RadioPiece): void
   /** The deck is done with what it holds: a piece played live is closed. A file just stays. */
   letGo?(): void
+  /**
+   * Told inside the first press of a deck that plays no file in it: one that plays a piece
+   * live, or has nothing to be handed yet. Its element is started and stopped there all the
+   * same, so it may play a file later with no press, where a browser asks that of each element.
+   */
+  pressed?(): void
 }
 
 /** How far a playable piece has come towards sounding: on its way, there, or not to be had. */
@@ -522,6 +528,9 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
     // asks that of each element. It is silent in the mix, and stopped as soon as it runs.
     const idle = other(live)
     if (cued) void decks[idle].play().then(() => idle !== live && idle !== leaving && decks[idle].pause()).catch(() => {})
+    // A deck that plays no file in this press is told of the press, and does the same with a moment of silence.
+    else if (!alone) decks[idle].pressed?.()
+    if (playedLive(piece)) decks[live].pressed?.()
   }
 
   /** Play: the radio starts, or goes on where it was paused. Every call is a press, which is what lets sound start. */
