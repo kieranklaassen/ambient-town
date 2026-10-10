@@ -1,8 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { chordMoves, chordName, keyChord, soundDegree } from '@kieranklaassen/live-mix/dsp'
 
-import { FACTORY_SAMPLES, variantChanges, variantOf, variantOnChord, variantSampleId, variantSoundSampleId } from '@/audio/factory-sounds'
+import { FACTORY_SAMPLES, variantChanges, variantNotes, variantOf, variantOnChord, variantSampleId, variantSoundSampleId } from '@/audio/factory-sounds'
 
 import {
   CHORD_PASS_CHOICES,
@@ -13,6 +13,7 @@ import {
   MAX_STROKE_CHORDS,
   chordChoices,
   chordNameOf,
+  chordPlays,
   chordSoundsInUse,
   chordStepOnPass,
   chordStepWords,
@@ -34,6 +35,18 @@ import {
   type StrokeChords,
 } from './stroke-chords'
 import { createSampleRegion, type SampleRegion } from './timeline-model'
+
+// The chords the library stops offering in a test while it still plays them: what a change to how it names the
+// chord a sound is on leaves a stroke saved before it. Empty outside the tests that say so.
+const dropped = vi.hoisted(() => new Set<number>())
+vi.mock('@kieranklaassen/live-mix/dsp', async (original) => {
+  const actual = await original<typeof import('@kieranklaassen/live-mix/dsp')>()
+  return {
+    ...actual,
+    chordMoves: (sound: Parameters<typeof actual.chordMoves>[0]) => actual.chordMoves(sound).filter((step) => !dropped.has(step)),
+  }
+})
+afterEach(() => dropped.clear())
 
 /** A sound of the bank that can be put on plenty of chords, and one made of another sound's audio if the bank has one. */
 const pad = FACTORY_SAMPLES.reduce((best, each) => (chordMoves(each.sound).length > chordMoves(best.sound).length ? each : best))
@@ -330,24 +343,45 @@ describe('chords asked for strokes of a piece', () => {
     }
   })
 
-  it('leave a stroke on a chord it is on already that its sound is not offered, and change its other turns around it', () => {
-    // A sound that is not offered every chord in reach: the stroke was saved on the one it is not.
-    const sample = FACTORY_SAMPLES.find((each) => chordMoves(each.sound).length >= 2 && chordMoves(each.sound).length < 6)
-    if (!sample) throw new Error('every sound of the bank with chords is offered all of them')
-    const [one, two] = chordMoves(sample.sound)
-    const gone = [-3, -2, -1, 1, 2, 3].find((step) => !chordMoves(sample.sound).includes(step)) as number
-    expect(chordChoices(sample.id)).not.toContain(gone)
-    const on = stroke({ chords: { steps: [gone, one], every: 4 } }, sample)
+  /** A sound that is offered five chords and not a sixth in reach: that one the library cannot put it on. */
+  const narrow = FACTORY_SAMPLES.find((each) => chordMoves(each.sound).length === 5)!
+  const [one, two, gone, also] = chordMoves(narrow.sound)
+  const never = [-3, -2, -1, 1, 2, 3].find((step) => !chordMoves(narrow.sound).includes(step)) as number
+  /** Vary as it is until somebody moves it, in per cent. */
+  const VARY = { chords: 40, speed: 25, pattern: 50, touch: 50 }
+  /** The first variant of a sound of the bank whose seed drew a chord that passes `test`: the sample, the variant and the chord. */
+  function drawn(test: (sample: (typeof FACTORY_SAMPLES)[number], drew: number) => boolean) {
+    for (const sample of FACTORY_SAMPLES) {
+      if (chordMoves(sample.sound).length < 3) continue
+      for (let seed = 1; seed <= 120; seed += 1) {
+        const variant = variantSampleId(sample.sound, seed, VARY)
+        const drew = variantChanges(variant)?.chordSteps ?? 0
+        if (drew !== 0 && Math.abs(drew) <= 3 && test(sample, drew)) return { sample, variant, drew }
+      }
+    }
+    throw new Error('no variant of the bank drew such a chord')
+  }
+
+  it('leave a stroke on a chord its sound is no longer offered where the library still plays it, and change its other turns', () => {
+    const on = stroke({ chords: { steps: [gone, one], every: 4 } }, narrow)
+    const held = stroke({ chords: { steps: [gone], every: 1 } }, narrow)
+    const plain = stroke({}, narrow)
+    // The library stops offering two chords the sound still plays: the one the stroke is on, and another.
+    dropped.add(gone).add(also)
+    expect(chordChoices(narrow.id)).not.toContain(gone)
+    expect(chordChoices(narrow.id)).not.toContain(also)
+    expect([gone, also, one, two].map((step) => chordPlays(on, step))).toEqual([true, true, true, true])
     // Another turn changed, a turn added on it again, another length: all given, the chord kept.
     const changed = strokesGivenChords([on], [{ id: on.id, chords: { steps: [gone, two, gone], every: 2 } }], 0)
     expect(changed.refused).toEqual([])
     expect(changed.given.map((each) => each.chords)).toEqual([{ steps: [gone, two, gone], every: 2 }])
+    // The rule is the stroke's, not the turn's: the chord may go to another of its turns.
+    expect(strokesGivenChords([on], [{ id: on.id, chords: { steps: [two, gone], every: 4 } }], 0).refused).toEqual([])
     // Held on it alone, it takes a second turn.
-    const held = stroke({ chords: { steps: [gone], every: 1 } }, sample)
     const more = strokesGivenChords([held], [{ id: held.id, chords: { steps: [gone, one], every: 4 } }], 0)
     expect(more.refused).toEqual([])
     expect(more.given[0].chords).toEqual({ steps: [gone, one], every: 4 })
-    // Once no turn of it is there, it is not given the chord again.
+    // Once none of its turns is on it, it is not given the chord again.
     const [left] = strokesGivenChords([on], [{ id: on.id, chords: { steps: [two, one], every: 4 } }], 0).given
     expect(left.chords).toEqual({ steps: [two, one], every: 4 })
     const back = strokesGivenChords([left], [{ id: left.id, chords: { steps: [gone, one], every: 4 } }], 0)
@@ -364,16 +398,58 @@ describe('chords asked for strokes of a piece', () => {
     )
     expect(twice.given.map((each) => each.chords)).toEqual([{ steps: [two, one], every: 4 }])
     expect(twice.refused).toHaveLength(1)
-    // A stroke of the same sound that is not on it is refused it as ever, and so is another stroke beside the one that is.
-    const plain = stroke({}, sample)
+    // A stroke of the same sound that is not on it is refused it as ever, beside the one that is.
     const others = strokesGivenChords([on, plain], [{ id: plain.id, chords: { steps: [0, gone], every: 4 } }], 0)
     expect(others.given).toEqual([])
     expect(others.refused.map((each) => each.strokeId)).toEqual([plain.id])
-    // It keeps no chord but the ones it is on: one more its sound is not offered is still refused.
-    const far = [-3, -2, -1, 1, 2, 3].find((step) => step !== gone && !chordMoves(sample.sound).includes(step))
-    if (far !== undefined) {
-      expect(strokesGivenChords([on], [{ id: on.id, chords: { steps: [gone, far], every: 4 } }], 0).given).toEqual([])
-    }
+    // It keeps no chord but the ones it is on: another the sound still plays and is not offered is refused,
+    const other = strokesGivenChords([on], [{ id: on.id, chords: { steps: [gone, also], every: 4 } }], 0)
+    expect(other.given).toEqual([])
+    expect(other.refused[0].why).toContain(`cannot be put ${chordStepWords(also)} (${also})`)
+    // and so is one the library cannot put the sound on.
+    const far = strokesGivenChords([on], [{ id: on.id, chords: { steps: [gone, never], every: 4 } }], 0)
+    expect(far.given).toEqual([])
+    expect(far.refused[0].why).toContain(`cannot be put ${chordStepWords(never)} (${never})`)
+  })
+
+  it('refuse a chord the stroke is on already where the library cannot put its sound there: said, it is the sound\'s own', () => {
+    // As a piece written by hand has it. The turn is the sound's own chord under another name.
+    const edited = stroke({ chords: { steps: [never, one], every: 4 } }, narrow)
+    expect(chordPlays(edited, never)).toBe(false)
+    expect(variantNotes(strokeAudioIds(edited)[0])).toBe(variantNotes(narrow.id))
+    const asked = strokesGivenChords([edited], [{ id: edited.id, chords: { steps: [never, two], every: 4 } }], 0)
+    expect(asked.given).toEqual([])
+    expect(asked.refused[0].why).toContain(`cannot be put ${chordStepWords(never)} (${never})`)
+    // The turn put on a chord the sound is offered, the stroke takes it.
+    expect(strokesGivenChords([edited], [{ id: edited.id, chords: { steps: [two, one], every: 4 } }], 0).refused).toEqual([])
+  })
+
+  it('keep the chord a variant drew that its sound is no longer offered, where saying it plays what the variant plays', () => {
+    const { sample, variant, drew } = drawn((each, step) => chordMoves(each.sound).includes(step))
+    const laid = stroke({ variant }, sample)
+    const next = chordMoves(sample.sound).find((step) => step !== drew) as number
+    expect(ownChordStep(laid)).toBe(drew)
+    dropped.add(drew)
+    expect(chordChoices(sample.id)).not.toContain(drew)
+    expect(chordPlays(laid, drew)).toBe(true)
+    const { given, refused } = strokesGivenChords([laid], [{ id: laid.id, chords: { steps: [drew, next], every: 4 } }], 0)
+    expect(refused).toEqual([])
+    expect(given[0].chords).toEqual({ steps: [drew, next], every: 4 })
+    // Its first turn is the variant as it was laid, note for note.
+    expect(variantNotes(strokeAudioIds(given[0])[0])).toBe(variantNotes(variant))
+  })
+
+  it('refuse the chord a variant drew where the library cannot put the sound there by name', () => {
+    // A seed's draw is tried on the notes as Speed and Pattern left them, a chord said on the notes as written:
+    // some seeds land where the written notes cannot stand, and saying that chord would play the sound's own.
+    const { sample, variant, drew } = drawn((each, step) => !chordMoves(each.sound).includes(step))
+    const laid = stroke({ variant }, sample)
+    const next = chordMoves(sample.sound)[0]
+    expect(ownChordStep(laid)).toBe(drew)
+    expect(chordPlays(laid, drew)).toBe(false)
+    const { given, refused } = strokesGivenChords([laid], [{ id: laid.id, chords: { steps: [drew, next], every: 4 } }], 0)
+    expect(given).toEqual([])
+    expect(refused[0].why).toContain(`cannot be put ${chordStepWords(drew)} (${drew})`)
   })
 
   it('stop at as many chords of sounds as a piece may hold, the ones asked first given first', () => {

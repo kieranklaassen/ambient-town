@@ -165,13 +165,28 @@ export function chordSoundsInUse(strokes: readonly Sounding[]): number[] {
  * fifth above it, and none that would take the sound out of its range.
  *
  * These are the chords a stroke is offered. It may be on one that is not
- * among them, from a piece saved when its sound was offered others: it plays
- * it and keeps it (`strokesGivenChords`).
+ * among them (a piece saved when its sound was offered others, the chord a
+ * variant drew): where the library still plays the sound there, the stroke
+ * keeps it (`chordPlays`, `strokesGivenChords`).
  */
 export function chordChoices(sampleId: number): number[] {
   const sound = factorySample(sampleId)?.sound
   if (!sound || soundDegree(sound) === null) return []
   return [...chordMoves(sound), 0].sort((a, b) => a - b)
+}
+
+/**
+ * Whether the stroke's sound is played on the chord `step` away when that
+ * chord is said: the library moves its notes there. So it is for every chord
+ * the sound is offered, and for one it is no longer offered that still plays
+ * as it did. Where the library cannot put the sound there, the chord said
+ * would be the sound's own under another name.
+ */
+export function chordPlays(stroke: Pick<SampleRegion, 'sampleId' | 'variant'>, step: number): boolean {
+  const said = clampChordStep(step)
+  if (said === 0) return true
+  const audio = variantOnChord(stroke.sampleId, stroke.variant, said)
+  return audio !== null && (variantChanges(audio)?.chordSteps ?? 0) !== 0
 }
 
 /**
@@ -276,9 +291,10 @@ export interface ChordsRefused {
  * where its sound has no chord to move, where a chord is one its sound
  * cannot be put on, and where the piece would hold more chords of sounds
  * than it may (`MAX_CHORD_SOUNDS`): the ones asked first are given first.
- * A chord the stroke is on already may stay in its list whether its sound is
- * offered it or not, so the other turns of such a stroke can still be
- * changed; a turn that has left it is not given it again.
+ * A chord the stroke is on already, on any of its turns, may stay in its
+ * list though its sound is not offered it, as long as the library still
+ * plays the sound there (`chordPlays`): so the other turns of such a stroke
+ * can be changed. Once none of its turns is on it, it is not given it again.
  * `strokes` are the piece's; `shift` names the chords in the lines.
  */
 export function strokesGivenChords(
@@ -302,8 +318,9 @@ export function strokesGivenChords(
       }
       const choices = chordChoices(stroke.sampleId)
       // What the stroke plays now it may go on playing: a chord its sound was offered when the piece was saved.
+      // Not one the library cannot put the sound on: said, that would be the sound's own chord under another name.
       const has = chordsShown(stroke).steps
-      const out = kept.steps.find((step) => !choices.includes(step) && !has.includes(step))
+      const out = kept.steps.find((step) => !choices.includes(step) && !(has.includes(step) && chordPlays(stroke, step)))
       if (out !== undefined) {
         const can = choices.map((step) => `${step} (${chordNameOf(stroke.sampleId, step, shift) ?? chordStepWords(step)})`).join(', ')
         refuse(`"${stroke.name}" cannot be put ${chordStepWords(out)} (${out}): its sound can take ${can}.`)
