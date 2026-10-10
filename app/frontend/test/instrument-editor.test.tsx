@@ -426,4 +426,17 @@ describe('the hook behind the window', () => {
     expect(played[0]!.channels[0]!.length).toBe(2000)
     await act(async () => expect(await hook.result.current.hearSound('felt', 'D9')).toMatch(/has no sound called “D9”/))
   })
+
+  it('stops a sound heard with the window shut when the instrument is edited: what sounds on is never the sound as it was', async () => {
+    const { hook, live, end } = editor()
+    await act(async () => void (await hook.result.current.hearSound('felt', 'C4')))
+    expect(live.stopPreview).not.toHaveBeenCalled()
+    await act(async () => void (await hook.result.current.editInSeconds('felt', 'C4', { startSec: 0.5 })))
+    expect(live.stopPreview).toHaveBeenCalledTimes(1)
+    // Once a sound has ended by itself there is nothing left to stop.
+    await act(async () => void (await hook.result.current.hearSound('felt', 'C4')))
+    act(() => end())
+    await act(async () => void (await hook.result.current.editInSeconds('felt', 'C4', { startSec: 0 })))
+    expect(live.stopPreview).toHaveBeenCalledTimes(1)
+  })
 })
