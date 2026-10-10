@@ -3934,9 +3934,13 @@ describe('LiveEngine previews and rendered samples', () => {
     live.setPreviewLevel(0.5)
     expect(gain.gain.lastEvent('setTargetAtTime')?.args).toEqual([0.5, 2, PREVIEW_LEVEL_GLIDE_SEC])
 
+    // Stopped long after the level moved, it fades from the level it came to: the engine reckons where the
+    // glide is and never reads it back from the node, whose `value` may still be the one it was made at.
     ctx.currentTime = 3
     live.stopPreview()
-    expect(gain.gain.lastEvent('setValueAtTime')?.args).toEqual([gain.gain.value, 3])
+    expect(gain.gain.value).toBe(0.25)
+    expect(gain.gain.lastEvent('setValueAtTime')?.args[0]).toBeCloseTo(0.5, 9)
+    expect(gain.gain.lastEvent('setValueAtTime')?.args[1]).toBe(3)
     expect(gain.gain.lastEvent('linearRampToValueAtTime')?.args).toEqual([0, 3 + PREVIEW_STOP_FADE_SEC])
     // With nothing sounding the level is only kept, for the next preview.
     live.setPreviewLevel(2)
@@ -3944,12 +3948,28 @@ describe('LiveEngine previews and rendered samples', () => {
     live.playPreview(rendered(), undefined, { atPreviewVolume: true })
     expect(ctx.gains.at(-1)!.gain.value).toBe(2)
 
+    // Stopped part way through a glide, and through a second one begun before the first was over, it fades
+    // from where the glide had got to.
+    const gliding = ctx.gains.at(-1)!
+    ctx.currentTime = 5
+    live.setPreviewLevel(1)
+    ctx.currentTime = 5 + PREVIEW_LEVEL_GLIDE_SEC
+    const partWay = 1 + (2 - 1) * Math.exp(-1)
+    live.setPreviewLevel(0)
+    ctx.currentTime = 5 + 2 * PREVIEW_LEVEL_GLIDE_SEC
+    live.stopPreview()
+    expect(gliding.gain.lastEvent('setValueAtTime')?.args[0]).toBeCloseTo(partWay * Math.exp(-1), 9)
+    live.setPreviewLevel(2)
+
     // What a tool plays to be judged by its level is heard as it is, and stays so while the level moves.
     live.playPreview(rendered())
     const plain = ctx.gains.at(-1)!
     expect(plain.gain.value).toBe(1)
     live.setPreviewLevel(0.1)
     expect(plain.gain.lastEvent('setTargetAtTime')).toBeUndefined()
+    ctx.currentTime = 6
+    live.stopPreview()
+    expect(plain.gain.lastEvent('setValueAtTime')?.args).toEqual([1, 6])
 
     // Under nothing is nothing, and what is no number is the preview as it was made.
     live.setPreviewLevel(-3)
