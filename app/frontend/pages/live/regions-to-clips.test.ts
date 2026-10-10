@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
 import { ParamLane } from '@kieranklaassen/live-mix'
+import { chordMoves } from '@kieranklaassen/live-mix/dsp'
+
+import { FACTORY_SAMPLES, variantOnChord, variantSampleId } from '@/audio/factory-sounds'
 
 import { strokePlace } from './paint-depth'
 import {
@@ -99,6 +102,32 @@ describe('regionToClip', () => {
     expect(regionToClip(region({ rows: 2 })).gainDb).toBe(0)
     expect(regionToClip(region({ rows: 3 })).gainDb).toBeCloseTo(3.51, 2)
     expect(regionToClip(region({ rows: 4 })).gainDb).toBe(6)
+  })
+
+  it('names the audio of a stroke\u2019s chords as the clip\u2019s turns, and the first of them as what it plays', () => {
+    const bank = FACTORY_SAMPLES.find((each) => chordMoves(each.sound).length >= 2) ?? FACTORY_SAMPLES[0]
+    const [one, two] = chordMoves(bank.sound)
+    const of = (overrides: Partial<SampleRegion>) => regionToClip(region({ sampleId: bank.id, url: bank.url, ...overrides }))
+    const onChord = (step: number, variant?: number) => String(variantOnChord(bank.id, variant, step))
+    // No chords: the clip is what it was, with no word of turns.
+    expect('turns' in of({})).toBe(false)
+    const turning = of({ chords: { steps: [0, one, two], every: 4 } })
+    expect(turning.sourceId).toBe(String(bank.id))
+    expect(turning.turns).toEqual({ sourceIds: [String(bank.id), onChord(one), onChord(two)], every: 4 })
+    // A chord a pass says nothing of how long: the engine's own.
+    expect(of({ chords: { steps: [one, 0], every: 1 } })).toMatchObject({ sourceId: onChord(one), turns: { sourceIds: [onChord(one), String(bank.id)] } })
+    expect('every' in (of({ chords: { steps: [one, 0], every: 1 } }).turns ?? {})).toBe(false)
+    // Held on one chord it plays that chord's audio and takes no turns.
+    const held = of({ chords: { steps: [two], every: 1 } })
+    expect(held.sourceId).toBe(onChord(two))
+    expect('turns' in held).toBe(false)
+    // A stroke that varies plays its variant on each chord.
+    const variant = variantSampleId(bank.sound, 471, { pattern: 35 })
+    expect(of({ variant, chords: { steps: [0, one], every: 2 } }).turns).toEqual({ sourceIds: [onChord(0, variant), onChord(one, variant)], every: 2 })
+    // Chords on what is no factory sound are not read: the take plays as it is.
+    const take = regionToClip(region({ chords: { steps: [0, 1], every: 4 } }))
+    expect(take.sourceId).toBe('7')
+    expect('turns' in take).toBe(false)
   })
 
   it('loops a stroke longer than the rest of its source, and only then', () => {

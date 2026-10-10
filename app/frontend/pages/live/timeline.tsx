@@ -112,6 +112,7 @@ import {
   type AutomationPoint,
   type SampleRegion,
 } from './timeline-model'
+import { strokeAudioId } from './stroke-chords'
 import {
   ZOOM_MIN,
   centredScroll,
@@ -194,13 +195,15 @@ export interface SampleInfo {
 /**
  * The wave a stroke shows: its variant's once that is read, its sound's
  * until then. A ghost has its variant from when it is proposed, and shows the
- * wave of the stroke that will be kept from it.
+ * wave of the stroke that will be kept from it. A stroke that takes chords
+ * in turn shows the wave of the one it starts on.
  */
 export function strokePeaks(
   sampleInfo: ReadonlyMap<number, SampleInfo>,
-  stroke: Pick<SampleRegion, 'sampleId' | 'variant'>,
+  stroke: Pick<SampleRegion, 'sampleId' | 'variant' | 'chords'>,
 ): WaveformPeaks | null {
-  const varied = stroke.variant === undefined ? null : sampleInfo.get(stroke.variant)?.peaks
+  const played = strokeAudioId(stroke)
+  const varied = played === stroke.sampleId ? null : sampleInfo.get(played)?.peaks
   return varied ?? sampleInfo.get(stroke.sampleId)?.peaks ?? null
 }
 
@@ -525,6 +528,10 @@ interface TimelineProps {
   selectedId: string | null
   /** The strokes left to chance that sit the playing pass out, by id. */
   sittingOut?: ReadonlySet<string>
+  /** The chord each stroke that takes chords in turn is on in the playing pass, by the stroke's id: said on the stroke. */
+  chordTags?: ReadonlyMap<string, string>
+  /** A stroke was asked for its menu (a right-click on it), at this place in the window. Left out, a right-click is the browser's. */
+  onStrokeMenu?: (clipId: string, at: { x: number; y: number }) => void
   /** How much a stroke's height on the field does to its sound, 0..1. */
   depth: number
   /** Where the playhead is: read and listened to, so that its moving renders only the playhead again. */
@@ -696,6 +703,8 @@ export default function Timeline({
   brush,
   selectedId,
   sittingOut,
+  chordTags,
+  onStrokeMenu,
   depth,
   playhead,
   startSec,
@@ -1734,6 +1743,21 @@ export default function Timeline({
     return element && id ? { id, element } : null
   }
 
+  /**
+   * A right-click on a stroke asks for the stroke's menu (`stroke-menu.tsx`), whatever tool is in hand, and
+   * selects it. Anywhere else on the field it is the browser's, and so is a long press of a finger, which is how
+   * a finger takes hold of a stroke: a touch screen has the menu from Chords on the stroke's row.
+   */
+  function handleFieldContextMenu(event: ReactMouseEvent<HTMLDivElement>) {
+    if (!onStrokeMenu || onPerformPress) return
+    if ((event.nativeEvent as Partial<PointerEvent>).pointerType === 'touch') return
+    const pressed = strokeUnder(event.target)
+    if (!pressed || !regionsRef.current.some((region) => region.id === pressed.id)) return
+    event.preventDefault()
+    onSelect(pressed.id)
+    onStrokeMenu(pressed.id, { x: event.clientX, y: event.clientY })
+  }
+
   function capture(event: ReactPointerEvent<HTMLElement>) {
     try {
       event.currentTarget.setPointerCapture(event.pointerId)
@@ -2720,6 +2744,7 @@ export default function Timeline({
                   }}
                   onDrop={handleDrop}
                   onPointerDown={handleFieldPointerDown}
+                  onContextMenu={handleFieldContextMenu}
                   onPointerMove={handleFieldPointerMove}
                   onPointerUp={handleFieldPointerUp}
                   onPointerCancel={handleFieldPointerCancel}
@@ -2780,6 +2805,7 @@ export default function Timeline({
                           rowPx={rowPx}
                           selected={region.id === selectedId}
                           sitsOut={sittingOut?.has(region.id) ?? false}
+                          chord={chordTags?.get(region.id)}
                           cursor={
                             // The stroke a copy is carried from holds the pointer, and the copy is under it.
                             clipDrag.copyOf !== null && (region.id === clipDrag.copyOf || region.id === selectedId)

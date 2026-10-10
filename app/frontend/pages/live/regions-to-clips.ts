@@ -20,6 +20,7 @@ import {
   strokeGainDb,
   type ClipFades,
 } from './timeline-clips'
+import { strokeAudioIds } from './stroke-chords'
 import type { AutomationPoint, SampleRegion } from './timeline-model'
 
 /** The level an automation value of 0 stands for; the utility device treats it as silence. */
@@ -38,10 +39,12 @@ export { sampleSourceId }
  */
 export function regionToClip(region: SampleRegion, fades: ClipFades = region, depth = 0): Clip {
   const place = depth > 0 ? strokePlace(region, depth) : null
+  const audio = strokeAudioIds(region)
   const clip: Clip = {
     id: region.id,
     // A stroke that plays a variant of its sound names the variant's audio; it stays on the sound's track.
-    sourceId: sampleSourceId(region.variant ?? region.sampleId),
+    // One with chords names the audio of its first, and the others as its turns below.
+    sourceId: sampleSourceId(audio[0]),
     startSec: region.startSec,
     // The clip names the part of the source it plays; a reversed stroke
     // counts its offset from the other end (`passSourceStartSec`).
@@ -66,6 +69,10 @@ export function regionToClip(region: SampleRegion, fades: ClipFades = region, de
     clip.pan = 0
   }
   if (region.reversed) clip.reversed = true
+  if (region.chords && audio.length > 1) {
+    // The engine takes the turns: each chord's audio for `every` passes of the stroke's lane (`stroke-chords.ts`).
+    clip.turns = { sourceIds: audio.map(sampleSourceId), ...(region.chords.every > 1 ? { every: region.chords.every } : {}) }
+  }
   const pass = passLengthSec(region)
   if (isClipLooping(region) && pass != null) {
     clip.loop = true

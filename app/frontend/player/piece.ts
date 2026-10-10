@@ -28,6 +28,7 @@ import { Warmer } from '@/audio/warmer'
 import { Arrangement, soundsOf } from '@/pages/live/arrangement'
 import { MadeLibrary } from '@/pages/live/made-library'
 import { PerformRig, followPiece, soundTrack } from '@/pages/live/perform'
+import { strokeAudioIds } from '@/pages/live/stroke-chords'
 import { rigEngineOf } from '@/pages/live/perform-engine'
 import { isAllowedSampleUrl } from '@/pages/live/sample-drag'
 import {
@@ -261,11 +262,14 @@ export async function openPiece(bytes: Uint8Array, options: OpenPieceOptions = {
       ...cueSoundIds(arrangement.score),
     ])
     // A stroke may play a variant of its sound (stroke-variants.ts): audio of its own, under the sound's name.
+    // One that takes chords in turn (stroke-chords.ts) plays one for each chord.
     const variants = new Map<number, { name: string; url: string }>()
     for (const stroke of arrangement.strokes) {
-      const variant = stroke.variant === undefined ? null : variantOf(stroke.variant)
-      if (stroke.variant === undefined || !variant || variants.has(stroke.variant)) continue
-      variants.set(stroke.variant, { name: stroke.name, url: variantUrl(stroke.url, variant) })
+      for (const id of strokeAudioIds(stroke)) {
+        const variant = id === stroke.sampleId ? null : variantOf(id)
+        if (!variant || variants.has(id)) continue
+        variants.set(id, { name: stroke.name, url: variantUrl(stroke.url, variant) })
+      }
     }
     const cueNames = new Map(
       arrangement.snapshot.perform.cues.map((cue) => [cue.sample, cue.name] as const),

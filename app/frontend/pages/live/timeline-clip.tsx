@@ -40,6 +40,8 @@ interface TimelineClipProps {
   selected: boolean
   /** Left to chance, and the pass that is playing is one it sits out: it is drawn faint. */
   sitsOut?: boolean
+  /** The chord it is on in the pass that is playing, where it takes chords in turn: "F 2/4". */
+  chord?: string
   cursor: string
   onPointerDown: (
     event: ReactPointerEvent<HTMLElement>,
@@ -121,6 +123,13 @@ export function strokeNotes(
   const notes: string[] = []
   if (clip.muted) notes.push('Muted: it stays on the field and is left out of playback.')
   if (clip.reversed) notes.push('It plays backwards.')
+  if (clip.chords) {
+    notes.push(
+      clip.chords.steps.length > 1
+        ? `It takes ${clip.chords.steps.length} chords in turn, a new one every ${clip.chords.every === 1 ? 'pass' : `${clip.chords.every} passes`}; its tag says which it is on. A right-click sets them.`
+        : 'It is held on another chord of the key than its sound is written on. A right-click sets it.',
+    )
+  }
   if (isClipLooping(clip)) notes.push('It is longer than its sound, so it repeats it.')
   if (crossfade) notes.push('It crossfades with a stroke it overlaps.')
   if (bpm !== null) notes.push(`${bpm} bpm is the tempo found in its sound.`)
@@ -145,6 +154,7 @@ export default memo(function TimelineClip({
   rowPx,
   selected,
   sitsOut = false,
+  chord,
   cursor,
   onPointerDown,
   onPointerMove,
@@ -181,8 +191,10 @@ export default memo(function TimelineClip({
     if (gain) list.push(gain)
     // A stroke left to chance says how often it sounds.
     if (clip.chance < 1) list.push(chanceLabel(clip.chance))
+    // One that takes chords in turn says which it is on.
+    if (chord) list.push(chord)
     return list
-  }, [analysis, clip.rows, clip.gainDb, clip.chance])
+  }, [analysis, clip.rows, clip.gainDb, clip.chance, chord])
 
   const automation = useMemo(
     () => (clip.automation.length > 0 ? { label: 'Level', points: clip.automation } : null),
@@ -194,6 +206,7 @@ export default memo(function TimelineClip({
       data-region={clip.id}
       data-testid="timeline-clip"
       data-sits-out={sitsOut ? 'true' : undefined}
+      data-chord={chord}
       {...infoProps(
         infoTitle ?? 'Stroke',
         // The marks are the whole stroke's: an entry about one part of it leaves them out.
@@ -209,7 +222,7 @@ export default memo(function TimelineClip({
         clip.chance < 1
           ? ` · sounds ${chanceLabel(clip.chance)}${sitsOut ? ', sits this pass out' : ''}`
           : ''
-      }`}
+      }${chord ? ` · on ${chord}` : ''}`}
       onPointerDown={(event) => onPointerDown(event, clip, fades)}
       onPointerMove={(event) => onPointerMove(event, clip, fades)}
       onPointerUp={onPointerUp}

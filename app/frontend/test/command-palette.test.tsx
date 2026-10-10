@@ -610,6 +610,7 @@ describe('usePaletteCommands', () => {
       onDeal: vi.fn(),
       onScatter: vi.fn(),
       onNewInHand: vi.fn(),
+      onStrokeChords: vi.fn(),
       onStripView: vi.fn(),
       bpm: 120,
       onTempo: vi.fn(),
@@ -670,6 +671,7 @@ describe('usePaletteCommands', () => {
       'Deal the hand: five other sounds',
       'Scatter the hand onto the field',
       'New sound in the hand',
+      'Chords of the selected stroke',
       'Show the mix in the bottom bar',
       'Show the chain in the bottom bar',
     ])
@@ -697,6 +699,7 @@ describe('usePaletteCommands', () => {
     byTitle(list, 'Deal the hand: five other sounds').run()
     byTitle(list, 'Scatter the hand onto the field').run()
     byTitle(list, 'New sound in the hand').run()
+    byTitle(list, 'Chords of the selected stroke').run()
     byTitle(list, 'Show the mix in the bottom bar').run()
     byTitle(list, 'Show the chain in the bottom bar').run()
     expect(page.onShortcut).toHaveBeenCalledWith('loop.toggle')
@@ -712,6 +715,8 @@ describe('usePaletteCommands', () => {
     expect(page.onPublishPanel).toHaveBeenCalledTimes(1)
     expect(page.onAgent).toHaveBeenCalledTimes(1)
     expect(page.onStopAgent).toHaveBeenCalledTimes(1)
+    // The stroke's menu, where its chords are set: it has no key, so Find is how the keyboard gets there.
+    expect(page.onStrokeChords).toHaveBeenCalledTimes(1)
     expect(vi.mocked(page.onStripView).mock.calls).toEqual([['mix'], ['chain']])
   })
 
@@ -728,6 +733,14 @@ describe('usePaletteCommands', () => {
     // Both are Publish by name, and the page is found with the export panel, which it is a page of.
     expect(found('publish')).toEqual(['panel.publish', 'panel.upload'])
     expect(found('export panel')).toEqual(['panel.export', 'panel.upload'])
+  })
+
+  it('finds the stroke\'s chords by what they are called and by what they do', () => {
+    const { result } = renderHook(() => usePaletteCommands(actions()))
+    const found = (typed: string) =>
+      searchPalette(typed, result.current, []).map((entry) => (entry.kind === 'command' ? entry.command.id : entry.kind))
+    for (const typed of ['chords', 'progression', 'harmony', 'right click']) expect(found(typed), typed).toContain('stroke.chords')
+    expect(found('chords of the selected stroke')).toEqual(['stroke.chords'])
   })
 
   it('leads "upload" and "publish" to the Publish page first, among every place the page lists', () => {
@@ -770,6 +783,7 @@ describe('usePaletteCommands', () => {
       'Reverse the selected stroke',
       'Copy the selected stroke',
       'Cut the selected stroke',
+      'Chords of the selected stroke',
     ])
     rerender(actions({ loopEnabled: false }))
     expect(off(result.current)).toEqual([
@@ -803,6 +817,7 @@ describe('the tempo, set in Find', () => {
       onDeal: nothing,
       onScatter: nothing,
       onNewInHand: nothing,
+      onStrokeChords: nothing,
       onStripView: nothing,
       bpm: 120,
       onTempo: vi.fn(),
