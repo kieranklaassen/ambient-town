@@ -6337,12 +6337,13 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           // Put away it stays as it is, its list and its search kept, and is back at once.
           className={`relative sg-col-1 sg-span-1 sg-row-1 sg-rows-1 ${
             layout.browser === 'hidden' ? 'hidden' : layout.browser === 'drawer' ? `al-drawer ${sampleDrag ? 'al-drawer--away' : ''}` : ''
-          }${layout.browser === 'pane' && layout.contentRows < LOW_BROWSER_ROWS ? ' al-browser--low' : ''}`}
+          }${layout.browser === 'pane' && layout.browserRows < LOW_BROWSER_ROWS ? ' al-browser--low' : ''}`}
           style={paneVars({
             col: 1,
             span: layout.browserCols,
             row: layout.contentStart,
-            rows: layout.contentRows,
+            // Beside the field, and on down beside the bar to the info view where that stands under it.
+            rows: layout.browser === 'pane' ? layout.browserRows : layout.contentRows,
           })}
           // On a remote the lists are the main station's sounds, and nothing is made, uploaded or deleted from here.
           remote={remoteSounds ? { main: remotePresses.mainName, library: remoteSounds.offer.library } : null}
@@ -6521,7 +6522,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
                   col: 1,
                   span: layout.browserCols,
                   row: layout.contentStart,
-                  rows: layout.contentRows,
+                  // As tall as the browser it lies over, which beside the bar is taller than the field.
+                  rows: layout.browser === 'pane' ? layout.browserRows : layout.contentRows,
                 })}
               />
             )}
@@ -6804,20 +6806,23 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             style={paneVars({
               col: 1,
               span: layout.infoCols,
-              row: layout.deviceStart,
-              rows: layout.deviceRows,
+              row: layout.deviceStart + layout.deviceRows - layout.infoCornerRows,
+              rows: layout.infoCornerRows,
             })}
             fillsFoot={layout.statusRows === 0}
           >
-            <PaneSplitter
-              orientation="horizontal"
-              label="Resize devices"
-              info="Drag up or down to set how tall the info view and the bottom bar beside it are. The field takes the room that is left."
-              testId="pane-splitter-info"
-              onPointerDown={startDeviceDrag}
-              onPointerMove={moveDeviceDrag}
-              onPointerUp={endDrag}
-            />
+            {/* Its top edge is the bar's only while it is as tall as the bar: under a browser that comes down to meet it, the bar's own edge resizes. */}
+            {layout.infoCornerRows === layout.deviceRows && (
+              <PaneSplitter
+                orientation="horizontal"
+                label="Resize devices"
+                info="Drag up or down to set how tall the info view and the bottom bar beside it are. The field takes the room that is left."
+                testId="pane-splitter-info"
+                onPointerDown={startDeviceDrag}
+                onPointerMove={moveDeviceDrag}
+                onPointerUp={endDrag}
+              />
+            )}
           </InfoPane>
         )}
         {stripView === 'perform' && !layout.focus && (
