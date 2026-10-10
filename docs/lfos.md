@@ -113,11 +113,13 @@ folder), with the master's reverb off and its limiter bypassed:
 - An export with a square LFO of 12 dB each way is 12.0 dB above and 12.0 dB
   below the export without it, a second each, from its first 20 ms. Two
   exports are the same file byte for byte, and so is one after a reload.
-- Every effect: 54 take an LFO on every knob (508 knobs, each shape) with the
-  sound still running and no error on the page; 9 refuse with one sentence.
+- Every effect: 54 take an LFO on every knob (541 knobs, each shape) with the
+  sound still running and no error on the page; the Limiter and 9 more refuse
+  with one sentence.
 - The build from before this change (main `8ef1c50`) opens a piece saved with
-  five LFOs, plays it with the swing, exports it and saves it back with all
-  five; opened here again they are as they were set.
+  five LFOs, plays it with the swing (2.00 seconds a cycle, in steps), exports
+  it with the knob held still, and saves it back with all five; opened here
+  again they are as they were set.
 
 Nobody has heard any of it. Not tried: Safari, Firefox, a phone, the Mac app.
 A touch screen has no right-click, so there the menu is out of reach for now.
