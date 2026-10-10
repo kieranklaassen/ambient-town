@@ -41,6 +41,8 @@ interface StrokeMenuProps {
   onDelete: () => void
   /** The stroke's chords as they now are to be: undefined for none of its own. */
   onChords: (chords: StrokeChords | undefined) => void
+  /** Counts the asks for chords that have been settled, taken or not: the menu then shows what the stroke has. */
+  chordsSettled?: number
   /** Draws a pattern nobody chose and gives it to the stroke; what it drew, or undefined where the sound has too few chords. */
   onRandom: () => StrokeChords | undefined
   onClose: () => void
@@ -60,9 +62,15 @@ export function chordToAdd(steps: readonly number[], choices: readonly number[])
 
 const PASS_NOTE = 'A pass is one time round the loop, or round the sound\'s own lane where Realign gave it one. Passes are counted from Stop.'
 
-export default function StrokeMenu({ at, stroke, shift, againHeld, onAgain, onReverse, onMute, onDelete, onChords, onRandom, onClose }: StrokeMenuProps) {
+export default function StrokeMenu({ at, stroke, shift, againHeld, onAgain, onReverse, onMute, onDelete, onChords, chordsSettled, onRandom, onClose }: StrokeMenuProps) {
   // What the menu shows is what was last asked for here: the stroke takes it a moment later, once its audio is made.
   const [draft, setDraft] = useState<StrokeChords>(() => chordsShown(stroke))
+  // Until the stroke's chords change (taken, undone) or an ask is settled (refused): then it shows what the stroke has.
+  const [from, setFrom] = useState({ chords: stroke.chords, settled: chordsSettled })
+  if (from.chords !== stroke.chords || from.settled !== chordsSettled) {
+    setFrom({ chords: stroke.chords, settled: chordsSettled })
+    setDraft(chordsShown(stroke))
+  }
   const [turn, setTurn] = useState(0)
   const choices = chordChoices(stroke.sampleId)
   const refusal = chordsRefusal(stroke)

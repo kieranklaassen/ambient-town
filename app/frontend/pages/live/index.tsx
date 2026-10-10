@@ -3088,7 +3088,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       const took: typeof varied = []
       const next = arrangement.strokes.map((stroke) => {
         const change = taking.get(stroke.id)
-        if (!change || stroke.variant !== change.was) return stroke
+        if (!change || stroke.variant !== change.was || stroke.chords !== asked.find((each) => each.id === stroke.id)?.chords) return stroke
         took.push(change)
         return { ...stroke, variant: change.variant }
       })
@@ -3103,6 +3103,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
 
   // The newest ask for each stroke: one asked again while its audio was being made is let go for the newer.
   const chordAsksRef = useRef({ count: 0, of: new Map<string, number>() })
+  const [chordsSettled, setChordsSettled] = useState(0)
 
   /**
    * Gives strokes chords, each its own (undefined takes a stroke's off), in one undo step. The audio of every
@@ -3136,9 +3137,11 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     )
     const newest = (id: string) => asks.of.get(id) === ask
     const taking = new Map(rendered.flatMap((stroke) => (stroke && newest(stroke.id) ? [[stroke.id, stroke] as const] : [])))
+    const settled = asked.some(({ id }) => newest(id))
     for (const { id } of asked) if (newest(id)) asks.of.delete(id)
     // The strokes may have changed while the audio was made: only one still of that sound and variant takes them.
     if (arrangement.piece !== piece) return
+    if (settled) setChordsSettled((count) => count + 1)
     const took: SampleRegion[] = []
     const next = arrangement.strokes.map((stroke) => {
       const to = taking.get(stroke.id)
@@ -7150,6 +7153,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             onMute={() => changeClip({ ...menuStroke, muted: !menuStroke.muted })}
             onDelete={() => removeClip(menuStroke.id)}
             onChords={(chords) => void giveChords([{ id: menuStroke.id, chords }])}
+            chordsSettled={chordsSettled}
             onRandom={() => giveRandomChords(menuStroke)}
             onClose={() => setStrokeMenu(null)}
           />
