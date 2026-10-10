@@ -62,6 +62,8 @@ export interface SampleLoading {
   retryFailed: () => void
   /** What tells a sound's audio from any other, when its recipe can (a factory sound, a made sound). */
   audioKey: (sampleId: number) => string | null
+  /** True while the sound is on its way into the engine. */
+  isLoading: (sampleId: number) => boolean
 }
 
 function spareMoment(): Promise<void> {
@@ -288,6 +290,7 @@ export function useSampleLoader({
   )
   const retryFailed = useCallback(() => loader.retryFailed(), [loader])
   const audioKey = useCallback((sampleId: number) => loader.audioKey(sampleId), [loader])
+  const isLoading = useCallback((sampleId: number) => loader.isLoading(sampleId), [loader])
 
-  return { ensureSampleLoaded, preloadSample, renders: rendersOf, retryFailed, audioKey }
+  return { ensureSampleLoaded, preloadSample, renders: rendersOf, retryFailed, audioKey, isLoading }
 }
