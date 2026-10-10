@@ -15,7 +15,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { AGENT_AUTHOR, findStripHost, type DeviceDescriptor } from '@kieranklaassen/live-mix'
 import { missingNativeDescriptor } from '@kieranklaassen/live-mix/native'
-import { STOCK_WASM_DEVICES, type WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
+import { KIT_INSTRUMENTS, STOCK_WASM_DEVICES, isKitInstrument, type WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
 import { findInfo, infoProps, LiveMixProvider, type FrameScheduler } from '@kieranklaassen/live-mix/react'
 import {
   FAKE_REVERB,
@@ -298,8 +298,9 @@ function Strip({
   const [computerKeys, setComputerKeys] = useState(true)
   useEffect(() => router.onLatchedChange(() => setLatched(router.latched)), [router])
   useEffect(() => {
-    router.lock = scaleOn ? scale : null
-  }, [router, scaleOn, scale])
+    // As the page does: a kit's keys are drums, and the lock leaves them alone.
+    router.lock = scaleOn && !isKitInstrument(instrumentId) ? scale : null
+  }, [router, scaleOn, scale, instrumentId])
   useEffect(() => {
     router.latch = latch
   }, [router, latch])
@@ -372,6 +373,7 @@ function Strip({
           onLatchChange: setLatch,
           scaleOn,
           onScaleOnChange: setScaleOn,
+          unlocked: isKitInstrument(instrumentId),
           scale,
           onScaleChange: setScale,
           latched,
@@ -1234,6 +1236,31 @@ describe('Playing tools on the keyboard', () => {
     expect(notes).toEqual(['on 52', 'off 52'])
     // The key and scale stay chosen for the next time the lock goes on.
     expect((screen.getByTestId('scale-root') as HTMLSelectElement).value).toBe('2')
+  })
+
+  it('leaves the keys of a kit as they are with the scale lock on: none is dimmed, and each plays its own drum', () => {
+    expect(KIT_INSTRUMENTS.length).toBeGreaterThan(0)
+    for (const kit of KIT_INSTRUMENTS) {
+      const notes: string[] = []
+      const { rerender, unmount } = render(<Strip enabled notes={notes} instrumentId={kit} />)
+      fireEvent.click(screen.getByTestId('scale-toggle'))
+      // The lock is on, for whatever instrument comes after the kit.
+      expect(screen.getByTestId('scale-toggle').getAttribute('aria-pressed'), kit).toBe('true')
+      // C sharp is not in C major: on a kit it is a drum of its own, and its key says so.
+      expect(key('w').className, kit).not.toContain('opacity-60')
+      expect(key('w').getAttribute('data-note'), kit).toBe('49')
+      tap('w')
+      expect(notes, kit).toEqual(['on 49', 'off 49'])
+
+      // An instrument with pitches for keys is locked again as soon as it is under them.
+      rerender(<Strip enabled notes={notes} instrumentId={BUILT_IN_INSTRUMENT} />)
+      expect(key('w').className, kit).toContain('opacity-60')
+      expect(key('w').getAttribute('data-note'), kit).toBe('48')
+      notes.length = 0
+      tap('w')
+      expect(notes, kit).toEqual(['on 48', 'off 48'])
+      unmount()
+    }
   })
 
   it('latches: a key holds its note and lights until it is pressed again', () => {

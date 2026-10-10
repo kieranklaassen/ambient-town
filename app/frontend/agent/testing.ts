@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { AGENT_AUTHOR, controlTargetKey, type StorageLike } from '@kieranklaassen/live-mix'
-import type { RenderPatchOptions } from '@kieranklaassen/live-mix/dsp'
+import { isKitInstrument, type RenderPatchOptions } from '@kieranklaassen/live-mix/dsp'
 
 import { clampTapeSpeed } from '@/audio/tape'
 import {
@@ -905,6 +905,12 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   noteRouter.onLatchedChange(() => {
     page.latched = noteRouter.latched
   })
+  // As on the page: the lock is the key of the piece while it is on, and nothing on a kit, whose keys
+  // are drums and not pitches. The page sets it as it is drawn; here it is set where one of the three
+  // changes, and in `settle` for an instrument a test put straight on `page`.
+  const relock = () => {
+    noteRouter.lock = page.scaleOn && !isKitInstrument(page.instrumentId) ? page.scale : null
+  }
 
   // What a mapped key or pad does when it is an action: a test reads the log.
   // The performance's are done as the page does them: a scene and a cue by
@@ -1421,6 +1427,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     state: () => ({ ...page, sounds: sounds(), library: !accountServer ? 'no-server' : options.account === undefined ? 'signed-out' : 'ready' }),
     // As the page does when it is drawn again: the hand hears of the sounds there are now.
     settle: () => {
+      relock()
       hand.setSounds(
         sounds().map(({ id, name, url, source, kind, durationSec, description }) => ({
           id,
@@ -1791,6 +1798,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     setFollow: (follow) => {
       page.follow = follow ? 'on' : 'off'
     },
+    tempoFollowed: async () => {},
     setTempo: (bpm) => {
       const before = arrangement.bpm
       const next = arrangement.setTempo(bpm)
@@ -1935,6 +1943,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       try {
         if (await engine?.setInstrument(deviceId, undefined, undefined, AGENT_AUTHOR)) {
           page.instrumentId = deviceId
+          relock()
         }
       } catch (error) {
         page.instrumentError = error instanceof Error ? error.message : String(error)
@@ -1947,6 +1956,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       log.push(`load instrument ${instrument.name}`)
       page.instrumentError = null
       page.instrumentId = ZONE_INSTRUMENT
+      relock()
       const usedBytes = instrumentBytes(instrument.sounds)
       page.madeInstrument = { ...NO_MADE_INSTRUMENT, named: { id, name: instrument.name }, instrument, usedBytes }
       return null
@@ -2065,6 +2075,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
         page.patchError = error instanceof Error ? error.message : String(error)
       }
       if (engine) page.instrumentId = engine.instrumentId
+      relock()
     },
     loadChain: async (chain, channel, sound) => {
       // As the page does (use-factory.ts): one chain at a time, and one asked for meanwhile does not start.
@@ -2126,11 +2137,11 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     setScaleOn: (on) => {
       page.scaleOn = on
-      noteRouter.lock = on ? page.scale : null
+      relock()
     },
     setScale: (scale) => {
       arrangement.setKey(scale)
-      if (page.scaleOn) noteRouter.lock = scale
+      relock()
     },
     setChords: (setup, label) => arrangement.setChords(setup, label),
     setChordsPlaying: (playing) => {

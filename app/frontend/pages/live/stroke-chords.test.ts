@@ -212,11 +212,25 @@ describe('the chords a sound can be put on', () => {
     expect(chordsRefusal(stroke())).toBeNull()
     expect(chordsRefusal({ sampleId: 12, name: 'Take 1' })).toBe('"Take 1" is audio: only factory sounds have chords to change.')
     expect(chordsRefusal({ sampleId: pad.id + 20_000, name: 'Far pad' })).toBe('"Far pad" is still arriving: its chords can be changed once it is here.')
-    const borrowed = FACTORY_SAMPLES.find((each) => soundDegree(each.sound) === null)
+    const borrowed = FACTORY_SAMPLES.find((each) => each.sound.source !== undefined)
     if (borrowed) {
       expect(chordChoices(borrowed.id)).toEqual([])
       expect(chordsRefusal({ sampleId: borrowed.id, name: borrowed.name })).toBe(`"${borrowed.name}" is made of another sound's audio and has no chord to move.`)
     }
+  })
+
+  it('are none for a loop played on a kit, whose keys are drums, and the line says so', () => {
+    const kits = FACTORY_SAMPLES.filter((each) => each.sound.kit)
+    expect(kits.length).toBeGreaterThan(0)
+    for (const loop of kits) {
+      expect(chordChoices(loop.id)).toEqual([])
+      expect(chordsRefusal({ sampleId: loop.id, name: loop.name })).toBe(`"${loop.name}" is played on a kit: its keys are drums, so it has no chord to change.`)
+      expect(randomChords(loop.id, numbers())).toBeUndefined()
+    }
+    // A pulse on a pitched instrument keeps time too, and has chords like any other sound of notes.
+    const pulse = FACTORY_SAMPLES.find((each) => each.sound.bpm !== undefined && !each.sound.kit && chordMoves(each.sound).length > 0)!
+    expect(chordsRefusal({ sampleId: pulse.id, name: pulse.name })).toBeNull()
+    expect(chordChoices(pulse.id)).toContain(0)
   })
 
   it('are named in the key the piece plays the sound in, by the note the sound is written on', () => {

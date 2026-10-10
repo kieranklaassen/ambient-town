@@ -3,6 +3,8 @@
 // chord loop, which is the arrangement's: a chord swapped here is saved and
 // undone like a stroke moved.
 
+import { isKitInstrument } from '@kieranklaassen/live-mix/dsp'
+
 import {
   CHORD_FEELS,
   CHORD_LENGTHS,
@@ -102,6 +104,8 @@ function describePlayTools(host: AgentHost) {
     heldNotes: state.latched,
     scaleLock: {
       on: state.scaleOn,
+      // A kit's keys are drums, not pitches: the lock leaves them alone, or the drums on the keys outside the scale could not be played.
+      ...(state.scaleOn && isKitInstrument(state.instrumentId) ? { skippedFor: 'a kit: its keys are drums' } : {}),
       root: state.scale.root,
       rootName: NOTE_NAMES[state.scale.root],
       scale: state.scale.scale,

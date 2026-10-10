@@ -70,6 +70,8 @@ async function opened() {
       factoryShift: () => 0,
       factoryShiftOf: () => undefined,
       factoryRendered: rendered,
+      factoryTempo: () => 120,
+      factoryTempoOf: () => undefined,
     },
     { budgetBytes: 1000 * FRAMES },
   )

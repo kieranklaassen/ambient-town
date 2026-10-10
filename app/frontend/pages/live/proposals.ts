@@ -6,6 +6,7 @@
 // the eraser drops it. Either answer is kept in a short list, so the agent
 // that proposed can read what the person made of it.
 
+import { keepsTime } from '@/audio/factory-sounds'
 import { beatSecAt, roundBeat } from '@/audio/tempo'
 import { TOUCH_SLACK_SEC, applySourceDuration, clipEndSec } from './timeline-clips'
 import type { SampleRegion } from './timeline-model'
@@ -135,17 +136,31 @@ export class Proposals {
     if (changed) this.set({ ...this.current, waiting })
   }
 
-  /** The field's tempo changed: a ghost stays on its beat, as a stroke does. */
+  /**
+   * The field's tempo changed: a ghost stays on its beat, as a stroke does,
+   * and one of a sound that keeps time is as many beats long as it was, as a
+   * stroke of it is (`Arrangement.setTempo`).
+   */
   tempoChanged(fromBpm: number, toBpm: number): void {
     if (fromBpm === toBpm || this.current.waiting.length === 0) return
     const beat = beatSecAt(toBpm)
-    const waiting = this.current.waiting.map((proposal) => ({
-      ...proposal,
-      stroke: {
-        ...proposal.stroke,
-        startSec: roundBeat(proposal.stroke.startSec / beatSecAt(fromBpm)) * beat,
-      },
-    }))
+    const by = fromBpm / toBpm
+    const waiting = this.current.waiting.map((proposal) => {
+      const { stroke } = proposal
+      const timed = keepsTime(stroke.sampleId)
+        ? {
+            durationSec: stroke.durationSec * by,
+            offsetSec: stroke.offsetSec * by,
+            fadeInSec: stroke.fadeInSec * by,
+            fadeOutSec: stroke.fadeOutSec * by,
+            sourceDurationSec: stroke.sourceDurationSec == null ? stroke.sourceDurationSec : stroke.sourceDurationSec * by,
+          }
+        : {}
+      return {
+        ...proposal,
+        stroke: { ...stroke, ...timed, startSec: roundBeat(stroke.startSec / beatSecAt(fromBpm)) * beat },
+      }
+    })
     this.set({ ...this.current, waiting })
   }
 

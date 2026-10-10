@@ -102,9 +102,17 @@ function ids(result: Row): number[] {
 
 describe('list_sounds', () => {
   it('lists the factory sounds with id, kind, length and how many strokes each has', async () => {
-    const result = await call(createTestHost(), 'list_sounds', { limit: 200 })
+    const host = createTestHost()
+    const result = await call(host, 'list_sounds', { limit: 200 })
     expect(result.total).toBe(FACTORY_SAMPLES.length)
-    expect(ids(result)).toEqual(FACTORY_SAMPLES.map((sample) => sample.id))
+    // However many the bank holds: one call gives at most 200, and the rest is read on with offset.
+    const listed = ids(result)
+    while (listed.length < result.total) {
+      const more = ids(await call(host, 'list_sounds', { offset: listed.length, limit: 200 }))
+      expect(more.length).toBeGreaterThan(0)
+      listed.push(...more)
+    }
+    expect(listed).toEqual(FACTORY_SAMPLES.map((sample) => sample.id))
     const [first] = FACTORY_SAMPLES
     expect(result.sounds[0]).toEqual({
       soundId: first.id,
@@ -134,9 +142,10 @@ describe('list_sounds', () => {
     const host = createTestHost({ library: [FERRY] })
     host.made.saveSound(MADE)
     const [file] = withLocalFiles(host, 'field-recording.wav')
-    const result = await call(host, 'list_sounds', { limit: 200 })
+    // Read from where the bank ends, whatever its size: one call may not reach that far.
+    const result = await call(host, 'list_sounds', { offset: FACTORY_SAMPLES.length, limit: 200 })
     expect(result.total).toBe(FACTORY_SAMPLES.length + 3)
-    expect(result.sounds.slice(-3)).toEqual([
+    expect(result.sounds).toEqual([
       {
         soundId: MADE.sampleId,
         name: 'Quay pad',
@@ -209,10 +218,83 @@ describe('list_sounds', () => {
       tempo: { bpm: 120.04, confidence: 0.9, beatSec: 0.5 },
       loop: true,
     }
+    // The first sound of the bank is no beat as its recipe has it: only the measurement makes it one.
+    const before = await call(host, 'list_sounds', { kind: 'beat', limit: 200 })
+    expect(ids(before)).not.toContain(first.id)
     host.page.sampleInfo = new Map([[first.id, { peaks: null, durationSec: 9.5, analysis }]])
-    const result = await call(host, 'list_sounds', { kind: 'beat' })
-    expect(result.total).toBe(1)
-    expect(result.sounds[0]).toMatchObject({ soundId: first.id, kind: 'beat', durationSec: 9.5, bpm: 120 })
+    const result = await call(host, 'list_sounds', { kind: 'beat', limit: 200 })
+    expect(result.total).toBe(before.total + 1)
+    expect(result.sounds.find((each: { soundId: string }) => each.soundId === first.id)).toMatchObject({
+      soundId: first.id,
+      kind: 'beat',
+      durationSec: 9.5,
+      bpm: 120,
+    })
+  })
+
+  describe('of a sound that keeps time', () => {
+    // Found by what they are: the bank's sounds that keep time are still being written.
+    const TIMED = FACTORY_SAMPLES.filter((sample) => sample.sound.bpm !== undefined)
+    const PLAIN = FACTORY_SAMPLES.find((sample) => sample.sound.bpm === undefined)!
+    /** Every factory sound as list_sounds has it, read on with offset: the bank may hold more than one call gives. */
+    async function listed(host: TestHost): Promise<Row[]> {
+      const rows: Row[] = []
+      for (;;) {
+        const page = await call(host, 'list_sounds', { source: 'factory', offset: rows.length, limit: 200 })
+        rows.push(...page.sounds)
+        if (rows.length >= page.total || page.sounds.length === 0) return rows
+      }
+    }
+    const row = async (host: TestHost, soundId: number): Promise<Row> =>
+      (await listed(host)).find((sound) => sound.soundId === soundId)!
+
+    /** The page lists `soundId` with this length: its length at the tempo the piece has now. */
+    function listedAt(host: TestHost, soundId: number, durationSec: number | undefined): void {
+      const state = host.state
+      host.state = () => {
+        const now = state()
+        return { ...now, sounds: now.sounds.map((sound) => (sound.id === soundId ? { ...sound, durationSec } : sound)) }
+      }
+    }
+
+    it('says so of each one, and says nothing of the kind of any other', async () => {
+      expect(TIMED.length).toBeGreaterThan(0)
+      const rows = await listed(createTestHost())
+      expect(rows).toHaveLength(FACTORY_SAMPLES.length)
+      const keeping = rows.filter((sound) => 'keepsTime' in sound)
+      expect(keeping.map((sound) => sound.soundId)).toEqual(TIMED.map((sample) => sample.id))
+      expect(keeping.every((sound) => sound.keepsTime === true)).toBe(true)
+      // Read one at a time it says the same.
+      const host = createTestHost()
+      expect((await call(host, 'get_sound', { soundId: TIMED[0].id })).keepsTime).toBe(true)
+      expect('keepsTime' in (await call(host, 'get_sound', { soundId: PLAIN.id }))).toBe(false)
+    })
+
+    it('gives the length it is listed with, where the audio that is loaded is still the tempo before’s', async () => {
+      const host = createTestHost()
+      const [timed] = TIMED
+      // The piece went to two thirds of the tempo: the list has the sound half as long again, the engine the render before.
+      const atTempo = Math.round(timed.sound.durationSec * 150) / 100
+      listedAt(host, timed.id, atTempo)
+      host.page.sampleInfo = new Map([
+        [timed.id, { peaks: null, durationSec: timed.sound.durationSec, analysis: null }],
+        [PLAIN.id, { peaks: null, durationSec: 9.5, analysis: null }],
+      ])
+      expect((await row(host, timed.id)).durationSec).toBe(atTempo)
+      expect((await call(host, 'get_sound', { soundId: timed.id })).durationSec).toBe(atTempo)
+      // A sound with no beat to it is as long as its audio, whatever the list says, as it always was.
+      expect(PLAIN.sound.durationSec).not.toBe(9.5)
+      expect((await row(host, PLAIN.id)).durationSec).toBe(9.5)
+    })
+
+    it('gives the length of the audio that is loaded where the list has none', async () => {
+      const host = createTestHost()
+      const [timed] = TIMED
+      listedAt(host, timed.id, undefined)
+      expect((await row(host, timed.id)).durationSec).toBeNull()
+      host.page.sampleInfo = new Map([[timed.id, { peaks: null, durationSec: 9.5, analysis: null }]])
+      expect(await row(host, timed.id)).toMatchObject({ durationSec: 9.5, keepsTime: true })
+    })
   })
 
   it('filters by words in the name or the description, whatever their case or order', async () => {
