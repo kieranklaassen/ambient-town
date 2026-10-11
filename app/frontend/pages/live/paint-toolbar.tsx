@@ -883,8 +883,7 @@ const IN_HAND_INFO: Record<InHand, string> = {
  * piece is in view. Over a field too narrow for the picked stroke's settings
  * in one row it is two rows tall whatever is in hand (`ROW_TURN`), so the
  * field does not move when a stroke is picked. On a small screen the piece
- * folds behind Piece and the picked stroke has a row of its own, which keeps
- * its place while no stroke is picked.
+ * folds behind Piece and the picked stroke has a row of its own.
  */
 export default function PaintToolbar({
   tool,
@@ -1609,28 +1608,18 @@ export default function PaintToolbar({
           </>
         )}
       </div>
-      {/* The stroke's row is there whether one is picked or not, so the field does not move when one is. */}
-      <div
-        className="al-bar al-scrollbar al-strokebar flex h-5 items-stretch overflow-x-auto"
-        data-testid="stroke-bar"
-        {...infoProps(
-          "Selected stroke",
-          selected
-            ? "What can be set on the selected stroke: its fades and its level, automation, mute, reverse, duplicate and delete."
-            : "The row of the selected stroke, and none is selected now. With the Select tool, a press on a stroke on the field picks it, and its fades, its level, mute, reverse, duplicate and delete show here. The row keeps its place while it is empty, so the field stands still when a stroke is picked.",
-        )}
-      >
-        {strokeCells || (
-          <span
-            className="flex min-w-0 flex-1 items-center px-1.5 text-al-dim"
-            data-testid="stroke-none"
-          >
-            <span className="truncate">
-              No stroke is picked. Select one to set it here.
-            </span>
-          </span>
-        )}
-      </div>
+      {selected && (
+        <div
+          className="al-bar al-scrollbar al-strokebar flex h-5 items-stretch overflow-x-auto"
+          data-testid="stroke-bar"
+          {...infoProps(
+            "Selected stroke",
+            "What can be set on the selected stroke: its fades and its level, automation, mute, reverse, duplicate and delete.",
+          )}
+        >
+          {strokeCells}
+        </div>
+      )}
     </div>
   );
 }
