@@ -87,14 +87,15 @@ export function useFindAsk({ agent, editMark }: UseFindAskOptions): FindAsk {
   )
 
   // The line is about the piece as the agent left it: once the person changes the piece again, it goes.
-  const left = useRef<number | null>(null)
+  // The mark is kept with the phase it was read for: an effect of the phase before, run late, does not stand in for this one.
+  const left = useRef<{ phase: Phase; mark: number } | null>(null)
   useEffect(() => {
     if (phase.state !== 'ended') {
       left.current = null
       return
     }
-    if (left.current === null) left.current = editMark
-    else if (left.current !== editMark) setPhase({ state: 'idle' })
+    if (left.current?.phase !== phase) left.current = { phase, mark: editMark }
+    else if (left.current.mark !== editMark) setPhase({ state: 'idle' })
   }, [phase, editMark])
 
   const reach = phase.state === 'ended' && phase.first ? undoFor(phase.first) : null
@@ -103,8 +104,7 @@ export function useFindAsk({ agent, editMark }: UseFindAskOptions): FindAsk {
   const undo = useCallback(() => {
     if (phase.state !== 'ended' || !phase.first) return
     undoStep(phase.first)
-    // The history moves with this, and the line stays to say so.
-    left.current = null
+    // The history moves with this, and the line stays to say so: it is a phase of its own, with its own mark.
     setPhase({ state: 'ended', words: phase.words, tone: 'undone', text: 'Taken back.', first: null })
   }, [phase, undoStep])
 

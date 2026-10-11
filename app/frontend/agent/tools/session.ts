@@ -432,6 +432,8 @@ export function describeState(host: AgentHost) {
       // How far a new stroke of a factory sound is from its sound, kind by kind: the Vary fields beside the brush size.
       vary: state.vary,
       selectedStrokeId: state.selectedId,
+      // Only where there are several: the strokes selected together (Shift and a click), the one above picked last.
+      ...(state.selectedIds.length > 1 ? { selectedStrokeIds: state.selectedIds } : {}),
     },
     devices: {
       channelShown: state.deviceChannel,
