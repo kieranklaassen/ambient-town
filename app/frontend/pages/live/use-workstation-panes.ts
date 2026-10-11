@@ -49,6 +49,8 @@ export interface WorkstationPanes {
    */
   barRef: RefObject<HTMLDivElement | null>
   layout: WorkstationLayout
+  /** What the shell has left under its last whole row, in px: the panes over the bottom bar take it. 0 in focus mode. */
+  footSparePx: number
   /** What the bottom bar shows. Each view keeps its own height. */
   stripView: StripView
   /** The chain or the mix: the one that shows, or under the perform deck the one that showed last. */
@@ -383,10 +385,17 @@ export function useWorkstationPanes(
     [setDeviceRows],
   )
 
+  // What the shell has left under its last whole row, under one row's height. It lay over the status bar as
+  // an empty band between that and the bottom bar; the panes over the bottom bar are that much taller instead.
+  // In focus mode there is no status bar, and the field's own bar takes what is left (`--al-foot-spare`).
+  const spareRows = !layout.focus && layout.statusRows > 0 && layout.rowCount === shellRows
+  const footSparePx = spareRows ? Math.max(0, Math.round(shellSize.heightPx - shellRows * cellPx)) : 0
+
   return {
     shellRef,
     barRef,
     layout,
+    footSparePx,
     stripView: strip.view,
     barView: strip.bar,
     setStripView,
