@@ -11,7 +11,6 @@ import {
   type ButtonHTMLAttributes,
   type CSSProperties,
   type HTMLAttributes,
-  type LabelHTMLAttributes,
   type ReactNode,
   type Ref,
   type SelectHTMLAttributes,
@@ -289,48 +288,75 @@ export function Tick({
   )
 }
 
-/** A small plain action beside the main one: an icon and its word. */
-export function Action({ icon, children, className, ...rest }: { icon?: ReactNode; children: ReactNode } & ButtonRest) {
+/** One of many, as a list that opens: the platform's own select in the kit's frame. */
+export function Picker<T extends string | number>({
+  options,
+  value,
+  onChange,
+  label,
+  className,
+  ...rest
+}: {
+  options: readonly { value: T; label: string }[]
+  value: T
+  onChange: (value: T) => void
+  /** The accessible name of the list. */
+  label: string
+} & Omit<SelectHTMLAttributes<HTMLSelectElement>, 'value' | 'onChange' | 'children'>) {
   return (
-    <button {...rest} type="button" className={join('lm-action', className)}>
+    <select
+      {...rest}
+      aria-label={label}
+      value={value}
+      onChange={(event) => {
+        const picked = options.find((option) => String(option.value) === event.target.value)
+        if (picked) onChange(picked.value)
+      }}
+      className={join('lm-picker', className)}
+    >
+      {options.map((option) => (
+        <option key={String(option.value)} value={option.value}>
+          {option.label}
+        </option>
+      ))}
+    </select>
+  )
+}
+
+/** A small button that does one plain thing: an icon, a word. Beside a main action, never in place of one. */
+export function PlainAction({
+  icon,
+  children,
+  className,
+  ...rest
+}: {
+  icon?: ReactNode
+  children: ReactNode
+} & ButtonRest) {
+  return (
+    <button {...rest} type="button" className={join('lm-plain-action', className)}>
       {icon}
       {children}
     </button>
   )
 }
 
-/**
- * A named picker: its name in small capitals over a list that opens, the options as children.
- * `list` is what the list itself is given (its value, what a choice does, a `data-testid`); the
- * rest goes to the label round both. A block with little room puts the name beside the list
- * with `--lm-picker-flow: column`.
- */
-export function Picker({
-  name,
-  list,
-  children,
-  className,
-  ...rest
-}: {
-  name: ReactNode
-  list: Omit<SelectHTMLAttributes<HTMLSelectElement>, 'children'> & DataRest
-  children: ReactNode
-} & Omit<LabelHTMLAttributes<HTMLLabelElement>, 'children'>) {
+/** A word in a ring that says whether a thing is there: lit when it is. Not a control. */
+export function Pill({ on = false, children, className, ...rest }: { on?: boolean } & HTMLAttributes<HTMLSpanElement>) {
   return (
-    <label {...rest} className={join('lm-picker', className)}>
-      <span className="lm-picker__name">{name}</span>
-      <span className="lm-picker__field">
-        <select {...list} className={join('lm-picker__list', list.className)}>
-          {children}
-        </select>
-      </span>
-    </label>
+    <span {...rest} className={join('lm-pill', className)} data-on={on || undefined}>
+      <i aria-hidden="true" />
+      {children}
+    </span>
   )
 }
 
 /* --- Layout of a block's body -------------------------------------------------- */
 
-/** A named group of a block: its name in small capitals over what belongs to it. */
+/**
+ * A named group of a block: its name in small capitals over what belongs to it. A block with
+ * little room puts the name beside it with `--lm-group-flow: row` and `--lm-group-align: center`.
+ */
 export function Group({ name, children, className, ...rest }: { name: ReactNode; children: ReactNode } & DivRest) {
   const id = useId()
   return (

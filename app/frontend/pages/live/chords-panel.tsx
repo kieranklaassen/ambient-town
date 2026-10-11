@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef } from 'react'
 
 import { DeviceFrame, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
-import { Action, Card, Chevron, Choice, Hint, MainAction, Picker, Tick } from '@/kit'
+import { Card, Chevron, Choice, Group, Hint, MainAction, Picker, PlainAction, Tick } from '@/kit'
 
 import {
   CHORD_FEELS,
@@ -58,6 +58,9 @@ export interface ChordTools {
 interface ChordsPanelProps extends ChordTools {
   enabled: boolean
 }
+
+/** What the picker of all four chords' notes says while the four differ. */
+const MIXED = { value: '', label: 'Mixed' } as const
 
 /** As many dots as a swap has room for; a chord of more notes can share more. */
 const PIPS = [0, 1, 2] as const
@@ -230,7 +233,7 @@ export default function ChordsPanel({
   const crowded = rows[target].some((choice) => (choice.shared ?? 0) > PIPS.length)
   // The chord a swap is heard after: the one before the picked place, or the held chord itself.
   const before = hold === target ? 'the chord it replaces' : `${names[(target + 3) % 4].label} before it`
-  // What the info view says about each setting, on its picker and on its list alike.
+  // What the info view says about each setting, on its name and on its picker alike.
   const feel = CHORD_FEELS.find(({ id }) => id === setup.feel)
   // A chord's length in seconds, at the tempo as it is now: read when it is shown.
   const chordSec = (CHORD_LENGTHS.find(({ value }) => value === setup.length) ?? CHORD_LENGTHS[0]).seconds
@@ -328,7 +331,7 @@ export default function ChordsPanel({
               Drift
             </Tick>
             <Hint className="al-chords__hint">Hold stays on one chord. Drift changes one chord each time round.</Hint>
-            <Action
+            <PlainAction
               icon={<DiceGlyph />}
               title="Compose four new chords"
               onClick={() => onGenerate(null)}
@@ -339,8 +342,8 @@ export default function ChordsPanel({
               )}
             >
               New four
-            </Action>
-            <Action
+            </PlainAction>
+            <PlainAction
               icon={<Chevron back />}
               aria-label={`Chord ${target + 1} one step down the ring`}
               title={`Chord ${target + 1} moves to its nearest neighbour on the left ( [ )`}
@@ -355,8 +358,8 @@ export default function ChordsPanel({
               )}
             >
               <span className="al-chords__word">Step left</span>
-            </Action>
-            <Action
+            </PlainAction>
+            <PlainAction
               icon={<Chevron />}
               aria-label={`Chord ${target + 1} one step up the ring`}
               title={`Chord ${target + 1} moves to its nearest neighbour on the right ( ] )`}
@@ -371,7 +374,7 @@ export default function ChordsPanel({
               )}
             >
               <span className="al-chords__word">Step right</span>
-            </Action>
+            </PlainAction>
           </div>
           <div
             className="al-chords__loop"
@@ -516,7 +519,7 @@ export default function ChordsPanel({
                 },
               }))}
             />
-            <Action
+            <PlainAction
               icon={<DiceGlyph />}
               aria-label={`New chord ${target + 1}`}
               title={`A new chord in place ${target + 1}, chosen to fit its neighbours`}
@@ -528,7 +531,7 @@ export default function ChordsPanel({
               )}
             >
               Any
-            </Action>
+            </PlainAction>
           </div>
           <div
             className="al-chords__settings"
@@ -538,118 +541,75 @@ export default function ChordsPanel({
               'How the four chords are played: their feel, rhythm, length, octave and the notes they are made of. Each change is saved with the arrangement and is one undo step.',
             )}
           >
-            <Picker
-              name="Feel"
-              {...infoProps('Feel', settingInfo.feel)}
-              list={{
-                ...infoProps('Feel', settingInfo.feel),
-                'aria-label': 'Feel',
-                title: feel?.description ?? 'Feel',
-                value: setup.feel,
-                onChange: (event) => onFeelChange(Number(event.target.value)),
-                'data-testid': 'chords-feel',
-              }}
-            >
-              {CHORD_FEELS.map(({ id, label }) => (
-                <option key={id} value={id}>
-                  {label}
-                </option>
-              ))}
-            </Picker>
-            <Picker
-              name="Rhythm"
-              {...infoProps('Rhythm', settingInfo.rhythm)}
-              list={{
-                ...infoProps('Rhythm', settingInfo.rhythm),
-                'aria-label': 'Rhythm',
-                title: 'Hold each chord, or pulse it',
-                value: setup.rhythm,
-                onChange: (event) => onSetupChange({ rhythm: Number(event.target.value) }),
-                'data-testid': 'chords-rhythm',
-              }}
-            >
-              {CHORD_RHYTHMS.map(({ value, label }) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </Picker>
-            <Picker
-              name="Each chord"
-              {...infoProps('Each chord', settingInfo.length)}
-              list={{
-                ...infoProps('Each chord', settingInfo.length),
-                'aria-label': 'Chord length',
-                title: 'How long each chord lasts',
-                value: setup.length,
-                onChange: (event) => onSetupChange({ length: Number(event.target.value) }),
-                className: 'font-mono',
-                'data-testid': 'chords-length',
-              }}
-            >
-              {CHORD_LENGTHS.map(({ value, seconds }) => (
-                <option key={value} value={value}>
-                  {secondsShort(seconds)}
-                </option>
-              ))}
-            </Picker>
-            <Picker
-              name="Octave"
-              {...infoProps('Octave', settingInfo.octave)}
-              list={{
-                ...infoProps('Octave', settingInfo.octave),
-                'aria-label': 'Octave',
-                title: 'The octave the chords are built in',
-                value: setup.octave,
-                onChange: (event) => onSetupChange({ octave: Number(event.target.value) }),
-                className: 'font-mono',
-                'data-testid': 'chords-octave',
-              }}
-            >
-              {CHORD_OCTAVES.map((octave) => (
-                <option key={octave} value={octave}>
-                  {octave}
-                </option>
-              ))}
-            </Picker>
-            <Picker
-              name="Notes"
-              {...infoProps('Notes', settingInfo.colour)}
-              list={{
-                ...infoProps('Notes', settingInfo.colour),
-                'aria-label': 'Colour of all four chords',
-                title: 'How many notes the chords have, and which: all four at once',
-                value: shared ? setup.colours[0] : '',
-                onChange: (event) => onColourChange(null, Number(event.target.value)),
-                'data-testid': 'chords-colour',
-              }}
-            >
-              {!shared && <option value="">Mixed</option>}
-              {colours.map(({ value, label }) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </Picker>
+            <Group name="Feel" {...infoProps('Feel', settingInfo.feel)}>
+              <Picker
+                label="Feel"
+                title={feel?.description ?? 'Feel'}
+                options={CHORD_FEELS.map(({ id, label }) => ({ value: id, label }))}
+                value={setup.feel}
+                onChange={onFeelChange}
+                data-testid="chords-feel"
+                {...infoProps('Feel', settingInfo.feel)}
+              />
+            </Group>
+            <Group name="Rhythm" {...infoProps('Rhythm', settingInfo.rhythm)}>
+              <Picker
+                label="Rhythm"
+                title="Hold each chord, or pulse it"
+                options={CHORD_RHYTHMS}
+                value={setup.rhythm}
+                onChange={(rhythm) => onSetupChange({ rhythm })}
+                data-testid="chords-rhythm"
+                {...infoProps('Rhythm', settingInfo.rhythm)}
+              />
+            </Group>
+            <Group name="Each chord" {...infoProps('Each chord', settingInfo.length)}>
+              <Picker
+                label="Chord length"
+                title="How long each chord lasts"
+                options={CHORD_LENGTHS.map(({ value, seconds }) => ({ value, label: secondsShort(seconds) }))}
+                value={setup.length}
+                onChange={(length) => onSetupChange({ length })}
+                className="font-mono"
+                data-testid="chords-length"
+                {...infoProps('Each chord', settingInfo.length)}
+              />
+            </Group>
+            <Group name="Octave" {...infoProps('Octave', settingInfo.octave)}>
+              <Picker
+                label="Octave"
+                title="The octave the chords are built in"
+                options={CHORD_OCTAVES.map((octave) => ({ value: octave, label: String(octave) }))}
+                value={setup.octave}
+                onChange={(octave) => onSetupChange({ octave })}
+                className="font-mono"
+                data-testid="chords-octave"
+                {...infoProps('Octave', settingInfo.octave)}
+              />
+            </Group>
+            <Group name="Notes" {...infoProps('Notes', settingInfo.colour)}>
+              <Picker
+                label="Colour of all four chords"
+                title="How many notes the chords have, and which: all four at once"
+                options={shared ? colours : [MIXED, ...colours]}
+                value={shared ? setup.colours[0] : MIXED.value}
+                onChange={(colour) => colour !== MIXED.value && onColourChange(null, colour)}
+                data-testid="chords-colour"
+                {...infoProps('Notes', settingInfo.colour)}
+              />
+            </Group>
             {/* The same chord the swaps, the step buttons and Any change. */}
-            <Picker
-              name={`Chord ${target + 1} only`}
-              {...infoProps(`Chord ${target + 1} only`, settingInfo.one)}
-              list={{
-                ...infoProps(`Chord ${target + 1} only`, settingInfo.one),
-                'aria-label': `Colour of chord ${target + 1}`,
-                title: `How many notes chord ${target + 1} has, and which`,
-                value: setup.colours[target],
-                onChange: (event) => onColourChange(target, Number(event.target.value)),
-                'data-testid': `chord-colour-${target}`,
-              }}
-            >
-              {colours.map(({ value, label }) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </Picker>
+            <Group name={`Chord ${target + 1} only`} {...infoProps(`Chord ${target + 1} only`, settingInfo.one)}>
+              <Picker
+                label={`Colour of chord ${target + 1}`}
+                title={`How many notes chord ${target + 1} has, and which`}
+                options={colours}
+                value={setup.colours[target]}
+                onChange={(colour) => onColourChange(target, colour)}
+                data-testid={`chord-colour-${target}`}
+                {...infoProps(`Chord ${target + 1} only`, settingInfo.one)}
+              />
+            </Group>
           </div>
         </div>
       </div>

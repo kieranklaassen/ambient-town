@@ -496,7 +496,34 @@
   cursor: default;
 }
 
-.lm-action {
+.lm-picker {
+  box-sizing: border-box;
+  block-size: 20px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0 20px 0 8px;
+  border: 1px solid var(--lm-edge);
+  border-radius: var(--lm-radius);
+  background-color: var(--lm-raised);
+  color: var(--lm-text);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.lm-picker:focus-visible {
+  outline: 1px solid var(--lm-focus);
+  outline-offset: 1px;
+}
+
+.lm-picker:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.lm-plain-action {
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -514,95 +541,65 @@
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
-  user-select: none;
 }
 
-.lm-action > svg {
+.lm-plain-action > svg {
   flex: none;
 }
 
-.lm-action:hover:not(:disabled) {
-  border-color: var(--lm-accent);
+.lm-plain-action:hover {
+  border-color: var(--lm-text);
 }
 
-.lm-action:focus-visible {
+.lm-plain-action:focus-visible {
   outline: 1px solid var(--lm-focus);
   outline-offset: 1px;
 }
 
-.lm-action:disabled {
+.lm-plain-action:disabled {
   opacity: 0.5;
   cursor: default;
 }
 
-/* A named picker: the name over the list, or beside it where `--lm-picker-flow` is `column`. */
-.lm-picker {
-  display: grid;
-  grid-auto-flow: var(--lm-picker-flow, row);
+.lm-pill {
+  display: inline-flex;
+  flex: none;
   align-items: center;
-  gap: 4px;
-  min-inline-size: 0;
-}
-
-.lm-picker__name {
+  gap: 5px;
+  box-sizing: border-box;
+  block-size: 18px;
+  padding: 0 7px;
+  border: 1px solid var(--lm-border);
+  border-radius: 9px;
   color: var(--lm-dim);
-  font-size: 9.5px;
-  letter-spacing: 0.08em;
-  line-height: 12px;
-  text-transform: uppercase;
+  font-size: 10.5px;
+  line-height: 1;
   white-space: nowrap;
 }
 
-.lm-picker__field {
-  position: relative;
-  display: flex;
-  min-inline-size: 0;
-}
-
-/* The mark at the list's end that says it opens. */
-.lm-picker__field::after {
-  position: absolute;
-  inset-block-start: 8px;
-  inset-inline-end: 7px;
-  border-inline: 3px solid transparent;
-  border-block-start: 4px solid var(--lm-muted);
-  content: '';
-  pointer-events: none;
-}
-
-.lm-picker__list {
-  flex: 1 1 auto;
+.lm-pill > i {
   box-sizing: border-box;
-  block-size: 20px;
-  min-inline-size: 52px;
-  margin: 0;
-  padding: 0 20px 0 6px;
-  border: 1px solid var(--lm-edge);
-  border-radius: var(--lm-radius);
-  background: var(--lm-raised);
-  color: var(--lm-text);
-  font: inherit;
-  font-size: 11px;
-  line-height: 1;
-  appearance: none;
-  cursor: pointer;
+  inline-size: 5px;
+  block-size: 5px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
 }
 
-.lm-picker__list:focus-visible {
-  outline: 1px solid var(--lm-focus);
-  outline-offset: 1px;
+.lm-pill[data-on] {
+  border-color: var(--lm-accent);
+  color: var(--lm-accent);
 }
 
-.lm-picker__list > option {
-  background: var(--lm-panel);
-  color: var(--lm-text);
+.lm-pill[data-on] > i {
+  background: currentColor;
 }
 
 /* --- Layout of a block's body ---------------------------------------------- */
 
 .lm-group {
   display: flex;
-  flex-direction: column;
+  flex-direction: var(--lm-group-flow, column);
+  align-items: var(--lm-group-align, stretch);
   gap: 5px;
   min-inline-size: 0;
 }
