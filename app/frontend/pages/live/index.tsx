@@ -1178,6 +1178,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const failedLoadsRef = useRef(new Set<string>())
   const localSamplesRef = useRef(localSamples)
   localSamplesRef.current = localSamples
+  // The two lists apart: a watched file is a sound of the piece by that folder's own rule, one opened by hand by its name.
+  const localListsRef = useRef({ opened: openedSamples, watched: watchedSounds })
+  localListsRef.current = { opened: openedSamples, watched: watchedSounds }
 
   // The variants the piece's strokes play (stroke-variants.ts), each with where its audio comes from.
   const pieceVariants = useMemo(() => {
@@ -2562,12 +2565,14 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   )
 
   // A piece saved before a pan took one channel as it takes two listens for its sounds
-  // (audio/one-channel.ts). A Local sound is the piece's by its name: a folder opened before the
-  // piece may list another file under its number, and that file says nothing of the piece's sound.
+  // (audio/one-channel.ts). A folder opened by hand before the piece may list another file under
+  // the number of one of its Local sounds, and that file says nothing of the piece's sound.
   const isPieceAudio = useCallback(
     (sampleId: number): boolean => {
       const sound = arrangement.snapshot.sounds.find((entry) => entry.sampleId === sampleId)
-      return !sound?.local || isLocalFileOf({ id: sampleId, name: sound.name }, localSamplesRef.current)
+      if (!sound?.local) return true
+      const { opened, watched } = localListsRef.current
+      return isLocalFileOf({ id: sampleId, name: sound.name }, opened, watched)
     },
     [arrangement],
   )
