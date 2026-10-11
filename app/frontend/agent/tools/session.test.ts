@@ -124,6 +124,7 @@ describe('get_state', () => {
       agentOpen: false,
       browserShown: true,
       barOpen: true,
+      randomizeOpen: true,
       focus: false,
       focusBar: 'hand',
       fullScreen: false,
@@ -565,6 +566,7 @@ describe('set_layout', () => {
       agentOpen: false,
       browserShown: true,
       barOpen: true,
+      randomizeOpen: true,
       focus: false,
       focusBar: 'hand',
       fullScreen: false,
@@ -626,6 +628,16 @@ describe('set_layout', () => {
     for (const args of [{ browserShown: 'yes' }, { barOpen: 1 }]) {
       expect(await refusal(host, 'set_layout', args)).toContain('do not fit set_layout')
     }
+  })
+
+  it('folds Randomize at the head of a sound\'s chain and opens it again, and leaves the bar as it is', async () => {
+    const host = createTestHost()
+    expect(await call(host, 'set_layout', { randomizeOpen: false })).toMatchObject({ randomizeOpen: false, barOpen: true, stripView: 'chain' })
+    expect(host.page.randomizeOpen).toBe(false)
+    // Not named, it stays folded.
+    expect(await call(host, 'set_layout', { stripView: 'mix' })).toMatchObject({ randomizeOpen: false })
+    expect(await call(host, 'set_layout', { randomizeOpen: true })).toMatchObject({ randomizeOpen: true, stripView: 'mix' })
+    expect(await refusal(host, 'set_layout', { randomizeOpen: 'folded' })).toContain('do not fit set_layout')
   })
 
   it('draws the page larger on a touch screen, and refuses where the page cannot be scaled', async () => {

@@ -11205,3 +11205,142 @@ html.al-number-dragging * {
     padding-block: 8px;
   }
 }
+
+/* --- Randomize at the head of a chain takes less room (round four) --- */
+
+/*
+  The block is set now and then and stands in front of the effects, which are
+  worked all the time: at 212 wide a chain scrolled one effect sooner. Where
+  the bar has the rows (`SQUARE_RANDOMIZE_ROWS` in device-strip.tsx) the four
+  knobs stand two by two, with Again and Sounds each on a line under them, in
+  a block about half as wide. Lower than that it keeps its four across.
+*/
+.al-randomize[data-square] {
+  padding-inline: 5px;
+}
+
+.al-randomize[data-square] .al-randomize__knobs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  justify-items: center;
+  gap: 8px 2px;
+}
+
+.al-randomize[data-square] .al-randomize__line {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+/* The word stands over its choice: beside it, "Every pass" had no room to be read whole. */
+.al-randomize[data-square] .al-randomize__sounds {
+  flex: none;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+}
+
+.al-randomize[data-square] .al-randomize__sounds > .lm-dropdown {
+  flex: none;
+}
+
+/* The cell in the block's head that folds it, drawn as the one in the head of Make a new sound. */
+.al-randomize__fold {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  inline-size: 14px;
+  block-size: 16px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--lm-radius);
+  background: none;
+  color: var(--lm-muted);
+  cursor: pointer;
+}
+
+.al-randomize__fold:hover {
+  color: var(--lm-text);
+}
+
+.al-randomize__fold:focus-visible {
+  outline: 1px solid var(--lm-focus);
+  outline-offset: -1px;
+}
+
+/* Under a finger the cell is pressed a little past its edges, where the block has nothing else: left of it and under it, and no further up or right than the head goes. */
+@media (pointer: coarse) {
+  .al-randomize__fold {
+    position: relative;
+  }
+
+  .al-randomize__fold::after {
+    position: absolute;
+    inset: -1px -1px -6px -10px;
+    content: '';
+  }
+}
+
+/* Folded: a spine as wide as its sign, a head like a block's over the name standing upright. All of it is the press that opens it. */
+.al-randomize-spine {
+  flex: none;
+  inline-size: 28px;
+  container: randomize-spine / size;
+}
+
+.al-randomize-spine__open {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: center;
+  min-block-size: 0;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: none;
+  color: var(--lm-muted);
+  cursor: pointer;
+}
+
+.al-randomize-spine__open:hover {
+  color: var(--lm-text);
+}
+
+.al-randomize-spine__open:focus-visible {
+  outline: 1px solid var(--lm-focus);
+  outline-offset: -1px;
+}
+
+.al-randomize-spine__head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  inline-size: 100%;
+  block-size: 20px;
+  border-block-end: 1px solid var(--lm-border);
+  background: linear-gradient(var(--lm-head), var(--lm-panel));
+}
+
+.al-randomize-spine__name {
+  flex: none;
+  /* Upright, the line runs down the spine: this is the room over and under the name. */
+  padding-inline: 7px;
+  color: var(--lm-text);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  writing-mode: vertical-rl;
+}
+
+/* A bar of fewer than five rows has no room for the name under the head: the sign alone is left, which the tooltip and the info view name. */
+@container randomize-spine (max-height: 96px) {
+  .al-randomize-spine__name {
+    display: none;
+  }
+}

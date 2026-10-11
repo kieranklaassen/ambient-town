@@ -65,6 +65,12 @@ export interface RandomizeTools {
   stroke: { name: string; varies: boolean; chance: number } | null
   /** How often the selected stroke sounds, as it is now to be. */
   onChance: (chance: number) => void
+  /**
+   * Whether the block at the head of the chain is open. Folded, it is a spine that names it and opens it again,
+   * and the effects have its room. Left out, the block is open and has no way to fold.
+   */
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
 }
 
 /** What a share of the passes says in the info view. */

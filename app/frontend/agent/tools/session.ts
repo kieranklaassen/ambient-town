@@ -535,6 +535,8 @@ export function describeState(host: AgentHost) {
       infoView: state.infoView,
       browserShown: state.browserShown,
       barOpen: state.barOpen,
+      // Randomize at the head of a painted sound's chain: open, or folded to its spine.
+      randomizeOpen: state.randomizeOpen,
       // The field alone, with the hand under it (get_hand); and whether the page has the whole screen.
       focus: state.focus.on,
       // The bar focus mode has under the field: the hand to draw with, or the perform bar.
@@ -720,6 +722,7 @@ export const sessionTools: AgentTool[] = [
       infoView: boolean('Show the info view in the bottom left corner: it names the control under the pointer and says what it does. The person\'s own setting, kept across visits.'),
       browserShown: boolean('Show the browser: a pane at the left of the field, or on a narrow screen a drawer over it, which starts shut. Put away, the field takes its columns.'),
       barOpen: boolean('Open the bottom bar, or fold it down to one row so the field takes its rows. What plays through it goes on playing.'),
+      randomizeOpen: boolean('Open Randomize, the first block of a painted sound\'s chain in the bottom bar, or fold it to a spine so the effects have its room. Its settings stay as they are. The person\'s own setting, kept across visits and not saved with a piece.'),
       focus: boolean('Focus mode: the field alone, with the hand under it. Off, the panes come back as they were. The person\'s own setting, kept across visits.'),
       focusBar: choice('The bar focus mode has under the field: the hand to draw with (Draw), or the perform bar (Perform). Kept for when the mode is next on.', ['hand', 'perform']),
       fullScreen: boolean('The page on the whole screen (true), or back in its window (false). Refused where the page is inside another page or in a phone\'s browser, and where the browser wants a press of the person\'s own for it.'),
@@ -741,6 +744,7 @@ export const sessionTools: AgentTool[] = [
         infoView?: boolean
         browserShown?: boolean
         barOpen?: boolean
+        randomizeOpen?: boolean
         focus?: boolean
         focusBar?: 'hand' | 'perform'
         fullScreen?: boolean
@@ -783,6 +787,7 @@ export const sessionTools: AgentTool[] = [
       if (args.barOpen !== undefined) host.setBarOpen(args.barOpen)
       // As the Perform cell of the status bar does: a folded bar opens on the deck.
       else if (args.stripView === 'perform') host.setBarOpen(true)
+      if (args.randomizeOpen !== undefined) host.setRandomizeOpen(args.randomizeOpen)
       if (args.focusBar !== undefined) host.setFocusBar(args.focusBar)
       if (args.focus !== undefined && args.focus !== host.state().focus.on) {
         // Leaving a mode the key entered gives the window back: what is read and asked below is the screen after that.

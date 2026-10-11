@@ -1197,6 +1197,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     setBrowserShown,
     barOpen,
     setBarOpen,
+    randomizeOpen,
+    setRandomizeOpen,
     focusMixer,
     setFocusMixer,
     menuOpen,
@@ -1248,7 +1250,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     asked: chainAsked,
     showChain,
     showInput,
-  } = useShownChannel({ setStripView, setBarOpen })
+    showSettings,
+  } = useShownChannel({ setStripView, setBarOpen, setRandomizeOpen })
 
   // The sound the strip's Sound channel edits: the selected stroke's, else the brush's. A sound merged into
   // another's channel has that one's strip and chain, so there it is the sound the channel is named after.
@@ -5374,6 +5377,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     infoView,
     browserShown: layout.browser !== 'hidden',
     barOpen,
+    randomizeOpen,
     focus: { on: focus.on, fullScreen: focus.fullScreen, canFullScreen: focus.canFullScreen, bar: focusBar },
     displaySize: { size: displaySize.size, applies: displaySize.applies, restarts: displaySize.restarts },
     shortcutsOpen,
@@ -5748,6 +5752,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     setInfoView,
     setBrowserShown,
     setBarOpen,
+    setRandomizeOpen,
     setFocusBar: changeFocusBar,
     setFocus: async (on) => {
       setFocusMode(on)
@@ -6345,6 +6350,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     sound: inHandSample ? { name: inHandSample.name, varies: factorySample(inHandSample.id) !== undefined } : null,
     stroke: selected ? { name: selected.name, varies: factorySample(selected.sampleId) !== undefined, chance: selected.chance } : null,
     onChance: (chance) => selected && changeClip({ ...selected, chance: clampChance(chance) }),
+    open: randomizeOpen,
+    onOpenChange: setRandomizeOpen,
   }
 
   // A cell with two places: with the piece's seed in the row over the field and,
@@ -7089,7 +7096,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           onPickBrush={pickBrush}
           onOpenChain={(sample) => {
             if (brushSample?.id !== sample.id) pickBrush(sample)
-            showChain('sound')
+            showSettings()
           }}
           onRowMenu={openSampleMenu}
           onLayAcross={layAcross}
@@ -7226,7 +7233,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           onClipRemove={removeClip}
           onClipCopy={copyClip}
           // The stroke is selected by then, so the Strokes channel is its sound's.
-          onOpenChain={() => showChain('sound')}
+          onOpenChain={showSettings}
           onPaintTakeBack={takeBackPaint}
           onFingerTap={fingerTap}
           onErase={eraseClip}
@@ -7910,7 +7917,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             onOpenChain={() => {
               // As a double-click on the row, whose first click makes it the brush: with a stroke of another sound selected, the chain would be that sound's.
               pickBrush(sampleMenu.sample)
-              showChain('sound')
+              showSettings()
             }}
             onClose={() => setSampleMenu(null)}
           />

@@ -683,6 +683,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     infoView: true,
     browserShown: true,
     barOpen: true,
+    randomizeOpen: true,
     // A window on a desktop: it can have the whole screen, and a test says when the browser refuses.
     focus: { on: false, fullScreen: false, canFullScreen: true, bar: 'hand' },
     displaySize: { size: 100, applies: false },
@@ -1655,6 +1656,9 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     setBarOpen: (open) => {
       page.barOpen = open
+    },
+    setRandomizeOpen: (open) => {
+      page.randomizeOpen = open
     },
     setFocus: (on) => {
       // The mixer brought up in focus mode goes with the mode, and the bar is on what it showed before.

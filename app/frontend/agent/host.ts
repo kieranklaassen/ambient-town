@@ -203,6 +203,8 @@ export interface AgentPageState {
   browserShown: boolean
   /** Whether the bottom bar is open; folded, it is one row. */
   barOpen: boolean
+  /** Whether Randomize, the first block of a painted sound's chain, is open; folded, it is a spine at the head of the chain. */
+  randomizeOpen: boolean
   /**
    * Focus mode: the field alone, with the hand under it. And the whole
    * screen: whether the page has it, and whether it can here at all (not
@@ -882,6 +884,8 @@ export interface AgentHost {
   setInfoView(shown: boolean): void
   setBrowserShown(shown: boolean): void
   setBarOpen(open: boolean): void
+  /** Opens Randomize at the head of a painted sound's chain, or folds it to its spine: what its fold cell and its spine do. */
+  setRandomizeOpen(open: boolean): void
   /**
    * Focus mode on or off: what the Focus cell (status bar, or the tool row on a small screen) and Leave
    * do. Leaving a mode the key entered gives the window back too, and the

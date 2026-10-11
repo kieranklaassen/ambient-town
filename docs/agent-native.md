@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-420 things a person can do: 407 an agent can do too, through 213 tools, and 13 only a person can.
+421 things a person can do: 408 an agent can do too, through 213 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
@@ -535,6 +535,7 @@ message.
 | Show and hide the info view: the box in the bottom left corner that says what the control under the pointer does | Status bar, Info; ? key; the box's own close cell | `set_layout`, `find_tools` | What a control does is the agent's through find_tools, which finds the tool for a thing by the words for it and says what it takes, and through get_guide. |
 | Show the browser and put it away; on a narrow screen it is a drawer over the field | Top bar, Browser; Mod+Alt+B. The last card of the Sound place of the bottom bar, while no sound is in hand, shows it on its Samples list | `set_layout` | The card is browserShown with browserMode "samples". |
 | Fold the bottom bar down to one row, and open it again | Bottom bar, the fold cell of its first row; Mod+Alt+L; its divider dragged to the foot | `set_layout` |  |
+| Fold Randomize at the head of a sound's chain to a spine, and open it again | Bottom bar, a painted sound's chain: the fold cell in the head of Randomize, and its spine. A double-click on a stroke or on a sample opens it | `set_layout` | With randomizeOpen. Folded, the effects have its room; its settings stay as they are and are in the right-click menu of a stroke and of a sample too. |
 | Draw the whole page larger on a touch screen, for a finger | Settings, Look, Size (on a touch screen) | `set_layout` |  |
 | Go full screen, and back to the window | Shift+F; F with the computer keyboard off; Find | `set_layout` | With fullScreen. A browser gives the whole screen only on a press of the person's own: where it refuses, the answer says so and the person presses Shift+F. |
 | Enter focus mode, the field alone with a hand of five sounds under it, and leave it | Shift+F twice; the Focus cell in the status bar (the tool row on a small screen); Find; in focus mode, Leave or Esc. A phone and an iPad start in it | `set_layout` | With focus. The panes come back as they were. |
