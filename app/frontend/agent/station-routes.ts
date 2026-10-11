@@ -228,7 +228,7 @@ const MIX = {
   load_instrument: refuse('chain'),
   rename_instrument: refuse('chain'),
   delete_instrument: refuse('chain'),
-  // An edit is the instrument's, in the library of the station that plays.
+  // An edit is the piece's while it plays the instrument, and else the instrument's, in the library of the station that plays.
   edit_instrument_sounds: refuse('chain'),
   // Auditions: heard on the main station, on the instrument or the sound it has.
   audition_instrument_preset: MAIN,

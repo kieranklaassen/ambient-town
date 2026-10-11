@@ -174,7 +174,9 @@ export const BEATS_META = 'beats'
  * synth track is the Zone Sampler; missing, or with another instrument there,
  * the piece plays no made instrument. The instrument itself is in the
  * person's library and not here: a piece that names one this browser does not
- * have opens all the same, and says so.
+ * have opens all the same, and says so. With `edits`, the entry also holds
+ * the piece's own edits of the instrument's sounds, by sound name, which it
+ * plays in place of the ones the library's instrument has.
  */
 export const INSTRUMENT_META = 'instrument'
 
@@ -443,6 +445,17 @@ export function instrumentOf(score: Score): ScoreDevice | null {
 export function madeInstrumentOf(score: Score): MadeInstrumentRef | null {
   if (instrumentOf(score)?.deviceId !== ZONE_INSTRUMENT) return null
   return madeInstrumentRefFrom(score.meta?.[INSTRUMENT_META])
+}
+
+/**
+ * What a piece says of its instrument as the entry it is kept in
+ * (`INSTRUMENT_META`): `edits` only where the piece keeps its own, so a piece
+ * that keeps none is saved as one always was.
+ */
+export function madeInstrumentEntry(instrument: MadeInstrumentRef): JsonObject {
+  const entry: JsonObject = { id: instrument.id, name: instrument.name }
+  if (instrument.edits !== undefined) entry.edits = instrument.edits.map((edit) => ({ ...edit }))
+  return entry
 }
 
 /**

@@ -11,7 +11,7 @@ import type { PlayedAgain } from '@/audio/instrument-zones'
 import type { PullMoment } from '@/pages/live/use-pull-instrument'
 import type { LastNote, MadeOutcome, SampledKey } from '@/pages/live/use-sample-instrument'
 import type { InstrumentFormat } from '@/audio/instrument-files'
-import type { SoundEditSec, SoundsOutcome } from '@/pages/live/use-instrument-editor'
+import type { EditScope, SaveOutcome, Seen, SoundEditSec, SoundsOutcome } from '@/pages/live/use-instrument-editor'
 import type { ExportOutcome, ImportOutcome } from '@/pages/live/use-instrument-files'
 import type { WalkPart } from '@/audio/walk-catch'
 import type { WalkKept, WalkOutcome, WalkPhase, WalkTakeOutcome } from '@/pages/live/use-walk'
@@ -1014,15 +1014,28 @@ export interface AgentHost {
   deleteMadeInstrument(id: string): string | null
   /** Plays a made instrument's sampled keys beside the piece without loading it: the play cell on its row. Answers why it could not be heard, or null. */
   previewMadeInstrument(id: string): Promise<string | null>
-  /** A made instrument's sounds as they are edited now, with the rate of the recording that holds them. */
-  instrumentSounds(id: string): Promise<SoundsOutcome>
+  /**
+   * A made instrument's sounds as they are edited now, with the rate of the recording that holds them: as
+   * the open piece plays them where it plays the instrument, else as the library has them. `where` asks for
+   * one of the two.
+   */
+  instrumentSounds(id: string, where?: EditScope): Promise<SoundsOutcome>
   /**
    * Edit sounds: where a sound of a made instrument starts and stops, its fades and its level, in seconds
    * from the start of the sound as it was made. `sound` null is every sound; `change` null puts back as made.
+   * The edit stays in the open piece where it plays the instrument (in the agent's name, one undo step), and
+   * goes to the library's instrument otherwise; `where` asks for one of the two.
    */
-  editInstrumentSounds(id: string, sound: string | null, change: SoundEditSec | null): Promise<SoundsOutcome>
+  editInstrumentSounds(id: string, sound: string | null, change: SoundEditSec | null, where?: EditScope): Promise<SoundsOutcome>
   /** Plays one sound of a made instrument as it is edited now, beside the piece. Answers why it could not be heard, or null. */
-  hearInstrumentSound(id: string, sound: string): Promise<string | null>
+  hearInstrumentSound(id: string, sound: string, where?: EditScope): Promise<string | null>
+  /**
+   * Saves the open piece's own edits of an instrument's sounds: to the instrument in the library, or as a
+   * new instrument of the library under `name`, which the piece then plays.
+   */
+  saveInstrumentSounds(id: string, to: 'instrument' | 'new', name?: string): SaveOutcome
+  /** Lets go of the open piece's own edits of an instrument's sounds: it plays it as the library has it again. */
+  revertInstrumentSounds(id: string): Seen
   loadPreset(preset: PresetPatch): Promise<void>
   /** False when the load did not start: the page loads one chain at a time, and another is still loading. */
   loadChain(chain: ChainPatch, channel: DeviceChannel, sound: ActiveSound | null): Promise<boolean>

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { DeviceRegistry, parseScore, serializeScore, type Score } from '@kieranklaassen/live-mix'
 
 import { INSTRUMENT_META, createArrangementScore, instrumentOf, madeInstrumentOf, repairOps } from '@/audio/arrangement-score'
-import { ZONE_INSTRUMENT, type MadeInstrument } from '@/audio/made-instruments'
+import { ZONE_INSTRUMENT, playedInstrument, type MadeInstrument, type SoundEdits } from '@/audio/made-instruments'
 import { takeSampleId } from '@/audio/takes'
 import { standInForUnknown } from '@/audio/unknown-devices'
 import before from '@/test/fixtures/session-before-instruments.json'
@@ -41,19 +41,25 @@ const FELT: MadeInstrument = {
 
 const FELT_TAKE: SavedTake = { sampleId: FELT.take, uid: '1c9f6d1e-52c4-4d5e-9a57-1f0c2e3d4a5b', name: 'Felt', durationSec: 2, channelCount: 1, sampleRate: 48000, createdAt: 1790000000000 }
 
-/** A piece whose keys play a made instrument, as the browser keeps it. */
-function pieceWith(instrument: Pick<MadeInstrument, 'id' | 'name'>): string {
+/** An arrangement whose keys play a made instrument. */
+function arrangementWith(instrument: Pick<MadeInstrument, 'id' | 'name'>): Arrangement {
   const arrangement = new Arrangement()
   const playing = instrumentOf(arrangement.score)!
   arrangement.document.apply({
     type: 'batch',
     label: 'Play',
     ops: [
-      { type: 'device.replace', id: playing.id, device: { id: 'zone-sampler-1', deviceId: ZONE_INSTRUMENT, params: {}, bypass: false } },
+      { type: 'device.replace', id: playing.id, device: { id: 'zone-sampler-1', deviceId: ZONE_INSTRUMENT, params: { attack: 0.2 }, bypass: false } },
       { type: 'score.setMeta', patch: { [INSTRUMENT_META]: { id: instrument.id, name: instrument.name } } },
     ],
   })
-  return arrangement.serialize()
+  arrangement.document.endGesture()
+  return arrangement
+}
+
+/** A piece whose keys play a made instrument, as the browser keeps it. */
+function pieceWith(instrument: Pick<MadeInstrument, 'id' | 'name'>): string {
+  return arrangementWith(instrument).serialize()
 }
 
 describe('a session saved before there were made instruments', () => {
@@ -197,6 +203,91 @@ describe('a session saved with a made instrument', () => {
     const opened = unpackSession({ score: whole.score, made: [{ ...FELT, zones: 'none' }, { kind: 'instrument' }, 7, null] }, fresh)
     expect(fresh.snapshot.instruments).toEqual([])
     expect(madeInstrumentOf(opened)).toEqual({ id: FELT.id, name: 'Felt' })
+  })
+})
+
+describe('a piece that keeps its own edits of its instrument\'s sounds', () => {
+  const OWN: SoundEdits = [{ sound: 'C3', start: 4800, fadeOut: 2400 }]
+
+  it('writes them beside the instrument\'s name as one undo step, and is as it was once that is undone', () => {
+    const arrangement = arrangementWith(FELT)
+    const before = arrangement.serialize()
+    const device = instrumentOf(arrangement.score)
+    expect(arrangement.snapshot.instrument).toEqual({ id: FELT.id, name: 'Felt' })
+    expect(arrangement.nameMadeInstrument({ id: FELT.id, name: 'Felt', edits: OWN }, 'Edit “C3” of Felt')).toBe(true)
+    expect(arrangement.snapshot.instrument).toEqual({ id: FELT.id, name: 'Felt', edits: OWN })
+    expect(arrangement.score.meta?.[INSTRUMENT_META]).toEqual({ id: FELT.id, name: 'Felt', edits: OWN })
+    // The Zone Sampler and its knobs are the same: only the piece's word of its sounds changed.
+    expect(instrumentOf(arrangement.score)).toEqual(device)
+    // A second edit is a second step.
+    arrangement.nameMadeInstrument({ id: FELT.id, name: 'Felt', edits: [] }, 'Reset the sounds of Felt')
+    expect(arrangement.snapshot.instrument).toEqual({ id: FELT.id, name: 'Felt', edits: [] })
+    arrangement.undo()
+    expect(arrangement.snapshot.instrument?.edits).toEqual(OWN)
+    arrangement.undo()
+    expect(arrangement.snapshot.instrument).toEqual({ id: FELT.id, name: 'Felt' })
+    // With none of its own it is the piece it always was, byte for byte.
+    expect(arrangement.serialize()).toBe(before)
+  })
+
+  it('says nothing of an instrument where the piece plays none', () => {
+    const arrangement = new Arrangement()
+    const before = arrangement.serialize()
+    expect(arrangement.nameMadeInstrument({ id: FELT.id, name: 'Felt', edits: OWN }, 'Edit')).toBe(false)
+    expect(arrangement.serialize()).toBe(before)
+    expect(arrangement.snapshot.canUndo).toBe(false)
+  })
+
+  it('is saved with them, beside the library\'s recipe, which is the library\'s still', () => {
+    const made = new MadeLibrary(storage())
+    made.saveInstrument(FELT)
+    const arrangement = arrangementWith(FELT)
+    arrangement.nameMadeInstrument({ id: FELT.id, name: 'Felt', edits: OWN }, 'Edit')
+    const packed = JSON.parse(JSON.stringify(packSession(arrangement.serialize(), made, [FELT_TAKE]))) as ReturnType<typeof packSession>
+    expect((packed.score as { meta: Record<string, unknown> }).meta[INSTRUMENT_META]).toEqual({ id: FELT.id, name: 'Felt', edits: OWN })
+    expect(packed.made).toEqual([FELT])
+    expect(made.snapshot.instruments).toEqual([FELT])
+  })
+
+  it('plays them in a browser that has never seen the instrument, which gets the library\'s as it was saved', () => {
+    const made = new MadeLibrary(storage())
+    const library: MadeInstrument = { ...FELT, sounds: [{ ...FELT.sounds[0]!, edit: { fadeIn: 480 } }, FELT.sounds[1]!], editedAt: 1790000001000 }
+    made.saveInstrument(library)
+    const arrangement = arrangementWith(FELT)
+    arrangement.nameMadeInstrument({ id: FELT.id, name: 'Felt', edits: OWN }, 'Edit')
+    const packed = JSON.parse(JSON.stringify(packSession(arrangement.serialize(), made, [FELT_TAKE]))) as ReturnType<typeof packSession>
+    const fresh = new MadeLibrary(storage())
+    const opened = unpackSession(packed, fresh, new Map([[FELT.take, takeSampleId(11)]]))
+    // The library there has the instrument as the library here has it, not as this piece plays it.
+    expect(fresh.snapshot.instruments).toEqual([{ ...library, take: takeSampleId(11) }])
+    const named = madeInstrumentOf(opened)!
+    expect(named).toEqual({ id: FELT.id, name: 'Felt', edits: OWN })
+    expect(playedInstrument(fresh.instrument(FELT.id)!, named).sounds.map((sound) => sound.edit)).toEqual([undefined, { start: 4800, fadeOut: 2400 }])
+  })
+
+  it('plays them over an instrument that is already here, which it leaves as it is', () => {
+    const made = new MadeLibrary(storage())
+    made.saveInstrument(FELT)
+    const arrangement = arrangementWith(FELT)
+    arrangement.nameMadeInstrument({ id: FELT.id, name: 'Felt', edits: OWN }, 'Edit')
+    const packed = JSON.parse(JSON.stringify(packSession(arrangement.serialize(), made, [FELT_TAKE]))) as ReturnType<typeof packSession>
+    const elsewhere = new MadeLibrary(storage())
+    const here: MadeInstrument = { ...FELT, take: takeSampleId(30), sounds: [{ ...FELT.sounds[0]!, edit: { gainDb: -6 } }, FELT.sounds[1]!], editedAt: 1790000001000 }
+    elsewhere.saveInstrument(here)
+    const opened = unpackSession(packed, elsewhere, new Map([[FELT.take, takeSampleId(31)]]))
+    expect(elsewhere.snapshot.instruments).toEqual([here])
+    expect(playedInstrument(here, madeInstrumentOf(opened)!).sounds.map((sound) => sound.edit)).toEqual([undefined, { start: 4800, fadeOut: 2400 }])
+  })
+
+  it('reads edits it cannot make sense of as none kept, and opens', () => {
+    const score = JSON.parse(pieceWith(FELT)) as Score & { meta: Record<string, unknown> }
+    score.meta[INSTRUMENT_META] = { id: FELT.id, name: 'Felt', edits: 'all of them' }
+    expect(madeInstrumentOf(parseScore(JSON.stringify(score)))).toEqual({ id: FELT.id, name: 'Felt' })
+    score.meta[INSTRUMENT_META] = { id: FELT.id, name: 'Felt', edits: [{ sound: 'C3', start: -5, end: 'never' }, 7] }
+    const named = madeInstrumentOf(parseScore(JSON.stringify(score)))!
+    expect(named.edits).toEqual([{ sound: 'C3', start: -5 }])
+    // A figure out of range is held where it is played: the sound is whole.
+    expect(playedInstrument(FELT, named).sounds.map((sound) => sound.edit)).toEqual([undefined, undefined])
   })
 })
 
