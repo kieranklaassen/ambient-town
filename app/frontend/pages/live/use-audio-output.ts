@@ -11,6 +11,7 @@ import {
   type OutputDevice,
   type OutputOptions,
 } from '@/audio/audio-output'
+import { closeMicrophone, openMicrophone } from '@/audio/audio-session'
 import type { LiveEngine } from '@/audio/live-engine'
 import { readOutputSettings, storeOutputSettings, type OutputSettings } from './audio-output-settings'
 import { microphoneRefusal } from './live-input-settings'
@@ -52,8 +53,7 @@ export const BROWSER_OUTPUT: OutputEnvironment = {
   askForNames: async () => {
     const media = mediaDevices()
     if (!media?.getUserMedia) throw new Error('No audio input in this browser.')
-    const stream = await media.getUserMedia({ audio: true })
-    for (const track of stream.getTracks()) track.stop()
+    closeMicrophone(await openMicrophone({ audio: true }, media))
   },
   sampleRateOf: (sinkId) => deviceSampleRate(sinkId),
   restart: () => window.location.reload(),
