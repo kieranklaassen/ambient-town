@@ -5,6 +5,7 @@ import {
   DEFAULT_SCALE_LOCK,
   NoteRouter,
   SCALES,
+  TUNED_NOTE_BASE,
   inScale,
   scaleLockFrom,
   snapToScale,
@@ -248,6 +249,28 @@ describe('NoteRouter', () => {
     router.press('keys', 52, null)
     router.stop(52)
     expect(events).toHaveLength(5)
+  })
+
+  it('plays a note between two keys at its own pitch, under a name no key has', () => {
+    const heard: string[] = []
+    const router = new NoteRouter({
+      noteOn: (noteId, frequency) => heard.push(`on ${noteId} ${frequency.toFixed(1)}`),
+      noteOff: (noteId) => heard.push(`off ${noteId}`),
+    })
+    // A quarter tone over the A of 440: beside the key itself, each on a voice of its own.
+    router.press('keys', 69, null)
+    router.start(TUNED_NOTE_BASE, 1, 69.5)
+    expect(heard).toEqual(['on 69 440.0', `on ${TUNED_NOTE_BASE} ${(440 * 2 ** (0.5 / 12)).toFixed(1)}`])
+    // A new instrument is given it where it was.
+    router.handOver()
+    router.stop(TUNED_NOTE_BASE)
+    expect(heard.at(-1)).toBe(`off ${TUNED_NOTE_BASE}`)
+    // The name is free again, for another pitch.
+    router.start(TUNED_NOTE_BASE, 1, 61.25)
+    expect(heard.at(-1)).toBe(`on ${TUNED_NOTE_BASE} ${(440 * 2 ** ((61.25 - 69) / 12)).toFixed(1)}`)
+    // With no pitch given a note is its own, as it always was.
+    router.start(64, 1)
+    expect(heard.at(-1)).toBe(`on 64 ${(440 * 2 ** ((64 - 69) / 12)).toFixed(1)}`)
   })
 
   it('hands the app\'s own notes to a new instrument, once each, at their share of its level', () => {

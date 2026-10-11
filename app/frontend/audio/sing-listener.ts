@@ -5,7 +5,12 @@
 // everything it says is placed on that clock.
 //
 //   chunks ──→ Voice: every other sample ──→ pitch per window ──→ notes on/off
+//          │                            └──→ how loud, and which vowel
 //          └─→ Hits:  the last second and a half ──→ hits, each said once
+//
+// Beside its notes a voice has a loudness and a vowel (`sing-expression.ts`,
+// `vowel.ts`): read from the same windows, they are how loud a note plays and
+// what a knob can be moved by.
 //
 // What it has heard lately is kept for drawing (`track`, `notes`, `hits`):
 // plain arrays read by whoever draws them, a frame at a time, with no React
@@ -16,8 +21,10 @@
 // Boundary rule (plan KTD-8 / R16): no Inertia, pages, or server state here.
 
 import { createPitchDetector, hzToMidi, type PitchDetector } from './pitch'
+import { LoudnessFollower, VowelFollower } from './sing-expression'
 import { findHits, type HitBand } from './sing-hits'
-import { NoteSettler } from './sing-notes'
+import { NoteSettler, SING_FEEL, type SingFeel } from './sing-notes'
+import { VOWEL_MAX_PITCH_HZ, createFormantReader, type FormantReader, type Formants } from './vowel'
 
 export type SingMode = 'voice' | 'hits'
 
@@ -34,11 +41,12 @@ export const SING_GATE_RMS = 0.005
 export const SING_MIN_CLARITY = 0.8
 /**
  * How long the pitch has to stay put before it is a note, and how long no
- * pitch ends one, in seconds: counted in windows at whatever rate the device
- * runs at, so a device at 16, 44.1, 48 or 96 kHz waits the same.
+ * pitch ends one, in seconds, with the feel left as it comes: counted in
+ * windows at whatever rate the device runs at, so a device at 16, 44.1, 48
+ * or 96 kHz waits the same. Each feel has its own (`SING_FEEL`).
  */
-export const SING_SETTLE_SEC = 0.058
-export const SING_RELEASE_SEC = 0.058
+export const SING_SETTLE_SEC = SING_FEEL.even.settleSec
+export const SING_RELEASE_SEC = SING_FEEL.even.releaseSec
 /** How much of the input the hits are looked for in, and how often, in seconds. */
 export const HITS_WINDOW_SEC = 1.5
 export const HITS_EVERY_SEC = 0.045
@@ -62,6 +70,8 @@ export interface SungNote {
   pitch: number
   /** Where the voice was. */
   sung: number
+  /** How loud the voice was as the note was found, 0 (as soft as it gets) to 1 (as loud as it has been). */
+  loud: number
   fromFrame: number
   /** One past its last frame; null while it sounds. */
   toFrame: number | null
@@ -83,6 +93,21 @@ export interface SingListenerOptions {
   onHit?: (hit: HeardHit) => void
   /** The frame the audio clock is at now, for measuring how late a note is known; left out, nothing is measured. */
   nowFrame?: () => number
+  /**
+   * The two vowels the voice is placed between: read each time, so a change
+   * holds from the next window. Left out, the vowel is read and not placed.
+   */
+  vowelEnds?: () => readonly [Formants, Formants]
+  /** Each window of a voice: how loud it is and where its vowel stands, as they are now. */
+  onExpression?: (now: SingExpression) => void
+}
+
+/** What a voice does besides its notes, as it stands. */
+export interface SingExpression {
+  /** 0 with no voice, to 1 for as loud as it has been lately. */
+  loudness: number
+  /** Where the mouth stands between the two vowels, 0 to 1; null before a vowel was heard. It holds through a breath. */
+  vowel: number | null
 }
 
 /** How many of the last notes the lag is the median of. */
@@ -103,6 +128,10 @@ export class SingListener {
   private carried = 0
   private windows = 0
   private settler: NoteSettler
+  private feelValue: SingFeel = 'even'
+  private readonly formants: FormantReader
+  private readonly loud: LoudnessFollower
+  private readonly vowels: VowelFollower
   private sounding: SungNote | null = null
   private nextId = 1
   private readonly lags: number[] = []
@@ -115,11 +144,18 @@ export class SingListener {
   private endFrame = 0
   /** The loudest sample of the last chunk, for a meter. */
   level = 0
+  /** How loud the voice is and where its vowel stands, as of the last window. */
+  readonly expression: { loudness: number; vowel: number | null } = { loudness: 0, vowel: null }
 
   constructor(options: SingListenerOptions) {
     this.options = options
     this.step = Math.max(1, Math.round(options.sampleRate / SING_PITCH_RATE))
-    this.detector = createPitchDetector(SING_WINDOW_FRAMES, options.sampleRate / this.step)
+    const rate = options.sampleRate / this.step
+    this.detector = createPitchDetector(SING_WINDOW_FRAMES, rate)
+    this.formants = createFormantReader(SING_WINDOW_FRAMES, rate)
+    const hopSec = SING_HOP_FRAMES / rate
+    this.loud = new LoudnessFollower(hopSec, SING_GATE_RMS)
+    this.vowels = new VowelFollower(hopSec)
     this.window = new Float32Array(SING_WINDOW_FRAMES)
     this.recent = new Float32Array(Math.round(HITS_WINDOW_SEC * options.sampleRate))
     this.settler = this.newSettler()
@@ -134,6 +170,26 @@ export class SingListener {
     if (mode === this.modeValue) return
     this.silence()
     this.modeValue = mode
+  }
+
+  get feel(): SingFeel {
+    return this.feelValue
+  }
+
+  /** How readily a turn of the voice is a new note: what sounds ends, and the next note is found the new way. */
+  setFeel(feel: SingFeel): void {
+    if (feel === this.feelValue) return
+    this.feelValue = feel
+    for (const event of this.settler.end(this.windows)) if (event.type === 'off') this.noteOff(this.endFrame)
+    this.settler = this.newSettler()
+  }
+
+  /**
+   * The sound of the mouth now, as its two lowest formants: the middle of
+   * the last few windows of a sung vowel. Null while none is sung.
+   */
+  get vowelNow(): Formants | null {
+    return this.vowels.formants
   }
 
   /** How long one pitch window's step is, in frames of the audio clock. */
@@ -162,6 +218,13 @@ export class SingListener {
     this.recentFilled = 0
     this.sinceLook = 0
     this.level = 0
+    this.loud.silence()
+    this.vowels.breath()
+    // The loudness falls to nothing; the vowel holds where it was, as a hand left on a wheel.
+    if (this.expression.loudness !== 0) {
+      this.expression.loudness = 0
+      this.options.onExpression?.(this.expression)
+    }
   }
 
   /** Forgets what was heard, as well. */
@@ -171,6 +234,8 @@ export class SingListener {
     this.notes.length = 0
     this.hits.length = 0
     this.lags.length = 0
+    this.vowels.silence()
+    this.expression.vowel = null
   }
 
   /** The next chunk of the input: its first channel is listened to. */
@@ -192,10 +257,14 @@ export class SingListener {
 
   private newSettler(): NoteSettler {
     const windows = (sec: number) => Math.max(2, Math.round((sec * this.options.sampleRate) / this.hopFrames))
+    const feel = SING_FEEL[this.feelValue]
     return new NoteSettler({
       snap: (midi) => this.options.snap(midi),
-      settleWindows: windows(SING_SETTLE_SEC),
-      releaseWindows: windows(SING_RELEASE_SEC),
+      settleWindows: windows(feel.settleSec),
+      releaseWindows: windows(feel.releaseSec),
+      holdSemitones: feel.holdSemitones,
+      driftSemitones: feel.driftSemitones,
+      spreadSemitones: feel.spreadSemitones,
     })
   }
 
@@ -223,10 +292,13 @@ export class SingListener {
     const { window } = this
     let squares = 0
     for (const sample of window) squares += sample * sample
-    const loud = Math.sqrt(squares / window.length) >= SING_GATE_RMS
+    const rms = Math.sqrt(squares / window.length)
+    const loud = rms >= SING_GATE_RMS
     const pitch = loud ? this.detector.detect(window) : null
-    const midi = pitch && pitch.clarity >= SING_MIN_CLARITY ? hzToMidi(pitch.hz) : null
+    const voiced = pitch !== null && pitch.clarity >= SING_MIN_CLARITY
+    const midi = voiced ? hzToMidi(pitch.hz) : null
     this.track.push({ frame: middleFrame, midi: midi ?? Number.NaN })
+    this.express(rms, voiced ? pitch.hz : null)
     const index = this.windows
     this.windows += 1
     // A window back from this one began where its own middle was.
@@ -240,6 +312,7 @@ export class SingListener {
         id: this.nextId++,
         pitch: event.pitch,
         sung: event.sung,
+        loud: this.loud.value,
         fromFrame: frameOf(event.window),
         toFrame: null,
       }
@@ -252,6 +325,30 @@ export class SingListener {
       }
       this.options.onNoteOn(note)
     }
+  }
+
+  /**
+   * How loud this window is and which vowel it holds. A vowel is read from a
+   * sung window alone, and not above where the harmonics stand too far apart
+   * to show the mouth (a whistle, a very high note): there it holds.
+   */
+  private express(rms: number, pitchHz: number | null): void {
+    const { expression, vowels } = this
+    const loudness = this.loud.push(rms)
+    let vowel = expression.vowel
+    if (pitchHz !== null && pitchHz <= VOWEL_MAX_PITCH_HZ) {
+      const read = this.formants.read(this.window, pitchHz)
+      if (read) vowels.push(read)
+      const ends = this.options.vowelEnds?.()
+      if (ends) vowel = vowels.between(ends[0], ends[1])
+    } else if (pitchHz === null && loudness === 0) {
+      // A breath: the next vowel is read afresh.
+      vowels.breath()
+    }
+    if (loudness === expression.loudness && vowel === expression.vowel) return
+    expression.loudness = loudness
+    expression.vowel = vowel
+    this.options.onExpression?.(expression)
   }
 
   private noteOff(frame: number): void {
