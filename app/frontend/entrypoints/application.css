@@ -9868,3 +9868,30 @@ html.al-number-dragging * {
   padding: 6px 10px;
   border-block-start: 1px solid var(--lm-border);
 }
+
+/* ---- The Mix: the strip of the sound in hand stands out ---- */
+
+/*
+  Every strip has a band of its sound's colour, so a head filled with the accent
+  was one colour among many. The strip in hand has a frame two lines thick and
+  a wash of the accent down its whole length, and comes a little forward.
+*/
+.al-mix .al-strip--selected:not(.al-strip--drop) {
+  position: relative;
+  z-index: 1;
+  box-shadow:
+    0 0 0 1px var(--lm-accent),
+    0 2px 6px var(--lm-shade);
+}
+
+.al-mix .al-strip--selected:not(.al-strip--drop)::after {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--lm-accent) 11%, transparent);
+  content: '';
+  pointer-events: none;
+}
+
+.al-mix .al-strip--selected > .al-strip__name {
+  font-weight: 600;
+}
