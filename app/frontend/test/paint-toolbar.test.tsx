@@ -180,6 +180,58 @@ describe('PaintToolbar in a narrow shell', () => {
     expect(bar.querySelector('.al-wrapbar__break')).toBeNull()
     expect(screen.getByTestId('paint-toolbar').children).toHaveLength(1)
   })
+
+  it('turns onto its second row at one place for each thing in hand, and on a small screen nowhere', () => {
+    // The piece: after Vibe, so Depth starts the second row.
+    toolbar()
+    const turn = () => screen.getByTestId('tool-bar').querySelectorAll('.al-toolbar__turn')
+    expect(turn()).toHaveLength(1)
+    expect(turn()[0].previousElementSibling).toBe(screen.getByTestId('vibe-field'))
+    expect(turn()[0].nextElementSibling?.contains(screen.getByTestId('depth-field'))).toBe(true)
+    expect(turn()[0].getAttribute('aria-hidden')).toBe('true')
+    cleanup()
+
+    // The brush: after its sizes, so Vary starts the second row.
+    toolbar({ tool: 'paint', vary: { amounts: { chords: 0, speed: 0, pattern: 0, touch: 0 }, onChange: vi.fn() } })
+    expect(turn()).toHaveLength(1)
+    expect(turn()[0].previousElementSibling?.contains(screen.getByTestId('brush-size-4'))).toBe(true)
+    expect(turn()[0].nextElementSibling).toBe(screen.getByTestId('vary-field'))
+    cleanup()
+
+    // A picked stroke: after how often it sounds, so what is done to it starts the second row.
+    toolbar({ selected: stroke() })
+    expect(turn()).toHaveLength(1)
+    expect(turn()[0].parentElement).toBe(screen.getByTestId('selection-actions'))
+    expect(turn()[0].previousElementSibling?.contains(screen.getByTestId('stroke-chance'))).toBe(true)
+    expect(turn()[0].nextElementSibling?.textContent).toBe('Mute')
+    // Its cells are laid out by the row itself, or the row could not turn between two of them.
+    expect(screen.getByTestId('selection-actions').classList.contains('al-toolbar__stroke')).toBe(true)
+    cleanup()
+
+    toolbar({ compact: true, selected: stroke() })
+    fireEvent.click(screen.getByTestId('piece-toggle'))
+    expect(document.body.querySelectorAll('.al-toolbar__turn')).toHaveLength(0)
+    expect(screen.getByTestId('selection-actions').classList.contains('al-toolbar__stroke')).toBe(false)
+  })
+
+  it('is as tall as its width says and never as what is in hand says', () => {
+    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../entrypoints/application.css'), 'utf8')
+    const section = css.slice(css.indexOf('/* --- The piece row keeps its names, and a selected stroke moves nothing'))
+    // One row unless the width says otherwise: nothing goes onto a next row, and the turn is not there.
+    const row = section.match(/\n\.al-toolbar\[data-in-hand\] \{([^}]*)\}/)?.[1] ?? ''
+    for (const line of ['flex-wrap: var(--al-row-wrap, nowrap);', 'min-block-size: var(--al-row-tall, 20px);']) {
+      expect(row, line).toContain(line)
+    }
+    expect(section).toMatch(/\.al-toolbar \.al-toolbar__turn \{\s*display: var\(--al-row-turn, none\);/)
+    // Two rows under 1200 px, by the width of the row alone: no rule of the section asks what is in hand.
+    const two = section.match(/@container toolroom \(width < 1200px\) \{\s*\.al-toolbar\[data-in-hand\] \{([^}]*)\}/)?.[1] ?? ''
+    for (const line of ['--al-row-wrap: wrap;', '--al-row-tall: 40px;', '--al-row-turn: block;']) {
+      expect(two, line).toContain(line)
+    }
+    expect(section).not.toMatch(/data-in-hand=/)
+    // And no name of the piece's groups is given up anywhere in the file.
+    expect(css).not.toMatch(/\.al-toolbar\[data-in-hand\][^{]*\.lm-bar-group__name[^{]*\{\s*display: none/)
+  })
 })
 
 describe('PaintToolbar, the tool cells', () => {
@@ -455,6 +507,35 @@ describe('PaintToolbar selection', () => {
     expect(screen.getByTestId('stroke-name').textContent).toBe('Organ drone C')
     expect(row.contains(screen.getByTestId('selection-actions'))).toBe(true)
     expect(screen.queryByTestId('depth-field')).toBeNull()
+  })
+
+  it('says how many strokes are selected with the one the row is about, in the cell of its name', () => {
+    toolbar({ selected: stroke({ name: 'Organ drone C' }), selectedCount: 4 })
+    const name = screen.getByTestId('stroke-name')
+    const count = screen.getByTestId('stroke-count')
+    expect(name.contains(count)).toBe(true)
+    // "+3" to the eye, "and 3 more" read out.
+    expect(count.textContent).toBe('+3 and 3 more')
+    expect(count.children[0].getAttribute('aria-hidden')).toBe('true')
+    expect(count.children[1].className).toBe('sr-only')
+    // The count is whole and the name gives way to it.
+    expect(count.classList.contains('shrink-0')).toBe(true)
+    expect(name.textContent).toBe('Organ drone C+3 and 3 more')
+    expect(name.title).toBe('Organ drone C, picked last, and 3 more: 4 strokes are selected')
+    expect(infoOf('stroke-name')?.text).toMatch(/^4 strokes are selected/)
+    expect(infoOf('stroke-name')?.text).toContain('Mute, Reverse and Delete work on all of them')
+    expect(infoOf('stroke-count')).toEqual(infoOf('stroke-name'))
+    expect(undescribedControls(document.body)).toEqual([])
+    cleanup()
+
+    // One stroke alone has no count, on a small screen as on a wide one.
+    toolbar({ selected: stroke({ name: 'Organ drone C' }), selectedCount: 1 })
+    expect(screen.queryByTestId('stroke-count')).toBeNull()
+    expect(screen.getByTestId('stroke-name').title).toBe('Organ drone C')
+    cleanup()
+    toolbar({ compact: true, selected: stroke(), selectedCount: 2 })
+    expect(screen.getByTestId('stroke-bar').contains(screen.getByTestId('stroke-count'))).toBe(true)
+    expect(screen.getByTestId('stroke-count').textContent).toBe('+1 and 1 more')
   })
 
   it('keeps the picked stroke on a row of its own on a small screen', () => {

@@ -7018,6 +7018,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
               brushRows={brushRows}
               onBrushRowsChange={changeBrushRows}
               selected={selected}
+              selectedCount={chosen.length}
               onMuteSelected={muteSelected}
               onReverseSelected={reverseSelected}
               onDuplicateSelected={duplicateSelected}

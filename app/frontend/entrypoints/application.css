@@ -10196,7 +10196,7 @@ html.al-number-dragging * {
   }
 }
 
-/* The Pencil cell is 52 px more in every row, and an agent's proposals up to 280: with them the one row starts that much later. */
+/* The Pencil cell is 52 px more in every row, and an agent's proposals are given 280: with them the one row starts that much later. */
 @container toolroom (width < 1252px) {
   .al-toolbar[data-in-hand]:has(> [data-testid='pencil-toggle']) {
     --al-row-wrap: wrap;

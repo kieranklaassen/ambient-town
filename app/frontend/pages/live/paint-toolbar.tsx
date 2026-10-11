@@ -69,6 +69,8 @@ interface PaintToolbarProps {
   brushRows: number;
   onBrushRowsChange: (rows: number) => void;
   selected: SampleRegion | null;
+  /** How many strokes are selected, `selected` (the one picked last) among them; left out, that one alone. */
+  selectedCount?: number;
   onMuteSelected: () => void;
   onReverseSelected: () => void;
   onDuplicateSelected: () => void;
@@ -875,8 +877,10 @@ const IN_HAND_INFO: Record<InHand, string> = {
 /**
  * Above the ruler, one row: the tools, then the settings of what is in hand
  * (the piece, the brush, or the picked stroke), and at its end what of the
- * piece is in view. On a small screen the piece folds behind Piece and the
- * picked stroke has a row of its own.
+ * piece is in view. Over a field too narrow for the picked stroke's settings
+ * in one row it is two rows tall whatever is in hand (`ROW_TURN`), so the
+ * field does not move when a stroke is picked. On a small screen the piece
+ * folds behind Piece and the picked stroke has a row of its own.
  */
 export default function PaintToolbar({
   tool,
@@ -887,6 +891,7 @@ export default function PaintToolbar({
   brushRows,
   onBrushRowsChange,
   selected,
+  selectedCount = 1,
   onMuteSelected,
   onReverseSelected,
   onDuplicateSelected,
@@ -1248,6 +1253,8 @@ export default function PaintToolbar({
     </>
   );
 
+  // The strokes selected with the one this row is about: the row says how many.
+  const alsoSelected = selected ? Math.max(0, selectedCount - 1) : 0;
   const strokeCells = selected && (
     <>
       <span
@@ -1256,14 +1263,33 @@ export default function PaintToolbar({
             ? "w-[120px] shrink-0"
             : "al-gap max-w-[120px] min-w-0 flex-[1000_1_40px]"
         }`}
-        title={selected.name}
+        title={
+          alsoSelected > 0
+            ? `${selected.name}, picked last, and ${alsoSelected} more: ${alsoSelected + 1} strokes are selected`
+            : selected.name
+        }
         data-testid="stroke-name"
         {...infoProps(
           "Stroke name",
-          "The sample the selected stroke plays. Everything to its right in this row works on that stroke.",
+          alsoSelected > 0
+            ? infoText(
+                `${alsoSelected + 1} strokes are selected: this is the sample of the one picked last, and +${alsoSelected} counts the others.`,
+                "Mute, Reverse and Delete work on all of them. The size, the fades, the level, how often it sounds and the rest of this row are the one picked last's.",
+              )
+            : "The sample the selected stroke plays. Everything to its right in this row works on that stroke.",
         )}
       >
         <span className="truncate">{selected.name}</span>
+        {/* Inside the name's cell, which is no wider for it: the name gives way, the count is whole. */}
+        {alsoSelected > 0 && (
+          <span
+            className="shrink-0 pl-1 font-mono text-[10px] text-al-accent"
+            data-testid="stroke-count"
+          >
+            <span aria-hidden="true">+{alsoSelected}</span>
+            <span className="sr-only"> and {alsoSelected} more</span>
+          </span>
+        )}
       </span>
       {/* With Select in hand the sizes set how tall the picked stroke is. */}
       {!compact && tool === "select" && sizeCells}
