@@ -354,13 +354,13 @@ harmonics.
   a second time.
 - Where a take lies, read inside one pass: with Hear myself on, where each
   sung note comes in is read at the output while the pass is recorded, and
-  the take is then played alone. Over two runs of 18 notes a note of the
-  take began from 73 ms before to 87 ms after where it was sung, 2 and
-  29 ms after on the whole. Sing knows each note a different while after it
+  the take is then played alone. Over three runs of 18 notes a note of the
+  take began from 73 ms before to 92 ms after where it was sung: 2, 29 and
+  33 ms after on the whole. Sing knows each note a different while after it
   began and one number moves the whole take, so the notes are not all on
   the mark.
 - A recording begun before any note was sung is placed by the delay Sing
-  expects. Its first note lay 0.11 to 0.2 s late over four runs, and the
+  expects. Its first note lay 0.11 to 0.2 s late over five runs, and the
   notes after it within 0.1 s: the first note after Sing comes on is known
   late here, the page being busy with the switch and the recording.
 - Two different passes cannot be laid against each other more closely than
