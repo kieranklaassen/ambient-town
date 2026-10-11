@@ -89,8 +89,15 @@ interface RandomizeSectionProps {
   again?: { onPick: () => void; testId: string }
   /** How often the stroke sounds, and the way to set it; left out, the menu is of a sample and has no stroke. */
   chance?: { value: number; onChange: (chance: number) => void }
+  /** Again alone: a small screen has the amounts and how often the stroke sounds in its bar, and its menu is as short as it was. */
+  brief?: boolean
   testId: string
 }
+
+/** The word a row of cells starts with, as `MenuCells` draws its own: the row of Sounds keeps its word a line of its own under a finger. */
+const ROW_WORD = 'al-menu-word flex h-5 w-[60px] shrink-0 items-center px-1.5 text-[10px] text-al-muted'
+/** A place an amount jumps to. Under a finger the middle one is left out, so that a row is no wider than the menu (`application.css`). */
+const JUMP = 'min-w-0 flex-1'
 
 /**
  * Randomize, as a section of a right-click menu: Again, an amount for each
@@ -98,7 +105,7 @@ interface RandomizeSectionProps {
  * and up, its figure between them, and three places to jump to. The menu
  * stays open while they are set.
  */
-export function RandomizeSection({ amounts, onChange, held, again, chance, testId }: RandomizeSectionProps) {
+export function RandomizeSection({ amounts, onChange, held, again, chance, brief = false, testId }: RandomizeSectionProps) {
   // On a remote Vary is switched off: a stroke laid there takes the plain sound.
   const off = useSwitchedOff('vary')
   const why = off ? off.text : held
@@ -115,7 +122,7 @@ export function RandomizeSection({ amounts, onChange, held, again, chance, testI
           testId={again.testId}
         />
       )}
-      {why ? (
+      {brief ? null : why ? (
         <MenuNote testId={`${testId}-held`}>{why}</MenuNote>
       ) : (
         VARY_KINDS.map((kind) => {
@@ -126,6 +133,7 @@ export function RandomizeSection({ amounts, onChange, held, again, chance, testI
             <MenuCells key={kind} label={label} testId={`${testId}-${kind}`}>
               <MenuCell
                 label="−"
+                name={`${label}, now ${amount}: ${VARY_STEP} less`}
                 width="w-5"
                 held={amount <= 0 ? `${label} is at 0: no stroke varies in it.` : undefined}
                 info={{ title: `Vary: ${label}`, text: `${VARY_STEP} less, in per cent. ${says}` }}
@@ -141,6 +149,7 @@ export function RandomizeSection({ amounts, onChange, held, again, chance, testI
               </span>
               <MenuCell
                 label="+"
+                name={`${label}, now ${amount}: ${VARY_STEP} more`}
                 width="w-5"
                 held={amount >= 100 ? `${label} is at 100, as far as it goes.` : undefined}
                 info={{ title: `Vary: ${label}`, text: `${VARY_STEP} more, in per cent. ${says}` }}
@@ -151,6 +160,8 @@ export function RandomizeSection({ amounts, onChange, held, again, chance, testI
                 <MenuCell
                   key={place}
                   label={String(place)}
+                  name={`${label} at ${place}`}
+                  width={place === 50 ? `${JUMP} al-menu-jump--mid` : JUMP}
                   on={amount === place}
                   info={{
                     title: `Vary: ${label}`,
@@ -164,12 +175,14 @@ export function RandomizeSection({ amounts, onChange, held, again, chance, testI
           )
         })
       )}
-      {chance && picked && (
-        <MenuCells label="Sounds" testId={`${testId}-chance`}>
+      {!brief && chance && picked && (
+        <MenuCells testId={`${testId}-chance`}>
+          <span className={ROW_WORD}>Sounds</span>
           {CHANCE_CHOICES.map((choice) => (
             <MenuCell
               key={choice.label}
               label={chanceCell(choice)}
+              name={choice.value === 1 ? 'Sounds on every pass' : `Sounds ${choice.label} passes`}
               width={choice.value === 1 ? 'w-10' : undefined}
               on={picked.value === choice.value}
               info={{

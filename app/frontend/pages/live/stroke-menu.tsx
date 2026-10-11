@@ -53,6 +53,8 @@ interface StrokeMenuProps {
   onVary: (amounts: Partial<VaryAmounts>) => void
   /** How often this stroke sounds, as it is now to be: its chance per pass, 0 to 1. */
   onChance: (chance: number) => void
+  /** A small screen: Vary and how often the stroke sounds are in its bar, and Randomize here is Again alone. */
+  brief?: boolean
   onReverse: () => void
   onMute: () => void
   onDelete: () => void
@@ -77,7 +79,7 @@ export function chordToAdd(steps: readonly number[], choices: readonly number[])
 
 const PASS_NOTE = 'A pass is one time round the loop, or round the sound\'s own lane where Realign gave it one. Passes are counted from Stop.'
 
-export default function StrokeMenu({ at, stroke, shift, asksEnded = 0, againHeld, onAgain, vary, onVary, onChance, onReverse, onMute, onDelete, onChords, onRandom, onClose }: StrokeMenuProps) {
+export default function StrokeMenu({ at, stroke, shift, asksEnded = 0, againHeld, onAgain, vary, onVary, onChance, brief, onReverse, onMute, onDelete, onChords, onRandom, onClose }: StrokeMenuProps) {
   // What the menu shows is what was last asked for here: the stroke takes it a moment later, once its audio is made.
   const has = chordsShown(stroke)
   const [draft, setDraft] = useState<StrokeChords>(has)
@@ -130,6 +132,7 @@ export default function StrokeMenu({ at, stroke, shift, asksEnded = 0, againHeld
         held={againHeld}
         again={{ onPick: onAgain, testId: 'stroke-menu-again' }}
         chance={{ value: stroke.chance, onChange: onChance }}
+        brief={brief}
         testId="stroke-menu-randomize"
       />
       <MenuSection title="Chords" aside={refusal ? undefined : aside} testId="stroke-menu-chords">

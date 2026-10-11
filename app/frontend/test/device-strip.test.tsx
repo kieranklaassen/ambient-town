@@ -1620,6 +1620,25 @@ describe('DeviceStrip with audio', () => {
     }
   })
 
+  it('keeps Randomize where no engine runs, as on a remote: a sound has no chain there, and its strokes still have Again', () => {
+    const randomize: RandomizeTools = {
+      amounts: { chords: 40, speed: 25, pattern: 50, touch: 50 },
+      onChange: vi.fn(),
+      onAgain: vi.fn(),
+      sound: { name: 'Low drone', varies: true },
+      stroke: null,
+      onChance: vi.fn(),
+    }
+    render(<Strip sound={{ sampleId: 7, name: 'Low drone', colour: 2 }} channel="sound" randomize={randomize} />)
+    expect(screen.queryByTestId('sound-chain')).toBeNull()
+    fireEvent.click(within(screen.getByTestId('device-randomize')).getByTestId('randomize-again'))
+    expect(randomize.onAgain).toHaveBeenCalledTimes(1)
+    // With no sound in hand there is nothing for it to be about.
+    cleanup()
+    render(<Strip channel="sound" randomize={{ ...randomize, sound: null }} />)
+    expect(screen.queryByTestId('device-randomize')).toBeNull()
+  })
+
   it('names the effects added lately at the end of a chain, a press each', async () => {
     const { ctx, live } = await buildEngine()
     registerFake(live, ctx, 'repeat', 'Repeat', 'delay')

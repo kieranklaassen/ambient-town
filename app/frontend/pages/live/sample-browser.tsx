@@ -509,6 +509,29 @@ export default function SampleBrowser({ remote = null, samples, library, factory
   const act = useRef({ onGrab, onDragStart, onDragChange, onPickBrush, onPlay, onStop, onOpenChain, onRowMenu, prefs, began: doublePress.began })
   act.current = { onGrab, onDragStart, onDragChange, onPickBrush, onPlay, onStop, onOpenChain, onRowMenu, prefs, began: doublePress.began }
 
+  // The menu key, or Shift+F10, with the keys on the list: the focus is the list's own and not a row's, so the list
+  // is asked for a menu. It is the picked row's, the brush's, at that row where it is drawn. A pointer's right-click
+  // has its row (the handler there); one on the list's empty part is the browser's.
+  const pickedRow = useRef({ walkable, brushSampleId })
+  pickedRow.current = { walkable, brushSampleId }
+  useEffect(() => {
+    const pane = list.current
+    if (!pane) return
+    const onMenuKey = (event: MouseEvent) => {
+      const { onRowMenu } = act.current
+      if (!onRowMenu || event.button === 2 || (event as Partial<PointerEvent>).pointerType === 'touch') return
+      if ((event.target as Element).closest('[data-testid="sample-row"]')) return
+      const picked = pickedRow.current.walkable.find((sample) => sample.id === pickedRow.current.brushSampleId)
+      if (!picked) return
+      event.preventDefault()
+      const box = (pane.querySelector(`[data-row-key="${picked.id}"]`) ?? pane).getBoundingClientRect()
+      onRowMenu(picked, { x: box.left + 24, y: Math.min(box.bottom, box.top + 20) })
+    }
+    pane.addEventListener('contextmenu', onMenuKey)
+    return () => pane.removeEventListener('contextmenu', onMenuKey)
+    // The list is in the page only while the samples show.
+  }, [mode])
+
   /** What is known of a sample now: decoded, or for a factory or made sound from its recipe. */
   function describe(sample: SampleItem) {
     const info = sampleInfo.get(sample.id)

@@ -7328,6 +7328,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             vary={vary}
             onVary={changeVary}
             onChance={(chance) => changeClip({ ...menuStroke, chance: clampChance(chance) })}
+            // A small screen keeps Vary and Sounds in its bar: its menu is as short as it was.
+            brief={layout.menuBar}
             onReverse={() => changeClip(reverseClip(menuStroke))}
             onMute={() => changeClip({ ...menuStroke, muted: !menuStroke.muted })}
             onDelete={() => removeClip(menuStroke.id)}
@@ -7345,7 +7347,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             onChange={changeVary}
             onPaint={() => pickBrush(sampleMenu.sample)}
             onOpenChain={() => {
-              if (brushSample?.id !== sampleMenu.sample.id) pickBrush(sampleMenu.sample)
+              // As a double-click on the row, whose first click makes it the brush: with a stroke of another sound selected, the chain would be that sound's.
+              pickBrush(sampleMenu.sample)
               showChain('sound')
             }}
             onClose={() => setSampleMenu(null)}

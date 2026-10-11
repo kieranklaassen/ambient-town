@@ -170,11 +170,19 @@ describe('RandomizeBlock, the block at the head of a painted sound\'s chain', ()
     expect(undescribedControls(document.body)).toEqual([])
   })
 
-  it('leaves Again to the selected stroke, whatever the brush is: a factory stroke varies under a brush that does not', () => {
-    const spies = block({ sound: FACTORY, stroke: { name: 'Low drone', varies: true, chance: 1 } })
+  it('leaves Again to the selected stroke, whatever the sound in hand is: a stroke that varies is varied where the knobs are held', () => {
+    const spies = block({ sound: TAKE, stroke: { name: 'Low drone', varies: true, chance: 1 } })
+    for (const label of LABELS) expect(knob(label).getAttribute('aria-disabled'), label).toBe('true')
     expect(again().disabled).toBe(false)
     fireEvent.click(again())
     expect(spies.onAgain).toHaveBeenCalledTimes(1)
+  })
+
+  it('moves an amount a whole step under a key with Shift too: a tenth of a step would be rounded away', () => {
+    const spies = block()
+    fireEvent.keyDown(knob('Chords'), { key: 'ArrowUp', shiftKey: true })
+    expect(spies.onChange).toHaveBeenLastCalledWith({ chords: VARY.chords + VARY_STEP })
+    expect(amountOf('Chords')).toBe(VARY.chords + VARY_STEP)
   })
 
   it('holds the knobs on a remote, where Vary is switched off, and leaves Again to be pressed: the main station answers it', () => {
@@ -247,6 +255,12 @@ describe('SampleMenu, the menu of a sample in the list', () => {
     ])
     expect(cell('paint').textContent).toBe('Paint with it')
     expect(cell('chain').textContent).toBe('Open its effects')
+    // A − is one of four: each cell is read out with its kind and where the amount is.
+    expect(cell('randomize-speed-less').getAttribute('aria-label')).toBe(`Speed, now ${VARY.speed}: ${VARY_STEP} less`)
+    expect(cell('randomize-speed-more').getAttribute('aria-label')).toBe(`Speed, now ${VARY.speed}: ${VARY_STEP} more`)
+    expect(cell('randomize-speed-100').getAttribute('aria-label')).toBe('Speed at 100')
+    const names = [...screen.getByTestId('sample-menu-randomize').querySelectorAll('button')].map((each) => each.getAttribute('aria-label'))
+    expect(new Set(names).size).toBe(names.length)
     expect(screen.getByTestId('sample-menu-randomize').getAttribute('aria-label')).toBe('Randomize')
     expect(VARY_KINDS.map(shown)).toEqual(VARY_KINDS.map((kind) => String(VARY[kind])))
     // A sample is no stroke: it has none to vary again and none whose passes to share out.
@@ -346,6 +360,27 @@ describe('a right-click on a sample in the list', () => {
     item.getBoundingClientRect = () => ({ left: 10, top: 300, right: 230, bottom: 320, width: 220, height: 20, x: 10, y: 300, toJSON: () => ({}) })
     fireEvent.contextMenu(item, { clientX: 0, clientY: 0 })
     expect(onRowMenu).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: DRONE.id }), { x: 34, y: 320 })
+  })
+
+  it('opens the picked row\'s menu for the menu key on the list, whose focus is the list\'s own and no row\'s', () => {
+    const onRowMenu = vi.fn<NonNullable<BrowserProps['onRowMenu']>>()
+    showBrowser({ onRowMenu, brushSampleId: DRONE.id })
+    const item = row('Shipped drone')
+    item.getBoundingClientRect = () => ({ left: 10, top: 300, right: 230, bottom: 320, width: 220, height: 20, x: 10, y: 300, toJSON: () => ({}) })
+    // The key's event comes to what has the focus, with no button of a mouse behind it.
+    const notPrevented = fireEvent.contextMenu(screen.getByTestId('sample-keys'), { button: 0, clientX: 120, clientY: 40 })
+    expect(notPrevented).toBe(false)
+    expect(onRowMenu).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: DRONE.id }), { x: 34, y: 320 })
+  })
+
+  it('leaves the list to the browser where no row is picked, and under a mouse on its empty part', () => {
+    const onRowMenu = vi.fn<NonNullable<BrowserProps['onRowMenu']>>()
+    showBrowser({ onRowMenu })
+    expect(fireEvent.contextMenu(screen.getByTestId('sample-keys'), { button: 0 })).toBe(true)
+    cleanup()
+    showBrowser({ onRowMenu, brushSampleId: DRONE.id })
+    expect(fireEvent.contextMenu(screen.getByTestId('sample-keys'), { button: 2, clientX: 120, clientY: 500 })).toBe(true)
+    expect(onRowMenu).not.toHaveBeenCalled()
   })
 
   it('says in the info view that the row has a menu, only where it has one', () => {

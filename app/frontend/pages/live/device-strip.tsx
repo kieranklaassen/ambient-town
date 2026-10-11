@@ -743,6 +743,8 @@ export default function DeviceStrip({
               {out('instrument')}
             </>
           )}
+          {/* Where no engine runs, as on a remote, a sound has no chain to show: what is left to chance about its strokes still stands here. */}
+          {open === 'sound' && !live && sound && randomize && <RandomizeBlock {...randomize} />}
           {open === 'sound' &&
             (live && sound ? (
               <SoundChain

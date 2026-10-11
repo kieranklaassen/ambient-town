@@ -7473,6 +7473,19 @@ html.al-number-dragging * {
   }
 }
 
+/* Under a finger a cell of a menu is 32 wide at the least (the context menu's own rule): an amount of Randomize
+   jumps to its ends only, and Sounds has its word on a line of its own, so that no row is wider than the menu. */
+@media (pointer: coarse) {
+  .al-context-menu .al-menu-jump--mid {
+    display: none;
+  }
+
+  .al-context-menu .al-bar > .al-menu-word {
+    flex-basis: 100%;
+    block-size: 24px;
+  }
+}
+
 /* A bar a few cells high: the knobs and the line under them fit it with nothing to spare. */
 @container randomize (max-height: 90px) {
   .al-randomize {

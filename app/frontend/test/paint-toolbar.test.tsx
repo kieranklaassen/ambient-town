@@ -1815,7 +1815,9 @@ describe('the Vary fields', () => {
   })
 
   it('are not there where the page has none', () => {
-    toolbar({ tool: 'paint' })
+    folded()
+    // Piece is folded out, with the piece's own settings, and no Vary among them.
+    expect(screen.getByTestId('depth-field')).toBeTruthy()
     expect(screen.queryByTestId('vary-field')).toBeNull()
   })
 

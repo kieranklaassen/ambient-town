@@ -63,6 +63,8 @@ export default function RandomizeBlock({ amounts, onChange, onAgain, stroke, onC
                   min={0}
                   max={100}
                   step={VARY_STEP}
+                  // An amount is a whole step: a key with Shift moves one too, where a tenth of one would be rounded away.
+                  wholeSteps
                   defaultValue={DEFAULT_VARY[kind]}
                   unit="%"
                   size={STRIP_KNOB_SIZE}

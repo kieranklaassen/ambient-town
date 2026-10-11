@@ -115,6 +115,7 @@ function Page({
   againHeld,
   takes,
   vary: varyAtFirst,
+  brief,
   spies,
 }: {
   laid: SampleRegion
@@ -122,6 +123,7 @@ function Page({
   againHeld?: string
   takes: boolean
   vary: VaryAmounts
+  brief?: boolean
   spies: Spies
 }) {
   const [held, setHeld] = useState(laid)
@@ -145,6 +147,7 @@ function Page({
             spies.onChance(chance)
             setHeld((was) => ({ ...was, chance }))
           }}
+          brief={brief}
           onReverse={spies.onReverse}
           onMute={spies.onMute}
           onDelete={spies.onDelete}
@@ -173,6 +176,7 @@ function setup({
   againHeld,
   takes = true,
   vary = VARY,
+  brief,
   random = () => undefined,
 }: {
   of?: SampleRegion
@@ -180,6 +184,8 @@ function setup({
   againHeld?: string
   takes?: boolean
   vary?: VaryAmounts
+  /** A small screen, whose bar has Vary and Sounds. */
+  brief?: boolean
   /** What Random draws; nothing unless the test says. */
   random?: () => StrokeChords | undefined
 } = {}) {
@@ -194,7 +200,7 @@ function setup({
     onRandom: vi.fn(random),
     onClose: vi.fn(),
   }
-  const view = render(<Page laid={of} shift={shift} againHeld={againHeld} takes={takes} vary={vary} spies={spies} />)
+  const view = render(<Page laid={of} shift={shift} againHeld={againHeld} takes={takes} vary={vary} brief={brief} spies={spies} />)
   return { spies, view }
 }
 
@@ -408,6 +414,27 @@ describe('StrokeMenu, Randomize', () => {
     press('randomize-chance-1/3')
     expect(spies.onChance).toHaveBeenLastCalledWith(CHANCE_CHOICES.find((choice) => choice.short === '1/3')!.value)
     expect(undescribedControls(document.body)).toEqual([])
+  })
+
+  it('is Again alone on a small screen, whose bar has the amounts and how often the stroke sounds', () => {
+    const { spies } = setup({ brief: true })
+    const section = screen.getByTestId('stroke-menu-randomize')
+    expect([...section.querySelectorAll('button')].map((each) => each.dataset.testid)).toEqual(['stroke-menu-again'])
+    // The chords come right under it, as near the top as they were.
+    expect(section.nextElementSibling).toBe(screen.getByTestId('stroke-menu-chords'))
+    press('again')
+    expect(spies.onAgain).toHaveBeenCalledTimes(1)
+  })
+
+  it('names each cell for what is read out: a − is one of four, and a share of the passes is said in words', () => {
+    setup({ of: stroke({ chance: 0.5 }) })
+    expect(cell('randomize-chords-less').getAttribute('aria-label')).toBe(`Chords, now ${VARY.chords}: ${VARY_STEP} less`)
+    expect(cell('randomize-touch-more').getAttribute('aria-label')).toBe(`Touch, now ${VARY.touch}: ${VARY_STEP} more`)
+    expect(cell('randomize-pattern-50').getAttribute('aria-label')).toBe('Pattern at 50')
+    expect(cell('randomize-chance-every').getAttribute('aria-label')).toBe('Sounds on every pass')
+    expect(cell('randomize-chance-1/2').getAttribute('aria-label')).toBe('Sounds 1 in 2 passes')
+    // The row says what it sets, as the rows of Vary do.
+    expect(screen.getByTestId('stroke-menu-randomize-chance').textContent).toMatch(/^Sounds/)
   })
 
   it('says on a remote that Vary is off there, and leaves Again to be pressed: the main station answers it', () => {
