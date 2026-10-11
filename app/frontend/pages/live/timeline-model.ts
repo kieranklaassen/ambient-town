@@ -283,6 +283,17 @@ export function snapInsideSec(sec: number, stepSec: number = gridSec(), loopLeng
   return Math.min(Math.max(0, snapSec(sec, stepSec)), lastLineSec(stepSec, loopLengthSec))
 }
 
+/**
+ * Where a thing dropped starts. In a piece of whole steps it is the nearest
+ * line as it always was, the end of the piece being one (a caller that has
+ * no room there says so, or pulls it back). Where the last line stands nearer
+ * the end than a step, or past it, it is the nearest line inside the piece.
+ */
+export function snapDropSec(sec: number, stepSec: number = gridSec(), loopLengthSec: number = LOOP_LENGTH_SEC): number {
+  if (stepSec <= 0 || gridFitsPiece(stepSec, loopLengthSec)) return snapSec(sec, stepSec)
+  return snapInsideSec(sec, stepSec, loopLengthSec)
+}
+
 /** The nearest line to where a thing ends, the end of the piece being one whatever the grid. `stepSec` of 0 leaves the time free. */
 export function snapEndSec(sec: number, stepSec: number = gridSec(), loopLengthSec: number = LOOP_LENGTH_SEC): number {
   if (stepSec <= 0) return sec

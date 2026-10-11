@@ -22,6 +22,7 @@ import { withFields } from '@/agent/tools/strokes'
 
 import { markerPlaceFor } from './markers'
 import { paintedSpan } from './paint-tools'
+import { dropPlace } from './sample-drag'
 import { clipEndSec, quantizeClip } from './timeline-clips'
 import {
   LOOP_LENGTH_SEC,
@@ -31,6 +32,7 @@ import {
   gridSec,
   lastLineSec,
   snapDownSec,
+  snapDropSec,
   snapEndSec,
   snapInsideSec,
   snapLengthSec,
@@ -330,6 +332,21 @@ describe('a grid of several bars in a piece that is no whole number of them', ()
     setFieldGrid(grid('4 bars'))
     expect(snapSec(13)).toBe(16)
     expect(snapInsideSec(13)).toBe(8)
+    expect(snapDropSec(13)).toBe(8)
+    // A field 700 px wide, 50 px a second: let go at 13 s, and beyond the end.
+    const lane = { left: 0, right: 700, top: 0, bottom: 480, width: 700 }
+    expect(dropPlace({ clientX: 650, clientY: 100 }, lane, lane, 2, 20)?.startSec).toBe(8)
+    expect(dropPlace({ clientX: 705, clientY: 100 }, lane, lane, 2, 20)?.startSec).toBe(8)
+    // A piece of whole steps is as it was: the end itself is a place on the field, the last step beyond it.
+    setFieldBars(8)
+    expect(snapDropSec(15)).toBe(16)
+    const whole = { left: 0, right: 800, top: 0, bottom: 480, width: 800 }
+    expect(dropPlace({ clientX: 760, clientY: 100 }, whole, whole, 2, 20)?.startSec).toBe(16)
+    expect(dropPlace({ clientX: 805, clientY: 100 }, whole, whole, 2, 20)?.startSec).toBe(8)
+    // With the snap off a drop is where it is let go, a step before the end at the most from beyond it.
+    setFieldGrid({ step: '1 bar', triplet: false, snap: false })
+    expect(dropPlace({ clientX: 333, clientY: 100 }, whole, whole, 2, 20)?.startSec).toBeCloseTo(6.66, 6)
+    expect(dropPlace({ clientX: 805, clientY: 100 }, whole, whole, 2, 20)?.startSec).toBe(14)
   })
 
   it('lays an agent’s stroke inside the piece', () => {
