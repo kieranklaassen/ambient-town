@@ -1918,7 +1918,11 @@
   wave has the whole width, and what plays is said in a row of its own. Each
   row is the 20px a row is with its line, as the one row was; the line between
   two rows of the foot is drawn on the foot, in a gap of its own, and not on
-  its cells, so a lit cell does not break it.
+  its cells, so a lit cell does not break it. Between the two, where the window
+  is under its full width, the foot is two rows: the five figures across the
+  first, what plays and the cells in the second. In one row what plays was cut
+  to its first words there, and where the row broke by itself the last cell
+  could stand in a row alone.
 */
 @layer components {
   .al-sounds {
@@ -1954,6 +1958,13 @@
 
   .al-sounds__readout {
     flex: 1 1 0%;
+  }
+
+  /* One row holds what plays whole from 930px on (42 letters of it); under that the figures, a fifth of the row each, fill the first row. */
+  @container (min-width: 520px) and (max-width: 929px) {
+    .al-sounds__figure {
+      flex: 1 1 20%;
+    }
   }
 
   @container (max-width: 519px) {
