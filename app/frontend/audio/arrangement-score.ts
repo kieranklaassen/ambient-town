@@ -34,6 +34,7 @@
 //   meta   vibe                  the room behind the strokes and the medium the mix is on (`vibes.ts`)
 //   meta   realign               how long before the piece comes round to the same place
 //   meta   kept                  settings a device was saved with that this build's device has not
+//   meta   deviceVersions        which version of a device its numbers are written for (`device-versions.ts`)
 //
 // With a realign set, each sound's track has a loop length of its own
 // (`loopLengthSec`), worked out from that one choice (`audio/realign.ts`).
@@ -107,6 +108,7 @@ import {
 } from '@kieranklaassen/live-mix'
 
 import { currentDeviceId } from './device-ids'
+import { DEVICE_VERSIONS_META, currentDeviceVersions } from './device-versions'
 import { isLocalFileUrl } from './local-file-url'
 import { DEFAULT_BARS, DEFAULT_BPM, clampBars, clampBpm, loopLengthAt } from './tempo'
 import { ZONE_INSTRUMENT, madeInstrumentRefFrom, type MadeInstrumentRef } from './made-instruments'
@@ -361,7 +363,11 @@ export function createArrangementScore(): Score {
   score.tracks = [synthTrack(score), inputTrack()]
   score.master.level = DEFAULT_MASTER_GAIN
   score.master.inserts = [masterLimiter(score)]
-  score.meta = { [MASTER_LIMITER_META]: { given: true }, [MIX_META]: { held: true } }
+  score.meta = {
+    [MASTER_LIMITER_META]: { given: true },
+    [MIX_META]: { held: true },
+    [DEVICE_VERSIONS_META]: currentDeviceVersions(),
+  }
   return score
 }
 

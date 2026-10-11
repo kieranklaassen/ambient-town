@@ -138,7 +138,12 @@ describe('arrangement score', () => {
     const score = createArrangementScore()
     expect(score.master.inserts).toEqual([LIMITER])
     expect(masterLimiterOf(score)).toEqual(LIMITER)
-    expect(score.meta).toEqual({ [MASTER_LIMITER_META]: { given: true }, [MIX_META]: { held: true } })
+    // And which version of a device its numbers are written for: today's (`device-versions.ts`).
+    expect(score.meta).toEqual({
+      [MASTER_LIMITER_META]: { given: true },
+      [MIX_META]: { held: true },
+      deviceVersions: { compressor: 2, filter: 2 },
+    })
     // What the Limit cell of the Master strip sets it to: the device's own "Full level".
     expect(MASTER_LIMITER_PARAMS).toEqual(
       patchDeviceParams(limiterDescriptor, { deviceId: MASTER_LIMITER, preset: 'Full level' }),

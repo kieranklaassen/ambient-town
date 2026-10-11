@@ -51,7 +51,7 @@ interface Fingerprint {
 
 /** The number, and the fingerprint as it was when the number was last raised. */
 const HELD: { compat: number; fingerprint: Fingerprint } = {
-  compat: 1,
+  compat: 2,
   fingerprint: {
     kinds: [
       'hello', 'here', 'claim', 'yield', 'gone', 'beat', 'back', 'snap', 'entry', 'need', 'op', 'no', 'call', 'ack',
@@ -86,6 +86,7 @@ const HELD: { compat: number; fingerprint: Fingerprint } = {
       beats: ['(clip id)'],
       chords: ['colours', 'degrees', 'drift', 'feel', 'length', 'octave', 'rhythm'],
       depth: ['amount'],
+      deviceVersions: ['compressor', 'filter'],
       key: ['root', 'scale'],
       length: ['bars'],
       markers: ['bpm', 'list'],

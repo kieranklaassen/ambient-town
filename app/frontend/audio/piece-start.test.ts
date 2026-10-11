@@ -30,6 +30,7 @@ import {
   createArrangementScore,
   masterLimiterOf,
 } from './arrangement-score'
+import { DEVICE_VERSIONS_META } from './device-versions'
 import { reverbOf } from './live-controls'
 import { SINE_DESCRIPTOR, describeFactoryDevice } from './factory'
 import { SEED_MAX, SEED_MIN, seedOf } from './passes'
@@ -460,6 +461,17 @@ describe('isUntouchedStart', () => {
     for (const ops of edits) expect(isUntouchedStart(apply(score, ops)), ops[0].type).toBe(false)
     expect(isUntouchedStart(createArrangementScore())).toBe(false)
     expect(isUntouchedStart(apply(score, plainOps(score)))).toBe(false)
+  })
+
+  it('is true for a start a build kept before a piece said which versions of its devices it is written for', () => {
+    const score = startedScore(start({ space: 'hall' }))
+    const { [DEVICE_VERSIONS_META]: _versions, ...meta } = score.meta ?? {}
+    const earlier = parseScore(serializeScore({ ...score, meta }))
+    expect(earlier.meta?.[DEVICE_VERSIONS_META]).toBeUndefined()
+    expect(isUntouchedStart(earlier)).toBe(true)
+    // One with a knob turned is still somebody's work.
+    const [reverb] = earlier.master.inserts
+    expect(isUntouchedStart(apply(earlier, [{ type: 'device.setParams', device: reverb.id, params: { mix: 0.3 } }]))).toBe(false)
   })
 
   it('does not count what a hosted reverb holds besides its knobs, read in when the app closes', () => {
