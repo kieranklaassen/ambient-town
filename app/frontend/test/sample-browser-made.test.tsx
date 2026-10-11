@@ -91,11 +91,39 @@ function show(overrides: Partial<Props> = {}) {
 }
 
 const tab = (id: BrowserView['tab']) => screen.getByTestId(`browser-tab-${id}`)
-const selected = (id: BrowserView['tab']) => tab(id).getAttribute('aria-selected') === 'true'
+const selected = (id: BrowserView['tab']) => tab(id).getAttribute('aria-pressed') === 'true'
 const rows = () => screen.queryAllByTestId('sample-row')
 const row = (name: string) => rows().find((item) => item.textContent!.includes(name))!
 
 describe('SampleBrowser Made tab', () => {
+  it('reads from the top: the search, From with what the picked source holds, Show only, and Make a new sound in a frame of its own', () => {
+    const pad: FactorySampleItem = { ...FACTORY[0], id: FACTORY[0].id + 1, name: 'Shipped pad', url: '/shipped-pad', kind: 'pad' }
+    show({ factorySamples: [...FACTORY, pad], generate: GENERATE, onPreviewModeChange: () => {} })
+    const head = screen.getByTestId('sample-head')
+    const order = ['sample-filter', 'preview-mode', 'browser-tab-factory', 'sample-scope', 'generate'].map((id) => within(head).getByTestId(id))
+    for (let index = 1; index < order.length; index++) {
+      expect(order[index - 1].compareDocumentPosition(order[index]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    }
+    // The source is one choice in a group that says what the picked one holds.
+    const from = within(head).getByRole('group', { name: 'From' })
+    expect(within(from).getByRole('group', { name: 'Browser source' })).toBeTruthy()
+    expect(screen.getByTestId('source-holds').textContent).toBe('The sounds that ship with the app')
+    fireEvent.click(tab('made'))
+    expect(screen.getByTestId('source-holds').textContent).toBe('Sounds made here, kept in this browser')
+    // What narrows the list is a group of its own, All first, and the kinds of the factory sounds are in it.
+    const only = within(head).getByRole('group', { name: 'Show only' })
+    expect(within(only).getByTestId('sample-scope').firstElementChild).toBe(screen.getByTestId('sample-scope-all'))
+    fireEvent.click(tab('factory'))
+    expect(within(only).getByTestId('sample-kinds')).toBeTruthy()
+    expect(only.textContent).toContain('Press a kind to see it alone')
+    // Making is not narrowing: it stands after both, named, with one sentence and the chord beside its name.
+    const offer = within(head).getByRole('group', { name: 'Make a new sound' })
+    expect(offer).toBe(screen.getByTestId('generate'))
+    expect(within(offer).getByTestId('generate-key').textContent).toBe('Press a kind for a new one in C major, the key of the piece, kept under Made.')
+    expect(within(offer).getByTestId('generate-chord')).toBeTruthy()
+    expect(only.contains(offer)).toBe(false)
+  })
+
   it('is there once the page hands it the made sounds, even before any is made', () => {
     const without = show({ madeSamples: undefined })
     expect(screen.queryByTestId('browser-tab-made')).toBeNull()
@@ -104,7 +132,7 @@ describe('SampleBrowser Made tab', () => {
     show({ madeSamples: [] })
     expect(tab('made').textContent).toBe('Made')
     // It sits between Factory and Library, and is not where the pane opens.
-    expect(screen.getAllByRole('tab').map((item) => item.textContent)).toEqual([
+    expect(within(screen.getByRole('group', { name: 'Browser source' })).getAllByRole('button').map((item) => item.textContent)).toEqual([
       'Factory',
       'Made',
       'Library',
