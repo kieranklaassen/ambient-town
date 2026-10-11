@@ -201,6 +201,15 @@ export const MASTER_LIMITER_META = 'masterLimiter'
 export const REVERB_META = 'reverb'
 /** The entry that says the document's master level is the Master fader's: `{ held: true }`. */
 export const MIX_META = 'mix'
+/**
+ * The entry that says which pan a piece's levels are written for: `{ pan: 2 }`,
+ * with `unheard`, the ids of its sounds still to be heard, while it is being
+ * carried over. A piece without it is from before a pan took two channels
+ * whatever it was handed. `audio/one-channel.ts` says what follows from it.
+ */
+export const ONE_CHANNEL_META = 'oneChannel'
+/** The pan a new piece's levels are written for: the one that plays a sound in one channel as loud as the same sound in two. */
+export const ONE_CHANNEL_PAN = 2
 /** Where the Master fader stands in a new piece. */
 export const DEFAULT_MASTER_GAIN = 0.8
 
@@ -367,6 +376,7 @@ export function createArrangementScore(): Score {
     [MASTER_LIMITER_META]: { given: true },
     [MIX_META]: { held: true },
     [DEVICE_VERSIONS_META]: currentDeviceVersions(),
+    [ONE_CHANNEL_META]: { pan: ONE_CHANNEL_PAN },
   }
   return score
 }
