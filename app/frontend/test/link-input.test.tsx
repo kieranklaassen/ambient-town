@@ -611,7 +611,7 @@ describe('the Input panel with a Link channel', () => {
     expect(screen.queryByTestId('latency-input')).toBeNull()
     expect(screen.getByTestId('latency-round-trip').textContent).toBe('not used')
     const takes = screen.getByTestId('latency-takes')
-    expect(takes.textContent).toBe('−66.6 ms Link')
+    expect(takes.textContent).toBe('Takes move 66.6 ms earlier, by the Link beat')
     expect(takes.getAttribute('data-source')).toBe('link')
     expect(info(takes)).toContain('placed by the beat Link carries')
     const measure = screen.getByTestId<HTMLButtonElement>('live-input-measure')
@@ -629,7 +629,7 @@ describe('the Input panel with a Link channel', () => {
       { compensation: { sec: MASTER_SEC, source: 'link', settling: true } },
     )
     expect(screen.getByTestId('latency-link').textContent).toBe('settling')
-    expect(screen.getByTestId('latency-takes').textContent).toBe('settling')
+    expect(screen.getByTestId('latency-takes').textContent).toBe('Takes wait for the Link delay to settle')
     expect(info(screen.getByTestId('latency-takes'))).toContain('still settling')
     expect(undescribedControls(container)).toEqual([])
   })
@@ -648,7 +648,7 @@ describe('the Input panel with a Link channel', () => {
     expect(onInputEnabledChange).toHaveBeenCalledWith(false)
     // Nothing plays in, so there is nothing to show a figure for.
     expect(screen.getByTestId('latency-link').textContent).toBe('—')
-    expect(screen.getByTestId('latency-takes').textContent).toBe('—')
+    expect(screen.getByTestId('latency-takes').textContent).toBe('Takes are placed by the Link beat')
     expect(screen.getByTestId<HTMLButtonElement>('live-input-monitor').disabled).toBe(true)
     expect(info(screen.getByTestId('live-input-monitor'))).toContain('Works once the channel is playing in.')
     expect(undescribedControls(container)).toEqual([])
