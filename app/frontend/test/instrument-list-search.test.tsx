@@ -71,9 +71,9 @@ const LISTED: readonly (InstrumentChoice & { presets: Record<string, { amount: n
 ]
 
 /** The Instrument block with Pad playing (or `playing`), and what it asks to load. */
-function draw(playing = 'pad') {
+function draw(playing = 'pad', listed: typeof LISTED = LISTED) {
   const registry = new DeviceRegistry()
-  for (const { id, name, presets } of LISTED) {
+  for (const { id, name, presets } of listed) {
     registry.register({
       id,
       name,
@@ -90,8 +90,8 @@ function draw(playing = 'pad') {
     <InstrumentBlock
       device={instrument(playing)}
       registry={registry}
-      choices={LISTED}
-      name={LISTED.find((choice) => choice.id === playing)!.name}
+      choices={listed}
+      name={listed.find((choice) => choice.id === playing)!.name}
       loadingId={null}
       onInstrumentChange={onInstrumentChange}
     />,
@@ -141,6 +141,40 @@ describe('The instrument picker’s search, on a name typed in full', () => {
     expect(action()).toBe('Load Chord Harp onto Keys')
   })
 
+  it('starts the list of instruments from its top again, however far it was scrolled by hand', () => {
+    draw()
+    const list = screen.getByTestId('instrument-list')
+    list.scrollTop = 240
+    // What answers the search leads the list: left where it was, the list would show the tail of what did not.
+    type('har')
+    expect(list.scrollTop).toBe(0)
+    // A chip that leaves the same instruments in the same order is the same list: it stays where it is.
+    list.scrollTop = 240
+    fireEvent.click(screen.getByRole('button', { name: /^Instruments/ }))
+    expect(instruments().slice(0, 2)).toEqual(['chord-harp', 'harp'])
+    expect(list.scrollTop).toBe(240)
+    // Another search is another order.
+    type('slow')
+    expect(list.scrollTop).toBe(0)
+  })
+
+  it('leaves the list where it is when a row goes from under the chip that is lit', () => {
+    draw()
+    fireEvent.click(screen.getByTestId('instrument-star-harp'))
+    fireEvent.click(screen.getByTestId('instrument-star-dust'))
+    const list = screen.getByTestId('instrument-list')
+    list.scrollTop = 240
+    // The chip leaves other rows: that is another list, from its top.
+    fireEvent.click(screen.getByRole('button', { name: /^Starred/ }))
+    expect(instruments()).toEqual(['harp', 'dust'])
+    expect(list.scrollTop).toBe(0)
+    // A star taken off under it takes one row away, and the person is not moved from where they read.
+    list.scrollTop = 240
+    fireEvent.click(screen.getByTestId('instrument-star-dust'))
+    expect(instruments()).toEqual(['harp'])
+    expect(list.scrollTop).toBe(240)
+  })
+
   it('puts the cursor on the preset of that name, and Return loads that one', async () => {
     const { onInstrumentChange } = draw()
     type('Slow strings')
@@ -172,13 +206,14 @@ describe('The instrument picker’s search, emptied again', () => {
     const { onInstrumentChange } = draw('harp')
     const opened = action()
     expect(selected('harp')).toBe('true')
-    // Pad is the first row and answers "pa"; with the letters taken out it is the first row still.
-    type('pa')
-    expect(selected('pad')).toBe('true')
+    // Chord Harp is the first row (the two harps are of a family the bank knows, so they lead the stand-ins that have none)
+    // and answers "cho"; with the letters taken out it is the first row still.
+    type('cho')
+    expect(selected('chord-harp')).toBe('true')
     type('')
-    expect(instruments()[0]).toBe('pad')
+    expect(instruments()[0]).toBe('chord-harp')
     expect(selected('harp')).toBe('true')
-    expect(selected('pad')).toBe('false')
+    expect(selected('chord-harp')).toBe('false')
     expect(action()).toBe(opened)
     // The same after a word nothing has.
     type('qqzz')
@@ -261,5 +296,50 @@ describe('The instrument picker’s search, emptied again', () => {
     fireEvent.click(screen.getByTestId('sound-filter-starred'))
     expect(selected('dust')).toBe('true')
     expect(action()).toBe('Load Dust onto Keys')
+  })
+})
+
+describe('The instrument picker’s search, on a word a family goes by', () => {
+  // The two kits are of the Drums family, which "beat" finds; one has a preset of just that name.
+  const KITS: typeof LISTED = [
+    ...LISTED,
+    { id: 'drum-kit', name: 'Drum Kit', description: 'Drum Kit.', presets: { 'Felt kit': { amount: 0.2 }, Beat: { amount: 0.5 } } },
+    { id: 'glitch-kit', name: 'Glitch Kit', description: 'Glitch Kit.', presets: { Faults: { amount: 0.8 } } },
+  ]
+
+  it('puts the cursor on an instrument of the family, and Return loads it', async () => {
+    const { onInstrumentChange } = draw('pad', KITS)
+    type('drums')
+    expect(instruments().slice(0, 2)).toEqual(['drum-kit', 'glitch-kit'])
+    expect(screen.getByTestId('instrument-drum-kit').getAttribute('aria-selected')).toBe('true')
+    expect(action()).toBe('Load Drum Kit onto Keys')
+    await press('Enter')
+    expect(onInstrumentChange).toHaveBeenCalledWith('drum-kit')
+  })
+
+  it('is on the next of the family when the first is what plays', () => {
+    draw('drum-kit', KITS)
+    type('drum')
+    // The Drum Kit is named by the word and plays: the cursor is on it, as on any instrument found by name.
+    expect(action()).toBe('Drum Kit is on Keys')
+    // "percussion" names neither: of the two it finds, the one that does not play yet.
+    type('percussion')
+    expect(instruments().slice(0, 2)).toEqual(['drum-kit', 'glitch-kit'])
+    expect(action()).toBe('Load Glitch Kit onto Keys')
+  })
+
+  it('is on a preset named just as typed, and a chip that leaves no preset puts it back on the instrument', async () => {
+    const { onInstrumentChange } = draw('pad', KITS)
+    type('beat')
+    // The kits lead the instruments, found by their family; the preset named Beat is where the cursor is.
+    expect(instruments().slice(0, 2)).toEqual(['drum-kit', 'glitch-kit'])
+    expect(action()).toBe('Load Drum Kit · Beat onto Keys')
+    // Under Instruments no preset is searched for: the cursor is not left on one for Return to load.
+    fireEvent.click(screen.getByRole('button', { name: /^Instruments/ }))
+    expect(action()).toBe('Load Drum Kit onto Keys')
+    expect(screen.getByTestId('instrument-drum-kit').getAttribute('aria-selected')).toBe('true')
+    await press('Enter')
+    expect(onInstrumentChange).toHaveBeenCalledTimes(1)
+    expect(onInstrumentChange).toHaveBeenCalledWith('drum-kit')
   })
 })

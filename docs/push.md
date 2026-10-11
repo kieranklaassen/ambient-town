@@ -160,8 +160,9 @@ before them when their button is pressed again.
 In the browser, **Sounds** pressed again goes round its tabs (Factory, Made,
 Library, Local, Takes), and the row the cursor comes to is the brush. The
 factory sounds are in the order of the browser on screen, by kind (drones,
-pads and so on), with the kind written over each name; **Shift** and
-**Page left** or **right** go to the kind before and after. Presets
+pads and so on, with the basses, the drums and the glitches each a group of
+their own), with the group written over each name; **Shift** and
+**Page left** or **right** go to the group before and after. Presets
 and instruments go on the keys and chains and effects on the channel in
 view, as the person's own hand: nothing an agent is holding is refused, and
 each is one undo step. **Its presets** lists the presets of the device the
