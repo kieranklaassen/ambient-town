@@ -532,7 +532,7 @@ message.
 | Jump to the mixer along the bottom, and put it away again | M, or Mod+Alt+M; status bar, Mix; Find. In focus mode the mixer comes up under the field, and M, Esc or its fold cell puts it away | `set_layout` | With mixer. Shown, the bar opens on the mix. Put away, the bar is as it was before: on its chain, on the perform deck or folded; a mixer that was there all along is folded away. Focus mode is left as it was. |
 | Dock the agent at the right of the field, or float it as a window | Agent pane, Float and Dock | `set_layout` | Where the floating window sits is the person's to drag. |
 | Show and hide the info view: the box in the bottom left corner that says what the control under the pointer does | Status bar, Info; ? key; the box's own close cell | `set_layout`, `find_tools` | What a control does is the agent's through find_tools, which finds the tool for a thing by the words for it and says what it takes, and through get_guide. |
-| Show the browser and put it away; on a narrow screen it is a drawer over the field | Top bar, Browser; Mod+Alt+B | `set_layout` |  |
+| Show the browser and put it away; on a narrow screen it is a drawer over the field | Top bar, Browser; Mod+Alt+B. The last card of the Sound place of the bottom bar, while no sound is in hand, shows it on its Samples list | `set_layout` | The card is browserShown with browserMode "samples". |
 | Fold the bottom bar down to one row, and open it again | Bottom bar, the fold cell of its first row; Mod+Alt+L; its divider dragged to the foot | `set_layout` |  |
 | Draw the whole page larger on a touch screen, for a finger | Settings, Look, Size (on a touch screen) | `set_layout` |  |
 | Go full screen, and back to the window | Shift+F; F with the computer keyboard off; Find | `set_layout` | With fullScreen. A browser gives the whole screen only on a press of the person's own: where it refuses, the answer says so and the person presses Shift+F. |
@@ -731,7 +731,7 @@ message.
 | What a person can do | Where | Agent tool | Note |
 | --- | --- | --- | --- |
 | Switch the device strip between channels | Device strip tabs; the effects row of a mixer strip | `show_channel` |  |
-| Open the effects of the sound a stroke or a sample plays | Double-click a stroke on the field with the select or the paint tool, a sample row of the browser, or the name of a mixer strip | `show_channel` | With channel "sound" and the soundId. It also opens the bottom bar when it is folded. |
+| Open the effects of the sound a stroke or a sample plays | Double-click a stroke on the field with the select or the paint tool, a sample row of the browser, or the name of a mixer strip; Chain at the foot of a sound's strip; a sound's card in the Sound place of the bottom bar while no sound is in hand | `show_channel` | With channel "sound" and the soundId. It also opens the bottom bar when it is folded. |
 | Read a channel's instrument and effects | Device strip | `get_channel` |  |
 | Choose the instrument | Instrument block, its name; an instrument row of the picker | `set_instrument` |  |
 | Pick one of the instrument's own presets; step to the next one and the one before | Instrument block, the preset's name and ‹ ›; a preset row of the picker | `set_instrument_params` | The agent names the preset; get_device lists them in the order the cells step through. |

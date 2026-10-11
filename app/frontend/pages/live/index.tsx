@@ -7039,6 +7039,18 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             },
             maxLevel: STRIP_LEVEL_MAX,
           }}
+          // In focus mode there is no browser to show.
+          samples={
+            layout.focus
+              ? undefined
+              : {
+                  beside: layout.browser === 'pane',
+                  onShow: () => {
+                    setBrowserShown(true)
+                    setBrowserView((previous) => ({ ...previous, mode: 'samples' }))
+                  },
+                }
+          }
           settings={settings}
           onChange={changeSetting}
           onNoteOn={noteOn}
