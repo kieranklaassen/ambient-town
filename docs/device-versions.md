@@ -20,7 +20,8 @@ rewrites those numbers once so that the thing sounds as it did
   hundredth of a dB.
 - **Q** of a low-pass or a high-pass becomes ten to the power of a twentieth
   of what it was: the ratio whose decibels are the old number, to four places.
-  The whole of the old knob (0.1 to 20) lands inside the new one (1.01 to 10).
+  The whole of the old knob (0.1 to 20) lands between 1.01 and 10, inside
+  the knob as it is now (still 0.1 to 20).
   Every other shape is left alone: its Q always was a plain number.
 - A **lane** written on the Q or the Make-up has its points moved with it.
 - A setting stored outside its knob is read as the device played it: held
