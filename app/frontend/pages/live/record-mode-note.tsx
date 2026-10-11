@@ -2,7 +2,7 @@ import { infoProps } from '@kieranklaassen/live-mix/react'
 
 /**
  * Why a way of recording did nothing, in words, with a cell that shuts it.
- * It stands over the whole of the way's controls under the mode cells, so a
+ * It stands over the whole of the way's controls under their head, so a
  * note of four lines is read whole; a longer one scrolls.
  */
 export default function RecordNote({

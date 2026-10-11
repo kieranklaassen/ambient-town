@@ -8353,3 +8353,672 @@ html.al-number-dragging * {
     gap: 2px;
   }
 }
+
+/* ---- Record, redrawn ---- */
+
+/*
+  Record opens as a list of its seven ways, one row each (the kit's
+  `lm-list-row`), and a press on a row goes into that way: its controls take
+  the place of the list, under a head with the way back (`lm-block-head`) that
+  stands where the block's own head stood. The block is a container, and its
+  height and width decide how much of a way stands: the full bar has the
+  sentence, the choices as named rows with their hints, the well and a foot
+  line; a low bar keeps the action, the choices side by side and the well; a
+  narrow block leaves the hints off.
+*/
+.al-recway > .lm-device__body {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
+.al-recway--inside > .lm-device__header {
+  display: none;
+}
+
+.al-recway > .lm-device__header > .lm-device__actions {
+  min-inline-size: 0;
+}
+
+.al-ways__says {
+  overflow: hidden;
+  color: var(--lm-dim);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.al-recway:has([data-tight]) .al-ways__says {
+  display: none;
+}
+
+.al-recway__body {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-block-size: 0;
+  font-size: 11px;
+  container: record / size;
+}
+
+.al-recway__body > .lm-block-head {
+  background: linear-gradient(var(--lm-head), var(--lm-panel));
+}
+
+/* The ways at work beside the one shown, named in its head. */
+.al-recway__others {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-inline-size: 0;
+  overflow: hidden;
+  color: var(--lm-accent);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The way's state, cut with a mark where the head is too narrow for all of it. */
+.al-recway__state {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.al-recway__others > i {
+  flex: none;
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: currentcolor;
+}
+
+.al-ways {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-block-size: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+/* A way: each part of it has the block's margin at its sides and a gap under it. */
+.al-way {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-block-size: 0;
+  padding-block-start: 6px;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+}
+
+.al-way > .lm-says {
+  flex: none;
+  margin: 0 10px 6px;
+}
+
+.al-way__acts {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+  margin: 0 10px 6px;
+}
+
+/* Keep stands at the far end of the row its way's action is on. */
+.al-way__acts > .lm-plain-action:last-child {
+  margin-inline-start: auto;
+}
+
+/* What the way is doing or holds, said between the action and Keep. */
+.al-way__now {
+  display: flex;
+  flex: 1 1 0;
+  gap: 6px;
+  min-inline-size: 0;
+  overflow: hidden;
+  color: var(--lm-muted);
+  font-size: 10.5px;
+  line-height: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.al-way__hint {
+  flex: 1 1 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.al-way__rows {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  margin: 0 10px 4px;
+}
+
+/* A row that goes on under itself is as tall as its lines are. */
+.al-way__rows > .lm-block-row {
+  flex: none;
+}
+
+.al-way__well {
+  flex: 1 1 0;
+  min-block-size: 30px;
+  margin: 0 10px 6px;
+  border-radius: var(--lm-radius);
+}
+
+.al-way__foot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  block-size: 20px;
+  margin: 0;
+  padding: 0 10px;
+  border-block-start: 1px solid var(--lm-border);
+  color: var(--lm-muted);
+  font-size: 10.5px;
+}
+
+.al-way__foot-name {
+  flex: none;
+  color: var(--lm-dim);
+}
+
+/* A number with its name, a list and a line of text on a row among the kit's choices, as tall as they are. */
+.al-way__number {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  color: var(--lm-muted);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.al-field.al-way__figure,
+.al-field.al-way__text {
+  block-size: 18px;
+  border: 1px solid var(--lm-edge);
+  border-radius: var(--lm-radius);
+  font-size: 10.5px;
+}
+
+.al-field.al-way__figure {
+  appearance: textfield;
+  inline-size: 44px;
+  padding: 0 4px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.al-way__figure::-webkit-inner-spin-button {
+  appearance: none;
+}
+
+.al-way__pick {
+  flex: 0 1 auto;
+}
+
+.al-field.al-way__text {
+  flex: 1 1 90px;
+  inline-size: auto;
+}
+
+.al-way__read {
+  flex: none;
+  color: var(--lm-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.al-way__word {
+  color: var(--lm-muted);
+  font-size: 10.5px;
+}
+
+/* Freeze: the well is the pad that holds the moment, with what is held drawn in it. */
+.al-way__pad {
+  border-color: var(--lm-accent);
+}
+
+.al-way__pad[data-held] {
+  background: color-mix(in srgb, var(--lm-accent) 14%, var(--lm-well));
+}
+
+.al-way__hold {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  margin: 0;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--lm-accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.al-way__hold:disabled {
+  color: var(--lm-dim);
+  cursor: default;
+}
+
+.al-way__hold:focus-visible {
+  outline: 1px solid var(--lm-focus);
+  outline-offset: -3px;
+}
+
+.al-way__hold-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 16px;
+  line-height: 20px;
+}
+
+.al-way__hold-says {
+  color: var(--lm-dim);
+  font-size: 10.5px;
+  line-height: 13px;
+  text-align: center;
+}
+
+/* Answer: the round as two halves, the call and the room for the answer. */
+.al-way__half {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  inline-size: 50%;
+  padding: 4px 8px 5px;
+  color: var(--lm-dim);
+  font-size: 10.5px;
+  line-height: 13px;
+}
+
+.al-way__half + .al-way__half {
+  inset-inline-start: 50%;
+  border-inline-start: 1px solid var(--lm-edge);
+}
+
+.al-way__half-name {
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.al-way__half[data-now] {
+  background: color-mix(in srgb, var(--lm-accent) 10%, transparent);
+  color: var(--lm-text);
+}
+
+/* Play this: the stave, and under it the prompt's own line of words. */
+.al-way__words {
+  flex: none;
+  margin: 0 10px 6px;
+  color: var(--lm-muted);
+  font-size: 10.5px;
+  line-height: 14px;
+}
+
+/* Instrument: the keyboard stands over the line that says what will show on it. */
+.al-way__keys:has(> .lm-block-well__caption) > svg {
+  block-size: calc(100% - 22px);
+}
+
+/* Tape: three numbered steps, each its controls on a line and under them what to do. */
+.al-way__step {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  padding: 3px 10px 4px;
+  border-block-start: 1px solid var(--lm-border);
+}
+
+.al-way__step > i {
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: 16px;
+  block-size: 16px;
+  border: 1px solid var(--lm-dim);
+  border-radius: 50%;
+  color: var(--lm-muted);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-style: normal;
+  line-height: 1;
+}
+
+.al-way__step-name {
+  flex: 0 0 44px;
+  font-size: 12px;
+  line-height: 22px;
+}
+
+.al-way__step-hint {
+  flex: 1 0 100%;
+  padding-inline-start: 22px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.al-way__rec > svg,
+.al-way__rec[aria-pressed='true'] {
+  color: var(--lm-danger);
+}
+
+.al-way__rec:not(:disabled) {
+  border-color: var(--lm-danger);
+}
+
+/* The strip the speed is dragged on, with Wobble beside it. */
+.al-way__reel {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 22px;
+  margin: 2px 10px 6px;
+}
+
+.al-way__reel > .al-way__well {
+  align-self: stretch;
+  min-block-size: 0;
+  margin: 0;
+}
+
+.al-way__more {
+  margin-inline-start: -3px;
+}
+
+.al-way__ends {
+  position: absolute;
+  inset: 3px 8px auto;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  color: var(--lm-dim);
+  font-size: 9.5px;
+  line-height: 12px;
+  pointer-events: none;
+}
+
+/* "still" stands at the left of the middle line, the far ends at the strip's two ends. */
+.al-way__ends > :nth-child(1) {
+  grid-area: 1 / 1;
+}
+
+.al-way__ends > :nth-child(2) {
+  grid-area: 1 / 1;
+  justify-self: end;
+  padding-inline-end: 5px;
+}
+
+.al-way__ends > :nth-child(3) {
+  grid-area: 1 / 2;
+  justify-self: end;
+}
+
+/* The speed as a figure over Wobble, at the strip's side. */
+.al-way__beside {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 3px;
+}
+
+.al-way__speed {
+  color: var(--lm-text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 14px;
+}
+
+.al-way__keeps {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 26px;
+  padding: 0 10px;
+  border-block-start: 1px solid var(--lm-border);
+}
+
+.al-way__keeps-name {
+  color: var(--lm-dim);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.al-way__keeps > .al-way__read {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-align: end;
+}
+
+/* A list on a low bar: the names alone, on rows a cell tall, and it scrolls where seven do not fit. */
+@container record (max-height: 199px) {
+  .al-ways .lm-list-row__line {
+    display: none;
+  }
+
+  .al-ways .lm-list-row__icon {
+    inline-size: 18px;
+    block-size: 16px;
+    border: 0;
+    background: transparent;
+  }
+
+  .al-ways .lm-list-row {
+    min-block-size: 17px;
+  }
+}
+
+/* A way on a low bar: the sentence, the names and the hints give their room to the well. */
+@container record (max-height: 229px) {
+  .al-way {
+    padding-block-start: 4px;
+  }
+
+  .al-way > .lm-says,
+  .al-way .lm-block-row__name,
+  .al-way .lm-block-row__hint,
+  .al-way__step-hint {
+    display: none;
+  }
+
+  .al-way__acts {
+    margin-block-end: 4px;
+  }
+
+  .al-way__acts > .lm-main-action {
+    block-size: 24px;
+  }
+
+  /* The choices stand side by side, and go on under themselves where the block is narrow. */
+  .al-way__rows {
+    flex-flow: row wrap;
+    align-items: center;
+    gap: 2px 8px;
+    min-block-size: 22px;
+  }
+
+  .al-way__rows > .lm-block-row {
+    display: contents;
+  }
+
+  .al-way__well {
+    min-block-size: 20px;
+    margin-block-end: 4px;
+  }
+
+  .al-way__hold-name {
+    font-size: 13px;
+  }
+
+  .al-way__step {
+    padding-block: 1px;
+  }
+
+  .al-way__reel {
+    margin-block: 1px 3px;
+  }
+
+  .al-way__keeps {
+    min-block-size: 24px;
+  }
+}
+
+/* Lower still: the foot line goes too, and the well is left to what it draws. */
+@container record (max-height: 159px) {
+  .al-way__foot,
+  .al-way__words,
+  .al-way .lm-block-well__caption,
+  .al-way__hold-says,
+  .al-way__half > :not(.al-way__half-name) {
+    display: none;
+  }
+
+  .al-way__keys:has(> .lm-block-well__caption) > svg {
+    block-size: 100%;
+  }
+
+  .al-way__step {
+    padding-block: 0;
+    border-block-start: 0;
+  }
+
+  .al-way__keeps {
+    min-block-size: 22px;
+  }
+}
+
+/* A narrow block: no hints, Keep by its one word, and a row that is too long goes on under itself. */
+@container record (max-width: 299px) {
+  .al-ways .lm-list-row {
+    gap: 8px;
+  }
+
+  /* The line goes on to a second row and no further: a row with a mark has less room for it. */
+  .al-ways .lm-list-row__line {
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    font-size: 9.5px;
+    line-height: 11px;
+    white-space: normal;
+  }
+
+  /* The other ways at work are a lamp alone: the list names them. */
+  .al-recway__others > span {
+    display: none;
+  }
+
+  .al-way .lm-block-row__hint,
+  .al-way__hint,
+  .al-way__more,
+  .al-way__step-hint,
+  .al-way__keeps-name,
+  .al-way--steps > .lm-says {
+    display: none;
+  }
+
+  .al-way > .lm-says,
+  .al-way__words {
+    font-size: 10.5px;
+    line-height: 13px;
+  }
+
+  .al-way__acts {
+    flex-wrap: wrap;
+    row-gap: 3px;
+  }
+
+  .al-way__now {
+    flex: 1 0 100%;
+    order: 1;
+  }
+
+  .al-way .lm-block-row {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+
+  .al-way .lm-block-row__name {
+    flex-basis: 44px;
+  }
+
+  /* Tape: the strip takes the block's width, with the speed and Wobble under it. */
+  .al-way__reel {
+    flex-wrap: wrap;
+    gap: 3px 8px;
+  }
+
+  .al-way__reel > .al-way__well {
+    flex: 1 0 100%;
+    align-self: auto;
+    min-block-size: 22px;
+  }
+
+  .al-way__reel .lm-block-well__caption,
+  .al-way__ends {
+    display: none;
+  }
+
+  .al-way__beside {
+    flex: 1 1 0;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .al-way__keeps {
+    flex-wrap: wrap;
+    row-gap: 2px;
+    padding-block: 3px;
+  }
+
+  .al-way__keeps > .al-way__read {
+    flex-basis: 50%;
+    text-align: start;
+  }
+}
+
+/* Low and narrow at once: what the way is doing is said in its head alone. */
+@container record (max-height: 159px) and (max-width: 299px) {
+  .al-way__now {
+    display: none;
+  }
+}
+
+/* Narrow and tall enough for the lines of the list: each is a box that can be cut at its second row. */
+@container record (max-width: 299px) and (min-height: 200px) {
+  .al-ways .lm-list-row__line {
+    display: -webkit-box;
+  }
+}

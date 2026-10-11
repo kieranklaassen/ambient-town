@@ -202,20 +202,25 @@ export function Says({ children, className, ...rest }: HTMLAttributes<HTMLParagr
   )
 }
 
-/** The one large action of a block: filled before it is taken, in line while it runs (Stop). */
+/**
+ * The one large action of a block: filled before it is taken, in line while it runs (Stop).
+ * `small` is an action on a row among choices, as tall as they are.
+ */
 export function MainAction({
   icon,
   tone = 'fill',
+  small = false,
   children,
   className,
   ...rest
 }: {
   icon?: ReactNode
   tone?: 'fill' | 'line'
+  small?: boolean
   children: ReactNode
 } & ButtonRest) {
   return (
-    <button {...rest} type="button" className={join('lm-main-action', className)} data-tone={tone}>
+    <button {...rest} type="button" className={join('lm-main-action', className)} data-tone={tone} data-small={small || undefined}>
       {icon}
       {children}
     </button>
@@ -391,7 +396,10 @@ export function Room({ children, className, ...rest }: { children: ReactNode } &
   )
 }
 
-/** One choice of a block on one row: its name at the left, the control, and a hint of what it means. */
+/**
+ * One choice of a block on one row: its name at the left, the control, and a hint of what it means.
+ * Its class is `lm-block-row`: `lm-row` is the kit's channel row, a cell tall with a rule under it.
+ */
 export function Row({
   name,
   hint,

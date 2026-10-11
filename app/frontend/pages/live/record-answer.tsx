@@ -2,9 +2,11 @@ import { useEffect, useRef } from 'react'
 
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
+import { Choice, MainAction, Row, Says, Tick, Well } from '@/kit'
+
 import { ANSWER_BEATS, type AnswerBeats } from '@/audio/answer'
 import RecordNote from './record-mode-note'
-import { RECORD_BAR, RECORD_GAP } from './record-sing'
+import { KeepAction, WAY_ICONS, type WayState } from './record-way'
 import { secondsShort, secondsWords } from './time-text'
 import { answerLengthSec, type AnswerFrom, type AnswerPhase, type AnswerView } from './use-answer'
 
@@ -68,17 +70,34 @@ function Round({ view, on }: { view: AnswerView; on: boolean }) {
       put()
     }
   }, [on])
-  return <div ref={lineRef} className="absolute inset-y-0 w-px bg-al-text" style={{ display: 'none' }} data-testid="answer-line" />
+  return <div ref={lineRef} className="absolute inset-y-0 w-px bg-al-accent" style={{ display: 'none' }} data-testid="answer-line" />
+}
+
+/** What Answer is doing now: at the head of its controls, and on its row in the list. */
+export function answerState(answer: AnswerTools): WayState {
+  const { on, phase, round, beats } = answer
+  const lengthSec = answerLengthSec(beats)
+  return {
+    text: !on ? 'Off' : phase === 'answer' ? `Round ${round} · your turn` : `Round ${round} · the call`,
+    lit: on,
+    title: 'Answer, now',
+    info: !on
+      ? 'Off: nothing calls.'
+      : phase === 'answer'
+        ? `Round ${round}: the call is over and ${secondsWords(lengthSec)} are left empty. Play now.`
+        : `Round ${round}: the call sounds, ${secondsWords(lengthSec)} long. The answer comes after it.`,
+    testId: 'answer-status',
+  }
 }
 
 /**
- * Answer the piece, in the Record panel: the switch, where the call comes
- * from, how long it is, whether the answer leads, Keep, and under them the
- * round as it runs.
+ * Answer the piece, in the Record panel: what it does in a sentence, the
+ * switch that starts the calling with Keep beside it, where the call comes
+ * from, how long it is and whether the answer leads as three rows, and
+ * under them the round as it runs.
  */
 export default function AnswerBody({ enabled, answer }: { enabled: boolean; answer: AnswerTools }) {
-  const { on, phase, round, from, beats, lead, note, keeping, keyName, chordName, strokeName, view, onChange, onFromChange, onBeatsChange, onLeadChange, onKeep, onNoteDismiss } = answer
-  const lengthSec = answerLengthSec(beats)
+  const { on, phase, from, beats, lead, note, keeping, keyName, chordName, strokeName, view, onChange, onFromChange, onBeatsChange, onLeadChange, onKeep, onNoteDismiss } = answer
   const calls =
     from === 'stroke'
       ? strokeName
@@ -89,15 +108,16 @@ export default function AnswerBody({ enabled, answer }: { enabled: boolean; answ
         : `In ${keyName}`
 
   return (
-    <>
-      <div className={RECORD_BAR}>
-        <button
-          type="button"
+    <div className="al-way">
+      <Says>A short call sounds, then the same length is left empty for your answer on the keys or the live input. Round after round.</Says>
+      <div className="al-way__acts">
+        <MainAction
+          icon={on ? WAY_ICONS.stop : WAY_ICONS.start}
+          tone={on ? 'line' : 'fill'}
           aria-pressed={on}
           disabled={!enabled}
           title="Answer: a short call sounds, then as long again is left for your answer"
           onClick={() => onChange(!on)}
-          className={`al-cell w-[60px] ${on ? 'al-cell--on' : ''}`}
           data-testid="answer-on"
           {...infoProps(
             'Answer',
@@ -111,107 +131,14 @@ export default function AnswerBody({ enabled, answer }: { enabled: boolean; answ
                 ),
           )}
         >
-          {on ? 'On' : 'Off'}
-        </button>
-        <span
-          className="flex min-w-0 flex-1 items-center truncate px-1.5 text-[10px] text-al-muted"
-          data-testid="answer-status"
-          {...infoProps(
-            'Answer, now',
-            !on
-              ? 'Off: nothing calls.'
-              : phase === 'answer'
-                ? `Round ${round}: the call is over and ${secondsWords(lengthSec)} are left empty. Play now.`
-                : `Round ${round}: the call sounds, ${secondsWords(lengthSec)} long. The answer comes after it.`,
-          )}
-        >
-          {!on ? 'A call, then room to answer' : phase === 'answer' ? `Round ${round} · your turn` : `Round ${round} · the call`}
-        </span>
-      </div>
-      <div className={RECORD_BAR}>
-        <button
-          type="button"
-          aria-pressed={from === 'key'}
-          title="Call from the key and the chord that sounds"
-          onClick={() => onFromChange('key')}
-          className={`al-cell w-[50px] shrink ${from === 'key' ? 'al-cell--on' : ''}`}
-          data-testid="answer-from-key"
-          {...infoProps(
-            'Call from the key',
-            infoText(
-              'The call is made by rule from the piece\'s key and the chord that sounds now: the notes of that chord, walked in one of six shapes, another each round. With no chord playing it is the key\'s own chord.',
-              'It is played on a second copy of the instrument under the keys, so it sounds like the keys and is not kept with them.',
-            ),
-          )}
-        >
-          Key
-        </button>
-        <button
-          type="button"
-          aria-pressed={from === 'stroke'}
-          title="Call with the start of the selected stroke"
-          onClick={() => onFromChange('stroke')}
-          className={`al-cell w-[60px] shrink ${from === 'stroke' ? 'al-cell--on' : ''}`}
-          data-testid="answer-from-stroke"
-          {...infoProps(
-            'Call from a stroke',
-            infoText(
-              'The call is lifted from the selected stroke: its sound from where the stroke begins in it, for the length of the call or of the stroke, whichever is shorter.',
-              strokeName ? `Now that is ${strokeName}.` : 'No stroke is selected: select one on the field.',
-            ),
-          )}
-        >
-          Stroke
-        </button>
-        <span className={RECORD_GAP} />
-        {ANSWER_BEATS.map((one, index) => (
-          <button
-            key={one}
-            type="button"
-            aria-pressed={one === beats}
-            title={`The call is ${secondsWords(answerLengthSec(one))} long, and so is the room for the answer`}
-            onClick={() => onBeatsChange(one)}
-            className={`al-cell min-w-0 flex-1 ${index === ANSWER_BEATS.length - 1 ? 'border-r-0' : ''} ${one === beats ? 'al-cell--on' : ''}`}
-            data-testid={`answer-beats-${one}`}
-            {...infoProps(
-              `${secondsShort(answerLengthSec(one))} call`,
-              infoText(
-                `The call is ${secondsWords(answerLengthSec(one))} long (${one} beats at the piece's tempo), and the same length is left for the answer.`,
-                'A change is heard from the next round.',
-              ),
-            )}
-          >
-            {secondsShort(answerLengthSec(one))}
-          </button>
-        ))}
-      </div>
-      <div className={RECORD_BAR}>
-        <button
-          type="button"
-          aria-pressed={lead}
-          title="The answer you play becomes the next call"
-          onClick={() => onLeadChange(!lead)}
-          className={`al-cell w-[60px] ${lead ? 'al-cell--on' : ''}`}
-          data-testid="answer-lead"
-          {...infoProps(
-            'Lead',
-            infoText(
-              lead
-                ? 'On: the notes you answer with on the keys are the next call, so the two of you pass a phrase back and forth as it changes.'
-                : 'Off: every call is made afresh. On, the notes you answer with on the keys become the next call.',
-              'An answer with no key in it leaves the call as it was. It takes keys, not the live input, and only with the call from the key.',
-            ),
-          )}
-        >
-          Lead
-        </button>
-        <span className={RECORD_GAP} />
-        <button
-          type="button"
+          {on ? 'Stop' : 'Start calling'}
+        </MainAction>
+        <KeepAction
+          keeping={keeping}
+          more="the answers"
           disabled={!enabled || keeping}
           title="Keep what you played in answer as takes with their strokes"
           onClick={onKeep}
-          className="al-cell min-w-0 flex-1 border-r-0"
           data-testid="answer-keep"
           {...infoProps(
             'Keep the answers',
@@ -220,12 +147,92 @@ export default function AnswerBody({ enabled, answer }: { enabled: boolean; answ
               'While the timeline runs, only what lies where an answer had the floor is kept; standing still, all that was played. Answer is switched off first.',
             ),
           )}
-        >
-          {keeping ? 'Keeping' : 'Keep'}
-        </button>
+        />
       </div>
-      <div
-        className="relative min-h-0 flex-1 overflow-hidden bg-al-sunken"
+      <div className="al-way__rows">
+        <Row name="Call" hint={from === 'stroke' ? (strokeName ? `The start of ${strokeName}` : 'Select a stroke on the field') : 'From the chord that sounds now'}>
+          <Choice
+            label="Where the call comes from"
+            value={from}
+            onChange={onFromChange}
+            options={[
+              {
+                value: 'key',
+                label: 'The key',
+                props: {
+                  title: 'Call from the key and the chord that sounds',
+                  'data-testid': 'answer-from-key',
+                  ...infoProps(
+                    'Call from the key',
+                    infoText(
+                      'The call is made by rule from the piece\'s key and the chord that sounds now: the notes of that chord, walked in one of six shapes, another each round. With no chord playing it is the key\'s own chord.',
+                      'It is played on a second copy of the instrument under the keys, so it sounds like the keys and is not kept with them.',
+                    ),
+                  ),
+                },
+              },
+              {
+                value: 'stroke',
+                label: 'A stroke',
+                props: {
+                  title: 'Call with the start of the selected stroke',
+                  'data-testid': 'answer-from-stroke',
+                  ...infoProps(
+                    'Call from a stroke',
+                    infoText(
+                      'The call is lifted from the selected stroke: its sound from where the stroke begins in it, for the length of the call or of the stroke, whichever is shorter.',
+                      strokeName ? `Now that is ${strokeName}.` : 'No stroke is selected: select one on the field.',
+                    ),
+                  ),
+                },
+              },
+            ]}
+          />
+        </Row>
+        <Row name="Length" hint="Call and answer, each">
+          <Choice
+            label="How long the call is"
+            value={beats}
+            onChange={onBeatsChange}
+            options={ANSWER_BEATS.map((one) => ({
+              value: one,
+              label: secondsShort(answerLengthSec(one)),
+              props: {
+                title: `The call is ${secondsWords(answerLengthSec(one))} long, and so is the room for the answer`,
+                'data-testid': `answer-beats-${one}`,
+                ...infoProps(
+                  `${secondsShort(answerLengthSec(one))} call`,
+                  infoText(
+                    `The call is ${secondsWords(answerLengthSec(one))} long (${one} beats at the piece's tempo), and the same length is left for the answer.`,
+                    'A change is heard from the next round.',
+                  ),
+                ),
+              },
+            }))}
+          />
+        </Row>
+        <Row name="Lead" hint={lead ? 'What you answer is the next call' : 'Every call is made afresh'}>
+          <Tick
+            on={lead}
+            onChange={onLeadChange}
+            title="The answer you play becomes the next call"
+            data-testid="answer-lead"
+            {...infoProps(
+              'Lead',
+              infoText(
+                lead
+                  ? 'On: the notes you answer with on the keys are the next call, so the two of you pass a phrase back and forth as it changes.'
+                  : 'Off: every call is made afresh. On, the notes you answer with on the keys become the next call.',
+                'An answer with no key in it leaves the call as it was. It takes keys, not the live input, and only with the call from the key.',
+              ),
+            )}
+          >
+            My answer leads
+          </Tick>
+        </Row>
+      </div>
+      <Well
+        className="al-way__well"
         data-testid="answer-display"
         data-phase={phase ?? undefined}
         {...infoProps(
@@ -233,16 +240,18 @@ export default function AnswerBody({ enabled, answer }: { enabled: boolean; answ
           'One round from left to right: the call in the left half, the room for the answer in the right. The line is where the round is now. The same room is marked on the field, at the playhead.',
         )}
       >
-        <div className="absolute inset-y-0 left-0 flex w-1/2 items-center justify-center border-r border-al-border text-[10px] text-al-dim">
-          <span className={phase === 'call' ? 'text-al-text' : ''}>Call</span>
+        <div className="al-way__half" data-now={phase === 'call' ? '' : undefined}>
+          <span className="al-way__half-name">The call</span>
+          <span className="al-way__half-says">{on ? (phase === 'call' ? 'Listen: it sounds now.' : 'It comes again after your turn.') : 'A call sounds here first.'}</span>
         </div>
-        <div className="absolute inset-y-0 right-0 flex w-1/2 items-center justify-center text-[10px] text-al-dim">
-          <span className={phase === 'answer' ? 'text-al-text' : ''}>You</span>
+        <div className="al-way__half" data-now={phase === 'answer' ? '' : undefined}>
+          <span className="al-way__half-name">Your answer</span>
+          <span className="al-way__half-says">{on ? (phase === 'answer' ? 'Play now. It is caught as you go.' : 'Your turn comes after the call.') : 'Then this much is yours to play in.'}</span>
         </div>
         <Round view={view} on={on} />
-      </div>
+      </Well>
       <p
-        className="flex h-5 shrink-0 items-center gap-1.5 border-t border-al-border px-1.5 text-[10px] text-al-muted"
+        className="al-way__foot"
         data-testid="answer-calls"
         {...infoProps(
           'What it calls with',
@@ -251,10 +260,10 @@ export default function AnswerBody({ enabled, answer }: { enabled: boolean; answ
             : 'The call is made from the chord that sounds now in the piece\'s key, on the instrument under the keys.',
         )}
       >
-        <span className="shrink-0 text-al-dim">Calls</span>
+        <span className="al-way__foot-name">Calls</span>
         <span className="min-w-0 truncate">{calls}</span>
       </p>
       <RecordNote note={note} testId="answer-note" closes="Shuts this note and shows the controls it stands over again. The next press on Answer or Keep tries again." onDismiss={onNoteDismiss} />
-    </>
+    </div>
   )
 }

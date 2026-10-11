@@ -371,6 +371,14 @@
   color: var(--lm-accent);
 }
 
+.lm-main-action[data-small] {
+  gap: 4px;
+  block-size: 18px;
+  padding: 0 8px 0 6px;
+  font-size: 10.5px;
+  font-weight: inherit;
+}
+
 .lm-main-action > svg {
   flex: none;
 }

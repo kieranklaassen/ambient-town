@@ -1,8 +1,11 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { useEffect, useRef } from 'react'
 
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
+import { Choice, MainAction, Row, Says, Tick, Well } from '@/kit'
+
 import RecordNote from './record-mode-note'
+import { KeepAction, WAY_ICONS, type WayState } from './record-way'
 import { HIT_BANDS } from '@/audio/sing-hits'
 import type { SingListener, SingMode } from '@/audio/sing-listener'
 import { keyLine } from './info-keys'
@@ -46,12 +49,6 @@ interface SingBodyProps {
   instrument: string
   sing: SingTools
 }
-
-/** A row of a mode's cells, and the gap between two groups of them. */
-export const RECORD_BAR = 'al-bar flex h-5 shrink-0 items-stretch border-b border-al-border'
-export const RECORD_GAP = 'w-2.5 shrink-0 border-r border-al-border bg-al-sunken'
-const BAR = RECORD_BAR
-const GAP = RECORD_GAP
 
 /** How much of what was heard the drawing shows, in seconds. */
 export const SING_DRAWN_SEC = 6
@@ -169,19 +166,24 @@ function Heard({ view, on }: { view: SingView; on: boolean }) {
   )
 }
 
-const FINGER_QUERY = '(pointer: coarse)'
-function watchFinger(changed: () => void): () => void {
-  if (typeof window === 'undefined' || !window.matchMedia) return () => {}
-  const query = window.matchMedia(FINGER_QUERY)
-  query.addEventListener?.('change', changed)
-  return () => query.removeEventListener?.('change', changed)
+/** What Sing is doing now: at the head of its controls, and on its row in the list. */
+export function singState(sing: SingTools): WayState {
+  return {
+    text: sing.busy ? 'Opening the input' : sing.on ? 'Listening' : 'Not listening',
+    lit: sing.on,
+    title: 'Sing, now',
+    info: sing.on
+      ? sing.mode === 'hits'
+        ? 'Listening for mouth sounds: a thump, a knock, a hiss. Each one found is a tick in the drawing.'
+        : 'Listening for one voice: a hum, a sung line, a whistle. Two notes at once have no single pitch and are not heard.'
+      : 'Sing is off: nothing is listened to.',
+  }
 }
-const isFinger = () => (typeof window !== 'undefined' && window.matchMedia ? window.matchMedia(FINGER_QUERY).matches : false)
 
 /**
- * Sing, in the Record panel: a row for the switch and what it listens for
- * now, a row for what it is set to, what it hears drawn under them, and a
- * line that says what it plays.
+ * Sing, in the Record panel: what it does in a sentence, the switch that
+ * starts the listening with Keep beside it, what it is set to as three rows,
+ * what it hears drawn under them, and a line that says what it plays.
  */
 export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
   const {
@@ -204,124 +206,112 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
     onNoteDismiss,
   } = sing
   const hits = mode === 'hits'
-  // Under a finger the switch and Keep, the two cells pressed while singing, share a row two cells tall; what Sing is set to stays a row of the module under it.
-  const finger = useSyncExternalStore(watchFinger, isFinger, () => false)
   const plays = hits
     ? `Slices of your voice, ${snap ? `on the grid (${secondsShort(gridSec)})` : 'where they fell'}`
     : `${instrument}, ${snap ? `in ${keyName}` : 'any key'}`
-
-  const keepCell = (
-    <button
-      type="button"
-      disabled={!enabled || keeping}
-      title={hits ? 'Keep the hits as slices of your voice' : 'Keep the sung notes as the instrument played them'}
-      onClick={onKeep}
-      className={finger ? 'al-cell w-[60px] border-l border-r-0' : 'al-cell min-w-[40px] flex-1 border-r-0'}
-      data-testid="sing-keep"
-      {...infoProps(
-        'Keep what was sung',
-        infoText(
-          hits
-            ? 'Lays what was just sung on the field: each phrase of the last pass of the loop as a take of slices, one for each hit, where it was made. One undo step.'
-            : 'Lays what was just sung on the field: each phrase of the last pass of the loop as a take of what the instrument played, where it was sung. One undo step.',
-          'Keep in the top bar keeps everything played instead, the voice as it came in.',
-          keyLine('transport.keep'),
-        ),
-      )}
-    >
-      {keeping ? 'Keeping' : 'Keep'}
-    </button>
-  )
+  const now = singState(sing)
 
   return (
-    <>
-        <div className={finger ? `${BAR} h-10!` : BAR}>
-          <button
-            type="button"
-            aria-pressed={on}
-            disabled={!enabled || busy}
-            title="Sing it in: listen to the live input for a sung line or for mouth percussion"
-            onClick={() => onChange(!on)}
-            className={`al-cell w-[60px] ${on ? 'al-cell--on' : ''}`}
-            data-testid="sing-on"
-            {...infoProps(
-              'Sing',
-              !enabled
-                ? 'Waits for the audio engine: until it runs there is no input to listen to.'
-                : infoText(
-                    on
-                      ? 'On: the live input is listened to, and what is sung into it is drawn below. A press stops the listening and lets go of a note that sounds; the input stays on.'
-                      : 'Listens to the live input for what you sing into it. It opens the input if it is off, as Record does, and the first time the browser asks for the microphone. With speakers the instrument is heard by the microphone too: headphones keep it out. On a phone or a tablet the microphone is asked for with echo cancelling, which takes most of the speaker out of it.',
-                    second
-                      ? 'A second input device is playing in, so Sing listens to that one alone, as it comes in: the voice’s microphone, and not the instrument on the first.'
-                      : 'With a second input device on (2nd, on the Live input panel), Sing listens to that one alone.',
-                  ),
-            )}
-          >
-            Sing
-          </button>
-          <span
-            className="flex min-w-0 flex-1 items-center truncate px-1.5 text-[10px] text-al-muted"
-            data-testid="sing-status"
-            {...infoProps(
-              'Sing, now',
-              on
-                ? hits
-                  ? 'Listening for mouth sounds: a thump, a knock, a hiss. Each one found is a tick below.'
-                  : 'Listening for one voice: a hum, a sung line, a whistle. Two notes at once have no single pitch and are not heard.'
-                : 'Sing is off: nothing is listened to.',
-            )}
-          >
+    <div className="al-way">
+      <Says>Hum, whistle or sing into the live input and the line plays the instrument under the keys. Make mouth sounds and they become percussion.</Says>
+      <div className="al-way__acts">
+        <MainAction
+          icon={on ? WAY_ICONS.stop : WAY_ICONS.sing}
+          tone={on ? 'line' : 'fill'}
+          aria-pressed={on}
+          disabled={!enabled || busy}
+          title="Sing it in: listen to the live input for a sung line or for mouth percussion"
+          onClick={() => onChange(!on)}
+          data-testid="sing-on"
+          {...infoProps(
+            'Sing',
+            !enabled
+              ? 'Waits for the audio engine: until it runs there is no input to listen to.'
+              : infoText(
+                  on
+                    ? 'On: the live input is listened to, and what is sung into it is drawn below. A press stops the listening and lets go of a note that sounds; the input stays on.'
+                    : 'Listens to the live input for what you sing into it. It opens the input if it is off, as Record does, and the first time the browser asks for the microphone. With speakers the instrument is heard by the microphone too: headphones keep it out. On a phone or a tablet the microphone is asked for with echo cancelling, which takes most of the speaker out of it.',
+                  second
+                    ? 'A second input device is playing in, so Sing listens to that one alone, as it comes in: the voice’s microphone, and not the instrument on the first.'
+                    : 'With a second input device on (Second input, on the Live input block), Sing listens to that one alone.',
+                ),
+          )}
+        >
+          {on ? 'Stop' : 'Start listening'}
+        </MainAction>
+        {(on || busy) && (
+          <span className="al-way__now" data-testid="sing-status" {...infoProps(now.title, now.info)}>
             {busy
               ? 'Opening the input'
-              : on
-                ? second
-                  ? hits
-                    ? 'Boom, ka, tss · 2nd input'
-                    : 'Sing into the 2nd input'
-                  : hits
-                    ? 'Boom, ka, tss'
-                    : 'Hum, sing or whistle'
-                : 'Off'}
+              : second
+                ? hits
+                  ? 'Boom, ka, tss · Second input'
+                  : 'Sing into the Second input'
+                : hits
+                  ? 'Boom, ka, tss'
+                  : 'Hum, sing or whistle'}
           </span>
-          {finger && keepCell}
-        </div>
-        <div className={BAR}>
-          <button
-            type="button"
-            aria-pressed={!hits}
-            title="Voice: what you sing becomes notes on the instrument"
-            onClick={() => onModeChange('voice')}
-            className={`al-cell ${finger ? 'min-w-0 flex-1' : 'w-[50px] shrink'} ${hits ? '' : 'al-cell--on'}`}
-            data-testid="sing-voice"
-            {...infoProps(
-              'Voice',
-              'What you hum, sing or whistle becomes notes: the pitch is followed as a thin line, and where it settles a note plays the instrument under the keys. A slide between two notes is nobody\'s note, and vibrato is sung through.',
-            )}
-          >
-            Voice
-          </button>
-          <button
-            type="button"
-            aria-pressed={hits}
-            title="Hits: mouth sounds become percussion cut from your own voice"
-            onClick={() => onModeChange('hits')}
-            className={`al-cell ${finger ? 'min-w-0 flex-1' : 'w-[50px] shrink'} ${hits ? 'al-cell--on' : ''}`}
-            data-testid="sing-hits-mode"
-            {...infoProps(
-              'Hits',
-              'Mouth sounds become percussion: each hit is found and sorted by its sound into low, middle and high. Kept, each is a short slice of your own voice at that moment, cut hard, with silence between: a thump rings longest, a hiss is a tick.',
-            )}
-          >
-            Hits
-          </button>
-          <span className={GAP} />
-          <button
-            type="button"
-            aria-pressed={snap}
+        )}
+        <KeepAction
+          keeping={keeping}
+          disabled={!enabled || keeping}
+          title={hits ? 'Keep the hits as slices of your voice' : 'Keep the sung notes as the instrument played them'}
+          onClick={onKeep}
+          data-testid="sing-keep"
+          {...infoProps(
+            'Keep what was sung',
+            infoText(
+              hits
+                ? 'Lays what was just sung on the field: each phrase of the last pass of the loop as a take of slices, one for each hit, where it was made. One undo step.'
+                : 'Lays what was just sung on the field: each phrase of the last pass of the loop as a take of what the instrument played, where it was sung. One undo step.',
+              'Keep in the top bar keeps everything played instead, the voice as it came in.',
+              keyLine('transport.keep'),
+            ),
+          )}
+        />
+      </div>
+      <div className="al-way__rows">
+        <Row name="Hears" hint={hits ? 'Mouth sounds become percussion' : 'What you sing becomes notes'}>
+          <Choice
+            label="What Sing hears"
+            value={mode}
+            onChange={onModeChange}
+            options={[
+              {
+                value: 'voice',
+                label: 'Voice',
+                props: {
+                  title: 'Voice: what you sing becomes notes on the instrument',
+                  'data-testid': 'sing-voice',
+                  ...infoProps(
+                    'Voice',
+                    'What you hum, sing or whistle becomes notes: the pitch is followed as a thin line, and where it settles a note plays the instrument under the keys. A slide between two notes is nobody\'s note, and vibrato is sung through.',
+                  ),
+                },
+              },
+              {
+                value: 'hits',
+                label: 'Hits',
+                props: {
+                  title: 'Hits: mouth sounds become percussion cut from your own voice',
+                  'data-testid': 'sing-hits-mode',
+                  ...infoProps(
+                    'Hits',
+                    'Mouth sounds become percussion: each hit is found and sorted by its sound into low, middle and high. Kept, each is a short slice of your own voice at that moment, cut hard, with silence between: a thump rings longest, a hiss is a tick.',
+                  ),
+                },
+              },
+            ]}
+          />
+        </Row>
+        <Row
+          name={hits ? 'Hits' : 'Notes'}
+          hint={hits ? (snap ? `Each hit moves to a step, ${secondsShort(gridSec)} apart` : 'Hits stay where they fell') : snap ? `Every note lands in ${keyName}` : 'The nearest key of the keyboard'}
+        >
+          <Tick
+            on={snap}
+            onChange={onSnapChange}
             title={hits ? 'Snap: move each hit onto the grid' : 'Snap: take each note to the piece\'s key'}
-            onClick={() => onSnapChange(!snap)}
-            className={`al-cell ${finger ? 'min-w-0 flex-1' : 'w-[50px] shrink'} ${snap ? 'al-cell--on' : ''}`}
             data-testid="sing-snap"
             {...infoProps(
               'Snap',
@@ -334,18 +324,18 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
                   : `Off: each note is the nearest key of the keyboard. On, it is taken to the nearest note of the piece's key, ${keyName}.`,
             )}
           >
-            Snap
-          </button>
-          <button
-            type="button"
-            aria-pressed={!hits && voice}
+            {hits ? 'Snap to the grid' : 'Snap to the key'}
+          </Tick>
+        </Row>
+        <Row name="Kept" hint={hits ? 'The hits are your voice already' : voice ? 'A take of your voice beside the notes' : 'Only what the instrument played'}>
+          <Tick
+            on={!hits && voice}
+            onChange={() => onVoiceChange(!voice)}
             disabled={hits}
             title="Keep the voice itself too, as a take beside the notes"
-            onClick={() => onVoiceChange(!voice)}
-            className={`al-cell ${finger ? 'min-w-0 flex-1' : 'w-[60px] shrink'} ${!hits && voice ? 'al-cell--on' : ''}`}
             data-testid="sing-keep-voice"
             {...infoProps(
-              '+ Voice',
+              'Keep my voice too',
               hits
                 ? 'For Voice only: in Hits what is kept is made of the voice already.'
                 : voice
@@ -353,37 +343,45 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
                   : 'Off: Keep here keeps what the instrument played. On, the voice itself is kept too, as a take of the input beside it.',
             )}
           >
-            + Voice
-          </button>
-          {!finger && <span className={GAP} />}
-          {!finger && keepCell}
-        </div>
-        <div
-          className="relative min-h-0 flex-1 overflow-hidden bg-al-sunken"
-          data-testid="sing-display"
-          {...infoProps(
-            'What Sing hears',
-            hits
-              ? 'The last few seconds, newest at the right: a tick for each hit, in three lanes. Hisses on top, knocks in the middle, thumps underneath.'
-              : 'The last few seconds, newest at the right: the thin line is the pitch as it went, higher notes higher, and the bars over it are the notes it settled into.',
-          )}
-        >
-          <Heard view={view} on={on} />
-        </div>
-        <p
-          className="flex h-5 shrink-0 items-center gap-1.5 border-t border-al-border px-1.5 text-[10px] text-al-muted"
-          data-testid="sing-plays"
-          {...infoProps(
-            'What it plays',
-            hits
-              ? 'Hits play slices of your own voice: what is kept is cut from what came in, with no instrument in it.'
-              : 'Voice plays the instrument that is loaded under the keys, through its effects. Another instrument, picked in the chain of the Keys, is played from the next note on.',
-          )}
-        >
-          <span className="shrink-0 text-al-dim">Plays</span>
-          <span className="min-w-0 truncate">{plays}</span>
-        </p>
+            Keep my voice too
+          </Tick>
+        </Row>
+      </div>
+      <Well
+        className="al-way__well"
+        caption={
+          on
+            ? hits
+              ? 'Each tick is a hit: hisses on top, knocks in the middle, thumps underneath.'
+              : 'The thin line is your voice. Each bar is a note it played.'
+            : hits
+              ? 'What Sing hears shows here: a tick for each hit, in three lanes.'
+              : 'What Sing hears shows here: your pitch as a line, the notes it plays as bars.'
+        }
+        data-testid="sing-display"
+        {...infoProps(
+          'What Sing hears',
+          hits
+            ? 'The last few seconds, newest at the right: a tick for each hit, in three lanes. Hisses on top, knocks in the middle, thumps underneath.'
+            : 'The last few seconds, newest at the right: the thin line is the pitch as it went, higher notes higher, and the bars over it are the notes it settled into.',
+        )}
+      >
+        <Heard view={view} on={on} />
+      </Well>
+      <p
+        className="al-way__foot"
+        data-testid="sing-plays"
+        {...infoProps(
+          'What it plays',
+          hits
+            ? 'Hits play slices of your own voice: what is kept is cut from what came in, with no instrument in it.'
+            : 'Voice plays the instrument that is loaded under the keys, through its effects. Another instrument, picked in the chain of the Keys, is played from the next note on.',
+        )}
+      >
+        <span className="al-way__foot-name">Plays</span>
+        <span className="min-w-0 truncate">{plays}</span>
+      </p>
       <RecordNote note={note} testId="sing-note" closes="Shuts this note and shows the controls it stands over again. The next press on Sing or Keep tries again." onDismiss={onNoteDismiss} />
-    </>
+    </div>
   )
 }

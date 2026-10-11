@@ -27,6 +27,8 @@ describe('set_record_mode', () => {
   it('lists every way of recording and the one that is shown', async () => {
     const result = await call(createTestHost(), 'set_record_mode')
     expect(result.mode).toBe('sing')
+    // The panel opens as the list of its ways: no way's controls are up until one is gone into.
+    expect(result).toMatchObject({ view: 'list', shows: 'The list of the ways' })
     expect(result.modes.map((mode: Row) => mode.mode)).toEqual(RECORD_MODES.map((mode) => mode.id))
     expect(result.running).toEqual([])
   })
@@ -34,7 +36,7 @@ describe('set_record_mode', () => {
   it('shows each way, and starts nothing by it', async () => {
     const host = createTestHost()
     for (const mode of RECORD_MODES) {
-      expect(await call(host, 'set_record_mode', { mode: mode.id })).toMatchObject({ mode: mode.id, shows: mode.label, running: [] })
+      expect(await call(host, 'set_record_mode', { mode: mode.id })).toMatchObject({ mode: mode.id, view: 'way', shows: mode.label, running: [] })
     }
     expect(host.log).toEqual(RECORD_MODES.map((mode) => `record mode ${mode.id}`))
     expect(await refusal(host, 'set_record_mode', { mode: 'nothing' })).toContain('mode')
@@ -56,7 +58,7 @@ describe('freeze_moment and keep_frozen', () => {
   it('holds a moment, shows Freeze, and lets go', async () => {
     const host = createTestHost({ engine })
     expect(await call(host, 'freeze_moment', { hold: true })).toMatchObject({ held: true })
-    expect(await call(host, 'set_record_mode')).toMatchObject({ mode: 'freeze', running: ['freeze'] })
+    expect(await call(host, 'set_record_mode')).toMatchObject({ mode: 'freeze', view: 'way', running: ['freeze'] })
     expect(await call(host, 'freeze_moment', { hold: false })).toMatchObject({ held: false, inHandSec: 2 })
   })
 
