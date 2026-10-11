@@ -84,11 +84,17 @@ interface ContextMenuProps {
   onClose: () => void
   children: ReactNode
   testId?: string
+  /**
+   * The menu was opened by a cell of a bar, and is that cell's as a panel is:
+   * a press in it is not a press away from the bar (the top bar's menu on a
+   * small screen stays open under it).
+   */
+  ofCell?: boolean
 }
 
 const CONTROLS = 'button:not(:disabled)'
 
-export default function ContextMenu({ at, label, onClose, children, testId = 'context-menu' }: ContextMenuProps) {
+export default function ContextMenu({ at, label, onClose, children, testId = 'context-menu', ofCell = false }: ContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null)
   const [host, setHost] = useState<HTMLElement | null>(null)
   const [place, setPlace] = useState<{ left: number; top: number } | null>(null)
@@ -263,6 +269,7 @@ export default function ContextMenu({ at, label, onClose, children, testId = 'co
         onClickCapture={handleClickCapture}
         onClick={keepKeyboard}
         data-testid={testId}
+        data-of-cell={ofCell ? '' : undefined}
       >
         {children}
       </div>
