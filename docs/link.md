@@ -36,9 +36,17 @@ sounding goes on sounding. The timeline's markers keep their bar and beat
 the same way.
 
 The tempo is saved with the arrangement and with a saved session, and an
-opened session brings its own. A tempo change is not an undo step: undo takes
-back the strokes and leaves the tempo, as in Live. Arrangements saved before
-there was a tempo open at 120, exactly as they were.
+opened session brings its own. A tempo set here, in Find, by the agent or on
+a controller, is an undo step: undo puts the tempo back, and with it the loop
+and every stroke and marker where they were, while the playhead stays on its
+beat as it does when a tempo is set. Each tempo typed in Find or set by the
+agent is a step of its own. A controller's run is one step: an encoder's
+clicks within half a second of each other, and the taps of a tapped tempo,
+so either is taken back in one go. A tempo set while a stroke is dragged or
+a figure typed is still a step of its own, with what the drag goes on to do
+as another after it. A tempo that comes from a Link session is not a step
+(below). Arrangements saved
+before there was a tempo open at 120, exactly as they were.
 
 In the top bar **Link** sits after the pass count. Where the window is too
 narrow for the bar's cells in one row, the right half of the bar goes onto a
@@ -71,6 +79,11 @@ allow the app to find devices on the local network if macOS asks.
   the session takes the field's.
 - From then on a tempo change on either side moves both. Dragging the tempo
   in Live moves the strokes with it as it is dragged.
+- A tempo the session brings is not an undo step here: it is everyone's, and
+  an undo that took the field out of it would be put straight back. Undo
+  steps over it, and a stroke it brings back from another tempo lands on its
+  beat. A tempo set here is a step, and taking it back, or bringing it back
+  with redo, sets the session's tempo as setting it did.
 - **Play** waits for the bar: the playhead's place in its bar is matched to
   the session's, so it starts within a bar, on the beat everyone else is on.
   With nobody else in the session it starts at once.
@@ -249,8 +262,8 @@ loopback driver has been tried.
   900 window fits on (`-s "-screen 0 1920x1080x24"`): on xvfb's default 1280
   the header has no room for the CPU meter another of its tests clicks.
 - The rest is unit tests on a stand-in session: the tempo arithmetic, undo
-  across a tempo change, a sounding stroke playing on through one, the slide
-  and the jump back into step, the tape.
+  of a tempo set here and undo across one the session made, a sounding stroke
+  playing on through one, the slide and the jump back into step, the tape.
 
 Link Audio in:
 
