@@ -2838,6 +2838,80 @@
     font-size: 10px;
   }
 
+  /*
+    The second cell of the chain's last block: it opens the list of whole
+    chains, as the cell over it opens the list of single effects. A row of the
+    block where the effects lie flat; where they stand upright, a lower dashed
+    place under the large one.
+  */
+  .al-add__chain {
+    display: flex;
+    flex: 0 0 20px;
+    align-items: center;
+    justify-content: space-between;
+    gap: 5px;
+    box-sizing: border-box;
+    min-inline-size: 0;
+    padding: 0 6px;
+    border: 0;
+    border-block-end: 1px solid var(--lm-grid-line-strong);
+    border-radius: 0;
+    background: transparent;
+    color: var(--lm-muted);
+    font: inherit;
+    font-size: 10px;
+    line-height: 1;
+    text-align: start;
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .al-add__chain:hover:not(:disabled) {
+    background: var(--lm-raised);
+    color: var(--lm-text);
+  }
+
+  .al-add__chain:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
+  /* Lit while its list is open. */
+  .al-add__chain[aria-expanded='true'],
+  .al-add__chain[aria-expanded='true']:hover {
+    background: var(--lm-accent);
+    color: var(--lm-bg);
+  }
+
+  .al-chain[data-upright] .al-add__chain {
+    flex: 0 0 40px;
+    justify-content: center;
+    gap: 6px;
+    margin-block-start: 8px;
+    border: 1px dashed var(--lm-muted);
+    font-size: var(--lm-font-size);
+  }
+
+  .al-chain[data-upright] .al-add__chain:hover:not(:disabled) {
+    border-color: var(--lm-text);
+  }
+
+  .al-chain[data-upright] .al-add__chain[aria-expanded='true'],
+  .al-chain[data-upright] .al-add__chain[aria-expanded='true']:hover {
+    border-style: solid;
+    border-color: var(--lm-accent);
+    background: color-mix(in srgb, var(--lm-accent) 14%, transparent);
+    color: var(--lm-text);
+  }
+
+  /* The large place is lower by the chain's cell under it, and what it names stands as much higher: under its plus still. */
+  @container add (min-width: 280px) {
+    .al-chain[data-upright] .al-add[data-chains] .al-add__quick {
+      inset-block-start: calc(50% + 12px);
+    }
+  }
+
   /* The swap and save cells among an effect's tools; what they look like while open is said beside the plate's tools, outside the layers. */
   .workstation-shell .lm-plate__tools :is(.al-swap, .al-save) {
     display: inline-flex;

@@ -1,0 +1,97 @@
+import { describe, expect, it } from 'vitest'
+
+import { FACTORY_CHAIN_CATEGORIES } from '@kieranklaassen/live-mix/dsp'
+
+import { MASTER_LIMITER } from '@/audio/arrangement-score'
+import { CHAINS, type ChainPatch } from '@/audio/factory'
+
+import { MADE_KIND, chainPicks, chainResults, chainStepsAdded, type ChainPick } from './chain-picker'
+import { CHAIN_GROUPS_FOR } from './chain-rows'
+import { chainKey } from './pick-prefs'
+
+const MADE: ChainPatch = {
+  id: 'made-dub-wash',
+  name: 'Dub wash',
+  description: 'Dark repeats into a plate.',
+  category: 'delay',
+  effects: [{ deviceId: 'tape-echo' }, { deviceId: 'plate-reverb' }],
+}
+
+const rows = chainPicks([MADE], [])
+const NONE = { starred: new Set<string>(), recent: [] as string[] }
+const ids = (found: { row: ChainPick }[]) => found.map((entry) => entry.row.patch.id)
+
+describe('chainPicks', () => {
+  it('lists the chains made here first, then the bank\'s, each with its effects by name', () => {
+    expect(rows).toHaveLength(CHAINS.length + 1)
+    expect(rows[0]).toMatchObject({ patch: MADE, made: true, kind: MADE_KIND, kindLabel: 'Made', pack: null })
+    expect(rows[0].steps).toHaveLength(2)
+    const plate = rows.find((row) => row.patch.id === 'long-plate')!
+    expect(plate).toMatchObject({ made: false, kind: plate.patch.category, pack: null })
+    expect(plate.kindLabel).toBe(FACTORY_CHAIN_CATEGORIES.find(({ id }) => id === plate.patch.category)!.label)
+  })
+})
+
+describe('chainResults', () => {
+  it('puts the made ones first, then what suits the channel, then everything else', () => {
+    const { groups, shown, kinds } = chainResults({ rows, query: '', channel: 'sound', forChannel: true, context: 'all', kind: null, ...NONE })
+    expect(groups.map((group) => group.key)).toEqual([MADE_KIND, 'fits', 'rest'])
+    expect(groups.map((group) => group.label)).toEqual(['Made', 'Fits strokes', 'Everything else'])
+    expect(ids(groups[0].rows)).toEqual([MADE.id])
+    const lead = CHAIN_GROUPS_FOR.sound
+    expect(groups[1].rows.every((entry) => lead.includes(entry.row.kind))).toBe(true)
+    expect(groups[2].rows.some((entry) => lead.includes(entry.row.kind))).toBe(false)
+    // The groups that fit come in the table's order.
+    const order = groups[1].rows.map((entry) => lead.indexOf(entry.row.kind))
+    expect(order).toEqual([...order].sort((a, b) => a - b))
+    // No chain is hidden, and each group is counted.
+    expect(shown).toBe(rows.length)
+    expect([...kinds.values()].reduce((sum, count) => sum + count, 0)).toBe(rows.length)
+    expect(kinds.get(MADE_KIND)).toBe(1)
+  })
+
+  it('lists under the bank\'s groups, in its order, once For is off', () => {
+    const { groups } = chainResults({ rows, query: '', channel: 'sound', forChannel: false, context: 'all', kind: null, ...NONE })
+    const present = new Set(CHAINS.map((chain) => chain.category))
+    expect(groups.map((group) => group.key)).toEqual([
+      MADE_KIND,
+      ...FACTORY_CHAIN_CATEGORIES.filter(({ id }) => present.has(id)).map(({ id }) => `kind:${id}`),
+    ])
+  })
+
+  it('finds a chain by its name, and by an effect of it, which the row then names', () => {
+    const search = (query: string) =>
+      chainResults({ rows, query, channel: 'master', forChannel: false, context: 'all', kind: null, ...NONE })
+    const byName = search('long plate')
+    expect(byName.groups.flatMap((group) => group.rows)[0]).toEqual({ row: rows.find((row) => row.patch.id === 'long-plate') })
+    // "tape echo" is in the made chain's effects, not in its name.
+    const byEffect = search('tape echo').groups.find((group) => group.key === MADE_KIND)!.rows[0]
+    expect(byEffect.row.patch).toBe(MADE)
+    expect(byEffect.step).toBe(rows[0].steps[0])
+    expect(search('zzzzqqqq')).toMatchObject({ groups: [], shown: 0 })
+  })
+
+  it('narrows to one group, to the starred ones and to the recent ones', () => {
+    const base = { rows, query: '', channel: 'instrument' as const, forChannel: true }
+    const made = chainResults({ ...base, context: 'all', kind: MADE_KIND, ...NONE })
+    expect(ids(made.groups.flatMap((group) => group.rows))).toEqual([MADE.id])
+    // The counts of the other groups are of what the search and the first chips leave, not of the group picked.
+    expect(made.kinds.get(CHAINS[0].category)).toBeGreaterThan(0)
+    const starred = chainResults({ ...base, context: 'starred', kind: null, starred: new Set([chainKey('long-plate')]), recent: [] })
+    expect(ids(starred.groups.flatMap((group) => group.rows))).toEqual(['long-plate'])
+    const recent = chainResults({ ...base, context: 'recent', kind: null, starred: new Set(), recent: [chainKey(MADE.id), 'device:tape-echo'] })
+    expect(ids(recent.groups.flatMap((group) => group.rows))).toEqual([MADE.id])
+  })
+})
+
+describe('chainStepsAdded', () => {
+  const ends = { ...MADE, effects: [{ deviceId: 'chorus' }, { deviceId: MASTER_LIMITER }] }
+  const inside = { ...MADE, effects: [{ deviceId: MASTER_LIMITER }, { deviceId: 'chorus' }] }
+
+  it('counts every effect, but the limiter a chain ends in where the master keeps its own last', () => {
+    expect(chainStepsAdded(ends, false)).toBe(2)
+    expect(chainStepsAdded(ends, true)).toBe(1)
+    expect(chainStepsAdded(inside, true)).toBe(2)
+    expect(chainStepsAdded(MADE, true)).toBe(2)
+  })
+})

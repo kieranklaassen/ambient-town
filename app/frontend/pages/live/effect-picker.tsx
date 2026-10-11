@@ -42,9 +42,11 @@ import {
 } from '@kieranklaassen/live-mix/react'
 
 import { MASTER_LIMITER, addedEffectIndex, freshDeviceId } from '@/audio/arrangement-score'
+import type { ChainPatch } from '@/audio/factory'
 import { BRUSH_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import { ownKey } from '@/audio/own-key'
 import { NamedChip, Star } from '@/kit'
+import { AddModes, ChainGlyph, ChainPanel, useRecentChains, type AddMode } from './chain-picker'
 import type { DeviceChannel } from './device-strip'
 import { carriesEffect, readEffectDragData } from './effect-drag'
 import { PlayCell } from './browser-list'
@@ -95,6 +97,11 @@ import { warmTarget } from './warm-intent'
 // among an effect's tools opens it aimed at that effect, and the row picked
 // takes the effect's place in the chain as one edit. And the chain takes an
 // effect dragged out of the browser, in the gap the kit's marker stands in.
+//
+// The end of a chain adds whole chains as well: a second cell beside Add
+// effect opens the same panel on a list of chains (`chain-picker.tsx`), and a
+// row at the panel's head goes from one list to the other. A chain picked
+// there is added after the effects the channel has, as one edit.
 
 /**
  * The kinds of effect that suit each channel: what "For Keys" and the others
@@ -131,6 +138,8 @@ const HEARD_ON: Record<DeviceChannel, string> = {
 }
 
 const PANEL = { width: 560, height: 340 } as const
+/** How tall the row at the list's head is that goes from the effects to the chains. */
+const MODES_ROW = 27
 
 /** One effect as the picker lists it. */
 export interface EffectRow {
@@ -520,7 +529,26 @@ function useAddEffect(
     }
   }
 
-  return { add, replace, adding, error }
+  // A whole chain goes into the arrangement as one edit, so only a chain that is in it takes one.
+  const chainable = live !== null && registry !== null && !onAdd && scoreOwner(arbiter, host, engine?.master ?? null) !== null
+
+  /**
+   * Adds a whole chain after the effects there are, in its own order, where
+   * `add` would put one effect: on the master in front of the limiter. One
+   * edit of the arrangement, so one undo takes the chain out again.
+   */
+  async function addChain(chain: ChainPatch) {
+    const owner = scoreOwner(arbiter, host, engine?.master ?? null)
+    if (!live || owner === null) return
+    setError(null)
+    try {
+      await live.addChainTo(owner, chain)
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure))
+    }
+  }
+
+  return { add, replace, addChain, chainable, adding, error }
 }
 
 // The cell and its panel ---------------------------------------------------------
@@ -594,7 +622,7 @@ interface AddEffectProps {
 
 /** A recent pick that is a device: an effect, or an instrument the chain's own filter leaves out. */
 const DEVICE_KEY = deviceKey('')
-/** How many starred effects, and how many recent ones, the end of a chain names. */
+/** How many starred effects, how many recent ones and how many recent chains the end of a chain names. */
 const QUICK_PICKS = 5
 
 function AddEffect({
@@ -614,11 +642,16 @@ function AddEffect({
   testId,
 }: AddEffectProps) {
   const cellRef = useRef<HTMLButtonElement>(null)
-  // The cell the panel hangs off: the Add effect cell, or the swap cell of the effect it is aimed at.
+  const chainCellRef = useRef<HTMLButtonElement>(null)
+  // The cell the panel hangs off: the Add effect cell, the Add chain cell, or the swap cell of the effect it is aimed at.
   const anchorRef = useRef<HTMLElement | null>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const panelId = useId()
   const [open, setOpen] = useState(false)
+  // What the list holds while it adds: single effects, or whole chains. A swap is always for one effect.
+  const [mode, setMode] = useState<AddMode>('effect')
+  // Counts the openings: the list of chains starts each one from its whole list, as the effects do.
+  const [opening, setOpening] = useState(0)
   // The effect the row picked takes the place of; null, the row is added at the end.
   const [target, setTarget] = useState<Device | null>(null)
   const [query, setQuery] = useState('')
@@ -629,7 +662,7 @@ function AddEffect({
   // The preset the effect is added on, picked in the pane beside the list; it holds for its own effect only.
   const [picked, setPicked] = useState<{ id: string; preset: string } | null>(null)
   const { starred, recent, prefs } = usePickPrefs()
-  const { add, replace, adding, error } = useAddEffect(host, registry, onAdd, live, pinned)
+  const { add, replace, addChain, chainable, adding, error } = useAddEffect(host, registry, onAdd, live, pinned)
   const inserts = useInserts(host)
 
   // A scan in the desktop app changes what the registry lists; a render of the
@@ -668,6 +701,8 @@ function AddEffect({
     const stars = named(starred).sort((a, b) => a.name.localeCompare(b.name))
     return { starred: stars, recent: named(recent, stars) }
   }, [registry, starred, recent, filter, listed])
+  // The chains added or loaded lately, a press each beside them.
+  const quickChains = useRecentChains(recent, chainable ? QUICK_PICKS : 0)
   const flat = groups.flatMap((group) => group.rows)
   const cursorAt = Math.max(0, flat.findIndex((entry) => entry.row.id === cursorId))
   const cursor = flat[cursorAt]?.row ?? null
@@ -701,6 +736,9 @@ function AddEffect({
   const targetName = target ? (registry?.get(target.id)?.name ?? target.id) : null
   const words = target ? SWAPS : ADDS
   const adds = open && target === null
+  // Which of the two lists is open to add from: a chain's own way in is the Add chain cell.
+  const addsEffect = adds && mode === 'effect'
+  const addsChain = adds && mode === 'chain'
   const puts = target ? `puts it in the place of ${targetName}` : `adds it to ${landing}`
   const action = cursor
     ? target
@@ -722,8 +760,10 @@ function AddEffect({
     }
   }
 
-  function openFor(next: Device | null, anchor: HTMLElement | null) {
+  function openFor(next: Device | null, anchor: HTMLElement | null, holds: AddMode = 'effect') {
     // Each opening starts from the whole list, with the channel's own first.
+    setMode(holds)
+    setOpening((count) => count + 1)
     setQuery('')
     setForChannel(true)
     setContext('all')
@@ -736,10 +776,26 @@ function AddEffect({
     setOpen(true)
   }
 
-  function toggle() {
-    if (adds) close()
-    else openFor(null, cellRef.current)
+  function toggle(holds: AddMode = 'effect') {
+    if (adds && mode === holds) close()
+    else openFor(null, holds === 'chain' ? chainCellRef.current : cellRef.current, holds)
   }
+
+  /** From one list to the other with the panel open: it hangs off the cell of the list it now holds. */
+  function hold(next: AddMode) {
+    if (next === mode) return
+    preview?.stop()
+    anchorRef.current = next === 'chain' ? chainCellRef.current : cellRef.current
+    setMode(next)
+  }
+
+  function pickChain(chain: ChainPatch, keepOpen: boolean) {
+    preview?.stop()
+    void addChain(chain)
+    if (!keepOpen) close()
+  }
+
+  const modes = chainable && <AddModes mode={mode} onChange={hold} channelLabel={channelLabel} testId={testId} />
 
   useImperativeHandle(handle, () => ({
     swap: (device, anchor) => {
@@ -806,24 +862,25 @@ function AddEffect({
   return (
     <div
       className="al-add"
-      data-open={adds || undefined}
+      data-open={addsEffect || undefined}
+      data-chains={chainable || undefined}
       data-receiving={receiving || undefined}
       data-testid={`${testId}-block`}
       {...infoProps(
         'End of the chain',
         beforeLimiter
-          ? `Where the ${channelLabel} chain ends, in front of Out. An effect added here goes in front of ${lastName}, which stays the last thing the sound passes, and is heard on ${HEARD_ON[channel]}.`
-          : `Where the ${channelLabel} chain ends, in front of Out. An effect added here is the last one the sound passes, and is heard on ${HEARD_ON[channel]}.`,
+          ? `Where the ${channelLabel} chain ends, in front of Out. An effect${chainable ? ' or a chain' : ''} added here goes in front of ${lastName}, which stays the last thing the sound passes, and is heard on ${HEARD_ON[channel]}.`
+          : `Where the ${channelLabel} chain ends, in front of Out. An effect${chainable ? ' or a chain' : ''} added here is the last the sound passes, and is heard on ${HEARD_ON[channel]}.`,
       )}
     >
       <button
         ref={cellRef}
         type="button"
         aria-haspopup="dialog"
-        aria-expanded={adds}
-        aria-controls={adds ? panelId : undefined}
+        aria-expanded={addsEffect}
+        aria-controls={addsEffect ? panelId : undefined}
         disabled={!registry || adding}
-        onClick={toggle}
+        onClick={() => toggle()}
         title={`Add an effect to ${landing}: opens a list of every effect, with a search`}
         className="al-add__cell"
         data-testid={testId}
@@ -834,17 +891,45 @@ function AddEffect({
               ? 'Waits for the audio engine: the effects are listed once it runs.'
               : adding
                 ? 'An effect is being made for this chain, which can take a moment: a module to compile, a plug-in to load. The cell works again once it is in.'
-                : adds
+                : addsEffect
                   ? `Closes the list of effects without adding one to the ${channelLabel} chain.`
                   : `Opens a list of every effect, with a search, to add one to ${landing}. There it is heard on ${HEARD_ON[channel]}.`,
-            adds && keysLine('Escape'),
+            addsEffect && keysLine('Escape'),
           ),
         )}
       >
         <span className="min-w-0 truncate">{adding ? 'Adding…' : 'Add effect'}</span>
         <PlusGlyph />
       </button>
-      {quick.starred.length + quick.recent.length > 0 && !adds && !error && (
+      {chainable && (
+        <button
+          ref={chainCellRef}
+          type="button"
+          aria-haspopup="dialog"
+          aria-expanded={addsChain}
+          aria-controls={addsChain ? `${panelId}-chains` : undefined}
+          disabled={adding}
+          onClick={() => toggle('chain')}
+          title={`Add a whole chain to ${landing}: opens a list of every chain, with a search`}
+          className="al-add__chain"
+          data-testid={`${testId}-chain`}
+          {...infoProps(
+            'Add chain',
+            infoText(
+              adding
+                ? 'An effect is being made for this chain, which can take a moment. The cell works again once it is in.'
+                : addsChain
+                  ? `Closes the list of chains without adding one to the ${channelLabel} chain.`
+                  : `Opens a list of every chain, with a search, to add one whole to ${landing}: a few effects set to work together, in their own order. The effects that are there stay, and one undo takes the chain out again.`,
+              addsChain && keysLine('Escape'),
+            ),
+          )}
+        >
+          <span className="min-w-0 truncate">Add chain</span>
+          <ChainGlyph />
+        </button>
+      )}
+      {quick.starred.length + quick.recent.length + quickChains.length > 0 && !adds && !error && (
         <div className="al-add__quick" data-testid={`${testId}-quick`}>
           {(['starred', 'recent'] as const).map(
             (from) =>
@@ -887,6 +972,40 @@ function AddEffect({
                 </div>
               ),
           )}
+          {quickChains.length > 0 && (
+            <div
+              className="al-add__row"
+              data-testid={`${testId}-chains`}
+              {...infoProps(
+                'Recent chains',
+                `The chains added here or loaded from the Chains list lately, newest first. A press on one adds it whole to ${landing}, after the effects that are there, without opening the list.`,
+              )}
+            >
+              <span aria-hidden="true" className="al-add__from">
+                <ChainGlyph />
+                Chains
+              </span>
+              {quickChains.map((chain) => (
+                <NamedChip
+                  key={chain.id}
+                  disabled={adding}
+                  title={`Add the chain ${chain.name} to ${landing}`}
+                  onClick={() => {
+                    preview?.stop()
+                    // It keeps its place among the recent ones: a row that moved under the pointer would be pressed twice.
+                    void addChain(chain)
+                  }}
+                  data-testid={`${testId}-quick-chain-${chain.id}`}
+                  {...infoProps(
+                    chain.name,
+                    `Adds the chain ${chain.name} whole to ${landing}, after the effects that are there: one of the chains added or loaded lately. One undo takes it out again.`,
+                  )}
+                >
+                  {chain.name}
+                </NamedChip>
+              ))}
+            </div>
+          )}
         </div>
       )}
       {error ? (
@@ -896,7 +1015,7 @@ function AddEffect({
           data-testid={`${testId}-error`}
           {...infoProps(
             'Could not add',
-            'The effect could not be made, so the chain is as it was. After the colon is the reason it gave. The note goes when the next effect is added.',
+            'What went wrong with the last effect or chain added here, in its own words. The note goes when the next one is added.',
           )}
         >
           {error}
@@ -908,22 +1027,23 @@ function AddEffect({
             {...infoProps(
               'Where it lands',
               beforeLimiter
-                ? `The effect picked in the list goes to ${landingAt}.`
-                : `Marks the place the effect picked in the list goes to: ${landingAt}.`,
+                ? `The ${mode} picked in the list goes to ${landingAt}.`
+                : `Marks the place the ${mode} picked in the list goes to: ${landingAt}.`,
             )}
           >
-            {beforeLimiter ? `The effect lands before ${lastName}.` : 'The effect lands here.'}
+            {beforeLimiter ? `The ${mode} lands before ${lastName}.` : `The ${mode} lands here.`}
           </p>
         )
       )}
       <PickerPanel
-        open={open}
+        open={open && !addsChain}
         anchorRef={anchorRef}
         onClose={close}
         label={target ? `Swap ${targetName} for another effect` : `Add an effect to ${channelLabel}`}
         id={panelId}
         width={PANEL.width}
-        height={PANEL.height}
+        // The row that goes over to the chains is one more than a swap's list has.
+        height={PANEL.height + (modes && !target ? MODES_ROW : 0)}
         // Over the effect it swaps, as far as there is room; the Add cell's ends where the chain does.
         align={target ? 'start' : 'end'}
         searchRef={searchRef}
@@ -946,6 +1066,7 @@ function AddEffect({
               )
         }
       >
+        {!target && modes}
         <PickerSearch
           inputRef={searchRef}
           value={query}
@@ -1420,6 +1541,27 @@ function AddEffect({
           </div>
         </div>
       </PickerPanel>
+      {chainable && (
+        <ChainPanel
+          key={opening}
+          open={addsChain}
+          anchorRef={anchorRef}
+          onClose={close}
+          id={`${panelId}-chains`}
+          head={modes}
+          channel={channel}
+          channelLabel={channelLabel}
+          landing={landing}
+          landingAt={landingAt}
+          lastName={lastName}
+          place={place}
+          beforeLimiter={beforeLimiter}
+          heardOn={HEARD_ON[channel]}
+          preview={preview}
+          onPick={pickChain}
+          testId={`${testId}-chain`}
+        />
+      )}
     </div>
   )
 }
