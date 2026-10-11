@@ -382,8 +382,8 @@ export const SECTIONS: Section[] = [
         features: [
           { name: 'Vibe', text: 'One choice for the sound of the whole piece, faded in from clean: Tape, Cassette, Dust, Radio, Crunch, Grit, Fog or Glass. It sets the room behind the strokes and the medium the mix is put on.' },
           { name: 'Age', text: 'Let strokes drift back a row or more with every pass and fade at the back wall. A piece left alone thins itself out, like a tape loop wearing down.' },
-          { name: 'Seed', text: 'A number from 1 to 9999 decides everything left to chance, so the same seed plays the same way again. Reseed draws another.' },
-          { name: 'Realign', text: 'Give each sound a slightly different loop length and they slide apart, to meet again after ten minutes, an hour, eight hours or never. Each sound gets its own playhead.' },
+          { name: 'Seed', text: 'A number from 1 to 9999 decides everything left to chance, so the same seed plays the same way again. New seed draws another.' },
+          { name: 'Repeats', text: 'Give each sound a slightly different loop length and they slide apart, to meet again after ten minutes, an hour, eight hours or never. Each sound gets its own playhead.' },
           { name: 'Passes', text: 'The transport counts the passes of the loop, and steps back and forward through them to hear what a given pass does.' },
           { name: 'Markers', keys: 'Shift+M', text: 'Up to 64 named places on the ruler. Click to jump, double click to play from there, and give the first nine the digits.' },
           { name: 'Tempo, by asking', text: 'A piece runs at 120 bpm unless you type "tempo 96" into Find. There is no tempo box, on purpose.' },

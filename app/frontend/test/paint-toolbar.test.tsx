@@ -301,7 +301,7 @@ describe('PaintToolbar info', () => {
     toolbar()
     expect(undescribedControls(document.body)).toEqual([])
     expect(infoOf('age-0')).toEqual({
-      title: 'Keep',
+      title: 'Never',
       text: 'Strokes do not age: every stroke stays where it was put, however often the loop comes round.',
     })
     expect(infoOf('age-2')?.text).toMatch(/sinks 2 rows back through the room.*\nThe aging is part of the piece/)
@@ -1186,7 +1186,7 @@ describe('PaintToolbar vibe', () => {
   it('says what the picked vibe sounds like, and what each one does', () => {
     toolbar({ vibe: { id: 'cassette', amount: 1 } })
     const cassette = VIBES.find((vibe) => vibe.id === 'cassette')!
-    expect(select().closest('label')?.title).toContain(cassette.text)
+    expect(select().title).toContain(cassette.text)
     for (const option of select().options) {
       expect(option.title).toBe(VIBES.find((vibe) => vibe.id === option.value)!.text)
     }
@@ -1227,7 +1227,7 @@ describe('PaintToolbar vibe', () => {
   it('has no amount to turn while the piece is clean, and says why', () => {
     toolbar({ vibe: NO_VIBE })
     expect(amount().disabled).toBe(true)
-    expect(amount().closest('label')?.title).toMatch(/pick a vibe first/)
+    expect(amount().closest<HTMLElement>('[title]')?.title).toMatch(/pick a vibe first/)
   })
 
   it('shows the clean vibe for one this build does not know', () => {
@@ -1240,10 +1240,12 @@ describe('PaintToolbar vibe', () => {
 describe('PaintToolbar age', () => {
   it('keeps the strokes until a speed is picked, and says which is', () => {
     toolbar({ age: 0 })
-    const group = screen.getByRole('radiogroup', { name: 'Age' })
+    const group = screen.getByRole('group', { name: 'Age' })
     expect(group.dataset.age).toBe('0')
-    expect(screen.getByTestId('age-0').getAttribute('aria-checked')).toBe('true')
-    expect(screen.getByTestId('age-0').textContent).toBe('Keep')
+    expect(screen.getByTestId('age-0').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('age-0').textContent).toBe('Never')
+    // Its numbers have their unit beside them.
+    expect(group.textContent).toBe('AgeNever124rows a pass')
     expect(['age-1', 'age-2', 'age-4'].map((id) => screen.getByTestId(id).textContent)).toEqual([
       '1',
       '2',
@@ -1251,9 +1253,9 @@ describe('PaintToolbar age', () => {
     ])
     cleanup()
     toolbar({ age: 2 })
-    expect(screen.getByTestId('age-2').getAttribute('aria-checked')).toBe('true')
-    expect(screen.getByTestId('age-0').getAttribute('aria-checked')).toBe('false')
-    expect(screen.getByRole('radio', { name: '2 rows a pass' })).toBe(screen.getByTestId('age-2'))
+    expect(screen.getByTestId('age-2').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('age-0').getAttribute('aria-pressed')).toBe('false')
+    expect(screen.getByRole('button', { name: '2 rows a pass' })).toBe(screen.getByTestId('age-2'))
   })
 
   it('hands the rows a pass on when one is picked', () => {
@@ -1660,14 +1662,16 @@ describe('The field in the info view', () => {
   })
 })
 
-describe('PaintToolbar Realign', () => {
+describe('PaintToolbar Repeats', () => {
   it('sits with the piece\'s length, before Depth and Age, and hands over the choice picked', () => {
     const onChange = vi.fn()
     toolbar({ realign: { value: '10m', onChange, loopEnabled: true, playhead: createPlayheadStore(18.6), meetsEverySec: 600, lanes: [] } })
-    const select = screen.getByTestId('realign') as HTMLSelectElement
-    expect(select.value).toBe('10m')
+    const select = screen.getByTestId('realign')
+    expect(select.dataset.realign).toBe('10m')
+    expect(select.textContent).toBe('10 minutes')
     expect(screen.getByTestId('realign-meets').textContent).toBe('meets in9:41')
-    fireEvent.change(select, { target: { value: 'never' } })
+    fireEvent.click(select)
+    fireEvent.click(screen.getByTestId('realign-never'))
     expect(onChange).toHaveBeenCalledWith('never')
     // How long the piece is and when it comes round stand together, before its sound.
     const order = (testId: string) => screen.getByTestId(testId).compareDocumentPosition(select)
@@ -1687,7 +1691,7 @@ describe('PaintToolbar Realign', () => {
       },
     })
     const choice = findInfo(screen.getByTestId('realign'), document.body)
-    expect(choice?.entry.title).toBe('Realign')
+    expect(choice?.entry.title).toBe('Repeats')
     expect(choice?.entry.text).toContain('Set to 10 minutes')
     expect(choice?.entry.text).toContain('Stop starts the sounds together again')
     const meets = findInfo(screen.getByTestId('realign-meets'), document.body)

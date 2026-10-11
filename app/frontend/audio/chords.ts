@@ -35,7 +35,18 @@ export const CHORD_BEATS_PER_BAR = BEATS_PER_BAR
 /** Lilt's feel that composes from one moving note and the tonic triad; it has its own colours. */
 const PART_FEEL = 2
 
-export const CHORD_FEELS = modes.map(({ id, label, description }) => ({ id, label, description }))
+/**
+ * What the app calls a feel where Lilt's own name would not do: nothing here is named after a maker or an
+ * artist. Only the words change: the id is Lilt's, and it is what a saved piece and a tool carry.
+ */
+const FEEL_WORDS: Readonly<Record<number, { label: string; description: string }>> = {
+  [PART_FEEL]: {
+    label: 'Steps',
+    description: 'Still and bare: one voice moves by step through the scale, over the home note and a note of the home chord',
+  },
+}
+
+export const CHORD_FEELS = modes.map(({ id, label, description }) => ({ id, ...(FEEL_WORDS[id] ?? { label, description }) }))
 
 export const CHORD_RHYTHMS = [
   // Not "Held": Hold is the button that keeps the loop on one chord.
@@ -250,7 +261,7 @@ export function generateChords(
 }
 
 export interface ChordName {
-  /** "Am", "Fmaj7"; for the Pärt feel its two notes, "E · D". */
+  /** "Am", "Fmaj7"; for the Steps feel its two notes, "E · D". */
   label: string
   /** The label with its bass when inverted, and the notes that sound. */
   detail: string
@@ -285,7 +296,7 @@ export function chordNames(
  * The seven chords of a key in the order the control lays them out: a ring
  * of thirds with the home chord in the middle, so each chord sits between
  * the two that share two of its three notes. A step sideways is the gentlest
- * change there is; the far ends share nothing with the middle. The Pärt feel
+ * change there is; the far ends share nothing with the middle. The Steps feel
  * moves by step, so its ring is the scale.
  */
 export function chordRing(feel: number): readonly number[] {
@@ -303,15 +314,15 @@ export function nudgeChord(setup: ChordSetup, slot: number, direction: number): 
 /** One chord of the key, as the ring offers it for a place in the loop. */
 export interface ChordChoice {
   degree: number
-  /** "Am", "F"; in the Pärt feel the note that moves, "E". */
+  /** "Am", "F"; in the Steps feel the note that moves, "E". */
   label: string
-  /** Where it stands in the key: "vi", "IV", "vii°"; in the Pärt feel the scale step, "3". */
+  /** Where it stands in the key: "vi", "IV", "vii°"; in the Steps feel the scale step, "3". */
   numeral: string
   /** The notes it has in this place, lowest first: "A C E". */
   notes: string
   /**
    * How many of its notes the chord it follows already has; the more, the
-   * smoother the change. Null in the Pärt feel, where every chord rests on
+   * smoother the change. Null in the Steps feel, where every chord rests on
    * the home triad.
    */
   shared: number | null

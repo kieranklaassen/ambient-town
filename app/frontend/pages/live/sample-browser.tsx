@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type FormEvent, type ReactNode } from 'react'
-import { FooterNote, FooterTitle, GroupHeader, KindCells, ListFooter, LOADED_ROW, Matched, MoreRow, PlayCell, ProgressLine, ScopeChips, SearchRow, StarCell, countOf, scopeInUse, scopeRows, useDoublePress, useFolds, useListKeys, type ListScope, type PreviewModeProps, type ScopeChip } from './browser-list'
+import { FooterNote, FooterTitle, GroupHeader, ListFooter, LOADED_ROW, Matched, MoreRow, PlayCell, ProgressLine, SearchRow, StarCell, countOf, kindInfo, kindTitle, scopeInUse, scopeRows, scopeStateInfo, useDoublePress, useFolds, useListKeys, type ListScope, type PreviewModeProps, type ScopeChip } from './browser-list'
 import { LIBRARY_UNAVAILABLE, type AccountLibrary } from './account-library'
 import { holdDrawerFoot } from './drawer-foot'
 import { filesToLocalSamples, localFolderMode, pickLocalFolderSamples, revokeLocalSampleUrls, type KnownLocalSound } from './local-folder'
@@ -22,6 +22,7 @@ import type { FactoryPack } from '@kieranklaassen/live-mix/dsp'
 import { SOUND_KIND_LABELS, SoundIcon, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { SOUND_PACKS, loadSoundPacks, shownBpm } from '@/audio/factory-sounds'
+import { Choice, Dropdown, Group, Hint, NamedChip, Offer, PlainAction, Tally, type ChoiceOption } from '@/kit'
 import { GENERATED_KINDS, GENERATED_KIND_LABELS, type GeneratedKind } from '@/audio/generated-sounds'
 
 import type { SampleItem } from './sample-library'
@@ -91,10 +92,19 @@ const MODE_INFO: Record<BrowserMode, { tab: string; pane: string }> = {
 /** What the info view says of each source of samples, on its tab. */
 const TAB_INFO: Record<BrowserTab, string> = {
   factory: 'Lists the sounds that ship with the app, under their kind: the factory bank and, where there are packs, a hundred more to each pack. Each is rendered in the page the first time it is used.',
-  made: 'Lists the sounds made in the app, kept in this browser: the ones the agent made, from New sound or its own pane, and the ones generated with the row of kinds. They are painted with, played and deleted like any other.',
-  library: 'Lists the samples of your library, kept in your account: the same list on the website and in the desktop app, read again when the window comes back to the front. The row under the tabs uploads an audio file.',
+  made: 'Lists the sounds made in the app, kept in this browser: the ones the agent made, from New sound or its own pane, and the ones generated with Make a new sound. They are painted with, played and deleted like any other.',
+  library: 'Lists the samples of your library, kept in your account: the same list on the website and in the desktop app, read again when the window comes back to the front. The row under From uploads an audio file.',
   local: 'Lists audio files from a folder on this computer, read where they are and not uploaded: WAV, AIFF, MP3, M4A, FLAC, Ogg, Opus and CAF. Open the folder again on a later visit to get them back.',
   takes: 'Lists what you recorded from the live input, newest last, kept in this browser. A take is painted with like any sample and can be saved as a WAV file.',
+}
+
+/** What each source holds, in a line beside From while it is the one picked. */
+const SOURCE_HOLDS: Record<BrowserTab, string> = {
+  factory: 'The sounds that ship with the app',
+  made: 'Sounds made here, kept in this browser',
+  library: 'Your samples, kept in your account',
+  local: 'Files in a folder on this computer',
+  takes: 'What you recorded from the live input',
 }
 
 /** What a row is called in the info view, by the list it is in. */
@@ -156,7 +166,7 @@ const GENERATE_INFO: Record<GeneratedKind, string> = {
   melodic: 'Generates a short phrase in free time on a chord of the key. Kept under Made, and picked as the brush.',
 }
 
-/** Generating sounds from the pane: the row under the Factory and Made tabs, and Another on a generated row. */
+/** Generating sounds from the pane: Make a new sound, under Factory and Made, and Another on a generated row. */
 export interface GenerateControls {
   /** The key new sounds are made in, as the row names it: "D minor". */
   keyName: string
@@ -237,7 +247,7 @@ interface SampleBrowserProps extends PreviewModeProps, PreviewVolumeProps {
   onLocalSamplesChange: (samples: SampleItem[], folderName: string | null) => void
   /** Local sounds the arrangement uses; a file of the same name picks its strokes back up. */
   knownLocalSounds?: readonly KnownLocalSound[]
-  /** The sample the paint tool lays down; clicking a row picks it and, with Preview on, plays it. */
+  /** The sample the paint tool lays down; clicking a row picks it and, with Play on click on, plays it. */
   brushSampleId: number | null
   onPickBrush: (sample: SampleItem) => void
   /** A row was double-clicked: the effects of that sound are asked for. It is the brush by then. */
@@ -387,8 +397,8 @@ export default function SampleBrowser({ remote = null, samples, library, factory
   // A search is one list, best match first, and so is Recent, newest first.
   const groups = useMemo(() => (kinds && !searching && scope !== 'recent' ? groupByKind(visible, kindOf) : null), [kinds, searching, scope, visible, describedById])
   const chips: ScopeChip[] = [
-    ...(inPiece ? [{ id: 'context' as const, label: 'In this piece', count: counts.context, title: 'The samples with a stroke in the piece that is open', empty: !pieceApplies }] : []),
     { id: 'all', label: 'All', count: counts.all, title: 'Every sample in this list', empty: false },
+    ...(inPiece ? [{ id: 'context' as const, label: 'In this piece', count: counts.context, title: 'The samples with a stroke in the piece that is open', empty: !pieceApplies }] : []),
     { id: 'recent', label: 'Recent', count: counts.recent, title: 'The samples picked to paint with lately, newest first' },
     { id: 'starred', label: 'Starred', count: counts.starred, title: 'The samples you gave a star' },
   ]
@@ -538,8 +548,8 @@ export default function SampleBrowser({ remote = null, samples, library, factory
     const marks = [kind && `its kind (${SOUND_KIND_LABELS[kind]})`, bpm != null && 'its tempo in BPM', durationSec != null && 'its length', colour && 'a dot in its colour on the field'].filter(Boolean).join(', ')
     const heard = previewMode && enabled
     const click = isBrush
-      ? `The brush now, marked by the bar at its left: the strokes you paint play it, and so does a granular synth or sampler on Keys.${heard ? ' With Preview on, a click plays it.' : ''}`
-      : `Makes this sound the brush and switches to the paint tool, so the strokes you paint play it.${heard ? ' With Preview on, the click plays it too.' : ''}`
+      ? `The brush now, marked by the bar at its left: the strokes you paint play it, and so does a granular synth or sampler on Keys.${heard ? ' Play on click is on, so a click plays it.' : ''}`
+      : `Makes this sound the brush and switches to the paint tool, so the strokes you paint play it.${heard ? ' Play on click is on, so the click plays it too.' : ''}`
     return (
       <li
         key={`${tab}-${sample.id}`}
@@ -621,6 +631,14 @@ export default function SampleBrowser({ remote = null, samples, library, factory
   }
 
   const tabClass = (active: boolean) => `al-cell flex-1 ${active ? 'al-cell--on' : ''}`
+  // Where the samples come from: the sources there are, in the order they are named.
+  const sources: ChoiceOption<BrowserTab>[] = [
+    ...(factorySamples.length > 0 ? [{ value: 'factory' as const, label: 'Factory', props: { 'data-testid': 'browser-tab-factory', ...infoProps('Factory', TAB_INFO.factory) } }] : []),
+    ...(madeSamples ? [{ value: 'made' as const, label: 'Made', props: { 'data-testid': 'browser-tab-made', ...infoProps('Made', TAB_INFO.made) } }] : []),
+    { value: 'library', label: 'Library', props: { 'data-testid': 'browser-tab-library', ...infoProps('Library', TAB_INFO.library) } },
+    { value: 'local', label: 'Local', props: { 'data-testid': 'browser-tab-local', ...infoProps('Local', infoText(TAB_INFO.local, watchedFolder !== undefined && 'A folder watched from Settings is listed here by itself.')) } },
+    ...(takes ? [{ value: 'takes' as const, label: <>Takes{takes.length > 0 && <> <Tally>{takes.length}</Tally></>}</>, props: { title: 'What you recorded from the live input', 'data-testid': 'browser-tab-takes', ...infoProps('Takes', `${TAB_INFO.takes}${takes.length > 0 ? ' The number counts them.' : ''}`) } }] : []),
+  ]
 
   return (
     <aside ref={holdDrawerFoot} className={`workstation-region lm-pane al-browser flex flex-col border-r border-al-border bg-al-panel ${className}`} style={style} data-testid="sample-browser" data-mode={mode} aria-label="Browser" {...infoProps('Browser', MODE_INFO[mode].pane)}>
@@ -635,90 +653,119 @@ export default function SampleBrowser({ remote = null, samples, library, factory
       {mode === 'chains' && chains}
       {mode === 'effects' && effects}
       {mode === 'samples' && (<>
-      <div className="al-bar al-browser__group-end flex h-5 shrink-0 border-b border-al-border" role="tablist" aria-label="Browser source">
-        {factorySamples.length > 0 && (
-          <button type="button" role="tab" aria-selected={tab === 'factory'} onClick={() => setTab('factory')} className={tabClass(tab === 'factory')} data-testid="browser-tab-factory" {...infoProps('Factory', TAB_INFO.factory)}>Factory</button>
-        )}
-        {madeSamples && (
-          <button type="button" role="tab" aria-selected={tab === 'made'} onClick={() => setTab('made')} className={tabClass(tab === 'made')} data-testid="browser-tab-made" {...infoProps('Made', TAB_INFO.made)}>Made</button>
-        )}
-        <button type="button" role="tab" aria-selected={tab === 'library'} onClick={() => setTab('library')} className={tabClass(tab === 'library')} data-testid="browser-tab-library" {...infoProps('Library', TAB_INFO.library)}>Library</button>
-        <button type="button" role="tab" aria-selected={tab === 'local'} onClick={() => setTab('local')} className={`${tabClass(tab === 'local')} ${takes ? '' : 'border-r-0'}`} data-testid="browser-tab-local" {...infoProps('Local', infoText(TAB_INFO.local, watchedFolder !== undefined && 'A folder watched from Settings is listed here by itself.'))}>Local</button>
-        {takes && (
-          <button type="button" role="tab" aria-selected={tab === 'takes'} onClick={() => setTab('takes')} className={`${tabClass(tab === 'takes')} border-r-0`} data-testid="browser-tab-takes" title="What you recorded from the live input" {...infoProps('Takes', `${TAB_INFO.takes}${takes.length > 0 ? ' The number counts them.' : ''}`)}>Takes{takes.length > 0 ? ` ${takes.length}` : ''}</button>
-        )}
-      </div>
-      {tab === 'made' && !remote && make}
-      {remote ? (
-        // The rows that make, upload and open a sound are the main station's to work: one line says so in their place. Takes had none.
-        tab === 'takes' ? null : (
-          <p className="shrink-0 border-b border-al-border px-1.5 py-0.5 text-[10px] leading-4 text-al-muted" data-testid="sounds-on-main" {...infoProps('Sounds', switchedOffInfo('sounds', remote.main))}>{switchedOffLine('sounds', remote.main)}</p>
-        )
-      ) : tab === 'factory' || tab === 'made' ? (
-        generate && (
-          <div className="al-browser__group-end shrink-0 border-b border-al-border" data-testid="generate" {...infoProps('Generate', 'Makes a new sound in the key of the piece: press a kind. Each press draws a new seed, so each is another sound; it is kept under Made and becomes the brush.')}>
-            <div className="al-bar flex h-5">
-              <span className="flex min-w-0 flex-1 items-center truncate px-1.5 text-[10px] text-al-muted" title="A new sound from a seed, in the key of the piece. Change the key and the generated sounds are made again there." {...infoProps('Key of new sounds', 'The key of the piece, which new sounds are made in. Set it with Key in the header: generated sounds are made again in the new key, and factory sounds move to it.')}>New in {generate.keyName}</span>
-              <select aria-label="Chord of the key" title="The chord of the key a new sound sits on" value={generateChord ?? ''} onChange={(event) => setGenerateChord(event.target.value === '' ? null : Number(event.target.value))} className="al-field w-20 border-l border-al-border" data-testid="generate-chord" {...infoProps('Chord', 'Which chord of the key a new sound sits on. Any chord leaves it to the draw, which lands on the key\'s own chord most often.')}>
-                <option value="">Any chord</option>
-                {generate.chords.map((name, degree) => (
-                  <option key={degree} value={degree}>{name}</option>
-                ))}
-              </select>
+      <div className="al-head shrink-0" data-testid="sample-head">
+        <SearchRow value={filter} onChange={setFilter} placeholder={`Search ${countOf(activeList.length, 'sample')}`} shown={visible.length} total={activeList.length} label="Search samples" testId="sample-filter" countTestId="sample-count" info="Finds samples in this list by a word of their name, their kind or what they are made of. Folded groups open while something is typed." onInto={intoList} previewMode={previewMode} onPreviewModeChange={onPreviewModeChange} />
+        <Group name="From" note={<span data-testid="source-holds">{SOURCE_HOLDS[tab]}</span>}>
+          <Choice wrap label="Browser source" value={tab} onChange={setTab} options={sources} />
+          {tab === 'factory' && soundPacks.length > 0 && <SoundPackBar packs={soundPacks} value={soundPack} onChange={chooseSoundPack} bankCount={bankCount} waiting={packsWaiting} onFetch={onFetchSoundPacks} />}
+          {remote ? (
+            // The rows that make, upload and open a sound are the main station's to work: one line says so in their place. Takes had none.
+            tab === 'takes' ? null : (
+              <Hint className="al-head__line" data-testid="sounds-on-main" {...infoProps('Sounds', switchedOffInfo('sounds', remote.main))}>{switchedOffLine('sounds', remote.main)}</Hint>
+            )
+          ) : tab === 'takes' ? (
+            takesPersistent ? null : (
+              <Hint className="al-head__line al-head__line--alarm" data-testid="takes-not-kept" {...infoProps('Takes not kept', 'The browser has refused the page its storage, or it is full, so takes are gone once the page closes. Save the ones you want as WAV files with the arrow on their rows.')}>This browser is not keeping takes: they last until the page closes.</Hint>
+            )
+          ) : tab === 'library' && library?.state === 'signed-out' ? (
+            <Hint className="al-head__line" data-testid="library-signed-out" {...infoProps('Library', 'Your library is kept in your account, so it is the same list on the website and in the desktop app. Nobody is signed in here: sign in, and its sounds are listed and a file can be added.')}>{LIBRARY_UNAVAILABLE['signed-out']}</Hint>
+          ) : tab === 'library' ? (
+            <form onSubmit={upload} className="al-head__bar" data-testid="sample-upload-form" {...infoProps('Upload', 'Adds an audio file from this computer to your library, which is kept in your account: name it, choose the file, then press Upload. It is then in the desktop app and on the website alike. A red line under the row says why an upload or a delete was refused.')}>
+              <div className="al-bar flex h-5">
+                <input type="text" placeholder="Name" value={data.name} onChange={(e) => setUpload((upload) => ({ ...upload, name: e.target.value }))} className="al-field min-w-0 flex-1 border-r border-al-border" aria-label="Sample name" {...infoProps('Sample name', 'What the uploaded sample is called in your library. Left empty, it takes the name of the file.')} />
+                <label className="al-cell w-10 cursor-pointer" title={data.audio_file?.name ?? 'Choose an audio file'} {...infoProps('File', data.audio_file ? `Chosen for upload: ${data.audio_file.name}. A click chooses another file.` : 'Chooses the audio file to upload: WAV, MP3, M4A, FLAC, OGG or AIFF, up to 50 MB.')}>
+                  <span className="truncate">{data.audio_file ? data.audio_file.name : 'File'}</span>
+                  <input ref={fileInput} type="file" accept="audio/*" onChange={(e) => { const file = e.target.files?.[0] ?? null; setUpload((upload) => ({ ...upload, audio_file: file })) }} className="sr-only" />
+                </label>
+                <button type="submit" disabled={processing || !data.audio_file} className={`al-cell w-[60px] border-r-0 ${data.audio_file ? 'al-cell--on' : ''}`} {...infoProps('Upload', processing ? 'Sending the file to your library now.' : data.audio_file ? 'Sends the chosen file to your library on the server. It is then listed below, ready to paint with.' : 'Waits for a file: choose one with File, and Upload sends it to your library on the server.')}>Upload</button>
+              </div>
+              {(uploadError ?? library?.error) && <p className="px-1.5 text-[10px] leading-5 text-al-danger" role="alert" data-testid="library-error">{uploadError ?? library?.error}</p>}
+            </form>
+          ) : tab === 'local' ? (
+            <div className="al-head__local" data-testid="local-folder-controls" {...infoProps('Local folder', 'Lists audio files straight from this computer, without uploading them. A red line under the row says what went wrong when a folder could not be read; a file that cannot be decoded says so on its own row.')}>
+              <div className="al-head__row">
+                <PlainAction onClick={() => void openLocalFolder()} disabled={loadingLocal} data-testid="open-local-folder" {...infoProps(folderMode === 'directory-picker' ? 'Open folder' : 'Open files', loadingLocal ? 'Reading the folder you chose. Its audio files are listed when that is done.' : `${folderMode === 'directory-picker' ? 'Lists every audio file in a folder you choose, its subfolders included, in place of what is listed now.' : 'Lists the audio files of the folder or files you choose on this computer, in place of what is listed now.'} Strokes painted earlier with a file of the same name sound again.`)}>
+                  {loadingLocal ? 'Loading…' : folderMode === 'directory-picker' ? 'Open folder' : 'Open files'}
+                </PlainAction>
+                <Hint className="al-head__folder" {...infoProps('Folder', localFolderName ? 'Name of the folder whose audio files are listed below.' : 'No folder is open. Its name shows here once one is.')}>{localFolderName ?? ''}</Hint>
+                {localFolderName && (
+                  <PlainAction onClick={clearLocal} data-testid="clear-local-folder" {...infoProps('Clear', infoText(watchedFolder?.folder ? 'Closes the folder opened here and takes its files off this list. The watched folder’s stay: Settings has Stop watching.' : 'Closes the folder and empties this list.', 'Strokes painted with its files stay on the field and fall silent until the folder is opened again.'))}>Clear</PlainAction>
+                )}
+              </div>
+              <input ref={localFileInput} type="file" accept="audio/*" multiple className="hidden" data-testid="local-file-input" {...infoProps('Open files', 'The file picker of this computer, which the button above opens.')} {...({ webkitdirectory: '', directory: '' } as Record<string, string>)} onChange={(e) => { onLocalFilesSelected(e.target.files); e.target.value = '' }} />
+              {localError && <Hint className="al-head__line al-head__line--alarm">{localError}</Hint>}
+              {watchedFolder?.folder && (
+                <Hint className={`al-head__line ${watchedFolder.error ? 'al-head__line--alarm' : 'al-head__line--one'}`} role="status" title={watchedFolder.folder.path} data-testid="watched-folder-line" {...infoProps('Watched folder', infoText(watchedFolderInfo(watchedFolder), 'Settings has the folder and Stop watching.'))}>{watchedFolderLine(watchedFolder)}</Hint>
+              )}
             </div>
-            <div className="al-bar flex h-5 border-t border-al-line">
-              {GENERATED_KINDS.map((kind, index) => (
-                <button key={kind} type="button" disabled={generate.busy !== null} aria-busy={generate.busy === kind} title={`Generate a ${GENERATED_KIND_LABELS[kind].toLowerCase()}: a new sound each time, kept under Made`} onClick={() => generate.onGenerate(kind, generateChord)} className={`al-cell min-w-0 flex-1 ${index === GENERATED_KINDS.length - 1 ? 'border-r-0' : ''} ${generate.busy === kind ? 'al-cell--on' : ''}`} data-testid={`generate-${kind}`} {...infoProps(GENERATED_KIND_LABELS[kind], generate.busy !== null ? 'Held while a sound is being made.' : GENERATE_INFO[kind])}>{GENERATED_KIND_LABELS[kind]}</button>
+          ) : null}
+        </Group>
+        <Group name="Show only" note={kinds && kinds.length > 1 ? 'Press a kind to see it alone' : undefined}>
+          <Choice
+            wrap
+            label="Which samples show"
+            value={scope}
+            onChange={setChosen}
+            data-testid="sample-scope"
+            options={chips.map(({ id, label, count, title, empty }) => ({
+              value: id,
+              label: <>{label} <Tally data-testid="chip-count">{count}</Tally></>,
+              disabled: scope !== id && (empty ?? count === 0),
+              props: { title, 'data-testid': `sample-scope-${id}`, ...infoProps(label, infoText(`${title}.`, scopeStateInfo(scope === id, count, empty ?? count === 0))) },
+            }))}
+          />
+          {kinds && kinds.length > 1 && (
+            <div className="al-head__kinds" role="group" aria-label="Kinds of samples" data-testid="sample-kinds">
+              {kinds.map((group) => {
+                const count = scoped.filter((sample) => kindOf(sample) === group.kind).length
+                const on = narrowed === group.kind
+                return (
+                  <NamedChip key={group.kind} swatch="var(--al-kind)" count={<span data-testid="kind-count">{count}</span>} on={on} disabled={!on && count === 0} onClick={() => setKind(on ? null : group.kind)} title={kindTitle(group.label, on, count)} data-testid={`sample-kind-${group.kind}`} {...infoProps(group.label, kindInfo(group.label, on, count))}>
+                    {group.label}
+                  </NamedChip>
+                )
+              })}
+            </div>
+          )}
+        </Group>
+        {!remote && generate && (tab === 'factory' || tab === 'made') ? (
+          <Offer
+            name="Make a new sound"
+            data-testid="generate"
+            {...infoProps('Make a new sound', 'Makes a new sound in the key of the piece: press a kind. Each press draws a new seed, so each is another sound; it is kept under Made and becomes the brush.')}
+            beside={
+              <>
+                on
+                <Dropdown label="Chord of the key" title="The chord of the key a new sound sits on" value={generateChord ?? ''} onChange={(event) => setGenerateChord(event.target.value === '' ? null : Number(event.target.value))} data-testid="generate-chord" {...infoProps('Chord', 'Which chord of the key a new sound sits on. Any chord leaves it to the draw, which lands on the key\'s own chord most often.')}>
+                  <option value="">Any chord</option>
+                  {generate.chords.map((name, degree) => (
+                    <option key={degree} value={degree}>{name}</option>
+                  ))}
+                </Dropdown>
+              </>
+            }
+            line={
+              <span title="A new sound from a seed, in the key of the piece. Change the key and the generated sounds are made again there." data-testid="generate-key" {...infoProps('Key of new sounds', 'The key of the piece, which new sounds are made in. Set it with Key in the header: generated sounds are made again in the new key, and factory sounds move to it.')}>
+                Press a kind for a new one in {generate.keyName}, the key of the piece, kept under Made.
+              </span>
+            }
+          >
+            <div className="al-head__makes">
+              {GENERATED_KINDS.map((kind) => (
+                <PlainAction key={kind} disabled={generate.busy !== null} aria-busy={generate.busy === kind} title={`Generate a ${GENERATED_KIND_LABELS[kind].toLowerCase()}: a new sound each time, kept under Made`} onClick={() => generate.onGenerate(kind, generateChord)} data-testid={`generate-${kind}`} {...infoProps(GENERATED_KIND_LABELS[kind], generate.busy !== null ? 'Held while a sound is being made.' : GENERATE_INFO[kind])}>{GENERATED_KIND_LABELS[kind]}</PlainAction>
               ))}
             </div>
-            {generate.error && <p className="px-1.5 text-[10px] leading-5 text-al-danger" role="alert" data-testid="generate-error" {...infoProps('Not made', 'Why the last sound could not be made. Nothing was kept; press a kind to try again.')}>{generate.error}</p>}
-          </div>
-        )
-      ) : tab === 'takes' ? (
-        takesPersistent ? null : (
-          <p className="shrink-0 px-1.5 text-[10px] leading-5 text-al-danger shadow-[inset_0_-1px_0_var(--color-al-border)]" data-testid="takes-not-kept" {...infoProps('Takes not kept', 'The browser has refused the page its storage, or it is full, so takes are gone once the page closes. Save the ones you want as WAV files with the arrow on their rows.')}>This browser is not keeping takes: they last until the page closes.</p>
-        )
-      ) : tab === 'library' && library?.state === 'signed-out' ? (
-        <p className="shrink-0 border-b border-al-border px-1.5 text-[10px] leading-5 text-al-muted" data-testid="library-signed-out" {...infoProps('Library', 'Your library is kept in your account, so it is the same list on the website and in the desktop app. Nobody is signed in here: sign in, and its sounds are listed and a file can be added.')}>{LIBRARY_UNAVAILABLE['signed-out']}</p>
-      ) : tab === 'library' ? (
-        <form onSubmit={upload} className="shrink-0 border-b border-al-border" data-testid="sample-upload-form" {...infoProps('Upload', 'Adds an audio file from this computer to your library, which is kept in your account: name it, choose the file, then press Upload. It is then in the desktop app and on the website alike. A red line under the row says why an upload or a delete was refused.')}>
-          <div className="al-bar flex h-5">
-            <input type="text" placeholder="Name" value={data.name} onChange={(e) => setUpload((upload) => ({ ...upload, name: e.target.value }))} className="al-field min-w-0 flex-1 border-r border-al-border" aria-label="Sample name" {...infoProps('Sample name', 'What the uploaded sample is called in your library. Left empty, it takes the name of the file.')} />
-            <label className="al-cell w-10 cursor-pointer" title={data.audio_file?.name ?? 'Choose an audio file'} {...infoProps('File', data.audio_file ? `Chosen for upload: ${data.audio_file.name}. A click chooses another file.` : 'Chooses the audio file to upload: WAV, MP3, M4A, FLAC, OGG or AIFF, up to 50 MB.')}>
-              <span className="truncate">{data.audio_file ? data.audio_file.name : 'File'}</span>
-              <input ref={fileInput} type="file" accept="audio/*" onChange={(e) => { const file = e.target.files?.[0] ?? null; setUpload((upload) => ({ ...upload, audio_file: file })) }} className="sr-only" />
-            </label>
-            <button type="submit" disabled={processing || !data.audio_file} className={`al-cell w-[60px] border-r-0 ${data.audio_file ? 'al-cell--on' : ''}`} {...infoProps('Upload', processing ? 'Sending the file to your library now.' : data.audio_file ? 'Sends the chosen file to your library on the server. It is then listed below, ready to paint with.' : 'Waits for a file: choose one with File, and Upload sends it to your library on the server.')}>Upload</button>
-          </div>
-          {(uploadError ?? library?.error) && <p className="px-1.5 text-[10px] leading-5 text-al-danger" role="alert" data-testid="library-error">{uploadError ?? library?.error}</p>}
-        </form>
-      ) : (
-        <div className="shrink-0 border-b border-al-border" data-testid="local-folder-controls" {...infoProps('Local folder', 'Lists audio files straight from this computer, without uploading them. A red line under the row says what went wrong when a folder could not be read; a file that cannot be decoded says so on its own row.')}>
-          <div className="al-bar flex h-5">
-            <button type="button" onClick={() => void openLocalFolder()} disabled={loadingLocal} className="al-cell w-20" data-testid="open-local-folder" {...infoProps(folderMode === 'directory-picker' ? 'Open folder' : 'Open files', loadingLocal ? 'Reading the folder you chose. Its audio files are listed when that is done.' : `${folderMode === 'directory-picker' ? 'Lists every audio file in a folder you choose, its subfolders included, in place of what is listed now.' : 'Lists the audio files of the folder or files you choose on this computer, in place of what is listed now.'} Strokes painted earlier with a file of the same name sound again.`)}>
-              {loadingLocal ? 'Loading…' : folderMode === 'directory-picker' ? 'Open folder' : 'Open files'}
-            </button>
-            <span className="min-w-0 flex-1 truncate px-1.5 text-[10px] leading-5 text-al-muted" {...infoProps('Folder', localFolderName ? 'Name of the folder whose audio files are listed below.' : 'No folder is open. Its name shows here once one is.')}>{localFolderName ?? ''}</span>
-            {localFolderName && (
-              <button type="button" onClick={clearLocal} className="al-cell w-10 border-l border-r-0" data-testid="clear-local-folder" {...infoProps('Clear', infoText(watchedFolder?.folder ? 'Closes the folder opened here and takes its files off this list. The watched folder’s stay: Settings has Stop watching.' : 'Closes the folder and empties this list.', 'Strokes painted with its files stay on the field and fall silent until the folder is opened again.'))}>Clear</button>
-            )}
-          </div>
-          <input ref={localFileInput} type="file" accept="audio/*" multiple className="hidden" data-testid="local-file-input" {...infoProps('Open files', 'The file picker of this computer, which the button above opens.')} {...({ webkitdirectory: '', directory: '' } as Record<string, string>)} onChange={(e) => { onLocalFilesSelected(e.target.files); e.target.value = '' }} />
-          {localError && <p className="px-1.5 text-[10px] leading-5 text-al-danger">{localError}</p>}
-          {watchedFolder?.folder && (
-            <p className={`border-t border-al-line px-1.5 text-[10px] leading-5 ${watchedFolder.error ? 'text-al-danger' : 'truncate text-al-muted'}`} role="status" title={watchedFolder.folder.path} data-testid="watched-folder-line" {...infoProps('Watched folder', infoText(watchedFolderInfo(watchedFolder), 'Settings has the folder and Stop watching.'))}>{watchedFolderLine(watchedFolder)}</p>
-          )}
-        </div>
-      )}
-      <SearchRow value={filter} onChange={setFilter} placeholder={`Search ${countOf(activeList.length, 'sample')}`} shown={visible.length} total={activeList.length} label="Search samples" testId="sample-filter" countTestId="sample-count" info="Finds samples in this list by a word of their name, their kind or what they are made of. Folded groups open while something is typed." onInto={intoList} previewMode={previewMode} onPreviewModeChange={onPreviewModeChange} />
-      {tab === 'factory' && soundPacks.length > 0 && <SoundPackBar packs={soundPacks} value={soundPack} onChange={chooseSoundPack} bankCount={bankCount} waiting={packsWaiting} onFetch={onFetchSoundPacks} />}
-      <ScopeChips chips={chips} value={scope} onChange={setChosen} label="Which samples show" testId="sample-scope" />
-      {kinds && kinds.length > 1 && (
-        <KindCells kinds={kinds.map((group) => ({ key: group.kind, label: group.label, count: scoped.filter((sample) => kindOf(sample) === group.kind).length }))} value={narrowed} onChange={(key) => setKind(key as SoundKind | null)} label="Kinds of samples" testId="sample-kinds" cellTestId={(key) => `sample-kind-${key}`} />
-      )}
+            {generate.error && <Hint className="al-head__line al-head__line--alarm" role="alert" data-testid="generate-error" {...infoProps('Not made', 'Why the last sound could not be made. Nothing was kept; press a kind to try again.')}>{generate.error}</Hint>}
+            {/* In words is another way to the same thing, kept in the same place: it stands in the same frame. */}
+            {tab === 'made' && make && <div className="al-head__bar">{make}</div>}
+          </Offer>
+        ) : (
+          tab === 'made' && !remote && make && <div className="al-head__bar">{make}</div>
+        )}
+      </div>
       <div ref={list} {...listKeys.props} onClickCapture={(event) => { listKeys.props.onClickCapture(); doublePress.props.onClickCapture(event) }} onDoubleClickCapture={doublePress.props.onDoubleClickCapture} aria-label={`The samples: up and down pick, Space or Shift+Return plays and stops${onLayAcross ? ', Return lays the picked one across the piece' : ''}`} className="al-list min-h-0 flex-1 overflow-y-auto bg-al-sunken" data-testid="sample-keys" data-warm-list="" {...infoProps('Samples', `The samples the search, the chips and the kinds leave. A click on the list gives it the keys: up and down pick a row as the brush, Space or Shift+Return plays and stops it${onLayAcross ? ', Return lays it across the whole piece on the first free rows, or nothing when none are free' : ''}.`)}>
         {visible.length === 0 ? (
-          <p className="px-1.5 py-1 text-[10px] leading-4 text-al-dim" {...(activeList.length === 0 ? (emptyOnRemote ? infoProps(emptyOnRemote.heading, emptyOnRemote.info) : infoProps('Empty list', tab === 'made' ? emptyMadeInfo(madeWays) : tab === 'factory' && packsWaiting ? 'The sounds of this pack have not arrived yet: they are fetched once the page is up. The line under the Pack bar says how that stands.' : EMPTY_LIST_INFO[tab])) : !searching && scope === 'starred' ? infoProps('Nothing starred', 'No sample of this list has a star yet. The star at the end of a row puts it here.') : !searching && scope === 'recent' ? infoProps('Nothing recent', 'No sample of this list has been picked to paint with lately. All shows every one.') : infoProps('No match', 'No sample here has what the search says, under the chip and the kind that are on. Empty the search, or switch to All.'))}>{activeList.length === 0 ? (emptyOnRemote ? emptyOnRemote.text : tab === 'made' ? emptyMadeHint(madeWays) : tab === 'factory' && packsWaiting ? 'Not here yet.' : EMPTY_LIST_HINTS[tab]) : !searching && scope === 'starred' ? 'Nothing starred yet.' : !searching && scope === 'recent' ? 'Nothing picked lately.' : 'No match.'}</p>
+          <p className="px-1.5 py-1 text-[10px] leading-4 text-al-dim" {...(activeList.length === 0 ? (emptyOnRemote ? infoProps(emptyOnRemote.heading, emptyOnRemote.info) : infoProps('Empty list', tab === 'made' ? emptyMadeInfo(madeWays) : tab === 'factory' && packsWaiting ? 'The sounds of this pack have not arrived yet: they are fetched once the page is up. The line under Pack says how that stands.' : EMPTY_LIST_INFO[tab])) : !searching && scope === 'starred' ? infoProps('Nothing starred', 'No sample of this list has a star yet. The star at the end of a row puts it here.') : !searching && scope === 'recent' ? infoProps('Nothing recent', 'No sample of this list has been picked to paint with lately. All shows every one.') : infoProps('No match', 'No sample here has what the search says, under the chip and the kind that are on. Empty the search, or switch to All.'))}>{activeList.length === 0 ? (emptyOnRemote ? emptyOnRemote.text : tab === 'made' ? emptyMadeHint(madeWays) : tab === 'factory' && packsWaiting ? 'Not here yet.' : EMPTY_LIST_HINTS[tab]) : !searching && scope === 'starred' ? 'Nothing starred yet.' : !searching && scope === 'recent' ? 'Nothing picked lately.' : 'No match.'}</p>
         ) : (
           <div data-testid="sample-list">
             {sections ? sections.map(({ group, open, reached, rows }) => {

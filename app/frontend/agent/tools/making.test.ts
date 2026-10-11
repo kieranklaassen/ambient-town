@@ -304,7 +304,7 @@ describe('create_sound before audio has started', () => {
       level: { peakDb: -6, averageDb: -14.9 },
       loops: false,
       url: `made:${FIRST}`,
-      where: 'Browser, Samples, Made tab',
+      where: 'Browser, Samples, From: Made',
     })
     // The browser turns to where the sound is; nothing is painted or picked.
     expect(host.page.browser).toEqual({ mode: 'samples', tab: 'made' })
