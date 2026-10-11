@@ -264,7 +264,7 @@ import {
   snapSec,
   type SampleRegion,
 } from './timeline-model'
-import Transport, { FollowCell, ZoomCells, type LinkMenu, type TransportState } from './transport'
+import Transport, { FollowCell, ZoomCells, useTransportRoom, type LinkMenu, type TransportState } from './transport'
 import { agentOut, useAgent, type AgentServer } from './use-agent'
 import { railsAccountKeyServer, useAccountKey, type ServedAgent } from './use-account-key'
 import { railsAccountNameServer, useAccountName } from './use-account-name'
@@ -1089,6 +1089,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     moveAgentDrag,
     endDrag,
   } = useWorkstationPanes(browserStorage(), agent.window.open, focus.on)
+  // The names of the transport's groups and the words on its buttons go before the top bar would take a row more.
+  const transportWords = useTransportRoom(barRef, layout.menuBar, !layout.menuBar && !layout.focus)
 
   const clipFades = useMemo(() => effectiveFades(regions), [regions])
   // A marker an undo took away is no longer the one selected.
@@ -6321,6 +6323,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             link={linkState}
             onLinkToggle={() => void changeLink({ enabled: linkState.status !== 'on' })}
             linkMenu={linkMenu}
+            room={transportWords}
           />
           <KeyControl scale={scale} onScaleChange={(next) => arrangement.setKey(next)} />
           {!layout.menuBar && !layout.focus && <div className="al-topbar__notes">{topBarNotes}</div>}

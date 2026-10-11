@@ -63,13 +63,13 @@ describe('the tempo, which has no cell in the bar', () => {
 
   it('still makes the loop as long as the piece is at that tempo, in seconds', () => {
     renderBar({ bpm: 96 })
-    expect(screen.getByTestId('playhead-readout').textContent).toBe('00.00/40s')
+    expect(screen.getByTestId('playhead-readout').textContent).toBe('00.00of40s')
     cleanup()
     renderBar()
-    expect(screen.getByTestId('playhead-readout').textContent).toBe('00.00/32s')
+    expect(screen.getByTestId('playhead-readout').textContent).toBe('00.00of32s')
     cleanup()
     renderBar({ bpm: 98.5 })
-    expect(screen.getByTestId('playhead-readout').textContent).toBe('00.00/38.98s')
+    expect(screen.getByTestId('playhead-readout').textContent).toBe('00.00of38.98s')
   })
 
   it('gives a long piece the figures its length is written with, so neither number runs out of the readout or moves the bar', () => {
@@ -77,7 +77,7 @@ describe('the tempo, which has no cell in the bar', () => {
     // 256 bars at 98 bpm are 626.94 seconds: seven figures where a short piece has six at most.
     renderBar({ bpm: 98, bars: 256, tape })
     const readout = screen.getByTestId('playhead-readout')
-    expect(readout.textContent).toBe('000.00/626.94s')
+    expect(readout.textContent).toBe('000.00of626.94s')
     expect((readout.lastElementChild as HTMLElement).style.width).toBe('7ch')
     cleanup()
     // A hand on the tape puts the drift where the length was, as wide.
@@ -87,7 +87,7 @@ describe('the tempo, which has no cell in the bar', () => {
     // A short piece keeps the six the drift needs, and its seconds their five.
     renderBar({ tape })
     expect((screen.getByTestId('playhead-readout').lastElementChild as HTMLElement).style.width).toBe('6ch')
-    expect(screen.getByTestId('playhead-readout').textContent).toBe('00.00/32s')
+    expect(screen.getByTestId('playhead-readout').textContent).toBe('00.00of32s')
   })
 
   it('says how long the loop is in seconds, and neither bars nor beats', () => {
@@ -134,7 +134,6 @@ describe('the Link cell', () => {
     const cell = screen.getByTestId('transport-link')
     expect(cell.textContent).toBe('2 Links')
     expect(cell.getAttribute('aria-pressed')).toBe('true')
-    expect(cell.className).toContain('al-cell--on')
     expect(cell.getAttribute('title')).toContain('In time with 2 other programs')
   })
 
@@ -211,18 +210,16 @@ describe("the arrow beside the Link cell, and Link's menu", () => {
 
   const rows = () => [...screen.getByTestId('transport-link-menu-panel').children].map((row) => row.textContent)
 
-  it('is a cell of its own after the Link cell, lit with it while Link is on', () => {
+  it('is a button of its own after the Link cell, lit with it while Link is on', () => {
     renderInShell({ ...ON, peers: 1 }, menu())
     const cell = screen.getByTestId('transport-link')
     const arrow = screen.getByTestId('transport-link-menu')
     expect(cell.nextElementSibling).toBe(arrow)
-    for (const each of [cell, arrow]) {
-      expect(each.className).toContain('al-cell--on')
-      expect(each.className).toContain('al-cell--session')
-    }
+    expect(cell.getAttribute('aria-pressed')).toBe('true')
+    expect(arrow.hasAttribute('data-on')).toBe(true)
     cleanup()
     renderInShell(OFF, menu())
-    expect(screen.getByTestId('transport-link-menu').className).not.toContain('al-cell--on')
+    expect(screen.getByTestId('transport-link-menu').hasAttribute('data-on')).toBe(false)
   })
 
   it('opens the menu and leaves joining and leaving to the Link cell', () => {
