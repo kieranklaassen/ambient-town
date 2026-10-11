@@ -252,6 +252,28 @@ describe('The Add chain cell at the end of a chain', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
+  it('gives the keys back to the cell of the list that was open last, whichever cell opened it', async () => {
+    const { live } = await buildEngine()
+    render(<Chain live={live} channel="instrument" />)
+    const effectCell = screen.getByTestId('instrument-chain-add')
+    const chainCell = screen.getByTestId('instrument-chain-add-chain')
+    effectCell.focus()
+    fireEvent.click(effectCell)
+    // The press is a pointer's: the panel hands the keys to the search of the list that is up.
+    fireEvent.click(screen.getByTestId('instrument-chain-add-mode-chain'), { detail: 1 })
+    expect(document.activeElement).toBe(search())
+    type(search(), 'long plate')
+    await press(search(), 'Enter')
+    await waitFor(() => expect(saved(live, 'synth')).toEqual(['plate-reverb']))
+    expect(document.activeElement).toBe(chainCell)
+    // And the other way: opened on the chains, closed on the effects.
+    fireEvent.click(chainCell)
+    fireEvent.click(screen.getByTestId('instrument-chain-add-mode-effect'), { detail: 1 })
+    expect(document.activeElement).toBe(screen.getByTestId('pick-search'))
+    await press(screen.getByTestId('pick-search'), 'Escape')
+    expect(document.activeElement).toBe(effectCell)
+  })
+
   it('closes on escape with the focus back on the cell, adding nothing', async () => {
     const { live } = await buildEngine()
     render(<Chain live={live} channel="instrument" />)
@@ -284,6 +306,11 @@ describe('The Add chain cell at the end of a chain', () => {
       'Adds 2 effects before Ambient Limiter; the Master keeps its own limiter.',
     )
     expect(screen.getByTestId('pick-chain-action').textContent).toBe('Add to Master, before Ambient Limiter')
+    // A chain with no limiter of its own goes in whole, and the line says on which side of the limiter.
+    type(search(), 'long plate')
+    expect(cursorRow()).toBe('long-plate')
+    expect(screen.getByTestId('pick-chain-says').textContent).toBe('Adds its 1 effect before Ambient Limiter. Nothing comes off.')
+    type(search(), 'twin rate ensemble')
     await press(search(), 'Enter')
     await waitFor(() => expect(saved(live, 'master')).toEqual(['chorus', 'chorus', MASTER_LIMITER]))
     // The piece's limiter is the one it had, as it was set.
@@ -360,6 +387,17 @@ describe('The Add chain cell at the end of a chain', () => {
     expect(screen.getByTestId('pick-chain-search-count').textContent).toBe(`${ofThird} of ${everything}`)
     fireEvent.click(chip)
     expect(heads()).toEqual([first.label])
+    // A search is one list, best match first: the name typed leads, whatever group it is in.
+    // The list starts from its top again, where the row under the cursor is, however far down it was left.
+    const list = screen.getByTestId('pick-chain-list')
+    list.scrollTop = 900
+    type(search(), 'long plate')
+    expect(heads()).toEqual(['Found'])
+    expect(cursorRow()).toBe('long-plate')
+    expect(list.scrollTop).toBe(0)
+    list.scrollTop = 300
+    fireEvent.click(screen.getByTestId('instrument-chain-add-chain-for'))
+    expect(list.scrollTop).toBe(0)
     // What nothing answers says so.
     type(search(), 'zzzzqqqq')
     expect(screen.getByTestId('pick-chain-empty').textContent).toBe('No chain answers “zzzzqqqq”.')

@@ -5,7 +5,7 @@ import { FACTORY_CHAIN_CATEGORIES } from '@kieranklaassen/live-mix/dsp'
 import { MASTER_LIMITER } from '@/audio/arrangement-score'
 import { CHAINS, type ChainPatch } from '@/audio/factory'
 
-import { MADE_KIND, chainPicks, chainResults, chainStepsAdded, type ChainPick } from './chain-picker'
+import { FOUND_GROUP, MADE_KIND, RECENT_GROUP, chainPicks, chainResults, chainStepsAdded, type ChainPick } from './chain-picker'
 import { CHAIN_GROUPS_FOR } from './chain-rows'
 import { chainKey } from './pick-prefs'
 
@@ -59,15 +59,21 @@ describe('chainResults', () => {
     ])
   })
 
-  it('finds a chain by its name, and by an effect of it, which the row then names', () => {
-    const search = (query: string) =>
-      chainResults({ rows, query, channel: 'master', forChannel: false, context: 'all', kind: null, ...NONE })
+  it('lists a search as one list, best match first, whatever the channel and the groups', () => {
+    const search = (query: string, forChannel = true) =>
+      chainResults({ rows, query, channel: 'sound', forChannel, context: 'all', kind: null, ...NONE })
+    // The name typed leads, though chains of the groups that suit strokes have the words in what they say of themselves.
     const byName = search('long plate')
-    expect(byName.groups.flatMap((group) => group.rows)[0]).toEqual({ row: rows.find((row) => row.patch.id === 'long-plate') })
-    // "tape echo" is in the made chain's effects, not in its name.
-    const byEffect = search('tape echo').groups.find((group) => group.key === MADE_KIND)!.rows[0]
-    expect(byEffect.row.patch).toBe(MADE)
+    expect(byName.groups.map((group) => group.key)).toEqual([FOUND_GROUP])
+    expect(byName.groups[0].rows[0]).toEqual({ row: rows.find((row) => row.patch.id === 'long-plate') })
+    expect(byName.groups[0].rows.length).toBe(byName.shown)
+    expect(ids(search('long plate', false).groups[0].rows)).toEqual(ids(byName.groups[0].rows))
+    // "tape echo" is in the made chain's effects, not in its name: the row names the effect that answered.
+    const byEffect = search('tape echo').groups[0].rows.find((entry) => entry.row.patch === MADE)!
     expect(byEffect.step).toBe(rows[0].steps[0])
+    // A chain with the words in its name stands before one found by an effect.
+    const found = ids(search('tape echo').groups[0].rows)
+    expect(found.indexOf('tape-echo-wash')).toBeLessThan(found.indexOf(MADE.id))
     expect(search('zzzzqqqq')).toMatchObject({ groups: [], shown: 0 })
   })
 
@@ -79,8 +85,16 @@ describe('chainResults', () => {
     expect(made.kinds.get(CHAINS[0].category)).toBeGreaterThan(0)
     const starred = chainResults({ ...base, context: 'starred', kind: null, starred: new Set([chainKey('long-plate')]), recent: [] })
     expect(ids(starred.groups.flatMap((group) => group.rows))).toEqual(['long-plate'])
-    const recent = chainResults({ ...base, context: 'recent', kind: null, starred: new Set(), recent: [chainKey(MADE.id), 'device:tape-echo'] })
-    expect(ids(recent.groups.flatMap((group) => group.rows))).toEqual([MADE.id])
+    // Recent is one list, newest first, of the chains among what was picked lately.
+    const recent = chainResults({
+      ...base,
+      context: 'recent',
+      kind: null,
+      starred: new Set(),
+      recent: [chainKey('long-plate'), 'device:tape-echo', chainKey(MADE.id), chainKey('tape-echo-wash')],
+    })
+    expect(recent.groups.map((group) => group.key)).toEqual([RECENT_GROUP])
+    expect(ids(recent.groups[0].rows)).toEqual(['long-plate', MADE.id, 'tape-echo-wash'])
   })
 })
 

@@ -2,6 +2,7 @@ import {
   useEffect,
   useId,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useReducer,
   useRef,
@@ -652,6 +653,8 @@ function AddEffect({
   const [mode, setMode] = useState<AddMode>('effect')
   // Counts the openings: the list of chains starts each one from its whole list, as the effects do.
   const [opening, setOpening] = useState(0)
+  // The list was swapped for the other while open, by the row at its head.
+  const swappedRef = useRef(false)
   // The effect the row picked takes the place of; null, the row is added at the end.
   const [target, setTarget] = useState<Device | null>(null)
   const [query, setQuery] = useState('')
@@ -786,8 +789,17 @@ function AddEffect({
     if (next === mode) return
     preview?.stop()
     anchorRef.current = next === 'chain' ? chainCellRef.current : cellRef.current
+    swappedRef.current = true
     setMode(next)
   }
+
+  // The keys go to that cell before the other list takes them: a list gives them back to where they
+  // were as it opened, and the list that closes would hand them to the cell it hung off.
+  useLayoutEffect(() => {
+    if (!swappedRef.current) return
+    swappedRef.current = false
+    focusCell(anchorRef.current)
+  }, [mode])
 
   function pickChain(chain: ChainPatch, keepOpen: boolean) {
     preview?.stop()

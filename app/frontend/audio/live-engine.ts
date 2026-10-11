@@ -1606,6 +1606,7 @@ export class LiveEngine {
     const ops = chainAddOps(this.document.score, owner, chain)
     if (ops.length === 0) {
       throw new Error(
+        // A chain has an effect at least (`validatePatch`); a preset given here may be an instrument alone.
         chain.effects.length === 0
           ? `"${chain.name}" has no effects to add.`
           : `"${chain.name}" is a limiter alone, and the Master keeps its own as the last thing the mix passes: nothing was added.`,

@@ -453,7 +453,7 @@ export const patchTools: AgentTool[] = [
     name: 'add_chain',
     title: 'Add a chain',
     description:
-      'Adds an effect chain\'s effects to a channel after the effects it has, in the chain\'s order, and takes nothing off: the Add chain cell at the end of a chain in the bottom bar, a row on the Chains side of its list, or one of its recent chains. load_chain puts a chain in the place of what is there instead. It is saved with the arrangement, and one undo step takes the whole chain back. On the master the effects go in front of the limiter, which stays last, and a chain that ends in a limiter of its own is added without it.',
+      'Adds an effect chain\'s effects to a channel after the effects it has, in the chain\'s order, and takes nothing off: the Add chain cell at the end of a chain in the bottom bar, a row on the Chains side of its list, or one of its recent chains. load_chain puts a chain in the place of what is there instead. It is saved with the arrangement, and one undo step takes the whole chain back. On the master, while its limiter is the last thing there, the effects go in front of it and a chain that ends in a limiter of its own is added without it.',
     area: 'patches',
     input: object({ patchId: PATCH_ID, ...CHANNEL_ARGUMENTS }, ['patchId', 'channel']),
     needsAudio: true,

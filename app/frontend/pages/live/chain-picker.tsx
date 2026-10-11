@@ -95,6 +95,10 @@ export interface ChainGroup {
   rows: FoundChain[]
 }
 
+/** The one group a search lists, best match first, and the one Recent lists, newest first. */
+export const FOUND_GROUP = 'found'
+export const RECENT_GROUP = 'recent'
+
 /** The head over the chains that suit a channel. */
 const FITS_HEAD: Record<DeviceChannel, string> = {
   instrument: 'Fits keys',
@@ -118,9 +122,11 @@ interface ChainResultsInput {
 
 /**
  * What the list shows: the groups of rows, and how many rows each group has
- * for this search and filter. A chain is found by its name first, then by its
- * group, its effects, its pack and what it says of itself. The ones made here
- * lead, as they do in the browser.
+ * for this search and filter. At rest the ones made here lead, as they do in
+ * the browser, then what suits the channel or the bank's groups. A search is
+ * one list, best match first: a chain is found by its name first, then by its
+ * group, its effects, its pack and what it says of itself. Recent is one list
+ * too, newest first.
  */
 export function chainResults({
   rows,
@@ -160,26 +166,38 @@ export function chainResults({
       return step === undefined ? { row } : { row, step }
     })
 
-  const groups: ChainGroup[] = [{ key: MADE_KIND, label: 'Made', rows: listed.filter((entry) => entry.row.made) }]
-  const bank = listed.filter((entry) => !entry.row.made)
-  if (forChannel) {
-    const lead = CHAIN_GROUPS_FOR[channel]
-    const fitting = bank.filter((entry) => lead.includes(entry.row.kind))
-    // With nothing typed the groups come in the table's order (tape before texture for strokes); a search keeps best first.
-    if (words.length === 0) fitting.sort((a, b) => lead.indexOf(a.row.kind) - lead.indexOf(b.row.kind))
-    groups.push(
-      { key: 'fits', label: FITS_HEAD[channel], rows: fitting },
-      { key: 'rest', label: 'Everything else', rows: bank.filter((entry) => !lead.includes(entry.row.kind)) },
-    )
+  const groups: ChainGroup[] = []
+  if (words.length > 0) {
+    // A search is one list, best match first, as it is in the browser's Chains list: among thousands the name typed leads, whatever group it is in.
+    groups.push({ key: FOUND_GROUP, label: 'Found', rows: listed })
+  } else if (context === 'recent') {
+    // And so is Recent, newest first.
+    const at = new Map(recent.map((key, index) => [key, index]))
+    const age = (entry: FoundChain) => at.get(chainKey(entry.row.patch.id)) ?? recent.length
+    groups.push({ key: RECENT_GROUP, label: 'Recent', rows: [...listed].sort((a, b) => age(a) - age(b)) })
   } else {
-    // Under their groups in the bank's order; a category the bank does not name follows, under its own id.
-    const order = [...new Set([...FACTORY_CHAIN_CATEGORIES.map(({ id }) => id), ...bank.map((entry) => entry.row.kind)])]
-    for (const id of order) {
-      groups.push({
-        key: `kind:${id}`,
-        label: CATEGORY_LABELS.get(id) ?? id,
-        rows: bank.filter((entry) => entry.row.kind === id),
-      })
+    groups.push({ key: MADE_KIND, label: 'Made', rows: listed.filter((entry) => entry.row.made) })
+    const bank = listed.filter((entry) => !entry.row.made)
+    if (forChannel) {
+      const lead = CHAIN_GROUPS_FOR[channel]
+      // The groups that fit come in the table's order (tape before texture for strokes).
+      const fitting = bank
+        .filter((entry) => lead.includes(entry.row.kind))
+        .sort((a, b) => lead.indexOf(a.row.kind) - lead.indexOf(b.row.kind))
+      groups.push(
+        { key: 'fits', label: FITS_HEAD[channel], rows: fitting },
+        { key: 'rest', label: 'Everything else', rows: bank.filter((entry) => !lead.includes(entry.row.kind)) },
+      )
+    } else {
+      // Under their groups in the bank's order; a category the bank does not name follows, under its own id.
+      const order = [...new Set([...FACTORY_CHAIN_CATEGORIES.map(({ id }) => id), ...bank.map((entry) => entry.row.kind)])]
+      for (const id of order) {
+        groups.push({
+          key: `kind:${id}`,
+          label: CATEGORY_LABELS.get(id) ?? id,
+          rows: bank.filter((entry) => entry.row.kind === id),
+        })
+      }
     }
   }
   const filled = groups.filter((group) => group.rows.length > 0)
@@ -306,7 +324,11 @@ function groupInfo(group: ChainGroup, channelLabel: string): string {
     case 'fits':
       return `The groups of chains that usually suit ${channelLabel}, listed first while For ${channelLabel} is on. A suggestion, not a rule. The number counts the rows of the group.`
     case 'rest':
-      return `Every other chain the search and the chips leave. They work on ${channelLabel} as well, and are only less usual there. The number counts the rows of the group.`
+      return `Every other chain the chips leave. They work on ${channelLabel} as well, and are only less usual there. The number counts the rows of the group.`
+    case FOUND_GROUP:
+      return 'Every chain that has what is typed, best match first: a name that has the words leads one found by its group, its effects, its pack or what it says of itself. A search is one list, whatever group a chain is in. The number counts the rows.'
+    case RECENT_GROUP:
+      return 'The chains added from here or loaded from the Chains list lately, newest first, as this browser remembers them. The number counts the rows.'
     default:
       return `The chains of one group, ${group.label}, that the search and the chips leave. The list goes by group while For ${channelLabel} is off. The number counts the rows of the group.`
   }
@@ -379,6 +401,7 @@ export function ChainPanel({
   testId,
 }: ChainPanelProps) {
   const searchRef = useRef<HTMLInputElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
   const [query, setQuery] = useState('')
   const [forChannel, setForChannel] = useState(true)
   const [context, setContext] = useState<ChainContext>('all')
@@ -433,10 +456,12 @@ export function ChainPanel({
     ),
   ]
 
-  /** The list is another one: it starts at its best answer, with its first lot of rows. */
+  /** The list is another one: it starts at its best answer, with its first lot of rows, from its top. */
   function anew() {
     setCursorId(null)
     setMore(0)
+    // The cursor is on the first row again, which a list left scrolled down would not show.
+    if (listRef.current) listRef.current.scrollTop = 0
   }
 
   function search(value: string) {
@@ -561,8 +586,8 @@ export function ChainPanel({
           info={infoProps(
             `For ${channelLabel}`,
             forChannel
-              ? `On: the groups of chains that usually suit ${channelLabel} lead the list, with everything else under them. A press lists the chains under their groups. No chain is hidden either way.`
-              : `Off: the chains are listed under their groups. A press puts the groups that usually suit ${channelLabel} first, with everything else under them. No chain is hidden either way.`,
+              ? `On: the groups of chains that usually suit ${channelLabel} lead the list, with everything else under them. A press lists the chains under their groups. No chain is hidden either way, and a search is one list, best match first, whichever this is.`
+              : `Off: the chains are listed under their groups. A press puts the groups that usually suit ${channelLabel} first, with everything else under them. No chain is hidden either way, and a search is one list, best match first, whichever this is.`,
           )}
         />
         {contextChip('all', 'All', 'Every chain', rows.length)}
@@ -607,6 +632,7 @@ export function ChainPanel({
       </ChipRow>
       <div className="flex min-h-0 flex-1 @max-[479px]:flex-col">
         <div
+          ref={listRef}
           id={`${panelId}-list`}
           role="listbox"
           aria-label="Chains"
@@ -887,7 +913,9 @@ export function ChainPanel({
               >
                 {adds < cursor.patch.effects.length
                   ? `Adds ${effects(adds)} ${place} ${lastName}; the Master keeps its own limiter.`
-                  : `Adds its ${effects(adds)} after the ones here. Nothing comes off.`}
+                  : beforeLimiter
+                    ? `Adds its ${effects(adds)} before ${lastName}. Nothing comes off.`
+                    : `Adds its ${effects(adds)} after the ones here. Nothing comes off.`}
               </p>
             )}
             <ActionCell
