@@ -3,6 +3,7 @@ import {
   directoryPickerAbortReason,
   filesToLocalSamples,
   isAudioFile,
+  isLocalFileOf,
   isAudioFileName,
   localFolderMode,
   nextLocalSampleId,
@@ -97,6 +98,26 @@ describe('local-folder helpers', () => {
       ['pad.wav', -1],
     ])
     for (const sample of samples) URL.revokeObjectURL(sample.url)
+  })
+  it('takes a listed file for a piece’s Local sound only when it has the sound’s number and its name', () => {
+    // A folder opened before the piece: its first file is -1, and so is the piece's first Local sound.
+    const listed = [
+      { id: -1, name: 'kick.wav' },
+      { id: -2, name: 'drone.wav' },
+    ]
+    expect(isLocalFileOf({ id: -1, name: 'kick.wav' }, listed)).toBe(true)
+    expect(isLocalFileOf({ id: -1, name: 'drone.wav' }, listed)).toBe(false)
+    expect(isLocalFileOf({ id: -3, name: 'drone.wav' }, listed)).toBe(false)
+    expect(isLocalFileOf({ id: -1, name: 'kick.wav' }, [])).toBe(false)
+  })
+  it('takes a watched file for the sound whose number it has, whatever it is called by now', () => {
+    // A recording painted with and given a title since: the watched folder knows it by the names it had,
+    // and the piece still calls its sound by the first.
+    const watched = [{ id: -1, name: 'Rain on the roof.m4a' }]
+    expect(isLocalFileOf({ id: -1, name: '20261002 193012-0B7D44F1.m4a' }, [], watched)).toBe(true)
+    expect(isLocalFileOf({ id: -2, name: 'Rain on the roof.m4a' }, [], watched)).toBe(false)
+    // Beside a folder opened by hand, whose files go by their names.
+    expect(isLocalFileOf({ id: -3, name: 'kick.wav' }, [{ id: -3, name: 'snare.wav' }], watched)).toBe(false)
   })
 })
 
