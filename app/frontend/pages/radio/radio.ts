@@ -158,6 +158,8 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
    * once, and it leaves when it goes on the air.
    */
   const held: RadioPiece[] = []
+  /** The pieces in the line that a later place has been given up for: each has been waited for past a round of its own. */
+  const late = new Set<string>()
   /**
    * This browser plays only a deck that a press started, so the deck that was pressed plays
    * every piece, each when the one before it has ended, and nothing crosses.
@@ -426,8 +428,14 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
    * stood, with two kinds of place given up: that of a playable piece that could not be
    * opened, twice, and a second place of a piece that stands in line already. So a piece
    * that is waited for stands in line once, however long that is, and a round stays whole
-   * whatever goes before what. Where the piece itself stands right behind its place, that
-   * one is given up too: a piece that stands twice running is heard once.
+   * whatever goes before what.
+   *
+   * Where the piece itself stands right behind its place, at the head of the round after,
+   * it is not heard twice running. It goes one place on in that round, which so stays
+   * whole: a round whose pieces were heard out of their order may end on the piece the
+   * next begins with. That place is given up instead where the piece was waited for past
+   * a round of its own, or where the round it heads is under way: it has had its turn late,
+   * and is heard once for the two.
    */
   function take(at: number): RadioPiece | null {
     const piece = standing(at)
@@ -435,8 +443,9 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
     const before: RadioPiece[] = []
     for (let place = 0; place < at; place += 1) {
       const one = standing(place)
-      if (!one || is(one, piece) || before.some((stands) => is(stands, one)) || lost(one)) continue
-      before.push(one)
+      if (!one || is(one, piece) || lost(one)) continue
+      if (before.some((stands) => is(stands, one))) late.add(one.slug)
+      else before.push(one)
     }
     const ordered = at + 1 - held.length
     held.splice(0, at + 1)
@@ -444,8 +453,9 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
     held.unshift(...before)
     if (order.size() > 1 && is(standing(before.length), piece)) {
       if (before.length < held.length) held.splice(before.length, 1)
-      else order.take()
+      else if (late.has(piece.slug) || !order.later()) order.take()
     }
+    for (const slug of [...late]) if (!held.some((one) => one.slug === slug)) late.delete(slug)
     return piece
   }
 
@@ -852,6 +862,7 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
       // A piece that was taken and waits to sound leaves with the rest, and one that stays takes its new words.
       held.splice(0, held.length, ...held.flatMap((piece) => now.find((one) => is(one, piece)) ?? []))
       for (const slug of [...unopened.keys()]) if (!now.some((piece) => piece.slug === slug)) unopened.delete(slug)
+      for (const slug of [...late]) if (!held.some((piece) => piece.slug === slug)) late.delete(slug)
       set({ next: peek(), count: order.size() })
     },
 

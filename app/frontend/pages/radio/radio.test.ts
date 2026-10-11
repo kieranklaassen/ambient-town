@@ -1415,6 +1415,39 @@ describe('a playable piece, played live', () => {
     expect(radio.onAir().next).toBe(town)
   })
 
+  it('is heard once when it comes up after rounds of waiting, where the round at hand begins with it', async () => {
+    const { opener, says } = wings()
+    // The rounds as they are drawn: twice in the order of the list, then first, town, second, then town, first, second.
+    const lots = [0.9999, 0.9999, 0.9999, 0.9999, 0.5, 0.9999, 0.5, 0]
+    const { radio, decks } = tuned([first, second, town], { opener, random: () => lots.shift() ?? 0.9999 })
+    await settle()
+
+    const heard: string[] = []
+    const turns = (count: number) => {
+      for (let turn = 0; turn < count; turn += 1) {
+        const live = heard.length % 2
+        decks[live].stands(cueing, 200)
+        decks[live].stands(crossing, 200)
+        decks[1 - live].says('playing')
+        heard.push(radio.onAir().now?.slug ?? '')
+      }
+    }
+    // Three rounds go by without it: its place in the second and the third is given up, and it stands in line once.
+    turns(5)
+    expect(heard).toEqual(['second', 'first', 'second', 'first', 'second'])
+
+    // It is ready, and the fourth round begins with it. It is not heard there a second time, with one piece between.
+    says.set('town', 'ready')
+    turns(1)
+    for (let press = 0; press < 3; press += 1) {
+      // Ready whenever it is asked for from here on: it would be heard again as soon as it stood next.
+      says.set('town', 'ready')
+      radio.skip()
+      heard.push(radio.onAir().now?.slug ?? '')
+    }
+    expect(heard.slice(5)).toEqual(['town', 'first', 'second', 'first'])
+  })
+
   it('does not cost the piece on the air its next turn when a Skip is pressed before anything is ready', async () => {
     const [other, third] = [playable('other'), playable('third')]
     const { opener, says } = wings()
@@ -1439,6 +1472,46 @@ describe('a playable piece, played live', () => {
     radio.skip()
     heard.push(radio.onAir().now?.slug ?? '')
     expect(heard).toEqual(['town', 'other', 'third', 'first'])
+  })
+
+  it('keeps every round whole where the first is heard out of its order, whatever the lot', async () => {
+    const other = playable('other')
+    for (let seed = 1; seed <= 40; seed += 1) {
+      const { opener, says, wanted } = wings()
+      const { radio, decks, passes } = tuned([first, town, other], { opener, random: lot(seed) })
+      await settle()
+      // Nothing is ready at the press, so the file is the first on the air wherever it stood in the round.
+      const heard = [radio.onAir().now?.slug]
+      let live = 0
+      const comesUp = () => {
+        const now = radio.onAir().now
+        heard.push(now?.slug)
+        if (now) says.delete(now.slug)
+        live = 1 - live
+        passes()
+        decks[live].says('playing')
+      }
+
+      // A Skip a second in, before either playable piece is ready: the file plays on until one is.
+      decks[0].stands(1, 200)
+      radio.skip()
+      expect(radio.onAir().now, `lot ${seed}`).toBe(first)
+      says.set(wanted.at(-1) ?? '', 'ready')
+      decks[0].stands(2, 200)
+      comesUp()
+
+      // From then on a Skip at a time, with the piece that was asked for ready by each.
+      for (let press = 0; press < 10; press += 1) {
+        const asked = wanted.at(-1)
+        if (asked) says.set(asked, 'ready')
+        radio.skip()
+        comesUp()
+      }
+      // The piece the first round ended on, as it was heard, may head the round after: it is heard second there, not left out.
+      for (let round = 0; round < 4; round += 1) {
+        expect(heard.slice(round * 3, round * 3 + 3).sort(), `lot ${seed}: ${heard.join(' ')}`).toEqual(['first', 'other', 'town'])
+      }
+    }
   })
 
   it('goes to the file at a Skip from a pause, where the pieces before it cannot be opened, whatever the lot', async () => {

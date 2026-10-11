@@ -63,6 +63,19 @@ export function createOrder(pieces: RadioPiece[], random: () => number = Math.ra
       return piece
     },
 
+    /**
+     * Puts the piece at the head of a round one place on in it, behind the one after it. Says
+     * whether it could: only where nothing of the round has been taken yet, and the piece is
+     * not the only one.
+     */
+    later(): boolean {
+      if (!at(0)) return false
+      const round = rounds[0]
+      if (round.length < 2 || round.length < all.length) return false
+      ;[round[0], round[1]] = [round[1], round[0]]
+      return true
+    },
+
     /** The list as the server has it now. A piece that stays is known by its address, and takes its new words. */
     update(pieces: RadioPiece[]) {
       const now = new Map(pieces.map((piece) => [piece.slug, piece]))

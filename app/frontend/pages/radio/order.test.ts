@@ -65,6 +65,28 @@ describe('a round', () => {
     }
   })
 
+  it('puts the piece at the head of a round one place on in it, and only where the round is whole', () => {
+    const order = createOrder(five.slice(0, 3), lot(3))
+    const round = names([0, 1, 2].map((place) => order.at(place)))
+
+    expect(order.later()).toBe(true)
+    expect(names([0, 1, 2].map((place) => order.at(place)))).toEqual([round[1], round[0], round[2]])
+
+    // A round that is under way is left as it is, and the round after is not reached into.
+    order.take()
+    const left = names([0, 1].map((place) => order.at(place)))
+    expect(order.later()).toBe(false)
+    expect(names([0, 1].map((place) => order.at(place)))).toEqual(left)
+
+    // The round after it is whole again, drawn or not.
+    order.take()
+    order.take()
+    expect(order.later()).toBe(true)
+
+    expect(createOrder([], lot(3)).later()).toBe(false)
+    expect(createOrder(five.slice(0, 1), lot(3)).later()).toBe(false)
+  })
+
   it('plays one piece again and again when there is only the one, and nothing when there is none', () => {
     const one = createOrder([five[0]], lot(1))
     expect(names([one.take(), one.take(), one.peek()])).toEqual(['a', 'a', 'a'])
