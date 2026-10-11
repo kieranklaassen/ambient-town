@@ -246,22 +246,22 @@ export const INSTRUMENTS = [
 export const EFFECTS: NameList[] = [
   {
     title: 'Reverb',
-    names: ['Plate Reverb', 'Hall Reverb', 'Tides FDN Reverb', 'Ether Reverb', 'Bloom', 'Expanse', 'Shaped Reverb', 'Shimmer', 'Spring', 'Swarm Reverb', 'Sympathetic', 'Vowel Reverb', 'Fog', 'Convolver reverb'],
+    names: ['Plate Reverb', 'Hall Reverb', 'Tides FDN Reverb', 'Ether Reverb', 'Bloom', 'Expanse', 'Shaped Reverb', 'Shimmer', 'Spring', 'Swarm Reverb', 'Sympathetic', 'Vowel Reverb', 'Bowls', 'Fog', 'Haze', 'Spiral', 'Convolver reverb'],
   },
   {
     title: 'Delay',
-    names: ['Delay', 'Analog Delay', 'Echo Memory', 'Grain Delay', 'Micro Looper', 'Reverse Delay', 'Tape Echo', 'Tape Loop', 'Canon', 'Constellation', 'Orbits', 'Skipping Stone'],
+    names: ['Delay', 'Analog Delay', 'Echo Memory', 'Grain Delay', 'Micro Looper', 'Reverse Delay', 'Tape Echo', 'Tape Loop', 'Canon', 'Constellation', 'Orbits', 'Prism', 'Skipping Stone'],
   },
   {
     title: 'Texture',
-    names: ['Cascade', 'Glitch', 'Cloud', 'Low Bitrate', 'Noise Floor', 'Pad Follower', 'Patina', 'Radio', 'Spectral Blur', 'Sustain', 'Tape', 'Vintage Digital', 'Vinyl', 'Falling', 'Generations', 'Glints', 'Melt', 'Seasons', 'Underwater', 'Weather'],
+    names: ['Cascade', 'Glitch', 'Cloud', 'Low Bitrate', 'Noise Floor', 'Pad Follower', 'Patina', 'Radio', 'Spectral Blur', 'Sustain', 'Tape', 'Vintage Digital', 'Vinyl', 'Common Tones', 'Falling', 'Generations', 'Glints', 'Melt', 'Seasons', 'Sift', 'Sine Shadow', 'Stretch', 'Underwater', 'Vessel', 'Weather'],
   },
-  { title: 'Pitch', names: ['Frequency Shifter', 'Half Speed', 'Lattice', 'Octaves', 'Pitch Shifter'] },
-  { title: 'Modulation', names: ['Chorus', 'Flanger', 'Phaser', 'Rotary', 'Tremolo', 'Breath', 'Currents', 'Late Vibrato', 'Murmuration', 'Pulses', 'Ring'] },
-  { title: 'EQ and filters', names: ['Filter', 'EQ Three', 'Parametric EQ', 'Ambient EQ', 'Auto Filter', 'Tamer', 'Overtone Singer'] },
-  { title: 'Dynamics', names: ['Compressor', 'FET Limiter', 'Sidechain Ducker', 'Ambient Compressor', 'Ambient Limiter', 'Swell'] },
-  { title: 'Drive', names: ['Analog Drive', 'Re-amp', 'Saturator'] },
-  { title: 'Spatial and the rest', names: ['Stereo Widener', 'Stereo Detune', 'Utility', 'Bloom Spectral Drifter', 'Distance'] },
+  { title: 'Pitch', names: ['Frequency Shifter', 'Half Speed', 'Lattice', 'Octaves', 'Pitch Shifter', 'Size', 'Stops', 'Warp'] },
+  { title: 'Modulation', names: ['Chorus', 'Flanger', 'Phaser', 'Rotary', 'Tremolo', 'Breath', 'Currents', 'Glimmer', 'Late Vibrato', 'Murmuration', 'Pulses', 'Ring'] },
+  { title: 'EQ and filters', names: ['Filter', 'EQ Three', 'Parametric EQ', 'Ambient EQ', 'Auto Filter', 'Tamer', 'Imprint', 'Overtone Singer', 'Scale Filter'] },
+  { title: 'Dynamics', names: ['Compressor', 'FET Limiter', 'Sidechain Ducker', 'Ambient Compressor', 'Ambient Limiter', 'Swell', 'Lift', 'Reveal'] },
+  { title: 'Drive', names: ['Analog Drive', 'Re-amp', 'Saturator', 'Howl'] },
+  { title: 'Spatial and the rest', names: ['Stereo Widener', 'Stereo Detune', 'Utility', 'Bloom Spectral Drifter', 'Around', 'Distance', 'Spread'] },
 ]
 
 export const SCALES = ['Major', 'Minor', 'Dorian', 'Lydian', 'Mixolydian', 'Major pentatonic', 'Minor pentatonic', 'Hirajoshi', 'In sen', 'Whole tone']
@@ -280,11 +280,11 @@ export const COUNTS = {
   /** Presets in the bank: an instrument with its settings and its effects. */
   bankPresets: 1108,
   /** Effect chains in the bank. */
-  bankChains: 272,
+  bankChains: 334,
   /** The presets the effects have between them. */
-  effectPresets: 1185,
+  effectPresets: 1505,
   /** The effects whose display has points to drag. */
-  dragged: 82,
+  dragged: 102,
   /**
    * The page says an agent has "more than" this many tools. A tool comes with nearly every
    * change to the app, so the page counts them in tens: this is the ten under what there are.
