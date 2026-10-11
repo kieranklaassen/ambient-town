@@ -13,6 +13,13 @@ Rails.application.routes.draw do
     to: redirect(status: 302) { |_params, request| "#{RadioAddress.site(request)}#{request.fullpath}" }
 
   resource :early_access, only: %i[ new create ], path: "early-access"
+  # The Every door, where Every's key and client are set (Every.door?): an address typed on
+  # the landing page, the list of who came in, and the sign-in with Every and its return.
+  namespace :every do
+    resources :arrivals, only: %i[ index create ]
+    resource :sign_in, only: :create, path: "sign-in"
+    get "callback", to: "callbacks#show"
+  end
   # The landing page, and the list of those who asked on it to be let in.
   resource :welcome, only: :show, format: false
   resources :invite_requests, only: %i[ index create ], path: "invites"
