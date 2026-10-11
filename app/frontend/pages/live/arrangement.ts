@@ -138,6 +138,7 @@ import { chordsFromJson, chordsToJson, type ChordSetup } from '@/audio/chords'
 import type { MadeInstrumentRef } from '@/audio/made-instruments'
 import { isFactorySampleId, keepsTime, variantOf, variantSoundSampleId, variantUrl, variantWithoutChord } from '@/audio/factory-sounds'
 import { withCurrentIds } from '@/audio/device-ids'
+import { withCurrentSettings } from '@/audio/device-versions'
 import {
   LIVE_CONTROLS,
   liveControl,
@@ -1406,8 +1407,10 @@ export class Arrangement {
 
   constructor(score: Score = createArrangementScore()) {
     // A piece saved while a device went by another id opens on the id of today (`audio/device-ids.ts`),
-    // and one saved with strokes on variants with each on the audio it plays (`saved-variants.ts`).
-    this.document = new ScoreDocument(withVariantsHeld(withCurrentIds(score)))
+    // one saved while a device's numbers meant something else with the numbers that sound as they did
+    // (`audio/device-versions.ts`), and one saved with strokes on variants with each on the audio it
+    // plays (`saved-variants.ts`).
+    this.document = new ScoreDocument(withVariantsHeld(withCurrentSettings(withCurrentIds(score))))
     // The field is read at this document's tempo and length from here on
     // (`audio/tempo.ts`). The length can come back with an undo, so it is kept
     // up with every change, ahead of whoever else listens to the document.
@@ -2418,7 +2421,7 @@ export class Arrangement {
    */
   replace(score: Score = createArrangementScore()): void {
     this.forget()
-    const next = withVariantsHeld(withCurrentIds(score))
+    const next = withVariantsHeld(withCurrentSettings(withCurrentIds(score)))
     // The field is read at the new document's tempo and length from here on.
     // Before the document says it changed: whoever hears that reads the field
     // at once, and a marker past the end of the piece before is not one past this end.
