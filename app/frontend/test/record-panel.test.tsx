@@ -20,7 +20,7 @@ import {
   storeRecordMode,
 } from '@/pages/live/record-modes'
 import RecordPanel, { RECORD_PANEL_PX, RECORD_PANEL_TIGHT_PX, RECORD_TIGHT_QUERY, type RecordTools } from '@/pages/live/record-panel'
-import { SING_DRAWN_SEC, singPaths, type SingTools } from '@/pages/live/record-sing'
+import { SING_DRAWN_SEC, rangeSteps, singPaths, type SingTools } from '@/pages/live/record-sing'
 import { undescribedControls } from './info-coverage'
 import { recordTools, singTools, tapeTools } from './record-tools'
 
@@ -197,6 +197,31 @@ describe('the Record panel', () => {
     expect(screen.getByTestId('sing-move-loudness').textContent).toBe('Click a knob')
     fireEvent.click(screen.getByTestId('sing-move-loudness'))
     expect(record.onPick).toHaveBeenLastCalledWith(null)
+  })
+
+  it('shows a range that is no tenth as it is, and locks Add a filter until audio has started', () => {
+    // Every tenth, and the value now among them once, to the last digit.
+    expect(rangeSteps(0.3)).toEqual([0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1])
+    expect(rangeSteps(0.304)).toEqual([0, 0.1, 0.2, 0.3, 0.304, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1])
+    const filter = { kind: 'device', device: 'filter-1', param: 'frequency' } as const
+    const moved = { source: 'vowel', target: filter, key: 'device:filter-1:frequency', range: { from: 0.304, to: 0.8 }, label: 'Filter Frequency' } as const
+    const first = panel(tools({ moves: [moved] }))
+    fireEvent.click(screen.getByTestId('sing-side-moves'))
+    // A list whose value is none of its options would show its first: 0%.
+    const from = screen.getByTestId('sing-move-vowel-from') as HTMLSelectElement
+    expect(from.value).toBe('0.304')
+    expect(from.selectedOptions[0]!.textContent).toBe('30.4%')
+    expect([...from.options].map((option) => option.textContent)).toContain('30%')
+    first.unmount()
+
+    const silent = tools()
+    panel(silent, false)
+    fireEvent.click(screen.getByTestId('sing-side-moves'))
+    const add = screen.getByTestId('sing-filter') as HTMLButtonElement
+    expect(add.disabled).toBe(true)
+    expect(add.title).toContain('Audio has not started')
+    fireEvent.click(add)
+    expect(silent.onFilter).not.toHaveBeenCalled()
   })
 
   it('picks the two vowels, learns them from the voice, and plays notes or not', () => {

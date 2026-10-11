@@ -69,7 +69,10 @@ export class LoudnessFollower {
   /** The next window's level (RMS, 0..1): answers the loudness now. */
   push(rms: number): number {
     const { stepSec } = this
-    this.level += (rms - this.level) * share(stepSec, rms > this.level ? LOUD_ATTACK_SEC : LOUD_RELEASE_SEC)
+    // A window that is no number (a device that hands over a broken block) is silence: taken as it came it
+    // would make the level no number for good, and the loudness with it.
+    const heard = Number.isFinite(rms) ? Math.max(0, rms) : 0
+    this.level += (heard - this.level) * share(stepSec, heard > this.level ? LOUD_ATTACK_SEC : LOUD_RELEASE_SEC)
     if (this.level < this.gate) {
       this.valueNow = 0
       return 0

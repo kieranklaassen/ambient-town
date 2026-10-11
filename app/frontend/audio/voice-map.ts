@@ -17,6 +17,7 @@ import {
   absoluteEvent,
   controlTargetKey,
   isActionTarget,
+  isBooleanTarget,
   type ControlEvent,
   type ControlSource,
   type ControlSurface,
@@ -57,9 +58,13 @@ export function voiceEvent(source: VoiceSource, value: number): ControlEvent {
   return absoluteEvent(voiceControlSource(source), Math.max(0, Math.min(1, value)))
 }
 
-/** What the voice can move: anything that has a position. A button has none, and is not for the voice. */
+/**
+ * What the voice can move: anything that has a position. A button has none,
+ * and a switch (mute, solo, the microphone's monitor) has two, which a voice
+ * would flip every time it crossed the middle: neither is for the voice.
+ */
 export function voiceCanMove(target: ControlTarget): boolean {
-  return !isActionTarget(target)
+  return !isActionTarget(target) && !isBooleanTarget(target)
 }
 
 /** The part of a knob's travel the voice moves it over, as shares of that travel: `to` below `from` turns it over. */
@@ -142,6 +147,18 @@ export function voiceMoves(table: MappingTable): VoiceMove[] {
 }
 
 /**
+ * The moves whose knob is there to be moved. A mapping outlives its knob (an
+ * effect that was removed, a sound that is gone): it waits in the table, as
+ * a controller's does, and moves again when an undo brings the knob back.
+ * Meanwhile it is not listed: a knob that is not there is not one the voice
+ * moves. Asked of a surface whose engine runs; before that nothing can be
+ * read, and every move is listed.
+ */
+export function movesThere<Move extends Pick<VoiceMove, 'target'>>(moves: readonly Move[], surface: Pick<ControlSurface, 'read'>): Move[] {
+  return moves.filter(({ target }) => (target.kind !== 'device' && target.kind !== 'strip') || surface.read(target) !== null)
+}
+
+/**
  * What a table of the voice's map is made to be: every mapping a plain "the
  * position sets the knob", fed by one of the two sources, onto something
  * that has a position. The span stays as it was given: it is the range.
@@ -203,30 +220,65 @@ export const VOICE_EVERY_SEC = 0.025
  * more: a voice is read 86 times a second and every write is an edit of the
  * arrangement. A source that comes to rest at an end says so at once, so a
  * knob is never left a step short of where the voice went.
+ *
+ * A position that came too soon after the last is kept, not dropped: the
+ * voice may stop right there (a vowel holds when the note ends), and the
+ * knob would be left where the voice was a moment before. `flush` says what
+ * was kept once its time has come; whoever feeds the sender calls it a
+ * moment after a push that left something waiting (`waits`).
  */
 export class VoiceSender {
   private readonly last = new Map<VoiceSource, { value: number; atSec: number }>()
+  private readonly waiting = new Map<VoiceSource, number>()
 
   constructor(
     private readonly send: (source: VoiceSource, value: number) => void,
     private readonly nowSec: () => number,
   ) {}
 
+  /** Whether a position was kept back for coming too soon, and is still to be said. */
+  get waits(): boolean {
+    return this.waiting.size > 0
+  }
+
   push(source: VoiceSource, value: number): void {
     const next = unit(value)
     const last = this.last.get(source)
     const now = this.nowSec()
     if (last) {
-      if (next === last.value) return
       const end = next === 0 || next === 1
-      if (!end && (Math.abs(next - last.value) < VOICE_STEP || now - last.atSec < VOICE_EVERY_SEC)) return
+      // Back where the knob already stands, to within a step: nothing waits any more.
+      if (next === last.value || (!end && Math.abs(next - last.value) < VOICE_STEP)) {
+        this.waiting.delete(source)
+        return
+      }
+      if (!end && now - last.atSec < VOICE_EVERY_SEC) {
+        this.waiting.set(source, next)
+        return
+      }
     }
-    this.last.set(source, { value: next, atSec: now })
-    this.send(source, next)
+    this.say(source, next, now)
+  }
+
+  /** Says each position that was kept back, where a moment has passed since its source last spoke. */
+  flush(): void {
+    const now = this.nowSec()
+    for (const [source, value] of [...this.waiting]) {
+      const last = this.last.get(source)
+      if (last && now - last.atSec < VOICE_EVERY_SEC) continue
+      this.say(source, value, now)
+    }
+  }
+
+  private say(source: VoiceSource, value: number, now: number): void {
+    this.waiting.delete(source)
+    this.last.set(source, { value, atSec: now })
+    this.send(source, value)
   }
 
   /** What was said is forgotten: the next position of each source is said whatever it is. */
   reset(): void {
     this.last.clear()
+    this.waiting.clear()
   }
 }

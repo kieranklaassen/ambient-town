@@ -569,7 +569,7 @@ export const ioTools: AgentTool[] = [
     description:
       'Sing, in the Record panel beside Input (the chain of the Mic): the person hums, sings or whistles into the live input and it becomes music, or makes mouth sounds and they become percussion. on switches the listening on or off; on opens the live input if it is off, as Record does (the first time, the browser asks the person for the microphone), and fails with the reason when there is none. mode "voice": the pitch of one voice is followed, and where it settles a note plays the instrument under the keys, through its effects; a slide between two notes is nobody\'s note and vibrato is sung through. mode "hits": sounds like "boom", "ka" and "tss" are found as hits and sorted by their sound into low, mid and high. How much is quantized, in voice: pitch says what a note is pulled to ("key": the nearest note of the piece\'s key, which set_play_tools sets; "keys": the nearest key of the keyboard; "free": nothing, it sounds where it was sung, between two keys too), pull how far (1 all the way, 0.5 half way, 0 not at all), grid the step a note sung a little ahead of it waits for while the piece plays (steps in a beat: 1, 2 or 4; 0 for none; a note sung after its step plays at once), and tight how far it goes to that step. In hits, hitGrid is the step each kept hit is moved to (2 or 4 in a beat, 0 for none) and tight how far. snap is the one switch these once were: in voice true is pitch "key" and false "keys"; in hits true is the grid and false none. feel says how readily a turn of the voice is a new note: "quick" finds short ornaments, "steady" holds through a wide vibrato and an unsure pitch, "even" is between. dynamics is how much the loudness of the voice is in how loud a note plays (0: every note the same; 1: the softest ' +
       DYNAMICS_RANGE_DB +
-      ' dB down), measured against the voice\'s own range. playNotes false has the voice play no notes and only move the knobs it was given (map_voice). keepVoice, in voice, has keep_sung keep the voice itself too. vowelFrom and vowelTo are the two vowels a knob given to the vowel goes between (oo, oh, ah, eh, ee); learn true takes them from the person\'s own voice instead, as they hold one vowel and then another with Sing listening (learn false stops waiting). Without arguments it only reports: how Sing stands, the knobs the voice moves, and what it heard in the last seconds (heard.notes with each note\'s number, name and how loud it was sung, heard.hits with each sound, heard.loudness and heard.vowel as the voice stands now). While a second input device plays in (set_second_input) Sing listens to that one alone, as it comes in, a voice over or not: the voice\'s microphone, and not the instrument on the first; listensTo says which. What is sung is the person\'s: you cannot sing into the input. Nothing is on the timeline until it is kept: keep_sung. The choices are kept in the browser, not in the piece. With speakers the microphone hears the instrument too, so headphones are better.',
+      ' dB down), measured against the voice\'s own range. playNotes false has the voice play no notes and only move the knobs it was given (map_voice). keepVoice, in voice, has keep_sung keep the voice itself too. vowelFrom and vowelTo are the two vowels a knob given to the vowel goes between (oo, oh, ah, eh, ee): two different ones, and one alone set to the vowel the other has turns the two round. learn true takes them from the person\'s own voice instead, as they hold one vowel and then another with Sing listening in voice (give on true with it if Sing is off; learn false stops waiting). Without arguments it only reports: how Sing stands, the knobs the voice moves, and what it heard in the last seconds (heard.notes with each note\'s number, name and how loud it was sung, heard.hits with each sound, heard.loudness and heard.vowel as the voice stands now). While a second input device plays in (set_second_input) Sing listens to that one alone, as it comes in, a voice over or not: the voice\'s microphone, and not the instrument on the first; listensTo says which. What is sung is the person\'s: you cannot sing into the input. Nothing is on the timeline until it is kept: keep_sung. The choices are kept in the browser, not in the piece. With speakers the microphone hears the instrument too, so headphones are better.',
     area: 'input',
     input: object({
       on: boolean('Listen to the live input (true), or stop listening (false).'),
@@ -610,6 +610,16 @@ export const ioTools: AgentTool[] = [
     ) => {
       if (args.on === true) needEngine(host)
       const { learn, playNotes, keepVoice, ...rest } = args
+      // What cannot be done is said before anything is changed.
+      const now = host.state().sing
+      if (args.vowelFrom !== undefined && args.vowelFrom === args.vowelTo) {
+        fail('vowelFrom and vowelTo are the same vowel: a knob goes from one to the other, so give two. One alone, set to the vowel the other has, turns the two round.')
+      }
+      if (learn === true) {
+        if (args.on === false) fail('Learn listens to the voice: it cannot begin as Sing is switched off. Leave on out, or give on true.')
+        if ((args.mode ?? now.mode) !== 'voice') fail('Learn listens to a sung vowel: set mode "voice". Hits have no vowel.')
+        if (args.on !== true && !now.on) fail('Learn listens to the voice: give on true with it, so that Sing is listening.')
+      }
       const change = { ...rest, notes: playNotes, voice: keepVoice }
       if (Object.values(change).some((value) => value !== undefined)) await host.setSing(change)
       await host.settle()
@@ -632,7 +642,7 @@ export const ioTools: AgentTool[] = [
     name: 'map_voice',
     title: 'Give a knob to the voice',
     description:
-      'Gives a knob or a fader to the voice, so that singing moves it as a hand on a mod wheel would: Moves, in Sing. source "vowel" follows the vowel the person shapes, from vowelFrom (the knob at the start of its range) to vowelTo (at the end), so singing from O to A opens a filter; source "loudness" follows how loud they sing, from no voice to their loudest. control names the knob by its id from get_map (controls: true lists them): an effect\'s parameter ("device:<id>:<parameter>"), the instrument\'s, a mixer fader or pan ("strip:synth:level"), the master, the reverb, a dial of the performance ("macro:perform.tone"). A button has no position and is refused. from and to say over what part of its travel the knob is moved, as shares of it (0 to 1; to below from turns it the other way); with neither, from where the knob stands now to the top of its travel. Giving a knob that the source already moves sets its range. filter true (vowel only, no control) is Add a filter: a low-pass is put after the effects of the Keys, closed to a dark sound, and its frequency is the vowel\'s, one undo step for the filter. pick true starts Pick a knob for the person instead: every knob and fader is boxed and the next one they click is the source\'s (pick false leaves it). A source may move several knobs; a knob has one source. A knob the voice moved stays where the voice left it: each move is an edit of the piece, as a hand\'s is. The knobs are kept in the browser, not in the piece, and only move while Sing listens in voice (set_sing). Without control, filter or pick it only reports.',
+      'Gives a knob or a fader to the voice, so that singing moves it as a hand on a mod wheel would: Moves, in Sing. source "vowel" follows the vowel the person shapes, from vowelFrom (the knob at the start of its range) to vowelTo (at the end), so singing from O to A opens a filter; source "loudness" follows how loud they sing, from no voice to their loudest. control names the knob by its id from get_map (controls: true lists them): an effect\'s parameter ("device:<id>:<parameter>"), the instrument\'s, a mixer fader or pan ("strip:synth:level"), the master, the reverb, a dial of the performance ("macro:perform.tone"). A button has no position and a switch (mute, solo, the microphone\'s monitor) only two: both are refused. from and to say over what part of its travel the knob is moved, as shares of it (0 to 1; to below from turns it the other way); with neither, from where the knob stands now to the top of its travel. Giving a knob that the source already moves sets its range. filter true (vowel only, no control) is Add a filter: a low-pass is put after the effects of the Keys, closed to a dark sound, and its frequency is the vowel\'s, one undo step for the filter; it is refused while the vowel already moves a filter on the Keys. pick true starts Pick a knob for the person instead: every knob and fader is boxed and the next one they click is the source\'s (pick false leaves it; voice mode only). A source may move several knobs; a knob has one source. A knob the voice moved stays where the voice left it and is saved there with the piece, but where the voice puts it is no undo step: undo goes to the last edit made by hand or by you. The knobs are kept in the browser, not in the piece, and only move while Sing listens in voice (set_sing). A knob that is no longer in the piece (its effect was removed) is not listed, and is the voice\'s again if an undo brings it back. Without control, filter or pick it only reports.',
     area: 'input',
     input: object(
       {
@@ -651,16 +661,26 @@ export const ioTools: AgentTool[] = [
     ) => {
       const asked = [args.control !== undefined, args.filter === true, args.pick !== undefined].filter(Boolean).length
       if (asked > 1) fail('Give control (a knob by its id), filter: true, or pick, one of the three.')
-      if (asked === 0 && (args.from !== undefined || args.to !== undefined)) fail('from and to are the range of a knob: give its control too.')
+      if (args.control === undefined && (args.from !== undefined || args.to !== undefined)) {
+        fail(
+          args.filter === true
+            ? 'from and to are the range of a knob that is named: the filter is added with a range of its own. Give its frequency as the control afterwards to set another.'
+            : 'from and to are the range of a knob: give its control too.',
+        )
+      }
       if (args.filter === true) {
         if (args.source !== 'vowel') fail('The filter is for the vowel: source "vowel".')
         needEngine(host)
-        if (!(await host.addVowelFilter())) fail('The filter could not be added to the Keys. add_effect with deviceId "filter" on the instrument, then map_voice with its frequency as the control, does the same by hand.')
+        const why = await host.addVowelFilter()
+        if (why !== null) fail(`${why} add_effect with deviceId "filter" on the instrument, then map_voice with its frequency as the control, does the same by hand; set_sing lists the knobs the vowel moves.`)
       } else if (args.pick !== undefined) {
+        if (args.pick && host.state().sing.mode !== 'voice') fail('Pick a knob is for Voice: Hits follows no voice. set_sing with mode "voice" first.')
         host.pickVoiceKnob(args.pick ? args.source : null)
       } else if (args.control !== undefined) {
         const target = findControl(host, args.control)
-        if (!voiceCanMove(target.target)) fail(`"${args.control}" is a button: it has no position for the voice to move. Give a knob or a fader.`)
+        if (!voiceCanMove(target.target)) {
+          fail(`"${args.control}" has no position for the voice to move: it is a button or a switch. Give a knob or a fader.`)
+        }
         const had = host.state().sing.moves.find((move) => move.key === args.control && move.source === args.source)
         const range =
           args.from === undefined && args.to === undefined

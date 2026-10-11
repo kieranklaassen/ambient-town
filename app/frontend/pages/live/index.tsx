@@ -67,8 +67,15 @@ import {
   type VaryAmounts,
 } from '@/audio/factory-sounds'
 import { soundJob } from '@/audio/render-jobs'
-import { VOICE_MAP_STORAGE_KEY, voiceCanMove, voiceShare, withVoiceSemantics, type VoiceSource } from '@/audio/voice-map'
-import { VOWEL_FILTER_CLOSED, VOWEL_FILTER_LABEL, VOWEL_FILTER_OPEN, addVowelFilter } from '@/audio/vowel-filter'
+import { VOICE_MAP_STORAGE_KEY, movesThere, voiceCanMove, voiceShare, withVoiceSemantics, type VoiceSource } from '@/audio/voice-map'
+import {
+  VOWEL_FILTER_CLOSED,
+  VOWEL_FILTER_LABEL,
+  VOWEL_FILTER_OPEN,
+  VOWEL_FILTER_REFUSALS,
+  addVowelFilter,
+  vowelFilterAmong,
+} from '@/audio/vowel-filter'
 import { AUDITION_MAX_FRAMES, auditionSeconds } from '@/audio/instrument'
 import {
   KEY_MAP_STORAGE_KEY,
@@ -119,6 +126,7 @@ import {
   chordPickDegree,
   isChordPick,
   isMixerMute,
+  isTextEntryTarget,
   isTypingTarget,
   mixerMuteIndex,
   shortcutLabel,
@@ -530,12 +538,14 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     }),
   )
   // The voice has a third: the knobs that how loud it is and the vowel it shapes move, as Sing hears them
-  // (`audio/voice-map.ts`). It moves knobs and faders only, so it has no actions.
+  // (`audio/voice-map.ts`). It moves knobs and faders only, so it has no actions; and where it puts a knob
+  // is no step for undo, or a sung line would fill the history and push the edits made by hand out of it.
   const [voiceSurface] = useState(() =>
     createLiveControlSurface(() => engineRef.current, {
       storage: browserStorage(),
       key: VOICE_MAP_STORAGE_KEY,
       semantics: withVoiceSemantics,
+      history: false,
     }),
   )
   // Another tab of the app keeps the same tables: what is mapped there is taken up here as it happens.
@@ -4010,6 +4020,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     storage: browserStorage(),
     blocked: overlayOpen,
   })
+  const addingFilter = useRef(false)
   // The knobs the voice moves: picked as a control is in a map mode, one knob at a time.
   const voiceMap = useVoiceMap({ surface: voiceSurface, labelFor: mapping.labelFor, remember: mapping.remember })
   voiceSend.current = voiceMap.send
@@ -4027,6 +4038,17 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     },
     [leaveMapMode, pickVoiceKnob],
   )
+  // Pick a knob pressed by hand: a field that had the keys lets go of them, so that Esc leaves the picking
+  // (a press on a button does not take the keys from a field in every browser). An agent that starts the
+  // picking leaves a field alone: someone may be typing in it.
+  const pickForVoiceByHand = useCallback(
+    (source: VoiceSource | null) => {
+      const focused = document.activeElement
+      if (source !== null && focused instanceof HTMLElement && isTextEntryTarget(focused)) focused.blur()
+      pickForVoice(source)
+    },
+    [pickForVoice],
+  )
   // A sheet opened over the page ends the picking: its clicks are its own.
   useEffect(() => {
     if (overlayOpen) pickVoiceKnob(null)
@@ -4036,19 +4058,31 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
    * dark sound at the first vowel, open at the second. The quick way to what
    * Sing's Moves are for; the filter is an effect like any other after it.
    */
-  async function addFilterForVowel(): Promise<boolean> {
+  async function addFilterForVowel(): Promise<string | null> {
     const engine = engineRef.current
-    if (!engine) return false
-    const target = await addVowelFilter(engine, (effect) => factory.addEffect(effect, { channel: 'instrument', sound: null }))
-    if (!target) return false
-    const standing = voiceSurface.read(target)
-    voiceMap.map(
-      'vowel',
-      { target, label: VOWEL_FILTER_LABEL },
-      { from: standing === null ? VOWEL_FILTER_CLOSED : voiceShare(target, standing), to: VOWEL_FILTER_OPEN },
-    )
-    return true
+    if (!engine) return VOWEL_FILTER_REFUSALS.silent
+    // Pressed twice, or asked for by an agent while it is added: one filter.
+    if (addingFilter.current) return VOWEL_FILTER_REFUSALS.busy
+    const vowels = voiceMap.moves.filter((move) => move.source === 'vowel')
+    if (vowelFilterAmong(engine, vowels.map((move) => move.target))) return VOWEL_FILTER_REFUSALS.there
+    addingFilter.current = true
+    try {
+      const target = await addVowelFilter(engine, (effect) => factory.addEffect(effect, { channel: 'instrument', sound: null }))
+      if (!target) return VOWEL_FILTER_REFUSALS.failed
+      const standing = voiceSurface.read(target)
+      voiceMap.map(
+        'vowel',
+        { target, label: VOWEL_FILTER_LABEL },
+        { from: standing === null ? VOWEL_FILTER_CLOSED : voiceShare(target, standing), to: VOWEL_FILTER_OPEN },
+      )
+      return null
+    } finally {
+      addingFilter.current = false
+    }
   }
+  // The knobs the voice moves, as they are listed: one whose knob is gone (its effect was removed) waits
+  // unseen for it to come back. Before audio has started nothing can be asked, and all are listed.
+  const voiceMovesShown = engineRef.current ? movesThere(voiceMap.moves, voiceSurface) : voiceMap.moves
   // Freeze under a key, a pad or a sustain pedal is the cell under the pointer: down and up, Latch as it is set.
   heldActionRef.current = (id) =>
     id === FREEZE_HOLD_ACTION ? { press: () => freeze.press(true), release: () => freeze.press(false) } : undefined
@@ -5159,7 +5193,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       vowelFrom: sing.vowelFrom,
       vowelTo: sing.vowelTo,
       learning: sing.learning,
-      moves: voiceMap.moves,
+      moves: voiceMovesShown,
       picking: voiceMap.picking,
       gridSec: singGridSec(),
       note: sing.note,
@@ -6748,7 +6782,15 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
               <span>
                 Click a knob or a fader for {voiceMap.picking === 'vowel' ? 'your vowel' : 'how loud you sing'} to move.
               </span>
-              <button type="button" onClick={() => pickForVoice(null)} data-testid="voice-pick-leave">
+              <button
+                type="button"
+                onClick={() => pickForVoice(null)}
+                data-testid="voice-pick-leave"
+                {...infoProps(
+                  'Leave',
+                  'Stops picking a knob for your voice: the boxes go and every knob works under the pointer again. Esc does the same.',
+                )}
+              >
                 Leave <kbd>Esc</kbd>
               </button>
             </p>
@@ -7251,7 +7293,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             vowelFrom: sing.vowelFrom,
             vowelTo: sing.vowelTo,
             learning: sing.learning,
-            moves: voiceMap.moves,
+            moves: voiceMovesShown,
             picking: voiceMap.picking,
             note: sing.note,
             keeping: keep.state === 'keeping',
@@ -7263,10 +7305,13 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             onNoteDismiss: sing.clearNote,
             onLearn: () => void sing.learn(),
             onLearnCancel: sing.cancelLearn,
-            onPick: pickForVoice,
+            onPick: pickForVoiceByHand,
             onRange: (move, range) => voiceMap.setRange(move.target, range),
             onUnmove: voiceMap.clear,
-            onFilter: () => void addFilterForVowel(),
+            onFilter: () =>
+              void addFilterForVowel().then((why) => {
+                if (why !== null) sing.say(why)
+              }),
             },
             freeze: {
               held: freeze.held,

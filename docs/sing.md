@@ -141,17 +141,24 @@ the panel makes it a `Keys N` take. The instrument comes in a moment after
 the voice, because the pitch has to settle first; the kept stroke is moved
 earlier by that much, so it lands where the line was sung.
 
-A sung note plays under an id of its own with its pitch to the cent
-(`TUNED_NOTE_BASE` in `audio/play-tools.ts`), which is what lets Free and a Pull
-under 100% sound between the keys. The pitch is taken when the note begins
-and held: the engine has no way to move a note that sounds, so a slide is a
-new note once it has gone more than half a semitone. A hosted plug-in under
-the keys plays the nearest key.
+A sung note that stands on a key plays under that key's name, so it shares
+its voice with the same key held down or latched, as a note of the chord
+player does. One between two keys has no key to share with: it plays under
+a name no key has, with its pitch to the cent (`TUNED_NOTE_BASE` in
+`audio/play-tools.ts`), which is what lets Free and a Pull under 100% sound
+between the keys. The pitch is taken when the note begins and held: the
+engine has no way to move a note that sounds, so a slide is a new note once
+it has gone more than half a semitone. A hosted plug-in under the keys plays
+the nearest key.
 
 A note that waits for its step sounds that same moment after the step
 (74 ms in the headless run), as every sung note sounds that much after
 the voice; Keep takes the moment off again, which puts the kept note on the
-step. A note sung after its step cannot be moved back.
+step. A note sung after its step cannot be moved back. The steps are the
+timeline's, so the wait follows the tape's speed. A voice sings one note at
+a time: of two notes sung into one step the later one sounds, and a note
+that still rings out its wait ends as the next begins. A change of the mode
+or of Follows drops a note that still waits.
 
 ## The voice as a controller
 
@@ -173,10 +180,25 @@ What they move is a control surface of its own (`audio/voice-map.ts`,
 `use-voice-map.ts`), kept in the browser beside the keys' and the
 controllers' maps (`ambient-live:voice-map`): each source is a fader whose
 position a knob follows over the range it was given, as a knob of a MIDI
-controller would. A move is an edit of the piece like a hand's, said at most
-every 25 ms and a 127th of the travel at a time, and the knob stays where the
-voice left it. A button has no position and cannot be picked. On a remote
-station Sing is refused, and so is this.
+controller would. A move is said at most every 25 ms and a 127th of the
+travel at a time; the knob stays where the voice left it and is saved there
+with the piece. Where the voice puts a knob is no step for undo, and does not
+take redo away: a sung line would otherwise fill the history (500 steps) and
+push every edit made by hand out of it. Undo goes to the last thing done by
+hand, the filter that Add a filter added among them.
+
+A button has no position and a switch (mute, solo, the microphone's monitor)
+only two: neither can be picked. A knob that is no longer in the piece (its
+effect was removed) is not listed, and Add a filter is offered again; the
+mapping waits in the browser, as a controller's does, and is the voice's
+again when an undo brings the knob back. An effect added later that is given
+the same id is moved too. Add a filter adds one filter: while the vowel
+moves a filter on the Keys it is not offered, and an agent that asks is told
+so. Learn takes a vowel only while it is being sung, not from the tail of a
+note. On a remote station Sing is refused, and so is this.
+
+By hand, the two lists beside a source set the range of its first knob, and
+× takes every knob off the source; an agent sets and takes each one by name.
 
 ## Hits
 

@@ -148,7 +148,9 @@ the mixer's and devices' values work from anywhere.
   is the source's. A table of it is held to "the position sets the knob"
   (`withVoiceSemantics`, the `semantics` of `createLiveControlSurface`), and
   the span of a mapping is the range the knob is moved over. A button has
-  no position and is not for the voice.
+  no position and a switch only two: neither is for the voice. What this
+  surface writes is no step for undo (`history: false`): a voice never
+  rests, and its moves would fill the history.
 - **Writes** to a control the arrangement holds (a painted sound's strip, an
   effect's knob) go through the engine's arbiter, as the same move on screen
   does; the workstation's fixed controls go straight to the engine as before.

@@ -38,12 +38,20 @@ import {
   giveVoiceKnob,
   setVoiceKnobRange,
   voiceEvent,
+  movesThere,
   voiceMoves,
   voiceShare,
   withVoiceSemantics,
   type VoiceSource,
 } from '@/audio/voice-map'
-import { VOWEL_FILTER_CLOSED, VOWEL_FILTER_LABEL, VOWEL_FILTER_OPEN, addVowelFilter } from '@/audio/vowel-filter'
+import {
+  VOWEL_FILTER_CLOSED,
+  VOWEL_FILTER_LABEL,
+  VOWEL_FILTER_OPEN,
+  VOWEL_FILTER_REFUSALS,
+  addVowelFilter,
+  vowelFilterAmong,
+} from '@/audio/vowel-filter'
 import { DEFAULT_SING, changedSing, singSnap } from '@/pages/live/use-sing'
 import { BUILT_IN_INSTRUMENT, LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
 import { HITS_FIRST_KEY, hitKeys, keyReach, nextUsefulKey } from '@/audio/instrument-zones'
@@ -1449,6 +1457,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     storage,
     key: VOICE_MAP_STORAGE_KEY,
     semantics: withVoiceSemantics,
+    history: false,
   })
   // What is held is let go when its key, pad or pedal comes up, as on the page.
   followHeldActions([surface, keySurface], (id) =>
@@ -1519,7 +1528,13 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       shown = null
     },
     engine: () => engine,
-    state: () => ({ ...page, sounds: sounds(), library: !accountServer ? 'no-server' : options.account === undefined ? 'signed-out' : 'ready' }),
+    state: () => ({
+      ...page,
+      // On an engine that runs, a knob that is no longer there is not one the voice moves, as on the page.
+      sing: engine && typeof engine.addEffect === 'function' ? { ...page.sing, moves: movesThere(page.sing.moves, voiceSurface) } : page.sing,
+      sounds: sounds(),
+      library: !accountServer ? 'no-server' : options.account === undefined ? 'signed-out' : 'ready',
+    }),
     // As the page does when it is drawn again: the hand hears of the sounds there are now.
     settle: () => {
       relock()
@@ -2847,16 +2862,18 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     // On an engine that can take an effect; a test's bare engine has no chain to put one on.
     addVowelFilter: async () => {
       log.push('add vowel filter')
-      if (!engine || typeof engine.addEffect !== 'function') return false
+      if (!engine || typeof engine.addEffect !== 'function') return VOWEL_FILTER_REFUSALS.failed
+      const vowels = voiceMoves(voiceSurface.table).filter((move) => move.source === 'vowel')
+      if (vowelFilterAmong(engine, vowels.map((move) => move.target))) return VOWEL_FILTER_REFUSALS.there
       const target = await addVowelFilter(engine)
-      if (!target) return false
+      if (!target) return VOWEL_FILTER_REFUSALS.failed
       const standing = voiceSurface.read(target)
       host.mapVoice(
         'vowel',
         { target, label: VOWEL_FILTER_LABEL },
         { from: standing === null ? VOWEL_FILTER_CLOSED : voiceShare(target, standing), to: VOWEL_FILTER_OPEN },
       )
-      return true
+      return null
     },
     // Keep in the Record panel: the sections of the channel the mode makes, named as the page names them.
     keepSung: async () => {

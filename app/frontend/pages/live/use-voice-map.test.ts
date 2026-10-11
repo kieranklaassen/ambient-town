@@ -79,6 +79,59 @@ describe('useVoiceMap', () => {
     window.removeEventListener('keydown', elsewhere)
   })
 
+  it('leaves Esc to a menu that is open and to a field that is typed in, and takes the keys from neither', () => {
+    const { hook } = mapped()
+    const field = document.createElement('input')
+    document.body.append(field)
+    field.focus()
+    // Picking, started by an agent or by hand, leaves the field its keys: someone may be typing in it.
+    act(() => hook.result.current.pick('vowel'))
+    expect(document.activeElement).toBe(field)
+    const elsewhere = vi.fn()
+    window.addEventListener('keydown', elsewhere)
+    const press = (from: Element) => {
+      const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      act(() => void from.dispatchEvent(esc))
+      return esc
+    }
+    // In the field Esc is the field's.
+    expect(press(field).defaultPrevented).toBe(false)
+    expect(hook.result.current.picking).toBe('vowel')
+    expect(elsewhere).toHaveBeenCalledTimes(1)
+    // With a menu open it is the menu's: it closes, and the picking stays for the next Esc.
+    const menu = document.createElement('div')
+    menu.setAttribute('role', 'menu')
+    document.body.append(menu)
+    expect(press(document.body).defaultPrevented).toBe(false)
+    expect(hook.result.current.picking).toBe('vowel')
+    menu.remove()
+    expect(press(document.body).defaultPrevented).toBe(true)
+    expect(hook.result.current.picking).toBeNull()
+    window.removeEventListener('keydown', elsewhere)
+    field.remove()
+  })
+
+  it('says a position that came too soon a moment later, so a voice that stops there leaves its knob where it went', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const { hook, handled, clock } = mapped()
+      act(() => hook.result.current.send('vowel', 0.2))
+      clock.sec += VOICE_EVERY_SEC / 2
+      act(() => hook.result.current.send('vowel', 0.8))
+      expect(handled).toHaveBeenCalledTimes(1)
+      // Nothing more is sung. The moment passes, and the knob hears where the voice went.
+      clock.sec += VOICE_EVERY_SEC
+      act(() => vi.advanceTimersByTime(VOICE_EVERY_SEC * 1000))
+      expect(handled).toHaveBeenCalledTimes(2)
+      expect(handled.mock.calls[1]![0]).toMatchObject({ source: voiceControlSource('vowel'), value: 0.8 })
+      // And only once.
+      act(() => vi.advanceTimersByTime(1000))
+      expect(handled).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('sets a knob’s range, takes a knob off, and clears a source or both', () => {
     const { hook } = mapped()
     act(() => hook.result.current.map('vowel', { target: FILTER, label: 'Filter Frequency' }, { from: 0.4, to: 0.8 }))

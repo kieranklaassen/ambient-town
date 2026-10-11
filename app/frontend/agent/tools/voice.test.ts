@@ -53,6 +53,50 @@ describe('map_voice with filter', () => {
     expect((await call(host, 'get_channel', { channel: 'instrument' })).effects.some((effect: Row) => effect.deviceId === 'filter')).toBe(false)
   })
 
+  it('adds one filter: asked again while the vowel moves it, it says so and adds none', async () => {
+    const { host } = await audioHost()
+    await call(host, 'map_voice', { source: 'vowel', filter: true })
+    const outcome = await runTool(host, 'map_voice', { source: 'vowel', filter: true }, 'script')
+    expect(outcome.ok).toBe(false)
+    expect(outcome.ok ? '' : outcome.error).toContain('already moves a filter')
+    const filters = (await call(host, 'get_channel', { channel: 'instrument' })).effects.filter((effect: Row) => effect.deviceId === 'filter')
+    expect(filters).toHaveLength(1)
+  })
+
+  it('makes no undo step of where the voice puts a knob, and leaves redo alone', async () => {
+    const { host } = await audioHost()
+    // An edit by hand first, which undo must still reach after a long sung line.
+    await call(host, 'set_control', { controlId: 'synth.pan', value: 0.4 })
+    await call(host, 'map_voice', { source: 'vowel', filter: true })
+    await call(host, 'map_voice', { source: 'loudness', control: 'strip:synth:level', from: 0, to: 1 })
+    // Two knobs moved in turn, six hundred times: more than the history holds.
+    for (let index = 0; index < 600; index += 1) {
+      host.sing('vowel', (index % 20) / 20)
+      host.sing('loudness', ((index + 7) % 20) / 20)
+    }
+    await host.settle()
+    const filter = async () => (await call(host, 'get_channel', { channel: 'instrument' })).effects.find((effect: Row) => effect.deviceId === 'filter') as Row | undefined
+    const pan = async () => (await call(host, 'get_mix')).controls.find((control: Row) => control.controlId === 'synth.pan').value as number
+    // The knob stands where the voice left it, in the piece.
+    expect((await filter())!.params.frequency).toBeGreaterThan(400)
+    // The first undo is the filter, the second the pan: nothing the voice did stands between them.
+    await call(host, 'undo')
+    expect(await filter()).toBeUndefined()
+    // Its knob is gone: the vowel moves nothing that is listed, and the filter can be added again.
+    expect((await call(host, 'set_sing')).moves.map((move: Row) => move.source)).toEqual(['loudness'])
+    await call(host, 'undo')
+    expect(await pan()).not.toBeCloseTo(0.4, 5)
+    // Singing on does not take redo away.
+    host.sing('loudness', 0.5)
+    await host.settle()
+    await call(host, 'redo')
+    expect(await pan()).toBeCloseTo(0.4, 5)
+    await call(host, 'redo')
+    expect(await filter()).toBeDefined()
+    // Brought back, the filter is the vowel's again.
+    expect((await call(host, 'set_sing')).moves.map((move: Row) => move.source).sort()).toEqual(['loudness', 'vowel'])
+  })
+
   it('moves the knob it was given as the vowel moves: an edit of the piece, as a hand would make', async () => {
     const { host } = await audioHost()
     await call(host, 'map_voice', { source: 'vowel', filter: true })

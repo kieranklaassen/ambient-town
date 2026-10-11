@@ -1542,12 +1542,26 @@ describe('set_sing and keep_sung', () => {
 
   it('learns the two vowels only while Sing listens for a voice, and stops when told', async () => {
     const host = createTestHost({ engine })
-    expect(await refusal(host, 'set_sing', { learn: true })).toContain('Learn did not begin')
+    expect(await refusal(host, 'set_sing', { learn: true })).toContain('give on true')
+    // What cannot be done is said before anything is changed: Sing is not switched on for a Learn that cannot begin.
+    expect(await refusal(host, 'set_sing', { learn: true, on: false })).toContain('switched off')
+    expect(await refusal(host, 'set_sing', { learn: true, on: true, mode: 'hits', pull: 0.2 })).toContain('mode "voice"')
+    expect(await call(host, 'set_sing')).toMatchObject({ on: false, mode: 'voice', pull: 1 })
+    expect(host.log).not.toContain('input on')
     expect(await call(host, 'set_sing', { on: true, learn: true })).toMatchObject({ on: true, learning: 'waiting for the first vowel' })
     expect((await call(host, 'set_sing', { learn: false })).learning).toBeUndefined()
     // A vowel that was learned is said as its two resonances.
     host.page.sing = { ...host.page.sing, vowelFrom: { f1: 402.3, f2: 911.8 } }
     expect((await call(host, 'set_sing')).vowelFrom).toEqual({ learned: true, f1Hz: 402, f2Hz: 912 })
+  })
+
+  it('has two different vowels for the ends: one set to the other\'s turns the two round', async () => {
+    const host = createTestHost()
+    expect(await call(host, 'set_sing')).toMatchObject({ vowelFrom: 'oh', vowelTo: 'ah' })
+    expect(await refusal(host, 'set_sing', { vowelFrom: 'ee', vowelTo: 'ee' })).toContain('same vowel')
+    expect(await call(host, 'set_sing', { vowelFrom: 'ah' })).toMatchObject({ vowelFrom: 'ah', vowelTo: 'oh' })
+    expect(await call(host, 'set_sing', { vowelTo: 'ah' })).toMatchObject({ vowelFrom: 'oh', vowelTo: 'ah' })
+    expect(await call(host, 'set_sing', { vowelFrom: 'oo', vowelTo: 'ee' })).toMatchObject({ vowelFrom: 'oo', vowelTo: 'ee' })
   })
 
   it('sets the mode, the snap and whether the voice is kept, with audio off too', async () => {
@@ -1618,6 +1632,11 @@ describe('map_voice and unmap_voice', () => {
   it('refuses a button, a control there is none of, and a range with no knob', async () => {
     const host = createTestHost()
     expect(await refusal(host, 'map_voice', { source: 'vowel', control: 'action:perform.reset' })).toContain('button')
+    // A switch has two places and no travel between them: a voice would flip it each time it crossed the middle.
+    expect(await refusal(host, 'map_voice', { source: 'loudness', control: 'strip:input:mute' })).toContain('switch')
+    // The filter comes with a range of its own, and picking has none yet.
+    expect(await refusal(host, 'map_voice', { source: 'vowel', filter: true, from: 0.2 })).toContain('range of a knob that is named')
+    expect(await refusal(host, 'map_voice', { source: 'vowel', pick: true, to: 0.5 })).toContain('control')
     expect(await refusal(host, 'map_voice', { source: 'vowel', control: 'strip:nope:level' })).toContain('No control')
     expect(await refusal(host, 'map_voice', { source: 'vowel', from: 0.2 })).toContain('control')
     expect(await refusal(host, 'map_voice', { source: 'vowel', control: TONE, pick: true })).toContain('one of the three')
@@ -1633,6 +1652,10 @@ describe('map_voice and unmap_voice', () => {
     expect((await call(host, 'set_sing')).picking).toBeUndefined()
     await call(host, 'map_voice', { source: 'vowel', pick: true })
     expect((await call(host, 'get_map')).mode).toBe('off')
+    expect((await call(host, 'map_voice', { source: 'vowel', pick: false })).picking).toBeUndefined()
+    // Hits follows no voice: there is nothing to pick a knob for, though leaving the picking is always done.
+    await call(host, 'set_sing', { mode: 'hits' })
+    expect(await refusal(host, 'map_voice', { source: 'vowel', pick: true })).toContain('for Voice')
     expect((await call(host, 'map_voice', { source: 'vowel', pick: false })).picking).toBeUndefined()
   })
 

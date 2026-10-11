@@ -5,7 +5,7 @@
 //
 // Boundary rule (plan KTD-8 / R16): no Inertia, pages, or server state here.
 
-import type { ControlTarget, PatchDevice } from '@kieranklaassen/live-mix'
+import { findDevice, type ControlTarget, type PatchDevice } from '@kieranklaassen/live-mix'
 
 import type { LiveEngine } from './live-engine'
 
@@ -17,6 +17,28 @@ export const VOWEL_FILTER_OPEN = 0.8
 export const VOWEL_FILTER_CLOSED = 0.43
 /** What its knob is called where the voice's knobs are listed. */
 export const VOWEL_FILTER_LABEL = 'Filter Frequency'
+
+/**
+ * The frequency of a filter on the Keys among these knobs, if one is there:
+ * Add a filter was pressed before, and a second filter after the first would
+ * only close further.
+ */
+export function vowelFilterAmong(engine: LiveEngine, targets: readonly ControlTarget[]): ControlTarget | null {
+  const onKeys = new Set(engine.synth.strip.inserts.map((device) => engine.renderer.deviceIdFor(device)))
+  for (const target of targets) {
+    if (target.kind !== 'device' || target.param !== 'frequency' || !onKeys.has(target.device)) continue
+    if (findDevice(engine.arbiter.score, target.device)?.device.deviceId === VOWEL_FILTER.deviceId) return target
+  }
+  return null
+}
+
+/** Why Add a filter was not done, as it is said. */
+export const VOWEL_FILTER_REFUSALS = {
+  silent: 'Audio has not started yet: click anywhere on the page once, then add the filter.',
+  there: 'Your vowel already moves a filter on the Keys: a second one after it would only close further. Set its range beside it, or take it off first.',
+  busy: 'The filter is being added.',
+  failed: 'The filter could not be added to the Keys.',
+} as const
 
 /**
  * Adds the filter after the effects of the Keys and answers its frequency as

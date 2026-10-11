@@ -4,6 +4,7 @@ import { type ControlSurface, type ControlTarget, type MappingTable } from '@kie
 import { useControlSurface } from '@kieranklaassen/live-mix/react'
 
 import {
+  VOICE_EVERY_SEC,
   VOICE_SOURCE_LABELS,
   VoiceSender,
   clearVoiceKnobs,
@@ -17,6 +18,7 @@ import {
   type VoiceSource,
 } from '@/audio/voice-map'
 
+import { isTextEntryTarget } from './keymap'
 import type { MapTarget } from './map-targets'
 
 // The knobs the voice moves. Sing hears how loud a voice is and which vowel
@@ -27,6 +29,12 @@ import type { MapTarget } from './map-targets'
 //
 // While a source is being given a knob, every knob and fader that can take
 // one is boxed and a click on one picks it; buttons work as they always do.
+
+/** Whether Esc is something else's first: an open menu closes on it, and a field that is typed in keeps it. */
+function escapeIsTaken(target: EventTarget | null): boolean {
+  if (isTextEntryTarget(target)) return true
+  return typeof document !== 'undefined' && document.querySelector('[role="menu"]') !== null
+}
 
 /** A knob the voice moves, with what it is called. */
 export interface VoiceMoveShown extends VoiceMove {
@@ -85,9 +93,6 @@ export function useVoiceMap({ surface, labelFor, remember, nowSec }: UseVoiceMap
   const pick = useCallback((source: VoiceSource | null) => {
     pickingRef.current = source
     setPicking(source)
-    // A field that had the keys would take Esc for itself.
-    const focused = document.activeElement
-    if (source && focused instanceof HTMLElement && focused !== document.body) focused.blur()
   }, [])
 
   const map = useCallback(
@@ -121,13 +126,38 @@ export function useVoiceMap({ surface, labelFor, remember, nowSec }: UseVoiceMap
 
   const clear = useCallback((source?: VoiceSource) => clearVoiceKnobs(surface, source), [surface])
 
-  const send = useCallback((source: VoiceSource, value: number) => sender.push(source, value), [sender])
+  // A position that came too soon after the last waits in the sender: it is said a moment later, so that a
+  // voice that stops right there leaves its knob where it went.
+  const late = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const send = useCallback(
+    (source: VoiceSource, value: number) => {
+      sender.push(source, value)
+      if (!sender.waits || late.current !== null) return
+      const sayLate = () => {
+        late.current = null
+        sender.flush()
+        if (sender.waits) late.current = setTimeout(sayLate, VOICE_EVERY_SEC * 1000)
+      }
+      late.current = setTimeout(sayLate, VOICE_EVERY_SEC * 1000)
+    },
+    [sender],
+  )
+  useEffect(
+    () => () => {
+      if (late.current !== null) clearTimeout(late.current)
+      late.current = null
+    },
+    [],
+  )
 
-  // Esc leaves the picking, before it is anything else's.
+  // Esc leaves the picking, before it is the page's. A menu or a sheet that is open has it first, and
+  // so does a field that is typed in: each closes or clears what it is, as it always does, and the
+  // next Esc leaves the picking.
   useEffect(() => {
     if (picking === null) return
     const heard = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (escapeIsTaken(event.target)) return
       event.preventDefault()
       event.stopPropagation()
       pick(null)

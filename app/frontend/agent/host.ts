@@ -1260,8 +1260,8 @@ export interface AgentHost {
   clearVoice(source?: VoiceSource): void
   /** Pick a knob, in Sing: the next knob or fader the person clicks is the source's. Null leaves the picking. */
   pickVoiceKnob(source: VoiceSource | null): void
-  /** Add a filter, in Sing: a low-pass on the Keys with its frequency given to the vowel. False when it could not be added. */
-  addVowelFilter(): Promise<boolean>
+  /** Add a filter, in Sing: a low-pass on the Keys with its frequency given to the vowel. Answers why it was not added, or null when it was. */
+  addVowelFilter(): Promise<string | null>
   /** Keep in the Record panel: what was sung, as notes the instrument played or as slices of the voice. */
   keepSung(): Promise<KeepOutcome>
   /** Takes a recording out of the Takes tab and out of this browser; one with strokes on the field stays. */

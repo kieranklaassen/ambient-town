@@ -106,11 +106,20 @@ const GRID_NAMES: Readonly<Record<number, string>> = { 0: 'Free', 1: '1/4', 2: '
 
 const percent = (share: number) => `${Math.round(share * 100)}%`
 
-/** The part of a knob's travel a range dropdown offers: every tenth, and where the range stands now. */
-function rangeSteps(now: number): number[] {
+/**
+ * The part of a knob's travel a range dropdown offers: every tenth, and
+ * where the range stands now. The value now is among them as it is, to the
+ * last digit: a list whose value is none of its options shows its first.
+ */
+export function rangeSteps(now: number): number[] {
   const steps = Array.from({ length: 11 }, (_, index) => index / 10)
-  if (!steps.some((step) => Math.abs(step - now) < 0.005)) steps.push(now)
-  return steps.sort((a, b) => a - b)
+  return [...steps.filter((step) => step !== now), now].sort((a, b) => a - b)
+}
+
+/** A share of a knob's travel as it is listed: whole percents, and a tenth more where two would read the same. */
+function rangeLabel(share: number): string {
+  const hundredths = share * 100
+  return Math.abs(hundredths - Math.round(hundredths)) < 0.05 ? percent(share) : `${hundredths.toFixed(1)}%`
 }
 
 interface SingBodyProps {
@@ -445,7 +454,7 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
               waits
                 ? 'Picking: every knob and fader that can be moved is boxed. Click one and it is this one\'s; buttons work as they always do. Esc, or this again, leaves.'
                 : 'A press boxes every knob and fader that can be moved: an effect\'s knobs, the instrument\'s, the mixer\'s faders and pans, the master, the reverb. Click one and it is this one\'s. It is moved from where it stands then to the top of its travel; the two lists beside it set another range.',
-              first && 'A knob that is moved is an edit of the piece like a hand\'s: it stays where your voice left it.',
+              first && 'A knob stays where your voice left it, and is saved there with the piece. Where your voice puts it is no step for undo: undo goes to the last thing done by hand.',
               hits && 'For Voice only: Hits follows no voice.',
             ),
           )}
@@ -475,7 +484,7 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
               >
                 {rangeSteps(first.range[end]).map((share) => (
                   <option key={share} value={String(share)}>
-                    {percent(share)}
+                    {rangeLabel(share)}
                   </option>
                 ))}
               </Dropdown>
@@ -494,12 +503,16 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
         )}
         {!first && !waits && source === 'vowel' && onFilter && !hits && (
           <PlainAction
-            title="Put a filter on the Keys and give its frequency to your vowel"
+            disabled={!enabled}
+            title={enabled ? 'Put a filter on the Keys and give its frequency to your vowel' : 'Audio has not started yet: click anywhere on the page once'}
             onClick={onFilter}
             data-testid="sing-filter"
             {...infoProps(
               'Add a filter',
-              'Puts a low-pass filter at the end of the Keys\' effects, closed to a dark sound, and gives its frequency to your vowel: O is dark, and opening to A opens the filter. One undo step takes the filter away again.',
+              infoText(
+                'Puts a low-pass filter at the end of the Keys\' effects, closed to a dark sound, and gives its frequency to your vowel: O is dark, and opening to A opens the filter. Undo takes the filter away again.',
+                !enabled && 'Audio has not started yet: click anywhere on the page once, and the filter can be added.',
+              ),
             )}
           >
             Add a filter

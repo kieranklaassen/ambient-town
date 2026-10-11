@@ -10,6 +10,7 @@ import {
   VOICE_STEP,
   VoiceSender,
   WHOLE_RANGE,
+  movesThere,
   clearVoiceKnobs,
   giveVoiceKnob,
   rangeFrom,
@@ -43,9 +44,30 @@ describe('the two sources of the voice', () => {
     expect(voiceSourceOf({ kind: 'key', code: 'KeyQ' })).toBeNull()
   })
 
-  it('move what has a position, and no button', () => {
+  it('move what has a position: no button, and no switch', () => {
     expect([FILTER, TONE, LEVEL].map(voiceCanMove)).toEqual([true, true, true])
     expect(voiceCanMove(BUTTON)).toBe(false)
+    // A switch has two places: a voice would flip it every time it crossed the middle.
+    expect(voiceCanMove({ kind: 'strip', track: 'synth', control: 'mute' })).toBe(false)
+    expect(voiceCanMove({ kind: 'strip', track: 'synth', control: 'solo' })).toBe(false)
+    expect(voiceCanMove(liveControl('input.monitor').target)).toBe(false)
+    // One that was stored before is dropped as the table is read.
+    const table = surface()
+    table.map({ ...voiceMapping('loudness', LEVEL), target: { kind: 'strip', track: 'synth', control: 'mute' } })
+    expect(table.table).toEqual([])
+  })
+
+  it('lists the moves whose knob is there, once it can be asked', () => {
+    const moves = [
+      { source: 'vowel' as const, target: FILTER },
+      { source: 'loudness' as const, target: LEVEL },
+      { source: 'loudness' as const, target: TONE },
+    ]
+    // The filter was removed from the piece: its knob reads as nothing.
+    const read = (target: ControlTarget) => (target === FILTER ? null : 0.5)
+    expect(movesThere(moves, { read }).map((move) => move.target)).toEqual([LEVEL, TONE])
+    // A dial of the performance is no knob of the piece: it is listed whatever it reads as.
+    expect(movesThere(moves, { read: () => null }).map((move) => move.target)).toEqual([TONE])
   })
 
   it('stand between 0 and 1, whatever they are told', () => {
@@ -146,6 +168,7 @@ describe('VoiceSender', () => {
     // The same again, a hair's breadth, and a step too soon: nothing.
     sender.push('vowel', 0.5)
     sender.push('vowel', 0.5 + VOICE_STEP / 2)
+    expect(sender.waits).toBe(false)
     sender.push('vowel', 0.6)
     expect(send).toHaveBeenCalledTimes(1)
     now += VOICE_EVERY_SEC
@@ -168,6 +191,38 @@ describe('VoiceSender', () => {
     sender.push('loudness', 0.999)
     sender.push('loudness', 1.3)
     expect(send.mock.calls.slice(2)).toEqual([['loudness', 0.999], ['loudness', 1]])
+  })
+
+  it('keeps a position that came too soon, and says it once its time has come: the voice may stop right there', () => {
+    let now = 0
+    const send = vi.fn()
+    const sender = new VoiceSender(send, () => now)
+    sender.push('vowel', 0.2)
+    // The mouth opens fast and the note ends: the last positions come within a moment, and no more follow.
+    now += VOICE_EVERY_SEC / 3
+    sender.push('vowel', 0.5)
+    now += VOICE_EVERY_SEC / 3
+    sender.push('vowel', 0.7)
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(sender.waits).toBe(true)
+    // Too soon still: it waits on.
+    sender.flush()
+    expect(send).toHaveBeenCalledTimes(1)
+    now += VOICE_EVERY_SEC
+    sender.flush()
+    expect(send.mock.calls.at(-1)).toEqual(['vowel', 0.7])
+    expect(sender.waits).toBe(false)
+    sender.flush()
+    expect(send).toHaveBeenCalledTimes(2)
+    // Back to within a step of where the knob stands: nothing waits any more.
+    now += VOICE_EVERY_SEC / 3
+    sender.push('vowel', 0.9)
+    sender.push('vowel', 0.7 + VOICE_STEP / 2)
+    expect(sender.waits).toBe(false)
+    // A reset forgets what waited as well.
+    sender.push('vowel', 0.9)
+    sender.reset()
+    expect(sender.waits).toBe(false)
   })
 
   it('says a position again after a reset, whatever it last said', () => {

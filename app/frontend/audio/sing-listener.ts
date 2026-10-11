@@ -112,6 +112,8 @@ export interface SingExpression {
 
 /** How many of the last notes the lag is the median of. */
 const LAG_NOTES = 9
+/** How many windows back a reading of the vowel still is the vowel that is sung: about 45 ms. */
+const VOWEL_FRESH_WINDOWS = 4
 
 export class SingListener {
   readonly track: TrackPoint[] = []
@@ -132,6 +134,8 @@ export class SingListener {
   private readonly formants: FormantReader
   private readonly loud: LoudnessFollower
   private readonly vowels: VowelFollower
+  // The window a vowel was last read in.
+  private vowelAt = -Infinity
   private sounding: SungNote | null = null
   private nextId = 1
   private readonly lags: number[] = []
@@ -192,6 +196,17 @@ export class SingListener {
     return this.vowels.formants
   }
 
+  /**
+   * The same, while it is being sung: null once the last reading is more
+   * than a few windows old. Through the tail of a note, a sound with no
+   * pitch, or a note too high to show the mouth, `vowelNow` holds the vowel
+   * that was last read, which is right for a knob (a hand left on a wheel)
+   * and wrong for anything that asks what is sung now.
+   */
+  get vowelSung(): Formants | null {
+    return this.windows - this.vowelAt <= VOWEL_FRESH_WINDOWS ? this.vowels.formants : null
+  }
+
   /** How long one pitch window's step is, in frames of the audio clock. */
   get hopFrames(): number {
     return SING_HOP_FRAMES * this.step
@@ -220,6 +235,7 @@ export class SingListener {
     this.level = 0
     this.loud.silence()
     this.vowels.breath()
+    this.vowelAt = -Infinity
     // The loudness falls to nothing; the vowel holds where it was, as a hand left on a wheel.
     if (this.expression.loudness !== 0) {
       this.expression.loudness = 0
@@ -338,7 +354,10 @@ export class SingListener {
     let vowel = expression.vowel
     if (pitchHz !== null && pitchHz <= VOWEL_MAX_PITCH_HZ) {
       const read = this.formants.read(this.window, pitchHz)
-      if (read) vowels.push(read)
+      if (read) {
+        vowels.push(read)
+        this.vowelAt = this.windows
+      }
       const ends = this.options.vowelEnds?.()
       if (ends) vowel = vowels.between(ends[0], ends[1])
     } else if (pitchHz === null && loudness === 0) {

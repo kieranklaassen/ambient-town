@@ -54,6 +54,13 @@ describe('LoudnessFollower', () => {
     expect(Math.abs(heard(near, -16, 0.6) - heard(far, -24, 0.6))).toBeLessThan(0.02)
   })
 
+  it('takes a window that is no number for silence, and is a number again after it', () => {
+    const follower = new LoudnessFollower(STEP, GATE)
+    heard(follower, -12, 1.5)
+    for (const broken of [Number.NaN, Number.POSITIVE_INFINITY, -1]) expect(Number.isFinite(follower.push(broken))).toBe(true)
+    expect(heard(follower, -12, 0.5)).toBeGreaterThan(0.9)
+  })
+
   it('goes up fast and comes down slower', () => {
     const follower = new LoudnessFollower(STEP, GATE)
     heard(follower, -12, 1.5)

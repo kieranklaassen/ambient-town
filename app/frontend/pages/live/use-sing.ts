@@ -162,6 +162,18 @@ export function changedSing(now: SingSettings, change: SingChange): SingSettings
     vowelFrom: vowelEndFrom(change.vowelFrom) ?? now.vowelFrom,
     vowelTo: vowelEndFrom(change.vowelTo) ?? now.vowelTo,
   }
+  // Two ends that are the same vowel move nothing. One end set to the vowel the other has turns the two
+  // round: the other takes the vowel this one had. Both set to the same one changes neither.
+  if (typeof next.vowelFrom === 'string' && next.vowelFrom === next.vowelTo) {
+    const one = change.vowelFrom !== undefined && change.vowelTo === undefined
+    const other = change.vowelTo !== undefined && change.vowelFrom === undefined
+    if (one && now.vowelFrom !== next.vowelFrom) next.vowelTo = now.vowelFrom
+    else if (other && now.vowelTo !== next.vowelTo) next.vowelFrom = now.vowelTo
+    else {
+      next.vowelFrom = now.vowelFrom
+      next.vowelTo = now.vowelTo
+    }
+  }
   if (typeof change.snap === 'boolean') {
     if (mode === 'hits') {
       if (change.hitGrid === undefined) next.hitGrid = change.snap ? next.hitGrid || SING_GRID_PER_BEAT : 0
@@ -257,10 +269,32 @@ interface UseSingOptions {
   keep: Pick<Keep, 'keep' | 'source' | 'setSource'>
 }
 
-/** The name a sung note is played under: one no key has, and no other sung note that still sounds. */
-function sungId(sung: SungNote): number {
-  return TUNED_NOTE_BASE + (sung.id % 100000)
+/**
+ * The name a sung note is played under. One that stands on a key has the
+ * key's own, so it shares its voice with that key held down or latched, as
+ * every note the app plays does. One between two keys has no key to share
+ * with: its name is one no key has, and no other sung note that still sounds.
+ */
+function sungName(sung: SungNote): number {
+  return Number.isInteger(sung.pitch) ? sung.pitch : TUNED_NOTE_BASE + (sung.id % 100000)
 }
+
+/** A sung note that plays or waits to. */
+interface Playing {
+  /** What it is played under (`sungName`). */
+  name: number
+  /** How long it was held back for its step. */
+  waitMs: number
+  /** When it sounds, or sounded, on the audio clock, in seconds. */
+  atSec: number
+  /** What it waits on until it sounds; null once it does. */
+  timer: ReturnType<typeof setTimeout> | null
+  /** What its end waits on once the voice let go of it. */
+  off: ReturnType<typeof setTimeout> | null
+}
+
+/** Two notes that would sound this close together were sung into one step: the later one is the step's. */
+const SAME_STEP_SEC = 0.03
 
 /** How Keep's source has to stand for a mode's channel to be held. */
 function hears(source: Keep['source'], mode: SingMode): boolean {
@@ -282,11 +316,8 @@ export function useSing(options: UseSingOptions) {
   const listenerRef = useRef<{ engine: LiveEngine; listener: SingListener } | null>(null)
   // When a sung note last struck the instrument, on the page's clock.
   const sungAt = useRef(-Infinity)
-  // The sung notes that play or wait to: how long each was held back for its step, the timer it waits on,
-  // and the one its end waits on once it was let go of.
-  const playing = useRef(
-    new Map<number, { waitMs: number; timer: ReturnType<typeof setTimeout> | null; off: ReturnType<typeof setTimeout> | null }>(),
-  )
+  // The sung notes that play or wait to, by the number the listener gave each.
+  const playing = useRef(new Map<number, Playing>())
   const [learning, setLearning] = useState<SingLearning>(null)
   const learner = useRef<{ timer: ReturnType<typeof setInterval>; learner: VowelLearner } | null>(null)
 
@@ -311,18 +342,22 @@ export function useSing(options: UseSingOptions) {
     const { grid, tight } = settingsRef.current
     // A piece that stands still has no step to wait for.
     if (grid <= 0 || tight <= 0 || engine.engine.transport.state !== 'playing') return 0
+    // The steps are the timeline's, and it runs at the tape's speed: a second of the voice is `rate` of its.
+    const rate = engine.speed
+    if (!(rate > 0) || !Number.isFinite(rate)) return 0
     const { context } = engine
     const latency = Math.max(0, optionsRef.current.inputLatencySec())
     const nowSec = engine.placeAt(context.currentTime).positionSec
     // How long ago it was sung: since its first frame came in, and the way in before that.
     const sinceSung = context.currentTime - sung.fromFrame / context.sampleRate + latency
-    return stepWait({
-      sungSec: nowSec - sinceSung,
+    const wait = stepWait({
+      sungSec: nowSec - sinceSung * rate,
       nowSec,
-      earlierSec: listener.lagSec + latency,
+      earlierSec: (listener.lagSec + latency) * rate,
       gridSec: singGridSec(grid),
       amount: tight,
     })
+    return wait / rate
   }, [])
 
   /** The listener of an engine, made on first use and kept while that engine is. */
@@ -337,31 +372,44 @@ export function useSing(options: UseSingOptions) {
           // The voice only moves its knobs: the note is drawn and not played.
           if (!notes) return
           sungAt.current = performance.now()
-          const id = sungId(sung)
+          const name = sungName(sung)
           const share = dynamicsShare(sung.loud, dynamics)
           const waitSec = waitFor(engine, listener, sung)
-          if (waitSec < WAIT_LEAST_SEC) {
-            playing.current.set(id, { waitMs: 0, timer: null, off: null })
-            optionsRef.current.noteOn(id, share, sung.pitch)
-            return
+          const waitMs = waitSec < WAIT_LEAST_SEC ? 0 : waitSec * 1000
+          const held: Playing = { name, waitMs, atSec: engine.context.currentTime + waitMs / 1000, timer: null, off: null }
+          // A voice sings one note at a time. A note that still waits for the step this one lands on was
+          // sung into the same step: it never sounds, and this one is the step's.
+          for (const [id, was] of playing.current) {
+            if (was.timer === null || was.atSec < held.atSec - SAME_STEP_SEC) continue
+            clearTimeout(was.timer)
+            if (was.off !== null) clearTimeout(was.off)
+            playing.current.delete(id)
           }
-          const held = {
-            waitMs: waitSec * 1000,
-            timer: setTimeout(() => {
-              held.timer = null
-              optionsRef.current.noteOn(id, share, sung.pitch)
-            }, waitSec * 1000) as ReturnType<typeof setTimeout> | null,
-            off: null,
+          const strike = () => {
+            held.timer = null
+            // A note the voice let go of rings on for as long as it waited, and ends as the next one
+            // begins; so does one under the same name, whose end would take this note with it.
+            for (const [id, was] of playing.current) {
+              if (was === held || was.timer !== null) continue
+              if (was.off === null && was.name !== name) continue
+              if (was.off !== null) clearTimeout(was.off)
+              playing.current.delete(id)
+              optionsRef.current.noteOff(was.name)
+            }
+            optionsRef.current.noteOn(name, share, sung.pitch)
           }
-          playing.current.set(id, held)
+          playing.current.set(sung.id, held)
+          if (waitMs > 0) held.timer = setTimeout(strike, waitMs)
+          else strike()
         },
         onNoteOff: (sung) => {
-          const id = sungId(sung)
-          const held = playing.current.get(id)
+          const held = playing.current.get(sung.id)
           if (!held) return
           const end = () => {
-            playing.current.delete(id)
-            optionsRef.current.noteOff(id)
+            // Ended already, as the note after it began.
+            if (playing.current.get(sung.id) !== held) return
+            playing.current.delete(sung.id)
+            optionsRef.current.noteOff(held.name)
           }
           // A note that waited for its step is as long as it was sung: it ends as much later.
           if (held.waitMs > 0) held.off = setTimeout(end, held.waitMs)
@@ -386,10 +434,10 @@ export function useSing(options: UseSingOptions) {
 
   /** Lets go of every sung note at once: one that still waits for its step never sounds. */
   const letGo = useCallback(() => {
-    for (const [id, held] of playing.current) {
+    for (const held of playing.current.values()) {
       if (held.off !== null) clearTimeout(held.off)
       if (held.timer !== null) clearTimeout(held.timer)
-      else optionsRef.current.noteOff(id)
+      else optionsRef.current.noteOff(held.name)
     }
     playing.current.clear()
   }, [])
@@ -495,11 +543,14 @@ export function useSing(options: UseSingOptions) {
       if (next.mode !== was.mode) {
         listener?.setMode(next.mode)
         if (onRef.current) heardByKeep(next.mode)
+        // Learn listens to a sung vowel: hits have none.
+        if (next.mode !== 'voice') endLearning()
       }
       if (next.feel !== was.feel) listener?.setFeel(next.feel)
-      if (was.notes && !next.notes) letGo()
+      // The listener ends the note it hears, and one that still waits for its step goes with it.
+      if (next.mode !== was.mode || next.feel !== was.feel || (was.notes && !next.notes)) letGo()
     },
-    [heardByKeep, letGo, store],
+    [endLearning, heardByKeep, letGo, store],
   )
   const setMode = useCallback((mode: SingMode) => change({ mode }), [change])
   const setSnap = useCallback((snap: boolean) => change({ snap }), [change])
@@ -521,7 +572,7 @@ export function useSing(options: UseSingOptions) {
     const learning = new VowelLearner(LEARN_EVERY_SEC)
     const timer = setInterval(() => {
       const before = learning.step
-      const step = learning.push(listener.vowelNow)
+      const step = learning.push(listener.vowelSung)
       if (step === before) return
       if (step === 'to') {
         setLearning('to')
@@ -627,7 +678,7 @@ export function useSing(options: UseSingOptions) {
       hits: listener.hits.map((hit) => ({ band: hit.band, agoSec: ago(hit.frame) })),
       loudness: listener.expression.loudness,
       vowel: listener.expression.vowel,
-      formants: listener.vowelNow,
+      formants: listener.vowelSung,
     }
   }, [view])
 
@@ -640,6 +691,8 @@ export function useSing(options: UseSingOptions) {
     learning,
     note,
     clearNote: useCallback(() => setNote(null), []),
+    /** Says something where Sing says why it did not do what was asked. */
+    say: useCallback((said: string) => setNote(said), []),
     setOn,
     change,
     setMode,
