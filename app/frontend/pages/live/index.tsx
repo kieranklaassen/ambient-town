@@ -4789,12 +4789,12 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     }
   }, [sampleDrag, layout.browser, setBrowserShown])
 
-  // The open menu of a one-row top bar closes on a press anywhere but in it, or in a panel one of its cells opened.
+  // The open menu of a one-row top bar closes on a press anywhere but in it, or in a panel or a menu one of its cells opened.
   useEffect(() => {
     if (!menuOpen) return
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target instanceof Element ? event.target : null
-      if (target?.closest('[data-menu], [role="dialog"]')) return
+      if (target?.closest('[data-menu], [role="dialog"], [data-of-cell]')) return
       setMenuOpen(false)
     }
     document.addEventListener('pointerdown', onPointerDown, true)
@@ -6830,7 +6830,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             linkMenu={linkMenu}
             room={transportWords}
           />
-          {/* Where there is no status bar to hold them, the tempo and the grid of a piece read by tempo: after Link, in the bar's menu. */}
+          {/* Where there is no status bar to hold them, the tempo and the grid of a piece read by tempo: in the bar's menu, after the transport (which ends on Link and the zoom) and before the key. */}
           {layout.statusRows === 0 && byTempo && <TimeCells time={timeControls} />}
           <KeyControl scale={scale} onScaleChange={(next) => arrangement.setKey(next)} />
           {!layout.menuBar && !layout.focus && <div className="al-topbar__notes">{topBarNotes}</div>}

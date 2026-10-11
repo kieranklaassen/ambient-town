@@ -568,7 +568,7 @@ describe('The Time rows of the settings', () => {
     // A screen too small for one: the group is in the top bar's menu, and nothing is said of a foot.
     rows({ by: 'bpm', cellsAt: 'menu' })
     expect(screen.getByTestId('time-note').textContent).toBe(
-      'The tempo, the signature, the grid and the click are in the menu at the top of the page too, under Link. Length is typed in bars.',
+      'The tempo, the signature, the grid and the click are in the menu at the top of the page too, before Key. Length is typed in bars.',
     )
     expect(infoOf('time-base-bpm')?.text).toContain('the tempo, the time signature and the grid are in the menu at the top of the page,')
     expect(infoOf('time-base-bpm')?.text).not.toContain('foot')
@@ -577,9 +577,16 @@ describe('The Time rows of the settings', () => {
     // Focus mode, where the page has the group nowhere: the rows here are all there is.
     rows({ by: 'bpm' })
     expect(screen.getByTestId('time-note').textContent).toBe('Length is typed in bars.')
-    expect(infoOf('time-base-bpm')?.text).toContain('the tempo, the time signature and the grid are in the rows below,')
-    expect(timeNote()).not.toContain('foot')
-    expect(timeNote()).not.toContain('menu')
+    expect(timeNote()).toBe('Length is typed in bars.')
+    expect(infoOf('time-base-bpm')?.text).toContain('the tempo, the time signature and the grid are here in the settings,')
+    cleanup()
+
+    // The BPM choice is on the page of a piece read by time too, with no rows under it yet: it names the same places.
+    rows({ by: 'time', cellsAt: 'menu' })
+    expect(infoOf('time-base-bpm')?.text).toBe(timeBaseInfo('bpm', 'menu'))
+    cleanup()
+    rows({ by: 'time' })
+    expect(infoOf('time-base-bpm')?.text).toContain('are here in the settings,')
   })
 
   it('says what each way of reading is', () => {
