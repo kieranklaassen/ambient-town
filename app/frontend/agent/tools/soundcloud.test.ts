@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import type { LiveEngine } from '@/audio/live-engine'
 import { TITLE_LIMIT } from '@/pages/live/soundcloud/track-text'
-import { CARRY_ON, HOSTED_SITE, noServerNote } from '@/pages/live/soundcloud/use-soundcloud'
+import { CARRY_ON, FIRST_COVER, HOSTED_SITE, noServerNote } from '@/pages/live/soundcloud/use-soundcloud'
 
 /** What a build with no server says where Upload would be. */
 const NO_SERVER = noServerNote()
@@ -129,7 +129,7 @@ describe('get_soundcloud', () => {
     expect((await call(createTestHost({ server: true }), 'get_soundcloud')).uploadsAt).toBeUndefined()
     expect(read.account).toBeNull()
     expect(read.text).toEqual(host.soundcloud.text)
-    expect(read.cover).toEqual({ variation: 0 })
+    expect(read.cover).toEqual({ variation: 0, ...FIRST_COVER })
     expect(read.upload).toEqual({ stage: 'idle' })
   })
 
@@ -148,7 +148,7 @@ describe('get_soundcloud', () => {
         description: 'written from the piece',
         tags: 'written from the piece',
       },
-      cover: { variation: 0 },
+      cover: { variation: 0, ...FIRST_COVER },
       file: null,
       sharing: 'private',
       upload: { stage: 'idle' },
@@ -315,7 +315,7 @@ describe('set_soundcloud', () => {
       tags: 'written from the piece',
     })
     expect(set.sharing).toBe('private')
-    expect(set.cover).toEqual({ variation: 0 })
+    expect(set.cover).toEqual({ variation: 0, ...FIRST_COVER })
   })
 
   it('sets the description and the tags', async () => {
@@ -377,10 +377,27 @@ describe('set_soundcloud', () => {
   it('picks a cover by its number, and hands over no picture', async () => {
     const host = connected()
     const set = await call(host, 'set_soundcloud', { coverVariation: 3 })
-    expect(set.cover).toEqual({ variation: 3 })
+    expect(set.cover).toEqual({ variation: 3, ...FIRST_COVER })
     expect(host.soundcloud.variation).toBe(3)
     expectNothingSecret(set)
     expect(await refusal(host, 'set_soundcloud', { coverVariation: -1 })).toMatch(/do not fit set_soundcloud/)
+  })
+
+  it('sets how the cover is drawn: its style, its ground and its texture, each alone or together', async () => {
+    const host = connected()
+    const styled = await call(host, 'set_soundcloud', { coverStyle: 'rings' })
+    // What is not named stays as it was.
+    expect(styled.cover).toEqual({ variation: 0, style: 'rings', ground: 'plain', texture: 'tape' })
+    const all = await call(host, 'set_soundcloud', { coverVariation: 4, coverGround: 'mesh', coverTexture: 'film' })
+    expect(all.cover).toEqual({ variation: 4, style: 'rings', ground: 'mesh', texture: 'film' })
+    expect(host.soundcloud.look).toEqual({ style: 'rings', ground: 'mesh', texture: 'film' })
+    expect((await call(host, 'get_soundcloud')).cover).toEqual(all.cover)
+    expectNothingSecret(all)
+    // A style there is none of is refused by name, and nothing is set.
+    expect(await refusal(host, 'set_soundcloud', { coverStyle: 'oils' })).toMatch(/do not fit set_soundcloud/)
+    expect(await refusal(host, 'set_soundcloud', { coverGround: 'sky' })).toMatch(/do not fit set_soundcloud/)
+    expect(await refusal(host, 'set_soundcloud', { coverTexture: 'canvas' })).toMatch(/do not fit set_soundcloud/)
+    expect(host.soundcloud.look).toEqual({ style: 'rings', ground: 'mesh', texture: 'film' })
   })
 
   it('saves the cover to the person\'s downloads, as Download cover does', async () => {
@@ -389,7 +406,7 @@ describe('set_soundcloud', () => {
     expect(host.log).toEqual(['save cover'])
     expect(set.saved).toBe('ambient-town-2026-10-02-0636-cover.jpg')
     expect(set.where).toBe("The person's downloads")
-    expect(set.cover).toEqual({ variation: 2 })
+    expect(set.cover).toEqual({ variation: 2, ...FIRST_COVER })
     expectNothingSecret(set)
   })
 

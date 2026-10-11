@@ -16,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { RenderedFile } from '@/pages/live/export-file'
 import { ServerError } from '@/pages/live/saved-sessions'
-import type { CoverPalette, CoverPiece } from '@/pages/live/soundcloud/cover-art'
+import { coverScene, type CoverPalette, type CoverPiece } from '@/pages/live/soundcloud/cover-art'
 import {
   WrongOffset,
   type NewUpload,
@@ -26,9 +26,12 @@ import {
   type SoundcloudUpload,
 } from '@/pages/live/soundcloud/server'
 import { pieceFacts, textFromFacts, type PieceFacts, type TextPiece, type TrackText } from '@/pages/live/soundcloud/track-text'
+import { recorder } from '@/pages/live/soundcloud/cover-testing'
 import {
   CARRY_ON,
+  COVER_CHOICES_KEY,
   EXPORT_FIRST,
+  FIRST_COVER,
   STAGE_WORDS,
   isRunning,
   noServerNote,
@@ -380,6 +383,10 @@ interface Setup {
   site?: UploadSite
   /** With no server: the page is the desktop app's. */
   desktop?: boolean
+  /** Where the browser keeps the cover's style, ground and texture; left out, it keeps nothing. */
+  storage?: Pick<Storage, 'getItem' | 'setItem'> | null
+  /** What the cover is drawn from; left out, two strokes of two sounds. */
+  cover?: CoverPiece
 }
 
 /** A page with the hook on it, wired the way the live page wires it. */
@@ -390,13 +397,16 @@ async function setup({
   file = rendered(3 * MB),
   site,
   desktop,
+  storage,
+  cover = COVER,
 }: Setup = {}) {
   const held: {
     soundcloud: Soundcloud | null
     sign: (signedIn: boolean) => void
     change: (next: TextPiece) => void
     hand: (next: RenderedFile | null) => void
-  } = { soundcloud: null, sign: () => {}, change: () => {}, hand: () => {} }
+    draw: (next: CoverPiece) => void
+  } = { soundcloud: null, sign: () => {}, change: () => {}, hand: () => {}, draw: () => {} }
   // Each stage the page showed, in order.
   const seen: UploadStage['kind'][] = []
   const onSignedOut = vi.fn(() => held.sign(false))
@@ -405,9 +415,11 @@ async function setup({
     const [account, setAccount] = useState(signedIn)
     const [current, setCurrent] = useState(of)
     const [exported, setExported] = useState(file)
+    const [drawn, setDrawn] = useState(cover)
     held.sign = setAccount
     held.change = setCurrent
     held.hand = setExported
+    held.draw = setDrawn
     held.soundcloud = useSoundcloud({
       server: fake?.server ?? null,
       site,
@@ -416,8 +428,9 @@ async function setup({
       onSignedOut,
       file: exported,
       piece: current,
-      cover: COVER,
+      cover: drawn,
       palette: GRAPHITE,
+      storage,
     })
     const { kind } = held.soundcloud.stage
     if (seen[seen.length - 1] !== kind) seen.push(kind)
@@ -437,6 +450,8 @@ async function setup({
     },
     sign: (next: boolean) => doing(() => held.sign(next)),
     change: (next: TextPiece) => doing(() => held.change(next)),
+    /** The strokes on the field change: the cover is drawn from `next` from now on. */
+    draws: (next: CoverPiece) => doing(() => held.draw(next)),
     /** The piece is exported again: `next` is the file that goes up from now on. */
     exports: (next: RenderedFile) => doing(() => held.hand(next)),
     /** The page forgets its export, as it does when the piece changes: there is no file to send. */
@@ -487,6 +502,190 @@ function canvasThatSavesLater() {
   })
   return { drawn, save: () => waiting.splice(0).forEach((saved) => saved()) }
 }
+
+/** A browser's storage in memory, with what it holds to start with. */
+function memory(held: Record<string, string> = {}) {
+  const kept = new Map(Object.entries(held))
+  return {
+    kept,
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => void kept.set(key, value),
+  }
+}
+
+describe('how the cover is drawn', () => {
+  it('starts as the cover it always was, and draws another style, ground or texture when one is chosen', async () => {
+    const page = await setup({ fake: null })
+    expect(page.soundcloud.look).toEqual(FIRST_COVER)
+    expect(FIRST_COVER).toEqual({ style: 'brush', ground: 'plain', texture: 'tape' })
+    const first = page.soundcloud.scene
+    expect(first.bands).toHaveLength(2)
+    expect(first.marks).toEqual([])
+    expect(first.washes).toEqual([])
+
+    await doing(() => page.soundcloud.setLook({ style: 'rings' }))
+    expect(page.soundcloud.look).toEqual({ style: 'rings', ground: 'plain', texture: 'tape' })
+    expect(page.soundcloud.scene.bands).toEqual([])
+    expect(page.soundcloud.scene.marks.length).toBeGreaterThan(0)
+    // The ground and the texture are as they were, and so is the title.
+    expect(page.soundcloud.scene.grain).toEqual(first.grain)
+    expect(page.soundcloud.scene.title).toEqual(first.title)
+
+    await doing(() => page.soundcloud.setLook({ ground: 'glow', texture: 'film' }))
+    expect(page.soundcloud.look).toEqual({ style: 'rings', ground: 'glow', texture: 'film' })
+    expect(page.soundcloud.scene.washes).toHaveLength(1)
+    expect(page.soundcloud.scene.grain).toEqual([])
+    expect(page.soundcloud.scene.noise).not.toBeNull()
+
+    await doing(() => page.soundcloud.setLook(FIRST_COVER))
+    expect(page.soundcloud.scene).toEqual(first)
+  })
+
+  it('keeps both of two choices made in one go', async () => {
+    const page = await setup({ fake: null })
+    await doing(() => {
+      page.soundcloud.setLook({ style: 'dots' })
+      page.soundcloud.setLook({ texture: 'paper' })
+    })
+    expect(page.soundcloud.look).toEqual({ style: 'dots', ground: 'plain', texture: 'paper' })
+  })
+
+  it('keeps the choice through Another and through another title: they are the next drawing in the same style', async () => {
+    const page = await setup({ fake: null })
+    await doing(() => page.soundcloud.setLook({ style: 'threads', ground: 'fade' }))
+    const first = page.soundcloud.scene
+    await doing(() => page.soundcloud.another())
+    expect(page.soundcloud.look).toEqual({ style: 'threads', ground: 'fade', texture: 'tape' })
+    expect(page.soundcloud.scene.marks).not.toEqual(first.marks)
+    expect(page.soundcloud.scene.marks.every((mark) => mark.kind === 'line')).toBe(true)
+    await doing(() => page.soundcloud.setText({ title: 'Lower tide' }))
+    expect(page.soundcloud.scene.title.lines).toEqual(['Lower tide'])
+    expect(page.soundcloud.look.style).toBe('threads')
+  })
+
+  it('is remembered by the browser, not by the piece: the next visit opens on the last choice', async () => {
+    const storage = memory()
+    const page = await setup({ fake: null, storage })
+    expect(storage.kept.size).toBe(0)
+    await doing(() => page.soundcloud.setLook({ style: 'stream', texture: 'none' }))
+    expect(JSON.parse(storage.kept.get(COVER_CHOICES_KEY)!)).toEqual({ style: 'stream', ground: 'plain', texture: 'none' })
+    expect(COVER_CHOICES_KEY).toBe('ambient-live.cover')
+    cleanup()
+
+    const next = await setup({ fake: null, storage })
+    expect(next.soundcloud.look).toEqual({ style: 'stream', ground: 'plain', texture: 'none' })
+    expect(next.soundcloud.scene.marks.length).toBeGreaterThan(0)
+    // Another piece on the field is drawn the same way.
+    await next.change(piece({ sessionName: 'High tide', seed: 9 }))
+    expect(next.soundcloud.look.style).toBe('stream')
+  })
+
+  it.each([
+    ['nothing a browser of this app wrote', 'not json at all'],
+    ['a list', '[1, 2]'],
+    ['a number', '4'],
+    ['null', 'null'],
+  ])('opens on the first cover when what the browser kept is %s', async (_what, kept) => {
+    const page = await setup({ fake: null, storage: memory({ [COVER_CHOICES_KEY]: kept }) })
+    expect(page.soundcloud.look).toEqual(FIRST_COVER)
+  })
+
+  it('keeps what it knows of a kept choice and takes the first cover\'s for the rest', async () => {
+    const kept = JSON.stringify({ style: 'oils', ground: 'mesh', texture: 7, colour: 'red' })
+    const page = await setup({ fake: null, storage: memory({ [COVER_CHOICES_KEY]: kept }) })
+    expect(page.soundcloud.look).toEqual({ style: 'brush', ground: 'mesh', texture: 'tape' })
+  })
+
+  it('holds the choice for the visit when the browser will not keep it', async () => {
+    const storage = {
+      getItem: () => {
+        throw new Error('blocked')
+      },
+      setItem: () => {
+        throw new Error('full')
+      },
+    }
+    const page = await setup({ fake: null, storage })
+    expect(page.soundcloud.look).toEqual(FIRST_COVER)
+    await doing(() => page.soundcloud.setLook({ style: 'haze' }))
+    expect(page.soundcloud.look.style).toBe('haze')
+  })
+
+  it('builds the cover when it is asked for and no sooner, and once for each piece', async () => {
+    // A piece that counts how often its strokes are read: building its cover reads them.
+    let read = 0
+    const counted = (seed: number): CoverPiece => ({
+      get strokes() {
+        read += 1
+        return COVER.strokes
+      },
+      chords: COVER.chords,
+      seed,
+    })
+    const page = await setup({ fake: null, cover: counted(7), storage: memory({ [COVER_CHOICES_KEY]: JSON.stringify({ style: 'grains' }) }) })
+    // The page has opened, with a style remembered, and the strokes on the field change as one is dragged: no cover is built.
+    await page.draws(counted(8))
+    await page.draws(counted(9))
+    await doing(() => page.soundcloud.setText({ title: 'A title typed with the panel shut' }))
+    expect(read).toBe(0)
+    // The panel reads it: it is built, once, however often it is read after.
+    const scene = page.soundcloud.scene
+    expect(read).toBe(1)
+    expect(scene.marks.length).toBeGreaterThan(0)
+    expect(scene.title.lines).toEqual(['A title typed with the panel shut'])
+    expect(page.soundcloud.scene).toBe(scene)
+    expect(read).toBe(1)
+    // A letter typed in the Title sets the title on it again and builds no cover.
+    await doing(() => page.soundcloud.setText({ title: 'Another title' }))
+    expect(page.soundcloud.scene.marks).toBe(scene.marks)
+    expect(page.soundcloud.scene.title.lines).toEqual(['Another title'])
+    expect(read).toBe(1)
+    // Another piece is another cover.
+    await page.draws(counted(10))
+    expect(page.soundcloud.scene.marks).not.toEqual(scene.marks)
+    expect(read).toBe(2)
+  })
+
+  it('gives the piece its first cover when the one chosen cannot be drawn, so the page still opens', async () => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    // A piece the chosen style fails on: the first reading of its strokes throws, as a fault in a style would.
+    let failed = false
+    const faulty: CoverPiece = {
+      get strokes() {
+        if (!failed) {
+          failed = true
+          throw new Error('a style that cannot draw this piece')
+        }
+        return COVER.strokes
+      },
+      chords: COVER.chords,
+      seed: COVER.seed,
+    }
+    const kept = memory({ [COVER_CHOICES_KEY]: JSON.stringify({ style: 'ridges', ground: 'glow', texture: 'film' }) })
+    const page = await setup({ fake: null, cover: faulty, storage: kept })
+    const scene = page.soundcloud.scene
+    expect(said).toHaveBeenCalledWith('Ambient Town: the cover could not be drawn as chosen', expect.any(Error))
+    // Brush on the plain field under tape, as with nothing chosen. The choice itself is kept.
+    expect(scene).toEqual(coverScene(COVER, { title: 'Low tide', variation: 0, palette: GRAPHITE }))
+    expect(page.soundcloud.look).toEqual({ style: 'ridges', ground: 'glow', texture: 'film' })
+  })
+
+  it('makes the file from the style, the ground and the texture chosen', async () => {
+    const page = await setup({ fake: null })
+    await doing(() => page.soundcloud.setLook({ style: 'ridges', ground: 'glow', texture: 'film' }))
+    const { context, strokes, rects, texts } = recorder()
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as unknown as CanvasRenderingContext2D)
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((callback, type) =>
+      callback(new Blob(['jpeg'], { type })),
+    )
+    const jpeg = await page.soundcloud.coverJpeg()
+    expect(jpeg.type).toBe('image/jpeg')
+    // The glow's pool over the background, the ridges' lines, and the title.
+    expect(rects).toHaveLength(2)
+    expect(strokes.length).toBeGreaterThan(20)
+    expect(texts.map((text) => text.text)).toEqual(['Low tide'])
+  })
+})
 
 describe('with no server', () => {
   it('says where uploading is done, and the text and the cover still work', async () => {

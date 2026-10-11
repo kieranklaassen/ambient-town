@@ -1042,6 +1042,10 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     setVariation: (variation) => {
       soundcloud.variation = variation
     },
+    look: { style: 'brush', ground: 'plain', texture: 'tape' },
+    setLook: (patch) => {
+      soundcloud.look = { ...soundcloud.look, ...patch }
+    },
     // The export's file of the kind chosen, and its other one where it wrote only that.
     get file() {
       return exportedFile(uploadKind) ?? exportedFile(uploadKind === 'wav' ? 'mp3' : 'wav')

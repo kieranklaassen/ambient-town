@@ -950,14 +950,16 @@ describe('DeviceStrip before audio starts', () => {
   it('ends a channel in an Out block that leads to the Master', () => {
     render(<Strip />)
     const out = screen.getByTestId('device-out')
-    expect(out.textContent).toBe('OutTo Master')
+    // Under the way on: the level that leaves on its scale, and the highest peak as a number.
+    expect(out.textContent).toBe('OutTo Master0−6−12−24−36−48−∞ dB')
     expect(within(out).getByRole('meter', { name: 'Keys output level' })).toBeTruthy()
+    expect(within(out).getByTestId('out-peak-instrument').textContent).toBe('−∞ dB')
     fireEvent.click(within(out).getByTestId('flow-to-master'))
     expect(shownChain()).toBe('master')
     expect(screen.getByTestId('device-chain').getAttribute('data-channel')).toBe('master')
     // The Master goes nowhere else: its Out says where the sound leaves.
     expect(screen.queryByTestId('flow-to-master')).toBeNull()
-    expect(screen.getByTestId('device-out').textContent).toBe('OutSpeakers')
+    expect(screen.getByTestId('device-out').textContent).toBe('OutSpeakers0−6−12−24−36−48−∞ dB')
   })
 
   it('starts the Master with what arrives there, each a way back to its channel', () => {
@@ -1532,21 +1534,50 @@ describe('DeviceStrip with audio', () => {
     expect(live.synth.strip.inserts.map((d) => d.id)).toEqual(['repeat'])
   })
 
+  it('names the effects added lately at the end of a chain, a press each', async () => {
+    const { ctx, live } = await buildEngine()
+    registerFake(live, ctx, 'repeat', 'Repeat', 'delay')
+    render(<Strip live={live} sound={{ sampleId: 7, name: 'Rain on tin', colour: 2 }} />)
+    openChain('sound')
+    await waitFor(() => expect(screen.getByTestId('sound-chain')).toBeTruthy())
+    const track = live.brushTrack(7)!.track
+    // Picked in the list, it is the newest of the recent ones: the end of the chain names it.
+    await addEffect('sound', 'Repeat')
+    await waitFor(() => expect(track.strip.inserts.map((d) => d.id)).toEqual(['utility', 'repeat']))
+    const cell = await screen.findByTestId('sound-chain-add-quick-repeat')
+    expect(cell.textContent).toBe('Repeat')
+    expect(screen.getByTestId('sound-chain-add-quick').firstElementChild?.nextElementSibling).toBe(cell)
+    fireEvent.click(cell)
+    await waitFor(() => expect(track.strip.inserts.map((d) => d.id)).toEqual(['utility', 'repeat', 'repeat']))
+    // The list is not opened for it.
+    expect(screen.queryByTestId('pick-search')).toBeNull()
+  })
+
+  it('says whose chain a sound\'s is under its strip only where the bar has the rows', async () => {
+    const { live } = await buildEngine()
+    const { rerender } = render(<Strip live={live} sound={{ sampleId: 7, name: 'Rain on tin', colour: 2 }} rows={15} />)
+    openChain('sound')
+    expect(screen.getByTestId('device-sound')).toBeTruthy()
+    rerender(<Strip live={live} sound={{ sampleId: 7, name: 'Rain on tin', colour: 2 }} rows={8} />)
+    expect(screen.queryByTestId('device-sound')).toBeNull()
+    // The picker over the strip still names it.
+    expect(picker().selectedOptions[0].textContent).toBe('Rain on tin')
+  })
+
   it('gives the active sound its own chain behind the stroke level trim', async () => {
     const { ctx, live } = await buildEngine()
     registerFake(live, ctx, 'repeat', 'Repeat', 'delay')
     render(<Strip live={live} sound={{ sampleId: 7, name: 'Rain on tin', colour: 2 }} />)
     openChain('sound')
-    expect(screen.getByTestId('device-sound').textContent).toContain('Effects on every stroke')
-    expect(within(screen.getByTestId('device-sound')).getByRole('heading').textContent).toContain('Rain on tin')
+    // Whose chain it is stands under its strip, in the side column: the chain starts at the column's edge.
+    expect(screen.getByTestId('device-sound').textContent).toBe('Effects on every stroke of Rain on tin.')
+    expect(within(screen.getByTestId('chain-side')).getByTestId('device-sound')).toBeTruthy()
     // The strip asked the arrangement for the sound's track; the chain shows once the engine has it.
     await waitFor(() => expect(screen.getByTestId('sound-chain')).toBeTruthy())
     const track = live.brushTrack(7)!.track
     expect(track.strip.inserts).toHaveLength(1)
     expect(within(screen.getByTestId('sound-chain')).queryAllByRole('heading')).toEqual([])
     expect(chainOrder()).toEqual([
-      'device-sound',
-      'flow-audio',
       'sound-chain',
       'sound-chain-add-block',
       'flow-audio',

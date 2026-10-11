@@ -1,50 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
 import { LOOP_LENGTH_SEC, ROOM_ROWS } from '../timeline-model'
-import {
-  coverJpeg,
-  coverScene,
-  paintCover,
-  type CoverBand,
-  type CoverCanvas,
-  type CoverContext,
-  type CoverLook,
-  type CoverPalette,
-  type CoverPiece,
-  type CoverStroke,
-} from './cover-art'
+import { coverJpeg, coverScene, paintCover, type CoverBand, type CoverCanvas, type CoverStroke } from './cover-art'
+import { GRAPHITE, PAPER, fullPiece, look, piece, printOf, recorder, stroke } from './cover-testing'
 import { COVER_BYTE_LIMIT, COVER_SIZE } from './track-text'
 
-/** The graphite theme's ground, text and six brushes. */
-const GRAPHITE: CoverPalette = {
-  background: '#232826',
-  ink: '#e6ebe8',
-  brushes: ['#5fb3a6', '#5a9ac0', '#a9b060', '#6fa070', '#d0b860', '#8f9994'],
-}
-
 const ROW = 1 / ROOM_ROWS
-
-function stroke(patch: Partial<CoverStroke> = {}): CoverStroke {
-  return { startSec: 4, durationSec: 8, row: 6, rows: 2, gainDb: 0, muted: false, brush: 1, ...patch }
-}
-
-/** Three strokes of two sounds, seed 7. */
-function piece(patch: Partial<CoverPiece> = {}): CoverPiece {
-  return {
-    strokes: [
-      stroke(),
-      stroke({ startSec: 12, durationSec: 16, row: 14, rows: 4, brush: 2 }),
-      stroke({ startSec: 20, durationSec: 6, row: 2, rows: 1, gainDb: -9 }),
-    ],
-    chords: ['Dm', 'G', 'Am', 'C'],
-    seed: 7,
-    ...patch,
-  }
-}
-
-function look(patch: Partial<CoverLook> = {}): CoverLook {
-  return { title: 'Low tide', variation: 0, palette: GRAPHITE, ...patch }
-}
 
 /** The one band of a piece with one stroke. */
 function bandOf(only: CoverStroke): CoverBand {
@@ -197,60 +158,6 @@ describe('the cover as a scene', () => {
 
 // The painter ----------------------------------------------------------------------
 
-/**
- * A context that keeps what was drawn: each rectangle, each filled outline as
- * the box it takes up, and each text. As on a canvas, a shape drawn with a
- * shadow lands its paint the shadow's offset away, so every `x` is where the
- * paint is.
- */
-function recorder() {
-  const rects: { x: number; y: number; w: number; h: number; fill: string; alpha: number }[] = []
-  const fills: { left: number; right: number; top: number; bottom: number; fill: string; alpha: number }[] = []
-  const texts: { text: string; x: number; y: number; fill: string; font: string; shadowed: boolean }[] = []
-  let outline: { x: number; y: number }[] = []
-  const shadowed = () => !['transparent', 'rgba(0, 0, 0, 0)'].includes(context.shadowColor)
-  const shift = () => (shadowed() ? context.shadowOffsetX : 0)
-  const context: CoverContext = {
-    fillStyle: '#000',
-    globalAlpha: 1,
-    shadowColor: 'rgba(0, 0, 0, 0)',
-    shadowBlur: 0,
-    shadowOffsetX: 0,
-    font: '10px sans-serif',
-    textAlign: 'start',
-    textBaseline: 'alphabetic',
-    fillRect(x, y, w, h) {
-      rects.push({ x: x + shift(), y, w, h, fill: String(context.fillStyle), alpha: context.globalAlpha })
-    },
-    beginPath() {
-      outline = []
-    },
-    moveTo(x, y) {
-      outline.push({ x, y })
-    },
-    lineTo(x, y) {
-      outline.push({ x, y })
-    },
-    closePath() {},
-    fill() {
-      const xs = outline.map((point) => point.x + shift())
-      const ys = outline.map((point) => point.y)
-      fills.push({
-        left: Math.min(...xs),
-        right: Math.max(...xs),
-        top: Math.min(...ys),
-        bottom: Math.max(...ys),
-        fill: String(context.fillStyle),
-        alpha: context.globalAlpha,
-      })
-    },
-    fillText(text, x, y) {
-      texts.push({ text, x, y, fill: String(context.fillStyle), font: context.font, shadowed: shadowed() })
-    },
-  }
-  return { context, rects, fills, texts }
-}
-
 describe('painting the cover', () => {
   it('fills the whole square with the background first, 1400 pixels unless told otherwise', () => {
     const scene = coverScene(piece(), look())
@@ -355,5 +262,39 @@ describe('the cover as a JPEG', () => {
   it('says so when the canvas gives no image', async () => {
     const canvas: CoverCanvas = { toBlob: (callback) => callback(null) }
     await expect(coverJpeg(canvas)).rejects.toThrow('The cover could not be made into an image.')
+  })
+})
+
+describe('the cover with nothing chosen', () => {
+  // The cover every piece had before there was a style, a ground or a texture to choose, as prints taken from it
+  // then: of the scene, and of what is painted of it at 700 pixels. A piece published or uploaded with nothing
+  // chosen must go on getting that picture, so a print that changes here is a change to covers already out.
+  it.each([
+    ['three strokes', piece(), 0, GRAPHITE, '3d162569', '3813f6c4'],
+    ['three strokes, another variation', piece(), 3, GRAPHITE, 'd64376d8', '9a030754'],
+    ['three strokes on a light field', piece(), 0, PAPER, 'f10e0da3', '3a78397c'],
+    ['chords alone', piece({ strokes: [] }), 0, GRAPHITE, 'c692fe19', '2d720040'],
+    ['chords alone, another variation', piece({ strokes: [] }), 3, GRAPHITE, 'f82c42ef', '01ff364e'],
+    ['twelve strokes', fullPiece(), 0, GRAPHITE, 'fea15d6f', '22bf7578'],
+    ['twelve strokes, another variation', fullPiece(), 3, GRAPHITE, 'd553a8ad', 'd0ac3f32'],
+  ] as const)('is the picture it always was: %s', (_name, cover, variation, palette, sceneWas, paintWas) => {
+    const scene = coverScene(cover, { title: 'Low tide', variation, palette })
+    const { background, bands, grain, title } = scene
+    expect(printOf({ background, bands, grain, title })).toBe(sceneWas)
+    // What has come since is empty on it.
+    expect(scene.washes).toEqual([])
+    expect(scene.marks).toEqual([])
+    expect(scene.noise).toBeNull()
+    const { context, rects, fills, strokes, texts, images, order } = recorder()
+    paintCover(context, scene, 700)
+    expect(printOf({ rects, fills, strokes, texts, images, order })).toBe(paintWas)
+    // Brush, Plain and Tape by name are that same cover.
+    expect(coverScene(cover, { title: 'Low tide', variation, palette, style: 'brush', ground: 'plain', texture: 'tape' })).toEqual(scene)
+  })
+
+  it('tells one picture from another by its print', () => {
+    expect(printOf({ at: 0.1 })).toBe(printOf({ at: 0.1 + 1e-12 }))
+    expect(printOf({ at: 0.1 })).not.toBe(printOf({ at: 0.1001 }))
+    expect(printOf(coverScene(piece(), look()))).not.toBe(printOf(coverScene(piece(), look({ variation: 1 }))))
   })
 })
