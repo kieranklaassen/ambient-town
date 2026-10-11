@@ -30,6 +30,7 @@ import {
   infoProps,
   infoText,
   themes,
+  useStudioLook,
   type PlateLook,
 } from '@kieranklaassen/live-mix/react'
 
@@ -262,7 +263,7 @@ import { readStoredPreviewMode, storePreviewMode } from './preview-mode'
 import { clampPreviewVolume, previewVolumeGain, readStoredPreviewVolume, storePreviewVolume } from './preview-volume'
 import { useDisplaySize } from './display-size'
 import Grit from './grit'
-import { readStoredPlateLook, storePlateLook } from './plate-look'
+import { plateLookDrawn, readStoredPlateLook, storePlateLook } from './plate-look'
 import { readStoredScheme, storeScheme, type Scheme } from './scheme-switch'
 import {
   ZOOM_MIN,
@@ -1027,6 +1028,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const [scheme, setScheme] = useState<Scheme>(() => readStoredScheme(browserStorage()))
   // How the effects and the instruments are drawn: as boxes photographed from above (Studio), or flat.
   const [plateLook, setPlateLook] = useState<PlateLook>(() => readStoredPlateLook(browserStorage()))
+  // What they are really drawn in: flat where Studio is picked and this browser has no WebGL to draw it with.
+  // The kit is only asked whether it can while Studio is picked, so Flat never builds a shader.
+  const platesDrawn = plateLookDrawn(plateLook, useStudioLook(plateLook))
   // How large a touch screen draws the page: a phone starts a quarter larger, for a finger.
   const displaySize = useDisplaySize(browserStorage())
   // How far the timeline is zoomed in, and whether it follows the playhead.
@@ -5367,6 +5371,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     audio: { started, status: audioStatus, error: startError },
     scheme,
     plateLook,
+    plateLookDrawn: platesDrawn,
     previewMode,
     previewVolumeDb: previewVolume,
     computerKeys,
@@ -6546,7 +6551,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       openAt={settingsAt}
       scheme={scheme}
       onSchemeChange={changeScheme}
-      plates={{ look: plateLook, onChange: changePlateLook }}
+      plates={{ look: plateLook, drawn: platesDrawn, onChange: changePlateLook }}
       onShortcuts={() => setShortcutsOpen(true)}
       time={timeControls}
       desktopApp={macApp}

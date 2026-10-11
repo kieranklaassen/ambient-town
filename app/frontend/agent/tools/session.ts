@@ -522,6 +522,8 @@ export function describeState(host: AgentHost) {
       theme: state.scheme,
       // How the effects and the instruments are drawn: studio (boxes photographed from above) or flat.
       plates: state.plateLook,
+      // Only where they are not drawn as picked: flat, because this browser has no WebGL to draw studio with.
+      ...(state.plateLookDrawn !== state.plateLook ? { platesDrawn: state.plateLookDrawn } : {}),
       browser: state.browser,
       previewMode: state.previewMode,
       // How loud the browser's previews are, in dB: the fader at the foot of its pane (0 is as they were made, -60 silent).
@@ -699,7 +701,10 @@ export const sessionTools: AgentTool[] = [
     run: async (args: { look: (typeof PLATE_LOOKS)[number]['look'] }, host) => {
       host.setPlateLook(args.look)
       await host.settle()
-      return { look: host.state().plateLook }
+      const { plateLook: look, plateLookDrawn: drawn } = host.state()
+      return drawn === look
+        ? { look }
+        : { look, drawn, note: 'This browser has no WebGL, so studio cannot be drawn here: the effects and instruments are flat. Studio stays picked.' }
     },
   },
   {
