@@ -238,8 +238,13 @@ export function defaultViewRows(view: StripView, rowCount: number): number {
 }
 /** A browser pane of fewer rows than this is low: what stands around its list gives way to the list (`al-browser--low`). */
 export const LOW_BROWSER_ROWS = 24
-/** A browser pane of fewer rows than this folds the head of its Samples list: Make a new sound gives up its sentence, and the groups stand closer (`al-browser--folds`). */
-export const FOLDED_HEAD_ROWS = 34
+/**
+ * A browser of fewer rows than this folds the head of its lists (`al-browser--folds`): the groups stand closer, the
+ * kinds are one line that scrolls, and Make a new sound gives up its sentence and, under Factory, waits behind a
+ * press. It is every pane but a very tall one: unfolded, the head leaves a pane of 52 rows the thirty rows of
+ * sounds a window 1080 high has with it folded.
+ */
+export const FOLDED_HEAD_ROWS = 52
 export const STRIP_VIEW_STORAGE_KEY = 'ambient-live.strip-view'
 
 export function isStripView(value: unknown): value is StripView {
@@ -324,6 +329,8 @@ export const BROWSER_STORAGE_KEY = 'ambient-live.browser'
 /** Whether the bottom bar is open: on a screen with the room for it, and on a small one (narrow or short), where it starts folded and the field has the rows. */
 export const BAR_STORAGE_KEY = 'ambient-live.bottom-bar'
 export const SHORT_BAR_STORAGE_KEY = 'ambient-live.bottom-bar.short'
+/** Whether Randomize, the first block of a painted sound's chain, is open; folded, it is a spine and the effects have its room. */
+export const RANDOMIZE_STORAGE_KEY = 'ambient-live.randomize'
 /** Whether the info view shows as a strip in a narrow shell, where it starts hidden. */
 export const NARROW_INFO_STORAGE_KEY = 'ambient-live.info-view.narrow'
 /**

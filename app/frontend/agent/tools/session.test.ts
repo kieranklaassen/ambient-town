@@ -112,6 +112,7 @@ describe('get_state', () => {
     })
     expect(state.view).toEqual({
       theme: 'graphite',
+      plates: 'studio',
       browser: { mode: 'samples', tab: 'factory' },
       previewMode: true,
       previewVolumeDb: 0,
@@ -123,6 +124,7 @@ describe('get_state', () => {
       agentOpen: false,
       browserShown: true,
       barOpen: true,
+      randomizeOpen: true,
       focus: false,
       focusBar: 'hand',
       fullScreen: false,
@@ -360,6 +362,23 @@ describe('set_theme', () => {
   })
 })
 
+describe('set_plate_look', () => {
+  it('switches between the studio look and the flat one, and says which is in use', async () => {
+    const host = createTestHost()
+    expect(host.page.plateLook).toBe('studio')
+    expect(await call(host, 'set_plate_look', { look: 'flat' })).toEqual({ look: 'flat' })
+    expect(host.page.plateLook).toBe('flat')
+    expect(await call(host, 'set_plate_look', { look: 'studio' })).toEqual({ look: 'studio' })
+    expect(host.page.plateLook).toBe('studio')
+  })
+
+  it('refuses a look the app does not have', async () => {
+    const host = createTestHost()
+    expect(await refusal(host, 'set_plate_look', { look: 'glass' })).toContain('look')
+    expect(host.page.plateLook).toBe('studio')
+  })
+})
+
 describe('set_layout', () => {
   it('shows another list in the browser and keeps the tab', async () => {
     const host = createTestHost()
@@ -535,6 +554,7 @@ describe('set_layout', () => {
     })
     expect(view).toEqual({
       theme: 'water',
+      plates: 'studio',
       browser: { mode: 'samples', tab: 'local' },
       previewMode: true,
       previewVolumeDb: 0,
@@ -546,6 +566,7 @@ describe('set_layout', () => {
       agentOpen: false,
       browserShown: true,
       barOpen: true,
+      randomizeOpen: true,
       focus: false,
       focusBar: 'hand',
       fullScreen: false,
@@ -607,6 +628,16 @@ describe('set_layout', () => {
     for (const args of [{ browserShown: 'yes' }, { barOpen: 1 }]) {
       expect(await refusal(host, 'set_layout', args)).toContain('do not fit set_layout')
     }
+  })
+
+  it('folds Randomize at the head of a sound\'s chain and opens it again, and leaves the bar as it is', async () => {
+    const host = createTestHost()
+    expect(await call(host, 'set_layout', { randomizeOpen: false })).toMatchObject({ randomizeOpen: false, barOpen: true, stripView: 'chain' })
+    expect(host.page.randomizeOpen).toBe(false)
+    // Not named, it stays folded.
+    expect(await call(host, 'set_layout', { stripView: 'mix' })).toMatchObject({ randomizeOpen: false })
+    expect(await call(host, 'set_layout', { randomizeOpen: true })).toMatchObject({ randomizeOpen: true, stripView: 'mix' })
+    expect(await refusal(host, 'set_layout', { randomizeOpen: 'folded' })).toContain('do not fit set_layout')
   })
 
   it('draws the page larger on a touch screen, and refuses where the page cannot be scaled', async () => {

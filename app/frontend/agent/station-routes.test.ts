@@ -110,6 +110,7 @@ describe('the routes of a station in control mode', () => {
       'get_guide',
       // This station's own view.
       'set_theme',
+      'set_plate_look',
       'set_layout',
       'set_timeline_view',
       'select_stroke',
@@ -427,6 +428,7 @@ describe('a command of Find on a station in control mode', () => {
       ['tempo.set', 'main'],
       ['hand.scatter', 'here'],
       ['scheme.dark', 'here'],
+      ['plates.studio', 'here'],
       ['vibe.tape', 'here'],
       ['age.0', 'here'],
       ['realign.bar', 'here'],

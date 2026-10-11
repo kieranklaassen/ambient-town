@@ -1,5 +1,7 @@
 import { useMemo, useRef } from 'react'
 
+import type { PlateLook } from '@kieranklaassen/live-mix/react'
+
 import { REALIGN_CHOICES, REALIGN_LABELS, type Realign } from '@/audio/realign'
 import {
   GRID_STEPS,
@@ -22,6 +24,7 @@ import type { StationChoice } from '@/station/station-storage'
 
 import type { ShortcutAction } from './keymap'
 import { shortcutCommands, type PaletteCommand, type TypedAnswer } from './palette'
+import { PLATE_LOOKS } from './plate-look'
 import { SCHEMES, type Scheme } from './scheme-switch'
 import { STATION_COMMANDS } from './station-words'
 import { AGE_ROWS, type AgeRows } from './stroke-age'
@@ -31,6 +34,7 @@ import { MAX_STROKE_ROWS } from './timeline-model'
 export interface PaletteActions {
   onShortcut: (action: ShortcutAction) => void
   onScheme: (scheme: Scheme) => void
+  onPlateLook: (look: PlateLook) => void
   onVibe: (id: string) => void
   onAge: (rows: AgeRows) => void
   onRealign: (realign: Realign) => void
@@ -358,6 +362,13 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
         group: 'Colour scheme',
         words: 'colors',
         run: () => now().onScheme(scheme),
+      })),
+      ...PLATE_LOOKS.map(({ look, label }) => ({
+        id: `plates.${look}`,
+        title: `Effects and instruments: ${label.toLowerCase()}`,
+        group: 'Look',
+        words: look === 'studio' ? 'plates pedals stomp boxes 3d photo real knobs' : 'plates pedals stomp boxes minimal plain 2d',
+        run: () => now().onPlateLook(look),
       })),
       {
         // The tempo's place while the piece is read by time: its row says it, and "tempo 96" typed in the field sets it.

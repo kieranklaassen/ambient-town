@@ -429,6 +429,14 @@ describe('EffectBrowser', () => {
     expect(screen.queryByTestId('patch-error')).toBeNull()
   })
 
+  it('says what it searches in words short enough for the field beside Play on click', () => {
+    draw()
+    const search = screen.getByTestId('patch-filter') as HTMLInputElement
+    expect(search.placeholder).toMatch(/^Search \d+ effects$/)
+    // The whole of it is still said where there is room: the field's name and its tooltip.
+    expect(search.getAttribute('aria-label')).toBe('Search effects and presets')
+  })
+
   it('marks the effects that are on the channel now, and aims at the channel picked in Onto', () => {
     const { onChannelChange } = draw({ channel: 'master', onChannel: ['tape-echo'] })
     expect(within(rowOf(effectRowId('tape-echo'))!).getByTestId('effect-where').textContent).toBe('on Master')
