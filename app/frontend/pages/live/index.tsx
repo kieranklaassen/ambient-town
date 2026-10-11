@@ -569,6 +569,12 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     setStoredMark,
     drawnAtOpen,
   } = useArrangement(browserStorage(), stationSwitches.arrangement)
+  // A piece that comes in with sounds still to be heard asks whether their audio is here already
+  // (audio/one-channel.ts): what is in the engine is not loaded again.
+  useEffect(() => {
+    arrangement.listenWith((sampleId) => engineRef.current?.sample(sampleId)?.buffer.numberOfChannels)
+    return () => arrangement.listenWith(null)
+  }, [arrangement])
   // What is pressed on a remote and is no edit of the piece is the main station's to do: the handlers
   // below ask this first, and do it here where the station plays (`use-remote-presses.ts`).
   const remotePresses = useRemotePresses({ follows: stationSwitches.arrangement.follows, say: stationSay.say, arrangement })
@@ -2576,6 +2582,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     setSampleFaults,
     // Strokes of a sound were skipped while it had no audio; queue them now.
     onAudio: resetSchedule,
+    // A piece saved before a pan took one channel as it takes two listens for its sounds (audio/one-channel.ts).
+    onHeard: (sampleId, channels) => arrangement.heard(sampleId, channels),
     // Factory sounds are rendered in the key of the piece, and follow it (use-generate.ts).
     factoryShift: generate.shift(),
     factoryShiftOf: generate.renderedShift,

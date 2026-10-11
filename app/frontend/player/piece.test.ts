@@ -17,11 +17,18 @@ const library = vi.hoisted(() => ({ asked: 0, offline: false }))
  * What stands in for the loader of sounds where a whole piece is opened: it
  * lists what it was asked for, by sample id and address, and makes no audio.
  */
-const loader = vi.hoisted(() => ({ asked: [] as [number, string][] }))
+const loader = vi.hoisted(() => ({
+  asked: [] as [number, string][],
+  /** What the piece told the loader to do when a sound's audio is in the engine. */
+  loaded: null as ((sampleId: number, sample: { buffer: { numberOfChannels: number } }, asked: boolean) => void) | null,
+}))
 
 vi.mock('@/audio/sample-loader', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/audio/sample-loader')>()),
   SampleLoader: class {
+    constructor(host: { loaded: NonNullable<typeof loader.loaded> }) {
+      loader.loaded = host.loaded
+    }
     load(sampleId: number, url: string) {
       loader.asked.push([sampleId, url])
       return Promise.resolve({ durationSec: 8 })
@@ -145,12 +152,22 @@ describe('the audio a piece loads for its strokes', () => {
       ...createSampleRegion({ id, sampleId: 7, name: 'Rain', url: '/rain.wav', startSec, sourceDurationSec: 4 }),
       ...says,
     })
-    /** Saves a piece of these strokes to a file as the app does, and opens the file. */
-    const open = async (strokes: ReturnType<typeof stroke>[]) => {
+    /**
+     * Saves a piece of these strokes to a file as the app does, and opens the file. With `flatBefore` it is a
+     * piece saved with its Depth at 0 by a build from before a piece said which pan its levels are written for.
+     */
+    const open = async (strokes: ReturnType<typeof stroke>[], flatBefore = false) => {
       const arrangement = new Arrangement()
       arrangement.commit(strokes, 'Paint')
+      if (flatBefore) arrangement.setDepth(0)
+      let saved = arrangement.serialize()
+      if (flatBefore) {
+        const score = JSON.parse(saved) as { meta: Record<string, unknown> }
+        delete score.meta.oneChannel
+        saved = JSON.stringify(score)
+      }
       const bytes = await packSessionFile(
-        { name: 'Evening', ...packSession(arrangement.serialize(), new MadeLibrary(null)) },
+        { name: 'Evening', ...packSession(saved, new MadeLibrary(null)) },
         new Map(),
       )
       const told: [number, number][] = []
@@ -171,6 +188,23 @@ describe('the audio a piece loads for its strokes', () => {
     const inOrder = (loads: [number, string][]) => [...loads].sort(([a], [b]) => a - b)
     return { sounds, chords, bank, second, third, stroke, rain, open, variantLoad, inOrder }
   }
+
+  it('turns down a sound in one channel of a piece saved with its Depth at 0 before a pan took one channel as it takes two', async () => {
+    const { rain, open } = await player()
+    const { piece } = await open([rain('a', 0)], true)
+    expect(piece.arrangement.score.meta?.oneChannel).toEqual({ pan: 2, unheard: [7] })
+    // The loader says the sound's audio is in the engine, in one channel (`audio/one-channel.ts`).
+    loader.loaded?.(7, { buffer: { numberOfChannels: 1 } }, true)
+    expect(piece.arrangement.soundLevel(7)).toBe(0.707107)
+    expect(piece.arrangement.score.meta?.oneChannel).toEqual({ pan: 2 })
+    await piece.close()
+
+    // A piece of today is left where it is.
+    const today = await open([rain('a', 0)])
+    loader.loaded?.(7, { buffer: { numberOfChannels: 1 } }, true)
+    expect(today.piece.arrangement.soundLevel(7)).toBe(1)
+    await today.piece.close()
+  })
 
   it('loads the audio of every chord a stroke takes in turn, not only the one it starts on', async () => {
     const { sounds, chords, bank, second, third, stroke, open, variantLoad, inOrder } = await player()
