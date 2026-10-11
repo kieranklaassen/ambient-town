@@ -34,6 +34,7 @@ one picked before it takes its place. What is about all of them:
 | **Mute** (0) | Mutes them all, or unmutes them all, going by the stroke picked last |
 | **Reverse** (R) | Turns each of them round |
 | **Delete** | Takes them all off the field |
+| **Quantize** (Mod+U), in a piece read by BPM | Puts each of them on the grid (`docs/bpm-mode.md`) |
 | **Merge** (Mod+J) | Makes one stroke of them |
 
 Each is one step of undo. The stroke's menu says how many it is about

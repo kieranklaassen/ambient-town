@@ -5,7 +5,7 @@ import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 import { BarGroup, Dropdown, Joined, PlainAction, Tick } from '@/kit'
 
 import type { LinkAudioState } from '@/audio/link-sync'
-import { tapeLabel, tapeReach } from '@/audio/tape'
+import { TAPE_MAX_DRIFT, tapeLabel, tapeReach } from '@/audio/tape'
 import HeaderPanel from './header-panel'
 import OpenWindowCell, { type OpenWindowTools } from './open-window'
 import { keyLine } from './info-keys'
@@ -232,6 +232,9 @@ export function useTransportRoom(bar: RefObject<HTMLElement | null>, menu: boole
   }, [bar, shown])
   return menu ? 'menu' : room
 }
+
+/** The most figures the tape's drift is written with: "+6.0%". */
+const DRIFT_FIGURES = tapeLabel(1 + TAPE_MAX_DRIFT).length
 
 /** What the Link cell says in it: "Link" while it is off, and the count of other programs in the session while it is on. */
 export function linkLabel(link: LinkCell): string {
@@ -513,12 +516,13 @@ export default function Transport({
   const linkable = link?.status === 'on' || link?.status === 'off'
   // How long the loop is: the piece's length at this tempo, in seconds.
   const loopSec = loopLengthAt(bpm ?? DEFAULT_BPM, bars)
+  // Read by tempo the length is a count of bars. The count stands by itself: the row over the field says bars
+  // beside it, and a word here would be one more the bar has to find room for.
   const loopLabel = signature ? String(bars) : `${formatSeconds(loopSec)}s`
   // The room the length has, and the drift in its place: six figures, or as many as a long piece's length takes ("626.94s").
-  const loopRoom = { width: `${Math.max(6, loopLabel.length)}ch` }
+  // A count of bars is short, and has the room the drift itself takes: the readout is then no wider than the one in seconds.
+  const loopRoom = { width: `${Math.max(signature ? DRIFT_FIGURES : 6, loopLabel.length)}ch` }
   const named = room === 'wide'
-  // Read by tempo the length is a count of bars, and says so where the bar has room for its words.
-  const loopUnit = signature && named ? <span className="al-transport__unit">{bars === 1 ? 'bar' : 'bars'}</span> : null
   const worded = room === 'wide' || room === 'mid'
   return (
     <div className="al-topbar__cells al-transport" role="group" aria-label="Transport" data-room={room}>
@@ -740,15 +744,9 @@ export default function Transport({
             </span>
           ) : tape ? (
             // Room for the drift, so nothing in the bar moves when a hand takes the tape.
-            <>
-              <span style={loopRoom}>{loopLabel}</span>
-              {loopUnit}
-            </>
+            <span style={loopRoom}>{loopLabel}</span>
           ) : (
-            <>
-              {loopLabel}
-              {loopUnit}
-            </>
+            loopLabel
           )}
         </span>
       </BarGroup>

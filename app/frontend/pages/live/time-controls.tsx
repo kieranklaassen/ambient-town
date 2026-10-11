@@ -4,8 +4,8 @@
 // the settings window that choose how the piece is read and hold all of the
 // above in one place.
 //
-// They stand at the foot because the top bar is full at 1280 px: a tempo and
-// a signature there put the bar onto a second row. What the top bar does say
+// They stand at the foot because the top bar is full: it already gives up
+// its words to stay on one row. What the top bar does say
 // is where the playhead is, in bars and beats (`transport.tsx`).
 //
 // A piece is read by time until it is told otherwise (`audio/tempo.ts`), and

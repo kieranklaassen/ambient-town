@@ -757,7 +757,7 @@ describe('set_length', () => {
   // The field a person sets the length in is Length, in seconds: the description named a Bars field.
   it('names the field a person sees, which is Length and is typed in seconds', () => {
     const { description } = AGENT_TOOLS.find((tool) => tool.name === 'set_length')!
-    expect(description).toContain('the Length field in the row over the field, where a person types the length in seconds')
+    expect(description).toContain('the Length field in the row over the field, where a person types the length in seconds (in bars, in a piece read by BPM)')
     expect(description).not.toContain('Bars field')
   })
 

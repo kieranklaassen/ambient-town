@@ -24,7 +24,7 @@ BPM based shows them and lets them be something other than four four.
 - **The top bar** keeps its cells. In a BPM based piece the playhead reads
   `bar.beat.sixteenth` (`3.2.1`) instead of seconds, and the loop's length
   is a count of bars.
-- **Length**, in the row over the field, is typed in bars: whole bars of
+- **Length**, in the row over the field, becomes **Bars**: whole bars of
   the signature.
 - **The ruler** counts bars, and the field has a line on every step of the
   grid, the bar lines heavier. Lines are never drawn nearer each other than
@@ -32,9 +32,8 @@ BPM based shows them and lets them be something other than four four.
   has room (counts, bars, then bars in twos and fours). What strokes land on
   is still the step that was set.
 
-The tempo and the signature are not in the top bar because it is full: at
-1280 wide either of them puts it on a second row. The status bar had the
-room.
+The tempo and the signature are not in the top bar because it is full: it
+already gives up its words to stay on one row. The status bar had the room.
 
 ## The signature
 
@@ -182,8 +181,12 @@ The tempo is where it always was, in the score's tempo map.
 - Tapped on a remote of a station, every tap that gives a tempo is an undo
   step of its own on the station.
 - Push's pads are a beat each, whatever the grid.
-- Sing's grid, which its hits and notes are pulled to, is steps of a
-  quarter note: its own, not the field's.
+- Sing's steps, which its notes and hits are pulled to (a quarter, an
+  eighth or a sixteenth), are its own and not the field's: they are counted
+  in quarter notes from the start of the piece, have no triplets and do not
+  start over at the bar. In a signature whose bar is no whole number of
+  them (seven eight with Sing on quarters) they fall between the field's
+  lines.
 - Other texts that name a place or a length (a stroke's hint, what the
   agent's tools answer about strokes and markers) still say seconds.
 - Where the page has no status bar (a small screen) the tempo, signature

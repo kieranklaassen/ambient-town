@@ -245,12 +245,13 @@ describe('Length, in a piece read by BPM', () => {
     return { onChange, onDuplicate, view, input: screen.getByTestId('length-field') as HTMLInputElement }
   }
 
-  it('shows the count of bars, with bars as its unit, and says what it is', () => {
+  it('is called Bars, shows the count of bars and says what it is', () => {
     const { input, view } = field()
     expect(input.value).toBe('16')
-    // The group keeps its name; what stands after the number says what it counts.
-    expect(screen.getByRole('group', { name: 'Length' })).toBeTruthy()
-    expect(input.parentElement?.textContent).toBe('bars')
+    // No unit stands after the number: the name before it says what it counts, and the row has no room for both.
+    expect(screen.getByRole('group', { name: 'Bars' })).toBeTruthy()
+    expect(screen.queryByRole('group', { name: 'Length' })).toBeNull()
+    expect(input.parentElement?.textContent).toBe('')
     expect(input.getAttribute('aria-label')).toBe('Length in bars')
     expect(input.parentElement?.getAttribute('title')).toBe(lengthTitle(16, 120, true))
     expect(lengthTitle(16, 120, true)).toContain('16 bars long, 1 to 256')
@@ -265,9 +266,7 @@ describe('Length, in a piece read by BPM', () => {
   it('says the same bars whatever the tempo is', () => {
     expect(field(20, 98).input.value).toBe('20')
     cleanup()
-    const one = field(1, 98)
-    expect(one.input.value).toBe('1')
-    expect(one.input.parentElement?.textContent).toBe('bar')
+    expect(field(1, 98).input.value).toBe('1')
     expect(lengthTitle(1, 98, true)).toContain('1 bar long')
     cleanup()
     // The longest piece fits its field.
@@ -800,7 +799,7 @@ describe('The playhead readout of a piece read by BPM', () => {
     expect(place.textContent).toBe('1.1.1')
     // A cell as wide as the last place of the piece is written (`al-ticking`), written to as the playhead moves: no render, so no `act`.
     expect(place.dataset.figures).toBe('00.0.0')
-    expect(readout.textContent).toBe('1.1.1of16bars')
+    expect(readout.textContent).toBe('1.1.1of16')
     // At 120 a beat is half a second: 2.25 s is four and a half beats, the third sixteenth of the first beat of bar two.
     playhead.set(2.25)
     expect(place.textContent).toBe('2.1.3')
@@ -856,16 +855,29 @@ describe('The playhead readout of a piece read by BPM', () => {
     expect(screen.getByTestId('playhead-bars').textContent).toBe('1.3.2')
   })
 
-  it('leaves the word out where the bar has no room for its words', () => {
-    const { readout } = bar({ room: 'mid' })
-    expect(readout.textContent).toBe('1.1.1of16')
+  it('says the count alone in every room of the bar, and keeps the tape its room', () => {
+    for (const room of ['wide', 'mid', 'tight'] as const) {
+      expect(bar({ room }).readout.textContent, room).toBe('1.1.1of16')
+      cleanup()
+    }
+    // With the tape in the bar the count has the room the drift takes in its place ("+6.0%"): nothing moves when
+    // a hand takes it, and the readout is as wide as the one in seconds (five figures and six), not wider.
+    const tape = { speed: 1, held: false, locked: false, onPointerDown: vi.fn(), onPointerMove: vi.fn(), onPointerUp: vi.fn(), answered: () => false }
+    const { readout } = bar({ tape })
+    expect((readout.lastElementChild as HTMLElement).style.width).toBe('5ch')
+    expect(readout.lastElementChild?.textContent).toBe('16')
     cleanup()
-    expect(bar({ room: 'tight' }).readout.textContent).toBe('1.1.1of16')
+    bar({ tape: { ...tape, held: true, speed: 1.06 } })
+    expect(screen.getByTestId('tape-speed').style.width).toBe('5ch')
+    expect(screen.getByTestId('tape-speed').textContent).toBe('+6.0%')
+    cleanup()
+    // The longest piece keeps the room too: three figures are fewer than the drift's five.
+    expect((bar({ bars: 256, tape }).readout.lastElementChild as HTMLElement).style.width).toBe('5ch')
   })
 
-  it('says one bar as a bar', () => {
+  it('says one bar as one', () => {
     const { readout } = bar({ bars: 1 })
-    expect(readout.textContent).toBe('1.1.1of1bar')
+    expect(readout.textContent).toBe('1.1.1of1')
     expect(screen.getByTestId('playhead-bars').dataset.figures).toBe('0.0.0')
   })
 

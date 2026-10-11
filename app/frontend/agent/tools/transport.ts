@@ -82,7 +82,7 @@ function transportOf(host: AgentHost) {
 /**
  * How the piece is read (by time, in seconds, or by BPM, in bars and beats),
  * its time signature, and the field's grid: what the Time section of the
- * settings, the tempo and signature in the top bar and the Grid cell say.
+ * settings, the tempo and signature in the status bar and the Grid cell say.
  */
 export function pieceTimeOf(host: AgentHost) {
   const { by, signature } = host.arrangement.time
@@ -321,7 +321,7 @@ export const transportTools: AgentTool[] = [
   {
     name: 'set_length',
     title: 'Set the length',
-    description: `How long the piece is, in bars: ${MIN_BARS} to ${MAX_BARS} bars of four beats, ${barsLabel(DEFAULT_BARS)} until it is changed. With another time signature (set_time) the bars are that signature's, and the most there can be is as many as come to ${MAX_BARS * 4} quarter notes (mostBars in set_time's result). The loop, the ruler and every time on the timeline run to that end (loopLengthSec in the result): the brace along the top of the ruler, its end dragged, and the Length field in the row over the field, where a person types the length in seconds and the piece takes the nearest whole bars. bars sets it. A longer piece gets empty bars at the end; a shorter one loses the strokes and markers that start past the new end, and a stroke that runs over it is cut there. duplicate: true doubles the piece instead and paints every stroke again in its second half, as Double and Mod+D with no stroke selected do (Duplicate Time in Ableton Live). Either is one undo step, and the lanes of a realign are planned again over the new length. Call it with neither to read the length.`,
+    description: `How long the piece is, in bars: ${MIN_BARS} to ${MAX_BARS} bars of four beats, ${barsLabel(DEFAULT_BARS)} until it is changed. With another time signature (set_time) the bars are that signature's, and the most there can be is as many as come to ${MAX_BARS * 4} quarter notes (mostBars in set_time's result). The loop, the ruler and every time on the timeline run to that end (loopLengthSec in the result): the brace along the top of the ruler, its end dragged, and the Length field in the row over the field, where a person types the length in seconds (in bars, in a piece read by BPM) and the piece takes the nearest whole bars. bars sets it. A longer piece gets empty bars at the end; a shorter one loses the strokes and markers that start past the new end, and a stroke that runs over it is cut there. duplicate: true doubles the piece instead and paints every stroke again in its second half, as Double and Mod+D with no stroke selected do (Duplicate Time in Ableton Live). Either is one undo step, and the lanes of a realign are planned again over the new length. Call it with neither to read the length.`,
     area: 'transport',
     input: object({
       // Bars of one beat can be four times as many as bars of four: the piece holds the same beats either way.

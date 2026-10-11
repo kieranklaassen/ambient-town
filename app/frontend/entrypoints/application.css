@@ -9457,14 +9457,6 @@ html.al-number-dragging * {
   font-size: 10.5px;
 }
 
-/* What the length is a count of, in a piece read by BPM: "bars", after the figure. */
-.al-transport__unit {
-  padding-inline-start: 4px;
-  color: var(--lm-dim);
-  font-family: var(--lm-font);
-  font-size: 10.5px;
-}
-
 /* Record is the one red thing in the bar, filled while a take runs; after a press that could not record its dot is ringed. */
 .al-transport .al-record,
 .al-transport .al-record:hover {

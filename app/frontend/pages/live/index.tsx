@@ -997,7 +997,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // What is selected on the field: one stroke, or with Shift several (`stroke-selection.ts`). The one picked last
   // is the stroke the toolbar, the handles and the Strokes channel are about.
   const [selection, setSelection] = useState<StrokeSelection>(NO_SELECTION)
-  // Every stroke of the selection that is on the field, in the order picked: what Merge, Delete, Mute and Reverse work on.
+  // Every stroke of the selection that is on the field, in the order picked: what Merge, Delete, Mute, Reverse and Quantize work on.
   const chosen = useMemo(() => selectedStrokes(selection, regions), [selection, regions])
   // The last of them: where the stroke picked last has left the field and others have not, the one picked before it.
   const selectedId = leadId(selection, chosen)
@@ -3613,7 +3613,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     if (moved.size === 0) return
     arrangement.commit(
       arrangement.strokes.map((entry) => moved.get(entry.id) ?? entry),
-      moved.size === 1 ? 'Quantize stroke' : 'Quantize strokes',
+      // Named by how many were asked for, as a change to several is: some of them may have stood on the grid.
+      strokes.length === 1 ? 'Quantize stroke' : 'Quantize strokes',
     )
   }
 

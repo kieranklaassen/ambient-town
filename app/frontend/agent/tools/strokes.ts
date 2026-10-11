@@ -885,7 +885,7 @@ export const strokeTools: AgentTool[] = [
     name: 'select_stroke',
     title: 'Select a stroke',
     description:
-      'Selects a stroke on the field (or with null, nothing), as a click on it does: the toolbar then shows its mute, reverse and size, and the Strokes channel ("sound") shows its sound\'s effects. With add, the stroke joins what is selected, as Shift and a click on it does: it is then the one the toolbar shows, the others stay selected with it, and the person\'s Mute, Reverse, Delete and Merge work on all of them. Selection only points things out to the person; your own edits take stroke ids and need no selection.',
+      'Selects a stroke on the field (or with null, nothing), as a click on it does: the toolbar then shows its mute, reverse and size, and the Strokes channel ("sound") shows its sound\'s effects. With add, the stroke joins what is selected, as Shift and a click on it does: it is then the one the toolbar shows, the others stay selected with it, and the person\'s Mute, Reverse, Delete and Merge, and Quantize in a piece read by BPM, work on all of them. Selection only points things out to the person; your own edits take stroke ids and need no selection.',
     area: 'strokes',
     input: object(
       {

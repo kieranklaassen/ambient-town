@@ -6,7 +6,9 @@
 // The piece is whole bars at its tempo underneath (`audio/tempo.ts`), so a
 // length asked for in seconds takes the nearest one there is, and the field
 // then shows the length the piece really has. A piece read by tempo says its
-// bars instead: the field takes and shows a count of them.
+// bars instead: the field is called Bars, and takes and shows a count of them.
+// It has no unit after it: the name says what it counts, and the row has not a
+// pixel more for this field than it has in a piece read by time.
 
 import { useState } from 'react'
 
@@ -92,9 +94,9 @@ export default function LengthField({ bars, bpm = DEFAULT_BPM, byTempo = false, 
   }
 
   return (
-    <BarGroup ruled name="Length" className="al-piece__length">
+    <BarGroup ruled name={byTempo ? 'Bars' : 'Length'} className="al-piece__length">
       <Figure
-        unit={byTempo ? (bars === 1 ? 'bar' : 'bars') : 's'}
+        unit={byTempo ? undefined : 's'}
         // As wide as what it says, from two figures to the most there is room for.
         chars={Math.min(LENGTH_SHOWN_MOST, Math.max(2, shown.length))}
         title={lengthTitle(bars, bpm, byTempo)}

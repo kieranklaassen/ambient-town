@@ -4,8 +4,8 @@
 // chords, in what order, and how many passes each lasts.
 //
 // A stroke that is one of several selected (Shift and a click, `stroke-selection.ts`)
-// has the menu of them all where a row can be: Reverse, Mute and Delete are
-// about every selected stroke, and Merge makes one stroke of them
+// has the menu of them all where a row can be: Reverse, Quantize, Mute and
+// Delete are about every selected stroke, and Merge makes one stroke of them
 // (`stroke-merge.ts`). Again and the chords stay the pressed stroke's own.
 //
 // The chords are set a turn at a time: the row of turns says the chords in

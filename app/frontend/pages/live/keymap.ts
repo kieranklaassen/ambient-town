@@ -387,7 +387,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
       {
         keys: 'Shift+click a stroke',
         description:
-          'With Select: add the stroke to the selection, or take it out. Mute, Reverse, Delete and Merge then work on every stroke selected',
+          'With Select: add the stroke to the selection, or take it out. Mute, Reverse, Delete and Merge, and Quantize in a piece read by BPM, then work on every stroke selected',
       },
       { keys: 'Mod+A', description: 'Select every stroke on the field' },
       {
