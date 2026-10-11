@@ -222,6 +222,8 @@ const SIDE_ROWS = 5
 const SOUND_NOTE_ROWS = 3
 /** From this many rows the strip at a chain's left stands its fader up, as in the Mix: the Master's, with the most rows over it, keeps four for the well. */
 const UPRIGHT_SIDE_ROWS = 13
+/** From this many rows of chain the Live input block stands in its tall form, two columns that fit a phone's width. */
+const TALL_INPUT_ROWS = 13
 
 /** A sound in the chain's channel picker: the sound's id behind this. */
 const SOUND_KEY = 'sound:'
@@ -750,7 +752,8 @@ export default function DeviceStrip({
             ))}
           {open === 'input' && (
             <>
-              <div className="w-[480px] max-w-full shrink-0 [&>*]:h-full">
+              {/* On a phone the block is the screen's width while it stands tall in two columns; lying low it needs its three, and the chain scrolls. */}
+              <div className={`w-[480px] shrink-0 [&>*]:h-full ${bodyRows >= TALL_INPUT_ROWS ? 'max-w-full' : ''}`}>
                 <LiveInputControls enabled={enabled} {...liveInput} />
               </div>
               {liveInput.second?.on && (

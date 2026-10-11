@@ -7313,9 +7313,11 @@ html.al-number-dragging * {
   }
 }
 
+/* Under a finger the keys are a piano of their own width: what does not fit a phone's sheet is past its edge, as it was past the block's. */
 .al-inputs__keys {
   block-size: 96px;
   max-inline-size: 360px;
+  overflow: hidden;
 }
 
 .al-inputs__list {
