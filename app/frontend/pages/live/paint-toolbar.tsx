@@ -32,6 +32,7 @@ import {
   type VibeSetting,
 } from "@/audio/vibes";
 import { BarGroup, Choice, Dropdown, Figure, Hint } from "@/kit";
+import { familyHueClass } from "./family-hue";
 import { keyLine, keysLine } from "./info-keys";
 import LengthField from "./length-field";
 import { shortcutLabel } from "./keymap";
@@ -67,9 +68,13 @@ interface PaintToolbarProps {
   brushName: string | null;
   brushColour: number | null;
   brushKind: SoundKind | null;
+  /** The brush's sample, by which a factory bass, drum loop or glitch loop wears its family's colour; left out, the kind's. */
+  brushSampleId?: number | null;
   brushRows: number;
   onBrushRowsChange: (rows: number) => void;
   selected: SampleRegion | null;
+  /** How many strokes are selected, `selected` (the one picked last) among them; left out, that one alone. */
+  selectedCount?: number;
   onMuteSelected: () => void;
   onReverseSelected: () => void;
   onDuplicateSelected: () => void;
@@ -823,6 +828,13 @@ function AgeField({ age, onChange }: AgeFieldProps) {
   );
 }
 
+/**
+ * Where the row over the field turns onto its second row, in a window where
+ * it has two: what is in hand starts the first, and the rest of its settings
+ * the second. In a row of one it is not there.
+ */
+const ROW_TURN = <span className="al-toolbar__turn" aria-hidden="true" />;
+
 /** What the row over the field shows the settings of. */
 export type InHand = "piece" | "brush" | "stroke";
 
@@ -852,8 +864,10 @@ const IN_HAND_INFO: Record<InHand, string> = {
 /**
  * Above the ruler, one row: the tools, then the settings of what is in hand
  * (the piece, the brush, or the picked stroke), and at its end what of the
- * piece is in view. On a small screen the piece folds behind Piece and the
- * picked stroke has a row of its own.
+ * piece is in view. Over a field too narrow for the picked stroke's settings
+ * in one row it is two rows tall whatever is in hand (`ROW_TURN`), so the
+ * field does not move when a stroke is picked. On a small screen the piece
+ * folds behind Piece and the picked stroke has a row of its own.
  */
 export default function PaintToolbar({
   tool,
@@ -861,9 +875,11 @@ export default function PaintToolbar({
   brushName,
   brushColour,
   brushKind,
+  brushSampleId = null,
   brushRows,
   onBrushRowsChange,
   selected,
+  selectedCount = 1,
   onMuteSelected,
   onReverseSelected,
   onDuplicateSelected,
@@ -1040,7 +1056,11 @@ export default function PaintToolbar({
             style={{ background: `var(--lm-brush-${brushColour ?? 1})` }}
           />
           {brushKind && (
-            <SoundIcon kind={brushKind} label={SOUND_KIND_LABELS[brushKind]} />
+            <SoundIcon
+              kind={brushKind}
+              label={SOUND_KIND_LABELS[brushKind]}
+              className={familyHueClass(brushSampleId)}
+            />
           )}
           <span className="truncate text-al-text">{brushName}</span>
         </>
@@ -1208,6 +1228,7 @@ export default function PaintToolbar({
         />
       )}
       <VibeField vibe={vibe} onChange={onVibeChange} />
+      {!compact && ROW_TURN}
       <DepthField depth={depth} onChange={onDepthChange} />
       <AgeField age={age} onChange={onAgeChange} />
       {compact && realign && (
@@ -1224,6 +1245,8 @@ export default function PaintToolbar({
     </>
   );
 
+  // The strokes selected with the one this row is about: the row says how many.
+  const alsoSelected = selected ? Math.max(0, selectedCount - 1) : 0;
   const strokeCells = selected && (
     <>
       <span
@@ -1232,20 +1255,41 @@ export default function PaintToolbar({
             ? "w-[120px] shrink-0"
             : "al-gap max-w-[120px] min-w-0 flex-[1000_1_40px]"
         }`}
-        title={selected.name}
+        title={
+          alsoSelected > 0
+            ? `${selected.name}, picked last, and ${alsoSelected} more: ${alsoSelected + 1} strokes are selected`
+            : selected.name
+        }
         data-testid="stroke-name"
         {...infoProps(
           "Stroke name",
-          "The sample the selected stroke plays. Everything to its right in this row works on that stroke.",
+          alsoSelected > 0
+            ? infoText(
+                `${alsoSelected + 1} strokes are selected: this is the sample of the one picked last, and +${alsoSelected} counts the others.`,
+                "Mute, Reverse and Delete work on all of them. The size, the fades, the level, how often it sounds and the rest of this row are the one picked last's.",
+              )
+            : "The sample the selected stroke plays. Everything to its right in this row works on that stroke.",
         )}
       >
         <span className="truncate">{selected.name}</span>
+        {/* Inside the name's cell, which is no wider for it: the name gives way, the count is whole. */}
+        {alsoSelected > 0 && (
+          <span
+            className="shrink-0 pl-1 font-mono text-[10px] text-al-accent"
+            data-testid="stroke-count"
+          >
+            <span aria-hidden="true">+{alsoSelected}</span>
+            <span className="sr-only"> and {alsoSelected} more</span>
+          </span>
+        )}
       </span>
       {/* With Select in hand the sizes set how tall the picked stroke is. */}
       {!compact && tool === "select" && sizeCells}
       <div
-        // In the one row its cells go onto the next where the field is too narrow for them; a row of its own scrolls.
-        className={compact ? "flex shrink-0" : "al-wrapbar__group"}
+        // Over the field its cells are cells of the row itself (`al-toolbar__stroke` lays out none of its own); a row of its own scrolls.
+        className={
+          compact ? "flex shrink-0" : "al-wrapbar__group al-toolbar__stroke"
+        }
         data-testid="selection-actions"
       >
         <FadeField
@@ -1278,6 +1322,8 @@ export default function PaintToolbar({
         {compact && (
           <ChanceField chance={selected.chance} onChange={onChanceSelected} />
         )}
+        {/* Two rows tall, the row has what the stroke is set to on its first and what is done to it on its second. */}
+        {!compact && ROW_TURN}
         {/* In the one row the Automate tool is a few cells to the left: only a row of its own repeats it. */}
         {compact && (
           <button
@@ -1485,6 +1531,7 @@ export default function PaintToolbar({
             <>
               {brushReadout}
               {sizeCells}
+              {ROW_TURN}
             </>
           )}
           {inHand === "stroke" && strokeCells}

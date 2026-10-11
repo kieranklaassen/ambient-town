@@ -23,6 +23,7 @@ import {
 } from '@kieranklaassen/live-mix'
 import { Knob, SoundIcon, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
+import { familyHueClass } from './family-hue'
 import { bringIntoSight, showsSomeOf } from './in-sight'
 import { keyLine } from './info-keys'
 import {
@@ -49,6 +50,7 @@ import {
   MORPH_CHOICES,
   QUANTIZE_CHOICES,
   cueIdFor,
+  cueSampleId,
   followBars,
   followTargetKey,
   followTargetOf,
@@ -121,6 +123,8 @@ interface PerformDeckProps {
   /** The sample in hand, which Add makes a cue of; null with no brush. */
   brush: { id: number; name: string } | null
   playing: boolean
+  /** Freeze holds a moment now: the deck has no places to say it, so its head does. */
+  holding?: boolean
   /** Back to the Mix: the performance goes on as it is. */
   onLeave: () => void
 }
@@ -270,6 +274,7 @@ export default function PerformDeck({
   cueLook,
   brush,
   playing,
+  holding = false,
   onLeave,
 }: PerformDeckProps) {
   const state = usePerformState(rig)
@@ -443,7 +448,10 @@ export default function PerformDeck({
               'The bottom bar, folded to this row to leave the field the room. A press opens it on Perform: the scenes, the sounds that are in, the dials and the cues.',
             )}
           >
-            <span className="min-w-0 flex-1 truncate">Perform · {line}</span>
+            <span className="min-w-0 flex-1 truncate">
+              Perform · {line}
+              {holding && ' · Holding'}
+            </span>
           </button>
           {onOpenChange && <BarFoldCell open={false} onOpenChange={onOpenChange} className="al-deck__fold border-l border-r-0" />}
         </div>
@@ -506,6 +514,20 @@ export default function PerformDeck({
           )}
         >
           <span className="truncate">{line}</span>
+          {holding && (
+            <span
+              className="al-deck__held"
+              title="Freeze holds a moment: its pad is in Record, in the Mic place"
+              data-testid="perform-holding"
+              {...infoProps(
+                'Holding',
+                'A moment is held by Freeze and goes on sounding under the performance. It is let go where it was held: on the pad in Record, in the Mic place of the bottom bar, or with the pedal or the key that holds it. This only says so.',
+              )}
+            >
+              <i aria-hidden="true" />
+              Holding
+            </span>
+          )}
         </p>
         <button
           type="button"
@@ -699,7 +721,7 @@ export default function PerformDeck({
                             color: cell.colour === null ? 'var(--lm-muted)' : `var(--lm-brush-${cell.colour})`,
                           }}
                         />
-                        {cell.kind && <SoundIcon kind={cell.kind} className="shrink-0" />}
+                        {cell.kind && <SoundIcon kind={cell.kind} className={`shrink-0 ${familyHueClass(cell.sampleId)}`} />}
                         <span className="al-pad__name min-w-0 flex-1">{cell.name}</span>
                         <span className="al-pad__sub">{cell.word}</span>
                       </button>
@@ -761,7 +783,7 @@ export default function PerformDeck({
                       )}
                     >
                       <span className="al-pad__top">
-                        {look.kind && <SoundIcon kind={look.kind} className="shrink-0" />}
+                        {look.kind && <SoundIcon kind={look.kind} className={`shrink-0 ${familyHueClass(cueSampleId(cue))}`} />}
                         <span className="al-pad__name min-w-0">{cue.name}</span>
                       </span>
                     </button>
@@ -1187,7 +1209,7 @@ function SceneEditor({ set, scene, index, sounds, state, rig, onChange, onPick, 
                   data-in={stand === 'in' ? '' : undefined}
                   style={{ color: sound.colour === null ? 'var(--lm-muted)' : `var(--lm-brush-${sound.colour})` }}
                 />
-                {sound.kind && <SoundIcon kind={sound.kind} className="shrink-0" />}
+                {sound.kind && <SoundIcon kind={sound.kind} className={`shrink-0 ${familyHueClass(sound.sampleId)}`} />}
                 <span className="al-pad__name min-w-0 flex-1">{sound.name}</span>
                 <span className="al-pad__sub">{{ in: 'In', out: 'Out', leaves: 'Leaves' }[stand]}</span>
               </button>
