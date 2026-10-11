@@ -813,6 +813,7 @@ describe('usePaletteCommands', () => {
     const { result, rerender } = renderHook((page: PaletteActions) => usePaletteCommands(page), { initialProps: actions() })
     const off = (list: readonly PaletteCommand[]) => list.filter((entry) => entry.disabled).map((entry) => entry.title)
     expect(off(result.current)).toEqual([
+      'Quantize the selected stroke to the grid',
       'Narrower grid',
       'Wider grid',
       'Triplet grid on or off',

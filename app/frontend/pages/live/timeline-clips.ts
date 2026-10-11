@@ -500,7 +500,8 @@ export function quantizeClip(stroke: SampleRegion, gridSec: number, loopLengthSe
   if (pass !== null && !isClipLooping(stroke) && endSec - startSec > pass + 1e-6) {
     endSec = Math.min(loopLengthSec, startSec + Math.min(stroke.durationSec, pass))
   }
-  return startSec === stroke.startSec && endSec === clipEndSec(stroke)
+  // On its lines already to the last bit or all but: nothing to move, and no step to undo.
+  return Math.abs(startSec - stroke.startSec) < 1e-9 && Math.abs(endSec - clipEndSec(stroke)) < 1e-9
     ? stroke
     : { ...stroke, startSec, durationSec: endSec - startSec, fixedLength: true }
 }

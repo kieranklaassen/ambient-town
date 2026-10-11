@@ -49,7 +49,9 @@ Live: six eight at 120 is a bar of a second and a half. A bar is
 Changing the signature leaves every stroke and marker on the beat it is on:
 only where the bar lines fall changes. The piece keeps its count of bars
 where that cuts nothing off; where bars of the new signature would end
-before what is painted does, it takes as many as hold it. A piece holds at
+before what is painted does, it takes as many as hold it. A stroke that
+hangs over the end of the piece (a tempo change leaves it its length) asks
+for no bars for that part, and keeps it. A piece holds at
 most 1024 quarter notes, which is 256 bars of four or 341 of three. One undo
 step, with the length.
 
@@ -62,9 +64,11 @@ be put anywhere.
 
 A new grid is 1/4, a line on every quarter note, with Snap on.
 
-A step that does not go into the bar a whole number of times (a half note
-in three four, a quarter note in seven eight) starts over at each bar: a
-bar line is always a line, in what is drawn and in what is landed on.
+A step shorter than the bar that does not go into it a whole number of
+times (a half note in three four, a quarter note in seven eight) starts
+over at each bar: there a bar line is always a line, in what is drawn and
+in what is landed on. A step longer than a bar is counted from the start of
+the piece (a half note in three eight, which only a typed signature gives).
 
 Everything that lands on a beat in a time based piece lands on the grid in
 a BPM based one: a painted stroke, a dropped sound, a move, a trim, a
@@ -73,11 +77,12 @@ with `snap`, Push's Quantize (with Shift it is the bar, as before). A
 marker set while the piece plays lands no further than a bar from the
 moment, however wide the grid.
 
-Where the piece is not a whole number of steps (twelve bars on a grid of
-eight, or any grid that starts over at the bar), the last line is the last
-one inside the piece and the end of the piece is a line for an end to land
-on: nothing is put before the start or past the end. A step wider than the
-piece has the start for its one line.
+The last line a thing can start on is the last one inside the piece, which
+is nearer the end than a step where the piece is not a whole number of
+steps (twelve bars on a grid of eight, or any grid that starts over at the
+bar), and the end of the piece is a line for an end to land on: nothing is
+put before the start or past the end. A step wider than the piece has the
+start for its one line.
 
 The grid is a way of working, like the zoom: it is kept in this browser
 (`ambient-live.grid`), not in the piece, and changing it is not an undo
@@ -88,8 +93,9 @@ step.
 - **Quantize** (Mod+U, or the stroke's right-click menu) puts the selected
   stroke on the grid: its start on the nearest line, its end on the nearest
   line after. A sound that plays once and would have to start over to reach
-  the line keeps its length, and only its start moves. One undo step. In a
-  time based piece the grid is the beat.
+  the line keeps its length, and only its start moves. One undo step. It is
+  the grid's, so a time based piece has neither the key nor the row; Push's
+  Quantize, which was there before, puts a stroke on the beat in one.
 - **Click** ticks on every count of the signature while the piece plays,
   the first of each bar higher. It is heard and is nowhere else: not in an
   export, not in what Keep or the tape reel hold, not in the audio a Link
@@ -98,8 +104,10 @@ step.
   0.3 s ahead of time (`audio/metronome.ts`), so it is on the beat however
   busy the page is, and later by what the master chain holds the piece back
   (its limiter's look-ahead), so it is on the beat as heard. When the
-  transport is moved, or eased to stay with a Link session, the ticks not
-  yet sounding are taken back and put where the beats now are.
+  transport is moved, the ticks not yet sounding are taken back and put
+  where the beats now are at once; eased a little to stay with a Link
+  session, which it does with no word of it, a tick put down and not yet
+  sounding is moved with its beat at the next look, 25 ms on at the most.
 - **Tap** sets the tempo from taps: the second tap on gives a tempo, the
   last five are averaged, and a pause of two seconds starts over. A run of
   taps is one undo step on this page.
@@ -107,7 +115,7 @@ step.
 ## Keys
 
 As Ableton Live has them, and only in a BPM based piece (a time based one
-leaves them to the browser):
+leaves all five to the browser):
 
 | Key | Does |
 | --- | --- |
@@ -146,8 +154,9 @@ piece's signature.
   reads such a piece as time based in four four and plays it as it sounds.
   It is the same number of seconds long there where its length is a whole
   number of bars of four. Where it is not (five bars of three four are
-  written as 3.75), that build takes the nearest whole bar of four: the
-  piece is up to half a bar of four longer or shorter there, and a stroke
+  written as 3.75), that build takes the nearest whole bar of four, one at
+  the least: the piece is up to half a bar of four longer or shorter there
+  (a piece shorter than half a bar of four is a whole one), and a stroke
   past a shorter end is not heard. Nothing is lost from the piece: opened in
   this build again it is as it was saved, unless the older build saved it.
 

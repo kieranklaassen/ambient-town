@@ -17,7 +17,7 @@ The keys are Ableton Live's wherever Live has a key for something the app does, 
 | ← → | Nudge the selection by the grid; with nothing selected, move the insert marker | Nudge the selected stroke or marker one step of the snap; with none selected, the playhead. Held, it walks on, step by step. In the browser's Effects list, while it has the keys, the two are the list's, as in Live's browser: → opens the picked effect's presets under it, ← folds them away or goes from a preset back to its effect, and a press with nothing to open or fold does nothing. The other three lists have no use for them, so there they still nudge |
 | 0 | Activate or deactivate the selection | Mute or unmute the selected stroke, on the top row or the number pad. With no stroke selected it does nothing. In a field that takes figures (Length, the seed, a search) a 0 is typed, and a 0 given to a control in Key Map mode does that and not this |
 | R | Reverse the selected audio clip | Play the selected stroke backwards, or forwards again |
-| Mod+U | Quantize | Put the selected stroke on the grid, its start and its end: the grid as it stands in a piece read by BPM, the beat in a piece read by time. With no stroke selected the key is the browser's |
+| Mod+U | Quantize | Put the selected stroke on the grid as it stands, its start and its end, in a piece read by BPM. With no stroke selected, or in a piece read by time, the key is the browser's |
 | Mod+C | Copy | Copy the selected stroke |
 | Mod+X | Cut | Cut the selected stroke: it is copied and comes off the field |
 | Mod+V | Paste at the insert marker | Paste the copied stroke at the playhead, on the rows it came from. Stopped, the playhead goes to the end of what was pasted, so the next paste lands after it |

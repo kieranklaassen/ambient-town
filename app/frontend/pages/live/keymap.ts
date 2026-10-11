@@ -908,8 +908,8 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
       case 'd':
         return 'stroke.duplicate'
       case 'u':
-        // Live's Quantize. With no stroke selected the key stays the browser's own.
-        return event.strokeSelected ? 'stroke.quantize' : null
+        // Live's Quantize, onto the grid: with no stroke selected, or in a piece read by time, the key stays the browser's own.
+        return event.strokeSelected && event.gridShown ? 'stroke.quantize' : null
       case 'f':
         return 'browser.focusFilter'
       case 'k':

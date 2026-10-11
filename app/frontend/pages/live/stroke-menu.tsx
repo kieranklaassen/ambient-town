@@ -114,19 +114,19 @@ export default function StrokeMenu({ at, stroke, shift, asksEnded = 0, againHeld
         onPick={onReverse}
         testId="stroke-menu-reverse"
       />
-      <MenuItem
-        label="Quantize"
-        keys={shortcutLabel('stroke.quantize')}
-        held={quantizeHeld}
-        info={{
-          title: 'Quantize',
-          text: byTempo
-            ? 'Puts this stroke on the grid as it now stands: its start on the nearest line, and its end on the nearest after that. A sound that plays once keeps its length, and only its start moves. One undo step.'
-            : 'Puts this stroke on the beat: its start on the nearest one, and its end on the nearest after that. A sound that plays once keeps its length, and only its start moves. One undo step.',
-        }}
-        onPick={onQuantize}
-        testId="stroke-menu-quantize"
-      />
+      {byTempo && (
+        <MenuItem
+          label="Quantize"
+          keys={shortcutLabel('stroke.quantize')}
+          held={quantizeHeld}
+          info={{
+            title: 'Quantize',
+            text: 'Puts this stroke on the grid as it now stands: its start on the nearest line, and its end on the nearest after that. A sound that plays once keeps its length, and only its start moves. One undo step.',
+          }}
+          onPick={onQuantize}
+          testId="stroke-menu-quantize"
+        />
+      )}
       <MenuItem
         label={stroke.muted ? 'Unmute' : 'Mute'}
         keys={shortcutLabel('stroke.mute')}

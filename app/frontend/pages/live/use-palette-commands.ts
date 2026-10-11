@@ -342,7 +342,14 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
   return useMemo(() => {
     const now = () => latest.current
     const shortcuts = shortcutCommands((action) => now().onShortcut(action)).map((command) =>
-      NEEDS_STROKE.has(command.id) ? { ...command, disabled: !strokeSelected } : NEEDS_GRID.has(command.id) ? { ...command, disabled: !byTempo } : command,
+      // Quantize needs both: a stroke to put, and a grid to put it on.
+      command.id === 'stroke.quantize'
+        ? { ...command, disabled: !strokeSelected || !byTempo }
+        : NEEDS_STROKE.has(command.id)
+          ? { ...command, disabled: !strokeSelected }
+          : NEEDS_GRID.has(command.id)
+            ? { ...command, disabled: !byTempo }
+            : command,
     )
     const settings: PaletteCommand[] = [
       ...SCHEMES.map(({ scheme, label }) => ({

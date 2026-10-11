@@ -761,6 +761,16 @@ describe('resolveShortcutAction', () => {
     }
   })
 
+  it('takes Mod+U for Quantize with a stroke selected in a piece read by BPM, and leaves it the browser\'s otherwise', () => {
+    const press = { key: 'u', code: 'KeyU' }
+    expect(resolveShortcutAction(event({ ...press, metaKey: true, strokeSelected: true, gridShown: true }))).toBe('stroke.quantize')
+    expect(resolveShortcutAction(event({ ...press, ctrlKey: true, strokeSelected: true, gridShown: true }))).toBe('stroke.quantize')
+    // A piece read by time has no grid to put a stroke on, and with no stroke there is nothing to put.
+    expect(resolveShortcutAction(event({ ...press, metaKey: true, strokeSelected: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ ...press, ctrlKey: true, strokeSelected: true, gridShown: false }))).toBeNull()
+    expect(resolveShortcutAction(event({ ...press, metaKey: true, gridShown: true }))).toBeNull()
+  })
+
   it('keeps the grid keys to Mod alone, and out of text fields, lists and from under the overlay', () => {
     for (const code of ['Digit1', 'Digit2', 'Digit3', 'Digit4']) {
       const press = { key: code.slice(-1), code, gridShown: true }

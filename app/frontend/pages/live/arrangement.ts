@@ -2140,8 +2140,9 @@ export class Arrangement {
     // Before the document says it changed: whoever hears that reads the field in bars of the new signature.
     setFieldTime(base, next)
     setFieldBars(bars)
-    // Only a piece at the most it can be is cut, and then as a shorter length cuts it.
-    this.commit(cropStrokes(strokes, endSec), 'Change time signature', also)
+    // Only a piece at the most it can be ends before it did, and is cut as a shorter length cuts it. One that
+    // ends where it did or later keeps every stroke whole, what hangs over its end too.
+    this.commit(endSec < fieldSec - 1e-6 ? cropStrokes(strokes, endSec) : strokes, 'Change time signature', also)
     this.resumeGesture(held)
     return next
   }

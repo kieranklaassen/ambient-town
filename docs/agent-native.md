@@ -690,7 +690,7 @@ message.
 | Fade in and out; crossfade two strokes of a sound | Stroke top corners; toolbar Fade in and Fade out | `update_strokes` | A crossfade is what overlapping strokes of one sound on shared rows do. |
 | Set a stroke's own level | Grip on the stroke's line; toolbar Level | `update_strokes` | A sound's level for all of its strokes is its mixer strip. |
 | Mute, reverse | Toolbar; 0, R | `update_strokes` |  |
-| Quantize a stroke: put its start and its end on the grid | Mod+U with the stroke selected; a right-click on the stroke, Quantize; Find | `update_strokes` | The agent sets startSec and durationSec itself, to steps of snapSec in get_state. In a piece read by time the grid is the beat. |
+| Quantize a stroke: put its start and its end on the grid | In a piece read by BPM: Mod+U with the stroke selected; a right-click on the stroke, Quantize; Find | `update_strokes` | The agent sets startSec and durationSec itself, to steps of snapSec in get_state, in a piece read by either way. |
 | Leave a stroke to chance: it sounds on some passes of the loop and sits the others out | Toolbar, Sounds | `update_strokes`, `add_strokes` | Which passes is drawn from the seed. A stroke sitting the pass out is drawn faint; list_strokes says the same in soundsThisPass, and which of the first passes it sounds on. |
 | Draw, move and clear level automation | Automate tool; with a stroke picked, Clear auto in the row over the field; a pen draws it as it paints, by how hard it presses | `update_strokes`, `add_strokes` |  |
 | Duplicate | Toolbar; Mod+D | `duplicate_strokes` |  |

@@ -7,7 +7,7 @@ import { tapeLabel, tapeReach } from '@/audio/tape'
 import HeaderPanel from './header-panel'
 import OpenWindowCell, { type OpenWindowTools } from './open-window'
 import { keyLine } from './info-keys'
-import { DEFAULT_BPM, FIELD_BARS, MAX_BPM, MIN_BPM, barPlaceLabel, beatSecAt, bpmLabel, loopLengthAt, type TimeSignature } from '@/audio/tempo'
+import { DEFAULT_BPM, FIELD_BARS, MAX_BPM, MIN_BPM, barBeatsOf, barPlaceLabel, beatSecAt, bpmLabel, loopLengthAt, type TimeSignature } from '@/audio/tempo'
 import { formatShortcutKeys, isMacPlatform, shortcutKeys, shortcutLabel } from './keymap'
 import { ChevronDown } from './picker'
 import type { PlayheadStore } from './playhead-store'
@@ -974,7 +974,9 @@ function PlayheadBars({ playhead, bpm, bars, signature }: { playhead: PlayheadSt
     const move = () => {
       // The playhead is kept to a hundredth of a second, which at most tempos is no whole part of a beat: half
       // of that is added, so a playhead put on a line reads as on it and not as a sixteenth before.
-      const next = barPlaceLabel((playhead.get() + PLAYHEAD_GRAIN_SEC / 2) / beatSec, { beats, unit })
+      // Never past the last sixteenth of the piece: there is no bar after its last.
+      const at = Math.min(playhead.get() + PLAYHEAD_GRAIN_SEC / 2, Math.max(0, bars * barBeatsOf({ beats, unit }) * beatSec - 1e-6))
+      const next = barPlaceLabel(at / beatSec, { beats, unit })
       if (next === shown) return
       shown = next
       if (figures.firstChild) figures.firstChild.nodeValue = next
@@ -982,7 +984,7 @@ function PlayheadBars({ playhead, bpm, bars, signature }: { playhead: PlayheadSt
     }
     move()
     return playhead.subscribe(move)
-  }, [playhead, bpm, beats, unit])
+  }, [playhead, bpm, bars, beats, unit])
   return (
     <span className="al-ticking text-right text-al-control-value" data-figures={widest} data-testid="playhead-bars">
       <span ref={figuresRef} className="text-right" />

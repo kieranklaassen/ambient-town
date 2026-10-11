@@ -168,6 +168,9 @@ describe('landing on a half note grid in three four', () => {
     // From the start, four beats on is no line: the nearest are beat three and beat five, and a tie goes on.
     expect(snapLengthSec(0, 2)).toBe(2.5)
     expect(snapLengthSec(0, 1.8)).toBe(1.5)
+    // From a start off the grid a hair before a line: on to the line after that, not a sliver.
+    expect(snapLengthSec(0.999, 0.1)).toBeCloseTo(0.501, 9)
+    expect(snapLengthSec(1.4583, 0.3)).toBeCloseTo(1.0417, 9)
   })
 
   it('lays an agent’s stroke on those lines too', () => {
@@ -337,16 +340,23 @@ describe('a grid of several bars in a piece that is no whole number of them', ()
     const lane = { left: 0, right: 700, top: 0, bottom: 480, width: 700 }
     expect(dropPlace({ clientX: 650, clientY: 100 }, lane, lane, 2, 20)?.startSec).toBe(8)
     expect(dropPlace({ clientX: 705, clientY: 100 }, lane, lane, 2, 20)?.startSec).toBe(8)
-    // A piece of whole steps is as it was: the end itself is a place on the field, the last step beyond it.
+    // A piece of whole steps too: a sound let go near its end is on its last line, not wholly past the end.
     setFieldBars(8)
-    expect(snapDropSec(15)).toBe(16)
+    expect(snapDropSec(15)).toBe(8)
     const whole = { left: 0, right: 800, top: 0, bottom: 480, width: 800 }
-    expect(dropPlace({ clientX: 760, clientY: 100 }, whole, whole, 2, 20)?.startSec).toBe(16)
+    expect(dropPlace({ clientX: 760, clientY: 100 }, whole, whole, 2, 20)?.startSec).toBe(8)
     expect(dropPlace({ clientX: 805, clientY: 100 }, whole, whole, 2, 20)?.startSec).toBe(8)
+    setFieldGrid(grid('1 bar'))
+    expect(dropPlace({ clientX: 780, clientY: 100 }, whole, whole, 2, 20)?.startSec).toBe(14)
     // With the snap off a drop is where it is let go, a step before the end at the most from beyond it.
     setFieldGrid({ step: '1 bar', triplet: false, snap: false })
     expect(dropPlace({ clientX: 333, clientY: 100 }, whole, whole, 2, 20)?.startSec).toBeCloseTo(6.66, 6)
     expect(dropPlace({ clientX: 805, clientY: 100 }, whole, whole, 2, 20)?.startSec).toBe(14)
+    // And never before the start, where the step is wider than the piece.
+    setFieldBars(4)
+    setFieldGrid({ step: '8 bars', triplet: false, snap: false })
+    const short = { left: 0, right: 400, top: 0, bottom: 480, width: 400 }
+    expect(dropPlace({ clientX: 405, clientY: 100 }, short, short, 2, 20)?.startSec).toBe(0)
   })
 
   it('lays an agent’s stroke inside the piece', () => {
@@ -366,6 +376,32 @@ describe('a grid of several bars in a piece that is no whole number of them', ()
     // A grid finer than a bar is the grid's.
     setFieldGrid(grid('1/8'))
     expect(markerPlaceFor(22.6, true)).toBe(22.5)
+  })
+})
+
+describe('a piece read by time, which is as it was before there was a grid', () => {
+  beforeEach(() => setFieldTime('time', DEFAULT_SIGNATURE))
+  afterEach(() => setFieldTempo(120))
+
+  it('has the end of the piece for a place to drop a sound on the field, and the last beat from beyond it', () => {
+    const lane = { left: 0, right: 640, top: 0, bottom: 480, width: 640 }
+    expect(snapDropSec(31.8)).toBe(32)
+    expect(dropPlace({ clientX: 638, clientY: 100 }, lane, lane, 2, 20)?.startSec).toBe(32)
+    expect(dropPlace({ clientX: 645, clientY: 100 }, lane, lane, 2, 20)?.startSec).toBe(31.5)
+  })
+
+  it('floors and ceils a time as the plain sum does, at a tempo whose beat is no round number', () => {
+    // 90 to the minute: a beat is two thirds of a second, and seven beats come to a hair under 4.6667.
+    setFieldTempo(90)
+    const hair = (140 / 1280) * LOOP_LENGTH_SEC
+    // In floats that is the last bit short of seven beats: the plain sum floors it to six.
+    expect(Math.floor(hair / gridSec())).toBe(6)
+    expect(snapDownSec(hair)).toBe(Math.floor(hair / gridSec()) * gridSec())
+    expect(snapDownSec(hair)).toBe(4)
+    expect(snapUpSec(hair)).toBe(Math.ceil(hair / gridSec()) * gridSec())
+    // Read by BPM a time that near a line is on it.
+    setFieldTime('bpm', DEFAULT_SIGNATURE)
+    expect(snapDownSec(hair)).toBeCloseTo(4.6667, 3)
   })
 })
 

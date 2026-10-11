@@ -242,7 +242,7 @@ describe('Metronome', () => {
     expect(heard(audio).map((tick) => tick.time)).toEqual([0])
   })
 
-  it('puts a tick down once when the transport is eased back with no word of it, as Link eases it', () => {
+  it('sounds a count once when the transport is eased back with no word of it, as Link eases it, and moves the tick with its beat', () => {
     const audio = context()
     audio.currentTime = 0.4
     const playing = transport()
@@ -255,19 +255,51 @@ describe('Metronome', () => {
     playing.contextTimeAt = eased.contextTimeAt
     audio.currentTime += CLICK_TIMER_MS / 1000
     vi.advanceTimersByTime(CLICK_TIMER_MS)
-    expect(heard(audio).map((tick) => tick.time)).toEqual([0.5])
+    // One tick still, where the beat now is: the one put down at 0.5 was taken back.
+    expect(heard(audio).map((tick) => tick.time)).toEqual([0.52])
+    expect(audio.started.length).toBe(2)
+    // No further off than a millisecond it is left where it is, and one that is sounding is never moved.
+    const hair = transport({ startedAt: 0.0205 })
+    playing.position = hair.position
+    playing.contextTimeAt = hair.contextTimeAt
+    audio.currentTime += CLICK_TIMER_MS / 1000
+    vi.advanceTimersByTime(CLICK_TIMER_MS)
+    expect(audio.started.length).toBe(2)
+    audio.currentTime = 0.53
+    const late = transport({ startedAt: 0.05 })
+    playing.position = late.position
+    playing.contextTimeAt = late.contextTimeAt
+    vi.advanceTimersByTime(CLICK_TIMER_MS)
+    expect(heard(audio).map((tick) => tick.time)).toEqual([0.52])
+    metronome.stop()
+  })
+
+  it('asks nothing of the engine for the master while the piece does not play', () => {
+    const audio = context()
+    const stopped = transport({ state: 'stopped' })
+    const asked = vi.fn(() => 0.01)
+    const metronome = new Metronome(audio as unknown as BaseAudioContext, stopped, () => FOUR, () => false, asked)
+    metronome.start()
+    for (let turn = 0; turn < 8; turn += 1) vi.advanceTimersByTime(CLICK_TIMER_MS)
+    expect(asked).not.toHaveBeenCalled()
+    expect(audio.started).toEqual([])
+    stopped.state = 'playing'
+    vi.advanceTimersByTime(CLICK_TIMER_MS)
+    expect(asked).toHaveBeenCalled()
+    expect(heard(audio).map((tick) => tick.time)).toEqual([0.01])
     metronome.stop()
   })
 
   it('does not lose the tick a transport is eased past', () => {
     const audio = context()
-    audio.currentTime = 0.1
+    // The count at 0.5 is the last thing inside the stretch looked at from here, which ends at 0.5.
+    audio.currentTime = 0.2
     const playing = transport()
     const metronome = click(audio, playing)
     metronome.start()
-    // The count at 0.5 is beyond what was looked at: nothing yet.
+    // The stretch ahead ends at the count, which is left to the next look: nothing yet.
     expect(heard(audio)).toEqual([])
-    // Thirty milliseconds on, with no word of it: that count is now at 0.47.
+    // Thirty milliseconds on, with no word of it: that count is now at 0.47, inside what was looked at already.
     const eased = transport({ startedAt: -0.03 })
     playing.position = eased.position
     playing.contextTimeAt = eased.contextTimeAt

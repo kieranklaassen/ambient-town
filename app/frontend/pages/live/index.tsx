@@ -3483,7 +3483,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     else void playSample(library.get(sampleId) ?? { id: sampleId, name, url })
   }
 
-  /** Quantize, as Live's Mod+U: the selected stroke onto the grid as it stands, or onto the beat in a piece read by time. */
+  /** Quantize, as Live's Mod+U: the selected stroke onto the grid as it stands, in a piece read by tempo. */
   function quantizeStroke(stroke: SampleRegion) {
     // The step of the grid whether or not the snap is on: this is asked for by name.
     const next = quantizeClip(stroke, SNAP_SEC, LOOP_LENGTH_SEC)
@@ -4303,7 +4303,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         if (selected) changeClip(reverseClip(selected))
         return
       case 'stroke.quantize':
-        quantizeSelected()
+        // Onto the grid, which only a piece read by tempo has: Find's row for it is switched off otherwise.
+        if (byTempo) quantizeSelected()
         return
       case 'stroke.vary':
         void varyAgain()
@@ -7445,7 +7446,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             onAgain={() => void varyAgain()}
             onReverse={() => changeClip(reverseClip(menuStroke))}
             onQuantize={() => quantizeStroke(menuStroke)}
-            quantizeHeld={quantizeClip(menuStroke, SNAP_SEC, LOOP_LENGTH_SEC) === menuStroke ? (byTempo ? 'This stroke is on the grid already.' : 'This stroke is on the beat already.') : undefined}
+            quantizeHeld={byTempo && quantizeClip(menuStroke, SNAP_SEC, LOOP_LENGTH_SEC) === menuStroke ? 'This stroke is on the grid already.' : undefined}
             byTempo={byTempo}
             onMute={() => changeClip({ ...menuStroke, muted: !menuStroke.muted })}
             onDelete={() => removeClip(menuStroke.id)}

@@ -235,12 +235,17 @@ export function snapSec(sec: number, stepSec: number = gridSec()): number {
   return sec - before < after - sec ? before : after
 }
 
+/** How near a line a time counts as on it, in steps: a hair in a piece read by tempo, where a grid may be thirds; nothing read by time. */
+function lineHairOf(): number {
+  return TIME_BASE === 'bpm' ? 1e-9 : 0
+}
+
 /** The line of the snap grid at or before `sec`; `stepSec` of 0 leaves the time free. */
 export function snapDownSec(sec: number, stepSec: number = gridSec()): number {
   if (stepSec <= 0) return sec
   const barSec = gridBarSec(stepSec)
-  // A time a hair under a line is on it: a third of a beat is not a float.
-  if (barSec === 0) return Math.floor(sec / stepSec + 1e-9) * stepSec
+  // A time a hair under a line is on it: a third of a beat is not a float. Read by time the sum is the one it was.
+  if (barSec === 0) return Math.floor(sec / stepSec + lineHairOf()) * stepSec
   return linesAround(sec, stepSec, barSec).before
 }
 
@@ -248,7 +253,7 @@ export function snapDownSec(sec: number, stepSec: number = gridSec()): number {
 export function snapUpSec(sec: number, stepSec: number = gridSec()): number {
   if (stepSec <= 0) return sec
   const barSec = gridBarSec(stepSec)
-  if (barSec === 0) return Math.ceil(sec / stepSec - 1e-9) * stepSec
+  if (barSec === 0) return Math.ceil(sec / stepSec - lineHairOf()) * stepSec
   const { before, after } = linesAround(sec, stepSec, barSec)
   return sec - before < 1e-9 ? before : after
 }
@@ -284,13 +289,14 @@ export function snapInsideSec(sec: number, stepSec: number = gridSec(), loopLeng
 }
 
 /**
- * Where a thing dropped starts. In a piece of whole steps it is the nearest
- * line as it always was, the end of the piece being one (a caller that has
- * no room there says so, or pulls it back). Where the last line stands nearer
- * the end than a step, or past it, it is the nearest line inside the piece.
+ * Where a thing dropped starts. In a piece read by time it is the nearest
+ * beat as it always was, the end of the piece being one (a caller that has
+ * no room there says so, or pulls it back). On a grid it is the nearest line
+ * inside the piece: a sound let go near the end of a wide grid would lie
+ * wholly past it otherwise.
  */
 export function snapDropSec(sec: number, stepSec: number = gridSec(), loopLengthSec: number = LOOP_LENGTH_SEC): number {
-  if (stepSec <= 0 || gridFitsPiece(stepSec, loopLengthSec)) return snapSec(sec, stepSec)
+  if (stepSec <= 0 || TIME_BASE !== 'bpm') return snapSec(sec, stepSec)
   return snapInsideSec(sec, stepSec, loopLengthSec)
 }
 
@@ -303,6 +309,9 @@ export function snapEndSec(sec: number, stepSec: number = gridSec(), loopLengthS
   return sec - before < after - sec ? before : after
 }
 
+/** The shortest a thing laid on a grid is: the shortest stroke there is (`MIN_CLIP_SEC`). */
+const SHORTEST_ON_GRID_SEC = 0.05
+
 /**
  * How long a thing put at `startSec` for `durationSec` is on the grid: whole
  * steps, one at least. Where the grid starts over at each bar a length is no
@@ -312,7 +321,9 @@ export function snapEndSec(sec: number, stepSec: number = gridSec(), loopLengthS
 export function snapLengthSec(startSec: number, durationSec: number, stepSec: number = gridSec()): number {
   if (stepSec <= 0) return durationSec
   if (gridBarSec(stepSec) === 0) return Math.max(stepSec, snapSec(durationSec, stepSec))
-  return Math.max(stepAfterSec(startSec, stepSec), snapSec(startSec + durationSec, stepSec) - startSec)
+  // A start that is off the grid a hair before a line would make a sliver of it: the next line beyond that.
+  const next = snapUpSec(startSec + SHORTEST_ON_GRID_SEC, stepSec)
+  return Math.max(next, snapSec(startSec + durationSec, stepSec)) - startSec
 }
 
 /**

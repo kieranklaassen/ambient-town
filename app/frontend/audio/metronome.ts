@@ -19,7 +19,8 @@
 // A tick is known by the pass and the count it is of, and is put down once:
 // each look is from now on, not from where the last one ended, so a transport
 // eased a few milliseconds along with no word of it (Link, keeping in step)
-// neither drops the tick it was eased past nor plays one twice.
+// neither drops the tick it was eased past nor plays one twice. A tick put
+// down and not yet sounding is moved with its beat at the next look.
 //
 // Boundary rule (plan KTD-8 / R16): this module imports nothing from Inertia,
 // pages, or server-derived state.
@@ -37,6 +38,8 @@ export const CLICK_HZ = 1100
 export const CLICK_BAR_HZ = 1650
 export const CLICK_GAIN = 0.2
 export const CLICK_BAR_GAIN = 0.32
+/** How far a beat has to have moved under a tick put down for the tick to be put down again: a millisecond is not heard. */
+const CLICK_MOVED_SEC = 0.001
 
 /** What the click reads of the transport: `Transport` of the engine is one. */
 export interface ClickTransport {
@@ -182,13 +185,20 @@ export class Metronome {
   private look(): void {
     if (this.timer === null) return
     const now = this.context.currentTime
-    // A beat reached on the clock at `t` is heard once the mix is through the master.
-    const late = Math.max(0, this.latency())
+    // Nothing ticks while the piece does not play, and nothing is asked of the engine for it.
+    const late = this.transport.state === 'playing' ? Math.max(0, this.latency()) : 0
     const ahead = this.hidden() ? CLICK_AHEAD_HIDDEN_SEC : CLICK_AHEAD_SEC
+    // A beat reached on the clock at `t` is heard once the mix is through the master.
     for (const due of clicksDue(this.transport, now - late, now - late + ahead, this.grid())) {
       const key = `${due.iteration}:${due.step}`
-      if (this.put.has(key)) continue
-      this.tick({ ...due, time: due.time + late }, key)
+      const time = due.time + late
+      const was = this.put.get(key)
+      if (was !== undefined) {
+        // Put down already. Eased since with no word of it, one not yet sounding goes with its beat.
+        if (was <= now || Math.abs(was - time) < CLICK_MOVED_SEC) continue
+        this.takeBack(key)
+      }
+      this.tick({ ...due, time }, key)
     }
     // Those long over are forgotten: the pass comes round to the same count under another number.
     for (const [key, time] of this.put) if (time < now - 1) this.put.delete(key)
@@ -217,11 +227,11 @@ export class Metronome {
     source.stop(time + CLICK_SEC + 0.005)
   }
 
-  /** Takes back the ticks not yet heard; one that is sounding is let finish, which is a few hundredths of a second. */
-  private takeBack(): void {
+  /** Takes back the ticks not yet heard, or the one of `key`; one that is sounding is let finish, which is a few hundredths of a second. */
+  private takeBack(key?: string): void {
     const now = this.context.currentTime
     for (const tick of this.ticks) {
-      if (tick.time <= now) continue
+      if (tick.time <= now || (key !== undefined && tick.key !== key)) continue
       this.ticks.delete(tick)
       this.put.delete(tick.key)
       tick.source.onended = null

@@ -802,8 +802,12 @@ describe('The playhead readout of a piece read by BPM', () => {
     expect(place.textContent).toBe(barPlaceLabel(4.5, { beats: 4, unit: 4 }))
     playhead.set(2.5)
     expect(place.textContent).toBe('2.2.1')
-    // The last sixteenth of the piece.
+    // The last sixteenth of the piece, to its very end: there is no bar after the last.
     playhead.set(31.9)
+    expect(place.textContent).toBe('16.4.4')
+    playhead.set(31.996)
+    expect(place.textContent).toBe('16.4.4')
+    playhead.set(32)
     expect(place.textContent).toBe('16.4.4')
     expect(infoOf('playhead-readout')).toMatchObject({ title: 'Playhead', text: expect.stringContaining('as bar, beat and sixteenth') })
     expect(infoOf('playhead-readout')?.text).not.toMatch(/\bseconds\b/)

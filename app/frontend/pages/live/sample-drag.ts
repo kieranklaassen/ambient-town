@@ -1,6 +1,7 @@
 import { factorySoundFromUrl, isFactoryUrl, soundPacksArrived } from '@/audio/factory-sounds'
 import { isMadeUrl, madeSampleIdFromUrl } from '@/audio/made-sounds'
 import { isTakeUrl, takeSampleIdFromUrl } from '@/audio/takes'
+import { TIME_BASE } from '@/audio/tempo'
 
 import { paintRow } from './paint-tools'
 import { MIN_CLIP_SEC, applySourceDuration, openRow, rowLimit } from './timeline-clips'
@@ -12,6 +13,7 @@ import {
   gridSec,
   lastLineSec,
   snapDropSec,
+  snapSec,
   type SampleRegion,
 } from './timeline-model'
 
@@ -187,8 +189,9 @@ export function dropPlace(
   const x = Math.min(right, Math.max(left, point.clientX))
   const y = Math.min(bottom, Math.max(top, point.clientY))
   const startSec = snapDropSec(((x - lane.left) / lane.width) * LOOP_LENGTH_SEC)
-  // Past the end there is no room for a stroke: one let go beyond it lands on the last line before it, a step before it with the snap off.
-  const last = gridSec() > 0 ? lastLineSec() : LOOP_LENGTH_SEC - SNAP_SEC
+  // Past the end there is no room for a stroke: one let go beyond it lands on the last step before it, which
+  // on a grid is its last line inside the piece.
+  const last = TIME_BASE === 'bpm' && gridSec() > 0 ? lastLineSec() : Math.max(0, snapSec(LOOP_LENGTH_SEC - SNAP_SEC))
   return {
     startSec: point.clientX > right ? Math.min(startSec, last) : startSec,
     row: paintRow(y - lane.top, rows, rowPx),

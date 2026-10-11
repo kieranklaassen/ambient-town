@@ -5383,5 +5383,9 @@ describe('how the piece is read, and its time signature', () => {
     arrangement.setSignature({ beats: 2, unit: 4 })
     expect(arrangement.bars).toBe(32)
     expect(LOOP_LENGTH_SEC).toBe(16)
+    // The stroke is whole through all of it, the part past the end too: back at the tempo it was laid at it is as it was.
+    expect(spans(arrangement)).toEqual([[15, 2]])
+    arrangement.setTempo(120)
+    expect(spans(arrangement)).toEqual([[30, 2]])
   })
 })
