@@ -923,11 +923,32 @@ describe('set_recording', () => {
     host.page.input = { ...host.page.input, enabled: true }
     expect(await call(host, 'set_recording', { recording: true })).toEqual({
       recording: true,
+      records: 'the live input',
       transport: 'playing',
       playheadSec: 0,
       takes: [{ soundId: TAKE, name: 'Take 1', durationSec: 32, onField: false }],
     })
     expect(host.log).toEqual(['record'])
+  })
+
+  it('says a take is of what the voice plays while a voice plays the Keys and is not kept too', async () => {
+    const host = createTestHost({ engine })
+    host.page.input = { ...host.page.input, enabled: true }
+    await call(host, 'set_sing', { on: true })
+    expect((await call(host, 'set_recording', { recording: true })).records).toBe('what the voice plays on the Keys')
+    // The voice asked for too, the notes off, hits, or Sing off: the live input, as ever.
+    await call(host, 'set_sing', { keepVoice: true })
+    expect((await call(host, 'set_recording', { recording: true })).records).toBe('the live input')
+    await call(host, 'set_sing', { keepVoice: false, playNotes: false })
+    expect((await call(host, 'set_recording', { recording: true })).records).toBe('the live input')
+    await call(host, 'set_sing', { playNotes: true, mode: 'hits' })
+    expect((await call(host, 'set_recording', { recording: true })).records).toBe('the live input')
+    await call(host, 'set_sing', { mode: 'voice', on: false })
+    expect((await call(host, 'set_recording', { recording: true })).records).toBe('the live input')
+    // Sung into a second device beside a first: the first is recorded, without it.
+    await call(host, 'set_sing', { on: true })
+    host.page.input = { ...host.page.input, second: { ...host.page.input.second, on: true, enabled: true } }
+    expect((await call(host, 'set_recording', { recording: true })).records).toBe('the live input')
   })
 
   it('stops recording and leaves the loop playing', async () => {
@@ -1510,6 +1531,37 @@ describe('set_sing and keep_sung', () => {
     expect(result.learning).toBeUndefined()
     expect(result.picking).toBeUndefined()
     expect(host.log).toEqual([])
+  })
+
+  it('says whether the voice plays the Keys, and what Keep and Record take of the microphone while it does', async () => {
+    const host = createTestHost({ engine })
+    // Off: nothing plays the Keys, and how the microphone would stand is said all the same.
+    expect(await call(host, 'set_sing')).toMatchObject({ on: false, playsKeys: false, microphone: expect.stringContaining('in no take') })
+    // The switch Voice in the Play block of the Keys is: Sing on, hearing a voice, its notes playing.
+    const playing = await call(host, 'set_sing', { on: true, mode: 'voice', playNotes: true })
+    expect(playing).toMatchObject({ on: true, playsKeys: true, keepVoice: false })
+    expect(playing.microphone).toBe(
+      'in no take while the voice plays the Keys: keep_played keeps the notes the instrument played, and set_recording records them',
+    )
+    expect(await call(host, 'set_sing', { keepVoice: true })).toMatchObject({
+      playsKeys: true,
+      microphone: 'kept and recorded as ever, beside the notes',
+    })
+    // Sung into a second device beside a first: that one is out of the channel, and the first is taken without it.
+    host.page.input = { ...host.page.input, second: { ...host.page.input.second, on: true, enabled: true } }
+    expect((await call(host, 'set_sing', { keepVoice: false })).microphone).toContain('the first input is kept and recorded without it')
+    // As a voice over it is out of the channel whether the voice is asked for or not.
+    host.page.input = { ...host.page.input, second: { ...host.page.input.second, voiceOver: true } }
+    expect((await call(host, 'set_sing', { keepVoice: true })).microphone).toContain('the first input is kept and recorded without it')
+    host.page.input = { ...host.page.input, second: { ...host.page.input.second, enabled: false, voiceOver: false } }
+    // No notes, or hits: the voice does not play the Keys, and nothing is said of a microphone that is kept as ever.
+    const knobs = await call(host, 'set_sing', { keepVoice: false, playNotes: false })
+    expect(knobs).toMatchObject({ on: true, playsKeys: false })
+    expect(knobs.microphone).toBeUndefined()
+    const hits = await call(host, 'set_sing', { playNotes: true, mode: 'hits' })
+    expect(hits).toMatchObject({ on: true, playsKeys: false })
+    expect(hits.microphone).toBeUndefined()
+    expect(await call(host, 'set_sing', { mode: 'voice', on: false })).toMatchObject({ on: false, playsKeys: false })
   })
 
   it('sets how much is quantized: what a note is pulled to and how far, and the step it waits for', async () => {

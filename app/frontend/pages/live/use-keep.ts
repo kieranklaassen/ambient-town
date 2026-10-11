@@ -36,7 +36,7 @@ export const KEEP_SOURCE_LABELS: Record<KeepSource, string> = {
 
 /** What each channel is, for the picker's hint. */
 export const KEEP_SOURCE_HINTS: Record<KeepSource, string> = {
-  played: 'Everything you play by hand: the keys, a MIDI keyboard and the chords, and the live input while it is on. Each shows on the field as it is played and lands where it shows, as a sound of its own.',
+  played: 'Everything you play by hand: the keys, a MIDI keyboard and the chords, and the live input while it is on. Each shows on the field as it is played and lands where it shows, as a sound of its own. A voice that plays the Keys is kept as the notes it played, and not as the microphone beside them, unless Sing is told to keep the voice too.',
   keys: 'What the keys, a MIDI keyboard and the chords play, after the instrument\'s effects. It shows on the field as it is played, notes and sound, and lands where it shows.',
   input: 'The live input, as takes are recorded. It shows on the field as it is played, and lands where it shows.',
   strokes: 'All painted sound, with every stroke\'s effects and room: the last pass becomes one new brush under Takes.',

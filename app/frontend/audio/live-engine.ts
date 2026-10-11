@@ -442,6 +442,10 @@ interface SecondInput {
   toLimiter: GainNode
   /** Where `toLimiter` goes in now: the master's limiter as it stands, or with none the master's way out. */
   limiterIn: AudioNode | null
+  /** It is a voice over: it goes the way past the channel. */
+  voiceOver: boolean
+  /** Whether its way to the channel was last set open. */
+  inChannel: boolean
   meter: InputMeter | null
 }
 
@@ -493,6 +497,9 @@ export type KeepSource = 'played' | 'keys' | 'input' | 'strokes' | 'mix'
 export const KEEP_SOURCES: readonly KeepSource[] = ['played', 'keys', 'input', 'strokes', 'mix']
 /** One channel a keep buffer listens to. */
 export type KeepChannel = Exclude<KeepSource, 'played'>
+
+/** What a take is recorded from: the live input, or what a voice at the input plays on the Keys. */
+export type TakeSource = 'input' | 'keys'
 
 /** What the page hands the keep buffer; the engine supplies the rest of `KeepBufferOptions`. */
 export type KeepHandlers = Pick<KeepBufferOptions, 'onGhost'> & {
@@ -650,8 +657,12 @@ export class LiveEngine {
   // The second capture: the live input, while Keep listens to everything that is played.
   private keepInputRecorder: TakeRecorder | null = null
   private keepInputBufferValue: KeepBuffer | null = null
-  // A take is being recorded: the buffer that listens to the input hears nothing.
-  private keepInputHeld = false
+  // A take is being recorded: the buffer that listens to what it is recorded from hears nothing.
+  private taking = false
+  // The voice at the live input only plays the Keys (Sing): its microphone is in no take.
+  private voiceOnlyValue = false
+  // What the take recorder was last pointed at: a recording under way goes over when it changes.
+  private takenFrom: TakeSource = 'input'
   // Listens to the input for what is sung into it: a capture of its own, in small chunks.
   private singRecorderValue: TakeRecorder | null = null
   // The record modes' own voices, made on first use: none of them is in the arrangement.
@@ -981,6 +992,7 @@ export class LiveEngine {
     this.settleStandIns()
     // A track that was rebuilt has a strip the keep buffer is not listening to yet.
     this.tapKeep()
+    this.tapTake()
     this.tapModeEars()
     // An instrument that was not there a moment ago (picked, undone back to) has not heard of the brush.
     const instrument = this.synth.device
@@ -2153,13 +2165,14 @@ export class LiveEngine {
     const trim = this.context.createGain()
     trim.gain.value = secondInputGain(gain)
     format.output.connect(trim)
+    const inChannel = this.secondInChannel(voiceOver)
     const toChannel = this.context.createGain()
-    toChannel.gain.value = voiceOver ? 0 : 1
+    toChannel.gain.value = inChannel ? 1 : 0
     const toLimiter = this.context.createGain()
     toLimiter.gain.value = voiceOver ? 1 : 0
     trim.connect(toChannel)
     trim.connect(toLimiter)
-    this.second = { stream, format, trim, toChannel, toLimiter, limiterIn: null, meter: null }
+    this.second = { stream, format, trim, toChannel, toLimiter, limiterIn: null, voiceOver, inChannel, meter: null }
     this.joinInput(toChannel)
     this.placeVoiceOver()
     this.tapInput()
@@ -2197,9 +2210,28 @@ export class LiveEngine {
   setSecondInputVoiceOver(voiceOver: boolean): void {
     const second = this.second
     if (!second) return
-    const now = this.context.currentTime
-    second.toChannel.gain.setTargetAtTime(voiceOver ? 0 : 1, now, INPUT_MODE_RAMP_SEC)
-    second.toLimiter.gain.setTargetAtTime(voiceOver ? 1 : 0, now, INPUT_MODE_RAMP_SEC)
+    second.voiceOver = voiceOver
+    second.toLimiter.gain.setTargetAtTime(voiceOver ? 1 : 0, this.context.currentTime, INPUT_MODE_RAMP_SEC)
+    this.sendSecond(true)
+  }
+
+  /**
+   * Whether the second device goes to where it meets the first: not as a
+   * voice over, and not while it is a voice that only plays the Keys beside a
+   * first device, whose takes are then without it.
+   */
+  private secondInChannel(voiceOver: boolean): boolean {
+    return !voiceOver && !(this.voiceOnlyValue && this.inputFormat !== null)
+  }
+
+  /** Opens or shuts the second device's way to the channel as things now stand; `again` says it whether it changed or not. */
+  private sendSecond(again = false): void {
+    const second = this.second
+    if (!second) return
+    const inChannel = this.secondInChannel(second.voiceOver)
+    if (!again && inChannel === second.inChannel) return
+    second.inChannel = inChannel
+    second.toChannel.gain.setTargetAtTime(inChannel ? 1 : 0, this.context.currentTime, INPUT_MODE_RAMP_SEC)
   }
 
   /**
@@ -2630,17 +2662,57 @@ export class LiveEngine {
   }
 
   /**
-   * While a take is being recorded the input is not offered to Keep as well:
-   * the take keeps it. The input's buffer lets go of what it held and hears
-   * nothing until this is taken back.
+   * While a take is being recorded, what it is recorded from is not offered
+   * to Keep as well: the take keeps it. That is the input, whose buffer lets
+   * go of what it held and hears nothing until this is taken back; or, while
+   * a take is of the Keys (`takeSource`), the buffer that holds the keys.
    */
   holdKeepInput(on: boolean): void {
-    this.keepInputHeld = on
+    this.taking = on
     this.holdKeep()
   }
 
   private holdKeep(): void {
-    this.keepInputBufferValue?.hold(this.keepInputHeld)
+    const keys = this.takeSource === 'keys'
+    // A voice that only plays the Keys is not held beside them. Pointed at the input alone, Keep was asked for it.
+    this.keepInputBufferValue?.hold((this.taking && !keys) || (this.inputIsVoice && this.keepSourceValue === 'played'))
+    this.keepBufferValue?.hold(this.taking && keys && this.keepChannel === 'keys')
+  }
+
+  /**
+   * The voice at the live input plays the Keys and is not itself to be kept
+   * (Sing, with its notes on and the voice not asked for): for as long as
+   * this holds, its microphone is in no take.
+   *
+   * With one device the voice is the whole input: Keep does not hold the
+   * input beside the keys, and a take is recorded from what the voice plays
+   * (`takeSource`). With a second device the voice is on that one
+   * (`tapSing`), which is taken out of the channel: the first is heard, kept
+   * and recorded as ever, without it.
+   */
+  setVoiceOnly(on: boolean): void {
+    if (on === this.voiceOnlyValue) return
+    this.voiceOnlyValue = on
+    this.tapInput()
+  }
+
+  get voiceOnly(): boolean {
+    return this.voiceOnlyValue
+  }
+
+  /** The live input is nothing but a voice that only plays the Keys: a second device beside a first is that voice, and the first is not. */
+  private get inputIsVoice(): boolean {
+    return this.voiceOnlyValue && !(this.second !== null && this.inputFormat !== null)
+  }
+
+  /**
+   * What a take is recorded from now: the live input, or the Keys after
+   * their effects and level while the input is nothing but a voice that
+   * plays them. Sound made in the graph is heard as it is captured, so such
+   * a take is not placed by the input's round trip.
+   */
+  get takeSource(): TakeSource {
+    return this.inputIsVoice ? 'keys' : 'input'
   }
 
   /** Points the input's own keep capture at the input, as takes hear it, or at nothing. */
@@ -2865,16 +2937,34 @@ export class LiveEngine {
     }
   }
 
-  /** Points the take recorder at the live input: after its effects and level, or straight off the input format. */
+  /** Points whatever listens to the live input at it, as its devices and what is made of them now stand. */
   private tapInput(): void {
     // The input's keep buffer hears it the way takes do.
     this.tapKeepInput()
     this.tapSing()
     this.tapModeEars()
+    this.sendSecond()
+    this.tapTake()
+    this.holdKeep()
+  }
+
+  /**
+   * Points the take recorder at what takes are recorded from: the live input,
+   * after its effects and level or straight off the input format, or the
+   * Keys. A recording under way goes over with it: the layer in hand ends
+   * here, and the next is placed by the other's own delay.
+   */
+  private tapTake(): void {
+    const from = this.takeSource
+    if (from !== this.takenFrom) {
+      this.takenFrom = from
+      this.loopRecorderValue?.retake()
+    }
     const recorder = this.takeRecorder
     if (!recorder) return
     const dry = this.inputDry
-    if (!dry) recorder.disconnect()
+    if (from === 'keys') recorder.connect(this.synth.strip.fader)
+    else if (!dry) recorder.disconnect()
     else recorder.connect(this.recordWetValue ? this.input.strip.fader : dry)
   }
 

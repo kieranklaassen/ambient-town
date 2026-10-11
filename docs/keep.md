@@ -95,6 +95,11 @@ and the last pass of the loop is there to keep.
   was heard against the loop and not where it reached the app.
 - **With or without effects.** As takes are: `With effects` or `Dry` under
   A take keeps, on the Input tab.
+- **A voice that plays the Keys** (Sing, hearing a Voice with its notes on:
+  Voice in the Play block of the Keys) is not held beside the notes it
+  played while Keep is set to Played: the notes are what was played, and the
+  microphone is how. Keep my voice too, in Sing, holds it again, and so does
+  setting Keep to Input (`docs/sing.md`).
 - **While a take is being recorded** the input is not held here as well: the
   take has it, and the same playing is not offered twice. What Keep held of
   the input is let go once a take is really being recorded (a press that is
