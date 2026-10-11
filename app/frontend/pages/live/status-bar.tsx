@@ -65,7 +65,7 @@ export default function StatusBar({
       data-fill-block-end=""
       {...infoProps(
         'Status bar',
-        'At the left, the info view and Find. Then a line on what the tool in hand does, or on what the agent is doing with words Find handed it. At the right: undo and redo, the settings, focus mode, and the Perform and Mix switches.',
+        'At the left, the info view and Find. Then a line on what the tool in hand does, or on what the agent is doing with words Find handed it. At the right: in a piece read by BPM its tempo, time signature and grid; then undo and redo, the settings, focus mode, and the Perform and Mix switches.',
       )}
     >
       <div className="al-bar al-statusbar">

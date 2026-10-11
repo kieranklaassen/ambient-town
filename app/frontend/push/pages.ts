@@ -34,13 +34,16 @@ import {
   BEAT_SEC,
   FIELD_BEATS,
   LOOP_LENGTH_SEC,
-  MAX_BARS,
+  maxBars,
   MAX_BPM,
   MIN_BARS,
   MIN_BPM,
+  SIGNATURE,
   TEMPO_TURN_MS,
+  barPlaceOf,
   barsLabel,
   bpmLabel,
+  unitBeatsOf,
 } from '@/audio/tempo'
 import { VIBES } from '@/audio/vibes'
 import type { ChordTools } from '@/pages/live/chords-panel'
@@ -199,8 +202,10 @@ function clamp(value: number, min: number, max: number): number {
 
 /** A place on the field as bars and beats, both from 1: "3.2". */
 export function placeText(sec: number): string {
-  const beat = Math.max(0, Math.round(sec / BEAT_SEC))
-  return `${Math.floor(beat / BEATS_PER_BAR) + 1}.${(beat % BEATS_PER_BAR) + 1}`
+  // To the nearest count of the piece's signature: a quarter in four four, an eighth in six eight.
+  const unit = unitBeatsOf(SIGNATURE)
+  const place = barPlaceOf(Math.max(0, Math.round(sec / BEAT_SEC / unit)) * unit)
+  return `${place.bar}.${place.beat}`
 }
 
 /** A length on the field in bars where it is whole bars, else in beats. */
@@ -996,7 +1001,7 @@ export class PushPages {
       countParam(
         'piece:bars',
         'Length',
-        { min: MIN_BARS, max: MAX_BARS },
+        { min: MIN_BARS, max: maxBars() },
         () => arrangement.bars,
         (bars) => barsLabel(bars),
         (bars) => this.setLength(page, bars),

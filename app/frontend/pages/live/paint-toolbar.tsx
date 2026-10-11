@@ -143,6 +143,8 @@ interface PaintToolbarProps {
   length?: {
     bars: number;
     bpm: number;
+    /** The piece is read by tempo: the field is Bars, and takes and shows a count of them. */
+    byTempo?: boolean;
     onChange: (bars: number) => void;
     onDuplicate: () => void;
   };
@@ -1208,6 +1210,7 @@ export default function PaintToolbar({
         <LengthField
           bars={length.bars}
           bpm={length.bpm}
+          byTempo={length.byTempo}
           onChange={length.onChange}
           onDuplicate={length.onDuplicate}
         />

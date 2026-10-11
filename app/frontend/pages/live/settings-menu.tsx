@@ -21,6 +21,7 @@ import type { LinkAudioState } from '@/audio/link-sync'
 import { HOST_REBUILD_COMMAND } from './live-input-settings'
 import MacAppLink, { type DesktopApp } from './mac-app-link'
 import SchemeSwitch, { type Scheme } from './scheme-switch'
+import { TimeRows, type PieceTimeControls } from './time-controls'
 import type { AccountKeyKept, KeyPassed, KeySource } from '@/agent/desktop'
 import type { AccountKey } from './use-account-key'
 import type { AccountName } from './use-account-name'
@@ -91,6 +92,8 @@ interface SettingsMenuProps {
   onSchemeChange: (scheme: Scheme) => void
   /** Opens the keyboard shortcut sheet. */
   onShortcuts: () => void
+  /** How the piece is read, by time or by tempo, with its tempo, signature and grid; left out where there is no piece to set it on. */
+  time?: PieceTimeControls
   /** Where the Mac app is downloaded; null or left out in the desktop app, and where the site has none to hand out. */
   desktopApp?: DesktopApp | null
   /** The local bridge an agent outside the app comes in over. */
@@ -134,13 +137,14 @@ const RESTARTS_INFO =
   'Inside another page the app starts again to be drawn larger. What is painted is kept, and the sound starts again with the next press.'
 
 /** The sections of the settings window, in the order its sidebar lists them. */
-export const SETTINGS_SECTIONS = ['look', 'audio', 'link', 'files', 'agent', 'account', 'general'] as const
+export const SETTINGS_SECTIONS = ['look', 'time', 'audio', 'link', 'files', 'agent', 'account', 'general'] as const
 
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]
 
 /** What the sidebar calls each section. */
 export const SECTION_NAME: Record<SettingsSection, string> = {
   look: 'Look',
+  time: 'Time',
   audio: 'Audio',
   link: 'Link',
   files: 'Files',
@@ -152,6 +156,7 @@ export const SECTION_NAME: Record<SettingsSection, string> = {
 /** What the info view says each section holds. */
 const SECTION_INFO: Record<SettingsSection, string> = {
   look: 'The colours the whole page is drawn in and, on a touch screen, how large it is drawn.',
+  time: 'How this piece is read: in seconds, or by BPM in bars and beats on a grid, with its tempo, time signature and grid.',
   audio: 'The device the sound goes out to, the device the live input comes in from, and the buffer the output is asked for.',
   link: 'What is shared with the other programs of an Ableton Link session: play and stop, and the master as audio.',
   files: 'The folder on this computer whose recordings are listed under Local by themselves.',
@@ -166,12 +171,14 @@ const WINDOW_HEIGHT = 360
 
 /** Which of the sections there is something to show in, given what the page handed the window. */
 export function settingsSections(has: {
+  time?: boolean
   audio: boolean
   link: boolean
   files: boolean
   account: boolean
 }): SettingsSection[] {
   return SETTINGS_SECTIONS.filter((section) => {
+    if (section === 'time') return has.time ?? false
     if (section === 'audio') return has.audio
     if (section === 'link') return has.link
     if (section === 'files') return has.files
@@ -824,6 +831,7 @@ export default function SettingsMenu({
   scheme,
   onSchemeChange,
   onShortcuts,
+  time,
   desktopApp = null,
   outsideAgent,
   agentKey,
@@ -845,6 +853,7 @@ export default function SettingsMenu({
   const [picked, setPicked] = useState<SettingsSection>('look')
 
   const sections = settingsSections({
+    time: time !== undefined,
     audio: audio !== undefined,
     link: link !== undefined,
     files: watchedFolder !== undefined,
@@ -979,6 +988,7 @@ export default function SettingsMenu({
         )}
       </>
     ),
+    time: time && <TimeRows time={time} />,
     audio: audio && <AudioRows audio={audio} />,
     link: link && (
       <>

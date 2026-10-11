@@ -187,7 +187,7 @@ seconds does it.
 | **Undo** | Undo, and says what it took back; with Shift, redo |
 | **Delete** | The selected stroke or marker. Held: a pad of the field, a scene button, a device button. With Perform on the pads, held: a scene button deletes its scene, a cue pad takes its cue away; pressed by itself it does nothing there |
 | **Duplicate** | The selected stroke. Held: a pad of the field. With Perform on the pads, held: a scene button copies its scene |
-| **Quantize** | The selected stroke onto the beat; with Shift, onto the bar. A take or a sample that plays once keeps its length: it is not stretched into a loop |
+| **Quantize** | The selected stroke onto the beat, or onto the grid in a piece read by BPM; with Shift, onto the bar. A take or a sample that plays once keeps its length: it is not stretched into a loop |
 | **Automate** | The Automate tool on screen, on and off; with Shift, clears the selected stroke's level curve |
 | **New** | A new piece (asked twice when this one is not saved); with Shift, another start for this piece |
 | **Save** (Push 3) | Saves: in this browser, and over the session's file or saved session where it has one |

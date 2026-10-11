@@ -13,7 +13,7 @@ import { BEATS_META } from '@/audio/arrangement-score'
 import { DEFAULT_CHORDS } from '@/audio/chords'
 import { FACTORY_SAMPLES, variantSampleId } from '@/audio/factory-sounds'
 import { drawStart, hostedStart } from '@/audio/piece-start'
-import { DEFAULT_BARS, DEFAULT_BPM, setFieldBars, setFieldTempo } from '@/audio/tempo'
+import { DEFAULT_BARS, DEFAULT_BPM, DEFAULT_SIGNATURE, setFieldBars, setFieldTempo, setFieldTime } from '@/audio/tempo'
 import { Arrangement } from '@/pages/live/arrangement'
 import { ROOM_ROWS, createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 import { STATION_COMPAT } from './compat'
@@ -51,7 +51,7 @@ interface Fingerprint {
 
 /** The number, and the fingerprint as it was when the number was last raised. */
 const HELD: { compat: number; fingerprint: Fingerprint } = {
-  compat: 3,
+  compat: 4,
   fingerprint: {
     kinds: [
       'hello', 'here', 'claim', 'yield', 'gone', 'beat', 'back', 'snap', 'entry', 'need', 'op', 'no', 'call', 'ack',
@@ -97,6 +97,7 @@ const HELD: { compat: number; fingerprint: Fingerprint } = {
       realign: ['every'],
       reverb: ['damping', 'decay', 'mix', 'predelayMs'],
       start: ['device', 'key', 'plugin', 'seed', 'size', 'space'],
+      time: ['beats', 'by', 'unit'],
       vibe: ['amount', 'id'],
     },
   },
@@ -155,6 +156,8 @@ function fullPiece(): Score {
   arrangement.setMarkers([{ id: 'marker', sec: 2, name: 'Verse' }], 'Marker')
   arrangement.setPerform({ ...emptyPerformSet(), cues: [{ id: 'cue', name: 'Hit', sample: '7' }] }, 'Cues')
   arrangement.setVibe({ id: 'tape', amount: 0.4 })
+  // Read by BPM in three four: both words a piece's time has.
+  arrangement.setSignature({ beats: 3, unit: 4 }, 'bpm')
   // The pass the strokes were painted in, and the one `fading` ages away on: it stays in the piece, marked gone.
   arrangement.age()
   expect(arrangement.age()).toEqual(['fading'])
@@ -214,9 +217,10 @@ function verdict(held: { compat: number; fingerprint: Fingerprint }, now: Finger
   return `STATION_COMPAT was raised to ${compat}. Store it and the new fingerprint (${changed.join(', ')}) in compat.test.ts.`
 }
 
-// The field's tempo and length are the page's, and the piece above set them.
+// The field's tempo, length and time are the page's, and the piece above set them.
 afterEach(() => {
   setFieldTempo(DEFAULT_BPM)
+  setFieldTime('time', DEFAULT_SIGNATURE)
   setFieldBars(DEFAULT_BARS)
 })
 
@@ -235,7 +239,7 @@ describe('the compatibility number', () => {
     expect(now.clip).toEqual(expect.arrayContaining(['chance', 'muted', 'reversed', 'meta', 'sourceId']))
     expect(now.variantMeta).toEqual(['of'])
     expect(Object.keys(now.meta)).toEqual(
-      expect.arrayContaining(['age', 'beats', 'chords', 'depth', 'key', 'length', 'markers', 'perform', 'realign', 'start', 'vibe']),
+      expect.arrayContaining(['age', 'beats', 'chords', 'depth', 'key', 'length', 'markers', 'perform', 'realign', 'start', 'time', 'vibe']),
     )
     expect(now.meta.start).toContain('plugin')
   })

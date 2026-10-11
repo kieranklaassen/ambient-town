@@ -17,12 +17,13 @@ The keys are Ableton Live's wherever Live has a key for something the app does, 
 | ← → | Nudge the selection by the grid; with nothing selected, move the insert marker | Nudge the selected stroke or marker one step of the snap; with none selected, the playhead. Held, it walks on, step by step. In the browser's Effects list, while it has the keys, the two are the list's, as in Live's browser: → opens the picked effect's presets under it, ← folds them away or goes from a preset back to its effect, and a press with nothing to open or fold does nothing. The other three lists have no use for them, so there they still nudge |
 | 0 | Activate or deactivate the selection | Mute or unmute the selected stroke, on the top row or the number pad; with several selected, all of them, going by the one picked last. With no stroke selected it does nothing. In a field that takes figures (Length, the seed, a search) a 0 is typed, and a 0 given to a control in Key Map mode does that and not this |
 | R | Reverse the selected audio clip | Play the selected stroke backwards, or forwards again; with several selected, each of them |
+| Mod+U | Quantize | Put the selected stroke on the grid as it stands, its start and its end, in a piece read by BPM; with several selected, each of them. With no stroke selected, or in a piece read by time, the key is the browser's |
 | Mod+C | Copy | Copy the selected stroke |
 | Mod+X | Cut | Cut the selected stroke: it is copied and comes off the field |
 | Mod+V | Paste at the insert marker | Paste the copied stroke at the playhead, on the rows it came from. Stopped, the playhead goes to the end of what was pasted, so the next paste lands after it |
 | Mod+D | Duplicate | Duplicate the selected stroke. With no stroke selected, the whole loop, as Mod+Shift+D does |
 | Mod+Shift+D | Duplicate Time | Duplicate the loop: the piece is twice as long, with everything painted again in the second half |
-| Shift+click | Add to the selection, or take out of it | With the Select tool: the stroke joins the strokes selected, or leaves them, and nothing is taken hold of. Mute (**0**), Reverse (**R**), Delete and Merge are then about every stroke selected, each as one step of undo; Copy, Cut, Duplicate, the arrow keys and a drag stay about the stroke picked last. A press without Shift is one stroke again, and Shift on the open field leaves the selection as it is. A finger has no Shift: on a touch screen the agent's `select_stroke` with `add` is the way (`docs/stroke-merge.md`) |
+| Shift+click | Add to the selection, or take out of it | With the Select tool: the stroke joins the strokes selected, or leaves them, and nothing is taken hold of. Mute (**0**), Reverse (**R**), Delete and Merge, and Quantize (**Mod+U**) in a piece read by BPM, are then about every stroke selected, each as one step of undo; Copy, Cut, Duplicate, the arrow keys and a drag stay about the stroke picked last. A press without Shift is one stroke again, and Shift on the open field leaves the selection as it is. A finger has no Shift: on a touch screen the agent's `select_stroke` with `add` is the way (`docs/stroke-merge.md`) |
 | Mod+A | Select All | Select every stroke on the field. With text selected on the page, or in a field that takes typing, the key is the browser's |
 | Mod+J | Consolidate | Merge the selected strokes into one: they are rendered to one piece of audio, kept as a take, and one stroke of it stands where they were, sounding as they did. A right-click on one of them has **Merge** too. With no stroke selected the key is the browser's (`docs/stroke-merge.md`) |
 | Delete | Delete | Remove the selected stroke or marker; with several strokes selected, all of them in one step of undo |
@@ -39,6 +40,9 @@ The keys are Ableton Live's wherever Live has a key for something the app does, 
 | Mod+Shift+F (Alt+Shift+F too) | Follow | Follow |
 | + and - | Zoom in and out | Zoom the timeline in and out |
 | W | Fit the whole song in the window | Show the whole loop |
+| Mod+1 and Mod+2 | Narrow and widen the grid | In a piece read by BPM: the grid a step narrower (down to 1/32) or wider (up to 8 bars). In a piece read by time there is no grid, and the keys are the browser's |
+| Mod+3 | Triplet grid | In a piece read by BPM: the grid in triplets, on or off |
+| Mod+4 | Snap to grid | In a piece read by BPM: whether what is painted, dropped, moved or trimmed lands on the grid |
 | Mod+Alt+M | Show and hide the mixer | The mixer along the bottom, as a bare **M** does (see the app's own keys) |
 | Mod+Alt+B | Show and hide the browser | The same: the browser pane at the left of the field, or on a narrow screen the drawer over it |
 | Mod+Alt+L | Show and hide the detail view | Fold the bottom bar down to one row, or open it again |
@@ -142,7 +146,7 @@ On a remote (`docs/stations.md`) a key does what it does anywhere, on the statio
 
 ## Live keys with nothing behind them yet
 
-The app has no multiple selection and no split, so Mod+A and Mod+E do nothing. Cut, copy and paste are about one stroke; the clipboard is the app's own and is forgotten when the page is closed. Mod+R names a marker and nothing else: strokes have no names. With the computer keyboard off, Z and X are free: Live zooms to the selection and back on them, which the app does not do. C (velocity) is free too, and V, Live's other velocity key, is Again here: the computer keys play at one level. The grid has one step, a beat, so Live's keys for a narrower or wider grid (Mod+1 to Mod+5) have nothing to set.
+The app has no split, so Mod+E does nothing. Cut, copy and paste are about one stroke; the clipboard is the app's own and is forgotten when the page is closed. Mod+R names a marker and nothing else: strokes have no names. With the computer keyboard off, Z and X are free: Live zooms to the selection and back on them, which the app does not do. C (velocity) is free too, and V, Live's other velocity key, is Again here: the computer keys play at one level. A piece read by time has one step to land on, a beat, and no grid drawn, so Live's keys for the grid (Mod+1 to Mod+4) are left to the browser there; in a piece read by BPM they are the grid's (`docs/bpm-mode.md`). Mod+5, Live's switch between a fixed and an adaptive grid, has nothing to set: the grid is fixed, and only drawn thinner from far off.
 
 ## What has not been checked
 

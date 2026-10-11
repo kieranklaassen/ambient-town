@@ -42,6 +42,10 @@ export type ShortcutAction =
   | 'view.zoomIn'
   | 'view.zoomOut'
   | 'view.zoomAll'
+  | 'grid.narrow'
+  | 'grid.widen'
+  | 'grid.triplet'
+  | 'grid.snap'
   | 'view.mixer'
   | 'view.settings'
   | 'view.midiMap'
@@ -66,6 +70,7 @@ export type ShortcutAction =
   | 'stroke.delete'
   | 'stroke.mute'
   | 'stroke.reverse'
+  | 'stroke.quantize'
   | 'stroke.vary'
   | 'stroke.duplicate'
   | 'stroke.copy'
@@ -199,6 +204,8 @@ export interface KeyEventDescriptor {
   strokeCopied?: boolean
   /** Text on the page is selected: Copy and Cut are the browser's, about that text. */
   textSelected?: boolean
+  /** The piece is read by tempo, so it has a grid: the grid's keys are about it. Without one those keys stay the browser's. */
+  gridShown?: boolean
 }
 
 export interface ShortcutHelpEntry {
@@ -233,6 +240,10 @@ const ACTION_KEYS: Partial<Record<ShortcutAction, string>> = {
   'loop.toggle': 'Mod+L',
   'loop.duplicate': 'Mod+Shift+D',
   'view.follow': 'Mod+Shift+F',
+  'grid.narrow': 'Mod+1',
+  'grid.widen': 'Mod+2',
+  'grid.triplet': 'Mod+3',
+  'grid.snap': 'Mod+4',
   'view.fullScreen': 'Shift+F',
   'view.perform': 'Shift+P',
   'view.zoomIn': '+',
@@ -262,6 +273,7 @@ const ACTION_KEYS: Partial<Record<ShortcutAction, string>> = {
   'stroke.delete': 'Delete',
   'stroke.mute': '0',
   'stroke.reverse': 'R',
+  'stroke.quantize': 'Mod+U',
   'stroke.vary': 'V',
   'stroke.duplicate': 'Mod+D',
   'stroke.copy': 'Mod+C',
@@ -375,7 +387,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
       {
         keys: 'Shift+click a stroke',
         description:
-          'With Select: add the stroke to the selection, or take it out. Mute, Reverse, Delete and Merge then work on every stroke selected',
+          'With Select: add the stroke to the selection, or take it out. Mute, Reverse, Delete and Merge, and Quantize in a piece read by BPM, then work on every stroke selected',
       },
       { keys: 'Mod+A', description: 'Select every stroke on the field' },
       {
@@ -383,6 +395,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
         description:
           'Merge the selected strokes into one stroke of one new sound, rendered to audio (Live\'s Consolidate); a right-click on one of them has Merge too',
       },
+      { keys: 'Mod+U', description: 'In a piece read by BPM: Quantize, which puts the selected stroke on the grid, its start and its end; with several selected, each of them' },
       { keys: 'Delete', description: 'Remove the selected stroke or marker' },
       {
         keys: '← / →',
@@ -450,6 +463,9 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
       { keys: 'F', description: 'Full screen and focus mode, as Shift+F', own: true, keysOff: true },
       { keys: '+ / -', description: 'Zoom the timeline in or out (Mod+wheel zooms where the pointer is)' },
       { keys: 'W', description: 'Show the whole loop', keysOff: true },
+      { keys: 'Mod+1 / Mod+2', description: 'In a piece read by BPM: make the grid narrower or wider' },
+      { keys: 'Mod+3', description: 'In a piece read by BPM: triplet grid, on or off' },
+      { keys: 'Mod+4', description: 'In a piece read by BPM: snap to grid, on or off' },
       {
         keys: 'M',
         description:
@@ -855,6 +871,21 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
   // Perform is the app's own too: Shift+P whatever the computer keyboard is doing, where a bare P is a note.
   if (bareKey(event) && event.shiftKey && letter === 'p') return 'view.perform'
 
+  // The grid, where Live has it: Mod+1 narrows it, Mod+2 widens it, Mod+3 is triplets and Mod+4 the snap. By
+  // place, so they are the same keys on every layout. A piece read by time has no grid, and the keys stay the browser's.
+  if (mod && !event.altKey && !event.shiftKey && event.gridShown) {
+    switch (event.code) {
+      case 'Digit1':
+        return 'grid.narrow'
+      case 'Digit2':
+        return 'grid.widen'
+      case 'Digit3':
+        return 'grid.triplet'
+      case 'Digit4':
+        return 'grid.snap'
+    }
+  }
+
   // Mod and a letter, each where Live has it.
   if (mod && letter !== null) {
     if (event.altKey) {
@@ -897,6 +928,9 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
       // Consolidate: the selected strokes become one. With none selected the key stays the browser's.
       case 'j':
         return event.strokeSelected ? 'stroke.merge' : null
+      case 'u':
+        // Live's Quantize, onto the grid: with no stroke selected, or in a piece read by time, the key stays the browser's own.
+        return event.strokeSelected && event.gridShown ? 'stroke.quantize' : null
       case 'f':
         return 'browser.focusFilter'
       case 'k':
@@ -1031,6 +1065,13 @@ export function shouldPreventDefault(action: ShortcutAction): boolean {
     case 'chord.nudgeUp':
     // The list it opens has a search field: the letter is not typed into it.
     case 'device.swap':
+    // Mod with a figure is a tab of the browser's: the grid's keys are kept from it.
+    case 'grid.narrow':
+    case 'grid.widen':
+    case 'grid.triplet':
+    case 'grid.snap':
+    // Mod+U is the page's source in some browsers.
+    case 'stroke.quantize':
       return true
     case 'view.zoomIn':
     case 'view.zoomOut':

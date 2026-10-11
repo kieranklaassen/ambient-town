@@ -22,6 +22,7 @@ import { shortcutLabel } from '@/pages/live/keymap'
 import { MAC_APP_INFO, macAppDownload, type DesktopApp } from '@/pages/live/mac-app-link'
 import type { Account } from '@/pages/live/saved-sessions'
 import { SCHEMES, type Scheme } from '@/pages/live/scheme-switch'
+import type { PieceTimeControls } from '@/pages/live/time-controls'
 import type { AgentKeyStatus } from '@/agent/desktop'
 import { accountKeyLine } from '@/pages/live/account-key-field'
 import SettingsMenu, { accountKeptLine, agentKeyLine, outsideAgentStatus } from '@/pages/live/settings-menu'
@@ -112,7 +113,10 @@ function setup({
   kept = true,
   desktopApp,
   watchedFolder,
+  time,
 }: {
+  /** The page has a piece: the panel has the Time section, with how it is read. Left out, a page with none. */
+  time?: PieceTimeControls
   /** The site's owner, signed in: the panel has the invitations' rows. Left out, anyone else. */
   invitations?: Partial<Pick<Invitations, 'rows' | 'busy' | 'note'>>
   /** The site, signed in: the panel has the row for the account's name. Left out, anywhere else. */
@@ -187,6 +191,7 @@ function setup({
               onSchemeChange(next)
             }}
             onShortcuts={onShortcuts}
+            time={time}
             desktopApp={desktopApp}
             outsideAgent={{
               ...NO_BRIDGE,
@@ -602,6 +607,89 @@ describe('SettingsMenu', () => {
       }
       cleanup()
     }
+  })
+})
+
+describe('SettingsMenu, the piece\'s time', () => {
+  /** A piece and what its Time rows call: read by time until a test says otherwise. */
+  function piece(over: Partial<PieceTimeControls> = {}): PieceTimeControls {
+    return {
+      by: 'time',
+      onByChange: vi.fn(),
+      bpm: 120,
+      onTempoChange: vi.fn(),
+      signature: { beats: 4, unit: 4 },
+      onSignatureChange: vi.fn(),
+      grid: { step: '1/4', triplet: false, snap: true },
+      onGridChange: vi.fn(),
+      click: false,
+      onClickChange: vi.fn(),
+      onTap: vi.fn(),
+      ...over,
+    }
+  }
+
+  it('has no Time section where the page has no piece to set it on', () => {
+    const { toggle } = setup()
+    fireEvent.click(toggle)
+    expect(screen.queryByTestId('settings-section-time')).toBeNull()
+    expect(screen.queryByTestId('settings-pane-time')).toBeNull()
+  })
+
+  it('lists Time second in the sidebar, and shows its rows when it is picked', () => {
+    const time = piece()
+    const { toggle } = setup({ time })
+    fireEvent.click(toggle)
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Look', 'Time', 'Agent', 'Account', 'General'])
+    // The window still opens on Look: the Time rows are there and not shown.
+    expect(screen.getByRole('tabpanel').getAttribute('data-testid')).toBe('settings-pane-look')
+    expect(screen.getByTestId('settings-pane-time').hidden).toBe(true)
+
+    const tab = screen.getByTestId('settings-section-time')
+    expect(tab.getAttribute('data-lm-info')).toContain('How this piece is read')
+    fireEvent.click(tab)
+    expect(tab.getAttribute('aria-selected')).toBe('true')
+    expect(tab.getAttribute('data-lm-info')).toContain('It is the section that shows.')
+    const pane = screen.getByRole('tabpanel')
+    expect(pane.getAttribute('data-testid')).toBe('settings-pane-time')
+    expect(within(pane).getByRole('radiogroup', { name: 'How the piece is read' })).toBeTruthy()
+    expect(within(pane).getByTestId('time-base-time').getAttribute('aria-checked')).toBe('true')
+    expect(within(pane).getByTestId('time-note').textContent).toContain('The tempo underneath is 120 bpm')
+    expect(within(pane).queryByTestId('settings-tempo')).toBeNull()
+
+    fireEvent.click(within(pane).getByTestId('time-base-bpm'))
+    expect(time.onByChange).toHaveBeenCalledWith('bpm')
+    // The window stays open while the piece is set.
+    expect(screen.queryByTestId('settings-panel')).not.toBeNull()
+    expect(undescribedControls(screen.getByTestId('settings-panel'))).toEqual([])
+  })
+
+  it('has the tempo, the signature and the grid on rows of the section once the piece is read by BPM', () => {
+    const time = piece({ by: 'bpm', bpm: 96, signature: { beats: 3, unit: 4 }, grid: { step: '1/8', triplet: false, snap: true } })
+    const { toggle } = setup({ time })
+    fireEvent.click(toggle)
+    fireEvent.click(screen.getByTestId('settings-section-time'))
+    const pane = screen.getByRole('tabpanel')
+    expect(within(pane).getByTestId('time-base-bpm').getAttribute('aria-checked')).toBe('true')
+    expect(within(pane).getByTestId<HTMLInputElement>('settings-tempo').value).toBe('96')
+    expect(within(pane).getByTestId<HTMLSelectElement>('settings-signature').value).toBe('3/4')
+    expect(within(pane).getByTestId<HTMLSelectElement>('settings-grid').value).toBe('1/8')
+
+    fireEvent.change(within(pane).getByTestId('settings-signature'), { target: { value: '6/8' } })
+    expect(time.onSignatureChange).toHaveBeenCalledWith({ beats: 6, unit: 8 })
+    fireEvent.click(within(pane).getByTestId('settings-grid-snap'))
+    expect(time.onGridChange).toHaveBeenCalledWith({ step: '1/8', triplet: false, snap: false })
+    expect(undescribedControls(screen.getByTestId('settings-panel'))).toEqual([])
+  })
+
+  it('walks the rows of the section with Tab, from its row in the sidebar', () => {
+    const { toggle } = setup({ time: piece({ by: 'bpm' }) })
+    fireEvent.click(toggle)
+    const tab = screen.getByTestId('settings-section-time')
+    fireEvent.click(tab)
+    tab.focus()
+    fireEvent.keyDown(tab, { key: 'Tab' })
+    expect(document.activeElement).toBe(screen.getByTestId('time-base-time'))
   })
 })
 
