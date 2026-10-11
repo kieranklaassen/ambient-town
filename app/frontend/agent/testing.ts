@@ -454,6 +454,8 @@ export interface TestHostOptions {
   accountServer?: boolean
   /** Takes already recorded and kept. */
   takes?: (SampleItem & { durationSec: number })[]
+  /** False for a browser with no WebGL: the studio look is picked there and the plates are drawn flat. */
+  studioDrawn?: boolean
   server?: boolean
   /** Where session files are written and read: the disk and its dialogs, as the test has them. */
   files?: SessionFiles
@@ -611,6 +613,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   // A chain is being loaded: the page loads one at a time (use-factory.ts).
   let chainBusy = false
   const library = options.library ?? []
+  const studioDrawn = options.studioDrawn ?? true
   const takes = options.takes ?? []
   const walkInbox = new WalkInbox()
   // The chord a click on the panel chose for edits, as `useChords` keeps it.
@@ -669,6 +672,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     audio: { started: engine !== null, status: engine ? 'live' : 'starting', error: null },
     scheme: 'graphite',
     plateLook: 'studio',
+    plateLookDrawn: studioDrawn ? 'studio' : 'flat',
     previewMode: true,
     previewVolumeDb: DEFAULT_PREVIEW_VOLUME_DB,
     computerKeys: true,
@@ -1609,6 +1613,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     setPlateLook: (look) => {
       page.plateLook = look
+      // A test's browser draws Studio unless the test says it cannot (`studioDrawn`).
+      page.plateLookDrawn = look === 'studio' && !studioDrawn ? 'flat' : look
     },
     setPreviewMode: (on) => {
       page.previewMode = on
