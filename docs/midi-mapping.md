@@ -22,7 +22,10 @@ asks the browser once. From then on:
   lasts until the last one comes up. A keyboard that is pulled with keys
   down ends those notes at once (`NoteRouter.cut`): nobody can lift them,
   so no pedal keeps them.
-  A pedal mapped to a control (below) is that control instead.
+  A pedal mapped to a control (below) is that control instead: given to
+  Freeze it holds the moment while it is down, given to any other button it
+  presses it (`docs/markers-and-mapping.md`). The middle and the left pedal
+  (controllers 66 and 67) are Keep until they are mapped.
 - **It comes back by itself.** That MIDI was connected, and the input by
   name, are kept in `localStorage` (`ambient-live:midi`). On the next visit
   the block connects once audio runs, provided the browser hands MIDI over

@@ -72,6 +72,7 @@ always a shortcut. Esc, Enter, Tab, Delete and Backspace are never mapped.
 | A marker in the lane; rows Marker 1 to 9 of the list | action `marker.jump.<n>` | a move past the middle jumps | jumps to marker n, counted from the left |
 | Set, Previous marker, Next marker | actions `marker.set`, `marker.previous`, `marker.next` | the same | does what the cell does |
 | Any button with a test id: play, stop, loop, record, tools, tabs, chord cells, Follow | action `ui:<test id>` | the same | a click on that button, while it is on the page |
+| The Freeze cell of the Record panel | action `freeze.hold`, held | holds above the middle, lets go below it | holds while it is down, lets go as it comes up |
 | Mixer faders and pans: each painted sound, Keys, Mic; the Master fader | `strip` level and pan, `master` level | sets it | goes between its two ends |
 | Mixer mute and solo | `strip` mute and solo | on above the middle | flips it |
 | The knobs of an effect on any chain, and of the instrument | `device` parameter, named by the device's id in the arrangement | sets it | goes between its two ends |
@@ -82,6 +83,20 @@ Set, Previous and Next at all times, and **1–9 to markers** at the foot of
 the Key Map list gives the nine digits to the nine markers at one click. That
 takes 1, 2, 3 and 4 from the tools (select, paint, erase, automate), which
 keep their buttons; **Clear all**, or the × on a row, gives a key back.
+
+**A pedal is a controller like any other.** A sustain pedal sends controller
+64, at the top of its travel when it is down and at the bottom when it is
+up; a pedal that sends its whole travel counts as one press, past the
+middle. Given to a button it presses it as the foot goes down, and coming up
+does nothing. Given to a switch (mute, solo, a switch of an effect) it is on
+while the foot is down. Given to **Freeze** it holds the moment while the
+foot is down and lets it go as it comes up, as the pointer does on the cell,
+and from anywhere on the page: Freeze is a button that is held, not one that
+is pressed, and a click on it would be over before it had held anything. A
+pedal that was given to a control no longer sustains the keys, nor does the
+middle or the left one keep (`docs/midi-mapping.md`). A pedal at one of the
+two jacks of a Push is mapped the same way, while the Push is connected in
+its own block: the map hears it as controller 64 or 69 (`docs/push.md`).
 
 Not mappable: the knobs of a stroke in the paint toolbar (fades, level,
 chance, depth, age), sliders in Settings, and anything without a test id.
@@ -115,6 +130,15 @@ the mixer's and devices' values work from anywhere.
   press when it was the mapping's).
 - **`map-overlay.tsx`** draws the boxes and keeps presses from the controls
   under them; **`map-panel.tsx`** is the list.
+- **`map-holds.ts`** is for the buttons that are held. The surface fires an
+  action on a press and says nothing of the release, so `followHeldActions`
+  listens beside both surfaces: it notes which source went down on a held
+  action, and lets the action go when the last of them comes up (a note-off,
+  a key up, a pedal back under the middle), when a source is taken off the
+  action while it is down, and for the keys when the window stops hearing
+  them. A key coming up reaches its surface through `liftKey`
+  (`use-mapping.ts`). The page says which actions are held and what each
+  does (`heldActionRef` in `pages/live/index.tsx`): Freeze is the one so far.
 - **Writes** to a control the arrangement holds (a painted sound's strip, an
   effect's knob) go through the engine's arbiter, as the same move on screen
   does; the workstation's fixed controls go straight to the engine as before.
@@ -139,7 +163,15 @@ the info view's text for the new controls, and Key Map under a finger (a
 tap that picks, a drag that scrolls the Mix).
 
 - No real MIDI controller has been mapped: the check plays a stand-in MIDI
-  input, and unit tests feed messages to the surface.
+  input, and unit tests feed messages to the surface. The same goes for the
+  pedal: controller 64 from a stand-in, never a real one under a foot. A
+  Push's pedals given to a control were tried in unit tests only, on the
+  stand-in device.
+- A pedal wired the other way round (at the top of its travel when it is up)
+  would read as held until it is pressed; keyboards set that right
+  themselves when they are switched on with the pedal plugged in. A foot
+  controller that sends program changes cannot be mapped: the surface takes
+  control changes, notes, pitch bend and aftertouch.
 - No finger has touched it: the touch screen is Chromium's own, with no
   iPad and no Safari.
 - Nothing was pressed on a Mac: Mod is Ctrl in the checks. Cmd+Shift+K and Cmd+R

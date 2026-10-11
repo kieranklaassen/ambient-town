@@ -26,6 +26,8 @@ export interface LiveShortcutHandlers {
    * computer keyboard: true when the mapping took it (`use-mapping.ts`).
    */
   takeKey?: (event: KeyboardEvent) => boolean
+  /** Told of every key that comes up: a mapped key that holds a button down lets it go (`use-mapping.ts`). */
+  liftKey?: (event: KeyboardEvent) => void
 }
 
 /** True when text on the page is selected: Copy and Cut are then about that text. */
@@ -155,11 +157,13 @@ export function useLiveShortcuts({
   strokeSelected = false,
   strokeCopied,
   takeKey,
+  liftKey,
 }: LiveShortcutHandlers): void {
   useFrameKeyboard()
   useNumberFieldReturn()
   useHeldKeys()
   const take = useEffectEvent((event: KeyboardEvent) => takeKey?.(event) ?? false)
+  const lift = useEffectEvent((event: KeyboardEvent) => liftKey?.(event))
   const copied = useEffectEvent(() => strokeCopied?.() ?? false)
 
   // In the capture phase, so it is ahead of every other key listener on the page.
@@ -169,9 +173,15 @@ export function useLiveShortcuts({
       event.preventDefault()
       event.stopPropagation()
     }
+    // A key that comes up is nobody's to keep: it is only heard, for the button a mapped key held down.
+    const onKeyUp = (event: KeyboardEvent) => lift(event)
     window.addEventListener('keydown', onKeyDown, true)
-    return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [take])
+    window.addEventListener('keyup', onKeyUp, true)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('keyup', onKeyUp, true)
+    }
+  }, [take, lift])
 
   const handleAction = useEffectEvent((action: ShortcutAction) => {
     onAction(action)

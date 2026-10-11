@@ -209,6 +209,7 @@ seconds does it.
 | Touch strip | Reverb mix, with its LEDs as a bar; the display says the value. With Perform on the pads, the Energy dial |
 | Sustain pedal | Holds what the pads and keys play while it is down |
 | Second pedal | Record, under a foot |
+| Either pedal, given to a control in MIDI Map | That control in place of its job here: on Freeze it holds the moment while it is down (`docs/markers-and-mapping.md`). The map knows them as controllers 64 and 69 |
 
 A button that does one thing tapped and another held (**Delete**,
 **Duplicate**, **Fixed Length**) does the tapped thing only when it is let
