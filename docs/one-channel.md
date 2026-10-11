@@ -62,10 +62,11 @@ strokes are queued, so the sound is not heard at the level of today first.
 The list is saved with the piece. A sound whose audio never arrives (a file
 that has gone, a folder that is not open) stays on it until it does, in
 whichever session that is. What is written back is written the way
-everything else is: the browser's copy a moment after the next change, the
-account's on Save. Until then the piece as stored says nothing, and is
-carried again the next time: the same comes out. A playable piece is never
-saved back, so it is carried each time it is opened.
+everything else is: the browser's copy a moment after the next change, and
+a sound struck off the list is such a change; the account's on Save. Until
+then the piece as stored says nothing, and is carried again the next time:
+the same comes out. A playable piece is never saved back, so it is carried
+each time it is opened.
 
 A build that does not know the entry keeps it: `meta` is patched by key.
 
@@ -101,12 +102,18 @@ Each side of the output, this build against the build before:
 
 | The piece | Left alone | Carried |
 | --- | --- | --- |
-| One channel, Depth 1 or 0.5 | 0.00 dB | nothing to carry |
-| One channel, Depth 0 | +3.01 dB | see `carry-mono.json` |
-| One channel, Depth 0, the fader moved, panned hard left or half right | +3.01 dB each side | |
-| One channel, Depth 0, behind a compressor or a filter | +3.01 dB | |
-| One channel, Depth 0, strokes turned past 12 dB | 0.00 dB | |
-| Two channels, all of the above | 0.00 dB | nothing to carry |
+| One channel, Depth 0 | +3.01 dB | 0.000 dB; what is left when one is taken from the other is 110 dB under the piece |
+| One channel, Depth 0, the fader moved, panned hard left or half right | +3.01 dB each side | 0.000 dB each side, 118 dB under |
+| One channel, Depth 0, behind a compressor or a filter | +3.01 dB | 0.000 dB, 110 dB under |
+| One channel beside the same sound in two, Depth 0 | the one +3.01 dB, the other where it was | 0.000 dB, 115 dB under |
+| One channel, Depth 0, strokes turned past 12 dB | 0.00 dB | nothing to carry: the same to the last bit the browser keeps |
+| One channel, Depth 1 or 0.5 | 0.00 dB | nothing to carry: the same to the last bit |
+| Two channels, all of the above | 0.00 dB | nothing to carry: the same to the last bit |
+
+Opened and saved by this build and opened again, a carried piece comes out
+the same and its fader is not turned down twice. A piece with its Depth above
+0 is left as it is stored until something in it changes; one that was
+carried has its browser's copy written once its sounds are heard.
 
 The scripts and the figures are in
 `/mnt/project-files/ambient-live/one-channel-171/measure/` of the project.
