@@ -4401,8 +4401,9 @@ describe('A strip of the Mix as a channel of a console', () => {
     // The fader goes straight in dB, as the bars are drawn: of its 66 dB of travel 60 are under 0 dB, so its line
     // at 0 dB and its cap there stand ten elevenths of the way up,
     const keys = strip('keys')
-    expect(keys.querySelector<HTMLElement>('.al-strip__fader > .al-strip__unity')!.style.bottom).toMatch(/^90\.9\d*%$/)
     expect(keys.querySelector<HTMLElement>('.al-strip__fader .lm-fader__thumb')!.style.bottom).toMatch(/^90\.9\d*%$/)
+    // (the line across its slot is placed by the stylesheet, on the pixel the cap's own line is drawn about)
+    expect(keys.querySelector('.al-strip__fader > .al-strip__unity')!.getAttribute('style')).toBeNull()
     // and the well says how much of the travel is over 0 dB: the meter and the scale start that far under its top,
     // so a cap level with the "12" is a fader at −12 dB.
     const over = Number(keys.querySelector<HTMLElement>('.al-strip__level')!.style.getPropertyValue('--al-fader-over'))
@@ -4501,6 +4502,26 @@ describe('A strip of the Mix as a channel of a console', () => {
     expect(peak.hasAttribute('data-clipped')).toBe(true)
     expect(findInfo(peak, document.body)?.entry.text).toContain('only within a tenth of a dB of 0')
     expect(findInfo(screen.getByTestId('mixer-strip-keys-peak'), document.body)?.entry.text).toContain('from −6')
+  })
+
+  it('has the same rule for the number under Out in a chain: the Master\'s is hot only close to 0, a channel\'s from −6', async () => {
+    const { live, frames, keys } = await meteredKeys({ view: 'chain' })
+    const master = live.engine.master.meter!.node as unknown as MockAnalyserNode
+    keys.level = 0.9
+    master.level = 0.9
+    act(() => frames.flush(1000))
+    const ofKeys = screen.getByTestId('out-peak-instrument')
+    expect([ofKeys.textContent, ofKeys.hasAttribute('data-hot')]).toEqual(['−0.9 dB', true])
+    expect(findInfo(ofKeys, document.body)?.entry.text).toContain('from −6')
+    openChain('master')
+    act(() => frames.flush(1100))
+    const ofMaster = screen.getByTestId('out-peak-master')
+    expect([ofMaster.textContent, ofMaster.hasAttribute('data-hot')]).toEqual(['−0.9 dB', false])
+    expect(findInfo(ofMaster, document.body)?.entry.text).toContain('only within a tenth of a dB of 0')
+    // The number is read eight times a second: the next reading is a moment on.
+    master.level = 0.995
+    act(() => frames.flush(1500))
+    expect([ofMaster.textContent, ofMaster.hasAttribute('data-hot')]).toEqual(['−0.0 dB', true])
   })
 
   it('fills the peak once the channel has clipped, and puts the lamp out with it on a press or a click on the meter', async () => {

@@ -136,8 +136,14 @@ export function readingText(db: number): string {
 const OUT_SCALE_DB = [0, -6, -12, -24, -36, -48] as const
 /** How long the number under Out's meter keeps the highest peak, in ms: as long as a strip's in the Mix. */
 const OUT_PEAK_HOLD_MS = 2000
-/** From this peak up the number takes the meter's hot colour, as a strip's does. */
-const OUT_PEAK_HOT_DB = -6
+/** From this peak up a channel's peak number takes the meter's hot colour: the channel is close to clipping. */
+export const PEAK_HOT_DB = -6
+/**
+ * The Master's number turns hot later, within a tenth of a dB of full scale: its limiter holds
+ * every piece just under 0, so a number that was hot from −6 was hot always and said nothing.
+ * One rule wherever the number shows: at the head of its strip in the Mix, and under Out in its chain.
+ */
+export const MASTER_PEAK_HOT_DB = -0.1
 
 /** One peak bar for a source, upright and lit in segments as a strip's is; an empty bar while there is none. */
 export function Level({
@@ -163,25 +169,33 @@ export function Level({
   return source ? <Meter {...shared} source={source} /> : <Meter {...shared} reading={SILENT_READING} />
 }
 
+interface OutPeakProps {
+  testId: string
+  /** The Master's: hot only close to full scale. */
+  master: boolean
+}
+
 /** The highest peak of the last moments as a number, at a rate that can be read. */
-function OutPeak({ source, testId }: { source: MeterSource | null; testId: string }) {
-  return source ? <HeldPeak source={source} testId={testId} /> : <PeakNumber db={-Infinity} testId={testId} />
+function OutPeak({ source, ...rest }: OutPeakProps & { source: MeterSource | null }) {
+  return source ? <HeldPeak source={source} {...rest} /> : <PeakNumber db={-Infinity} {...rest} />
 }
 
-function HeldPeak({ source, testId }: { source: MeterSource; testId: string }) {
+function HeldPeak({ source, ...rest }: OutPeakProps & { source: MeterSource }) {
   const reading = useMeter(source, { fps: 8 })
-  return <PeakNumber db={useHeldReading(reading.peakDb, OUT_PEAK_HOLD_MS)} testId={testId} />
+  return <PeakNumber db={useHeldReading(reading.peakDb, OUT_PEAK_HOLD_MS)} {...rest} />
 }
 
-function PeakNumber({ db, testId }: { db: number; testId: string }) {
+function PeakNumber({ db, testId, master }: OutPeakProps & { db: number }) {
   return (
     <output
       className="al-out__peak"
-      data-hot={db >= OUT_PEAK_HOT_DB || undefined}
+      data-hot={db >= (master ? MASTER_PEAK_HOT_DB : PEAK_HOT_DB) || undefined}
       data-testid={testId}
       {...infoProps(
         'Peak',
-        'The highest peak that left here in the last two seconds, in dBFS: the number the mark on the meter holds. It turns to the hot colour from −6, as the meter does.',
+        master
+          ? 'The highest peak that left here in the last two seconds, in dBFS: the number the mark on the meter holds. The limiter holds every piece just under 0, so it turns to the hot colour only within a tenth of a dB of 0.'
+          : 'The highest peak that left here in the last two seconds, in dBFS: the number the mark on the meter holds. It turns to the hot colour from −6, as the meter does.',
       )}
     >
       {readingText(db)}
@@ -273,7 +287,7 @@ export function OutBlock({
           data-testid={`out-level-${channel}`}
         />
       </div>
-      <OutPeak source={level} testId={`out-peak-${channel}`} />
+      <OutPeak source={level} testId={`out-peak-${channel}`} master={!onShowMaster} />
     </DeviceFrame>
   )
 }

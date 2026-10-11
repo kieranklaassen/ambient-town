@@ -10099,10 +10099,12 @@ html.al-number-dragging * {
 }
 
 /*
-  The Mix's three lines in that row. Reset for every peak is drawn as a sign,
-  a cell as wide as a row is high, until the row holds all three in words; the
-  count of sounds gives way where the others do not fit beside it, and the rest
-  scrolls before Clear is lost.
+  The Mix's three lines in that row. Reset for every peak is drawn as a sign
+  until the row holds all three in words: a cell as wide as Clear where the
+  row has that left (a phone 375 across and up), and never narrower than the
+  sign's own 24px. The row is one row high and scrolls sideways, so a cell in
+  it is as high as the row. The count of sounds gives way where the others do
+  not fit beside it, and the rest scrolls before Clear is lost.
 */
 .al-mix-across {
   overflow-x: auto;
@@ -10111,7 +10113,8 @@ html.al-number-dragging * {
 }
 
 .al-mix-across > [data-line='peaks'] {
-  flex: none;
+  flex: 0 1 41px;
+  min-inline-size: 25px;
   padding-inline-start: 0;
 }
 
@@ -10120,13 +10123,15 @@ html.al-number-dragging * {
 }
 
 .al-mix-across > [data-line='peaks'] > .al-cell {
-  inline-size: 24px;
+  flex: 1 1 24px;
+  inline-size: auto;
   border-inline-start-width: 0;
 }
 
 @container mixacross (min-width: 272px) {
   .al-mix-across > [data-line='peaks'] {
     flex: 1 1 0;
+    min-inline-size: max-content;
     padding-inline-start: 6px;
   }
 
@@ -10139,6 +10144,7 @@ html.al-number-dragging * {
   }
 
   .al-mix-across > [data-line='peaks'] > .al-cell {
+    flex: none;
     inline-size: 40px;
     border-inline-start-width: 1px;
   }
@@ -10372,15 +10378,26 @@ html.al-number-dragging * {
   travel), so the well is one scale and both are read against its numbers:
   the fader's cap is level with the dB it is set to, and the line across its
   slot, 0 dB, with the top of the bars. The lamp that says a clip stands in
-  that room. Where the well is too short for a fader (below) they have it all.
+  that room. A cap travels the lane inside its 1px border and is drawn on
+  whole pixels, its centre line two rows high about its centre: 0 dB is
+  rounded to the whole pixel between those two rows (`--al-zero-row`), so
+  at every height of the bar the bars start exactly at the middle of the
+  cap's line, the line across the slot is the lower of its two rows, and
+  the bars' zones and the scale's numbers stay on whole pixels. At the foot
+  the bars end a pixel short, where the cap's travel does. Where the well
+  is too short for a fader (below) they have it all.
 */
+.al-strip__level {
+  --al-zero-row: round(calc(1px + (100cqb - 2px) * var(--al-fader-over, 0)), 1px);
+}
+
 .al-strip__level > :is(.al-strip__meter, .al-strip__marks, .al-strip__gr) {
-  margin-block-start: calc(100cqb * var(--al-fader-over, 0));
+  margin-block: var(--al-zero-row) 1px;
 }
 
 @container (max-height: 39px) {
   .al-strip__level > :is(.al-strip__meter, .al-strip__marks, .al-strip__gr) {
-    margin-block-start: 0;
+    margin-block: 0;
   }
 }
 
@@ -10400,10 +10417,10 @@ html.al-number-dragging * {
 
 .al-strip__unity {
   position: absolute;
+  inset-block-start: var(--al-zero-row);
   inset-inline: 1px;
   block-size: 1px;
   background: var(--lm-muted);
-  transform: translateY(50%);
   pointer-events: none;
 }
 

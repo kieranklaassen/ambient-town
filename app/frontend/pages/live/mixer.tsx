@@ -57,7 +57,7 @@ import { keyLine } from './info-keys'
 import type { MixerMuteAction } from './keymap'
 import { resetPeaks, soundPeakKey, useHeldPeak, usePeakResets, type PeakKey } from './peak-holds'
 import { ChevronDown } from './picker'
-import { READING_FLOOR_DB, SILENT_READING, readingText } from './signal-flow'
+import { MASTER_PEAK_HOT_DB, PEAK_HOT_DB, READING_FLOOR_DB, SILENT_READING, readingText } from './signal-flow'
 import StripToolCells, { ToolReductionMeter, ToolReductionReadout } from './strip-tool-cells'
 import { useSwitchedOff } from './use-station-notes'
 
@@ -148,13 +148,6 @@ export interface MixMic {
 const position = (db: number) => normalizeValue(db, FADER_MIN_DB, FADER_MAX_DB, 'linear')
 /** 0 dB on that fader: the top of the meter. What is over it is the fader's own, the dB it can add. */
 const UNITY = position(0)
-/** From this peak up the number takes the meter's hot colour: the channel is close to clipping. */
-const PEAK_HOT_DB = -6
-/**
- * The Master's number turns hot later, within a tenth of a dB of full scale: its limiter holds
- * every piece just under 0, so a number that was hot from −6 was hot always and said nothing.
- */
-const MASTER_PEAK_HOT_DB = -0.1
 const PAN_TICKS = [0.5] as const
 /** The one mark of a fader on its side, which keeps the kit's law and has no scale beside it: 0 dB. */
 const UNITY_TICK = [normalizeValue(0, FADER_MIN_DB, FADER_MAX_DB, 'fader')] as const
@@ -557,7 +550,7 @@ function Strip({
     <div className="al-strip__level lm-well" style={{ '--al-fader-over': 1 - UNITY } as CSSProperties}>
       <div className="al-strip__fader">
         {/* 0 dB, where the meter's scale starts: a line across the fader's slot, under the cap. */}
-        <i aria-hidden="true" className="al-strip__unity" style={{ bottom: `${UNITY * 100}%` }} />
+        <i aria-hidden="true" className="al-strip__unity" />
         <Fader {...fader} taper="linear" look="cap" />
         {stop < 1 && (
           // The part of its travel this fader does not reach.
