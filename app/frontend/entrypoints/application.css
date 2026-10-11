@@ -1,7 +1,6 @@
 @import 'tailwindcss';
 @import '@kieranklaassen/swiss-grid/css';
 @import '@kieranklaassen/live-mix/react/styles.css';
-@import './kit.css';
 @import '@fontsource-variable/jost';
 @import '@fontsource-variable/jetbrains-mono';
 
@@ -8570,7 +8569,8 @@ html.al-number-dragging * {
 
 /* Sing: its settings stand on three sides, picked by a choice, or by a list where three cells have no room. */
 .al-sing__side-list,
-.al-sing__grid-list {
+.al-sing__grid-list,
+.al-sing__feel-list {
   display: none;
 }
 
@@ -8609,10 +8609,10 @@ html.al-number-dragging * {
   color: var(--lm-accent);
 }
 
-/* The two ends of the range a knob is moved over: a number each. */
+/* The two ends of the range a knob is moved over: a number each, "43.4%" with room before the arrow. */
 .lm-dropdown.al-way__range {
   flex: none;
-  inline-size: 52px;
+  inline-size: 58px;
   padding-inline: 5px 14px;
   font-family: var(--font-mono);
   font-size: 10px;
@@ -9131,6 +9131,48 @@ html.al-number-dragging * {
   }
 }
 
+/*
+  Sing on a low bar: a fader, and a knob the voice moves, stay one thing under their name where the other rows
+  give theirs up. Side by side with the choices a fader was left a few px to be drawn in, and nothing said which
+  of two faders was Pull, or which of two knobs the vowel's. Under a finger a row with a fader is a line of its
+  own by the rule for every way of Record (round three): the width here is for a pointer.
+*/
+@container record (max-height: 229px) {
+  .al-sing .al-way__rows > :is(.lm-block-row:has(> .lm-fader), .al-way__move) {
+    display: flex;
+  }
+
+  .al-recway__body:not(.lm-finger) .al-sing .al-way__rows > .lm-block-row:has(> .lm-fader) {
+    flex: 1 1 150px;
+    flex-wrap: nowrap;
+  }
+
+  .al-sing .al-way__rows > .al-way__move {
+    flex: 0 1 auto;
+  }
+
+  .al-sing .al-way__rows > :is(.lm-block-row:has(> .lm-fader), .al-way__move) > .lm-block-row__name {
+    display: block;
+    flex: 0 0 34px;
+  }
+}
+
+/*
+  Low and narrow: each of them, and the two vowels, has a line to itself under the lists and the choices, and
+  whether notes play stands beside the list of sides, where the line has room for it.
+*/
+@container record (max-height: 229px) and (max-width: 299px) {
+  .al-sing .al-way__rows > :is(.lm-block-row:has(> .lm-fader), .al-way__move, .al-way__ends-row) {
+    display: flex;
+    flex: 1 0 100%;
+    order: 1;
+  }
+
+  .al-sing .al-way__rows > .al-sing__sides > * {
+    order: -1;
+  }
+}
+
 /* Low and narrow at once: what the way is doing is said in its head alone. */
 @container record (max-height: 159px) and (max-width: 299px) {
   .al-way__now {
@@ -9147,6 +9189,53 @@ html.al-number-dragging * {
 
   .al-sing .al-way__acts {
     margin-block-end: 2px;
+  }
+
+  /*
+    Feel and Moves are four lines there, which with a pointer is all the room under the action: the drawing is
+    the Notes side's, and these two are what they set. Under a finger each line is a finger tall (round three),
+    and the four scroll under the action where six and the drawing did.
+  */
+  .al-sing:not([data-side='notes']) > .al-way__well {
+    display: none;
+  }
+
+  /* Follows is a list beside Time's, so that the three lines under them are the three faders. */
+  .al-sing__feel-cells {
+    display: none;
+  }
+
+  .al-sing__feel-list {
+    display: block;
+    flex: none;
+  }
+
+  /* Three lists on a line: 60 px each is what the line has. */
+  .al-sing :is(.al-sing__side-list, .al-sing__grid-list, .al-sing__feel-list) {
+    inline-size: 60px;
+  }
+
+  /* With a pointer, four lines of 20 px with 2 px between are the 86 px there are: the foot of the last is the panel's. */
+  .al-sing .al-way__rows > :is(.lm-block-row:has(> .lm-fader), .al-way__move, .al-way__ends-row) {
+    min-block-size: 20px;
+  }
+
+  .al-sing .al-way__rows,
+  .al-sing > .al-way__well {
+    margin-block-end: 2px;
+  }
+
+  .al-sing .al-way__gauge {
+    flex-basis: 26px;
+  }
+
+  /* Add a filter by its one word, beside the knob it would be given. */
+  .al-sing__more {
+    display: none;
+  }
+
+  .al-sing__filter {
+    text-transform: capitalize;
   }
 }
 
@@ -10064,14 +10153,59 @@ html.al-number-dragging * {
   }
 }
 
-/* The Mix's two lines in that row: the count of sounds gives way where both do not fit, and the rest scrolls before Clear is lost. */
+/*
+  The Mix's three lines in that row. Reset for every peak is drawn as a sign
+  until the row holds all three in words: a cell as wide as Clear where the
+  row has that left (a phone 375 across and up), and never narrower than the
+  sign's own 24px. The row is one row high and scrolls sideways, so a cell in
+  it is as high as the row. The count of sounds gives way where the others do
+  not fit beside it, and the rest scrolls before Clear is lost.
+*/
 .al-mix-across {
   overflow-x: auto;
   scrollbar-width: none;
   container: mixacross / inline-size;
 }
 
-@container mixacross (max-width: 183px) {
+.al-mix-across > [data-line='peaks'] {
+  flex: 0 1 41px;
+  min-inline-size: 25px;
+  padding-inline-start: 0;
+}
+
+.al-mix-across > [data-line='peaks'] [data-word] {
+  display: none;
+}
+
+.al-mix-across > [data-line='peaks'] > .al-cell {
+  flex: 1 1 24px;
+  inline-size: auto;
+  border-inline-start-width: 0;
+}
+
+@container mixacross (min-width: 272px) {
+  .al-mix-across > [data-line='peaks'] {
+    flex: 1 1 0;
+    min-inline-size: max-content;
+    padding-inline-start: 6px;
+  }
+
+  .al-mix-across > [data-line='peaks'] [data-word] {
+    display: inline;
+  }
+
+  .al-mix-across > [data-line='peaks'] svg {
+    display: none;
+  }
+
+  .al-mix-across > [data-line='peaks'] > .al-cell {
+    flex: none;
+    inline-size: 40px;
+    border-inline-start-width: 1px;
+  }
+}
+
+@container mixacross (max-width: 208px) {
   .al-mix-across > [data-line='sounds'] {
     display: none;
   }
@@ -10184,9 +10318,10 @@ html.al-number-dragging * {
   Under the strip's head its body: at the left a column with the held peak,
   pan as a knob, the channel's number, which is its switch, solo, and where
   the fader stands; at the right the well, with the fader, the meter and the
-  scale the meter is read against. The body measures itself, and the column
-  gives up what has no room as the bar gets lower: first the words under the
-  figures, then the fader's number, then the peak.
+  scale both are read against. The body measures itself, and as the bar gets
+  lower the column is drawn closer and keeps its numbers: the words under the
+  figures go, the switches share a row, and where the well is too short for a
+  fader the column becomes two and then one row.
 */
 .al-strip__body {
   display: flex;
@@ -10292,6 +10427,35 @@ html.al-number-dragging * {
   text-transform: none;
 }
 
+/*
+  The meter, its scale and the Master's reduction bar start under the top of
+  the well by what the fader has over 0 dB (`--al-fader-over`, a part of its
+  travel), so the well is one scale and both are read against its numbers:
+  the fader's cap is level with the dB it is set to, and the line across its
+  slot, 0 dB, with the top of the bars. The lamp that says a clip stands in
+  that room. A cap travels the lane inside its 1px border and is drawn on
+  whole pixels, its centre line two rows high about its centre: 0 dB is
+  rounded to the whole pixel between those two rows (`--al-zero-row`), so
+  at every height of the bar the bars start exactly at the middle of the
+  cap's line, the line across the slot is the lower of its two rows, and
+  the bars' zones and the scale's numbers stay on whole pixels. At the foot
+  the bars end a pixel short, where the cap's travel does. Where the well
+  is too short for a fader (below) they have it all.
+*/
+.al-strip__level {
+  --al-zero-row: round(calc(1px + (100cqb - 2px) * var(--al-fader-over, 0)), 1px);
+}
+
+.al-strip__level > :is(.al-strip__meter, .al-strip__marks, .al-strip__gr) {
+  margin-block: var(--al-zero-row) 1px;
+}
+
+@container (max-height: 39px) {
+  .al-strip__level > :is(.al-strip__meter, .al-strip__marks, .al-strip__gr) {
+    margin-block: 0;
+  }
+}
+
 /* The fader keeps the well's left, as narrow as the strip makes it; a line across its slot is 0 dB. */
 .al-strip__body .al-strip__fader {
   flex: 0 1 20px;
@@ -10308,10 +10472,10 @@ html.al-number-dragging * {
 
 .al-strip__unity {
   position: absolute;
+  inset-block-start: var(--al-zero-row);
   inset-inline: 1px;
   block-size: 1px;
   background: var(--lm-muted);
-  transform: translateY(50%);
   pointer-events: none;
 }
 
@@ -10435,7 +10599,7 @@ html.al-number-dragging * {
   }
 }
 
-/* Lower: the two switches share a row, and the fader's number goes: the fader itself says where it stands. */
+/* Lower: the two switches share a row, and the captions over the Master's figures go. */
 @container strip-body (max-height: 106px) {
   .al-strip__ctl {
     gap: 3px;
@@ -10458,7 +10622,6 @@ html.al-number-dragging * {
     font-size: 10px;
   }
 
-  .al-strip__stands > .al-strip__db,
   .al-strip__reading > span {
     display: none;
   }
@@ -10466,10 +10629,6 @@ html.al-number-dragging * {
   /* The Master has no knob and no switches: it keeps its figures and gives up the average level. */
   .al-strip__ctl > .al-strip__reading {
     display: none;
-  }
-
-  .al-strip__ctl:not(:has(.al-strip__switches)) > .al-strip__stands > .al-strip__db {
-    display: block;
   }
 
   .al-strip__stands {
@@ -10481,14 +10640,175 @@ html.al-number-dragging * {
   }
 }
 
-/* Lowest: the bar at its seven rows. The peak goes too; the meter's lamp still says a clip. */
-@container strip-body (max-height: 65px) {
+/* Eight rows: the column still ends in the fader's number, with each part over it drawn a little smaller. */
+@container strip-body (max-height: 86px) {
+  .al-strip__ctl {
+    gap: 2px;
+  }
+
   .al-strip__ctl > .lm-peak-readout {
+    block-size: 16px;
+  }
+
+  .al-strip__knob .lm-knob__control {
+    inline-size: 22px !important;
+    block-size: 22px !important;
+  }
+
+  .al-strip__number,
+  .al-strip__solo {
+    block-size: 16px;
+  }
+}
+
+/*
+  Under eight rows: the one column no longer holds its four parts (they want
+  70px), and the well is soon too short for a fader, so the fader steps out
+  here, the bars have the well to themselves, and the column becomes two with
+  the numbers kept: the knob over the switches, and beside them the held peak
+  over the level the fader stands at. The Master, with a peak and two
+  figures, still has room for its one column. The measure is the body's own,
+  so a bar that is not a whole number of rows high (a phone's, a window with
+  no status bar) changes over at the same height as one that is: eight rows
+  leave the body 71px, seven 51px.
+*/
+@container strip-body (max-height: 69.9px) {
+  .al-strip__level > .al-strip__fader {
     display: none;
   }
 
-  .al-strip__ctl:not(:has(.al-strip__switches)) > .lm-peak-readout {
-    display: block;
+  .al-strip__level > :is(.al-strip__meter, .al-strip__marks, .al-strip__gr) {
+    margin-block: 0;
+  }
+
+  .al-strip__ctl:has(.al-strip__switches) {
+    display: grid;
+    flex: none;
+    grid-template-columns: 34px 32px;
+    align-content: center;
+    align-items: center;
+    gap: 3px;
+  }
+
+  .al-strip__ctl:has(.al-strip__switches) > .al-strip__knob {
+    grid-area: 1 / 1;
+  }
+
+  .al-strip__ctl:has(.al-strip__switches) > .al-strip__switches {
+    grid-area: 2 / 1;
+  }
+
+  .al-strip__ctl:has(.al-strip__switches) > .lm-peak-readout {
+    grid-area: 1 / 2;
+    block-size: 18px;
+  }
+
+  .al-strip__ctl:has(.al-strip__switches) > .al-strip__stands {
+    grid-area: 2 / 2;
+    margin-block-start: 0;
+  }
+
+  .al-strip__number,
+  .al-strip__solo {
+    block-size: 18px;
+  }
+
+  .al-strip__body .al-strip__level {
+    padding-inline: 1px;
+  }
+}
+
+/*
+  Six rows, the lowest bar: one row. The knob, the two switches one over the
+  other, and the two numbers; the Master's peak stands beside its two figures.
+*/
+@container strip-body (max-height: 45px) {
+  .al-strip__ctl:has(.al-strip__switches) {
+    grid-template-columns: 22px 16px 28px;
+    grid-template-rows: 1fr 1fr;
+    align-content: stretch;
+    gap: 1px 2px;
+  }
+
+  .al-strip__ctl:has(.al-strip__switches) > .al-strip__knob {
+    grid-area: 1 / 1 / 3 / 2;
+  }
+
+  .al-strip__ctl:has(.al-strip__switches) > .al-strip__switches {
+    grid-area: 1 / 2 / 3 / 3;
+    flex-direction: column;
+    align-self: stretch;
+    gap: 1px;
+  }
+
+  .al-strip__number,
+  .al-strip__solo {
+    block-size: auto;
+  }
+
+  .al-strip__ctl:has(.al-strip__switches) > .lm-peak-readout {
+    grid-area: 1 / 3;
+    block-size: 15px;
+    font-size: 9px;
+  }
+
+  .al-strip__ctl:has(.al-strip__switches) > .al-strip__stands {
+    grid-area: 2 / 3;
+  }
+
+  .al-strip__ctl:has(.al-strip__switches) .al-strip__db {
+    font-size: 9px;
+  }
+
+  .al-strip__ctl:not(:has(.al-strip__switches)) {
+    display: grid;
+    flex: none;
+    grid-template-columns: 38px 30px;
+    align-content: center;
+    align-items: center;
+    gap: 3px;
+  }
+
+  .al-strip__ctl:not(:has(.al-strip__switches)) > .al-strip__stands {
+    grid-area: 1 / 2;
+    margin-block-start: 0;
+  }
+
+  /* Beside those two columns the Master's well holds its bars and the reduction bar, and not the scale too. */
+  .al-strip__ctl:not(:has(.al-strip__switches)) + .al-strip__level > .al-strip__marks {
+    display: none;
+  }
+
+  .al-strip__body .al-strip__level {
+    padding: 5px 1px 3px;
+  }
+}
+
+/*
+  A strip of a phone's width in a bar that low has no room for the second
+  column: it keeps the knob, the switches and the meter, and gives up the two
+  numbers. Where the fader stands is in the channel's chain.
+*/
+@container strip-body (max-height: 69.9px) and (max-width: 85.9px) {
+  .al-strip__ctl:has(.al-strip__switches) {
+    grid-template-columns: 34px;
+  }
+
+  .al-strip__ctl:has(.al-strip__switches) > :is(.lm-peak-readout, .al-strip__stands) {
+    display: none;
+  }
+}
+
+@container strip-body (max-height: 45px) and (max-width: 85.9px) {
+  .al-strip__ctl:has(.al-strip__switches) {
+    grid-template-columns: 22px 16px;
+  }
+}
+
+/* A well too narrow for the scale beside its meter: the scale steps out. */
+@container (max-width: 27.9px) {
+  .al-strip__level > .al-strip__marks {
+    display: none;
   }
 }
 

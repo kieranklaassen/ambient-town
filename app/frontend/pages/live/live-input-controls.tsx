@@ -1,13 +1,12 @@
 import { useEffect, useRef } from 'react'
 
-import { DeviceFrame, Fader, STRIP_INFO, heldPeak, infoProps, infoText } from '@kieranklaassen/live-mix/react'
+import { Choice, DeviceFrame, Dropdown, Fader, Group, heldPeak, Hint, infoProps, infoText, Row, State, STRIP_INFO, Tick } from '@kieranklaassen/live-mix/react'
 
 import { INPUT_MODES, type InputMode } from '@/audio/input-format'
 import { liveControl } from '@/audio/live-controls'
 import { formatMs, type ContextLatency } from '@/audio/latency'
 import type { RoundTripMeasurement } from '@/audio/latency-probe'
 import { linkChannelPhrase, linkInputLabel, parseLinkInputId } from '@/audio/link-receive'
-import { Choice, Dropdown, Group, Hint, Row, State, Tick } from '@/kit'
 import { LAYER_FADES_DB, type LayerFadeDb } from './layer-fade'
 import { linkEntryInfo, type TakeLatency } from './live-input-settings'
 import type { SecondInputSource } from './second-input-controls'

@@ -524,7 +524,7 @@ message.
 | Have audio running; try again when it failed to start | Starts with the page; header, Retry | `start_audio` |  |
 | Click or press a key once so the browser lets sound through | Anywhere on the page | Person only | A browser keeps a page silent until a person has used it. The engine is built and every tool works meanwhile; get_state and start_audio say when sound is held. |
 | Change the colour scheme | Settings, Look, Colour scheme | `set_theme` |  |
-| Change how the effects and instruments are drawn: studio (3D, photographed from above) or flat | Settings, Look, Effects and instruments | `set_plate_look` | Only the look: the stomp boxes keep every knob, screen and preset. The look in use is in get_state, view.plates. |
+| Change how the effects and instruments are drawn: studio (3D, photographed from above) or flat | Settings, Look, Effects and instruments | `set_plate_look` | Only the look: the stomp boxes keep every knob, screen and preset. The look picked is in get_state, view.plates; view.platesDrawn says flat where the browser has no WebGL to draw studio with. |
 | Switch the browser between samples, presets and chains, and between its tabs | Browser tabs; under Samples, the From choice (Factory, Made, Library, Local, Takes) | `set_layout` |  |
 | Turn Play on click on and off: whether a click on a browser row also plays it | Browser, Play on click beside the search | `set_layout` | What a row sounds like is the agent's through audition_sound and audition_patch either way. |
 | Set the preview volume: how loud a browser row is heard | Browser, the fader at its foot | `set_layout` | previewVolumeDb; the level is in get_state. It turns what audition_sound and audition_patch play up and down too, never the piece. |

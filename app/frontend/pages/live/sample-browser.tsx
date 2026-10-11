@@ -20,11 +20,24 @@ import { emptyRemoteList, switchedOffInfo, switchedOffLine } from './station-wor
 import { watchedFolderInfo, watchedFolderLine, type WatchedFolderStatus } from './watched-folder'
 import type { SoundKind } from '@kieranklaassen/live-mix'
 import type { FactoryPack } from '@kieranklaassen/live-mix/dsp'
-import { SOUND_KIND_LABELS, SoundIcon, infoProps, infoText } from '@kieranklaassen/live-mix/react'
+import {
+  Chevron,
+  Choice,
+  type ChoiceOption,
+  Dropdown,
+  Group,
+  Hint,
+  infoProps,
+  infoText,
+  Offer,
+  PlainAction,
+  SOUND_KIND_LABELS,
+  SoundIcon,
+  Tally,
+} from '@kieranklaassen/live-mix/react'
 
 import { SOUND_FAMILY_INFO, SOUND_FAMILY_LABELS, soundFamily, type SoundFamily, type SoundGroup } from '@/audio/families'
 import { SOUND_PACKS, loadSoundPacks, shownBpm } from '@/audio/factory-sounds'
-import { Chevron, Choice, Dropdown, Group, Hint, Offer, PlainAction, Tally, type ChoiceOption } from '@/kit'
 import { GENERATED_KINDS, GENERATED_KIND_LABELS, type GeneratedKind } from '@/audio/generated-sounds'
 
 import type { SampleItem } from './sample-library'

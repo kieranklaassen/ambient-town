@@ -2,9 +2,8 @@ import { Fragment, useEffect, useRef, useState, type KeyboardEvent, type MouseEv
 
 import { matchRanges } from './pick-search'
 
-import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
+import { Choice, Dropdown, infoProps, infoText, NamedChip, SearchField, Tally, Tick } from '@kieranklaassen/live-mix/react'
 
-import { Choice, Dropdown, NamedChip, SearchField, Tally, Tick } from '@/kit'
 
 import { keyLine, keysLine } from './info-keys'
 

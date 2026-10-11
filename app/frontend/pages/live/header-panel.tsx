@@ -10,7 +10,7 @@ import { createPortal } from 'react-dom'
 
 import type { InfoProps } from '@kieranklaassen/live-mix/react'
 
-import { PlainAction } from '@/kit'
+import { PlainAction } from '@kieranklaassen/live-mix/react'
 
 import { panelBlock, panelLift } from './settings-menu'
 

@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 
-import { Fader, infoProps, infoText } from '@kieranklaassen/live-mix/react'
+import { Choice, Dropdown, Fader, infoProps, infoText, MainAction, PlainAction, Row, Says, Tick, Well } from '@kieranklaassen/live-mix/react'
 
-import { Choice, Dropdown, MainAction, PlainAction, Row, Says, Tick, Well } from '@/kit'
 
 import RecordNote from './record-mode-note'
 import { KeepAction, WAY_ICONS, type WayState } from './record-way'
@@ -98,6 +97,28 @@ const SIDES: readonly { id: SingSide; label: string; says: string; info: string 
     label: 'Moves',
     says: 'What your vowel and your loudness move',
     info: 'Your voice as a hand on a wheel: the vowel you shape and how loud you sing each move the knobs they are given, on any effect or the mixer.',
+  },
+]
+
+/** How readily a turn of the voice is a new note: the three there are, as cells and as a list. */
+const FEELS: readonly { id: SingFeel; label: string; title: string; info: string }[] = [
+  {
+    id: 'quick',
+    label: 'Quick',
+    title: 'Quick: a note is found sooner, and a short turn is a note of its own',
+    info: 'A note is found a little sooner and let go of sooner: a short ornament is a note of its own, and a slow slide is heard as steps. For a clear voice or a whistle and a fast line.',
+  },
+  {
+    id: 'even',
+    label: 'Even',
+    title: 'Even: notes are found as they always were',
+    info: 'A note begins once the pitch has stayed put for a moment, and vibrato is sung through. A turn shorter than a twentieth of a second is passed over.',
+  },
+  {
+    id: 'steady',
+    label: 'Steady',
+    title: 'Steady: a note is held through a wide vibrato and an unsure pitch',
+    info: 'A note is found later and held on to: a wide vibrato and a pitch that wobbles stay one note, where Even would flicker between two. Short turns are passed over, and a note begins a moment later.',
   },
 ]
 
@@ -512,6 +533,7 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
             disabled={!enabled}
             title={enabled ? 'Put a filter on the Keys and give its frequency to your vowel' : 'Audio has not started yet: click anywhere on the page once'}
             onClick={onFilter}
+            className="al-sing__filter"
             data-testid="sing-filter"
             {...infoProps(
               'Add a filter',
@@ -521,7 +543,10 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
               ),
             )}
           >
-            Add a filter
+            {/* On a phone held on its side the row has room for the one word. */}
+            <span>
+              <span className="al-sing__more">Add a </span>filter
+            </span>
           </PlainAction>
         )}
         {!first && lost && !waits && (
@@ -879,36 +904,32 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
                   label="How readily a turn of the voice is a new note"
                   value={feel}
                   onChange={(next) => onSet({ feel: next })}
-                  options={[
-                    {
-                      value: 'quick',
-                      label: 'Quick',
-                      props: {
-                        title: 'Quick: a note is found sooner, and a short turn is a note of its own',
-                        'data-testid': 'sing-feel-quick',
-                        ...infoProps('Quick', 'A note is found a little sooner and let go of sooner: a short ornament is a note of its own, and a slow slide is heard as steps. For a clear voice or a whistle and a fast line.'),
-                      },
-                    },
-                    {
-                      value: 'even',
-                      label: 'Even',
-                      props: {
-                        title: 'Even: notes are found as they always were',
-                        'data-testid': 'sing-feel-even',
-                        ...infoProps('Even', 'A note begins once the pitch has stayed put for a moment, and vibrato is sung through. A turn shorter than a twentieth of a second is passed over.'),
-                      },
-                    },
-                    {
-                      value: 'steady',
-                      label: 'Steady',
-                      props: {
-                        title: 'Steady: a note is held through a wide vibrato and an unsure pitch',
-                        'data-testid': 'sing-feel-steady',
-                        ...infoProps('Steady', 'A note is found later and held on to: a wide vibrato and a pitch that wobbles stay one note, where Even would flicker between two. Short turns are passed over, and a note begins a moment later.'),
-                      },
-                    },
-                  ]}
+                  className="al-sing__feel-cells"
+                  options={FEELS.map((one) => ({
+                    value: one.id,
+                    label: one.label,
+                    props: { title: one.title, 'data-testid': `sing-feel-${one.id}`, ...infoProps(one.label, one.info) },
+                  }))}
                 />
+                {/* On a phone held on its side the three cells have a line of their own to pay for: there a list picks one, beside Time's. */}
+                <Dropdown
+                  label="How readily a turn of the voice is a new note"
+                  value={feel}
+                  onChange={(event) => {
+                    const next = FEELS.find((one) => one.id === event.target.value)
+                    if (next) onSet({ feel: next.id })
+                  }}
+                  className="al-sing__feel-list"
+                  title="How readily a turn of the voice is a new note"
+                  data-testid="sing-feel"
+                  {...infoProps('Follows', FEELS.find((one) => one.id === feel)?.info ?? '')}
+                >
+                  {FEELS.map((one) => (
+                    <option key={one.id} value={one.id}>
+                      {one.label}
+                    </option>
+                  ))}
+                </Dropdown>
               </Row>
             )}
             {!hits && (

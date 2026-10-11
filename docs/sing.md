@@ -103,6 +103,20 @@ What is different under a finger (`(pointer: coarse)`):
   bar as low as that the rows run on in one line without their names, but
   a row with a fader stays a line of its own with its name, and under the
   row of **Sing** and **Keep** there is room for one whole row of 40 px.
+- With the phone on its side Feel and Moves are four lines to scroll
+  through, each a finger tall, and no drawing (it is the Notes side's):
+  on Feel three lists on one line (the side, Time, and Follows, which is a
+  list there) over Pull, Tight and Loud, each under its name; on Moves the
+  side and Play notes, the vowel's knob with **Filter** (Add a filter by
+  its one word), the loudness's knob, and the two vowels with Learn. A knob
+  that has its range takes a line more.
+- On any low bar, with a mouse too, a knob the voice moves keeps its name
+  and stays one thing, and so does a fader: side by side with the choices a
+  fader was a few px wide, and nothing said which of two knobs was the
+  vowel's. With a mouse the same four lines are 20 px each, and fit a bar
+  six rows low with nothing to scroll.
+- The two ends of a knob's range are a number each, 58 px wide: "43.4%"
+  stood against the arrow of its list at 52.
 - The microphone is asked for with **echo cancelling**, and with the rest of
   the browser's voice processing off. A phone's speaker stands beside its
   microphone: without it the instrument that a sung note plays is heard by

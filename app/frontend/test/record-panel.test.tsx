@@ -10,7 +10,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { resolveInfo } from '@kieranklaassen/live-mix/react'
+import { FINGER, resolveInfo } from '@kieranklaassen/live-mix/react'
 
 import { SingListener } from '@/audio/sing-listener'
 import {
@@ -19,7 +19,6 @@ import {
   readRecordMode,
   storeRecordMode,
 } from '@/pages/live/record-modes'
-import { FINGER } from '@/kit'
 import RecordPanel, { RECORD_PANEL_PX, RECORD_PANEL_TIGHT_PX, RECORD_TIGHT_UNDER_PX, type RecordTools } from '@/pages/live/record-panel'
 import { SING_DRAWN_SEC, rangeSteps, singPaths, type SingTools } from '@/pages/live/record-sing'
 import { undescribedControls } from './info-coverage'
@@ -148,6 +147,12 @@ describe('the Record panel', () => {
     expect(record.onSet).toHaveBeenLastCalledWith({ grid: 1 })
     fireEvent.click(screen.getByTestId('sing-feel-steady'))
     expect(record.onSet).toHaveBeenLastCalledWith({ feel: 'steady' })
+    // In a bar six rows low (a phone on its side) the three cells of Follows have no line of their own: a list picks one there.
+    const follows = screen.getByTestId('sing-feel') as HTMLSelectElement
+    expect(follows.value).toBe(record.feel)
+    expect([...follows.options].map((option) => option.textContent)).toEqual(['Quick', 'Even', 'Steady'])
+    fireEvent.change(follows, { target: { value: 'quick' } })
+    expect(record.onSet).toHaveBeenLastCalledWith({ feel: 'quick' })
     expect(text('sing-dynamics')).toContain('24 dB')
   })
 
@@ -176,6 +181,8 @@ describe('the Record panel', () => {
     expect(empty.onPick).toHaveBeenLastCalledWith('vowel')
     fireEvent.click(screen.getByTestId('sing-move-loudness'))
     expect(empty.onPick).toHaveBeenLastCalledWith('loudness')
+    // Its name is whole in the page: where a line has room for one word only, the first two are hidden, not left out.
+    expect(screen.getByTestId('sing-filter').textContent).toBe('Add a filter')
     fireEvent.click(screen.getByTestId('sing-filter'))
     expect(empty.onFilter).toHaveBeenCalledTimes(1)
     expect(screen.queryByTestId('sing-move-vowel-clear')).toBeNull()

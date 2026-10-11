@@ -10,10 +10,15 @@ import {
 import type { SoundKind } from "@kieranklaassen/live-mix";
 import type { VariationKind } from "@kieranklaassen/live-mix/dsp";
 import {
-  SOUND_KIND_LABELS,
-  SoundIcon,
+  BarGroup,
+  Choice,
+  Dropdown,
+  Figure,
+  Hint,
   infoProps,
   infoText,
+  SOUND_KIND_LABELS,
+  SoundIcon,
 } from "@kieranklaassen/live-mix/react";
 
 import {
@@ -31,7 +36,6 @@ import {
   type Vibe,
   type VibeSetting,
 } from "@/audio/vibes";
-import { BarGroup, Choice, Dropdown, Figure, Hint } from "@/kit";
 import { familyHueClass } from "./family-hue";
 import { keyLine, keysLine } from "./info-keys";
 import LengthField from "./length-field";

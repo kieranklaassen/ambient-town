@@ -92,7 +92,7 @@ interface SettingsMenuProps {
   scheme: Scheme
   onSchemeChange: (scheme: Scheme) => void
   /** How the effects and the instruments are drawn, Studio or Flat; left out where there is nothing to choose. */
-  plates?: { look: PlateLook; onChange: (look: PlateLook) => void }
+  plates?: { look: PlateLook; drawn?: PlateLook; onChange: (look: PlateLook) => void }
   /** Opens the keyboard shortcut sheet. */
   onShortcuts: () => void
   /** How the piece is read, by time or by tempo, with its tempo, signature and grid; left out where there is no piece to set it on. */
@@ -969,7 +969,7 @@ export default function SettingsMenu({
             >
               Effects and instruments
             </p>
-            <PlateLookSwitch look={plates.look} onLookChange={plates.onChange} className="al-bar" />
+            <PlateLookSwitch look={plates.look} drawn={plates.drawn} onLookChange={plates.onChange} className="al-bar" />
           </>
         )}
         {displaySize && (

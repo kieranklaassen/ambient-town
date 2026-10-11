@@ -6,10 +6,9 @@
 
 import { useEffect, useId, useRef, useState } from 'react'
 
-import { PickerPanel, infoProps, infoText } from '@kieranklaassen/live-mix/react'
+import { BarGroup, BlockHead, ChoiceList, DropdownButton, Figure, Hint, infoProps, infoText, PickerPanel } from '@kieranklaassen/live-mix/react'
 
 import { REALIGN_CHOICES, REALIGN_LABELS, formatSpan, nextMeetSec, type Realign } from '@/audio/realign'
-import { BarGroup, BlockHead, ChoiceList, DropdownButton, Figure, Hint } from '@/kit'
 
 import { usePlayheadSelector, type PlayheadStore } from './playhead-store'
 

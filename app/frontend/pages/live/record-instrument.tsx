@@ -1,6 +1,5 @@
-import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
+import { Choice, infoProps, infoText, MainAction, PlainAction, Row, Says, Well } from '@kieranklaassen/live-mix/react'
 
-import { Choice, MainAction, PlainAction, Row, Says, Well } from '@/kit'
 
 import { GUIDE_HI_KEY, GUIDE_LO_KEY, LAYER_GAP_DB, ROUND_ROBIN_MAX, type PlayedAgain } from '@/audio/instrument-zones'
 import { INSTRUMENT_NAME_MAX, budgetLine, keyName } from '@/audio/made-instruments'

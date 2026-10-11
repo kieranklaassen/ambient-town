@@ -176,6 +176,8 @@ export interface AgentPageState {
   scheme: Scheme
   /** How the effects and the instruments are drawn: `studio`, boxes photographed from above, or `flat`. */
   plateLook: PlateLook
+  /** The look they are really drawn in: `flat` where `studio` is picked and this browser cannot draw it (no WebGL). */
+  plateLookDrawn: PlateLook
   /** Whether a click on a row of the browser plays it as well as picking it. */
   previewMode: boolean
   /** How loud the browser's previews are, in dB: the fader at the foot of its pane. */
