@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-407 things a person can do: 394 an agent can do too, through 210 tools, and 13 only a person can.
+408 things a person can do: 395 an agent can do too, through 211 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
@@ -719,8 +719,9 @@ message.
 | What a person can do | Where | Agent tool | Note |
 | --- | --- | --- | --- |
 | Read the mixer and the output meter | Bottom bar, Mix; header meter | `get_mix` |  |
-| Level, pan, mute and solo a sound | Mixer strip; F1 to F8 mute the first eight strips; S solos the selected sound | `set_sound_mix` |  |
-| Mute and solo the keys and the mic | Mixer strip; the F key of the strip's place | `set_channel_mix` | Saved with the piece, and an undo step each. |
+| Level, pan, mute and solo a sound | Mixer strip: the fader, the pan knob, the strip's number, which is its switch and is lit while it is heard, and S; F1 to F8 switch the first eight strips; S solos the selected sound | `set_sound_mix` |  |
+| Mute and solo the keys and the mic | Mixer strip, its number and S; the F key of the strip's place | `set_channel_mix` | Saved with the piece, and an undo step each. |
+| Reset the highest peak a strip holds, or every strip's | Mixer strip, the peak number at its head, or a click on its meter; Bottom bar, Mix, Peaks, Reset | `reset_peaks`, `get_mix` | get_mix reads the peak as peakDb. The peaks are the page's own: not saved with the piece and not an undo step. |
 | Merge two channels of the mix into one | Mixer, drag the name of a strip onto another; Find, Merge | `merge_channels`, `get_mix` | The strokes of the first sound play through the second one's strip from then on, at that strip's level, pan, mute and solo. One chain of effects is kept: the one of the channel that has effects, and with effects on both the person is asked, the agent says which with keep. One undo step. |
 | Split a merged sound off its channel again | Mixer, the note under a merged strip's name, Split; Find, Split | `split_channel`, `get_mix` | The sound gets a strip of its own at the channel's level, pan, mute and solo, so it is as loud as it was, without the effects: those stay with the channel. One undo step. |
 | Take solo off every strip | Bottom bar, Mix, Clear | `set_sound_mix`, `set_channel_mix` |  |
@@ -1120,6 +1121,7 @@ message.
 | `merge_channels` | Merge two channels of the mix | needs audio |
 | `split_channel` | Split a merged sound off its channel | needs audio |
 | `set_channel_mix` | Mute or solo the keys or the mic | needs audio |
+| `reset_peaks` | Reset the peak numbers of the mix | needs audio |
 | `set_strip_tools` | Switch a strip's EQ, compressor or limiter | needs audio |
 | `set_control` | Turn a fixed control | needs audio |
 

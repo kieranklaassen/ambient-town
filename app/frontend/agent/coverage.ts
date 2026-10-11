@@ -244,8 +244,9 @@ export const COVERAGE: readonly CoverageGroup[] = [
     title: 'Mixing',
     rows: [
       { action: 'Read the mixer and the output meter', where: 'Bottom bar, Mix; header meter', tools: ['get_mix'] },
-      { action: 'Level, pan, mute and solo a sound', where: 'Mixer strip; F1 to F8 mute the first eight strips; S solos the selected sound', tools: ['set_sound_mix'] },
-      { action: 'Mute and solo the keys and the mic', where: 'Mixer strip; the F key of the strip\'s place', tools: ['set_channel_mix'], note: 'Saved with the piece, and an undo step each.' },
+      { action: 'Level, pan, mute and solo a sound', where: 'Mixer strip: the fader, the pan knob, the strip\'s number, which is its switch and is lit while it is heard, and S; F1 to F8 switch the first eight strips; S solos the selected sound', tools: ['set_sound_mix'] },
+      { action: 'Mute and solo the keys and the mic', where: 'Mixer strip, its number and S; the F key of the strip\'s place', tools: ['set_channel_mix'], note: 'Saved with the piece, and an undo step each.' },
+      { action: 'Reset the highest peak a strip holds, or every strip\'s', where: 'Mixer strip, the peak number at its head, or a click on its meter; Bottom bar, Mix, Peaks, Reset', tools: ['reset_peaks', 'get_mix'], note: 'get_mix reads the peak as peakDb. The peaks are the page\'s own: not saved with the piece and not an undo step.' },
       { action: 'Merge two channels of the mix into one', where: 'Mixer, drag the name of a strip onto another; Find, Merge', tools: ['merge_channels', 'get_mix'], note: 'The strokes of the first sound play through the second one\'s strip from then on, at that strip\'s level, pan, mute and solo. One chain of effects is kept: the one of the channel that has effects, and with effects on both the person is asked, the agent says which with keep. One undo step.' },
       { action: 'Split a merged sound off its channel again', where: 'Mixer, the note under a merged strip\'s name, Split; Find, Split', tools: ['split_channel', 'get_mix'], note: 'The sound gets a strip of its own at the channel\'s level, pan, mute and solo, so it is as loud as it was, without the effects: those stay with the channel. One undo step.' },
       { action: 'Take solo off every strip', where: 'Bottom bar, Mix, Clear', tools: ['set_sound_mix', 'set_channel_mix'] },
