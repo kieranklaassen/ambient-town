@@ -203,6 +203,12 @@ interface DeviceStripProps {
    */
   foldsAway?: boolean
   /**
+   * Whether the Mix is on screen, where the page knows better than the strip: the bar is put away
+   * under the perform deck and in focus mode, on the view it showed last. Left out, it is on screen
+   * whenever the bar is open on it.
+   */
+  mixShown?: boolean
+  /**
    * A narrow shell: what stands at the left of the bar (where you are, the
    * way back, the mix's counts) lies across its first row, and the strips or
    * the chain have the whole width under it. A chain's own strip is left to the Mix.
@@ -371,6 +377,7 @@ export default function DeviceStrip({
   open: barOpen = true,
   onOpenChange,
   foldsAway = false,
+  mixShown,
   narrow = false,
   className = '',
   style,
@@ -448,6 +455,22 @@ export default function DeviceStrip({
     input: useStripLevel(live?.input.strip ?? null),
     master: live?.engine.master ?? null,
   }
+  // The Mic strip's switch was pressed for on, and what came of it is not known yet.
+  const micAsked = useRef(false)
+  // The input could not be opened from the mix: its chain says why (the microphone refused, none found)
+  // and what to do about it, so the bar turns to it. Not where the person has gone elsewhere meanwhile:
+  // to a chain, to the perform deck, or with the bar folded or put away.
+  const showRefusal = useEffectEvent(() => {
+    if (!(mixShown ?? (view === 'mix' && barOpen))) return
+    show('input')
+    setView('chain')
+  })
+  useEffect(() => {
+    const { enabled: on, busy, waiting, error } = liveInput.input
+    if (!micAsked.current || busy) return
+    micAsked.current = false
+    if (!on && !waiting && error) showRefusal()
+  }, [liveInput.input])
   // What the mix draws its strips from; the chain draws one of them on its side.
   const mixView = {
     live,
@@ -455,6 +478,14 @@ export default function DeviceStrip({
     instrument: instrumentName,
     mic: {
       on: liveInput.input.enabled,
+      busy: liveInput.input.busy,
+      waiting: liveInput.input.waiting === true,
+      link: liveInput.input.kind === 'link',
+      error: liveInput.input.error,
+      onOnChange: (on: boolean) => {
+        micAsked.current = on
+        liveInput.onInputEnabledChange(on)
+      },
       monitor: liveInput.input.monitor,
       level: liveInput.input.level,
       pan: liveInput.input.pan,

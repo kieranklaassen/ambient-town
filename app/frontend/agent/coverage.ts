@@ -349,7 +349,7 @@ export const COVERAGE: readonly CoverageGroup[] = [
   {
     title: 'Input, MIDI and export',
     rows: [
-      { action: 'Turn the live input on and off', where: 'Device strip, Input', tools: ['set_live_input', 'get_live_input'], note: 'The first time, the browser asks the person for the microphone.' },
+      { action: 'Turn the live input on and off', where: 'Device strip, Input; the switch under the name of the Mic strip of the mix', tools: ['set_live_input', 'get_live_input'], note: 'The first time, the browser asks the person for the microphone.' },
       { action: 'Monitor, level and pan of the input', where: 'Device strip, Input, Monitor and In the mix', tools: ['set_control'], note: 'Saved with the piece, as the input\'s effects are, and undone with the rest.' },
       { action: 'Measure round-trip latency', where: 'Device strip, Input, the Timing line, Measure', tools: ['measure_latency'] },
       { action: 'Pick the input device and its channels: stereo, mono, or one input alone', where: 'Device strip, Input; the device also in Settings, Audio, Input', tools: ['set_input_source', 'get_live_input'], note: 'Device names show once the person has allowed the microphone.' },
