@@ -1961,13 +1961,14 @@
   }
 
   /* One row holds what plays whole from 930px on (42 letters of it); under that the figures, a fifth of the row each, fill the first row. */
-  @container (min-width: 520px) and (max-width: 929px) {
+  @container (520px <= width < 930px) {
     .al-sounds__figure {
       flex: 1 1 20%;
     }
   }
 
-  @container (max-width: 519px) {
+  /* Under 520px, a width between two whole pixels too (a zoomed page has those). */
+  @container (width < 520px) {
     .al-sounds__head {
       flex-wrap: wrap;
       block-size: auto;
