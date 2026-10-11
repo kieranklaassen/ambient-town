@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef } from 'react'
 
 import { DeviceFrame, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
-import { Card, Chevron, Choice, Group, Hint, MainAction, Picker, PlainAction, Tick } from '@/kit'
+import { Card, Chevron, Choice, Group, Hint, MainAction, Picker, PlainAction, Room, Tick } from '@/kit'
 
 import {
   CHORD_FEELS,
@@ -276,7 +276,7 @@ export default function ChordsPanel({
       className={`al-chords-frame shrink-0 ${LIST_FRAME}`}
       data-testid="device-chords"
     >
-      <div className="al-chords">
+      <Room className="al-chords">
         <div className="al-chords__sheet">
           <div className="al-chords__bar">
             <MainAction
@@ -330,7 +330,7 @@ export default function ChordsPanel({
             >
               Drift
             </Tick>
-            <Hint className="al-chords__hint">Hold stays on one chord. Drift changes one chord each time round.</Hint>
+            <Hint className="al-chords__hint">Hold stays on one chord. Drift changes one each time round.</Hint>
             <PlainAction
               icon={<DiceGlyph />}
               title="Compose four new chords"
@@ -486,6 +486,7 @@ export default function ChordsPanel({
             </span>
             <Choice
               fill
+              tall
               label={`Chord ${target + 1}`}
               className="al-chords__ring"
               value={setup.degrees[target]}
@@ -541,7 +542,7 @@ export default function ChordsPanel({
               'How the four chords are played: their feel, rhythm, length, octave and the notes they are made of. Each change is saved with the arrangement and is one undo step.',
             )}
           >
-            <Group name="Feel" {...infoProps('Feel', settingInfo.feel)}>
+            <Group beside name="Feel" {...infoProps('Feel', settingInfo.feel)}>
               <Picker
                 label="Feel"
                 title={feel?.description ?? 'Feel'}
@@ -552,7 +553,7 @@ export default function ChordsPanel({
                 {...infoProps('Feel', settingInfo.feel)}
               />
             </Group>
-            <Group name="Rhythm" {...infoProps('Rhythm', settingInfo.rhythm)}>
+            <Group beside name="Rhythm" {...infoProps('Rhythm', settingInfo.rhythm)}>
               <Picker
                 label="Rhythm"
                 title="Hold each chord, or pulse it"
@@ -563,7 +564,7 @@ export default function ChordsPanel({
                 {...infoProps('Rhythm', settingInfo.rhythm)}
               />
             </Group>
-            <Group name="Each chord" {...infoProps('Each chord', settingInfo.length)}>
+            <Group beside name="Each chord" {...infoProps('Each chord', settingInfo.length)}>
               <Picker
                 label="Chord length"
                 title="How long each chord lasts"
@@ -575,7 +576,7 @@ export default function ChordsPanel({
                 {...infoProps('Each chord', settingInfo.length)}
               />
             </Group>
-            <Group name="Octave" {...infoProps('Octave', settingInfo.octave)}>
+            <Group beside name="Octave" {...infoProps('Octave', settingInfo.octave)}>
               <Picker
                 label="Octave"
                 title="The octave the chords are built in"
@@ -587,7 +588,7 @@ export default function ChordsPanel({
                 {...infoProps('Octave', settingInfo.octave)}
               />
             </Group>
-            <Group name="Notes" {...infoProps('Notes', settingInfo.colour)}>
+            <Group beside name="Notes" {...infoProps('Notes', settingInfo.colour)}>
               <Picker
                 label="Colour of all four chords"
                 title="How many notes the chords have, and which: all four at once"
@@ -599,7 +600,7 @@ export default function ChordsPanel({
               />
             </Group>
             {/* The same chord the swaps, the step buttons and Any change. */}
-            <Group name={`Chord ${target + 1} only`} {...infoProps(`Chord ${target + 1} only`, settingInfo.one)}>
+            <Group beside name={`Chord ${target + 1} only`} {...infoProps(`Chord ${target + 1} only`, settingInfo.one)}>
               <Picker
                 label={`Colour of chord ${target + 1}`}
                 title={`How many notes chord ${target + 1} has, and which`}
@@ -612,7 +613,7 @@ export default function ChordsPanel({
             </Group>
           </div>
         </div>
-      </div>
+      </Room>
     </DeviceFrame>
   )
 }

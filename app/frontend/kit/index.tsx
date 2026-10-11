@@ -193,10 +193,7 @@ export function Says({ children, className, ...rest }: HTMLAttributes<HTMLParagr
   )
 }
 
-/**
- * The one large action of a block: filled before it is taken, in line while it runs (Stop).
- * A block with little room sets its height with `--lm-main-action-height`.
- */
+/** The one large action of a block: filled before it is taken, in line while it runs (Stop). */
 export function MainAction({
   icon,
   tone = 'fill',
@@ -228,8 +225,7 @@ export interface ChoiceOption<T extends string | number> {
 
 /**
  * One of a few, side by side in one frame: the chosen one filled. With `fill` the frame takes the
- * width it is given and the options share it; `--lm-choice-height` sets how tall they are, for
- * options of two lines.
+ * width it is given and the options share it; `tall` options hold two lines, a name over a mark.
  */
 export function Choice<T extends string | number>({
   options,
@@ -238,6 +234,7 @@ export function Choice<T extends string | number>({
   label,
   disabled = false,
   fill = false,
+  tall = false,
   className,
   ...rest
 }: {
@@ -248,9 +245,17 @@ export function Choice<T extends string | number>({
   label: string
   disabled?: boolean
   fill?: boolean
+  tall?: boolean
 } & DivRest) {
   return (
-    <div {...rest} role="group" aria-label={label} className={join('lm-choice', className)} data-fill={fill || undefined}>
+    <div
+      {...rest}
+      role="group"
+      aria-label={label}
+      className={join('lm-choice', className)}
+      data-fill={fill || undefined}
+      data-tall={tall || undefined}
+    >
       {options.map((option) => (
         <button
           {...option.props}
@@ -354,16 +359,39 @@ export function Pill({ on = false, children, className, ...rest }: { on?: boolea
 /* --- Layout of a block's body -------------------------------------------------- */
 
 /**
- * A named group of a block: its name in small capitals over what belongs to it. A block with
- * little room puts the name beside it with `--lm-group-flow: row` and `--lm-group-align: center`.
+ * A named group of a block: its name in small capitals over what belongs to it. With `beside`
+ * the name stands beside it where the room is low (`Room`).
  */
-export function Group({ name, children, className, ...rest }: { name: ReactNode; children: ReactNode } & DivRest) {
+export function Group({
+  name,
+  beside = false,
+  children,
+  className,
+  ...rest
+}: {
+  name: ReactNode
+  beside?: boolean
+  children: ReactNode
+} & DivRest) {
   const id = useId()
   return (
-    <div {...rest} role="group" aria-labelledby={id} className={join('lm-group', className)}>
+    <div {...rest} role="group" aria-labelledby={id} className={join('lm-group', className)} data-beside={beside || undefined}>
       <span id={id} className="lm-group__name">
         {name}
       </span>
+      {children}
+    </div>
+  )
+}
+
+/**
+ * The body of a block that tells the parts in it how much room there is: a main action, a card,
+ * a tall choice and a group with its name `beside` are drawn lower where the bar is low, and a
+ * card closer on a phone. A block lays out what is its own by the same container, `lm-room`.
+ */
+export function Room({ children, className, ...rest }: { children: ReactNode } & DivRest) {
+  return (
+    <div {...rest} className={join('lm-room', className)}>
       {children}
     </div>
   )
@@ -415,7 +443,7 @@ export function Well({ caption, children, className, ...rest }: { caption?: Reac
  * One of a few things in a row that can be picked, such as a chord of a loop. The picked one has
  * the accent's frame; the one at work shows how far along it is on its lower edge
  * (`progress`, 0 to 1, or left to the caller as the `--lm-card-progress` variable on the card,
- * which `ref` reaches). A block with little room sets the card's padding with `--lm-card-pad`.
+ * which `ref` reaches).
  */
 export function Card({
   picked = false,

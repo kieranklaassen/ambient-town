@@ -794,11 +794,11 @@ message.
 | Latch; scale lock, key and scale | Keyboard bar | `set_play_tools` |  |
 | Set the key of the piece | Header, Key; the same two fields in the Play block of the bottom bar | `set_play_tools` | With root and scale. The chords and the scale lock are in it; generated sounds are made again in it and the factory sounds are rendered and named there, a moment after the change. Uploads and recorded takes stay as they are. An undo step. |
 | Turn the computer keyboard on and off: its letters play notes, or are shortcuts | Top bar, the keyboard cell left of Key (in the menu on a small screen); N | `set_play_tools` | As in Ableton Live, where the key is M: M is the mixer here. The agent's notes are MIDI numbers and play either way. |
-| Read the chord loop and what each place could take | Chords panel grid | `get_chords` |  |
-| Start and stop the chords; feel, rhythm, length, octave; colour on one chord or all | Chords panel | `set_chords` |  |
-| Swap one chord for another of the key; step it round the ring | Chords grid; [ and ]; Shift+1 to Shift+7 | `swap_chord` | A click on a chord's name chooses where the keys land; the agent names the place outright. |
-| Hold the loop on one chord; let the chords drift | Chords panel, Hold and Drift | `set_chords` | The drift is drawn from the seed and the round, so it is the same every time; Drift is saved with the chords and an undo step. |
-| Roll four new chords, or another for one place | Chords panel, New four and New chord | `generate_chords` |  |
+| Read the chord loop and what each place could take | Chords block: the four cards, and the row of swaps under them | `get_chords` |  |
+| Start and stop the chords; feel, rhythm, length, octave; colour on one chord or all | Chords block: Play the loop, and the pickers along the bottom | `set_chords` |  |
+| Swap one chord for another of the key; step it round the ring | Chords block: the row of swaps under the cards, for the card that is picked; Step left and Step right; [ and ]; Shift+1 to Shift+7 | `swap_chord` | A press on a card picks the place the swaps, the steps and the keys go to; the agent names the place outright. |
+| Hold the loop on one chord; let the chords drift | Chords block, Hold and Drift | `set_chords` | The drift is drawn from the seed and the round, so it is the same every time; Drift is saved with the chords and an undo step. |
+| Roll four new chords, or another for one place | Chords block: New four, and Any at the end of the row of swaps | `generate_chords` |  |
 
 ### Performing
 

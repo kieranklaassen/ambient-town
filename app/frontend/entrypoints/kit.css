@@ -350,7 +350,7 @@
   justify-content: center;
   gap: 6px;
   box-sizing: border-box;
-  block-size: var(--lm-main-action-height, 30px);
+  block-size: 30px;
   margin: 0;
   padding: 0 14px 0 10px;
   border: 1px solid var(--lm-accent);
@@ -412,9 +412,14 @@
   overflow: hidden;
 }
 
+/* Options of two lines: a name over a mark. */
+.lm-choice[data-tall] > .lm-choice__option {
+  block-size: 34px;
+}
+
 .lm-choice__option {
   box-sizing: border-box;
-  block-size: var(--lm-choice-height, 18px);
+  block-size: 18px;
   margin: 0;
   padding: 0 8px;
   border: 0;
@@ -598,8 +603,7 @@
 
 .lm-group {
   display: flex;
-  flex-direction: var(--lm-group-flow, column);
-  align-items: var(--lm-group-align, stretch);
+  flex-direction: column;
   gap: 5px;
   min-inline-size: 0;
 }
@@ -668,7 +672,7 @@
   box-sizing: border-box;
   min-inline-size: 0;
   margin: 0;
-  padding: var(--lm-card-pad, 8px 10px 10px);
+  padding: 8px 10px 10px;
   overflow: hidden;
   border: 1px solid var(--lm-edge);
   border-radius: var(--lm-radius);
@@ -835,4 +839,63 @@
   color: var(--lm-dim);
   font-size: 10.5px;
   line-height: 14px;
+}
+
+/* --- Room -------------------------------------------------------------------- */
+
+/*
+  The body of a block that tells the parts in it how much room there is. A bar
+  is fifteen rows tall, nine lying flat and seven at its lowest, and a phone is
+  narrow: the parts are drawn lower and closer as the room goes. A block lays
+  out what is its own by the same container (`@container lm-room`).
+*/
+.lm-room {
+  box-sizing: border-box;
+  block-size: 100%;
+  container: lm-room / size;
+}
+
+/* Low: nine rows. */
+@container lm-room (max-height: 220px) {
+  .lm-main-action {
+    block-size: 22px;
+  }
+
+  .lm-card {
+    padding: 4px 8px 6px;
+  }
+
+  .lm-choice[data-tall] > .lm-choice__option {
+    block-size: 30px;
+  }
+
+  .lm-group[data-beside] {
+    flex-direction: row;
+    align-items: center;
+  }
+}
+
+/* Lowest: seven rows. */
+@container lm-room (max-height: 140px) {
+  .lm-main-action {
+    block-size: 20px;
+  }
+
+  .lm-card {
+    padding: 0 8px 2px;
+  }
+}
+
+/* Lowest and wide: an option of two lines has the width to be one. */
+@container lm-room (max-height: 140px) and (min-width: 521px) {
+  .lm-choice[data-tall] > .lm-choice__option {
+    block-size: 20px;
+  }
+}
+
+/* Narrow: a phone. */
+@container lm-room (max-width: 520px) {
+  .lm-card {
+    padding-inline: 6px;
+  }
 }

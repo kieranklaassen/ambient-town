@@ -24,7 +24,7 @@ const PAD_INFO: Record<PushPadMode, string> = {
   notes:
     'All 64 pads play the instrument in the key of the arrangement, rows a fourth apart, with the notes of the scale lit. The Note button on the Push does the same.',
   chords:
-    'The upper four rows become the chord grid: a row for each of the four chords, a pad for each chord of the key, as in the Chords block. The lower four rows stay notes, and the Push display turns to its Chords page.',
+    'The upper four rows become the chord grid: a row for each of the four chords, a pad for each chord of the key, in the order the Chords block has them in its row of swaps. The lower four rows stay notes, and the Push display turns to its Chords page.',
   field:
     'The 64 pads become the field: the whole piece across the eight columns, the room from front (top) to back down the eight rows. A stroke lights its pads in its sound\'s colour, and the playhead runs across. A press selects the stroke under a pad, paints the brush where the pad is empty, or keeps what was played and waits there. The Session button on the Push does the same.',
   perform:
