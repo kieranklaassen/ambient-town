@@ -124,8 +124,15 @@ export interface StageOptions {
   progress?: (progress: StageProgress) => void
   /** The stroke colours and the ground the field is drawn in. */
   palette?: FieldPalette
-  /** Stand-ins for a test: the audio context, the way from bytes to a piece, the fetch, and chance. */
+  /**
+   * Where the piece sounds, in place of the audio context's own output: a node of the
+   * context `context` hands over, which is then the page's own and is left open when the
+   * stage closes. The radio plays a piece into its mix this way (pages/radio/live.ts).
+   */
+  output?: AudioNode
+  /** The audio context to play on: the page's own where `output` is given, and a stand-in for a test. */
   context?: () => AudioContext
+  /** Stand-ins for a test: the way from bytes to a piece, the fetch, and chance. */
   open?: (bytes: Uint8Array, options: OpenPieceOptions) => Promise<OpenedPiece>
   fetch?: (url: string) => Promise<ArrayBuffer>
   random?: () => number
@@ -157,6 +164,11 @@ export interface Stage {
    * of the canvas.
    */
   show(canvas: HTMLCanvasElement): () => void
+  /**
+   * Told as each beat of the piece falls, by the engine's own clock, which goes on in a tab
+   * nobody is looking at. Returns the way to stop listening.
+   */
+  onBeat(listener: () => void): () => void
   /** Stops the piece and lets go of everything it holds. */
   close(): Promise<void>
 }
@@ -231,6 +243,7 @@ async function standOn(options: StageOptions, context: AudioContext): Promise<St
       const piece = await (options.open ?? openPiece)(bytes, {
         context,
         most: UNPACKS_TO_MOST,
+        ...(options.output ? { output: options.output } : {}),
         progress: (ready, of) => options.progress?.({ step: 'sounds', ready, of }),
         ...(options.fetch ? { fetch: options.fetch } : {}),
       })
@@ -245,8 +258,8 @@ async function standOn(options: StageOptions, context: AudioContext): Promise<St
     await bridge.call('open', { url: options.url })
   } catch (failure) {
     await bridge.dispose()
-    // A context that never got as far as a piece is still there to give back.
-    if (context.state !== 'closed') await context.close().catch(() => {})
+    // A context that never got as far as a piece is still there to give back, unless it is the page's own.
+    if (!options.output && context.state !== 'closed') await context.close().catch(() => {})
     throw failure
   }
   const piece = opened!
@@ -258,6 +271,7 @@ async function standOn(options: StageOptions, context: AudioContext): Promise<St
   let stateValue: StageState | null = null
   const listeners = new Set<() => void>()
   const redraws = new Set<() => void>()
+  const beats = new Set<() => void>()
 
   const wanderScenes = (): WanderScene[] =>
     rig.snapshot.set.scenes.map((scene) => ({
@@ -332,7 +346,9 @@ async function standOn(options: StageOptions, context: AudioContext): Promise<St
     bridge.subscribe(changed),
     rig.subscribe(changed),
     rig.onEvent((event) => {
-      if (event.type === 'bar' && byItself && !closed) wander.bar()
+      if (closed) return
+      if (event.type === 'bar' && byItself) wander.bar()
+      if (event.type === 'beat') for (const beat of [...beats]) beat()
     }),
   ]
 
@@ -470,12 +486,17 @@ async function standOn(options: StageOptions, context: AudioContext): Promise<St
         document.removeEventListener('visibilitychange', wake)
       }
     },
+    onBeat(listener) {
+      beats.add(listener)
+      return () => void beats.delete(listener)
+    },
     async close() {
       if (closed) return
       closed = true
       for (const stop of leave.splice(0)) stop()
       listeners.clear()
       redraws.clear()
+      beats.clear()
       await bridge.dispose()
     },
   }

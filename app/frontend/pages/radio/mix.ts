@@ -30,6 +30,16 @@ export interface Ear {
   readonly ceilingDb: number
 }
 
+/**
+ * What a piece played live needs of the mix (live.ts, deck.ts): the audio context its engine
+ * runs on, and where a deck's sound goes in, ahead of that deck's level. Both are nothing
+ * until the first press, and for good where the browser has no audio context.
+ */
+export interface Stand {
+  context(): AudioContext | null
+  input(deck: number): AudioNode | null
+}
+
 /** The spectrum is read in 4,096 parts, five hertz or so each: fine enough to tell a low drone from the fifth over it. */
 const FFT_SIZE = 8192
 const FLOOR_DB = -100
@@ -58,12 +68,13 @@ export function between(from: number, to: number, t: number): number {
  * made before one starts suspended, and the elements are not routed into it until it can
  * sound. From then on each element plays through a gain of its own into one analyser, and a
  * fade is a ramp on the audio clock, which runs on while the page's own timers are slowed
- * down in a tab nobody is looking at.
+ * down in a tab nobody is looking at. A piece that a deck plays live goes into that deck's
+ * gain as its element does, so it is crossed, heard and painted as a file is.
  *
  * A browser with no audio context has the elements' own volumes moved on a timer instead,
  * and nothing for the field to read.
  */
-export function createMix(elements: HTMLMediaElement[]): Mix & Ear {
+export function createMix(elements: HTMLMediaElement[]): Mix & Ear & Stand {
   let context: AudioContext | null = null
   let gains: GainNode[] = []
   let analyser: AnalyserNode | null = null
@@ -155,6 +166,9 @@ export function createMix(elements: HTMLMediaElement[]): Mix & Ear {
       analyser.getByteFrequencyData(into)
       return true
     },
+
+    context: () => context,
+    input: (deck) => gains[deck] ?? null,
 
     bins: FFT_SIZE / 2,
     get nyquist() {

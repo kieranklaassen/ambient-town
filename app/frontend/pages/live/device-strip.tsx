@@ -8,12 +8,15 @@ import type { PluginBuffer, PluginHostState } from '@/audio/plugin-host'
 import { BRUSH_PINNED_INSERTS, MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import ChordsPanel, { type ChordTools } from './chords-panel'
 import { useRevealAdded } from './chain-reveal'
+import { KeptSheet, SheetPart } from '@/kit'
+
+import BarPlaces, { type BarPlace } from './bar-places'
 import { useEdgeScroll } from './effect-drag'
 import EffectChain from './effect-picker'
 import type { EffectPreview } from './effect-presets'
 import { keysLine } from './info-keys'
 import type { PresetPreview } from './instrument-picker'
-import InstrumentRack, { CHAIN_PANEL, LIST_FRAME, instrumentChoices } from './instrument-rack'
+import InstrumentRack, { CHAIN_PANEL, instrumentChoices } from './instrument-rack'
 import Keyboard from './keyboard'
 import LiveInputControls, { type LiveInputPanelProps } from './live-input-controls'
 import SecondInputControls from './second-input-controls'
@@ -65,19 +68,19 @@ export type DeviceChannel = (typeof DEVICE_CHANNELS)[number]['id']
 const HERE_INFO: Record<DeviceChannel | typeof PLUGINS_TAB.id, { title: string; text: string }> = {
   instrument: {
     title: 'Keys chain',
-    text: 'You are in the chain of the Keys: the on-screen keys, a MIDI keyboard, a Push and the chords, through the instrument and its effects. Under this row is its strip from the Mix, on its side. The list opens the chain of another channel.',
+    text: 'You are in the chain of the Keys: the on-screen keys, a MIDI keyboard, a Push and the chords, through the instrument and its effects. Under this row is its strip from the Mix. The list opens the chain of another channel.',
   },
   sound: {
     title: 'Sound chain',
-    text: 'You are in the chain of one painted sound: every stroke of it runs through these effects. It is the sound of the selected stroke, else of the brush. Under this row is its strip from the Mix, on its side. The list opens the chain of another sound or channel.',
+    text: 'You are in the chain of one painted sound: every stroke of it runs through these effects. It is the sound of the selected stroke, else of the brush. Under this row is its strip from the Mix. The list opens the chain of another sound or channel.',
   },
   input: {
     title: 'Mic chain',
-    text: 'You are in the chain of the live input: a microphone or an instrument on the audio input of the computer. Under this row is its strip from the Mix, on its side. The list opens the chain of another channel.',
+    text: 'You are in the chain of the live input: a microphone or an instrument on the audio input of the computer. Under this row is its strip from the Mix. The list opens the chain of another channel.',
   },
   master: {
     title: 'Master chain',
-    text: 'You are in the chain of the Master: every channel added together, through the reverb, on the way to the speakers. Under this row is its strip from the Mix, on its side. The list opens the chain of another channel.',
+    text: 'You are in the chain of the Master: every channel added together, through the reverb, on the way to the speakers. Under this row is its strip from the Mix. The list opens the chain of another channel.',
   },
   plugins: {
     title: 'Plug-ins',
@@ -211,12 +214,16 @@ const isPushPort = (name: string): boolean => parsePushPortName(name) !== null
 
 /** Rows of the module the legend under the channel list wants free; with one, it lies on a single row. */
 const LEGEND_ROWS = 2
-/** The first row of the left column: the bar's title in the Mix, the way back to it in a chain. */
+/** The first row of the left column: the bar's title in the Mix, the channel the chain belongs to in a chain. */
 const SWITCH_ROWS = 1
 /** A strip on its side: pan, mute and solo, its tools, the level and the meter (the Master: two readings). */
 const SIDE_ROWS = 5
 /** Whose chain a sound's is, said under its strip: three lines of a name that wraps. */
 const SOUND_NOTE_ROWS = 3
+/** From this many rows the strip at a chain's left stands its fader up, as in the Mix: the Master's, with the most rows over it, keeps four for the well. */
+const UPRIGHT_SIDE_ROWS = 13
+/** From this many rows of chain the Live input block stands in its tall form, two columns that fit a phone's width. */
+const TALL_INPUT_ROWS = 13
 
 /** A sound in the chain's channel picker: the sound's id behind this. */
 const SOUND_KEY = 'sound:'
@@ -359,6 +366,9 @@ export default function DeviceStrip({
   // The Plug-ins tab is the strip's own: the page's channel stays the one a
   // chain from the browser loads onto.
   const [pluginsShown, setPluginsShown] = useState(false)
+  /** The sheet of what plays the Keys is open, and how many MIDI inputs play, as its MIDI part reports. */
+  const [inputsOpen, setInputsOpen] = useState(false)
+  const [midiInputs, setMidiInputs] = useState(0)
   useEffect(() => setPluginsShown(false), [chainAsked])
   const shown = plugins && pluginsShown ? PLUGINS_TAB.id : channel
   const tabs = plugins ? [...DEVICE_CHANNELS, PLUGINS_TAB] : DEVICE_CHANNELS
@@ -380,8 +390,10 @@ export default function DeviceStrip({
   // Across the top the side takes a row from what is under it.
   const bodyRows = narrow ? rows - SWITCH_ROWS : rows
   const foldClass = `border-b border-l border-r-0 border-al-border ${narrow ? 'order-last' : ''}`
-  // The rows left under the way back, the channel's name and its strip, for the legend.
-  const legendRows = rows - SWITCH_ROWS - 1 - (shown === PLUGINS_TAB.id ? 0 : SIDE_ROWS)
+  // The rows left under the channel's name and its strip, for the legend.
+  // Where the strip's fader stands the room under the strip is the fader's: the legend takes one row and the sound's note none.
+  const sideUpright = !narrow && rows >= UPRIGHT_SIDE_ROWS && shown !== PLUGINS_TAB.id
+  const legendRows = sideUpright ? 1 : rows - SWITCH_ROWS - (shown === PLUGINS_TAB.id ? 0 : SIDE_ROWS)
   // What the chain draws; nothing while the mix shows in its place.
   const open = view === 'chain' ? shown : null
   const keys = open === 'instrument'
@@ -438,7 +450,32 @@ export default function DeviceStrip({
       setView('chain')
     },
   }
-  // The channel whose chain shows, as the picker in the second row names it.
+  // The four places at the bar's left edge: the one that shows is lit, and a press on another goes there.
+  const place: BarPlace | null =
+    view === 'mix' ? 'mix' : shown === 'sound' || shown === 'instrument' || shown === 'input' ? shown : null
+  const sounds = mix.channels.length
+  const places = (
+    <BarPlaces
+      here={place}
+      notes={{
+        mix: sounds === 0 ? 'No sounds yet' : sounds === 1 ? '1 sound' : `${sounds} sounds`,
+        // With none in hand a press opens the first sound of the piece: its name stands here already.
+        // In the place itself with none in hand (a tool can show it so), nothing is named that is not shown.
+        sound: sound?.name ?? (place === 'sound' ? 'None picked' : (mix.channels[0]?.name ?? 'None yet')),
+        instrument: instrumentName,
+        input: liveInput.input.enabled ? 'On' : 'Off',
+      }}
+      levels={{ sound: levels.sound, instrument: levels.instrument, input: levels.input }}
+      onShow={(next) => {
+        if (next === 'mix') return setView('mix')
+        if (next === 'sound' && !sound && mix.channels[0]) mix.onSelect(mix.channels[0].sampleId)
+        show(next)
+        setView('chain')
+      }}
+      across={narrow}
+    />
+  )
+  // The channel whose chain shows, as the picker in the side's first row names it.
   const here = shown === 'sound' && sound ? soundKey(sound.sampleId) : shown
   const pick = (value: string) => {
     if (value.startsWith(SOUND_KEY)) {
@@ -469,8 +506,8 @@ export default function DeviceStrip({
       {...infoProps(
         'Bottom bar',
         view === 'mix'
-          ? 'In the Mix now, where the bar starts: every channel as a mixer strip. Chain, at the foot of a strip, goes into the chain of that channel.'
-          : `In the chain of ${shownLabel} now: one channel from left to right, from where its sound starts to where it goes, with its strip from the Mix at the left. Mix, top left, goes back to every channel.`,
+          ? 'In the Mix now, where the bar starts: every channel as a mixer strip. The four places at the left edge go to the chain of the sound in hand, of the Keys or of the Mic, and Chain at the foot of a strip goes into that channel\'s.'
+          : `In the chain of ${shownLabel} now: one channel from left to right, from where its sound starts to where it goes, with its strip from the Mix at the left. Mix, the first of the four places at the left edge, goes back to every channel.`,
       )}
     >
       {children}
@@ -500,6 +537,7 @@ export default function DeviceStrip({
         className={barOpen ? `flex h-full min-h-0 ${narrow ? 'flex-col' : ''}` : 'hidden'}
         hidden={!barOpen}
       >
+        {!narrow && places}
         <div
           className={
             narrow
@@ -511,17 +549,20 @@ export default function DeviceStrip({
           {view === 'mix' ? (
             <>
               <div className={narrow ? 'contents' : 'flex h-5 shrink-0 items-stretch'}>
-                <h2
-                  id="strip-view-mix"
-                  className={narrow ? 'al-here al-here--head flex-[0_0_60px]' : 'al-here al-here--head min-w-0 flex-1'}
-                  data-testid="strip-view-title"
-                  {...infoProps(
-                    'Mix',
-                    'Where the bottom bar starts: every channel as a mixer strip, side by side. Chain, at the foot of a strip, goes into the chain of that channel, and Mix in its first row comes back here.',
-                  )}
-                >
-                  Mix
-                </h2>
+                {narrow ? (
+                  places
+                ) : (
+                  <h2
+                    className="al-here al-here--head min-w-0 flex-1"
+                    data-testid="strip-view-title"
+                    {...infoProps(
+                      'Mix',
+                      'Where the bottom bar starts: every channel as a mixer strip, side by side. Chain, at the foot of a strip, goes into the chain of that channel, and Mix, the first of the four places at the left edge, comes back here.',
+                    )}
+                  >
+                    Mix
+                  </h2>
+                )}
                 {onOpenChange && <BarFoldCell open onOpenChange={onOpenChange} away={foldsAway} className={foldClass} />}
               </div>
               {plugins && (
@@ -536,7 +577,7 @@ export default function DeviceStrip({
                   data-testid="mix-open-plugins"
                   {...infoProps(
                     'Plug-ins',
-                    'Opens the list of VST3 and Audio Unit plug-ins the desktop app found on this computer, with the scan and the buffer choice. The number is how many it found. Mix, in the first row there, comes back here.',
+                    'Opens the list of VST3 and Audio Unit plug-ins the desktop app found on this computer, with the scan and the buffer choice. The number is how many it found. Mix, at the left edge, comes back here.',
                   )}
                 >
                   <span className="min-w-0 flex-1 truncate">{PLUGINS_TAB.label}</span>
@@ -549,65 +590,52 @@ export default function DeviceStrip({
           ) : (
             <>
               <div className={narrow ? 'contents' : 'flex h-5 shrink-0 items-stretch'}>
-                <button
-                  type="button"
-                  title="Back to the Mix: every channel as a strip"
-                  onClick={() => setView('mix')}
-                  className={narrow ? 'al-back flex-[0_0_60px]' : 'al-back min-w-0 flex-1'}
-                  data-testid="strip-view-mix"
+                {narrow && places}
+                <label
+                  className={narrow ? 'al-here flex-[1_1_0]' : 'al-here min-w-0 flex-1'}
                   {...infoProps(
-                    'Back to the Mix',
-                    'Leaves this chain for the Mix, where every channel is a strip with its level, pan, mute and solo. The bar has a height of its own in each.',
+                    HERE_INFO[shown].title,
+                    // The strip has no room here: it is in the Mix.
+                    narrow ? HERE_INFO[shown].text.replace(/ Under this row is its strip from the Mix\./, '') : HERE_INFO[shown].text,
                   )}
                 >
-                  <span aria-hidden="true" className="al-arrow al-arrow--back" />
-                  Mix
-                </button>
-                {onOpenChange && <BarFoldCell open onOpenChange={onOpenChange} away={foldsAway} className={foldClass} />}
-              </div>
-              <label
-                className={narrow ? 'al-here flex-[1_1_0]' : 'al-here'}
-                {...infoProps(
-                  HERE_INFO[shown].title,
-                  // The strip on its side has no room here: it is in the Mix.
-                  narrow ? HERE_INFO[shown].text.replace(/ Under this row is its strip from the Mix, on its side\./, '') : HERE_INFO[shown].text,
-                )}
-              >
-                {shown === 'sound' && sound?.colour ? (
-                  <span
-                    aria-hidden="true"
-                    className="size-2 shrink-0 rounded-full border border-current"
-                    style={{ background: `var(--lm-brush-${sound.colour})` }}
-                  />
-                ) : null}
-                <select
-                  aria-label="Channel whose chain shows"
-                  value={here}
-                  onChange={(event) => pick(event.target.value)}
-                  data-testid="device-channel"
-                >
-                  {mix.channels.map((entry) => (
-                    <option key={entry.sampleId} value={soundKey(entry.sampleId)}>
-                      {entry.name}
-                    </option>
-                  ))}
-                  {sound && !mix.channels.some((entry) => entry.sampleId === sound.sampleId) && (
-                    <option value={soundKey(sound.sampleId)}>{sound.name}</option>
-                  )}
-                  {!sound && <option value="sound">{STROKES_LABEL}</option>}
-                  {tabs
-                    .filter((tab) => tab.id !== 'sound')
-                    .map((tab) => (
-                      <option key={tab.id} value={tab.id}>
-                        {tab.label}
+                  {shown === 'sound' && sound?.colour ? (
+                    <span
+                      aria-hidden="true"
+                      className="size-2 shrink-0 rounded-full border border-current"
+                      style={{ background: `var(--lm-brush-${sound.colour})` }}
+                    />
+                  ) : null}
+                  <select
+                    aria-label="Channel whose chain shows"
+                    value={here}
+                    onChange={(event) => pick(event.target.value)}
+                    data-testid="device-channel"
+                  >
+                    {mix.channels.map((entry) => (
+                      <option key={entry.sampleId} value={soundKey(entry.sampleId)}>
+                        {entry.name}
                       </option>
                     ))}
-                </select>
-              </label>
+                    {sound && !mix.channels.some((entry) => entry.sampleId === sound.sampleId) && (
+                      <option value={soundKey(sound.sampleId)}>{sound.name}</option>
+                    )}
+                    {!sound && <option value="sound">{STROKES_LABEL}</option>}
+                    {tabs
+                      .filter((tab) => tab.id !== 'sound')
+                      .map((tab) => (
+                        <option key={tab.id} value={tab.id}>
+                          {tab.label}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                {onOpenChange && <BarFoldCell open onOpenChange={onOpenChange} away={foldsAway} className={foldClass} />}
+              </div>
               {!narrow && (
                 <div className="flex min-h-0 flex-1 flex-col overflow-y-auto" data-testid="chain-side">
                   {shown !== PLUGINS_TAB.id && (
-                    <MixView {...mixView} side={{ channel: shown, sampleId: sound?.sampleId ?? null }} />
+                    <MixView {...mixView} side={{ channel: shown, sampleId: sound?.sampleId ?? null, upright: sideUpright }} />
                   )}
                   {shown === 'sound' && sound && legendRows >= LEGEND_ROWS + SOUND_NOTE_ROWS && (
                     // The chain starts at the strip's own edge: what it is the chain of is said here, in room nothing else had.
@@ -659,75 +687,23 @@ export default function DeviceStrip({
           <UprightPlates value={standsUpright(bodyRows)}>
           {/* On a remote: where instruments and effects are chosen. Nothing on a station that plays. */}
           <SwitchedOffLine what="chain" className="w-60 shrink-0" />
-          {/*
-            The note sources are the start of the Keys channel. They stay
-            mounted while another channel shows: the computer keys are bound
-            by the keyboard and the MIDI port is held by its picker, and both
-            go on playing the instrument whatever the strip shows.
-          */}
-          <div className={keys ? 'contents' : 'hidden'} hidden={!keys} data-testid="note-sources">
-            <DeviceFrame
-              title="Keyboard"
-              info={infoText(
-                'A note source of the Keys channel: an octave of keys to press with the pointer or with fingers, several at once, or to play from the computer keyboard by the letter on each key. Two more keys move the row an octave down or up.',
-                keysLine('Z / X'),
-              )}
-              // Under a finger the keys are a piano: nine white keys, and half a black one past the last.
-              className="w-60 shrink-0 pointer-coarse:w-[310px]"
-              data-testid="device-keyboard"
-            >
-              <Keyboard
-                enabled={playable}
-                onNoteOn={onNoteOn}
-                onNoteOff={onNoteOff}
-                compact
-                computerKeys={play.computerKeys}
-                lock={play.scaleOn && !play.unlocked ? play.scale : null}
-                latched={play.latched}
-                shown={play.shown}
-              />
-            </DeviceFrame>
-            <DeviceFrame
-              title="MIDI"
-              info="A note source of the Keys channel: every MIDI keyboard that is plugged in plays the instrument, louder the harder a key is hit, and its sustain pedal holds notes. Under Map its knobs, faders, pads and pedals drive controls of the page: a sustain pedal given to Freeze holds the moment under the foot."
-              // The mapping table is longer than the strip is tall: it scrolls under the title.
-              className={`w-40 shrink-0 ${LIST_FRAME} [&>:last-child]:overflow-y-auto`}
-              data-testid="device-midi"
-            >
-              <MidiControls
-                enabled={playable}
-                surface={surface}
-                onNoteOn={onMidiNoteOn}
-                onNoteOff={onMidiNoteOff}
-                onSustain={onMidiSustain}
-                onKeep={onMidiKeep}
-                storage={storage}
-                hidePort={push?.status.midi === 'on' ? isPushPort : undefined}
-              >
-                {midiMap && <MidiMapCell {...midiMap} />}
-              </MidiControls>
-            </DeviceFrame>
-            {push && (
-              <DeviceFrame
-                title="Push"
-                info="A note source of the Keys channel and a control surface: an Ableton Push 2 or 3 over USB. Its pads play the instrument or pick the chords, and its encoders and buttons work the page as its display shows."
-                className={`w-60 shrink-0 ${LIST_FRAME} [&>:last-child]:overflow-y-auto`}
-                data-testid="device-push"
-              >
-                <PushPanel enabled={enabled} connection={push.connection} status={push.status} />
-              </DeviceFrame>
-            )}
-          </div>
           {keys && (
             <>
-              <Flow kind="notes" />
               <DeviceFrame
                 title="Play"
-                info="Stands between the note sources and the instrument. Latch holds what is played, and the scale lock snaps it to the key and scale chosen here, which is also the key the chords are in."
-                className="w-[120px] shrink-0"
+                info="Where the Keys channel starts: what is played on the computer's keys, MIDI or a Push comes in here. Latch holds it, and the scale lock snaps it to the key and scale chosen here, which is also the key the chords are in. Set up inputs opens the sheet of what plays."
+                className="w-[212px] shrink-0"
                 data-testid="device-play"
               >
-                <PlayToolsBar {...play} />
+                <PlayToolsBar
+                  {...play}
+                  from={{
+                    midi: midiInputs > 0,
+                    push: push ? push.status.midi === 'on' : undefined,
+                    open: inputsOpen,
+                    onSetUp: () => setInputsOpen(true),
+                  }}
+                />
               </DeviceFrame>
               <Flow kind="notes" />
               <ChordsPanel enabled={playable} {...chords} />
@@ -776,12 +752,13 @@ export default function DeviceStrip({
             ))}
           {open === 'input' && (
             <>
-              <div className="w-[420px] shrink-0 [&>*]:h-full">
+              {/* On a phone the block is the screen's width while it stands tall in two columns; lying low it needs its three, and the chain scrolls. */}
+              <div className={`w-[480px] shrink-0 [&>*]:h-full ${bodyRows >= TALL_INPUT_ROWS ? 'max-w-full' : ''}`}>
                 <LiveInputControls enabled={enabled} {...liveInput} />
               </div>
               {liveInput.second?.on && (
                 // Beside the first, with no arrow between them: the two play in side by side and meet before the effects.
-                <div className="w-[262px] shrink-0 [&>*]:h-full">
+                <div className="w-[300px] max-w-full shrink-0 [&>*]:h-full">
                   <SecondInputControls enabled={enabled} second={liveInput.second} />
                 </div>
               )}
@@ -845,6 +822,110 @@ export default function DeviceStrip({
           </UprightPlates>
         </div>
       </div>
+      {/*
+        What plays the Keys, in a sheet of its own and no longer at the head of the chain. It stays
+        mounted while it is closed and while another channel shows: the computer keys are bound by the
+        keyboard and the MIDI port is held by its picker, and both go on playing the instrument.
+      */}
+      <KeptSheet
+        open={inputsOpen}
+        onClose={() => setInputsOpen(false)}
+        title="What plays the Keys"
+        foot="Opened from Set up inputs in the Play block. All of it goes on playing with this closed."
+        className="al-inputs"
+        data-testid="inputs-sheet"
+        closeProps={{
+          'data-testid': 'inputs-close',
+          ...infoProps('Close', 'Closes the sheet. What is set up here goes on playing the Keys.'),
+        }}
+      >
+        <div className="contents" data-testid="note-sources">
+          <SheetPart
+            name="Keyboard"
+            state={play.computerKeys ? 'Computer keys on' : 'Computer keys off'}
+            on={play.computerKeys}
+            line={
+              play.computerKeys
+                ? 'Press a key with the pointer or a finger, or play the letter on it.'
+                : 'Press a key with the pointer or a finger. The switch that lets the letters play is in the top bar.'
+            }
+            data-testid="device-keyboard"
+            {...infoProps(
+              'Keyboard',
+              infoText(
+                'A note source of the Keys channel: an octave of keys to press with the pointer or with fingers, several at once, or to play from the computer keyboard by the letter on each key. Two more keys move the row an octave down or up.',
+                keysLine('Z / X'),
+              ),
+            )}
+          >
+            <div className="al-inputs__keys">
+              <Keyboard
+                enabled={playable}
+                onNoteOn={onNoteOn}
+                onNoteOff={onNoteOff}
+                compact
+                computerKeys={play.computerKeys}
+                lock={play.scaleOn && !play.unlocked ? play.scale : null}
+                latched={play.latched}
+                shown={play.shown}
+              />
+            </div>
+          </SheetPart>
+          <SheetPart
+            name="MIDI"
+            state={midiInputs > 0 ? (midiInputs === 1 ? '1 connected' : `${midiInputs} connected`) : 'None connected'}
+            on={midiInputs > 0}
+            line="Every MIDI keyboard that is plugged in plays the instrument, and its sustain pedal holds notes. Map gives its knobs, faders and pads to controls of the page."
+            data-testid="device-midi"
+            {...infoProps(
+              'MIDI',
+              'A note source of the Keys channel: every MIDI keyboard that is plugged in plays the instrument, louder the harder a key is hit, and its sustain pedal holds notes. Under Map its knobs, faders, pads and pedals drive controls of the page: a sustain pedal given to Freeze holds the moment under the foot.',
+            )}
+          >
+            <div className="al-inputs__list">
+              <MidiControls
+                enabled={playable}
+                surface={surface}
+                onNoteOn={onMidiNoteOn}
+                onNoteOff={onMidiNoteOff}
+                onSustain={onMidiSustain}
+                onKeep={onMidiKeep}
+                storage={storage}
+                hidePort={push?.status.midi === 'on' ? isPushPort : undefined}
+                onInputsChange={setMidiInputs}
+              >
+                {/* Map mode is worked on the page itself: the sheet gets out of its way. */}
+                {midiMap && (
+                  <MidiMapCell
+                    {...midiMap}
+                    onToggle={() => {
+                      midiMap.onToggle()
+                      setInputsOpen(false)
+                    }}
+                  />
+                )}
+              </MidiControls>
+            </div>
+          </SheetPart>
+          {push && (
+            <SheetPart
+              name="Push"
+              state={push.status.midi === 'on' ? 'Connected' : 'Not connected'}
+              on={push.status.midi === 'on'}
+              line="An Ableton Push 2 or 3 over USB. Its pads play the instrument or pick the chords, and its encoders and buttons work the page as its display shows."
+              data-testid="device-push"
+              {...infoProps(
+                'Push',
+                'A note source of the Keys channel and a control surface: an Ableton Push 2 or 3 over USB. Its pads play the instrument or pick the chords, and its encoders and buttons work the page as its display shows.',
+              )}
+            >
+              <div className="al-inputs__list">
+                <PushPanel enabled={enabled} connection={push.connection} status={push.status} />
+              </div>
+            </SheetPart>
+          )}
+        </div>
+      </KeptSheet>
     </section>
   )
 }

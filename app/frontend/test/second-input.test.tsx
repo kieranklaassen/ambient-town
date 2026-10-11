@@ -386,7 +386,7 @@ describe('the second input’s panel', () => {
     const { rerender, container } = render(<SecondInputControls enabled second={second} />)
     fireEvent.click(screen.getByTestId('second-input-mode-left'))
     expect(second.onModeChange).toHaveBeenCalledWith('left')
-    expect(screen.getByTestId('second-input-mode-stereo').getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByTestId('second-input-mode-stereo').getAttribute('aria-pressed')).toBe('true')
     rerender(<SecondInputControls enabled second={source({ capture: { ...second.capture, channelCount: 1 } })} />)
     expect((screen.getByTestId('second-input-mode-left') as HTMLButtonElement).disabled).toBe(true)
     expect((screen.getByTestId('second-input-mode-mono') as HTMLButtonElement).disabled).toBe(false)
@@ -397,6 +397,7 @@ describe('the second input’s panel', () => {
     const { rerender } = render(<SecondInputControls enabled second={source({ capture: { ...IDLE_SECOND_CAPTURE, busy: true } })} />)
     const status = () => screen.getByTestId('second-input-status')
     expect(status().textContent).toBe('Requesting input…')
+    expect(screen.getByTestId('second-input-state').textContent).toBe('Opening')
     expect(status().dataset.state).toBe('opening')
     rerender(<SecondInputControls enabled second={source()} />)
     expect(status().textContent).toBe('Audio interface')
@@ -453,7 +454,7 @@ describe('the second input as a voice over', () => {
   })
 })
 
-describe('the 2nd cell on the first input’s panel', () => {
+describe('Second input, the tick on the first input’s panel', () => {
   function renderFirst(second: SecondInputSource | undefined) {
     return render(
       <LiveInputControls

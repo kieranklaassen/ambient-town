@@ -280,6 +280,21 @@ describe('LiveEngine graph', () => {
     expect(live.engine.scheduler.tickMs).toBe(40)
   })
 
+  it('sounds into a node of another page\u2019s mix in place of the destination, once it is led there', async () => {
+    const { ctx, live } = await build()
+    const master = ctx.gains[0]
+    const meter = ctx.analysers[0]
+    const mix = ctx.createGain()
+
+    live.soundInto(mix as unknown as AudioNode)
+    expect(meter.isConnectedTo(mix)).toBe(true)
+    expect(meter.isConnectedTo(ctx.destination)).toBe(false)
+    // Everything the engine sounds passes the meter: none of it reaches the destination by another way.
+    expect(master.reaches(mix)).toBe(true)
+    expect(master.reaches(ctx.destination)).toBe(false)
+    expect((live.clips.strip.output as unknown as MockAudioNode).reaches(ctx.destination)).toBe(false)
+  })
+
   it('routes reverb params to the plate, master gain to the fader, notes to the synth', async () => {
     const { ctx, live } = await build()
     const [, plateNode, synthNode] = ctx.workletNodes

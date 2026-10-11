@@ -77,16 +77,31 @@ describe('Freeze in the Record panel', () => {
     expect(mapTargetFor(screen.getByTestId('freeze-keep'), null)?.target).toEqual({ kind: 'action', id: 'ui:freeze-keep' })
   })
 
-  it('lets go of a hold when the cell loses the focus, unless it is latched', () => {
+  it('lets go of a hold of its own when the cell loses the focus, unless it is latched', () => {
     const held = freezeTools({ held: true })
     const first = panel(held)
+    fireEvent.keyDown(screen.getByTestId('freeze-hold'), { key: ' ' })
     fireEvent.blur(screen.getByTestId('freeze-hold'))
-    expect(held.onPress).toHaveBeenCalledWith(false)
+    expect(held.onPress).toHaveBeenLastCalledWith(false)
     first.unmount()
     const latched = freezeTools({ held: true, latch: true })
     panel(latched)
+    fireEvent.keyDown(screen.getByTestId('freeze-hold'), { key: ' ' })
     fireEvent.blur(screen.getByTestId('freeze-hold'))
-    expect(latched.onPress).not.toHaveBeenCalled()
+    expect(latched.onPress).toHaveBeenCalledTimes(1)
+    expect(latched.onPress).toHaveBeenLastCalledWith(true)
+  })
+
+  it('keeps a hold that is a pedal’s when the cell loses the focus: the foot holds while the hands work the page', () => {
+    const held = freezeTools({ held: true })
+    panel(held)
+    fireEvent.blur(screen.getByTestId('freeze-hold'))
+    expect(held.onPress).not.toHaveBeenCalled()
+    // Its own pointer having come up, it holds nothing of its own either.
+    fireEvent.pointerDown(screen.getByTestId('freeze-hold'), { button: 0 })
+    fireEvent.pointerUp(screen.getByTestId('freeze-hold'))
+    fireEvent.blur(screen.getByTestId('freeze-hold'))
+    expect(held.onPress.mock.calls).toEqual([[true], [false]])
   })
 
   it('switches the latch and keeps', () => {
@@ -100,13 +115,15 @@ describe('Freeze in the Record panel', () => {
 
   it('says how it stands, and what it listens to', () => {
     const rest = panel(freezeTools())
-    expect(screen.getByTestId('freeze-hold').textContent).toBe('Freeze')
-    expect(screen.getByTestId('freeze-status').textContent).toBe('Hold to freeze')
+    expect(screen.getByTestId('freeze-hold').textContent).toContain('Hold to freeze')
+    expect(screen.getByTestId('freeze-status').textContent).toContain('The whole pad is the button')
+    expect(screen.getByTestId('record-state').textContent).toBe('Nothing held')
     expect(screen.getByTestId('freeze-listens').textContent).toBe('HoldsThe keys')
     rest.unmount()
     panel(freezeTools({ held: true, latch: true, inputOn: true }))
-    expect(screen.getByTestId('freeze-hold').textContent).toBe('Holding')
+    expect(screen.getByTestId('freeze-hold').textContent).toContain('Holding')
     expect(screen.getByTestId('freeze-status').textContent).toBe('Held, press to let go')
+    expect(screen.getByTestId('record-state').textContent).toBe('Holding')
     expect(screen.getByTestId('freeze-listens').textContent).toBe('HoldsThe keys and the live input')
     expect(text('freeze-latch')).toContain('next press')
   })

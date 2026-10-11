@@ -1,9 +1,11 @@
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
+import { Choice, MainAction, Row, Says, Well } from '@/kit'
+
 import { PROMPT_KINDS, PROMPT_KIND_LABELS, PROMPT_SHAPES, staveNote, type Prompt, type PromptKind } from '@/audio/prompts'
 import { BEAT_SEC } from '@/audio/tempo'
 import { keyboardNoteLabel } from './keymap'
-import { RECORD_BAR } from './record-sing'
+import { KeepAction, type WayState } from './record-way'
 import { secondsShort, secondsWords } from './time-text'
 
 /** Play this, as the page holds it and the panel shows it. */
@@ -18,6 +20,13 @@ export interface PlayThisTools {
   onKindChange: (kind: PromptKind) => void
   onAnother: () => void
   onKeep: () => void
+}
+
+/** What each kind asks for, in a few words: the hint beside the kinds. */
+const KIND_HINT: Record<PromptKind, string> = {
+  chord: 'A few notes to hold',
+  pattern: 'Notes to repeat, one by one',
+  phrase: 'A short line through the key',
 }
 
 const KIND_INFO: Record<PromptKind, string> = {
@@ -79,9 +88,22 @@ export function Stave({ prompt }: { prompt: Prompt }) {
   )
 }
 
+/** What Play this is doing now: at the head of its controls, and on its row in the list. */
+export function playState(shown: boolean): WayState {
+  return {
+    text: shown ? 'On the field' : 'Not shown',
+    lit: shown,
+    title: 'Play this, now',
+    info: shown
+      ? 'Its notes are drawn on the field at the playhead as ghost notes, and their keys are marked on the keyboard, for as long as Play this is open.'
+      : 'Nothing is shown: its notes are on the field and on the keys only while Play this is open.',
+  }
+}
+
 /**
- * Play this, in the Record panel: the three kinds and Another, the prompt's
- * name and Keep, the prompt on a stave, and its line of words.
+ * Play this, in the Record panel: what it does in a sentence, Another with
+ * the prompt's name and Keep beside it, the three kinds as a row, the prompt
+ * on a stave, and its line of words.
  */
 export default function PlayThisBody({ enabled, play }: { enabled: boolean; play: PlayThisTools }) {
   const { prompt, keyName, chordName, keeping, onKindChange, onAnother, onKeep } = play
@@ -90,45 +112,22 @@ export default function PlayThisBody({ enabled, play }: { enabled: boolean; play
   const on = chordName ? `${chordName}, in ${keyName}` : keyName
 
   return (
-    <>
-      <div className={RECORD_BAR}>
-        {PROMPT_KINDS.map((kind) => (
-          <button
-            key={kind}
-            type="button"
-            aria-pressed={kind === prompt.kind}
-            title={`${PROMPT_KIND_LABELS[kind]}: ${KIND_INFO[kind]}`}
-            onClick={() => onKindChange(kind)}
-            className={`al-cell min-w-0 flex-1 ${kind === prompt.kind ? 'al-cell--on' : ''}`}
-            data-testid={`play-kind-${kind}`}
-            {...infoProps(
-              PROMPT_KIND_LABELS[kind],
-              infoText(
-                KIND_INFO[kind],
-                kind === prompt.kind ? 'A press makes it afresh on the chord that sounds now.' : 'A press shows the one of this kind that was last shown, made on the chord that sounds now.',
-              ),
-            )}
-          >
-            {PROMPT_KIND_LABELS[kind]}
-          </button>
-        ))}
-        <button
-          type="button"
+    <div className="al-way">
+      <Says>Shows something small to play, made from the key and the chord that sounds. It is a suggestion: nothing is scored.</Says>
+      <div className="al-way__acts">
+        <MainAction
           title="Another: a different one of this kind"
           onClick={onAnother}
-          className="al-cell w-[60px] shrink border-r-0"
           data-testid="play-another"
           {...infoProps(
             'Another',
             `Shows a different ${PROMPT_KIND_LABELS[prompt.kind].toLowerCase()}, drawn by lot from the ${PROMPT_SHAPES[prompt.kind].length} there are, on the chord that sounds now. Never the one that is shown.`,
           )}
         >
-          Another
-        </button>
-      </div>
-      <div className={RECORD_BAR}>
+          Show another
+        </MainAction>
         <span
-          className="flex min-w-0 flex-1 items-center gap-1.5 truncate border-r border-al-border px-1.5 text-[10px]"
+          className="al-way__now"
           data-testid="play-name"
           {...infoProps(
             prompt.name,
@@ -141,23 +140,44 @@ export default function PlayThisBody({ enabled, play }: { enabled: boolean; play
           <span className="min-w-0 truncate text-al-text">{prompt.name}</span>
           <span className="shrink-0 text-al-dim">{secondsShort(lengthSec)}</span>
         </span>
-        <button
-          type="button"
+        <KeepAction
+          keeping={keeping}
           disabled={!enabled || keeping}
           title="Keep what you played"
           onClick={onKeep}
-          className="al-cell w-[60px] shrink border-r-0"
           data-testid="play-keep"
           {...infoProps(
             'Keep what you played',
             'Keep, as in the top bar: what was just played on the keys or into the live input lands on the field as takes with their strokes. The prompt is not in it, and nothing says whether you played it. One undo step.',
           )}
-        >
-          {keeping ? 'Keeping' : 'Keep'}
-        </button>
+        />
       </div>
-      <div
-        className="relative min-h-[30px] flex-1 overflow-hidden bg-al-sunken"
+      <div className="al-way__rows">
+        <Row name="Kind" hint={KIND_HINT[prompt.kind]}>
+          <Choice
+            label="What kind of thing to play"
+            value={prompt.kind}
+            onChange={onKindChange}
+            options={PROMPT_KINDS.map((kind) => ({
+              value: kind,
+              label: PROMPT_KIND_LABELS[kind],
+              props: {
+                title: `${PROMPT_KIND_LABELS[kind]}: ${KIND_INFO[kind]}`,
+                'data-testid': `play-kind-${kind}`,
+                ...infoProps(
+                  PROMPT_KIND_LABELS[kind],
+                  infoText(
+                    KIND_INFO[kind],
+                    kind === prompt.kind ? 'A press makes it afresh on the chord that sounds now.' : 'A press shows the one of this kind that was last shown, made on the chord that sounds now.',
+                  ),
+                ),
+              },
+            }))}
+          />
+        </Row>
+      </div>
+      <Well
+        className="al-way__well al-way__stave"
         role="img"
         aria-label={`${prompt.name}: ${notes}`}
         data-testid="play-display"
@@ -170,14 +190,14 @@ export default function PlayThisBody({ enabled, play }: { enabled: boolean; play
         )}
       >
         <Stave prompt={prompt} />
-      </div>
+      </Well>
       <p
-        className="shrink-0 border-t border-al-border px-1.5 py-0.5 text-[10px] leading-[14px] text-al-muted"
+        className="al-way__words"
         data-testid="play-words"
         {...infoProps('What to play', `${prompt.words} The line belongs to ${prompt.name}; Another brings a new one.`)}
       >
         {prompt.words}
       </p>
-    </>
+    </div>
   )
 }
