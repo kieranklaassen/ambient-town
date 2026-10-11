@@ -216,6 +216,8 @@ const MIX = {
   get_mix: MAIN,
   set_sound_mix: refuse('mixer'),
   set_channel_mix: refuse('mixer'),
+  // The peaks a strip holds are read where the sound is: a remote's strips hold none.
+  reset_peaks: refuse('mixer'),
   // Which sounds share a strip is the mix as much as a strip's level is.
   merge_channels: refuse('mixer'),
   split_channel: refuse('mixer'),
@@ -231,7 +233,7 @@ const MIX = {
   load_instrument: refuse('chain'),
   rename_instrument: refuse('chain'),
   delete_instrument: refuse('chain'),
-  // An edit is the instrument's, in the library of the station that plays.
+  // An edit is the piece's while it plays the instrument, and else the instrument's, in the library of the station that plays.
   edit_instrument_sounds: refuse('chain'),
   // Auditions: heard on the main station, on the instrument or the sound it has.
   audition_instrument_preset: MAIN,
@@ -300,6 +302,9 @@ const INPUT = {
   set_keep_source: refuse('keep'),
   // Sing listens to this station's own microphone, and a remote has no engine to hear it with.
   set_sing: refuse('live-input'),
+  // The knobs the voice moves are moved by what Sing hears, and Sing listens on the main station alone.
+  map_voice: refuse('live-input'),
+  unmap_voice: refuse('live-input'),
   keep_sung: refuse('keep'),
   // The Record panel is this station's own view: which way of recording it shows.
   set_record_mode: HERE,

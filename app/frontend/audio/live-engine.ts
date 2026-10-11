@@ -143,6 +143,8 @@ import {
   instrumentOf,
   channelGroupName,
   isArrangementScore,
+  madeInstrumentEntry,
+  madeInstrumentOf,
   isRenderable,
   repairOps,
   restoreOps,
@@ -1388,6 +1390,19 @@ export class LiveEngine {
     return true
   }
 
+  /**
+   * Writes again what the piece says of the made instrument it plays, as one
+   * undo step: its own edits of the instrument's sounds (`edits`; left out,
+   * it plays the instrument as the library has it), or another instrument
+   * of the library in the Zone Sampler that is there, with its knobs as they
+   * are. False where the piece plays no made instrument, or the arbiter did
+   * not let the edit in. The audio follows through `setZoneInstrument`.
+   */
+  nameMadeInstrument(instrument: MadeInstrumentRef, label: string, author?: Author): boolean {
+    if (!madeInstrumentOf(this.document.score)) return false
+    return this.write({ type: 'score.setMeta', patch: { [INSTRUMENT_META]: madeInstrumentEntry(instrument) } }, label, author)
+  }
+
   /** Call when a sample finishes decoding or the instrument changes: the instrument may be waiting for the sound. */
   private feedInstrument(): void {
     const zones = this.zoneInstrumentValue
@@ -1578,8 +1593,8 @@ export class LiveEngine {
    * in the chain's order: what `addEffect` does with one, for a whole chain.
    * Nothing comes off, where `loadChain` puts the chain in the place of what
    * is there. On the master they go in front of the limiter while that is
-   * the last thing there, and a chain that ends in a limiter of its own is
-   * added without it (`chainAddOps`). One edit of the document: saved with
+   * the last thing there, and a chain that ends in a limiter of the master's
+   * kind is added without it, where one of another kind stays (`chainAddOps`). One edit of the document: saved with
    * it, and one undo takes the whole chain back. Resolves false when the
    * sound has no track yet, the edit had to wait, or it was undone while the
    * effects were being made; throws when the chain names what this build

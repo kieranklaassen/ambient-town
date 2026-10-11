@@ -53,6 +53,12 @@ kept as they are. The whole of it is one undo step, and undo puts the
 strokes back exactly. A muted stroke in the selection is not heard, so it is
 not merged: it stays where it is.
 
+Undo takes the merge off the field and leaves its take in Takes, as it
+leaves a recorded take whose stroke is undone: the list of takes is the
+browser's, not a part of the piece's history, and redo needs the audio to
+put the merged stroke back. A take no stroke plays can be deleted from
+Takes, by hand or with the agent's `delete_take`.
+
 A merge is rendered where the engine is: a station's remote has none, and
 says where a merge is made.
 

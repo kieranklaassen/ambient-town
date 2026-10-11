@@ -74,6 +74,9 @@ export function snapToScale(note: number, lock: ScaleLock | null): number {
   return note
 }
 
+/** The first name of a note that sounds between two keys: past every key there is. */
+export const TUNED_NOTE_BASE = 1000
+
 /**
  * Where routed notes go. `gain` null means the sink's own key level, times
  * `share`: 1 for a key, less for a softer note of the app's own. The sink
@@ -97,11 +100,14 @@ export interface LatchedNote {
   gain: number | null
 }
 
-/** What an instrument that left was holding and the next has yet to be given: latched notes, and the app's own. */
+/** What an instrument that left was holding and the next has yet to be given: latched notes, and the app's own (by `startedKey`). */
 interface Owed {
   latched: Set<number>
-  started: Set<number>
+  started: Set<string>
 }
+
+/** One of the app's own notes: who plays it, and which. */
+const startedKey = (by: string, note: number) => `${by}:${note}`
 
 /**
  * Turns presses and releases from several inputs into notes for one
@@ -118,8 +124,13 @@ export class NoteRouter {
   private readonly holders = new Map<number, number>()
   /** Latched notes and the gain each was played with. */
   private readonly latchedGains = new Map<number, number | null>()
-  /** Notes the app itself is playing (the chord player), and each one's share of the key level. */
-  private readonly started = new Map<number, number>()
+  /**
+   * Notes the app itself is playing, each by who plays it (the chord player, Sing) and its share of the key
+   * level. Two that play one note each hold it, as two keys do: neither ends the other's.
+   */
+  private readonly started = new Map<string, { note: number; share: number }>()
+  /** The pitch of each of the app's own notes that is not its id: a note between two keys. */
+  private readonly tuned = new Map<number, number>()
   /** The inputs whose sustain pedal is down. */
   private readonly pedals = new Set<string>()
   /** Notes whose keys came up under the sustain pedal, and how many presses of each it still holds. */
@@ -283,19 +294,32 @@ export class NoteRouter {
    * A note the app plays itself, as written: past the scale lock and the
    * latch, but sharing its voice with a key or a latch holding the same pitch.
    * `share` is its level as a part of a key press's, on whatever instrument plays.
+   *
+   * With `pitch` the note sounds there and `note` is only its name: a pitch
+   * between two keys (a sung note that was not pulled to a key) has no key to
+   * share a voice with, so its name is a number no key has (`TUNED_NOTE_BASE`
+   * and up).
+   *
+   * `by` is who plays it. One player starts a note once; two players that
+   * start the same note each hold it, and it sounds until both have stopped.
    */
-  start(note: number, share: number): void {
+  start(note: number, share: number, pitch: number = note, by = 'app'): void {
     this.change(() => {
-      if (this.started.has(note)) return
-      this.started.set(note, share)
+      const key = startedKey(by, note)
+      if (this.started.has(key)) return
+      this.started.set(key, { note, share })
+      if (pitch !== note) this.tuned.set(note, pitch)
       this.hold(note, null, share)
     })
   }
 
-  /** Ends a note `start` began. */
-  stop(note: number): void {
+  /** Ends a note `start` began, for the one who began it. */
+  stop(note: number, by = 'app'): void {
     this.change(() => {
-      if (this.started.delete(note) && !this.owed?.started.delete(note)) this.drop(note)
+      const key = startedKey(by, note)
+      if (this.started.delete(key) && !this.owed?.started.delete(key)) this.drop(note)
+      for (const begun of this.started.values()) if (begun.note === note) return
+      this.tuned.delete(note)
     })
   }
 
@@ -319,9 +343,9 @@ export class NoteRouter {
       const gain = this.latchedGains.get(note)
       if (gain !== undefined) this.hold(note, gain)
     }
-    for (const note of owed.started) {
-      const share = this.started.get(note)
-      if (share !== undefined) this.hold(note, null, share)
+    for (const key of owed.started) {
+      const begun = this.started.get(key)
+      if (begun) this.hold(begun.note, null, begun.share)
     }
   }
 
@@ -352,7 +376,7 @@ export class NoteRouter {
   private hold(note: number, gain: number | null, share = 1): void {
     const next = (this.holders.get(note) ?? 0) + 1
     this.holders.set(note, next)
-    if (next === 1) this.sink.noteOn(note, midiToFrequency(note), gain, share)
+    if (next === 1) this.sink.noteOn(note, midiToFrequency(this.tuned.get(note) ?? note), gain, share)
   }
 
   private drop(note: number): void {
