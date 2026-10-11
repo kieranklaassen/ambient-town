@@ -399,6 +399,12 @@ export interface LiveControlSurfaceOptions {
   key?: string
   /** What the page does for an action id (a marker to jump to, a button to press); read at every press. */
   action?: (id: string) => (() => void) | undefined
+  /**
+   * What every table of this surface is made to be before it is held and
+   * saved: the workstation's own reading of a key or a controller unless
+   * said otherwise (the voice's map has its own, `voice-map.ts`).
+   */
+  semantics?: (table: MappingTable) => MappingTable
 }
 
 /** The device behind a surface id: the plate, one the arrangement holds, or one named by its place on a strip. */
@@ -483,7 +489,7 @@ function mappedStrip(engine: LiveEngine, track: string): string {
  */
 export function createLiveControlSurface(
   live: () => LiveEngine | null,
-  { storage = null, key = MIDI_MAP_STORAGE_KEY, action }: LiveControlSurfaceOptions = {},
+  { storage = null, key = MIDI_MAP_STORAGE_KEY, action, semantics = withLiveControlSemantics }: LiveControlSurfaceOptions = {},
 ): ControlSurface {
   const migrations = [liveMidiMapMigration]
   const surface = new ControlSurface({
@@ -501,10 +507,10 @@ export function createLiveControlSurface(
     migrations,
   })
   const loaded = loadMappingTable(storage, { key, migrations })
-  if (loaded.length > 0) surface.replace(withLiveControlSemantics(loaded))
+  if (loaded.length > 0) surface.replace(semantics(loaded))
   surface.onChange((change) => {
     if (change.type !== 'table') return
-    const normalized = withLiveControlSemantics(change.table)
+    const normalized = semantics(change.table)
     if (normalized !== change.table) {
       // Re-emits with the normalised table; that emission is the one saved.
       surface.replace(normalized)
@@ -633,13 +639,17 @@ interface StorageEvents {
 export function followMapOfOtherTabs(
   surface: ControlSurface,
   events: StorageEvents,
-  { storage = null, key = MIDI_MAP_STORAGE_KEY }: Pick<LiveControlSurfaceOptions, 'storage' | 'key'> = {},
+  {
+    storage = null,
+    key = MIDI_MAP_STORAGE_KEY,
+    semantics = withLiveControlSemantics,
+  }: Pick<LiveControlSurfaceOptions, 'storage' | 'key' | 'semantics'> = {},
 ): () => void {
   const heard = (event: { key: string | null }) => {
     // A table that is kept nowhere has no other tab to follow.
     if (!storage || (event.key !== key && event.key !== null)) return
     const loaded = loadMappingTable(storage, { key, migrations: [liveMidiMapMigration] })
-    surface.replace(withLiveControlSemantics(loaded))
+    surface.replace(semantics(loaded))
   }
   events.addEventListener('storage', heard)
   return () => events.removeEventListener('storage', heard)

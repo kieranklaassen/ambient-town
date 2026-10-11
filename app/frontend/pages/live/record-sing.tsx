@@ -1,16 +1,21 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 
-import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
+import { Fader, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
-import { Choice, MainAction, Row, Says, Tick, Well } from '@/kit'
+import { Choice, Dropdown, MainAction, PlainAction, Row, Says, Tick, Well } from '@/kit'
 
 import RecordNote from './record-mode-note'
 import { KeepAction, WAY_ICONS, type WayState } from './record-way'
+import { DYNAMICS_RANGE_DB } from '@/audio/sing-expression'
 import { HIT_BANDS } from '@/audio/sing-hits'
 import type { SingListener, SingMode } from '@/audio/sing-listener'
+import type { SingFeel } from '@/audio/sing-notes'
+import { VOICE_SOURCE_LABELS, type VoiceRange, type VoiceSource } from '@/audio/voice-map'
+import { VOWELS, VOWEL_IDS, isVowelId, vowelLabel, type VowelEnd } from '@/audio/vowel'
 import { keyLine } from './info-keys'
 import { secondsShort } from './time-text'
-import type { SingView } from './use-sing'
+import { singGridSec, type SingChange, type SingLearning, type SingPitch, type SingView } from './use-sing'
+import { movesLine, type VoiceMoveShown } from './use-voice-map'
 
 /** Sing, as the page holds it and the panel shows it. */
 export interface SingTools {
@@ -21,25 +26,91 @@ export interface SingTools {
   /** A second input device is playing in: Sing listens to that one alone. */
   second?: boolean
   mode: SingMode
-  snap: boolean
+  /** Voice: what each note is pulled to, and how far (0 to 1). */
+  pitch: SingPitch
+  pull: number
+  /** Voice: the step a note waits for, as steps in a beat; 0 for none. Hits: the step a kept hit moves to. */
+  grid: number
+  hitGrid: number
+  /** How far a note or a hit goes towards its step, 0 to 1. */
+  tight: number
+  /** Voice: how readily a turn of the voice is a new note. */
+  feel: SingFeel
+  /** Voice: how much the loudness of the voice counts in how loud a note plays, 0 to 1. */
+  dynamics: number
+  /** Voice: sung notes play the instrument; off, the voice only moves its knobs. */
+  notes: boolean
   /** Voice: Keep keeps the voice itself too. */
   voice: boolean
+  /** The two vowels the voice is placed between. */
+  vowelFrom: VowelEnd
+  vowelTo: VowelEnd
+  /** Learn is waiting for the first vowel or the second; null while it is not learning. */
+  learning: SingLearning
+  /** The knobs the vowel and the loudness move. */
+  moves: readonly VoiceMoveShown[]
+  /** The source that is being given a knob: the next knob clicked is its. */
+  picking: VoiceSource | null
   /** Why Sing was not switched on, or why Keep kept nothing; null when there is nothing to say. */
   note: string | null
   /** A Keep is waiting for a sound to die away, or landing. */
   keeping: boolean
   /** The piece's key, as it is said: "C major". */
   keyName: string
-  /** The step a hit is moved to with the snap on, in seconds. */
-  gridSec: number
   /** What was heard, read each frame by the drawing. */
   view: SingView
   onChange: (on: boolean) => void
-  onModeChange: (mode: SingMode) => void
-  onSnapChange: (snap: boolean) => void
-  onVoiceChange: (voice: boolean) => void
+  /** Changes what Sing is set to: any of its parts. */
+  onSet: (change: SingChange) => void
   onKeep: () => void
   onNoteDismiss: () => void
+  /** Learns the two ends of the vowel from the voice, and stops learning. */
+  onLearn: () => void
+  onLearnCancel: () => void
+  /** Starts giving a source a knob (the next knob clicked is its), or stops (null). */
+  onPick: (source: VoiceSource | null) => void
+  /** The part of its travel a knob is moved over. */
+  onRange: (move: VoiceMoveShown, range: VoiceRange) => void
+  /** Takes every knob off a source. */
+  onUnmove: (source: VoiceSource) => void
+  /** Puts a filter on the Keys and gives its frequency to the vowel. Left out where that cannot be done. */
+  onFilter?: () => void
+}
+
+/** The three sides of what Sing is set to: one shows at a time. */
+export type SingSide = 'notes' | 'feel' | 'moves'
+
+const SIDES: readonly { id: SingSide; label: string; says: string; info: string }[] = [
+  {
+    id: 'notes',
+    label: 'Notes',
+    says: 'What is heard, and what is kept',
+    info: 'What Sing listens for, what a sung note is pulled to, and what Keep keeps.',
+  },
+  {
+    id: 'feel',
+    label: 'Feel',
+    says: 'How far notes are pulled, in pitch and in time',
+    info: 'How much Sing tidies what you sing: how far each note is pulled to its key, whether it waits for a step of the beat, how readily a turn of the voice is a new note, and how much the loudness of your voice is in how loud a note plays.',
+  },
+  {
+    id: 'moves',
+    label: 'Moves',
+    says: 'What your vowel and your loudness move',
+    info: 'Your voice as a hand on a wheel: the vowel you shape and how loud you sing each move the knobs they are given, on any effect or the mixer.',
+  },
+]
+
+/** Steps in a beat as a note's length: a beat is a quarter note. */
+const GRID_NAMES: Readonly<Record<number, string>> = { 0: 'Free', 1: '1/4', 2: '1/8', 4: '1/16' }
+
+const percent = (share: number) => `${Math.round(share * 100)}%`
+
+/** The part of a knob's travel a range dropdown offers: every tenth, and where the range stands now. */
+function rangeSteps(now: number): number[] {
+  const steps = Array.from({ length: 11 }, (_, index) => index / 10)
+  if (!steps.some((step) => Math.abs(step - now) < 0.005)) steps.push(now)
+  return steps.sort((a, b) => a - b)
 }
 
 interface SingBodyProps {
@@ -181,9 +252,108 @@ export function singState(sing: SingTools): WayState {
 }
 
 /**
+ * How loud the voice is, or where its vowel stands, as a bar that fills from
+ * the left. It moves every frame, so it is drawn straight onto the page from
+ * what the listener holds, and React is not told. `data-value` says where it
+ * stands, to two places, for whoever reads the page instead of seeing it.
+ */
+function Gauge({ view, on, source }: { view: SingView; on: boolean; source: VoiceSource }) {
+  const ref = useRef<HTMLSpanElement>(null)
+  const viewRef = useRef(view)
+  viewRef.current = view
+
+  useEffect(() => {
+    const gauge = ref.current
+    if (!gauge) return
+    const put = (value: number | null) => {
+      const shown = value === null ? '' : value.toFixed(2)
+      if (gauge.dataset.value === shown) return
+      gauge.dataset.value = shown
+      gauge.style.setProperty('--al-gauge', String(value ?? 0))
+    }
+    if (!on || typeof requestAnimationFrame === 'undefined') {
+      put(null)
+      return
+    }
+    let frame = 0
+    const draw = () => {
+      const now = viewRef.current.read()
+      if (now) put(source === 'vowel' ? now.listener.expression.vowel : now.listener.expression.loudness)
+      frame = requestAnimationFrame(draw)
+    }
+    draw()
+    return () => cancelAnimationFrame(frame)
+  }, [on, source])
+
+  return (
+    <span
+      ref={ref}
+      className="al-way__gauge"
+      aria-hidden="true"
+      data-testid={`sing-${source}-meter`}
+      data-value=""
+      {...infoProps(
+        source === 'vowel' ? 'Where your vowel stands' : 'How loud you are',
+        source === 'vowel'
+          ? 'Empty at the first of the two vowels, full at the second, and anywhere between as your mouth moves from one to the other. It holds where it was while you breathe.'
+          : 'Empty with no voice, full for as loud as you have sung lately: the range follows your own voice, so a quiet microphone reaches the top too.',
+      )}
+    >
+      <i />
+    </span>
+  )
+}
+
+/** One of the two vowels the voice is placed between, as a list to pick it from: the five vowels, and the voice's own once it was learned. */
+function VowelPick({
+  end,
+  which,
+  disabled,
+  onChange,
+}: {
+  end: VowelEnd
+  which: 'from' | 'to'
+  disabled: boolean
+  onChange: (end: VowelEnd) => void
+}) {
+  const learned = !isVowelId(end)
+  return (
+    <Dropdown
+      label={which === 'from' ? 'The vowel a knob starts at' : 'The vowel a knob ends at'}
+      value={learned ? 'own' : end}
+      disabled={disabled}
+      onChange={(event) => {
+        if (isVowelId(event.target.value)) onChange(event.target.value)
+      }}
+      title={which === 'from' ? 'The vowel a knob starts at' : 'The vowel a knob ends at'}
+      data-testid={`sing-vowel-${which}`}
+      {...infoProps(
+        which === 'from' ? 'First vowel' : 'Second vowel',
+        infoText(
+          which === 'from'
+            ? 'The vowel at which a knob your vowel moves stands at the start of its range.'
+            : 'The vowel at which a knob your vowel moves stands at the end of its range.',
+          learned
+            ? `Yours: learned from your voice (its two lowest resonances at ${Math.round(end.f1)} and ${Math.round(end.f2)} Hz). Picking a vowel from the list lets go of it.`
+            : `${VOWELS[end].label}, as in "${VOWELS[end].as}". Learn takes the two from your own voice instead, which fits it better than any list.`,
+        ),
+      )}
+    >
+      {learned && <option value="own">{vowelLabel(end)}</option>}
+      {VOWEL_IDS.map((id) => (
+        <option key={id} value={id}>
+          {VOWELS[id].label}
+        </option>
+      ))}
+    </Dropdown>
+  )
+}
+
+/**
  * Sing, in the Record panel: what it does in a sentence, the switch that
- * starts the listening with Keep beside it, what it is set to as three rows,
- * what it hears drawn under them, and a line that says what it plays.
+ * starts the listening with Keep beside it, what it is set to as rows on
+ * three sides (Notes, Feel, Moves), what it hears drawn under them, and a
+ * line that says what it plays.
  */
 export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
   const {
@@ -191,29 +361,159 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
     busy,
     second = false,
     mode,
-    snap,
+    pitch,
+    pull,
+    grid,
+    hitGrid,
+    tight,
+    feel,
+    dynamics,
+    notes,
     voice,
+    vowelFrom,
+    vowelTo,
+    learning,
+    moves,
+    picking,
     note,
     keeping,
     keyName,
-    gridSec,
     view,
     onChange,
-    onModeChange,
-    onSnapChange,
-    onVoiceChange,
+    onSet,
     onKeep,
     onNoteDismiss,
+    onLearn,
+    onLearnCancel,
+    onPick,
+    onRange,
+    onUnmove,
+    onFilter,
   } = sing
+  const [side, setSide] = useState<SingSide>('notes')
   const hits = mode === 'hits'
+  const hitStep = hitGrid > 0 ? singGridSec(hitGrid) : 0
+  const step = grid > 0 ? singGridSec(grid) : 0
+  const pulled = pitch === 'free' ? 1 : pull
+  const where = pitch === 'key' ? keyName : 'the nearest key'
   const plays = hits
-    ? `Slices of your voice, ${snap ? `on the grid (${secondsShort(gridSec)})` : 'where they fell'}`
-    : `${instrument}, ${snap ? `in ${keyName}` : 'any key'}`
+    ? `Slices of your voice, ${hitGrid > 0 ? `on the grid (${secondsShort(hitStep)})` : 'where they fell'}`
+    : !notes
+      ? 'No notes: your voice moves its knobs'
+      : `${instrument}, ${pitch === 'key' ? `in ${keyName}` : pitch === 'keys' ? 'any key' : 'where you sing'}`
   const now = singState(sing)
+  const shown = SIDES.find((one) => one.id === side)!
+
+  /** A source's row on the Moves side: where it stands, the knob it moves, over what range, and the way to take it off. */
+  const moveRow = (source: VoiceSource): ReactNode => {
+    const own = moves.filter((move) => move.source === source)
+    const first = own[0]
+    const line = movesLine(moves, source)
+    const name = VOICE_SOURCE_LABELS[source]
+    const what = source === 'vowel' ? 'your vowel' : 'how loud you sing'
+    const waits = picking === source
+    return (
+      <Row
+        name={source === 'vowel' ? 'Vowel' : 'Loud'}
+        className="al-way__move"
+        hint={
+          hits
+            ? 'For Voice'
+            : waits
+              ? 'Click a boxed knob or fader. Esc leaves.'
+              : first
+                ? undefined
+                : source === 'vowel'
+                  ? 'Open your mouth and a knob turns'
+                  : 'Sing louder and a knob turns'
+        }
+      >
+        <Gauge view={view} on={on && !hits} source={source} />
+        <PlainAction
+          aria-pressed={waits}
+          disabled={hits}
+          title={waits ? 'Stop picking' : first ? `${name} moves ${line}: pick another knob for it as well` : `Give ${what} a knob to move`}
+          onClick={() => onPick(waits ? null : source)}
+          className="al-way__pick-knob"
+          data-testid={`sing-move-${source}`}
+          {...infoProps(
+            first ? `${name} moves ${line}` : `${name}: pick a knob`,
+            infoText(
+              source === 'vowel'
+                ? 'The vowel you shape moves the knob it is given, as a hand on a mod wheel would: at the first vowel the knob stands at the start of its range, at the second at the end, and between them as your mouth moves.'
+                : 'How loud you sing moves the knob it is given: with no voice it stands at the start of its range, at your loudest at the end.',
+              waits
+                ? 'Picking: every knob and fader that can be moved is boxed. Click one and it is this one\'s; buttons work as they always do. Esc, or this again, leaves.'
+                : 'A press boxes every knob and fader that can be moved: an effect\'s knobs, the instrument\'s, the mixer\'s faders and pans, the master, the reverb. Click one and it is this one\'s. It is moved from where it stands then to the top of its travel; the two lists beside it set another range.',
+              first && 'A knob that is moved is an edit of the piece like a hand\'s: it stays where your voice left it.',
+              hits && 'For Voice only: Hits follows no voice.',
+            ),
+          )}
+        >
+          {waits ? 'Click a knob' : (line ?? 'Pick a knob')}
+        </PlainAction>
+        {first && !waits && (
+          <>
+            {(['from', 'to'] as const).map((end) => (
+              <Dropdown
+                key={end}
+                label={`${name}: where ${first.label} stands at the ${end === 'from' ? 'start' : 'end'}`}
+                value={String(first.range[end])}
+                onChange={(event) => onRange(first, { ...first.range, [end]: Number(event.target.value) })}
+                title={`Where ${first.label} stands at the ${end === 'from' ? 'start' : 'end'}, as a share of its travel`}
+                className="al-way__range"
+                data-testid={`sing-move-${source}-${end}`}
+                {...infoProps(
+                  end === 'from' ? 'Range, from' : 'Range, to',
+                  infoText(
+                    source === 'vowel'
+                      ? `Where ${first.label} stands at the ${end === 'from' ? 'first' : 'second'} vowel, as a share of its travel.`
+                      : `Where ${first.label} stands ${end === 'from' ? 'with no voice' : 'at your loudest'}, as a share of its travel.`,
+                    'With the second below the first the knob turns the other way.',
+                  ),
+                )}
+              >
+                {rangeSteps(first.range[end]).map((share) => (
+                  <option key={share} value={String(share)}>
+                    {percent(share)}
+                  </option>
+                ))}
+              </Dropdown>
+            ))}
+            <PlainAction
+              aria-label={`Take ${line} off ${name.toLowerCase()}`}
+              title={`${name} moves nothing any more`}
+              onClick={() => onUnmove(source)}
+              className="al-way__off"
+              data-testid={`sing-move-${source}-clear`}
+              {...infoProps('Take it off', `${name} moves nothing any more. ${own.length === 1 ? 'The knob stays' : 'The knobs stay'} where your voice left ${own.length === 1 ? 'it' : 'them'}.`)}
+            >
+              ×
+            </PlainAction>
+          </>
+        )}
+        {!first && !waits && source === 'vowel' && onFilter && !hits && (
+          <PlainAction
+            title="Put a filter on the Keys and give its frequency to your vowel"
+            onClick={onFilter}
+            data-testid="sing-filter"
+            {...infoProps(
+              'Add a filter',
+              'Puts a low-pass filter at the end of the Keys\' effects, closed to a dark sound, and gives its frequency to your vowel: O is dark, and opening to A opens the filter. One undo step takes the filter away again.',
+            )}
+          >
+            Add a filter
+          </PlainAction>
+        )}
+      </Row>
+    )
+  }
 
   return (
-    <div className="al-way">
-      <Says>Hum, whistle or sing into the live input and the line plays the instrument under the keys. Make mouth sounds and they become percussion.</Says>
+    <div className="al-way al-sing" data-side={side} data-testid="sing-body">
+      {side === 'notes' && (
+        <Says>Hum, whistle or sing into the live input and the line plays the instrument under the keys. Make mouth sounds and they become percussion.</Says>
+      )}
       <div className="al-way__acts">
         <MainAction
           icon={on ? WAY_ICONS.stop : WAY_ICONS.sing}
@@ -271,81 +571,361 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
         />
       </div>
       <div className="al-way__rows">
-        <Row name="Hears" hint={hits ? 'Mouth sounds become percussion' : 'What you sing becomes notes'}>
+        <Row name="Set" hint={shown.says} className="al-sing__sides">
           <Choice
-            label="What Sing hears"
-            value={mode}
-            onChange={onModeChange}
-            options={[
-              {
-                value: 'voice',
-                label: 'Voice',
-                props: {
-                  title: 'Voice: what you sing becomes notes on the instrument',
-                  'data-testid': 'sing-voice',
-                  ...infoProps(
-                    'Voice',
-                    'What you hum, sing or whistle becomes notes: the pitch is followed as a thin line, and where it settles a note plays the instrument under the keys. A slide between two notes is nobody\'s note, and vibrato is sung through.',
-                  ),
-                },
+            label="Which of Sing's settings show"
+            value={side}
+            onChange={setSide}
+            className="al-sing__side-cells"
+            options={SIDES.map((one) => ({
+              value: one.id,
+              label: one.label,
+              props: {
+                title: `${one.label}: ${one.says.charAt(0).toLowerCase()}${one.says.slice(1)}`,
+                'data-testid': `sing-side-${one.id}`,
+                ...infoProps(one.label, one.info),
               },
-              {
-                value: 'hits',
-                label: 'Hits',
-                props: {
-                  title: 'Hits: mouth sounds become percussion cut from your own voice',
-                  'data-testid': 'sing-hits-mode',
-                  ...infoProps(
-                    'Hits',
-                    'Mouth sounds become percussion: each hit is found and sorted by its sound into low, middle and high. Kept, each is a short slice of your own voice at that moment, cut hard, with silence between: a thump rings longest, a hiss is a tick.',
-                  ),
-                },
-              },
-            ]}
+            }))}
           />
-        </Row>
-        <Row
-          name={hits ? 'Hits' : 'Notes'}
-          hint={hits ? (snap ? `Each hit moves to a step, ${secondsShort(gridSec)} apart` : 'Hits stay where they fell') : snap ? `Every note lands in ${keyName}` : 'The nearest key of the keyboard'}
-        >
-          <Tick
-            on={snap}
-            onChange={onSnapChange}
-            title={hits ? 'Snap: move each hit onto the grid' : 'Snap: take each note to the piece\'s key'}
-            data-testid="sing-snap"
-            {...infoProps(
-              'Snap',
-              hits
-                ? snap
-                  ? `On: each kept hit is moved to the nearest step of the grid, ${secondsShort(gridSec)} apart at this tempo. Off, hits stay where they fell.`
-                  : `Off: kept hits stay where they fell. On, each is moved to the nearest step of the grid, ${secondsShort(gridSec)} apart at this tempo.`
-                : snap
-                  ? `On: each note is taken to the nearest note of the piece's key, ${keyName}, set in the Play block of the Keys. Off, it is the nearest key of the keyboard.`
-                  : `Off: each note is the nearest key of the keyboard. On, it is taken to the nearest note of the piece's key, ${keyName}.`,
-            )}
+          {/* Where three cells have no room (a low bar, a phone) the platform's own list picks the side. */}
+          <Dropdown
+            label="Which of Sing's settings show"
+            value={side}
+            onChange={(event) => setSide(event.target.value as SingSide)}
+            className="al-sing__side-list"
+            title="Which of Sing's settings show"
+            data-testid="sing-side"
+            {...infoProps('Settings', `${shown.label}: ${shown.info}`)}
           >
-            {hits ? 'Snap to the grid' : 'Snap to the key'}
-          </Tick>
+            {SIDES.map((one) => (
+              <option key={one.id} value={one.id}>
+                {one.label}
+              </option>
+            ))}
+          </Dropdown>
         </Row>
-        <Row name="Kept" hint={hits ? 'The hits are your voice already' : voice ? 'A take of your voice beside the notes' : 'Only what the instrument played'}>
-          <Tick
-            on={!hits && voice}
-            onChange={() => onVoiceChange(!voice)}
-            disabled={hits}
-            title="Keep the voice itself too, as a take beside the notes"
-            data-testid="sing-keep-voice"
-            {...infoProps(
-              'Keep my voice too',
-              hits
-                ? 'For Voice only: in Hits what is kept is made of the voice already.'
-                : voice
-                  ? 'On: Keep here keeps the voice itself too, as a take of the input beside the notes, in the same step. Off, only what the instrument played is kept.'
-                  : 'Off: Keep here keeps what the instrument played. On, the voice itself is kept too, as a take of the input beside it.',
+        {side === 'notes' && (
+          <>
+            <Row name="Hears" hint={hits ? 'Mouth sounds become percussion' : 'What you sing becomes notes'}>
+              <Choice
+                label="What Sing hears"
+                value={mode}
+                onChange={(next) => onSet({ mode: next })}
+                options={[
+                  {
+                    value: 'voice',
+                    label: 'Voice',
+                    props: {
+                      title: 'Voice: what you sing becomes notes on the instrument',
+                      'data-testid': 'sing-voice',
+                      ...infoProps(
+                        'Voice',
+                        'What you hum, sing or whistle becomes notes: the pitch is followed as a thin line, and where it settles a note plays the instrument under the keys. A slide between two notes is nobody\'s note, and vibrato is sung through.',
+                      ),
+                    },
+                  },
+                  {
+                    value: 'hits',
+                    label: 'Hits',
+                    props: {
+                      title: 'Hits: mouth sounds become percussion cut from your own voice',
+                      'data-testid': 'sing-hits-mode',
+                      ...infoProps(
+                        'Hits',
+                        'Mouth sounds become percussion: each hit is found and sorted by its sound into low, middle and high. Kept, each is a short slice of your own voice at that moment, cut hard, with silence between: a thump rings longest, a hiss is a tick.',
+                      ),
+                    },
+                  },
+                ]}
+              />
+            </Row>
+            {hits ? (
+              <Row name="Hits" hint={hitGrid > 0 ? `Each hit moves to a step, ${secondsShort(hitStep)} apart` : 'Hits stay where they fell'}>
+                <Choice
+                  label="The grid a kept hit moves to"
+                  value={hitGrid}
+                  onChange={(next) => onSet({ hitGrid: next })}
+                  options={[0, 2, 4].map((perBeat) => ({
+                    value: perBeat,
+                    label: GRID_NAMES[perBeat],
+                    props: {
+                      title: perBeat === 0 ? 'Free: hits stay where they fell' : `${GRID_NAMES[perBeat]}: move each hit onto a grid of ${GRID_NAMES[perBeat]} notes`,
+                      // The finest grid is what the snap was when it was a switch: it keeps its name.
+                      'data-testid': perBeat === 4 ? 'sing-snap' : `sing-hit-grid-${perBeat}`,
+                      ...infoProps(
+                        perBeat === 0 ? 'Free' : `Grid, ${GRID_NAMES[perBeat]}`,
+                        perBeat === 0
+                          ? 'Kept hits stay where they fell.'
+                          : `Each kept hit is moved to the nearest step of a grid of ${GRID_NAMES[perBeat]} notes, ${secondsShort(singGridSec(perBeat))} apart at this tempo. Tight, on the Feel side, says how far it goes: all the way, or part of it.`,
+                      ),
+                    },
+                  }))}
+                />
+              </Row>
+            ) : (
+              <Row
+                name="Notes"
+                hint={
+                  pitch === 'free'
+                    ? 'Each note sounds where you sing it'
+                    : pulled < 1
+                      ? `${percent(pulled)} of the way ${pitch === 'key' ? `into ${keyName}` : 'to the nearest key'}`
+                      : pitch === 'key'
+                        ? `Every note lands in ${keyName}`
+                        : 'The nearest key of the keyboard'
+                }
+              >
+                <Choice
+                  label="What a sung note is pulled to"
+                  value={pitch}
+                  onChange={(next) => onSet({ pitch: next })}
+                  options={[
+                    {
+                      value: 'free',
+                      label: 'Free',
+                      props: {
+                        title: 'Free: each note sounds where you sing it, between the keys too',
+                        'data-testid': 'sing-pitch-free',
+                        ...infoProps(
+                          'Free',
+                          'Each note sounds at the pitch you settle on, between two keys too: nothing is pulled. The pitch is taken when the note begins and held, so a slide is a new note once it has gone more than half a semitone. An instrument that is a hosted plug-in plays the nearest key.',
+                        ),
+                      },
+                    },
+                    {
+                      value: 'keys',
+                      label: 'Keys',
+                      props: {
+                        title: 'Keys: each note goes to the nearest key of the keyboard',
+                        'data-testid': 'sing-pitch-keys',
+                        ...infoProps('Keys', 'Each note is pulled to the nearest key of the keyboard, in the piece\'s key or not. Pull, on the Feel side, says how far.'),
+                      },
+                    },
+                    {
+                      value: 'key',
+                      label: 'Key',
+                      props: {
+                        title: `Key: each note goes to the nearest note of the piece's key, ${keyName}`,
+                        // What the snap was when it was a switch: it keeps its name.
+                        'data-testid': 'sing-snap',
+                        ...infoProps(
+                          'Key',
+                          `Each note is pulled to the nearest note of the piece's key, ${keyName}, set in the Play block of the Keys: a wrong note is not possible. Pull, on the Feel side, says how far.`,
+                        ),
+                      },
+                    },
+                  ]}
+                />
+              </Row>
             )}
-          >
-            Keep my voice too
-          </Tick>
-        </Row>
+            <Row name="Kept" hint={hits ? 'The hits are your voice already' : voice ? 'A take of your voice beside the notes' : 'Only what the instrument played'}>
+              <Tick
+                on={!hits && voice}
+                onChange={() => onSet({ voice: !voice })}
+                disabled={hits}
+                title="Keep the voice itself too, as a take beside the notes"
+                data-testid="sing-keep-voice"
+                {...infoProps(
+                  'Keep my voice too',
+                  hits
+                    ? 'For Voice only: in Hits what is kept is made of the voice already.'
+                    : voice
+                      ? 'On: Keep here keeps the voice itself too, as a take of the input beside the notes, in the same step. Off, only what the instrument played is kept.'
+                      : 'Off: Keep here keeps what the instrument played. On, the voice itself is kept too, as a take of the input beside it.',
+                )}
+              >
+                Keep my voice too
+              </Tick>
+            </Row>
+          </>
+        )}
+        {side === 'feel' && (
+          <>
+            {!hits && (
+              <Row name="Pull">
+                <Fader
+                  label="How far each note is pulled to its key"
+                  orientation="horizontal"
+                  hideLabel
+                  value={pulled}
+                  defaultValue={1}
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  format={percent}
+                  disabled={pitch === 'free'}
+                  info={infoText(
+                    `How far each sung note is pulled to ${where}: at 100% all the way, at 0% not at all, and between them part of the way, so a note keeps some of how you sang it.`,
+                    pitch === 'free' ? 'Locked while Notes is Free: there is nothing to pull to.' : `Notes, on the Notes side, says what it is pulled to: now ${where}.`,
+                  )}
+                  onChange={(next) => onSet({ pull: next })}
+                  data-testid="sing-pull"
+                />
+              </Row>
+            )}
+            {!hits && (
+              <Row name="Time" hint={grid > 0 ? `A note waits for its step, ${secondsShort(step)} apart` : 'Notes play when you sing them'}>
+                <Choice
+                  label="The step a sung note waits for"
+                  value={grid}
+                  onChange={(next) => onSet({ grid: next })}
+                  options={[0, 1, 2, 4].map((perBeat) => ({
+                    value: perBeat,
+                    label: GRID_NAMES[perBeat],
+                    props: {
+                      title: perBeat === 0 ? 'Free: notes play when you sing them' : `${GRID_NAMES[perBeat]}: a note sung ahead of a step waits for it`,
+                      'data-testid': `sing-grid-${perBeat}`,
+                      ...infoProps(
+                        perBeat === 0 ? 'Time, free' : `Time, ${GRID_NAMES[perBeat]}`,
+                        perBeat === 0
+                          ? 'Notes play as soon as their pitch is known, and are kept where you sang them.'
+                          : `While the piece plays, a note you sing a little ahead of a step of ${GRID_NAMES[perBeat]} notes (${secondsShort(singGridSec(perBeat))} apart at this tempo) waits for that step, so it is kept on it. A note sung after its step plays at once: what has been sung cannot be moved back. Tight says how far a note goes to its step.`,
+                      ),
+                    },
+                  }))}
+                />
+              </Row>
+            )}
+            <Row name="Tight">
+              <Fader
+                label="How far a note or a hit goes to its step"
+                orientation="horizontal"
+                hideLabel
+                value={tight}
+                defaultValue={1}
+                min={0}
+                max={1}
+                step={0.01}
+                format={percent}
+                disabled={hits ? hitGrid === 0 : grid === 0}
+                info={infoText(
+                  hits
+                    ? 'How far each kept hit is moved to its step of the grid: at 100% all the way, at 50% half way, so the hits keep some of their own timing.'
+                    : 'How far a sung note goes to the step it waits for: at 100% all the way, at 50% half way, so a line keeps some of its own timing.',
+                  (hits ? hitGrid === 0 : grid === 0) &&
+                    (hits ? 'Locked while Hits, on the Notes side, is Free: there is no grid to go to.' : 'Locked while Time is Free: there is no step to wait for.'),
+                )}
+                onChange={(next) => onSet({ tight: next })}
+                data-testid="sing-tight"
+              />
+            </Row>
+            {!hits && (
+              <Row name="Follows" hint={feel === 'quick' ? 'Every turn of the voice' : feel === 'steady' ? 'Holds through a wobble' : 'Notes, not ornaments'}>
+                <Choice
+                  label="How readily a turn of the voice is a new note"
+                  value={feel}
+                  onChange={(next) => onSet({ feel: next })}
+                  options={[
+                    {
+                      value: 'quick',
+                      label: 'Quick',
+                      props: {
+                        title: 'Quick: a note is found sooner, and a short turn is a note of its own',
+                        'data-testid': 'sing-feel-quick',
+                        ...infoProps('Quick', 'A note is found a little sooner and let go of sooner: a short ornament is a note of its own, and a slow slide is heard as steps. For a clear voice or a whistle and a fast line.'),
+                      },
+                    },
+                    {
+                      value: 'even',
+                      label: 'Even',
+                      props: {
+                        title: 'Even: notes are found as they always were',
+                        'data-testid': 'sing-feel-even',
+                        ...infoProps('Even', 'A note begins once the pitch has stayed put for a moment, and vibrato is sung through. A turn shorter than a twentieth of a second is passed over.'),
+                      },
+                    },
+                    {
+                      value: 'steady',
+                      label: 'Steady',
+                      props: {
+                        title: 'Steady: a note is held through a wide vibrato and an unsure pitch',
+                        'data-testid': 'sing-feel-steady',
+                        ...infoProps('Steady', 'A note is found later and held on to: a wide vibrato and a pitch that wobbles stay one note, where Even would flicker between two. Short turns are passed over, and a note begins a moment later.'),
+                      },
+                    },
+                  ]}
+                />
+              </Row>
+            )}
+            {!hits && (
+              <Row name="Loud">
+                <Fader
+                  label="How much the loudness of your voice is in how loud a note plays"
+                  orientation="horizontal"
+                  hideLabel
+                  value={dynamics}
+                  defaultValue={0.5}
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  format={percent}
+                  info={`How much the loudness of your voice is in how loud each note plays. At 0% every note is as loud as a key press. At 100% a note sung as softly as you sing plays ${DYNAMICS_RANGE_DB} dB softer than one sung at your loudest, and at 50% half of that. Loud and soft are measured against your own voice as it has been lately, not against the microphone.`}
+                  onChange={(next) => onSet({ dynamics: next })}
+                  data-testid="sing-dynamics"
+                />
+              </Row>
+            )}
+          </>
+        )}
+        {side === 'moves' && (
+          <>
+            {moveRow('vowel')}
+            {moveRow('loudness')}
+            <Row
+              name="Vowels"
+              className="al-way__ends-row"
+              hint={
+                hits
+                  ? 'For Voice'
+                  : learning === 'from'
+                    ? 'Hold one vowel on a note'
+                    : learning === 'to'
+                      ? 'Now hold the other'
+                      : `From ${vowelLabel(vowelFrom)} to ${vowelLabel(vowelTo)}`
+              }
+            >
+              <VowelPick end={vowelFrom} which="from" disabled={hits || learning !== null} onChange={(end) => onSet({ vowelFrom: end })} />
+              <VowelPick end={vowelTo} which="to" disabled={hits || learning !== null} onChange={(end) => onSet({ vowelTo: end })} />
+              <PlainAction
+                aria-pressed={learning !== null}
+                disabled={hits}
+                title={learning !== null ? 'Stop learning' : 'Learn the two vowels from your own voice: hold one, then the other'}
+                onClick={() => (learning !== null ? onLearnCancel() : onLearn())}
+                data-testid="sing-learn"
+                {...infoProps(
+                  'Learn',
+                  infoText(
+                    'Takes the two vowels from your own voice, with no hand needed: with Sing listening, press Learn, hold one vowel on a note for a moment, then the other. Each is taken as it is held, and a knob then goes from one to the other exactly as your mouth does.',
+                    learning === 'from' && 'Waiting for the first vowel: hold it on one note.',
+                    learning === 'to' && 'The first is taken. Waiting for the second: hold another vowel.',
+                    'A vowel shows best on a low or middle note: very high up there is too little of it to read, and the knob holds where it was.',
+                  ),
+                )}
+              >
+                {learning !== null ? 'Stop' : 'Learn'}
+              </PlainAction>
+            </Row>
+            <Row name="Plays" hint={hits ? 'For Voice' : notes ? 'Notes, and the knobs' : 'Only the knobs: play the keys yourself'}>
+              <Tick
+                on={!hits && notes}
+                onChange={() => onSet({ notes: !notes })}
+                disabled={hits}
+                title="Sung notes play the instrument"
+                data-testid="sing-notes-play"
+                {...infoProps(
+                  'Play notes',
+                  hits
+                    ? 'For Voice only.'
+                    : notes
+                      ? 'On: what you sing plays the instrument, and moves the knobs it was given. Off, your voice only moves the knobs: play the keys with your hands and shape the sound with your mouth.'
+                      : 'Off: your voice plays no notes and only moves the knobs it was given, so the keys are for your hands and the sound for your mouth. On, what you sing plays the instrument too.',
+                )}
+              >
+                Play notes
+              </Tick>
+            </Row>
+          </>
+        )}
       </div>
       <Well
         className="al-way__well"

@@ -32,6 +32,7 @@ import {
 import { brushTrackName } from '@/audio/arrangement-score'
 import { liveControl, placedDeviceId, type LiveControlId } from '@/audio/live-controls'
 import type { LiveEngine } from '@/audio/live-engine'
+import { VOICE_SOURCE_LABELS, voiceSourceOf } from '@/audio/voice-map'
 
 import { MARKER_JUMPS } from './markers'
 import { PERFORM_DIALS } from './perform'
@@ -377,9 +378,11 @@ export function fallbackTargetLabel(target: ControlTarget): string {
   return describeTarget(target)
 }
 
-/** A source as a box on a control has room for it: `1`, `CC 21`, `Note 36`. */
+/** A source as a box on a control has room for it: `1`, `CC 21`, `Note 36`, `Vowel`. */
 export function shortSourceLabel(source: ControlSource): string {
   if (source.kind === 'key') return keyCodeLabel(source.code)
+  const voice = voiceSourceOf(source)
+  if (voice) return VOICE_SOURCE_LABELS[voice]
   return describeSource(source).split(' · ')[0]
 }
 

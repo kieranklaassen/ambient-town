@@ -168,3 +168,78 @@ export class VowelFollower {
     this.place = null
   }
 }
+
+/** How long a vowel has to be held, steady, before Learn takes it for an end. */
+export const LEARN_HOLD_SEC = 0.4
+/** How close together its readings have to stay over that time, in Bark. */
+export const LEARN_STEADY_BARK = 0.6
+/** How far the second vowel has to be from the first, in Bark: two ends that are the same sound move nothing. */
+export const LEARN_APART_BARK = 1
+/** How long Learn waits for each vowel before it gives up. */
+export const LEARN_WAIT_SEC = 10
+
+/** What Learn is waiting for, and what it has. */
+export type LearnStep = 'from' | 'to' | 'done' | 'gave-up'
+
+/**
+ * Learns the two ends of the vowel from the voice itself: sing one and hold
+ * it, then the other. Handed the sound of the mouth as it is read, a moment
+ * at a time, it says when each end is known. Hands-free: nothing is pressed
+ * between the two.
+ */
+export class VowelLearner {
+  private stepNow: LearnStep = 'from'
+  private readonly lately: Formants[] = []
+  private waited = 0
+  private fromEnd: Formants | null = null
+  private toEnd: Formants | null = null
+
+  /** `stepSec` is how far apart the readings it is handed are. */
+  constructor(private readonly stepSec: number) {}
+
+  get step(): LearnStep {
+    return this.stepNow
+  }
+
+  /** The two ends, as far as they are known. */
+  get ends(): { from: Formants | null; to: Formants | null } {
+    return { from: this.fromEnd, to: this.toEnd }
+  }
+
+  /** The sound of the mouth now, or null while no vowel is sung. Answers the step it is at after it. */
+  push(formants: Formants | null): LearnStep {
+    if (this.stepNow === 'done' || this.stepNow === 'gave-up') return this.stepNow
+    this.waited += this.stepSec
+    if (this.waited > LEARN_WAIT_SEC) {
+      this.stepNow = 'gave-up'
+      return this.stepNow
+    }
+    const { lately } = this
+    if (!formants) {
+      lately.length = 0
+      return this.stepNow
+    }
+    lately.push(formants)
+    const needed = Math.max(2, Math.round(LEARN_HOLD_SEC / this.stepSec))
+    if (lately.length > needed) lately.shift()
+    if (lately.length < needed) return this.stepNow
+    const middle: Formants = {
+      f1: barkToHz(middleOf(lately.map((one) => hzToBark(one.f1)))),
+      f2: barkToHz(middleOf(lately.map((one) => hzToBark(one.f2)))),
+    }
+    const apart = (a: Formants, b: Formants) => Math.hypot(hzToBark(a.f1) - hzToBark(b.f1), hzToBark(a.f2) - hzToBark(b.f2))
+    if (lately.some((one) => apart(one, middle) > LEARN_STEADY_BARK)) return this.stepNow
+    if (this.stepNow === 'from') {
+      this.fromEnd = middle
+      this.stepNow = 'to'
+      this.waited = 0
+      lately.length = 0
+      return this.stepNow
+    }
+    // The same vowel still: the other one has not been sung yet.
+    if (apart(middle, this.fromEnd!) < LEARN_APART_BARK) return this.stepNow
+    this.toEnd = middle
+    this.stepNow = 'done'
+    return this.stepNow
+  }
+}

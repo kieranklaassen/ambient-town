@@ -59,15 +59,19 @@ export function describeMap(host: AgentHost, options: { controls?: boolean } = {
 
 /**
  * The control a tool was told by its id: one on the page now, a marker, a
- * control of the performance, or one that is mapped already. The page lists
+ * control of the performance, or one that is mapped already (to a key, a
+ * controller or the voice). The page lists
  * the first scenes and cues of a performance; a key or a pad can be given to
  * any place up to the last one there is an action for.
  */
-function findControl(host: AgentHost, control: string): MapTarget {
+export function findControl(host: AgentHost, control: string): MapTarget {
   const known =
     host.mapTargets().find((item) => controlTargetKey(item.target) === control) ??
     performMapTargets(PERFORM_PLACES).find((item) => controlTargetKey(item.target) === control)
   if (known) return known
+  // A knob the voice moves (map_voice) is named as it was when it was given to it.
+  const moved = host.state().sing.moves.find((move) => move.key === control)
+  if (moved) return { target: moved.target, label: moved.label }
   for (const table of [host.keySurface.table, host.surface.table]) {
     const mapping = table.find((entry) => controlTargetKey(entry.target) === control)
     if (mapping) return { target: mapping.target, label: host.mapLabel(mapping.target) }
