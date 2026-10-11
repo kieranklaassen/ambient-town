@@ -411,7 +411,7 @@ function ListRow<T extends Patch>({
               isPicked
                 ? `Picked: the foot of the list says what this ${one} is and holds its actions.`
                 : `Picks this ${one}: the foot of the list then says what it is and holds its actions.`
-            }${previewMode && enabled ? ' With Preview on, a click plays it too.' : ''}${
+            }${previewMode && enabled ? ' Play on click is on, so a click plays it too.' : ''}${
               loadable ? ` A double-click loads it outright, as ${loadLabel} at the foot does.` : ''
             }`,
             [
@@ -498,7 +498,7 @@ const Row = memo(ListRow) as typeof ListRow
  * rows sit by category, each group under a header that folds; while a search
  * is typed they are one flat list, best match first. The cell that leads a
  * row sounds it first, beside the session, without loading anything; a click
- * on the row picks it (and, with Preview on, sounds it), and the footer says
+ * on the row picks it (and, with Play on click on, sounds it), and the footer says
  * what it is and holds the one action that loads it. A double-click loads
  * outright, and the cell that ends a row stars it.
  */

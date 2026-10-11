@@ -44,6 +44,7 @@ import {
   brushTrackName,
   brushTracksOf,
   brushTrimId,
+  chainAddOps,
   chainOps,
   createArrangementScore,
   freshDeviceId,
@@ -336,6 +337,86 @@ describe('arrangement score', () => {
     bypassed.apply({ type: 'batch', ops: chainOps(bypassed.score, 'master', chain), label: 'Load' })
     expect(bypassed.score.master.inserts.map((device) => device.params)).toEqual([{ ceiling: -6 }, {}, {}])
   })
+  it('adds a chain after the effects a strip has, in its order, as one step that takes nothing off', () => {
+    const document = withSound(7)
+    document.apply({
+      type: 'device.add',
+      owner: 'brush-7',
+      device: { id: 'utility-1', deviceId: 'utility', params: { pan: -1 }, bypass: false },
+    })
+    // Two of one effect are two devices, and neither takes an id that is there.
+    const chain = { effects: [{ deviceId: 'utility', params: { pan: 0.5 } }, { deviceId: 'utility', bypass: true }] }
+    const ops = chainAddOps(document.score, 'brush-7', chain)
+    expect(ops.map((op) => op.type)).toEqual(['device.add', 'device.add'])
+    document.apply({ type: 'batch', ops, label: 'Add' })
+    expect(findTrack(document.score, 'brush-7')?.strip.inserts).toEqual([
+      expect.objectContaining({ id: 'brush-7-trim' }),
+      { id: 'utility-1', deviceId: 'utility', params: { pan: -1 }, bypass: false },
+      { id: 'utility-2', deviceId: 'utility', params: { pan: 0.5 }, bypass: false },
+      { id: 'utility-3', deviceId: 'utility', params: {}, bypass: true },
+    ])
+    // The master has none of it, and one undo takes the whole chain back.
+    expect(document.score.master.inserts).toEqual([LIMITER])
+    document.undo()
+    expect(findTrack(document.score, 'brush-7')?.strip.inserts.map((device) => device.id)).toEqual(['brush-7-trim', 'utility-1'])
+    // The instrument's strip and the input's take one the same way; a strip the piece does not have is said.
+    document.apply({ type: 'batch', ops: chainAddOps(document.score, SYNTH_TRACK, chain), label: 'Add' })
+    expect(findTrack(document.score, SYNTH_TRACK)?.strip.inserts.map((device) => device.id)).toEqual(['utility-2', 'utility-3'])
+    expect(() => chainAddOps(document.score, 'brush-99', chain)).toThrow('The piece has no "brush-99" to add effects to')
+  })
+
+  it('adds a chain to the master in front of the limiter, without the limiter the chain ends in', () => {
+    const document = withSound(7)
+    document.apply({
+      type: 'device.add',
+      owner: 'master',
+      device: { id: 'echo', deviceId: 'utility', params: {}, bypass: false },
+      index: 0,
+    })
+    const chain = {
+      effects: [{ deviceId: 'utility', params: { pan: 0.5 } }, { deviceId: 'utility' }, { deviceId: MASTER_LIMITER, params: { ceiling: -2 } }],
+    }
+    document.apply({ type: 'batch', ops: chainAddOps(document.score, 'master', chain), label: 'Add' })
+    expect(document.score.master.inserts).toEqual([
+      { id: 'echo', deviceId: 'utility', params: {}, bypass: false },
+      { id: 'utility-1', deviceId: 'utility', params: { pan: 0.5 }, bypass: false },
+      { id: 'utility-2', deviceId: 'utility', params: {}, bypass: false },
+      // The piece's own, as it was: its ceiling and its Auto gain are not the chain's to set here.
+      LIMITER,
+    ])
+    document.undo()
+    expect(document.score.master.inserts.map((device) => device.id)).toEqual(['echo', LIMITER.id])
+
+    // A limiter alone leaves nothing to add there.
+    expect(chainAddOps(document.score, 'master', { effects: [{ deviceId: MASTER_LIMITER }] })).toEqual([])
+    // One that is not the chain's last effect is one of its effects, and goes with them.
+    const inside = { effects: [{ deviceId: MASTER_LIMITER, params: { ceiling: -6 } }, { deviceId: 'utility' }] }
+    document.apply({ type: 'batch', ops: chainAddOps(document.score, 'master', inside), label: 'Add' })
+    expect(document.score.master.inserts.map((device) => device.id)).toEqual(['echo', 'ambient-limiter-2', 'utility-1', LIMITER.id])
+  })
+
+  it('adds a whole chain, its limiter too, at the end of a master whose limiter is not last, and of any other strip', () => {
+    const chain = { effects: [{ deviceId: 'utility' }, { deviceId: MASTER_LIMITER, params: { ceiling: -2 } }] }
+    // Taken off the master: the chain's own is the only ceiling there is.
+    const bare = withSound(7)
+    bare.apply({ type: 'device.remove', id: LIMITER.id })
+    bare.apply({ type: 'batch', ops: chainAddOps(bare.score, 'master', chain), label: 'Add' })
+    expect(bare.score.master.inserts.map((device) => device.id)).toEqual(['utility-1', 'ambient-limiter-1'])
+    // Moved in front of another effect by hand: what is added goes last, as one effect does.
+    const moved = withSound(7)
+    moved.apply({ type: 'device.add', owner: 'master', device: { id: 'echo', deviceId: 'utility', params: {}, bypass: false } })
+    moved.apply({ type: 'batch', ops: chainAddOps(moved.score, 'master', chain), label: 'Add' })
+    expect(moved.score.master.inserts.map((device) => device.id)).toEqual([LIMITER.id, 'echo', 'utility-1', 'ambient-limiter-2'])
+    // A sound's strip has no limiter of the piece's to keep last.
+    const sound = withSound(7)
+    sound.apply({ type: 'batch', ops: chainAddOps(sound.score, 'brush-7', chain), label: 'Add' })
+    expect(findTrack(sound.score, 'brush-7')?.strip.inserts.map((device) => device.id)).toEqual([
+      'brush-7-trim',
+      'utility-1',
+      'ambient-limiter-2',
+    ])
+  })
+
   it('starts on seed 1, and gives an arrangement saved before there was a seed the same one', () => {
     const score = createArrangementScore()
     expect(score.transport.seed).toBe(1)

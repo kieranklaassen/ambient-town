@@ -8,7 +8,7 @@ sounds are generated in it, and the factory sounds are moved to it.
 | | |
 |---|---|
 | Header, **Key** | The root and the scale of the piece. The same two fields as the Play block of the bottom bar; both set `score.meta.key`. An undo step. |
-| Browser, Samples, **Factory** and **Made**: the row under the tabs | "New in D minor", a chord of the key (or Any chord), and a cell per kind: **Drone**, **Pad**, **Texture**, **Hit**, **Phrase**. A press makes one sound, keeps it under Made, picks it as the brush and plays it. |
+| Browser, Samples, From: **Factory** or **Made**: **Make a new sound** | A chord of the key (or Any chord), a button per kind: **Drone**, **Pad**, **Texture**, **Hit**, **Phrase**, and a line that names the key. A press makes one sound, keeps it under Made, picks it as the brush and plays it. |
 | A generated row under Made, **↻** | Another: a new sound of the same kind on the same chord, from a new seed, in the place of that one. Strokes painted with the old one play the new. |
 | Agent | `generate_sound` (`kind`, `seed`, `chord` 1 to 7, `soundId` to replace, `audition`, `brush`); the key with `set_play_tools` (`root`, `scale`). |
 

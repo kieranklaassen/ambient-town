@@ -170,6 +170,7 @@ const PATCHES = {
   get_patch: MAIN,
   load_preset: refuse('chain'),
   load_chain: refuse('chain'),
+  add_chain: refuse('chain'),
   audition_patch: MAIN,
   measure_patch: MAIN,
   save_preset: refuse('chain'),
@@ -194,6 +195,8 @@ const STROKES = {
   set_age: HERE,
   set_vibe: HERE,
   select_stroke: HERE,
+  // A merge makes a sound: the strokes are rendered to one take on the engine that plays them, and the take is kept there.
+  merge_strokes: refuse('sounds'),
   set_paint_tool: HERE,
   set_brush: HERE,
   propose_strokes: HERE,
@@ -215,6 +218,8 @@ const MIX = {
   get_mix: MAIN,
   set_sound_mix: refuse('mixer'),
   set_channel_mix: refuse('mixer'),
+  // The peaks a strip holds are read where the sound is: a remote's strips hold none.
+  reset_peaks: refuse('mixer'),
   // Which sounds share a strip is the mix as much as a strip's level is.
   merge_channels: refuse('mixer'),
   split_channel: refuse('mixer'),
@@ -230,7 +235,7 @@ const MIX = {
   load_instrument: refuse('chain'),
   rename_instrument: refuse('chain'),
   delete_instrument: refuse('chain'),
-  // An edit is the instrument's, in the library of the station that plays.
+  // An edit is the piece's while it plays the instrument, and else the instrument's, in the library of the station that plays.
   edit_instrument_sounds: refuse('chain'),
   // Auditions: heard on the main station, on the instrument or the sound it has.
   audition_instrument_preset: MAIN,
@@ -299,6 +304,9 @@ const INPUT = {
   set_keep_source: refuse('keep'),
   // Sing listens to this station's own microphone, and a remote has no engine to hear it with.
   set_sing: refuse('live-input'),
+  // The knobs the voice moves are moved by what Sing hears, and Sing listens on the main station alone.
+  map_voice: refuse('live-input'),
+  unmap_voice: refuse('live-input'),
   keep_sung: refuse('keep'),
   // The Record panel is this station's own view: which way of recording it shows.
   set_record_mode: HERE,
@@ -526,6 +534,9 @@ const KEYS: Readonly<Record<KeyAction, PressRow>> = {
   'stroke.copy': 'here',
   'stroke.cut': stands('remove_strokes'),
   'stroke.paste': stands('add_strokes'),
+  'stroke.merge': stands('merge_strokes'),
+  // What is selected is this page's own.
+  'stroke.selectAll': 'here',
   // A stroke or a marker that is selected is moved, which is an edit. With nothing selected the arrows move the playhead.
   'nudge.left': { tool: 'update_strokes', unselected: 'seek' },
   'nudge.right': { tool: 'update_strokes', unselected: 'seek' },

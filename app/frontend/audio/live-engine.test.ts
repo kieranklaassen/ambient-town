@@ -4815,6 +4815,41 @@ describe('LiveEngine made instruments', () => {
     expect(live.document.canUndo).toBe(false)
   })
 
+  it('writes the piece\'s own edits of its sounds beside the instrument\'s name: one undo step, and the device stays', async () => {
+    const { ctx, live } = await build(new Set([ZONES]))
+    const made = registerZoneSampler(live, ctx)
+    // A piece that plays no made instrument has none to say anything of.
+    expect(live.nameMadeInstrument({ id: 'felt', name: 'Felt', edits: [] }, 'Edit')).toBe(false)
+    expect(live.document.canUndo).toBe(false)
+    await live.playMadeInstrument({ id: 'felt', name: 'Felt' }, { attack: 0.5 })
+    await live.whenRendered()
+    const device = instrumentOf(live.document.score)
+    // The devices made for the load itself: none is made after it.
+    const devices = made.length
+    const edits = [{ sound: 'c3', start: 100, fadeOut: 50 }]
+    expect(live.nameMadeInstrument({ id: 'felt', name: 'Felt', edits }, 'Edit “c3” of Felt')).toBe(true)
+    expect(live.document.score.meta?.instrument).toEqual({ id: 'felt', name: 'Felt', edits })
+    expect(madeInstrumentOf(live.document.score)).toEqual({ id: 'felt', name: 'Felt', edits })
+    // The entry is the piece's own: what was handed over can change without it.
+    edits[0]!.start = 999
+    expect(madeInstrumentOf(live.document.score)?.edits).toEqual([{ sound: 'c3', start: 100, fadeOut: 50 }])
+    // Another edit is another step; neither makes a new device or touches its knobs.
+    expect(live.nameMadeInstrument({ id: 'felt', name: 'Felt', edits: [] }, 'Reset the sounds of Felt')).toBe(true)
+    await live.whenRendered()
+    expect(instrumentOf(live.document.score)).toEqual(device)
+    expect(made).toHaveLength(devices)
+    live.document.undo()
+    expect(madeInstrumentOf(live.document.score)?.edits).toEqual([{ sound: 'c3', start: 100, fadeOut: 50 }])
+    live.document.undo()
+    expect(live.document.score.meta?.instrument).toEqual({ id: 'felt', name: 'Felt' })
+    // Another instrument of the library in the same Zone Sampler, as Save as new leaves it.
+    expect(live.nameMadeInstrument({ id: 'felt-2', name: 'Felt 2' }, 'Play Felt 2')).toBe(true)
+    await live.whenRendered()
+    expect(madeInstrumentOf(live.document.score)).toEqual({ id: 'felt-2', name: 'Felt 2' })
+    expect(instrumentOf(live.document.score)).toEqual(device)
+    expect(made).toHaveLength(devices)
+  })
+
   it('hands the Zone Sampler its zones once, and again to one that comes onto the track later', async () => {
     const { ctx, live } = await build(new Set([ZONES]))
     const made = registerZoneSampler(live, ctx)

@@ -231,6 +231,9 @@ export class RecordVoice<D extends Device = Device> {
   private readonly scope: AnalyserNode
   // What feeds the device now, so that it can be taken away again.
   private fed: AudioNode[] = []
+  private readonly context: BaseAudioContext
+  // When the newest of them was connected, on the audio clock; null while nothing feeds it.
+  private fedAt: number | null = null
 
   constructor(
     device: D,
@@ -241,6 +244,7 @@ export class RecordVoice<D extends Device = Device> {
   ) {
     this.device = device
     this.recorder = recorder
+    this.context = context
     this.out = context.createGain()
     device.output.connect(this.out)
     this.out.connect(destination)
@@ -266,6 +270,7 @@ export class RecordVoice<D extends Device = Device> {
   feed(sources: readonly AudioNode[]): void {
     const same = sources.length === this.fed.length && sources.every((source, index) => source === this.fed[index])
     if (same) return
+    const added = sources.some((source) => !this.fed.includes(source))
     for (const source of this.fed) {
       try {
         source.disconnect(this.device.input)
@@ -275,6 +280,18 @@ export class RecordVoice<D extends Device = Device> {
     }
     this.fed = [...sources]
     for (const source of this.fed) source.connect(this.device.input)
+    if (this.fed.length === 0) this.fedAt = null
+    else if (added || this.fedAt === null) this.fedAt = this.context.currentTime
+  }
+
+  /**
+   * How long the device has heard all of what feeds it, in seconds: since
+   * the newest of its sources was connected. Nothing when nothing feeds it.
+   * A device that looks back over a stretch of its input (Sustain catching a
+   * moment) has only that much of the newest source to look at.
+   */
+  get heardSec(): number {
+    return this.fedAt === null ? 0 : Math.max(0, this.context.currentTime - this.fedAt)
   }
 
   dispose(): void {

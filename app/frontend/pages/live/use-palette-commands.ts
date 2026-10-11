@@ -67,7 +67,7 @@ export interface PaletteActions {
   /** The click, and what switches it: a tick on every count while a piece read by BPM plays. */
   click: boolean
   onClick: () => void
-  /** The loop is on: played through once there is nothing to come round to, and Realign is locked. */
+  /** The loop is on: played through once there is nothing to come round to, and Repeats is locked. */
   loopEnabled: boolean
   /** A stroke is selected: muting, reversing, copying and cutting are about it. */
   strokeSelected: boolean
@@ -168,7 +168,7 @@ export function channelCommands(
 }
 
 /** The shortcuts that do nothing without a stroke selected. */
-const NEEDS_STROKE: ReadonlySet<string> = new Set(['stroke.mute', 'stroke.reverse', 'stroke.quantize', 'stroke.copy', 'stroke.cut'])
+const NEEDS_STROKE: ReadonlySet<string> = new Set(['stroke.mute', 'stroke.reverse', 'stroke.quantize', 'stroke.copy', 'stroke.cut', 'stroke.merge'])
 
 /** What is typed after the tempo's name for Find to write it there: Enter on its row puts this in the field. */
 export const TEMPO_TYPED = 'tempo '
@@ -419,24 +419,24 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
       })),
       ...AGE_ROWS.map((rows) => ({
         id: `age.${rows}`,
-        title: rows === 0 ? 'Age: keep the strokes' : `Age: ${rows} ${rows === 1 ? 'row' : 'rows'} a pass`,
+        title: rows === 0 ? 'Age: never' : `Age: ${rows} ${rows === 1 ? 'row' : 'rows'} a pass`,
         group: 'Piece',
-        words: 'off sink fade',
+        words: 'off keep sink fade',
         run: () => now().onAge(rows),
       })),
       ...REALIGN_CHOICES.map((choice) => ({
         id: `realign.${choice}`,
-        title: `Realign: ${REALIGN_LABELS[choice].toLowerCase()}`,
+        title: `Repeats: ${REALIGN_LABELS[choice].toLowerCase()}`,
         group: 'Piece',
-        words: 'come round meet phase',
+        words: 'realign come round meet phase',
         disabled: !loopEnabled,
         run: () => now().onRealign(choice),
       })),
       {
         id: 'seed.another',
-        title: 'Reseed',
+        title: 'New seed',
         group: 'Piece',
-        words: 'seed another take',
+        words: 'reseed another take',
         run: () => now().onReseed(),
       },
       ...Array.from({ length: MAX_STROKE_ROWS }, (_, index) => index + 1).map((rows) => ({

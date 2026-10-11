@@ -137,7 +137,7 @@ export function shapeLine(
   }
   const meet =
     comesRound === null ? 'They do not meet within an export.' : `They meet after ${comesRound} passes.`
-  return `Repeats without a gap, but with Realign on the sounds are apart at the end, so the piece starts over there. ${meet}`
+  return `Repeats without a gap, but with Repeats set to a time or Never the sounds are apart at the end, so the piece starts over there. ${meet}`
 }
 
 /** How long the file will be: its passes, and on top of them a one shot's tail or a fade-out's fade. */
@@ -805,7 +805,7 @@ export default function ExportPanel({
                 data-testid="export-passes-round"
                 {...infoProps(
                   'Meets at',
-                  `Sets the length to ${comesRound} passes, ${formatDuration(exportLengthSec(comesRound))}: with Realign on, that is how long the sounds take to be back at their starts together. A loop of that length repeats as the piece does.`,
+                  `Sets the length to ${comesRound} passes, ${formatDuration(exportLengthSec(comesRound))}: with Repeats set to a time or Never, that is how long the sounds take to be back at their starts together. A loop of that length repeats as the piece does.`,
                 )}
               >
                 Meets at {comesRound}

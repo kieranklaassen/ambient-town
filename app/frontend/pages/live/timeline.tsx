@@ -571,6 +571,11 @@ interface TimelineProps {
   pencil?: boolean
   brush: Brush | null
   selectedId: string | null
+  /**
+   * The other strokes selected with `selectedId` (`stroke-selection.ts`): drawn selected, as it is. The handles,
+   * and whatever a press takes hold of, stay the one stroke's.
+   */
+  alsoSelected?: ReadonlySet<string>
   /** The strokes left to chance that sit the playing pass out, by id. */
   sittingOut?: ReadonlySet<string>
   /** The chord each stroke that takes chords in turn is on in the playing pass, by the stroke's id: said on the stroke. */
@@ -650,6 +655,11 @@ interface TimelineProps {
   onGestureStart: () => void
   onGestureEnd: () => void
   onSelect: (clipId: string | null) => void
+  /**
+   * Shift and a press on a stroke with the select tool, as Shift and a click in Live: the stroke joins the
+   * selection, or leaves it, and nothing is taken hold of. Left out, Shift changes nothing about a press.
+   */
+  onSelectToggle?: (clipId: string) => void
   /** The part of a stroke under the pointer changed; null when it is over none. */
   onHoverChange?: (hover: StrokeHover | null) => void
   /** Painting is playing: the brush sounds while it is held down. */
@@ -765,6 +775,7 @@ export default function Timeline({
   pencil = false,
   brush,
   selectedId,
+  alsoSelected,
   sittingOut,
   chordTags,
   onStrokeMenu,
@@ -795,6 +806,7 @@ export default function Timeline({
   onGestureStart,
   onGestureEnd,
   onSelect,
+  onSelectToggle,
   onHoverChange,
   onPaintStart,
   onPaintEnd,
@@ -1908,7 +1920,8 @@ export default function Timeline({
     const pressed = strokeUnder(event.target)
     if (!pressed || !regionsRef.current.some((region) => region.id === pressed.id)) return
     event.preventDefault()
-    onSelect(pressed.id)
+    // A stroke that is one of several selected keeps them all: its menu is about the selection.
+    if (pressed.id !== selectedIdRef.current && !alsoSelected?.has(pressed.id)) onSelect(pressed.id)
     onStrokeMenu(pressed.id, { x: event.clientX, y: event.clientY })
   }
 
@@ -2289,6 +2302,8 @@ export default function Timeline({
       }
     }
 
+    // With Shift a selection is being put together: a press that misses a stroke leaves it as it is.
+    if (tool === 'select' && event.shiftKey && onSelectToggle) return
     // Open field with the select tool: let go of the selection and move the playhead.
     onSelect(null)
     onSeek(at.sec)
@@ -2590,6 +2605,13 @@ export default function Timeline({
     // Paint, erase and automate work on the stroke through the field's handler, and so does a performance.
     if (event.button !== 0 || toolOf(event) !== 'select' || onPerformPress) return
     if (unheard(event)) return
+    // Shift adds the stroke to the selection or takes it out, and takes hold of nothing. (A finger has no Shift.)
+    if (event.shiftKey && onSelectToggle && pointerKind(event) !== 'touch') {
+      // The browser's own Shift and click stretches a selection of text.
+      event.preventDefault()
+      onSelectToggle(clip.id)
+      return
+    }
     // A finger: should the pen come down or a second finger join it, the stroke goes back as it was.
     if (pointerKind(event) === 'touch') {
       // While the view runs with the playhead this press is what makes it wait.
@@ -2695,6 +2717,8 @@ export default function Timeline({
     // A double-click does not say what made it: the press before it did.
     // (The brush's double-click is the field's own: it has paint to take back first.)
     if (pointerTool(tool, lastKindRef.current, { pencil: pencil && penWatch.seen }) !== 'select') return
+    // Two quick presses with Shift put the stroke in the selection and took it out again: nothing is opened.
+    if (event.shiftKey && onSelectToggle && lastKindRef.current !== 'touch') return
     const part = clipDrag.targetAt(event, clip, fades, handOn(lastKindRef.current, clip.id))
     if (part === 'fade-in') onClipChange(setFadeIn(clip, 0))
     else if (part === 'fade-out') onClipChange(setFadeOut(clip, 0))
@@ -2894,8 +2918,8 @@ export default function Timeline({
                       `The brace along the top of the ruler is the loop: the whole piece, ${lengthWords}. It is lit while the loop is on (${shortcutLabel('loop.toggle')}).`,
                       `Drag its end to make the piece longer or shorter, in steps of ${barWords(byTempo)}. Held at the edge of the pane, the drag runs on. Shorter cuts the piece off at the new end: what starts past it goes and a stroke over it is cut, and one undo brings it all back.`,
                       byTempo
-                        ? `With the end focused the arrow keys step it by a bar, Shift by ${barsLabel(LENGTH_SHIFT_STEP)}. Length above the ruler types it in bars, and ×2 there duplicates the loop.`
-                        : `With the end focused the arrow keys step it by ${secondsShort(barSecAt())}, Shift by ${secondsShort(barSecAt() * LENGTH_SHIFT_STEP)}. Length above the ruler types it in seconds, and ×2 there duplicates the loop.`,
+                        ? `With the end focused the arrow keys step it by a bar, Shift by ${barsLabel(LENGTH_SHIFT_STEP)}. Length above the ruler types it in bars, and Double there duplicates the loop.`
+                        : `With the end focused the arrow keys step it by ${secondsShort(barSecAt())}, Shift by ${secondsShort(barSecAt() * LENGTH_SHIFT_STEP)}. Length above the ruler types it in seconds, and Double there duplicates the loop.`,
                     ),
                   )}
                 />
@@ -2994,7 +3018,7 @@ export default function Timeline({
                           brush={brushColours.get(region.sampleId) ?? 1}
                           pxPerSec={pxPerSec}
                           rowPx={rowPx}
-                          selected={region.id === selectedId}
+                          selected={region.id === selectedId || (alsoSelected?.has(region.id) ?? false)}
                           sitsOut={sittingOut?.has(region.id) ?? false}
                           chord={chordTags?.get(region.id)}
                           cursor={

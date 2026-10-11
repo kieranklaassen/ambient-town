@@ -24,7 +24,8 @@ BPM based shows them and lets them be something other than four four.
 - **The top bar** keeps its cells. In a BPM based piece the playhead reads
   `bar.beat.sixteenth` (`3.2.1`) instead of seconds, and the loop's length
   is a count of bars.
-- **Length** in the tool row becomes **Bars**: whole bars of the signature.
+- **Length**, in the row over the field, is typed in bars: whole bars of
+  the signature.
 - **The ruler** counts bars, and the field has a line on every step of the
   grid, the bar lines heavier. Lines are never drawn nearer each other than
   8 px: from far off a fine grid shows the lines of the next wider step that
@@ -93,8 +94,8 @@ step.
 - **Quantize** (Mod+U, or the stroke's right-click menu) puts the selected
   stroke on the grid: its start on the nearest line, its end on the nearest
   line after. A sound that plays once and would have to start over to reach
-  the line keeps its length, and only its start moves. One undo step. It is
-  the grid's, so a time based piece has neither the key nor the row; Push's
+  the line keeps its length, and only its start moves. With several strokes
+  selected each of them goes on the grid. One undo step. It is the grid's, so a time based piece has neither the key nor the row; Push's
   Quantize, which was there before, puts a stroke on the beat in one.
 - **Click** ticks on every count of the signature while the piece plays,
   the first of each bar higher. It is heard and is nowhere else: not in an
@@ -125,7 +126,7 @@ leaves all five to the browser):
 | Mod+2 | Wider grid |
 | Mod+3 | Triplets on or off |
 | Mod+4 | Snap on or off |
-| Mod+U | Quantize the selected stroke |
+| Mod+U | Quantize the selected stroke, or every one of several selected |
 
 Find has **Time based**, **BPM based**, **Time signature** (type
 `signature 3/4`), **Grid** (type `grid 1/16`), **Click**, and a row for
@@ -181,6 +182,8 @@ The tempo is where it always was, in the score's tempo map.
 - Tapped on a remote of a station, every tap that gives a tempo is an undo
   step of its own on the station.
 - Push's pads are a beat each, whatever the grid.
+- Sing's grid, which its hits and notes are pulled to, is steps of a
+  quarter note: its own, not the field's.
 - Other texts that name a place or a length (a stroke's hint, what the
   agent's tools answer about strokes and markers) still say seconds.
 - Where the page has no status bar (a small screen) the tempo, signature

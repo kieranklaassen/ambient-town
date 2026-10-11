@@ -657,16 +657,16 @@ describe('usePaletteCommands', () => {
       'Vibe: grit',
       'Vibe: fog',
       'Vibe: glass',
-      'Age: keep the strokes',
+      'Age: never',
       'Age: 1 row a pass',
       'Age: 2 rows a pass',
       'Age: 4 rows a pass',
-      'Realign: every pass',
-      'Realign: 10 minutes',
-      'Realign: 1 hour',
-      'Realign: 8 hours',
-      'Realign: never',
-      'Reseed',
+      'Repeats: every pass',
+      'Repeats: 10 minutes',
+      'Repeats: 1 hour',
+      'Repeats: 8 hours',
+      'Repeats: never',
+      'New seed',
       'Brush size 1',
       'Brush size 2',
       'Brush size 3',
@@ -696,8 +696,8 @@ describe('usePaletteCommands', () => {
     byTitle(list, 'Theme: dusk').run()
     byTitle(list, 'Vibe: cassette').run()
     byTitle(list, 'Age: 2 rows a pass').run()
-    byTitle(list, 'Realign: 1 hour').run()
-    byTitle(list, 'Reseed').run()
+    byTitle(list, 'Repeats: 1 hour').run()
+    byTitle(list, 'New seed').run()
     byTitle(list, 'Brush size 3').run()
     byTitle(list, 'Show or hide the export panel').run()
     byTitle(list, 'Show or hide Publish in the export panel, where a piece is uploaded').run()
@@ -775,7 +775,7 @@ describe('usePaletteCommands', () => {
     const second = actions()
     rerender(second)
     expect(result.current).toBe(list)
-    byTitle(list, 'Reseed').run()
+    byTitle(list, 'New seed').run()
     expect(first.onReseed).not.toHaveBeenCalled()
     expect(second.onReseed).toHaveBeenCalledTimes(1)
   })
@@ -795,15 +795,16 @@ describe('usePaletteCommands', () => {
       'Quantize the selected stroke to the grid',
       'Copy the selected stroke',
       'Cut the selected stroke',
+      'Merge the selected strokes into one',
       'Chords of the selected stroke',
     ])
     rerender(actions({ time, loopEnabled: false }))
     expect(off(result.current)).toEqual([
-      'Realign: every pass',
-      'Realign: 10 minutes',
-      'Realign: 1 hour',
-      'Realign: 8 hours',
-      'Realign: never',
+      'Repeats: every pass',
+      'Repeats: 10 minutes',
+      'Repeats: 1 hour',
+      'Repeats: 8 hours',
+      'Repeats: never',
     ])
     rerender(actions({ time, agentBusy: false }))
     expect(off(result.current)).toEqual(['Stop the agent'])

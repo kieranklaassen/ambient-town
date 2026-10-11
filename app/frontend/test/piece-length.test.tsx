@@ -48,8 +48,8 @@ describe('Length, above the ruler', () => {
     const { input, view } = field()
     expect(input.value).toBe('32')
     // The unit stands after the number.
-    expect(input.closest('label')?.textContent).toBe('Lengths')
-    expect(input.closest('label')?.getAttribute('title')).toBe(lengthTitle(16, 120))
+    expect(screen.getByRole('group', { name: 'Length' }).textContent).toBe('LengthsDouble')
+    expect(input.closest('[title]')?.getAttribute('title')).toBe(lengthTitle(16, 120))
     expect(lengthTitle(16, 120)).toContain('32 seconds long, 2 to 512')
     expect(infoOf('length-field')).toMatchObject({ title: 'Length', text: expect.stringContaining('32 seconds now, 2 to 512') })
     expect(infoOf('length-field')?.text).not.toMatch(/\bbars?\b|\bbeats?\b/)
@@ -72,9 +72,10 @@ describe('Length, above the ruler', () => {
     cleanup()
     // The field is as wide as its figures, and makes room for no more than five: the row has none to give.
     const typing = field(16, 120).input
-    expect(typing.style.width).toBe('calc(2ch + 8px)')
+    const figures = () => typing.parentElement?.style.getPropertyValue('--lm-figure-chars')
+    expect(figures()).toBe('2')
     fireEvent.change(typing, { target: { value: '25:36.5' } })
-    expect(typing.style.width).toBe('calc(5ch + 8px)')
+    expect(figures()).toBe('5')
     cleanup()
     expect(field(1, 98).input.value).toBe('2.4')
     cleanup()
@@ -83,7 +84,7 @@ describe('Length, above the ruler', () => {
     // The longest piece at the slowest tempo still fits its field.
     const longest = field(MAX_BARS, 40)
     expect(longest.input.value).toBe('1536')
-    expect(longest.input.style.width).toBe('calc(4ch + 8px)')
+    expect(longest.input.parentElement?.style.getPropertyValue('--lm-figure-chars')).toBe('4')
   })
 
   it('sets a length only when it is finished: on Return, or when the field is left', () => {
@@ -212,9 +213,10 @@ describe('Length, above the ruler', () => {
     expect(input.getAttribute('data-drag-px')).toBe('6')
   })
 
-  it('duplicates the loop on ×2, and holds it where twice the length is past the longest piece', () => {
+  it('duplicates the loop on Double, and holds it where twice the length is past the longest piece', () => {
     const { onDuplicate } = field(16)
     const double = screen.getByTestId('length-double') as HTMLButtonElement
+    expect(double.textContent).toBe('Double')
     expect(double.title).toBe(doubleTitle(16, 120))
     expect(double.title).toContain('64 seconds')
     expect(double.title).not.toMatch(/\bbars?\b/)
@@ -243,13 +245,14 @@ describe('Length, in a piece read by BPM', () => {
     return { onChange, onDuplicate, view, input: screen.getByTestId('length-field') as HTMLInputElement }
   }
 
-  it('is called Bars, shows the count of bars and says what it is', () => {
+  it('shows the count of bars, with bars as its unit, and says what it is', () => {
     const { input, view } = field()
     expect(input.value).toBe('16')
-    // No unit stands after the number: the name before it says what it counts.
-    expect(input.closest('label')?.textContent).toBe('Bars')
+    // The group keeps its name; what stands after the number says what it counts.
+    expect(screen.getByRole('group', { name: 'Length' })).toBeTruthy()
+    expect(input.parentElement?.textContent).toBe('bars')
     expect(input.getAttribute('aria-label')).toBe('Length in bars')
-    expect(input.closest('label')?.getAttribute('title')).toBe(lengthTitle(16, 120, true))
+    expect(input.parentElement?.getAttribute('title')).toBe(lengthTitle(16, 120, true))
     expect(lengthTitle(16, 120, true)).toContain('16 bars long, 1 to 256')
     expect(lengthTitle(16, 120, true)).toContain('Type a count of bars and press Return')
     expect(lengthTitle(16, 120, true)).not.toMatch(/\bseconds?\b/)
@@ -262,13 +265,15 @@ describe('Length, in a piece read by BPM', () => {
   it('says the same bars whatever the tempo is', () => {
     expect(field(20, 98).input.value).toBe('20')
     cleanup()
-    expect(field(1, 98).input.value).toBe('1')
+    const one = field(1, 98)
+    expect(one.input.value).toBe('1')
+    expect(one.input.parentElement?.textContent).toBe('bar')
     expect(lengthTitle(1, 98, true)).toContain('1 bar long')
     cleanup()
     // The longest piece fits its field.
     const longest = field(MAX_BARS, 40)
     expect(longest.input.value).toBe('256')
-    expect(longest.input.style.width).toBe('calc(3ch + 8px)')
+    expect(longest.input.parentElement?.style.getPropertyValue('--lm-figure-chars')).toBe('3')
   })
 
   it('sets a count of bars only when it is finished: on Return, or when the field is left', () => {
@@ -382,7 +387,7 @@ describe('Length, in a piece read by BPM', () => {
     expect(input.getAttribute('data-drag-px')).toBe('6')
   })
 
-  it('duplicates the loop on ×2, and says in bars what that comes to and why it is held', () => {
+  it('duplicates the loop on Double, and says in bars what that comes to and why it is held', () => {
     const { onDuplicate } = field(16)
     const double = screen.getByTestId('length-double') as HTMLButtonElement
     expect(double.title).toBe(doubleTitle(16, 120, true))
@@ -795,7 +800,7 @@ describe('The playhead readout of a piece read by BPM', () => {
     expect(place.textContent).toBe('1.1.1')
     // A cell as wide as the last place of the piece is written (`al-ticking`), written to as the playhead moves: no render, so no `act`.
     expect(place.dataset.figures).toBe('00.0.0')
-    expect(readout.textContent).toBe('1.1.1/16bars')
+    expect(readout.textContent).toBe('1.1.1of16bars')
     // At 120 a beat is half a second: 2.25 s is four and a half beats, the third sixteenth of the first beat of bar two.
     playhead.set(2.25)
     expect(place.textContent).toBe('2.1.3')
@@ -851,18 +856,25 @@ describe('The playhead readout of a piece read by BPM', () => {
     expect(screen.getByTestId('playhead-bars').textContent).toBe('1.3.2')
   })
 
+  it('leaves the word out where the bar has no room for its words', () => {
+    const { readout } = bar({ room: 'mid' })
+    expect(readout.textContent).toBe('1.1.1of16')
+    cleanup()
+    expect(bar({ room: 'tight' }).readout.textContent).toBe('1.1.1of16')
+  })
+
   it('says one bar as a bar', () => {
     const { readout } = bar({ bars: 1 })
-    expect(readout.textContent).toBe('1.1.1/1bar')
+    expect(readout.textContent).toBe('1.1.1of1bar')
     expect(screen.getByTestId('playhead-bars').dataset.figures).toBe('0.0.0')
   })
 
   it('says seconds, as it always did, with no signature handed to it', () => {
     const { playhead, readout } = bar({ signature: undefined })
     expect(screen.queryByTestId('playhead-bars')).toBeNull()
-    expect(readout.textContent).toBe('00.00/32s')
+    expect(readout.textContent).toBe('00.00of32s')
     playhead.set(2.25)
-    expect(readout.textContent).toBe('02.25/32s')
+    expect(readout.textContent).toBe('02.25of32s')
     expect(infoOf('playhead-readout')?.text).toContain('in seconds from the start of the loop')
   })
 })

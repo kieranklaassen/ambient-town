@@ -86,10 +86,12 @@ import {
   clampParam,
   createScore,
   defaultStrip,
+  findStripHost,
   findTrack,
   groupDestination,
   masterDestination,
   patchEffectOps,
+  scoreDeviceFromPatch,
   validateScore,
   type DeviceRegistry,
   type JsonObject,
@@ -199,7 +201,9 @@ export const BEATS_META = 'beats'
  * synth track is the Zone Sampler; missing, or with another instrument there,
  * the piece plays no made instrument. The instrument itself is in the
  * person's library and not here: a piece that names one this browser does not
- * have opens all the same, and says so.
+ * have opens all the same, and says so. With `edits`, the entry also holds
+ * the piece's own edits of the instrument's sounds, by sound name, which it
+ * plays in place of the ones the library's instrument has.
  */
 export const INSTRUMENT_META = 'instrument'
 
@@ -547,6 +551,17 @@ export function madeInstrumentOf(score: Score): MadeInstrumentRef | null {
 }
 
 /**
+ * What a piece says of its instrument as the entry it is kept in
+ * (`INSTRUMENT_META`): `edits` only where the piece keeps its own, so a piece
+ * that keeps none is saved as one always was.
+ */
+export function madeInstrumentEntry(instrument: MadeInstrumentRef): JsonObject {
+  const entry: JsonObject = { id: instrument.id, name: instrument.name }
+  if (instrument.edits !== undefined) entry.edits = instrument.edits.map((edit) => ({ ...edit }))
+  return entry
+}
+
+/**
  * The edits that put a chain on `owner` in place of the effects it has, after
  * its first `pinned` inserts. On the master the limiter stays, on or off as
  * it was, and ends up last: a chain is what comes before the ceiling. A chain
@@ -585,6 +600,40 @@ export function chainOps(
     if (op.type === 'device.remove') return op.id === limiter.id ? [] : [op]
     if (op.type === 'device.add') return [{ ...op, index: pinned + added++ }]
     return [op]
+  })
+}
+
+/**
+ * The edits that add a chain's effects to `owner` after the effects it has, in
+ * the chain's order, each where an effect added alone would go: at the end,
+ * and on the master in front of the limiter while that is the last thing
+ * there. Nothing comes off. On such a master a chain that ends in a limiter
+ * of its own is added without it: the piece's stays the ceiling, with the
+ * Auto gain it has, and a second one behind it would only be in the way. A
+ * limiter anywhere else in a chain is one of its effects and goes with them.
+ * Apply them as one `batch` and the chain is one undo step. Throws when the
+ * score has no such owner.
+ */
+export function chainAddOps(score: Score, owner: string, chain: Pick<Patch, 'effects'>): Operation[] {
+  if (owner !== MASTER_OWNER && !findStripHost(score, owner)) {
+    throw new Error(`The piece has no "${owner}" to add effects to`)
+  }
+  const at = addedEffectIndex(score, owner)
+  const last = chain.effects[chain.effects.length - 1]
+  const effects = at !== undefined && last?.deviceId === MASTER_LIMITER ? chain.effects.slice(0, -1) : chain.effects
+  // Two of one effect in a chain are two devices: each takes an id nothing has, the one before it included.
+  const taken = takenDeviceIds(score)
+  return effects.map((effect, index): Operation => {
+    let n = 1
+    while (taken.has(`${effect.deviceId}-${n}`)) n += 1
+    const id = `${effect.deviceId}-${n}`
+    taken.add(id)
+    return {
+      type: 'device.add',
+      owner,
+      device: scoreDeviceFromPatch(id, effect),
+      ...(at !== undefined ? { index: at + index } : {}),
+    }
   })
 }
 

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 
-import { controlTargetKey, type MappingTable } from '@kieranklaassen/live-mix'
+import { controlTargetKey, type ControlTarget, type MappingTable } from '@kieranklaassen/live-mix'
 
 import type { LiveEngine } from '@/audio/live-engine'
 
@@ -71,7 +71,13 @@ function sameBoxes(a: readonly Box[], b: readonly Box[]): boolean {
 }
 
 interface MapOverlayProps {
-  kind: MapKind
+  /** The map that is being made: the keys', the controllers', or the voice's (`use-voice-map.ts`). */
+  kind: MapKind | 'voice'
+  /**
+   * With this, only the controls it says yes to are boxed and picked: the
+   * rest of the page works as it always does.
+   */
+  only?: (target: ControlTarget) => boolean
   /** The mode's mappings: a control that has one says which key or controller it is. */
   table: MappingTable
   /** The picked control's target key. */
@@ -82,10 +88,12 @@ interface MapOverlayProps {
   onSelect: (target: MapTarget) => void
 }
 
-export default function MapOverlay({ kind, table, selectedKey, waiting, live, onSelect }: MapOverlayProps) {
+export default function MapOverlay({ kind, only, table, selectedKey, waiting, live, onSelect }: MapOverlayProps) {
   const [boxes, setBoxes] = useState<readonly Box[]>([])
   const onSelectRef = useRef(onSelect)
   onSelectRef.current = onSelect
+  const onlyRef = useRef(only)
+  onlyRef.current = only
 
   // The boxes follow the page: a tab switched, a pane resized, a list scrolled.
   useEffect(() => {
@@ -94,6 +102,7 @@ export default function MapOverlay({ kind, table, selectedKey, waiting, live, on
     const scan = () => {
       const next: Box[] = []
       for (const spot of findMapSpots(root, live)) {
+        if (onlyRef.current && !onlyRef.current(spot.target)) continue
         const bounds = spot.element.getBoundingClientRect()
         if (!inSight(spot.element, bounds)) continue
         next.push({
@@ -125,7 +134,11 @@ export default function MapOverlay({ kind, table, selectedKey, waiting, live, on
 
   // A press on a control picks it. Taken before the page hears of it, so the control does nothing.
   useEffect(() => {
-    const spotOf = (event: Event) => ((event as MouseEvent | TouchEvent).shiftKey ? null : mapSpotAt(event.target, live))
+    const spotOf = (event: Event) => {
+      if ((event as MouseEvent | TouchEvent).shiftKey) return null
+      const spot = mapSpotAt(event.target, live)
+      return spot && onlyRef.current && !onlyRef.current(spot.target) ? null : spot
+    }
     // The presses the mode took as they went down. A press ends where it
     // began: one that is the control's own (it was down before the mode came
     // on, or went down with Shift) has its release left to the control too,

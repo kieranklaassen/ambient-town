@@ -139,6 +139,18 @@ the mixer's and devices' values work from anywhere.
   them. A key coming up reaches its surface through `liftKey`
   (`use-mapping.ts`). The page says which actions are held and what each
   does (`heldActionRef` in `pages/live/index.tsx`): Freeze is the one so far.
+- **A third surface** is the voice's (`audio/voice-map.ts`,
+  `use-voice-map.ts`, kept at `ambient-live:voice-map`): the vowel a voice
+  shapes and how loud it is are two sources, each the position of a fader,
+  that Sing feeds while it listens (`docs/sing.md`). It has no mode of its
+  own: Pick a knob in Sing lays the same boxes over the page, on the knobs
+  and faders only (`MapOverlay` with `only`), and the knob that is clicked
+  is the source's. A table of it is held to "the position sets the knob"
+  (`withVoiceSemantics`, the `semantics` of `createLiveControlSurface`), and
+  the span of a mapping is the range the knob is moved over. A button has
+  no position and a switch only two: neither is for the voice. What this
+  surface writes is no step for undo (`history: false`): a voice never
+  rests, and its moves would fill the history.
 - **Writes** to a control the arrangement holds (a painted sound's strip, an
   effect's knob) go through the engine's arbiter, as the same move on screen
   does; the workstation's fixed controls go straight to the engine as before.
@@ -150,7 +162,8 @@ the mixer's and devices' values work from anywhere.
 `set_marker`, `remove_marker`, `go_to_marker`; `get_map` (with
 `controls: true` it lists every control on the page that can be mapped),
 `map_control`, `unmap_control`, `set_map_mode`. An agent maps outright and
-needs no mode. `get_state` lists the markers under `transport.markers`.
+needs no mode. For the voice's knobs, `map_voice` and `unmap_voice`, with
+the controls named as `get_map` names them. `get_state` lists the markers under `transport.markers`.
 
 ## What has been checked, and what has not
 

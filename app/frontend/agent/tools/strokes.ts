@@ -19,6 +19,7 @@ import {
 } from '@/pages/live/paint-depth'
 import { PAINT_TOOLS, type PaintTool } from '@/pages/live/paint-tools'
 import { AGE_FADE_DB_PER_ROW, AGE_ROWS, passesLeft } from '@/pages/live/stroke-age'
+import { MERGE_LIES_OVER, MERGE_SET_BACK } from '@/pages/live/stroke-merge'
 import {
   CHORD_PASS_CHOICES,
   CHORD_STEP_RANGE,
@@ -92,6 +93,7 @@ import {
   VARY_OFF_ON_REMOTE,
   describeVibe,
   isHeard,
+  needEngine,
   paintSound,
   remoteOf,
   samePiece,
@@ -425,7 +427,15 @@ export const strokeTools: AgentTool[] = [
         .filter((stroke) => args.fromSec === undefined || clipEndSec(stroke) > args.fromSec)
         .filter((stroke) => args.toSec === undefined || stroke.startSec < args.toSec)
         .map(describeIn(host))
-      return { ...fieldOf(host), total: strokes.length, selectedStrokeId: host.state().selectedId, strokes }
+      const { selectedId, selectedIds } = host.state()
+      return {
+        ...fieldOf(host),
+        total: strokes.length,
+        selectedStrokeId: selectedId,
+        // Only where there are several: the strokes selected together, the one above picked last.
+        ...(selectedIds.length > 1 ? { selectedStrokeIds: selectedIds } : {}),
+        strokes,
+      }
     },
   },
   {
@@ -617,7 +627,7 @@ export const strokeTools: AgentTool[] = [
     name: 'set_stroke_chords',
     title: 'Set the chords of strokes',
     description:
-      `Sets the chords strokes play: the Chords part of a stroke's menu (a right-click on the stroke, or Chords on the selected stroke's row). A stroke of a factory sound loops on one chord; with steps it takes several in turn, the first for its first passes, the next for the ones after, round and round, so one stroke is a progression. A step is how far a chord is along the key from the chord the sound is written on: 0 its own, 2 a third up, 3 a fourth up, -2 a third down, -3 a fourth down, 1 and -1 a step (${CHORD_STEP_RANGE[0]} to ${CHORD_STEP_RANGE[1]}); every chord is one of the piece's key, and list_strokes and the answer name each one (C, Am, F). every is how many passes of the stroke's lane a chord lasts (default ${DEFAULT_CHORD_PASSES}; the menu offers ${CHORD_PASS_CHOICES.join(', ')}): a pass is one time round the loop, or round the sound's own lane where Realign gave it one, counted from Stop, so which chord sounds on a pass is the same every time and an export of several passes has the changes in it. One step holds the stroke on that chord for good. random draws four chords nobody chose for each stroke, starting on its own, from the piece's seed. Empty steps, or neither steps nor random, takes the chords off. The chord inside one pass does not change: for a progression inside the loop, lay several strokes and hold each on its chord. Only factory sounds have chords: a made sound, a file or a take is audio, and such a stroke is listed under unchanged with why, as is one whose sound cannot be put on a chord asked for (the answer says which it can take). A chord a stroke is on already, on any turn, may stay in its steps though its sound is not offered it, where the library still plays the sound there (list_strokes shows such a step in a piece saved when the sound was offered others), so its other turns can be changed; a stroke none of whose turns is on it is not given it. A piece holds ${MAX_CHORD_SOUNDS} chords of sounds between all its strokes (two strokes on the same chord of the same sound share one): past that the strokes asked first are given theirs and the rest are listed under unchanged. The audio of each chord is rendered before the strokes change, so one that is sounding does not fall silent. Again (vary_strokes) keeps a stroke's chords. All strokes of one call are one undo step.`,
+      `Sets the chords strokes play: the Chords part of a stroke's menu (a right-click on the stroke, or Chords on the selected stroke's row). A stroke of a factory sound loops on one chord; with steps it takes several in turn, the first for its first passes, the next for the ones after, round and round, so one stroke is a progression. A step is how far a chord is along the key from the chord the sound is written on: 0 its own, 2 a third up, 3 a fourth up, -2 a third down, -3 a fourth down, 1 and -1 a step (${CHORD_STEP_RANGE[0]} to ${CHORD_STEP_RANGE[1]}); every chord is one of the piece's key, and list_strokes and the answer name each one (C, Am, F). every is how many passes of the stroke's lane a chord lasts (default ${DEFAULT_CHORD_PASSES}; the menu offers ${CHORD_PASS_CHOICES.join(', ')}): a pass is one time round the loop, or round the sound's own lane where Repeats (set_realign) gave it one, counted from Stop, so which chord sounds on a pass is the same every time and an export of several passes has the changes in it. One step holds the stroke on that chord for good. random draws four chords nobody chose for each stroke, starting on its own, from the piece's seed. Empty steps, or neither steps nor random, takes the chords off. The chord inside one pass does not change: for a progression inside the loop, lay several strokes and hold each on its chord. Only factory sounds have chords: a made sound, a file or a take is audio, and such a stroke is listed under unchanged with why, as is one whose sound cannot be put on a chord asked for (the answer says which it can take). A chord a stroke is on already, on any turn, may stay in its steps though its sound is not offered it, where the library still plays the sound there (list_strokes shows such a step in a piece saved when the sound was offered others), so its other turns can be changed; a stroke none of whose turns is on it is not given it. A piece holds ${MAX_CHORD_SOUNDS} chords of sounds between all its strokes (two strokes on the same chord of the same sound share one): past that the strokes asked first are given theirs and the rest are listed under unchanged. The audio of each chord is rendered before the strokes change, so one that is sounding does not fall silent. Again (vary_strokes) keeps a stroke's chords. All strokes of one call are one undo step.`,
     area: 'strokes',
     input: object(
       {
@@ -875,15 +885,48 @@ export const strokeTools: AgentTool[] = [
     name: 'select_stroke',
     title: 'Select a stroke',
     description:
-      'Selects a stroke on the field (or with null, nothing), as a click on it does: the toolbar then shows its mute, reverse and size, and the Strokes channel ("sound") shows its sound\'s effects. Selection only points things out to the person; your own edits take stroke ids and need no selection.',
+      'Selects a stroke on the field (or with null, nothing), as a click on it does: the toolbar then shows its mute, reverse and size, and the Strokes channel ("sound") shows its sound\'s effects. With add, the stroke joins what is selected, as Shift and a click on it does: it is then the one the toolbar shows, the others stay selected with it, and the person\'s Mute, Reverse, Delete and Merge work on all of them. Selection only points things out to the person; your own edits take stroke ids and need no selection.',
     area: 'strokes',
-    input: object({ strokeId: { type: ['string', 'null'], description: 'The stroke to select, or null to select nothing.' } }, [
-      'strokeId',
-    ]),
-    run: async (args: { strokeId: string | null }, host) => {
-      host.select(args.strokeId === null ? null : findStroke(host, args.strokeId).id)
+    input: object(
+      {
+        strokeId: { type: ['string', 'null'], description: 'The stroke to select, or null to select nothing.' },
+        add: boolean('Add it to the strokes that are selected (true), instead of selecting it by itself.'),
+      },
+      ['strokeId'],
+    ),
+    run: async (args: { strokeId: string | null; add?: boolean }, host) => {
+      host.select(args.strokeId === null ? null : findStroke(host, args.strokeId).id, args.add === true)
       await host.settle()
-      return { selectedStrokeId: host.state().selectedId }
+      const { selectedId, selectedIds } = host.state()
+      // Several are named only where there are several: the one above is the last of them.
+      return { selectedStrokeId: selectedId, ...(selectedIds.length > 1 ? { selectedStrokeIds: selectedIds } : {}) }
+    },
+  },
+  {
+    name: 'merge_strokes',
+    title: 'Merge strokes into one',
+    description:
+      'Makes one stroke of several: Merge on the menu of a selected stroke (Mod+J, Consolidate in Ableton Live). The strokes are rendered to one piece of audio, which is kept as a take ("Merged 3", source "take" in list_sounds), and one stroke of that take stands where they were, from the start of the first to the end of the last; the strokes that were merged go. One undo step. The merged stroke sounds as its parts did. What they share stays live, and what they do not is in the audio: strokes on one line of the field (the same row and size) leave a stroke on that line, whose place is still its row\'s, and otherwise each stroke\'s place and the room it rang in are in the audio and the merged stroke sits in front (row 0, where a place does nothing; one row tall when the usual two are taken); strokes that play through one channel of the mix leave a take that plays through that channel too, its level, pan and effects still on the mixer, and otherwise each channel is in the audio and the take has a channel of its own with nothing set (place and channel in the answer say which: kept or printed, joined or printed). The cross-fades the strokes had on the field are in the audio, and a stroke that is not merged keeps a fade it had from one that is: it is written into that stroke. The merged stroke is put where it cross-fades with nothing. Only then is it not quite its parts, and the answer says so: with a printed place and the front rows taken it sits on the first open line behind them, its level made up, and sounds a little further off (setBack); with no line open at all it lies over another stroke and cross-fades with it (liesOver). Muted strokes are not merged and stay where they are; a mute or a solo on the mixer is not in the audio. The result is audio: it no longer follows the tempo or the key, plays on every pass whatever the chance of its parts was, and holds the chord each part plays first. Fails with fewer than two strokes that sound, while a sound of them is still loading, and when a stroke changed while the audio was made.',
+    area: 'strokes',
+    input: object({ strokeIds: list('The strokes to merge: two or more.', STROKE_ID, { minItems: 2, maxItems: 256 }) }, ['strokeIds']),
+    needsAudio: true,
+    run: async (args: { strokeIds: string[] }, host) => {
+      needEngine(host)
+      const ids = [...new Set(args.strokeIds.map((id) => findStroke(host, id).id))]
+      const outcome = await host.mergeStrokes(ids)
+      await host.settle()
+      if (!outcome.merged) fail(outcome.reason)
+      return {
+        merged: outcome.parts,
+        ...(outcome.left > 0 ? { leftMuted: outcome.left } : {}),
+        place: outcome.place,
+        channel: outcome.channel,
+        ...(outcome.back > 0 ? { setBack: MERGE_SET_BACK } : {}),
+        ...(outcome.over ? { liesOver: MERGE_LIES_OVER } : {}),
+        stroke: describeIn(host)(outcome.stroke),
+        total: host.arrangement.strokes.length,
+        ...(host.state().takesPersistent ? {} : { note: 'This browser is not keeping takes: they last until the page closes.' }),
+      }
     },
   },
   {

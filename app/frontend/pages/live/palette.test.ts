@@ -70,6 +70,8 @@ const EVERY_ACTION: Record<ShortcutAction, true> = {
   'stroke.copy': true,
   'stroke.cut': true,
   'stroke.paste': true,
+  'stroke.merge': true,
+  'stroke.selectAll': true,
   'nudge.left': true,
   'nudge.right': true,
   'mixer.solo': true,
