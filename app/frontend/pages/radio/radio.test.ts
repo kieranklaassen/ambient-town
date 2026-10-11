@@ -918,6 +918,51 @@ describe('the list, read again while the radio plays', () => {
     expect(decks.map((deck) => deck.paused)).toEqual([true, true])
   })
 
+  it('does not begin the piece on the air again where the piece that stood before its next place was taken down', async () => {
+    // The second round is drawn first, third, second: a round of three takes two lots.
+    const lots = [0.9999, 0.9999, 0.5, 0.9999]
+    const { radio, decks, passes } = tuned(list, { random: () => lots.shift() ?? 0.9999 })
+    await settle()
+    radio.skip()
+    passes()
+    decks[1].says('playing')
+    radio.skip()
+    passes()
+    decks[0].says('playing')
+    expect(radio.onAir()).toMatchObject({ now: third, next: first })
+
+    // With the first taken down the third would follow itself: it goes one place on in the round.
+    radio.update([second, third])
+    expect(radio.onAir()).toMatchObject({ now: third, next: second })
+    decks[0].stands(190, 200)
+    expect(decks[1].src).toBe(second.audio)
+    expect(radio.onAir()).toMatchObject({ now: second, next: third })
+  })
+
+  it('never begins the piece on the air again while another is listed, whatever goes down and comes back, whatever the lot', async () => {
+    const every = [first, second, third, piece('fourth')]
+    for (let seed = 1; seed <= 40; seed += 1) {
+      const dice = lot(seed + 1000)
+      const { radio, decks, passes } = tuned(every, { random: lot(seed) })
+      await settle()
+      let listed = every
+      let live = 0
+      for (let turn = 0; turn < 30; turn += 1) {
+        // One piece goes down or comes back: never the one on the air, and two stay.
+        const one = every[Math.floor(dice() * every.length)]
+        const changed = listed.includes(one) ? listed.filter((other) => other !== one) : [...listed, one]
+        if (changed.length >= 2 && one !== radio.onAir().now) radio.update((listed = changed))
+
+        const before = radio.onAir().now
+        decks[live].stands(190, 200)
+        live = 1 - live
+        passes()
+        decks[live].says('playing')
+        expect(radio.onAir().now, `lot ${seed}, turn ${turn}`).not.toBe(before)
+      }
+    }
+  })
+
   it('draws no round ahead of its time where every piece is a file: a new piece is put into the one round that is drawn', async () => {
     let lots = 0
     const random = () => {
@@ -1611,13 +1656,14 @@ describe('a playable piece, played live', () => {
     expect(heard).toEqual(['town', 'other', 'second'])
   })
 
-  it('is waited for by a Skip where the file on the air stands before it in line: what comes next is said once, and the file is not begun again', async () => {
+  it('is waited for by a Skip where it was published beside the one file, which is on the air: what comes next is said once, and the file is not begun again', async () => {
     const { opener, says } = wings()
     const { radio, decks, fades } = tuned([first], { opener })
     await settle()
     decks[0].stands(10, 200)
+    // The file stood next behind itself, as the only piece does: with another to play it goes one place on.
     radio.update([first, town])
-    expect(radio.onAir()).toMatchObject({ now: first, next: first })
+    expect(radio.onAir()).toMatchObject({ now: first, next: town })
 
     radio.skip()
     expect(radio.onAir()).toMatchObject({ now: first, next: town, status: 'playing' })

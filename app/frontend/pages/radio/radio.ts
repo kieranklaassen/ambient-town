@@ -430,12 +430,8 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
    * that is waited for stands in line once, however long that is, and a round stays whole
    * whatever goes before what.
    *
-   * Where the piece itself stands right behind its place, at the head of the round after,
-   * it is not heard twice running. It goes one place on in that round, which so stays
-   * whole: a round whose pieces were heard out of their order may end on the piece the
-   * next begins with. That place is given up instead where the piece was waited for past
-   * a round of its own, or where the round it heads is under way: it has had its turn late,
-   * and is heard once for the two.
+   * Where the piece itself stands right behind its place, it is not heard twice running:
+   * see `once()`.
    */
   function take(at: number): RadioPiece | null {
     const piece = standing(at)
@@ -451,12 +447,25 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
     held.splice(0, at + 1)
     for (let taken = 0; taken < ordered; taken += 1) order.take()
     held.unshift(...before)
-    if (order.size() > 1 && is(standing(before.length), piece)) {
-      if (before.length < held.length) held.splice(before.length, 1)
+    once(piece, before.length)
+    return piece
+  }
+
+  /**
+   * The piece that is on the air, or goes on it, is not heard twice running: where it
+   * stands at a place, it does not stay there. At the head of a round that is whole it goes
+   * one place on in that round, which so stays whole: a round whose pieces were heard out
+   * of their order may end on the piece the next begins with, and so may one that a piece
+   * joined or left. That place is given up instead where the piece was waited for past a
+   * round of its own, or where the round it heads is under way: it has had its turn late,
+   * and is heard once for the two.
+   */
+  function once(piece: RadioPiece, place: number) {
+    while (order.size() > 1 && is(standing(place), piece)) {
+      if (place < held.length) held.splice(place, 1)
       else if (late.has(piece.slug) || !order.later()) order.take()
     }
     for (const slug of [...late]) if (!held.some((one) => one.slug === slug)) late.delete(slug)
-    return piece
   }
 
   /** Plays a deck. A play that another piece overtook is refused too, and that one is no news. */
@@ -863,6 +872,8 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
       held.splice(0, held.length, ...held.flatMap((piece) => now.find((one) => is(one, piece)) ?? []))
       for (const slug of [...unopened.keys()]) if (!now.some((piece) => piece.slug === slug)) unopened.delete(slug)
       for (const slug of [...late]) if (!held.some((piece) => piece.slug === slug)) late.delete(slug)
+      // A piece that left may have stood between the piece on the air and its next place.
+      if (state.now) once(state.now, 0)
       set({ next: peek(), count: order.size() })
     },
 
