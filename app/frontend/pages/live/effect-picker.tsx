@@ -29,7 +29,6 @@ import {
   DeviceChainView,
   chainDropIndex,
   deviceSkin,
-  freshDeviceId,
   groupDevices,
   infoProps,
   infoText,
@@ -42,7 +41,7 @@ import {
   type InsertHost,
 } from '@kieranklaassen/live-mix/react'
 
-import { MASTER_LIMITER, addedEffectIndex } from '@/audio/arrangement-score'
+import { MASTER_LIMITER, addedEffectIndex, freshDeviceId } from '@/audio/arrangement-score'
 import { BRUSH_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import { ownKey } from '@/audio/own-key'
 import type { DeviceChannel } from './device-strip'
@@ -442,7 +441,7 @@ function useAddEffect(
     if (arbiter && owner !== null && !onAdd) {
       const index =
         at === undefined ? addedEffectIndex(arbiter.score, owner) : pinnedInScore(arbiter, host, pinned) + at
-      const fresh = scoreDeviceFromPatch(freshDeviceId(arbiter, id), effect)
+      const fresh = scoreDeviceFromPatch(freshDeviceId(arbiter.score, id), effect)
       arbiter.apply({ type: 'device.add', owner, device: fresh, ...(index !== undefined ? { index } : {}) })
       if (!live) return
       await live.whenRendered()
@@ -486,7 +485,7 @@ function useAddEffect(
     const scored = arbiter?.deviceIdFor(old)
     if (arbiter && scored !== undefined) {
       // One edit: the new effect takes the place, and one undo brings the old one back as it was.
-      const fresh = scoreDeviceFromPatch(freshDeviceId(arbiter, id), effect)
+      const fresh = scoreDeviceFromPatch(freshDeviceId(arbiter.score, id), effect)
       arbiter.apply({ type: 'device.replace', id: scored, device: fresh })
       if (!live) return
       await live.whenRendered()
@@ -592,6 +591,11 @@ interface AddEffectProps {
   testId: string
 }
 
+/** A recent pick that is a device: an effect, or an instrument the chain's own filter leaves out. */
+const DEVICE_KEY = deviceKey('')
+/** How many recent effects the end of a chain names. */
+const QUICK_PICKS = 5
+
 function AddEffect({
   handle,
   onSwapping,
@@ -647,6 +651,17 @@ function AddEffect({
     () => effectResults({ rows, query, channel, forChannel, context, kind, inPiece, starred, recent }),
     [rows, query, channel, forChannel, context, kind, inPiece, starred, recent],
   )
+  // The effects added lately, a press each, where the end of the chain has the room to name them.
+  const quick = useMemo(() => {
+    const found: DeviceDescriptor[] = []
+    for (const key of registry ? recent : []) {
+      if (!key.startsWith(DEVICE_KEY)) continue
+      const descriptor = registry?.get(key.slice(DEVICE_KEY.length))
+      if (descriptor && filter(descriptor) && !found.includes(descriptor)) found.push(descriptor)
+      if (found.length === QUICK_PICKS) break
+    }
+    return found
+  }, [registry, recent, filter, listed])
   const flat = groups.flatMap((group) => group.rows)
   const cursorAt = Math.max(0, flat.findIndex((entry) => entry.row.id === cursorId))
   const cursor = flat[cursorAt]?.row ?? null
@@ -823,6 +838,37 @@ function AddEffect({
         <span className="min-w-0 truncate">{adding ? 'Adding…' : 'Add effect'}</span>
         <PlusGlyph />
       </button>
+      {quick.length > 0 && !adds && !error && (
+        <div
+          className="al-add__quick"
+          data-testid={`${testId}-quick`}
+          {...infoProps('Recent', `The effects added lately, newest first. A press on one adds it to ${landing} on its starting settings, without opening the list.`)}
+        >
+          <span aria-hidden="true">Recent</span>
+          {quick.map((descriptor) => (
+            <button
+              key={descriptor.id}
+              type="button"
+              disabled={adding}
+              title={`Add ${descriptor.name} to ${landing}`}
+              onClick={() => {
+                preview?.stop()
+                // It keeps its place among the recent ones: a row that moved under the pointer would be pressed twice.
+                void add({ deviceId: descriptor.id })
+              }}
+              className="al-add__pick"
+              data-testid={`${testId}-quick-${descriptor.id}`}
+              {...infoProps(
+                descriptor.name,
+                `Adds ${descriptor.name} to ${landing} on its starting settings: one of the effects added lately. There it is heard on ${HEARD_ON[channel]}.`,
+              )}
+            >
+              <i aria-hidden="true" style={DEVICE_SKINS[descriptor.id] ? { background: DEVICE_SKINS[descriptor.id].plate } : undefined} />
+              {descriptor.name}
+            </button>
+          ))}
+        </div>
+      )}
       {error ? (
         <p
           role="alert"

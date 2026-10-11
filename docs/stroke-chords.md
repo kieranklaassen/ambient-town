@@ -26,9 +26,25 @@ The model is `pages/live/stroke-chords.ts`; the engine's part is
   and the agent say which of these it is (`chordsRefusal`). A pulse on a
   pitched instrument keeps time and takes chords like any sound of notes:
   each chord's audio follows the tempo with it (`docs/loops-in-time.md`).
-- **Its name** is the chord on the lowest note the sound is written on, in
-  the key the piece plays it in: "Am", "F", "G" (`chordNameOf`). A sound
-  written over another bass is named by its bass.
+- **A chord a stroke is on already may stay.** A stroke can be on a chord
+  its sound is not offered: a piece saved when the library offered that
+  sound others, or the chord a variant drew. Where the library still plays
+  the sound there when the chord is said (`chordPlays`), the stroke keeps
+  it: its menu names it in its turn (the Info text says it is not among the
+  chords offered, and no chord below is lit for that turn), and its turns
+  can be changed around it, by the menu and by `set_stroke_chords` alike
+  (`strokesGivenChords`). The rule is the stroke's, not the turn's: the chord
+  may move to another of its turns, and once none of its turns is on it the
+  stroke is not given it again. A stroke that is not on it is refused it.
+  Where the library cannot put the sound on the chord, said it would be the
+  sound's own chord under another name. A stroke that came on such a chord
+  (a piece written by hand, the chord some seeds draw for a variant) stays
+  on it, and its turn names it, until that turn is put on a chord the sound
+  is offered; an ask that would leave it there beside other changes is
+  refused with the chords the sound can take.
+- **Its name** is the chord the library says the sound is written on
+  (`soundDegree`), moved that many steps, in the key the piece plays it in:
+  "Am", "F", "G" (`chordNameOf`).
 - **Its audio** is a variant of the stroke's sound (`docs/preloading.md`,
   "Variants of a factory sound"): the variant the stroke varies by, with the
   chord said in place of the one its seed would draw. It has a sample id of

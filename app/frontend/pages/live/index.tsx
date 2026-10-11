@@ -37,6 +37,7 @@ import { usePassingLine } from './use-passing-line'
 import type { AgentHost, AgentLinkState, AgentPageState, SoundEntry } from '@/agent/host'
 import { findRoute, keymapRoute } from '@/agent/station-routes'
 import { isArrangementScore, soundStripOwner } from '@/audio/arrangement-score'
+import { unknownInfo, unknownLine, unknownParts, unknownShortLine } from '@/audio/unknown-devices'
 import { clampFadeSec } from '@/audio/bounce'
 import { clampFadeInSec } from '@/audio/fade-in'
 import { newPieceScore } from '@/audio/piece-start'
@@ -1059,6 +1060,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     shellRef,
     barRef,
     layout,
+    footSparePx,
     stripView,
     barView,
     setStripView,
@@ -3740,6 +3742,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     piece: uploadPiece,
     cover: coverPiece,
     palette: coverPalette,
+    storage: browserStorage(),
   })
   // The Export panel's second page, where the exported file is published; the header's notes about an
   // upload and a publish show while it is not on screen.
@@ -4861,6 +4864,17 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
 
   // The ref does not re-render; `started` flips once the engine exists.
   const live = started ? engineRef.current : null
+  // What the piece holds that this build does not have (an instrument, an effect, a preset or a setting of a
+  // later build): kept as it came, and said for as long as it is there. Read again each time the graph has
+  // caught up with the piece.
+  // The line shown leads with the names, since a laptop's window gives it under 150px; the whole sentence is its
+  // title, and the info view names every part.
+  const unknownNote = useMemo(() => {
+    const parts = live ? unknownParts(arrangement.document.score, live.engine.devices) : []
+    const short = unknownShortLine(parts)
+    return short ? { short, whole: unknownLine(parts) ?? short, info: unknownInfo(parts) } : null
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live, arrangement, rendered])
 
   // The agent ---------------------------------------------------------------------
   //
@@ -5603,6 +5617,22 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const stationOffer = <StationOffer station={stationNotes} overField={layout.focus || layout.menuBar} />
   const offerOnField = layout.menuBar && !layout.focus && stationNotes.role === 'offered'
 
+  // What the piece holds that this build lacks is said for as long as it holds it. Under a one-row bar the
+  // notes lie over the tool row, where a line that stays would hide the tools for good: there it stands on
+  // the field's foot, with the offer.
+  const unknownNoteLine = unknownNote && (
+    <p
+      className="truncate px-1.5 text-[10px] text-al-muted"
+      title={unknownNote.whole}
+      role="status"
+      data-testid="unknown-note"
+      {...infoProps('Not in this build', unknownNote.info)}
+    >
+      {unknownNote.short}
+    </p>
+  )
+  const noteOnField = layout.menuBar && !layout.focus && unknownNote !== null
+
   // What the top bar has to say: the audio waiting or failing, a take, Keep, an export, an upload,
   // and a channel that has appeared on Link.
   const topBarNotes = (
@@ -5732,6 +5762,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           {unplayableNote}
         </p>
       )}
+      {!noteOnField && unknownNoteLine}
       {outsideAgent.note && (
         // An agent from outside has no window to speak in: what it does is said here.
         <p
@@ -6062,7 +6093,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       <main
         ref={shellRef}
         className={`workstation-shell lm-dense sg-grid sg-compact antialiased${dragging ? ' sg-guides-rhythm' : ''}`}
-        style={{ '--al-row-count': layout.rowCount } as CSSProperties}
+        style={{ '--al-row-count': layout.rowCount, '--al-shell-spare': `${footSparePx}px` } as CSSProperties}
         data-lm-theme={scheme}
       >
         <Head title="Ambient Town" />
@@ -6752,7 +6783,12 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             // here then is the mark on the field's corner, which opens the station list while the top bar is away.
             layout.focus ? <StationMark station={stationNotes} walk={walk} /> : (
             <>
-            {offerOnField && <div className="al-field-offer">{stationOffer}</div>}
+            {(offerOnField || noteOnField) && (
+              <div className="al-field-offer">
+                {offerOnField && stationOffer}
+                {noteOnField && unknownNoteLine}
+              </div>
+            )}
             <PaintToolbar
               tool={tool}
               onToolChange={setTool}

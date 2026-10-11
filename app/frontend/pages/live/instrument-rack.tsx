@@ -11,7 +11,9 @@ import {
   type DeviceSkin,
 } from '@kieranklaassen/live-mix/react'
 
+import { instrumentOf } from '@/audio/arrangement-score'
 import { BUILT_IN_INSTRUMENT, type LiveEngine } from '@/audio/live-engine'
+import { isUnknownDevice } from '@/audio/unknown-devices'
 import EffectChain from './effect-picker'
 import type { EffectPreview } from './effect-presets'
 import InstrumentBlock, { type PresetPreview } from './instrument-picker'
@@ -130,6 +132,9 @@ export default function InstrumentRack({
   const upright = useUprightPlates()
   // A plug-in that is not here has no plate: its panel says why it is silent.
   const skin = device ? deviceSkin(device, INSTRUMENT_SKINS) : null
+  // An instrument this build does not have, kept in the piece: the block names the preset the piece keeps for it.
+  const notHere =
+    live && isUnknownDevice(named) ? { preset: instrumentOf(live.document.score)?.preset ?? null } : null
 
   return (
     <>
@@ -142,6 +147,7 @@ export default function InstrumentRack({
         onInstrumentChange={onInstrumentChange}
         channelLabel={channelLabel}
         preview={preview}
+        notHere={notHere}
       />
       {live && device ? (
         <>
