@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-420 things a person can do: 407 an agent can do too, through 212 tools, and 13 only a person can.
+421 things a person can do: 408 an agent can do too, through 213 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
@@ -524,6 +524,7 @@ message.
 | Have audio running; try again when it failed to start | Starts with the page; header, Retry | `start_audio` |  |
 | Click or press a key once so the browser lets sound through | Anywhere on the page | Person only | A browser keeps a page silent until a person has used it. The engine is built and every tool works meanwhile; get_state and start_audio say when sound is held. |
 | Change the colour scheme | Settings, Look, Colour scheme | `set_theme` |  |
+| Change how the effects and instruments are drawn: studio (3D, photographed from above) or flat | Settings, Look, Effects and instruments | `set_plate_look` | Only the look: the stomp boxes keep every knob, screen and preset. The look in use is in get_state, view.plates. |
 | Switch the browser between samples, presets and chains, and between its tabs | Browser tabs; under Samples, the From choice (Factory, Made, Library, Local, Takes) | `set_layout` |  |
 | Turn Play on click on and off: whether a click on a browser row also plays it | Browser, Play on click beside the search | `set_layout` | What a row sounds like is the agent's through audition_sound and audition_patch either way. |
 | Set the preview volume: how loud a browser row is heard | Browser, the fader at its foot | `set_layout` | previewVolumeDb; the level is in get_state. It turns what audition_sound and audition_patch play up and down too, never the piece. |
@@ -767,7 +768,7 @@ message.
 | See where an edit of a made instrument's sounds goes: to this piece, or to the instrument in the library | Edit sounds window: the line over the wave; the line under the instrument in the Keys chain | `edit_instrument_sounds`, `list_instruments` | The answer's in is piece or library, with whether the piece keeps edits of its own and how many sounds differ from the library. in reads or edits one of the two by name. |
 | Save this piece's edits of a made instrument's sounds to the instrument in the library | Edit sounds window: Save to instrument | `edit_instrument_sounds` | save "instrument". Every piece that plays the instrument as the library has it plays it so from then on; this piece keeps its own. |
 | Save a made instrument as this piece plays it as a new instrument of the library | Edit sounds window: Save as new, then its name and Return or Save; Esc or Cancel lets go | `edit_instrument_sounds` | save "new", with name or without. The piece plays the new one from then on, in the same Zone Sampler: one undo step. The instrument it played is left as it is. |
-| Let go of this piece's own edits of a made instrument's sounds | Edit sounds window: Revert | `edit_instrument_sounds` | revert true. The piece plays the instrument as the library has it again, and follows it. One undo step. |
+| Let go of this piece's own edits of a made instrument's sounds | Edit sounds window: Revert | `edit_instrument_sounds` | revert true. The piece plays the instrument as the library has it again, and follows it. One undo step. Refused for a piece that keeps none of its own. |
 | Add an effect to the instrument, a sound, the input or the master, as it starts or on one of its presets | Add effect cell at the end of a chain; a row of its picker, return or a double-click; a preset name pressed beside the list; one of the starred or recent effects named in the empty place at the end of a chain | `add_effect` | add_effect takes the preset by name. |
 | Add a whole chain to the instrument, a sound, the input or the master, after the effects it has | Add chain cell at the end of a chain, under Add effect; a row on the Chains side of its list, return or a double-click, or Shift+Return to add it and keep the list open; one of the recent chains named in the empty place at the end of a chain | `add_chain` | Its effects go in after the ones there, in the chain's order, and nothing comes off: one undo step takes the whole chain back. On the master, while its limiter is last, they go in front of it and a chain that ends in an Ambient Limiter of its own, the kind the master keeps, is added without it; a limiter of another kind is one of its effects and goes in with them. load_chain is the browser's Load onto, which puts the chain in the place of what is there. |
 | Go between the effects and the chains in the list at the end of a chain; search the chains and narrow them | The list of Add effect or Add chain: Effects and Chains at its head; on the Chains side the search, For this channel, All, Recent, Starred and the group chips | `list_patches`, `get_patch`, `get_picks` | Which side is up, the search and the chips are the person's view. The agent lists the chains with list_patches (type "chain", query, category, pack), reads one with get_patch, and what was picked lately with get_picks. |
@@ -1005,6 +1006,7 @@ message.
 | `get_guide` | Read the guide | reads only |
 | `start_audio` | Wait for audio |  |
 | `set_theme` | Change the colour scheme |  |
+| `set_plate_look` | Change how effects and instruments are drawn |  |
 | `set_layout` | Arrange the panes |  |
 | `get_picks` | Read what is starred and what was picked lately | reads only |
 | `set_starred` | Star something, or take its star off |  |
