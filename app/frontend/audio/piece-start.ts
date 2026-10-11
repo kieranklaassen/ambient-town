@@ -52,6 +52,7 @@ import {
   REVERB_META,
   createArrangementScore,
 } from './arrangement-score'
+import { withCurrentSettings } from './device-versions'
 import { SEED_MAX, SEED_MIN, clampSeed, seedOf } from './passes'
 import { startChance } from './start-chance'
 import { NOTE_NAMES, SCALES, scaleLockFrom, type ScaleId, type ScaleLock } from './play-tools'
@@ -570,15 +571,17 @@ export function isUntouchedStart(score: Score): boolean {
   const start = startOf(score)
   if (!start) return false
   const fresh = startedScore(start)
+  // A start kept by a build from before a device changed what its numbers mean does not say so yet: not an edit either.
+  const current = withCurrentSettings(score)
   // What a hosted reverb holds besides its knobs is read into the piece when the app closes: not an edit.
-  const device = startDeviceOf(score)
-  const inserts = score.master.inserts.map((insert) => {
+  const device = startDeviceOf(current)
+  const inserts = current.master.inserts.map((insert) => {
     if (insert !== device || insert.state === undefined) return insert
     const { state: _state, ...rest } = insert
     return rest
   })
   // The name is not the piece: a session can be named before anything is on it.
-  return sameJson({ ...score, name: fresh.name, master: { ...score.master, inserts } }, fresh)
+  return sameJson({ ...current, name: fresh.name, master: { ...current.master, inserts } }, fresh)
 }
 
 /**
