@@ -434,6 +434,43 @@
   cursor: default;
 }
 
+/* A picker: the frame of a choice, with a mark at its end that it opens. */
+.lm-picker {
+  box-sizing: border-box;
+  block-size: 20px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0 18px 0 7px;
+  overflow: hidden;
+  border: 1px solid var(--lm-edge);
+  border-radius: var(--lm-radius);
+  appearance: none;
+  background-color: var(--lm-raised);
+  background-image:
+    linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(-45deg, transparent 50%, currentColor 50%);
+  background-position:
+    right 9px center,
+    right 5px center;
+  background-repeat: no-repeat;
+  background-size: 4px 4px;
+  color: var(--lm-text);
+  font: inherit;
+  font-size: var(--lm-font-size);
+  line-height: 1;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.lm-picker:focus-visible {
+  outline: 1px solid var(--lm-focus);
+  outline-offset: 1px;
+}
+
+.lm-picker:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .lm-tick {
   display: inline-flex;
   flex: none;
@@ -484,6 +521,8 @@
 
 /* --- Layout of a block's body ---------------------------------------------- */
 
+/* A row of a block is `lm-block-row`: `lm-row` is the kit's channel row. */
+
 .lm-group {
   display: flex;
   flex-direction: column;
@@ -492,7 +531,7 @@
 }
 
 .lm-group__name,
-.lm-row__name {
+.lm-block-row__name {
   color: var(--lm-dim);
   font-size: 9.5px;
   letter-spacing: 0.08em;
@@ -500,7 +539,7 @@
   text-transform: uppercase;
 }
 
-.lm-row {
+.lm-block-row {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -509,11 +548,11 @@
   min-inline-size: 0;
 }
 
-.lm-row__name {
+.lm-block-row__name {
   flex: 0 0 54px;
 }
 
-.lm-row__hint,
+.lm-block-row__hint,
 .lm-hint {
   min-inline-size: 0;
   color: var(--lm-dim);
@@ -521,10 +560,46 @@
   line-height: 13px;
 }
 
-.lm-row__hint {
+.lm-block-row__hint {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A fader on a row: a thin track with a line for its thumb, and its value at the row's end. */
+.lm-block-row > .lm-fader {
+  flex: 1 1 0;
+}
+
+.lm-block-row > .lm-fader--horizontal .lm-fader__track {
+  height: 8px;
+}
+
+.lm-block-row > .lm-fader .lm-fader__fill {
+  display: none;
+}
+
+.lm-block-row > .lm-fader--horizontal .lm-fader__thumb {
+  top: -3px;
+  bottom: -3px;
+  width: 3px;
+  border: 0;
+  transform: translateX(-1.5px);
+}
+
+.lm-block-row > .lm-fader--horizontal .lm-fader__tick {
+  top: 0;
+  bottom: 0;
+  height: auto;
+}
+
+.lm-block-row > .lm-fader--horizontal .lm-fader__value {
+  flex: none;
+  width: 32px;
+  color: var(--lm-muted);
+  font-family: var(--lm-font-mono);
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
 }
 
 .lm-block-well {

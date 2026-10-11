@@ -134,7 +134,7 @@ describe('the input panel: device, channels and how takes are recorded', () => {
     for (const mode of ['stereo', 'mono', 'left', 'right'] as const) {
       const cell = screen.getByTestId(`live-input-mode-${mode}`)
       expect(cell.textContent).toBe(INPUT_MODE_LABELS[mode].label)
-      expect(cell.getAttribute('aria-checked')).toBe(String(mode === 'left'))
+      expect(cell.getAttribute('aria-pressed')).toBe(String(mode === 'left'))
     }
     fireEvent.click(screen.getByTestId('live-input-mode-mono'))
     expect(onModeChange).toHaveBeenCalledWith('mono')
@@ -142,17 +142,21 @@ describe('the input panel: device, channels and how takes are recorded', () => {
 
   it('says whether takes carry the effects, and flips it', () => {
     const { onRecordWetChange } = renderPanel({ recordWet: false })
-    const toggle = screen.getByTestId('live-input-record-wet')
-    expect(toggle.textContent).toBe('Rec: dry')
-    fireEvent.click(toggle)
-    expect(onRecordWetChange).toHaveBeenCalledWith(true)
+    const wet = screen.getByTestId('live-input-record-wet')
+    const dry = screen.getByTestId('live-input-record-dry')
+    expect([wet.textContent, dry.textContent]).toEqual(['With effects', 'Dry'])
+    expect([wet.getAttribute('aria-pressed'), dry.getAttribute('aria-pressed')]).toEqual(['false', 'true'])
+    fireEvent.click(wet)
+    expect(onRecordWetChange).toHaveBeenLastCalledWith(true)
+    fireEvent.click(dry)
+    expect(onRecordWetChange).toHaveBeenLastCalledWith(false)
   })
 
   it('sets how far the layers of a recording sink back each pass', () => {
     const { onLayerFadeChange } = renderPanel({ layerFadeDb: 3 })
     expect(screen.getByTestId('live-input-layer-fade-0').textContent).toBe('Keep')
-    expect(screen.getByTestId('live-input-layer-fade-3').getAttribute('aria-checked')).toBe('true')
-    expect(screen.getByTestId('live-input-layer-fade-0').getAttribute('aria-checked')).toBe('false')
+    expect(screen.getByTestId('live-input-layer-fade-3').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('live-input-layer-fade-0').getAttribute('aria-pressed')).toBe('false')
     fireEvent.click(screen.getByTestId('live-input-layer-fade-6'))
     expect(onLayerFadeChange).toHaveBeenCalledWith(6)
   })
@@ -163,6 +167,64 @@ describe('the input panel: device, channels and how takes are recorded', () => {
     expect(Number(takes.getAttribute('data-seconds'))).toBeCloseTo(0.0184, 9)
     expect(takes.getAttribute('data-source')).toBe('measured')
     expect(takes.textContent).toContain('18.4')
+  })
+
+  it('says the timing in words along the foot, and every figure in the info view of the line', () => {
+    renderPanel({ compensation: { sec: 0.0219, source: 'estimated' } })
+    expect(screen.getByTestId('latency-takes').textContent).toBe('Takes move 21.9 ms earlier, an estimate')
+    cleanup()
+    renderPanel()
+    expect(screen.getByTestId('latency-takes').textContent).toBe('Takes move 18.4 ms earlier, measured')
+    // The line shows as many figures as it has room for: the info view has them all.
+    expect(resolveInfo(screen.getByTestId('latency-readout'))?.text).toContain(
+      'Now: input 4.0 ms, output —, base —, round trip not measured.',
+    )
+    for (const figure of ['input', 'output', 'base', 'round-trip']) {
+      expect(screen.getByTestId(`latency-${figure}`)).toBeTruthy()
+    }
+  })
+
+  it('says in the head whether the input is on and what it hears, and off what the switch does', () => {
+    renderPanel()
+    expect(screen.getByTestId('live-input-state').textContent).toBe('On, hearing Scarlett 2i2')
+    cleanup()
+    renderPanel({}, { enabled: false, deviceLabel: null })
+    expect(screen.getByTestId('live-input-state').textContent).toBe('Off. The switch opens the input, and so does Record.')
+    expect(screen.getByTestId('live-input-device').textContent).toBe('Off')
+  })
+
+  it('says under a choice what the chosen one means', () => {
+    renderPanel({ mode: 'left', layerFadeDb: 3 })
+    const group = (name: string) => screen.getByRole('group', { name })
+    expect(screen.getByTestId('live-input-mode-hint').textContent).toBe(INPUT_MODE_LABELS.left.title)
+    expect(group('A new layer').textContent).toContain('Turns the earlier layers of a recording down by 3 dB')
+    expect(group('A take keeps').textContent).toContain('The channel as it sounds, with its effects and level')
+    expect(group('Monitor').textContent).toContain('Use headphones')
+  })
+
+  it('writes the held peak beside the meter as a number, outside React', () => {
+    const frames: FrameRequestCallback[] = []
+    vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => frames.push(frame))
+    vi.stubGlobal('cancelAnimationFrame', () => {})
+    try {
+      let level = 0.5
+      renderPanel({ readLevel: () => level })
+      const peak = screen.getByTestId('live-input-meter-peak')
+      const mark = screen.getByTestId('live-input-meter').querySelector<HTMLElement>('.al-input-meter__mark')!
+      expect(peak.textContent).toBe('−∞ dB')
+      frames.shift()?.(1000)
+      expect(peak.textContent).toBe('−6.0 dB')
+      expect(mark.hidden).toBe(false)
+      expect(mark.style.insetInlineStart).toBe('90%')
+      // A lower level does not take the held one's place until it has stood two seconds.
+      level = 0.1
+      frames.shift()?.(1500)
+      expect(peak.textContent).toBe('−6.0 dB')
+      frames.shift()?.(3200)
+      expect(peak.textContent).toBe('−20.0 dB')
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('shows the meter on a decibel scale', () => {

@@ -12,6 +12,7 @@ import {
   type CSSProperties,
   type HTMLAttributes,
   type ReactNode,
+  type SelectHTMLAttributes,
 } from 'react'
 
 type ButtonRest = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'type' | 'children' | 'onChange'>
@@ -137,13 +138,21 @@ export function BlockHead({
       )}
       <span className="lm-block-head__title">{title}</span>
       <span className="lm-block-head__rest">{children}</span>
-      {state !== undefined && (
-        <span className="lm-block-head__state" data-on={on || undefined}>
-          <i aria-hidden="true" />
-          {state}
-        </span>
-      )}
+      {state !== undefined && <State on={on}>{state}</State>}
     </div>
+  )
+}
+
+/**
+ * A block's state in words, with a lamp that is lit while it is at work: the right end of a
+ * `BlockHead`, and by itself where a block's head is a frame's own title bar.
+ */
+export function State({ on = false, children, className, ...rest }: { on?: boolean } & HTMLAttributes<HTMLSpanElement>) {
+  return (
+    <span {...rest} className={join('lm-block-head__state', className)} data-on={on || undefined}>
+      <i aria-hidden="true" />
+      {children}
+    </span>
   )
 }
 
@@ -257,6 +266,23 @@ export function Choice<T extends string | number>({
   )
 }
 
+/** One of a list too long to lay side by side: a picker in the frame a `Choice` has. */
+export function Picker({
+  label,
+  children,
+  className,
+  ...rest
+}: {
+  /** The accessible name of the picker. */
+  label: string
+} & SelectHTMLAttributes<HTMLSelectElement>) {
+  return (
+    <select {...rest} aria-label={label} className={join('lm-picker', className)}>
+      {children}
+    </select>
+  )
+}
+
 /** A thing that is on or off, as a box with its word: the box fills when on. */
 export function Tick({
   on,
@@ -305,10 +331,10 @@ export function Row({
   children: ReactNode
 } & DivRest) {
   return (
-    <div {...rest} className={join('lm-row', className)}>
-      <span className="lm-row__name">{name}</span>
+    <div {...rest} className={join('lm-block-row', className)}>
+      <span className="lm-block-row__name">{name}</span>
       {children}
-      {hint !== undefined && <span className="lm-row__hint">{hint}</span>}
+      {hint !== undefined && <span className="lm-block-row__hint">{hint}</span>}
     </div>
   )
 }
