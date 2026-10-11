@@ -7,9 +7,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { decodeWav, encodeWav, parseScore, readWavInfo, type PlanarAudio } from '@kieranklaassen/live-mix'
 
-import { brushLaneId, brushTrackName, brushTrimId } from '@/audio/arrangement-score'
+import { ONE_CHANNEL_META, brushLaneId, brushTrackName, brushTrimId } from '@/audio/arrangement-score'
 import { UnreadableAudio } from '@/audio/audio-file'
 import { FACTORY_SAMPLE_ID_BASE } from '@/audio/factory-sounds'
+import { unheardSounds } from '@/audio/one-channel'
 import { MADE_SAMPLE_ID_BASE, madeSoundUrl, type MadeSound } from '@/audio/made-sounds'
 import { takeSampleId, takeUrl } from '@/audio/takes'
 import { memoryTakeShelf, tone } from '@/test/take-shelf'
@@ -370,6 +371,33 @@ describe('bringing carried files in as takes', () => {
     ])
     // A marker that happens to be called by the Library sound's number keeps its name.
     expect(opened.snapshot.markers.map((marker) => marker.name)).toEqual(['7'])
+  })
+
+  it('goes on listening for a sound of an older piece that was still to be heard, under its take', async () => {
+    // A piece from before with its Depth at 0, opened here and saved to a file before its sounds were heard.
+    const made = new Arrangement()
+    made.commit([kick(), rain()], 'Paint')
+    made.setDepth(0)
+    const earlier = parseScore(made.serialize())
+    const { [ONE_CHANNEL_META]: _said, ...meta } = earlier.meta ?? {}
+    const held = new Arrangement({ ...earlier, meta })
+    expect(unheardSounds(held.document.score)).toEqual([LOCAL, LIBRARY])
+    const file = fileOf(held, [entry(LOCAL, 'kick-uid', 'drums/kick.wav'), entry(LIBRARY, 'rain-uid')], {
+      'kick-uid': bytesOf(16, 8),
+      'rain-uid': MP3,
+    })
+
+    const mine = memoryTakeShelf([{ number: 1, audio: tone(0.9) }], 'mine')
+    const brought = await adoptSoundFiles(file, mine.shelf, decodeBytes, new Map(), 5_000)
+    const [kickTake, rainTake] = [takeSampleId(2), takeSampleId(3)]
+    const opened = new Arrangement(unpackSession(brought, new MadeLibrary(), brought.moved))
+    expect(unheardSounds(opened.document.score)).toEqual([kickTake, rainTake])
+
+    // The file in one channel is turned down where it is a take, as it would have been as a file.
+    opened.heard(kickTake, 1)
+    opened.heard(rainTake, 2)
+    expect([opened.soundLevel(kickTake), opened.soundLevel(rainTake)]).toEqual([0.707107, 1])
+    expect(unheardSounds(opened.document.score)).toEqual([])
   })
 
   it('uses the take that is already here when the same file is opened again', async () => {
