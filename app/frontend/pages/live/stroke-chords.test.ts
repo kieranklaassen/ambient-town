@@ -464,7 +464,8 @@ describe('chords asked for strokes of a piece', () => {
   it('refuse the chord a variant drew where the library cannot put the sound there by name', () => {
     // A seed's draw is tried on the notes as Speed and Pattern left them, a chord said on the notes as written:
     // some seeds land where the written notes cannot stand, and saying that chord would play the sound's own.
-    // Stood for here, whatever the bank holds: the variant of the test above, its drawn chord left unsaid.
+    // Stood for here without a sound of the bank that has such a seed: the variant of the test above, its drawn
+    // chord no longer offered and left unsaid.
     const found = drawn((each, step) => chordMoves(each.sound).includes(step))
     if (!found) throw new Error('no variant of the bank drew a chord its sound is offered')
     const { sample, variant, drew } = found
@@ -485,8 +486,9 @@ describe('chords asked for strokes of a piece', () => {
     // are the ones with a chord in reach they cannot be put on, over every seed there is.
     const stuck = FACTORY_SAMPLES.filter((each) => REACH.some((step) => !chordPlays({ sampleId: each.id, variant: undefined }, step)))
     const found = drawn((each, step, of) => !chordPlays({ sampleId: each.id, variant: of }, step), VARIANT_SEEDS, stuck)
-    // A bank none of whose seeds draws such a chord has nothing of its own to refuse: the test above still stands
-    // for it, and this one says it was skipped rather than pass on nothing.
+    // A bank none of whose seeds draws such a chord has nothing of its own to refuse, and this test says it was
+    // skipped rather than pass on nothing. The case is found by `chordPlays` itself, so one that said yes to every
+    // chord would skip here too: the test above is the one that fails then.
     if (!found) return context.skip()
     const { sample, variant, drew } = found
     const laid = stroke({ variant }, sample)
