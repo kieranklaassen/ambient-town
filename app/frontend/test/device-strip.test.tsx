@@ -1738,7 +1738,7 @@ describe('DeviceStrip with audio', () => {
       expect(screen.queryByTestId('sound-cards')).toBeNull()
       expect(flows()).toEqual([])
       expect(live.brushTracks()).toEqual([])
-      expect(screen.getByTestId('bar-place-sound-note').textContent).toBe('None picked')
+      expect(screen.getByTestId('bar-place-sound-note').textContent).toBe('None yet')
       expect(undescribedControls(container)).toEqual([])
     })
 
@@ -1749,6 +1749,17 @@ describe('DeviceStrip with audio', () => {
       // With no browser to show (focus mode) the step does not point to one.
       rerender(<Strip live={live} channel="sound" />)
       expect(screen.getByTestId('sound-step-1').querySelector('.lm-step__foot')).toBeNull()
+    })
+
+    it('comes up from a press on the Sound place with none in hand: no sound is picked for the person', async () => {
+      const { live, ctx, channels } = await pieceOf(...SOUNDS)
+      const onSelect = vi.fn()
+      render(<Strip live={live} mix={{ channels, onSelect }} samples={{ beside: true, onShow: () => {} }} />)
+      expect(screen.getByTestId('bar-place-sound-note').textContent).toBe('None picked')
+      fireEvent.click(screen.getByTestId('bar-place-sound'))
+      expect(onSelect).not.toHaveBeenCalled()
+      expect(cards()).toEqual(['sound-card-7', 'sound-card-9', 'sound-card-yet'])
+      await ctx.close()
     })
 
     it('shows a card for each sound of the piece in the order of the Mix, and a last one for a sound not in it', async () => {

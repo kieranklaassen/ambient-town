@@ -466,16 +466,14 @@ export default function DeviceStrip({
       here={place}
       notes={{
         mix: sounds === 0 ? 'No sounds yet' : sounds === 1 ? '1 sound' : `${sounds} sounds`,
-        // With none in hand a press opens the first sound of the piece: its name stands here already.
-        // In the place itself with none in hand (a tool can show it so), nothing is named that is not shown.
-        sound: sound?.name ?? (place === 'sound' ? 'None picked' : (mix.channels[0]?.name ?? 'None yet')),
+        // With none in hand a press shows the sounds of the piece to pick from, so none is named here.
+        sound: sound?.name ?? (mix.channels.length > 0 ? 'None picked' : 'None yet'),
         instrument: instrumentName,
         input: liveInput.input.enabled ? 'On' : 'Off',
       }}
       levels={{ sound: levels.sound, instrument: levels.instrument, input: levels.input }}
       onShow={(next) => {
         if (next === 'mix') return setView('mix')
-        if (next === 'sound' && !sound && mix.channels[0]) mix.onSelect(mix.channels[0].sampleId)
         show(next)
         setView('chain')
       }}
