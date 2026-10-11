@@ -839,6 +839,13 @@ function AgeField({ age, onChange }: AgeFieldProps) {
   );
 }
 
+/**
+ * Where the row over the field turns onto its second row, in a window where
+ * it has two: what is in hand starts the first, and the rest of its settings
+ * the second. In a row of one it is not there.
+ */
+const ROW_TURN = <span className="al-toolbar__turn" aria-hidden="true" />;
+
 /** What the row over the field shows the settings of. */
 export type InHand = "piece" | "brush" | "stroke";
 
@@ -1224,6 +1231,7 @@ export default function PaintToolbar({
         />
       )}
       <VibeField vibe={vibe} onChange={onVibeChange} />
+      {!compact && ROW_TURN}
       <DepthField depth={depth} onChange={onDepthChange} />
       <AgeField age={age} onChange={onAgeChange} />
       {compact && realign && (
@@ -1260,8 +1268,10 @@ export default function PaintToolbar({
       {/* With Select in hand the sizes set how tall the picked stroke is. */}
       {!compact && tool === "select" && sizeCells}
       <div
-        // In the one row its cells go onto the next where the field is too narrow for them; a row of its own scrolls.
-        className={compact ? "flex shrink-0" : "al-wrapbar__group"}
+        // Over the field its cells are cells of the row itself (`al-toolbar__stroke` lays out none of its own); a row of its own scrolls.
+        className={
+          compact ? "flex shrink-0" : "al-wrapbar__group al-toolbar__stroke"
+        }
         data-testid="selection-actions"
       >
         <FadeField
@@ -1291,6 +1301,8 @@ export default function PaintToolbar({
           typing={typing}
         />
         <ChanceField chance={selected.chance} onChange={onChanceSelected} />
+        {/* Two rows tall, the row has what the stroke is set to on its first and what is done to it on its second. */}
+        {!compact && ROW_TURN}
         {/* In the one row the Automate tool is a few cells to the left: only a row of its own repeats it. */}
         {compact && (
           <button
@@ -1498,6 +1510,7 @@ export default function PaintToolbar({
             <>
               {brushReadout}
               {sizeCells}
+              {ROW_TURN}
               {varyCell}
             </>
           )}
