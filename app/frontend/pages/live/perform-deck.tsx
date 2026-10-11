@@ -121,6 +121,8 @@ interface PerformDeckProps {
   /** The sample in hand, which Add makes a cue of; null with no brush. */
   brush: { id: number; name: string } | null
   playing: boolean
+  /** Freeze holds a moment now: the deck has no places to say it, so its head does. */
+  holding?: boolean
   /** Back to the Mix: the performance goes on as it is. */
   onLeave: () => void
 }
@@ -270,6 +272,7 @@ export default function PerformDeck({
   cueLook,
   brush,
   playing,
+  holding = false,
   onLeave,
 }: PerformDeckProps) {
   const state = usePerformState(rig)
@@ -443,7 +446,10 @@ export default function PerformDeck({
               'The bottom bar, folded to this row to leave the field the room. A press opens it on Perform: the scenes, the sounds that are in, the dials and the cues.',
             )}
           >
-            <span className="min-w-0 flex-1 truncate">Perform · {line}</span>
+            <span className="min-w-0 flex-1 truncate">
+              Perform · {line}
+              {holding && ' · Holding'}
+            </span>
           </button>
           {onOpenChange && <BarFoldCell open={false} onOpenChange={onOpenChange} className="al-deck__fold border-l border-r-0" />}
         </div>
@@ -506,6 +512,20 @@ export default function PerformDeck({
           )}
         >
           <span className="truncate">{line}</span>
+          {holding && (
+            <span
+              className="al-deck__held"
+              title="Freeze holds a moment: its pad is in Record, in the Mic place"
+              data-testid="perform-holding"
+              {...infoProps(
+                'Holding',
+                'A moment is held by Freeze and goes on sounding under the performance. It is let go where it was held: on the pad in Record, in the Mic place of the bottom bar, or with the pedal or the key that holds it. This only says so.',
+              )}
+            >
+              <i aria-hidden="true" />
+              Holding
+            </span>
+          )}
         </p>
         <button
           type="button"

@@ -52,6 +52,7 @@ import { instrumentChoices } from '@/pages/live/instrument-rack'
 import { mapTargetFor } from '@/pages/live/map-targets'
 import type { MidiMapLink } from '@/pages/live/midi-map-cell'
 import { deviceKey, pickPrefs, resetPickPrefs } from '@/pages/live/pick-prefs'
+import { halfCardWidth } from '@/pages/live/sound-pick'
 import {
   effectsText,
   levelText,
@@ -1805,6 +1806,37 @@ describe('DeviceStrip with audio', () => {
       expect(screen.queryByTestId('sound-chain')).toBeNull()
       expect(undescribedControls(container)).toEqual([])
       await ctx.close()
+    })
+
+    it('marks a row of cards at the end it goes on past, as it is scrolled', async () => {
+      const { live, ctx, channels } = await pieceOf(...SOUNDS)
+      render(<Strip live={live} channel="sound" mix={{ channels }} samples={{ beside: true, onShow: () => {} }} />)
+      const row = screen.getByTestId('sound-cards')
+      // Cards that fit: nothing says there is more. (Nothing is laid out here, so every width reads as none.)
+      expect(row.hasAttribute('data-more')).toBe(false)
+      expect(row.hasAttribute('data-half')).toBe(false)
+      Object.defineProperty(row, 'clientWidth', { configurable: true, value: 500 })
+      Object.defineProperty(row, 'scrollWidth', { configurable: true, value: 900 })
+      fireEvent.scroll(row)
+      expect(row.getAttribute('data-more')).toBe('end')
+      row.scrollLeft = 200
+      fireEvent.scroll(row)
+      expect(row.getAttribute('data-more')).toBe('start end')
+      row.scrollLeft = 400
+      fireEvent.scroll(row)
+      expect(row.getAttribute('data-more')).toBe('start')
+      await ctx.close()
+    })
+
+    it('sizes the cards of a row too long for its room so that the last one in view is half in view', () => {
+      // 563 px of room, cards of 176 at the least, 8 between: two whole and half of the third.
+      const wide = halfCardWidth(563, 176, 8)
+      expect(wide).toBeCloseTo(218.8, 1)
+      expect(2 * (wide + 8) + wide / 2).toBeCloseTo(563, 5)
+      // Five whole and a half in 1136.
+      expect(5 * (halfCardWidth(1136, 176, 8) + 8) + halfCardWidth(1136, 176, 8) / 2).toBeCloseTo(1136, 5)
+      // A room narrower than a card and a half: a card keeps its least width.
+      expect(halfCardWidth(200, 176, 8)).toBe(176)
     })
 
     it('counts the effects of a sound on its card, without the strokes’ level trim', async () => {

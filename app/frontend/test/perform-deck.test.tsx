@@ -248,6 +248,23 @@ describe('the perform deck', () => {
     expect(undescribedControls(document.body)).toEqual([])
   })
 
+  it('says in its head that Freeze holds a moment, and only says it', () => {
+    const { props, rerender } = deck()
+    expect(screen.queryByTestId('perform-holding')).toBeNull()
+    rerender(<PerformDeck {...props} holding />)
+    const held = cell('holding')
+    expect(held.textContent).toBe('Holding')
+    // After where the performance stands, in the line that is read out when it changes; nothing to press.
+    expect(cell('line').contains(held)).toBe(true)
+    expect(held.closest('button')).toBeNull()
+    expect(info('holding').title).toBe('Holding')
+    // Folded to its one row, the bar says it too.
+    rerender(<PerformDeck {...props} holding open={false} />)
+    expect(cell('open').textContent).toBe('Perform · As composed · Holding')
+    rerender(<PerformDeck {...props} open={false} />)
+    expect(cell('open').textContent).toBe('Perform · As composed')
+  })
+
   it('has no scenes yet and no cues: only the cells that make one, and nothing to edit or reset', () => {
     deck()
     const scenes = screen.getByRole('radiogroup', { name: 'Scenes' })
