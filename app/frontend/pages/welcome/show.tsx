@@ -1,6 +1,7 @@
 import { useForm, usePage } from '@inertiajs/react'
-import { type FormEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react'
+import { type FormEvent, type ReactNode, type RefObject, createContext, useContext, useEffect, useId, useRef, useState } from 'react'
 
+import { DOOR } from '@/lib/every-door'
 import { PLACE } from '@/lib/place'
 
 import {
@@ -16,6 +17,7 @@ import {
   SECTIONS,
   SMALL_PRINT,
   THEMES,
+  WITH_DOOR,
   type Feature,
   type Highlight,
   type Mark,
@@ -39,22 +41,37 @@ const CODE_FROM = 'welcome'
 /** Where a person with an account signs in. It asks for no code. */
 const SIGN_IN_PATH = '/session/new'
 const INVITES_PATH = '/invites'
+/** The Every door's place at the head of the page: a sentence from the server leads back to it (EveryDoor::PLACE). */
+const DOOR_PLACE = 'door'
+/** Said with what the door's forms send, as a code says it, so a sentence comes back here. */
+const DOOR_FROM = 'welcome'
+
+/** Whether the Every door is on, for the parts of the page that say something else when it is. */
+const Door = createContext(false)
 
 interface WelcomeProps {
   /** This browser has already been let in: the door is offered open, not a place to give a code. */
   inside: boolean
+  /**
+   * The Every door is on (Every.door? on the server): a stranger comes in with an email
+   * address or with an Every account, where the page otherwise takes addresses for invites.
+   */
+  door?: boolean
   /** The piece on the field of the first picture, drawn by the server for this visit: any whole number. */
   piece?: number
 }
 
 /**
  * The landing page: what the instrument is, a piece of it to hear, every part of it in a few
- * lines with the rest folded under them, and where to ask to be let in.
+ * lines with the rest folded under them, and where to ask to be let in, or to come in
+ * where the Every door is on.
  * It is rendered on the server (ssr/ssr.tsx) and taken over in the browser (entrypoints/
- * welcome.tsx), and it works before that script arrives: the form posts as a plain form.
+ * welcome.tsx), and it works before that script arrives: the forms post as plain forms.
  */
-export default function Welcome({ inside, piece = 0 }: WelcomeProps) {
+export default function Welcome({ inside, door = false, piece = 0 }: WelcomeProps) {
   const [scheme, setScheme] = useState<Scheme>('graphite')
+  // With the door on nobody plays by invitation, so the two paragraphs that say so give way.
+  const early = door ? [...EARLY.paragraphs.slice(0, -WITH_DOOR.early.length), ...WITH_DOOR.early] : EARLY.paragraphs
 
   // The theme is the document's, as it is in the instrument, so the ground behind the page
   // changes with it. The server sends graphite.
@@ -63,7 +80,7 @@ export default function Welcome({ inside, piece = 0 }: WelcomeProps) {
   }, [scheme])
 
   return (
-    <>
+    <Door.Provider value={door}>
       <Bar inside={inside} />
       <main>
         <div className="wrap">
@@ -78,7 +95,13 @@ export default function Welcome({ inside, piece = 0 }: WelcomeProps) {
                 </span>
               </p>
               <p className="lead">{HERO.lead}</p>
-              <InviteForm inside={inside}>{!inside && <CodeForm />}</InviteForm>
+              {door ? (
+                <DoorForm inside={inside} place={DOOR_PLACE}>
+                  <CodeForm />
+                </DoorForm>
+              ) : (
+                <InviteForm inside={inside}>{!inside && <CodeForm />}</InviteForm>
+              )}
             </div>
             <div>
               <Loop />
@@ -121,7 +144,7 @@ export default function Welcome({ inside, piece = 0 }: WelcomeProps) {
           <section className="early" id="early">
             <div className="early-say">
               <h2>{EARLY.title}</h2>
-              {EARLY.paragraphs.map((paragraph) => (
+              {early.map((paragraph) => (
                 <p key={paragraph}>{paragraph}</p>
               ))}
             </div>
@@ -133,7 +156,7 @@ export default function Welcome({ inside, piece = 0 }: WelcomeProps) {
                     <dt>
                       <span className={`mark mark-${mark}`}>{MARKS[mark].label}</span>
                     </dt>
-                    <dd>{MARKS[mark].means}</dd>
+                    <dd>{meaning(mark, door)}</dd>
                   </div>
                 ))}
               </dl>
@@ -149,8 +172,8 @@ export default function Welcome({ inside, piece = 0 }: WelcomeProps) {
           </section>
 
           <section className="ask">
-            <h2>{INVITE.button}.</h2>
-            <InviteForm inside={inside} />
+            <h2>{door ? WITH_DOOR.closing : `${INVITE.button}.`}</h2>
+            {door ? <DoorForm inside={inside} /> : <InviteForm inside={inside} />}
           </section>
         </div>
       </main>
@@ -165,8 +188,13 @@ export default function Welcome({ inside, piece = 0 }: WelcomeProps) {
           <p className="small-print">{SMALL_PRINT}</p>
         </div>
       </footer>
-    </>
+    </Door.Provider>
   )
+}
+
+/** What a mark means. With the Every door on, "an account" is said to be the site's own. */
+function meaning(mark: Mark, door: boolean): string {
+  return door && mark === 'account' ? WITH_DOOR.accountMark : MARKS[mark].means
 }
 
 function Bar({ inside }: { inside: boolean }) {
@@ -273,6 +301,110 @@ function InviteForm({ inside, children }: { inside: boolean; children?: ReactNod
         )}
       </p>
       {children}
+    </div>
+  )
+}
+
+/**
+ * The Every door, where the server says it is on: it stands where the invite form stands.
+ * An address typed here gets a free Every account and the browser is let in, which the
+ * note says before the press. It is sent as the invite form's is, with the page's script or
+ * without. Someone with an Every account presses the button under it instead: that is a
+ * plain form in either case, since the press leads to Every and back. What the server says
+ * comes back on the page: by the field under `email_address`, by the button under `every`.
+ * The place at the head of the page has a name, so a full page load leads back to it, and
+ * holds the code's field. One already let in is shown the open door and no form.
+ */
+function DoorForm({ inside, place, children }: { inside: boolean; place?: string; children?: ReactNode }) {
+  const page = usePage()
+  const field = useId()
+  const input = useRef<HTMLInputElement>(null)
+  const form = useForm({ email_address: '', from: DOOR_FROM })
+  const wrong = [page.props.errors?.email_address ?? []].flat().join(' ')
+  const said = [page.props.errors?.every ?? []].flat().join(' ')
+
+  useTypedBefore(input, (typed) => form.setData('email_address', typed))
+
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    form.post(DOOR.arrivalsPath, { preserveScroll: true })
+  }
+
+  if (inside) {
+    return (
+      <div className="invite" id={place}>
+        <a className="cell cell-on" href="/">
+          {INVITE.open}
+        </a>
+      </div>
+    )
+  }
+
+  return (
+    <div className="invite" id={place}>
+      <form method="post" action={DOOR.arrivalsPath} onSubmit={submit}>
+        <input type="hidden" name="from" value={DOOR_FROM} />
+        <label className="unseen" htmlFor={field}>
+          {DOOR.label}
+        </label>
+        <div className="invite-row">
+          <input
+            ref={input}
+            id={field}
+            type="email"
+            name="email_address"
+            required
+            maxLength={254}
+            autoComplete="email"
+            placeholder={DOOR.placeholder}
+            value={form.data.email_address}
+            onChange={(event) => form.setData('email_address', event.target.value)}
+            aria-invalid={wrong ? true : undefined}
+            // The note is read out with the field, so what the press does is heard before it.
+            aria-describedby={wrong ? `${field}-says ${field}-wrong` : `${field}-says`}
+          />
+          <button className="cell cell-on" type="submit" disabled={form.processing}>
+            {form.processing ? DOOR.sending : DOOR.button}
+          </button>
+        </div>
+        {wrong && (
+          <p className="invite-wrong" id={`${field}-wrong`} role="alert">
+            {wrong}
+          </p>
+        )}
+      </form>
+      <p className="invite-note">
+        <span id={`${field}-says`}>{DOOR.note}</span> {DOOR.read}{' '}
+        <a href={DOOR.terms.href} target="_blank" rel="noopener">
+          {DOOR.terms.label}
+        </a>{' '}
+        {DOOR.and}{' '}
+        <a href={DOOR.privacy.href} target="_blank" rel="noopener">
+          {DOOR.privacy.label}
+        </a>
+        .
+      </p>
+      <form className="door-member" method="post" action={DOOR.signInPath}>
+        <input type="hidden" name="from" value={DOOR_FROM} />
+        <span>{DOOR.member}</span>
+        <button className="cell" type="submit">
+          {DOOR.signIn}
+        </button>
+        {said && (
+          <p className="invite-wrong" role="alert">
+            {said}
+          </p>
+        )}
+      </form>
+      {children}
+      <p className="invite-note">
+        {!children && (
+          <>
+            {INVITE.code} <a href={CODE_HERE}>{INVITE.enter}</a>.{' '}
+          </>
+        )}
+        {DOOR.account} <a href={SIGN_IN_PATH}>{INVITE.signIn}</a>.
+      </p>
     </div>
   )
 }
@@ -531,8 +663,9 @@ function FeatureRow({ feature }: { feature: Feature }) {
 }
 
 function MarkTag({ mark }: { mark: Mark }) {
+  const door = useContext(Door)
   return (
-    <a className={`mark mark-${mark}`} href="#early" title={MARKS[mark].means}>
+    <a className={`mark mark-${mark}`} href="#early" title={meaning(mark, door)}>
       {MARKS[mark].label}
     </a>
   )

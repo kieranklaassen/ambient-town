@@ -72,8 +72,9 @@ vi.mock('@/pages/welcome/sound', () => {
   }
 })
 
+import { DOOR } from '@/lib/every-door'
 import { PLACE } from '@/lib/place'
-import { FIGURES, HEAR, HERO, INVITE, MAKER, MARKS, MARKS_IN_USE, MARK_ORDER, PLAYER, SECTIONS, THEMES, TOWN } from '@/pages/welcome/copy'
+import { EARLY, FIGURES, HEAR, HERO, INVITE, MAKER, MARKS, MARKS_IN_USE, MARK_ORDER, PLAYER, SECTIONS, THEMES, TOWN, WITH_DOOR } from '@/pages/welcome/copy'
 import { DRY, HEARD } from '@/pages/welcome/effects'
 import { waveform } from '@/pages/welcome/loop'
 import { LOOP, PIECES, pieceLine, shot } from '@/pages/welcome/pieces'
@@ -557,6 +558,209 @@ describe('the themes', () => {
     expect(after).toHaveLength(before.length)
     expect(after.filter((source, at) => source === before[at])).toEqual([])
     expect(after[0]).toBe(shot(PIECES[0], 'paper').src)
+  })
+})
+
+// Where Every's key and client are set the server says `door`: an Every account lets a
+// stranger in, so the page offers that where it offered the invite list.
+describe('the Every door', () => {
+  const places = () => [...document.querySelectorAll('.invite')] as HTMLElement[]
+
+  it('is not there unless the server says so: the page is as it was, invite form and sentences', () => {
+    for (const props of [{ inside: false }, { inside: false, door: false }]) {
+      render(<Welcome {...props} />)
+
+      expect(screen.getAllByLabelText(INVITE.label).map((field) => (field as HTMLInputElement).form?.getAttribute('action'))).toEqual(['/invites', '/invites'])
+      expect(screen.queryByRole('button', { name: DOOR.signIn })).toBeNull()
+      expect(screen.queryByRole('button', { name: DOOR.button })).toBeNull()
+      expect(document.getElementById('door')).toBeNull()
+      expect(document.body.textContent).not.toContain(DOOR.note)
+      expect(document.body.textContent).toContain(INVITE.note)
+      expect(screen.getByRole('heading', { level: 2, name: `${INVITE.button}.` })).toBeTruthy()
+      const early = document.getElementById('early')!.textContent
+      for (const paragraph of EARLY.paragraphs) expect(early).toContain(paragraph)
+      expect(early).toContain(MARKS.account.means)
+      cleanup()
+    }
+  })
+
+  it('offers a stranger an email field and a way to sign in with Every, in both places the invite form stood', () => {
+    render(<Welcome inside={false} door />)
+
+    expect(places()).toHaveLength(2)
+    for (const place of places()) {
+      const field = within(place).getByLabelText(DOOR.label) as HTMLInputElement
+      expect(field.type).toBe('email')
+      expect(field.name).toBe('email_address')
+      expect(field.required).toBe(true)
+      expect(field.form?.method).toBe('post')
+      expect(field.form?.getAttribute('action')).toBe('/every/arrivals')
+      // What tells the server to send a sentence back here, and not to the page that asks for the code.
+      expect(new FormData(field.form!).get('from')).toBe('welcome')
+      expect(within(field.form!).getByRole('button', { name: DOOR.button })).toBeTruthy()
+
+      const press = within(place).getByRole('button', { name: DOOR.signIn }) as HTMLButtonElement
+      expect(press.type).toBe('submit')
+      expect(press.form?.method).toBe('post')
+      expect(press.form?.getAttribute('action')).toBe('/every/sign-in')
+      expect(new FormData(press.form!).get('from')).toBe('welcome')
+      // A form inside a form is no form: each stands by itself.
+      expect(press.form).not.toBe(field.form)
+      expect(press.form!.parentElement!.closest('form')).toBeNull()
+      expect(field.form!.parentElement!.closest('form')).toBeNull()
+    }
+    // The invite list is not offered beside it.
+    expect(document.querySelector('form[action="/invites"]')).toBeNull()
+    expect(document.body.textContent).not.toContain(INVITE.note)
+    expect(screen.queryByRole('button', { name: INVITE.button })).toBeNull()
+  })
+
+  it('says before the press what the press does with the address, and the field carries that as its description', () => {
+    render(<Welcome inside={false} door />)
+
+    for (const place of places()) {
+      const field = within(place).getByLabelText(DOOR.label)
+      const described = field.getAttribute('aria-describedby')!.split(' ').map((id) => document.getElementById(id)?.textContent)
+      expect(described).toEqual([DOOR.note])
+
+      const terms = within(place).getByRole('link', { name: DOOR.terms.label }) as HTMLAnchorElement
+      const privacy = within(place).getByRole('link', { name: DOOR.privacy.label }) as HTMLAnchorElement
+      expect([terms.href, privacy.href]).toEqual(['https://every.to/terms', 'https://every.to/privacy'])
+      for (const link of [terms, privacy]) expect(link.rel).toContain('noopener')
+    }
+  })
+
+  it('has one place a sentence from the server leads back to: the door at the head of the page', () => {
+    render(<Welcome inside={false} door />)
+
+    expect(document.querySelectorAll('#door')).toHaveLength(1)
+    const door = document.getElementById('door')!
+    expect(door.closest('.hero')).not.toBeNull()
+    expect(within(door).getByLabelText(DOOR.label)).toBeTruthy()
+    expect(within(door).getByRole('button', { name: DOOR.signIn })).toBeTruthy()
+  })
+
+  it('keeps the code’s field at the head, and the ways to a code and to an account of the site’s own', () => {
+    render(<Welcome inside={false} door />)
+
+    const code = screen.getByLabelText(INVITE.code) as HTMLInputElement
+    expect(document.getElementById('door')!.contains(code)).toBe(true)
+    expect(code.form?.getAttribute('action')).toBe('/early-access')
+    for (const name of ['Enter code', 'Enter your code', INVITE.enter]) {
+      expect(screen.getByRole('link', { name }).getAttribute('href')).toBe('#code')
+    }
+
+    const ways = screen.getAllByRole('link', { name: INVITE.signIn })
+    expect(ways).toHaveLength(2)
+    for (const way of ways) {
+      expect(way.getAttribute('href')).toBe('/session/new')
+      // Two accounts are named on the page now, so this one says whose it is.
+      expect(way.parentElement?.textContent).toContain(DOOR.account)
+      expect(way.parentElement?.textContent).not.toContain(INVITE.account)
+    }
+  })
+
+  it('sends the address without leaving the page, and leaves the press to the browser', () => {
+    render(<Welcome inside={false} door />)
+
+    const field = screen.getAllByLabelText(DOOR.label)[0] as HTMLInputElement
+    fireEvent.change(field, { target: { value: 'someone@example.com' } })
+    fireEvent.submit(field.form!)
+    expect(inertia.posted).toEqual([{ url: '/every/arrivals', data: { email_address: 'someone@example.com', from: 'welcome' } }])
+
+    // The press goes to Every and back: the page's script has no part in it.
+    const press = screen.getAllByRole('button', { name: DOOR.signIn })[0] as HTMLButtonElement
+    const left = fireEvent.submit(press.form!)
+    expect(left).toBe(true)
+    expect(inertia.posted).toHaveLength(1)
+  })
+
+  it('says what the server said about an address by both fields, with the notice still read out', () => {
+    inertia.page = { props: { errors: { email_address: 'That does not look like an email address.' } }, flash: {} }
+    render(<Welcome inside={false} door />)
+
+    for (const field of screen.getAllByLabelText(DOOR.label)) {
+      expect(field.getAttribute('aria-invalid')).toBe('true')
+      const described = field.getAttribute('aria-describedby')!.split(' ').map((id) => document.getElementById(id)?.textContent)
+      expect(described).toEqual([DOOR.note, 'That does not look like an email address.'])
+    }
+    expect(screen.getAllByRole('alert').map((alert) => alert.textContent)).toEqual([
+      'That does not look like an email address.',
+      'That does not look like an email address.',
+    ])
+  })
+
+  it('says what the server said about the sign-in by both buttons', () => {
+    inertia.page = { props: { errors: { every: 'You declined at Every, so you were not let in.' } }, flash: {} }
+    render(<Welcome inside={false} door />)
+
+    const alerts = screen.getAllByRole('alert')
+    expect(alerts.map((alert) => alert.textContent)).toEqual(['You declined at Every, so you were not let in.', 'You declined at Every, so you were not let in.'])
+    for (const alert of alerts) expect(within(alert.closest('form')!).getByRole('button', { name: DOOR.signIn })).toBeTruthy()
+    for (const field of screen.getAllByLabelText(DOOR.label)) expect(field.getAttribute('aria-invalid')).toBeNull()
+  })
+
+  it('says only what is true with the door there: no invite, and whose account a mark means', () => {
+    render(<Welcome inside={false} door />)
+
+    const early = document.getElementById('early')!.textContent
+    expect(early).toContain(EARLY.paragraphs[0])
+    expect(early).toContain(EARLY.paragraphs[1])
+    for (const paragraph of WITH_DOOR.early) expect(early).toContain(paragraph)
+    expect(early).not.toContain(EARLY.paragraphs[2])
+    expect(early).not.toContain(EARLY.paragraphs[3])
+    expect(early).toContain(WITH_DOOR.accountMark)
+    expect(early).not.toContain(MARKS.account.means)
+    for (const tag of screen.getAllByRole('link', { name: MARKS.account.label })) expect(tag.getAttribute('title')).toBe(WITH_DOOR.accountMark)
+
+    expect(screen.getByRole('heading', { level: 2, name: WITH_DOOR.closing })).toBeTruthy()
+    expect(screen.queryByRole('heading', { level: 2, name: `${INVITE.button}.` })).toBeNull()
+    expect(document.body.textContent).not.toMatch(/invite\b/i)
+    // What the page says of trackers is as it was: it still loads none.
+    expect(document.body.textContent).toContain('No tracker, here or in the app.')
+  })
+
+  it('shows one already let in the open door and no form, in both places', () => {
+    render(<Welcome inside door />)
+
+    expect(places()).toHaveLength(2)
+    for (const place of places()) {
+      expect(within(place).getByRole('link', { name: INVITE.open }).getAttribute('href')).toBe('/')
+      expect(place.querySelector('form')).toBeNull()
+    }
+    expect(screen.queryByLabelText(DOOR.label)).toBeNull()
+    expect(screen.queryByRole('button', { name: DOOR.signIn })).toBeNull()
+    expect(document.getElementById('code')).toBeNull()
+  })
+
+  it('still names the maker’s company in two links and no more', () => {
+    render(<Welcome inside={false} door />)
+
+    expect(screen.getAllByRole('link', { name: MAKER.company })).toHaveLength(2)
+  })
+
+  it('is taken over from the server’s rendering without complaint, and keeps an address typed early', async () => {
+    const complaints = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const container = document.createElement('div')
+    container.innerHTML = renderToString(<Welcome inside={false} door piece={1} />)
+    document.body.append(container)
+    const field = container.querySelector('#door input[name="email_address"]') as HTMLInputElement
+    field.value = 'someone@example.com'
+
+    let root: ReturnType<typeof hydrateRoot> | undefined
+    await act(async () => {
+      root = hydrateRoot(container, <Welcome inside={false} door piece={1} />, { onRecoverableError: (error) => console.error(error) })
+    })
+    expect(complaints.mock.calls).toEqual([])
+
+    fireEvent.click(within(container).getByRole('button', { name: 'Paper' }))
+    expect(field.value).toBe('someone@example.com')
+    fireEvent.submit(field.form!)
+    expect(inertia.posted).toEqual([{ url: '/every/arrivals', data: { email_address: 'someone@example.com', from: 'welcome' } }])
+
+    await act(async () => root?.unmount())
+    container.remove()
+    complaints.mockRestore()
   })
 })
 

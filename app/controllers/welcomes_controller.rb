@@ -1,8 +1,9 @@
 # What a visitor is shown before they have been let in: what the instrument is, and where
-# to leave an address for an invite. It stands in front of early access and asks for
-# nothing. It is the one page rendered on the server (app/frontend/ssr/ssr.tsx). It says the
-# same to everyone but for the piece on the field of its first picture, which is drawn by
-# lot for each visit, so a rendering is kept for each piece and handed out again.
+# to leave an address for an invite, or, where the Every door is on (Every.door?), where to
+# come in with an email address or an Every account. It stands in front of early access and
+# asks for nothing. It is the one page rendered on the server (app/frontend/ssr/ssr.tsx). It
+# says the same to everyone but for the piece on the field of its first picture, which is
+# drawn by lot for each visit, so a rendering is kept for each piece and handed out again.
 class WelcomesController < InertiaController
   TITLE = "Ambient Town: paint sound onto a slow loop"
   DESCRIPTION = "An instrument for ambient music, in the browser and on the Mac. Paint sounds onto a looping field: " \
@@ -26,7 +27,7 @@ class WelcomesController < InertiaController
     # was written: taking it from a session that has none would start one, and a reader that
     # keeps no cookies (a link's preview, a crawler) would be sent one with every page.
     session.delete(:return_to_after_early_access) if session.key?(:return_to_after_early_access)
-    render inertia: "welcome/show", props: { inside: early_access?, piece: rand(PIECES) }
+    render inertia: "welcome/show", props: { inside: early_access?, door: Every.door?, piece: rand(PIECES) }
   end
 
   private
@@ -37,10 +38,10 @@ class WelcomesController < InertiaController
       true
     end
 
-    # Nothing on the page is sent with a token: its one form is the invite list's, which asks
-    # for none (InviteRequestsController). So none is made for it. Making one starts a
-    # session, and a reader that keeps no cookies would be sent that and the token with
-    # every page.
+    # Nothing on the page is sent with a token: its forms are the invite list's and the Every
+    # door's, which ask for none (InviteRequestsController, EveryDoor). So none is made for
+    # it. Making one starts a session, and a reader that keeps no cookies would be sent that
+    # and the token with every page.
     def protect_against_forgery?
       false
     end

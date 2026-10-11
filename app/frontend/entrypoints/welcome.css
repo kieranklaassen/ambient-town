@@ -669,6 +669,36 @@ h1 {
   font-size: 14px;
 }
 
+/* The Every door (lib/every-door.ts): its field and its note are the invite form's. The way
+   in for someone with an Every account stands under them, as quiet as the code's row. */
+.door-member {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--lm-hairline);
+}
+
+.door-member span {
+  margin-right: 14px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--lm-muted);
+  white-space: nowrap;
+}
+
+.invite .door-member .cell {
+  height: 40px;
+  padding: 0 16px;
+  font-size: 14px;
+}
+
+/* What the server said about the sign-in takes a line of its own under the button. */
+.door-member .invite-wrong {
+  flex-basis: 100%;
+}
+
 /* The idea, drawn (loop.tsx). */
 
 .loop {
@@ -2183,7 +2213,8 @@ a.mark:hover {
     border-right: 1px solid var(--lm-hairline);
   }
 
-  .code-row {
+  .code-row,
+  .door-member {
     flex-direction: column;
     align-items: stretch;
     gap: 8px;

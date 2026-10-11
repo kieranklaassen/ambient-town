@@ -848,6 +848,23 @@ export const EARLY = {
   ],
 }
 
+/**
+ * What the page says instead where the Every door is on (the `door` prop, lib/every-door.ts).
+ * An Every account or a code then lets a visitor in, so the sentences about invites, and
+ * the ones where "an account" could now be read as Every's, would not be true as they stand.
+ */
+export const WITH_DOOR = {
+  /** In place of `MARKS.account.means`. */
+  accountMark: 'Needs an Ambient Town account, and those are not open yet.',
+  /** In place of the last two paragraphs of `EARLY`. */
+  early: [
+    'Ambient Town’s own accounts are few, and each is made by hand for one person. You play without one: an Every account or a code lets you in, and your piece stays in your browser and in the files you save.',
+    'That is what the door is for. People who will play it, and say what is wrong.',
+  ],
+  /** In place of the heading over the closing form, which asks for an invite. */
+  closing: 'Come in and play.',
+}
+
 /** Where it is going. None of this is on the site yet, and the page says so. */
 export const NEXT = {
   title: 'Not here yet',

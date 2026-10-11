@@ -244,6 +244,68 @@ class WelcomesControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "the page is told the Every door is on only where it is: Every's settings and a code both there" do
+    get welcome_path
+    assert_equal false, inertia_props["props"]["door"]
+
+    with_early_access do
+      get root_path
+      assert_equal false, inertia_props["props"]["door"], "a code alone"
+    end
+
+    with_fake_every do
+      get welcome_path
+      assert_equal false, inertia_props["props"]["door"], "Every's settings alone: nothing is shut, so there is no door"
+
+      with_early_access do
+        get root_path
+
+        assert_response :success
+        assert_equal "welcome/show", inertia_props["component"]
+        assert_equal true, inertia_props["props"]["door"]
+        assert_equal false, inertia_props["props"]["inside"]
+        assert_equal %w[ door errors inside piece ], inertia_props["props"].keys.sort
+      end
+    end
+  end
+
+  test "with the door on the page still starts no session, and asks nothing of Every" do
+    with_forgery_protection do
+      with_fake_every do |every|
+        with_early_access do
+          get root_path
+          assert_response :success
+          assert_nil response.headers["Set-Cookie"]
+
+          get welcome_path
+          assert_response :success
+          assert_nil response.headers["Set-Cookie"]
+        end
+
+        assert_empty every.requests
+      end
+    end
+  end
+
+  test "what the door's posts say comes back on the page once, where forged requests are refused" do
+    with_forgery_protection do
+      with_fake_every do
+        with_early_access do
+          post every_arrivals_path, params: { email_address: "nobody", from: "welcome" }
+          assert_redirected_to root_url(anchor: "door")
+
+          follow_redirect!
+          assert_equal "welcome/show", inertia_props["component"]
+          assert_equal true, inertia_props["props"]["door"]
+          assert_equal Every::ArrivalsController::NOT_AN_ADDRESS, inertia_props["props"]["errors"]["email_address"]
+
+          get root_path
+          assert_empty inertia_props["props"]["errors"]
+        end
+      end
+    end
+  end
+
   test "an owner-only site has no landing page at its own address either" do
     with_owner_only do
       get welcome_path
