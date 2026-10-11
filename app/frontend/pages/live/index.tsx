@@ -67,7 +67,7 @@ import {
   type VaryAmounts,
 } from '@/audio/factory-sounds'
 import { soundJob } from '@/audio/render-jobs'
-import { VOICE_MAP_STORAGE_KEY, movesThere, voiceCanMove, voiceShare, withVoiceSemantics, type VoiceSource } from '@/audio/voice-map'
+import { VOICE_MAP_STORAGE_KEY, markGone, voiceCanMove, voiceShare, withVoiceSemantics, type VoiceSource } from '@/audio/voice-map'
 import {
   VOWEL_FILTER_CLOSED,
   VOWEL_FILTER_LABEL,
@@ -2362,10 +2362,11 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     },
     inputRefusal: () => singRefusal(input.refusal()),
     inputLatencySec: () => input.compensationRef.current.sec,
-    // As written: Sing has pulled them to the key itself, and the latch is for hands. Each is played
-    // under a name of its own at the pitch it was sung to, which may lie between two keys.
-    noteOn: (id, share, pitch) => noteRouter.start(id, share, pitch),
-    noteOff: (id) => noteRouter.stop(id),
+    // As written: Sing has pulled them to the key itself, and the latch is for hands. A note on a key is
+    // played under the key's own name and shares its voice with a key or a chord holding it; one between
+    // two keys has a name of its own. They are Sing's: a chord that moves on does not end a sung note.
+    noteOn: (id, share, pitch) => noteRouter.start(id, share, pitch, 'sing'),
+    noteOff: (id) => noteRouter.stop(id, 'sing'),
     // How loud the voice is and the vowel it shapes move the knobs they were given.
     onExpression: (source, value) => voiceSend.current(source, value),
     keep,
@@ -4107,8 +4108,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     }
   }
   // The knobs the voice moves, as they are listed: one whose knob is gone (its effect was removed) waits
-  // unseen for it to come back. Before audio has started nothing can be asked, and all are listed.
-  const voiceMovesShown = engineRef.current ? movesThere(voiceMap.moves, voiceSurface) : voiceMap.moves
+  // for it to come back and is listed as gone, to be taken off. Before audio has started nothing can be
+  // asked, and none is said to be gone.
+  const voiceMovesShown = engineRef.current ? markGone(voiceMap.moves, voiceSurface) : voiceMap.moves
   // Freeze under a key, a pad or a sustain pedal is the cell under the pointer: down and up, Latch as it is set.
   heldActionRef.current = (id) =>
     id === FREEZE_HOLD_ACTION ? { press: () => freeze.press(true), release: () => freeze.press(false) } : undefined
@@ -7334,9 +7336,10 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             onPick: pickForVoiceByHand,
             onRange: (move, range) => voiceMap.setRange(move.target, range),
             onUnmove: voiceMap.clear,
+            // Pressed again while the filter is added: that press does nothing, and says nothing.
             onFilter: () =>
               void addFilterForVowel().then((why) => {
-                if (why !== null) sing.say(why)
+                if (why !== null && why !== VOWEL_FILTER_REFUSALS.busy) sing.say(why)
               }),
             },
             freeze: {

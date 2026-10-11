@@ -147,15 +147,23 @@ export function voiceMoves(table: MappingTable): VoiceMove[] {
 }
 
 /**
- * The moves whose knob is there to be moved. A mapping outlives its knob (an
- * effect that was removed, a sound that is gone): it waits in the table, as
- * a controller's does, and moves again when an undo brings the knob back.
- * Meanwhile it is not listed: a knob that is not there is not one the voice
- * moves. Asked of a surface whose engine runs; before that nothing can be
- * read, and every move is listed.
+ * The moves, each said to be `gone` when its knob is not there to be moved.
+ * A mapping outlives its knob (an effect that was removed, a sound that is
+ * gone): it waits in the table, as a controller's does, and moves again when
+ * an undo brings the knob back, or when something added later is given the
+ * same id. So it stays listed, as gone, where it can be seen and taken off.
+ * Asked of a surface whose engine runs; before that nothing can be read, and
+ * no move is said to be gone.
  */
-export function movesThere<Move extends Pick<VoiceMove, 'target'>>(moves: readonly Move[], surface: Pick<ControlSurface, 'read'>): Move[] {
-  return moves.filter(({ target }) => (target.kind !== 'device' && target.kind !== 'strip') || surface.read(target) !== null)
+export function markGone<Move extends Pick<VoiceMove, 'target'>>(
+  moves: readonly Move[],
+  surface: Pick<ControlSurface, 'read'>,
+): (Move & { gone?: true })[] {
+  return moves.map((move) => {
+    const { target } = move
+    const there = (target.kind !== 'device' && target.kind !== 'strip') || surface.read(target) !== null
+    return there ? move : { ...move, gone: true as const }
+  })
 }
 
 /**

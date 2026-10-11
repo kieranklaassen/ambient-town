@@ -82,8 +82,12 @@ describe('map_voice with filter', () => {
     // The first undo is the filter, the second the pan: nothing the voice did stands between them.
     await call(host, 'undo')
     expect(await filter()).toBeUndefined()
-    // Its knob is gone: the vowel moves nothing that is listed, and the filter can be added again.
-    expect((await call(host, 'set_sing')).moves.map((move: Row) => move.source)).toEqual(['loudness'])
+    // Its knob is gone: the vowel's move is listed as gone, where it can be seen and taken off.
+    const listed = (await call(host, 'set_sing')).moves as Row[]
+    expect(listed.map((move) => [move.source, move.gone ?? false])).toEqual([
+      ['vowel', true],
+      ['loudness', false],
+    ])
     await call(host, 'undo')
     expect(await pan()).not.toBeCloseTo(0.4, 5)
     // Singing on does not take redo away.
@@ -94,7 +98,22 @@ describe('map_voice with filter', () => {
     await call(host, 'redo')
     expect(await filter()).toBeDefined()
     // Brought back, the filter is the vowel's again.
-    expect((await call(host, 'set_sing')).moves.map((move: Row) => move.source).sort()).toEqual(['loudness', 'vowel'])
+    expect((await call(host, 'set_sing')).moves.map((move: Row) => [move.source, move.gone ?? false])).toEqual([
+      ['vowel', false],
+      ['loudness', false],
+    ])
+  })
+
+  it('takes a knob that is gone off the voice by its id', async () => {
+    const { host } = await audioHost()
+    await call(host, 'map_voice', { source: 'vowel', filter: true })
+    const gone = ((await call(host, 'set_sing')).moves as Row[])[0]!
+    await call(host, 'undo')
+    // The filter left the piece: an effect added later under its id would be the vowel's unasked.
+    const after = await call(host, 'unmap_voice', { control: gone.control })
+    expect(after.moves).toEqual([])
+    await call(host, 'redo')
+    expect((await call(host, 'set_sing')).moves).toEqual([])
   })
 
   it('moves the knob it was given as the vowel moves: an edit of the piece, as a hand would make', async () => {

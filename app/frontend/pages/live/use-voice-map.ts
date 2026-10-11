@@ -39,6 +39,8 @@ function escapeIsTaken(target: EventTarget | null): boolean {
 /** A knob the voice moves, with what it is called. */
 export interface VoiceMoveShown extends VoiceMove {
   label: string
+  /** Its knob is not in the piece any more (its effect was removed): it waits, and moves nothing until the knob is back. */
+  gone?: boolean
 }
 
 export interface VoiceMapModel {
@@ -174,9 +176,13 @@ export function useVoiceMap({ surface, labelFor, remember, nowSec }: UseVoiceMap
   )
 }
 
-/** What a source's knobs are called, said in a line: "Filter Frequency", "Filter Frequency and 1 more", or nothing. */
+/**
+ * What a source's knobs are called, said in a line: "Filter Frequency",
+ * "Filter Frequency and 1 more", or nothing. Of the knobs that are there:
+ * one that is gone is moved by nothing.
+ */
 export function movesLine(moves: readonly VoiceMoveShown[], source: VoiceSource): string | null {
-  const own = moves.filter((move) => move.source === source)
+  const own = moves.filter((move) => move.source === source && !move.gone)
   if (own.length === 0) return null
   return own.length === 1 ? own[0]!.label : `${own[0]!.label} and ${own.length - 1} more`
 }

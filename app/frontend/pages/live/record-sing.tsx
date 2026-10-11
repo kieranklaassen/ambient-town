@@ -113,7 +113,8 @@ const percent = (share: number) => `${Math.round(share * 100)}%`
  */
 export function rangeSteps(now: number): number[] {
   const steps = Array.from({ length: 11 }, (_, index) => index / 10)
-  return [...steps.filter((step) => step !== now), now].sort((a, b) => a - b)
+  // A tenth that would read as the value does is left out: two entries that read the same are one too many.
+  return [...steps.filter((step) => rangeLabel(step) !== rangeLabel(now)), now].sort((a, b) => a - b)
 }
 
 /** A share of a knob's travel as it is listed: whole percents, and a tenth more where two would read the same. */
@@ -416,7 +417,10 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
   /** A source's row on the Moves side: where it stands, the knob it moves, over what range, and the way to take it off. */
   const moveRow = (source: VoiceSource): ReactNode => {
     const own = moves.filter((move) => move.source === source)
-    const first = own[0]
+    // A knob that is gone (its effect was removed) moves nothing: the row reads as it does with no knob,
+    // and says that one waits, with the way to take it off.
+    const first = own.find((move) => !move.gone)
+    const lost = own.find((move) => move.gone)
     const line = movesLine(moves, source)
     const name = VOICE_SOURCE_LABELS[source]
     const what = source === 'vowel' ? 'your vowel' : 'how loud you sing'
@@ -432,9 +436,11 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
               ? 'Click a boxed knob or fader. Esc leaves.'
               : first
                 ? undefined
-                : source === 'vowel'
-                  ? 'Open your mouth'
-                  : 'Sing louder'
+                : lost
+                  ? `${lost.label} is gone`
+                  : source === 'vowel'
+                    ? 'Open your mouth'
+                    : 'Sing louder'
         }
       >
         <Gauge view={view} on={on && !hits} source={source} />
@@ -516,6 +522,24 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
             )}
           >
             Add a filter
+          </PlainAction>
+        )}
+        {!first && lost && !waits && (
+          <PlainAction
+            aria-label={`Forget ${lost.label}, which is gone`}
+            title={`${lost.label} is not in the piece any more: forget it`}
+            onClick={() => onUnmove(source)}
+            className="al-way__off"
+            data-testid={`sing-move-${source}-clear`}
+            {...infoProps(
+              'Forget it',
+              infoText(
+                `${name} was given ${lost.label}, which is not in the piece any more: its effect or its channel was removed. It waits: an undo that brings the knob back gives it to your voice again, and so does an effect added later that takes its place.`,
+                'A press forgets it.',
+              ),
+            )}
+          >
+            ×
           </PlainAction>
         )}
       </Row>

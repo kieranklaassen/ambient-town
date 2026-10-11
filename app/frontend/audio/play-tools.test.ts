@@ -251,6 +251,40 @@ describe('NoteRouter', () => {
     expect(events).toHaveLength(5)
   })
 
+  it('lets two players of one note each hold it: neither ends the other\'s', () => {
+    const { events, router } = recorder()
+    // A chord holds its C and a voice sings the same C: the sung note ends, the chord's rings on.
+    router.start(60, 0.3)
+    router.start(60, 0.8, 60, 'sing')
+    expect(events).toEqual(['on 60 key*0.3'])
+    router.stop(60, 'sing')
+    expect(events).toEqual(['on 60 key*0.3'])
+    router.stop(60)
+    expect(events).toEqual(['on 60 key*0.3', 'off 60'])
+    // The other way round: the chord moves on under a note the voice still holds.
+    events.length = 0
+    router.start(62, 0.8, 62, 'sing')
+    router.start(62, 0.3)
+    router.stop(62)
+    expect(events).toEqual(['on 62 key*0.8'])
+    // Ended twice by the one who ended it already: the other's is left alone.
+    router.stop(62)
+    expect(events).toEqual(['on 62 key*0.8'])
+    router.stop(62, 'sing')
+    expect(events).toEqual(['on 62 key*0.8', 'off 62'])
+    // Both are handed to a new instrument and both still have to end.
+    events.length = 0
+    router.start(64, 0.3)
+    router.start(64, 0.8, 64, 'sing')
+    events.length = 0
+    router.handOver()
+    expect(events).toEqual(['on 64 key*0.3'])
+    router.stop(64)
+    expect(events).toEqual(['on 64 key*0.3'])
+    router.stop(64, 'sing')
+    expect(events).toEqual(['on 64 key*0.3', 'off 64'])
+  })
+
   it('plays a note between two keys at its own pitch, under a name no key has', () => {
     const heard: string[] = []
     const router = new NoteRouter({

@@ -10,7 +10,7 @@ import {
   VOICE_STEP,
   VoiceSender,
   WHOLE_RANGE,
-  movesThere,
+  markGone,
   clearVoiceKnobs,
   giveVoiceKnob,
   rangeFrom,
@@ -57,17 +57,21 @@ describe('the two sources of the voice', () => {
     expect(table.table).toEqual([])
   })
 
-  it('lists the moves whose knob is there, once it can be asked', () => {
+  it('says which moves have lost their knob, once it can be asked', () => {
     const moves = [
       { source: 'vowel' as const, target: FILTER },
       { source: 'loudness' as const, target: LEVEL },
       { source: 'loudness' as const, target: TONE },
     ]
-    // The filter was removed from the piece: its knob reads as nothing.
+    // The filter was removed from the piece: its knob reads as nothing. It is still listed, to be taken off.
     const read = (target: ControlTarget) => (target === FILTER ? null : 0.5)
-    expect(movesThere(moves, { read }).map((move) => move.target)).toEqual([LEVEL, TONE])
-    // A dial of the performance is no knob of the piece: it is listed whatever it reads as.
-    expect(movesThere(moves, { read: () => null }).map((move) => move.target)).toEqual([TONE])
+    expect(markGone(moves, { read }).map((move) => [move.target, move.gone ?? false])).toEqual([
+      [FILTER, true],
+      [LEVEL, false],
+      [TONE, false],
+    ])
+    // A dial of the performance is no knob of the piece: it is there whatever it reads as.
+    expect(markGone(moves, { read: () => null }).map((move) => move.gone ?? false)).toEqual([true, true, false])
   })
 
   it('stand between 0 and 1, whatever they are told', () => {

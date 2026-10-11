@@ -299,6 +299,8 @@ function describeSing(host: AgentHost) {
       name: move.label,
       from: round(move.range.from, 2),
       to: round(move.range.to, 2),
+      // Its effect or its channel was removed: it moves nothing until the knob is back.
+      ...(move.gone ? { gone: true } : {}),
     })),
     ...(sing.picking ? { picking: sing.picking } : {}),
     plays: hits
@@ -642,7 +644,7 @@ export const ioTools: AgentTool[] = [
     name: 'map_voice',
     title: 'Give a knob to the voice',
     description:
-      'Gives a knob or a fader to the voice, so that singing moves it as a hand on a mod wheel would: Moves, in Sing. source "vowel" follows the vowel the person shapes, from vowelFrom (the knob at the start of its range) to vowelTo (at the end), so singing from O to A opens a filter; source "loudness" follows how loud they sing, from no voice to their loudest. control names the knob by its id from get_map (controls: true lists them): an effect\'s parameter ("device:<id>:<parameter>"), the instrument\'s, a mixer fader or pan ("strip:synth:level"), the master, the reverb, a dial of the performance ("macro:perform.tone"). A button has no position and a switch (mute, solo, the microphone\'s monitor) only two: both are refused. from and to say over what part of its travel the knob is moved, as shares of it (0 to 1; to below from turns it the other way); with neither, from where the knob stands now to the top of its travel. Giving a knob that the source already moves sets its range. filter true (vowel only, no control) is Add a filter: a low-pass is put after the effects of the Keys, closed to a dark sound, and its frequency is the vowel\'s, one undo step for the filter; it is refused while the vowel already moves a filter on the Keys. pick true starts Pick a knob for the person instead: every knob and fader is boxed and the next one they click is the source\'s (pick false leaves it; voice mode only). A source may move several knobs; a knob has one source. A knob the voice moved stays where the voice left it and is saved there with the piece, but where the voice puts it is no undo step: undo goes to the last edit made by hand or by you. The knobs are kept in the browser, not in the piece, and only move while Sing listens in voice (set_sing). A knob that is no longer in the piece (its effect was removed) is not listed, and is the voice\'s again if an undo brings it back. Without control, filter or pick it only reports.',
+      'Gives a knob or a fader to the voice, so that singing moves it as a hand on a mod wheel would: Moves, in Sing. source "vowel" follows the vowel the person shapes, from vowelFrom (the knob at the start of its range) to vowelTo (at the end), so singing from O to A opens a filter; source "loudness" follows how loud they sing, from no voice to their loudest. control names the knob by its id from get_map (controls: true lists them): an effect\'s parameter ("device:<id>:<parameter>"), the instrument\'s, a mixer fader or pan ("strip:synth:level"), the master, the reverb, a dial of the performance ("macro:perform.tone"). A button has no position and a switch (mute, solo, the microphone\'s monitor) only two: both are refused. from and to say over what part of its travel the knob is moved, as shares of it (0 to 1; to below from turns it the other way); with neither, from where the knob stands now to the top of its travel. Giving a knob that the source already moves sets its range. filter true (vowel only, no control) is Add a filter: a low-pass is put after the effects of the Keys, closed to a dark sound, and its frequency is the vowel\'s, one undo step for the filter; it is refused while the vowel already moves a filter on the Keys. pick true starts Pick a knob for the person instead: every knob and fader is boxed and the next one they click is the source\'s (pick false leaves it; voice mode only). A source may move several knobs; a knob has one source. A knob the voice moved stays where the voice left it and is saved there with the piece, but where the voice puts it is no undo step: undo goes to the last edit made by hand or by you. The knobs are kept in the browser, not in the piece, and only move while Sing listens in voice (set_sing). A knob that is no longer in the piece (its effect was removed) is listed with gone true: it moves nothing, and is the voice\'s again if an undo brings it back, or if an effect added later is given the same id; unmap_voice takes it off. Without control, filter or pick it only reports.',
     area: 'input',
     input: object(
       {
@@ -698,7 +700,7 @@ export const ioTools: AgentTool[] = [
     name: 'unmap_voice',
     title: 'Take a knob off the voice',
     description:
-      'Takes a knob off the voice (map_voice): the × beside it under Moves, in Sing. With control, that knob; with source and no control, every knob of that source; with neither, every knob the voice moves. The knob stays where the voice left it.',
+      'Takes a knob off the voice (map_voice): the × beside it under Moves, in Sing. With control, that knob, also one that is listed as gone; with source and no control, every knob of that source; with neither, every knob the voice moves. The knob stays where the voice left it.',
     area: 'input',
     input: object({
       source: choice('Take every knob off this source of the voice.', VOICE_SOURCES),

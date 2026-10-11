@@ -142,8 +142,11 @@ the voice, because the pitch has to settle first; the kept stroke is moved
 earlier by that much, so it lands where the line was sung.
 
 A sung note that stands on a key plays under that key's name, so it shares
-its voice with the same key held down or latched, as a note of the chord
-player does. One between two keys has no key to share with: it plays under
+its voice with the same key held down or latched, and with a chord that
+holds it: each of them holds the note for itself, and it sounds until the
+last has let go (a chord that moves on does not end a note still sung, and a
+sung note that ends leaves the chord its own). One between two keys has no
+key to share with: it plays under
 a name no key has, with its pitch to the cent (`TUNED_NOTE_BASE` in
 `audio/play-tools.ts`), which is what lets Free and a Pull under 100% sound
 between the keys. The pitch is taken when the note begins and held: the
@@ -189,13 +192,18 @@ hand, the filter that Add a filter added among them.
 
 A button has no position and a switch (mute, solo, the microphone's monitor)
 only two: neither can be picked. A knob that is no longer in the piece (its
-effect was removed) is not listed, and Add a filter is offered again; the
-mapping waits in the browser, as a controller's does, and is the voice's
-again when an undo brings the knob back. An effect added later that is given
-the same id is moved too. Add a filter adds one filter: while the vowel
-moves a filter on the Keys it is not offered, and an agent that asks is told
-so. Learn takes a vowel only while it is being sung, not from the tail of a
-note. On a remote station Sing is refused, and so is this.
+effect was removed) moves nothing: its row reads as one with no knob and
+says that the knob is gone, Add a filter is offered again, and a × forgets
+it (`gone: true` under `moves` for an agent, which `unmap_voice` takes off).
+Left alone the mapping waits in the browser, as a controller's does, and is
+the voice's again when an undo brings the knob back; an effect added later
+that is given the same id is moved too, which is why it stays in sight. Add
+a filter adds one filter: while the vowel moves a filter on the Keys it is
+not offered, and an agent that asks is told so. Learn takes a vowel only
+while it is being sung, not from the tail of a note: a reading counts as
+sung for about 140 ms, so a held vowel that loses its pitch for a moment is
+still held, and a silence ends it at once. On a remote station Sing is
+refused, and so is this.
 
 By hand, the two lists beside a source set the range of its first knob, and
 × takes every knob off the source; an agent sets and takes each one by name.

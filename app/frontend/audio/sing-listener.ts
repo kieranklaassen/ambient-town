@@ -112,8 +112,13 @@ export interface SingExpression {
 
 /** How many of the last notes the lag is the median of. */
 const LAG_NOTES = 9
-/** How many windows back a reading of the vowel still is the vowel that is sung: about 45 ms. */
-const VOWEL_FRESH_WINDOWS = 4
+/**
+ * How many windows back a reading of the vowel still is the vowel that is
+ * sung: about 140 ms. Long enough for a held vowel to lose its pitch for a
+ * moment (a creak, a catch of the breath) without reading as stopped, and
+ * far shorter than the time a vowel has to be held to be learned.
+ */
+const VOWEL_FRESH_WINDOWS = 12
 
 export class SingListener {
   readonly track: TrackPoint[] = []
@@ -198,7 +203,7 @@ export class SingListener {
 
   /**
    * The same, while it is being sung: null once the last reading is more
-   * than a few windows old. Through the tail of a note, a sound with no
+   * than a moment old (`VOWEL_FRESH_WINDOWS`), and at once in a silence. Through the tail of a note, a sound with no
    * pitch, or a note too high to show the mouth, `vowelNow` holds the vowel
    * that was last read, which is right for a knob (a hand left on a wheel)
    * and wrong for anything that asks what is sung now.

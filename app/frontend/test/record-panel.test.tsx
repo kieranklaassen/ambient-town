@@ -203,6 +203,10 @@ describe('the Record panel', () => {
     // Every tenth, and the value now among them once, to the last digit.
     expect(rangeSteps(0.3)).toEqual([0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1])
     expect(rangeSteps(0.304)).toEqual([0, 0.1, 0.2, 0.3, 0.304, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1])
+    // A value that reads as a tenth does without being it (a level kept in fewer digits) is listed once.
+    const nearly = Math.fround(0.8)
+    expect(nearly).not.toBe(0.8)
+    expect(rangeSteps(nearly)).toEqual([0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, nearly, 0.9, 1])
     const filter = { kind: 'device', device: 'filter-1', param: 'frequency' } as const
     const moved = { source: 'vowel', target: filter, key: 'device:filter-1:frequency', range: { from: 0.304, to: 0.8 }, label: 'Filter Frequency' } as const
     const first = panel(tools({ moves: [moved] }))
@@ -222,6 +226,25 @@ describe('the Record panel', () => {
     expect(add.title).toContain('Audio has not started')
     fireEvent.click(add)
     expect(silent.onFilter).not.toHaveBeenCalled()
+  })
+
+  it('says that a knob is gone, offers the filter again, and forgets the knob at a press', () => {
+    const filter = { kind: 'device', device: 'filter-1', param: 'frequency' } as const
+    const gone = { source: 'vowel', target: filter, key: 'device:filter-1:frequency', range: { from: 0.3, to: 0.8 }, label: 'Filter Frequency', gone: true } as const
+    const record = tools({ moves: [gone] })
+    panel(record)
+    fireEvent.click(screen.getByTestId('sing-side-moves'))
+    // The row reads as it does with no knob: nothing is moved.
+    expect(screen.getByTestId('sing-move-vowel').textContent).toBe('Pick a knob')
+    expect(screen.queryByTestId('sing-move-vowel-from')).toBeNull()
+    expect(screen.getByTestId('sing-filter')).toBeTruthy()
+    expect(screen.getByTestId('sing-body').textContent).toContain('Filter Frequency is gone')
+    const forget = screen.getByTestId('sing-move-vowel-clear')
+    expect(forget.getAttribute('aria-label')).toBe('Forget Filter Frequency, which is gone')
+    fireEvent.click(forget)
+    expect(record.onUnmove).toHaveBeenLastCalledWith('vowel')
+    // The other source has nothing that waits: no × beside it.
+    expect(screen.queryByTestId('sing-move-loudness-clear')).toBeNull()
   })
 
   it('picks the two vowels, learns them from the voice, and plays notes or not', () => {

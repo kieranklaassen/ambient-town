@@ -38,7 +38,7 @@ import {
   giveVoiceKnob,
   setVoiceKnobRange,
   voiceEvent,
-  movesThere,
+  markGone,
   voiceMoves,
   voiceShare,
   withVoiceSemantics,
@@ -1530,8 +1530,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     engine: () => engine,
     state: () => ({
       ...page,
-      // On an engine that runs, a knob that is no longer there is not one the voice moves, as on the page.
-      sing: engine && typeof engine.addEffect === 'function' ? { ...page.sing, moves: movesThere(page.sing.moves, voiceSurface) } : page.sing,
+      // On an engine that runs, a knob that is no longer there is listed as gone, as on the page.
+      sing: engine && typeof engine.addEffect === 'function' ? { ...page.sing, moves: markGone(page.sing.moves, voiceSurface) } : page.sing,
       sounds: sounds(),
       library: !accountServer ? 'no-server' : options.account === undefined ? 'signed-out' : 'ready',
     }),

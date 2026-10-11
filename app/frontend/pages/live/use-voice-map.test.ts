@@ -84,7 +84,8 @@ describe('useVoiceMap', () => {
     const field = document.createElement('input')
     document.body.append(field)
     field.focus()
-    // Picking, started by an agent or by hand, leaves the field its keys: someone may be typing in it.
+    // The picking itself leaves the field its keys: an agent may start it while someone is typing. (The page
+    // takes them from a field when Pick a knob is pressed by hand.)
     act(() => hook.result.current.pick('vowel'))
     expect(document.activeElement).toBe(field)
     const elsewhere = vi.fn()
