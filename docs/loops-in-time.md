@@ -61,6 +61,15 @@ sound from where the stroke enters it (`mostLengthSec`, `heldToSound` in
   `Arrangement.commit`, which holds every stroke the same way, and a stroke
   painted before its sound was rendered is held when the sound arrives
   (`applySourceDuration`).
+- A piece that is opened went through no `commit` here. Its strokes are held
+  as the piece is settled (`settledStrokes` in `pages/live/arrangement.ts`):
+  when the page loads it, when a saved piece, a session file or a town piece
+  comes in, in the player, and after an undo or a redo. So a file written by
+  hand with a fill seven bars long opens with the fill one bar long, and
+  plays it once.
+- The clip a stroke is written as never repeats such a sound, whatever
+  length the stroke has (`regionToClip` in `pages/live/regions-to-clips.ts`):
+  the last word, should a stroke ever reach it unheld.
 - Where one sound's kind is said in words (its row, its strip, its card,
   the brush), a fill is a **Fill** and not a "Beat loop", the bank's word
   for the kind it is filed with (`soundKindLabel` in
@@ -158,10 +167,15 @@ puts a length back without its tempo.
 
 A build from before this has none of these sounds and none of the kits: a
 piece that uses one, opened there, has a stroke of a sound it does not know,
-as with any sound added to the bank since that build. A build from before
-the sounds that end has them repeat in a stroke longer than they are; such a
-stroke, opened here, is held to its sound by the next step that writes the
-strokes of the piece (a stroke painted, moved, erased).
+as with any sound added to the bank since that build. No build had the
+sounds that end and let them repeat, so no piece saved by the app holds a
+stroke of one longer than the sound; a piece written elsewhere that does is
+held as it is opened (above). A remote of this build holds its own strokes
+in `commit` before it sends an edit; one of a build that repeats any sound
+could send a fill made longer, and the main station holds it as the edit
+lands (`applyFrom` settles the piece then, and what put it right goes out to
+every remote with the edit). A remote holds the piece as the main station
+gave it and settles nothing itself.
 
 ## Measured, and not
 
@@ -176,8 +190,12 @@ were before it was set.
 Measured in tests for the sounds that end: a stroke of each of the fifteen,
 however it is laid or lengthened (the brush, the handle, Return, a sketch,
 Scatter, the agent's tools, a commit of any kind), is no longer than what is
-left of the sound; it stays so, on its beats, from 60 to 174; and a stroke
-laid before its sound was rendered is held when the sound arrives.
+left of the sound; it stays so, on its beats, from 60 to 174; a stroke
+laid before its sound was rendered is held when the sound arrives; and a
+piece opened with a fill written seven bars long has it one bar long, its
+clip not repeating, as has a main station given such an edit by a remote,
+while an upload, a made sound, a take and a sound of a pack's number repeat
+under a longer stroke as before.
 
 Measured in the built page, headless Chromium, 2026-10-11, at 120, 96 and
 126, with the Master's limiter off: a groove, a layer of hats, a fill, a

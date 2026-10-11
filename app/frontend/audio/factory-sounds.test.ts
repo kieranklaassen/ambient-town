@@ -509,7 +509,7 @@ describe('a factory sound that keeps time', () => {
       expect(bars, sound.id).toBeGreaterThanOrEqual(1)
     }
     // Nor is it an id that is no factory sound's.
-    for (const other of [41, -3, 0, 2_000_000_000, 1_000_099_999, Number.NaN]) expect(sounds.endsInTime(other), String(other)).toBe(false)
+    for (const other of [41, -3, 0, 2_000_000_000, 3_000_000_001, 1_000_099_999, Number.NaN]) expect(sounds.endsInTime(other), String(other)).toBe(false)
   })
 
   it('shows a sound that keeps time as the kind its recipe names, whatever was read from its render', async () => {
@@ -589,6 +589,22 @@ describe('a factory sound that keeps time', () => {
     expect(sounds.keepsTime(sampleId)).toBe(true)
     expect(sounds.keepsTime(variant)).toBe(true)
     expect(sounds.keepsTime(sounds.factorySampleId(fake[0]))).toBe(fake[0].bpm !== undefined)
+  })
+
+  it('and ends is told for a pack\u2019s sound by its recipe too: one with no tempo of its own is never one', async () => {
+    const { sounds, fake } = await opened()
+    const fill = sounds.FACTORY_SAMPLES.find((sample) => sample.sound.number === 437)!
+    // A pack's fill: the bank's recipe under an id and a number of the pack's.
+    const packed: FactorySound = { ...fill.sound, id: `${fake[0].pack}-test-9`, number: 1009, pack: fake[0].pack }
+    library.fetch = () => Promise.resolve([...fake, packed])
+    expect(sounds.endsInTime(sounds.factorySampleId(packed))).toBe(false)
+    await sounds.loadSoundPacks()
+    expect(sounds.endsInTime(sounds.factorySampleId(packed))).toBe(true)
+    // Every other sound of the packs is told by the same two words of its recipe, and none here has a tempo.
+    for (const sound of fake) {
+      expect(sounds.endsInTime(sounds.factorySampleId(sound)), sound.id).toBe(sound.bpm !== undefined && sound.loopCrossfadeSec === undefined)
+    }
+    expect(fake.some((sound) => sound.bpm === undefined)).toBe(true)
   })
 
   describe('and how long one pass of it is known to be', () => {

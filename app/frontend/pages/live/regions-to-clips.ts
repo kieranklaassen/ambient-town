@@ -10,6 +10,7 @@
 import { MAX_CLIP_GAIN_DB, type Breakpoint, type Clip } from '@kieranklaassen/live-mix'
 
 import { sampleSourceId } from '@/audio/arrangement-score'
+import { endsInTime } from '@/audio/factory-sounds'
 import { strokePlace } from './paint-depth'
 import {
   automationValueAt,
@@ -74,7 +75,9 @@ export function regionToClip(region: SampleRegion, fades: ClipFades = region, de
     clip.turns = { sourceIds: audio.map(sampleSourceId), ...(region.chords.every > 1 ? { every: region.chords.every } : {}) }
   }
   const pass = passLengthSec(region)
-  if (isClipLooping(region) && pass != null) {
+  // A sound that keeps time and ends is never repeated, however long its stroke says it is:
+  // the piece holds such a stroke to the sound (`heldToSound`), and this is the last word on it.
+  if (isClipLooping(region) && pass != null && !endsInTime(region.sampleId)) {
     clip.loop = true
     // The part it repeats, spelled out: forwards that is the offset to the
     // source's end, backwards the source's start to `offsetSec` short of its end.

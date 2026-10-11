@@ -24,6 +24,7 @@ import {
   setFieldBars,
   setFieldTempo,
 } from '@/audio/tempo'
+import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { Arrangement, type MainStation, type StationEdit } from './arrangement'
 import { ROOM_ROWS, createSampleRegion, type SampleRegion } from './timeline-model'
 
@@ -805,6 +806,45 @@ describe('the main station taking a remote’s edits', () => {
     expect(main.score).toBe(score)
     expect(main.document.log.lastSeq).toBe(last)
     expect(main.undoSteps).toEqual(steps)
+  })
+
+  it('holds a fill a remote sent longer than it is: the edit lands as sent, and is put right for every station', () => {
+    const fill = FACTORY_SAMPLES.find((sample) => sample.sound.number === 437)!
+    const main = new Arrangement()
+    main.commit(
+      [stroke({ sampleId: fill.id, name: fill.name, url: fill.url, id: 'f', startSec: 2, offsetSec: 0, sourceDurationSec: 2, durationSec: 2, fadeInSec: 0, fadeOutSec: 0 }), stroke()],
+      'Paint',
+    )
+    const last = main.document.log.lastSeq
+    // As a remote of a build that repeats any sound would write its end pulled out: seven bars of the one bar.
+    const result = main.applyFrom(
+      'r1',
+      { type: 'clip.update', track: `brush-${fill.id}`, id: 'f', patch: { durationSec: 14, loop: true, loopStartSec: 0, loopEndSec: 2 } },
+      { history: true, gesture: 'step-1', label: 'Trim', beats: null, by: 'person', behind: false },
+    )
+    expect(result.entry).not.toBeNull()
+    const held = main.strokes.find((each) => each.id === 'f')!
+    expect(held).toMatchObject({ startSec: 2, durationSec: 2, sourceDurationSec: 2 })
+    const clip = track(main.score, fill.id).clips.find((each) => each.id === 'f')!
+    expect(clip.durationSec).toBe(2)
+    expect(clip.loop ?? false).toBe(false)
+    // What put it right is in the log after the edit, so it goes out to the remotes with it.
+    expect(result.settled.length).toBeGreaterThan(0)
+    expect(result.settled.map((entry) => entry.seq)).toEqual(main.document.log.since(result.entry!.seq).map((entry) => entry.seq))
+    expect(main.document.log.since(last).length).toBeGreaterThan(1)
+    // An edit that leaves no such stroke is followed by nothing, as before.
+    const plain = main.applyFrom(
+      'r1',
+      { type: 'clip.update', track: 'brush-7', id: 'a', patch: { durationSec: 20, loop: true, loopStartSec: 1.5, loopEndSec: 10 } },
+      { history: true, gesture: 'step-2', label: 'Trim', beats: null, by: 'person', behind: false },
+    )
+    expect(plain.settled).toEqual([])
+    expect(main.strokes.find((each) => each.id === 'a')!.durationSec).toBe(20)
+    // One undo takes the remote's step back, and the fill is one bar either way.
+    main.undo()
+    main.undo()
+    expect(main.strokes.find((each) => each.id === 'f')!.durationSec).toBe(2)
+    expect(track(main.score, fill.id).clips.find((each) => each.id === 'f')!.loop ?? false).toBe(false)
   })
 
   describe('when the remote made it on a piece older than the one that plays', () => {

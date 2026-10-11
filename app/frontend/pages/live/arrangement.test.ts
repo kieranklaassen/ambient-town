@@ -4242,6 +4242,63 @@ describe('strokes of a sound that keeps time and ends', () => {
     expect(byId(arrangement, 'f')).toMatchObject({ durationSec: 2, sourceDurationSec: 2 })
     expect(clipOf(arrangement, FILL, 'f').loop ?? false).toBe(false)
   })
+
+  /** A piece as another hand wrote it: the fill's clip seven bars long and repeating its one bar, as the groove's clip does its two. */
+  const writtenLong = (): Score => {
+    const arrangement = new Arrangement()
+    arrangement.commit([of(FILL, 'f', 0, { startSec: 2 }), of(GROOVE, 'g', 8, { durationSec: 16 })], 'Paint')
+    const score = structuredClone(arrangement.score)
+    const clip = track(score, banked(FILL).id).clips.find((each) => each.id === 'f')!
+    Object.assign(clip, { durationSec: 14, loop: true, loopStartSec: 0, loopEndSec: 2 })
+    return score
+  }
+
+  it('end with the sound in a piece that is opened, which no step here wrote: the clip is not left repeating', () => {
+    // As the page finds it when it loads, and as a session file, a town piece or a saved one comes in.
+    const loaded = new Arrangement(writtenLong())
+    const opened = new Arrangement()
+    opened.replace(writtenLong())
+    for (const arrangement of [loaded, opened]) {
+      expect(byId(arrangement, 'f')).toMatchObject({ startSec: 2, durationSec: 2, sourceDurationSec: 2 })
+      expect(clipOf(arrangement, FILL, 'f')).toMatchObject({ startSec: 2, durationSec: 2, offsetSec: 0 })
+      expect(clipOf(arrangement, FILL, 'f').loop ?? false).toBe(false)
+      // The groove beside it comes round as it was written to.
+      expect(byId(arrangement, 'g').durationSec).toBe(16)
+      expect(clipOf(arrangement, GROOVE, 'g')).toMatchObject({ loop: true, loopStartSec: 0, loopEndSec: 4 })
+      // Opening is no step: there is nothing to undo, and the piece opened whole is the same piece again.
+      expect(arrangement.snapshot.canUndo).toBe(false)
+      const again = new Arrangement(structuredClone(arrangement.score))
+      expect(again.strokes).toEqual(arrangement.strokes)
+    }
+  })
+
+  it('are held again by an undo that brings back a step where one was longer', () => {
+    const arrangement = new Arrangement(writtenLong())
+    arrangement.commit([...arrangement.strokes, stroke({ id: 'n', row: 16 })], 'Paint')
+    arrangement.undo()
+    expect(byId(arrangement, 'f').durationSec).toBe(2)
+    expect(clipOf(arrangement, FILL, 'f').loop ?? false).toBe(false)
+    arrangement.redo()
+    expect(byId(arrangement, 'f').durationSec).toBe(2)
+    expect(clipOf(arrangement, FILL, 'f').loop ?? false).toBe(false)
+  })
+
+  it('leave every other sound as it was laid: an upload, a made sound, a take and a pack\u2019s sound repeat under a longer stroke', () => {
+    // A file of the library, a made sound, a take, and a number in a pack's range (no pack is fetched here).
+    const others = [41, 2_000_000_003, 3_000_000_001, 1_000_001_001]
+    const long = others.map((sampleId, index) =>
+      stroke({ sampleId, name: `Other ${sampleId}`, url: `/other-${sampleId}.wav`, id: `o${index}`, row: index * 2, startSec: 0, offsetSec: 0, sourceDurationSec: 2, durationSec: 16, fadeInSec: 0, fadeOutSec: 0 }),
+    )
+    const arrangement = new Arrangement()
+    arrangement.commit(long, 'Paint')
+    const reopened = new Arrangement(structuredClone(arrangement.score))
+    for (const each of [arrangement, reopened]) {
+      for (const [index, sampleId] of others.entries()) {
+        expect(byId(each, `o${index}`), String(sampleId)).toMatchObject({ durationSec: 16, sourceDurationSec: 2 })
+        expect(track(each.score, sampleId).clips[0], String(sampleId)).toMatchObject({ durationSec: 16, loop: true, loopStartSec: 0, loopEndSec: 2 })
+      }
+    }
+  })
 })
 
 describe('strokes of a sound that keeps time', () => {

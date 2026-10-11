@@ -284,6 +284,17 @@ describe('mostLengthSec / heldToSound', () => {
     }
   })
 
+  it('touches no sound but those: an upload, a made sound, a take and a number no sound of the bank has', () => {
+    // A file of the library, a made sound, a take, and a number in a pack's range with no pack fetched.
+    for (const sampleId of [41, 2_000_000_003, 3_000_000_001, 1_000_001_001]) {
+      const long = clip({ sampleId, startSec: 0, offsetSec: 0, sourceDurationSec: 2, durationSec: 16 })
+      expect(mostLengthSec(long), String(sampleId)).toBe(Infinity)
+      expect(heldToSound(long), String(sampleId)).toBe(long)
+      expect(isClipLooping(long), String(sampleId)).toBe(true)
+      expect(clipEndSec(trimClipEnd({ ...long, durationSec: 2 }, 100)), String(sampleId)).toBeCloseTo(LOOP_LENGTH_SEC, 5)
+    }
+  })
+
   it('ends a stroke of a fill or a rise with the sound, where it was made longer', () => {
     for (const number of [437, 471]) {
       const long = strokeOf(number, { durationSec: 16 })
