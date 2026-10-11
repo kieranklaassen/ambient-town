@@ -26,7 +26,7 @@ import PaintToolbar from '@/pages/live/paint-toolbar'
 import { PENCIL_HINT, TOOL_HINTS, toolHint, type PaintTool } from '@/pages/live/paint-tools'
 import { PALM_AFTER_PEN_MS, penWatch, pressureLevel } from '@/pages/live/pen-input'
 import { createPlayheadStore } from '@/pages/live/playhead-store'
-import Timeline, { fieldInfo } from '@/pages/live/timeline'
+import Timeline, { STROKE_HOLD_MS, fieldInfo } from '@/pages/live/timeline'
 import { eraseSpan } from '@/pages/live/timeline-clips'
 import { ROW_PX, createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 import type { KeepGhostStroke } from '@/pages/live/use-keep'
@@ -157,6 +157,8 @@ interface Spies {
   onFollowResume: ReturnType<typeof vi.fn>
   onKeepPlayed: ReturnType<typeof vi.fn>
   onFingerTap: ReturnType<typeof vi.fn>
+  onStrokeMenu: ReturnType<typeof vi.fn>
+  onStrokeMenuTakeBack: ReturnType<typeof vi.fn>
 }
 
 /** The field with strokes that change as the page would change them. */
@@ -169,6 +171,7 @@ function Field({
   follow,
   playing,
   playheadSec,
+  menu,
   spies,
 }: {
   initial: readonly SampleRegion[]
@@ -179,6 +182,8 @@ function Field({
   follow: boolean
   playing: boolean
   playheadSec: number
+  /** The page has a menu for a stroke, as the live page has: a finger that rests on one asks for it. */
+  menu: boolean
   spies: Spies
 }) {
   const [regions, setRegions] = useState(initial)
@@ -244,6 +249,8 @@ function Field({
         onPaintStart={spies.onPaintStart}
         onPaintEnd={spies.onPaintEnd}
         onFingerTap={spies.onFingerTap}
+        onStrokeMenu={menu ? spies.onStrokeMenu : undefined}
+        onStrokeMenuTakeBack={menu ? spies.onStrokeMenuTakeBack : undefined}
         played={playedNow}
         onKeepPlayed={spies.onKeepPlayed}
         // Sketches are taken only where the Sketch tool is tried: the key that sketches is not these tests'.
@@ -263,6 +270,7 @@ function field({
   follow = false,
   playing = false,
   playheadSec = 0,
+  menu = false,
 }: {
   initial?: readonly SampleRegion[]
   tool?: PaintTool
@@ -272,6 +280,7 @@ function field({
   follow?: boolean
   playing?: boolean
   playheadSec?: number
+  menu?: boolean
 } = {}) {
   const spies: Spies = {
     onSeek: vi.fn(),
@@ -287,6 +296,8 @@ function field({
     onFollowResume: vi.fn(),
     onKeepPlayed: vi.fn(),
     onFingerTap: vi.fn(),
+    onStrokeMenu: vi.fn(),
+    onStrokeMenuTakeBack: vi.fn(),
   }
   const view = render(
     <Field
@@ -298,6 +309,7 @@ function field({
       follow={follow}
       playing={playing}
       playheadSec={playheadSec}
+      menu={menu}
       spies={spies}
     />,
   )
@@ -771,6 +783,164 @@ describe('A palm', () => {
     expect(spies.onSelect).toHaveBeenCalledTimes(1)
     expect(spies.onGestureStart).toHaveBeenCalledTimes(1)
     expect(spies.onGestureEnd).toHaveBeenCalledTimes(1)
+  })
+})
+
+// A finger that rests on a stroke asks for its menu (stroke-copy-and-chain.test.tsx). With the pencil on, a hand
+// that rests there may be the one that holds the pen: once the pen comes down on the field, or the tablet takes
+// the touch back, the menu it asked for is taken back and the selection is as it was.
+describe('A hand that rested on a stroke until its menu was asked for', () => {
+  const selected = () => screen.getByTestId('selected').textContent
+  const rest = () => act(() => void vi.advanceTimersByTime(STROKE_HOLD_MS))
+
+  /** Two strokes, `other` picked by a finger that meant it, and a hand at rest on the first for half a second. */
+  function rested(tool: PaintTool = 'select', picked = true) {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const clip = stroke()
+    const other = stroke({ id: 'other', startSec: 20, row: 10 })
+    const made = field({ initial: [clip, other], tool, menu: true, follow: true, playing: true, playheadSec: 12 })
+    act(() => penSeen())
+    if (picked) {
+      fireEvent.pointerDown(drawn('other'), { ...FINGER, clientX: 550, clientY: 210 })
+      fireEvent.pointerUp(drawn('other'), { ...FINGER, clientX: 550, clientY: 210 })
+      expect(selected()).toBe('other')
+      clock += 1000
+    }
+    fireEvent.pointerDown(drawn(clip.id), { ...PALM, clientX: 200, clientY: 70 })
+    rest()
+    return { ...made, clip }
+  }
+
+  it('is asked for the menu like any finger, with the stroke selected, whatever tool the pen has', () => {
+    for (const tool of ['select', 'paint'] as const) {
+      const { spies, clip, view } = rested(tool)
+      expect(spies.onStrokeMenu, tool).toHaveBeenCalledExactlyOnceWith(clip.id, { x: 200, y: 70 })
+      expect(selected(), tool).toBe(clip.id)
+      expect(spies.onStrokeMenuTakeBack, tool).not.toHaveBeenCalled()
+      view.unmount()
+      vi.useRealTimers()
+    }
+  })
+
+  it('has the menu taken back when the pen comes down on the field: the selection is as it was', () => {
+    const { spies, surface, clip } = rested()
+    fireEvent.pointerDown(surface, { ...PEN, clientX: 500, clientY: 300, pressure: 0.3 })
+    expect(spies.onStrokeMenuTakeBack).toHaveBeenCalledExactlyOnceWith(clip.id)
+    // The finger's pick, the hand's, the pick given back, and then the pen's own work on the field.
+    expect(spies.onSelect.mock.calls.slice(0, 3)).toEqual([['other'], [clip.id], ['other']])
+    expect(onField[0]).toEqual(clip)
+    // The hand moving on and lifting under the pen does nothing more.
+    fireEvent.pointerMove(drawn(clip.id), { ...PALM, clientX: 300, clientY: 150 })
+    fireEvent.pointerUp(drawn(clip.id), { ...PALM, clientX: 300, clientY: 150 })
+    expect(onField[0]).toEqual(clip)
+    expect(spies.onStrokeMenuTakeBack).toHaveBeenCalledTimes(1)
+    expect(spies.onStrokeMenu).toHaveBeenCalledTimes(1)
+  })
+
+  it('gives following back with the menu, when the hand\'s press was what made a followed view wait', () => {
+    const { spies, surface, clip } = rested('select', false)
+    expect(spies.onFollowHold).toHaveBeenCalledWith('edit')
+    expect(spies.onFollowResume).not.toHaveBeenCalled()
+    fireEvent.pointerDown(surface, { ...PEN, clientX: 500, clientY: 300, pressure: 0.3 })
+    expect(spies.onStrokeMenuTakeBack).toHaveBeenCalledExactlyOnceWith(clip.id)
+    expect(spies.onFollowResume).toHaveBeenCalledTimes(1)
+    // Nothing was selected before the hand came down, and that is what was given back before the pen's own work.
+    expect(spies.onSelect.mock.calls.slice(0, 2)).toEqual([[clip.id], [null]])
+  })
+
+  it('has it taken back when the tablet takes the touch back, wherever the touch is by then', () => {
+    const { spies, clip } = rested()
+    // Over the menu by now, which is no part of the field: the page itself hears it.
+    fireEvent.pointerCancel(document.body, { ...PALM, clientX: 210, clientY: 80 })
+    expect(spies.onStrokeMenuTakeBack).toHaveBeenCalledExactlyOnceWith(clip.id)
+    expect(selected()).toBe('other')
+    expect(onField[0]).toEqual(clip)
+  })
+
+  it('is taken back once: the tablet taking the touch back after the pen has come down does nothing more', () => {
+    const { spies, surface, clip } = rested()
+    fireEvent.pointerDown(surface, { ...PEN, clientX: 500, clientY: 300, pressure: 0.3 })
+    const picks = spies.onSelect.mock.calls.length
+    fireEvent.pointerCancel(document.body, { ...PALM, clientX: 210, clientY: 80 })
+    expect(spies.onStrokeMenuTakeBack).toHaveBeenCalledExactlyOnceWith(clip.id)
+    expect(spies.onSelect.mock.calls.length).toBe(picks)
+  })
+
+  it('asks for no menu while the pen is at work anywhere on the screen: a rest beside a pen on the toolbar is its hand', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const clip = stroke()
+    const { spies } = field({ initial: [clip], tool: 'select', menu: true })
+    act(() => penSeen())
+    // The hand settles on a stroke while the pen hovers, and then the pen presses a cell of the toolbar.
+    fireEvent.pointerDown(drawn(clip.id), { ...PALM, clientX: 200, clientY: 70 })
+    act(() => void vi.advanceTimersByTime(200))
+    act(() => penWatch.note({ type: 'pointerdown', ...PEN }, clock))
+    rest()
+    expect(spies.onStrokeMenu).not.toHaveBeenCalled()
+    expect(spies.onStrokeMenuTakeBack).not.toHaveBeenCalled()
+    // It holds the stroke as it did before there was a long press: a pen on the field takes that back.
+    expect(selected()).toBe(clip.id)
+  })
+
+  it('with two touches of one hand, the first with the menu and the second on another stroke, gives back what was there before the first', () => {
+    const SECOND = { ...PALM, pointerId: 23 }
+    for (const how of ['pen', 'cancel'] as const) {
+      const { spies, surface, clip, view } = rested('select', false)
+      clock += 1000
+      fireEvent.pointerDown(drawn('other'), { ...SECOND, clientX: 550, clientY: 210 })
+      expect(selected(), how).toBe('other')
+      if (how === 'pen') {
+        fireEvent.pointerDown(surface, { ...PEN, clientX: 500, clientY: 300, pressure: 0.3 })
+      } else {
+        fireEvent.pointerCancel(document.body, { ...PALM, clientX: 210, clientY: 80 })
+        fireEvent.pointerCancel(drawn('other'), { ...SECOND, clientX: 550, clientY: 210 })
+      }
+      expect(spies.onStrokeMenuTakeBack, how).toHaveBeenCalledExactlyOnceWith(clip.id)
+      // The first's pick, the second's, and then nothing selected, as before either; following goes on once.
+      expect(spies.onSelect.mock.calls.slice(0, 3), how).toEqual([[clip.id], ['other'], [null]])
+      expect(spies.onFollowResume, how).toHaveBeenCalledTimes(1)
+      view.unmount()
+      vi.useRealTimers()
+    }
+  })
+
+  it('gives back only its own selection: a stroke a finger has picked since stays picked', () => {
+    const { spies, clip } = rested()
+    clock += 1000
+    fireEvent.pointerDown(drawn('other'), { ...FINGER, clientX: 550, clientY: 210 })
+    fireEvent.pointerUp(drawn('other'), { ...FINGER, clientX: 550, clientY: 210 })
+    expect(selected()).toBe('other')
+    const picks = spies.onSelect.mock.calls.length
+    fireEvent.pointerCancel(document.body, { ...PALM, clientX: 210, clientY: 80 })
+    expect(spies.onStrokeMenuTakeBack).toHaveBeenCalledExactlyOnceWith(clip.id)
+    expect(spies.onSelect.mock.calls.length).toBe(picks)
+    expect(selected()).toBe('other')
+  })
+
+  it('keeps its menu once it has lifted: it was a finger, and a pen that comes down later takes nothing back', () => {
+    const { spies, surface, clip } = rested()
+    fireEvent.pointerUp(document.body, { ...PALM, clientX: 210, clientY: 80 })
+    expect(selected()).toBe(clip.id)
+    clock += 2000
+    fireEvent.pointerDown(surface, { ...PEN, clientX: 500, clientY: 300, pressure: 0.3 })
+    fireEvent.pointerUp(surface, { ...PEN, clientX: 500, clientY: 300, pressure: 0 })
+    expect(spies.onStrokeMenuTakeBack).not.toHaveBeenCalled()
+    expect(spies.onSelect).not.toHaveBeenCalledWith('other', expect.anything())
+    expect(spies.onSelect.mock.calls.filter(([id]) => id === 'other')).toHaveLength(1)
+  })
+
+  it('takes nothing back for a hand that only held the stroke: that one goes back as it always did', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const clip = stroke()
+    const { spies, surface } = field({ initial: [clip], menu: true })
+    act(() => penSeen())
+    fireEvent.pointerDown(drawn(clip.id), { ...PALM, clientX: 200, clientY: 70 })
+    act(() => void vi.advanceTimersByTime(STROKE_HOLD_MS - 1))
+    fireEvent.pointerDown(surface, { ...PEN, clientX: 500, clientY: 300, pressure: 0.3 })
+    rest()
+    expect(spies.onStrokeMenu).not.toHaveBeenCalled()
+    expect(spies.onStrokeMenuTakeBack).not.toHaveBeenCalled()
+    expect(selected()).not.toBe(clip.id)
   })
 })
 

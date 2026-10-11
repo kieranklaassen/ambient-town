@@ -228,7 +228,7 @@ export default function AudioRows({ audio }: { audio: AudioSettings }) {
   const secondValue = !second?.on ? SECOND_OFF : (second.deviceId ?? SECOND_ANY)
   const secondInfo = infoProps(
     'Second input device',
-    'A second device that plays in at the same time as the first, on the same Mic channel: a microphone on its own lead beside an audio interface, say. Off is one device, as before. Any other device takes the first one listed that the first input is not on. The same choice as the 2nd cell and its panel in the Mic tab, where its channels and level are.',
+    'A second device that plays in at the same time as the first, on the same Mic channel: a microphone on its own lead beside an audio interface, say. Off is one device, as before. Any other device takes the first one listed that the first input is not on. The same choice as Second input on the Live input block of the Mic chain, where its channels and level are.',
   )
   const bufferRowInfo = infoProps(
     'Buffer',
@@ -241,7 +241,7 @@ export default function AudioRows({ audio }: { audio: AudioSettings }) {
   return (
     <>
       <p
-        className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
+        className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
         {...infoProps(
           'Audio',
           'The rows below pick the device the sound goes out to, the device the live input comes in from, and the buffer the output is asked for. They belong to this computer, not to the piece, and are kept in this browser.',

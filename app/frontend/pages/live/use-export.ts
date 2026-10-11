@@ -22,6 +22,19 @@ interface UseExportOptions {
   notes: () => BounceNotes
   /** A sound that could not be read is not on its way: the export leaves it silent and says so. */
   faults: SampleFaults
+  /**
+   * True for a sound that is on its way into the engine. A variant that
+   * strokes play is waited for while it is: the export is refused for that
+   * moment, as it is for a sound that is still loading.
+   */
+  loading?: (sampleId: number) => boolean
+  /**
+   * Waited for before a render reads the engine: the sounds that keep time
+   * are rendered again a moment after the tempo moves (use-generate.ts), and
+   * an export begun in that moment would have the loops of the tempo before
+   * under strokes as long as the new one makes them.
+   */
+  ready?: () => Promise<void>
   /** The render, the MP3 written from an exported WAV and the hand-over of a file to the browser; a test stands in for them. */
   run?: typeof runExport
   mp3?: typeof mp3OfExport
@@ -87,6 +100,8 @@ export function useExport({
   settings: panel,
   notes,
   faults,
+  loading,
+  ready,
   run = runExport,
   mp3 = mp3OfExport,
   save = saveBlob,
@@ -128,7 +143,10 @@ export function useExport({
     setProgress({ phase: 'rendering', fraction: 0, renderedSec: 0, totalSec: 0 })
     const piece = pieceRef.current
     try {
-      const rendered = await run(engine, settings, notes(), setProgress, undefined, faults)
+      // A wait that fails is no reason to make no file: the render takes the piece as it then is.
+      // Where nothing is waited for the render begins in the tick it was asked in, as it always did.
+      if (ready) await ready().catch(() => {})
+      const rendered = await run(engine, settings, notes(), setProgress, undefined, faults, loading)
       if (pieceRef.current === piece) keep(rendered)
       return rendered
     } finally {

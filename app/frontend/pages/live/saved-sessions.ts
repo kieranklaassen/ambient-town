@@ -599,8 +599,12 @@ export function madeInstrumentsIn(score: Score, made: MadeLibrary): MadeInstrume
 /**
  * Brings the made instruments a saved session carries into this browser's
  * library, each with its take under the id that take has here (`moved`, from
- * `fetchTakes`). One the library already has, by its id, stays as it is here:
- * an instrument is made once and only its name ever changes.
+ * `fetchTakes`). One the library already has, by its id, stays as it is here,
+ * its sounds' edits too: a piece never changes an instrument of the library.
+ * The piece may be someone else's, shared or sent as a file, and an edit is
+ * the instrument's for every piece here that plays it, so what a piece says
+ * of an instrument that is already here is not taken over, however late it
+ * says the edit was made (`editedAt` is written by whoever saved it).
  */
 export function adoptMadeInstruments(recipes: readonly unknown[], made: MadeLibrary, moved: ReadonlyMap<number, number> = new Map()): void {
   for (const recipe of recipes) {

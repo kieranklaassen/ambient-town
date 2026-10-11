@@ -76,7 +76,7 @@ const PAGES: readonly { page: ExportPage; label: string; info: string }[] = [
 export const EXPORT_FIRST =
   'Nothing is exported yet. Export the piece first, under Export: set how many passes it plays and how it ends, and hear the file. What is uploaded or published from here is that file.'
 
-const HEADING = 'flex h-5 items-center justify-between gap-2 border-b border-al-border px-1.5 text-al-dim'
+const HEADING = 'al-heading flex h-5 items-center justify-between gap-2 border-b border-al-border px-1.5 text-al-dim'
 
 const HEADING_LINE = 'min-w-0 truncate font-mono text-[10px]'
 

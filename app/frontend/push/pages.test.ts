@@ -8,6 +8,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { standIn } from '@/agent/testing-engine'
 import { CHAINS, PRESETS } from '@/audio/factory'
 import { CHAIN_PACKS, loadPackChains, loadPacks, packChains, packPresets } from '@/audio/factory-packs'
+import { keepsTime } from '@/audio/factory-sounds'
 import { instrumentChoices } from '@/pages/live/instrument-rack'
 import { groupByKind } from '@/pages/live/sample-browser'
 import { createSampleRegion } from '@/pages/live/timeline-model'
@@ -447,6 +448,7 @@ describe('the tempo and the tape', () => {
   it('takes the tempo that Tap Tempo is tapped at', async () => {
     const made = await rig()
     const { push, host, clock } = made
+    const steps = host.arrangement.undoSteps.length
     push.tap('tapTempo')
     expect(said(made)).toBe('Tap again, in time')
     expect(host.arrangement.bpm).toBe(120)
@@ -463,6 +465,10 @@ describe('the tempo and the tape', () => {
     push.tap('tapTempo')
     expect(said(made)).toBe('Tap again, in time')
     expect(host.arrangement.bpm).toBe(109)
+    // The taps of one tempo are one undo step, not one for each figure on the way.
+    expect(host.arrangement.undoSteps).toHaveLength(steps + 1)
+    host.arrangement.undo()
+    expect(host.arrangement.bpm).toBe(120)
   })
 
   it('pushes and pulls the tape with the swing encoder of a Push 2, and lets it go with the hand', async () => {
@@ -780,6 +786,42 @@ describe('the browser', () => {
     // Add again goes back to where one was.
     push.tap('add')
     expect(script.settings.page).toBe('mix')
+  })
+
+  it('lays a sound that keeps time by the length it is listed with, and every other by the length of its audio', async () => {
+    const made = await rig({ model: 3 })
+    const { push, host } = made
+    const factory = host.state().sounds.filter((sound) => sound.source === 'factory')
+    // Found by what it is: the bank's sounds that keep time are still being written.
+    const timed = factory.find((sound) => keepsTime(sound.id))!
+    const plain = factory.find((sound) => !keepsTime(sound.id))!
+    // The tempo has just moved: the list has the pulse at its new length, and the audio in the engine is the tempo before's.
+    const listed = timed.durationSec! * 1.5
+    const state = host.state
+    host.state = () => {
+      const now = state()
+      return {
+        ...now,
+        sounds: now.sounds.map((sound) => (sound.id === timed.id ? { ...sound, durationSec: listed } : sound)),
+        sampleInfo: new Map([
+          [timed.id, { peaks: null, durationSec: timed.durationSec!, analysis: null }],
+          [plain.id, { peaks: null, durationSec: 9.5, analysis: null }],
+        ]),
+      }
+    }
+    push.tap('mix')
+    push.tap('add')
+    host.pickBrush(timed)
+    push.tap('jogPress')
+    expect(said(made)).toBe(`${timed.name} laid across the piece`)
+    expect(host.arrangement.strokes).toHaveLength(1)
+    expect(host.arrangement.strokes[0]).toMatchObject({ sampleId: timed.id, sourceDurationSec: listed })
+    // A sound with no beat to it is as long as its audio, whatever the list says.
+    expect(plain.durationSec).not.toBe(9.5)
+    host.pickBrush(plain)
+    push.tap('jogPress')
+    expect(host.arrangement.strokes).toHaveLength(2)
+    expect(host.arrangement.strokes[1]).toMatchObject({ sampleId: plain.id, sourceDurationSec: 9.5 })
   })
 
   it('lists the factory sounds by kind, as the browser on screen does, and steps a kind on with Shift and Page right', async () => {

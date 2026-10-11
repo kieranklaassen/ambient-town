@@ -13,6 +13,7 @@ import {
   AGENT_AUTHOR,
   controlTargetKey,
   encodeWav,
+  seededRandom,
   type Author,
   type PatchDevice,
   type PerformCue,
@@ -20,13 +21,14 @@ import {
   type Score,
   type StorageLike,
 } from '@kieranklaassen/live-mix'
+import { isKitInstrument } from '@kieranklaassen/live-mix/dsp'
 import { nativeDeviceId } from '@kieranklaassen/live-mix/native'
 import { LiveMixProvider, Meter, infoProps, infoText, themes } from '@kieranklaassen/live-mix/react'
 
 import { findDesktopAgent } from '@/agent/desktop'
 import { generateAndKeep } from '@/agent/tools/generating'
 import { fillSketchWith } from '@/agent/tools/sketches'
-import { GENERATED_KIND_LABELS } from '@/audio/generated-sounds'
+import { GENERATED_KIND_LABELS, factoryShift } from '@/audio/generated-sounds'
 import { BEAT_SEC, beatSecAt, clampBpm, loopLengthAt } from '@/audio/tempo'
 import CommandPalette from './command-palette'
 import { palettePlaces, type PaletteAsk } from './palette'
@@ -35,6 +37,7 @@ import { usePassingLine } from './use-passing-line'
 import type { AgentHost, AgentLinkState, AgentPageState, SoundEntry } from '@/agent/host'
 import { findRoute, keymapRoute } from '@/agent/station-routes'
 import { isArrangementScore, soundStripOwner } from '@/audio/arrangement-score'
+import { unknownInfo, unknownLine, unknownParts, unknownShortLine } from '@/audio/unknown-devices'
 import { clampFadeSec } from '@/audio/bounce'
 import { clampFadeInSec } from '@/audio/fade-in'
 import { newPieceScore } from '@/audio/piece-start'
@@ -54,7 +57,10 @@ import { loadPackChains, loadPacks } from '@/audio/factory-packs'
 import {
   clampVaryAmounts,
   factorySample,
+  heldDurationSec,
   isVariantSampleId,
+  keepsTime,
+  laidDurationSec,
   loadSoundPacks,
   variantOf,
   variantUrl,
@@ -122,9 +128,10 @@ import { LinkOfferNote, useLinkOffers } from './link-offer-note'
 import { type LiveInputState } from './live-input-controls'
 import { linkInputsHere } from './live-input-settings'
 import { revokeLocalSampleUrls } from './local-folder'
+import type { InstrumentFormat } from '@/audio/instrument-files'
+import { instrumentPatchId, instrumentStamp, renderInstrumentPreview } from '@/audio/instrument-preview'
 import { ZONE_INSTRUMENT } from '@/audio/made-instruments'
 import { MadeLibrary, followOtherTabs, madeSampleItem } from './made-library'
-import MadeInstrumentRows from './made-instrument-rows'
 import { madeInstrumentLine, useMadeInstrument } from './use-made-instrument'
 import MapOverlay from './map-overlay'
 import MapPanel from './map-panel'
@@ -142,6 +149,8 @@ import {
   performActionPlace,
   performMapTargets,
   uiAction,
+  uiChordSwap,
+  uiRecordMode,
 } from './map-targets'
 import {
   addMarker,
@@ -180,6 +189,7 @@ import { keyLine } from './info-keys'
 import { installNumberDrag } from './number-drag'
 import InfoPane from './info-pane'
 import KeyControl from './key-control'
+import { OtherKnobMenu } from './knob-lfo-menu'
 import SampleBrowser, { initialBrowserView, type BrowserView } from './sample-browser'
 import { SavedEffectPresetsProvider, fittedEffectPreset, moveOffShippedNames, moveStar } from './saved-effect-presets'
 import { railsSessionServer, type Account } from './saved-sessions'
@@ -212,6 +222,7 @@ import { readStoredComputerKeys, storeComputerKeys } from './computer-keys'
 import { readStoredPencil, storePencil, usePenSeen } from './pen-input'
 import { toggleStrip } from './mix-keys'
 import { readStoredPreviewMode, storePreviewMode } from './preview-mode'
+import { clampPreviewVolume, previewVolumeGain, readStoredPreviewVolume, storePreviewVolume } from './preview-volume'
 import { useDisplaySize } from './display-size'
 import Grit from './grit'
 import { readStoredScheme, storeScheme, type Scheme } from './scheme-switch'
@@ -303,17 +314,20 @@ import { useLiveInput } from './use-live-input'
 import { useSecondInput } from './use-second-input'
 import type { SecondInputSource } from './second-input-controls'
 import { useKeep, type KeepChannel } from './use-keep'
-import { readRecordMode, storeRecordMode, type RecordModeId } from './record-modes'
+import { RECORD_MODES, readRecordMode, storeRecordMode, type RecordModeId } from './record-modes'
 import { singGridSec, useSing } from './use-sing'
 import { useFreeze } from './use-freeze'
 import CleanWindow from './clean-window'
+import InstrumentEditorWindow from './instrument-editor'
 import PullWindow from './pull-window'
 import { usePullInstrument } from './use-pull-instrument'
 import { useClean } from './use-clean'
 import { useGrains } from './use-grains'
 import { useOpenWindow } from './use-open-window'
 import { useSampleInstrument } from './use-sample-instrument'
+import { useInstrumentEditor } from './use-instrument-editor'
 import { useInstrumentFiles } from './use-instrument-files'
+import { InstrumentActions, InstrumentFileRow, InstrumentNote, instrumentDeleted, instrumentInUse } from './your-instruments'
 import { useWalk, useWalkInbox } from './use-walk'
 import { useAnswer } from './use-answer'
 import { usePrompt } from './use-prompt'
@@ -335,6 +349,21 @@ import { useMapping } from './use-mapping'
 import { useOutsideAgent } from './use-outside-agent'
 import { useRenderCount } from './use-render-count'
 import { againLine, keepVary, nextVariant, soundsAhead, storedVary, strokesVariedAgain, variantToLay } from './stroke-variants'
+import {
+  chordNameOf,
+  chordStepWords,
+  chordTurnOnPass,
+  chordsLine,
+  chordsRefusal,
+  randomChords,
+  sameChords,
+  strokeAudioIds,
+  strokesGivenChords,
+  withChords,
+  type StrokeChords,
+} from './stroke-chords'
+import StrokeMenu from './stroke-menu'
+import type { MenuAt } from './context-menu'
 import { useStrokeAge } from './use-stroke-age'
 import { takesNamed, useTakes } from './use-takes'
 import { useFocusMode } from './use-focus-mode'
@@ -342,7 +371,7 @@ import { useMixerKey } from './use-mixer-key'
 import { useWatchedFolder } from './use-watched-folder'
 import { LONG_RECORDING_BYTES, sameSamples, watchedIds, watchedSamples, type WatchedFile } from './watched-folder'
 import { useWorkstationPanes } from './use-workstation-panes'
-import { barIsNarrow, paneVars, readStoredSwitch, storeSwitch } from './workstation-layout'
+import { barIsNarrow, LOW_BROWSER_ROWS, paneVars, readStoredSwitch, storeSwitch } from './workstation-layout'
 
 interface LiveProps {
   samples: SampleItem[]
@@ -703,11 +732,16 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // the key its generated and factory sounds are in.
   // Sounds are loaded and rendered through here; it is set up further down, so it is reached through a ref.
   const sampleLoadingRef = useRef<SampleLoading | null>(null)
-  const generate = useGenerate(scale, madeLibrary.sounds, agent.host, (sound, shift, signal) =>
-    // A factory sound that follows the key is rendered where every other is: off the page's thread, and kept.
-    sampleLoadingRef.current
-      ?.renders()
-      ?.audio(soundJob(sound, shift), 'now', signal),
+  const generate = useGenerate(
+    scale,
+    madeLibrary.sounds,
+    agent.host,
+    (sound, shift, signal, tempo) =>
+      // A factory sound that follows the key or the tempo is rendered where every other is: off the page's thread, and kept.
+      sampleLoadingRef.current
+        ?.renders()
+        ?.audio(soundJob(sound, shift, tempo), 'now', signal),
+    bpm,
   )
   const factoryItems = generate.factoryItems
   const bankItems = generate.bankItems
@@ -888,6 +922,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const [followHeld, setFollowHeld] = useState(false)
   // Whether a click on a row of the browser plays it as well as picking it.
   const [previewMode, setPreviewMode] = useState(() => readStoredPreviewMode(browserStorage()))
+  // How loud the browser's previews are, in dB: the fader at the foot of its pane.
+  const [previewVolume, setPreviewVolume] = useState(() => readStoredPreviewVolume(browserStorage()))
   // Whether the computer's letter keys play notes or are shortcuts, as in Live (on N here: M is the mixer).
   const [computerKeys, setComputerKeys] = useState(() => readStoredComputerKeys(browserStorage()))
   // The pencil: on, a pen paints whatever tool is picked and a finger selects, once a pen has been seen.
@@ -898,6 +934,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const [instrumentId, setInstrumentId] = useState(BUILT_IN_INSTRUMENT)
   const [instrumentLoadingId, setInstrumentLoadingId] = useState<string | null>(null)
   const [instrumentError, setInstrumentError] = useState<string | null>(null)
+  // What the last delete of an instrument of the person's own, or the last opening of its sounds, had to say: the line under the preset list.
+  const [instrumentNotice, setInstrumentNotice] = useState<string | null>(null)
   // Every instrument pick takes a turn, so an older one it took over from leaves the state alone.
   const instrumentPicksRef = useRef<PickTurns | null>(null)
   instrumentPicksRef.current ??= createPickTurns()
@@ -981,8 +1019,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     [noteRouter],
   )
   useEffect(() => {
-    noteRouter.lock = scaleOn ? scale : null
-  }, [noteRouter, scaleOn, scale])
+    // A kit's keys are drums, not pitches: snapped to a scale, the drums on the keys outside it could not be played.
+    noteRouter.lock = scaleOn && !isKitInstrument(instrumentId) ? scale : null
+  }, [noteRouter, scaleOn, scale, instrumentId])
   useEffect(() => {
     noteRouter.latch = latch
   }, [noteRouter, latch])
@@ -1023,6 +1062,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     shellRef,
     barRef,
     layout,
+    footSparePx,
     stripView,
     barView,
     setStripView,
@@ -1143,8 +1183,11 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const pieceVariants = useMemo(() => {
     const urls = new Map<number, string>()
     for (const stroke of regions) {
-      const variant = stroke.variant === undefined ? null : variantOf(stroke.variant)
-      if (stroke.variant !== undefined && variant) urls.set(stroke.variant, variantUrl(stroke.url, variant))
+      // The variant it plays, and for a stroke that takes chords in turn (stroke-chords.ts) the one of each chord.
+      for (const id of strokeAudioIds(stroke)) {
+        const variant = id === stroke.sampleId ? null : variantOf(id)
+        if (variant) urls.set(id, variantUrl(stroke.url, variant))
+      }
     }
     return urls
   }, [regions])
@@ -1309,33 +1352,60 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     [sounds],
   )
   /**
+   * A change of tempo, carried through: `change` writes it to the piece, and
+   * the playhead, what sounds, the ghosts and the sketches stay on their
+   * beats. One made here is the session's too in a Link session; one the
+   * session made is not sent back to it.
+   */
+  const carryTempo = useCallback(
+    (before: number, wanted: number, change: () => void, from: 'here' | 'session') => {
+      const ratio = before / wanted
+      const engine = engineRef.current
+      if (engine) engine.retime(ratio, change)
+      else change()
+      // Nothing was there to change after all: nothing else moves.
+      if (arrangement.bpm !== wanted) return
+      retime(ratio)
+      proposals.tempoChanged(before, wanted)
+      sketches.tempoChanged(before, wanted)
+      if (from === 'here') linkRef.current?.tempoChanged(wanted)
+    },
+    [arrangement, linkRef, proposals, retime, sketches],
+  )
+  /**
    * The field's tempo. Every stroke stays on its beat, and so do the playhead
    * and what sounds; in a Link session a tempo set here is the session's.
-   * Returns the tempo the field now has.
+   * Set here it is an undo step; the session's is not. A control under a hand
+   * says how far apart two tempos of its one run may be (`runMs`: an encoder's
+   * clicks, a tempo's taps), and the run is the one step. Returns the tempo
+   * the field now has.
    */
   const changeTempo = useCallback(
-    (next: number, from: 'here' | 'session' = 'here'): number => {
+    (next: number, from: 'here' | 'session' = 'here', runMs = 0): number => {
       const before = arrangement.bpm
       const wanted = clampBpm(next)
-      if (wanted === before) return before
+      if (wanted === before) {
+        // Nothing to change, and the run it is part of goes on.
+        if (runMs > 0 && !remotePresses.remotely()) arrangement.setTempo(wanted, from, runMs)
+        return before
+      }
       if (remotePresses.remotely()) {
         // On a remote the tempo is the main station's to set, which moves its clock with it: the change
         // comes back as an edit of the piece.
         remotePresses.send('set_tempo', { bpm: wanted })
         return before
       }
-      const ratio = before / wanted
-      const engine = engineRef.current
-      if (engine) engine.retime(ratio, () => arrangement.setTempo(wanted))
-      else arrangement.setTempo(wanted)
-      retime(ratio)
-      proposals.tempoChanged(before, wanted)
-      sketches.tempoChanged(before, wanted)
-      if (from === 'here') linkRef.current?.tempoChanged(wanted)
+      carryTempo(before, wanted, () => void arrangement.setTempo(wanted, from, runMs), from)
       return wanted
     },
-    [arrangement, linkRef, proposals, remotePresses.remotely, remotePresses.send, retime, sketches],
+    [arrangement, carryTempo, remotePresses.remotely, remotePresses.send],
   )
+  // A tempo that an undo or a redo brings back is carried the same way, whoever asked for the step
+  // (the keys, a controller, the agent): it was set here, so in a Link session it is the session's again.
+  useEffect(() => {
+    arrangement.onTempoReplayed((before, after, change) => carryTempo(before, after, change, 'here'))
+    return () => arrangement.onTempoReplayed(null)
+  }, [arrangement, carryTempo])
   changeTempoRef.current = changeTempo
   // On a remote a tempo comes as an edit of the piece: what the page holds in seconds moves with the beats then, as `changeTempo` moves it here.
   const tempoSeen = useTempoArrived({
@@ -1570,6 +1640,10 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     settings: exportSettings,
     notes: () => ({ held: noteRouter.latchedNotes, chords: chords.playingPlan }),
     faults: sampleFaults,
+    // A variant a stroke plays may still be on its way where the piece was just opened: the export waits for it.
+    loading: (sampleId) => sampleLoadingRef.current?.isLoading(sampleId) ?? false,
+    // The loops that keep time have been rendered at the tempo the piece has now.
+    ready: generate.followed,
     // The account keeps an export that was made signed in (`keptExports`, further down): it hears of each here.
     exported: (result) => keepExportRef.current(result),
   })
@@ -1628,6 +1702,28 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     }
     return out
   }, [regions, lanePasses, pass, seed, silentSounds])
+  // How far the factory sounds are moved to sit in the piece's key: a chord is named in that key.
+  const keyShift = factoryShift(scale)
+  // The chord each stroke that takes chords in turn is on, on the pass its lane is in (stroke-chords.ts): the
+  // stroke says it, with which of its turns that is. The engine reads the same pass for the audio it plays.
+  const chordTags = useMemo(() => {
+    const tags = new Map<string, string>()
+    if (!regions.some((region) => region.chords)) return tags
+    const passes = new Map(
+      lanePasses.split(' ').map((entry): [number, number] => {
+        const [sampleId, on] = entry.split(',')
+        return [Number(sampleId), Number(on)]
+      }),
+    )
+    for (const region of regions) {
+      if (!region.chords) continue
+      const turn = chordTurnOnPass(region.chords, passes.get(region.sampleId) ?? pass)
+      const step = region.chords.steps[turn]
+      const name = chordNameOf(region.sampleId, step, keyShift) ?? chordStepWords(step)
+      tags.set(region.id, region.chords.steps.length > 1 ? `${name} ${turn + 1}/${region.chords.steps.length}` : name)
+    }
+    return tags
+  }, [regions, lanePasses, pass, keyShift])
 
   const changeZoom = useCallback((next: number) => {
     const kept = clampZoom(next)
@@ -1755,7 +1851,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         name,
         url,
         colour: colourSample(sampleId),
-        durationSec: engineRef.current?.sample(sampleId)?.durationSec ?? null,
+        durationSec: heldDurationSec(arrangement.bpm, sampleId, engineRef.current?.sample(sampleId)?.durationSec),
       })
     },
     [arrangement, colourSample],
@@ -1805,6 +1901,18 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     setPreviewMode(on)
     storePreviewMode(browserStorage(), on)
   }
+
+  function changePreviewVolume(db: number) {
+    const next = clampPreviewVolume(db)
+    setPreviewVolume(next)
+    storePreviewVolume(browserStorage(), next)
+    // Told at once, not after the page is drawn: what is sounding follows the fader as it moves.
+    engineRef.current?.setPreviewLevel(previewVolumeGain(next))
+  }
+  // An engine that has just come up is told where the fader stands.
+  useEffect(() => {
+    if (started) engineRef.current?.setPreviewLevel(previewVolumeGain(previewVolume))
+  }, [started, previewVolume])
 
   /**
    * The plug-ins the host knows have to be in the registry before the
@@ -1923,10 +2031,78 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     }
   }
 
-  /** Deletes a made instrument from the library; its take stays under Takes. Answers why it cannot go, or null. */
+  /**
+   * Deletes a made instrument from the library; its take stays under Takes. The one this piece plays is not
+   * deleted. Either way the line under the preset list says what happened. Answers why it cannot go, or null.
+   */
   function deleteMadeInstrument(id: string): string | null {
-    if (namedInstrument?.id === id) return 'This piece plays it: pick another instrument first, then delete it.'
-    return made.removeInstrument(id) ? null : 'That instrument is not in the library.'
+    const instrument = made.instrument(id)
+    if (namedInstrument?.id === id) {
+      sayOfInstrument(instrumentInUse(instrument?.name ?? namedInstrument.name))
+      return 'This piece plays it: pick another instrument first, then delete it.'
+    }
+    if (!instrument || !made.removeInstrument(id)) return 'That instrument is not in the library.'
+    if (factory.preview.previewingId === instrumentPatchId(id) || factory.preview.renderingId === instrumentPatchId(id)) factory.preview.stop()
+    sayOfInstrument(instrumentDeleted(instrument.name))
+    return null
+  }
+
+  /**
+   * Opens a made instrument's sounds in Edit sounds; why it could not is the line under the preset list.
+   * A preview that is sounding stops: in the window one sound is heard at a time, as it is edited.
+   */
+  async function openInstrumentEditor(id: string, sound?: string): Promise<string | null> {
+    const refused = await instrumentEditor.open(id, sound)
+    if (refused === null) stopAuditions()
+    sayOfInstrument(refused)
+    return refused
+  }
+
+  /**
+   * The line under the preset list about a delete or an edit. An older line about a file gives way to it,
+   * so one press puts the line away; one that waits on Load less stays under it, since it holds a file.
+   */
+  function sayOfInstrument(line: string | null) {
+    if (line !== null && !instrumentFiles.canThin) instrumentFiles.dismiss()
+    setInstrumentNotice(line)
+  }
+
+  // A file opened or written says its own under the list: the line about a delete before it gives way.
+  function importInstrumentFiles(files: File[]) {
+    setInstrumentNotice(null)
+    return instrumentFiles.importFiles(files)
+  }
+  function exportMadeInstrument(id: string, format: InstrumentFormat) {
+    setInstrumentNotice(null)
+    return instrumentFiles.exportInstrument(id, format)
+  }
+
+  /**
+   * Plays a made instrument beside the piece without loading it: its sampled keys one after the other, lowest
+   * first, through the Zone Sampler the keys would play it through, with its sounds as they are edited now.
+   * Answers why it could not be heard, or null.
+   */
+  async function previewMadeInstrument(id: string): Promise<string | null> {
+    if (!engineRef.current) return 'Audio has not started yet: click anywhere on the page once, then try again.'
+    const instrument = made.instrument(id)
+    if (!instrument) return 'That instrument is not in the library.'
+    let failed: string | null = null
+    await factory.preview.play({
+      id: instrumentPatchId(id),
+      cacheKey: `instrument:${instrumentStamp(instrument)}`,
+      render: async ({ sampleRate, signal }) => {
+        try {
+          const take = await takes.audio(instrument.take).catch(() => null)
+          if (!take) throw new Error(`The recording that holds the sounds of “${instrument.name}” is not in this browser, so it cannot be heard.`)
+          return await renderInstrumentPreview(instrument, take, { sampleRate, signal })
+        } catch (failure) {
+          // Stopped, or replaced by another preview: that is no failure, and nothing is said of it.
+          if (!signal?.aborted) failed = failure instanceof Error ? failure.message : String(failure)
+          throw failure
+        }
+      },
+    })
+    return failed
   }
 
   // Every sound with a stroke on the field gets decoded once there is an
@@ -2206,17 +2382,22 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   answerHeard.current = answer.heard
   // The Record panel shows one way of recording at a time; which one is remembered in the browser.
   const [recordModeId, setRecordModeId] = useState<RecordModeId>(() => readRecordMode(browserStorage()))
+  // It opens as the list of its ways. Going into one shows that way's controls until Record, at their head, comes back; this visit only.
+  const [recordInside, setRecordInside] = useState(false)
   const showRecordMode = useCallback((mode: RecordModeId) => {
     setRecordModeId(mode)
+    setRecordInside(true)
     storeRecordMode(browserStorage(), mode)
   }, [])
-  // Play this: a chord, a pattern or a phrase to play, shown while its cell is the one picked.
+  const showRecordList = useCallback(() => setRecordInside(false), [])
+  const promptShown = recordInside && recordModeId === 'play'
+  // Play this: a chord, a pattern or a phrase to play, shown while its controls are the ones open.
   const prompt = usePrompt({
     engineRef,
     storage: browserStorage(),
     scale,
     chord: () => (answerChord === null ? null : (chordSetup.degrees[answerChord] ?? null)),
-    shown: recordModeId === 'play',
+    shown: promptShown,
     marks: promptMarks,
   })
   // Tape: a reel recorded from the input, the keys or the piece, played at a speed the hand moves; and Shadow inside it.
@@ -2284,6 +2465,14 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     takeAudio: (sampleId) => takes.audio(sampleId),
     encodeWav,
     save: saveBlob,
+  })
+  // Edit sounds: the sounds of a made instrument in a window, each as a wave, to set where it starts and stops and how it fades.
+  const instrumentEditor = useInstrumentEditor({
+    engineRef,
+    made,
+    instruments: madeLibrary.instruments,
+    takeAudio: (sampleId) => takes.audio(sampleId),
+    onHear: stopAuditions,
   })
   // Walk. On a remote, Catch records from this station's own microphone and sends the file to the main station;
   // on the main station each part is taken, and the whole catch kept as a take.
@@ -2391,6 +2580,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     factoryShift: generate.shift(),
     factoryShiftOf: generate.renderedShift,
     factoryRendered: generate.noteFactoryRender,
+    // The ones that keep time are rendered at the tempo of the piece, and follow that too.
+    factoryTempo: generate.tempo,
+    factoryTempoOf: generate.renderedTempo,
   })
   sampleLoadingRef.current = sampleLoading
   const { ensureSampleLoaded, preloadSample, retryFailed: retryPreloads } = sampleLoading
@@ -2589,7 +2781,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       // A sound whose audio is not here (a pack's sound while the packs cannot be fetched) plays nothing,
       // and has no length to end the mark on: its row is not marked as playing.
       if (!engine.sample(sample.id)) return
-      engine.playSample(sample.id)
+      engine.playSample(sample.id, { atPreviewVolume: true })
       markSamplePlaying(sample.id)
     } catch {
       if (ask === auditionAskRef.current) setPlayingSampleId(null)
@@ -2664,7 +2856,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         resetSchedule,
         setSampleInfo,
         setSampleFaults,
-        sourceLoaded: (id, durationSec) => arrangement.sourceLoaded(id, durationSec),
+        sourceLoaded: (id, durationSec) => arrangement.sourceLoaded(id, heldDurationSec(arrangement.bpm, id, durationSec) ?? durationSec),
       },
       sampleId,
       audio,
@@ -2779,8 +2971,10 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     try {
       const loaded = await ensureSampleLoaded(sampleId, url)
       if (loaded) {
-        arrangement.sourceLoaded(sampleId, loaded.durationSec)
-        proposals.sourceLoaded(sampleId, loaded.durationSec)
+        // What came back may be the render of the tempo before, still in the engine until the new one lands.
+        const durationSec = heldDurationSec(arrangement.bpm, sampleId, loaded.durationSec) ?? loaded.durationSec
+        arrangement.sourceLoaded(sampleId, durationSec)
+        proposals.sourceLoaded(sampleId, durationSec)
       }
     } catch {
       // Unreachable sample: its strokes stay on the field, silent, at the length they have.
@@ -2820,9 +3014,10 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // field: two undo and three redo, as in a drawing app, with no key seen pressed and the cell for it maybe put
   // away. And Again: the stroke it varied stands where it stood. Again's line is a sentence, so it stands where
   // the status bar has its hint, and among the top bar's notes only where there is no status bar.
-  const [tapNote, setTapNote] = useState<{ says: string; of: 'tap' | 'again' } | null>(null)
+  // So is what a stroke's chords were set to (stroke-chords.ts): the stroke shows one chord of them at a time.
+  const [tapNote, setTapNote] = useState<{ says: string; of: 'tap' | 'again' | 'chords' } | null>(null)
   const tapNoteTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  function sayInPassing(says: string, of: 'tap' | 'again') {
+  function sayInPassing(says: string, of: 'tap' | 'again' | 'chords') {
     if (tapNoteTimer.current !== null) clearTimeout(tapNoteTimer.current)
     setTapNote({ says, of })
     tapNoteTimer.current = setTimeout(
@@ -2830,7 +3025,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         tapNoteTimer.current = null
         setTapNote(null)
       },
-      of === 'again' ? AGAIN_NOTE_MS : TAP_NOTE_MS,
+      of === 'tap' ? TAP_NOTE_MS : AGAIN_NOTE_MS,
     )
   }
   /**
@@ -2895,6 +3090,16 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // Again takes a moment for a long sound that was not made ready: a second press meanwhile is let go, so each one is the next after the one before.
   const varyingRef = useRef(false)
 
+  /** Every audio a stroke plays, rendered and in the engine: its variant, and each of its chords (stroke-chords.ts). */
+  async function strokeAudioReady(stroke: Pick<SampleRegion, 'sampleId' | 'variant' | 'chords' | 'url'>): Promise<void> {
+    await Promise.all(
+      strokeAudioIds(stroke).map((id) => {
+        const variant = id === stroke.sampleId ? null : variantOf(id)
+        return variant ? ensureSampleLoaded(id, variantUrl(stroke.url, variant)) : null
+      }),
+    )
+  }
+
   /**
    * Again: the selected stroke, or the strokes just laid, take another variant of their sounds
    * (`variantAgain`), in one undo step. The audio is rendered first, so a stroke that is sounding plays what
@@ -2924,7 +3129,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           if (!stroke || !variant) return null
           const url = variantUrl(stroke.url, variant)
           try {
-            await ensureSampleLoaded(change.variant, url)
+            // A stroke that takes chords in turn plays the variant on each of them: all of that is made first.
+            await strokeAudioReady({ ...stroke, variant: change.variant })
             return change
           } catch {
             // One whose audio could not be made is not given to a stroke.
@@ -2933,13 +3139,16 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           }
         }),
       )
-      // The strokes may have changed while the audio was made: only one that still plays what it played takes the other.
+      // The strokes may have changed while the audio was made: only one that still plays what it played takes the
+      // other, on the chords the audio was made for. One given other chords meanwhile is left: the variant on those
+      // was never made.
       if (arrangement.piece !== piece) return
       const taking = new Map(rendered.flatMap((change) => (change ? [[change.id, change] as const] : [])))
+      const madeFor = new Map(asked.map((stroke) => [stroke.id, stroke.chords]))
       const took: typeof varied = []
       const next = arrangement.strokes.map((stroke) => {
         const change = taking.get(stroke.id)
-        if (!change || stroke.variant !== change.was) return stroke
+        if (!change || stroke.variant !== change.was || !sameChords(stroke.chords, madeFor.get(stroke.id))) return stroke
         took.push(change)
         return { ...stroke, variant: change.variant }
       })
@@ -2948,6 +3157,108 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     } finally {
       varyingRef.current = false
     }
+  }
+
+  // The chords of strokes (stroke-chords.ts) -----------------------------------------------------------------------
+
+  // The newest ask for each stroke: one asked again while its audio was being made is let go for the newer.
+  const chordAsksRef = useRef({ count: 0, of: new Map<string, number>() })
+  // How many asks for each stroke's chords have ended, taken or not: the stroke's menu reads its own (stroke-menu.tsx).
+  const [chordAsksEnded, setChordAsksEnded] = useState<ReadonlyMap<string, number>>(new Map())
+
+  /**
+   * Gives strokes chords, each its own (undefined takes a stroke's off), in one undo step. The audio of every
+   * chord is rendered first, so a stroke that is sounding plays what it had until the others are there. A line
+   * says what the stroke plays now, or why it took none.
+   */
+  async function giveChords(asked: readonly { id: string; chords: StrokeChords | undefined }[]) {
+    if (asked.length === 0) return
+    // On a remote the audio is the main station's to make: the ask goes there, a stroke at a time, by its id.
+    if (remotePresses.remotely()) {
+      for (const { id, chords } of asked) {
+        remotePresses.send('set_stroke_chords', { strokeIds: [id], steps: [...(chords?.steps ?? [])], ...(chords ? { every: chords.every } : {}) })
+      }
+      return
+    }
+    const piece = arrangement.piece
+    const asks = chordAsksRef.current
+    const ask = (asks.count += 1)
+    for (const { id } of asked) asks.of.set(id, ask)
+    const madeFrom = new Map(arrangement.strokes.map((stroke) => [stroke.id, stroke.chords]))
+    const { given, refused } = strokesGivenChords(arrangement.strokes, asked, keyShift)
+    const rendered = await Promise.all(
+      given.map(async (stroke) => {
+        try {
+          await strokeAudioReady(stroke)
+          return stroke
+        } catch {
+          // Chords whose audio could not be made are not given to a stroke.
+          return null
+        }
+      }),
+    )
+    const newest = (id: string) => asks.of.get(id) === ask
+    const taking = new Map(rendered.flatMap((stroke) => (stroke && newest(stroke.id) ? [[stroke.id, stroke] as const] : [])))
+    // The asks this one was the last word on: each ends here, with the stroke on those chords or not.
+    const ended = asked.filter(({ id }) => newest(id)).map(({ id }) => id)
+    for (const id of ended) asks.of.delete(id)
+    // The strokes may have changed while the audio was made: only one still of that sound, variant and chords takes them.
+    if (arrangement.piece !== piece) return
+    const took: SampleRegion[] = []
+    const next = arrangement.strokes.map((stroke) => {
+      const to = taking.get(stroke.id)
+      if (!to || stroke.sampleId !== to.sampleId || stroke.variant !== to.variant || !sameChords(stroke.chords, madeFrom.get(stroke.id))) return stroke
+      const now = withChords(stroke, to.chords)
+      took.push(now)
+      return now
+    })
+    if (took.length > 0) arrangement.commit(next, took.some((stroke) => stroke.chords) ? 'Set chords' : 'Take chords off')
+    // The stroke's menu, where it is open, goes back to what the stroke has, taken as asked or not.
+    if (ended.length > 0) {
+      setChordAsksEnded((counts) => new Map([...counts, ...ended.map((id) => [id, (counts.get(id) ?? 0) + 1] as const)]))
+    }
+    if (taking.size === 0 && given.length > 0 && rendered.every((stroke) => stroke !== null)) return
+    // A stroke that changed while the audio was made (an undo, another hand) stays as it now is, and nothing is said of it.
+    const said =
+      took.length === 1
+        ? `"${took[0].name}": ${chordsLine(took[0], keyShift)}.`
+        : took.length > 1
+          ? `${took.length} strokes were given their chords.`
+          : (refused[0]?.why ?? (rendered.some((stroke) => stroke === null) ? 'The audio of these chords could not be made.' : null))
+    if (said) sayInPassing(said, 'chords')
+  }
+
+  // How many times Random was pressed for a stroke: each press draws other chords, the same ones for the same piece.
+  const randomChordsRef = useRef(new Map<string, number>())
+  /** Random: chords nobody chose for a stroke, drawn from the piece's seed (`randomChords`). What it drew, or undefined for a sound with too few. */
+  function giveRandomChords(stroke: SampleRegion): StrokeChords | undefined {
+    const press = randomChordsRef.current.get(stroke.id) ?? 0
+    randomChordsRef.current.set(stroke.id, press + 1)
+    const drawn = randomChords(stroke.sampleId, seededRandom(arrangement.snapshot.seed, 'chords', stroke.id, press))
+    if (drawn) void giveChords([{ id: stroke.id, chords: drawn }])
+    else sayInPassing(chordsRefusal(stroke) ?? `"${stroke.name}" has one chord it can be put on.`, 'chords')
+    return drawn
+  }
+
+  // The stroke's menu: a right-click on it, Chords on its row, or the command (stroke-menu.tsx).
+  const [strokeMenu, setStrokeMenu] = useState<{ id: string; at: MenuAt } | null>(null)
+  const menuStroke = strokeMenu ? (regions.find((stroke) => stroke.id === strokeMenu.id) ?? null) : null
+  const openStrokeMenu = useCallback((id: string, at: MenuAt) => {
+    setSelectedId(id)
+    setStrokeMenu({ id, at })
+  }, [])
+  // The rest that asked for it was a palm's (timeline.tsx): that stroke's menu is shut, if it is the one open.
+  const takeBackStrokeMenu = useCallback((id: string) => {
+    setStrokeMenu((menu) => (menu?.id === id ? null : menu))
+  }, [])
+  /** The menu of the selected stroke, opened without a pointer: under the stroke's top left corner, where it is on screen. */
+  function openSelectedStrokeMenu(under?: Element | null) {
+    if (!selected) {
+      sayInPassing('Chords are a stroke\'s: select one first.', 'chords')
+      return
+    }
+    const box = (under ?? document.querySelector(`[data-region="${CSS.escape(selected.id)}"]`))?.getBoundingClientRect()
+    setStrokeMenu({ id: selected.id, at: box ? { x: box.left, y: box.bottom } : { x: 120, y: 120 } })
   }
 
   function addClip(clip: SampleRegion) {
@@ -3438,6 +3749,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     piece: uploadPiece,
     cover: coverPiece,
     palette: coverPalette,
+    storage: browserStorage(),
   })
   // The Export panel's second page, where the exported file is published; the header's notes about an
   // upload and a publish show while it is not on screen.
@@ -3642,7 +3954,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   }
 
   // A sheet, a menu or a header panel is open over the page: keys and map clicks are for it.
-  const overlayOpen = shortcutsOpen || paletteOpen || settingsOpen || sessionPanel !== null || publishShown || clean.sound !== null || pull.sound !== null
+  const overlayOpen = shortcutsOpen || paletteOpen || settingsOpen || sessionPanel !== null || publishShown || clean.sound !== null || pull.sound !== null || instrumentEditor.instrument !== null
 
   // Key Map and MIDI Map: in either mode a click picks a control, and the
   // next key or controller move is given to it.
@@ -3679,7 +3991,15 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       case MARKER_NEXT_ACTION:
         return () => stepMarker(1)
     }
-    return uiAction(id)
+    const press = uiAction(id)
+    if (press) return press
+    // Two kinds of button are on the page only some of the time, and a key or pad given to one goes on working
+    // by name while the block it is in shows: a way of recording from inside another, a swap for a chord that is not picked.
+    const way = RECORD_MODES.find((one) => one.id === uiRecordMode(id))
+    if (way && document.querySelector('[data-testid="record-back"]')) return () => showRecordMode(way.id)
+    const swap = uiChordSwap(id)
+    if (swap && document.querySelector('[data-testid="chords-ring"]')) return () => chords.tools.onSwap(swap.degree, swap.slot)
+    return undefined
   }
 
   function handleShortcut(action: ShortcutAction) {
@@ -3914,6 +4234,10 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           pull.close()
           return
         }
+        if (instrumentEditor.instrument !== null) {
+          instrumentEditor.close()
+          return
+        }
         if (sessionPanel !== null) {
           setSessionPanel(null)
           return
@@ -3992,6 +4316,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     onDeal: dealHand,
     onScatter: () => void scatterTheHand(),
     onNewInHand: () => void newHandSound(),
+    onStrokeChords: () => openSelectedStrokeMenu(),
     bpm,
     onTempo: (next) => void changeTempo(next, 'here'),
     loopEnabled,
@@ -4083,6 +4408,13 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     }
   }, [sampleDrag])
 
+  /** How long the audio of a sound is, for a stroke laid by it (`laidDurationSec`). */
+  function laidSec(soundId: number): number | null {
+    const loaded = shownInfo.get(soundId)?.durationSec
+    if (!keepsTime(soundId)) return loaded ?? null
+    return laidDurationSec(soundId, loaded, soundEntries.find((entry) => entry.id === soundId)?.durationSec)
+  }
+
   function handleDropSample(sample: SampleDragPayload, startSec: number, row: number) {
     if (remoteSounds && !remoteSounds.mayPaint(sample.sampleId)) {
       setSampleDrag(null)
@@ -4094,7 +4426,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       sample,
       { startSec, row, rows: sampleDrag?.sampleId === sample.sampleId ? sampleDrag.rows : brushRows },
       {
-        decodedSec: shownInfo.get(sample.sampleId)?.durationSec ?? null,
+        decodedSec: laidSec(sample.sampleId),
         knownSec: soundEntries.find((entry) => entry.id === sample.sampleId)?.durationSec ?? null,
       },
     )
@@ -4130,7 +4462,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       { sampleId: sample.id, name: sample.name, url: sample.url },
       arrangement.strokes,
       brushRows,
-      shownInfo.get(sample.id)?.durationSec ?? null,
+      laidSec(sample.id),
     )
     if (!region) {
       setLayNote(noRoomAcross(brushRows))
@@ -4328,7 +4660,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       throw: throwNumber,
       loopSec: loopLengthAt(bpm, bars),
       beatSec: beatSecAt(bpm),
-      decodedSec: (soundId) => shownInfo.get(soundId)?.durationSec ?? null,
+      decodedSec: laidSec,
     })
     sayOfHand(scatterLine(laid, again))
     if (laid.length === 0) {
@@ -4547,6 +4879,17 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
 
   // The ref does not re-render; `started` flips once the engine exists.
   const live = started ? engineRef.current : null
+  // What the piece holds that this build does not have (an instrument, an effect, a preset or a setting of a
+  // later build): kept as it came, and said for as long as it is there. Read again each time the graph has
+  // caught up with the piece.
+  // The line shown leads with the names, since a laptop's window gives it under 150px; the whole sentence is its
+  // title, and the info view names every part.
+  const unknownNote = useMemo(() => {
+    const parts = live ? unknownParts(arrangement.document.score, live.engine.devices) : []
+    const short = unknownShortLine(parts)
+    return short ? { short, whole: unknownLine(parts) ?? short, info: unknownInfo(parts) } : null
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live, arrangement, rendered])
 
   // The agent ---------------------------------------------------------------------
   //
@@ -4573,6 +4916,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     audio: { started, status: audioStatus, error: startError },
     scheme,
     previewMode,
+    previewVolumeDb: previewVolume,
     computerKeys,
     // The rows of the bar's view: across a narrow shell the bar's side is a row of its own over them.
     panes: { browserCols: layout.browserCols, deviceRows: layout.deviceRows - layout.barSideRows },
@@ -4720,7 +5064,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         return sing.heard()
       },
     },
-    record: { mode: recordModeId, running: recordRunning },
+    record: { mode: recordModeId, inside: recordInside, running: recordRunning },
     freeze: {
       held: freeze.held,
       latch: freeze.latch,
@@ -4731,7 +5075,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       },
     },
     prompt: {
-      shown: recordModeId === 'play',
+      shown: promptShown,
       kind: prompt.kind,
       name: prompt.prompt.name,
       words: prompt.prompt.words,
@@ -4930,6 +5274,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     startAudio: retryAudio,
     setScheme: changeScheme,
     setPreviewMode: changePreviewMode,
+    setPreviewVolume: changePreviewVolume,
     setComputerKeys: changeComputerKeys,
     setPencil: changePencil,
     setPanes,
@@ -4974,7 +5319,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     holdTape,
     setZoom: changeZoom,
     setFollow: changeFollow,
-    setTempo: changeTempo,
+    setTempo: (next, runMs) => changeTempo(next, 'here', runMs),
+    tempoFollowed: generate.followed,
     setLink: changeLink,
     loadSample: ensureSampleLoaded,
     adoptSample: adoptMadeSample,
@@ -5013,11 +5359,19 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     changeInstrument: (id) => changeInstrument(id, AGENT_AUTHOR),
     loadMadeInstrument: (id) => loadMadeInstrument(id, AGENT_AUTHOR),
     deleteMadeInstrument,
+    previewMadeInstrument,
+    instrumentSounds: instrumentEditor.sounds,
+    editInstrumentSounds: instrumentEditor.editInSeconds,
+    hearInstrumentSound: instrumentEditor.hearSound,
     loadPreset: (preset) => factory.loadPreset(preset, AGENT_AUTHOR),
     loadChain: (chain, channel, sound) => factory.loadChain(chain, { channel, sound }, AGENT_AUTHOR),
     previewPreset: factory.previewPreset,
     previewChain: factory.previewChain,
-    stopPreview: factory.preview.stop,
+    stopPreview: () => {
+      factory.preview.stop()
+      // A sound heard from Edit sounds plays through the same voice.
+      instrumentEditor.hear(null)
+    },
     setControl: changeControl,
     setMapMode: (mode) => (mode === null ? mapping.leave() : mapping.enter(mode)),
     pickMapTarget: mapping.select,
@@ -5278,6 +5632,22 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const stationOffer = <StationOffer station={stationNotes} overField={layout.focus || layout.menuBar} />
   const offerOnField = layout.menuBar && !layout.focus && stationNotes.role === 'offered'
 
+  // What the piece holds that this build lacks is said for as long as it holds it. Under a one-row bar the
+  // notes lie over the tool row, where a line that stays would hide the tools for good: there it stands on
+  // the field's foot, with the offer.
+  const unknownNoteLine = unknownNote && (
+    <p
+      className="truncate px-1.5 text-[10px] text-al-muted"
+      title={unknownNote.whole}
+      role="status"
+      data-testid="unknown-note"
+      {...infoProps('Not in this build', unknownNote.info)}
+    >
+      {unknownNote.short}
+    </p>
+  )
+  const noteOnField = layout.menuBar && !layout.focus && unknownNote !== null
+
   // What the top bar has to say: the audio waiting or failing, a take, Keep, an export, an upload,
   // and a channel that has appeared on Link.
   const topBarNotes = (
@@ -5310,8 +5680,13 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           className="truncate px-1.5 text-[10px] text-al-muted"
           role="status"
           title={tapNote.says}
-          data-testid={tapNote.of === 'again' ? 'again-note' : 'tap-note'}
-          {...(tapNote.of === 'again'
+          data-testid={tapNote.of === 'again' ? 'again-note' : tapNote.of === 'chords' ? 'chords-note' : 'tap-note'}
+          {...(tapNote.of === 'chords'
+            ? infoProps(
+                'Chords',
+                'The chords of a stroke were set. This line says which chords it now takes in turn and how many passes each lasts, or why it took none, and goes after a moment.',
+              )
+            : tapNote.of === 'again'
             ? infoProps(
                 'Again',
                 infoText(
@@ -5402,6 +5777,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           {unplayableNote}
         </p>
       )}
+      {!noteOnField && unknownNoteLine}
       {outsideAgent.note && (
         // An agent from outside has no window to speak in: what it does is said here.
         <p
@@ -5461,7 +5837,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
 
   // What the tool in hand does, or what a press would do to what is under the pointer: the status bar's line.
   // What Again just did stands there while it passes.
-  const againSays = tapNote?.of === 'again' ? tapNote.says : null
+  const againSays = tapNote && tapNote.of !== 'tap' ? tapNote.says : null
   const hint =
     againSays ??
     (proposalHover
@@ -5732,10 +6108,12 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       <main
         ref={shellRef}
         className={`workstation-shell lm-dense sg-grid sg-compact antialiased${dragging ? ' sg-guides-rhythm' : ''}`}
-        style={{ '--al-row-count': layout.rowCount } as CSSProperties}
+        style={{ '--al-row-count': layout.rowCount, '--al-shell-spare': `${footSparePx}px` } as CSSProperties}
         data-lm-theme={scheme}
       >
         <Head title="Ambient Town" />
+        {/* A right-click on a knob that is not an effect's: a menu with one note that says where LFOs go. */}
+        <OtherKnobMenu />
         <PullWindow
           enabled={started}
           pull={{
@@ -5755,6 +6133,21 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             onNameChange: pull.setName,
             onMake: () => void pull.make(),
             onClose: pull.close,
+          }}
+        />
+        <InstrumentEditorWindow
+          enabled={started}
+          editor={{
+            instrument: instrumentEditor.instrument,
+            take: instrumentEditor.take,
+            sound: instrumentEditor.sound,
+            hearing: instrumentEditor.hearing,
+            note: instrumentEditor.note,
+            playing: instrumentEditor.instrument !== null && madeInstrument.named?.id === instrumentEditor.instrument.id,
+            onPick: instrumentEditor.pick,
+            onEdit: instrumentEditor.edit,
+            onHear: instrumentEditor.hear,
+            onClose: instrumentEditor.close,
           }}
         />
         <CleanWindow
@@ -6026,12 +6419,13 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           // Put away it stays as it is, its list and its search kept, and is back at once.
           className={`relative sg-col-1 sg-span-1 sg-row-1 sg-rows-1 ${
             layout.browser === 'hidden' ? 'hidden' : layout.browser === 'drawer' ? `al-drawer ${sampleDrag ? 'al-drawer--away' : ''}` : ''
-          }`}
+          }${layout.browser === 'pane' && layout.browserRows < LOW_BROWSER_ROWS ? ' al-browser--low' : ''}`}
           style={paneVars({
             col: 1,
             span: layout.browserCols,
             row: layout.contentStart,
-            rows: layout.contentRows,
+            // Beside the field, and on down beside the bar to the info view where that stands under it.
+            rows: layout.browser === 'pane' ? layout.browserRows : layout.contentRows,
           })}
           // On a remote the lists are the main station's sounds, and nothing is made, uploaded or deleted from here.
           remote={remoteSounds ? { main: remotePresses.mainName, library: remoteSounds.offer.library } : null}
@@ -6048,6 +6442,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           onViewChange={setBrowserView}
           previewMode={previewMode}
           onPreviewModeChange={changePreviewMode}
+          previewVolume={previewVolume}
+          onPreviewVolumeChange={changePreviewVolume}
           takes={remoteSounds?.lists.takes ?? takes.takes}
           takesInUse={takesInUse}
           takesPersistent={takes.persistent}
@@ -6069,22 +6465,42 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
               made={madeLibrary.presets}
               onDelete={(preset) => made.removePatch(preset.id)}
               reveal={madeInWords?.kind === 'instrument' ? String(madeInWords.id) : null}
-              under={
-                <MadeInstrumentRows
+              instruments={madeLibrary.instruments}
+              playingInstrumentId={madeInstrument.named?.id ?? null}
+              onLoadInstrument={(id) => void loadMadeInstrument(id)}
+              onPreviewInstrument={(id) => void previewMadeInstrument(id)}
+              onDeleteInstrument={remoteSounds ? undefined : (id) => void deleteMadeInstrument(id)}
+              instrumentActions={(instrument) => (
+                <InstrumentActions
+                  key={instrument.id}
+                  instrument={instrument}
                   enabled={started}
-                  instruments={madeLibrary.instruments}
-                  playingId={madeInstrument.named?.id ?? null}
-                  onLoad={(id) => void loadMadeInstrument(id)}
+                  onEdit={remoteSounds ? undefined : (id) => void openInstrumentEditor(id)}
                   onRename={(id, name) => void made.renameInstrument(id, name)}
-                  onDelete={remoteSounds ? undefined : (id) => void deleteMadeInstrument(id)}
-                  onExport={remoteSounds ? undefined : (id, format) => void instrumentFiles.exportInstrument(id, format)}
-                  onImport={remoteSounds ? undefined : (files) => void instrumentFiles.importFiles(files)}
-                  note={instrumentFiles.note}
-                  onThin={instrumentFiles.canThin ? () => void instrumentFiles.thin() : null}
-                  onDismissNote={instrumentFiles.dismiss}
+                  onExport={remoteSounds ? undefined : (id, format) => void exportMadeInstrument(id, format)}
+                />
+              )}
+              note={
+                <InstrumentNote
+                  note={instrumentNotice ?? instrumentFiles.note}
+                  onThin={instrumentNotice === null && instrumentFiles.canThin ? () => void instrumentFiles.thin() : null}
+                  onDismiss={() => {
+                    // The line about a delete or an edit goes first; a file waiting on Load less under it stays until it is put away too.
+                    if (instrumentNotice !== null) setInstrumentNotice(null)
+                    else instrumentFiles.dismiss()
+                  }}
                 />
               }
-              make={stationNotes.off ? <SwitchedOffLine what="chain" /> : makeRow}
+              make={
+                stationNotes.off ? (
+                  <SwitchedOffLine what="chain" />
+                ) : (
+                  <>
+                    {makeRow}
+                    {!remoteSounds && <InstrumentFileRow enabled={started} onImport={(files) => void importInstrumentFiles(files)} />}
+                  </>
+                )
+              }
               previewMode={previewMode}
               onPreviewModeChange={changePreviewMode}
             />
@@ -6188,7 +6604,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
                   col: 1,
                   span: layout.browserCols,
                   row: layout.contentStart,
-                  rows: layout.contentRows,
+                  // As tall as the browser it lies over, which beside the bar is taller than the field.
+                  rows: layout.browser === 'pane' ? layout.browserRows : layout.contentRows,
                 })}
               />
             )}
@@ -6215,6 +6632,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           })}
           regions={regions}
           sittingOut={sittingOut}
+          chordTags={chordTags}
+          onStrokeMenu={openStrokeMenu}
+          onStrokeMenuTakeBack={takeBackStrokeMenu}
           clipFades={clipFades}
           sampleInfo={shownInfo}
           brushColours={brushColours}
@@ -6378,7 +6798,12 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             // here then is the mark on the field's corner, which opens the station list while the top bar is away.
             layout.focus ? <StationMark station={stationNotes} walk={walk} /> : (
             <>
-            {offerOnField && <div className="al-field-offer">{stationOffer}</div>}
+            {(offerOnField || noteOnField) && (
+              <div className="al-field-offer">
+                {offerOnField && stationOffer}
+                {noteOnField && unknownNoteLine}
+              </div>
+            )}
             <PaintToolbar
               tool={tool}
               onToolChange={setTool}
@@ -6407,6 +6832,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
               onAutomateSelected={() => setTool('automate')}
               depth={depth}
               onDepthChange={(amount) => arrangement.setDepth(amount)}
+              onChordsSelected={(cell) => openSelectedStrokeMenu(cell)}
+              selectedChords={selected?.chords ? chordsLine(selected, keyShift) : null}
               vary={{
                 amounts: vary,
                 onChange: changeVary,
@@ -6467,20 +6894,23 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             style={paneVars({
               col: 1,
               span: layout.infoCols,
-              row: layout.deviceStart,
-              rows: layout.deviceRows,
+              row: layout.deviceStart + layout.deviceRows - layout.infoCornerRows,
+              rows: layout.infoCornerRows,
             })}
             fillsFoot={layout.statusRows === 0}
           >
-            <PaneSplitter
-              orientation="horizontal"
-              label="Resize devices"
-              info="Drag up or down to set how tall the info view and the bottom bar beside it are. The field takes the room that is left."
-              testId="pane-splitter-info"
-              onPointerDown={startDeviceDrag}
-              onPointerMove={moveDeviceDrag}
-              onPointerUp={endDrag}
-            />
+            {/* Its top edge is the bar's only while it is as tall as the bar: under a browser that comes down to meet it, the bar's own edge resizes. */}
+            {layout.infoCornerRows === layout.deviceRows && (
+              <PaneSplitter
+                orientation="horizontal"
+                label="Resize devices"
+                info="Drag up or down to set how tall the info view and the bottom bar beside it are. The field takes the room that is left."
+                testId="pane-splitter-info"
+                onPointerDown={startDeviceDrag}
+                onPointerMove={moveDeviceDrag}
+                onPointerUp={endDrag}
+              />
+            )}
           </InfoPane>
         )}
         {stripView === 'perform' && !layout.focus && (
@@ -6492,6 +6922,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             onOpenChange={setBarOpen}
             // By the bar's own width, not the shell's: the info view beside it takes from it.
             narrow={barIsNarrow(layout)}
+            // A bar taller than ten rows has larger pads, and more of them (`perform-size.ts`).
+            rows={layout.deviceRows}
+            cols={layout.colCount - layout.infoCols}
             rig={perform.rig}
             sounds={perform.sounds}
             onSetChange={perform.change}
@@ -6620,11 +7053,12 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             onLatchChange: setLatch,
             scaleOn,
             onScaleOnChange: setScaleOn,
+            unlocked: isKitInstrument(instrumentId),
             scale,
             onScaleChange: (next) => arrangement.setKey(next),
             latched,
             computerKeys,
-            shown: recordModeId === 'play' ? prompt.keys : undefined,
+            shown: promptShown ? prompt.keys : undefined,
           }}
           chords={chords.tools}
           surface={surface}
@@ -6662,7 +7096,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           }}
           record={{
             mode: recordModeId,
+            inside: recordInside,
             onModeChange: showRecordMode,
+            onList: showRecordList,
             running: recordRunning,
             sing: {
             on: sing.on,
@@ -6834,6 +7270,24 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             {historyCells}
             {settingsCell}
           </StatusBar>
+        )}
+        {strokeMenu && menuStroke && (
+          <StrokeMenu
+            // Another stroke, or the same one asked for again, is a menu of its own: what it shows starts from that stroke.
+            key={`${strokeMenu.id} ${strokeMenu.at.x} ${strokeMenu.at.y}`}
+            at={strokeMenu.at}
+            stroke={menuStroke}
+            shift={keyShift}
+            asksEnded={chordAsksEnded.get(menuStroke.id) ?? 0}
+            againHeld={factorySample(menuStroke.sampleId) === undefined ? 'This stroke plays as it is: only factory sounds vary.' : undefined}
+            onAgain={() => void varyAgain()}
+            onReverse={() => changeClip(reverseClip(menuStroke))}
+            onMute={() => changeClip({ ...menuStroke, muted: !menuStroke.muted })}
+            onDelete={() => removeClip(menuStroke.id)}
+            onChords={(chords) => void giveChords([{ id: menuStroke.id, chords }])}
+            onRandom={() => giveRandomChords(menuStroke)}
+            onClose={() => setStrokeMenu(null)}
+          />
         )}
         <Grit scheme={scheme} />
       </main>

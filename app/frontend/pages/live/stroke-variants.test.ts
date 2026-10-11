@@ -292,7 +292,9 @@ describe('the amounts Vary opens at', () => {
 
   it('are heard: hardly a stroke of a phrase plays the very notes of the sound as listed', () => {
     expect(phrases.length).toBeGreaterThan(5)
-    expect(asListed(DEFAULT_VARY)).toBeLessThan(0.15)
+    // The ones that still do are the three with under four strokes to rest or change places: two of
+    // one note played through grains, and a drum loop of three hits. Every other phrase never does.
+    expect(asListed(DEFAULT_VARY)).toBeLessThan(0.2)
     // Where they stood first, about every other stroke of a phrase did, and nine in ten of a held sound.
     expect(asListed({ chords: 10, speed: 10, pattern: 10, touch: 25 })).toBeGreaterThan(0.3)
   })

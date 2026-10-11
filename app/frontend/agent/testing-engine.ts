@@ -18,6 +18,7 @@ import type {
   DeviceDescriptor,
   DeviceRegistry,
   ObservableDevice,
+  ParamModulation,
 } from '@kieranklaassen/live-mix'
 import type { WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
 import {
@@ -92,6 +93,8 @@ export async function createAudioTestHost(options: AudioTestHostOptions = {}): P
 export interface StandIn {
   device: Device
   disposed: boolean
+  /** What moves its parameters by itself, by parameter, as the engine last handed it over (an LFO on a knob). */
+  modulations: Record<string, ParamModulation>
 }
 
 function standInDevice(
@@ -99,6 +102,8 @@ function standInDevice(
   descriptor: DeviceDescriptor,
   initial: Readonly<Record<string, number>>,
   made: StandIn[],
+  // One of the app's own effects moves its parameters on the audio thread (an LFO on a knob); a plug-in does not.
+  moves: Readonly<Record<string, ParamModulation>> | null,
 ): Device {
   const node = context.createGain() as unknown as AudioNode
   const values: Record<string, number> = {}
@@ -135,8 +140,20 @@ function standInDevice(
     },
     // An instrument has to take notes to go under the keys.
     ...(descriptor.category === 'instrument' ? { noteOn: () => {}, noteOff: () => {} } : {}),
+    ...(moves === null
+      ? {}
+      : {
+          modulates: true,
+          modulate: (name: string, modulation: ParamModulation | null) => {
+            if (modulation && modulation.routes.length > 0) entry.modulations[name] = modulation
+            else delete entry.modulations[name]
+            tell({ type: 'modulation', name })
+          },
+          modulationOf: (name: string) => entry.modulations[name],
+          paramAt: (name: string) => values[name] ?? 0,
+        }),
   }
-  const entry: StandIn = { disposed: false, device }
+  const entry: StandIn = { disposed: false, device, modulations: { ...moves } }
   made.push(entry)
   return entry.device
 }
@@ -168,7 +185,8 @@ function swap(
   devices.register(
     {
       ...descriptor,
-      create: (context, options) => standInDevice(on(context), descriptor, options.params ?? {}, made),
+      create: (context, options) =>
+        standInDevice(on(context), descriptor, options.params ?? {}, made, options.modulations ?? {}),
     },
     { replace: true },
   )
@@ -188,7 +206,7 @@ export function registerStandIn(
   const made: StandIn[] = []
   const complete: DeviceDescriptor = {
     ...descriptor,
-    create: (_context, options) => standInDevice(context, complete, options.params ?? {}, made),
+    create: (_context, options) => standInDevice(context, complete, options.params ?? {}, made, null),
   }
   engine.engine.devices.register(complete, { replace: true })
   return made

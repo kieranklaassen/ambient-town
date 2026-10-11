@@ -9,7 +9,7 @@ import {
   DEFAULT_AGENT_COLS,
   DEFAULT_BROWSER_COLS,
   DEFAULT_STRIP_VIEW,
-  DEFAULT_VIEW_ROWS,
+  defaultViewRows,
   HEADER_ROWS,
   MIN_DEVICE_ROWS,
   NARROW_INFO_STORAGE_KEY,
@@ -49,6 +49,8 @@ export interface WorkstationPanes {
    */
   barRef: RefObject<HTMLDivElement | null>
   layout: WorkstationLayout
+  /** What the shell has left under its last whole row, in px: the panes over the bottom bar take it. 0 in focus mode. */
+  footSparePx: number
   /** What the bottom bar shows. Each view keeps its own height. */
   stripView: StripView
   /** The chain or the mix: the one that shows, or under the perform deck the one that showed last. */
@@ -117,7 +119,8 @@ interface StripPane {
   view: StripView
   /** The chain or the mix, whichever showed last: what the device strip is on under the perform deck. */
   bar: BarView
-  rows: Readonly<Record<StripView, number>>
+  /** The height a view was dragged or set to; a view without one has its default for this window (`defaultViewRows`). */
+  rows: Readonly<Partial<Record<StripView, number>>>
 }
 
 function stripPaneOn(view: StripView, bar: BarView): Pick<StripPane, 'view' | 'bar'> {
@@ -145,10 +148,12 @@ export function useWorkstationPanes(
   const [browserCols, setBrowserCols] = useState(DEFAULT_BROWSER_COLS)
   const [strip, setStrip] = useState<StripPane>(() => ({
     ...stripPaneOn(readStoredStripView(storage), DEFAULT_STRIP_VIEW),
-    rows: DEFAULT_VIEW_ROWS,
+    rows: {},
   }))
   // In focus mode the bar is the device strip's alone (the perform deck is the bar on the field's foot there).
-  const deviceRows = strip.rows[focus ? strip.bar : strip.view]
+  const shownView = focus ? strip.bar : strip.view
+  const shellRows = cellPx > 0 ? Math.floor(shellSize.heightPx / cellPx) : 0
+  const deviceRows = strip.rows[shownView] ?? defaultViewRows(shownView, shellRows)
   /** The height of the view that shows; the other view keeps its own. */
   const setDeviceRows = useCallback(
     (rows: number) => {
@@ -380,10 +385,17 @@ export function useWorkstationPanes(
     [setDeviceRows],
   )
 
+  // What the shell has left under its last whole row, under one row's height. It lay over the status bar as
+  // an empty band between that and the bottom bar; the panes over the bottom bar are that much taller instead.
+  // In focus mode there is no status bar, and the field's own bar takes what is left (`--al-foot-spare`).
+  const spareRows = !layout.focus && layout.statusRows > 0 && layout.rowCount === shellRows
+  const footSparePx = spareRows ? Math.max(0, Math.round(shellSize.heightPx - shellRows * cellPx)) : 0
+
   return {
     shellRef,
     barRef,
     layout,
+    footSparePx,
     stripView: strip.view,
     barView: strip.bar,
     setStripView,

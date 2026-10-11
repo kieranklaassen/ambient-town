@@ -21,6 +21,8 @@
 //               the stroke has aged away)
 //   gone        it aged away (`stroke-age.ts`): off the field and silent,
 //               but still in the document until the next edit takes it out
+//   chords      the chords it takes in turn and how many passes each lasts
+//               (`stroke-chords.ts`); the clip's `turns` name their audio
 //
 // The key of the scale bar and the chord loop are in the document too, as
 // entries of its own `meta`, so a chord swapped is saved and undone like a
@@ -42,13 +44,17 @@
 // The tempo is the document's own tempo map, and the loop is the piece's bars
 // of it (`meta.length`, sixteen unless it was made longer or shorter). A stroke belongs to its beat: when the tempo moves, every stroke's start
 // is rewritten to where that beat now is, and its sound plays at the speed and
-// pitch it always had. The tempo is not an undo step. It can come from an
-// Ableton Link session, and an undo that took the field out of the session's
-// tempo would be put straight back; so undo leaves it alone, and a stroke an
-// undo brings back from another tempo is put on its beat (`settle`). The
-// beats are an entry of the document's `meta` (`beats`, by clip id), written
-// in the same step as the clips: a stroke moved changes its clip's start and
-// its beat there, and nothing else the field knows about the clip.
+// pitch it always had. A tempo set here (typed in Find, by the agent, on a
+// controller) is an undo step: taking it back puts the tempo, the loop and
+// every stroke where they were, and the page carries that through what plays
+// as it does a tempo that is set (`onTempoReplayed`). One that comes from an
+// Ableton Link session is not: it is the session's, and an undo that took the
+// field out of the session's tempo would be put straight back; so undo steps
+// over it, and a stroke an undo brings back from another tempo is put on its
+// beat (`settle`). The beats are an entry of the document's `meta` (`beats`,
+// by clip id), written in the same step as the clips: a stroke moved changes
+// its clip's start and its beat there, and nothing else the field knows about
+// the clip.
 //
 // Some clip fields and one lane are derived from the strokes: the fades
 // after crossfades, the gain from the brush size, the stroke's level and the
@@ -85,6 +91,7 @@ import {
   emptyPerformSet,
   normalisePerformSet,
   sameJson,
+  sameTurns,
   serializeScore,
   type ApplyOptions,
   type Author,
@@ -117,6 +124,7 @@ import {
   madeInstrumentOf,
   mergedInto,
   mixUpgradeOps,
+  sampleIdOf,
   sampleSourceId,
   soundMeta,
   soundOps,
@@ -128,8 +136,9 @@ import {
 } from '@/audio/arrangement-score'
 import { chordsFromJson, chordsToJson, type ChordSetup } from '@/audio/chords'
 import type { MadeInstrumentRef } from '@/audio/made-instruments'
-import { variantOf, variantSoundSampleId, variantUrl } from '@/audio/factory-sounds'
+import { isFactorySampleId, keepsTime, variantOf, variantSoundSampleId, variantUrl, variantWithoutChord } from '@/audio/factory-sounds'
 import { withCurrentIds } from '@/audio/device-ids'
+import { withCurrentSettings } from '@/audio/device-versions'
 import {
   LIVE_CONTROLS,
   liveControl,
@@ -180,6 +189,7 @@ import { DEFAULT_DEPTH_AMOUNT, clampDepthAmount } from './paint-depth'
 import { channelChoice, mergeOps, splitOps, type KeptChain } from './channel-merge'
 import { automationBreakpoints, regionToClip } from './regions-to-clips'
 import { withVariantsHeld, withVariantsSaved } from './saved-variants'
+import { cleanChords, sameChords, strokeAudioIds, strokeChordsToJson } from './stroke-chords'
 import { DEFAULT_AGE_ROWS, ageStrokesBy, clampAgeRows, type AgeRows } from './stroke-age'
 import {
   applySourceDuration,
@@ -195,6 +205,7 @@ import {
   clampStrokeGainDb,
   type AutomationPoint,
   type SampleRegion,
+  type StrokeChords,
 } from './timeline-model'
 
 // Strokes out of the document ---------------------------------------------------
@@ -212,10 +223,18 @@ interface Paint {
   pending: boolean
   /** A reversed stroke's own offset; null on a clip that carries none. */
   offsetSec: number | null
+  /**
+   * The tempo the clip's lengths are in seconds of, on a stroke of a sound
+   * that keeps time; null on every other clip, whose lengths are seconds at
+   * any tempo.
+   */
+  bpm: number | null
   /** The user muted it. */
   muted: boolean
   /** It aged away: not on the field any more. */
   gone: boolean
+  /** The chords it takes in turn (`stroke-chords.ts`), where it says any. */
+  chords: StrokeChords | undefined
 }
 
 /**
@@ -259,8 +278,10 @@ function paintOf(clip: Clip): Paint {
     fixedLength: paint.fixed === true,
     pending: paint.pending === true,
     offsetSec: typeof paint.off === 'number' ? Math.max(0, paint.off) : null,
+    bpm: typeof paint.bpm === 'number' && paint.bpm > 0 ? paint.bpm : null,
     muted: paint.mute === true,
     gone: paint.gone === true,
+    chords: cleanChords(paint.chords),
   }
 }
 
@@ -293,6 +314,32 @@ function startOf(clip: Clip, beat: number | null, bpm: number): number {
   return Math.abs(onBeat - clip.startSec) <= ON_BEAT_SEC ? clip.startSec : onBeat
 }
 
+/**
+ * How many times as long a clip's lengths are at `bpm` as they are written:
+ * 1 for every clip but a stroke of a sound that keeps time written at another
+ * tempo (an undo brought it back from there), which is as many beats long as
+ * it was.
+ */
+function stretchOf(paint: Paint, bpm: number): number {
+  return paint.bpm === null || paint.bpm === bpm ? 1 : paint.bpm / bpm
+}
+
+/**
+ * A stroke with everything it holds in seconds of its own (how long it is,
+ * where in its sound it starts, its fades) `by` times as long: a stroke of a
+ * sound that keeps time, at another tempo. Its start is its beat's to say.
+ */
+function stretched(stroke: SampleRegion, by: number): SampleRegion {
+  if (by === 1) return stroke
+  return {
+    ...stroke,
+    durationSec: stroke.durationSec * by,
+    offsetSec: stroke.offsetSec * by,
+    fadeInSec: stroke.fadeInSec * by,
+    fadeOutSec: stroke.fadeOutSec * by,
+  }
+}
+
 function strokeOf(
   clip: Clip,
   sampleId: number,
@@ -302,17 +349,18 @@ function strokeOf(
 ): SampleRegion {
   const paint = paintOf(clip)
   const reversed = clip.reversed === true
+  const stretch = stretchOf(paint, bpm)
   return {
     id: clip.id,
     sampleId,
     name: soundMeta(source).name ?? `Sample ${sampleId}`,
     url: source?.url ?? '',
     startSec: startOf(clip, beat, bpm),
-    durationSec: clip.durationSec,
-    offsetSec: reversed ? (paint.offsetSec ?? 0) : clip.offsetSec,
+    durationSec: clip.durationSec * stretch,
+    offsetSec: (reversed ? (paint.offsetSec ?? 0) : clip.offsetSec) * stretch,
     sourceDurationSec: paint.pending ? null : (source?.durationSec ?? null),
-    fadeInSec: paint.fadeInSec,
-    fadeOutSec: paint.fadeOutSec,
+    fadeInSec: paint.fadeInSec * stretch,
+    fadeOutSec: paint.fadeOutSec * stretch,
     row: paint.row,
     rows: paint.rows,
     gainDb: paint.gainDb,
@@ -323,14 +371,23 @@ function strokeOf(
     automation: paint.automation,
     fixedLength: paint.fixedLength,
     ...variantOfClip(clip, sampleId),
+    // Only a factory sound has chords to take: what a clip of anything else says of them is not read.
+    ...(paint.chords && isFactorySampleId(sampleId) ? { chords: paint.chords } : {}),
   }
 }
 
-/** The variant a clip plays: its source, where that is a variant of its sound and not the sound's own. */
+/**
+ * The variant a clip varies by: its source, where that is a variant of its
+ * sound and not the sound's own. A clip with chords names the audio of its
+ * first chord, which is that variant put on the chord: the variant is the one
+ * under it, or none where the sound as listed was put there.
+ */
 function variantOfClip(clip: Clip, sampleId: number): Pick<SampleRegion, 'variant'> {
   if (clip.sourceId === sampleSourceId(sampleId)) return {}
-  const variant = Number(clip.sourceId)
-  return variantSoundSampleId(variant) === sampleId ? { variant } : {}
+  const named = Number(clip.sourceId)
+  if (variantSoundSampleId(named) !== sampleId) return {}
+  const variant = variantWithoutChord(named)
+  return variant == null ? {} : { variant }
 }
 
 // A stroke is rebuilt only when its clip or its sound changed, so React keeps
@@ -537,8 +594,12 @@ export function ageRowsOf(score: Score): AgeRows {
 
 // Strokes into the document -------------------------------------------------------
 
-function paintMeta(stroke: SampleRegion, z: number): JsonObject {
+function paintMeta(stroke: SampleRegion, z: number, bpm?: number): JsonObject {
   const paint: JsonObject = { row: stroke.row, rows: stroke.rows, z }
+  // A sound that keeps time is rendered at the tempo of the piece, so a stroke
+  // of it is as many beats long at any tempo: its clip says which tempo its
+  // seconds are at, as the markers do (`strokeOf` reads it back).
+  if (bpm !== undefined && keepsTime(stroke.sampleId)) paint.bpm = bpm
   if (stroke.gainDb !== 0) paint.gain = stroke.gainDb
   if (stroke.fadeInSec > 0) paint.fadeIn = stroke.fadeInSec
   if (stroke.fadeOutSec > 0) paint.fadeOut = stroke.fadeOutSec
@@ -549,15 +610,27 @@ function paintMeta(stroke: SampleRegion, z: number): JsonObject {
   if (stroke.reversed) paint.off = stroke.offsetSec
   if (stroke.sourceDurationSec == null) paint.pending = true
   if (stroke.muted) paint.mute = true
+  // The chords are the stroke's own word; the clip's turns only say them again for the engine.
+  if (stroke.chords) paint.chords = strokeChordsToJson(stroke.chords)
   return paint
 }
 
-/** The clip a stroke is in the document: what it plays, and what the field knows about it. */
-export function strokeClip(stroke: SampleRegion, fades: ClipFades, z: number, depth = 0): Clip {
+/**
+ * The clip a stroke is in the document: what it plays, and what the field
+ * knows about it. `bpm` is the tempo the stroke is in seconds of, which the
+ * clip of a sound that keeps time carries.
+ */
+export function strokeClip(
+  stroke: SampleRegion,
+  fades: ClipFades,
+  z: number,
+  depth = 0,
+  bpm?: number,
+): Clip {
   const clip = regionToClip(stroke, fades, depth)
   if (stroke.muted) clip.muted = true
   if (stroke.chance < 1) clip.chance = clampChance(stroke.chance)
-  clip.meta = { paint: paintMeta(stroke, z) }
+  clip.meta = { paint: paintMeta(stroke, z, bpm) }
   return clip
 }
 
@@ -570,6 +643,9 @@ const PLAYED_FIELDS = [
   'gainDb',
 ] as const
 
+/** What a clip holds in seconds of its own: on a stroke of a sound that keeps time, seconds of the tempo its meta names. */
+const TIMED_FIELDS = ['offsetSec', 'durationSec', 'fadeInSec', 'fadeOutSec'] as const
+
 /** The fields of `wanted` that differ from `current`, or null when the clip already matches. */
 function clipPatch(current: Clip, wanted: Clip): ClipPatch | null {
   const patch: ClipPatch = {}
@@ -578,6 +654,8 @@ function clipPatch(current: Clip, wanted: Clip): ClipPatch | null {
   }
   // Another variant of its sound, or the sound as it is listed.
   if (current.sourceId !== wanted.sourceId) patch.sourceId = wanted.sourceId
+  // The chords it takes in turn, or none any more.
+  if (!sameTurns(current.turns, wanted.turns)) patch.turns = wanted.turns ?? null
   // A stroke's place: a part of it the stroke no longer has is taken off the clip.
   for (const field of CLIP_PLACEMENT_KEYS) {
     if (current[field] !== wanted[field]) patch[field] = wanted[field] ?? null
@@ -596,6 +674,18 @@ function clipPatch(current: Clip, wanted: Clip): ClipPatch | null {
     if (current.loopEndSec !== wanted.loopEndSec) patch.loopEndSec = wanted.loopEndSec
   }
   if (!sameJson(current.meta, wanted.meta)) patch.meta = wanted.meta ?? {}
+  // The lengths of a stroke of a sound that keeps time are seconds of the tempo
+  // its meta names, so a step that changes any of them, or the meta, writes all
+  // of them with it. Undo and redo put back only what a step wrote: a length
+  // put back without its tempo, or a tempo without its lengths, would be read
+  // at the wrong one once the tempo has moved since (`strokeOf`).
+  if (
+    paintOf(wanted).bpm !== null &&
+    (patch.meta !== undefined || TIMED_FIELDS.some((field) => patch[field] !== undefined))
+  ) {
+    for (const field of TIMED_FIELDS) patch[field] = wanted[field]
+    patch.meta = wanted.meta ?? {}
+  }
   return Object.keys(patch).length > 0 ? patch : null
 }
 
@@ -675,7 +765,13 @@ export function arrangementOps(
   for (const { sampleId, track } of brushTracksOf(score)) {
     const strokes = bySample.get(sampleId) ?? []
     const wanted = strokes.map((stroke) =>
-      strokeClip(stroke, fades.get(stroke.id) ?? stroke, stacking.get(stroke.id) ?? ++top, depth),
+      strokeClip(
+        stroke,
+        fades.get(stroke.id) ?? stroke,
+        stacking.get(stroke.id) ?? ++top,
+        depth,
+        bpm,
+      ),
     )
     const wantedIds = new Set(wanted.map((clip) => clip.id))
     const current = new Map(track.clips.map((clip) => [clip.id, clip]))
@@ -762,6 +858,37 @@ export function sweepOps(score: Score, beats: JsonObject = beatsOf(score)): Oper
   // hold: its own, or what the rest of the same step leaves there.
   if (Object.keys(left).length !== Object.keys(beats).length) {
     ops.push({ type: 'score.setMeta', patch: { [BEATS_META]: left } })
+  }
+  return ops
+}
+
+/**
+ * The strokes of sounds that keep time with the length of their sound `by`
+ * times what it was: what each is repeated by once the tempo has moved.
+ */
+function withSourcesStretched(strokes: readonly SampleRegion[], by: number): SampleRegion[] {
+  return strokes.map((stroke) =>
+    stroke.sourceDurationSec != null && keepsTime(stroke.sampleId)
+      ? { ...stroke, sourceDurationSec: stroke.sourceDurationSec * by }
+      : stroke,
+  )
+}
+
+/**
+ * The operations that give every sound that keeps time, and every variant of
+ * one, a length `by` times the one the document holds: the length it has
+ * rendered at a tempo that many times slower.
+ */
+function timedSourceOps(score: Score, by: number): Operation[] {
+  const ops: Operation[] = []
+  for (const source of score.sources) {
+    const sampleId = sampleIdOf(source.id)
+    if (sampleId === null || source.durationSec == null || !keepsTime(sampleId)) continue
+    ops.push({
+      type: 'source.update',
+      id: source.id,
+      patch: { durationSec: source.durationSec * by },
+    })
   }
   return ops
 }
@@ -1033,6 +1160,99 @@ function sameSounds(a: readonly ArrangementSound[], b: readonly ArrangementSound
 /** How many tempo changes fit between two undo steps in `editMark`. */
 const TEMPO_EDITS_PER_SEQ = 2 ** 20
 
+/** Where a tempo comes from: set here (typed in Find, by the agent, on a controller), or the Link session the field is in. */
+export type TempoFrom = 'here' | 'session'
+
+/**
+ * How the page carries a change of tempo that an undo or a redo makes:
+ * `change` makes it, and the piece was at `from` and is to be at `to`.
+ */
+export type TempoCarrier = (from: number, to: number, change: () => void) => void
+
+/** The tempo an operation leaves the piece at, where it sets one (the last it sets, a batch read in order); null when it sets none. */
+function tempoLeftBy(op: Operation): number | null {
+  if (op.type === 'tempo.set') return clampBpm(op.segments[0]?.bpm ?? DEFAULT_BPM)
+  if (op.type === 'score.replace') return tempoOf(op.score)
+  if (op.type !== 'batch') return null
+  let bpm: number | null = null
+  for (const part of op.ops) bpm = tempoLeftBy(part) ?? bpm
+  return bpm
+}
+
+/**
+ * What the gesture of a tempo set here begins with, before its number. Such a
+ * step is never part of another gesture's, so it holds the tempo and what
+ * follows from it and nothing else.
+ */
+const TEMPO_GESTURE = 'tempo-'
+
+/**
+ * What a step that only set the tempo is to leave as it found it, once that
+ * step has been taken back or brought back: `was` is the piece before the
+ * replay and `now` the piece after it. The step wrote every stroke of a sound
+ * that keeps time whole (`clipPatch`), and with it how old the stroke was
+ * then: the row it had sunk to, what it had faded by at the back wall, and
+ * that it had not aged away. A stroke is as old as it has grown since,
+ * whatever the step says. And the step gave a length to the sounds that
+ * keep time whose length the document knew when the tempo was set: one
+ * decoded since, or first used since, has the length it has at the tempo
+ * the piece is at now.
+ */
+function keptThroughTempoOps(was: Score, now: Score): Operation[] {
+  const ops: Operation[] = []
+  const by = tempoOf(was) / tempoOf(now)
+  if (by !== 1) {
+    const lengths = new Map(was.sources.map((source) => [source.id, source.durationSec]))
+    for (const source of now.sources) {
+      const sampleId = sampleIdOf(source.id)
+      if (sampleId === null || source.durationSec == null || !keepsTime(sampleId)) continue
+      // The step wrote the others.
+      if (lengths.get(source.id) !== source.durationSec) continue
+      ops.push({
+        type: 'source.update',
+        id: source.id,
+        patch: { durationSec: source.durationSec * by },
+      })
+    }
+  }
+  const clips = new Map<string, Clip>()
+  for (const { track } of brushTracksOf(was)) {
+    for (const clip of track.clips) clips.set(clip.id, clip)
+  }
+  for (const { track } of brushTracksOf(now)) {
+    for (const clip of track.clips) {
+      const earlier = clips.get(clip.id)
+      if (!earlier || earlier === clip) continue
+      const before = paintOf(earlier)
+      const after = paintOf(clip)
+      if (
+        before.row === after.row &&
+        before.gainDb === after.gainDb &&
+        before.gone === after.gone
+      ) {
+        continue
+      }
+      const raw = clip.meta?.paint
+      const paint: JsonObject =
+        typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? { ...raw } : {}
+      paint.row = before.row
+      // As `paintMeta` writes them.
+      if (before.gainDb !== 0) paint.gain = before.gainDb
+      else delete paint.gain
+      if (before.gone) paint.gone = true
+      else delete paint.gone
+      ops.push({
+        type: 'clip.update',
+        track: track.id,
+        id: clip.id,
+        // Silent while it is gone, as `goneOp` leaves it.
+        patch: { ...(before.gone ? { muted: true } : {}), meta: { ...clip.meta, paint } },
+      })
+    }
+  }
+  return ops
+}
+
 /** The gesture depth changes share when no other one is open. */
 const DEPTH_GESTURE = 'depth'
 /** The gesture changes of the vibe's amount share when no other one is open. */
@@ -1044,6 +1264,7 @@ function sameStroke(a: SampleRegion, b: SampleRegion): boolean {
   return (
     a.sampleId === b.sampleId &&
     a.variant === b.variant &&
+    sameChords(a.chords, b.chords) &&
     a.startSec === b.startSec &&
     a.durationSec === b.durationSec &&
     a.offsetSec === b.offsetSec &&
@@ -1137,8 +1358,13 @@ export class Arrangement {
   private piecesBefore = 0
   /** The load under way is of the piece that is on the field, as the main station has it: no other piece (`adopt`). */
   private madeAgain = false
-  // Tempo changes since this arrangement was put here; see `editMark`.
+  // Tempo changes that were no undo step (a Link session's) since this arrangement was put here; see `editMark`.
   private tempoEdits = 0
+  // The run of tempos set here that is going on: an encoder's clicks, or a tempo's taps, are one undo step.
+  private tempoTurn: { gesture: string; atMs: number } | null = null
+  private tempoTurns = 0
+  /** How the page carries a tempo that an undo or a redo brings back; see `onTempoReplayed`. */
+  private tempoCarrier: TempoCarrier | null = null
   // The score `changeMark` last named, and the number it gave it.
   private markedScore: Score | null = null
   private scoreMarks = 0
@@ -1181,8 +1407,10 @@ export class Arrangement {
 
   constructor(score: Score = createArrangementScore()) {
     // A piece saved while a device went by another id opens on the id of today (`audio/device-ids.ts`),
-    // and one saved with strokes on variants with each on the audio it plays (`saved-variants.ts`).
-    this.document = new ScoreDocument(withVariantsHeld(withCurrentIds(score)))
+    // one saved while a device's numbers meant something else with the numbers that sound as they did
+    // (`audio/device-versions.ts`), and one saved with strokes on variants with each on the audio it
+    // plays (`saved-variants.ts`).
+    this.document = new ScoreDocument(withVariantsHeld(withCurrentSettings(withCurrentIds(score))))
     // The field is read at this document's tempo and length from here on
     // (`audio/tempo.ts`). The length can come back with an undo, so it is kept
     // up with every change, ahead of whoever else listens to the document.
@@ -1381,6 +1609,7 @@ export class Arrangement {
     // Ended first: a pass that came round while the pointer was down ages the strokes as the gesture closes.
     const held = this.suspendGesture()
     this.controlTurn = null
+    this.tempoTurn = null
     this.lengthBase = null
     const made = edit(this.document.score)
     const done = some(made)
@@ -1645,22 +1874,45 @@ export class Arrangement {
    * The field's tempo. Every stroke stays on its beat: its start is rewritten
    * to where that beat is at the new tempo, in the same change as the tempo
    * and the loop's new length. Lengths stay as they are, since the sound
-   * plays at its own speed, so a stroke near the end can ring past it. Not an
-   * undo step (see the top of this file). Returns the tempo the field now has.
+   * plays at its own speed, so a stroke near the end can ring past it. A
+   * sound that keeps time is the exception (a drum loop, a pulse): it is
+   * played at the tempo of the piece, so it and its strokes are as many beats
+   * long as they were, and the page renders it again there (use-generate.ts).
+   *
+   * Set here it is an undo step of its own, sealed on both sides: two tempos
+   * typed in Find are two steps. A control under a hand says how far apart
+   * two tempos of its one run may be (`runMs`: an encoder's clicks, a tempo's
+   * taps), and that run is the one step, so an encoder turned from 120 to 96
+   * is taken back in one go. Under an open gesture it is still a step of its
+   * own, and what the gesture goes on to do is another after it: an Escape
+   * that takes back what was typed does not take a tempo with it. From a Link
+   * `session` it is no step at all (see the top of this file). Returns the
+   * tempo the field now has.
    */
-  setTempo(bpm: number): number {
+  setTempo(bpm: number, by: TempoFrom = 'here', runMs = 0, nowMs: number = Date.now()): number {
     const score = this.document.score
     const from = tempoOf(score)
     const next = clampBpm(bpm)
-    if (next === from) return from
+    const run = by === 'here' && runMs > 0
+    const turn = run ? this.tempoTurn : null
+    const goesOn = turn !== null && nowMs - turn.atMs <= runMs
+    if (next === from) {
+      // A click or a tap that leaves the figure where it is: its run goes on all the same.
+      if (goesOn) turn.atMs = nowMs
+      return from
+    }
     const beat = beatSecAt(next)
+    const stretch = from / next
     const moved = settledStrokes(score).map((stroke) => ({
-      ...stroke,
+      ...(keepsTime(stroke.sampleId) ? stretched(stroke, stretch) : stroke),
       startSec: roundBeat(stroke.startSec / beatSecAt(from)) * beat,
     }))
     const ops = [
       ...tempoOps(score, next),
-      ...arrangementOps(score, moved, depthAmountOf(score), undefined, next),
+      // The length each sound that keeps time will have once it is rendered at the new tempo: its strokes
+      // repeat it by that length, and are written against it below. The render says it to the sample.
+      ...timedSourceOps(score, stretch),
+      ...arrangementOps(score, withSourcesStretched(moved, stretch), depthAmountOf(score), undefined, next),
     ]
     const markers = markersAtTempo(score, next)
     if (markers) ops.push({ type: 'score.setMeta', patch: { [MARKERS_META]: markers } })
@@ -1671,18 +1923,58 @@ export class Arrangement {
     // can still give back what it cut off at the other tempo.
     if (this.lengthBase) {
       const beats = (sec: number) => roundBeat(sec / beatSecAt(this.lengthBase!.bpm)) * beat
+      const kept = this.lengthBase.bpm / next
       this.lengthBase = {
         bpm: next,
         bars: this.lengthBase.bars,
-        strokes: this.lengthBase.strokes.map((stroke) => ({ ...stroke, startSec: beats(stroke.startSec) })),
+        strokes: withSourcesStretched(
+          this.lengthBase.strokes.map((stroke) => ({
+            ...(keepsTime(stroke.sampleId) ? stretched(stroke, kept) : stroke),
+            startSec: beats(stroke.startSec),
+          })),
+          kept,
+        ),
         markers: this.lengthBase.markers.map((marker) => ({ ...marker, sec: beats(marker.sec) })),
       }
     }
-    this.tempoEdits += 1
+    const label = 'Change tempo'
     // Before the document says it changed: whoever hears that reads the field at the new tempo.
     setFieldTempo(next)
-    this.amend(ops, 'Change tempo')
+    if (by === 'session') {
+      this.tempoEdits += 1
+      this.amend(ops, label)
+      return next
+    }
+    const op: Operation = { type: 'batch', ops, label }
+    // Under a name of its own, never the open gesture's: the history joins what shares a name, so
+    // the tempo is a step by itself and what the gesture does next is another one after it.
+    let gesture: string
+    if (goesOn) {
+      turn.atMs = nowMs
+      gesture = turn.gesture
+    } else {
+      this.tempoTurns += 1
+      gesture = `${TEMPO_GESTURE}${this.tempoTurns}`
+      this.tempoTurn = run ? { gesture, atMs: nowMs } : null
+      // Sealed in front: it does not join whatever came before it.
+      this.document.endGesture()
+    }
+    this.document.apply(op, { gesture, label, atMs: nowMs })
+    // And behind, where it is no part of a run: the next tempo is another step.
+    if (!run) this.document.endGesture()
     return next
+  }
+
+  /**
+   * The page says how a tempo that an undo or a redo brings back is carried
+   * through what plays and what it holds in seconds, as it does for a tempo
+   * that is set: `carry` is called with the tempo before and after, and with
+   * `change`, which takes the step. The field is at the tempo after once
+   * `change` has run; where the step was refused it throws, with nothing
+   * changed. Null takes the page's word away, and the step is taken alone.
+   */
+  onTempoReplayed(carry: TempoCarrier | null): void {
+    this.tempoCarrier = carry
   }
 
   /** How many bars the field is. */
@@ -1966,17 +2258,61 @@ export class Arrangement {
     }
     const held = this.suspendGesture()
     this.controlTurn = null
+    this.tempoTurn = null
     const before = this.strokes
     try {
-      const undone = this.replay('undo')
-      if (undone) this.settle()
+      const { done: undone, tempoOnly } = this.replayAtItsTempo('undo')
       // What an undo puts back was just handled: it sits the next pass of age out.
-      if (undone) this.touch(before, this.strokes)
+      // A tempo taken back moves every stroke and handles none, as setting it did.
+      if (undone && !tempoOnly) this.touch(before, this.strokes)
       return undone
     } finally {
       // The pointer is still down: what it goes on to do is one step again, not one for each move.
       this.resumeGesture(held)
     }
+  }
+
+  /**
+   * An undo or a redo, and the derived parts brought back in line after it
+   * (`settle`). A step that leaves the piece at another tempo is one where a
+   * tempo was set here: the field takes the tempo before the document says it
+   * changed, as in `setTempo`, and the page carries the change through what
+   * plays (`onTempoReplayed`), with the step and what settles after it as the
+   * one change. `tempoOnly` says the step was a tempo set here and nothing
+   * else: what it wrote besides the tempo is how old the strokes were when it
+   * was set and how long the sounds were that the document knew then, and the
+   * piece keeps what it has learned of both since (`keptThroughTempoOps`).
+   */
+  private replayAtItsTempo(kind: 'undo' | 'redo'): { done: boolean; tempoOnly: boolean } {
+    const { history } = this.document
+    const step = kind === 'undo' ? history.peekUndo() : history.peekRedo()
+    const from = this.bpm
+    const to = (step && tempoLeftBy(kind === 'undo' ? step.inverse : step.op)) ?? from
+    const tempoOnly = step?.gesture?.startsWith(TEMPO_GESTURE) === true
+    let done = false
+    const take = () => {
+      const was = this.document.score
+      done = this.replay(kind)
+      if (!done) return
+      if (tempoOnly) this.amend(keptThroughTempoOps(was, this.document.score), 'Kept through a tempo')
+      this.settle()
+    }
+    if (to === from) {
+      take()
+      return { done, tempoOnly }
+    }
+    const change = () => {
+      setFieldTempo(to)
+      try {
+        take()
+      } finally {
+        // Refused, or nothing was there to take: the field is read at the tempo the document has.
+        setFieldTempo(this.bpm)
+      }
+    }
+    if (this.tempoCarrier) this.tempoCarrier(from, to, change)
+    else change()
+    return { done, tempoOnly }
   }
 
   /**
@@ -2019,11 +2355,11 @@ export class Arrangement {
     if (!this.canRedo) return false
     const held = this.suspendGesture()
     this.controlTurn = null
+    this.tempoTurn = null
     const before = this.strokes
     try {
-      const redone = this.replay('redo')
-      if (redone) this.settle()
-      if (redone) this.touch(before, this.strokes)
+      const { done: redone, tempoOnly } = this.replayAtItsTempo('redo')
+      if (redone && !tempoOnly) this.touch(before, this.strokes)
       return redone
     } finally {
       this.resumeGesture(held)
@@ -2085,7 +2421,7 @@ export class Arrangement {
    */
   replace(score: Score = createArrangementScore()): void {
     this.forget()
-    const next = withVariantsHeld(withCurrentIds(score))
+    const next = withVariantsHeld(withCurrentSettings(withCurrentIds(score)))
     // The field is read at the new document's tempo and length from here on.
     // Before the document says it changed: whoever hears that reads the field
     // at once, and a marker past the end of the piece before is not one past this end.
@@ -2248,11 +2584,11 @@ export class Arrangement {
    * changes with every edit a person or an agent makes and comes back to what
    * it was when that edit is undone, so two readings that match mean nothing
    * was changed in between. What the app works out for itself (a decoded
-   * length) leaves it alone. A change of tempo moves it for good: undo does
-   * not take the tempo back.
+   * length) leaves it alone. A tempo that comes from a Link session moves it
+   * for good: that one is no undo step, and undo does not take it back.
    */
   get editMark(): number {
-    // A tempo change is no undo step and still an edit: it counts in the fraction.
+    // A session's tempo is no undo step and still an edit: it counts in the fraction.
     return (
       (this.document.history.peekUndo()?.lastSeq ?? 0) + this.tempoEdits / TEMPO_EDITS_PER_SEQ
     )
@@ -2285,6 +2621,7 @@ export class Arrangement {
     this.owed = []
     this.takenBack = null
     this.tempoEdits = 0
+    this.tempoTurn = null
     this.lengthBase = null
   }
 
@@ -2378,21 +2715,24 @@ export class Arrangement {
     const ops: Operation[] = []
     const seen = new Set<number>()
     for (const stroke of next) {
-      const variant = stroke.variant === undefined ? null : variantOf(stroke.variant)
-      if (stroke.variant === undefined || !variant || seen.has(stroke.variant)) continue
-      seen.add(stroke.variant)
-      const score = this.document.score
-      if (sourceOf(score, stroke.variant)) continue
-      const durationSec = stroke.sourceDurationSec ?? sourceOf(score, stroke.sampleId)?.durationSec
-      ops.push({
-        type: 'source.add',
-        source: {
-          id: sampleSourceId(stroke.variant),
-          url: variantUrl(stroke.url, variant),
-          ...(durationSec != null ? { durationSec } : {}),
-          meta: { of: stroke.sampleId },
-        },
-      })
+      // Every audio the stroke plays that is not its sound's own: its variant, and each of its chords.
+      for (const id of strokeAudioIds(stroke)) {
+        const variant = id === stroke.sampleId ? null : variantOf(id)
+        if (!variant || seen.has(id)) continue
+        seen.add(id)
+        const score = this.document.score
+        if (sourceOf(score, id)) continue
+        const durationSec = stroke.sourceDurationSec ?? sourceOf(score, stroke.sampleId)?.durationSec
+        ops.push({
+          type: 'source.add',
+          source: {
+            id: sampleSourceId(id),
+            url: variantUrl(stroke.url, variant),
+            ...(durationSec != null ? { durationSec } : {}),
+            meta: { of: stroke.sampleId },
+          },
+        })
+      }
     }
     if (ops.length > 0) this.amend(ops, 'Add variant')
   }

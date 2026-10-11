@@ -55,7 +55,10 @@
 // Not in a bounce: what is played by hand (the keys, MIDI, the live input).
 // A sound that has strokes and no audio stops a bounce while it is still
 // loading. One that is known to be gone (`BounceOptions.gone`) does not: its
-// strokes are silent in the file, as they are when the piece plays.
+// strokes are silent in the file, as they are when the piece plays. A variant
+// that strokes play stops one too while it is on its way
+// (`BounceOptions.loading`): with no audio and none coming, its strokes play
+// the sound as it is listed.
 //
 // Boundary rule (plan KTD-8 / R16): this module imports nothing from Inertia,
 // pages, or server-derived state.
@@ -64,12 +67,15 @@ import {
   ParamLane,
   ScoreDocument,
   canHoldRender,
+  clipSourceOnPass,
   defaultStrip,
   encodeWav,
   groupDestination,
   holdRenderAt,
   isAlignmentDelay,
+  isModulatedDevice,
   renderOffline,
+  scoreDeviceModulations,
   type Breakpoint,
   type ChannelStrip,
   type Clip,
@@ -78,6 +84,7 @@ import {
   type Engine,
   type OfflineContextFactory,
   type Operation,
+  type ParamModulation,
   type PlanarAudio,
   type Score,
   type WavBitDepth,
@@ -121,6 +128,7 @@ import {
   soundOps,
 } from './arrangement-score'
 import { REVERB_PARAMS } from './live-controls'
+import { isUnknownDevice, nameFromId } from './unknown-devices'
 import { VIBE_META, type VibeSetting } from './vibes'
 import {
   BRUSH_PINNED_INSERTS,
@@ -162,6 +170,12 @@ export interface DeviceState {
    * keeps besides its parameters (a loaded sample, a mode with no knob).
    */
   state?: string
+  /**
+   * The LFOs on its knobs, by parameter, as the effect's worklet works them
+   * out: `params` holds where each knob is set, and this what swings it. From
+   * the top of the clock, so the same piece exports the same every time.
+   */
+  modulations?: Record<string, ParamModulation>
 }
 
 export interface StripState {
@@ -180,27 +194,41 @@ export interface BrushVariant {
 
 /**
  * A sound's strokes as a render plays them, with the audio of the variants
- * they name. A stroke whose variant has no audio here (it is still being
- * rendered, or could not be) plays the sound as it is listed: a file has no
- * stroke that is silent for that.
+ * they name: the one a stroke plays, and for a stroke that takes chords in
+ * turn (`pages/live/stroke-chords.ts`) the one of each chord. A stroke whose
+ * variant has no audio here (it is still being rendered, or could not be)
+ * plays the sound as it is listed, and a chord that has none plays what the
+ * stroke starts on: a file has no stroke that is silent for that. `missing`
+ * is the variants that had none: a render waits for one that is on its way
+ * (`BounceOptions.loading`).
  */
 export function playedVariants(
   sampleId: number,
   clips: readonly Clip[],
   audio: (sampleId: number) => AudioBuffer | null,
-): { clips: Clip[]; variants: BrushVariant[] } {
+): { clips: Clip[]; variants: BrushVariant[]; missing: number[] } {
   const own = sampleSourceId(sampleId)
   const variants = new Map<string, BrushVariant | null>()
-  const played = clips.map((clip) => {
-    if (clip.sourceId === own) return { ...clip }
-    if (!variants.has(clip.sourceId)) {
-      const variant = Number(clip.sourceId)
+  /** The source as the render has it: itself where its audio is here, else `otherwise`. */
+  const had = (sourceId: string, otherwise: string): string => {
+    if (sourceId === own) return own
+    if (!variants.has(sourceId)) {
+      const variant = Number(sourceId)
       const buffer = Number.isSafeInteger(variant) ? audio(variant) : null
-      variants.set(clip.sourceId, buffer ? { sampleId: variant, buffer } : null)
+      variants.set(sourceId, buffer ? { sampleId: variant, buffer } : null)
     }
-    return variants.get(clip.sourceId) ? { ...clip } : { ...clip, sourceId: own }
+    return variants.get(sourceId) ? sourceId : otherwise
+  }
+  const played = clips.map((clip): Clip => {
+    const sourceId = had(clip.sourceId, own)
+    if (!clip.turns) return { ...clip, sourceId }
+    return { ...clip, sourceId, turns: { ...clip.turns, sourceIds: clip.turns.sourceIds.map((each) => had(each, sourceId)) } }
   })
-  return { clips: played, variants: [...variants.values()].filter((variant) => variant !== null) }
+  return {
+    clips: played,
+    variants: [...variants.values()].filter((variant) => variant !== null),
+    missing: [...variants].flatMap(([sourceId, variant]) => (variant === null ? [Number(sourceId)] : [])),
+  }
 }
 
 /** One sound's part of the mix: its strokes, its level lane, its mixer row and its effects. */
@@ -216,6 +244,8 @@ export interface BrushState {
    * when every stroke plays the sound as it is listed.
    */
   variants?: BrushVariant[]
+  /** The variants its strokes name that have no audio here, so that those strokes play the sound as it is listed. Absent when there is none. */
+  missing?: number[]
   automation: Breakpoint[]
   strip: StripState
   effects: DeviceState[]
@@ -281,11 +311,35 @@ export type PluginStates = ReadonlyMap<Device, string>
 
 const NO_STATES: PluginStates = new Map()
 
-function deviceState(device: Device, states: PluginStates = NO_STATES): DeviceState {
+/** What moves a device's knobs in the arrangement, for the render to make it with; nothing for a device nothing moves. */
+type Moved = (device: Device) => Record<string, ParamModulation> | undefined
+
+const UNMOVED: Moved = () => undefined
+
+/** The LFOs the arrangement routes onto the knobs of the engine's devices. */
+function movedIn(live: LiveEngine): Moved {
+  const score = live.document.score
+  if (score.routes.length === 0) return UNMOVED
+  return (device) => {
+    const id = live.arbiter.deviceIdFor(device)
+    // Only what the device moves itself: the engine's matrix sends values from the page, which a render has no clock for.
+    if (id === undefined || !isModulatedDevice(device)) return undefined
+    const found = scoreDeviceModulations(score, id)
+    return Object.keys(found).length > 0 ? found : undefined
+  }
+}
+
+function deviceState(device: Device, states: PluginStates = NO_STATES, moved: Moved = UNMOVED): DeviceState {
   const params: Record<string, number> = {}
   for (const name of Object.keys(device.params)) params[name] = device.getParam(name)
   const state = states.get(device)
-  return state === undefined ? { id: device.id, params } : { id: device.id, params, state }
+  const modulations = moved(device)
+  return {
+    id: device.id,
+    params,
+    ...(state === undefined ? {} : { state }),
+    ...(modulations === undefined ? {} : { modulations }),
+  }
 }
 
 /**
@@ -298,13 +352,14 @@ function effectsOf(
   inserts: readonly Device[],
   pinned: number,
   states: PluginStates = NO_STATES,
+  moved: Moved = UNMOVED,
 ): DeviceState[] {
   return inserts
     .slice(pinned)
     .filter(
       (device) => !device.bypass && !isAlignmentDelay(device) && !isMissingNativeDevice(device),
     )
-    .map((device) => deviceState(device, states))
+    .map((device) => deviceState(device, states, moved))
 }
 
 /**
@@ -344,7 +399,7 @@ function stripState(strip: ChannelStrip): StripState {
   }
 }
 
-function instrumentState(live: LiveEngine, states: PluginStates): InstrumentState {
+function instrumentState(live: LiveEngine, states: PluginStates, moved: Moved): InstrumentState {
   const sampleId = live.instrumentSample
   const buffer = sampleId === null ? null : (live.sample(sampleId)?.buffer ?? null)
   const device = deviceState(live.synth.device, states)
@@ -354,7 +409,7 @@ function instrumentState(live: LiveEngine, states: PluginStates): InstrumentStat
     ...(device.state === undefined ? {} : { state: device.state }),
     keyGain: live.keyGain,
     strip: stripState(live.synth.strip),
-    effects: effectsOf(live.synth.strip.inserts, 0, states),
+    effects: effectsOf(live.synth.strip.inserts, 0, states, moved),
     sample: sampleId !== null && buffer ? { id: sampleId, buffer } : null,
     zones: live.zoneInstrument,
   }
@@ -366,6 +421,7 @@ function instrumentState(live: LiveEngine, states: PluginStates): InstrumentStat
  */
 export function captureMix(live: LiveEngine, states: PluginStates = NO_STATES): MixState {
   const master = live.engine.master
+  const moved = movedIn(live)
   const plate = deviceState(live.plate)
   // A performance is not the piece: with the Space dial turned, the mix goes in as composed. By where the
   // graph has the dial: on its way back to rest the dial reads at rest and the plate is not there yet.
@@ -375,14 +431,14 @@ export function captureMix(live: LiveEngine, states: PluginStates = NO_STATES): 
     masterLevel: master.targetLevel,
     plate,
     plateBypass: live.plate.bypass,
-    masterEffects: effectsOf(master.inserts, MASTER_PINNED_INSERTS, states),
+    masterEffects: effectsOf(master.inserts, MASTER_PINNED_INSERTS, states, moved),
     vibe: { ...live.vibe },
     clips: {
       strip: stripState(live.clips.strip),
-      effects: effectsOf(live.clips.strip.inserts, 0, states),
+      effects: effectsOf(live.clips.strip.inserts, 0, states, moved),
     },
     brushes: live.brushTracks().map(({ sampleId, track, automation }) => {
-      const { clips, variants } = playedVariants(
+      const { clips, variants, missing } = playedVariants(
         sampleId,
         track.clips.all(),
         (variant) => live.sample(variant)?.buffer ?? null,
@@ -394,18 +450,19 @@ export function captureMix(live: LiveEngine, states: PluginStates = NO_STATES): 
         buffer: live.sample(sampleId)?.buffer ?? null,
         clips,
         ...(variants.length > 0 ? { variants } : {}),
+        ...(missing.length > 0 ? { missing } : {}),
         automation: automation.breakpoints.map((point) => ({ ...point })),
         strip: stripState(track.strip),
-        effects: effectsOf(track.strip.inserts, BRUSH_PINNED_INSERTS, states),
+        effects: effectsOf(track.strip.inserts, BRUSH_PINNED_INSERTS, states, moved),
         ...(channel?.shared ? { channel: channel.channel } : {}),
       }
     }),
     channels: live.channelBuses().map(({ sampleId, bus }) => ({
       sampleId,
       strip: stripState(bus.strip),
-      effects: effectsOf(bus.strip.inserts, 0, states),
+      effects: effectsOf(bus.strip.inserts, 0, states, moved),
     })),
-    instrument: instrumentState(live, states),
+    instrument: instrumentState(live, states, moved),
     seed: seedOf(live.document.score),
   }
 }
@@ -561,7 +618,9 @@ export function loopLeadPasses(
 /**
  * The brushes with `passes` passes of the loop laid end to end: pass `n`
  * (from 0) has, `n` loops along, the strokes that sound on it with this
- * seed. No clip keeps a chance, so the render plays exactly what is laid out.
+ * seed, each on the audio it plays on that pass (a stroke that takes chords
+ * in turn plays another every so many). No clip keeps a chance or its turns,
+ * so the render plays exactly what is laid out.
  *
  * A sound whose lane loops at a length of its own is laid out at that length
  * for as long as the field's passes last, and its chances are drawn on its
@@ -602,7 +661,9 @@ export function unrollPasses(
         const startSec = clip.startSec + pass * laneSec
         if (own && startSec >= totalSec) continue
         if (!strokeSounds({ id: clip.id, chance: clip.chance ?? 1 }, pass, seed)) continue
-        const { chance: _chance, ...played } = clip
+        const { chance: _chance, turns: _turns, ...laid } = clip
+        // The render's clock counts no passes: what the stroke plays on this one is written out.
+        const played = { ...laid, sourceId: clipSourceOnPass(clip, pass) }
         clips.push({
           ...played,
           id: passClipId(clip.id, pass),
@@ -682,6 +743,15 @@ export function undecodedSamples(mix: MixState): number[] {
     .map((brush) => brush.sampleId)
 }
 
+/**
+ * The variants that strokes name and that have no audio in the engine
+ * (`BrushState.missing`). The strokes of one play the sound as it is listed;
+ * one that is on its way (`BounceOptions.loading`) cannot be rendered yet.
+ */
+export function undecodedVariants(mix: MixState): number[] {
+  return mix.brushes.flatMap((brush) => (brush.clips.length > 0 ? (brush.missing ?? []) : []))
+}
+
 // A render starts at time zero, so a ramp from unity would be heard on the
 // first stroke (and a muted sound would leak its first milliseconds). A time
 // constant of zero makes every setting hold from the first frame.
@@ -709,6 +779,8 @@ async function createEffects(
       const device = await registry.create(effect.id, context, {
         params: effect.params,
         ...(effect.state === undefined ? {} : { state: effect.state }),
+        // Made moving: a message sent after it is made may reach its worklet when the render is over.
+        ...(effect.modulations === undefined ? {} : { modulations: effect.modulations }),
       })
       created.push(device)
       if (isMissingNativeDevice(device)) {
@@ -831,9 +903,10 @@ function brushOf(offline: LiveEngine, sampleId: number): BrushTrack {
 
 /**
  * Whether the captured instrument can be made again for the file. One the
- * registry no longer has, or a hosted plug-in that is not available, stops
- * the export before anything is built: the offline arrangement would mend
- * itself around it and render without a word.
+ * registry does not have, a hosted plug-in that is not available, or one of
+ * a later build that this one only keeps (`unknown-devices.ts`), stops the
+ * export before anything is built: the file would be without its notes, and
+ * nothing would say so.
  */
 function checkInstrument(registry: DeviceRegistry, state: InstrumentState): void {
   const descriptor = registry.get(state.id)
@@ -841,7 +914,9 @@ function checkInstrument(registry: DeviceRegistry, state: InstrumentState): void
   throw new Error(
     isNativeDeviceId(state.id)
       ? `The export stopped: the plug-in instrument ${descriptor?.name ?? nativePluginName(state.id)} is not available.`
-      : `The instrument "${state.id}" cannot be rendered to a file.`,
+      : isUnknownDevice(descriptor)
+        ? `The export stopped: this build does not have the instrument ${nameFromId(state.id)}, so the notes it plays would be missing from the file.`
+        : `The instrument "${state.id}" cannot be rendered to a file.`,
   )
 }
 
@@ -1117,6 +1192,14 @@ export interface BounceOptions {
    * audio is taken to be loading, and stops the render. Default: none is.
    */
   gone?: (sampleId: number) => boolean
+  /**
+   * True for a variant that is on its way into the engine: rendered now, its
+   * strokes would be in the file as the sound is listed, so it stops the
+   * render as a sound that is loading does. A variant without audio that is
+   * not on its way (its render failed) plays the sound as listed. Default:
+   * none is.
+   */
+  loading?: (sampleId: number) => boolean
   /** Device-loading overrides and the context factory, which tests replace. */
   devices?: LiveEngineDeviceOptions
   createContext?: OfflineContextFactory
@@ -1328,7 +1411,12 @@ export async function renderBounce(
   // they are live. Any other without audio is on its way. Read before the
   // layers are cut: a band's own track goes by a number that is no sound's.
   const silent = undecodedSamples({ ...mix, brushes: laid })
-  if (silent.some((sampleId) => !options.gone?.(sampleId))) {
+  // A variant on its way is waited for as its sound is: the file would have the sound as listed under its strokes.
+  const awaited = undecodedVariants({ ...mix, brushes: laid })
+  if (
+    silent.some((sampleId) => !options.gone?.(sampleId)) ||
+    awaited.some((variant) => options.loading?.(variant) === true)
+  ) {
     throw new Error('A sound is still loading. Try again in a moment.')
   }
   // A loop is its passes and no more, behind its lead-in, and a fade-out is

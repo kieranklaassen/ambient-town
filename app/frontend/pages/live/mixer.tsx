@@ -52,7 +52,7 @@ import type { KeptChain } from './channel-merge'
 import { CarriedPanel, MergeAskPanel, type CarriedSound, type MergeAskSide } from './channel-panels'
 import type { DeviceChannel } from './device-strip'
 import { ChevronDown } from './picker'
-import { SILENT_READING, useHeldReading } from './signal-flow'
+import { READING_FLOOR_DB, SILENT_READING, readingText, useHeldReading } from './signal-flow'
 import StripToolCells, { ToolReductionMeter, ToolReductionReadout } from './strip-tool-cells'
 import { useSwitchedOff } from './use-station-notes'
 
@@ -150,13 +150,8 @@ export function levelText(level: number): string {
   return minus(db <= FADER_MIN_DB ? '-∞ dB' : formatControlValue(db, 'dB'))
 }
 
-/** Under this a reading is silence: a reverb's tail dies away through −100 and −200 dB long after it can be heard. */
-export const READING_FLOOR_DB = -90
-
-/** A meter's reading in dB to one decimal; "−∞" when there is nothing, or nothing that can be heard. */
-export function readingText(db: number): string {
-  return db > READING_FLOOR_DB ? minus(db.toFixed(1)) : '−∞'
-}
+// Where the numbers of a meter are written: Out, at the end of a chain, writes them the same way.
+export { READING_FLOOR_DB, readingText }
 
 /** A Chain row shows this many plate colours; the count beside them says the rest. */
 const MOST_PLATES = 6
@@ -301,7 +296,7 @@ interface StripProps {
   maxLevel?: number
   meter: MeterSource | null
   bars?: readonly ('peak' | 'rms')[]
-  /** The colour the head of the strip wears: the colour of the sound it carries. */
+  /** The colour the head of the strip wears, and its meter: the colour of the sound it carries, or the channel's own (`--al-ch-*`). */
   hue?: string
   effects: number
   /** The plate colour of each effect that has a look of its own, in chain order; null for one that has none. */
@@ -312,10 +307,12 @@ interface StripProps {
 
 /**
  * Whether strips are drawn on their side: the rows of a strip without its name
- * and its door, the fader lying down. The chain shows the strip it belongs to
- * this way, at the left of its devices.
+ * and its door. The chain shows the strip it belongs to this way, at the left
+ * of its devices: the fader lying down where the bar is low (`flat`), and
+ * standing in its well with the meter beside it, as in the Mix, where the bar
+ * has the rows for it (`upright`).
  */
-const SideContext = createContext(false)
+const SideContext = createContext<false | 'flat' | 'upright'>(false)
 
 /** One upright strip, a row of the module per line and the fader in what is left. */
 function Strip({
@@ -470,10 +467,87 @@ function Strip({
       {levelText(level)}
     </output>
   )
+  // The level as it stands: a well that holds the scale, the fader and the meter, and under it where the fader is.
+  const well = (
+    <div className="al-strip__level lm-well">
+      <div
+        className="al-strip__scale"
+        aria-hidden="true"
+        {...infoProps(
+          'dB scale',
+          'The marks the fader is read against, in dB. At 0 the channel passes unchanged; above it the channel is made louder, below it quieter.',
+        )}
+      >
+        {SCALE.map(({ db, at, above }) => (
+          <span key={db} data-above={above} data-unity={db === 0 || undefined} style={{ bottom: `${at * 100}%` }}>
+            {minus(db > 0 ? `+${db}` : String(db))}
+          </span>
+        ))}
+        <span data-above={FINE_MARKS[-6]} style={{ bottom: 0 }}>
+          ∞
+        </span>
+        {SCALE_BETWEEN.map((at) => (
+          <i key={at} style={{ bottom: `${at * 100}%` }} />
+        ))}
+      </div>
+      <div className="al-strip__fader">
+        <Fader {...fader} look="cap" />
+        {stop < 1 && (
+          // The part of the scale this fader does not reach.
+          <span
+            aria-hidden="true"
+            className="al-strip__stop"
+            style={{ height: `${(1 - stop) * 100}%` }}
+            data-testid={`${testId}-stop`}
+          />
+        )}
+      </div>
+      {meter ? (
+        <Meter {...meterProps} look="segments" source={meter} />
+      ) : (
+        <Meter {...meterProps} look="segments" reading={SILENT_READING} />
+      )}
+      {reduction}
+    </div>
+  )
+  const foot = reductionNumber ? (
+    <div className="al-strip__row al-strip__foot">
+      {db('al-strip__db')}
+      {reductionNumber}
+    </div>
+  ) : readouts ? (
+    db('al-strip__row al-strip__db')
+  ) : (
+    <div className="al-strip__row al-strip__foot">
+      {db('al-strip__db')}
+      {meter ? <PeakHold source={meter} testId={`${testId}-peak`} /> : <PeakNumber db={-Infinity} testId={`${testId}-peak`} />}
+    </div>
+  )
+  if (side === 'upright')
+    return (
+      <section
+        className={`al-strip al-strip--side al-strip--side-up ${quiet ? 'al-strip--quiet' : ''} ${off ? 'al-strip--off' : ''}`}
+        style={hue ? ({ '--al-strip-hue': hue } as CSSProperties) : undefined}
+        aria-label={`${name} strip`}
+        data-testid={testId}
+        data-side="upright"
+        inert={inert}
+        data-quiet={quiet || undefined}
+        {...info.strip}
+      >
+        {panRow}
+        {cellsRow}
+        {tools}
+        {readouts}
+        {well}
+        {foot}
+      </section>
+    )
   if (side)
     return (
       <section
         className={`al-strip al-strip--side ${quiet ? 'al-strip--quiet' : ''} ${off ? 'al-strip--off' : ''}`}
+        style={hue ? ({ '--al-strip-hue': hue } as CSSProperties) : undefined}
         aria-label={`${name} strip`}
         data-testid={testId}
         data-side=""
@@ -566,59 +640,8 @@ function Strip({
       {cellsRow}
       {tools}
       {readouts}
-      <div className="al-strip__level lm-well">
-        <div
-          className="al-strip__scale"
-          aria-hidden="true"
-          {...infoProps(
-            'dB scale',
-            'The marks the fader is read against, in dB. At 0 the channel passes unchanged; above it the channel is made louder, below it quieter.',
-          )}
-        >
-          {SCALE.map(({ db, at, above }) => (
-            <span key={db} data-above={above} data-unity={db === 0 || undefined} style={{ bottom: `${at * 100}%` }}>
-              {minus(db > 0 ? `+${db}` : String(db))}
-            </span>
-          ))}
-          <span data-above={FINE_MARKS[-6]} style={{ bottom: 0 }}>
-            ∞
-          </span>
-          {SCALE_BETWEEN.map((at) => (
-            <i key={at} style={{ bottom: `${at * 100}%` }} />
-          ))}
-        </div>
-        <div className="al-strip__fader">
-          <Fader {...fader} look="cap" />
-          {stop < 1 && (
-            // The part of the scale this fader does not reach.
-            <span
-              aria-hidden="true"
-              className="al-strip__stop"
-              style={{ height: `${(1 - stop) * 100}%` }}
-              data-testid={`${testId}-stop`}
-            />
-          )}
-        </div>
-        {meter ? (
-          <Meter {...meterProps} look="segments" source={meter} />
-        ) : (
-          <Meter {...meterProps} look="segments" reading={SILENT_READING} />
-        )}
-        {reduction}
-      </div>
-      {reductionNumber ? (
-        <div className="al-strip__row al-strip__foot">
-          {db('al-strip__db')}
-          {reductionNumber}
-        </div>
-      ) : readouts ? (
-        db('al-strip__row al-strip__db')
-      ) : (
-        <div className="al-strip__row al-strip__foot">
-          {db('al-strip__db')}
-          {meter ? <PeakHold source={meter} testId={`${testId}-peak`} /> : <PeakNumber db={-Infinity} testId={`${testId}-peak`} />}
-        </div>
-      )}
+      {well}
+      {foot}
       <button
         type="button"
         aria-label={`Open the chain of ${name}: ${effectsText(effects).toLowerCase()}`}
@@ -635,8 +658,8 @@ function Strip({
               )
             : infoText(
                 effects > 0
-                  ? 'The door into the chain of this channel, with each effect and its knobs from left to right. The number is how many effects it runs through, and the squares before it are the colours of their plates, in order; a plain one is an effect with no look of its own. Mix, in the first row there, comes back here.'
-                  : 'The door into the chain of this channel, where Add effect… puts an effect on; it has none yet. Mix, in the first row there, comes back here.',
+                  ? 'The door into the chain of this channel, with each effect and its knobs from left to right. The number is how many effects it runs through, and the squares before it are the colours of their plates, in order; a plain one is an effect with no look of its own. Mix, the first of the four places at the left edge of the bar, comes back here.'
+                  : 'The door into the chain of this channel, where Add effect… puts an effect on; it has none yet. Mix, the first of the four places at the left edge of the bar, comes back here.',
                 info.chain,
               ),
         )}
@@ -912,7 +935,7 @@ interface MixViewProps extends MixProps {
    * left column. A sound is the one with `sampleId`; without a strip of its
    * own yet (a brush not painted with), nothing is drawn.
    */
-  side?: { channel: DeviceChannel; sampleId: number | null }
+  side?: { channel: DeviceChannel; sampleId: number | null; upright?: boolean }
 }
 
 /**
@@ -983,6 +1006,7 @@ export default function MixView({
       id="keys"
       name="Keys"
       icon={<KeysIcon />}
+      hue="var(--al-ch-keys)"
       note={instrument}
       disabled={!s}
       quiet={s ? s.mute || s.implicitlyMuted : false}
@@ -1025,6 +1049,7 @@ export default function MixView({
       id="mic"
       name="Mic"
       icon={<MicIcon />}
+      hue="var(--al-ch-mic)"
       note={mic.on ? 'On' : 'Off'}
       off={!mic.on}
       disabled={!s}
@@ -1062,7 +1087,7 @@ export default function MixView({
         ),
         mute: 'Stops the live input being heard in the mix: Monitor on the Mic channel, turned round. A muted input is still recorded.',
         level:
-          'How loud the live input is in the mix, after its effects. With Rec: with FX on the Mic channel, takes are recorded at this level too.',
+          'How loud the live input is in the mix, after its effects. Where a take keeps the effects (A take keeps, on the Live input block), it is recorded at this level too.',
         meter: infoText(
           'What the live input sends to the Master, after its effects, pan, fader and mute, so it is still while the input is muted. The meter on the Mic channel shows what the device itself sends.',
           PEAK_BAR,
@@ -1077,6 +1102,7 @@ export default function MixView({
       id="master"
       name="Master"
       icon={<SpeakerIcon />}
+      hue="var(--al-ch-master)"
       note="To speakers"
       wide
       disabled={!live}
@@ -1118,7 +1144,7 @@ export default function MixView({
     const sound =
       side.channel === 'sound' ? channels.find((channel) => channel.sampleId === side.sampleId) : null
     return (
-      <SideContext value={true}>
+      <SideContext value={side.upright ? 'upright' : 'flat'}>
         {sound && (
           <SoundStrip
             key={sound.sampleId}
@@ -1153,6 +1179,8 @@ export default function MixView({
       <div
         ref={stripsHost}
         className={`al-mix__strips ${carry.carried ? 'al-mix__strips--carrying' : ''}`}
+        // How many strips it holds, the keys and the mic among them: the room it asks for is theirs at their widest.
+        style={{ '--al-mix-strips': channels.length + 2 } as CSSProperties}
         data-testid="mixer-strips"
       >
         {channels.map((channel) => (

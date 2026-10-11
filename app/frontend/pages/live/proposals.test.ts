@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
+import { DEFAULT_BPM, LOOP_LENGTH_SEC, setFieldTempo } from '@/audio/tempo'
+
+import { Arrangement } from './arrangement'
 import {
   ANSWERED_KEPT,
   MAX_WAITING,
@@ -142,6 +146,89 @@ describe('Proposals', () => {
     const before = proposals.snapshot
     proposals.tempoChanged(60, 60)
     expect(proposals.snapshot).toBe(before)
+  })
+
+  describe('of a sound that keeps time', () => {
+    afterEach(() => {
+      setFieldTempo(DEFAULT_BPM)
+    })
+
+    // Found by what it is: the bank's sounds that keep time (a pulse, a drum loop) are still being written.
+    const pulse = FACTORY_SAMPLES.find((sample) => sample.sound.bpm !== undefined)!
+    const LENGTH = pulse.sound.durationSec
+    /** From beat 8, half the pulse from a quarter of the way in, with fades of its own: every length a stroke holds in seconds. */
+    const timed = (overrides: Partial<SampleRegion> = {}): SampleRegion =>
+      stroke({
+        sampleId: pulse.id,
+        name: pulse.name,
+        url: pulse.url,
+        sourceDurationSec: LENGTH,
+        offsetSec: LENGTH / 4,
+        durationSec: LENGTH / 2,
+        fadeInSec: LENGTH / 16,
+        fadeOutSec: LENGTH / 8,
+        ...overrides,
+      })
+
+    it('is as many beats long when the tempo changes, as a painted stroke of it is: its length, its place in the sound, its fades and the sound’s length', () => {
+      const proposals = new Proposals()
+      const ghost = timed()
+      proposals.propose([{ stroke: ghost, note: 'a pulse' }], 'Claude Code')
+      proposals.tempoChanged(120, 60)
+      expect(proposals.snapshot.waiting[0]).toMatchObject({ id: ghost.id, note: 'a pulse' })
+      expect(proposals.snapshot.waiting[0].stroke).toEqual({
+        ...ghost,
+        startSec: 8,
+        durationSec: LENGTH,
+        offsetSec: LENGTH / 2,
+        fadeInSec: LENGTH / 8,
+        fadeOutSec: LENGTH / 4,
+        sourceDurationSec: 2 * LENGTH,
+      })
+      // And back: the ghost that was proposed, to the last digit.
+      proposals.tempoChanged(60, 120)
+      expect(proposals.snapshot.waiting[0].stroke).toEqual(ghost)
+      // Faster makes it shorter.
+      proposals.tempoChanged(120, 240)
+      expect(proposals.snapshot.waiting[0].stroke).toMatchObject({
+        startSec: 2,
+        durationSec: LENGTH / 4,
+        offsetSec: LENGTH / 8,
+        fadeInSec: LENGTH / 32,
+        fadeOutSec: LENGTH / 16,
+        sourceDurationSec: LENGTH / 2,
+      })
+    })
+
+    it('leaves a ghost of a sound with no beat to it as many seconds long beside it: only where it starts moves', () => {
+      const proposals = new Proposals()
+      const plain = stroke({ startSec: 4, offsetSec: 1, durationSec: 4, fadeInSec: 0.5, fadeOutSec: 2 })
+      proposals.propose([{ stroke: timed(), note: null }, { stroke: plain, note: null }], 'Claude Code')
+      proposals.tempoChanged(120, 60)
+      const [first, second] = proposals.snapshot.waiting.map((entry) => entry.stroke)
+      expect(first.durationSec).toBe(LENGTH)
+      expect(second).toEqual({ ...plain, startSec: 8 })
+    })
+
+    it('still has no length of its sound to go by when the sound has not loaded: there is none to make longer', () => {
+      const proposals = new Proposals()
+      proposals.propose([{ stroke: timed({ sourceDurationSec: null }), note: null }], 'Claude Code')
+      proposals.tempoChanged(120, 60)
+      expect(proposals.snapshot.waiting[0].stroke).toMatchObject({ durationSec: LENGTH, sourceDurationSec: null })
+    })
+
+    it('is, kept after the tempo changed, the stroke a painted one in its place is', () => {
+      const arrangement = new Arrangement()
+      arrangement.commit([timed({ id: 'painted' })], 'Paint')
+      const proposals = new Proposals()
+      const [ghost] = proposals.propose([{ stroke: timed({ id: 'ghost' }), note: null }], 'Claude Code')
+      // As the page's changeTempo does (pages/live/index.tsx): the arrangement, then the ghosts.
+      arrangement.setTempo(90)
+      proposals.tempoChanged(120, 90)
+      const painted = arrangement.strokes.find((entry) => entry.id === 'painted')!
+      const [kept] = proposals.keep([ghost.id], 'person', LOOP_LENGTH_SEC)
+      expect(kept.stroke).toEqual({ ...painted, id: 'ghost' })
+    })
   })
 
   it('drops what was proposed with a sound that is deleted', () => {

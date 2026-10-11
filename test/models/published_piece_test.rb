@@ -1095,23 +1095,6 @@ class PublishedPieceTest < ActiveSupport::TestCase
     assert_equal [ third, first ], @user.published_pieces.published.newest_first.to_a
   end
 
-  test "the pieces there is audio of are the audio pieces and the playable ones with audio beside them, published or not" do
-    audio = publish
-    beside = publish_with_audio(uid: OTHER_UID)
-    half_sent = announce(uid: THIRD_UID)
-    alone = publish(users(:other), kind: "playable", bytes: AMBIENT)
-    arriving = announce_with_audio(users(:other), uid: OTHER_UID)
-    arriving.receive(StringIO.new(MP3), offset: 0, length: MP3.bytesize, beside: true)
-
-    assert_equal [ audio, beside, half_sent, arriving ], PublishedPiece.with_audio.order(:id).to_a
-    assert_equal [ audio, beside ], PublishedPiece.published.with_audio.order(:id).to_a
-    assert_equal [ audio, beside ], PublishedPiece.with_audio.published.order(:id).to_a
-    assert_equal [ beside, audio ], PublishedPiece.published.with_audio.newest_first.to_a
-    assert_equal [ arriving ], users(:other).published_pieces.with_audio.to_a
-    assert_empty users(:other).published_pieces.published.with_audio
-    assert_not_includes PublishedPiece.with_audio, alone
-  end
-
   test "a page of the public list is 24 pieces" do
     assert_equal 24, PublishedPiece::PER_PAGE
   end

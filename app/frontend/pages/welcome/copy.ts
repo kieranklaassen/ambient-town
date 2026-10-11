@@ -186,7 +186,9 @@ export const PACKS = [
 
 export const INSTRUMENTS = [
   'Sine',
+  'Acid Bass',
   'Acoustic Guitar',
+  'Afterglow',
   'Atmosphere',
   'Aurora',
   'Bells',
@@ -196,29 +198,46 @@ export const INSTRUMENTS = [
   'Chord Harp',
   'Clarinet',
   'Drone',
+  'Droplets',
+  'Drum Kit',
   'Dusk',
   'Ember',
+  'Feedback',
   'Felt Piano',
+  'Flock',
   'Flute',
+  'FM Bass',
   'Glass',
+  'Glitch Kit',
+  'Graft',
   'Grain',
   'Guitar',
   'Handpan',
   'Harp',
   'Horns',
+  'Ice',
   'Ladder Bass',
+  'Magnet Piano',
   'Mallets',
   'Outdoors',
+  'Overtone',
   'Pedal Steel',
+  'Prepared Piano',
   'Reed Organ',
+  'Rewind',
   'Sampler',
+  'Shortwave',
+  'Staircase',
+  'String Bass',
   'String Machine',
+  'Sub Bass',
   'Tanpura',
   'Tape Orchestra',
   'Thesis',
   'Tine',
   'Wavetable',
   'West Coast',
+  'Wind Harp',
   'Zither',
   'Zone Sampler',
 ]
@@ -227,22 +246,22 @@ export const INSTRUMENTS = [
 export const EFFECTS: NameList[] = [
   {
     title: 'Reverb',
-    names: ['Plate Reverb', 'Hall Reverb', 'Tides FDN Reverb', 'Ether Reverb', 'Bloom', 'Expanse', 'Shaped Reverb', 'Shimmer', 'Spring', 'Swarm Reverb', 'Sympathetic', 'Vowel Reverb', 'Convolver reverb'],
+    names: ['Plate Reverb', 'Hall Reverb', 'Tides FDN Reverb', 'Ether Reverb', 'Bloom', 'Expanse', 'Shaped Reverb', 'Shimmer', 'Spring', 'Swarm Reverb', 'Sympathetic', 'Vowel Reverb', 'Fog', 'Convolver reverb'],
   },
   {
     title: 'Delay',
-    names: ['Delay', 'Analog Delay', 'Echo Memory', 'Grain Delay', 'Micro Looper', 'Reverse Delay', 'Tape Echo', 'Tape Loop'],
+    names: ['Delay', 'Analog Delay', 'Echo Memory', 'Grain Delay', 'Micro Looper', 'Reverse Delay', 'Tape Echo', 'Tape Loop', 'Canon', 'Constellation', 'Orbits', 'Skipping Stone'],
   },
   {
     title: 'Texture',
-    names: ['Cascade', 'Glitch', 'Cloud', 'Low Bitrate', 'Noise Floor', 'Pad Follower', 'Patina', 'Radio', 'Spectral Blur', 'Sustain', 'Tape', 'Vintage Digital', 'Vinyl'],
+    names: ['Cascade', 'Glitch', 'Cloud', 'Low Bitrate', 'Noise Floor', 'Pad Follower', 'Patina', 'Radio', 'Spectral Blur', 'Sustain', 'Tape', 'Vintage Digital', 'Vinyl', 'Falling', 'Generations', 'Glints', 'Melt'],
   },
   { title: 'Pitch', names: ['Frequency Shifter', 'Half Speed', 'Lattice', 'Octaves', 'Pitch Shifter'] },
   { title: 'Modulation', names: ['Chorus', 'Flanger', 'Phaser', 'Rotary', 'Tremolo'] },
   { title: 'EQ and filters', names: ['Filter', 'EQ Three', 'Parametric EQ', 'Ambient EQ', 'Auto Filter', 'Tamer'] },
   { title: 'Dynamics', names: ['Compressor', 'FET Limiter', 'Sidechain Ducker', 'Ambient Compressor', 'Ambient Limiter', 'Swell'] },
   { title: 'Drive', names: ['Analog Drive', 'Re-amp', 'Saturator'] },
-  { title: 'Spatial and the rest', names: ['Stereo Widener', 'Stereo Detune', 'Utility', 'Bloom Spectral Drifter'] },
+  { title: 'Spatial and the rest', names: ['Stereo Widener', 'Stereo Detune', 'Utility', 'Bloom Spectral Drifter', 'Distance'] },
 ]
 
 export const SCALES = ['Major', 'Minor', 'Dorian', 'Lydian', 'Mixolydian', 'Major pentatonic', 'Minor pentatonic', 'Hirajoshi', 'In sen', 'Whole tone']
@@ -255,17 +274,17 @@ export const VIBES = ['Clean', 'Tape', 'Cassette', 'Dust', 'Radio', 'Crunch', 'G
  */
 export const COUNTS = {
   /** Sounds in the bank, before any pack. */
-  bankSounds: 100,
+  bankSounds: 244,
   /** What a pack holds of each kind: sounds, presets and effect chains. */
   inAPack: 100,
   /** Presets in the bank: an instrument with its settings and its effects. */
-  bankPresets: 704,
+  bankPresets: 1108,
   /** Effect chains in the bank. */
-  bankChains: 218,
+  bankChains: 243,
   /** The presets the effects have between them. */
-  effectPresets: 865,
+  effectPresets: 1025,
   /** The effects whose display has points to drag. */
-  dragged: 62,
+  dragged: 72,
   /**
    * The page says an agent has "more than" this many tools. A tool comes with nearly every
    * change to the app, so the page counts them in tens: this is the ten under what there are.
@@ -389,7 +408,7 @@ export const SECTIONS: Section[] = [
     title: 'No sound here is a file',
     lead: 'Every factory sound is a recipe: an instrument, its effects and the notes played. Your browser renders it the first time you reach for it, then keeps it. Nothing is downloaded but the recipe.',
     highlights: [
-      { icon: 'wave', name: `${n(sounds)} sounds`, text: `A bank of ${COUNTS.bankSounds} and ${COUNTS.inAPack} more in each of ${packs} packs: drones, pads, textures, one-shots, phrases.` },
+      { icon: 'wave', name: `${n(sounds)} sounds`, text: `A bank of ${COUNTS.bankSounds} and ${COUNTS.inAPack} more in each of ${packs} packs: drones, pads, textures, one-shots, phrases, drum loops, bass lines.` },
       { icon: 'recipe', name: 'Recipes, not files', text: 'Your browser renders a sound the first time you reach for it. Nothing to download.' },
       { icon: 'note', name: 'They follow the key', text: 'Change the key of the piece and every factory sound moves to it, name and all.' },
       { icon: 'dice', name: 'Generate', text: 'Press Drone, Pad, Texture, Hit or Phrase for a new sound from a fresh seed.' },
@@ -400,8 +419,9 @@ export const SECTIONS: Section[] = [
       {
         title: 'The factory',
         features: [
-          { name: `${n(sounds)} sounds`, text: `A bank of ${COUNTS.bankSounds} and ${COUNTS.inAPack} more in each of ${packs} packs, listed by kind: Drone, Pad, Texture, One-shot, Melodic.` },
+          { name: `${n(sounds)} sounds`, text: `A bank of ${COUNTS.bankSounds} and ${COUNTS.inAPack} more in each of ${packs} packs, listed by kind: Drone, Pad, Texture, One-shot, Melodic, Beat loop.` },
           { name: 'Loops that come round', text: 'Drones, pads, textures and phrases are written to loop without a seam. The rest ring out.' },
+          { name: 'Loops that keep time', text: 'Drum loops, glitches, pulses and bass lines are played at the tempo of the piece. Change the tempo and they follow it, and what you painted with them still fits.' },
           { name: 'Sounds follow the key', text: 'Change the key of the piece and the factory sounds move to it, names and all: Low drone D becomes Low drone A.' },
           { name: 'Packs', text: `A pack is one idea of sound carried through three lists: ${COUNTS.inAPack} sounds to paint with, ${COUNTS.inAPack} presets to play and ${COUNTS.inAPack} effect chains.` },
         ],
@@ -441,7 +461,7 @@ export const SECTIONS: Section[] = [
     lead: `The keys play one of ${instruments} instruments, all of them synthesised in the page. A loop of four chords can play it for you, in the key the whole piece is in.`,
     pictures: [{ name: 'chords', caption: 'Chords: a loop of four, picked from the seven chords of the key.' }],
     highlights: [
-      { icon: 'keys', name: `${instruments} instruments`, text: 'Pads, pianos, bells, strings, winds, voices, organs and drones, all synthesised in the page.' },
+      { icon: 'keys', name: `${instruments} instruments`, text: 'Pads, pianos, bells, strings, winds, voices, basses, drum kits and thirteen invented ones, all synthesised in the page.' },
       { icon: 'star', name: `${n(presets)} presets`, text: 'An instrument with its settings and effects in one press. Hear eight seconds first.' },
       { icon: 'chords', name: 'Chords', text: 'A loop of four chords plays the instrument for you, picked from the seven of the key.' },
       { icon: 'scale', name: 'One key', text: 'Twelve notes and ten scales. The chords are in it and what you play snaps to it.' },
@@ -450,8 +470,8 @@ export const SECTIONS: Section[] = [
       {
         title: 'Instruments',
         features: [
-          { name: `${instruments} instruments`, text: 'Pads and synths, pianos, bells and mallets, strings, plucked strings, winds and brass, voices, organs, drones, and two that are weather and the outdoors.' },
-          { name: 'Presets', text: `A preset is an instrument with its settings and its effects, loaded with one press. Hear eight seconds of it first. ${n(presets)} of them, in ten groups.` },
+          { name: `${instruments} instruments`, text: 'Pads and synths, pianos, bells and mallets, strings, plucked strings, winds and brass, voices, organs, drones, five basses, two that are weather and the outdoors, two kits where each key is a drum or a small digital fault, and thirteen that are no instrument you know: a flock of voices that gathers on a note, rain on a held chord, the chirps of a frozen lake, a far station in static.' },
+          { name: 'Presets', text: `A preset is an instrument with its settings and its effects, loaded with one press. Hear eight seconds of it first. ${n(presets)} of them, in twelve groups.` },
           { name: 'One search', text: 'The instrument picker searches instruments and their presets together, with chips for recent and starred.' },
           { name: 'Sampler and Grain', text: 'Two instruments play a sound of yours across the keys: as a sampler, or as a cloud of grains.' },
           { name: 'Saved with the piece', text: 'Which instrument plays, its settings and its effects are part of the piece: saved, undone and exported with it.' },
@@ -557,7 +577,7 @@ export const SECTIONS: Section[] = [
         title: 'Ways to record',
         features: [
           { name: 'Sing', marks: ['untried'], text: 'Hum, whistle or sing a line and it plays the instrument as notes in the key of the piece. In Hits, mouth sounds become percussion cut from your own voice. On a phone or tablet the microphone is taken with echo cancelling, so that the speaker is not sung back in.' },
-          { name: 'Freeze', marks: ['untried'], text: 'Hold a cell while you play or sing and the sound of that instant goes on, still and endless, until you let go. Keep makes it a stroke.' },
+          { name: 'Freeze', marks: ['untried'], text: 'Hold the pad while you play or sing and the sound of that instant goes on, still and endless, until you let go. Keep makes it a stroke.' },
           { name: 'Grains', marks: ['untried'], text: 'Open any sound as a wave and press a spot of it. Small grains of the sound play from there, and the keys set their pitch. Keep what you heard, or make it the instrument.' },
           { name: 'Answer', marks: ['untried'], text: 'A short call sounds, made from the key and the chord that is playing, or lifted from a stroke. Then the same length is left empty for you. Keep keeps your answers without the call.' },
           { name: 'Play this', marks: ['untried'], text: 'Shows something small to play in the key of the piece: a chord, a pattern or a phrase, on a stave, on the field and on the keys. Nothing is scored.' },

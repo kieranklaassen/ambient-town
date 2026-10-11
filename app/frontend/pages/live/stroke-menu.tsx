@@ -1,0 +1,230 @@
+// The menu of a stroke: a right-click on one, a finger that rests on one
+// (`STROKE_HOLD_MS` in `timeline.tsx`), or Chords on the selected stroke's row. What a stroke can be told in one press (again, backwards,
+// muted, gone), and the chords it takes in turn (`stroke-chords.ts`): which
+// chords, in what order, and how many passes each lasts.
+//
+// The chords are set a turn at a time: the row of turns says the chords in
+// order, a press on one picks it, and a press on a chord of the key puts that
+// turn there. The menu stays open while they are set, since each press is
+// heard: the stroke takes each change as it is made (the audio of a chord is
+// rendered first, so a stroke that is sounding plays what it had until the
+// other is there). Meanwhile the menu says what was asked for; whenever the
+// stroke's chords change (what was asked arrives, an undo, another hand) and
+// whenever an ask ends, taken or not, the menu says what the
+// stroke has, so a press never builds on chords the stroke does not play.
+// The shell is `context-menu.tsx`.
+
+import { useState } from 'react'
+
+import ContextMenu, { MenuCell, MenuCells, MenuItem, MenuNote, MenuSection, type MenuAt } from './context-menu'
+import { shortcutLabel } from './keymap'
+import {
+  CHORD_PASS_CHOICES,
+  DEFAULT_CHORD_PASSES,
+  MAX_STROKE_CHORDS,
+  chordChoices,
+  chordNameOf,
+  chordStepWords,
+  chordsRefusal,
+  chordsShown,
+  ownChordStep,
+  sameChords,
+  type StrokeChords,
+} from './stroke-chords'
+import type { SampleRegion } from './timeline-model'
+
+interface StrokeMenuProps {
+  at: MenuAt
+  stroke: SampleRegion
+  /** How far the factory sounds are moved from their own key, in semitones: chords are named in the piece's key. */
+  shift: number
+  /** How many asks for this stroke's chords have ended, whether the stroke took them, took them as none of its own, or refused them. */
+  asksEnded?: number
+  /** Why Again is held, where it is: the stroke's sound is one that does not vary. */
+  againHeld?: string
+  onAgain: () => void
+  onReverse: () => void
+  onMute: () => void
+  onDelete: () => void
+  /** The stroke's chords as they now are to be: undefined for none of its own. */
+  onChords: (chords: StrokeChords | undefined) => void
+  /** Draws a pattern nobody chose and gives it to the stroke; what it drew, or undefined where the sound has too few chords. */
+  onRandom: () => StrokeChords | undefined
+  onClose: () => void
+}
+
+/**
+ * The chord a new turn starts on: the nearest of the usual moves that the
+ * sound can take and the turns do not have yet (a fourth up, a third down, a
+ * third up, a fourth down, a step either way, its own), and never the chord
+ * of the turn before it.
+ */
+export function chordToAdd(steps: readonly number[], choices: readonly number[]): number {
+  const last = steps[steps.length - 1]
+  const order = [3, -2, 2, -3, 1, -1, 0].filter((step) => choices.includes(step) && step !== last)
+  return order.find((step) => !steps.includes(step)) ?? order[0] ?? last ?? 0
+}
+
+const PASS_NOTE = 'A pass is one time round the loop, or round the sound\'s own lane where Realign gave it one. Passes are counted from Stop.'
+
+export default function StrokeMenu({ at, stroke, shift, asksEnded = 0, againHeld, onAgain, onReverse, onMute, onDelete, onChords, onRandom, onClose }: StrokeMenuProps) {
+  // What the menu shows is what was last asked for here: the stroke takes it a moment later, once its audio is made.
+  const has = chordsShown(stroke)
+  const [draft, setDraft] = useState<StrokeChords>(has)
+  const [turn, setTurn] = useState(0)
+  // The stroke's chords changed under the menu, or an ask for them ended: it says what the stroke has again.
+  const [seen, setSeen] = useState({ has, asksEnded })
+  if (!sameChords(seen.has, has) || seen.asksEnded !== asksEnded) {
+    setSeen({ has, asksEnded })
+    setDraft(has)
+  }
+  const choices = chordChoices(stroke.sampleId)
+  const refusal = chordsRefusal(stroke)
+  const picked = Math.min(turn, draft.steps.length - 1)
+  const name = (step: number): string => chordNameOf(stroke.sampleId, step, shift) ?? chordStepWords(step)
+
+  const set = (next: StrokeChords) => {
+    setDraft(next)
+    onChords(next)
+  }
+  // What the stroke plays, said beside the heading: its chords in order, and how long each lasts.
+  const aside = draft.steps.length === 1 ? name(draft.steps[0]) : `${draft.steps.map(name).join(' ')} · every ${draft.every}`
+  const everyChoices = CHORD_PASS_CHOICES.includes(draft.every) ? CHORD_PASS_CHOICES : [...CHORD_PASS_CHOICES, draft.every].sort((a, b) => a - b)
+
+  return (
+    <ContextMenu at={at} label={`Stroke ${stroke.name}`} onClose={onClose} testId="stroke-menu">
+      <MenuItem
+        label="Again"
+        keys={shortcutLabel('stroke.vary')}
+        held={againHeld}
+        info={{ title: 'Again', text: 'Gives this stroke another variant of its sound: the sound played once more at the amounts Vary is at, with other notes where it has them. Its chords stay as they are set here.' }}
+        onPick={onAgain}
+        testId="stroke-menu-again"
+      />
+      <MenuItem
+        label={stroke.reversed ? 'Play forwards' : 'Reverse'}
+        keys={shortcutLabel('stroke.reverse')}
+        info={{ title: 'Reverse', text: stroke.reversed ? 'Plays this stroke forwards again.' : 'Plays this stroke backwards.' }}
+        onPick={onReverse}
+        testId="stroke-menu-reverse"
+      />
+      <MenuItem
+        label={stroke.muted ? 'Unmute' : 'Mute'}
+        keys={shortcutLabel('stroke.mute')}
+        info={{ title: stroke.muted ? 'Unmute' : 'Mute', text: stroke.muted ? 'Lets this stroke sound again.' : 'Leaves this stroke out of playback. It stays on the field.' }}
+        onPick={onMute}
+        testId="stroke-menu-mute"
+      />
+      <MenuItem
+        label="Delete"
+        keys={shortcutLabel('stroke.delete')}
+        info={{ title: 'Delete', text: 'Takes this stroke off the field. Undo brings it back.' }}
+        onPick={onDelete}
+        testId="stroke-menu-delete"
+      />
+      <MenuSection title="Chords" aside={refusal ? undefined : aside} testId="stroke-menu-chords">
+        {refusal ? (
+          <MenuNote testId="stroke-menu-chords-held">{refusal}</MenuNote>
+        ) : (
+          <>
+            <MenuCells testId="stroke-menu-turns">
+              {draft.steps.map((step, index) => (
+                <MenuCell
+                  key={index}
+                  label={name(step)}
+                  on={index === picked}
+                  info={{
+                    title: `Turn ${index + 1}`,
+                    text: `The chord this stroke plays ${draft.steps.length === 1 ? 'on every pass' : `on turn ${index + 1} of ${draft.steps.length}`}: ${name(step)}, ${chordStepWords(step)}${step === 0 ? '' : ' from the sound\'s own'}. A press picks this turn, and a chord below then puts it somewhere else.${choices.includes(step) ? '' : ` ${name(step)} is not among the chords this sound is offered: the turn stays there until it is put on one of the chords below.`}`,
+                  }}
+                  onPick={() => setTurn(index)}
+                  testId={`stroke-menu-turn-${index}`}
+                />
+              ))}
+              <MenuCell
+                label="+"
+                width="w-5"
+                held={draft.steps.length >= MAX_STROKE_CHORDS ? `A stroke takes ${MAX_STROKE_CHORDS} chords in turn at the most.` : choices.length < 2 ? 'This sound has one chord it can be put on.' : undefined}
+                info={{ title: 'Add a turn', text: `Adds a chord after the last: the stroke then plays its chords in turn, one after another, and round again. ${PASS_NOTE}` }}
+                onPick={() => {
+                  const steps = [...draft.steps, chordToAdd(draft.steps, choices)]
+                  setTurn(steps.length - 1)
+                  set({ steps, every: draft.steps.length === 1 ? DEFAULT_CHORD_PASSES : draft.every })
+                }}
+                testId="stroke-menu-turn-add"
+              />
+              <MenuCell
+                label="−"
+                width="w-5"
+                held={draft.steps.length < 2 ? 'There is one chord: it has no turn to take away.' : undefined}
+                info={{ title: 'Take a turn away', text: 'Takes the picked turn out of the list. With one chord left the stroke stays on it.' }}
+                onPick={() => {
+                  const steps = draft.steps.filter((_, index) => index !== picked)
+                  setTurn(Math.max(0, picked - 1))
+                  set({ steps, every: steps.length === 1 ? 1 : draft.every })
+                }}
+                testId="stroke-menu-turn-remove"
+              />
+            </MenuCells>
+            <MenuCells testId="stroke-menu-chord">
+              {choices.map((step) => (
+                <MenuCell
+                  key={step}
+                  label={name(step)}
+                  on={draft.steps[picked] === step}
+                  info={{
+                    title: name(step),
+                    text: `Puts ${draft.steps.length === 1 ? 'this stroke' : `turn ${picked + 1}`} on ${name(step)}: ${step === 0 ? 'the chord its sound is written on' : `${chordStepWords(step)} from the chord its sound is written on`}, in the key of the piece. The sound is played again on that chord; nothing else about it changes.`,
+                  }}
+                  onPick={() => set({ ...draft, steps: draft.steps.map((was, index) => (index === picked ? step : was)) })}
+                  testId={`stroke-menu-chord-${step}`}
+                />
+              ))}
+            </MenuCells>
+            {draft.steps.length > 1 && (
+              <MenuCells label="Every" testId="stroke-menu-every">
+                {everyChoices.map((every) => (
+                  <MenuCell
+                    key={every}
+                    label={String(every)}
+                    on={draft.every === every}
+                    info={{ title: `Every ${every === 1 ? 'pass' : `${every} passes`}`, text: `The stroke moves to its next chord every ${every === 1 ? 'pass' : `${every} passes`}. ${PASS_NOTE}` }}
+                    onPick={() => set({ ...draft, every })}
+                    testId={`stroke-menu-every-${every}`}
+                  />
+                ))}
+                <span className="flex h-5 w-[52px] shrink-0 items-center justify-end px-1.5 text-[10px] text-al-muted">{draft.every === 1 ? 'pass' : 'passes'}</span>
+              </MenuCells>
+            )}
+            <MenuCells testId="stroke-menu-chord-actions">
+              <MenuCell
+                label="Random"
+                held={choices.length < 2 ? 'This sound has one chord it can be put on.' : undefined}
+                info={{ title: 'Random chords', text: `Draws four chords of the key nobody chose, starting on the sound's own, changing every ${DEFAULT_CHORD_PASSES} passes. Each press draws others; undo goes back to the ones before.` }}
+                onPick={() => {
+                  const drawn = onRandom()
+                  if (!drawn) return
+                  setDraft(drawn)
+                  setTurn(0)
+                }}
+                testId="stroke-menu-chords-random"
+              />
+              <MenuCell
+                label="Reset"
+                held={stroke.chords || draft.steps.length > 1 || draft.steps[0] !== ownChordStep(stroke) ? undefined : 'This stroke has no chords of its own to take off.'}
+                info={{ title: 'Reset chords', text: 'Takes the chords off: the stroke plays the one chord its sound, or its variant, is on, on every pass.' }}
+                onPick={() => {
+                  const { chords: _chords, ...plain } = stroke
+                  setDraft(chordsShown(plain))
+                  setTurn(0)
+                  onChords(undefined)
+                }}
+                testId="stroke-menu-chords-reset"
+              />
+            </MenuCells>
+          </>
+        )}
+      </MenuSection>
+    </ContextMenu>
+  )
+}

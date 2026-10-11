@@ -7,7 +7,6 @@
 import {
   AGENT_AUTHOR,
   MASTER_OWNER,
-  allDevices,
   capturePreset,
   clampParam,
   createPatchDevice,
@@ -21,10 +20,24 @@ import {
   type Device,
   type Operation,
   type PatchDevice,
+  type ScoreDevice,
 } from '@kieranklaassen/live-mix'
 import { isMissingNativeDevice } from '@kieranklaassen/live-mix/native'
 
-import { addedEffectIndex } from '@/audio/arrangement-score'
+import { addedEffectIndex, freshDeviceId, instrumentOf } from '@/audio/arrangement-score'
+import { isUnknownDevice, isUnknownPreset } from '@/audio/unknown-devices'
+import {
+  KNOB_LFO_DEFAULT,
+  KNOB_LFO_RATE,
+  KNOB_LFO_SHAPES,
+  describeKnobLfo,
+  knobLfoBlock,
+  knobLfoOf,
+  knobLfos,
+  removeKnobLfoOp,
+  setKnobLfoOp,
+  type KnobLfoShape,
+} from '@/audio/knob-lfo'
 import { currentDeviceId } from '@/audio/device-ids'
 import { describeFactoryDevice } from '@/audio/factory'
 import { checkPatch } from '@/audio/made-render'
@@ -40,9 +53,11 @@ import type { AgentHost } from '../host'
 import {
   NO_ARGUMENTS,
   boolean,
+  choice,
   fail,
   integer,
   list,
+  number,
   object,
   round,
   string,
@@ -53,6 +68,7 @@ import {
   CHANNEL_ARGUMENTS,
   PATCH_DEVICE,
   describeDevice,
+  describePickable,
   findDeviceDescriptor,
   findSound,
   needEngine,
@@ -93,17 +109,49 @@ function effectsOf(target: EffectHost): readonly Device[] {
   return target.host.inserts.slice(target.pinned)
 }
 
+/** The LFOs on an effect's knobs, by parameter; nothing for an effect that has none. params stay where the knobs are set. */
+function lfosOf(engine: LiveEngine, id: string | undefined) {
+  const found = id === undefined ? [] : knobLfos(engine.arbiter.score, id)
+  if (found.length === 0) return {}
+  return {
+    lfos: Object.fromEntries(
+      found.map((lfo) => [lfo.param, { shape: lfo.shape, rateHz: round(lfo.rateHz, 4), depth: round(lfo.depth, 4) }]),
+    ),
+  }
+}
+
+/**
+ * What a tool says of a device that is not here: a hosted plug-in this machine cannot load, or an instrument
+ * or effect this build does not have. Its stand-in has no knobs, so params are the settings the piece keeps
+ * for it, as they were saved; nothing for a device that is here.
+ */
+function notHere(device: Device, scored: ScoreDevice | null | undefined) {
+  if (!isMissingNativeDevice(device)) return {}
+  return {
+    unavailable: true,
+    note: device.notice,
+    params: { ...scored?.params },
+    ...(scored?.preset !== undefined ? { preset: scored.preset } : {}),
+  }
+}
+
 export function describeEffects(engine: LiveEngine, target: EffectHost) {
+  const { score } = engine.arbiter
   return effectsOf(target).map((device, index) => {
     const id = engine.arbiter.deviceIdFor(device)
-    const scored = id === undefined ? undefined : findDevice(engine.arbiter.score, id)?.device
+    const scored = id === undefined ? undefined : findDevice(score, id)?.device
+    // A preset this build's effect lacks is kept by name: the effect is on its own defaults under what was turned.
+    const unknownPreset = isUnknownPreset(engine.engine.devices, device.id, scored?.preset)
     return {
       index,
       deviceId: device.id,
       name: describeFactoryDevice(device.id)?.name ?? engine.engine.devices.get(device.id)?.name ?? device.id,
       bypass: scored?.bypass ?? device.bypass,
       params: paramValues(device),
+      ...lfosOf(engine, id),
       ...(isEditorDevice(device) ? { hasOwnWindow: true } : {}),
+      ...notHere(device, scored),
+      ...(unknownPreset ? { presetNotInThisBuild: scored?.preset } : {}),
     }
   })
 }
@@ -117,7 +165,13 @@ async function describeChannel(host: AgentHost, { channel, sound, target }: Chan
     channel,
     ...(sound ? { sound: { soundId: sound.id, name: sound.name } } : {}),
     ...(channel === 'instrument'
-      ? { instrument: { deviceId: engine.instrumentId, params: paramValues(engine.synth.device) } }
+      ? {
+          instrument: {
+            deviceId: engine.instrumentId,
+            params: paramValues(engine.synth.device),
+            ...notHere(engine.synth.device, instrumentOf(engine.arbiter.score)),
+          },
+        }
       : {}),
     effects: describeEffects(engine, current),
     undoable: scoreOwner(engine, current) !== null,
@@ -157,7 +211,7 @@ function effectAt(target: EffectHost, index: number): Device {
 }
 
 function checkEffect(host: AgentHost, device: PatchDevice): void {
-  const problems = checkPatch({ effects: [device] }, describeDevice(host))
+  const problems = checkPatch({ effects: [device] }, describePickable(host))
   if (problems.length > 0) {
     fail(`${problems.map((problem) => `${problem.path.replace('effects[0].', '')} ${problem.message}`).join('; ')}. See get_device.`)
   }
@@ -222,7 +276,7 @@ function savedPresets(host: AgentHost, deviceId: string): Record<string, Readonl
 }
 
 function checkInstrument(host: AgentHost, device: PatchDevice): void {
-  const problems = checkPatch({ instrument: device, effects: [] }, describeDevice(host))
+  const problems = checkPatch({ instrument: device, effects: [] }, describePickable(host))
   if (problems.length > 0) {
     fail(`${problems.map((problem) => `${problem.path.replace('instrument.', '')} ${problem.message}`).join('; ')}. See get_device.`)
   }
@@ -245,13 +299,6 @@ function pinnedInScore(engine: LiveEngine, target: EffectHost): number {
   return target.host.inserts
     .slice(0, target.pinned)
     .filter((device) => engine.arbiter.deviceIdFor(device) !== undefined).length
-}
-
-function freshDeviceId(arbiter: Arbiter, deviceId: string): string {
-  const taken = new Set(allDevices(arbiter.score).map((location) => location.device.id))
-  let n = 1
-  while (taken.has(`${deviceId}-${n}`)) n += 1
-  return `${deviceId}-${n}`
 }
 
 const NO_PLUGIN_HOST =
@@ -305,7 +352,7 @@ export const deviceTools: AgentTool[] = [
     name: 'get_channel',
     title: 'Read a channel',
     description:
-      'What is on a channel of the device strip: its effects in order, each with its place (index), whether it is bypassed and every parameter value; for the instrument channel also the instrument and its settings. "undoable" says whether edits to this chain are on the undo history: every channel\'s are, the live input\'s too, as long as the arrangement holds the chain.',
+      'What is on a channel of the device strip: its effects in order, each with its place (index), whether it is bypassed and every parameter value; for the instrument channel also the instrument and its settings. An instrument or effect marked unavailable is not here (a plug-in this machine cannot load, or one this build does not have, saved by a newer build): note says what it does meanwhile, params are the settings the piece keeps for it, and it stays in the piece, so leave it unless asked. presetNotInThisBuild names a preset the effect lacks in this build: the effect is on its own defaults and the piece keeps the name. "undoable" says whether edits to this chain are on the undo history: every channel\'s are, the live input\'s too, as long as the arrangement holds the chain.',
     area: 'devices',
     input: object(CHANNEL_ARGUMENTS, ['channel']),
     readOnly: true,
@@ -357,6 +404,10 @@ export const deviceTools: AgentTool[] = [
       const choices = instrumentChoices(engine.engine.devices.list())
       const choice = choices.find((entry) => entry.id === args.deviceId)
       if (!choice) {
+        // One the piece holds that this build does not have is kept where it is, and cannot be picked.
+        if (isUnknownDevice(engine.engine.devices.get(args.deviceId))) {
+          fail(`"${args.deviceId}" is not in this build, so it cannot be picked. A piece that names it keeps it as it came. The instruments are: ${choices.map((entry) => entry.id).join(', ')}.`)
+        }
         fail(`"${args.deviceId}" is not an instrument. The instruments are: ${choices.map((entry) => entry.id).join(', ')}.`)
       }
       if (host.state().instrumentLoadingId !== null) fail('Another instrument is still loading. Try again in a moment.')
@@ -517,7 +568,7 @@ export const deviceTools: AgentTool[] = [
       const count = effectsOf(target).length
       const index = Math.min(args.index ?? count, count)
       const owner = scoreOwner(engine, target)
-      const written = owner !== null ? scoreDeviceFromPatch(freshDeviceId(engine.arbiter, effect.deviceId), effect) : null
+      const written = owner !== null ? scoreDeviceFromPatch(freshDeviceId(engine.arbiter.score, effect.deviceId), effect) : null
       if (owner !== null && written !== null) {
         // With no index it goes where the Add effect cell puts it.
         const last = args.index === undefined ? addedEffectIndex(engine.arbiter.score, owner) : undefined
@@ -605,6 +656,84 @@ export const deviceTools: AgentTool[] = [
         }
         if (args.bypass !== undefined) device.bypass = args.bypass
       }
+      return describeChannel(host, resolved)
+    },
+  },
+  {
+    name: 'set_knob_lfo',
+    title: 'Put an LFO on an effect\'s knob',
+    description:
+      `Puts an LFO on one knob of an effect, or changes the one it has: a right-click on the knob, Add LFO, and the small panel that opens (shape, rate, depth). The LFO swings the value around where the knob is set, by itself; the knob's own value in params does not change. shape is one of ${KNOB_LFO_SHAPES.join(', ')} (steps jumps to a random place each cycle, drift glides between them). rateHz is cycles a second on the clock, not on the tempo (${KNOB_LFO_RATE.min} to ${KNOB_LFO_RATE.max}; 0.25 is once in 4 seconds). depth is how far it swings each way, as a share of the knob's travel (0 to 1). A new one starts as ${describeKnobLfo(KNOB_LFO_DEFAULT).toLowerCase()}; give only what should change. One LFO a knob, any number of knobs; saved with the piece, in an export, one undo step. An effect that is a plug-in, or one of the plain filter, EQ, compressor and delay, cannot take one and the tool says so. Returns the chain, each effect with its lfos.`,
+    area: 'devices',
+    input: object(
+      {
+        ...CHANNEL_ARGUMENTS,
+        index: EFFECT_INDEX,
+        param: string("The knob, by its parameter's name (see get_channel)."),
+        shape: choice('The shape of the swing.', KNOB_LFO_SHAPES),
+        rateHz: number('Cycles a second.', { minimum: KNOB_LFO_RATE.min, maximum: KNOB_LFO_RATE.max }),
+        depth: number("How far it swings each way, as a share of the knob's travel.", { minimum: 0, maximum: 1 }),
+      },
+      ['channel', 'index', 'param'],
+    ),
+    needsAudio: true,
+    run: async (
+      args: {
+        channel: 'instrument' | 'sound' | 'input' | 'master'
+        soundId?: number
+        index: number
+        param: string
+        shape?: KnobLfoShape
+        rateHz?: number
+        depth?: number
+      },
+      host,
+    ) => {
+      const engine = needEngine(host)
+      const resolved = await resolveChannel(host, args)
+      const device = effectAt(resolved.target, args.index)
+      const id = engine.arbiter.deviceIdFor(device)
+      if (!ownKey(device.params, args.param)) {
+        fail(`"${device.id}" has no parameter "${args.param}"; it has ${Object.keys(device.params).join(', ')}.`)
+      }
+      const block = knobLfoBlock(device, id !== undefined, args.param)
+      if (block !== null || id === undefined) fail(block ?? 'This effect is not kept with the piece.')
+      const had = knobLfoOf(engine.arbiter.score, id, args.param) !== null
+      const op = setKnobLfoOp(engine.arbiter.score, id, args.param, {
+        ...(args.shape !== undefined ? { shape: args.shape } : {}),
+        ...(args.rateHz !== undefined ? { rateHz: args.rateHz } : {}),
+        ...(args.depth !== undefined ? { depth: args.depth } : {}),
+      })
+      if (op) applyScored(engine.arbiter, op, had ? 'Change LFO' : 'Add LFO')
+      return { ...(await describeChannel(host, resolved)), changed: op !== null }
+    },
+  },
+  {
+    name: 'remove_knob_lfo',
+    title: 'Take the LFO off an effect\'s knob',
+    description:
+      "Takes the LFO off one knob of an effect: a right-click on the knob, Remove LFO, or Remove LFO in its panel. The knob stays where it is set, and undo brings the LFO back. Returns the chain as it is now.",
+    area: 'devices',
+    input: object(
+      {
+        ...CHANNEL_ARGUMENTS,
+        index: EFFECT_INDEX,
+        param: string("The knob, by its parameter's name (see get_channel: an effect's lfos names the knobs that have one)."),
+      },
+      ['channel', 'index', 'param'],
+    ),
+    needsAudio: true,
+    run: async (
+      args: { channel: 'instrument' | 'sound' | 'input' | 'master'; soundId?: number; index: number; param: string },
+      host,
+    ) => {
+      const engine = needEngine(host)
+      const resolved = await resolveChannel(host, args)
+      const device = effectAt(resolved.target, args.index)
+      const id = engine.arbiter.deviceIdFor(device)
+      const op = id === undefined ? null : removeKnobLfoOp(engine.arbiter.score, id, args.param)
+      if (!op) fail(`There is no LFO on "${args.param}" of that effect. get_channel lists each effect's lfos.`)
+      applyScored(engine.arbiter, op, 'Remove LFO')
       return describeChannel(host, resolved)
     },
   },
@@ -705,7 +834,7 @@ export const deviceTools: AgentTool[] = [
       })
       checkEffect(host, effect)
       const id = engine.arbiter.deviceIdFor(old)
-      const written = id !== undefined ? scoreDeviceFromPatch(freshDeviceId(engine.arbiter, effect.deviceId), effect) : null
+      const written = id !== undefined ? scoreDeviceFromPatch(freshDeviceId(engine.arbiter.score, effect.deviceId), effect) : null
       if (id !== undefined && written !== null) {
         applyScored(
           engine.arbiter,

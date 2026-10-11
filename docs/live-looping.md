@@ -14,18 +14,21 @@ nothing armed at all. It uses the same recorder and the same clock; see
 
 ## What is on the screen
 
-**Device strip → Input.** The panel's left column, top to bottom:
+**Device strip → Input.** The block's groups, each under its name:
 
-| Row | What it does |
+| Group | What it does |
 |---|---|
-| Device | Which input the browser opens. Names appear once the microphone has been allowed; the choice is kept for the next visit. A device that is no longer there falls back to the default one. In the desktop app with Link on, the channels other Link programs send are listed after the hardware inputs (`Link: Main (Live)`): see "Link Audio in" in `docs/link.md`. |
-| Stereo / Mono / In 1 / In 2 | Stereo keeps inputs 1 and 2 left and right. Mono sums them into the middle. In 1 and In 2 take one input alone, in the middle: a mono microphone or a guitar on one socket of a stereo interface. A device with one channel is always in the middle. |
-| Meter, `Rec: with FX` / `Rec: dry` | The level the device sends, before effects, level and the monitor switch, so it reads with the monitor off. The toggle says whether takes carry the input's effect chain and level, or the input as it comes in. |
-| Layers `Keep` / `−1.5` / `−3` / `−6` | The tape loop: how many dB the earlier layers of a recording drop each time the loop lays down a new one. See below. |
-| Monitor | Hear the input through the mix. Recording works with it off. |
+| Input: the device | Which input the browser opens. Names appear once the microphone has been allowed; the choice is kept for the next visit. A device that is no longer there falls back to the default one. In the desktop app with Link on, the channels other Link programs send are listed after the hardware inputs (`Link: Main (Live)`): see "Link Audio in" in `docs/link.md`. |
+| Input: Stereo / Mono / In 1 / In 2 | Stereo keeps inputs 1 and 2 left and right. Mono sums them into the middle. In 1 and In 2 take one input alone, in the middle: a mono microphone or a guitar on one socket of a stereo interface. A device with one channel is always in the middle. |
+| Level coming in | The level the device sends, before effects, level and the monitor switch, so it reads with the monitor off: a meter with its scale, a mark that holds the highest level of the last two seconds, and that peak as a number. |
+| In the mix | Level and Pan of the channel, after its effects. |
+| A take keeps `With effects` / `Dry` | Whether takes carry the input's effect chain and level, or the input as it comes in. |
+| A new layer `Keep` / `−1.5` / `−3` / `−6` | The tape loop: how many dB the earlier layers of a recording drop each time the loop lays down a new one. See below. |
+| Monitor: Hear myself | Hear the input through the mix. Recording works with it off. |
 
-The right column keeps level, pan and the latency readout, with one new line,
-**Takes**: how far a take is moved earlier to sit where it was played.
+Along the block's foot is **Timing**: how far a take is moved earlier to sit
+where it was played, in words, the figures behind it, and Measure. The info
+view of the line gives every figure.
 
 **Transport.** The red dot, or **F9** (Ableton Live's Record key). Record opens the input if it is off, starts the
 loop if it is not running, and records from where the playhead is. Press again

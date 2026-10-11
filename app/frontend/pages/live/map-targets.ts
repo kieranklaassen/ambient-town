@@ -239,7 +239,28 @@ export function uiAction(id: string, root: ParentNode = document): (() => void) 
     (candidate) => candidate.dataset.testid === testId,
   )
   if (!element || (element as HTMLButtonElement).disabled) return undefined
-  return () => element.click()
+  // One of two choices that is the picked one already: the press goes to the other, so a pad flips between them.
+  const other = element.getAttribute('aria-pressed') === 'true' ? otherOfTwo(element) : null
+  return () => (other ?? element).click()
+}
+
+/** The other option where `option` is one of exactly two in a choice, and can be pressed. */
+function otherOfTwo(option: HTMLElement): HTMLElement | null {
+  const options = [...(option.closest('.lm-choice')?.querySelectorAll<HTMLButtonElement>('.lm-choice__option') ?? [])]
+  if (options.length !== 2) return null
+  const other = options.find((one) => one !== option)
+  return other && !other.disabled ? other : null
+}
+
+/** The way of recording a `ui:` action names, whose row is in the list behind the way that shows. */
+export function uiRecordMode(id: string): string | null {
+  return /^ui:record-mode-([a-z]+)$/.exec(id)?.[1] ?? null
+}
+
+/** The place and the chord a `ui:` action of the row of swaps names: the row shows for one place at a time. */
+export function uiChordSwap(id: string): { slot: number; degree: number } | null {
+  const match = /^ui:chord-cell-(\d+)-(\d+)$/.exec(id)
+  return match ? { slot: Number(match[1]), degree: Number(match[2]) } : null
 }
 
 // Marker actions ---------------------------------------------------------------

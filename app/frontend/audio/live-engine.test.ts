@@ -67,6 +67,7 @@ import { mergeOps, splitOps } from '@/pages/live/channel-merge'
 import {
   DEFAULT_MASTER_GAIN,
   INPUT_TRACK,
+  KEPT_META,
   MASTER_LIMITER,
   SYNTH_TRACK,
   brushLaneId,
@@ -104,6 +105,7 @@ import {
   MASTER_PINNED_INSERTS,
   PERFORM_SPACE_REST,
   PERFORM_SPACE_WET,
+  PREVIEW_LEVEL_GLIDE_SEC,
   PREVIEW_STOP_FADE_SEC,
   REJOIN_SETTLE_MS,
   SCHEDULE_LOOKAHEAD_SEC,
@@ -278,6 +280,21 @@ describe('LiveEngine graph', () => {
     expect(live.engine.scheduler.tickMs).toBe(40)
   })
 
+  it('sounds into a node of another page\u2019s mix in place of the destination, once it is led there', async () => {
+    const { ctx, live } = await build()
+    const master = ctx.gains[0]
+    const meter = ctx.analysers[0]
+    const mix = ctx.createGain()
+
+    live.soundInto(mix as unknown as AudioNode)
+    expect(meter.isConnectedTo(mix)).toBe(true)
+    expect(meter.isConnectedTo(ctx.destination)).toBe(false)
+    // Everything the engine sounds passes the meter: none of it reaches the destination by another way.
+    expect(master.reaches(mix)).toBe(true)
+    expect(master.reaches(ctx.destination)).toBe(false)
+    expect((live.clips.strip.output as unknown as MockAudioNode).reaches(ctx.destination)).toBe(false)
+  })
+
   it('routes reverb params to the plate, master gain to the fader, notes to the synth', async () => {
     const { ctx, live } = await build()
     const [, plateNode, synthNode] = ctx.workletNodes
@@ -340,6 +357,55 @@ describe('LiveEngine graph', () => {
     live.playSample(7)
     expect(synthNode.port.posted.count).toBe(4)
     expect(keysNode.port.posted.count).toBe(0)
+  })
+
+  it('plays a row of the browser at the preview level from its first frame, and the brush while painting as it is', async () => {
+    const { ctx, live } = await build()
+    const [auditionNode] = ctx.workletNodes
+    const last = () => auditionNode.port.posted.calls.at(-1)?.[0]
+    await live.loadSample(7, new ArrayBuffer(2))
+    const gains = ctx.gains.length
+    expect(live.previewLevel).toBe(1)
+    // Nothing is sounding: the voice is told nothing.
+    live.setPreviewLevel(0.25)
+    expect(auditionNode.port.posted.count).toBe(0)
+
+    // The level goes with the word to play, so no frame of the sound is at another.
+    live.playSample(7, { atPreviewVolume: true })
+    expect(last()).toEqual({ type: 'play-sample', level: 0.25 })
+    // What is sounding follows the level.
+    live.setPreviewLevel(0.5)
+    expect(last()).toEqual({ type: 'sample-level', level: 0.5 })
+    live.stopSample()
+    live.setPreviewLevel(0.1)
+    expect(last()).toEqual({ type: 'stop-sample' })
+
+    // The brush heard while a stroke is painted is as loud as the stroke, wherever the level stands.
+    live.playSample(7)
+    expect(last()).toEqual({ type: 'play-sample' })
+    live.setPreviewLevel(0.3)
+    expect(last()).toEqual({ type: 'play-sample' })
+
+    // A preview that played out is followed no longer.
+    vi.useFakeTimers()
+    live.playSample(7, { atPreviewVolume: true })
+    expect(last()).toEqual({ type: 'play-sample', level: 0.3 })
+    vi.advanceTimersByTime(2000)
+    live.setPreviewLevel(0.6)
+    expect(last()).toEqual({ type: 'play-sample', level: 0.3 })
+    vi.useRealTimers()
+
+    // At the foot of the fader a row starts at nothing; where the fader rests it is told no level at all.
+    live.setPreviewLevel(0)
+    live.playSample(7, { atPreviewVolume: true })
+    expect(last()).toEqual({ type: 'play-sample', level: 0 })
+    live.setPreviewLevel(1)
+    live.playSample(7, { atPreviewVolume: true })
+    expect(last()).toEqual({ type: 'play-sample' })
+    // The voice still goes straight into the master: no node stands between them to be set late.
+    expect(ctx.gains.length).toBe(gains)
+    expect(auditionNode.isConnectedTo(asNode(live.engine.master.input))).toBe(true)
+    await live.close()
   })
 
   it('outputLevel reads the master meter and close disposes the engine', async () => {
@@ -1261,31 +1327,44 @@ describe('LiveEngine follows the arrangement', () => {
     expect(live.clips.members).toEqual([brush?.track.strip])
   })
 
-  it('drops an effect this build no longer has and plays the rest', async () => {
+  it('keeps an effect this build does not have in its chain as a stand-in, and a setting it lacks beside its device', async () => {
     const saved = new ScoreDocument(createArrangementScore())
     for (const op of soundOps(saved.score, { sampleId: 7, name: 'Rain' })) saved.apply(op)
     saved.apply({ type: 'clip.add', track: 'brush-7', clip: clip('a', 7, 4) })
     saved.apply({
       type: 'device.add',
       owner: 'brush-7',
-      device: { id: 'gone-1', deviceId: 'a-device-that-left', params: { amount: 1 }, bypass: false },
+      device: { id: 'later-1', deviceId: 'a-device-of-a-later-build', params: { amount: 1 }, bypass: false },
     })
     saved.apply({
       type: 'device.add',
       owner: 'master',
-      device: { id: 'trim-1', deviceId: 'utility', params: { gainDb: -3, vanished: 2 }, bypass: false },
+      device: { id: 'trim-1', deviceId: 'utility', params: { gainDb: -3, later: 2 }, bypass: false },
     })
 
     const { live } = await build(undefined, saved)
     expect(live.unplayable).toBeNull()
     const track = findTrack(live.document.score, 'brush-7')!
-    expect(track.strip.inserts.map((device) => device.deviceId)).toEqual(['utility'])
+    expect(track.strip.inserts.map((device) => [device.deviceId, device.params])).toEqual([
+      ['utility', {}],
+      ['a-device-of-a-later-build', { amount: 1 }],
+    ])
+    // On the graph it is a wire that holds its settings: the sound of the track passes through it.
+    const [, standIn] = live.brushTrack(7)?.track.strip.inserts ?? []
+    expect(standIn?.id).toBe('a-device-of-a-later-build')
+    expect(standIn?.getParam('amount')).toBe(1)
+    expect(standIn?.output).toBe(standIn?.input)
+    expect(live.engine.devices.describe('a-device-of-a-later-build')).toMatchObject({ unavailable: true })
+    // The setting the utility of this build has no parameter for is off the device, and kept with the piece.
     expect(live.document.score.master.inserts.map((device) => [device.id, device.params])).toEqual([
       ['ambient-limiter-1', { ceiling: -0.3, gain: 0, release: 1.5, ride: 1, autoGain: 12 }],
       ['trim-1', { gainDb: -3 }],
     ])
+    expect(live.document.score.meta?.[KEPT_META]).toEqual({
+      params: { 'trim-1': { deviceId: 'utility', params: { later: 2 } } },
+    })
     expect(live.brushTrack(7)?.track.clips.all()).toHaveLength(1)
-    // The repair is not something to undo.
+    // None of it is something to undo.
     expect(live.document.canUndo).toBe(saved.canUndo)
   })
 
@@ -1367,7 +1446,8 @@ describe('LiveEngine follows the arrangement', () => {
 
     const playable = live.playable(old)!
     expect(playable.tracks.map((track) => track.id)).toEqual([SYNTH_TRACK, INPUT_TRACK])
-    expect(playable.master.inserts.map((device) => device.id)).toEqual(['ambient-limiter-1'])
+    // The device this build lacks stays where it was saved: it is stood in for, not taken out.
+    expect(playable.master.inserts.map((device) => device.id)).toEqual(['ambient-limiter-1', 'gone-1'])
     // What was handed in is left as it was.
     expect(old.tracks).toEqual([])
 
@@ -1398,7 +1478,8 @@ describe('LiveEngine follows the arrangement', () => {
     written.apply({
       type: 'device.add',
       owner: 'master',
-      device: { id: 'gone-1', deviceId: 'a-device-that-left', params: { amount: 1 }, bypass: false },
+      // An id of its own: the registry is the one every engine of this file shares, and a device stood in for once stays stood in for.
+      device: { id: 'gone-1', deviceId: 'a-device-that-left-meanwhile', params: { amount: 1 }, bypass: false },
     })
     const old = parseScore(written.serialize())
     old.tracks = []
@@ -1406,9 +1487,9 @@ describe('LiveEngine follows the arrangement', () => {
     const { live, said } = await buildAsAnotherPieceArrives(new ScoreDocument(createArrangementScore()), old)
     expect(live.unplayable).toBeNull()
     expect(live.document.score.tracks.map((track) => track.id)).toEqual([SYNTH_TRACK, INPUT_TRACK])
-    expect(live.document.score.master.inserts.map((device) => device.id)).toEqual(['ambient-limiter-1'])
-    // And it is on the graph: the master has its limiter after the three the engine pins there.
-    expect(live.engine.master.inserts).toHaveLength(MASTER_PINNED_INSERTS + 1)
+    expect(live.document.score.master.inserts.map((device) => device.id)).toEqual(['ambient-limiter-1', 'gone-1'])
+    // And it is on the graph: the master has its limiter and the stand-in after the three the engine pins there.
+    expect(live.engine.master.inserts).toHaveLength(MASTER_PINNED_INSERTS + 2)
     // As it came it could not be made, which was said once, before it was brought up.
     expect(said).toBe(1)
     await live.close()
@@ -1507,17 +1588,32 @@ describe('LiveEngine follows the arrangement', () => {
     await live.close()
   })
 
-  it('puts the sine core under the keys when the saved instrument is one this build lacks', async () => {
+  it('keeps an instrument this build lacks under the keys, silent, with its settings and its preset\'s name', async () => {
     const saved = new ScoreDocument(createArrangementScore())
     saved.apply({
       type: 'device.replace',
       id: instrumentOf(saved.score)!.id,
-      device: { id: 'left-1', deviceId: 'an-instrument-that-left', params: { tone: 1 }, bypass: false },
+      device: { id: 'later-1', deviceId: 'an-instrument-of-a-later-build', preset: 'Its own', params: { tone: 1 }, bypass: false },
     })
+    const before = saved.serialize()
+
     const { live } = await build(undefined, saved)
     expect(live.unplayable).toBeNull()
-    expect(live.instrumentId).toBe(BUILT_IN_INSTRUMENT)
-    expect(instrumentOf(live.document.score)).toMatchObject({ deviceId: BUILT_IN_INSTRUMENT, params: {} })
+    // The piece is as it was saved, and the instrument it names is under the keys as a stand-in.
+    expect(live.document.serialize()).toBe(before)
+    expect(live.instrumentId).toBe('an-instrument-of-a-later-build')
+    const standIn = live.synth.device
+    expect(standIn.id).toBe('an-instrument-of-a-later-build')
+    expect(standIn.getParam('tone')).toBe(1)
+    expect((standIn as { notice?: string }).notice).toBe(
+      'Not in this build. It plays nothing and its settings are kept.',
+    )
+    expect(() => {
+      live.noteOn(60, 261.6)
+      live.noteOff(60)
+    }).not.toThrow()
+    // It cannot be had twice either: a call is answered by a voice that sounds, not by a second stand-in.
+    expect((await live.callVoice()).id).not.toBe('an-instrument-of-a-later-build')
     await live.close()
   })
 
@@ -3867,6 +3963,65 @@ describe('LiveEngine previews and rendered samples', () => {
     // Nothing to play is nothing played.
     live.playPreview({ sampleRate: 48000, channels: [] })
     expect(ctx.sources).toHaveLength(2)
+    await live.close()
+  })
+
+  it('plays a preview at the preview level, has it follow the level, and fades it from where it is', async () => {
+    const { ctx, live } = await build()
+    live.setPreviewLevel(0.25)
+    expect(live.previewLevel).toBe(0.25)
+    live.playPreview(rendered(), undefined, { atPreviewVolume: true })
+    // The gain is the preview's own, made at the level: nothing of it sounds at another.
+    const gain = ctx.gains.at(-1)!
+    expect(gain.gain.value).toBe(0.25)
+    expect(ctx.sources[0].reaches(asNode(live.engine.master.input))).toBe(true)
+
+    ctx.currentTime = 2
+    live.setPreviewLevel(0.5)
+    expect(gain.gain.lastEvent('setTargetAtTime')?.args).toEqual([0.5, 2, PREVIEW_LEVEL_GLIDE_SEC])
+
+    // Stopped long after the level moved, it fades from the level it came to: the engine reckons where the
+    // glide is and never reads it back from the node, whose `value` may still be the one it was made at.
+    ctx.currentTime = 3
+    live.stopPreview()
+    expect(gain.gain.value).toBe(0.25)
+    expect(gain.gain.lastEvent('setValueAtTime')?.args[0]).toBeCloseTo(0.5, 9)
+    expect(gain.gain.lastEvent('setValueAtTime')?.args[1]).toBe(3)
+    expect(gain.gain.lastEvent('linearRampToValueAtTime')?.args).toEqual([0, 3 + PREVIEW_STOP_FADE_SEC])
+    // With nothing sounding the level is only kept, for the next preview.
+    live.setPreviewLevel(2)
+    expect(gain.gain.lastEvent('setTargetAtTime')?.args[0]).toBe(0.5)
+    live.playPreview(rendered(), undefined, { atPreviewVolume: true })
+    expect(ctx.gains.at(-1)!.gain.value).toBe(2)
+
+    // Stopped part way through a glide, and through a second one begun before the first was over, it fades
+    // from where the glide had got to.
+    const gliding = ctx.gains.at(-1)!
+    ctx.currentTime = 5
+    live.setPreviewLevel(1)
+    ctx.currentTime = 5 + PREVIEW_LEVEL_GLIDE_SEC
+    const partWay = 1 + (2 - 1) * Math.exp(-1)
+    live.setPreviewLevel(0)
+    ctx.currentTime = 5 + 2 * PREVIEW_LEVEL_GLIDE_SEC
+    live.stopPreview()
+    expect(gliding.gain.lastEvent('setValueAtTime')?.args[0]).toBeCloseTo(partWay * Math.exp(-1), 9)
+    live.setPreviewLevel(2)
+
+    // What a tool plays to be judged by its level is heard as it is, and stays so while the level moves.
+    live.playPreview(rendered())
+    const plain = ctx.gains.at(-1)!
+    expect(plain.gain.value).toBe(1)
+    live.setPreviewLevel(0.1)
+    expect(plain.gain.lastEvent('setTargetAtTime')).toBeUndefined()
+    ctx.currentTime = 6
+    live.stopPreview()
+    expect(plain.gain.lastEvent('setValueAtTime')?.args).toEqual([1, 6])
+
+    // Under nothing is nothing, and what is no number is the preview as it was made.
+    live.setPreviewLevel(-3)
+    expect(live.previewLevel).toBe(0)
+    live.setPreviewLevel(Number.NaN)
+    expect(live.previewLevel).toBe(1)
     await live.close()
   })
 

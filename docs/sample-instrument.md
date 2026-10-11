@@ -35,8 +35,8 @@ recording are one picker, and Instrument is in its list.
   `Instrument`, with a number if that is taken.
 - Beside the name, **the memory** the notes take of the Zone Sampler's
   61 MB (`1.0 of 61.0 MB`). When it is full no more notes are taken.
-- **Stop** makes the instrument: it goes into **Your instruments** at the
-  head of the browser's Presets (`docs/made-instruments.md`) and under the
+- **Stop** makes the instrument: it goes to the head of the browser's
+  Presets, under **Made** (`docs/made-instruments.md`), and under the
   keys, in one undo step for the keys' instrument. Its sounds are one take
   under Takes, named as the instrument is. With nothing caught, nothing is
   made, and a note says so.
@@ -64,8 +64,8 @@ recording are one picker, and Instrument is in its list.
 What it cannot do: chords, or two notes sounding at once, have no single
 pitch and are let go; a slow swell that rises more than 6 dB late in the
 note can be taken for two notes. It listens to the live input as takes
-are recorded from it: with the input's effects where the Input tab says
-**Rec: with FX**, without them otherwise.
+are recorded from it: with the input's effects where the Input tab's
+**A take keeps** is on **With effects**, without them otherwise.
 
 While **Next key** rings, the input is passed over for 1.4 s, so the ring
 coming back through the microphone is not taken for a note.
@@ -74,7 +74,7 @@ coming back through the microphone is not taken for a note.
 
 The same, and the input can be any channel of an audio interface, which is
 how an instrument is best recorded. Plug-ins on the input are in what is
-caught only where the Input tab says **Rec: with FX**.
+caught only where the Input tab's **A take keeps** is on **With effects**.
 
 ## For agents
 

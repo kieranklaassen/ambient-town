@@ -27,6 +27,8 @@ import {
   readMapLabels,
   shortSourceLabel,
   uiAction,
+  uiChordSwap,
+  uiRecordMode,
 } from '@/pages/live/map-targets'
 import { useMapping } from '@/pages/live/use-mapping'
 import { undescribedControls } from './info-coverage'
@@ -164,6 +166,35 @@ describe('what can be mapped', () => {
     expect(uiAction('marker.set')).toBeUndefined()
     unmount()
     expect(uiAction('ui:transport-loop')).toBeUndefined()
+  })
+
+  it('flips between the two of a choice of two: a press given to the picked one goes to the other', () => {
+    const onPick = vi.fn()
+    render(
+      <>
+        <div className="lm-choice">
+          <button type="button" className="lm-choice__option" aria-pressed="true" data-testid="take-wet" onClick={() => onPick('wet')} />
+          <button type="button" className="lm-choice__option" aria-pressed="false" data-testid="take-dry" onClick={() => onPick('dry')} />
+        </div>
+        <div className="lm-choice">
+          <button type="button" className="lm-choice__option" aria-pressed="true" data-testid="one" onClick={() => onPick('one')} />
+          <button type="button" className="lm-choice__option" aria-pressed="false" data-testid="two" onClick={() => onPick('two')} />
+          <button type="button" className="lm-choice__option" aria-pressed="false" data-testid="three" onClick={() => onPick('three')} />
+        </div>
+      </>,
+    )
+    uiAction('ui:take-wet')?.()
+    uiAction('ui:take-dry')?.()
+    // Of three there is no other one: the press stays where it was given.
+    uiAction('ui:one')?.()
+    expect(onPick.mock.calls.map(([value]) => value)).toEqual(['dry', 'dry', 'one'])
+  })
+
+  it('reads the way of recording and the chord swap a stored action names', () => {
+    expect(uiRecordMode('ui:record-mode-tape')).toBe('tape')
+    expect(uiRecordMode('ui:record-back')).toBeNull()
+    expect(uiChordSwap('ui:chord-cell-2-5')).toEqual({ slot: 2, degree: 5 })
+    expect(uiChordSwap('ui:chord-2')).toBeNull()
   })
 
   it('names the markers by number, and whatever else by what it is', () => {

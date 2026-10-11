@@ -161,6 +161,17 @@ function historyOf(host: AgentHost) {
   return { strokes: strokes.length, canUndo, canRedo }
 }
 
+/**
+ * What an undo or a redo says when it changed the tempo: the tempo and the
+ * loop there are now, once the loops that keep time have been rendered at it
+ * again, as set_tempo waits for them.
+ */
+async function retimedOf(host: AgentHost) {
+  await host.tempoFollowed()
+  await host.settle()
+  return { bpm: host.arrangement.bpm, loopLengthSec: round(LOOP_LENGTH_SEC, 4), beatSec: round(BEAT_SEC, 4) }
+}
+
 export const transportTools: AgentTool[] = [
   {
     name: 'set_transport',
@@ -334,11 +345,14 @@ export const transportTools: AgentTool[] = [
   {
     name: 'set_tempo',
     title: 'Set the tempo',
-    description: `The field's tempo, ${MIN_BPM} to ${MAX_BPM} beats a minute (120 until it is changed). The field keeps its bars of four beats at any tempo (sixteen, unless set_length changed it), so the loop gets longer or shorter in seconds (loopLengthSec) and so does the beat that strokes and the chords snap to. Every stroke stays on its bar and beat: its start moves to where that beat now is, and its sound plays at the speed and pitch it always had, so a stroke near the end can ring past it. While it plays, the playhead stays on its beat and what sounds goes on sounding. Saved with the arrangement, and not an undo step. In an Ableton Link session (set_link) the tempo is the session's: setting it here changes it for every program in the session.`,
+    description: `The field's tempo, ${MIN_BPM} to ${MAX_BPM} beats a minute (120 until it is changed). The field keeps its bars of four beats at any tempo (sixteen, unless set_length changed it), so the loop gets longer or shorter in seconds (loopLengthSec) and so does the beat that strokes and the chords snap to. Every stroke stays on its bar and beat: its start moves to where that beat now is, and its sound plays at the speed and pitch it always had, so a stroke near the end can ring past it. A sound that keeps time is the exception (a drum loop, a glitch loop, a pulse, a bass line: keepsTime in list_sounds): it is rendered again at the new tempo, hit for hit on the beats it was written on with no audio stretched, and a stroke of it stays as many beats long; this waits until those renders are in. While it plays, the playhead stays on its beat and what sounds goes on sounding. Saved with the arrangement, and an undo step: undo puts the tempo, the loop and every stroke back where they were. In an Ableton Link session (set_link) the tempo is the session's: setting it here, or taking that back, changes it for every program in the session, and a tempo another program sets is no undo step here.`,
     area: 'transport',
     input: object({ bpm: number('Beats a minute.', { minimum: MIN_BPM, maximum: MAX_BPM }) }, ['bpm']),
     run: async (args: { bpm: number }, host) => {
       host.setTempo(args.bpm)
+      await host.settle()
+      // The loops that keep time are rendered again at it: what is exported or heard next is the piece at this tempo.
+      await host.tempoFollowed()
       await host.settle()
       return { ...transportOf(host), strokes: host.arrangement.strokes.length }
     },
@@ -372,10 +386,11 @@ export const transportTools: AgentTool[] = [
     name: 'undo',
     title: 'Undo',
     description:
-      'Takes back the last edit to the arrangement: strokes, their fades, levels and chance, the seed, the length, the loop switch, markers, the key and the chords, depth, age and the vibe, when the piece comes round (realign), every mixer strip (a painted sound\'s, the keys\', the mic\'s, all painted sound together and the master), the master reverb, the instrument with its settings, and effects on any channel, the live input\'s among them. A fader or knob turned is one step for the whole turn. Yours and the person\'s edits are on the same history. Not undoable: the tempo, the scale lock, latch and computer-keys switches, key and MIDI mappings, which input device is picked, the view, and what was made or deleted in the library, the takes or the saved sessions.',
+      'Takes back the last edit to the arrangement: strokes, their fades, levels and chance, the seed, the length, the loop switch, markers, the key and the chords, depth, age and the vibe, when the piece comes round (realign), every mixer strip (a painted sound\'s, the keys\', the mic\'s, all painted sound together and the master), the master reverb, the instrument with its settings, and effects on any channel, the live input\'s among them. A fader or knob turned is one step for the whole turn. A tempo set with set_tempo or in Find is a step too: taking it back puts every stroke where its beat was at the tempo before, and waits for the sounds that keep time to be rendered at it again (bpm in what comes back says a step did that). Yours and the person\'s edits are on the same history. Not undoable: a tempo that came from an Ableton Link session, the scale lock, latch and computer-keys switches, key and MIDI mappings, which input device is picked, the view, and what was made or deleted in the library, the takes or the saved sessions.',
     area: 'transport',
     input: object({ steps: integer('How many edits to take back (default 1).', { minimum: 1, maximum: 50 }) }),
     run: async (args: { steps?: number }, host) => {
+      const tempo = host.arrangement.bpm
       let undone = 0
       for (let step = 0; step < (args.steps ?? 1); step += 1) {
         if (!host.arrangement.undo()) break
@@ -383,16 +398,18 @@ export const transportTools: AgentTool[] = [
       }
       if (undone === 0) fail('There is nothing to undo.')
       await host.settle()
-      return { undone, ...historyOf(host) }
+      const retimed = host.arrangement.bpm === tempo ? {} : await retimedOf(host)
+      return { undone, ...historyOf(host), ...retimed }
     },
   },
   {
     name: 'redo',
     title: 'Redo',
-    description: 'Brings back the edit undo last took away.',
+    description: 'Brings back the edit undo last took away. A tempo brought back is the piece\'s again, as with set_tempo (bpm in what comes back).',
     area: 'transport',
     input: object({ steps: integer('How many edits to bring back (default 1).', { minimum: 1, maximum: 50 }) }),
     run: async (args: { steps?: number }, host) => {
+      const tempo = host.arrangement.bpm
       let redone = 0
       for (let step = 0; step < (args.steps ?? 1); step += 1) {
         if (!host.arrangement.redo()) break
@@ -400,7 +417,8 @@ export const transportTools: AgentTool[] = [
       }
       if (redone === 0) fail('There is nothing to redo.')
       await host.settle()
-      return { redone, ...historyOf(host) }
+      const retimed = host.arrangement.bpm === tempo ? {} : await retimedOf(host)
+      return { redone, ...historyOf(host), ...retimed }
     },
   },
 ]

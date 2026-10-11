@@ -1,6 +1,7 @@
 @import 'tailwindcss';
 @import '@kieranklaassen/swiss-grid/css';
 @import '@kieranklaassen/live-mix/react/styles.css';
+@import './kit.css';
 @import '@fontsource-variable/jost';
 @import '@fontsource-variable/jetbrains-mono';
 
@@ -272,15 +273,19 @@
   }
 }
 
-.al-strip__pan .lm-fader--horizontal .lm-fader__track {
+/* A level along a row: a strip's in the side of the mix, and the preview volume at the foot of the browser. */
+.al-strip__pan .lm-fader--horizontal .lm-fader__track,
+.al-preview-volume .lm-fader--horizontal .lm-fader__track {
   height: 8px;
 }
 
-.al-strip__pan .lm-fader__fill {
+.al-strip__pan .lm-fader__fill,
+.al-preview-volume .lm-fader__fill {
   display: none;
 }
 
-.al-strip__pan .lm-fader--horizontal .lm-fader__thumb {
+.al-strip__pan .lm-fader--horizontal .lm-fader__thumb,
+.al-preview-volume .lm-fader--horizontal .lm-fader__thumb {
   top: -1px;
   bottom: -1px;
   width: 2px;
@@ -288,7 +293,8 @@
   transform: translateX(-1px);
 }
 
-.al-strip__pan .lm-fader--horizontal .lm-fader__tick {
+.al-strip__pan .lm-fader--horizontal .lm-fader__tick,
+.al-preview-volume .lm-fader--horizontal .lm-fader__tick {
   top: 0;
   bottom: 0;
   height: auto;
@@ -351,7 +357,8 @@
 */
 @media (pointer: coarse) {
   .al-strip .lm-fader--vertical .lm-fader__track::after,
-  .al-strip__pan .lm-fader--horizontal .lm-fader__track::after {
+  .al-strip__pan .lm-fader--horizontal .lm-fader__track::after,
+  .al-preview-volume .lm-fader--horizontal .lm-fader__track::after {
     position: absolute;
     content: '';
   }
@@ -360,7 +367,8 @@
     inset: 0 -8px;
   }
 
-  .al-strip__pan .lm-fader--horizontal .lm-fader__track::after {
+  .al-strip__pan .lm-fader--horizontal .lm-fader__track::after,
+  .al-preview-volume .lm-fader--horizontal .lm-fader__track::after {
     inset: -6px 0;
   }
 }
@@ -421,7 +429,7 @@
   }
 
   /* On a control that is lit the accent's ring would be lost in the fill, as it is in Record's red while a take runs: there it is the ink the control's words have. So it is on a soloed cell, gold in every theme, and on a key of the keyboard, which is light or dark whatever the theme's accent is. A picker's action is filled with the accent whenever it can be pressed. */
-  .workstation-shell :is(.al-cell--on, .al-cell--solo, .al-key, .al-record--on, .al-chord--on, .al-pick-chip--on, .al-pick__action, .al-add[data-open] .al-add__cell, .al-strip--selected > .al-strip__name):focus-visible {
+  .workstation-shell :is(.al-cell--on, .al-cell--solo, .al-key, .al-record--on, .al-pick-chip--on, .al-pick__action, .al-add[data-open] .al-add__cell, .al-strip--selected > .al-strip__name):focus-visible {
     outline-color: currentColor;
   }
 
@@ -983,108 +991,6 @@
     color: var(--lm-text);
   }
 
-  /*
-    The chord control's body: the action bar across the top, the grid under
-    it and the six settings at the grid's right. A strip of seven rows has
-    five under the bar, so there the settings take the bar's row as well and
-    the bar ends at the grid's edge; from eight rows up the bar runs the
-    whole width.
-  */
-  .al-chords {
-    block-size: 100%;
-    container-type: size;
-    display: grid;
-    grid-template:
-      'bar settings' 20px
-      'grid settings' minmax(0, 1fr)
-      / auto minmax(0, 1fr);
-  }
-
-  .al-chords__bar {
-    grid-area: bar;
-    border-inline-end: 1px solid var(--lm-border);
-  }
-
-  .al-chords__grid {
-    grid-area: grid;
-  }
-
-  .al-chords__settings {
-    grid-area: settings;
-  }
-
-  @container (min-height: 130px) {
-    .al-chords__bar {
-      grid-column-end: settings;
-      border-inline-end: 0;
-    }
-
-    .al-chords__settings {
-      grid-row-start: grid;
-    }
-  }
-
-  /*
-    The chord control's grid: the key's seven chords across, each with its
-    numeral, the loop's four places down. A cell is lit where a place plays
-    that chord; an empty cell carries up to three pips, one for each note that
-    chord shares with the one before it.
-  */
-  .al-chord-head {
-    display: inline-flex;
-    align-items: baseline;
-    justify-content: center;
-    gap: 3px;
-    overflow: hidden;
-    padding-block-start: 4px;
-    color: var(--lm-text);
-    font-size: 10px;
-    line-height: 1;
-    white-space: nowrap;
-  }
-
-  .al-chord-head__numeral {
-    color: var(--lm-dim);
-    font-size: 8px;
-  }
-
-  /* A place of the loop: its number, its chord and the chord's notes. */
-  .al-chord-place {
-    position: relative;
-    justify-content: flex-start;
-    gap: 6px;
-    overflow: hidden;
-    padding: 0 6px;
-  }
-
-  .al-chord-place--on,
-  .al-chord-place--on:hover:not(:disabled) {
-    background: var(--lm-accent-soft);
-  }
-
-  /* How far the chord that sounds is through its length. */
-  .al-chord-fill {
-    position: absolute;
-    inset-block-end: 0;
-    inset-inline: 0;
-    block-size: 2px;
-    background: var(--lm-accent);
-    transform: scaleX(0);
-    transform-origin: 0 50%;
-    pointer-events: none;
-  }
-
-  .al-chord {
-    padding: 0;
-    font-size: 10px;
-  }
-
-  .al-chord--on,
-  .al-chord--on:hover:not(:disabled) {
-    background: var(--lm-accent);
-    color: var(--lm-bg);
-  }
-
   .al-pips {
     display: flex;
     gap: 2px;
@@ -1119,30 +1025,6 @@
   .al-record--refused {
     outline: 1px solid var(--lm-danger);
     outline-offset: -2px;
-  }
-
-  /* The live input's level: a sunken track one cell high, filled from the left. */
-  .al-input-meter {
-    position: relative;
-    flex: 1 1 0;
-    min-inline-size: 0;
-    block-size: 100%;
-    background: var(--lm-sunken);
-    overflow: hidden;
-  }
-
-  .al-input-meter__fill {
-    position: absolute;
-    inset-block: 6px;
-    inset-inline-start: 0;
-    inline-size: 100%;
-    background: var(--lm-accent);
-    transform-origin: left center;
-    transform: scaleX(0);
-  }
-
-  .al-input-meter__fill[data-hot='true'] {
-    background: var(--lm-danger);
   }
 
   /* A take while it is being recorded: drawn as a stroke, not yet one to take hold of. */
@@ -1970,18 +1852,6 @@
     border: 1px solid var(--lm-border);
   }
 
-  /* A field that is the value of a labelled row: on the row's own ground, set to its right edge. */
-  .al-field--value {
-    background: transparent;
-    text-align: end;
-    text-align-last: end;
-    cursor: pointer;
-  }
-
-  .al-field--value:hover {
-    background: var(--lm-raised);
-  }
-
   /*
     A field of several lines: each line of its text takes a row of the grid,
     and what does not fit scrolls inside it, with a thin bar in the scheme's
@@ -2036,6 +1906,98 @@
     touch-action: none;
     user-select: none;
     -webkit-user-select: none;
+  }
+}
+
+/*
+  Edit sounds, the window over the page. Its foot wraps where the window is
+  not wide enough for it in one row, so every figure and every cell is in
+  the window and none is past its edge. In a narrow window (a phone has 366px
+  across for it at most) the title has a row of its own over the zooms and
+  Close, the sounds lie over the wave, three at a time, not beside it, so the
+  wave has the whole width, and what plays is said in a row of its own. Each
+  row is the 20px a row is with its line, as the one row was; the line between
+  two rows of the foot is drawn on the foot, in a gap of its own, and not on
+  its cells, so a lit cell does not break it.
+*/
+@layer components {
+  .al-sounds {
+    container-type: inline-size;
+  }
+
+  .al-sounds__head {
+    block-size: 20px;
+  }
+
+  .al-sounds__title {
+    flex: 1 1 0%;
+  }
+
+  .al-sounds__body {
+    block-size: 180px;
+  }
+
+  .al-sounds__list {
+    inline-size: 150px;
+    border-inline-end: 1px solid var(--color-al-border);
+  }
+
+  .al-sounds__foot {
+    flex-wrap: wrap;
+    row-gap: 1px;
+    background-image: repeating-linear-gradient(to bottom, transparent 0 19px, var(--color-al-border) 19px 20px);
+  }
+
+  .al-sounds__foot > * {
+    block-size: 19px;
+  }
+
+  .al-sounds__readout {
+    flex: 1 1 0%;
+  }
+
+  @container (max-width: 519px) {
+    .al-sounds__head {
+      flex-wrap: wrap;
+      block-size: auto;
+    }
+
+    .al-sounds__title {
+      flex-basis: 100%;
+      block-size: 20px;
+      border-block-end: 1px solid var(--color-al-border);
+    }
+
+    .al-sounds__head > .al-cell {
+      flex: 1 1 0;
+      block-size: 19px;
+    }
+
+    .al-sounds__head > .al-cell:first-of-type {
+      border-inline-start-width: 0;
+    }
+
+    .al-sounds__body {
+      flex-direction: column;
+    }
+
+    .al-sounds__list {
+      flex: none;
+      inline-size: auto;
+      block-size: 60px;
+      border-inline-end: 0;
+      border-block-end: 1px solid var(--color-al-border);
+    }
+
+    .al-sounds__foot > * {
+      flex-grow: 1;
+    }
+
+    /* What plays is said in a row of its own under the wave, over the figures: beside them it was cut to its first words. */
+    .al-sounds__readout {
+      order: -1;
+      flex-basis: 100%;
+    }
   }
 }
 
@@ -2460,6 +2422,63 @@
     outline: 0;
   }
 
+  /*
+    The LFO of a knob (`knob-lfo-menu.tsx`): a head, the shapes as cells of one
+    row, then a row each for the rate and the depth: the name, a fader the
+    width that is left, and the value in the mixer's figures.
+  */
+  .al-lfo__shapes {
+    display: flex;
+    flex: 0 0 20px;
+    box-sizing: border-box;
+    border-block-end: 1px solid var(--lm-grid-line-strong);
+  }
+
+  .al-lfo__shapes > .al-cell {
+    flex: 1 1 0;
+    padding: 0;
+  }
+
+  .al-lfo__shapes > .al-cell:last-child {
+    border-inline-end: 0;
+  }
+
+  .al-lfo__shapes > .al-cell:focus-visible {
+    outline: 1px solid var(--lm-accent);
+    outline-offset: -1px;
+  }
+
+  .al-lfo__row {
+    display: flex;
+    flex: 0 0 20px;
+    align-items: center;
+    gap: 6px;
+    box-sizing: border-box;
+    padding: 0 6px;
+    border-block-end: 1px solid var(--lm-grid-line-strong);
+  }
+
+  .al-lfo__name {
+    flex: 0 0 34px;
+    color: var(--lm-muted);
+  }
+
+  .al-lfo__row .lm-fader {
+    flex: 1 1 0;
+    min-inline-size: 0;
+  }
+
+  .al-lfo__row .lm-fader--horizontal .lm-fader__track {
+    height: 8px;
+  }
+
+  .al-lfo__value {
+    flex: 0 0 48px;
+    font-family: var(--lm-font-mono);
+    font-variant-numeric: tabular-nums;
+    text-align: end;
+  }
+
   /* The plates of a chain, as its strip shows them: as many as fit beside the name. */
   .al-channel-panel__plates {
     flex: 0 1 auto;
@@ -2717,6 +2736,96 @@
     color: var(--lm-bg);
   }
 
+  /*
+    Where the effects stand upright the end of the chain is an empty place on
+    the board: a large plus in a dashed frame, and the words under it. It takes
+    all the room the chain leaves in front of Out, which so stands at the bar's
+    far end as the Master does in the Mix, and never less than seven cells; it
+    gives way to five before the chain scrolls, so a chain a cell or two over
+    the room still fits.
+  */
+  .al-chain[data-upright] .al-add {
+    position: relative;
+    flex: 1 1 140px;
+    min-inline-size: 100px;
+    padding: 8px;
+    border-inline-end: 0;
+    background: transparent;
+    container: add / inline-size;
+  }
+
+  .al-chain[data-upright] .al-add__cell {
+    flex: 1 1 auto;
+    flex-direction: column-reverse;
+    justify-content: center;
+    gap: 12px;
+    border: 1px dashed var(--lm-muted);
+    font-size: var(--lm-font-size);
+  }
+
+  .al-chain[data-upright] .al-add__cell:hover:not(:disabled) {
+    border-color: var(--lm-text);
+  }
+
+  .al-chain[data-upright] .al-add__cell > svg {
+    inline-size: 28px;
+    block-size: 28px;
+    stroke-width: 0.5;
+  }
+
+  /* Lit, the place is too large to be filled with the accent: its frame is drawn solid in it, over a tint. */
+  .al-chain[data-upright] .al-add[data-open] .al-add__cell,
+  .al-chain[data-upright] .al-add[data-open] .al-add__cell:hover,
+  .al-chain[data-upright] .al-add[data-receiving] .al-add__cell {
+    border-style: solid;
+    border-color: var(--lm-accent);
+    background: color-mix(in srgb, var(--lm-accent) 14%, transparent);
+    color: var(--lm-text);
+  }
+
+  /*
+    The effects added lately, a press each, along the foot of the empty place
+    where it is wide enough to name them: two rows at the most, and one that
+    does not fit whole wraps out of sight. Elsewhere the list has them.
+  */
+  .al-add__quick {
+    display: none;
+  }
+
+  @container add (min-width: 280px) {
+    .al-chain[data-upright] .al-add__quick {
+      position: absolute;
+      inset-inline: 24px;
+      /* Under the plus and its words, which stand in the middle of the place. */
+      inset-block-start: calc(50% + 40px);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+    }
+  }
+
+  /* The starred ones, then the recent ones: each a row of its own, cut at the place's edge. */
+  .al-add__row {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    max-inline-size: 100%;
+    block-size: 22px;
+    overflow: hidden;
+  }
+
+  .al-add__from {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 3px;
+    padding-inline-end: 4px;
+    color: var(--lm-muted);
+    font-size: 10px;
+  }
+
   /* The swap and save cells among an effect's tools; what they look like while open is said beside the plate's tools, outside the layers. */
   .workstation-shell .lm-plate__tools :is(.al-swap, .al-save) {
     display: inline-flex;
@@ -2955,7 +3064,10 @@
   The stations' offer under a one-row bar: on the field's foot, as it is in
   focus mode. The bar's notes lie over the tool row there, and a press meant
   for a tool must not answer a question the browser remembers the answer to.
-  Its edge is a shadow, so its cells keep every pixel of its height.
+  Its edge is a shadow, so its cells keep every pixel of its height. The
+  line that names what this build lacks stands there too, under the offer:
+  it stays for as long as the piece holds the thing, and would hide the
+  tools for as long.
 */
 .al-field-offer {
   position: absolute;
@@ -2963,7 +3075,8 @@
   inset-inline: 0;
   z-index: 20;
   display: flex;
-  justify-content: flex-end;
+  flex-direction: column;
+  align-items: flex-end;
   pointer-events: none;
 }
 
@@ -2979,13 +3092,30 @@
 /*
   The gap over the bottom bar is the foot of the panes above it, not the head
   of the bar: the bar and the info view beside it keep every pixel of their
-  rows, so a chain's seven rows are the 140px its plates and columns are built
+  rows, so a chain's fifteen rows are the 300px its upright plates are built
   for. The shell's own ground shows in it. In a narrow shell the info view is
   a strip over the bar, and its gap is at its foot like theirs.
+
+  A window is seldom a whole number of rows tall. What is left under the last
+  row (`--al-shell-spare`, under one row's height) used to lie over the status
+  bar, an empty band between it and the bottom bar. The panes over the bottom
+  bar are that much taller instead, and the bar and the info view stand that
+  much lower, against the status bar.
 */
-.workstation-shell:has(> .al-bottom:not(.hidden)) > .workstation-region:not(.al-top, .al-foot, .al-bottom, .al-info-pane),
+.workstation-shell:has(> .al-bottom:not(.hidden)) > .workstation-region:not(.al-top, .al-foot, .al-bottom, .al-info-pane) {
+  margin-block-end: calc(4px - var(--al-shell-spare, 0px));
+}
+
 .workstation-shell > .al-info-pane.sg-span-edge {
   margin-block-end: 4px;
+}
+
+.workstation-shell:has(> .al-bottom:not(.hidden)) > :is(.al-bottom, .al-info-pane) {
+  inset-block-start: var(--al-shell-spare, 0px);
+}
+
+.workstation-shell:has(> .al-bottom:not(.hidden)) > .al-foot {
+  margin-block-start: var(--al-shell-spare, 0px);
 }
 
 .al-info-pane.workstation-region {
@@ -3634,7 +3764,7 @@
 }
 
 /* The level: a well that holds the scale, the fader and the meter. */
-.al-mix .al-strip__level {
+:is(.al-mix, .al-strip--side-up) .al-strip__level {
   gap: 0;
   margin: 4px;
   padding: 10px 4px 8px 2px;
@@ -3663,21 +3793,21 @@
 }
 
 /* Scale, fader and meter each have a column: 26, 24 and what is left, which is the meter's own width and more. */
-.al-mix .al-strip__scale {
+:is(.al-mix, .al-strip--side-up) .al-strip__scale {
   flex: 0 0 26px;
   margin: 0;
   color: var(--lm-muted);
 }
 
-.al-mix .al-strip__scale > span {
+:is(.al-mix, .al-strip--side-up) .al-strip__scale > span {
   inset-inline-end: 9px;
 }
 
-.al-mix .al-strip__scale > span[data-unity] {
+:is(.al-mix, .al-strip--side-up) .al-strip__scale > span[data-unity] {
   color: var(--lm-text);
 }
 
-.al-mix .al-strip__scale > span::after {
+:is(.al-mix, .al-strip--side-up) .al-strip__scale > span::after {
   position: absolute;
   inset-block-start: 50%;
   inset-inline-end: -9px;
@@ -3687,7 +3817,7 @@
   content: '';
 }
 
-.al-mix .al-strip__scale > i {
+:is(.al-mix, .al-strip--side-up) .al-strip__scale > i {
   position: absolute;
   inset-inline-end: 0;
   inline-size: 3px;
@@ -3696,7 +3826,7 @@
   transform: translateY(50%);
 }
 
-.al-mix .al-strip__level > .lm-meter {
+:is(.al-mix, .al-strip--side-up) .al-strip__level > .lm-meter {
   flex: 0 0 auto;
   margin-inline-start: 3px;
 }
@@ -3776,8 +3906,8 @@
 }
 
 /* A working cell is always a cell that is on, so the ring is drawn with the on state's own shadows. */
-.workstation-shell [aria-pressed='true'].al-tool--working,
-.workstation-shell [aria-pressed='true'].al-tool--working:hover:not(:disabled) {
+.workstation-shell [aria-pressed='true'].al-cell--on.al-tool--working,
+.workstation-shell [aria-pressed='true'].al-cell--on.al-tool--working:hover:not(:disabled) {
   box-shadow:
     inset var(--al-gap-cut) 0 0 var(--lm-bar),
     inset 0 0 0 1px var(--lm-meter-warm),
@@ -4585,7 +4715,8 @@
   The perform deck (`perform-deck.tsx`): the bottom bar while a piece is
   performed. A head row that says how moves land, over blocks on the bar's
   ground: scenes, the sounds that are in, the dials, the cues. Its pads are
-  cells of the module, two and three rows tall, so a finger finds them.
+  cells of the module, two and three rows tall, so a finger finds them, and
+  taller in a bar of more than ten rows (see `data-tall`, further down).
   Unlayered, as the bars' own rules are.
 
   Three ways to be on, as everywhere: the scene the music is in is the one
@@ -5574,6 +5705,201 @@
   }
 }
 
+/*
+  A bar taller than the ten rows the deck was drawn for (`perform-size.ts`):
+  there is room to play in, so the pads are larger, by whole cells, and more
+  of them show before a list scrolls. The deck says so itself (`data-tall`,
+  with how many cells each pad is tall and where the knobs stand), from the
+  rows the bar has, never the window's; it does not say it under a finger or
+  in a bar whose blocks are stacked, where every rule above stands as it is.
+*/
+.al-deck[data-tall] .al-deck__scenes {
+  flex-basis: 330px;
+}
+
+.al-deck[data-tall] .al-deck__sounds {
+  flex-basis: 290px;
+}
+
+.al-deck[data-tall] .al-deck__cues {
+  flex-basis: 200px;
+}
+
+.al-deck[data-tall] .al-deck__scenes .al-deck__grid {
+  grid-template-columns: repeat(auto-fill, minmax(var(--deck-scene-col), 1fr));
+  grid-auto-rows: var(--deck-scene);
+}
+
+.al-deck[data-tall] .al-deck__grid--two {
+  grid-auto-rows: var(--deck-sound);
+}
+
+.al-deck[data-tall] .al-deck__cues .al-deck__grid {
+  grid-template-columns: repeat(auto-fill, minmax(var(--deck-cue-col), 1fr));
+  grid-auto-rows: var(--deck-cue);
+}
+
+/* A scene's name that does not fit on one line has two, so it is read whole: the blocks beside a larger dial pad are narrower. */
+.al-deck[data-tall] .al-deck__scenes .al-pad__title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+/* Its number stays beside the name's first line. */
+.al-deck[data-tall] .al-deck__scenes .al-pad__top {
+  align-items: flex-start;
+}
+
+/* A scene pad of four cells and more: its name in a larger hand, its dots larger. */
+.al-deck[data-tall]:not([data-scene='3']) .al-deck__scenes .al-pad {
+  padding: 8px 10px 7px;
+  font-size: 13px;
+}
+
+.al-deck[data-tall]:not([data-scene='3']) .al-deck__scenes .al-pad__top {
+  line-height: 15px;
+}
+
+.al-deck[data-tall]:not([data-scene='3']) .al-deck__scenes .al-pad__n {
+  font-size: 10px;
+}
+
+/* More sounds than a row of dots holds have a second row: a taller pad has the room. */
+.al-deck[data-tall]:not([data-scene='3']) .al-deck__scenes .al-pad__dots {
+  flex: none;
+  flex-wrap: wrap;
+  gap: 2px 3px;
+  block-size: auto;
+  max-block-size: 18px;
+}
+
+.al-deck[data-tall]:not([data-scene='3']) .al-deck__scenes .al-pad__dots > i {
+  inline-size: 8px;
+  block-size: 8px;
+}
+
+.al-deck[data-tall]:not([data-scene='3']) .al-deck__scenes .al-pad__sub {
+  min-block-size: 12px;
+  font-size: 10px;
+  line-height: 12px;
+}
+
+/* The + after the scenes and after the cues is as large as the pads it stands among. */
+.al-deck[data-tall]:not([data-scene='3']) .al-deck__scenes .al-pad--empty,
+.al-deck[data-tall]:not([data-cue='2']) .al-deck__cues .al-pad--empty {
+  font-size: 18px;
+}
+
+/* A sound's cell of three cells: a larger dot, and its name in a larger hand. */
+.al-deck[data-tall]:not([data-sound='2']) .al-pad--row {
+  gap: 8px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.al-deck[data-tall]:not([data-sound='2']) .al-pad--row .al-pad__dot {
+  inline-size: 10px;
+  block-size: 10px;
+}
+
+.al-deck[data-tall]:not([data-sound='2']) .al-pad--row .al-pad__name {
+  line-height: 14px;
+}
+
+.al-deck[data-tall]:not([data-sound='2']) .al-pad--row .al-pad__sub {
+  font-size: 10px;
+  line-height: 12px;
+}
+
+/* A cue of three cells and more. */
+.al-deck[data-tall]:not([data-cue='2']) .al-deck__cues .al-pad:not(.al-pad--empty) {
+  padding: 8px 10px;
+  font-size: 12px;
+}
+
+.al-deck[data-tall]:not([data-cue='2']) .al-deck__cues .al-pad__name {
+  -webkit-line-clamp: 3;
+  line-height: 14px;
+}
+
+/* What waits for its line says so with twice the accent along its top, on a pad that has grown. */
+.al-deck[data-tall]:not([data-scene='3']) .al-deck__scenes .al-pad[data-next]:not(.al-cell--here),
+.al-deck[data-tall]:not([data-sound='2']) .al-pad--row[data-stand='coming'],
+.al-deck[data-tall]:not([data-sound='2']) .al-pad--row[data-stand='going'] {
+  box-shadow:
+    inset 0 6px 0 var(--lm-accent),
+    inset 0 -3px 0 var(--lm-shade-in);
+}
+
+/*
+  The pad for Energy and Tone is a square, as large as the block is tall where
+  the bar is wide enough for it, and the three knobs stand together beside it,
+  as tall as the pad, larger where there is room. Where the bar is not that
+  wide the knobs stand in a row under the pad, which leaves the larger square.
+*/
+.al-deck[data-tall] .al-deck__xy {
+  flex: none;
+  align-self: flex-start;
+  inline-size: var(--deck-xy);
+  block-size: var(--deck-xy);
+  /* Never taller than the block has, whatever the head above it takes. */
+  max-block-size: calc(100% - 16px);
+}
+
+.al-deck[data-tall] .al-deck__knobs {
+  flex: 0 0 var(--deck-knobs);
+  align-self: flex-start;
+  justify-content: center;
+  gap: var(--deck-knob-gap);
+  block-size: calc(var(--deck-xy) + 16px);
+  max-block-size: 100%;
+}
+
+.al-deck[data-tall][data-knobs='under'] .al-deck__dialrow {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.al-deck[data-tall][data-knobs='under'] .al-deck__xy {
+  max-block-size: calc(100% - 76px);
+  margin-block-end: 0;
+}
+
+.al-deck[data-tall][data-knobs='under'] .al-deck__knobs {
+  flex: 1 1 0;
+  flex-direction: row;
+  align-items: center;
+  align-self: stretch;
+  block-size: auto;
+  max-block-size: none;
+  padding-inline: 8px;
+}
+
+/* A larger square has a larger puck, and its two words stand a little further in. */
+.al-deck[data-tall] .al-deck__xy-x,
+.al-deck[data-tall] .al-deck__xy-y {
+  font-size: 10px;
+}
+
+.al-deck[data-tall] .al-deck__xy-x {
+  inset-block-end: 6px;
+  inset-inline-end: 8px;
+}
+
+.al-deck[data-tall] .al-deck__xy-y {
+  inset-block-start: 6px;
+  inset-inline-start: 8px;
+}
+
+.al-deck[data-tall] .al-deck__puck {
+  inline-size: 16px;
+  block-size: 16px;
+  margin: -8px 0 0 -8px;
+}
+
 /* The status bar's Perform cell while something is being performed: a dot of the accent before its word. */
 .al-perform-dot {
   flex: none;
@@ -5894,4 +6220,2910 @@ html.al-number-dragging * {
   cursor: ns-resize !important;
   user-select: none !important;
   -webkit-user-select: none !important;
+}
+
+/*
+  Design pass one: hierarchy and quiet. Three inks and no more. What is read
+  (a sound's name, a value, the tool in hand) is in the text ink; what labels
+  it or can be pressed is in the muted ink; what is furniture (a count, a
+  length, a caption before a value, a scale, a star not yet given) is in the
+  quiet ink. A line is drawn only where two like things would otherwise run
+  together, and then it is the quiet line: where a change of ground or a gap
+  already separates, there is none. No colour is added here.
+
+  Both are derived from the theme's own tokens, so every theme carries them.
+  The quiet ink is the dim one brought a third of the way to the muted one:
+  the dim ink alone is under 3 to 1 on the bar's ground in Sand and Groovebox.
+  Unlayered, as the hierarchy above is: these decide over the utilities a row
+  or a cell is written with.
+*/
+.workstation-shell {
+  --al-ink-quiet: color-mix(in srgb, var(--lm-dim) 68%, var(--lm-muted));
+  --al-line-quiet: color-mix(in srgb, var(--lm-text) 8%, transparent);
+  /* A step under the pane: where a pane keeps what works on its list, so the list itself is what stands up. */
+  --al-ground-low: color-mix(in srgb, var(--lm-panel) 22%, var(--lm-bar));
+}
+
+/* ---- Lists: rows stand on the pane with no rule under each ---- */
+
+.al-list li,
+.al-list li + button,
+.al-list > button,
+.al-pick__row,
+.al-palette__row {
+  border-block-end-color: transparent;
+}
+
+/* The play cell and what a row can do are furniture until the row is pointed at. */
+.al-list li > .al-cell:first-child {
+  border-inline-end-color: transparent;
+  color: var(--al-ink-quiet);
+}
+
+.al-list li:is(:hover, [aria-current='true'], [data-picked]) > .al-cell:first-child:not(.al-cell--on) {
+  color: var(--lm-text);
+}
+
+.al-list li .al-bar > .al-cell {
+  border-inline-start-color: transparent;
+}
+
+/* A star not yet given is nearly the ground: twenty of them at rest were the busiest column of the list. */
+.al-star:not(.al-star--on) {
+  color: color-mix(in srgb, var(--al-ink-quiet) 38%, transparent);
+}
+
+.al-list li:hover .al-star:not(.al-star--on),
+.al-pick__row:hover .al-star:not(.al-star--on),
+.al-star:not(.al-star--on):focus-visible {
+  color: var(--lm-muted);
+}
+
+.al-star:not(.al-star--on):hover {
+  color: var(--lm-text);
+}
+
+@media (hover: none) {
+  .al-star:not(.al-star--on) {
+    color: var(--al-ink-quiet);
+  }
+}
+
+/* The head of a group: a ground of its own and spaced capitals, as the head of a pane has. */
+.al-list [data-pinned-head],
+.al-pick__list [data-pinned-head] {
+  border-block-end-color: transparent;
+  background: var(--lm-head);
+}
+
+.al-list [data-pinned-head] button,
+.al-browser h3 {
+  letter-spacing: 0.1em;
+}
+
+/* ---- Figures: one face, one size, one ink, wherever a thing is counted ---- */
+
+.al-chip > span + span,
+.al-kind__count,
+.al-pick-chip__count,
+[data-pinned-head] > span:last-child,
+.al-browser h3 > span + span {
+  color: var(--al-ink-quiet);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  opacity: 1;
+}
+
+.al-cell--on > span + span,
+.al-pick-chip--on .al-pick-chip__count {
+  color: var(--lm-muted);
+}
+
+/* ---- The browser: what narrows the list is one block, its rows told apart by the quiet line ---- */
+
+.al-browser > div:not(.al-search, .al-list) {
+  border-block-end-color: var(--al-line-quiet);
+  box-shadow: none;
+}
+
+.al-browser > .al-browser__group-end {
+  border-block-end-width: 0;
+}
+
+.al-chip,
+.al-kind {
+  border-inline-end-color: transparent;
+  border-block-end-color: var(--al-line-quiet);
+}
+
+.al-browser .al-bar > span:first-child,
+.al-browser .al-bar > .al-cell {
+  border-inline-color: var(--al-line-quiet);
+}
+
+/* What narrows the list stands a step under the pane, and the list on the pane: the eye goes to the list. */
+.al-browser > div:not(.al-list, .al-search, :first-child),
+.al-browser > .al-bar:not(:first-child) {
+  background-color: var(--al-ground-low);
+}
+
+/* A caption before a value (Pack, Onto, New in) is furniture; the value is what is read. */
+.al-browser .al-bar > span:first-child {
+  color: var(--al-ink-quiet);
+}
+
+/* ---- The bars: cells of a group are told apart by the quiet line, groups by the gap ---- */
+
+.al-top .al-topbar,
+.al-toolbar,
+.al-statusbar,
+.al-strokebar {
+  --color-al-border: var(--al-line-quiet);
+}
+
+:is(.al-top .al-topbar, .al-toolbar, .al-statusbar, .al-strokebar) :is(.al-cell, .al-keep-source) {
+  border-color: var(--al-line-quiet);
+}
+
+/*
+  A value in a bar stands on the bar's own block, in the text ink, beside its
+  caption: a well for every number made the bars a row of light and dark
+  teeth. It is raised under the pointer, as a cell is, and sunken while it is
+  typed in. The one well left in the top bar is the time.
+*/
+:is(.al-top .al-topbar, .al-toolbar, .al-strokebar) .al-field:not(:focus) {
+  background-color: transparent;
+}
+
+:is(.al-top .al-topbar, .al-toolbar, .al-strokebar) .al-field:hover:not(:focus, :disabled) {
+  background-color: var(--lm-raised);
+}
+
+/* A caption before a value: Length, Realign, Vibe, Depth, Age, Seed, Key. */
+.al-toolbar label > span:first-child,
+.al-toolbar [role='radiogroup'] > span:first-child,
+.al-toolbar [role='group'] > span:first-child,
+.al-topbar [data-testid='master-key'] > span:first-child {
+  color: var(--al-ink-quiet);
+}
+
+/* ---- A strip: its rows are its own, with a line only under its head and over its foot ---- */
+
+.al-strip__row {
+  border-block-end-color: transparent;
+}
+
+.al-strip > .al-strip__name,
+.al-strip > .al-strip__note {
+  padding-inline: 6px;
+}
+
+.al-strip > .al-strip__note {
+  border-block-end-color: var(--al-line-quiet);
+  color: var(--al-ink-quiet);
+}
+
+.al-strip__pan > span:first-child,
+.al-strip__readout > span:first-child {
+  color: var(--al-ink-quiet);
+}
+
+.al-strip__cells > .al-cell {
+  border-inline-end-color: var(--al-line-quiet);
+}
+
+.al-mix .al-strip__scale {
+  color: var(--al-ink-quiet);
+}
+
+.al-strip__foot,
+.al-strip__db {
+  border-block-start-color: var(--al-line-quiet);
+}
+
+/* The Mix's side column: what it counts, then how it is worked, set at its foot as one quiet paragraph. */
+.al-mix-side > div > div {
+  border-block-end-color: transparent;
+}
+
+.al-mix-side [data-testid='mix-hints'] {
+  padding-block-start: 5px;
+  border-block-start: 1px solid var(--al-line-quiet);
+  /* Sentences to be read: the muted ink, where the dim one was 3.6 to 1. */
+  color: var(--lm-muted);
+  text-wrap: balance;
+}
+
+/*
+  Before the first sound is painted the Mix shows where its strip will stand:
+  the outline of a strip beside the keys, with the sentence in it. It is as
+  wide as a strip, so the gap's own measure still decides whether it shows.
+*/
+.al-bottom .al-mix__gap {
+  justify-content: flex-start;
+  padding: 0;
+}
+
+.al-mix__gap > span:not([data-testid]) {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  inline-size: 80px;
+  block-size: 100%;
+  padding: 0 10px;
+  overflow: hidden;
+  border: 1px dashed color-mix(in srgb, var(--lm-muted) 45%, transparent);
+  border-block-start: 0;
+  color: var(--lm-muted);
+  font-size: 10px;
+  line-height: 14px;
+  text-align: center;
+  text-wrap: balance;
+  white-space: normal;
+}
+
+@container (max-width: 157px) {
+  .al-mix__gap > span:not([data-testid]) {
+    display: none;
+  }
+}
+
+/*
+  The status bar's line is a sentence to be read, on the bar's own ground,
+  where the muted ink alone is 4.3 to 1 in Sand: it is brought a fifth of the
+  way to the text ink.
+*/
+.al-statusbar > p {
+  color: color-mix(in srgb, var(--lm-muted) 80%, var(--lm-text));
+}
+
+/* ---- Panels over the page: the same quiet lines, and a head for each section ---- */
+
+/* The head of a section in a panel (`al-heading`): the head's ground and spaced capitals, and what it reads out beside its name as figures. */
+.al-heading {
+  border-block-end-color: transparent;
+  background: var(--lm-head);
+  color: var(--lm-muted);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.al-heading > span {
+  color: var(--al-ink-quiet);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+[data-testid='settings-panel'] :is(.al-cell, .al-tab, p, div, span) {
+  border-color: var(--al-line-quiet);
+}
+
+[data-testid='settings-panel'] [role='tabpanel'] span:first-child:not(:only-child) {
+  color: var(--al-ink-quiet);
+}
+
+[data-testid='settings-panel'] > div:last-child {
+  border-block-end-color: var(--lm-border);
+}
+
+.al-palette__in {
+  border-block-end-color: var(--al-line-quiet);
+}
+
+.al-palette__foot {
+  border-block-start: 1px solid var(--al-line-quiet);
+}
+
+/*
+  Three sizes go with the three inks. A name in a list is what the pane is
+  for: it is a size up, 12px in its 20px row. A caption before a value is a
+  size down, 10px. Figures are 9px in the figures' face.
+*/
+.al-list li,
+.al-pick__row {
+  font-size: 12px;
+}
+
+.al-list li .al-cell,
+.al-list li .al-step {
+  font-size: var(--lm-font-size);
+}
+
+/* The larger name takes a twelfth more of the row: it is given back by the gaps beside it, so a long name is cut no sooner than it was. */
+.al-list li > span.flex-1 {
+  gap: 4px;
+  padding-inline: 4px 2px;
+}
+
+/*
+  A browser pane of fewer than 24 rows is low (a laptop's window with the
+  bottom bar at its height): the list is what is left of it, so what stands
+  around the list gives way. The kinds lie in one row that scrolls sideways
+  in place of three or four, and the foot says what is picked in one line.
+*/
+.al-browser--low .al-kinds {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.al-browser--low .al-kinds::-webkit-scrollbar {
+  display: none;
+}
+
+.al-browser--low .al-kinds > .al-kind {
+  flex: 0 0 auto;
+}
+
+.al-browser--low .al-foot-note > span {
+  -webkit-line-clamp: 1;
+}
+
+.al-toolbar label > span:first-child,
+.al-toolbar [role='radiogroup'] > span:first-child,
+.al-toolbar [role='group'] > span:first-child,
+.al-topbar [data-testid='master-key'] > span:first-child,
+.al-browser .al-bar > span:first-child {
+  font-size: 10px;
+}
+
+/*
+  The browser's two rows of tabs said the same thing twice: a row of words
+  with a line of the accent under one. The first is the pane's head and keeps
+  the line. The second says where the list comes from: its chosen tab stands
+  on the pane's own ground, joined to the rows it heads, and the others a
+  step under it.
+*/
+.al-browser > .al-bar:not(:first-child)[role='tablist'] > [role='tab'].al-cell--on,
+.al-browser > .al-bar:not(:first-child)[role='tablist'] > [role='tab'].al-cell--on:hover:not(:disabled) {
+  background: var(--lm-panel);
+  box-shadow: inset 0 1px 0 var(--lm-light);
+}
+
+/*
+  Design pass two: alive. The field is the stage, so it is given air: near
+  the top it is clear and a little lit, and lower down, where a stroke
+  sounds further off, a haze of the theme's own hue lies over it, as deep
+  as Depth is set. The ruler and the playhead carry a little light. A kind
+  of sound has a colour of its own wherever its glyph stands, a channel has
+  one its strip, its meter and its picker share, and the accent is kept
+  for one lit thing in a region: what is in hand.
+
+  Every colour is derived from the theme's tokens. The kinds take the
+  brush hues (the same six a stroke is painted in), brought toward each
+  hue's ink until they read on a pane: how far differs by theme, since a
+  light theme's brush colours are pale on its panes.
+*/
+.workstation-shell {
+  --al-kind-share: 80%;
+  --al-kind-drone: color-mix(in srgb, var(--lm-brush-2) var(--al-kind-share), var(--lm-brush-ink-2));
+  --al-kind-pad: color-mix(in srgb, var(--lm-brush-4) var(--al-kind-share), var(--lm-brush-ink-4));
+  --al-kind-texture: color-mix(in srgb, var(--lm-brush-6) var(--al-kind-share), var(--lm-brush-ink-6));
+  --al-kind-oneshot: color-mix(in srgb, var(--lm-brush-5) var(--al-kind-share), var(--lm-brush-ink-5));
+  --al-kind-melodic: color-mix(in srgb, var(--lm-brush-1) var(--al-kind-share), var(--lm-brush-ink-1));
+  --al-kind-beat: color-mix(in srgb, var(--lm-brush-3) var(--al-kind-share), var(--lm-brush-ink-3));
+  /* A channel's own colour: Keys, Mic and Master. A sound's channel wears the colour its strokes are painted in. */
+  --al-ch-keys: var(--lm-automation);
+  --al-ch-mic: var(--lm-meter-lufs);
+  --al-ch-master: color-mix(in srgb, var(--lm-text) 78%, var(--lm-panel));
+  /* The air of the field: the pane's ground with a breath of the accent in it. */
+  --al-air: color-mix(in srgb, var(--lm-accent) 16%, var(--lm-panel));
+  /* What is switched on without being in hand: a ground lifted off the panel. */
+  --al-on: color-mix(in srgb, var(--lm-text) 13%, var(--lm-panel));
+  /* How thick the haze lies over the lowest strokes: less in a light theme, whose inks have less to give. */
+  --al-haze: 30%;
+}
+
+.workstation-shell[data-lm-theme='water'] {
+  --al-kind-share: 80%;
+}
+
+.workstation-shell[data-lm-theme='dusk'],
+.workstation-shell[data-lm-theme='night'] {
+  --al-kind-share: 62%;
+}
+
+.workstation-shell[data-lm-theme='paper'] {
+  --al-kind-share: 12%;
+  --al-haze: 15%;
+}
+
+.workstation-shell[data-lm-theme='sand'],
+.workstation-shell[data-lm-theme='mist'] {
+  --al-kind-share: 42%;
+  --al-haze: 22%;
+}
+
+.workstation-shell[data-lm-theme='groovebox'] {
+  --al-kind-share: 28%;
+  --al-haze: 22%;
+}
+
+.workstation-shell[data-lm-theme='chalk'] {
+  --al-kind-share: 48%;
+  --al-haze: 22%;
+}
+
+/* ---- The field: air ---- */
+
+/* Under the strokes: a little light at the top of the field, where a sound is near, and the air gathering toward its foot. */
+.al-surface::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background:
+    radial-gradient(120% 70% at 50% 0%, color-mix(in srgb, var(--lm-text) 7%, transparent), transparent 70%),
+    linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--lm-accent) 7%, transparent),
+      transparent 34%,
+      color-mix(in srgb, var(--al-air) calc(var(--al-depth, 1) * 46%), transparent)
+    );
+  pointer-events: none;
+}
+
+/*
+  Far: the haze, over the strokes of the lower rows and under the one that
+  is selected, its handles and the playhead. It is a still picture: Depth
+  sets how thick it is, and nothing about it changes as the piece plays.
+*/
+.al-surface::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: linear-gradient(
+    to bottom,
+    transparent 20%,
+    color-mix(in srgb, var(--al-air) calc(var(--al-depth, 1) * var(--al-haze)), transparent)
+  );
+  pointer-events: none;
+}
+
+/* A stroke has a body: more of its colour in its ground, a lit upper edge, and a little of it let out onto the field. */
+.al-surface .lm-stroke {
+  background: color-mix(in srgb, var(--lm-stroke-brush) 17%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--lm-stroke-brush) 38%, transparent),
+    0 0 14px color-mix(in srgb, var(--lm-stroke-brush) 16%, transparent),
+    0 1px 2px var(--lm-shade);
+}
+
+.al-surface .lm-stroke--selected {
+  background: color-mix(in srgb, var(--lm-stroke-brush) 26%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--lm-stroke-brush) 55%, transparent),
+    0 0 20px color-mix(in srgb, var(--lm-stroke-brush) 30%, transparent),
+    0 1px 2px var(--lm-shade);
+}
+
+/* ---- The ruler and the playhead: a little light ---- */
+
+.workstation-shell [data-testid='timeline-ruler'] {
+  background: linear-gradient(var(--lm-head), var(--lm-panel));
+}
+
+/* While the loop is on, its brace lights the ruler under it. */
+.workstation-shell [data-testid='timeline-ruler']:has(> [data-lit='true']) {
+  background:
+    linear-gradient(color-mix(in srgb, var(--lm-accent) 20%, transparent), transparent 75%),
+    linear-gradient(var(--lm-head), var(--lm-panel));
+}
+
+.workstation-shell [data-testid='timeline-ruler'] .font-mono {
+  border-inline-start-color: color-mix(in srgb, var(--lm-text) 22%, transparent);
+  color: var(--lm-muted);
+}
+
+/* The playhead is a line of light: the line itself, and a glow that is part of its own layer. */
+.al-playhead[data-testid='playhead'] {
+  box-shadow:
+    0 0 6px color-mix(in srgb, var(--lm-playhead) 55%, transparent),
+    0 0 18px color-mix(in srgb, var(--lm-accent) 35%, transparent);
+}
+
+/* ---- The empty field: an invitation ---- */
+
+.al-surface > [data-testid='timeline-empty'] {
+  container-type: inline-size;
+  z-index: 2;
+}
+
+.al-surface > [data-testid='timeline-empty'] > span {
+  gap: 20px;
+}
+
+.al-invite {
+  max-inline-size: min(100%, 21em);
+  padding: 0;
+  background: transparent;
+  color: color-mix(in srgb, var(--lm-text) 86%, var(--lm-sunken));
+  font-family: var(--font-ui);
+  font-size: clamp(16px, 3.4cqi, 30px);
+  line-height: 1.25;
+  letter-spacing: 0.005em;
+  text-wrap: balance;
+}
+
+/* Where the piece starts: a caption, and beside it what can be pressed, as buttons. */
+.al-start {
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+}
+
+.al-start > .al-start__line {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--lm-muted);
+  font-size: 12px;
+}
+
+.al-start > .al-start__press {
+  gap: 6px;
+  margin: 0;
+  border: 0;
+  background: transparent;
+}
+
+.al-start__press > .al-cell,
+.al-start__press > .al-cell.border-r-0 {
+  min-block-size: 24px;
+  padding-inline: 12px;
+  border: 1px solid color-mix(in srgb, var(--lm-text) 34%, transparent);
+  border-radius: 2px;
+  background: var(--lm-raised);
+  color: var(--lm-text);
+  font-size: 12px;
+  box-shadow:
+    inset 0 1px 0 var(--lm-light),
+    0 1px 2px var(--lm-shade);
+}
+
+.al-start__press > .al-cell:hover:not(:disabled) {
+  border-color: var(--lm-accent);
+  background: color-mix(in srgb, var(--lm-accent) 18%, var(--lm-raised));
+}
+
+/* ---- Kinds of sound: one colour each, wherever the glyph stands ---- */
+
+.workstation-shell .lm-sound-icon--drone { color: var(--al-kind-drone); }
+.workstation-shell .lm-sound-icon--pad { color: var(--al-kind-pad); }
+.workstation-shell .lm-sound-icon--texture { color: var(--al-kind-texture); }
+.workstation-shell .lm-sound-icon--oneshot { color: var(--al-kind-oneshot); }
+.workstation-shell .lm-sound-icon--melodic { color: var(--al-kind-melodic); }
+.workstation-shell .lm-sound-icon--beat { color: var(--al-kind-beat); }
+
+/* On a stroke, and on what is in hand, the glyph is in the ink of what it stands on. */
+.workstation-shell .lm-stroke .lm-sound-icon,
+.workstation-shell .al-cell--here .lm-sound-icon,
+.workstation-shell .al-strip--selected > .al-strip__name .lm-sound-icon {
+  color: inherit;
+}
+
+/*
+  A cell that narrows the samples to a kind, or makes a sound of one: a pip
+  of the kind before its name. The cells are found by what they are
+  (`sample-kind-…`, `generate-…`): the kinds of an effect are other things.
+*/
+:is([data-testid^='sample-kind-'], [data-testid^='generate-']) {
+  --al-kind: var(--lm-dim);
+}
+
+:is([data-testid^='sample-kind-'], [data-testid^='generate-'])[data-testid$='-drone'] { --al-kind: var(--al-kind-drone); }
+:is([data-testid^='sample-kind-'], [data-testid^='generate-'])[data-testid$='-pad'] { --al-kind: var(--al-kind-pad); }
+:is([data-testid^='sample-kind-'], [data-testid^='generate-'])[data-testid$='-texture'] { --al-kind: var(--al-kind-texture); }
+:is([data-testid^='sample-kind-'], [data-testid^='generate-']):is([data-testid$='-oneshot'], [data-testid$='-hit']) { --al-kind: var(--al-kind-oneshot); }
+:is([data-testid^='sample-kind-'], [data-testid^='generate-']):is([data-testid$='-melodic'], [data-testid$='-phrase']) { --al-kind: var(--al-kind-melodic); }
+:is([data-testid^='sample-kind-'], [data-testid^='generate-'])[data-testid$='-beat'] { --al-kind: var(--al-kind-beat); }
+
+.al-cell:is([data-testid='generate-drone'], [data-testid='generate-pad'], [data-testid='generate-texture'], [data-testid='generate-oneshot'], [data-testid='generate-hit'], [data-testid='generate-melodic'], [data-testid='generate-phrase'], [data-testid='generate-beat'])::before,
+.al-kind[data-testid^='sample-kind-'] > span:first-child::before {
+  content: '';
+  display: inline-block;
+  flex: 0 0 auto;
+  inline-size: 2px;
+  block-size: 8px;
+  margin-inline-end: 5px;
+  background: var(--al-kind);
+  vertical-align: -1px;
+}
+
+.al-cell:is([data-testid='generate-drone'], [data-testid='generate-pad'], [data-testid='generate-texture'], [data-testid='generate-oneshot'], [data-testid='generate-hit'], [data-testid='generate-melodic'], [data-testid='generate-phrase'], [data-testid='generate-beat']):disabled::before,
+.al-kind[data-testid^='sample-kind-']:disabled > span:first-child::before {
+  opacity: 0.45;
+}
+
+/* ---- Channels: Keys, Mic and Master have a colour, as a sound has ---- */
+
+/* The head of a strip: a band of its colour, and a breath of it down the head. */
+.al-mix .al-strip:not(.al-strip--selected, .al-strip--drop) > .al-strip__name {
+  background:
+    linear-gradient(color-mix(in srgb, var(--al-strip-hue, transparent) 20%, transparent), transparent),
+    linear-gradient(var(--lm-head), var(--lm-panel));
+  box-shadow: inset 0 3px 0 var(--al-strip-hue, var(--lm-edge));
+}
+
+/*
+  Its meter is lit in the same colour up to where it warms. Where the zones
+  change is set by the meter itself, on its own element (`--lm-meter-warm-at`,
+  `--lm-meter-hot-at`): the kit's stylesheet declares neither, so each is
+  read here with the place a meter with no zones would put it.
+*/
+.al-strip .lm-meter--segments.lm-meter--vertical .lm-meter__fill:not(.lm-meter__fill--lufs) {
+  background: linear-gradient(
+    to top,
+    var(--al-strip-hue, var(--lm-meter)) 0 var(--lm-meter-warm-at, 100%),
+    var(--lm-meter-warm) var(--lm-meter-warm-at, 100%) var(--lm-meter-hot-at, 100%),
+    var(--lm-meter-hot) var(--lm-meter-hot-at, 100%)
+  );
+}
+
+.al-strip .lm-meter--segments.lm-meter--horizontal .lm-meter__fill:not(.lm-meter__fill--lufs) {
+  background: linear-gradient(
+    to right,
+    var(--al-strip-hue, var(--lm-meter)) 0 var(--lm-meter-warm-at, 100%),
+    var(--lm-meter-warm) var(--lm-meter-warm-at, 100%) var(--lm-meter-hot-at, 100%),
+    var(--lm-meter-hot) var(--lm-meter-hot-at, 100%)
+  );
+}
+
+/* The selected strip keeps the accent on its head and its edge; its meter stays in its own colour. */
+
+/* Onto: each channel's cell wears its colour as a band at its head, as its strip does in the Mix. */
+[data-testid$='-target-instrument'] { --al-ch: var(--al-ch-keys); }
+[data-testid$='-target-input'] { --al-ch: var(--al-ch-mic); }
+[data-testid$='-target-master'] { --al-ch: var(--al-ch-master); }
+
+.workstation-shell [role='radiogroup'][aria-label='Onto'] > [role='radio'][data-testid].al-cell.al-cell {
+  background-image: linear-gradient(var(--al-ch), var(--al-ch));
+  background-position: top;
+  background-size: 100% 2px;
+  background-repeat: no-repeat;
+}
+
+/* Strokes is many sounds: the colours a stroke is painted in, side by side. */
+.workstation-shell [role='radiogroup'][aria-label='Onto'] > [role='radio'][data-testid$='-target-sound'].al-cell.al-cell {
+  background-image: linear-gradient(
+    to right,
+    var(--lm-brush-1) 0 25%,
+    var(--lm-brush-2) 0 50%,
+    var(--lm-brush-5) 0 75%,
+    var(--lm-brush-4) 0
+  );
+}
+
+/* The channel the bottom bar is in: the accent, as before, with the channel's colour at its head. */
+.al-here:has(option[value='instrument']:checked) { --al-ch: var(--al-ch-keys); }
+.al-here:has(option[value='input']:checked) { --al-ch: var(--al-ch-mic); }
+.al-here:has(option[value='master']:checked) { --al-ch: var(--al-ch-master); }
+
+.al-here:has(> select) {
+  background:
+    linear-gradient(var(--al-ch, var(--lm-accent)), var(--al-ch, var(--lm-accent))) 0 0 / 4px 100% no-repeat,
+    linear-gradient(var(--lm-bar), var(--lm-bar)) 4px 0 / 1px 100% no-repeat,
+    var(--lm-accent);
+  padding-inline-start: 10px;
+}
+
+/* ---- The accent, with intent ---- */
+
+/*
+  A toggle that is on, or a cell whose panel is open, is not in hand: it
+  stands on a lifted ground in the text ink, with a lamp of the accent along
+  its top. The fill of the accent is left to the one thing in hand.
+*/
+.workstation-shell [aria-pressed='true'].al-cell--on,
+.workstation-shell [aria-pressed='true'].al-cell--on:hover:not(:disabled) {
+  background: var(--al-on);
+  color: var(--lm-text);
+  box-shadow:
+    inset var(--al-gap-cut) 0 0 var(--lm-bar),
+    inset 0 2px 0 var(--lm-accent);
+}
+
+:is(.al-top, .al-statusbar, .al-toolbar) [aria-pressed='true'].al-cell--on,
+:is(.al-top, .al-statusbar, .al-toolbar) [aria-pressed='true'].al-cell--on:hover:not(:disabled),
+:is(.al-top, .al-statusbar, .al-toolbar) [aria-expanded='true'].al-cell--on,
+:is(.al-top, .al-statusbar, .al-toolbar) [aria-expanded='true'].al-cell--on:hover:not(:disabled) {
+  background: var(--al-on);
+  color: var(--lm-text);
+  box-shadow:
+    inset var(--al-gap-cut) 0 0 var(--lm-bar),
+    inset 0 4px 0 var(--lm-accent);
+}
+
+/* The arrow to a strip's chain is quiet until the strip is pointed at or is the one selected. */
+.al-strip__chain > .al-arrow {
+  color: var(--al-ink-quiet);
+}
+
+.al-strip__chain:hover > .al-arrow,
+.al-strip__chain:focus-visible > .al-arrow,
+.al-strip--selected .al-strip__chain > .al-arrow {
+  color: var(--lm-accent);
+}
+
+/*
+  Design pass three: light and touch. What is a lamp looks lit: the audio
+  lamp beside the name, Record's dot, a meter's clip lamp, a star that is
+  given. A meter's slot shows its segments unlit, in the colour they light
+  in, and a lit segment has a highlight. A fader's cap carries its strip's
+  colour on its line. A cell answers the press as well as the pointer, and
+  lets go of a hover over a tenth of a second; nothing here moves by itself,
+  and with reduced motion asked for nothing eases at all.
+*/
+.workstation-shell {
+  /* The ground of a cell while it is pressed: a step into the panel. */
+  --al-press: color-mix(in srgb, var(--lm-sunken) 60%, var(--lm-panel));
+}
+
+/* ---- Touch: a cell answers the press ---- */
+
+.workstation-shell .al-cell:active:not(:disabled, .al-cell--on, .al-record--on, .al-pad, .al-add__cell),
+.workstation-shell .al-tab:active:not(.al-tab--on) {
+  background-color: var(--al-press);
+  color: var(--lm-text);
+  box-shadow: inset 0 1px 2px var(--lm-shade-in);
+}
+
+/* In a bar the press is written with the cut of the cell's group, and clear of the two pixels the row's gaps cover. */
+.workstation-shell :is(.al-top .al-topbar, .al-statusbar, .al-toolbar) .al-cell:active:not(:disabled, .al-cell--on, .al-record--on) {
+  background-color: var(--al-press);
+  box-shadow:
+    inset var(--al-gap-cut) 0 0 var(--lm-bar),
+    inset 0 4px 3px var(--lm-shade-in);
+}
+
+/* What is filled (in hand, or the accent's own) darkens a little under the press. */
+.workstation-shell :is(.al-cell--on, .al-record--on):active:not(:disabled, .al-pad, .al-add__cell) {
+  filter: brightness(0.9);
+}
+
+.al-start__press > .al-cell:active:not(:disabled) {
+  background: var(--al-press);
+  box-shadow: inset 0 1px 2px var(--lm-shade-in);
+}
+
+/* A row of a list under the pointer is raised, and pressed it goes in. */
+.al-list li:active,
+.al-pick__row:active {
+  background-color: var(--al-press);
+}
+
+/*
+  The pointer arriving is answered at once; leaving, the cell lets go over a
+  tenth of a second. Only colours ease, never a size or a place.
+*/
+@media (prefers-reduced-motion: no-preference) {
+  .workstation-shell .al-cell:not(.al-pad, .al-add__cell),
+  .workstation-shell .al-tab,
+  .workstation-shell .al-star,
+  .al-list li,
+  .al-pick__row,
+  .al-strip__chain > .al-arrow {
+    transition:
+      background-color 110ms ease-out,
+      color 110ms ease-out;
+  }
+
+  .workstation-shell .al-cell:is(:hover, :active, :focus-visible),
+  .workstation-shell .al-tab:is(:hover, :active),
+  .workstation-shell .al-star:hover,
+  .al-list li:is(:hover, :active),
+  .al-pick__row:is(:hover, :active),
+  .al-strip__chain:hover > .al-arrow {
+    transition-duration: 0s;
+  }
+}
+
+/* ---- Lamps ---- */
+
+/* The audio lamp beside the name: lit once the audio has started. */
+.al-topbar__name > [data-audio-status='live'] {
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--lm-accent) 28%, transparent),
+    0 0 7px color-mix(in srgb, var(--lm-accent) 70%, transparent);
+}
+
+/* The name of the piece's instrument stands on the head's ground, as the head of a pane does. */
+.al-top .al-topbar > .al-topbar__name {
+  background-image: linear-gradient(var(--lm-head), var(--lm-panel));
+}
+
+/* Record's dot glows a little at rest, as an armed lamp does; while a take runs the whole cell is the lamp. */
+.al-record:not(.al-record--on, :disabled) > svg {
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--lm-danger) 75%, transparent));
+}
+
+.workstation-shell :is(.al-top .al-topbar, .al-top .al-topbar__cells) > .al-record--on {
+  box-shadow:
+    inset var(--al-gap-cut) 0 0 var(--lm-bar),
+    inset 0 0 9px color-mix(in srgb, var(--lm-text) 45%, transparent);
+}
+
+/* The transport is what the top bar is for: its glyphs are a size up, in the text ink. */
+.al-topbar__cells > :is([data-testid='transport-play-pause'], [data-testid='transport-stop'], [data-testid='transport-record']) > svg {
+  inline-size: 12px;
+  block-size: 12px;
+}
+
+.al-topbar__cells > :is([data-testid='transport-play-pause'], [data-testid='transport-stop']):not(.al-cell--on, :disabled) {
+  color: var(--lm-text);
+}
+
+/* The time is the bar's one well: it goes in. */
+.al-topbar__cells > [data-testid='playhead-readout'] {
+  box-shadow: inset 0 4px 3px var(--lm-shade-in);
+}
+
+/* A meter's clip lamp, lit. */
+.lm-meter__clip[data-on]:not(.lm-plate *) {
+  box-shadow: 0 0 5px var(--lm-meter-hot);
+}
+
+/* A star that is given. */
+.al-star--on > svg {
+  filter: drop-shadow(0 0 2px color-mix(in srgb, var(--lm-accent) 60%, transparent));
+}
+
+/* ---- Meters ---- */
+
+/* The slot of a strip's meter shows its segments unlit, in the colour they light in. */
+.al-strip .lm-meter--segments.lm-meter--vertical .lm-meter__bar {
+  background-image: repeating-linear-gradient(
+    to top,
+    color-mix(in srgb, var(--al-strip-hue, var(--lm-meter)) 15%, transparent) 0 2px,
+    transparent 2px 3px
+  );
+}
+
+.al-strip .lm-meter--segments.lm-meter--horizontal .lm-meter__bar {
+  background-image: repeating-linear-gradient(
+    to right,
+    color-mix(in srgb, var(--al-strip-hue, var(--lm-meter)) 15%, transparent) 0 2px,
+    transparent 2px 3px
+  );
+}
+
+/* The line on a fader's cap is the colour of its strip. */
+.al-strip .lm-fader--cap.lm-fader--vertical .lm-fader__thumb {
+  background:
+    linear-gradient(var(--al-strip-hue, var(--lm-accent)), var(--al-strip-hue, var(--lm-accent))) center / 100% 2px no-repeat,
+    repeating-linear-gradient(to bottom, transparent 0 2px, color-mix(in srgb, var(--lm-cap-edge) 55%, transparent) 2px 3px),
+    var(--lm-cap);
+}
+
+/* ---- The bars: seated against the taller bottom bar ---- */
+
+/* A line of light along the top of the window, and the status bar's own along its top: the two bars close the page as a frame does. */
+.al-top {
+  box-shadow: inset 0 1px 0 var(--lm-light);
+}
+
+.al-statusbar {
+  box-shadow: inset 0 1px 0 var(--lm-light);
+}
+
+/* ---- The right-click menu ---- */
+
+/*
+  A menu lies over whatever was pressed, so it is lifted off it: the bars'
+  line of light along its top, a rim of the text's ink outside its rule (a
+  shadow alone does not show on a dark field) and a shadow under it. Its last
+  row ends at the menu's own edge, not at a rule of its own beside it.
+*/
+.al-context-menu {
+  box-shadow:
+    inset 0 1px 0 var(--lm-light),
+    0 0 0 2px color-mix(in srgb, var(--lm-text) 16%, transparent),
+    0 12px 32px rgb(0 0 0 / 0.45);
+}
+
+.al-context-menu > :last-child,
+.al-context-menu > [role='group']:last-child > :last-child {
+  border-block-end-width: 0;
+}
+
+/* A menu of more rows than the window is tall is scrolled inside itself, so its last rows can still be reached. */
+.al-context-menu {
+  max-block-size: calc(100dvh - 8px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/*
+  Under a finger a row and a cell are two cells of the module tall, as the
+  hand's own are, and a cell in a row of cells is no narrower than that: a
+  row of more cells than fit goes on to a second line. A row that has words
+  beside its cells (Every, passes) keeps them on its one line: its cells are
+  a little narrower, and the words stay in the middle of the row. Headings
+  and notes are read, not pressed, and keep their height.
+*/
+@media (pointer: coarse) {
+  .al-context-menu {
+    font-size: 12px;
+  }
+
+  .al-context-menu .al-cell {
+    block-size: 40px;
+  }
+
+  .al-context-menu .al-bar > .al-cell {
+    min-inline-size: 40px;
+  }
+
+  .al-context-menu .al-bar:has(> span) > .al-cell {
+    min-inline-size: 32px;
+  }
+
+  .al-context-menu .al-bar > span {
+    block-size: 40px;
+  }
+}
+
+/*
+  Out, at the end of a chain: the level that leaves as a meter as tall as the
+  bar leaves it, with its scale, and under it the highest peak as a number.
+  The block is four cells wide and stands at the bar's far end.
+*/
+.al-out > .lm-device__body {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
+.al-out__well {
+  display: flex;
+  flex: 1 1 0;
+  justify-content: center;
+  min-block-size: 0;
+  margin: 4px;
+  padding: 10px 4px 8px 2px;
+  overflow: hidden;
+  container: out / size;
+}
+
+.al-out__well .lm-meter--vertical {
+  flex: 0 0 auto;
+  min-height: 0;
+  margin-inline-start: 3px;
+}
+
+/* Alone at the end of a chain the bar is as wide as half a cell. */
+.al-out__well .lm-meter--vertical .lm-meter__bar {
+  width: 10px;
+}
+
+.al-out__scale {
+  position: relative;
+  flex: 0 0 26px;
+  color: var(--lm-muted);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.al-out__scale > span {
+  position: absolute;
+  inset-inline-end: 9px;
+  transform: translateY(50%);
+}
+
+.al-out__scale > span::after {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-end: -9px;
+  inline-size: 6px;
+  block-size: 1px;
+  background: currentcolor;
+  content: '';
+}
+
+/* The marks thin out as the bar gets lower, so two never touch; too low a bar for any has the meter alone, and then the number alone. */
+@container out (max-height: 139px) {
+  .al-out__scale > span[data-fine] {
+    display: none;
+  }
+}
+
+@container out (max-height: 69px) {
+  .al-out__scale {
+    display: none;
+  }
+}
+
+@container out (max-height: 19px) {
+  .al-out__well > * {
+    display: none;
+  }
+}
+
+.al-out__peak {
+  display: flex;
+  flex: 0 0 20px;
+  align-items: center;
+  justify-content: center;
+  white-space: pre;
+  border-block-start: 1px solid var(--lm-grid-line-strong);
+  color: var(--lm-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  word-spacing: -3px;
+}
+
+.al-out__peak[data-hot] {
+  color: var(--lm-meter-hot);
+}
+
+/* Whose chain a sound's is, under its strip in the side column: the chain itself starts at the column's edge. */
+.al-side-note {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 4px 6px;
+  overflow: hidden;
+  color: var(--lm-muted);
+  font-size: 10px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+
+.al-side-note > b {
+  color: var(--lm-text);
+  font-weight: inherit;
+}
+
+/*
+  The chain, like the Mix: every block is a panel on the bar's ground with an
+  edge all round and a head of its own, and the connector between two blocks
+  is the bar's ground with the arrow on it. Before, the blocks were told apart
+  by a hairline and the connectors were slabs lighter than the blocks, so in a
+  light theme a chain read as one pale sheet. The edge on a block's near side
+  is drawn outside it, so no block has a pixel less inside than it had.
+*/
+.al-chain .al-flow,
+.al-chain .lm-chain > .lm-chain__item + .lm-chain__item::before {
+  border-inline-end: 0;
+  background: transparent;
+}
+
+.al-chain .lm-device,
+.al-chain:not([data-upright]) .al-add {
+  border-inline-end: 1px solid var(--lm-edge);
+  box-shadow:
+    -1px 0 0 var(--lm-edge),
+    0 1px 3px var(--lm-shade);
+}
+
+.al-chain .lm-device > .lm-device__header {
+  background: linear-gradient(var(--lm-head), var(--lm-panel));
+}
+
+.al-chain .lm-device > .lm-device__header .lm-device__title {
+  color: var(--lm-text);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+/*
+  A strip of the Mix is as wide as six cells where the bar has the room, so a
+  name of two or three words reads whole, and gives way to four before the
+  strips scroll. The strips ask for their widest together (`--al-mix-strips`
+  is how many there are, each with the gap after it): a row of items that may
+  shrink is otherwise measured at their narrowest.
+*/
+.al-bottom .al-mix__strips {
+  flex: 0 1 calc(var(--al-mix-strips, 0) * 124px);
+}
+
+.al-mix__strips > .al-strip {
+  flex: 1 1 80px;
+  inline-size: auto;
+  min-inline-size: 80px;
+  max-inline-size: 120px;
+}
+
+/* ---- The Play block and the sheet of what plays the Keys, redrawn ---- */
+
+/* The frame is measured, and the block inside it is laid out by that measure. */
+.al-play-room {
+  container: play / size;
+  block-size: 100%;
+}
+
+.al-play {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-sizing: border-box;
+  block-size: 100%;
+  padding: 8px 10px;
+  overflow: hidden auto;
+  scrollbar-width: none;
+}
+
+/* A sheet lies over the whole page: the part of the shell it is opened from comes to the front with it. */
+.workstation-shell.sg-grid > :has(.lm-kept-sheet-ground:not([hidden])) {
+  z-index: 60;
+}
+
+.al-play__group {
+  flex: none;
+}
+
+.al-play__line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-inline-size: 0;
+}
+
+.al-play__line--wrap {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.al-play__key {
+  flex: 0 0 58px;
+}
+
+.al-play__scale {
+  flex: 1 1 0;
+}
+
+/* Where the bar lies flat the names of the groups go and the groups close up: the controls say what they are. */
+@container play (max-height: 170px) {
+  .al-play {
+    gap: 4px;
+    padding-block: 4px;
+  }
+
+  .al-play .lm-group__name {
+    display: none;
+  }
+}
+
+/* At the bar's least height what plays is named in the sheet alone: its way in stays. */
+@container play (max-height: 110px) {
+  .al-play__from > .al-play__line {
+    display: none;
+  }
+}
+
+/* Under a finger the keys are a piano of their own width: what does not fit a phone's sheet is past its edge, as it was past the block's. */
+.al-inputs__keys {
+  block-size: 96px;
+  max-inline-size: 360px;
+  overflow: hidden;
+}
+
+.al-inputs__list {
+  display: flex;
+  flex-direction: column;
+  max-block-size: 140px;
+  max-inline-size: 360px;
+  overflow-y: auto;
+  font-size: 11px;
+}
+
+/* ---- The strip at a chain's left with its fader standing, as in the Mix ---- */
+
+.al-strip.al-strip--side-up {
+  flex: 1 1 0;
+  min-block-size: 0;
+}
+
+/* Where a sound's strip has no dB scale to share the well with, the fader and the meter stand in its middle. */
+.al-strip--side-up .al-strip__level {
+  justify-content: center;
+}
+
+.al-strip--side-up > .al-strip__foot {
+  flex: none;
+}
+
+/* ---- Live input and Second input, redrawn ---- */
+
+/*
+  The two blocks of the Mic chain's input, built of the kit's parts: named
+  groups over the block's whole height and, in the first, the timing as one
+  line along its foot. The frame's own title bar is the head: the title keeps
+  its width and the state in words has the rest of the row, at its right end.
+*/
+.al-input-block > .lm-device__header .lm-device__title {
+  flex: 0 0 auto;
+}
+
+.al-input-block > .lm-device__header .lm-device__actions {
+  flex: 1 1 0;
+  justify-content: flex-end;
+  min-inline-size: 0;
+  margin-inline-end: 0;
+}
+
+.al-input__state > span {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.al-input-block > .lm-device__body {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
+.al-input {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-block-size: 0;
+  container: input / size;
+}
+
+/* The groups stand in two columns whose rows line up, with a line between the columns. */
+.al-input__groups {
+  position: relative;
+  display: grid;
+  flex: 1 1 0;
+  grid-template-columns: minmax(0, 1fr) 196px;
+  grid-template-areas:
+    'source keeps'
+    'level layer'
+    'mix monitor';
+  align-content: start;
+  gap: 10px 0;
+  min-block-size: 0;
+  padding-block: 8px;
+  overflow: hidden;
+}
+
+.al-input__groups::before,
+.al-input__groups::after {
+  grid-row: 1 / -1;
+  grid-column: 2;
+  margin-block: -8px;
+  border-inline-start: 1px solid var(--lm-border);
+  pointer-events: none;
+  content: '';
+}
+
+.al-input__groups::after {
+  display: none;
+  grid-column: 3;
+}
+
+.al-input__groups > .lm-group {
+  padding-inline: 10px;
+}
+
+.al-input__source {
+  grid-area: source;
+}
+
+.al-input__level {
+  grid-area: level;
+}
+
+.al-input__mix {
+  grid-area: mix;
+}
+
+.al-input__keeps {
+  grid-area: keeps;
+}
+
+.al-input__layer {
+  grid-area: layer;
+}
+
+.al-input__monitor {
+  grid-area: monitor;
+}
+
+.al-input__goes {
+  grid-area: goes;
+}
+
+/* A choice and a tick are as wide as their words, not as the group. */
+.al-input .lm-group > :is(.lm-choice, .lm-tick) {
+  align-self: flex-start;
+}
+
+.al-input__line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-inline-size: 0;
+}
+
+.al-input__source > .al-input__line {
+  flex-wrap: nowrap;
+}
+
+.al-input__line > .lm-dropdown {
+  flex: 1 1 0;
+}
+
+/* Where the block is short or narrow, Second input is said as "2nd". */
+.al-input__second > span::after {
+  display: none;
+  font-size: 10.5px;
+  content: attr(data-short);
+}
+
+.al-input .lm-block-row {
+  min-block-size: 20px;
+}
+
+.al-input .lm-block-row > .lm-block-row__name {
+  flex-basis: 34px;
+}
+
+.al-input__mix,
+.al-input__level {
+  row-gap: 3px;
+}
+
+/* An input's level: a sunken track filled from the left, the mark of the held peak on it, that peak as a number, and the scale under the track. */
+.al-input-level {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px;
+  align-items: center;
+  column-gap: 8px;
+}
+
+.al-input-meter {
+  position: relative;
+  box-sizing: border-box;
+  block-size: 16px;
+  overflow: hidden;
+  border: 1px solid var(--lm-border);
+  border-radius: var(--lm-radius);
+  background: var(--lm-sunken);
+}
+
+.al-input-meter__fill {
+  position: absolute;
+  inset: 0;
+  background: var(--lm-accent);
+  transform-origin: left center;
+  transform: scaleX(0);
+}
+
+.al-input-meter__fill[data-hot='true'] {
+  background: var(--lm-danger);
+}
+
+.al-input-meter__mark {
+  position: absolute;
+  inset-block: 0;
+  inline-size: 2px;
+  margin-inline-start: -2px;
+  background: var(--lm-text);
+}
+
+.al-input-meter__mark[hidden] {
+  display: none;
+}
+
+.al-input-level__peak {
+  color: var(--lm-muted);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 14px;
+  text-align: end;
+  white-space: nowrap;
+}
+
+.al-input-level__peak[data-hot] {
+  color: var(--lm-meter-hot);
+}
+
+.al-input-level__scale {
+  position: relative;
+  grid-column: 1;
+  block-size: 11px;
+  color: var(--lm-dim);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  line-height: 11px;
+}
+
+.al-input-level__scale > span {
+  position: absolute;
+  transform: translateX(-50%);
+}
+
+.al-input-level__scale > span:first-child {
+  inset-inline-start: 0;
+  transform: none;
+}
+
+.al-input-level__scale > span:last-child {
+  transform: translateX(-100%);
+}
+
+/* A line that says why something is not as asked: a waiting, a refusal, a device's name. Two lines at most; the rest is in its title. */
+.al-input__alert {
+  display: -webkit-box;
+  min-inline-size: 0;
+  margin: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--lm-muted);
+  font-size: 10.5px;
+  line-height: 13px;
+}
+
+.al-input__alert[data-tone='plain'] {
+  color: var(--lm-dim);
+}
+
+.al-input__alert[data-tone='danger'] {
+  color: var(--lm-danger);
+}
+
+.al-input__route {
+  min-inline-size: 0;
+  color: var(--lm-muted);
+  font-size: 10.5px;
+  line-height: 13px;
+}
+
+/*
+  Timing, along the foot: how far takes are moved in words, then as many of
+  the figures behind it as the line has room for (one that does not fit goes
+  to a second line, which the line's height cuts off whole), and Measure at
+  the end. A waiting or a refusal takes the words' place while there is one.
+*/
+.al-input__timing {
+  flex: none;
+  block-size: 28px;
+  padding-inline: 10px;
+  border-block-start: 1px solid var(--lm-border);
+}
+
+.al-input__timing > .lm-block-row__name {
+  flex: none;
+}
+
+.al-input__takes {
+  flex: none;
+  color: var(--lm-text);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.al-input__takes > b {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.al-input__readings {
+  display: flex;
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  gap: 0 10px;
+  block-size: 13px;
+  min-inline-size: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--lm-muted);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  line-height: 13px;
+}
+
+.al-input__readings > div {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.al-input__readings dt {
+  color: var(--lm-dim);
+}
+
+.al-input__readings dd {
+  margin: 0;
+}
+
+.al-input__timing > .al-input__alert {
+  flex: 1 1 0;
+}
+
+.al-input__timing[data-alert] > :is(.lm-block-row__name, .al-input__takes, .al-input__readings) {
+  display: none;
+}
+
+.al-input__timing > .lm-button {
+  flex: none;
+  margin-inline-start: auto;
+}
+
+/* Switched off, the groups and the timing dim as a device's body does; a refusal stays at full strength. */
+.al-input-block.lm-device--off > .lm-device__body {
+  opacity: 1;
+}
+
+.al-input-block.lm-device--off .al-input__groups,
+.al-input-block.lm-device--off .al-input__timing > :not(.al-input__alert) {
+  opacity: 0.45;
+}
+
+/* The second input has one column: where it comes from, how loud, where it goes. */
+.al-input--second > .al-input__groups {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    'source'
+    'level'
+    'goes';
+}
+
+.al-input--second > .al-input__groups::before {
+  display: none;
+}
+
+/* A narrow block (a phone): the columns share it, and where it is tall the figures of the timing have a line of their own. */
+@container input (max-width: 439px) {
+  .al-input__groups {
+    grid-template-columns: minmax(0, 1fr) 176px;
+  }
+
+  .al-input-level__scale > [data-db='-6'] {
+    display: none;
+  }
+
+  .al-input__second > span {
+    font-size: 0;
+  }
+
+  .al-input__second > span::after {
+    display: inline;
+  }
+}
+
+@container input (max-width: 439px) and (min-height: 240px) {
+  .al-input__groups {
+    gap: 6px 0;
+  }
+
+  .al-input__timing {
+    flex-wrap: wrap;
+    align-content: center;
+    row-gap: 1px;
+    block-size: 42px;
+  }
+
+  .al-input__readings {
+    flex: 0 0 100%;
+    order: 1;
+  }
+}
+
+/*
+  A flat bar (nine rows and under): the groups in three columns, their hints
+  left to the info view, and the timing a lower line.
+*/
+@container input (max-height: 239px) {
+  .al-input__groups {
+    grid-template-columns: 190px minmax(0, 1fr) 152px;
+    grid-template-areas:
+      'source mix keeps'
+      'level monitor layer';
+    gap: 8px 0;
+    padding-block: 6px;
+  }
+
+  .al-input__groups::after {
+    display: block;
+  }
+
+  .al-input__groups > .lm-group {
+    padding-inline: 8px;
+  }
+
+  .al-input .lm-hint {
+    display: none;
+  }
+
+  .al-input-meter {
+    block-size: 14px;
+  }
+
+  /* The marks of the scale thin out with the meter, so two never touch. */
+  .al-input-level__scale > [data-db='-6'],
+  .al-input--second .al-input-level__scale > :is([data-db='-48'], [data-db='-12']) {
+    display: none;
+  }
+
+  .al-input__second > span {
+    font-size: 0;
+  }
+
+  .al-input__second > span::after {
+    display: inline;
+  }
+
+  .al-input .lm-block-row {
+    min-block-size: 18px;
+  }
+
+  .al-input__mix,
+  .al-input__level {
+    row-gap: 2px;
+  }
+
+  .al-input__timing {
+    block-size: 22px;
+    padding-inline: 8px;
+  }
+
+  .al-input--second > .al-input__groups {
+    grid-template-columns: 172px minmax(0, 1fr);
+    grid-template-areas:
+      'source level'
+      'source goes';
+  }
+
+  .al-input--second > .al-input__groups::before {
+    display: block;
+  }
+
+  .al-input--second > .al-input__groups::after {
+    display: none;
+  }
+}
+
+/* The lowest bar (seven rows): the groups closer still, the meter without its scale. */
+@container input (max-height: 139px) {
+  .al-input__groups {
+    gap: 4px 0;
+    padding-block: 3px;
+  }
+
+  .al-input .lm-group {
+    row-gap: 2px;
+  }
+
+  .al-input-level__scale {
+    display: none;
+  }
+
+  .al-input__timing {
+    block-size: 20px;
+  }
+
+  .al-input__timing > .lm-button {
+    block-size: 16px;
+  }
+}
+
+/* ---- Chords, redrawn ---- */
+
+/*
+  The Chords block of the Keys chain, laid out round the kit's parts: a row of
+  actions, the loop as four cards left to right, the swaps for the picked card
+  in one row under them, and the settings as named pickers along the bottom.
+  The block is wide enough for four cards to read, and no wider than the
+  window. Its body is the kit's room, and what it shows goes by the room it has:
+
+    full      (15 bar rows)  everything, the cards with their keyboard picture
+    low       (9 bar rows)   lower cards without the picture, no hint, the
+                             settings in one row with their names beside them
+    lowest    (7 bar rows)   a card is one line, and so is a swap
+    narrow    (a phone)      the steps are arrows without their words, the
+                             swaps' name goes over them, the settings wrap
+
+  Unlayered, so the utilities and the kit's rules do not win over it.
+*/
+.al-chords-frame {
+  inline-size: min(760px, 100vw - 2px);
+}
+
+/* In the block's head, at its right: what the block holds, and the key it is in. */
+.al-chords__key {
+  padding-inline: 8px;
+  color: var(--lm-muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+@media (max-width: 520px) {
+  .al-chords__key-lead {
+    display: none;
+  }
+}
+
+.al-chords {
+  color: var(--lm-text);
+  font-size: 11px;
+}
+
+.al-chords__sheet {
+  display: grid;
+  box-sizing: border-box;
+  block-size: 100%;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  gap: 8px;
+  padding: 8px 10px;
+}
+
+/* The row of actions: the main one, the two ticks and what they do, and at its end what renews and steps the chords. */
+.al-chords__bar {
+  display: flex;
+  min-inline-size: 0;
+  align-items: center;
+  gap: 6px;
+}
+
+.al-chords__hint {
+  flex: 1 1 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* While the loop is held the cards are pads: the place the swaps go to is named here, where the hint was. */
+.al-chords__aim {
+  display: flex;
+  min-inline-size: 0;
+  flex: 1 1 0;
+  align-items: center;
+  gap: 6px;
+}
+
+.al-chords__aim-name {
+  overflow: hidden;
+  color: var(--lm-muted);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The loop: four cards in the order they sound, an arrow from each to the next. */
+.al-chords__loop {
+  display: flex;
+  min-block-size: 0;
+  min-inline-size: 0;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.al-chords__then {
+  display: flex;
+  flex: none;
+  align-items: center;
+  color: var(--lm-muted);
+}
+
+/*
+  What a card shows: its place and how long it lasts on top, the chord and
+  where it stands in the key large in the middle, its notes by name and on a
+  keyboard at the foot.
+*/
+.al-chord-card__face {
+  display: grid;
+  min-block-size: 0;
+  flex: 1 1 auto;
+  grid-template:
+    'place state' auto
+    'chord chord' minmax(0, 1fr)
+    'notes keys' auto
+    / minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 6px;
+}
+
+.al-chord-card__place,
+.al-chord-card__state {
+  color: var(--lm-muted);
+  font-family: var(--lm-font-mono);
+  font-size: 9.5px;
+  line-height: 12px;
+  white-space: nowrap;
+}
+
+.al-chord-card__place {
+  grid-area: place;
+}
+
+.al-chord-card__state {
+  grid-area: state;
+  justify-self: end;
+}
+
+.al-chord-card__sounding {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--lm-accent);
+  font-family: var(--lm-font);
+  font-size: 10px;
+}
+
+.al-chord-card__sounding::before {
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  content: '';
+}
+
+.al-chord-card__chord {
+  display: flex;
+  min-inline-size: 0;
+  grid-area: chord;
+  align-items: baseline;
+  gap: 8px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.al-chord-card__name {
+  font-size: 28px;
+  font-weight: 500;
+  line-height: 30px;
+}
+
+.al-chord-card__numeral {
+  color: var(--lm-muted);
+  font-size: 13px;
+}
+
+.al-chord-card__notes {
+  min-inline-size: 0;
+  grid-area: notes;
+  align-self: end;
+  overflow: hidden;
+  color: var(--lm-muted);
+  font-family: var(--lm-font-mono);
+  font-size: 10px;
+  line-height: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.al-chord-keys {
+  inline-size: 71px;
+  block-size: 24px;
+  flex: none;
+  grid-area: keys;
+}
+
+.al-chord-keys__white {
+  fill: var(--color-al-key-white);
+  stroke: var(--lm-edge);
+  stroke-width: 0.6;
+}
+
+.al-chord-keys__black {
+  fill: var(--color-al-key-black);
+}
+
+.al-chord-keys__lit {
+  fill: var(--lm-accent);
+}
+
+/* The swaps: what they are for at the left, the key's seven chords, and a chord nobody chose at the end. */
+.al-chords__swaps {
+  display: flex;
+  min-inline-size: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.al-chords__swaps-name {
+  display: flex;
+  inline-size: 122px;
+  flex: none;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.al-chords__swaps-title {
+  font-size: 11px;
+  line-height: 12px;
+  white-space: nowrap;
+}
+
+.al-chords__legend {
+  font-size: 9.5px;
+  line-height: 11px;
+  text-wrap: balance;
+}
+
+/* What a swap shows: the chord and where it stands in the key, over its dots. */
+.al-chord {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.al-chord__head {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 11.5px;
+}
+
+.al-chord__numeral {
+  color: var(--lm-muted);
+  font-size: 9.5px;
+}
+
+[aria-pressed='true'] > .al-chord .al-chord__numeral {
+  color: inherit;
+  opacity: 0.8;
+}
+
+.al-chord .al-pip {
+  inline-size: 4px;
+  block-size: 4px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 0.5px var(--lm-muted);
+}
+
+.al-chord .al-pip--on {
+  background: var(--lm-accent);
+  box-shadow: none;
+}
+
+[aria-pressed='true'] > .al-chord .al-pip {
+  box-shadow: inset 0 0 0 0.5px currentColor;
+}
+
+[aria-pressed='true'] > .al-chord .al-pip--on {
+  background: currentColor;
+}
+
+/* The settings: six named pickers in a row, none narrower than its mark and a figure. */
+.al-chords__settings {
+  display: flex;
+  min-inline-size: 0;
+  align-items: flex-end;
+  gap: 12px;
+  white-space: nowrap;
+}
+
+.al-chords__settings select {
+  min-inline-size: 52px;
+}
+
+/* Low: nine bar rows. No hint, no keyboard picture, the settings' names beside their pickers. */
+@container lm-room (max-height: 220px) {
+  .al-chords__sheet {
+    gap: 5px;
+    padding: 5px 8px;
+  }
+
+  .al-chords__hint {
+    visibility: hidden;
+  }
+
+  .al-chord-card__face {
+    grid-template:
+      'place chord state' minmax(0, 1fr)
+      'place notes notes' auto
+      / auto minmax(0, 1fr) auto;
+  }
+
+  .al-chord-card__place,
+  .al-chord-card__state {
+    align-self: start;
+    padding-block-start: 3px;
+  }
+
+  .al-chord-card__name {
+    font-size: 20px;
+    line-height: 22px;
+  }
+
+  .al-chord-card__numeral {
+    font-size: 11px;
+  }
+
+  .al-chord-keys {
+    display: none;
+  }
+
+  .al-chords__swaps-name {
+    inline-size: 150px;
+  }
+
+  .al-chord {
+    gap: 3px;
+  }
+}
+
+/* Lowest: seven bar rows. A card is one line, and so is a swap. */
+@container lm-room (max-height: 140px) {
+  .al-chords__sheet {
+    gap: 4px;
+    padding: 3px 8px;
+  }
+
+  .al-chord-card__face {
+    grid-template: 'place chord notes state' minmax(0, 1fr) / auto auto minmax(0, 1fr) auto;
+  }
+
+  .al-chord-card__place,
+  .al-chord-card__state,
+  .al-chord-card__notes {
+    align-self: center;
+    padding-block-start: 0;
+  }
+
+  .al-chord-card__chord {
+    gap: 5px;
+  }
+
+  .al-chord-card__name {
+    font-size: 15px;
+    line-height: 18px;
+  }
+
+  .al-chords__swaps-name {
+    inline-size: auto;
+  }
+
+  .al-chords__legend {
+    display: none;
+  }
+
+  .al-chord {
+    flex-direction: row;
+    gap: 5px;
+  }
+}
+
+/* Narrow: a phone. The steps lose their words, the swaps' name goes over them, the settings wrap. */
+@container lm-room (max-width: 520px) {
+  .al-chords__sheet {
+    padding-inline: 6px;
+  }
+
+  .al-chords__bar {
+    gap: 4px;
+  }
+
+  .al-chords__hint {
+    visibility: hidden;
+  }
+
+  .al-chords__word {
+    display: none;
+  }
+
+  .al-chords__loop {
+    gap: 1px;
+  }
+
+  .al-chord-card__face {
+    grid-template:
+      'place state' auto
+      'chord chord' minmax(0, 1fr)
+      'notes notes' auto
+      / minmax(0, 1fr) auto;
+  }
+
+  .al-chord-card__chord {
+    gap: 3px;
+  }
+
+  .al-chord-card__name {
+    font-size: 18px;
+    line-height: 22px;
+  }
+
+  .al-chord-card__numeral {
+    font-size: 10px;
+  }
+
+  /* A chord of five notes names them on two lines. */
+  .al-chord-card__notes {
+    white-space: normal;
+  }
+
+  .al-chord-keys {
+    display: none;
+  }
+
+  .al-chords__swaps {
+    flex-wrap: wrap;
+    gap: 3px 4px;
+  }
+
+  .al-chords__swaps-name {
+    inline-size: auto;
+    flex: 1 0 100%;
+    flex-direction: row;
+    align-items: baseline;
+    gap: 8px;
+  }
+
+  .al-chord__head {
+    flex-direction: column;
+    align-items: center;
+    gap: 1px;
+    font-size: 10.5px;
+  }
+
+  .al-chord__numeral {
+    font-size: 8.5px;
+  }
+
+  .al-chords__settings {
+    flex-wrap: wrap;
+    gap: 4px 6px;
+  }
+
+  .al-chords__settings > * {
+    flex: 1 1 28%;
+  }
+
+  .al-chords__settings select {
+    inline-size: 100%;
+  }
+}
+
+/* Narrow and low: a card keeps its place, its chord and its notes and no longer says how long it lasts, and the settings are one row that scrolls sideways. */
+@container lm-room (max-width: 520px) and (max-height: 220px) {
+  .al-chord-card__face {
+    grid-template:
+      'place chord state' minmax(0, 1fr)
+      'place notes notes' auto
+      / auto minmax(0, 1fr) auto;
+    column-gap: 4px;
+  }
+
+  /* The dot alone says that the card sounds; the line along its lower edge says how far. */
+  .al-chord-card__sounding {
+    font-size: 0;
+  }
+
+  .al-chord-card__state:not(:has(.al-chord-card__sounding)) {
+    display: none;
+  }
+
+  .al-chord-card__name {
+    font-size: 16px;
+    line-height: 20px;
+  }
+
+  .al-chord-card__notes {
+    white-space: nowrap;
+  }
+
+  .al-chords__legend {
+    display: none;
+  }
+
+  .al-chord__head {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 2px;
+    font-size: 10px;
+  }
+
+  .al-chords__settings {
+    flex-wrap: nowrap;
+    gap: 8px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .al-chords__settings > * {
+    flex: none;
+  }
+}
+
+/* Narrow and lowest: a card is its place and its chord, and the swaps stand without their name. */
+@container lm-room (max-width: 520px) and (max-height: 140px) {
+  .al-chord-card__face {
+    grid-template: 'place chord state' minmax(0, 1fr) / auto minmax(0, 1fr) auto;
+  }
+
+  .al-chord-card__notes,
+  .al-chords__swaps-name {
+    display: none;
+  }
+
+  .al-chord-card__name {
+    font-size: 14px;
+    line-height: 18px;
+  }
+
+  .al-chord {
+    flex-direction: column;
+    gap: 2px;
+  }
+}
+
+/* ---- Record, redrawn ---- */
+
+/*
+  Record opens as a list of its seven ways, one row each (the kit's
+  `lm-list-row`), and a press on a row goes into that way: its controls take
+  the place of the list, under a head with the way back (`lm-block-head`) that
+  stands where the block's own head stood. The block is a container, and its
+  height and width decide how much of a way stands: the full bar has the
+  sentence, the choices as named rows with their hints, the well and a foot
+  line; a low bar keeps the action, the choices side by side and the well; a
+  narrow block leaves the hints off.
+*/
+.al-recway > .lm-device__body {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
+.al-recway--inside > .lm-device__header {
+  display: none;
+}
+
+.al-recway > .lm-device__header > .lm-device__actions {
+  min-inline-size: 0;
+}
+
+.al-ways__says {
+  overflow: hidden;
+  color: var(--lm-dim);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.al-recway:has([data-tight]) .al-ways__says {
+  display: none;
+}
+
+.al-recway__body {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-block-size: 0;
+  font-size: 11px;
+  container: record / size;
+}
+
+.al-recway__body > .lm-block-head {
+  background: linear-gradient(var(--lm-head), var(--lm-panel));
+}
+
+/* The ways at work beside the one shown, named in its head. */
+.al-recway__others {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-inline-size: 0;
+  overflow: hidden;
+  color: var(--lm-accent);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The way's state, cut with a mark where the head is too narrow for all of it. */
+.al-recway__state {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.al-recway__others > i {
+  flex: none;
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: currentcolor;
+}
+
+.al-ways {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-block-size: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+/* A way: each part of it has the block's margin at its sides and a gap under it. */
+.al-way {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-block-size: 0;
+  padding-block-start: 6px;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+}
+
+.al-way > .lm-says {
+  flex: none;
+  margin: 0 10px 6px;
+}
+
+.al-way__acts {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+  margin: 0 10px 6px;
+}
+
+/* Keep stands at the far end of the row its way's action is on. */
+.al-way__acts > .lm-plain-action:last-child {
+  margin-inline-start: auto;
+}
+
+/* What the way is doing or holds, said between the action and Keep. */
+.al-way__now {
+  display: flex;
+  flex: 1 1 0;
+  gap: 6px;
+  min-inline-size: 0;
+  overflow: hidden;
+  color: var(--lm-muted);
+  font-size: 10.5px;
+  line-height: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.al-way__hint {
+  flex: 1 1 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.al-way__rows {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  margin: 0 10px 4px;
+}
+
+/* A row that goes on under itself is as tall as its lines are. */
+.al-way__rows > .lm-block-row {
+  flex: none;
+}
+
+.al-way__well {
+  flex: 1 1 0;
+  min-block-size: 30px;
+  margin: 0 10px 6px;
+  border-radius: var(--lm-radius);
+}
+
+.al-way__foot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  block-size: 20px;
+  margin: 0;
+  padding: 0 10px;
+  border-block-start: 1px solid var(--lm-border);
+  color: var(--lm-muted);
+  font-size: 10.5px;
+}
+
+.al-way__foot-name {
+  flex: none;
+  color: var(--lm-dim);
+}
+
+/* A number with its name, a list and a line of text on a row among the kit's choices, as tall as they are. */
+.al-way__number {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  color: var(--lm-muted);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.al-field.al-way__figure,
+.al-field.al-way__text {
+  block-size: 18px;
+  border: 1px solid var(--lm-edge);
+  border-radius: var(--lm-radius);
+  font-size: 10.5px;
+}
+
+.al-field.al-way__figure {
+  appearance: textfield;
+  inline-size: 44px;
+  padding: 0 4px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.al-way__figure::-webkit-inner-spin-button {
+  appearance: none;
+}
+
+.al-way__pick {
+  flex: 0 1 auto;
+}
+
+.al-field.al-way__text {
+  flex: 1 1 90px;
+  inline-size: auto;
+}
+
+.al-way__read {
+  flex: none;
+  color: var(--lm-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.al-way__word {
+  color: var(--lm-muted);
+  font-size: 10.5px;
+}
+
+/* Freeze: the well is the pad that holds the moment, with what is held drawn in it. */
+.al-way__pad {
+  border-color: var(--lm-accent);
+}
+
+.al-way__pad[data-held] {
+  background: color-mix(in srgb, var(--lm-accent) 14%, var(--lm-well));
+}
+
+.al-way__hold {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  margin: 0;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--lm-accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.al-way__hold:disabled {
+  color: var(--lm-dim);
+  cursor: default;
+}
+
+.al-way__hold:focus-visible {
+  outline: 1px solid var(--lm-focus);
+  outline-offset: -3px;
+}
+
+.al-way__hold-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 16px;
+  line-height: 20px;
+}
+
+.al-way__hold-says {
+  color: var(--lm-dim);
+  font-size: 10.5px;
+  line-height: 13px;
+  text-align: center;
+}
+
+/* Answer: the round as two halves, the call and the room for the answer. */
+.al-way__half {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  inline-size: 50%;
+  padding: 4px 8px 5px;
+  color: var(--lm-dim);
+  font-size: 10.5px;
+  line-height: 13px;
+}
+
+.al-way__half + .al-way__half {
+  inset-inline-start: 50%;
+  border-inline-start: 1px solid var(--lm-edge);
+}
+
+.al-way__half-name {
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.al-way__half[data-now] {
+  background: color-mix(in srgb, var(--lm-accent) 10%, transparent);
+  color: var(--lm-text);
+}
+
+/* Play this: the stave, and under it the prompt's own line of words. */
+.al-way__words {
+  flex: none;
+  margin: 0 10px 6px;
+  color: var(--lm-muted);
+  font-size: 10.5px;
+  line-height: 14px;
+}
+
+/* Instrument: the keyboard stands over the line that says what will show on it. */
+.al-way__keys:has(> .lm-block-well__caption) > svg {
+  block-size: calc(100% - 22px);
+}
+
+/* Tape: three numbered steps, each its controls on a line and under them what to do. */
+.al-way__step {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  padding: 3px 10px 4px;
+  border-block-start: 1px solid var(--lm-border);
+}
+
+.al-way__step > i {
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: 16px;
+  block-size: 16px;
+  border: 1px solid var(--lm-dim);
+  border-radius: 50%;
+  color: var(--lm-muted);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-style: normal;
+  line-height: 1;
+}
+
+.al-way__step-name {
+  flex: 0 0 44px;
+  font-size: 12px;
+  line-height: 22px;
+}
+
+.al-way__step-hint {
+  flex: 1 0 100%;
+  padding-inline-start: 22px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.al-way__rec > svg,
+.al-way__rec[aria-pressed='true'] {
+  color: var(--lm-danger);
+}
+
+.al-way__rec:not(:disabled) {
+  border-color: var(--lm-danger);
+}
+
+/* The strip the speed is dragged on, with Wobble beside it. */
+.al-way__reel {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 22px;
+  margin: 2px 10px 6px;
+}
+
+.al-way__reel > .al-way__well {
+  align-self: stretch;
+  min-block-size: 0;
+  margin: 0;
+}
+
+.al-way__more {
+  margin-inline-start: -3px;
+}
+
+.al-way__ends {
+  position: absolute;
+  inset: 3px 8px auto;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  color: var(--lm-dim);
+  font-size: 9.5px;
+  line-height: 12px;
+  pointer-events: none;
+}
+
+/* "still" stands at the left of the middle line, the far ends at the strip's two ends. */
+.al-way__ends > :nth-child(1) {
+  grid-area: 1 / 1;
+}
+
+.al-way__ends > :nth-child(2) {
+  grid-area: 1 / 1;
+  justify-self: end;
+  padding-inline-end: 5px;
+}
+
+.al-way__ends > :nth-child(3) {
+  grid-area: 1 / 2;
+  justify-self: end;
+}
+
+/* The speed as a figure over Wobble, at the strip's side. */
+.al-way__beside {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 3px;
+}
+
+.al-way__speed {
+  color: var(--lm-text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 14px;
+}
+
+.al-way__keeps {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 26px;
+  padding: 0 10px;
+  border-block-start: 1px solid var(--lm-border);
+}
+
+.al-way__keeps-name {
+  color: var(--lm-dim);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.al-way__keeps > .al-way__read {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-align: end;
+}
+
+/* A list on a low bar: the names alone, on rows a cell tall, and it scrolls where seven do not fit. */
+@container record (max-height: 199px) {
+  .al-ways .lm-list-row__line {
+    display: none;
+  }
+
+  .al-ways .lm-list-row__icon {
+    inline-size: 18px;
+    block-size: 16px;
+    border: 0;
+    background: transparent;
+  }
+
+  .al-ways .lm-list-row {
+    min-block-size: 17px;
+  }
+}
+
+/* A way on a low bar: the sentence, the names and the hints give their room to the well. */
+@container record (max-height: 229px) {
+  .al-way {
+    padding-block-start: 4px;
+  }
+
+  .al-way > .lm-says,
+  .al-way .lm-block-row__name,
+  .al-way .lm-block-row__hint,
+  .al-way__step-hint {
+    display: none;
+  }
+
+  .al-way__acts {
+    margin-block-end: 4px;
+  }
+
+  .al-way__acts > .lm-main-action {
+    block-size: 24px;
+  }
+
+  /* The choices stand side by side, and go on under themselves where the block is narrow. */
+  .al-way__rows {
+    flex-flow: row wrap;
+    align-items: center;
+    gap: 2px 8px;
+    min-block-size: 22px;
+  }
+
+  .al-way__rows > .lm-block-row {
+    display: contents;
+  }
+
+  .al-way__well {
+    min-block-size: 20px;
+    margin-block-end: 4px;
+  }
+
+  .al-way__hold-name {
+    font-size: 13px;
+  }
+
+  .al-way__step {
+    padding-block: 1px;
+  }
+
+  .al-way__reel {
+    margin-block: 1px 3px;
+  }
+
+  .al-way__keeps {
+    min-block-size: 24px;
+  }
+}
+
+/* Lower still: the foot line goes too, and the well is left to what it draws. */
+@container record (max-height: 159px) {
+  .al-way__foot,
+  .al-way__words,
+  .al-way .lm-block-well__caption,
+  .al-way__hold-says,
+  .al-way__half > :not(.al-way__half-name) {
+    display: none;
+  }
+
+  .al-way__keys:has(> .lm-block-well__caption) > svg {
+    block-size: 100%;
+  }
+
+  .al-way__step {
+    padding-block: 0;
+    border-block-start: 0;
+  }
+
+  .al-way__keeps {
+    min-block-size: 22px;
+  }
+}
+
+/* A narrow block: no hints, Keep by its one word, and a row that is too long goes on under itself. */
+@container record (max-width: 299px) {
+  .al-ways .lm-list-row {
+    gap: 8px;
+  }
+
+  /* The line goes on to a second row and no further: a row with a mark has less room for it. */
+  .al-ways .lm-list-row__line {
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    font-size: 9.5px;
+    line-height: 11px;
+    white-space: normal;
+  }
+
+  /* The other ways at work are a lamp alone: the list names them. */
+  .al-recway__others > span {
+    display: none;
+  }
+
+  .al-way .lm-block-row__hint,
+  .al-way__hint,
+  .al-way__more,
+  .al-way__step-hint,
+  .al-way__keeps-name,
+  .al-way--steps > .lm-says {
+    display: none;
+  }
+
+  .al-way > .lm-says,
+  .al-way__words {
+    font-size: 10.5px;
+    line-height: 13px;
+  }
+
+  .al-way__acts {
+    flex-wrap: wrap;
+    row-gap: 3px;
+  }
+
+  .al-way__now {
+    flex: 1 0 100%;
+    order: 1;
+  }
+
+  .al-way .lm-block-row {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+
+  .al-way .lm-block-row__name {
+    flex-basis: 44px;
+  }
+
+  /* Tape: the strip takes the block's width, with the speed and Wobble under it. */
+  .al-way__reel {
+    flex-wrap: wrap;
+    gap: 3px 8px;
+  }
+
+  .al-way__reel > .al-way__well {
+    flex: 1 0 100%;
+    align-self: auto;
+    min-block-size: 22px;
+  }
+
+  .al-way__reel .lm-block-well__caption,
+  .al-way__ends {
+    display: none;
+  }
+
+  .al-way__beside {
+    flex: 1 1 0;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .al-way__keeps {
+    flex-wrap: wrap;
+    row-gap: 2px;
+    padding-block: 3px;
+  }
+
+  .al-way__keeps > .al-way__read {
+    flex-basis: 50%;
+    text-align: start;
+  }
+}
+
+/* Low and narrow at once: what the way is doing is said in its head alone. */
+@container record (max-height: 159px) and (max-width: 299px) {
+  .al-way__now {
+    display: none;
+  }
+}
+
+/* Narrow and tall enough for the lines of the list: each is a box that can be cut at its second row. */
+@container record (max-width: 299px) and (min-height: 200px) {
+  .al-ways .lm-list-row__line {
+    display: -webkit-box;
+  }
 }

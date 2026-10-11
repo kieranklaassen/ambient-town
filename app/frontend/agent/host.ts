@@ -11,6 +11,7 @@ import type { PlayedAgain } from '@/audio/instrument-zones'
 import type { PullMoment } from '@/pages/live/use-pull-instrument'
 import type { LastNote, MadeOutcome, SampledKey } from '@/pages/live/use-sample-instrument'
 import type { InstrumentFormat } from '@/audio/instrument-files'
+import type { SoundEditSec, SoundsOutcome } from '@/pages/live/use-instrument-editor'
 import type { ExportOutcome, ImportOutcome } from '@/pages/live/use-instrument-files'
 import type { WalkPart } from '@/audio/walk-catch'
 import type { WalkKept, WalkOutcome, WalkPhase, WalkTakeOutcome } from '@/pages/live/use-walk'
@@ -169,6 +170,8 @@ export interface AgentPageState {
   scheme: Scheme
   /** Whether a click on a row of the browser plays it as well as picking it. */
   previewMode: boolean
+  /** How loud the browser's previews are, in dB: the fader at the foot of its pane. */
+  previewVolumeDb: number
   /** Whether the computer's letter keys play notes (true) or are shortcuts, as in Ableton Live. */
   computerKeys: boolean
   /** `deviceRows` is the height of the bottom bar's view that shows; each view keeps its own. */
@@ -418,10 +421,11 @@ export interface AgentPageState {
     heard: SingHeard
   }
   /**
-   * The Record panel beside Input: the way of recording whose controls it
-   * shows, and the ways that are at work now, shown or not.
+   * The Record panel beside Input: the way of recording that was gone into
+   * last, whether its controls are shown now (else the list of the ways is),
+   * and the ways that are at work now, shown or not.
    */
-  record: { mode: RecordModeId; running: readonly RecordModeId[] }
+  record: { mode: RecordModeId; inside: boolean; running: readonly RecordModeId[] }
   /**
    * Freeze, in the Record panel: whether a moment is held now, whether a
    * press latches, how many seconds of the last moment are in hand for Keep,
@@ -822,6 +826,8 @@ export interface AgentHost {
   startAudio(): Promise<void>
   setScheme(scheme: Scheme): void
   setPreviewMode(on: boolean): void
+  /** Moves the browser's preview volume, in dB; it is kept across visits, and not saved with a piece. */
+  setPreviewVolume(db: number): void
   setComputerKeys(on: boolean): void
   setPencil(on: boolean): void
   setPanes(panes: { browserCols?: number; deviceRows?: number; agentCols?: number }): void
@@ -912,8 +918,19 @@ export interface AgentHost {
   holdTape(speed: number): boolean
   setZoom(zoom: number): void
   setFollow(follow: boolean): void
-  /** The field's tempo: strokes keep their beats. Returns the tempo it now has. */
-  setTempo(bpm: number): number
+  /**
+   * The field's tempo: strokes keep their beats. An undo step of its own. A
+   * control under a hand gives `runMs`, how far apart two tempos of its one
+   * run may be (an encoder's clicks, a tempo's taps): the run is one step.
+   * Returns the tempo it now has.
+   */
+  setTempo(bpm: number, runMs?: number): number
+  /**
+   * Resolves once the tempo the piece has now has been followed by the sounds
+   * that keep time (drum loops, pulses, bass lines): each one in use has been rendered at
+   * it and is under its strokes. At once where nothing had to follow.
+   */
+  tempoFollowed(): Promise<void>
   /** Ableton Link: joins or leaves the session, and its two switches. Nothing in a browser tab. */
   setLink(change: { enabled?: boolean; startStopSync?: boolean; audio?: boolean }): Promise<void>
 
@@ -995,6 +1012,17 @@ export interface AgentHost {
   loadMadeInstrument(id: string): Promise<string | null>
   /** Deletes a made instrument from the library; its take stays. Answers why it cannot go, or null. */
   deleteMadeInstrument(id: string): string | null
+  /** Plays a made instrument's sampled keys beside the piece without loading it: the play cell on its row. Answers why it could not be heard, or null. */
+  previewMadeInstrument(id: string): Promise<string | null>
+  /** A made instrument's sounds as they are edited now, with the rate of the recording that holds them. */
+  instrumentSounds(id: string): Promise<SoundsOutcome>
+  /**
+   * Edit sounds: where a sound of a made instrument starts and stops, its fades and its level, in seconds
+   * from the start of the sound as it was made. `sound` null is every sound; `change` null puts back as made.
+   */
+  editInstrumentSounds(id: string, sound: string | null, change: SoundEditSec | null): Promise<SoundsOutcome>
+  /** Plays one sound of a made instrument as it is edited now, beside the piece. Answers why it could not be heard, or null. */
+  hearInstrumentSound(id: string, sound: string): Promise<string | null>
   loadPreset(preset: PresetPatch): Promise<void>
   /** False when the load did not start: the page loads one chain at a time, and another is still loading. */
   loadChain(chain: ChainPatch, channel: DeviceChannel, sound: ActiveSound | null): Promise<boolean>

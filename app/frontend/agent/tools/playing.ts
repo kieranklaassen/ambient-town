@@ -3,6 +3,8 @@
 // chord loop, which is the arrangement's: a chord swapped here is saved and
 // undone like a stroke moved.
 
+import { isKitInstrument } from '@kieranklaassen/live-mix/dsp'
+
 import {
   CHORD_FEELS,
   CHORD_LENGTHS,
@@ -102,6 +104,8 @@ function describePlayTools(host: AgentHost) {
     heldNotes: state.latched,
     scaleLock: {
       on: state.scaleOn,
+      // A kit's keys are drums, not pitches: the lock leaves them alone, or the drums on the keys outside the scale could not be played.
+      ...(state.scaleOn && isKitInstrument(state.instrumentId) ? { skippedFor: 'a kit: its keys are drums' } : {}),
       root: state.scale.root,
       rootName: NOTE_NAMES[state.scale.root],
       scale: state.scale.scale,
@@ -142,7 +146,7 @@ function describeChords(host: AgentHost) {
   }
 }
 
-/** The seven chords a place could take, nearest relatives side by side, as the panel's grid lays them out. */
+/** The seven chords a place could take, nearest relatives side by side, as the panel's row of swaps lays them out. */
 function describePalette(host: AgentHost, slot: number) {
   const state = host.state()
   const after = state.chordHold === slot ? slot : undefined
@@ -279,7 +283,7 @@ export const playingTools: AgentTool[] = [
     name: 'get_chords',
     title: 'Read the chords',
     description:
-      'The Chords panel as it stands: the four chords of the loop with their names and notes, the feel, rhythm, length and octave, which chord sounds, whether the loop is held on one chord or drifting (with drift on these are the chords as they sound now, drifted from the ones the piece keeps by its seed), and the place edits go to (target). With slot, also the seven chords of the key that place could take, in the order of the panel\'s grid: a ring of thirds, so neighbours share two notes and a step sideways is the gentlest change; sharedNotes counts the notes a choice shares with the chord heard before it.',
+      'The Chords panel as it stands: the four chords of the loop with their names and notes, the feel, rhythm, length and octave, which chord sounds, whether the loop is held on one chord or drifting (with drift on these are the chords as they sound now, drifted from the ones the piece keeps by its seed), and the place edits go to (target). With slot, also the seven chords of the key that place could take, in the order of the panel\'s row of swaps: a ring of thirds, so neighbours share two notes and a step sideways is the gentlest change; sharedNotes counts the notes a choice shares with the chord heard before it.',
     area: 'playing',
     input: object({ slot: { ...SLOT, description: 'Also list what this place could take.' } }),
     readOnly: true,
@@ -415,7 +419,7 @@ export const playingTools: AgentTool[] = [
     name: 'swap_chord',
     title: 'Swap one chord',
     description:
-      'Puts another chord of the key in one place of the loop while the other three stay: a click on the panel\'s grid, the [ and ] keys, or Shift+1 to Shift+7. Give degree (0 to 6) to name the chord, or step (-1 or 1) to move it one place round the ring to its nearest relative. Without slot it changes the target: the chord the loop is held on, else the one that sounds. get_chords with slot lists the choices and how many notes each shares with the chord before it. One undo step.',
+      'Puts another chord of the key in one place of the loop while the other three stay: a press in the block\'s row of swaps, Step left and Step right, the [ and ] keys, or Shift+1 to Shift+7. Give degree (0 to 6) to name the chord, or step (-1 or 1) to move it one place round the ring to its nearest relative. Without slot it changes the target: the chord the loop is held on, else the one that sounds. get_chords with slot lists the choices and how many notes each shares with the chord before it. One undo step.',
     area: 'playing',
     input: object({
       slot: SLOT,
@@ -439,7 +443,7 @@ export const playingTools: AgentTool[] = [
     name: 'generate_chords',
     title: 'Generate new chords',
     description:
-      'Rolls four new chords in the current feel and key (the panel\'s New four button), or with replace only the chord in that place, 0 to 3 (the New chord button). Returns their names. One undo step.',
+      'Rolls four new chords in the current feel and key (the block\'s New four button), or with replace only the chord in that place, 0 to 3 (Any, at the end of the row of swaps). Returns their names. One undo step.',
     area: 'playing',
     input: object({ replace: { ...SLOT, description: 'Replace only the chord in this place.' } }),
     run: async (args: { replace?: number }, host) => {

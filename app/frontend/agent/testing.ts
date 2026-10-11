@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { AGENT_AUTHOR, controlTargetKey, type StorageLike } from '@kieranklaassen/live-mix'
-import type { RenderPatchOptions } from '@kieranklaassen/live-mix/dsp'
+import { isKitInstrument, type RenderPatchOptions } from '@kieranklaassen/live-mix/dsp'
 
 import { clampTapeSpeed } from '@/audio/tape'
 import {
@@ -32,6 +32,9 @@ import {
 import { BUILT_IN_INSTRUMENT, LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
 import { HITS_FIRST_KEY, hitKeys, keyReach, nextUsefulKey } from '@/audio/instrument-zones'
 import { ZONE_BUDGET_BYTES, ZONE_INSTRUMENT, instrumentBytes, keyName, type MadeInstrument } from '@/audio/made-instruments'
+import { instrumentPatchId } from '@/audio/instrument-preview'
+import { DEFAULT_PREVIEW_VOLUME_DB, clampPreviewVolume } from '@/pages/live/preview-volume'
+import { EDIT_NO_INSTRUMENT, editFromSeconds } from '@/pages/live/use-instrument-editor'
 import { IMPORT_NOTHING_WAITS } from '@/pages/live/use-instrument-files'
 import { WALK_AGENT_MIC, WALK_MAIN_NO_AUDIO, WALK_NOT_RECORDING, WALK_NOT_REMOTE } from '@/pages/live/use-walk'
 import { WalkInbox } from '@/audio/walk-catch'
@@ -104,6 +107,9 @@ const here = dirname(fileURLToPath(import.meta.url))
 const libraryWasm = join(here, '../../../node_modules/@kieranklaassen/live-mix/dist/wasm')
 
 /** Node cannot fetch the device modules' urls, so they are read from where they are committed. */
+/** The rate a made instrument's sounds are read at here, where no recording is behind one. */
+export const STAND_IN_SAMPLE_RATE = 48000
+
 export const compileFromDisk: NonNullable<RenderPatchOptions['compile']> = async (_source, descriptor) =>
   WebAssembly.compile(
     await readFile(
@@ -602,6 +608,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     audio: { started: engine !== null, status: engine ? 'live' : 'starting', error: null },
     scheme: 'graphite',
     previewMode: true,
+    previewVolumeDb: DEFAULT_PREVIEW_VOLUME_DB,
     computerKeys: true,
     panes: { browserCols: 12, deviceRows: DEFAULT_VIEW_ROWS.chain },
     stripView: 'chain',
@@ -751,7 +758,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     recording: { state: 'idle', error: null },
     keep: { state: 'idle', source: 'played', heldSec: 0, sections: [] },
-    record: { mode: 'sing', running: [] },
+    record: { mode: 'sing', inside: false, running: [] },
     freeze: { held: false, latch: false, heldSec: 0, note: null },
     prompt: describeTestPrompt('chord', 0, false),
     answer: { on: false, phase: null, round: 0, from: 'key', beats: 4, lengthSec: 2, lead: false, note: null },
@@ -808,11 +815,39 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     // No station, as in the static build.
     station: null,
   }
+  // As on the page: a change of tempo is carried through what the page holds in seconds, one that is
+  // set and one that an undo or a redo brings back alike.
+  let retiming = false
   // As on the page: in a piece cut shorter than where the playhead stands, the
   // playhead is folded into what is left and the start marker goes to the start.
-  arrangement.onChange(() => {
+  const fold = () => {
     if (page.playheadSec >= LOOP_LENGTH_SEC) page.playheadSec %= LOOP_LENGTH_SEC
     if (page.startSec >= LOOP_LENGTH_SEC) page.startSec = 0
+  }
+  const carryTempo = (change: () => void) => {
+    const before = arrangement.bpm
+    // The loop is another length in seconds once the tempo has moved, and the playhead is still in the
+    // seconds of the tempo before: it is put on its beat first, and folded after.
+    retiming = true
+    try {
+      change()
+    } finally {
+      retiming = false
+    }
+    const after = arrangement.bpm
+    if (after !== before) {
+      // The playhead and where it was put stay on their beats.
+      page.playheadSec = (page.playheadSec * before) / after
+      page.startSec = (page.startSec * before) / after
+      // The ghosts and the sketches stay on theirs too.
+      proposals.tempoChanged(before, after)
+      sketches.tempoChanged(before, after)
+    }
+    fold()
+  }
+  arrangement.onTempoReplayed((_before, _after, change) => carryTempo(change))
+  arrangement.onChange(() => {
+    if (!retiming) fold()
   })
 
   // As on the page: what was proposed for a session goes when the session does.
@@ -898,6 +933,12 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   noteRouter.onLatchedChange(() => {
     page.latched = noteRouter.latched
   })
+  // As on the page: the lock is the key of the piece while it is on, and nothing on a kit, whose keys
+  // are drums and not pitches. The page sets it as it is drawn; here it is set where one of the three
+  // changes, and in `settle` for an instrument a test put straight on `page`.
+  const relock = () => {
+    noteRouter.lock = page.scaleOn && !isKitInstrument(page.instrumentId) ? page.scale : null
+  }
 
   // What a mapped key or pad does when it is an action: a test reads the log.
   // The performance's are done as the page does them: a scene and a cue by
@@ -1028,6 +1069,10 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     variation: 0,
     setVariation: (variation) => {
       soundcloud.variation = variation
+    },
+    look: { style: 'brush', ground: 'plain', texture: 'tape' },
+    setLook: (patch) => {
+      soundcloud.look = { ...soundcloud.look, ...patch }
     },
     // The export's file of the kind chosen, and its other one where it wrote only that.
     get file() {
@@ -1414,6 +1459,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     state: () => ({ ...page, sounds: sounds(), library: !accountServer ? 'no-server' : options.account === undefined ? 'signed-out' : 'ready' }),
     // As the page does when it is drawn again: the hand hears of the sounds there are now.
     settle: () => {
+      relock()
       hand.setSounds(
         sounds().map(({ id, name, url, source, kind, durationSec, description }) => ({
           id,
@@ -1442,6 +1488,9 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     setPreviewMode: (on) => {
       page.previewMode = on
+    },
+    setPreviewVolume: (db) => {
+      page.previewVolumeDb = clampPreviewVolume(db)
     },
     setComputerKeys: (on) => {
       page.computerKeys = on
@@ -1781,16 +1830,10 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     setFollow: (follow) => {
       page.follow = follow ? 'on' : 'off'
     },
-    setTempo: (bpm) => {
-      const before = arrangement.bpm
-      const next = arrangement.setTempo(bpm)
-      // The playhead and where it was put stay on their beats.
-      page.playheadSec = (page.playheadSec * before) / next
-      page.startSec = (page.startSec * before) / next
-      // As on the page: the ghosts and the sketches stay on theirs too.
-      proposals.tempoChanged(before, next)
-      sketches.tempoChanged(before, next)
-      return next
+    tempoFollowed: async () => {},
+    setTempo: (bpm, runMs) => {
+      carryTempo(() => void arrangement.setTempo(bpm, 'here', runMs))
+      return arrangement.bpm
     },
     // A session of one, as the desktop app's host gives it: the switches take, and nobody else is there.
     setLink: async (change) => {
@@ -1925,6 +1968,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       try {
         if (await engine?.setInstrument(deviceId, undefined, undefined, AGENT_AUTHOR)) {
           page.instrumentId = deviceId
+          relock()
         }
       } catch (error) {
         page.instrumentError = error instanceof Error ? error.message : String(error)
@@ -1937,6 +1981,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       log.push(`load instrument ${instrument.name}`)
       page.instrumentError = null
       page.instrumentId = ZONE_INSTRUMENT
+      relock()
       const usedBytes = instrumentBytes(instrument.sounds)
       page.madeInstrument = { ...NO_MADE_INSTRUMENT, named: { id, name: instrument.name }, instrument, usedBytes }
       return null
@@ -1945,6 +1990,37 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       if (page.madeInstrument.named?.id === id) return 'This piece plays it: pick another instrument first, then delete it.'
       log.push(`delete instrument ${id}`)
       return made.removeInstrument(id) ? null : 'That instrument is not in the library.'
+    },
+    // With no audio behind it: the instrument's row is the one that previews.
+    previewMadeInstrument: async (id) => {
+      const instrument = made.instrument(id)
+      if (!instrument) return EDIT_NO_INSTRUMENT
+      log.push(`preview instrument ${instrument.name}`)
+      page.previewingId = instrumentPatchId(id)
+      return null
+    },
+    // No recording is behind an instrument here: its sounds are read at `STAND_IN_SAMPLE_RATE`.
+    instrumentSounds: async (id) => {
+      const instrument = made.instrument(id)
+      return instrument ? { instrument, sampleRate: STAND_IN_SAMPLE_RATE } : { refused: EDIT_NO_INSTRUMENT }
+    },
+    editInstrumentSounds: async (id, sound, change) => {
+      const instrument = made.instrument(id)
+      if (!instrument) return { refused: EDIT_NO_INSTRUMENT }
+      if (sound !== null && !instrument.sounds.some((one) => one.name === sound)) {
+        return { refused: `“${instrument.name}” has no sound called “${sound}”: it has ${instrument.sounds.map((one) => `“${one.name}”`).join(', ')}.` }
+      }
+      log.push(`edit instrument ${instrument.name} ${sound ?? 'every sound'}${change === null ? ' reset' : ''}`)
+      const next = made.editInstrumentSounds(id, sound, change === null ? null : editFromSeconds(change, STAND_IN_SAMPLE_RATE))
+      if (next && page.madeInstrument.named?.id === id) page.madeInstrument = { ...page.madeInstrument, instrument: next }
+      return next ? { instrument: next, sampleRate: STAND_IN_SAMPLE_RATE } : { refused: EDIT_NO_INSTRUMENT }
+    },
+    hearInstrumentSound: async (id, sound) => {
+      const instrument = made.instrument(id)
+      if (!instrument) return EDIT_NO_INSTRUMENT
+      if (!instrument.sounds.some((one) => one.name === sound)) return `“${instrument.name}” has no sound called “${sound}”.`
+      log.push(`hear instrument ${instrument.name} ${sound}`)
+      return null
     },
     // Walk with no microphone: on a station made a remote (`page.walk.remote`) a catch that ends is three seconds, kept by a main station that is not there.
     walkCatch: async (change) => {
@@ -2024,6 +2100,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
         page.patchError = error instanceof Error ? error.message : String(error)
       }
       if (engine) page.instrumentId = engine.instrumentId
+      relock()
     },
     loadChain: async (chain, channel, sound) => {
       // As the page does (use-factory.ts): one chain at a time, and one asked for meanwhile does not start.
@@ -2085,11 +2162,11 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     setScaleOn: (on) => {
       page.scaleOn = on
-      noteRouter.lock = on ? page.scale : null
+      relock()
     },
     setScale: (scale) => {
       arrangement.setKey(scale)
-      if (page.scaleOn) noteRouter.lock = scale
+      relock()
     },
     setChords: (setup, label) => arrangement.setChords(setup, label),
     setChordsPlaying: (playing) => {
@@ -2187,7 +2264,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     setRecordMode: (mode) => {
       log.push(`record mode ${mode}`)
-      page.record = { ...page.record, mode }
+      page.record = { ...page.record, mode, inside: true }
     },
     // Freeze with nothing sounding behind it: a hold is held, and counts as two seconds of a moment once let go.
     setFreeze: async (change) => {
@@ -2195,7 +2272,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       const latch = change.latch ?? page.freeze.latch
       const held = change.hold ?? (change.latch === false ? false : page.freeze.held)
       page.freeze = { held, latch, heldSec: held || page.freeze.held ? 2 : page.freeze.heldSec, note: null }
-      page.record = { ...page.record, running: held ? ['freeze'] : [], ...(change.hold ? { mode: 'freeze' as const } : {}) }
+      page.record = { ...page.record, running: held ? ['freeze'] : [], ...(change.hold ? { mode: 'freeze' as const, inside: true } : {}) }
     },
     keepFrozen: async () => {
       log.push('keep frozen')
@@ -2222,7 +2299,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
         return false
       }
       page.grains = { ...page.grains, sound: { soundId: found.id, name: found.name, durationSec: found.durationSec ?? 4 }, spot: what.at ?? null, sounding: false, note: null }
-      page.record = { ...page.record, mode: 'grains' }
+      page.record = { ...page.record, mode: 'grains', inside: true }
       return true
     },
     playGrains: async (change) => {
@@ -2235,7 +2312,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       else if (on === false) next = { ...next, sounding: false }
       else if (at !== undefined && next.sounding) next = { ...next, spot: at }
       page.grains = next
-      page.record = { ...page.record, running: next.sounding ? ['grains'] : [], ...(on ? { mode: 'grains' as const } : {}) }
+      page.record = { ...page.record, running: next.sounding ? ['grains'] : [], ...(on ? { mode: 'grains' as const, inside: true } : {}) }
     },
     // A drag counts as its own length heard.
     scrubGrains: async (change) => {
@@ -2247,7 +2324,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
         return false
       }
       page.grains = { ...page.grains, scrub: true, spot: change.to, scrubSec: change.from === change.to ? 0 : (change.seconds ?? 2), note: null }
-      page.record = { ...page.record, mode: 'grains' }
+      page.record = { ...page.record, mode: 'grains', inside: true }
       return true
     },
     keepGrains: async () => {
@@ -2290,7 +2367,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
         if (index < 0) return false
       } else if (change.another) index = (index + 1) % PROMPT_SHAPES[kind].length
       page.prompt = describeTestPrompt(kind, index, true)
-      page.record = { ...page.record, mode: 'play' }
+      page.record = { ...page.record, mode: 'play', inside: true }
       return true
     },
     // Answer with nothing sounding behind it: switched on it is in the call of its first round, and one answer counts as played.
@@ -2306,7 +2383,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       else if (on === false) next = { ...next, on: false, phase: null }
       page.answer = next
       answered = answered || next.on
-      page.record = { ...page.record, running: next.on ? ['answer'] : [], ...(on ? { mode: 'answer' as const } : {}) }
+      page.record = { ...page.record, running: next.on ? ['answer'] : [], ...(on ? { mode: 'answer' as const, inside: true } : {}) }
     },
     keepAnswer: async () => {
       log.push('keep answer')
@@ -2336,7 +2413,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       else if (play === false) next = { ...next, playing: false }
       page.tape = next
       const running = page.record.running.filter((mode) => mode !== 'tape')
-      page.record = { ...page.record, running: next.recording || next.playing || next.shadow ? [...running, 'tape'] : running, ...(record || play ? { mode: 'tape' as const } : {}) }
+      page.record = { ...page.record, running: next.recording || next.playing || next.shadow ? [...running, 'tape'] : running, ...(record || play ? { mode: 'tape' as const, inside: true } : {}) }
     },
     // Shadow with nothing sounding behind it: switched on, two seconds of a line count as played.
     setShadow: async (change) => {
@@ -2349,7 +2426,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       else if (change.on === false) next = { ...next, shadow: false }
       page.tape = next
       const running = page.record.running.filter((mode) => mode !== 'tape')
-      page.record = { ...page.record, running: next.recording || next.playing || next.shadow ? [...running, 'tape'] : running, ...(change.on ? { mode: 'tape' as const } : {}) }
+      page.record = { ...page.record, running: next.recording || next.playing || next.shadow ? [...running, 'tape'] : running, ...(change.on ? { mode: 'tape' as const, inside: true } : {}) }
     },
     // Pull instrument with no sound behind it: a sound that opens has C2, a hit, C3 and a softer C3 in it, a second each.
     openPull: async (soundId) => {
@@ -2449,7 +2526,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
         } else {
           const keys = sampled([36, 48, 60])
           next = { ...next, recording: true, keys, last: lastOf(keys), asked: null, usedBytes: keys.length * 48000 * 4, skipped: 0 }
-          page.record = { mode: 'instrument', running: [...page.record.running.filter((mode) => mode !== 'instrument'), 'instrument'] }
+          page.record = { mode: 'instrument', inside: true, running: [...page.record.running.filter((mode) => mode !== 'instrument'), 'instrument'] }
         }
       }
       const without = (keep: (key: number) => boolean) => {
@@ -2541,7 +2618,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
         const durationSec = page.openWindow.moments.reduce((sum, moment) => sum + moment.durationSec, 0)
         takes.push({ id: soundId, name, url: takeUrl(soundId), durationSec })
         page.grains = { ...page.grains, sound: { soundId, name, durationSec }, spot: null, sounding: false, note: null }
-        page.record = { ...page.record, mode: 'grains' }
+        page.record = { ...page.record, mode: 'grains', inside: true }
         return { kept: true, takes: [{ soundId, name, durationSec, strokes: [], notes: 0 }] }
       }
       const moment = page.openWindow.moments.find((one) => one.id === what.id)

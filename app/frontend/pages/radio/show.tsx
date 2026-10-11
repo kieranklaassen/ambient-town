@@ -5,9 +5,11 @@ import { RADIO } from '@/lib/radio'
 
 import { clock } from '../public-pieces/piece'
 import { COMING, DIAL, ON_AIR } from './copy'
+import { createDeck } from './deck'
 import { createField } from './field'
+import { createLivePieces } from './live'
 import { createMix, type Ear } from './mix'
-import type { RadioPiece } from './piece'
+import { playedLive, type RadioPiece } from './piece'
 import { createRadio, type OnAir, type Radio } from './radio'
 
 /** How old the list of pieces may be when a piece begins, before the server is asked for it again. */
@@ -16,36 +18,51 @@ const LIST_AGE_MS = 5 * 60 * 1000
 interface ShowProps {
   /** The document's title, as the server wrote it in the head. */
   title: string
-  /** Every published piece, newest first. The page draws the order itself. */
+  /** The published pieces there is audio of, newest first. The page draws the order itself. */
   pieces: RadioPiece[]
+  /** The playable pieces there is no audio of, which are played live. They take their turns among the others. */
+  playable: RadioPiece[]
   /** Where the same list is asked for again while the radio plays. */
   list: string
   /** Where the Square and Ambient Town are. */
   square: string
   home: string
+  /** Where the script that plays a playable piece is. It is asked for once such a piece is to play. */
+  engine: string
 }
 
 /**
  * The radio: every piece on the Square, one into the next, and a field the sound paints.
  * Nothing is asked of the server and nothing sounds until Tune in is pressed, since a
  * browser lets sound start in a press and not before. From then on the radio plays
- * (radio.ts) and the page shows what plays, with Play and Skip.
+ * (radio.ts) and the page shows what plays, with Play and Skip. A playable piece with no
+ * audio beside it is played live (live.ts), into the same mix as the files.
  */
-export default function Show({ title, pieces, list, square, home }: ShowProps) {
-  const [radio] = useState(() => createRadio(pieces))
+export default function Show({ title, pieces, playable, list, square, home, engine }: ShowProps) {
+  const [live] = useState(() => createLivePieces(engine))
+  const [radio] = useState(() => createRadio(onTheList({ pieces, playable }), { opener: live }))
   const [ear, setEar] = useState<Ear | null>(null)
   const first = useRef<HTMLAudioElement>(null)
   const second = useRef<HTMLAudioElement>(null)
   const onAir = useSyncExternalStore(radio.subscribe, radio.onAir, radio.onAir)
 
   // The two decks and the mix they sound through. The mix makes nothing until the first press.
+  // A deck is its audio element, and plays a playable piece live in that element's place (deck.ts).
   useEffect(() => {
     if (!first.current || !second.current) return
-    const decks = [first.current, second.current]
-    const mix = createMix(decks)
+    const elements = [first.current, second.current]
+    const mix = createMix(elements)
+    live.on(mix)
+    const decks = elements.map((element, at) => createDeck(element, at, live, mix))
     setEar(mix)
-    return radio.attach(decks, mix)
-  }, [radio])
+    const detach = radio.attach(decks, mix)
+    return () => {
+      detach()
+      for (const deck of decks) deck.letGo?.()
+      live.want(null)
+      live.on(null)
+    }
+  }, [radio, live])
 
   useTitle(onAir.now ? `${onAir.now.title} · ${title}` : title)
   useList(radio, list, onAir.now)
@@ -128,11 +145,7 @@ function Strip({ radio, onAir, now }: { radio: Radio; onAir: OnAir; now: RadioPi
           <a className="radio-title" href={now.path} target="_blank" rel="noopener">
             {now.title}
           </a>
-          {now.by && (
-            <span className="radio-by">
-              {ON_AIR.by} {now.by}
-            </span>
-          )}
+          <Maker piece={now} />
         </div>
         <Times radio={radio} />
         <div className="radio-keys">
@@ -154,16 +167,18 @@ function Strip({ radio, onAir, now }: { radio: Radio; onAir: OnAir; now: RadioPi
           <p className="radio-next">
             <span className="label">{ON_AIR.next}</span>
             <span className="radio-next-title">{onAir.next.title}</span>
-            {onAir.next.by && (
-              <span className="radio-by">
-                {ON_AIR.by} {onAir.next.by}
-              </span>
-            )}
+            <Maker piece={onAir.next} />
           </p>
         )}
       </div>
     </section>
   )
+}
+
+/** Under a piece's title: who made it, and that it is played live where it is. */
+function Maker({ piece }: { piece: RadioPiece }) {
+  const said = [piece.by && `${ON_AIR.by} ${piece.by}`, playedLive(piece) && ON_AIR.live].filter(Boolean)
+  return said.length > 0 ? <span className="radio-by">{said.join(' · ')}</span> : null
 }
 
 /**
@@ -277,6 +292,15 @@ function useTitle(title: string) {
 }
 
 /**
+ * Everything the radio plays, from the two lists the server hands over (RadiosController):
+ * the pieces there is audio of, and the playable ones played live. A server from before
+ * playable pieces were played here hands over the first alone.
+ */
+function onTheList(lists: { pieces: RadioPiece[]; playable?: unknown }): RadioPiece[] {
+  return Array.isArray(lists.playable) ? [...lists.pieces, ...(lists.playable as RadioPiece[])] : lists.pieces
+}
+
+/**
  * Asks the server for the list again when a piece begins and the list is old: a piece
  * published since joins the round, and one taken down leaves it. An answer that is not the
  * list, from a server that is away or a site that has been closed, leaves the list as it is.
@@ -288,8 +312,8 @@ function useList(radio: Radio, list: string, now: RadioPiece | null) {
     read.current = Date.now()
     fetch(list, { headers: { accept: 'application/json' } })
       .then((answer) => (answer.ok ? answer.json() : null))
-      .then((body: { pieces?: unknown } | null) => {
-        if (Array.isArray(body?.pieces)) radio.update(body.pieces as RadioPiece[])
+      .then((body: { pieces?: unknown; playable?: unknown } | null) => {
+        if (Array.isArray(body?.pieces)) radio.update(onTheList({ pieces: body.pieces as RadioPiece[], playable: body.playable }))
       })
       .catch(() => {})
   }, [radio, list, now])

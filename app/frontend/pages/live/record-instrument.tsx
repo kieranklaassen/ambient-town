@@ -1,9 +1,11 @@
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
+import { Choice, MainAction, PlainAction, Row, Says, Well } from '@/kit'
+
 import { GUIDE_HI_KEY, GUIDE_LO_KEY, LAYER_GAP_DB, ROUND_ROBIN_MAX, type PlayedAgain } from '@/audio/instrument-zones'
 import { INSTRUMENT_NAME_MAX, budgetLine, keyName } from '@/audio/made-instruments'
 import RecordNote from './record-mode-note'
-import { RECORD_BAR, RECORD_GAP } from './record-sing'
+import { WAY_ICONS, type WayState } from './record-way'
 import type { LastNote, SampledKey } from './use-sample-instrument'
 
 /** Instrument, as the page holds it and the panel shows it. */
@@ -85,25 +87,49 @@ export function KeyStrip({ keys, asked }: { keys: readonly SampledKey[]; asked: 
 
 const cents = (value: number) => (value === 0 ? 'in tune' : `${value > 0 ? '+' : '−'}${Math.abs(value)} cents`)
 
+/** What a key played again does: the two choices, with what each says. */
+const AGAIN = [
+  ['replace', 'Replace', `A key played again takes the place of what it had: play a note over until it is right. Two takes of one key more than ${LAYER_GAP_DB} dB apart are still kept both, as a soft and a loud layer.`],
+  ['round-robin', 'Take turns', `A key played again is kept beside what it had, and the takes take turns each time the key is played: up to ${ROUND_ROBIN_MAX} of them. Two takes more than ${LAYER_GAP_DB} dB apart are a soft and a loud layer instead.`],
+] as const
+
+/** What Instrument is doing now: at the head of its controls, and on its row in the list. */
+export function instrumentState(instrument: InstrumentTools): WayState {
+  const { recording, busy, keys } = instrument
+  const caught = `${keys.length} ${keys.length === 1 ? 'key' : 'keys'} caught`
+  return {
+    text: busy ? 'Wait' : recording ? (keys.length > 0 ? `Listening · ${caught}` : 'Listening') : keys.length > 0 ? caught : 'Nothing caught',
+    lit: recording,
+    title: 'Instrument, now',
+    info: recording
+      ? 'The live input is listened to for notes: each one played is caught, named for its key and laid over the keyboard. Stop makes the instrument.'
+      : keys.length > 0
+        ? 'Not listening. The keys caught last are still on the keyboard below.'
+        : 'Not listening, and no note has been caught.',
+  }
+}
+
 /**
- * Instrument, in the Record panel: Record and what was last caught, what a
- * key played again does and the cell that asks for a key, the keyboard with
- * what is sampled, the instrument's name, and the memory it takes.
+ * Instrument, in the Record panel: what it does in a sentence, Record with
+ * what was last caught beside it, what a key played again does, the press
+ * that asks for a key and the instrument's name as rows, and the keyboard
+ * with what is sampled.
  */
 export default function InstrumentBody({ enabled, instrument }: { enabled: boolean; instrument: InstrumentTools }) {
   const { recording, busy, again, name, keys, last, asked, usedBytes, budgetBytes, skipped, note, onRecord, onStop, onAgainChange, onNameChange, onNext, onDropLast, onNoteDismiss } = instrument
   const takes = keys.reduce((sum, one) => sum + one.takes, 0)
   const status = last ? `${last.name} ${cents(last.cents)}` : recording ? 'Play a note' : keys.length > 0 ? 'Stopped' : 'Nothing caught'
   return (
-    <>
-      <div className={RECORD_BAR}>
-        <button
-          type="button"
+    <div className="al-way">
+      <Says>Play the notes of an instrument one at a time into the live input. Each is caught and laid over the keyboard, and Stop makes an instrument of them under the keys.</Says>
+      <div className="al-way__acts">
+        <MainAction
+          icon={recording ? WAY_ICONS.stop : WAY_ICONS.record}
+          tone={recording ? 'line' : 'fill'}
           aria-pressed={recording}
           disabled={!enabled || busy}
           title={recording ? 'Stop: make an instrument of the notes caught, and put it under the keys' : 'Record: play notes into the live input, one at a time'}
           onClick={recording ? onStop : onRecord}
-          className={`al-cell w-[80px] ${recording ? 'al-cell--on' : ''}`}
           data-testid="instrument-record"
           {...infoProps(
             recording ? 'Stop' : 'Record',
@@ -121,10 +147,10 @@ export default function InstrumentBody({ enabled, instrument }: { enabled: boole
                   ),
           )}
         >
-          {busy ? 'Wait' : recording ? '■ Stop' : '● Record'}
-        </button>
+          {busy ? 'Wait' : recording ? 'Stop and make it' : 'Record notes'}
+        </MainAction>
         <span
-          className="flex min-w-0 flex-1 items-center truncate px-1.5 text-[10px] text-al-muted"
+          className="al-way__now"
           role="status"
           data-testid="instrument-status"
           {...infoProps(
@@ -134,66 +160,80 @@ export default function InstrumentBody({ enabled, instrument }: { enabled: boole
               : 'The note that was last caught is named here, with how far off its key it was.',
           )}
         >
-          {status}
-          {keys.length > 0 && <span className="ml-auto shrink-0 pl-1.5 text-al-dim">{keys.length} {keys.length === 1 ? 'key' : 'keys'}</span>}
+          <span className="min-w-0 truncate">{status}</span>
+          {keys.length > 0 && <span className="shrink-0 text-al-dim">{keys.length} {keys.length === 1 ? 'key' : 'keys'}</span>}
         </span>
-        <button
-          type="button"
+        <PlainAction
           disabled={!last}
-          aria-label="Let the last note go"
           title="Let the last note go"
           onClick={onDropLast}
-          className="al-cell w-5 border-l border-r-0"
           data-testid="instrument-drop-last"
           {...infoProps('Let the last note go', last ? `Lets ${last.name}, the note caught last, go: a wrong note, or a noise taken for one. Pressed again, the one before it goes.` : 'Waits for a note to have been caught.')}
         >
-          ×
-        </button>
+          Let it go
+        </PlainAction>
       </div>
-      <div className={RECORD_BAR}>
-        <div className="flex min-w-0 flex-1" role="group" aria-label="A key played again">
-          {(
-            [
-              ['replace', 'Replace', `A key played again takes the place of what it had: play a note over until it is right. Two takes of one key more than ${LAYER_GAP_DB} dB apart are still kept both, as a soft and a loud layer.`],
-              ['round-robin', 'Take turns', `A key played again is kept beside what it had, and the takes take turns each time the key is played: up to ${ROUND_ROBIN_MAX} of them. Two takes more than ${LAYER_GAP_DB} dB apart are a soft and a loud layer instead.`],
-            ] as const
-          ).map(([value, label, said]) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={again === value}
-              onClick={() => onAgainChange(value)}
-              className={`al-cell min-w-0 flex-1 ${again === value ? 'al-cell--on' : ''}`}
-              data-testid={`instrument-again-${value}`}
-              {...infoProps(`Played again: ${label.toLowerCase()}`, said)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        <span className={RECORD_GAP} />
-        <button
-          type="button"
-          disabled={!enabled}
-          title="Ring the key that would be the most use to play next"
-          onClick={onNext}
-          className={`al-cell w-[70px] border-r-0 ${asked !== null ? 'al-cell--on' : ''}`}
-          data-testid="instrument-next"
-          {...infoProps(
-            'Next key',
-            !enabled
-              ? 'Waits for the audio engine.'
-              : infoText(
-                  asked !== null ? `${keyName(asked)} was asked for, and is ringed on the keyboard. A press rings it again.` : 'Names the key that would be the most use to play next, rings it, and marks it on the keyboard. Nothing is asked for unless this is pressed: any note in any order is taken.',
-                  `Octaves of the first note come first, then its fifths, then the middle of the widest gap, between ${keyName(GUIDE_LO_KEY)} and ${keyName(GUIDE_HI_KEY)}. While it rings, the input is passed over, so the ring is not taken for a note.`,
-                ),
-          )}
-        >
-          {asked !== null ? `Play ${keyName(asked)}` : 'Next key'}
-        </button>
+      <div className="al-way__rows">
+        <Row name="Again" hint={again === 'replace' ? 'A key played again takes its place' : 'Takes of one key take turns'}>
+          <Choice
+            label="A key played again"
+            value={again}
+            onChange={onAgainChange}
+            options={AGAIN.map(([value, label, said]) => ({
+              value,
+              label,
+              props: { 'data-testid': `instrument-again-${value}`, ...infoProps(`Played again: ${label.toLowerCase()}`, said) },
+            }))}
+          />
+        </Row>
+        <Row name="Next" hint={asked !== null ? 'It is ringed on the keyboard' : 'Rings the key most worth playing'}>
+          <PlainAction
+            disabled={!enabled}
+            title="Ring the key that would be the most use to play next"
+            onClick={onNext}
+            data-testid="instrument-next"
+            {...infoProps(
+              'Next key',
+              !enabled
+                ? 'Waits for the audio engine.'
+                : infoText(
+                    asked !== null ? `${keyName(asked)} was asked for, and is ringed on the keyboard. A press rings it again.` : 'Names the key that would be the most use to play next, rings it, and marks it on the keyboard. Nothing is asked for unless this is pressed: any note in any order is taken.',
+                    `Octaves of the first note come first, then its fifths, then the middle of the widest gap, between ${keyName(GUIDE_LO_KEY)} and ${keyName(GUIDE_HI_KEY)}. While it rings, the input is passed over, so the ring is not taken for a note.`,
+                  ),
+            )}
+          >
+            {asked !== null ? `Play ${keyName(asked)}` : 'Next key'}
+          </PlainAction>
+        </Row>
+        <Row name="Name">
+          <input
+            value={name}
+            maxLength={INSTRUMENT_NAME_MAX}
+            placeholder="Instrument"
+            onChange={(event) => onNameChange(event.target.value)}
+            className="al-field al-way__text"
+            aria-label="Name of the instrument"
+            data-testid="instrument-name"
+            {...infoProps('Name', 'What the instrument will be called when Stop makes it. Left empty it is called Instrument, with a number if that is taken. It can be renamed afterwards on its row in the browser.')}
+          />
+          <span
+            className="al-way__read"
+            data-testid="instrument-memory"
+            {...infoProps(
+              'Sample memory',
+              infoText(
+                `The notes caught take ${budgetLine(usedBytes, budgetBytes)} of the sample memory the Zone Sampler has. When it is full, no more notes are taken.`,
+                skipped > 0 && `${skipped} ${skipped === 1 ? 'sound' : 'sounds'} without a steady pitch ${skipped === 1 ? 'was' : 'were'} let go: a knock, a breath, two notes at once.`,
+              ),
+            )}
+          >
+            {budgetLine(usedBytes, budgetBytes)}
+          </span>
+        </Row>
       </div>
-      <div
-        className="relative min-h-5 flex-1 overflow-hidden bg-al-sunken"
+      <Well
+        className="al-way__well al-way__keys"
+        caption={keys.length === 0 ? `The keys you catch light up here, ${keyName(STRIP_LO_KEY)} to ${keyName(STRIP_HI_KEY)}.` : undefined}
         role="img"
         aria-label={keys.length === 0 ? 'The keyboard: no key is sampled' : `The keyboard: sampled ${keys.map((one) => one.name).join(', ')}`}
         data-testid="instrument-strip"
@@ -207,33 +247,8 @@ export default function InstrumentBody({ enabled, instrument }: { enabled: boole
         )}
       >
         <KeyStrip keys={keys} asked={asked} />
-      </div>
-      <div className="al-bar flex h-5 shrink-0 items-stretch border-t border-al-border text-[10px] text-al-muted">
-        <input
-          value={name}
-          maxLength={INSTRUMENT_NAME_MAX}
-          placeholder="Name"
-          onChange={(event) => onNameChange(event.target.value)}
-          className="al-field min-w-0 flex-1"
-          aria-label="Name of the instrument"
-          data-testid="instrument-name"
-          {...infoProps('Name', 'What the instrument will be called when Stop makes it. Left empty it is called Instrument, with a number if that is taken. It can be renamed afterwards on its row in the browser.')}
-        />
-        <span
-          className="flex shrink-0 items-center gap-1 border-l border-al-border px-1.5 font-mono tabular-nums"
-          data-testid="instrument-memory"
-          {...infoProps(
-            'Sample memory',
-            infoText(
-              `The notes caught take ${budgetLine(usedBytes, budgetBytes)} of the sample memory the Zone Sampler has. When it is full, no more notes are taken.`,
-              skipped > 0 && `${skipped} ${skipped === 1 ? 'sound' : 'sounds'} without a steady pitch ${skipped === 1 ? 'was' : 'were'} let go: a knock, a breath, two notes at once.`,
-            ),
-          )}
-        >
-          {budgetLine(usedBytes, budgetBytes)}
-        </span>
-      </div>
+      </Well>
       <RecordNote note={note} testId="instrument-note" closes="Shuts this note and shows the controls it stands over again." onDismiss={onNoteDismiss} />
-    </>
+    </div>
   )
 }

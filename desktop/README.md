@@ -144,7 +144,7 @@ The record modes that make an instrument work in the Mac app as in a browser
 (`docs/sample-instrument.md`, `docs/pull-instrument.md`,
 `docs/instrument-files.md`, `docs/made-instruments.md`). What differs:
 
-- **Folders.** **Folder**, at the head of Your instruments, shows the
+- **Folders.** **Folder**, on the row Instrument file at the head of Presets, shows the
   system's folder panel and is handed the folder whole, so an `.sfz` or a
   `.dspreset` file that lives in a folder with its samples opens in one
   pick. It is the page's own file input, not the Local tab's Open folder:

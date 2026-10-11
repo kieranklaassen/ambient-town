@@ -33,6 +33,8 @@
 //   transport.seed               what everything left to chance is drawn from
 //   meta   vibe                  the room behind the strokes and the medium the mix is on (`vibes.ts`)
 //   meta   realign               how long before the piece comes round to the same place
+//   meta   kept                  settings a device was saved with that this build's device has not
+//   meta   deviceVersions        which version of a device its numbers are written for (`device-versions.ts`)
 //
 // With a realign set, each sound's track has a loop length of its own
 // (`loopLengthSec`), worked out from that one choice (`audio/realign.ts`).
@@ -68,20 +70,30 @@
 // master's chain like any other, so it can be switched off, turned or taken
 // away, and that is kept: a piece is given its limiter once (`upgradeOps` for
 // one saved before there was one) and `meta.masterLimiter` says it has been.
+//
+// A piece can name what this build does not have: saved by a later build, or
+// naming something that has since left, which this build cannot tell apart.
+// None of it is taken out. An instrument, an effect or a preset the registry
+// lacks is stood in for (`unknown-devices.ts`) and stays in the document as
+// it came. A setting this build's device has no parameter for cannot stay on
+// the device, which the renderer holds to the device's own table: it is
+// moved to `meta.kept` (`repairOps`) and put back on the device by the build
+// that has the parameter (`restoreOps`).
 
 import {
   MASTER_OWNER,
   allDevices,
+  clampParam,
   createScore,
   defaultStrip,
   findTrack,
   groupDestination,
-  hasPreset,
   masterDestination,
   patchEffectOps,
   validateScore,
   type DeviceRegistry,
   type JsonObject,
+  type JsonValue,
   type Operation,
   type ParamTarget,
   type Patch,
@@ -95,6 +107,8 @@ import {
   type ScoreSource,
 } from '@kieranklaassen/live-mix'
 
+import { currentDeviceId } from './device-ids'
+import { DEVICE_VERSIONS_META, currentDeviceVersions } from './device-versions'
 import { isLocalFileUrl } from './local-file-url'
 import { DEFAULT_BARS, DEFAULT_BPM, clampBars, clampBpm, loopLengthAt } from './tempo'
 import { ZONE_INSTRUMENT, madeInstrumentRefFrom, type MadeInstrumentRef } from './made-instruments'
@@ -163,6 +177,19 @@ export const BEATS_META = 'beats'
  * have opens all the same, and says so.
  */
 export const INSTRUMENT_META = 'instrument'
+
+/**
+ * The entry that holds the settings a device was saved with that this build's
+ * device has no parameter for: `{ params: { <device instance id>: { deviceId,
+ * preset?, params } } }`. They are off the device, so the piece renders, and
+ * here, so a save keeps them; a build whose device has the parameter puts
+ * them back. An entry is for the device it was taken off: the one under that
+ * instance id while it is still that kind of device on that preset (`keptFor`).
+ * It follows a device that is given a new instance id (`keptRenameOps`), no
+ * new device is given the id of one (`freshDeviceId`), and it stays when its
+ * device leaves the piece, since an undo can bring the device back.
+ */
+export const KEPT_META = 'kept'
 
 /** The entry that says the piece has been given its master limiter: `{ given: true }`. */
 export const MASTER_LIMITER_META = 'masterLimiter'
@@ -267,12 +294,23 @@ export function brushSampleId(trackId: string): number | null {
   return Number.isInteger(sampleId) && brushTrackName(sampleId) === trackId ? sampleId : null
 }
 
-/** An instance id for a new `deviceId` device that nothing in the document has: `tape-1`, `tape-2`, … */
+/**
+ * An instance id for a new `deviceId` device that nothing in the document
+ * has: `tape-1`, `tape-2`, … Nor one that settings are kept under for a
+ * device that was there (`KEPT_META`): a new device is not handed them.
+ */
 export function freshDeviceId(score: Score, deviceId: string): string {
-  const taken = new Set(allDevices(score).map(({ device }) => device.id))
+  const taken = takenDeviceIds(score)
   let n = 1
   while (taken.has(`${deviceId}-${n}`)) n += 1
   return `${deviceId}-${n}`
+}
+
+/** Every instance id a new device must not take: those in the document, and those settings are kept under. */
+export function takenDeviceIds(score: Score): Set<string> {
+  const taken = new Set(allDevices(score).map(({ device }) => device.id))
+  for (const id of Object.keys(keptParamsOf(score))) taken.add(id)
+  return taken
 }
 
 function synthTrack(score: Score): ScoreInstrumentTrack {
@@ -325,7 +363,11 @@ export function createArrangementScore(): Score {
   score.tracks = [synthTrack(score), inputTrack()]
   score.master.level = DEFAULT_MASTER_GAIN
   score.master.inserts = [masterLimiter(score)]
-  score.meta = { [MASTER_LIMITER_META]: { given: true }, [MIX_META]: { held: true } }
+  score.meta = {
+    [MASTER_LIMITER_META]: { given: true },
+    [MIX_META]: { held: true },
+    [DEVICE_VERSIONS_META]: currentDeviceVersions(),
+  }
   return score
 }
 
@@ -714,43 +756,163 @@ export function soundOps(score: Score, sound: SoundSpec): Operation[] {
   return ops
 }
 
+/** The settings kept off one device: the registry device they were saved on, and each by its parameter's name. */
+export type KeptParams = {
+  /** The kind of device they were taken off, under its id of today. */
+  deviceId: string
+  /** The preset the device was on, where it named one: another preset since, and they are not that sound's. */
+  preset?: string
+  params: Record<string, number>
+}
+
 /**
- * A saved arrangement can name an effect this build no longer has, or a
- * parameter or preset it has dropped. The renderer refuses a document like
- * that outright, so those are taken out first: the effect goes, the rest of
- * the arrangement plays.
+ * What `meta.kept` holds, by device instance id (`KEPT_META`). Anything in
+ * the entry that is not shaped as this build writes it is left out here, and
+ * left as it is in the document (`keptOp`).
+ */
+export function keptParamsOf(score: Score): Record<string, KeptParams> {
+  const entry = score.meta?.[KEPT_META]
+  const kept: Record<string, KeptParams> = {}
+  if (!isJsonRecord(entry) || !isJsonRecord(entry.params)) return kept
+  for (const [id, held] of Object.entries(entry.params)) {
+    if (!isJsonRecord(held) || typeof held.deviceId !== 'string' || !isJsonRecord(held.params)) continue
+    const params: Record<string, number> = {}
+    for (const [name, value] of Object.entries(held.params)) {
+      if (typeof value === 'number' && Number.isFinite(value)) params[name] = value
+    }
+    if (Object.keys(params).length === 0) continue
+    kept[id] = {
+      deviceId: held.deviceId,
+      ...(typeof held.preset === 'string' ? { preset: held.preset } : {}),
+      params,
+    }
+  }
+  return kept
+}
+
+/**
+ * The settings kept for `device`, or null: those under its instance id, as
+ * long as it is the kind of device they were taken off (by its id of today:
+ * a piece can still name it by a former one) and on the preset it was on.
+ */
+export function keptFor(kept: Readonly<Record<string, KeptParams>>, device: ScoreDevice): KeptParams | null {
+  const held = kept[device.id]
+  if (!held) return null
+  if (currentDeviceId(held.deviceId) !== currentDeviceId(device.deviceId)) return null
+  return held.preset === device.preset ? held : null
+}
+
+function isJsonRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/**
+ * The edit that makes `meta.kept` hold `kept` in the place of what
+ * `keptParamsOf` read from `score`. Whatever else the entry holds, written by
+ * another build in a shape this one does not read, stays as it is; the entry
+ * goes when nothing is left in it.
+ */
+function keptOp(score: Score, kept: Record<string, KeptParams>): Operation {
+  const entry = score.meta?.[KEPT_META]
+  const rest = isJsonRecord(entry) ? { ...entry } : {}
+  const params = isJsonRecord(rest.params) ? { ...rest.params } : {}
+  for (const id of Object.keys(keptParamsOf(score))) delete params[id]
+  Object.assign(params, kept)
+  delete rest.params
+  const held = Object.keys(params).length > 0
+  const value = held ? { ...rest, params } : Object.keys(rest).length > 0 ? rest : null
+  return { type: 'score.setMeta', patch: { [KEPT_META]: value as JsonValue } }
+}
+
+/**
+ * What it takes for kept settings to follow devices that are given new
+ * instance ids (`renames`: the id each had, to the id it gets), as a merge
+ * or a split of channels does to the effects it moves. Empty when none of
+ * them has any.
+ */
+export function keptRenameOps(score: Score, renames: ReadonlyMap<string, string>): Operation[] {
+  const kept = keptParamsOf(score)
+  let moved = false
+  for (const [from, to] of renames) {
+    if (from === to || !kept[from]) continue
+    kept[to] = kept[from]
+    delete kept[from]
+    moved = true
+  }
+  return moved ? [keptOp(score, kept)] : []
+}
+
+/**
+ * A saved arrangement can hold a setting this build's device has no
+ * parameter for: a later build gave the device a knob, or an earlier one had
+ * a knob that has left. The renderer refuses a document like that outright,
+ * so the setting comes off the device, and goes to `meta.kept` so that a
+ * save from here still has it (`restoreOps` is the way back).
+ *
+ * Nothing else is this function's to mend. A device or a preset the registry
+ * lacks is given a stand-in before this is asked (`standInForUnknown`), and
+ * stays in the document as it came; one that was not is left where it is, and
+ * the piece is one this build cannot render.
  */
 export function repairOps(score: Score, devices: DeviceRegistry): Operation[] {
   const ops: Operation[] = []
-  for (const { device, slot } of allDevices(score)) {
+  const kept = keptParamsOf(score)
+  let moved = false
+  for (const { device } of allDevices(score)) {
     const descriptor = devices.get(device.deviceId)
-    if (!descriptor) {
-      if (slot === 'insert') ops.push({ type: 'device.remove', id: device.id })
-      // An instrument this build no longer has: the keys go back to the sine core.
-      else if (instrumentOf(score)?.id === device.id && device.deviceId !== BUILT_IN_INSTRUMENT) {
-        ops.push({ type: 'device.replace', id: device.id, device: synthTrack(score).device })
-      }
-      continue
-    }
     // A hosted plug-in's parameters are only known once it is loaded: nothing to check them against.
-    const unknown = descriptor.dynamicParams
-      ? []
-      : Object.keys(device.params).filter((name) => !ownKey(descriptor.params, name))
-    // A preset that was renamed is still found by the name it was saved under.
-    const stalePreset = device.preset !== undefined && !hasPreset(descriptor, device.preset)
-    if (stalePreset) {
-      const params = Object.fromEntries(
-        Object.entries(device.params).filter(([name]) => ownKey(descriptor.params, name)),
-      )
-      ops.push({ type: 'device.preset', device: device.id, preset: null, params })
-    } else if (unknown.length > 0) {
-      ops.push({
-        type: 'device.setParams',
-        device: device.id,
-        params: Object.fromEntries(unknown.map((name) => [name, null])),
-      })
+    if (!descriptor || descriptor.dynamicParams) continue
+    const unknown = Object.keys(device.params).filter((name) => !ownKey(descriptor.params, name))
+    if (unknown.length === 0) continue
+    ops.push({
+      type: 'device.setParams',
+      device: device.id,
+      params: Object.fromEntries(unknown.map((name) => [name, null])),
+    })
+    // What was kept under this instance id for another device, or for this one on another preset, is not added to.
+    const before = keptFor(kept, device)?.params ?? {}
+    kept[device.id] = {
+      deviceId: currentDeviceId(device.deviceId),
+      ...(device.preset === undefined ? {} : { preset: device.preset }),
+      params: { ...before, ...Object.fromEntries(unknown.map((name) => [name, device.params[name]])) },
     }
+    moved = true
   }
+  if (moved) ops.push(keptOp(score, kept))
+  return ops
+}
+
+/**
+ * The way back for `meta.kept`: a setting kept off a device goes on it again
+ * once this build's device has the parameter, held to the parameter's range,
+ * unless the device has been given a value for it since. What this build
+ * still has no parameter for stays kept, and so does an entry whose device
+ * is not in the piece or is not the one it was taken off (`keptFor`): an
+ * undo can bring that device back. Nothing for a piece that keeps none.
+ */
+export function restoreOps(score: Score, devices: DeviceRegistry): Operation[] {
+  const kept = keptParamsOf(score)
+  if (Object.keys(kept).length === 0) return []
+  const ops: Operation[] = []
+  let changed = false
+  for (const { device } of allDevices(score)) {
+    const held = keptFor(kept, device)
+    if (!held) continue
+    const descriptor = devices.get(device.deviceId)
+    const back: Record<string, number> = {}
+    const still: Record<string, number> = {}
+    for (const [name, value] of Object.entries(held.params)) {
+      const spec = descriptor && ownKey(descriptor.params, name) ? descriptor.params[name] : undefined
+      if (!spec) still[name] = value
+      else if (!ownKey(device.params, name)) back[name] = clampParam(spec, value)
+    }
+    if (Object.keys(still).length === Object.keys(held.params).length) continue
+    if (Object.keys(back).length > 0) ops.push({ type: 'device.setParams', device: device.id, params: back })
+    if (Object.keys(still).length > 0) kept[device.id] = { ...held, params: still }
+    else delete kept[device.id]
+    changed = true
+  }
+  if (changed) ops.push(keptOp(score, kept))
   return ops
 }
 

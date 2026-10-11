@@ -144,6 +144,7 @@ import {
   isArrangementScore,
   isRenderable,
   repairOps,
+  restoreOps,
   soundStrip,
   upgradeOps,
 } from './arrangement-score'
@@ -155,6 +156,7 @@ import {
   loadInstrumentsWith,
   loadSampleIntoInstrument,
   playInstrumentSample,
+  setInstrumentSampleLevel,
   stopInstrumentSample,
   type InstrumentDevice,
   type InstrumentParams,
@@ -196,6 +198,7 @@ import { ReelPlayer, type ReelPlayerOptions } from './reel-player'
 import { TakeRecorder, type TakeRecorderOptions } from './take-recorder'
 import { BEAT_SEC } from './tempo'
 import { ToneStage } from './tone-stage'
+import { standInForUnknown, unknownInPatch } from './unknown-devices'
 import { VibeStage } from './vibe-stage'
 import {
   MEDIUM_DEVICE,
@@ -319,6 +322,24 @@ export const SYNC_TIMEOUT_MS = 5_000
 
 /** How fast a preview fades when it is stopped, so stopping does not click. */
 export const PREVIEW_STOP_FADE_SEC = 0.03
+
+/** How fast what is being previewed follows the preview volume as it is moved: quick enough to be heard at once, slow enough not to click. */
+export const PREVIEW_LEVEL_GLIDE_SEC = 0.01
+
+/**
+ * A preview's level as the engine reckons it: on its way from `from` to `to`
+ * since `at`, in the context's seconds. Kept here so stopping a preview never
+ * asks the node for it: a browser's `AudioParam.value` may give back the value
+ * last assigned and not where a glide has got to.
+ */
+interface PreviewGlide {
+  from: number
+  to: number
+  at: number
+}
+
+const glideLevel = ({ from, to, at }: PreviewGlide, now: number): number =>
+  to + (from - to) * Math.exp(-Math.max(0, now - at) / PREVIEW_LEVEL_GLIDE_SEC)
 
 /** The channels that take a chain of effects, as the device strip names them. */
 export type EffectChannel = 'instrument' | 'sound' | 'input' | 'master'
@@ -575,6 +596,11 @@ export class LiveEngine {
   // A sine core of the engine's own, straight into the master: its sample
   // voice auditions a sound whatever instrument the keys play.
   private readonly audition: InstrumentDevice
+  // The level the browser's previews are heard at: its Preview volume, as a gain.
+  private previewLevelValue = 1
+  // The audition voice is playing a row of the browser, so it follows the preview level.
+  // The brush heard while painting does not: it is as loud as the stroke will be.
+  private voicePreviews = false
   // Which sample currently occupies the audition voice.
   private voiceSampleId: number | null = null
   // Bumped by every instrument pick so a slower, older pick cannot land last.
@@ -586,6 +612,8 @@ export class LiveEngine {
   private fedInstrument: NoteDevice | null = null
   // The made instrument the Zone Sampler plays, the device that was last handed it, and how that load went.
   private zoneInstrumentValue: ZoneInstrument | null = null
+  /** Counts each made instrument handed over: one whose sounds were edited is another load of the same id. */
+  private zoneInstrumentLoad = 0
   private zonesFed: { device: NoteDevice; zones: ZoneInstrument } | null = null
   private zonePlanValue: ZonePlan | null = null
   // `notesDelivered` calls waiting for a sine core's answer, by the id each sent.
@@ -656,7 +684,7 @@ export class LiveEngine {
   private readonly renderListeners = new Set<() => void>()
   private renderCountValue = 0
   private readonly stopFollowing: () => void
-  private preview: { source: AudioBufferSourceNode; gain: GainNode } | null = null
+  private preview: { source: AudioBufferSourceNode; gain: GainNode; follows: boolean; glide: PreviewGlide } | null = null
   // Set while the audition voice plays a sample: when the sound will have run its length.
   private sampleEnd: ReturnType<typeof setTimeout> | null = null
   // Keeps the level the master limiter's Auto gain found the piece's own (`found-level.ts`).
@@ -1311,7 +1339,10 @@ export class LiveEngine {
    */
   setZoneInstrument(zones: ZoneInstrument | null): ZonePlan | null {
     // Another instrument, or none: how the one before loaded says nothing of it.
-    if (zones !== this.zoneInstrumentValue) this.zonePlanValue = null
+    if (zones !== this.zoneInstrumentValue) {
+      this.zonePlanValue = null
+      this.zoneInstrumentLoad += 1
+    }
     this.zoneInstrumentValue = zones
     this.feedInstrument()
     return this.zonePlanValue
@@ -1396,6 +1427,9 @@ export class LiveEngine {
     // The renderer refuses a document that names a device it cannot make.
     const [issue] = validatePatch(preset, this.engine.devices)
     if (issue) throw new Error(`"${preset.name}" cannot be loaded: ${issue.path} ${issue.message}`)
+    // Nor does a load put on a channel what a piece only keeps: a stand-in, or a preset known by name alone.
+    const lacking = unknownInPatch(preset, this.engine.devices)
+    if (lacking) throw new Error(`"${preset.name}" cannot be loaded: ${lacking}`)
     const pick = ++this.instrumentPick
     await this.proveInstrument(settings.deviceId)
     for (const effect of preset.effects) await this.tryDevice(effect.deviceId)
@@ -1568,6 +1602,8 @@ export class LiveEngine {
     // The renderer refuses a document that names a device it cannot make.
     const [issue] = validatePatch(chain, this.engine.devices)
     if (issue) throw new Error(`"${chain.name}" cannot be loaded: ${issue.path} ${issue.message}`)
+    const lacking = unknownInPatch(chain, this.engine.devices)
+    if (lacking) throw new Error(`"${chain.name}" cannot be loaded: ${lacking}`)
     const label = `Load ${chain.name}`
     const ops = chainOps(this.document.score, owner, chain, pinned, (device) => this.namedParams(device))
     const applied = this.write({ type: 'batch', ops, label }, label, author)
@@ -1579,16 +1615,24 @@ export class LiveEngine {
    * Play rendered audio into the master, beside whatever is sounding: no
    * track, instrument or effect of the session is touched. One preview at a
    * time; `onEnded` is called when it has played out, not when it is stopped.
+   *
+   * `atPreviewVolume` is a row being heard before it is used (a preset, a
+   * chain, an effect, an instrument): it sounds at the preview level and
+   * follows it. Left out, the audio is heard as it is: what a tool plays to
+   * be judged by its level (a cleaned sound, a sound being trimmed).
    */
-  playPreview(audio: PlanarAudio, onEnded?: () => void): void {
+  playPreview(audio: PlanarAudio, onEnded?: () => void, { atPreviewVolume = false }: { atPreviewVolume?: boolean } = {}): void {
     this.stopPreview()
     if ((audio.channels[0]?.length ?? 0) === 0) return
     const source = this.context.createBufferSource()
     const gain = this.context.createGain()
+    // The gain is this preview's own, made at its level: nothing of it sounds at another.
+    const level = atPreviewVolume ? this.previewLevelValue : 1
+    if (atPreviewVolume) gain.gain.value = level
     source.buffer = this.audioBuffer(audio)
     source.connect(gain)
     gain.connect(this.engine.master.input)
-    const playing = { source, gain }
+    const playing = { source, gain, follows: atPreviewVolume, glide: { from: level, to: level, at: this.context.currentTime } }
     source.onended = () => {
       if (this.preview !== playing) return
       this.preview = null
@@ -1605,13 +1649,38 @@ export class LiveEngine {
     const playing = this.preview
     if (!playing) return
     this.preview = null
-    const { source, gain } = playing
+    const { source, gain, glide } = playing
     const now = this.context.currentTime
     source.onended = () => gain.disconnect()
-    gain.gain.setValueAtTime(1, now)
+    // From the level it has, which may be the preview level or on its way there.
+    gain.gain.cancelScheduledValues(now)
+    gain.gain.setValueAtTime(glideLevel(glide, now), now)
     gain.gain.linearRampToValueAtTime(0, now + PREVIEW_STOP_FADE_SEC)
     source.stop(now + PREVIEW_STOP_FADE_SEC)
     this.auditionEnded()
+  }
+
+  /** The level the browser's previews are heard at, as a gain: 1 is as they were made. */
+  get previewLevel(): number {
+    return this.previewLevelValue
+  }
+
+  /**
+   * Sets the level the browser's previews are heard at: a sample played from
+   * its row, a preset or a chain rendered beside the piece. What is being
+   * previewed now follows it; the piece, the brush heard while painting and
+   * the keys do not.
+   */
+  setPreviewLevel(level: number): void {
+    this.previewLevelValue = Number.isFinite(level) ? Math.max(0, level) : 1
+    const playing = this.preview?.follows ? this.preview : undefined
+    if (playing) {
+      const now = this.context.currentTime
+      playing.glide = { from: glideLevel(playing.glide, now), to: this.previewLevelValue, at: now }
+      playing.gain.gain.cancelScheduledValues(now)
+      playing.gain.gain.setTargetAtTime(this.previewLevelValue, now, PREVIEW_LEVEL_GLIDE_SEC)
+    }
+    if (this.voicePreviews) setInstrumentSampleLevel(this.audition, this.previewLevelValue)
   }
 
   /** A preview or the audition voice fell silent: with neither sounding, the audition is over. */
@@ -1655,6 +1724,20 @@ export class LiveEngine {
   /** The Master fader on the graph alone; the arrangement's own master level is what the engine follows. */
   setMasterGain(value: number): void {
     this.engine.master.setLevel(value)
+  }
+
+  /**
+   * Sends everything the engine sounds into `node`, a node of its own context, in place of
+   * that context's output: a piece played inside another page's mix, which keeps the
+   * piece's level in its own hands (`player/piece.ts`, the radio). The master's meter is
+   * the last thing every sound passes on its way out, so the meter is what is led there.
+   */
+  soundInto(node: AudioNode): void {
+    const master = this.engine.master
+    const last = master.meter?.output
+    if (!last) throw new Error('The engine has no meter on its master to lead elsewhere.')
+    last.disconnect(master.router.output)
+    last.connect(node)
   }
 
   /** The document changed: the master reverb's knobs go where it now has them. */
@@ -2263,13 +2346,14 @@ export class LiveEngine {
   async callVoice(): Promise<NoteDevice> {
     const playing = instrumentOf(this.renderer.rendered ?? this.document.score)
     const id = playing?.deviceId ?? BUILT_IN_INSTRUMENT
-    // A made instrument is part of what the voice is: another one is another voice.
-    const key = `${id} ${JSON.stringify(playing?.params ?? {})} ${id === ZONE_INSTRUMENT ? (this.zoneInstrumentValue?.id ?? '') : ''}`
+    // A made instrument is part of what the voice is: another one is another voice, and so is the same one with its sounds edited.
+    const key = `${id} ${JSON.stringify(playing?.params ?? {})} ${id === ZONE_INSTRUMENT ? `${this.zoneInstrumentValue?.id ?? ''} ${this.zoneInstrumentLoad}` : ''}`
     if (this.callVoiceValue?.key !== key) {
       const before = this.callVoiceValue
       void before?.voice.then((voice) => voice?.dispose())
       const voice = (async (): Promise<NoteDevice | null> => {
-        if (id === BUILT_IN_INSTRUMENT || this.engine.devices.describe(id).kind === 'native') return null
+        const descriptor = id === BUILT_IN_INSTRUMENT ? null : this.engine.devices.describe(id)
+        if (!descriptor || descriptor.kind === 'native' || descriptor.unavailable) return null
         try {
           const device = await this.engine.devices.create(id, this.context, { params: { ...playing?.params } })
           if (!isNoteDevice(device)) {
@@ -2881,19 +2965,30 @@ export class LiveEngine {
     if (this.instrumentSampleId === sampleId) this.instrumentSampleId = null
   }
 
-  /** Auditions a loaded sample through the audition core's single sample voice, straight into the master. */
-  playSample(sampleId: number): void {
+  /**
+   * Auditions a loaded sample through the audition core's single sample voice, into the master.
+   * `atPreviewVolume` is a sound being heard before it is used (a row of the browser): it sounds
+   * at the preview level. Left out, the sound is as loud as a stroke of it, which is what painting
+   * with it is to sound like.
+   *
+   * The level goes to the voice with the word to play, and the voice takes both between two
+   * blocks: a gain after the voice, set as it starts, lands a frame late on some blocks in
+   * Chromium, and that frame of a quiet preview was heard at the level before, as a click.
+   */
+  playSample(sampleId: number, { atPreviewVolume = false }: { atPreviewVolume?: boolean } = {}): void {
     const loaded = this.sample(sampleId)
     if (!loaded) return
     if (this.voiceSampleId !== sampleId) {
       loadSampleIntoInstrument(this.audition, loaded.buffer)
       this.voiceSampleId = sampleId
     }
-    playInstrumentSample(this.audition)
+    this.voicePreviews = atPreviewVolume
+    playInstrumentSample(this.audition, atPreviewVolume ? this.previewLevelValue : 1)
     // The voice plays it once and does not say when it is done.
     this.dropSampleEnd()
     this.sampleEnd = setTimeout(() => {
       this.sampleEnd = null
+      this.voicePreviews = false
       this.auditionEnded()
     }, auditionSeconds(loaded.buffer) * 1000)
     this.foundLevel.auditionBegan()
@@ -2902,6 +2997,7 @@ export class LiveEngine {
   stopSample(): void {
     stopInstrumentSample(this.audition)
     this.dropSampleEnd()
+    this.voicePreviews = false
     this.auditionEnded()
   }
 
@@ -2997,9 +3093,10 @@ export class LiveEngine {
 /**
  * Leaves `document` in a state the engine can render. An arrangement saved
  * without an instrument track or before the master had its limiter is given
- * them, and effects this build no longer has are taken out; a document that
- * still cannot be rendered, or that this app did not write, is replaced by an
- * empty arrangement and returned as text so the caller can keep it.
+ * them, and whatever it names that this build does not have is stood in for
+ * and stays in it; a document that still cannot be rendered, or that this app
+ * did not write, is replaced by an empty arrangement and returned as text so
+ * the caller can keep it.
  */
 function makePlayable(document: ScoreDocument, engine: Engine): string | null {
   if (bringUpToDate(document, engine.devices)) return null
@@ -3009,13 +3106,20 @@ function makePlayable(document: ScoreDocument, engine: Engine): string | null {
 }
 
 /**
- * Brings an arrangement written by an earlier build up to this one, in
- * place. False when it still cannot be rendered, or this app did not write it.
+ * Brings an arrangement written by another build up to this one, in place.
+ * One from an earlier build is given what a new one starts with. One from a
+ * later build keeps what this one does not have: its devices and presets as
+ * stand-ins in the registry (`standInForUnknown`), and the settings this
+ * build's devices have no parameter for beside them (`repairOps`), which a
+ * build that has the parameter takes back (`restoreOps`). None of it is an
+ * undo step. False when it still cannot be rendered, or this app did not
+ * write it.
  */
 function bringUpToDate(document: ScoreDocument, devices: DeviceRegistry): boolean {
   if (!isArrangementScore(document.score)) return false
+  standInForUnknown(document.score, devices)
   // Saved by an earlier build: it gets what a new one starts with (the instrument track, the master's limiter).
-  const upgrades = upgradeOps(document.score)
+  const upgrades = [...upgradeOps(document.score), ...restoreOps(document.score, devices)]
   if (upgrades.length > 0) {
     document.apply(
       { type: 'batch', ops: upgrades, label: 'Bring up to this build' },
@@ -3025,7 +3129,7 @@ function bringUpToDate(document: ScoreDocument, devices: DeviceRegistry): boolea
   const repairs = repairOps(document.score, devices)
   if (repairs.length > 0) {
     document.apply(
-      { type: 'batch', ops: repairs, label: 'Drop effects this build lacks' },
+      { type: 'batch', ops: repairs, label: 'Keep settings this build lacks' },
       { history: false },
     )
   }

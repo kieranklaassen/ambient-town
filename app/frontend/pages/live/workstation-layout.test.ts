@@ -12,6 +12,8 @@ import {
   DEFAULT_PERFORM_ROWS,
   DEFAULT_STRIP_VIEW,
   DEFAULT_VIEW_ROWS,
+  STRIP_VIEWS,
+  defaultViewRows,
   FALLBACK_LAYOUT,
   FOCUS_STORAGE_KEY,
   FOLDED_DEVICE_ROWS,
@@ -20,6 +22,7 @@ import {
   MAX_DRAWER_COLS,
   MAX_HEADER_ROWS,
   INFO_VIEW_STORAGE_KEY,
+  INFO_CORNER_ROWS,
   MAX_INFO_COLS,
   MIN_FOCUS_ROWS,
   NARROW_COLS,
@@ -47,6 +50,7 @@ import {
   storeSwitch,
   workstationForm,
 } from './workstation-layout'
+import { standsUpright } from './upright-plates'
 
 /** A `localStorage` that holds what it is given, or refuses the way a blocked one does. */
 function storage(initial: Record<string, string> = {}, blocked = false) {
@@ -70,7 +74,8 @@ describe('defaults', () => {
     expect(WORKSTATION_CELL).toBe(20)
     expect(HEADER_ROWS).toBe(1)
     expect(DEFAULT_BROWSER_COLS * WORKSTATION_CELL).toBe(240)
-    expect(DEFAULT_DEVICE_ROWS * WORKSTATION_CELL).toBe(140)
+    // The chain: an effect standing upright is 300 px high.
+    expect(DEFAULT_DEVICE_ROWS * WORKSTATION_CELL).toBe(300)
   })
 })
 
@@ -82,9 +87,24 @@ describe('the bottom bar\'s view', () => {
       mix: DEFAULT_MIX_ROWS,
       perform: DEFAULT_PERFORM_ROWS,
     })
-    expect(DEFAULT_MIX_ROWS * WORKSTATION_CELL).toBe(260)
-    // The perform deck: a head row, a row of labels and two rows of pads, with two to spare.
-    expect(DEFAULT_PERFORM_ROWS * WORKSTATION_CELL).toBe(200)
+    // The mix: seven one-row lines of a strip around a fader eleven rows long.
+    expect(DEFAULT_MIX_ROWS * WORKSTATION_CELL).toBe(360)
+    // The perform deck: a head row, a row of labels, and eighteen rows for larger pads and more of them (`perform-size.ts`).
+    expect(DEFAULT_PERFORM_ROWS * WORKSTATION_CELL).toBe(400)
+  })
+
+  it('gives a tall view way in a low window, down to a chain\'s height and no further', () => {
+    // 900 px and up: every view has its own height.
+    expect(STRIP_VIEWS.map((view) => defaultViewRows(view, 45))).toEqual([15, 18, 20])
+    expect(defaultViewRows('perform', 60)).toBe(DEFAULT_PERFORM_ROWS)
+    // 800 px: the perform deck comes down to the mix's eighteen.
+    expect(STRIP_VIEWS.map((view) => defaultViewRows(view, 40))).toEqual([15, 18, 18])
+    // 768 px: both come down to seventeen.
+    expect(STRIP_VIEWS.map((view) => defaultViewRows(view, 38))).toEqual([15, 17, 17])
+    // A chain's fifteen is the floor, so its effects stand upright wherever the shell has the rows.
+    expect(STRIP_VIEWS.map((view) => defaultViewRows(view, 30))).toEqual([15, 15, 15])
+    // Before the shell is measured.
+    expect(STRIP_VIEWS.map((view) => defaultViewRows(view, 0))).toEqual([15, 18, 20])
   })
 
   it('knows a view from anything else', () => {
@@ -274,8 +294,9 @@ describe('layoutWorkstation', () => {
     expect(layoutWorkstation(size, { browserCols: 12, deviceRows: 6 }).infoCols).toBe(0)
     const shown = layoutWorkstation(size, { browserCols: 12, deviceRows: 6, infoView: true })
     expect(shown.infoCols).toBe(12)
-    // Nothing else moves: the corner is taken from the bottom bar alone.
-    expect({ ...shown, infoCols: 0 }).toEqual(layoutWorkstation(size, { browserCols: 12, deviceRows: 6 }))
+    // Nothing else moves: the corner is taken from the bottom bar alone. In a bar lower than the corner's ten rows it is as tall as the bar.
+    expect(shown).toMatchObject({ infoCornerRows: 6, browserRows: shown.contentRows })
+    expect({ ...shown, infoCols: 0, infoCornerRows: 0 }).toEqual(layoutWorkstation(size, { browserCols: 12, deviceRows: 6 }))
     expect(layoutWorkstation(size, { browserCols: 30, deviceRows: 6, infoView: true }).infoCols).toBe(MAX_INFO_COLS)
     // A narrower browser takes the info view with it.
     const slim = layoutWorkstation({ widthPx: 720, heightPx: 800, cellPx: 20 }, { browserCols: 11, deviceRows: 6, infoView: true })
@@ -286,6 +307,27 @@ describe('layoutWorkstation', () => {
     )
     // and beside a folded bar there is no corner to speak of.
     expect(layoutWorkstation(size, { browserCols: 12, deviceRows: 6, infoView: true, barOpen: false }).infoCols).toBe(0)
+  })
+
+  it('brings the browser down beside a tall bar to an info view of ten rows', () => {
+    const size = { widthPx: 1440, heightPx: 900, cellPx: 20 }
+    const tall = layoutWorkstation(size, { browserCols: 12, deviceRows: 18, infoView: true })
+    // The info view keeps the bar's last ten rows; the eight over them are the browser's.
+    expect(tall).toMatchObject({ infoCols: 12, infoCornerRows: INFO_CORNER_ROWS, deviceRows: 18 })
+    expect(tall.browserRows).toBe(tall.contentRows + 8)
+    // The field and the bar are where they were.
+    expect({ ...tall, infoCols: 0, infoCornerRows: 0, browserRows: tall.contentRows }).toEqual(
+      layoutWorkstation(size, { browserCols: 12, deviceRows: 18 }),
+    )
+    // A browser wider than the info view's most does not come down: the corner is as tall as the bar.
+    const wide = layoutWorkstation(size, { browserCols: 20, deviceRows: 18, infoView: true })
+    expect(wide).toMatchObject({ infoCols: MAX_INFO_COLS, infoCornerRows: 18, browserRows: wide.contentRows })
+    // So it is with the browser put away,
+    const away = layoutWorkstation(size, { browserCols: 12, deviceRows: 18, infoView: true, browser: false })
+    expect(away).toMatchObject({ infoCols: 12, infoCornerRows: 18, browserRows: away.contentRows })
+    // and without the info view the browser ends where the field does.
+    const plain = layoutWorkstation(size, { browserCols: 12, deviceRows: 18 })
+    expect(plain).toMatchObject({ infoCornerRows: 0, browserRows: plain.contentRows })
   })
 
   it('clamps the browser so the timeline keeps a minimum span', () => {
@@ -319,6 +361,35 @@ describe('layoutWorkstation', () => {
     expect(layout.contentRows).toBe(6)
   })
 
+  it('gives the chain its fifteen rows down to a window 22 rows high, and fewer in a lower one, where its effects lie flat', () => {
+    const chain = { browserCols: 12, deviceRows: DEFAULT_DEVICE_ROWS }
+    // 28 rows: the least a window has with a status bar. The top bar, the field's six and the status bar leave twenty.
+    const desk = layoutWorkstation({ widthPx: 1280, heightPx: 560, cellPx: 20 }, chain)
+    expect(desk).toMatchObject({ short: false, statusRows: 1, deviceRows: 15, contentRows: 11 })
+    expect(standsUpright(desk.deviceRows)).toBe(true)
+    // A top bar wrapped onto its four rows still leaves the bar seventeen.
+    expect(layoutWorkstation({ widthPx: 1280, heightPx: 560, cellPx: 20 }, { ...chain, headerRows: 4 }).deviceRows).toBe(15)
+    // 22 rows, a short window with no status bar: one for the top bar, six for the field, fifteen for the bar.
+    const fits = layoutWorkstation({ widthPx: 1280, heightPx: 440, cellPx: 20 }, chain)
+    expect(fits).toMatchObject({ short: true, statusRows: 0, deviceRows: 15, contentRows: 6 })
+    expect(standsUpright(fits.deviceRows)).toBe(true)
+    // One row lower the bar is clamped to fourteen, and a plate 300 px high no longer stands in it.
+    const low = layoutWorkstation({ widthPx: 1280, heightPx: 420, cellPx: 20 }, chain)
+    expect(low).toMatchObject({ barOpen: true, deviceRows: 14, contentRows: 6 })
+    expect(standsUpright(low.deviceRows)).toBe(false)
+    expect(low.headerRows + low.contentRows + low.deviceRows + low.statusRows).toBe(low.rowCount)
+    // In a narrow shell the side's row comes off first: the view has fifteen rows from 23 rows of window up.
+    const narrowFits = layoutWorkstation({ widthPx: 393, heightPx: 460, cellPx: 20 }, chain)
+    expect(narrowFits.deviceRows - narrowFits.barSideRows).toBe(15)
+    const narrowLow = layoutWorkstation({ widthPx: 393, heightPx: 440, cellPx: 20 }, chain)
+    expect(narrowLow).toMatchObject({ deviceRows: 15, barSideRows: 1, contentRows: 6 })
+    expect(standsUpright(narrowLow.deviceRows - narrowLow.barSideRows)).toBe(false)
+    // The info view's strip takes four rows more from what the bar can have.
+    const withStrip = layoutWorkstation({ widthPx: 393, heightPx: 520, cellPx: 20 }, { ...chain, infoView: true })
+    expect(withStrip).toMatchObject({ infoRows: INFO_STRIP_ROWS, deviceRows: 15, contentRows: 6 })
+    expect(standsUpright(withStrip.deviceRows - withStrip.barSideRows)).toBe(false)
+  })
+
   it('has no status bar on a small screen, where the top bar\'s menu holds its cells', () => {
     const phone = layoutWorkstation({ widthPx: 390, heightPx: 844, cellPx: 20 }, { browserCols: 12, deviceRows: 6 })
     expect(phone.menuBar).toBe(true)
@@ -340,8 +411,11 @@ describe('layoutWorkstation', () => {
     expect(layoutWorkstation(unmeasured, { browserCols: 12, deviceRows: 6, infoView: true })).toEqual({
       ...FALLBACK_LAYOUT,
       infoCols: 12,
+      // As tall as the fallback's bar, or the corner would be a hole beside it until the shell is measured.
+      infoCornerRows: FALLBACK_LAYOUT.deviceRows,
     })
     expect(FALLBACK_LAYOUT.infoCols).toBe(0)
+    expect(FALLBACK_LAYOUT.infoCornerRows).toBe(0)
   })
 
   it('keeps a docked agent pane in the fallback, so the first render already has it', () => {
@@ -456,7 +530,7 @@ describe('a small screen', () => {
   })
 
   it('makes the open bar a row taller in a narrow shell, for its side, so its view keeps its rows', () => {
-    // A device is seven rows high: under the side's row it has all seven on a phone too.
+    // The chain asks for fifteen rows: under the side's row it has all fifteen on a phone too.
     const chain = layoutWorkstation(phone, { browserCols: 12, deviceRows: DEFAULT_DEVICE_ROWS })
     expect(chain.barSideRows).toBe(BAR_SIDE_ROWS)
     expect(chain.deviceRows - chain.barSideRows).toBe(DEFAULT_DEVICE_ROWS)
@@ -471,11 +545,17 @@ describe('a small screen', () => {
     expect(folded.barSideRows).toBe(0)
 
     // Where the side stands at the bar's left, the bar is the view's rows and no more.
-    for (const wide of [phoneOnItsSide, ipad, ipadOnItsSide]) {
+    for (const wide of [ipad, ipadOnItsSide]) {
       const layout = layoutWorkstation(wide, { browserCols: 12, deviceRows: DEFAULT_DEVICE_ROWS })
       expect(layout.barSideRows).toBe(0)
       expect(layout.deviceRows).toBe(DEFAULT_DEVICE_ROWS)
     }
+    // A phone on its side is 18 rows down: under the top bar's row the field keeps its six, and the bar has the eleven left.
+    const low = layoutWorkstation(phoneOnItsSide, { browserCols: 12, deviceRows: DEFAULT_DEVICE_ROWS })
+    expect(low.barSideRows).toBe(0)
+    expect(low.deviceRows).toBe(11)
+    expect(low.contentRows).toBe(6)
+    expect(low.headerRows + low.contentRows + low.deviceRows).toBe(low.rowCount)
 
     // The field keeps its least whatever is asked for.
     const tall = layoutWorkstation(phone, { browserCols: 12, deviceRows: 400 })

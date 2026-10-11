@@ -7,6 +7,7 @@ import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import type { LiveEngine } from '@/audio/live-engine'
 import { isLocalFileUrl } from '@/audio/local-file-url'
 import type { MadeSound } from '@/audio/made-sounds'
+import { soundJob } from '@/audio/render-jobs'
 import { createRenderRunner, type RenderRunner } from '@/audio/render-pool'
 import { renderPrefix, rendersAreKept } from '@/audio/render-stamp'
 import { NullRenderStore, openRenderStore } from '@/audio/render-store'
@@ -42,8 +43,12 @@ interface UseSampleLoaderOptions {
   factoryShift: number
   /** The shift the factory sound now in the engine was rendered at, where that was noted (use-generate.ts). */
   factoryShiftOf: (sampleId: number) => number | undefined
-  /** A factory sound rendered at this shift is in the engine now. */
-  factoryRendered: (sampleId: number, shift: number) => void
+  /** A factory sound rendered at this shift, and for one that keeps time at this tempo, is in the engine now. */
+  factoryRendered: (sampleId: number, shift: number, bpm?: number) => void
+  /** The tempo factory sounds that keep time are played at: the piece's, once it has stood still a moment (use-generate.ts). */
+  factoryTempo: number
+  /** The tempo the factory sound now in the engine was played at, as `factoryRendered` was told it. */
+  factoryTempoOf: (sampleId: number) => number | undefined
 }
 
 export interface SampleLoading {
@@ -57,6 +62,8 @@ export interface SampleLoading {
   retryFailed: () => void
   /** What tells a sound's audio from any other, when its recipe can (a factory sound, a made sound). */
   audioKey: (sampleId: number) => string | null
+  /** True while the sound is on its way into the engine. */
+  isLoading: (sampleId: number) => boolean
 }
 
 function spareMoment(): Promise<void> {
@@ -115,9 +122,11 @@ export function useSampleLoader({
   factoryShift,
   factoryShiftOf,
   factoryRendered,
+  factoryTempo,
+  factoryTempoOf,
 }: UseSampleLoaderOptions): SampleLoading {
-  const host = useRef({ made, sampleUrl, takeAudio, inUse, onAudio, factoryShift, factoryShiftOf, factoryRendered })
-  host.current = { made, sampleUrl, takeAudio, inUse, onAudio, factoryShift, factoryShiftOf, factoryRendered }
+  const host = useRef({ made, sampleUrl, takeAudio, inUse, onAudio, factoryShift, factoryShiftOf, factoryRendered, factoryTempo, factoryTempoOf })
+  host.current = { made, sampleUrl, takeAudio, inUse, onAudio, factoryShift, factoryShiftOf, factoryRendered, factoryTempo, factoryTempoOf }
 
   // One set of render workers for the page; the renders around them belong to an engine, since they are at its rate.
   const runnerRef = useRef<RenderRunner | null>(null)
@@ -179,7 +188,9 @@ export function useSampleLoader({
           spare: spareMoment,
           factoryShift: () => host.current.factoryShift,
           factoryShiftOf: (sampleId) => host.current.factoryShiftOf(sampleId),
-          factoryRendered: (sampleId, shift) => host.current.factoryRendered(sampleId, shift),
+          factoryRendered: (sampleId, shift, bpm) => host.current.factoryRendered(sampleId, shift, bpm),
+          factoryTempo: () => host.current.factoryTempo,
+          factoryTempoOf: (sampleId) => host.current.factoryTempoOf(sampleId),
           unreadable: (sampleId, reason) => setSampleFaults((faults) => withFault(faults, sampleId, reason)),
           loaded: (sampleId, sample, asked) => {
             // It was refused before and reads now: a file put right, or a take brought back.
@@ -223,11 +234,7 @@ export function useSampleLoader({
       if (gone) return
       const known = new Map<number, SampleInfo>()
       for (const sample of FACTORY_SAMPLES) {
-        const look = renders.look({
-          kind: 'sound',
-          soundId: sample.sound.id,
-          transpose: host.current.factoryShift,
-        })
+        const look = renders.look(soundJob(sample.sound, host.current.factoryShift, host.current.factoryTempo))
         if (look) known.set(sample.id, look)
       }
       if (known.size > 0) {
@@ -264,6 +271,14 @@ export function useSampleLoader({
     loader.keyMoved()
   }, [factoryShift, loader])
 
+  // So did its tempo: the sounds that keep time are made ready again where it is now.
+  const tempoBefore = useRef(factoryTempo)
+  useEffect(() => {
+    if (tempoBefore.current === factoryTempo) return
+    tempoBefore.current = factoryTempo
+    loader.tempoMoved()
+  }, [factoryTempo, loader])
+
   const ensureSampleLoaded = useCallback(
     (sampleId: number, url: string) => loader.load(sampleId, url),
     [loader],
@@ -275,6 +290,7 @@ export function useSampleLoader({
   )
   const retryFailed = useCallback(() => loader.retryFailed(), [loader])
   const audioKey = useCallback((sampleId: number) => loader.audioKey(sampleId), [loader])
+  const isLoading = useCallback((sampleId: number) => loader.isLoading(sampleId), [loader])
 
-  return { ensureSampleLoaded, preloadSample, renders: rendersOf, retryFailed, audioKey }
+  return { ensureSampleLoaded, preloadSample, renders: rendersOf, retryFailed, audioKey, isLoading }
 }

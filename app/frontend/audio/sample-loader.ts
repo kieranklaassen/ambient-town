@@ -16,6 +16,7 @@
 // Inertia, pages, or server state.
 
 import type { LoadedSample, PlanarAudio } from '@kieranklaassen/live-mix'
+import type { FactorySound } from '@kieranklaassen/live-mix/dsp'
 
 import { UnreadableAudio } from './audio-file'
 import { planarFromSample } from './factory'
@@ -73,8 +74,17 @@ export interface SampleLoaderHost {
   factoryShift(): number
   /** The shift the factory sound now in the engine was rendered at, where that was noted. */
   factoryShiftOf(sampleId: number): number | undefined
-  /** A factory sound rendered at this shift is in the engine now. */
-  factoryRendered(sampleId: number, shift: number): void
+  /**
+   * A factory sound rendered at this shift is in the engine now. `bpm` is the
+   * tempo it was played at, as its job names it (`soundTempo` in
+   * render-jobs.ts): none for a sound that keeps no time, and none at the
+   * tempo a sound is written at.
+   */
+  factoryRendered(sampleId: number, shift: number, bpm?: number): void
+  /** The tempo of the piece, which a factory sound that keeps time is played at, in beats a minute. */
+  factoryTempo(): number
+  /** The tempo the factory sound now in the engine was played at, as `factoryRendered` was told it beside its shift. */
+  factoryTempoOf(sampleId: number): number | undefined
 }
 
 export interface SampleLoaderOptions {
@@ -205,11 +215,28 @@ export class SampleLoader {
    * under its strokes (use-generate.ts).
    */
   keyMoved(): void {
+    this.madeAgain(() => true)
+  }
+
+  /**
+   * The tempo of the piece moved, and with it the factory sounds that keep
+   * time (a drum loop, a pulse). As with the key: one held on prediction
+   * alone is let go and made ready again at the tempo the piece has now, and
+   * one in use is left to whoever swaps its audio under its strokes. A sound
+   * with no beat to it is the same at every tempo and stays.
+   */
+  tempoMoved(): void {
+    this.madeAgain((sound) => sound.bpm !== undefined)
+  }
+
+  /** Lets go of the factory sounds held on prediction alone that `moved` says are another render now, and makes them ready again. */
+  private madeAgain(moved: (sound: FactorySound) => boolean): void {
     const engine = this.host.engine()
     if (!engine) return
     for (const sampleId of [...this.predicted.keys()]) {
       const url = this.host.sampleUrl(sampleId)
-      if (url === null || !factorySoundFromUrl(url) || this.host.inUse(sampleId)) continue
+      const sound = url === null ? undefined : factorySoundFromUrl(url)
+      if (url === null || !sound || !moved(sound) || this.host.inUse(sampleId)) continue
       this.predicted.delete(sampleId)
       engine.forgetSample(sampleId)
       this.preload(sampleId, url, 'idle')
@@ -222,9 +249,14 @@ export class SampleLoader {
     if (url === null || depth > MADE_FROM_DEPTH) return null
     const sound = factorySoundFromUrl(url)
     if (sound) {
-      // The audio in the engine may still be the one for the key before: it is named by what it is.
-      const transpose = this.host.factoryShiftOf(sampleId) ?? this.host.factoryShift()
-      return renderJobKey(soundJob(sound, transpose))
+      // The audio in the engine may still be the one for the key or the tempo before: it is named by what it is.
+      const noted = this.host.factoryShiftOf(sampleId)
+      if (noted === undefined) {
+        return renderJobKey(soundJob(sound, this.host.factoryShift(), this.host.factoryTempo()))
+      }
+      // The tempo was noted with the shift, as the job named it: nothing for the tempo the sound is written at.
+      const bpm = this.host.factoryTempoOf(sampleId)
+      return renderJobKey({ ...soundJob(sound, noted), ...(bpm === undefined ? {} : { bpm }) })
     }
     const recipe = this.recipeAt(sampleId, url)
     if (!recipe) return null
@@ -277,7 +309,7 @@ export class SampleLoader {
   /** The render behind a sound that is rendered from a recipe alone: a factory sound, or a made sound that is not made from another. */
   private plainJob(sampleId: number, url: string): RenderJob | null {
     const sound = factorySoundFromUrl(url)
-    if (sound) return soundJob(sound, this.host.factoryShift())
+    if (sound) return soundJob(sound, this.host.factoryShift(), this.host.factoryTempo())
     const recipe = this.recipeAt(sampleId, url)
     return recipe && recipe.source === null ? { kind: 'made', recipe } : null
   }
@@ -515,8 +547,11 @@ export class SampleLoader {
     else this.predicted.set(sampleId, loaded.bytes)
     // What was already there may be another render of it (another key): only what was rendered here is described.
     if (!already && job && !renders.look(job)) renders.setLook(job, lookOf(loaded))
-    // Rendered here, not found there: whoever follows the key is told which key this audio is in.
-    if (!already && job?.kind === 'sound') this.host.factoryRendered(sampleId, job.transpose ?? 0)
+    // Rendered here, not found there: whoever follows the key and the tempo is told which this audio is in.
+    if (!already && job?.kind === 'sound') {
+      if (job.bpm === undefined) this.host.factoryRendered(sampleId, job.transpose ?? 0)
+      else this.host.factoryRendered(sampleId, job.transpose ?? 0, job.bpm)
+    }
     this.host.loaded(sampleId, loaded, entry.asked)
     this.makeRoom(engine, sampleId)
     return loaded
@@ -546,9 +581,9 @@ export class SampleLoader {
   }
 }
 
-/** True when two renders of one sound are the same render: the same key for a factory sound, the same recipe for a made one. */
+/** True when two renders of one sound are the same render: the same key and tempo for a factory sound, the same recipe for a made one. */
 function sameRender(a: RenderJob, b: RenderJob): boolean {
-  if (a.kind === 'sound' && b.kind === 'sound') return (a.transpose ?? 0) === (b.transpose ?? 0)
+  if (a.kind === 'sound' && b.kind === 'sound') return (a.transpose ?? 0) === (b.transpose ?? 0) && a.bpm === b.bpm
   if (a.kind === 'made' && b.kind === 'made') return a.recipe === b.recipe
   return a.kind === b.kind
 }

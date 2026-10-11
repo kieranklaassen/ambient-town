@@ -28,6 +28,7 @@ import { Warmer } from '@/audio/warmer'
 import { Arrangement, soundsOf } from '@/pages/live/arrangement'
 import { MadeLibrary } from '@/pages/live/made-library'
 import { PerformRig, followPiece, soundTrack } from '@/pages/live/perform'
+import { strokeAudioIds } from '@/pages/live/stroke-chords'
 import { rigEngineOf } from '@/pages/live/perform-engine'
 import { isAllowedSampleUrl } from '@/pages/live/sample-drag'
 import {
@@ -79,6 +80,13 @@ export interface OpenPieceOptions {
    * it from here, and closes it. Unless given, one is made here.
    */
   context?: AudioContext
+  /**
+   * Where the piece sounds, in place of the context's own output: a node of `context`,
+   * which is then the caller's own and has other sound on it. Such a context is left
+   * open when the piece is closed, and when the piece cannot be opened. The radio plays
+   * a piece into its mix this way (`pages/radio/live.ts`).
+   */
+  output?: AudioNode
   /** Told as the piece's sounds are made ready: how many are, and of how many. */
   progress?: (ready: number, of: number) => void
   /**
@@ -171,13 +179,15 @@ async function fetchBytes(url: string): Promise<ArrayBuffer> {
  */
 export async function openPiece(bytes: Uint8Array, options: OpenPieceOptions = {}): Promise<OpenedPiece> {
   const given = options.context
+  // A context with other sound on it is its owner's to close.
+  const lent = given !== undefined && options.output !== undefined
   let file: Awaited<ReturnType<typeof readSessionFile>>
   try {
     file = await readSessionFile(bytes, options.most === undefined ? {} : { most: options.most })
     if (!isReadableSession(file)) throw new Error('This file is not a piece this player can read.')
   } catch (failure) {
     // A context that was handed over is this piece's to give back, whether or not there is a piece.
-    if (given && given.state !== 'closed') await given.close().catch(() => {})
+    if (given && !lent && given.state !== 'closed') await given.close().catch(() => {})
     throw failure
   }
 
@@ -207,8 +217,10 @@ export async function openPiece(bytes: Uint8Array, options: OpenPieceOptions = {
     let closed = false
     closers.push(async () => {
       closed = true
-      await live.close()
+      if (lent) live.dispose()
+      else await live.close()
     })
+    if (options.output) live.soundInto(options.output)
     if (live.unplayable !== null) throw new Error('This piece was saved by a version this player cannot play.')
 
     // The sounds: rendered or decoded here, each time, and kept nowhere.
@@ -250,6 +262,9 @@ export async function openPiece(bytes: Uint8Array, options: OpenPieceOptions = {
         factoryShift: () => shift,
         factoryShiftOf: () => undefined,
         factoryRendered: () => {},
+        // A drum loop or a pulse is played at the tempo the piece was saved at.
+        factoryTempo: () => arrangement.bpm,
+        factoryTempoOf: () => undefined,
       },
       { budgetBytes: predictedBudgetBytes(deviceMemory) },
     )
@@ -261,11 +276,14 @@ export async function openPiece(bytes: Uint8Array, options: OpenPieceOptions = {
       ...cueSoundIds(arrangement.score),
     ])
     // A stroke may play a variant of its sound (stroke-variants.ts): audio of its own, under the sound's name.
+    // One that takes chords in turn (stroke-chords.ts) plays one for each chord.
     const variants = new Map<number, { name: string; url: string }>()
     for (const stroke of arrangement.strokes) {
-      const variant = stroke.variant === undefined ? null : variantOf(stroke.variant)
-      if (stroke.variant === undefined || !variant || variants.has(stroke.variant)) continue
-      variants.set(stroke.variant, { name: stroke.name, url: variantUrl(stroke.url, variant) })
+      for (const id of strokeAudioIds(stroke)) {
+        const variant = id === stroke.sampleId ? null : variantOf(id)
+        if (!variant || variants.has(id)) continue
+        variants.set(id, { name: stroke.name, url: variantUrl(stroke.url, variant) })
+      }
     }
     const cueNames = new Map(
       arrangement.snapshot.perform.cues.map((cue) => [cue.sample, cue.name] as const),
@@ -341,7 +359,7 @@ export async function openPiece(bytes: Uint8Array, options: OpenPieceOptions = {
   } catch (failure) {
     await closeAll()
     // With no engine made yet there is still a context to give back.
-    if (context.state !== 'closed') await context.close().catch(() => {})
+    if (!lent && context.state !== 'closed') await context.close().catch(() => {})
     throw failure
   }
 }
