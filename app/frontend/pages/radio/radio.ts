@@ -615,8 +615,8 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
     cued = null
     sounded = true
     mix?.fade(live, 1, 1)
-    hurried = look(true, holds[live]).waiting >= 0
-    set({ now: holds[live], next: peek(holds[live]), status: state.status === 'paused' ? 'paused' : 'playing' })
+    hurried = true
+    set({ now: holds[live], next: peek(holds[live]), status: 'playing' })
   }
 
   /** The piece going down on a deck can come back up: the radio sounds, the piece has been heard, and it is still on the list. */
