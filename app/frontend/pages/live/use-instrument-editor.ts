@@ -170,6 +170,23 @@ export function useInstrumentEditor(options: UseInstrumentEditorOptions) {
     if (open && !instrument && !optionsRef.current.made.instrument(open.id)) close()
   }, [open, instrument, close])
 
+  // The window goes with the piece. While it is on the instrument the piece plays and the piece comes to play
+  // another on the same recording (Save as new, and that step undone or done again), it is on that one from then
+  // on: the next edit is still the piece's, and not the library's of an instrument the piece has just let go of.
+  const playingId = playing?.id ?? null
+  const wasPlaying = useRef(playingId)
+  useEffect(() => {
+    const before = wasPlaying.current
+    wasPlaying.current = playingId
+    if (!open || playingId === null || before !== open.id || playingId === open.id) return
+    const from = optionsRef.current.made.instrument(open.id)
+    const to = optionsRef.current.made.instrument(playingId)
+    if (!from || !to || from.take !== to.take) return
+    stopHearing()
+    setOpen({ ...open, id: playingId })
+    setNote(null)
+  }, [open, playingId, stopHearing])
+
   /** The recording that holds an instrument's sounds, or why its sounds cannot be read. */
   const read = useCallback(async (id: string): Promise<{ instrument: MadeInstrument; take: PlanarAudio; refused?: undefined } | { refused: string }> => {
     const found = optionsRef.current.made.instrument(id)

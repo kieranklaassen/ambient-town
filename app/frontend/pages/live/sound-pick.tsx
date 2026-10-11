@@ -1,10 +1,11 @@
-import type { ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 
 import { DeviceFrame, SOUND_KIND_LABELS, SoundIcon, Waveform, infoProps, infoText, useStrip } from '@kieranklaassen/live-mix/react'
 
 import { Card, Chevron, Hint, Room, Says, State, Step } from '@/kit'
 
 import type { LiveEngine } from '@/audio/live-engine'
+import { familyHueClass } from './family-hue'
 import { LIST_FRAME } from './instrument-rack'
 import { effectsText, listed, soundsText, strokesText, type MixChannel } from './mixer'
 import { Level, useStripLevel } from './signal-flow'
@@ -84,7 +85,7 @@ function SoundCard({ live, channel, onOpen }: { live: LiveEngine; channel: MixCh
     >
       <span className="al-soundpick__head">
         <span className="al-soundpick__kind" style={{ borderColor: hue }}>
-          {channel.kind ? <SoundIcon kind={channel.kind} size={14} /> : <i style={{ background: hue }} />}
+          {channel.kind ? <SoundIcon kind={channel.kind} size={14} className={familyHueClass(channel.sampleId)} /> : <i style={{ background: hue }} />}
         </span>
         <span className="al-soundpick__words">
           <span className="al-soundpick__name" data-testid={`sound-card-${channel.sampleId}-name`}>
@@ -162,6 +163,55 @@ function YetCard({ samples }: { samples?: SoundPickSamples }) {
   )
 }
 
+/**
+ * How wide each card of a row too long for its room is, so that the last one in view is half in view: as many
+ * whole cards as fit at their least width with half of one more, sharing the room between them.
+ */
+export function halfCardWidth(room: number, least: number, gap: number): number {
+  const whole = Math.max(1, Math.floor((room - least / 2) / (least + gap)))
+  return Math.max(least, (room - whole * gap) / (whole + 0.5))
+}
+
+/**
+ * A row of cards too long for the bar says so by how it is cut. The cards are made as wide as leaves the last one
+ * in view half in view (`--al-card`, under `data-half`), and the row is marked at each end it goes on past
+ * (`data-more`), where it fades. Both are written on the row itself and not held in state: a scroll is many events.
+ */
+function useCardRow(count: number) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const row = ref.current
+    if (!row) return
+    const mark = () => {
+      const ends = [row.scrollLeft > 1 && 'start', row.scrollLeft + row.clientWidth < row.scrollWidth - 1 && 'end'].filter(Boolean)
+      if (ends.length > 0) row.dataset.more = ends.join(' ')
+      else delete row.dataset.more
+    }
+    const size = () => {
+      // As the stylesheet lays them: whether they fit, the least a card is wide, the gap and the row's own margin.
+      delete row.dataset.half
+      const card = row.firstElementChild
+      const least = card ? parseFloat(getComputedStyle(card).flexBasis) || card.getBoundingClientRect().width : 0
+      if (least > 0 && row.scrollWidth > row.clientWidth + 1) {
+        const style = getComputedStyle(row)
+        const room = row.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0)
+        row.style.setProperty('--al-card', `${halfCardWidth(room, least, parseFloat(style.columnGap) || 0).toFixed(1)}px`)
+        row.dataset.half = ''
+      }
+      mark()
+    }
+    size()
+    row.addEventListener('scroll', mark, { passive: true })
+    const watch = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(size)
+    watch?.observe(row)
+    return () => {
+      row.removeEventListener('scroll', mark)
+      watch?.disconnect()
+    }
+  }, [count])
+  return ref
+}
+
 /** What the place says of a sound's chain, in every sentence of it. */
 const CHAIN_IS = 'the effects every stroke of it runs through'
 
@@ -186,6 +236,7 @@ export default function SoundPick({
 }) {
   const sounds = channels.reduce((count, channel) => count + 1 + (channel.merged?.length ?? 0), 0)
   const empty = channels.length === 0
+  const row = useCardRow(channels.length)
   let body: ReactNode
   if (empty) {
     body = (
@@ -230,7 +281,7 @@ export default function SoundPick({
     )
   } else {
     body = (
-      <div className="al-soundpick__row" data-testid="sound-cards">
+      <div ref={row} className="al-soundpick__row" data-testid="sound-cards">
         {channels.map((channel) => (
           <SoundCard key={channel.sampleId} live={live} channel={channel} onOpen={() => onOpen(channel.sampleId)} />
         ))}

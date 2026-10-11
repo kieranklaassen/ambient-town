@@ -119,9 +119,13 @@ From there, three cells beside the line:
   has this piece play that one in the Zone Sampler it has, with its knobs as
   they are. The instrument it played is left as it is. A name another
   instrument has is given a number. It is one undo step for the piece; the
-  new instrument stays in the library either way.
+  new instrument stays in the library either way. The window goes with the
+  piece: it is on the new instrument after the save, and back on the one
+  the piece played before when that step is undone, so the next edit is
+  still this piece's.
 - **Revert** lets go of this piece's own edits: it plays the instrument as
-  the library has it again. One undo step brings them back.
+  the library has it again. One undo step brings them back. A piece that
+  keeps none has nothing to let go of, and a tool that asks is told so.
 
 **A piece that has never had an edit of its own follows the library.** It
 plays the instrument as the library has it, also after the library's is

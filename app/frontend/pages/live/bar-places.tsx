@@ -67,6 +67,18 @@ export function inputPlaceNote(on: boolean, atWork: readonly RecordModeId[]): st
   return `${RECORD_MODES.find((one) => one.id === atWork[0])?.label} at work`
 }
 
+/** The note of a way at work with its last words set apart, which a place too narrow for all of it leaves off: "Sing", "2 ways". */
+function atWorkNote(note: string): ReactNode {
+  const rest = ' at work'
+  if (!note.endsWith(rest)) return note
+  return (
+    <>
+      {note.slice(0, -rest.length)}
+      <span className="al-places__rest">{rest}</span>
+    </>
+  )
+}
+
 /**
  * Where the bottom bar is, and the way to the other three places, at its left edge in every view:
  * a column of four where the bar has a side, a row of four across its first row where it is narrow.
@@ -99,7 +111,7 @@ export default function BarPlaces({
     name,
     note: (
       <span className="al-places__note" data-testid={`bar-place-${id}-note`} data-at-work={(id === 'input' && atWork) || undefined}>
-        {notes[id]}
+        {id === 'input' && atWork ? atWorkNote(notes[id]) : notes[id]}
       </span>
     ),
     icon: <svg {...ICON}>{ICONS[id]}</svg>,

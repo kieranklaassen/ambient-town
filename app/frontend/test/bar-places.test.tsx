@@ -30,8 +30,18 @@ describe('the Mic place and the ways of Record', () => {
     expect(screen.getByTestId('bar-place-input').hasAttribute('data-at-work')).toBe(true)
     // Where the note is not shown, the place's title says it.
     expect(screen.getByTestId('bar-place-input').title).toBe('The chain of the live input: Holding')
+    expect(screen.getByTestId('bar-place-input-note').querySelector('.al-places__rest')).toBeNull()
     expect(screen.getByTestId('bar-place-instrument').hasAttribute('data-at-work')).toBe(false)
     expect(screen.getByTestId('bar-place-sound-note').hasAttribute('data-at-work')).toBe(false)
+
+    // A way's note has its last words apart, which a place too narrow for the whole of it leaves off.
+    rerender(<BarPlaces here="mix" notes={{ ...NOTES, input: inputPlaceNote(true, ['tape']) }} levels={LEVELS} atWork onShow={() => {}} />)
+    expect(screen.getByTestId('bar-place-input-note').textContent).toBe('Tape at work')
+    expect(screen.getByTestId('bar-place-input-note').querySelector('.al-places__rest')?.textContent).toBe(' at work')
+    rerender(
+      <BarPlaces here="mix" notes={{ ...NOTES, input: inputPlaceNote(true, ['freeze', 'grains']) }} levels={LEVELS} atWork onShow={() => {}} />,
+    )
+    expect(screen.getByTestId('bar-place-input-note').firstChild?.textContent).toBe('2 ways')
 
     rerender(<BarPlaces here="mix" notes={{ ...NOTES, input: inputPlaceNote(false, []) }} levels={LEVELS} onShow={() => {}} />)
     expect(screen.getByTestId('bar-place-input-note').textContent).toBe('Off')

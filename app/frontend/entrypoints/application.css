@@ -2016,12 +2016,11 @@
 }
 
 /*
-  The browser's lists (r9): the search row that heads one, the chips and kind
-  cells under it, the star that ends a row and the chips a chain's row names
-  its effects with. As a drawer the pane can be as narrow as six cells (beside
-  the field its least is eleven), so the chips and
-  kind cells wrap, and a row gives up everything but its name. The search
-  row is laid out at the end of this file.
+  The browser's lists (r9): the letters a search found, the star that ends a
+  row and the chips a chain's row names its effects with. As a drawer the pane
+  can be as narrow as six cells (beside the field its least is eleven), so a
+  row gives up everything but its name. The head of a list, with the search
+  row, the chips and the kinds, is laid out at the end of this file (`al-head`).
 */
 @layer components {
   /* The letters a search found in a name. */
@@ -2034,59 +2033,6 @@
   .al-cell--on .al-match {
     color: inherit;
     text-decoration: underline;
-  }
-
-  /* Chips and kind cells sit one pixel past the right and bottom edge of the
-     box that clips them, so the last cell of a row and the last row draw no
-     second line against the pane's. */
-  .al-chips {
-    display: flex;
-    flex-wrap: wrap;
-    margin: 0 -1px -1px 0;
-  }
-
-  /* A kind's name is never cut short: a cell is as wide as its words, and
-     the cells of a row share out what is left of it. The last row shares it
-     with the space after it, so one cell left over is not the whole row. */
-  .al-kinds {
-    display: flex;
-    flex-wrap: wrap;
-    margin: 0 -1px -1px 0;
-  }
-
-  .al-kinds::after {
-    flex: 1 0 0;
-    content: '';
-  }
-
-  .al-chip,
-  .al-kind {
-    block-size: 20px;
-    gap: 4px;
-    border-block-end: 1px solid var(--lm-border);
-    font-size: 10px;
-  }
-
-  .al-chip {
-    flex: 1 0 auto;
-    justify-content: flex-start;
-    max-inline-size: calc(100% + 1px);
-    padding: 0 6px;
-  }
-
-  .al-kind {
-    flex: 1 0 auto;
-    justify-content: space-between;
-    min-inline-size: 44px;
-    max-inline-size: calc(100% + 1px);
-    padding: 0 5px;
-  }
-
-  /* Room for three figures whatever the count, so a search that thins the
-     kinds out does not move the cells about while it is typed. */
-  .al-kind__count {
-    min-inline-size: 3ch;
-    text-align: end;
   }
 
   /* A star not yet given is dim; given, it is the accent. */
@@ -3537,19 +3483,14 @@
 
 /*
   The browser in groups: what narrows the list, and the list. A list stands
-  on its pane. The head of the Samples list is laid out at the end of this
-  file (`al-head`), and so is the search row.
+  on its pane. The head of a list, with its search row, is laid out at the
+  end of this file (`al-head`).
 */
 .al-browser > div {
   background-color: var(--lm-panel);
   box-shadow:
     inset 0 1px 0 var(--lm-light),
     0 1px 2px var(--lm-shade);
-}
-
-.al-browser > .al-search {
-  background-color: var(--lm-sunken);
-  box-shadow: inset 0 1px 2px var(--lm-shade-in);
 }
 
 .al-browser > .al-list {
@@ -6236,8 +6177,6 @@ html.al-number-dragging * {
 
 /* ---- Figures: one face, one size, one ink, wherever a thing is counted ---- */
 
-.al-chip > span + span,
-.al-kind__count,
 .al-pick-chip__count,
 [data-pinned-head] > span:last-child,
 .al-browser h3 > span + span {
@@ -6256,15 +6195,9 @@ html.al-number-dragging * {
 
 /* ---- The browser: what narrows the list is one block, its rows told apart by the quiet line ---- */
 
-.al-browser > div:not(.al-search, .al-list) {
+.al-browser > div:not(.al-list) {
   border-block-end-color: var(--al-line-quiet);
   box-shadow: none;
-}
-
-.al-chip,
-.al-kind {
-  border-inline-end-color: transparent;
-  border-block-end-color: var(--al-line-quiet);
 }
 
 .al-browser .al-bar > span:first-child,
@@ -6273,7 +6206,7 @@ html.al-number-dragging * {
 }
 
 /* What narrows the list stands a step under the pane, and the list on the pane: the eye goes to the list. */
-.al-browser > div:not(.al-list, .al-search, :first-child),
+.al-browser > div:not(.al-list, :first-child),
 .al-browser > .al-bar:not(:first-child) {
   background-color: var(--al-ground-low);
 }
@@ -6460,23 +6393,9 @@ html.al-number-dragging * {
 /*
   A browser pane of fewer than 24 rows is low (a laptop's window with the
   bottom bar at its height): the list is what is left of it, so what stands
-  around the list gives way. The kinds lie in one row that scrolls sideways
-  in place of three or four, and the foot says what is picked in one line.
+  around the list gives way. The foot says what is picked in one line, and
+  the groups of the head stand without their names (at the end of this file).
 */
-.al-browser--low .al-kinds {
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.al-browser--low .al-kinds::-webkit-scrollbar {
-  display: none;
-}
-
-.al-browser--low .al-kinds > .al-kind {
-  flex: 0 0 auto;
-}
-
 .al-browser--low .al-foot-note > span {
   -webkit-line-clamp: 1;
 }
@@ -6764,28 +6683,10 @@ html.al-number-dragging * {
 
 /* The selected strip keeps the accent on its head and its edge; its meter stays in its own colour. */
 
-/* Onto: each channel's cell wears its colour as a band at its head, as its strip does in the Mix. */
+/* Onto: each channel's option has its colour, which it wears as a band at its head (`al-head__onto`, at the end of this file). */
 [data-testid$='-target-instrument'] { --al-ch: var(--al-ch-keys); }
 [data-testid$='-target-input'] { --al-ch: var(--al-ch-mic); }
 [data-testid$='-target-master'] { --al-ch: var(--al-ch-master); }
-
-.workstation-shell [role='radiogroup'][aria-label='Onto'] > [role='radio'][data-testid].al-cell.al-cell {
-  background-image: linear-gradient(var(--al-ch), var(--al-ch));
-  background-position: top;
-  background-size: 100% 2px;
-  background-repeat: no-repeat;
-}
-
-/* Strokes is many sounds: the colours a stroke is painted in, side by side. */
-.workstation-shell [role='radiogroup'][aria-label='Onto'] > [role='radio'][data-testid$='-target-sound'].al-cell.al-cell {
-  background-image: linear-gradient(
-    to right,
-    var(--lm-brush-1) 0 25%,
-    var(--lm-brush-2) 0 50%,
-    var(--lm-brush-5) 0 75%,
-    var(--lm-brush-4) 0
-  );
-}
 
 /* The channel the bottom bar is in: the accent, as before, with the channel's colour at its head. */
 .al-here:has(option[value='instrument']:checked) { --al-ch: var(--al-ch-keys); }
@@ -9719,14 +9620,6 @@ html.al-number-dragging * {
   block-size: 20px;
 }
 
-/* Under Presets, Chains and Effects the search row heads the list by itself, over the rows that narrow it. */
-.al-browser > .al-search {
-  padding: 6px 4px;
-  border-block-end: 1px solid var(--al-line-quiet);
-  background-color: var(--al-ground-low);
-  box-shadow: none;
-}
-
 .al-head .lm-group {
   gap: 4px;
 }
@@ -9862,41 +9755,14 @@ html.al-number-dragging * {
 
 /*
   The list is what the head leaves of the pane, so in a pane that is not tall
-  the head gives way. Under 34 rows it folds (`al-browser--folds`): the groups
-  stand closer and Make a new sound gives up its sentence, which its buttons'
-  tooltips and the info view still say. Under 24 rows (`al-browser--low`) the
-  kinds lie in one row that scrolls sideways, as they did.
+  the head gives way. Under 52 rows it folds (`al-browser--folds`): Make a new
+  sound gives up its sentence, which its buttons' tooltips and the info view
+  still say; how close the groups stand then, and the kinds in one line that
+  scrolls sideways, are laid out with the head's other rows at the end of this
+  file. Under 24 rows (`al-browser--low`) the groups give up their names too.
 */
-.al-browser--folds .al-head {
-  gap: 5px;
-  padding-block: 4px;
-}
-
-.al-browser--folds .al-head .lm-group {
-  gap: 3px;
-}
-
-.al-browser--folds .al-head .lm-offer {
-  gap: 4px;
-  padding-block: 3px;
-}
-
 .al-browser--folds .al-head .lm-offer__line {
   display: none;
-}
-
-.al-browser--low .al-head__kinds {
-  display: flex;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.al-browser--low .al-head__kinds::-webkit-scrollbar {
-  display: none;
-}
-
-.al-browser--low .al-head__kinds > .lm-named-chip {
-  flex: 0 0 auto;
 }
 
 /* ---- The piece row, redrawn ---- */
@@ -9966,29 +9832,33 @@ html.al-number-dragging * {
 }
 
 /*
-  One row (`data-in-hand`), from wide to narrow: first what only helps goes
-  (the unit after Age, the die), then the boxes stand closer, then the two
-  groups whose own button names them lose their name (Double beside the
-  length, New seed beside the seed), and last every name. Narrower than that
-  the cells go onto the next row, as they always did. While the countdown is
-  there the first two come sooner, by the room it asks for: it is worth more
-  than they are, and less than a name.
+  One row (`data-in-hand`, from 1200 px; under that the row is two rows tall,
+  see the last section of this file), from wide to narrow: first what only
+  helps goes (the unit after Age, the die), then the boxes stand closer. Every
+  name stays. While the countdown is there both come sooner, by the room it
+  asks for: it is worth more than they are, and less than a name. Each is set
+  for the longest length the field shows, five figures.
+
+  Two rows tall the row has room for all of it down to 730 px, and under 640,
+  where it is three rows tall. Between the two, a field as narrow as a window
+  900 px wide leaves beside the browser, the unit and the die go and the boxes
+  stand closer. No name is given up at any width.
 */
-@container toolroom (width < 1262px) {
+@container toolroom ((width >= 640px) and (width < 730px)) or ((width >= 1200px) and (width < 1282px)) {
   .al-toolbar[data-in-hand] .al-piece__per,
   .al-toolbar[data-in-hand] .al-piece__seed .lm-plain-action > svg {
     display: none;
   }
 }
 
-@container toolroom (width < 1344px) {
+@container toolroom (width >= 1200px) and (width < 1364px) {
   .al-toolbar[data-in-hand]:has(> .al-piece__meets) .al-piece__per,
   .al-toolbar[data-in-hand]:has(> .al-piece__meets) .al-piece__seed .lm-plain-action > svg {
     display: none;
   }
 }
 
-@container toolroom (width < 1190px) {
+@container toolroom ((width >= 640px) and (width < 730px)) or ((width >= 1200px) and (width < 1210px)) {
   .al-toolbar[data-in-hand] > .lm-bar-group {
     gap: 3px;
     padding-inline: 4px;
@@ -9999,7 +9869,7 @@ html.al-number-dragging * {
   }
 }
 
-@container toolroom (width < 1272px) {
+@container toolroom (width >= 1200px) and (width < 1292px) {
   .al-toolbar[data-in-hand]:has(> .al-piece__meets) > .lm-bar-group {
     gap: 3px;
     padding-inline: 4px;
@@ -10015,22 +9885,6 @@ html.al-number-dragging * {
 
   .al-toolbar[data-in-hand] > .al-piece__meets > .al-piece__meets-time {
     padding-inline-end: 4px;
-  }
-}
-
-@container toolroom (width < 1132px) {
-  .al-toolbar[data-in-hand] > :is(.al-piece__length, .al-piece__seed) > .lm-bar-group__name {
-    display: none;
-  }
-
-  .al-toolbar[data-in-hand] > .lm-bar-group .lm-figure {
-    padding-inline: 3px;
-  }
-}
-
-@container toolroom (width < 1030px) {
-  .al-toolbar[data-in-hand] > .lm-bar-group > .lm-bar-group__name {
-    display: none;
   }
 }
 
@@ -10646,4 +10500,708 @@ html.al-number-dragging * {
     var(--lm-meter-warm) var(--lm-meter-warm-at, 100%) var(--lm-meter-hot-at, 100%),
     var(--lm-meter-hot) var(--lm-meter-hot-at, 100%)
   );
+}
+
+/* --- Record under a finger, and the bar's small mends (round three, c) --- */
+
+/*
+  Record on a phone (`lm-finger`): every part a finger presses is 40 px tall, and 40 wide at the least, with 8 px
+  between one part and the next; the options of one choice and the rows of the list stand against each other,
+  each of them that size. What does not fit the bar scrolls under the way's action and Keep, which stay in view.
+*/
+.al-recway__body.lm-finger > .lm-block-head {
+  block-size: 44px;
+}
+
+.al-recway__body.lm-finger
+  :is(.lm-block-head__back, .lm-main-action, .lm-plain-action, .lm-choice__option, .lm-tick, .lm-dropdown, .al-field) {
+  block-size: 40px;
+}
+
+/* Seven rows of that height are more than a low bar has: the list scrolls. */
+.al-recway__body.lm-finger .lm-list-row {
+  flex: 1 0 auto;
+  min-block-size: 40px;
+}
+
+.al-recway__body.lm-finger .al-way {
+  padding-block-start: 0;
+}
+
+.al-recway__body.lm-finger .al-way > .lm-says {
+  margin-block: 6px 0;
+}
+
+/*
+  The sentence is what the way's row on the list said: it gives its room to the choices unless the bar is tall,
+  and so do the words in the two halves of Answer's round, which keep their names.
+*/
+@container record (max-height: 399px) {
+  .al-recway__body.lm-finger .al-way > .lm-says,
+  .al-recway__body.lm-finger .al-way__half > :not(.al-way__half-name) {
+    display: none;
+  }
+}
+
+/* The action and Keep keep their row at the head of what scrolls (in Freeze, where they stand under the pad, at its foot). */
+.al-recway__body.lm-finger .al-way__acts {
+  position: sticky;
+  inset-block: 0;
+  z-index: 1;
+  margin: 0;
+  padding: 8px 10px;
+  background: var(--lm-panel);
+}
+
+.al-recway__body.lm-finger .al-way__rows {
+  gap: 8px;
+  margin-block-end: 8px;
+}
+
+.al-recway__body.lm-finger .al-way .lm-block-row {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
+/* Freeze's pad and the wave Grains plays from are pressed too, and Instrument's keyboard is read. */
+.al-recway__body.lm-finger :is(.al-way__pad, .al-way__keys, .al-way__well:has(> [data-testid='grains-wave'])) {
+  min-block-size: 64px;
+}
+
+.al-recway__body.lm-finger .al-way__pad {
+  margin-block: 8px 0;
+}
+
+/* Under nine rows the pad is a finger tall and no more, so that Latch and Keep under it do not lie over it. */
+@container record (max-height: 189px) {
+  .al-recway__body.lm-finger .al-way > .al-way__pad {
+    min-block-size: 40px;
+  }
+}
+
+/* Tape: the parts of a step on lines 48 px apart, the speed strip a finger tall, and Keep with what it keeps at the foot of what scrolls. */
+.al-recway__body.lm-finger .al-way__step {
+  gap: 8px;
+  padding-block: 8px;
+}
+
+.al-recway__body.lm-finger .al-way__reel {
+  flex: none;
+  gap: 8px;
+  margin-block: 8px;
+}
+
+.al-recway__body.lm-finger .al-way__reel > .al-way__well {
+  min-block-size: 42px;
+}
+
+.al-recway__body.lm-finger .al-way__keeps {
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-block: 8px;
+  background: var(--lm-panel);
+}
+
+/* Its two lines stay at the foot where the bar has room for Rec over them (nine rows and up); lower, they scroll with the rest. */
+@container record (min-height: 190px) {
+  .al-recway__body.lm-finger .al-way__keeps {
+    position: sticky;
+    inset-block-end: 0;
+    z-index: 1;
+  }
+}
+
+/*
+  The Sound place. The three steps of an empty piece share the room they have, their words on as many lines as they
+  need, and are not cut at the window's edge (1024 wide, with the browser beside the field).
+*/
+.al-soundpick__steps > .lm-step {
+  flex: 1 1 0;
+}
+
+/* A name too long for a card's one line goes on to a second, as the place's own does. */
+.al-soundpick__name {
+  display: -webkit-box;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/*
+  More cards than fit (`useCardRow` in `sound-pick.tsx`): each is as wide as leaves the last one in view half in
+  view, and the row fades at each end it goes on past, so a cut card says there is more.
+*/
+.al-soundpick__row[data-half] > .lm-card {
+  flex-basis: var(--al-card);
+}
+
+.al-soundpick__row[data-half] > .al-soundpick__yet {
+  flex-basis: max(220px, var(--al-card));
+}
+
+.al-soundpick__row[data-more~='end'] {
+  mask-image: linear-gradient(to right, black calc(100% - 48px), transparent);
+}
+
+.al-soundpick__row[data-more~='start'] {
+  mask-image: linear-gradient(to left, black calc(100% - 48px), transparent);
+}
+
+.al-soundpick__row[data-more~='start'][data-more~='end'] {
+  mask-image: linear-gradient(to right, transparent, black 48px, black calc(100% - 48px), transparent);
+}
+
+/*
+  The Mic place while a way of Record is at work. The lamp has a ring of its own ink, so that on the accent of the
+  place in view it reads as a lamp and not as a speck.
+*/
+.lm-place[data-at-work]::after {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--lm-accent) 35%, transparent);
+}
+
+.lm-place[data-at-work][aria-pressed='true']::after {
+  box-shadow: 0 0 0 2px color-mix(in srgb, currentcolor 35%, transparent);
+}
+
+/*
+  A column of places too narrow or too low for the notes (the kit leaves them out) still says what is at work
+  under Mic, in its first word ("Holding", "Sing", "2 ways"), down to where a place is too low for two lines.
+*/
+@container lm-places (max-width: 90px) and (min-height: 132px) {
+  .lm-place[data-at-work] .lm-place__note {
+    display: block;
+    white-space: nowrap;
+  }
+
+  /* A lighter face there: "Holding" stands clear of the level at the place's end. */
+  .lm-place[data-at-work] .al-places__note {
+    font-weight: 500;
+  }
+
+  .lm-place[data-at-work] .al-places__rest {
+    display: none;
+  }
+}
+
+@container lm-places (min-width: 90.02px) and (min-height: 132px) and (max-height: 150px) {
+  .lm-place[data-at-work] .lm-place__note {
+    display: block;
+  }
+}
+
+/* Across a phone's first row the word stands after Mic, in the room the lamp had. */
+.lm-places[data-across] > .lm-place[data-at-work] {
+  padding-inline-end: 6px;
+}
+
+.lm-places[data-across] > .lm-place[data-at-work]::after {
+  content: none;
+}
+
+.lm-places[data-across] > .lm-place[data-at-work] > .lm-place__words {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.lm-places[data-across] > .lm-place[data-at-work] .lm-place__note {
+  display: block;
+  overflow: visible;
+}
+
+.lm-places[data-across] > .lm-place[data-at-work] .al-places__rest {
+  display: none;
+}
+
+/* Perform has no places: its head says that a moment is held, after where the performance stands. */
+.al-deck__held {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  margin-inline-start: 10px;
+  color: var(--lm-accent);
+  white-space: nowrap;
+}
+
+.al-deck__held > i {
+  flex: none;
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: currentcolor;
+}
+
+/* A phone upright: under it, in the two cells the line has there, which then keeps to two lines of its own. */
+@container deck (max-width: 479px) {
+  .al-deck__line:has(> .al-deck__held) {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+  }
+
+  .al-deck__line > .al-deck__held {
+    margin-inline-start: 0;
+    line-height: 12px;
+  }
+
+  .al-deck__line:has(> .al-deck__held) > span:first-child {
+    -webkit-line-clamp: 2;
+  }
+}
+
+/* --- The browser's head, lower and one look (round three, a) --- */
+
+/*
+  The four lists of the browser have one head: the search with Play on click,
+  then rows that say what the list holds and where a pick goes (From, Pack,
+  Onto), then Show only with its chips and the kinds, all of the kit's parts.
+  The list is what the head leaves of the pane, so in every pane but a very
+  tall one the head is folded (`al-browser--folds`): the kinds are one line
+  that scrolls sideways with a picker of every kind at its end, and under
+  Factory the ways to make a new sound wait behind a press on their frame.
+*/
+
+/* A row of the head has its name before it, as wide as the longest of them (Onto), so the controls of two rows start on one line. */
+.al-head .lm-block-row__name {
+  min-inline-size: 30px;
+}
+
+.al-head .lm-block-row > .lm-choice {
+  min-inline-size: 0;
+}
+
+/* How many a chip holds stands a little off its name. */
+.al-head__count {
+  margin-inline-start: 4px;
+}
+
+/* Onto: each channel's option wears its colour as a band at its head, as its strip does in the Mix. */
+.al-head__onto > .lm-choice__option[data-testid] {
+  background-image: linear-gradient(var(--al-ch), var(--al-ch));
+  background-position: top;
+  background-size: 100% 2px;
+  background-repeat: no-repeat;
+}
+
+/* Strokes is many sounds: the colours a stroke is painted in, side by side. */
+.al-head__onto > .lm-choice__option[data-testid$='-target-sound'] {
+  background-image: linear-gradient(to right, var(--lm-brush-1) 0 25%, var(--lm-brush-2) 0 50%, var(--lm-brush-5) 0 75%, var(--lm-brush-4) 0);
+}
+
+/* The sound a chain or an effect goes onto, under Onto: a dot in its colour on the field, then its name. */
+.al-head .al-head__sound {
+  padding-inline-start: 36px;
+}
+
+.al-head__sound > i {
+  display: inline-block;
+  box-sizing: border-box;
+  inline-size: 8px;
+  block-size: 8px;
+  margin-inline-end: 5px;
+  border: 1px solid var(--lm-hairline);
+  border-radius: 50%;
+}
+
+/* The kinds, with the picker of every kind at the end of their line: in a tall pane every chip is in sight and there is no picker. */
+.al-head__kindline {
+  display: flex;
+  gap: 3px;
+  min-inline-size: 0;
+}
+
+.al-head__kindline > .al-head__kinds {
+  flex: 1 1 0;
+}
+
+.al-head .al-head__kinds-all {
+  display: none;
+}
+
+/* The chord and the kinds of Make a new sound are one part of its head's row; the cell that folds them away shows only where the head is folded. */
+.al-head__on {
+  display: contents;
+}
+
+.al-head__unfold {
+  display: none;
+}
+
+/* Folded: the groups stand closer still, a name close over what it names. */
+.al-browser--folds .al-head {
+  gap: 4px;
+  padding-block: 3px 2px;
+}
+
+.al-browser--folds .al-head .lm-group {
+  gap: 2px;
+}
+
+.al-browser--folds .al-head :is(.lm-group__head, .lm-group > .lm-group__name) {
+  margin-block-end: -1px;
+}
+
+/* The kinds in one line: as wide as their words, on past the edge, where the last in sight fade out under the picker. */
+.al-browser--folds .al-head__kinds {
+  display: flex;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.al-browser--folds .al-head__kinds::-webkit-scrollbar {
+  display: none;
+}
+
+.al-browser--folds .al-head__kinds > .lm-named-chip {
+  flex: 0 0 auto;
+}
+
+.al-browser--folds .al-head__kindline[data-spills] > .al-head__kinds {
+  padding-inline-end: 14px;
+  mask-image: linear-gradient(to right, black calc(100% - 14px), transparent);
+}
+
+/* The picker is its arrow alone, a cell wide: what it lists is every kind, and the chip that is lit says which is picked. */
+.al-browser--folds .al-head__kindline[data-spills] > .al-head__kinds-all {
+  display: block;
+  flex: none;
+  inline-size: 20px;
+  padding: 0 19px 0 0;
+  background-position:
+    right 9px center,
+    right 5px center;
+}
+
+/* Make a new sound, folded: a low frame, and under Factory one row until it is pressed. */
+.al-browser--folds .al-head .lm-offer {
+  gap: 3px;
+  padding: 2px 4px;
+}
+
+.al-browser--folds .al-head .lm-offer[data-folds] .al-head__unfold {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  inline-size: 14px;
+  block-size: 16px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--lm-radius);
+  background: none;
+  color: var(--lm-muted);
+  cursor: pointer;
+}
+
+.al-head__unfold:focus-visible {
+  outline: 1px solid var(--lm-focus);
+  outline-offset: -1px;
+}
+
+.al-head__unfold[aria-expanded='true'] > svg {
+  transform: rotate(90deg);
+}
+
+/* The word before the chord gives its room to that cell. */
+.al-browser--folds .al-head .lm-offer[data-folds] .al-head__on > span {
+  display: none;
+}
+
+.al-browser--folds .al-head .lm-offer[data-folds='shut'] {
+  position: relative;
+}
+
+.al-browser--folds .al-head .lm-offer[data-folds='shut'] > :not(.lm-offer__head),
+.al-browser--folds .al-head .lm-offer[data-folds='shut'] .al-head__on {
+  display: none;
+}
+
+/* Shut, the whole frame is the press that opens it. */
+.al-browser--folds .al-head .lm-offer[data-folds='shut'] .al-head__unfold::after {
+  position: absolute;
+  inset: 0;
+  content: '';
+}
+
+.al-browser--folds .al-head .lm-offer[data-folds='shut']:hover {
+  border-color: var(--lm-text);
+}
+
+.al-browser--folds .al-head .lm-offer[data-folds='shut']:hover .al-head__unfold {
+  color: var(--lm-text);
+}
+
+/*
+  The three families that have a group of their own in the Samples list
+  (Bass, Drums, Glitch) have a colour each, as a kind has. The six brush hues
+  are the six kinds', so these three are found between the theme's two other
+  inks, its alarm and its accent, turned in hue until they stand as far from
+  the six and from each other as the six stand apart, on every theme.
+*/
+.workstation-shell {
+  --al-kind-bass: color-mix(in oklch longer hue, var(--lm-danger), var(--lm-accent));
+  --al-kind-drums: color-mix(in oklch, var(--lm-danger) 75%, var(--lm-accent));
+  --al-kind-glitch: color-mix(in oklch longer hue, var(--lm-danger) 75%, var(--al-kind-beat));
+}
+
+[data-testid^='sample-kind-'][data-testid$='-bass'] { --al-kind: var(--al-kind-bass); }
+[data-testid^='sample-kind-'][data-testid$='-drums'] { --al-kind: var(--al-kind-drums); }
+[data-testid^='sample-kind-'][data-testid$='-glitch'] { --al-kind: var(--al-kind-glitch); }
+
+/* The glyph of a sound of one of them wears that colour wherever a kind's colour shows: on its row, its card and its strip. */
+.workstation-shell .al-family--bass { color: var(--al-kind-bass); }
+.workstation-shell .al-family--drums { color: var(--al-kind-drums); }
+.workstation-shell .al-family--glitch { color: var(--al-kind-glitch); }
+
+/* A low pane (under 24 rows): the groups of the head stand without their names, which each control's title and the info view still say. */
+.al-browser--low .al-head :is(.lm-group__head, .lm-group > .lm-group__name) {
+  display: none;
+}
+
+/* --- The piece row keeps its names, and a selected stroke moves nothing (round three, b) --- */
+
+/*
+  How many rows the row over the field takes is set by how wide it is, and
+  never by what is in it: one from 1200 px, two under that, whether the piece,
+  the brush or a picked stroke is in hand. So the field stands where it stood
+  when a stroke is picked or let go, and while the faces are still loading,
+  when every word is a little wider than it will be.
+
+  One row holds the picked stroke's settings only from 1128 px (1188 with
+  Clear auto), so under 1200 the row is two rows tall always, and the piece
+  has the room for every name, the unit and the die. In one row nothing goes
+  onto a next: what is too wide for a moment is cut at the row's end, and the
+  stroke's name gives way first.
+*/
+.al-toolbar[data-in-hand] {
+  flex-wrap: var(--al-row-wrap, nowrap);
+  min-block-size: var(--al-row-tall, 20px);
+  overflow-x: clip;
+}
+
+/* Vary's cells go onto a next row among themselves only where the row itself may. */
+.al-toolbar[data-in-hand] > .al-wrapbar__group {
+  flex-shrink: var(--al-row-give, 0);
+  flex-wrap: var(--al-row-wrap, nowrap);
+}
+
+/* The picked stroke's cells are cells of the row, so the row can turn between two of them. */
+.al-toolbar[data-in-hand] > .al-toolbar__stroke {
+  display: contents;
+}
+
+.al-toolbar[data-in-hand] > .al-toolbar__stroke > * {
+  background-color: var(--lm-panel);
+  box-shadow:
+    inset 0 3px 0 var(--lm-light),
+    inset 0 -3px 0 var(--lm-shade-in);
+}
+
+/*
+  Where the second row starts (`ROW_TURN`): after Vibe, after the brush's
+  sizes, after the stroke's level. What stands before it fits the first row
+  with room to spare wherever it is there.
+*/
+.al-toolbar .al-toolbar__turn {
+  display: var(--al-row-turn, none);
+  flex: 0 0 100%;
+  block-size: 0;
+}
+
+/*
+  With the brush in hand nothing of it stands after the turn (Vary is under
+  Randomize), so the spare room is next. A pixel of its own puts it on the
+  second row, where it would end the turn's line at no width and give that
+  line a row's height, a third row.
+*/
+.al-toolbar .al-toolbar__turn + .al-toolbar__space {
+  min-inline-size: 1px;
+}
+
+@container toolroom (width < 1200px) {
+  .al-toolbar[data-in-hand] {
+    --al-row-wrap: wrap;
+    --al-row-tall: 40px;
+    --al-row-give: 1;
+    --al-row-turn: block;
+  }
+}
+
+/* The Pencil cell is 52 px more in every row, and an agent's proposals are given 280: with them the one row starts that much later. */
+@container toolroom (width < 1252px) {
+  .al-toolbar[data-in-hand]:has(> [data-testid='pencil-toggle']) {
+    --al-row-wrap: wrap;
+    --al-row-tall: 40px;
+    --al-row-give: 1;
+    --al-row-turn: block;
+  }
+}
+
+@container toolroom (width < 1480px) {
+  .al-toolbar[data-in-hand]:has(> [data-testid='proposals-bar']) {
+    --al-row-wrap: wrap;
+    --al-row-tall: 40px;
+    --al-row-give: 1;
+    --al-row-turn: block;
+  }
+}
+
+@container toolroom (width < 1532px) {
+  .al-toolbar[data-in-hand]:has(> [data-testid='pencil-toggle']):has(> [data-testid='proposals-bar']) {
+    --al-row-wrap: wrap;
+    --al-row-tall: 40px;
+    --al-row-give: 1;
+    --al-row-turn: block;
+  }
+}
+
+/* Too narrow for what stands before the turn: the cells go onto the second row where the first is full, as they always did. */
+@container toolroom (width < 760px) {
+  .al-toolbar[data-in-hand] {
+    --al-row-turn: none;
+  }
+}
+
+@container toolroom (width < 812px) {
+  .al-toolbar[data-in-hand]:has(> [data-testid='pencil-toggle']) {
+    --al-row-turn: none;
+  }
+}
+
+/*
+  A field under 640 px wide (a window under 880 with the browser beside it;
+  690 and 930 with the Pencil cell) has no room for a picked stroke's settings
+  in two rows: there the row is three rows tall. Under 480 px it takes what
+  its cells need, as it always did.
+*/
+@container toolroom (width < 640px) {
+  .al-toolbar[data-in-hand] {
+    --al-row-tall: 60px;
+  }
+}
+
+@container toolroom (width < 690px) {
+  .al-toolbar[data-in-hand]:has(> [data-testid='pencil-toggle']) {
+    --al-row-tall: 60px;
+  }
+}
+
+/* With the Pencil cell in its one row the piece gives up the unit and the die, and stands closer, 52 px sooner. */
+@container toolroom (width >= 1252px) and (width < 1334px) {
+  .al-toolbar[data-in-hand]:has(> [data-testid='pencil-toggle']) .al-piece__per,
+  .al-toolbar[data-in-hand]:has(> [data-testid='pencil-toggle']) .al-piece__seed .lm-plain-action > svg {
+    display: none;
+  }
+}
+
+@container toolroom (width >= 1252px) and (width < 1262px) {
+  .al-toolbar[data-in-hand]:has(> [data-testid='pencil-toggle']) > .lm-bar-group {
+    gap: 3px;
+    padding-inline: 4px;
+  }
+
+  .al-toolbar[data-in-hand]:has(> [data-testid='pencil-toggle']) > .lm-bar-group .lm-choice__option {
+    padding-inline: 4px;
+  }
+}
+
+/* --- Small mends after the join (round three) --- */
+
+/*
+  Under a finger the Mic strip's switch takes a press anywhere on its row and
+  on the name over it, 40 px by the strip's width. The name is pressed for
+  nothing else there, and reads as the switch's own. Nothing of the strip
+  moves: the switch is drawn as it was, and stands level with the notes of
+  the strips beside it.
+*/
+@media (pointer: coarse) {
+  .al-mix .al-strip > .al-strip__note:has(> .lm-tick) {
+    position: relative;
+  }
+
+  /* Down to the line under its row, which is the row's own edge. */
+  .al-mix .al-strip > .al-strip__note > .lm-tick::after {
+    position: absolute;
+    inset: -20px 0 -1px;
+    content: '';
+  }
+}
+
+/*
+  Record under a finger (`lm-finger`), where Sing has faders in its rows
+  (Pull, Tight, Loud): a row of one is a finger tall as the rows of choices
+  are, and the fader's track, 8 px of it, takes a press anywhere in that
+  height: 17 px over and under the 6 px within its edges.
+*/
+.al-recway__body.lm-finger .lm-block-row:has(> .lm-fader--horizontal) {
+  min-block-size: 40px;
+}
+
+.al-recway__body.lm-finger .lm-block-row > .lm-fader--horizontal .lm-fader__track::after {
+  position: absolute;
+  inset: -17px 0;
+  content: '';
+}
+
+/*
+  In a bar too low for the rows' names (Record under 230 px) the rows run on
+  in one line, where a fader had what the line had left: 2 px of it on a
+  phone, between two lists. Under a finger a row with a fader stays a line of
+  its own there, with its name, which a line alone does not say.
+*/
+@container record (max-height: 229px) {
+  .al-recway__body.lm-finger .al-way__rows > .lm-block-row:has(> .lm-fader--horizontal) {
+    display: flex;
+    flex: 1 1 100%;
+  }
+
+  .al-recway__body.lm-finger .al-way .lm-block-row:has(> .lm-fader--horizontal) > .lm-block-row__name {
+    display: block;
+  }
+}
+
+/*
+  Focus mode's perform bar says that a moment is held as the deck's head does
+  (`al-deck__held`), after where the performance stands, in the line over the
+  bar. The line gives way to it, and it alone of the line is under the
+  pointer, so its tooltip and the info view say what it is.
+*/
+.al-hand__say:has(> .al-deck__held) {
+  display: flex;
+}
+
+.al-hand__say > span:first-child {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.al-hand__say > .al-deck__held {
+  pointer-events: auto;
+}
+
+/*
+  Freeze in a bar on a phone too low for its pad over Latch and Keep (six
+  rows, the lowest a bar goes): the pad is the way's own action, so it is
+  whole in view with its button a finger tall, and Latch and Keep scroll
+  under it with the rest in place of lying over its foot. In the other ways
+  the action's row, which stays at the head, closes up by 5 px there: under
+  it 40 px are left of the 91, a whole row of what is set where 35 were.
+*/
+@container record (max-height: 149px) {
+  .al-recway__body.lm-finger .al-way > .al-way__acts {
+    padding-block: 5px 6px;
+  }
+
+  .al-recway__body.lm-finger .al-way > .al-way__pad {
+    min-block-size: 42px;
+  }
+
+  .al-recway__body.lm-finger .al-way:has(> .al-way__pad) > .al-way__acts {
+    position: static;
+    padding-block: 8px;
+  }
 }
