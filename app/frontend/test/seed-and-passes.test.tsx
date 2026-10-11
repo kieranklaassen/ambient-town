@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// The controls of the seed and the counted passes: the Seed field and Reseed in
+// The controls of the seed and the counted passes: the Seed field and New seed in
 // the header, the pass count in the transport, Sounds in the paint toolbar,
 // and a stroke drawn faint on a pass it sits out. The passes of an export
 // are in the export panel (export.test.tsx).
@@ -57,7 +57,7 @@ describe('SeedControl', () => {
     expect(field('seed-field').value).toBe('7')
   })
 
-  it('asks for another seed on Reseed, and shows the one the piece then has', () => {
+  it('asks for another seed on New seed, and shows the one the piece then has', () => {
     const { onSeedChange, onNewSeed, show } = seedControl(7)
     fireEvent.change(field('seed-field'), { target: { value: '' } })
     fireEvent.click(screen.getByTestId('seed-new'))

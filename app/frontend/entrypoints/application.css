@@ -9127,3 +9127,193 @@ html.al-number-dragging * {
     display: -webkit-box;
   }
 }
+
+/* ---- The piece row, redrawn ---- */
+
+/*
+  The piece's settings in the row over the field: named groups of the kit
+  (`BarGroup`), each a rule, its name and its controls as boxes a cell of the
+  bar tall. The row tells them how wide it is, and they give room up in turn
+  before a cell goes onto the next row.
+*/
+.al-toolroom {
+  container: toolroom / inline-size;
+}
+
+/* Piece closes the tools: the first group needs no rule of its own after it. */
+.al-toolbar > .al-cell + .lm-bar-group {
+  border-inline-start-width: 0;
+}
+
+/* The row's gaps cover what is outside a box: the ring of the box the keyboard is on goes on its edge. */
+.al-toolbar .lm-bar-group :focus-visible {
+  outline-offset: -1px;
+}
+
+.al-piece__vibe {
+  inline-size: 72px;
+}
+
+/* As wide as its longest choice, so the row stands still while another is picked. */
+.al-piece__repeats > .lm-dropdown {
+  inline-size: 88px;
+}
+
+/*
+  The countdown stands after its group, in what room the row has left, and
+  closes the group in the group's place. Its cells are laid from the right,
+  the time first: where the room is short the words go onto a line of their
+  own, out of sight, and shorter still the time follows them.
+*/
+.al-toolbar > .al-piece__meets {
+  flex-direction: row-reverse;
+  justify-content: flex-end;
+}
+
+.al-piece__meets > * {
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.al-piece__meets > .al-piece__meets-time {
+  order: 1;
+  padding-inline-end: 6px;
+}
+
+.al-piece__meets > .al-piece__meets-words {
+  order: 2;
+  padding-inline-end: 4px;
+}
+
+.al-piece__meets .lm-figure {
+  block-size: 16px;
+}
+
+.al-toolbar > .al-piece__repeats:has(+ .al-piece__meets) {
+  padding-inline-end: 5px;
+}
+
+/*
+  One row (`data-in-hand`), from wide to narrow: first what only helps goes
+  (the unit after Age, the die), then the boxes stand closer, then the two
+  groups whose own button names them lose their name (Double beside the
+  length, New seed beside the seed), and last every name. Narrower than that
+  the cells go onto the next row, as they always did. While the countdown is
+  there the first two come sooner, by the room it asks for: it is worth more
+  than they are, and less than a name.
+*/
+@container toolroom (width < 1262px) {
+  .al-toolbar[data-in-hand] .al-piece__per,
+  .al-toolbar[data-in-hand] .al-piece__seed .lm-plain-action > svg {
+    display: none;
+  }
+}
+
+@container toolroom (width < 1344px) {
+  .al-toolbar[data-in-hand]:has(> .al-piece__meets) .al-piece__per,
+  .al-toolbar[data-in-hand]:has(> .al-piece__meets) .al-piece__seed .lm-plain-action > svg {
+    display: none;
+  }
+}
+
+@container toolroom (width < 1190px) {
+  .al-toolbar[data-in-hand] > .lm-bar-group {
+    gap: 3px;
+    padding-inline: 4px;
+  }
+
+  .al-toolbar[data-in-hand] > .lm-bar-group .lm-choice__option {
+    padding-inline: 4px;
+  }
+}
+
+@container toolroom (width < 1272px) {
+  .al-toolbar[data-in-hand]:has(> .al-piece__meets) > .lm-bar-group {
+    gap: 3px;
+    padding-inline: 4px;
+  }
+
+  .al-toolbar[data-in-hand]:has(> .al-piece__meets) > .lm-bar-group .lm-choice__option {
+    padding-inline: 4px;
+  }
+
+  .al-toolbar[data-in-hand] > .al-piece__repeats:has(+ .al-piece__meets) {
+    padding-inline-end: 3px;
+  }
+
+  .al-toolbar[data-in-hand] > .al-piece__meets > .al-piece__meets-time {
+    padding-inline-end: 4px;
+  }
+}
+
+@container toolroom (width < 1132px) {
+  .al-toolbar[data-in-hand] > :is(.al-piece__length, .al-piece__seed) > .lm-bar-group__name {
+    display: none;
+  }
+
+  .al-toolbar[data-in-hand] > .lm-bar-group .lm-figure {
+    padding-inline: 3px;
+  }
+}
+
+@container toolroom (width < 1030px) {
+  .al-toolbar[data-in-hand] > .lm-bar-group > .lm-bar-group__name {
+    display: none;
+  }
+}
+
+/*
+  Folded out under the tools on a small screen the groups have rows of their
+  own: every name stays, and the boxes stand close. On a phone held upright
+  the words that only help go.
+*/
+.al-toolbar:not([data-in-hand]) > .lm-bar-group {
+  gap: 3px;
+  padding-inline: 4px;
+}
+
+.al-toolbar:not([data-in-hand]) > .lm-bar-group .lm-choice__option {
+  padding-inline: 4px;
+}
+
+@container toolroom (width < 480px) {
+  .al-toolbar:not([data-in-hand]) .al-piece__per {
+    display: none;
+  }
+}
+
+/* The narrowest phone: Length, Vibe and Depth still share the first of those rows. */
+@container toolroom (width < 360px) {
+  .al-toolbar:not([data-in-hand]) > .al-piece__length > .lm-bar-group__name {
+    display: none;
+  }
+
+  .al-toolbar:not([data-in-hand]) .al-piece__vibe {
+    inline-size: 64px;
+  }
+}
+
+/* The list Repeats opens: its head, the choices, and a line at its foot. */
+.al-repeats > .lm-block-head {
+  padding-inline: 10px;
+}
+
+.al-repeats__says {
+  flex: 1 1 0;
+  overflow: hidden;
+  text-align: end;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.al-repeats__list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+}
+
+.al-repeats__foot {
+  flex: none;
+  padding: 6px 10px;
+  border-block-start: 1px solid var(--lm-border);
+}

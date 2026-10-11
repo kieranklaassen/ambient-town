@@ -40,7 +40,7 @@ export interface PaletteActions {
   /** The piece's tempo, in beats a minute, and what sets it: the tempo has no control on the page, so Find is where a person sets it. */
   bpm: number
   onTempo: (bpm: number) => void
-  /** The loop is on: played through once there is nothing to come round to, and Realign is locked. */
+  /** The loop is on: played through once there is nothing to come round to, and Repeats is locked. */
   loopEnabled: boolean
   /** A stroke is selected: muting, reversing, copying and cutting are about it. */
   strokeSelected: boolean
@@ -228,24 +228,24 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
       })),
       ...AGE_ROWS.map((rows) => ({
         id: `age.${rows}`,
-        title: rows === 0 ? 'Age: keep the strokes' : `Age: ${rows} ${rows === 1 ? 'row' : 'rows'} a pass`,
+        title: rows === 0 ? 'Age: never' : `Age: ${rows} ${rows === 1 ? 'row' : 'rows'} a pass`,
         group: 'Piece',
-        words: 'off sink fade',
+        words: 'off keep sink fade',
         run: () => now().onAge(rows),
       })),
       ...REALIGN_CHOICES.map((choice) => ({
         id: `realign.${choice}`,
-        title: `Realign: ${REALIGN_LABELS[choice].toLowerCase()}`,
+        title: `Repeats: ${REALIGN_LABELS[choice].toLowerCase()}`,
         group: 'Piece',
-        words: 'come round meet phase',
+        words: 'realign come round meet phase',
         disabled: !loopEnabled,
         run: () => now().onRealign(choice),
       })),
       {
         id: 'seed.another',
-        title: 'Reseed',
+        title: 'New seed',
         group: 'Piece',
-        words: 'seed another take',
+        words: 'reseed another take',
         run: () => now().onReseed(),
       },
       ...Array.from({ length: MAX_STROKE_ROWS }, (_, index) => index + 1).map((rows) => ({
