@@ -644,6 +644,40 @@ describe('the boxes over the page', () => {
     expect(onSelect).toHaveBeenCalledTimes(1)
   })
 
+  it('boxes and picks only what it is told to: a knob for the voice, with the buttons working as they do', () => {
+    const onLoop = vi.fn()
+    const onSelect = vi.fn()
+    render(
+      <>
+        <Page onLoop={onLoop} />
+        <MapOverlay
+          kind="voice"
+          only={(target) => target.kind !== 'action' && !(target.kind === 'strip' && target.control === 'mute')}
+          table={[]}
+          selectedKey={null}
+          waiting={false}
+          live={null}
+          onSelect={onSelect}
+        />
+      </>,
+    )
+    expect(screen.getByTestId('map-overlay').getAttribute('data-map-kind')).toBe('voice')
+    // A button is no knob: its press is its own.
+    fireEvent.click(screen.getByTestId('transport-loop'))
+    expect(onLoop).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByTestId('mixer-strip-7-mute'))
+    expect(onSelect).not.toHaveBeenCalled()
+    // A fader is picked, and is not worked by the press that picks it.
+    fireEvent.click(screen.getByTestId('mixer-strip-7-fader'))
+    expect(onSelect).toHaveBeenCalledTimes(1)
+    expect(onSelect.mock.calls[0][0]).toMatchObject({ target: { kind: 'strip', track: 'brush-7', control: 'level' }, label: 'Rain level' })
+  })
+
+  it('writes Vowel or Loudness in the box of a knob the voice moves', () => {
+    expect(shortSourceLabel({ kind: 'osc', address: '/voice/vowel', arg: 0 })).toBe('Vowel')
+    expect(shortSourceLabel({ kind: 'osc', address: '/voice/loudness', arg: 0 })).toBe('Loudness')
+  })
+
   it('leaves a finger to the browser, so its tap still ends in the click that picks and its drag still scrolls', () => {
     const onLoop = vi.fn()
     const onSelect = vi.fn()

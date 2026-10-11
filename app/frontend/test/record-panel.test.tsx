@@ -41,16 +41,23 @@ const panel = (sing: SingTools, enabled = true, narrow = false) =>
 const text = (testId: string) => resolveInfo(screen.getByTestId(testId))?.text ?? ''
 
 describe('the Record panel', () => {
-  it('says what every control does, in each of its states', () => {
+  it('says what every control does, in each of its states and on each of its sides', () => {
+    const filter = { kind: 'device', device: 'filter-1', param: 'frequency' } as const
+    const moved = { source: 'vowel', target: filter, key: 'device:filter-1:frequency', range: { from: 0.4, to: 0.8 }, label: 'Filter Frequency' } as const
     for (const record of [
       tools(),
       tools({ on: true }),
-      tools({ on: true, mode: 'hits', snap: false }),
+      tools({ on: true, mode: 'hits', hitGrid: 0 }),
       tools({ voice: true, keeping: true }),
+      tools({ pitch: 'free', grid: 2, notes: false, feel: 'steady' }),
+      tools({ on: true, moves: [moved], picking: 'loudness', learning: 'to', vowelFrom: { f1: 400, f2: 900 } }),
       tools({ note: 'Sing listens to the live input. No microphone was found.' }),
     ]) {
       const { container, unmount } = panel(record)
-      expect(undescribedControls(container)).toEqual([])
+      for (const side of ['notes', 'feel', 'moves'] as const) {
+        fireEvent.click(screen.getByTestId(`sing-side-${side}`))
+        expect(undescribedControls(container), side).toEqual([])
+      }
       unmount()
     }
     const { container } = panel(tools(), false)
@@ -58,17 +65,21 @@ describe('the Record panel', () => {
     expect(text('sing-on')).toContain('audio engine')
   })
 
-  it('switches Sing, the mode, the snap and the voice, and keeps', () => {
+  it('switches Sing, the mode, what a note is pulled to and the voice, and keeps', () => {
     const record = tools()
     panel(record)
     fireEvent.click(screen.getByTestId('sing-on'))
     expect(record.onChange).toHaveBeenCalledWith(true)
     fireEvent.click(screen.getByTestId('sing-hits-mode'))
-    expect(record.onModeChange).toHaveBeenCalledWith('hits')
-    fireEvent.click(screen.getByTestId('sing-snap'))
-    expect(record.onSnapChange).toHaveBeenCalledWith(false)
+    expect(record.onSet).toHaveBeenLastCalledWith({ mode: 'hits' })
+    // Key is what the snap was: it is the one that is lit as the panel comes.
+    expect(screen.getByTestId('sing-snap').getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(screen.getByTestId('sing-pitch-keys'))
+    expect(record.onSet).toHaveBeenLastCalledWith({ pitch: 'keys' })
+    fireEvent.click(screen.getByTestId('sing-pitch-free'))
+    expect(record.onSet).toHaveBeenLastCalledWith({ pitch: 'free' })
     fireEvent.click(screen.getByTestId('sing-keep-voice'))
-    expect(record.onVoiceChange).toHaveBeenCalledWith(true)
+    expect(record.onSet).toHaveBeenLastCalledWith({ voice: true })
     fireEvent.click(screen.getByTestId('sing-keep'))
     expect(record.onKeep).toHaveBeenCalledTimes(1)
   })
@@ -79,14 +90,156 @@ describe('the Record panel', () => {
     expect(screen.getByTestId('sing-voice').getAttribute('aria-pressed')).toBe('true')
     expect(text('sing-snap')).toContain('D minor')
     voice.unmount()
-    const free = panel(tools({ snap: false }))
+    const keys = panel(tools({ pitch: 'keys' }))
     expect(screen.getByTestId('sing-plays').textContent).toBe('PlaysGlass Pad, any key')
+    keys.unmount()
+    const free = panel(tools({ pitch: 'free' }))
+    expect(screen.getByTestId('sing-plays').textContent).toBe('PlaysGlass Pad, where you sing')
     free.unmount()
-    panel(tools({ mode: 'hits' }))
+    const silent = panel(tools({ notes: false }))
+    expect(screen.getByTestId('sing-plays').textContent).toBe('PlaysNo notes: your voice moves its knobs')
+    silent.unmount()
+    const hits = panel(tools({ mode: 'hits' }))
     expect(screen.getByTestId('sing-plays').textContent).toContain('Slices of your voice, on the grid')
     expect(text('sing-snap')).toContain('grid')
+    // In Hits the snap is the finest grid, lit while that is the one.
+    expect(screen.getByTestId('sing-snap').getAttribute('aria-pressed')).toBe('true')
     // The voice is what Hits is made of: there is nothing more to keep of it.
     expect((screen.getByTestId('sing-keep-voice') as HTMLButtonElement).disabled).toBe(true)
+    hits.unmount()
+    const loose = tools({ mode: 'hits', hitGrid: 0 })
+    panel(loose)
+    expect(screen.getByTestId('sing-plays').textContent).toBe('PlaysSlices of your voice, where they fell')
+    fireEvent.click(screen.getByTestId('sing-hit-grid-2'))
+    expect(loose.onSet).toHaveBeenLastCalledWith({ hitGrid: 2 })
+  })
+
+  it('sets how far a note is pulled, the step it waits for, how it follows the voice and how much its loudness counts', () => {
+    const record = tools({ pull: 0.5, grid: 2, tight: 0.6, dynamics: 0.25 })
+    panel(record)
+    fireEvent.click(screen.getByTestId('sing-side-feel'))
+    // The settings of the Notes side give their room to these.
+    expect(screen.queryByTestId('sing-voice')).toBeNull()
+    const slider = (testId: string) => {
+      const fader = screen.getByTestId(testId)
+      return fader.getAttribute('role') === 'slider' ? fader : fader.querySelector<HTMLElement>('[role="slider"]')!
+    }
+    expect(slider('sing-pull').getAttribute('aria-valuetext') ?? slider('sing-pull').getAttribute('aria-valuenow')).toMatch(/50|0\.5/)
+    expect(text('sing-pull')).toContain('D minor')
+    for (const [testId, key] of [
+      ['sing-pull', 'pull'],
+      ['sing-tight', 'tight'],
+      ['sing-dynamics', 'dynamics'],
+    ] as const) {
+      fireEvent.keyDown(slider(testId), { key: 'ArrowUp' })
+      const last = (record.onSet as ReturnType<typeof vi.fn>).mock.calls.at(-1)![0] as Record<string, number>
+      expect(Object.keys(last), testId).toEqual([key])
+      expect(last[key], testId).toBeGreaterThan(record[key])
+    }
+    fireEvent.click(screen.getByTestId('sing-grid-4'))
+    expect(record.onSet).toHaveBeenLastCalledWith({ grid: 4 })
+    expect(screen.getByTestId('sing-grid-2').getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(screen.getByTestId('sing-feel-steady'))
+    expect(record.onSet).toHaveBeenLastCalledWith({ feel: 'steady' })
+    expect(text('sing-dynamics')).toContain('24 dB')
+  })
+
+  it('locks what has nothing to work on: Pull with free notes, Tight with no grid', () => {
+    const free = panel(tools({ pitch: 'free', grid: 0 }))
+    fireEvent.click(screen.getByTestId('sing-side-feel'))
+    expect(text('sing-pull')).toContain('Locked')
+    expect(text('sing-tight')).toContain('Locked')
+    free.unmount()
+    // In Hits only Tight is left on this side, for the hits' own grid.
+    panel(tools({ mode: 'hits' }))
+    fireEvent.click(screen.getByTestId('sing-side-feel'))
+    expect(screen.queryByTestId('sing-pull')).toBeNull()
+    expect(screen.queryByTestId('sing-feel-even')).toBeNull()
+    expect(text('sing-tight')).not.toContain('Locked')
+  })
+
+  it('gives the vowel and the loudness a knob each, with a range, and takes it off', () => {
+    const filter = { kind: 'device', device: 'filter-1', param: 'frequency' } as const
+    const moved = { source: 'vowel', target: filter, key: 'device:filter-1:frequency', range: { from: 0.4, to: 0.8 }, label: 'Filter Frequency' } as const
+    const empty = tools()
+    const first = panel(empty)
+    fireEvent.click(screen.getByTestId('sing-side-moves'))
+    expect(screen.getByTestId('sing-move-vowel').textContent).toBe('Pick a knob')
+    fireEvent.click(screen.getByTestId('sing-move-vowel'))
+    expect(empty.onPick).toHaveBeenLastCalledWith('vowel')
+    fireEvent.click(screen.getByTestId('sing-move-loudness'))
+    expect(empty.onPick).toHaveBeenLastCalledWith('loudness')
+    fireEvent.click(screen.getByTestId('sing-filter'))
+    expect(empty.onFilter).toHaveBeenCalledTimes(1)
+    expect(screen.queryByTestId('sing-move-vowel-clear')).toBeNull()
+    first.unmount()
+
+    const record = tools({ moves: [moved], picking: 'loudness' })
+    panel(record)
+    fireEvent.click(screen.getByTestId('sing-side-moves'))
+    // The vowel has its knob, by name, with the range it is moved over; the filter is not offered twice.
+    expect(screen.getByTestId('sing-move-vowel').textContent).toBe('Filter Frequency')
+    expect(screen.queryByTestId('sing-filter')).toBeNull()
+    expect((screen.getByTestId('sing-move-vowel-from') as HTMLSelectElement).value).toBe('0.4')
+    expect((screen.getByTestId('sing-move-vowel-to') as HTMLSelectElement).value).toBe('0.8')
+    fireEvent.change(screen.getByTestId('sing-move-vowel-to'), { target: { value: '1' } })
+    expect(record.onRange).toHaveBeenLastCalledWith(moved, { from: 0.4, to: 1 })
+    fireEvent.click(screen.getByTestId('sing-move-vowel-clear'))
+    expect(record.onUnmove).toHaveBeenLastCalledWith('vowel')
+    // The loudness is being given one: its button waits, and a press leaves the picking.
+    expect(screen.getByTestId('sing-move-loudness').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('sing-move-loudness').textContent).toBe('Click a knob')
+    fireEvent.click(screen.getByTestId('sing-move-loudness'))
+    expect(record.onPick).toHaveBeenLastCalledWith(null)
+  })
+
+  it('picks the two vowels, learns them from the voice, and plays notes or not', () => {
+    const record = tools()
+    const first = panel(record)
+    fireEvent.click(screen.getByTestId('sing-side-moves'))
+    expect((screen.getByTestId('sing-vowel-from') as HTMLSelectElement).value).toBe('oh')
+    fireEvent.change(screen.getByTestId('sing-vowel-to'), { target: { value: 'ee' } })
+    expect(record.onSet).toHaveBeenLastCalledWith({ vowelTo: 'ee' })
+    fireEvent.click(screen.getByTestId('sing-learn'))
+    expect(record.onLearn).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByTestId('sing-notes-play'))
+    expect(record.onSet).toHaveBeenLastCalledWith({ notes: false })
+    first.unmount()
+
+    // While it learns, the two lists wait and the button stops it; a learned vowel is called Yours.
+    const learning = tools({ on: true, learning: 'to', vowelFrom: { f1: 400, f2: 900 } })
+    panel(learning)
+    fireEvent.click(screen.getByTestId('sing-side-moves'))
+    const from = screen.getByTestId('sing-vowel-from') as HTMLSelectElement
+    expect(from.disabled).toBe(true)
+    expect(from.selectedOptions[0]!.textContent).toBe('Yours')
+    expect(text('sing-vowel-from')).toContain('400')
+    expect(text('sing-learn')).toContain('Waiting for the second')
+    fireEvent.click(screen.getByTestId('sing-learn'))
+    expect(learning.onLearnCancel).toHaveBeenCalledTimes(1)
+    expect(learning.onLearn).not.toHaveBeenCalled()
+  })
+
+  it('shows how loud the voice is and where its vowel stands, drawn from what the listener holds', async () => {
+    const listener = new SingListener({ sampleRate: RATE, snap: Math.round, onNoteOn: () => {}, onNoteOff: () => {} })
+    listener.expression.loudness = 0.5
+    listener.expression.vowel = 0.25
+    const view = { read: () => ({ listener, nowFrame: 0, sampleRate: RATE }) }
+    const frames: FrameRequestCallback[] = []
+    vi.stubGlobal('requestAnimationFrame', (draw: FrameRequestCallback) => frames.push(draw))
+    vi.stubGlobal('cancelAnimationFrame', () => {})
+    try {
+      panel(tools({ on: true, view }))
+      fireEvent.click(screen.getByTestId('sing-side-moves'))
+      expect(screen.getByTestId('sing-vowel-meter').dataset.value).toBe('0.25')
+      expect(screen.getByTestId('sing-loudness-meter').dataset.value).toBe('0.50')
+      listener.expression.vowel = 0.9
+      for (const draw of frames.splice(0)) draw(0)
+      expect(screen.getByTestId('sing-vowel-meter').dataset.value).toBe('0.90')
+      expect(screen.getByTestId('sing-vowel-meter').style.getPropertyValue('--al-gauge')).toBe('0.9')
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('shows why Sing did not switch on where the drawing is, until it is shut', () => {

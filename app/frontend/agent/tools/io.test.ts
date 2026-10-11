@@ -1466,10 +1466,13 @@ describe('set_sing and keep_sung', () => {
       ...host.page.sing,
       heard: {
         notes: [
-          { pitch: 60, name: 'C4', agoSec: 3.214, durationSec: 0.5 },
-          { pitch: 64, name: 'E4', agoSec: 0.4, durationSec: null },
+          { pitch: 60, name: 'C4', agoSec: 3.214, durationSec: 0.5, loud: 1 },
+          { pitch: 64.2, name: 'E4 +20', agoSec: 0.4, durationSec: null, loud: 0.4567 },
         ],
         hits: [{ band: 'low', agoSec: 1.234 }],
+        loudness: 0.6123,
+        vowel: 0.251,
+        formants: { f1: 512.4, f2: 901.7 },
       },
     }
     const result = await call(host, 'set_sing')
@@ -1481,13 +1484,70 @@ describe('set_sing and keep_sung', () => {
     expect((await call(host, 'set_sing')).listensTo).toBe('live input')
     expect(result.heard).toEqual({
       notes: [
-        { note: 60, name: 'C4', agoSec: 3.21, durationSec: 0.5 },
-        { note: 64, name: 'E4', agoSec: 0.4, sounding: true },
+        { note: 60, name: 'C4', agoSec: 3.21, durationSec: 0.5, loud: 1 },
+        { note: 64.2, name: 'E4 +20', agoSec: 0.4, sounding: true, loud: 0.46 },
       ],
       hits: [{ sound: 'low', agoSec: 1.23 }],
+      loudness: 0.61,
+      vowel: 0.25,
+      formants: { f1Hz: 512, f2Hz: 902 },
     })
     expect(result.plays).toContain('instrument')
+    // How it stands as it comes: pulled all the way into the piece's key, no grid, the loudness half in.
+    expect(result).toMatchObject({
+      pitch: 'key',
+      pull: 1,
+      grid: 0,
+      hitGrid: 4,
+      tight: 1,
+      feel: 'even',
+      dynamics: 0.5,
+      playNotes: true,
+      vowelFrom: 'oh',
+      vowelTo: 'ah',
+      moves: [],
+    })
+    expect(result.learning).toBeUndefined()
+    expect(result.picking).toBeUndefined()
     expect(host.log).toEqual([])
+  })
+
+  it('sets how much is quantized: what a note is pulled to and how far, and the step it waits for', async () => {
+    const host = createTestHost()
+    const result = await call(host, 'set_sing', { pitch: 'keys', pull: 0.5, grid: 2, tight: 0.75 })
+    expect(result).toMatchObject({ pitch: 'keys', pull: 0.5, grid: 2, tight: 0.75, snap: false })
+    expect(result.plays).toBe('the instrument under the keys, each note taken 50% of the way to the nearest key')
+    expect((await call(host, 'set_sing', { pitch: 'key' })).plays).toBe(
+      "the instrument under the keys, each note taken 50% of the way to the piece's key",
+    )
+    expect((await call(host, 'set_sing', { pitch: 'free' })).plays).toBe('the instrument under the keys, each note where it was sung')
+    // The one switch still works, and the piece's key is what it switches to.
+    expect(await call(host, 'set_sing', { snap: true })).toMatchObject({ pitch: 'key', snap: true })
+    expect(await call(host, 'set_sing', { snap: false })).toMatchObject({ pitch: 'keys', snap: false })
+    // In Hits the grid is the hits' own, and Tight says how far they go to it.
+    const hits = await call(host, 'set_sing', { mode: 'hits', hitGrid: 2, tight: 0.5 })
+    expect(hits.plays).toBe('slices of the voice, each moved 50% of the way to the nearest step of 0.25 s')
+  })
+
+  it('sets the feel, the dynamics, whether notes play and the two vowels', async () => {
+    const host = createTestHost()
+    const result = await call(host, 'set_sing', { feel: 'steady', dynamics: 1, playNotes: false, vowelFrom: 'oo', vowelTo: 'ee' })
+    expect(result).toMatchObject({ feel: 'steady', dynamics: 1, playNotes: false, vowelFrom: 'oo', vowelTo: 'ee' })
+    expect(result.plays).toBe('no notes: the voice only moves its knobs')
+    expect(await refusal(host, 'set_sing', { feel: 'wild' })).toContain('feel')
+    expect(await refusal(host, 'set_sing', { pull: 2 })).toContain('pull')
+    expect(await refusal(host, 'set_sing', { grid: 3 })).toContain('grid')
+    expect(await refusal(host, 'set_sing', { vowelFrom: 'uh' })).toContain('vowelFrom')
+  })
+
+  it('learns the two vowels only while Sing listens for a voice, and stops when told', async () => {
+    const host = createTestHost({ engine })
+    expect(await refusal(host, 'set_sing', { learn: true })).toContain('Learn did not begin')
+    expect(await call(host, 'set_sing', { on: true, learn: true })).toMatchObject({ on: true, learning: 'waiting for the first vowel' })
+    expect((await call(host, 'set_sing', { learn: false })).learning).toBeUndefined()
+    // A vowel that was learned is said as its two resonances.
+    host.page.sing = { ...host.page.sing, vowelFrom: { f1: 402.3, f2: 911.8 } }
+    expect((await call(host, 'set_sing')).vowelFrom).toEqual({ learned: true, f1Hz: 402, f2Hz: 912 })
   })
 
   it('sets the mode, the snap and whether the voice is kept, with audio off too', async () => {
@@ -1517,6 +1577,87 @@ describe('set_sing and keep_sung', () => {
 
   it('refuses a mode it does not have', async () => {
     expect(await refusal(createTestHost(), 'set_sing', { mode: 'drums' })).toContain('mode')
+  })
+})
+
+describe('map_voice and unmap_voice', () => {
+  const LEVEL = 'strip:synth:level'
+  const TONE = 'macro:perform.tone'
+
+  it('gives a fader to the vowel, from where it stands to the top unless a range is said', async () => {
+    const host = createTestHost()
+    expect((await call(host, 'map_voice', { source: 'vowel' })).moves).toEqual([])
+    const result = await call(host, 'map_voice', { source: 'vowel', control: TONE, from: 0.2, to: 0.9 })
+    expect(result.moves).toEqual([{ source: 'vowel', control: TONE, name: expect.any(String), from: 0.2, to: 0.9 }])
+    // Given again with no range it keeps the one it has; with one end said the other stays.
+    expect((await call(host, 'map_voice', { source: 'vowel', control: TONE })).moves[0]).toMatchObject({ from: 0.2, to: 0.9 })
+    expect((await call(host, 'map_voice', { source: 'vowel', control: TONE, to: 0.5 })).moves[0]).toMatchObject({ from: 0.2, to: 0.5 })
+    // The other way round turns the knob over.
+    expect((await call(host, 'map_voice', { source: 'vowel', control: TONE, from: 1, to: 0 })).moves[0]).toMatchObject({ from: 1, to: 0 })
+  })
+
+  it('gives each source its own knobs: a source may have several, a knob has one source', async () => {
+    const host = createTestHost()
+    await call(host, 'map_voice', { source: 'vowel', control: TONE, from: 0, to: 1 })
+    await call(host, 'map_voice', { source: 'loudness', control: LEVEL, from: 0.3, to: 0.6 })
+    const both = await call(host, 'map_voice', { source: 'loudness', control: 'macro:perform.space', from: 0, to: 1 })
+    expect(both.moves.map((move: Row) => [move.source, move.control])).toEqual([
+      ['vowel', TONE],
+      ['loudness', LEVEL],
+      ['loudness', 'macro:perform.space'],
+    ])
+    // The fader's range is a share of its travel, whatever its own ends are.
+    expect(both.moves[1]).toMatchObject({ from: 0.3, to: 0.6 })
+    // Given to the other source, a knob leaves the one it had.
+    const moved = await call(host, 'map_voice', { source: 'loudness', control: TONE, from: 0, to: 1 })
+    expect(moved.moves.filter((move: Row) => move.control === TONE).map((move: Row) => move.source)).toEqual(['loudness'])
+    // The keys' and the controllers' maps are their own: nothing of the voice is in them.
+    expect((await call(host, 'get_map')).midi).toEqual([])
+  })
+
+  it('refuses a button, a control there is none of, and a range with no knob', async () => {
+    const host = createTestHost()
+    expect(await refusal(host, 'map_voice', { source: 'vowel', control: 'action:perform.reset' })).toContain('button')
+    expect(await refusal(host, 'map_voice', { source: 'vowel', control: 'strip:nope:level' })).toContain('No control')
+    expect(await refusal(host, 'map_voice', { source: 'vowel', from: 0.2 })).toContain('control')
+    expect(await refusal(host, 'map_voice', { source: 'vowel', control: TONE, pick: true })).toContain('one of the three')
+    expect(await refusal(host, 'map_voice', { source: 'loudness', filter: true })).toContain('vowel')
+    expect(await refusal(host, 'map_voice', { control: TONE })).toContain('source')
+    expect((await call(host, 'set_sing')).moves).toEqual([])
+  })
+
+  it('starts Pick a knob for the person, and leaves it; a map mode and the picking put each other away', async () => {
+    const host = createTestHost()
+    expect((await call(host, 'map_voice', { source: 'loudness', pick: true })).picking).toBe('loudness')
+    await call(host, 'set_map_mode', { mode: 'midi' })
+    expect((await call(host, 'set_sing')).picking).toBeUndefined()
+    await call(host, 'map_voice', { source: 'vowel', pick: true })
+    expect((await call(host, 'get_map')).mode).toBe('off')
+    expect((await call(host, 'map_voice', { source: 'vowel', pick: false })).picking).toBeUndefined()
+  })
+
+  it('takes one knob off, every knob of a source, or all of them', async () => {
+    const host = createTestHost()
+    const give = async () => {
+      await call(host, 'map_voice', { source: 'vowel', control: TONE, from: 0, to: 1 })
+      await call(host, 'map_voice', { source: 'loudness', control: LEVEL, from: 0, to: 1 })
+      await call(host, 'map_voice', { source: 'loudness', control: 'macro:perform.space', from: 0, to: 1 })
+    }
+    await give()
+    expect((await call(host, 'unmap_voice', { control: LEVEL })).moves.map((move: Row) => move.control)).toEqual([TONE, 'macro:perform.space'])
+    expect((await call(host, 'unmap_voice', { source: 'loudness' })).moves.map((move: Row) => move.control)).toEqual([TONE])
+    await give()
+    expect((await call(host, 'unmap_voice')).moves).toEqual([])
+    // A knob the voice does not move, or not by that source, is said so.
+    await give()
+    expect(await refusal(host, 'unmap_voice', { control: 'strip:synth:pan' })).toContain('does not move')
+    expect(await refusal(host, 'unmap_voice', { source: 'vowel', control: LEVEL })).toContain('by its vowel')
+  })
+
+  it('needs audio for the filter, and says what to do where it cannot be added', async () => {
+    expect(await refusal(createTestHost(), 'map_voice', { source: 'vowel', filter: true })).toBe(AUDIO_OFF)
+    // A bare engine has no chain to put it on.
+    expect(await refusal(createTestHost({ engine }), 'map_voice', { source: 'vowel', filter: true })).toContain('could not be added')
   })
 
   it('keeps sung notes as the instrument played them, and the voice only when asked', async () => {

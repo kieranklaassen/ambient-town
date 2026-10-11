@@ -424,8 +424,8 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
               : first
                 ? undefined
                 : source === 'vowel'
-                  ? 'Open your mouth and a knob turns'
-                  : 'Sing louder and a knob turns'
+                  ? 'Open your mouth'
+                  : 'Sing louder'
         }
       >
         <Gauge view={view} on={on && !hits} source={source} />

@@ -282,8 +282,11 @@ export function useSing(options: UseSingOptions) {
   const listenerRef = useRef<{ engine: LiveEngine; listener: SingListener } | null>(null)
   // When a sung note last struck the instrument, on the page's clock.
   const sungAt = useRef(-Infinity)
-  // The sung notes that play or wait to: how long each was held back for its step, and the timer it waits on.
-  const playing = useRef(new Map<number, { waitMs: number; timer: ReturnType<typeof setTimeout> | null }>())
+  // The sung notes that play or wait to: how long each was held back for its step, the timer it waits on,
+  // and the one its end waits on once it was let go of.
+  const playing = useRef(
+    new Map<number, { waitMs: number; timer: ReturnType<typeof setTimeout> | null; off: ReturnType<typeof setTimeout> | null }>(),
+  )
   const [learning, setLearning] = useState<SingLearning>(null)
   const learner = useRef<{ timer: ReturnType<typeof setInterval>; learner: VowelLearner } | null>(null)
 
@@ -338,7 +341,7 @@ export function useSing(options: UseSingOptions) {
           const share = dynamicsShare(sung.loud, dynamics)
           const waitSec = waitFor(engine, listener, sung)
           if (waitSec < WAIT_LEAST_SEC) {
-            playing.current.set(id, { waitMs: 0, timer: null })
+            playing.current.set(id, { waitMs: 0, timer: null, off: null })
             optionsRef.current.noteOn(id, share, sung.pitch)
             return
           }
@@ -348,6 +351,7 @@ export function useSing(options: UseSingOptions) {
               held.timer = null
               optionsRef.current.noteOn(id, share, sung.pitch)
             }, waitSec * 1000) as ReturnType<typeof setTimeout> | null,
+            off: null,
           }
           playing.current.set(id, held)
         },
@@ -355,10 +359,13 @@ export function useSing(options: UseSingOptions) {
           const id = sungId(sung)
           const held = playing.current.get(id)
           if (!held) return
-          playing.current.delete(id)
+          const end = () => {
+            playing.current.delete(id)
+            optionsRef.current.noteOff(id)
+          }
           // A note that waited for its step is as long as it was sung: it ends as much later.
-          if (held.waitMs > 0) setTimeout(() => optionsRef.current.noteOff(id), held.waitMs)
-          else optionsRef.current.noteOff(id)
+          if (held.waitMs > 0) held.off = setTimeout(end, held.waitMs)
+          else end()
         },
         nowFrame: () => engine.context.currentTime * engine.context.sampleRate,
         vowelEnds: () => [vowelFormants(settingsRef.current.vowelFrom), vowelFormants(settingsRef.current.vowelTo)],
@@ -380,6 +387,7 @@ export function useSing(options: UseSingOptions) {
   /** Lets go of every sung note at once: one that still waits for its step never sounds. */
   const letGo = useCallback(() => {
     for (const [id, held] of playing.current) {
+      if (held.off !== null) clearTimeout(held.off)
       if (held.timer !== null) clearTimeout(held.timer)
       else optionsRef.current.noteOff(id)
     }

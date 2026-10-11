@@ -3,12 +3,15 @@ import { describe, expect, it } from 'vitest'
 import {
   DYNAMICS_RANGE_DB,
   LOUD_RANGE_DB,
+  LEARN_HOLD_SEC,
+  LEARN_WAIT_SEC,
   LOUD_TOP_MIN_DB,
   LoudnessFollower,
   VowelFollower,
+  VowelLearner,
   dynamicsShare,
 } from './sing-expression'
-import { VOWELS } from './vowel'
+import { VOWELS, vowelDistance, type Formants } from './vowel'
 
 const STEP = 256 / 22050
 const GATE = 0.005
@@ -172,5 +175,66 @@ describe('VowelFollower', () => {
     follower.silence()
     expect(follower.position).toBeNull()
     expect(follower.formants).toBeNull()
+  })
+})
+
+describe('VowelLearner', () => {
+  const EVERY = 0.05
+  /** Hands the learner a sound of the mouth for a while; answers the step it is at after it. */
+  const held = (learner: VowelLearner, sound: Formants | null, sec: number, wobble = 0) => {
+    let step = learner.step
+    for (let at = 0, index = 0; at < sec; at += EVERY, index += 1) {
+      const off = wobble * (index % 2 === 0 ? 1 : -1)
+      step = learner.push(sound ? { f1: sound.f1 + off, f2: sound.f2 + off * 2 } : null)
+    }
+    return step
+  }
+
+  it('takes the first vowel once it has been held, and the second once another is', () => {
+    const learner = new VowelLearner(EVERY)
+    expect(learner.step).toBe('from')
+    // Not yet held long enough.
+    expect(held(learner, VOWELS.oh, LEARN_HOLD_SEC - 2 * EVERY)).toBe('from')
+    expect(held(learner, VOWELS.oh, 3 * EVERY)).toBe('to')
+    expect(vowelDistance(learner.ends.from!, VOWELS.oh)).toBeLessThan(0.1)
+    expect(learner.ends.to).toBeNull()
+    // The same vowel held on is not the other one, however long.
+    expect(held(learner, VOWELS.oh, 2)).toBe('to')
+    expect(held(learner, VOWELS.ah, LEARN_HOLD_SEC + EVERY)).toBe('done')
+    expect(vowelDistance(learner.ends.to!, VOWELS.ah)).toBeLessThan(0.1)
+    // Done is done: nothing heard after it changes the two.
+    const { from, to } = learner.ends
+    expect(held(learner, VOWELS.ee, 1)).toBe('done')
+    expect(learner.ends).toEqual({ from, to })
+  })
+
+  it('wants a vowel held steady: a mouth that moves, or a breath, starts the hold again', () => {
+    const learner = new VowelLearner(EVERY)
+    // A glide from one vowel to another over a second is never one sound for long enough.
+    for (let index = 0; index < 20; index += 1) {
+      const along = index / 20
+      learner.push({ f1: VOWELS.oo.f1 + (VOWELS.ah.f1 - VOWELS.oo.f1) * along, f2: VOWELS.oo.f2 + (VOWELS.ee.f2 - VOWELS.oo.f2) * along })
+    }
+    expect(learner.step).toBe('from')
+    // Nearly long enough, a breath, and nearly long enough again: not held.
+    held(learner, VOWELS.oh, LEARN_HOLD_SEC - 2 * EVERY)
+    held(learner, null, 2 * EVERY)
+    expect(held(learner, VOWELS.oh, LEARN_HOLD_SEC - 2 * EVERY)).toBe('from')
+    // A little wobble, as a voice has, is one vowel still.
+    expect(held(learner, VOWELS.oh, LEARN_HOLD_SEC + EVERY, 15)).toBe('to')
+  })
+
+  it('gives up on a vowel it has waited too long for, the first or the second', () => {
+    const none = new VowelLearner(EVERY)
+    expect(held(none, null, LEARN_WAIT_SEC + 2 * EVERY)).toBe('gave-up')
+    expect(held(none, VOWELS.oh, 1)).toBe('gave-up')
+
+    const one = new VowelLearner(EVERY)
+    held(one, VOWELS.oh, LEARN_HOLD_SEC + EVERY)
+    expect(one.step).toBe('to')
+    // The wait starts over for the second.
+    expect(held(one, VOWELS.oh, LEARN_WAIT_SEC - 1)).toBe('to')
+    expect(held(one, VOWELS.oh, 1 + 2 * EVERY)).toBe('gave-up')
+    expect(one.ends.to).toBeNull()
   })
 })

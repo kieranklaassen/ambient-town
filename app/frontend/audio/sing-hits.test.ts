@@ -147,6 +147,18 @@ describe('chopHits', () => {
     onTimeline.forEach((sec) => expect(Math.abs(sec / 0.125 - Math.round(sec / 0.125))).toBeLessThan(1e-6))
     expect(onTimeline.map((sec) => +sec.toFixed(3))).toEqual([3.75, 3.875, 4.375])
   })
+
+  it('moves each hit part of the way to its step with an amount under one, and not at all with none', () => {
+    const at = (amount: number) =>
+      chopHits(ones, hits, { snap: { gridSec: 0.125, originSec: 3.3, amount }, leadSec: 0.0625 }).slices.map(
+        (slice) => 3.3 - 0.0625 + slice.atSec + 0.004,
+      )
+    const [whole, half, none] = [at(1), at(0.5), at(0)]
+    // Where each fell on the timeline: 3.8, 3.9 and 4.37.
+    const fell = [3.8, 3.9, 4.37]
+    none.forEach((sec, index) => expect(sec).toBeCloseTo(fell[index]!, 3))
+    half.forEach((sec, index) => expect(sec).toBeCloseTo((fell[index]! + whole[index]!) / 2, 3))
+  })
 })
 
 describe('chopPhrase', () => {
@@ -176,6 +188,20 @@ describe('chopPhrase', () => {
       const sec = layer!.startSec + slice.atSec + 0.004
       expect(Math.abs(sec / 0.125 - Math.round(sec / 0.125))).toBeLessThan(0.1)
     }
+  })
+
+  it('snapped half way, leaves every hit between where it fell and its step', () => {
+    const whole = chopPhrase(kept(4.03), 0.125)!
+    const half = chopPhrase(kept(4.03), 0.125, 0.5)!
+    const free = chopPhrase(kept(4.03), null)!
+    expect(half.phrase.layers[0]!.startSec).toBeCloseTo(4.03 - 0.0625, 6)
+    half.slices.forEach((slice, index) => {
+      // The free phrase has no room before it: its hits are half a step earlier in their audio.
+      const fell = free.slices[index]!.atSec + 0.0625
+      expect(slice.atSec).toBeCloseTo((fell + whole.slices[index]!.atSec) / 2, 3)
+    })
+    // With no amount at all nothing is moved, and no room is made.
+    expect(chopPhrase(kept(4.03), 0.125, 0)!.phrase.layers[0]!.startSec).toBe(4.03)
   })
 
   it('has no room to give before the start of the field', () => {

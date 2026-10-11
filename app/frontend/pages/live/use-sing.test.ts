@@ -7,24 +7,33 @@ import type { KeptPhrase } from '@/audio/keep-buffer'
 import type { LiveEngine } from '@/audio/live-engine'
 import type { ScaleLock } from '@/audio/play-tools'
 import type { KeepHow, KeepSource } from './use-keep'
-import { DEFAULT_SING, SING_KEY, noteName, readSing, singGridSec, useSing } from './use-sing'
+import { MADE_VOWELS, madeVowel } from '@/test/made-voice'
+import type { VoiceSource } from '@/audio/voice-map'
+import { DEFAULT_SING, SING_KEY, changedSing, noteName, readSing, singGridSec, singSnap, sungPitch, useSing } from './use-sing'
 
 vi.mock('@/audio/instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
 vi.mock('@/audio/engine.wasm?url', () => ({ default: '/engine.wasm' }))
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+})
 
 const RATE = 44100
 const CHUNK = 512
 const hz = (midi: number) => 440 * 2 ** ((midi - 69) / 12)
 
 /** A steady tone with a harmonic, as a voice holding a note. */
-function tone(midi: number, seconds: number): Float32Array {
+function tone(midi: number, seconds: number, level = 0.2): Float32Array {
   return Float32Array.from({ length: Math.round(seconds * RATE) }, (_, index) => {
     const phase = (2 * Math.PI * hz(midi) * index) / RATE
-    return 0.2 * (Math.sin(phase) + 0.5 * Math.sin(2 * phase))
+    return level * (Math.sin(phase) + 0.5 * Math.sin(2 * phase))
   })
 }
+
+/** A made vowel held on a note, as a voice holding it. */
+const vowel = (name: keyof typeof MADE_VOWELS, seconds: number) =>
+  madeVowel({ pitchHz: 130, formants: MADE_VOWELS[name], durationSec: seconds, sampleRate: RATE })
 
 async function singing({
   stored = null as string | null,
@@ -44,11 +53,25 @@ async function singing({
     release: vi.fn(),
   }
   const context = { sampleRate: RATE, currentTime: 0 }
-  const engine = { context, singRecorder: vi.fn(async () => recorder) } as unknown as LiveEngine
+  // The piece stands still unless a test plays it; while it plays the playhead is `playhead.aheadSec` past the clock.
+  const playhead = { state: 'stopped' as 'stopped' | 'playing', aheadSec: 0 }
+  const engine = {
+    context,
+    singRecorder: vi.fn(async () => recorder),
+    engine: {
+      transport: {
+        get state() {
+          return playhead.state
+        },
+      },
+    },
+    placeAt: (when: number) => ({ positionSec: when + playhead.aheadSec }),
+  } as unknown as LiveEngine
   const engineRef = { current: engine as LiveEngine | null }
   const storage = { getItem: (key: string) => (key === SING_KEY ? stored : null), setItem: vi.fn() }
   const noteOn = vi.fn()
   const noteOff = vi.fn()
+  const said: [VoiceSource, number][] = []
   const keep = {
     source,
     setSource: vi.fn((next: KeepSource) => {
@@ -73,6 +96,7 @@ async function singing({
         inputLatencySec: () => 0.02,
         noteOn,
         noteOff,
+        onExpression: (source, value) => said.push([source, value]),
         keep,
       }),
     { initialProps: { started: true, inputOn: input === true, scale } },
@@ -87,28 +111,114 @@ async function singing({
       frame += CHUNK
     }
   }
-  return { hook, engine, engineRef, recorder, storage, noteOn, noteOff, keep, ensureInput, hear, listeners }
+  /** The notes that were played, as the pitch each sounded at. */
+  const played = () => noteOn.mock.calls.map((call) => call[2] as number)
+  /** What was last said of a source of the voice. */
+  const last = (source: VoiceSource) => said.findLast((one) => one[0] === source)?.[1] ?? null
+  return { hook, engine, engineRef, recorder, storage, noteOn, noteOff, keep, ensureInput, hear, listeners, playhead, played, said, last }
 }
 
 describe('readSing', () => {
-  it('reads what was stored, and falls back to Voice with the snap on', () => {
+  it('reads what was stored, and falls back to Voice pulled all the way into the key', () => {
     expect(readSing(null)).toEqual(DEFAULT_SING)
-    expect(readSing({ getItem: () => '{"mode":"hits","snap":false,"voice":true}' })).toEqual({ mode: 'hits', snap: false, voice: true })
-    expect(readSing({ getItem: () => '{"mode":"drums","snap":"yes"}' })).toEqual(DEFAULT_SING)
+    expect(DEFAULT_SING).toMatchObject({ mode: 'voice', pitch: 'key', pull: 1, grid: 0, hitGrid: 4, tight: 1, feel: 'even', notes: true })
+    expect(readSing({ getItem: () => '{"mode":"drums","snap":"yes","pull":7,"feel":"wild","grid":3}' })).toEqual({
+      ...DEFAULT_SING,
+      // An amount past its end stops at it; what is not one of the choices is as it comes.
+      pull: 1,
+    })
     expect(readSing({ getItem: () => 'not json' })).toEqual(DEFAULT_SING)
+    expect(
+      readSing({
+        getItem: () => '{"mode":"hits","pitch":"free","pull":0.4,"grid":2,"hitGrid":2,"tight":0.5,"feel":"steady","dynamics":1,"notes":false,"voice":true,"vowelFrom":"oo","vowelTo":{"f1":700,"f2":1100}}',
+      }),
+    ).toEqual({
+      mode: 'hits',
+      pitch: 'free',
+      pull: 0.4,
+      grid: 2,
+      hitGrid: 2,
+      tight: 0.5,
+      feel: 'steady',
+      dynamics: 1,
+      notes: false,
+      voice: true,
+      vowelFrom: 'oo',
+      vowelTo: { f1: 700, f2: 1100 },
+    })
   })
 
-  it('names notes, and reads the grid off the tempo', () => {
+  it('reads what was stored while the snap was one switch as it was meant', () => {
+    // On: the piece's key and the grid, as they come.
+    expect(readSing({ getItem: () => '{"mode":"voice","snap":true,"voice":false}' })).toEqual(DEFAULT_SING)
+    // Off: the nearest key, and hits where they fell.
+    expect(readSing({ getItem: () => '{"mode":"hits","snap":false,"voice":true}' })).toEqual({
+      ...DEFAULT_SING,
+      mode: 'hits',
+      pitch: 'keys',
+      hitGrid: 0,
+      voice: true,
+    })
+  })
+
+  it('names notes, to the cent between two keys, and reads the grid off the tempo', () => {
     expect([60, 63, 46].map(noteName)).toEqual(['C4', 'E♭4', 'B♭2'])
-    // A quarter of a beat: at 120 bpm an eighth of a second.
+    expect([60.2, 62.5, 59.71].map(noteName)).toEqual(['C4 +20', 'E♭4 −50', 'C4 −29'])
+    // A quarter of a beat: at 120 bpm an eighth of a second; half a beat, a quarter of one.
     expect(singGridSec()).toBeCloseTo(0.125, 6)
+    expect(singGridSec(2)).toBeCloseTo(0.25, 6)
+    expect(singGridSec(1)).toBeCloseTo(0.5, 6)
+  })
+})
+
+describe('changedSing', () => {
+  it('takes each part that is one it can be, and leaves the rest', () => {
+    const next = changedSing(DEFAULT_SING, { pitch: 'free', pull: 0.25, grid: 2, feel: 'quick', dynamics: 2, vowelTo: 'ee' })
+    expect(next).toEqual({ ...DEFAULT_SING, pitch: 'free', pull: 0.25, grid: 2, feel: 'quick', dynamics: 1, vowelTo: 'ee' })
+    const odd = { pitch: 'sharp', grid: 3, hitGrid: 1, feel: 'wild', pull: Number.NaN, vowelFrom: 'uh' } as unknown as Parameters<typeof changedSing>[1]
+    expect(changedSing(next, odd)).toEqual(next)
+  })
+
+  it('still has the one switch the snap was: the key or the keys in Voice, the grid or none in Hits', () => {
+    expect(singSnap(DEFAULT_SING)).toBe(true)
+    const keys = changedSing(DEFAULT_SING, { snap: false })
+    expect(keys.pitch).toBe('keys')
+    expect(singSnap(keys)).toBe(false)
+    expect(changedSing(keys, { snap: true }).pitch).toBe('key')
+    // Free is neither: off leaves it, on is the key.
+    const free = changedSing(DEFAULT_SING, { pitch: 'free' })
+    expect(changedSing(free, { snap: false }).pitch).toBe('free')
+    expect(changedSing(free, { snap: true }).pitch).toBe('key')
+    // In Hits it is the grid, and it comes back to the step it had.
+    const hits = changedSing(DEFAULT_SING, { mode: 'hits', hitGrid: 2 })
+    const off = changedSing(hits, { snap: false })
+    expect([off.hitGrid, off.pitch, singSnap(off)]).toEqual([0, 'key', false])
+    expect(changedSing(off, { snap: true }).hitGrid).toBe(4)
+    // What is said outright wins over the switch.
+    expect(changedSing(DEFAULT_SING, { snap: false, pitch: 'free' }).pitch).toBe('free')
+  })
+})
+
+describe('sungPitch', () => {
+  const major: ScaleLock = { root: 0, scale: 'major' }
+
+  it('pulls a note to the key, to the nearest key, or nowhere, as far as it is told', () => {
+    // A little over E flat: in C major the nearest note is D or E; on the keyboard it is E flat.
+    expect(sungPitch(63.2, { pitch: 'keys', pull: 1 }, major)).toBe(63)
+    expect([62, 64]).toContain(sungPitch(63.2, { pitch: 'key', pull: 1 }, major))
+    expect(sungPitch(63.2, { pitch: 'free', pull: 1 }, major)).toBe(63.2)
+    // Half way keeps half of how it was sung; none at all keeps all of it.
+    expect(sungPitch(63.2, { pitch: 'keys', pull: 0.5 }, major)).toBe(63.1)
+    expect(sungPitch(63.2, { pitch: 'keys', pull: 0 }, major)).toBe(63.2)
+    const inKey = sungPitch(63.2, { pitch: 'key', pull: 1 }, major)
+    expect(sungPitch(63.2, { pitch: 'key', pull: 0.5 }, major)).toBeCloseTo((63.2 + inKey) / 2, 2)
   })
 })
 
 describe('useSing', () => {
   it('is off until it is switched on, and then listens to the input', async () => {
     const { hook, recorder, ensureInput, listeners } = await singing()
-    expect(hook.result.current).toMatchObject({ on: false, mode: 'voice', snap: true, voice: false, note: null })
+    expect(hook.result.current).toMatchObject({ on: false, mode: 'voice', snap: true, pitch: 'key', voice: false, learning: null, note: null })
     expect(ensureInput).not.toHaveBeenCalled()
     let on = false
     await act(async () => {
@@ -145,16 +255,20 @@ describe('useSing', () => {
   })
 
   it('plays what is sung on the instrument, snapped to the key of the piece', async () => {
-    const { hook, noteOn, noteOff, hear, recorder } = await singing()
+    const { hook, noteOn, noteOff, played, hear, recorder } = await singing()
     await act(async () => void (await hook.result.current.setOn(true)))
     // E flat, then G: in C major the first goes to D.
     act(() => hear(tone(63, 0.6)))
-    expect(noteOn.mock.calls).toEqual([[62]])
+    expect(played()).toEqual([62])
     act(() => hear(tone(67, 0.6)))
-    expect(noteOn.mock.calls).toEqual([[62], [67]])
-    expect(noteOff.mock.calls).toEqual([[62]])
+    expect(played()).toEqual([62, 67])
+    // Each is played under a name of its own, which no key has, and let go of by it.
+    const ids = noteOn.mock.calls.map((call) => call[0] as number)
+    expect(ids.every((id) => id >= 1000)).toBe(true)
+    expect(new Set(ids).size).toBe(2)
+    expect(noteOff.mock.calls).toEqual([[ids[0]]])
     act(() => hear(new Float32Array(RATE / 2)))
-    expect(noteOff.mock.calls).toEqual([[62], [67]])
+    expect(noteOff.mock.calls).toEqual([[ids[0]], [ids[1]]])
     // What was heard is let go of: nothing is cut out of this capture.
     expect(recorder.release).toHaveBeenCalled()
     const heard = hook.result.current.heard()
@@ -164,14 +278,212 @@ describe('useSing', () => {
   })
 
   it('follows the key as it is now, and takes the nearest key with the snap off', async () => {
-    const { hook, noteOn, hear } = await singing()
+    const { hook, played, hear } = await singing()
     await act(async () => void (await hook.result.current.setOn(true)))
     hook.rerender({ started: true, inputOn: true, scale: { root: 3, scale: 'major' } })
     act(() => hear(tone(63, 0.5)))
     act(() => hear(new Float32Array(RATE / 4)))
     act(() => hook.result.current.setSnap(false))
     act(() => hear(tone(61, 0.5)))
-    expect(noteOn.mock.calls).toEqual([[63], [61]])
+    expect(played()).toEqual([63, 61])
+  })
+
+  it('pulls a note part of the way, and not at all when the notes are free', async () => {
+    const { hook, played, hear } = await singing()
+    await act(async () => void (await hook.result.current.setOn(true)))
+    const gap = () => act(() => hear(new Float32Array(RATE / 4)))
+    // A third of a semitone over C: all the way it is C, half way a sixth over, free where it was sung.
+    act(() => hear(tone(60.3, 0.5)))
+    gap()
+    act(() => hook.result.current.change({ pull: 0.5 }))
+    act(() => hear(tone(60.3, 0.5)))
+    gap()
+    act(() => hook.result.current.change({ pitch: 'free' }))
+    act(() => hear(tone(60.3, 0.5)))
+    const [whole, half, free] = played()
+    expect(whole).toBe(60)
+    expect(half).toBeGreaterThan(60.1)
+    expect(half).toBeLessThan(60.2)
+    expect(free).toBeGreaterThan(60.25)
+    expect(free).toBeLessThan(60.35)
+    expect(hook.result.current.heard().notes.at(-1)!.name).toMatch(/^C4 \+\d+$/)
+  })
+
+  it('plays a softly sung note softer, as much as the dynamics say', async () => {
+    const { hook, noteOn, hear } = await singing()
+    await act(async () => void (await hook.result.current.setOn(true)))
+    const gap = () => act(() => hear(new Float32Array(RATE / 4)))
+    const shares = () => noteOn.mock.calls.map((call) => call[1] as number)
+    // The first note is as loud as the voice has been: a whole key press.
+    act(() => hear(tone(60, 0.8)))
+    gap()
+    // 20 dB under it: softer, and softer still with the dynamics all the way up.
+    act(() => hear(tone(64, 0.5, 0.02)))
+    gap()
+    act(() => hook.result.current.change({ dynamics: 1 }))
+    act(() => hear(tone(67, 0.5, 0.02)))
+    gap()
+    // With none, every note is a whole key press again.
+    act(() => hook.result.current.change({ dynamics: 0 }))
+    act(() => hear(tone(64, 0.5, 0.02)))
+    const [loud, soft, softer, level] = shares()
+    expect(loud).toBe(1)
+    expect(soft).toBeGreaterThan(0.25)
+    expect(soft).toBeLessThan(0.7)
+    expect(softer).toBeLessThan(soft! * 0.6)
+    expect(level).toBe(1)
+    expect(hook.result.current.heard().notes.map((sung) => sung.loud >= 0.99)).toEqual([true, false, false, false])
+  })
+
+  it('says how loud the voice is and where its vowel stands as they move, and holds the vowel through a breath', async () => {
+    const { hook, hear, said, last } = await singing({ stored: '{"vowelFrom":"oh","vowelTo":"ah"}' })
+    await act(async () => void (await hook.result.current.setOn(true)))
+    act(() => hear(vowel('oh', 0.6)))
+    expect(last('loudness')).toBeGreaterThan(0.8)
+    expect(last('vowel')).toBeLessThan(0.25)
+    act(() => hear(vowel('ah', 0.6)))
+    expect(last('vowel')).toBeGreaterThan(0.75)
+    const heard = hook.result.current.heard()
+    expect(heard.vowel).toBeGreaterThan(0.75)
+    expect(heard.formants!.f1).toBeGreaterThan(600)
+    // A breath: the loudness falls to nothing, and the vowel stays where it was.
+    const held = last('vowel')!
+    act(() => hear(new Float32Array(RATE / 2)))
+    expect(last('loudness')).toBe(0)
+    // As the voice dies away a last window may still be read; after it nothing moves.
+    expect(Math.abs(last('vowel')! - held)).toBeLessThan(0.05)
+    expect(hook.result.current.heard().formants).toBeNull()
+  })
+
+  it('plays no notes with them switched off, and still follows the voice', async () => {
+    const { hook, noteOn, noteOff, hear, last } = await singing({ stored: '{"notes":false}' })
+    await act(async () => void (await hook.result.current.setOn(true)))
+    act(() => hear(tone(60, 0.5)))
+    expect(noteOn).not.toHaveBeenCalled()
+    expect(last('loudness')).toBeGreaterThan(0.8)
+    // The note is drawn all the same.
+    expect(hook.result.current.heard().notes.map((sung) => sung.pitch)).toEqual([60])
+    // Switched off while a note sounds, that note is let go of.
+    act(() => hook.result.current.change({ notes: true }))
+    act(() => hear(new Float32Array(RATE / 4)))
+    act(() => hear(tone(62, 0.5)))
+    expect(noteOn).toHaveBeenCalledTimes(1)
+    act(() => hook.result.current.change({ notes: false }))
+    expect(noteOff).toHaveBeenCalledTimes(1)
+  })
+
+  it('has a note sung ahead of a step wait for it while the piece plays, and plays one sung after it at once', async () => {
+    // A step each beat: half a second at this tempo.
+    const { hook, noteOn, noteOff, hear, playhead } = await singing({ stored: '{"grid":1}' })
+    await act(async () => void (await hook.result.current.setOn(true)))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    playhead.state = 'playing'
+    // The note is sung at about 0.3 s on the timeline: ahead of the step at 0.5.
+    playhead.aheadSec = 0.3
+    act(() => hear(tone(60, 0.5)))
+    expect(noteOn).not.toHaveBeenCalled()
+    act(() => vi.advanceTimersByTime(100))
+    expect(noteOn).not.toHaveBeenCalled()
+    act(() => vi.advanceTimersByTime(200))
+    expect(noteOn).toHaveBeenCalledTimes(1)
+    // It is as long as it was sung: its end waits as its start did.
+    act(() => hear(new Float32Array(RATE / 4)))
+    expect(noteOff).not.toHaveBeenCalled()
+    act(() => vi.advanceTimersByTime(300))
+    expect(noteOff.mock.calls).toEqual([[noteOn.mock.calls[0]![0]]])
+
+    // Sung a little after a step, it plays at once: what was sung cannot be moved back.
+    playhead.aheadSec = 0.55 - 0.75
+    act(() => hear(tone(62, 0.5)))
+    expect(noteOn).toHaveBeenCalledTimes(2)
+    act(() => hear(new Float32Array(RATE / 4)))
+    expect(noteOff).toHaveBeenCalledTimes(2)
+
+    // A short note that ended while it still waited, and Sing switched off: it never sounds.
+    playhead.aheadSec = 0.3 - 1.5
+    act(() => hear(tone(64, 0.15)))
+    act(() => hear(new Float32Array(RATE / 8)))
+    expect(noteOn).toHaveBeenCalledTimes(2)
+    await act(async () => void (await hook.result.current.setOn(false)))
+    act(() => vi.advanceTimersByTime(1000))
+    expect(noteOn).toHaveBeenCalledTimes(2)
+    expect(noteOff).toHaveBeenCalledTimes(2)
+  })
+
+  it('waits for no step while the piece stands still, or with Tight at nothing', async () => {
+    const still = await singing({ stored: '{"grid":4}' })
+    await act(async () => void (await still.hook.result.current.setOn(true)))
+    still.playhead.aheadSec = 0.1
+    act(() => still.hear(tone(60, 0.5)))
+    expect(still.noteOn).toHaveBeenCalledTimes(1)
+
+    const loose = await singing({ stored: '{"grid":4,"tight":0}' })
+    await act(async () => void (await loose.hook.result.current.setOn(true)))
+    loose.playhead.state = 'playing'
+    loose.playhead.aheadSec = 0.1
+    act(() => loose.hear(tone(60, 0.5)))
+    expect(loose.noteOn).toHaveBeenCalledTimes(1)
+  })
+
+  it('learns the two vowels from the voice: hold one, then the other', async () => {
+    const { hook, hear, storage } = await singing()
+    // Not listening: there is no voice to learn from, and it says so.
+    let began = true
+    act(() => {
+      began = hook.result.current.learn()
+    })
+    expect(began).toBe(false)
+    expect(hook.result.current.note).toContain('switch Sing on')
+    await act(async () => void (await hook.result.current.setOn(true)))
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    /** Sings, with the clock that Learn looks at the mouth by running beside it. */
+    const sing = (samples: Float32Array) => {
+      const step = Math.round(RATE * 0.05)
+      for (let from = 0; from < samples.length; from += step) {
+        act(() => hear(samples.slice(from, from + step)))
+        act(() => vi.advanceTimersByTime(50))
+      }
+    }
+    act(() => {
+      began = hook.result.current.learn()
+    })
+    expect(began).toBe(true)
+    expect(hook.result.current.learning).toBe('from')
+    sing(vowel('oo', 0.9))
+    expect(hook.result.current.learning).toBe('to')
+    // The same vowel held on is not the other one.
+    sing(vowel('oo', 0.6))
+    expect(hook.result.current.learning).toBe('to')
+    sing(vowel('eh', 0.9))
+    expect(hook.result.current.learning).toBeNull()
+    const { vowelFrom, vowelTo } = hook.result.current
+    expect(vowelFrom).toMatchObject({ f1: expect.any(Number), f2: expect.any(Number) })
+    const from = vowelFrom as { f1: number; f2: number }
+    const to = vowelTo as { f1: number; f2: number }
+    // OO sits low and back, E higher and to the front: the second resonance is far higher.
+    expect(from.f2).toBeLessThan(1200)
+    expect(to.f2).toBeGreaterThan(1500)
+    expect(JSON.parse(storage.setItem.mock.calls.at(-1)![1] as string).vowelTo).toEqual(vowelTo)
+  })
+
+  it('gives up on a vowel that is never held, and stops learning when Sing stops', async () => {
+    const { hook, hear } = await singing()
+    await act(async () => void (await hook.result.current.setOn(true)))
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    act(() => void hook.result.current.learn())
+    act(() => hear(new Float32Array(RATE / 4)))
+    act(() => vi.advanceTimersByTime(11_000))
+    expect(hook.result.current.learning).toBeNull()
+    expect(hook.result.current.note).toContain('no vowel held long enough')
+    expect(hook.result.current.vowelFrom).toBe('oh')
+
+    act(() => void hook.result.current.learn())
+    expect(hook.result.current.learning).toBe('from')
+    act(() => hook.result.current.cancelLearn())
+    expect(hook.result.current.learning).toBeNull()
+    act(() => void hook.result.current.learn())
+    await act(async () => void (await hook.result.current.setOn(false)))
+    expect(hook.result.current.learning).toBeNull()
   })
 
   it('lets go of the note that sounds when Sing is switched off, the input goes, or audio stops', async () => {
@@ -184,17 +496,28 @@ describe('useSing', () => {
       if (end === 'off') await act(async () => void (await hook.result.current.setOn(false)))
       if (end === 'input') hook.rerender({ started: true, inputOn: false, scale: { root: 0, scale: 'major' } })
       if (end === 'audio') hook.rerender({ started: false, inputOn: true, scale: { root: 0, scale: 'major' } })
-      expect(noteOff.mock.calls, end).toEqual([[60]])
+      expect(noteOff.mock.calls, end).toEqual([[noteOn.mock.calls[0]![0]]])
       expect(hook.result.current.on, end).toBe(false)
     }
   })
 
-  it('remembers the mode, the snap and the voice, and plays no notes in Hits', async () => {
+  it('remembers what it is set to, and plays no notes in Hits', async () => {
     const { hook, storage, noteOn, hear } = await singing({ stored: '{"mode":"voice","snap":true,"voice":false}' })
     act(() => hook.result.current.setMode('hits'))
     act(() => hook.result.current.setVoice(true))
-    expect(hook.result.current).toMatchObject({ mode: 'hits', voice: true })
-    expect(JSON.parse(storage.setItem.mock.calls.at(-1)![1] as string)).toEqual({ mode: 'hits', snap: true, voice: true })
+    act(() => hook.result.current.change({ feel: 'steady', tight: 0.5 }))
+    expect(hook.result.current).toMatchObject({ mode: 'hits', voice: true, feel: 'steady', tight: 0.5 })
+    expect(JSON.parse(storage.setItem.mock.calls.at(-1)![1] as string)).toEqual({
+      ...DEFAULT_SING,
+      mode: 'hits',
+      voice: true,
+      feel: 'steady',
+      tight: 0.5,
+    })
+    // A change that changes nothing is not stored again.
+    const stored = storage.setItem.mock.calls.length
+    act(() => hook.result.current.change({ feel: 'steady' }))
+    expect(storage.setItem.mock.calls.length).toBe(stored)
     await act(async () => void (await hook.result.current.setOn(true)))
     act(() => hear(tone(60, 0.5)))
     expect(noteOn).not.toHaveBeenCalled()
@@ -245,6 +568,10 @@ describe('useSing', () => {
     act(() => hook.result.current.setSnap(false))
     await act(async () => void (await hook.result.current.keepSung()))
     expect(keep.keep.mock.calls[1]![2]!.shape!(phrase(click), 'input')!.layers[0]!.startSec).toBe(2.03)
+    // With Tight at nothing the grid moves nothing either.
+    act(() => hook.result.current.change({ snap: true, tight: 0 }))
+    await act(async () => void (await hook.result.current.keepSung()))
+    expect(keep.keep.mock.calls[2]![2]!.shape!(phrase(click), 'input')!.layers[0]!.startSec).toBe(2.03)
   })
 
   it('does not keep from a Keep that holds nothing sung: it points it at Played and says so', async () => {

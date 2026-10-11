@@ -34,9 +34,11 @@ import {
   clearVoiceKnobs,
   giveVoiceKnob,
   setVoiceKnobRange,
+  voiceEvent,
   voiceMoves,
   voiceShare,
   withVoiceSemantics,
+  type VoiceSource,
 } from '@/audio/voice-map'
 import { VOWEL_FILTER_CLOSED, VOWEL_FILTER_LABEL, VOWEL_FILTER_OPEN, addVowelFilter } from '@/audio/vowel-filter'
 import { DEFAULT_SING, changedSing, singSnap } from '@/pages/live/use-sing'
@@ -469,6 +471,12 @@ export interface TestHost extends AgentHost {
   log: string[]
   /** Audio starts: from here the host has an engine. */
   attach(engine: LiveEngine): void
+  /**
+   * The person sings: where the vowel or the loudness of their voice stands,
+   * 0 to 1, as Sing would hear it. The knobs it was given follow. No tool
+   * does this: an agent has no voice.
+   */
+  sing(source: VoiceSource, value: number): void
   /** The page's station; none, as in the static build, unless a test gives it one (`station-testing.ts`). */
   station: AgentStation | null
   /** The account the host saves to, and the second person in it: what a test has them do, and which of the two answers the page. */
@@ -2791,6 +2799,9 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     stopLearningVowels: () => {
       page.sing = { ...page.sing, learning: null }
+    },
+    sing: (source, value) => {
+      voiceSurface.handle(voiceEvent(source, value))
     },
     mapVoice: (source, target, range) => {
       if (!giveVoiceKnob(voiceSurface, source, target.target, range)) return
