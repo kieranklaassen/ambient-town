@@ -10965,7 +10965,7 @@ html.al-number-dragging * {
   Record under a finger (`lm-finger`), where Sing has faders in its rows
   (Pull, Tight, Loud): a row of one is a finger tall as the rows of choices
   are, and the fader's track, 8 px of it, takes a press anywhere in that
-  height.
+  height: 17 px over and under the 6 px within its edges.
 */
 .al-recway__body.lm-finger .lm-block-row:has(> .lm-fader--horizontal) {
   min-block-size: 40px;
@@ -10973,8 +10973,25 @@ html.al-number-dragging * {
 
 .al-recway__body.lm-finger .lm-block-row > .lm-fader--horizontal .lm-fader__track::after {
   position: absolute;
-  inset: -16px 0;
+  inset: -17px 0;
   content: '';
+}
+
+/*
+  In a bar too low for the rows' names (Record under 230 px) the rows run on
+  in one line, where a fader had what the line had left: 2 px of it on a
+  phone, between two lists. Under a finger a row with a fader stays a line of
+  its own there, with its name, which a line alone does not say.
+*/
+@container record (max-height: 229px) {
+  .al-recway__body.lm-finger .al-way__rows > .lm-block-row:has(> .lm-fader--horizontal) {
+    display: flex;
+    flex: 1 1 100%;
+  }
+
+  .al-recway__body.lm-finger .al-way .lm-block-row:has(> .lm-fader--horizontal) > .lm-block-row__name {
+    display: block;
+  }
 }
 
 /*
@@ -11001,14 +11018,21 @@ html.al-number-dragging * {
   Freeze in a bar on a phone too low for its pad over Latch and Keep (six
   rows, the lowest a bar goes): the pad is the way's own action, so it is
   whole in view with its button a finger tall, and Latch and Keep scroll
-  under it with the rest in place of lying over its foot.
+  under it with the rest in place of lying over its foot. In the other ways
+  the action's row, which stays at the head, closes up by 5 px there: under
+  it 40 px are left of the 91, a whole row of what is set where 35 were.
 */
 @container record (max-height: 149px) {
+  .al-recway__body.lm-finger .al-way > .al-way__acts {
+    padding-block: 5px 6px;
+  }
+
   .al-recway__body.lm-finger .al-way > .al-way__pad {
     min-block-size: 42px;
   }
 
   .al-recway__body.lm-finger .al-way:has(> .al-way__pad) > .al-way__acts {
     position: static;
+    padding-block: 8px;
   }
 }

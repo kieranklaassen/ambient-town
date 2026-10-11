@@ -27,14 +27,26 @@ describe('what a finger presses, mended at the end of the stylesheet', () => {
     expect(rule('.al-recway__body.lm-finger .lm-block-row:has(> .lm-fader--horizontal)')).toContain(
       'min-block-size: 40px;',
     )
-    // The track is 8 px: 16 over it and 16 under make the 40.
+    // The track is 8 px, 6 within its edges: 17 over them and 17 under make the 40.
     expect(rule('.al-recway__body.lm-finger .lm-block-row > .lm-fader--horizontal .lm-fader__track::after')).toContain(
-      'inset: -16px 0;',
+      'inset: -17px 0;',
+    )
+  })
+
+  it('keeps a row with a fader a line of its own, with its name, in a bar too low for the names of the rows', () => {
+    const low = section.slice(section.indexOf('@container record (max-height: 229px) {'), section.indexOf('Focus mode'))
+    expect(low).toMatch(
+      /\.al-recway__body\.lm-finger \.al-way__rows > \.lm-block-row:has\(> \.lm-fader--horizontal\) \{\s*display: flex;\s*flex: 1 1 100%;/,
+    )
+    expect(low).toMatch(
+      /\.lm-block-row:has\(> \.lm-fader--horizontal\) > \.lm-block-row__name \{\s*display: block;/,
     )
   })
 
   it("keeps Freeze's pad whole in the lowest bar of a phone, with Latch and Keep scrolling under it", () => {
     const low = section.slice(section.indexOf('@container record (max-height: 149px) {'))
+    // The action's row is 51 px of the 91 there, so a row of 40 is whole under it.
+    expect(low).toMatch(/\.al-recway__body\.lm-finger \.al-way > \.al-way__acts \{\s*padding-block: 5px 6px;/)
     expect(low).toMatch(/\.al-recway__body\.lm-finger \.al-way > \.al-way__pad \{\s*min-block-size: 42px;/)
     expect(low).toMatch(
       /\.al-recway__body\.lm-finger \.al-way:has\(> \.al-way__pad\) > \.al-way__acts \{\s*position: static;/,
