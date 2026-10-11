@@ -47,6 +47,7 @@ import {
 } from '@kieranklaassen/live-mix/react'
 
 import { MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
+import { Tick } from '@/kit'
 import { useChannelCarry } from './channel-carry'
 import type { KeptChain } from './channel-merge'
 import { CarriedPanel, MergeAskPanel, type CarriedSound, type MergeAskSide } from './channel-panels'
@@ -115,6 +116,19 @@ export interface MixProps {
 /** The mic's channel: the page keeps whether it is on, heard, and its level and pan. */
 export interface MixMic {
   on: boolean
+  /** Its device is being opened: the browser may be asking whether the page may use the microphone. */
+  busy?: boolean
+  /** Switched on for a Link channel that is not playing in yet: it attaches by itself when it can. */
+  waiting?: boolean
+  /** The input is set to a Link channel another program sends: no microphone is asked for. */
+  link?: boolean
+  /** Why the input last could not be opened, in words for the person; null when it opened, or was not asked. */
+  error?: string | null
+  /**
+   * Opens the live input, and closes it: what the power switch of the Live input block does, on the
+   * strip too. Left out, the strip only says whether the input is on.
+   */
+  onOnChange?: (on: boolean) => void
   monitor: boolean
   level: number
   pan: number
@@ -270,6 +284,8 @@ interface StripProps {
   dropTarget?: boolean
   /** A click on the note; without it the note is plain text. */
   onNote?: () => void
+  /** The note is the switch of what plays into the strip, as the mic's is: lit while it is switched on. */
+  power?: Toggle & { title: string; disabled?: boolean }
   /** Not heard right now: muted, silenced by a solo elsewhere, or switched off. */
   quiet?: boolean
   /** Switched off altogether, as the mic is until it is enabled. */
@@ -329,6 +345,7 @@ function Strip({
   carried = false,
   dropTarget = false,
   onNote,
+  power,
   quiet = false,
   off = false,
   disabled = false,
@@ -616,7 +633,22 @@ function Strip({
           <span className="truncate">{name}</span>
         </div>
       )}
-      {onNote ? (
+      {power ? (
+        <div className="al-strip__row al-strip__note" data-testid={`${testId}-note`}>
+          <Tick
+            on={power.on}
+            onChange={power.onChange}
+            // The word that shows is part of the name: "Opening" and "Waiting" are said too.
+            aria-label={`${name} input: ${note}`}
+            title={power.title}
+            disabled={disabled || power.disabled}
+            data-testid={`${testId}-power`}
+            {...info.note}
+          >
+            {note}
+          </Tick>
+        </div>
+      ) : onNote ? (
         <button
           type="button"
           aria-haspopup="dialog"
@@ -961,6 +993,8 @@ export default function MixView({
   // On a remote the gap says where the mix is worked: no strip is merged or split here, and a question
   // about a merge that was open when this station stopped playing is put away.
   const mixOff = useSwitchedOff('mixer')
+  // On a remote the live input is the main station's: the Mic strip's switch says so.
+  const inputOff = useSwitchedOff('live-input')
   const merging = mixOff ? undefined : handed
   const putAway = mixOff ? (handed?.ask ? handed.onCancel : undefined) : undefined
   useEffect(() => putAway?.(), [putAway])
@@ -1044,13 +1078,30 @@ export default function MixView({
       }}
     />
   )
+  // The mic's switch stands as the power switch of the Live input block does: lit while the input is on,
+  // and while a Link channel is waited for, which a press lets go of.
+  const micWaiting = mic.waiting ?? false
+  const micOpening = (mic.busy ?? false) && !micWaiting
   const micStrip = (s: UseStripResult | null) => (
     <Strip
       id="mic"
       name="Mic"
       icon={<MicIcon />}
       hue="var(--al-ch-mic)"
-      note={mic.on ? 'On' : 'Off'}
+      note={mic.busy ? 'Opening' : micWaiting ? 'Waiting' : mic.on ? 'On' : 'Off'}
+      power={
+        mic.onOnChange && {
+          on: mic.on || micWaiting,
+          onChange: mic.onOnChange,
+          title: micOpening
+            ? 'The live input is being opened'
+            : mic.on || micWaiting
+              ? 'Switch the live input off'
+              : (mic.error ?? 'Switch the live input on'),
+          // One device is opened at a time: the browser's answer is waited for.
+          disabled: micOpening,
+        }
+      }
       off={!mic.on}
       disabled={!s}
       // Mute is the monitor switch turned round: muted, the mic is not heard.
@@ -1081,9 +1132,24 @@ export default function MixView({
         ),
         note: infoProps(
           'Input',
-          mic.on
-            ? 'On: the device of the live input is open, and what it sends arrives at this strip.'
-            : 'Off: nothing arrives at this strip until the live input is switched on. Its power switch is in the chain of the Mic (Chain, at the foot of this strip), and Record switches it on too.',
+          !mic.onOnChange
+            ? mic.on
+              ? 'On: the device of the live input is open, and what it sends arrives at this strip.'
+              : 'Off: nothing arrives at this strip until the live input is switched on. Its power switch is in the chain of the Mic (Chain, at the foot of this strip), and Record switches it on too.'
+            : micOpening
+              ? 'The live input is being opened: the browser may be asking whether this page may use the microphone.'
+              : micWaiting
+                ? 'Switched on, and the Link channel the input is set to is not playing in yet. It attaches by itself when it is in the Link session. A press stops the waiting.'
+                : mic.on
+                  ? 'On: the live input is open, and what it sends arrives at this strip. A press closes it, so nothing comes in, and Record opens it again when it is needed. It is the power switch in the chain of the Mic, here too.'
+                  : infoText(
+                      mic.error && `${mic.error} The chain of the Mic (Chain, at the foot of this strip) says more.`,
+                      mic.link
+                        ? 'Off: nothing arrives at this strip. A press listens to the Link channel the input is set to, and no microphone is asked for.'
+                        : 'Off: nothing arrives at this strip. A press opens the input device. The first time, the browser asks whether this page may use the microphone.',
+                      !mic.error && 'It is the power switch in the chain of the Mic, here too, and Record switches the input on as well.',
+                      !s && (inputOff?.info ?? mixOff?.info ?? NEEDS_AUDIO),
+                    ),
         ),
         mute: 'Stops the live input being heard in the mix: Monitor on the Mic channel, turned round. A muted input is still recorded.',
         level:

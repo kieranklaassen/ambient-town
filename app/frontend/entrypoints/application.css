@@ -2781,6 +2781,65 @@
     font-size: 10px;
   }
 
+  /*
+    The second cell of the chain's last block: it opens the list of whole
+    chains, as the place over it opens the list of single effects. A lower
+    dashed place under the large one, at every height of the bar: a row's
+    height where the bar is low, two where the effects stand upright.
+  */
+  .al-add__chain {
+    display: flex;
+    flex: 0 0 24px;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    box-sizing: border-box;
+    min-inline-size: 0;
+    margin-block-start: 6px;
+    padding: 0 6px;
+    border: 1px dashed var(--lm-muted);
+    border-radius: 0;
+    background: transparent;
+    color: var(--lm-muted);
+    font: inherit;
+    font-size: var(--lm-font-size);
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .al-add__chain:hover:not(:disabled) {
+    border-color: var(--lm-text);
+    color: var(--lm-text);
+  }
+
+  .al-add__chain:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
+  /* Lit while its list is open, as the place over it is: its frame solid in the accent, over a tint. */
+  .al-add__chain[aria-expanded='true'],
+  .al-add__chain[aria-expanded='true']:hover {
+    border-style: solid;
+    border-color: var(--lm-accent);
+    background: color-mix(in srgb, var(--lm-accent) 14%, transparent);
+    color: var(--lm-text);
+  }
+
+  .al-chain[data-upright] .al-add__chain {
+    flex-basis: 40px;
+    margin-block-start: 8px;
+  }
+
+  /* The large place is lower by the chain's cell under it, and what it names stands as much higher: under its plus still. */
+  @container add (min-width: 280px) {
+    .al-chain[data-upright] .al-add[data-chains] .al-add__quick {
+      inset-block-start: calc(50% + 12px);
+    }
+  }
+
   /* The swap and save cells among an effect's tools; what they look like while open is said beside the plate's tools, outside the layers. */
   .workstation-shell .lm-plate__tools :is(.al-swap, .al-save) {
     display: inline-flex;

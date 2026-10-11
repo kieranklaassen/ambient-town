@@ -7038,6 +7038,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           // In focus mode there is no folded row to leave: the bar goes away whole.
           onOpenChange={layout.focus ? (open) => setFocusMixer(open) : setBarOpen}
           foldsAway={layout.focus}
+          mixShown={mixerShown}
           narrow={layout.narrow}
           enabled={started}
           // On a remote the keys, a MIDI keyboard and the chords play the main station's instrument.
