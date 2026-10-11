@@ -1,6 +1,6 @@
 import type { ComponentProps } from 'react'
 
-import { MainAction } from '@/kit'
+import { PlainAction } from '@/kit'
 
 // What the ways of recording share inside the Record panel. Each is laid out
 // of the kit's parts (`@/kit`): a sentence that says what the way does, one
@@ -117,9 +117,9 @@ export const WAY_ICONS = {
 } as const
 
 /** Keep, beside a way's large action: `more` is the rest of its name, which a narrow panel leaves off. */
-export function KeepAction({ keeping, more, ...rest }: { keeping: boolean; more?: string } & Omit<ComponentProps<typeof MainAction>, 'children' | 'tone' | 'icon'>) {
+export function KeepAction({ keeping, more, ...rest }: { keeping: boolean; more?: string } & Omit<ComponentProps<typeof PlainAction>, 'children' | 'icon'>) {
   return (
-    <MainAction tone="plain" icon={WAY_ICONS.keep} {...rest}>
+    <PlainAction icon={WAY_ICONS.keep} {...rest}>
       {keeping ? (
         'Keeping'
       ) : (
@@ -128,6 +128,6 @@ export function KeepAction({ keeping, more, ...rest }: { keeping: boolean; more?
           {more && <span className="al-way__more"> {more}</span>}
         </>
       )}
-    </MainAction>
+    </PlainAction>
   )
 }

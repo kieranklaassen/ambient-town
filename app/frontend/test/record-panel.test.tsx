@@ -103,13 +103,13 @@ describe('the Record panel', () => {
     expect(text('sing-on')).toContain('With a second input device on')
     one.unmount()
     const two = panel(tools({ on: true, second: true }))
-    expect(screen.getByTestId('sing-status').textContent).toBe('Sing into the 2nd input')
+    expect(screen.getByTestId('sing-status').textContent).toBe('Sing into the Second input')
     expect(text('sing-on')).toContain('Sing listens to that one alone')
     expect(text('sing-on')).toContain('not the instrument on the first')
     expect(undescribedControls(two.container)).toEqual([])
     two.unmount()
     panel(tools({ on: true, second: true, mode: 'hits' }))
-    expect(screen.getByTestId('sing-status').textContent).toBe('Boom, ka, tss · 2nd input')
+    expect(screen.getByTestId('sing-status').textContent).toBe('Boom, ka, tss · Second input')
   })
 
   it('waits for audio, and for a Keep that is landing', () => {

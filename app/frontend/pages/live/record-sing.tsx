@@ -233,7 +233,7 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
                     : 'Listens to the live input for what you sing into it. It opens the input if it is off, as Record does, and the first time the browser asks for the microphone. With speakers the instrument is heard by the microphone too: headphones keep it out. On a phone or a tablet the microphone is asked for with echo cancelling, which takes most of the speaker out of it.',
                   second
                     ? 'A second input device is playing in, so Sing listens to that one alone, as it comes in: the voice’s microphone, and not the instrument on the first.'
-                    : 'With a second input device on (2nd, on the Live input panel), Sing listens to that one alone.',
+                    : 'With a second input device on (Second input, on the Live input block), Sing listens to that one alone.',
                 ),
           )}
         >
@@ -245,8 +245,8 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
               ? 'Opening the input'
               : second
                 ? hits
-                  ? 'Boom, ka, tss · 2nd input'
-                  : 'Sing into the 2nd input'
+                  ? 'Boom, ka, tss · Second input'
+                  : 'Sing into the Second input'
                 : hits
                   ? 'Boom, ka, tss'
                   : 'Hum, sing or whistle'}

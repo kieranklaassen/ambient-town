@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, 
 
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
-import { Choice, Hint, MainAction, Says, Tick, Well } from '@/kit'
+import { Choice, Hint, MainAction, Picker, Says, Tick, Well } from '@/kit'
 
 import type { ModeSource } from '@/audio/live-engine'
 import { REEL_MAX_SEC, REEL_SPEED_MAX, speedSemitones } from '@/audio/reel'
@@ -519,11 +519,11 @@ export default function TapeBody({ enabled, tape }: { enabled: boolean; tape: Ta
           />
           <span>s, at</span>
         </label>
-        <select
-          aria-label="Shadow kind"
+        <Picker
+          label="Shadow kind"
           value={kind}
           onChange={(event) => onKindChange(event.target.value as ShadowKind)}
-          className="al-field al-way__pick"
+          className="al-way__pick"
           data-testid="tape-kind"
           title="How the shadow comes back"
           {...infoProps(
@@ -543,7 +543,7 @@ export default function TapeBody({ enabled, tape }: { enabled: boolean; tape: Ta
               {SHADOW_KIND_LABELS[one]}
             </option>
           ))}
-        </select>
+        </Picker>
       </Step>
       <Speed tape={tape} enabled={enabled} />
       <div className="al-way__keeps">
@@ -578,7 +578,6 @@ export default function TapeBody({ enabled, tape }: { enabled: boolean; tape: Ta
           <Readout view={view} running={recording || playing} reel={reel} />
         </span>
         <KeepAction
-          small
           keeping={keeping}
           disabled={!enabled || keeping}
           title="Keep what was heard as a take with its stroke"

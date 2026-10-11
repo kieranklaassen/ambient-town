@@ -8045,7 +8045,7 @@ html.al-number-dragging * {
 }
 
 /* Keep stands at the far end of the row its way's action is on. */
-.al-way__acts > .lm-main-action[data-tone='plain']:last-child {
+.al-way__acts > .lm-plain-action:last-child {
   margin-inline-start: auto;
 }
 
@@ -8119,7 +8119,6 @@ html.al-number-dragging * {
 }
 
 .al-field.al-way__figure,
-.al-field.al-way__pick,
 .al-field.al-way__text {
   block-size: 18px;
   border: 1px solid var(--lm-edge);
@@ -8141,11 +8140,8 @@ html.al-number-dragging * {
   appearance: none;
 }
 
-.al-field.al-way__pick {
+.al-way__pick {
   flex: 0 1 auto;
-  inline-size: auto;
-  min-inline-size: 0;
-  padding: 0 2px;
 }
 
 .al-field.al-way__text {
@@ -8335,12 +8331,28 @@ html.al-number-dragging * {
 .al-way__ends {
   position: absolute;
   inset: 3px 8px auto;
-  display: flex;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   color: var(--lm-dim);
   font-size: 9.5px;
   line-height: 12px;
   pointer-events: none;
+}
+
+/* "still" stands at the left of the middle line, the far ends at the strip's two ends. */
+.al-way__ends > :nth-child(1) {
+  grid-area: 1 / 1;
+}
+
+.al-way__ends > :nth-child(2) {
+  grid-area: 1 / 1;
+  justify-self: end;
+  padding-inline-end: 5px;
+}
+
+.al-way__ends > :nth-child(3) {
+  grid-area: 1 / 2;
+  justify-self: end;
 }
 
 /* The speed as a figure over Wobble, at the strip's side. */
@@ -8459,7 +8471,7 @@ html.al-number-dragging * {
 }
 
 /* Lower still: the foot line goes too, and the well is left to what it draws. */
-@container record (max-height: 149px) {
+@container record (max-height: 159px) {
   .al-way__foot,
   .al-way__words,
   .al-way .lm-block-well__caption,
@@ -8488,10 +8500,19 @@ html.al-number-dragging * {
     gap: 8px;
   }
 
+  /* The line goes on to a second row and no further: a row with a mark has less room for it. */
   .al-ways .lm-list-row__line {
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
     font-size: 9.5px;
     line-height: 11px;
     white-space: normal;
+  }
+
+  /* The other ways at work are a lamp alone: the list names them. */
+  .al-recway__others > span {
+    display: none;
   }
 
   .al-way .lm-block-row__hint,
@@ -8561,5 +8582,19 @@ html.al-number-dragging * {
   .al-way__keeps > .al-way__read {
     flex-basis: 50%;
     text-align: start;
+  }
+}
+
+/* Low and narrow at once: what the way is doing is said in its head alone. */
+@container record (max-height: 159px) and (max-width: 299px) {
+  .al-way__now {
+    display: none;
+  }
+}
+
+/* Narrow and tall enough for the lines of the list: each is a box that can be cut at its second row. */
+@container record (max-width: 299px) and (min-height: 200px) {
+  .al-ways .lm-list-row__line {
+    display: -webkit-box;
   }
 }

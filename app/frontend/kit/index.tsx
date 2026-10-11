@@ -203,7 +203,6 @@ export function Says({ children, className, ...rest }: HTMLAttributes<HTMLParagr
 
 /**
  * The one large action of a block: filled before it is taken, in line while it runs (Stop).
- * `plain` is the action that stands beside it, as large and in the block's own colours (Keep).
  * `small` is an action on a row among choices, as tall as they are.
  */
 export function MainAction({
@@ -215,7 +214,7 @@ export function MainAction({
   ...rest
 }: {
   icon?: ReactNode
-  tone?: 'fill' | 'line' | 'plain'
+  tone?: 'fill' | 'line'
   small?: boolean
   children: ReactNode
 } & ButtonRest) {

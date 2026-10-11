@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboa
 
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
-import { MainAction, Row, Says, Tick, Well } from '@/kit'
+import { MainAction, PlainAction, Row, Says, Tick, Well } from '@/kit'
 
 import RecordNote from './record-mode-note'
 import { grainMarkPaths, grainMarks, grainWavePath } from '@/audio/grain-picture'
@@ -323,9 +323,7 @@ export default function GrainsBody({ enabled, grains }: { enabled: boolean; grai
           </Tick>
         </Row>
         <Row name="Keys" hint="The pitch the keys set">
-          <MainAction
-            small
-            tone="plain"
+          <PlainAction
             disabled={!enabled || sound === null}
             title="Play the open sound from the keys, as the Grain instrument on this spot and these settings"
             onClick={onInstrument}
@@ -338,7 +336,7 @@ export default function GrainsBody({ enabled, grains }: { enabled: boolean; grai
             )}
           >
             Make it the instrument
-          </MainAction>
+          </PlainAction>
           <span
             className="al-way__read"
             data-testid="grains-pitch"
@@ -356,7 +354,7 @@ export default function GrainsBody({ enabled, grains }: { enabled: boolean; grai
       </div>
       <Well
         className="al-way__well"
-        caption={sound ? (scrub ? 'Drag across the wave to hear the sound under your hand.' : 'Press a spot and grains play from there. Drag and they follow.') : 'The sound shows here as a wave once it is open.'}
+        caption={sound ? undefined : 'The sound shows here as a wave once it is open.'}
         data-testid="grains-display"
       >
         <div

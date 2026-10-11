@@ -1,6 +1,6 @@
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
-import { Choice, MainAction, Row, Says, Well } from '@/kit'
+import { Choice, MainAction, PlainAction, Row, Says, Well } from '@/kit'
 
 import { GUIDE_HI_KEY, GUIDE_LO_KEY, LAYER_GAP_DB, ROUND_ROBIN_MAX, type PlayedAgain } from '@/audio/instrument-zones'
 import { INSTRUMENT_NAME_MAX, budgetLine, keyName } from '@/audio/made-instruments'
@@ -163,8 +163,7 @@ export default function InstrumentBody({ enabled, instrument }: { enabled: boole
           <span className="min-w-0 truncate">{status}</span>
           {keys.length > 0 && <span className="shrink-0 text-al-dim">{keys.length} {keys.length === 1 ? 'key' : 'keys'}</span>}
         </span>
-        <MainAction
-          tone="plain"
+        <PlainAction
           disabled={!last}
           title="Let the last note go"
           onClick={onDropLast}
@@ -172,7 +171,7 @@ export default function InstrumentBody({ enabled, instrument }: { enabled: boole
           {...infoProps('Let the last note go', last ? `Lets ${last.name}, the note caught last, go: a wrong note, or a noise taken for one. Pressed again, the one before it goes.` : 'Waits for a note to have been caught.')}
         >
           Let it go
-        </MainAction>
+        </PlainAction>
       </div>
       <div className="al-way__rows">
         <Row name="Again" hint={again === 'replace' ? 'A key played again takes its place' : 'Takes of one key take turns'}>
@@ -188,9 +187,7 @@ export default function InstrumentBody({ enabled, instrument }: { enabled: boole
           />
         </Row>
         <Row name="Next" hint={asked !== null ? 'It is ringed on the keyboard' : 'Rings the key most worth playing'}>
-          <MainAction
-            small
-            tone={asked !== null ? 'line' : 'plain'}
+          <PlainAction
             disabled={!enabled}
             title="Ring the key that would be the most use to play next"
             onClick={onNext}
@@ -206,7 +203,7 @@ export default function InstrumentBody({ enabled, instrument }: { enabled: boole
             )}
           >
             {asked !== null ? `Play ${keyName(asked)}` : 'Next key'}
-          </MainAction>
+          </PlainAction>
         </Row>
         <Row name="Name">
           <input

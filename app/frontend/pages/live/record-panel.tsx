@@ -175,11 +175,12 @@ export default function RecordPanel({ enabled, instrument, narrow = false, recor
               {others.length > 0 && (
                 <span
                   className="al-recway__others"
+                  title={`Also at work: ${others.join(', ')}`}
                   data-testid="record-others"
                   {...infoProps('Also at work', `${others.join(' and ')} ${others.length === 1 ? 'is' : 'are'} at work too, under this way. Record, at the left, goes back to the list, where each has its mark.`)}
                 >
                   <i aria-hidden="true" />
-                  {others.join(', ')}
+                  <span>{others.join(', ')}</span>
                 </span>
               )}
             </BlockHead>
