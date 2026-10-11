@@ -49,6 +49,17 @@ into the master, and it has a capture of its own that holds the last moment
 for Keep. Keep hands that to `use-keep.ts`, which makes the take and the
 stroke as it does for anything played (`docs/keep.md`).
 
+The voice is made by the first press that asks for it, and Sustain catches a
+moment from the last tenth of a second it heard (its frame and half a hop:
+96 to 105 ms at the usual rates). Told to hold before it has heard that
+much, it catches a sliver of the sound: near silent and at no pitch, while
+the pad says Holding. So a hold first lets the voice hear `FREEZE_LISTEN_SEC`
+(0.15 s) of what feeds it (`RecordVoice.heardSec`, counted on the audio
+clock from when its newest source was connected). Only the first hold of a
+visit waits, and the first one after the live input is switched on, which
+is when the voice is given the input; every other one finds the voice
+listening and holds at once.
+
 ## What is and is not saved
 
 A kept moment is a take and a stroke like any other. The piece carries
@@ -73,6 +84,11 @@ The pedal was checked the same way (`pedal-check.mjs` with the project's
 files): a stand-in MIDI keyboard sent controller 64, given to the cell in
 MIDI Map by a click and a press, and the moment was held while it was down,
 with the Record panel showing and with it put away.
+
+The first hold of a visit was measured by itself (`first-hold-probe.mjs`
+beside the pedal check): 24 visits on a busy machine, a note, the agent's
+hold 0.4 s into it, the level three seconds on. Before the wait 6 of the 24
+first holds were near silent (rms 0.0005 against 0.26); with it none was.
 
 Not checked: nobody has listened to it, and no real pedal has been plugged
 in. What was frozen was a sine and a

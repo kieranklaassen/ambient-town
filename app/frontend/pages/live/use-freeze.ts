@@ -45,6 +45,20 @@ export const FREEZE_PARAMS: Readonly<Record<string, number>> = {
 /** How long Hold stays off between two moments, so the device sees the second as a new one. */
 export const FREEZE_AGAIN_MS = 60
 
+/**
+ * How long Sustain has to have listened before it can catch a moment whole.
+ * It catches from the last frame it heard and one half a hop earlier: 96 to
+ * 105 ms of sound at the usual rates. A voice made by this very press, or
+ * given a source it did not have, has heard less than that when Hold comes,
+ * and the moment it catches is a sliver of the sound: near silent, at no
+ * pitch, while the pad says Holding. So a hold waits until this much has
+ * been heard: the first hold of a visit does, and the first after the live
+ * input is switched on, and no other.
+ */
+export const FREEZE_LISTEN_SEC = 0.15
+/** How often it looks again while it waits, at most: the audio clock can run behind the wall's. */
+export const FREEZE_LISTEN_LOOKS = 8
+
 /** What Freeze is set to: kept in the browser, not in the piece. */
 export interface FreezeSettings {
   /** A press holds until the next press, in place of until it is let go. */
@@ -144,6 +158,12 @@ export function useFreeze(options: UseFreezeOptions) {
       // Let go, or the engine went, while it loaded.
       if (!voice || !wanted.current) return false
       voice.feed(engine.freezeSources())
+      // A voice that has only just begun to listen has no whole moment to catch yet: it hears first.
+      for (let looks = 0; looks < FREEZE_LISTEN_LOOKS && voice.heardSec < FREEZE_LISTEN_SEC; looks += 1) {
+        const short = FREEZE_LISTEN_SEC - voice.heardSec
+        await new Promise((done) => setTimeout(done, Math.max(10, short * 1000)))
+        if (!wanted.current || engineRef.current !== engine) return false
+      }
       // Off and on again: a moment that is held gives way to this one, once the device has seen it let go.
       if (heldRef.current) {
         voice.device.setParam('hold', 0)
