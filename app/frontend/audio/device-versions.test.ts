@@ -335,6 +335,19 @@ describe('carryScoreOver', () => {
     expect(once.lanes[0].breakpoints).toEqual([point(0, 11.85), point(2, 7.85)])
   })
 
+  it('moves what a lane with no point holds its setting at: the bottom of the knob, where it names no value', () => {
+    // 0 dB of Make-up under the node's gain, and a Q of 0.1 dB.
+    const piece = earlierPiece(compressor({ makeupDb: 3 }), filter({ q: 6 }))
+    piece.lanes = [
+      { id: 'makeup', target: { kind: 'device', device: 'compressor-1', param: 'makeupDb' }, breakpoints: [] },
+      { id: 'q', target: { kind: 'device', device: 'filter-1', param: 'q' }, breakpoints: [] },
+      { id: 'held', target: { kind: 'device', device: 'filter-1', param: 'q' }, defaultValue: 6, breakpoints: [] },
+    ]
+    const once = withCurrentSettings(piece)
+    expect(once.lanes.map((lane) => lane.defaultValue)).toEqual([3.66, 1.0116, 1.9953])
+    expect(once.lanes.map((lane) => lane.breakpoints)).toEqual([[], [], []])
+  })
+
   it('leaves a lane that names what every object answers to, on a device it carries', () => {
     // A stored lane can name anything as its setting; none of these is a knob.
     const piece = earlierPiece(compressor(), filter())

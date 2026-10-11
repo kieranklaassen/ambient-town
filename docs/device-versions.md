@@ -23,7 +23,8 @@ rewrites those numbers once so that the thing sounds as it did
   The whole of the old knob (0.1 to 20) lands between 1.01 and 10, inside
   the knob as it is now (still 0.1 to 20).
   Every other shape is left alone: its Q always was a plain number.
-- A **lane** written on the Q or the Make-up has its points moved with it.
+- A **lane** written on the Q or the Make-up has its points moved with it,
+  and the value it holds the setting at when it has no point.
 - A setting stored outside its knob is read as the device played it: held
   inside.
 

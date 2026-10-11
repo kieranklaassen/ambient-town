@@ -302,9 +302,11 @@ export function carryScoreOver(score: Score): CarriedScore {
     // A setting of its own, not a name every object answers to ("valueOf"): a stored lane can name anything.
     if (!moves || !ownKey(moves, lane.target.param)) return lane
     const move = moves[lane.target.param]
+    // With no point a lane holds its setting at the value it rests at: 0 where it says none.
+    const rests = lane.defaultValue !== undefined || lane.breakpoints.length === 0
     return {
       ...lane,
-      ...(lane.defaultValue === undefined ? {} : { defaultValue: move(lane.defaultValue) }),
+      ...(rests ? { defaultValue: move(lane.defaultValue ?? 0) } : {}),
       breakpoints: lane.breakpoints.map((point) => ({ ...point, value: move(point.value) })),
     }
   })
