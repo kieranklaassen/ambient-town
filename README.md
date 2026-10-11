@@ -146,7 +146,7 @@ A loop that never plays twice the same way can still be played back exactly. Eve
 
 - **Pass** in the transport says which time round the loop it is, counted from Stop. A pause, a click on the timeline and the loop switch stay in the pass; Stop goes back to pass 1. The − and + beside it go to another pass where the playhead is, and a click on the count goes back to the first.
 - **Seed** in the header is a number from 1 to 9999; a new piece is drawn one with its start. The same seed gives the same passes every time, so pass 14 is pass 14 today, tomorrow and in the file. **New seed** beside it picks another seed, which is another take of the same piece, and undo brings the last one back.
-- **Sounds** in the toolbar leaves the selected stroke to chance: every pass, or 3 in 4, 2 in 3, 1 in 2, 1 in 3, 1 in 4. On a pass it sits out it is silent from start to end and drawn faint, with its share written on it. Raising the share only adds passes to the ones it had.
+- **Sounds**, under Randomize in the stroke's right-click menu and at the head of its sound's chain (on a small screen in the stroke's row), leaves the selected stroke to chance: every pass, or 3 in 4, 2 in 3, 1 in 2, 1 in 3, 1 in 4. On a pass it sits out it is silent from start to end and drawn faint, with its share written on it. Raising the share only adds passes to the ones it had.
 - Chords that **Drift** move on by the same seed (see Chords).
 
 An agent has `set_pass`, `set_seed`, the `chance` of a stroke in `add_strokes` and `update_strokes`, and reads which passes a stroke sounds on from `list_strokes`.
