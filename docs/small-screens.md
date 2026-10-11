@@ -57,6 +57,7 @@ A page shown inside another page (the try-it page) has no viewport of its own. T
 ## Sound on iOS
 
 - The page asks for the `playback` audio session (`audio-session.ts`), so the ring switch on silent does not mute it. Safari 16.4 and later.
+- A playback session has no microphone: Safari refuses one under it, and the panel could only say "The microphone could not be opened." So every microphone is asked for through `openMicrophone` and let go of through `closeMicrophone` (the live input, a second input, a catch on a walk, the ask that brings the device names): while one is asked for or open the session is `play-and-record`, which the ring switch does not mute either, and it is `playback` again once the last is closed. A refusal the app has no words for now carries the browser's own name for it, "The microphone could not be opened (InvalidStateError).", so that a picture of the line says what it was.
 - A context the browser holds is woken on `pointerup`, `touchend` and `click` as well as a key, and again when the page comes back to the front.
 
 ## On the home screen
@@ -65,7 +66,7 @@ Added to a home screen from Safari's share sheet, the app opens without the brow
 
 ## Not tried on a device
 
-Everything here was checked in headless Chromium with touch emulation, at nine phone and iPad sizes. Never on Safari on iOS itself: how audio starts there, the WASM devices and the audio worklets, the playback session, and the viewport scale are as the standards and Apple's notes describe them, not as seen. The scaled frame was tried inside a page of another origin, and inside a sandboxed one, in that same Chromium: never inside the try-it page's own host, and never in Safari, where a scaled frame may draw less sharply or map a touch differently.
+Everything here was checked in headless Chromium with touch emulation, at nine phone and iPad sizes. Never on Safari on iOS itself: how audio starts there, the WASM devices and the audio worklets, the playback session and the recording one a microphone needs, and the viewport scale are as the standards and Apple's notes describe them, not as seen. The microphone's session was tried in Chromium with a stand-in that refuses a microphone under `playback` as Safari is taken to; what an iPhone does to the speaker's level and to where the sound comes out while its microphone is open was not. The scaled frame was tried inside a page of another origin, and inside a sandboxed one, in that same Chromium: never inside the try-it page's own host, and never in Safari, where a scaled frame may draw less sharply or map a touch differently.
 
 The offer's cells and the mark on the field's corner were not measured in a browser at all, with or without touch: the sizes above are what their classes ask for under a coarse pointer (`pointer-coarse:h-10!` and `pointer-coarse:min-w-16` on the offer, `pointer-coarse:size-10` on the mark), and the component tests check the classes, since their test page has no layout.
 

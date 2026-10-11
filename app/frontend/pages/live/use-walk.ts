@@ -4,6 +4,7 @@ import type { PlanarAudio } from '@kieranklaassen/live-mix'
 
 import type { ToolOutcome } from '@/agent/tool'
 import { decodeAudioFile } from '@/audio/audio-file'
+import { closeMicrophone, openMicrophone } from '@/audio/audio-session'
 import type { LiveEngine } from '@/audio/live-engine'
 import { voicePhraseKept } from '@/audio/record-voice'
 import { WALK_MAX_BYTES, WALK_MAX_SEC, WalkInbox, walkClock, walkParts, type WalkPart } from '@/audio/walk-catch'
@@ -53,11 +54,11 @@ export function browserWalkMedia(): WalkMedia | null {
       let stream: MediaStream
       try {
         // As it sounds: nothing taken out for speech.
-        stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } })
+        stream = await openMicrophone({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } })
       } catch {
         throw new Error(WALK_MIC_REFUSED)
       }
-      const close = () => stream.getTracks().forEach((track) => track.stop())
+      const close = () => closeMicrophone(stream)
       try {
         const kind = KINDS.find((each) => MediaRecorder.isTypeSupported(each))
         const recorder = new MediaRecorder(stream, kind ? { mimeType: kind, audioBitsPerSecond: 128_000 } : { audioBitsPerSecond: 128_000 })

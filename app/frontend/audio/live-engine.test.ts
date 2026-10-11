@@ -79,6 +79,7 @@ import {
   soundOps,
 } from './arrangement-score'
 import { UnreadableAudio } from './audio-file'
+import { openMicrophone } from './audio-session'
 import { captureMix } from './bounce'
 import { timelineSeconds } from './chord-player'
 import { HANDOVER_LEAD_SEC, TakeBridge, plainStandIn } from './loop-recorder'
@@ -2002,6 +2003,37 @@ describe('LiveEngine live input', () => {
     live.enableLiveInput(stream)
     await live.close()
     expect(stopped).toEqual(['mic'])
+  })
+
+  it('hands an iPhone its playback session back when the microphone is let go of, and not while another has taken its place', async () => {
+    const { live } = await build()
+    // Safari's session as the engine left it when it opened its context.
+    const session = { type: 'playback' }
+    Object.defineProperty(navigator, 'audioSession', { value: session, configurable: true })
+    try {
+      const media = {
+        getUserMedia: async () => {
+          const track = { readyState: 'live', stop: () => void (track.readyState = 'ended') }
+          return { getAudioTracks: () => [track], getTracks: () => [track] } as unknown as MediaStream
+        },
+      }
+      live.enableLiveInput(await openMicrophone({ audio: true }, media))
+      expect(session.type).toBe('play-and-record')
+      // Another device is picked: it is open before the first is let go of.
+      live.enableLiveInput(await openMicrophone({ audio: true }, media))
+      expect(session.type).toBe('play-and-record')
+      live.enableSecondInput(await openMicrophone({ audio: true }, media))
+      live.disableLiveInput()
+      expect(session.type).toBe('play-and-record')
+      live.disableSecondInput()
+      expect(session.type).toBe('playback')
+      live.enableLiveInput(await openMicrophone({ audio: true }, media))
+      expect(session.type).toBe('play-and-record')
+      await live.close()
+      expect(session.type).toBe('playback')
+    } finally {
+      Reflect.deleteProperty(navigator, 'audioSession')
+    }
   })
 
   it('lets go of what is its own when its engine was taken down first', async () => {

@@ -173,7 +173,7 @@ import {
 } from './audio-output'
 import { decodeAudioFile } from './audio-file'
 import { FoundLevel, type ListeningLimiter } from './found-level'
-import { preferPlaybackSession } from './audio-session'
+import { closeMicrophone, preferPlaybackSession } from './audio-session'
 import { INPUT_MODE_RAMP_SEC, InputFormat, type InputMode } from './input-format'
 import { KEEP_SECTION_GAP_SEC } from './keep-plan'
 import { KeepBuffer, type KeepBufferOptions } from './keep-buffer'
@@ -3022,7 +3022,7 @@ export class LiveEngine {
     second.toChannel.disconnect()
     second.toLimiter.disconnect()
     second.format.dispose()
-    for (const track of second.stream.getTracks()) track.stop()
+    closeMicrophone(second.stream)
   }
 
   /** Points the second device's way past the effects at the master's limiter as the chain now stands. */
@@ -3103,7 +3103,7 @@ export class LiveEngine {
     const stream = this.inputStream
     if (!stream) return
     this.inputStream = null
-    for (const track of stream.getTracks()) track.stop()
+    closeMicrophone(stream)
   }
 
   // Decodes an audio file with the browser's decoder and keeps the result:

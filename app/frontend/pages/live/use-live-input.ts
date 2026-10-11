@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 
 import type { StorageLike } from '@kieranklaassen/live-mix'
 
+import { closeMicrophone, openMicrophone } from '@/audio/audio-session'
 import type { InputMode } from '@/audio/input-format'
 import type { ContextLatency } from '@/audio/latency'
 import type { RoundTripMeasurement } from '@/audio/latency-probe'
@@ -458,17 +459,17 @@ export function useLiveInput({ engineRef, started, storage, outputId = null, lin
       try {
         let stream: MediaStream
         try {
-          stream = await navigator.mediaDevices.getUserMedia(liveInputConstraints(deviceId, speakerBesideMicrophone()))
+          stream = await openMicrophone(liveInputConstraints(deviceId, speakerBesideMicrophone()))
         } catch (error) {
           if (deviceId === null || !deviceMissing(error)) throw error
           // Unless another was picked meanwhile: that one is remembered now.
           if (settingsRef.current.deviceId === deviceId) change({ deviceId: null })
-          stream = await navigator.mediaDevices.getUserMedia(liveInputConstraints(null, speakerBesideMicrophone()))
+          stream = await openMicrophone(liveInputConstraints(null, speakerBesideMicrophone()))
         }
         const current = engineRef.current
         // The engine went, or a Link channel was chosen or the input switched off while the browser was asking.
         if (!current || linkWantedRef.current || askedRef.current === 'off') {
-          for (const track of stream.getTracks()) track.stop()
+          closeMicrophone(stream)
           setCapture(IDLE_CAPTURE)
           return false
         }
@@ -479,7 +480,7 @@ export function useLiveInput({ engineRef, started, storage, outputId = null, lin
           // The engine could not take it (a browser that plays no device running at another rate than its own):
           // the device is let go of, so that none stays open with nothing listening to it.
           current.disableLiveInput()
-          for (const track of stream.getTracks()) track.stop()
+          closeMicrophone(stream)
           throw error
         }
         const [track] = stream.getAudioTracks()
