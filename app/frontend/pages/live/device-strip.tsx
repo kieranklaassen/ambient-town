@@ -220,6 +220,8 @@ const SWITCH_ROWS = 1
 const SIDE_ROWS = 5
 /** Whose chain a sound's is, said under its strip: three lines of a name that wraps. */
 const SOUND_NOTE_ROWS = 3
+/** From this many rows the strip at a chain's left stands its fader up, as in the Mix: the Master's, with the most rows over it, keeps four for the well. */
+const UPRIGHT_SIDE_ROWS = 13
 
 /** A sound in the chain's channel picker: the sound's id behind this. */
 const SOUND_KEY = 'sound:'
@@ -387,7 +389,9 @@ export default function DeviceStrip({
   const bodyRows = narrow ? rows - SWITCH_ROWS : rows
   const foldClass = `border-b border-l border-r-0 border-al-border ${narrow ? 'order-last' : ''}`
   // The rows left under the channel's name and its strip, for the legend.
-  const legendRows = rows - SWITCH_ROWS - (shown === PLUGINS_TAB.id ? 0 : SIDE_ROWS)
+  // Where the strip's fader stands the room under the strip is the fader's: the legend takes one row and the sound's note none.
+  const sideUpright = !narrow && rows >= UPRIGHT_SIDE_ROWS && shown !== PLUGINS_TAB.id
+  const legendRows = sideUpright ? 1 : rows - SWITCH_ROWS - (shown === PLUGINS_TAB.id ? 0 : SIDE_ROWS)
   // What the chain draws; nothing while the mix shows in its place.
   const open = view === 'chain' ? shown : null
   const keys = open === 'instrument'
@@ -629,7 +633,7 @@ export default function DeviceStrip({
               {!narrow && (
                 <div className="flex min-h-0 flex-1 flex-col overflow-y-auto" data-testid="chain-side">
                   {shown !== PLUGINS_TAB.id && (
-                    <MixView {...mixView} side={{ channel: shown, sampleId: sound?.sampleId ?? null }} />
+                    <MixView {...mixView} side={{ channel: shown, sampleId: sound?.sampleId ?? null, upright: sideUpright }} />
                   )}
                   {shown === 'sound' && sound && legendRows >= LEGEND_ROWS + SOUND_NOTE_ROWS && (
                     // The chain starts at the strip's own edge: what it is the chain of is said here, in room nothing else had.

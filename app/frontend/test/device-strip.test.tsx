@@ -1013,10 +1013,13 @@ describe('DeviceStrip before audio starts', () => {
     // With two rows free it is one arrow under the other,
     rerender(<Strip rows={8} />)
     expect(screen.getByTestId('flow-legend').getAttribute('data-inline')).toBeNull()
-    // and so it is at the bar's default height, which leaves it nine.
+    // and so it is up to twelve rows.
+    rerender(<Strip rows={12} />)
+    expect(screen.getByTestId('flow-legend').getAttribute('data-inline')).toBeNull()
+    // From thirteen, and so at the bar's default height, the strip's fader stands in the room under it: the legend lies on one row again.
     rerender(<Strip rows={DEFAULT_DEVICE_ROWS} />)
     expect(screen.getByTestId('flow-legend').textContent).toBe('notesaudio')
-    expect(screen.getByTestId('flow-legend').getAttribute('data-inline')).toBeNull()
+    expect(screen.getByTestId('flow-legend').getAttribute('data-inline')).toBe('true')
     // The Plug-ins list has no strip, so the legend has the room at any height.
     rerender(<Strip rows={DEFAULT_DEVICE_ROWS} plugins={hostProps().plugins} />)
     openChain('plugins')
@@ -1624,11 +1627,30 @@ describe('DeviceStrip with audio', () => {
     expect(screen.queryByTestId('sound-chain-add-starred')).toBeNull()
   })
 
-  it('says whose chain a sound\'s is under its strip only where the bar has the rows', async () => {
+  it('stands the fader of the strip at a chain\'s left in a well, as in the Mix, where the bar has the rows', async () => {
     const { live } = await buildEngine()
-    const { rerender } = render(<Strip live={live} sound={{ sampleId: 7, name: 'Rain on tin', colour: 2 }} rows={15} />)
+    const { rerender } = render(<Strip live={live} rows={13} />)
+    const strip = () => within(screen.getByTestId('chain-side')).getByTestId('mixer-strip-keys')
+    expect(strip().getAttribute('data-side')).toBe('upright')
+    expect(within(strip()).getByRole('slider', { name: /level/i }).getAttribute('aria-orientation')).toBe('vertical')
+    expect(strip().querySelector('.al-strip__level')).toBeTruthy()
+    // A row less and it lies along its row, as it does where the bar is flat.
+    rerender(<Strip live={live} rows={12} />)
+    expect(strip().getAttribute('data-side')).toBe('')
+    expect(strip().querySelector('.al-strip__level')).toBeNull()
+    // In a narrow shell the bar has no side column at all.
+    rerender(<Strip live={live} rows={15} narrow />)
+    expect(screen.queryByTestId('chain-side')).toBeNull()
+  })
+
+  it('says whose chain a sound\'s is under its strip only where the bar has the rows and the fader lies down', async () => {
+    const { live } = await buildEngine()
+    const { rerender } = render(<Strip live={live} sound={{ sampleId: 7, name: 'Rain on tin', colour: 2 }} rows={12} />)
     openChain('sound')
     expect(screen.getByTestId('device-sound')).toBeTruthy()
+    // Where the fader stands the room under the strip is its own.
+    rerender(<Strip live={live} sound={{ sampleId: 7, name: 'Rain on tin', colour: 2 }} rows={15} />)
+    expect(screen.queryByTestId('device-sound')).toBeNull()
     rerender(<Strip live={live} sound={{ sampleId: 7, name: 'Rain on tin', colour: 2 }} rows={8} />)
     expect(screen.queryByTestId('device-sound')).toBeNull()
     // The picker over the strip still names it.
@@ -1638,7 +1660,7 @@ describe('DeviceStrip with audio', () => {
   it('gives the active sound its own chain behind the stroke level trim', async () => {
     const { ctx, live } = await buildEngine()
     registerFake(live, ctx, 'repeat', 'Repeat', 'delay')
-    render(<Strip live={live} sound={{ sampleId: 7, name: 'Rain on tin', colour: 2 }} />)
+    render(<Strip live={live} sound={{ sampleId: 7, name: 'Rain on tin', colour: 2 }} rows={12} />)
     openChain('sound')
     // Whose chain it is stands under its strip, in the side column: the chain starts at the column's edge.
     expect(screen.getByTestId('device-sound').textContent).toBe('Effects on every stroke of Rain on tin.')
@@ -3839,7 +3861,7 @@ describe('The mix', () => {
     expect(chain().hidden).toBe(false)
     expect(chain().getAttribute('data-channel')).toBe('sound')
     expect(shownChain()).toBe('sound')
-    expect(screen.getByTestId('device-sound').textContent).toContain('Choir pad')
+    expect(screen.getByTestId<HTMLSelectElement>('device-channel').selectedOptions[0].textContent).toBe('Choir pad')
 
     open('keys')
     expect(chain().getAttribute('data-channel')).toBe('instrument')
@@ -3873,7 +3895,7 @@ describe('The mix', () => {
     expect(picked).toEqual([9])
     expect(screen.queryByTestId('mixer')).toBeNull()
     expect(screen.getByTestId('device-chain').getAttribute('data-channel')).toBe('sound')
-    expect(screen.getByTestId('device-sound').textContent).toContain('Choir pad')
+    expect(screen.getByTestId<HTMLSelectElement>('device-channel').selectedOptions[0].textContent).toBe('Choir pad')
     expect(undescribedControls(container)).toEqual([])
   })
 

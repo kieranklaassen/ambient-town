@@ -3810,7 +3810,7 @@
 }
 
 /* The level: a well that holds the scale, the fader and the meter. */
-.al-mix .al-strip__level {
+:is(.al-mix, .al-strip--side-up) .al-strip__level {
   gap: 0;
   margin: 4px;
   padding: 10px 4px 8px 2px;
@@ -3839,21 +3839,21 @@
 }
 
 /* Scale, fader and meter each have a column: 26, 24 and what is left, which is the meter's own width and more. */
-.al-mix .al-strip__scale {
+:is(.al-mix, .al-strip--side-up) .al-strip__scale {
   flex: 0 0 26px;
   margin: 0;
   color: var(--lm-muted);
 }
 
-.al-mix .al-strip__scale > span {
+:is(.al-mix, .al-strip--side-up) .al-strip__scale > span {
   inset-inline-end: 9px;
 }
 
-.al-mix .al-strip__scale > span[data-unity] {
+:is(.al-mix, .al-strip--side-up) .al-strip__scale > span[data-unity] {
   color: var(--lm-text);
 }
 
-.al-mix .al-strip__scale > span::after {
+:is(.al-mix, .al-strip--side-up) .al-strip__scale > span::after {
   position: absolute;
   inset-block-start: 50%;
   inset-inline-end: -9px;
@@ -3863,7 +3863,7 @@
   content: '';
 }
 
-.al-mix .al-strip__scale > i {
+:is(.al-mix, .al-strip--side-up) .al-strip__scale > i {
   position: absolute;
   inset-inline-end: 0;
   inline-size: 3px;
@@ -3872,7 +3872,7 @@
   transform: translateY(50%);
 }
 
-.al-mix .al-strip__level > .lm-meter {
+:is(.al-mix, .al-strip--side-up) .al-strip__level > .lm-meter {
   flex: 0 0 auto;
   margin-inline-start: 3px;
 }
@@ -7451,4 +7451,20 @@ html.al-number-dragging * {
   max-inline-size: 360px;
   overflow-y: auto;
   font-size: 11px;
+}
+
+/* ---- The strip at a chain's left with its fader standing, as in the Mix ---- */
+
+.al-strip.al-strip--side-up {
+  flex: 1 1 0;
+  min-block-size: 0;
+}
+
+/* Where a sound's strip has no dB scale to share the well with, the fader and the meter stand in its middle. */
+.al-strip--side-up .al-strip__level {
+  justify-content: center;
+}
+
+.al-strip--side-up > .al-strip__foot {
+  flex: none;
 }
