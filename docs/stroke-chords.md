@@ -57,7 +57,7 @@ The model is `pages/live/stroke-chords.ts`; the engine's part is
 ## When it changes
 
 A chord lasts whole passes. A pass is one time round the stroke's lane: the
-piece's loop, or the sound's own length where Realign gave it one. Passes are
+piece's loop, or the sound's own length where Repeats gave it one. Passes are
 counted from Stop. Which chord sounds is read from the counted pass and
 nothing else (`steps[floor(pass / every) % steps.length]`), so pass 9 plays
 the same chord every time, a jump to a pass lands on its chord, and an export

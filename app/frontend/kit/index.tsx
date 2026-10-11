@@ -313,6 +313,110 @@ export function Dropdown({
   )
 }
 
+/**
+ * The frame of a `Dropdown` over a list of the caller's own: a button that says what is picked,
+ * and a press opens the list. The caller says whether it is open (`aria-expanded`).
+ */
+export function DropdownButton({
+  children,
+  className,
+  ...rest
+}: {
+  children: ReactNode
+  ref?: Ref<HTMLButtonElement>
+} & ButtonRest) {
+  return (
+    <button {...rest} type="button" className={join('lm-dropdown', className)}>
+      {children}
+    </button>
+  )
+}
+
+export interface ChoiceListOption<T extends string | number> {
+  value: T
+  name: ReactNode
+  /** One sentence under the name: what the choice does. */
+  line?: ReactNode
+  /** What the option's button is given besides: `infoProps`, a `data-testid`, a `title`. */
+  props?: ButtonRest & DataRest
+}
+
+/**
+ * One of a few, each on a row of a list with a sentence under its name: the picked one has its
+ * ring filled. For a choice whose options need saying what they do. The arrow keys, Home and End
+ * move among the rows, and a press picks.
+ */
+export function ChoiceList<T extends string | number>({
+  options,
+  value,
+  onChange,
+  label,
+  className,
+  ...rest
+}: {
+  options: readonly ChoiceListOption<T>[]
+  value: T | null
+  onChange: (value: T) => void
+  /** The accessible name of the group. */
+  label: string
+  ref?: Ref<HTMLDivElement>
+} & DivRest) {
+  // The Tab key stops on the picked row, or on the first while none is.
+  const stop = Math.max(
+    0,
+    options.findIndex((option) => option.value === value),
+  )
+  return (
+    <div
+      {...rest}
+      role="radiogroup"
+      aria-label={label}
+      className={join('lm-choice-list', className)}
+      onKeyDown={(event) => {
+        rest.onKeyDown?.(event)
+        const rows = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]:not(:disabled)')]
+        const at = rows.indexOf(event.target as HTMLElement)
+        const held = event.shiftKey || event.altKey || event.ctrlKey || event.metaKey
+        if (event.defaultPrevented || held || at < 0) return
+        const to =
+          event.key === 'ArrowDown'
+            ? Math.min(at + 1, rows.length - 1)
+            : event.key === 'ArrowUp'
+              ? Math.max(at - 1, 0)
+              : event.key === 'Home'
+                ? 0
+                : event.key === 'End'
+                  ? rows.length - 1
+                  : -1
+        if (to < 0) return
+        // The keys are the list's: a panel around it has nothing left to do with them.
+        event.preventDefault()
+        event.stopPropagation()
+        rows[to]?.focus()
+      }}
+    >
+      {options.map((option, index) => (
+        <button
+          {...option.props}
+          key={String(option.value)}
+          type="button"
+          role="radio"
+          aria-checked={option.value === value}
+          tabIndex={index === stop ? 0 : -1}
+          onClick={() => onChange(option.value)}
+          className={join('lm-choice-list__option', option.props?.className)}
+        >
+          <i className="lm-choice-list__ring" aria-hidden="true" />
+          <span className="lm-choice-list__words">
+            <span className="lm-choice-list__name">{option.name}</span>
+            {option.line !== undefined && <span className="lm-choice-list__line">{option.line}</span>}
+          </span>
+        </button>
+      ))}
+    </div>
+  )
+}
+
 /** A thing that is on or off, as a box with its word: the box fills when on. */
 export function Tick({
   on,
@@ -469,12 +573,13 @@ export function Group({
  * A named group of a bar that is one row tall: its name in small capitals beside what belongs to
  * it, and the parts in it as low as the row, 16 px; `low`, 14 px, in a bar whose row keeps its
  * edges for a bevel. `bare` leaves the name undrawn where the bar has no room for it: it names
- * the group all the same.
+ * the group all the same. `ruled` draws a rule before it, in a bar whose groups stand on one ground.
  */
 export function BarGroup({
   name,
   bare = false,
   low = false,
+  ruled = false,
   children,
   className,
   ...rest
@@ -482,6 +587,7 @@ export function BarGroup({
   name: ReactNode
   bare?: boolean
   low?: boolean
+  ruled?: boolean
   children: ReactNode
 } & DivRest) {
   const id = useId()
@@ -493,6 +599,7 @@ export function BarGroup({
       className={join('lm-bar-group', className)}
       data-bare={bare || undefined}
       data-low={low || undefined}
+      data-ruled={ruled || undefined}
     >
       <span id={id} className="lm-bar-group__name">
         {name}
@@ -556,6 +663,31 @@ export function Hint({ children, className, ...rest }: HTMLAttributes<HTMLSpanEl
   return (
     <span {...rest} className={join('lm-hint', className)}>
       {children}
+    </span>
+  )
+}
+
+/**
+ * A number in a frame with what it is counted in: the caller's own field or a readout, and its
+ * unit after it. `chars` is how many figures a field shows.
+ */
+export function Figure({
+  unit,
+  chars,
+  children,
+  className,
+  style,
+  ...rest
+}: {
+  unit?: ReactNode
+  chars?: number
+  children: ReactNode
+} & HTMLAttributes<HTMLSpanElement>) {
+  const shown = chars === undefined ? style : ({ ...style, '--lm-figure-chars': chars } as CSSProperties)
+  return (
+    <span {...rest} className={join('lm-figure', className)} style={shown}>
+      {children}
+      {unit !== undefined && <span className="lm-figure__unit">{unit}</span>}
     </span>
   )
 }

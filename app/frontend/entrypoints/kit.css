@@ -513,6 +513,107 @@
   cursor: default;
 }
 
+/* The same frame as a button, over a list of the caller's own: lit while the list is open. */
+button.lm-dropdown {
+  text-align: start;
+  white-space: nowrap;
+}
+
+button.lm-dropdown[aria-expanded='true'] {
+  border-color: var(--lm-accent);
+  box-shadow: 0 0 0 1px var(--lm-accent);
+}
+
+/* A choice laid out as a list: each option a row, a sentence under its name, a ring that fills when picked. */
+.lm-choice-list {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
+.lm-choice-list__option {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-block-size: 36px;
+  margin: 0;
+  padding: 3px 10px;
+  border: 0;
+  border-block-end: 1px solid var(--lm-border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--lm-text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.lm-choice-list__option:last-child {
+  border-block-end: 0;
+}
+
+.lm-choice-list__option:hover,
+.lm-choice-list__option[aria-checked='true'] {
+  background: var(--lm-raised);
+}
+
+.lm-choice-list__option:focus-visible {
+  outline: 1px solid var(--lm-focus);
+  outline-offset: -2px;
+}
+
+.lm-choice-list__option:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.lm-choice-list__ring {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  inline-size: 12px;
+  block-size: 12px;
+  border: 1px solid var(--lm-edge);
+  border-radius: 50%;
+  background: var(--lm-raised);
+}
+
+.lm-choice-list__option[aria-checked='true'] > .lm-choice-list__ring {
+  border-color: var(--lm-accent);
+}
+
+.lm-choice-list__option[aria-checked='true'] > .lm-choice-list__ring::after {
+  content: '';
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: var(--lm-accent);
+}
+
+.lm-choice-list__words {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+
+.lm-choice-list__name {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 15px;
+}
+
+.lm-choice-list__line {
+  color: var(--lm-muted);
+  font-size: 10.5px;
+  line-height: 13px;
+}
+
 .lm-tick {
   display: inline-flex;
   flex: none;
@@ -847,6 +948,63 @@
   font-family: var(--lm-font-mono);
   font-size: 9.5px;
   font-variant-numeric: tabular-nums;
+}
+
+/* A number in a frame, with what it is counted in. */
+.lm-figure {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  box-sizing: border-box;
+  block-size: 20px;
+  padding: 0 5px;
+  border: 1px solid var(--lm-hairline);
+  border-radius: var(--lm-radius);
+  background: var(--lm-sunken);
+  color: var(--lm-text);
+  font-family: var(--lm-font-mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.lm-figure > input {
+  box-sizing: content-box;
+  inline-size: calc(var(--lm-figure-chars, 3) * 1ch);
+  min-inline-size: 0;
+  block-size: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  appearance: textfield;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+  text-align: end;
+}
+
+.lm-figure > input::-webkit-inner-spin-button {
+  appearance: none;
+}
+
+.lm-figure > input:focus {
+  outline: 0;
+}
+
+.lm-figure:focus-within {
+  border-color: var(--lm-focus);
+}
+
+.lm-figure:has(> input:disabled) {
+  color: var(--lm-dim);
+}
+
+.lm-figure__unit {
+  color: var(--lm-dim);
 }
 
 .lm-block-well {
@@ -1301,12 +1459,26 @@
   --lm-bar-part: 14px;
 }
 
-.lm-bar-group :is(.lm-plain-action, .lm-tick, .lm-dropdown, .lm-main-action, .lm-joined) {
+.lm-bar-group :is(.lm-plain-action, .lm-tick, .lm-dropdown, .lm-main-action, .lm-joined, .lm-figure) {
   block-size: var(--lm-bar-part);
 }
 
 .lm-bar-group .lm-choice__option {
   block-size: calc(var(--lm-bar-part) - 2px);
+}
+
+/* `ruled`: a rule before the group, in a bar whose groups stand on one ground, and its parts closer. */
+.lm-bar-group[data-ruled] {
+  border-inline-start: 1px solid var(--lm-border);
+}
+
+.lm-bar-group[data-ruled] .lm-choice__option {
+  padding: 0 6px;
+}
+
+.lm-bar-group[data-ruled] .lm-plain-action {
+  gap: 4px;
+  padding: 0 7px 0 5px;
 }
 
 /* Parts that are one control: one frame, a rule between them. */

@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { BarGroup, Card, Choice, Dropdown, Group, Joined, KeptSheet, NamedChip, Offer, Pill, Places, PlainAction, SearchField, SheetPart, Step, Tally, Tick } from '.'
+import { BarGroup, Card, Choice, ChoiceList, Dropdown, DropdownButton, Figure, Group, Joined, KeptSheet, NamedChip, Offer, Pill, Places, PlainAction, SearchField, SheetPart, Step, Tally, Tick } from '.'
 
 afterEach(cleanup)
 
@@ -78,6 +78,95 @@ describe('Choice, Tick and Dropdown', () => {
     expect([...list.options].map((option) => option.textContent)).toEqual(['C', 'D'])
     fireEvent.change(list, { target: { value: '2' } })
     expect(onChange).toHaveBeenCalledWith('2')
+  })
+})
+
+describe('DropdownButton and ChoiceList', () => {
+  it('is a button in a dropdown\'s frame that says what is picked', () => {
+    const onClick = vi.fn()
+    render(
+      <DropdownButton aria-expanded={false} onClick={onClick} data-testid="cell">
+        1 hour
+      </DropdownButton>,
+    )
+    const cell = screen.getByRole('button', { name: '1 hour' })
+    expect(cell).toBe(screen.getByTestId('cell'))
+    expect(cell.className).toBe('lm-dropdown')
+    fireEvent.click(cell)
+    expect(onClick).toHaveBeenCalledTimes(1)
+  })
+
+  const options = [
+    { value: 'a', name: 'Every pass', line: 'The same each time.', props: { 'data-testid': 'row-a' } },
+    { value: 'b', name: '1 hour', line: 'Back together in an hour.' },
+    { value: 'c', name: 'Never' },
+  ] as const
+
+  it('lays a choice out as rows with a sentence each, marks the picked one and tells a press', () => {
+    const onChange = vi.fn()
+    render(<ChoiceList label="Repeats" value="b" onChange={onChange} options={options} />)
+    const rows = within(screen.getByRole('radiogroup', { name: 'Repeats' })).getAllByRole('radio')
+    expect(rows.map((row) => row.getAttribute('aria-checked'))).toEqual(['false', 'true', 'false'])
+    expect(rows.map((row) => row.textContent)).toEqual(['Every passThe same each time.', '1 hourBack together in an hour.', 'Never'])
+    expect(rows[0]).toBe(screen.getByTestId('row-a'))
+    // The Tab key stops on the picked row alone.
+    expect(rows.map((row) => row.tabIndex)).toEqual([-1, 0, -1])
+    fireEvent.click(rows[2])
+    expect(onChange).toHaveBeenCalledWith('c')
+  })
+
+  it('moves among its rows with the arrow keys, Home and End, and picks nothing by moving', () => {
+    const onChange = vi.fn()
+    const around = vi.fn()
+    render(
+      <div onKeyDown={around}>
+        <ChoiceList label="Repeats" value={null} onChange={onChange} options={options} />
+      </div>,
+    )
+    const rows = screen.getAllByRole('radio')
+    // With none picked the first row is where Tab stops.
+    expect(rows.map((row) => row.tabIndex)).toEqual([0, -1, -1])
+    rows[0].focus()
+    fireEvent.keyDown(rows[0], { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(rows[1])
+    fireEvent.keyDown(rows[1], { key: 'End' })
+    expect(document.activeElement).toBe(rows[2])
+    fireEvent.keyDown(rows[2], { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(rows[2])
+    fireEvent.keyDown(rows[2], { key: 'Home' })
+    expect(document.activeElement).toBe(rows[0])
+    fireEvent.keyDown(rows[0], { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(rows[0])
+    expect(onChange).not.toHaveBeenCalled()
+    // Those keys are the list's; any other goes on to what is around it.
+    expect(around).not.toHaveBeenCalled()
+    fireEvent.keyDown(rows[0], { key: 'Escape' })
+    expect(around).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('BarGroup and Figure', () => {
+  it('names a group of a bar by its small capitals, and frames a number with its unit', () => {
+    render(
+      <BarGroup name="Length" data-testid="group">
+        <Figure unit="s" chars={4} data-testid="figure">
+          <input aria-label="Length in seconds" defaultValue="32" />
+        </Figure>
+      </BarGroup>,
+    )
+    const group = screen.getByRole('group', { name: 'Length' })
+    expect(group).toBe(screen.getByTestId('group'))
+    expect(group.className).toBe('lm-bar-group')
+    const figure = screen.getByTestId('figure')
+    expect(figure.textContent).toBe('s')
+    expect(figure.style.getPropertyValue('--lm-figure-chars')).toBe('4')
+    expect(within(figure).getByRole('textbox', { name: 'Length in seconds' })).toBeTruthy()
+  })
+
+  it('frames a readout with no unit as it is', () => {
+    render(<Figure data-testid="figure">41:07</Figure>)
+    expect(screen.getByTestId('figure').textContent).toBe('41:07')
+    expect(screen.getByTestId('figure').getAttribute('style')).toBeNull()
   })
 })
 
