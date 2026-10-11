@@ -7,9 +7,9 @@
 // what it was handed. From #171 it takes two channels whatever it is handed,
 // so a sound in one channel plays as loud as the same sound in two.
 //
-// In this app that changes one thing. A stroke with a place on the field
-// (`pages/live/paint-depth.ts`: any Depth above 0) has a pan of its own in
-// the engine, which made the level up for one channel before and after, and
+// In what a piece plays, that changes one thing. A stroke with a place on the
+// field (`pages/live/paint-depth.ts`: any Depth above 0) has a pan of its own
+// in the engine, which made the level up for one channel before and after, and
 // hands the track two. With the Depth at 0 a stroke names no place: the
 // sound's own channels reach the trim, and a sound in one channel (a take
 // from one microphone, a file in one channel) came out 3.01 dB under the same
@@ -34,6 +34,11 @@
 // the sound is heard at all. A sound whose audio never arrives stays on the
 // list, which is saved with the piece, until it does.
 //
+// A sound is listed by its track's name: its number is another where the piece
+// is opened in another browser, from a file or by the player, and a sound is
+// renamed there by its names. And the page says a Local sound's audio is here
+// only for a file of the sound's own name (`isLocalFileOf`).
+//
 // Not carried: a stroke turned past 12 dB names the middle whatever the Depth
 // and never was under, so on a sound whose fader is turned down here it is
 // 3.01 dB lower than it was. And the piece is carried as it was saved: with
@@ -47,7 +52,14 @@ import {
   type Score,
 } from '@kieranklaassen/live-mix'
 
-import { DEPTH_META, ONE_CHANNEL_META, ONE_CHANNEL_PAN, brushTrackName, brushTracksOf } from './arrangement-score'
+import {
+  DEPTH_META,
+  ONE_CHANNEL_META,
+  ONE_CHANNEL_PAN,
+  brushSampleId,
+  brushTrackName,
+  brushTracksOf,
+} from './arrangement-score'
 import { isFactorySampleId } from './factory-sounds'
 
 /** What a pan handed one channel took off each side in the middle, as a gain: the square root of a half, 3.01 dB. */
@@ -74,15 +86,27 @@ function isFlat(score: Score): boolean {
  * The sounds of a piece whose audio has not been looked at since the piece
  * was carried over: the ones that may have one channel and be due their
  * fader's turn down. None for a piece from today.
+ *
+ * The piece names each by its track (`brush-7`), as it names everything else
+ * it keeps for a sound: a piece's sounds are given other numbers where it is
+ * opened in another browser, from a file or by the player
+ * (`renumberSounds`, `soundsAsTakes`), and those rename a sound by its names.
  */
 export function unheardSounds(score: Score): number[] {
   const entry = score.meta?.[ONE_CHANNEL_META]
   if (!isRecord(entry) || !Array.isArray(entry.unheard)) return []
-  return entry.unheard.filter((id): id is number => typeof id === 'number' && Number.isSafeInteger(id))
+  const sounds: number[] = []
+  for (const name of entry.unheard) {
+    const sampleId = typeof name === 'string' ? brushSampleId(name) : null
+    if (sampleId !== null && !sounds.includes(sampleId)) sounds.push(sampleId)
+  }
+  return sounds
 }
 
 function entryWith(unheard: readonly number[]): JsonObject {
-  return unheard.length > 0 ? { pan: ONE_CHANNEL_PAN, unheard: [...unheard] } : { pan: ONE_CHANNEL_PAN }
+  return unheard.length > 0
+    ? { pan: ONE_CHANNEL_PAN, unheard: unheard.map(brushTrackName) }
+    : { pan: ONE_CHANNEL_PAN }
 }
 
 /**

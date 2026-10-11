@@ -12,6 +12,7 @@ import { DEPTH_META, ONE_CHANNEL_META, brushTrackName } from '@/audio/arrangemen
 import { unheardSounds, withPanOfToday } from '@/audio/one-channel'
 import { DEFAULT_BARS, DEFAULT_BPM, setFieldBars, setFieldTempo } from '@/audio/tempo'
 import { Arrangement, depthAmountOf } from './arrangement'
+import { renumberSounds } from './saved-sessions'
 import { createSampleRegion, type SampleRegion } from './timeline-model'
 
 function stroke(sampleId: number, id: string, more: Partial<SampleRegion> = {}): SampleRegion {
@@ -44,12 +45,12 @@ afterEach(() => {
 describe('a piece saved with its Depth at 0, from before a pan took one channel as it takes two', () => {
   it('listens for its sounds as the page opens on it, and turns down the one that has one channel', () => {
     const arrangement = new Arrangement(earlierPiece(0))
-    expect(said(arrangement)).toEqual({ pan: 2, unheard: [7, 8] })
+    expect(said(arrangement)).toEqual({ pan: 2, unheard: ['brush-7', 'brush-8'] })
     expect(level(arrangement, 7)).toBe(1)
 
     arrangement.heard(7, 1)
     expect(level(arrangement, 7)).toBe(0.707107)
-    expect(said(arrangement)).toEqual({ pan: 2, unheard: [8] })
+    expect(said(arrangement)).toEqual({ pan: 2, unheard: ['brush-8'] })
     arrangement.heard(8, 2)
     expect(level(arrangement, 8)).toBe(1)
     expect(said(arrangement)).toEqual({ pan: 2 })
@@ -65,7 +66,7 @@ describe('a piece saved with its Depth at 0, from before a pan took one channel 
     arrangement.listenWith((sampleId) => (sampleId === 7 ? 1 : undefined))
     arrangement.replace(earlierPiece(0))
     expect(level(arrangement, 7)).toBe(0.707107)
-    expect(said(arrangement)).toEqual({ pan: 2, unheard: [8] })
+    expect(said(arrangement)).toEqual({ pan: 2, unheard: ['brush-8'] })
     expect(arrangement.snapshot.canUndo).toBe(false)
   })
 
@@ -81,7 +82,7 @@ describe('a piece saved with its Depth at 0, from before a pan took one channel 
     const first = new Arrangement(earlierPiece(0))
     first.heard(7, 1)
     const again = new Arrangement(parseScore(first.serialize()))
-    expect(said(again)).toEqual({ pan: 2, unheard: [8] })
+    expect(said(again)).toEqual({ pan: 2, unheard: ['brush-8'] })
     again.heard(7, 1)
     expect(level(again, 7)).toBe(0.707107)
     again.heard(8, 1)
@@ -110,6 +111,33 @@ describe('a piece saved with its Depth at 0, from before a pan took one channel 
     remote.heard(7, 1)
     expect(level(remote, 7)).toBe(1)
     expect(unheardSounds(remote.score)).toEqual([7, 8])
+  })
+})
+
+describe('a piece saved before its sounds were heard, opened where they have other numbers', () => {
+  it('goes on listening for each under the number it has there', () => {
+    // Saved by this build with both sounds still to hear: the engine did not start, or a file was not there.
+    const saved = parseScore(new Arrangement(earlierPiece(0)).serialize())
+    expect(saved.meta?.[ONE_CHANNEL_META]).toEqual({ pan: 2, unheard: ['brush-7', 'brush-8'] })
+    // Another browser, a session file, the player: 7 is 21 there, and 8 is what 7 was.
+    const moved = parseScore(
+      renumberSounds(
+        saved,
+        new Map([
+          [7, 21],
+          [8, 7],
+        ]),
+      ),
+    )
+    const arrangement = new Arrangement(moved)
+    expect(said(arrangement)).toEqual({ pan: 2, unheard: ['brush-21', 'brush-7'] })
+
+    // What was sound 8 has two channels, and is sound 7 here: it is not the one turned down.
+    arrangement.heard(7, 2)
+    expect(level(arrangement, 7)).toBe(1)
+    arrangement.heard(21, 1)
+    expect(level(arrangement, 21)).toBe(0.707107)
+    expect(said(arrangement)).toEqual({ pan: 2 })
   })
 })
 

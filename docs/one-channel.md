@@ -9,8 +9,9 @@ loud as the same sound in two.
 
 ## What that changes here
 
-One thing. Every sound's track starts with a `utility`, its level trim
-(`soundOps`), and the trim's pan is the first a stroke can meet.
+One thing in what a piece plays. Every sound's track starts with a `utility`,
+its level trim (`soundOps`), and the trim's pan is the first a stroke can
+meet.
 
 | A stroke | Before #171 | From #171 |
 | --- | --- | --- |
@@ -27,6 +28,13 @@ So a piece saved before, with its Depth at 0, would open with each such sound
 difference to that: the trim comes first, and its fader, its pan and its
 effects come after.
 
+And one thing that is pressed. A cue, and a sound of the hand pressed on the
+perform bar, has no place and plays on a track of its own with nothing set,
+straight into the strip of all painted sound. While any sound is painted that
+strip is handed two channels, and a cue is where it was. On a piece with
+nothing painted at all a cue of a sound in one channel reached that strip
+alone, as one channel, and came out 3.01 dB under; from #171 it does not.
+
 ## How it is carried
 
 The piece cannot say which of its sounds have one channel: it keeps a sound's
@@ -40,7 +48,12 @@ name and where its audio is. So it is carried in two steps
 | --- | --- |
 | New | `{ "pan": 2 }`: it is born saying it (`createArrangementScore`) |
 | From before, Depth above 0 or never set | `{ "pan": 2 }`: nothing of it moved |
-| From before, Depth at 0 | `{ "pan": 2, "unheard": [7, 12] }`: the sounds with a stroke that names no place, which are still to be heard. A factory sound is left out: it is rendered in two channels |
+| From before, Depth at 0 | `{ "pan": 2, "unheard": ["brush-7", "brush-12"] }`: the sounds with a stroke that names no place, which are still to be heard. A factory sound is left out: it is rendered in two channels |
+
+A sound on the list is named by its track, as everything else a piece keeps
+for a sound is: a piece's sounds get other numbers where it is opened in
+another browser, from a file or by the player (`renumberSounds`,
+`soundsAsTakes`), and those rename a sound by its names, wherever they are.
 
 That is in the `Arrangement`'s constructor and in `replace`, beside the carry
 of the compressor and the filter ([device-versions.md](device-versions.md)):
@@ -53,7 +66,10 @@ the 3.01 dB first: its level times the square root of a half, to six places.
 The page says so from the loader (`use-sample-loader.ts`), the player from
 its own (`player/piece.ts`). A sound whose audio the page has already when a
 piece comes in is not loaded again, so the page is asked for those at once
-(`Arrangement.listenWith`).
+(`Arrangement.listenWith`). A Local sound is heard only from a file of its
+own name (`isLocalFileOf`): a folder opened before the piece may list another
+file under the sound's number, and that file says nothing of the sound the
+piece means.
 
 Both are outside the history: there is nothing to undo. A clip of a sound
 with no audio is not played, and the fader is turned down before the sound's
@@ -79,11 +95,22 @@ A build that does not know the entry keeps it: `meta` is patched by key.
 - **The Depth turned up afterwards.** The piece is carried as it was saved.
   The build before brought a sound in one channel up by 3.01 dB as soon as
   its strokes had a place; a sound turned down here stays down.
-- **A fader moved before the sound's audio has arrived, and undone after.**
-  The undo puts the fader back where it stood, which was before it was turned
+- **A fader moved, or a channel merged, before the sound's audio has arrived,
+  and undone after** (or redone, or a typed level let go with Escape). The
+  history puts the fader back where it stood, which was before it was turned
   down.
 - **A sound under a merged channel** is turned down on its own track, which
   the mix does not show: the channel's fader is where it was.
+- **A merge made afterwards.** Merged into another channel, a sound takes
+  that channel's strip and its own track is left with nothing set
+  (`channel-merge.ts`). A sound that was turned down here then plays at the
+  channel's level, 3.01 dB over where the build before had it after the same
+  merge; and a sound in two channels merged into a channel that was turned
+  down here plays 3.01 dB under. What the strip shows is what is heard.
+- **A cue pressed on a piece with nothing painted,** of a sound in one
+  channel, is 3.01 dB louder than it was. Where it was, it went up by as much
+  at the first stroke painted, and the piece keeps no level for a cue made
+  here: there is nothing to turn down that would hold either way.
 - **A take that stands in while it is recorded** (the loop recorder), at
   Depth 0 and in one channel, is 3.01 dB louder than it was, as its stroke
   is. It is no part of a saved piece.
@@ -110,6 +137,17 @@ Each side of the output, this build against the build before:
 | One channel, Depth 1 or 0.5 | 0.00 dB | nothing to carry: the same to the last bit |
 | Two channels, all of the above | 0.00 dB | nothing to carry: the same to the last bit |
 
+What is pressed is in no export, so it was read where the page's output
+leaves it, the largest sample on each side, this build against the build
+before:
+
+| Pressed | The file in one channel | The same file in two |
+| --- | --- | --- |
+| A cue, its own sound painted, Depth 1 or 0 | 0.00 dB | 0.00 dB |
+| A cue, another sound painted and standing still | 0.00 dB | 0.00 dB |
+| A cue, nothing painted | +3.01 dB | 0.00 dB |
+| A row played from the list, with or without a sound painted | 0.00 dB | 0.00 dB |
+
 Opened and saved by this build and opened again, a carried piece comes out
 the same and its fader is not turned down twice. A piece with its Depth above
 0 is left as it is stored until something in it changes; one that was
@@ -121,8 +159,8 @@ The scripts and the figures are in
 ## When a pan changes again
 
 Nothing in the app's tests hears a level. `one-channel.test.ts` holds what
-the carry stands on: that a sound's track starts with the `utility`, that a
-stroke past 12 dB names the middle, and that the Depth is read at 0 exactly
-where the field reads it at 0. The level itself is held by the engine's own
+the carry stands on: that a sound's track starts with the `utility` and that
+a stroke past 12 dB names the middle; `arrangement-one-channel.test.ts` that
+the Depth is read at 0 exactly where the field reads it at 0. The level itself is held by the engine's own
 check (`browser-tests/specs/one-and-two-channels.spec.ts` in live-mix) and by
 the rehearsal's `check-mono`.

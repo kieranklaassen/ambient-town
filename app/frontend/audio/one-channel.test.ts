@@ -101,7 +101,7 @@ describe('a piece as it comes in', () => {
     const piece = earlier(0)
     const carried = withPanOfToday(piece)
     // 8 has only a stroke turned past the trim's range, which names the middle; 9 has none.
-    expect(carried.meta?.[ONE_CHANNEL_META]).toEqual({ pan: 2, unheard: [7] })
+    expect(carried.meta?.[ONE_CHANNEL_META]).toEqual({ pan: 2, unheard: ['brush-7'] })
     expect(unheardSounds(carried)).toEqual([7])
     // Nothing else of it is touched, and it is not looked over again.
     expect({ ...carried, meta: piece.meta }).toEqual(piece)
@@ -127,9 +127,9 @@ describe('a piece as it comes in', () => {
 
   it('takes an entry that says nothing of the pan for none', () => {
     const piece = earlier(0)
-    for (const said of [true, 2, 'pan', [2], { pan: '2' }, { pan: 1 }, { unheard: [7] }]) {
+    for (const said of [true, 2, 'pan', [2], { pan: '2' }, { pan: 1 }, { unheard: ['brush-7'] }]) {
       const odd = { ...piece, meta: { ...piece.meta, [ONE_CHANNEL_META]: said } } as unknown as Score
-      expect(withPanOfToday(odd).meta?.[ONE_CHANNEL_META]).toEqual({ pan: 2, unheard: [7] })
+      expect(withPanOfToday(odd).meta?.[ONE_CHANNEL_META]).toEqual({ pan: 2, unheard: ['brush-7'] })
     }
   })
 
@@ -198,7 +198,7 @@ describe('a sound whose audio arrives', () => {
 
   it('reads a list that holds what is no sound for the sounds in it', () => {
     const score = listening()
-    const odd = { ...score, meta: { ...score.meta, [ONE_CHANNEL_META]: { pan: 2, unheard: [7, '8', 1.5, null] } } } as unknown as Score
+    const odd = { ...score, meta: { ...score.meta, [ONE_CHANNEL_META]: { pan: 2, unheard: ['brush-7', 'brush-7', 'brush-x', '8', 7, 1.5, null] } } } as unknown as Score
     expect(unheardSounds(odd)).toEqual([7])
   })
 })

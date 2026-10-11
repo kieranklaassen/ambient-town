@@ -40,7 +40,10 @@ afterEach(async () => {
 })
 
 /** The hook as the page mounts it, at a tempo the test moves; with an engine where a sound is to be rendered. */
-function mounted(engine: LiveEngine | null = null) {
+function mounted(
+  engine: LiveEngine | null = null,
+  told: Pick<Parameters<typeof useSampleLoader>[0], 'onAudio' | 'onHeard'> = { onAudio: () => {} },
+) {
   const rendered: [number, number, number | undefined][] = []
   const noted = new Map<number, { shift: number; bpm?: number }>()
   const engineRef = { current: engine }
@@ -56,7 +59,7 @@ function mounted(engine: LiveEngine | null = null) {
         inUse: () => true,
         setSampleInfo: () => {},
         setSampleFaults: () => {},
-        onAudio: () => {},
+        ...told,
         factoryShift: 0,
         factoryShiftOf: (sampleId) => noted.get(sampleId)?.shift,
         factoryRendered: (sampleId, shift, bpm) => void rendered.push([sampleId, shift, bpm]),
@@ -120,5 +123,19 @@ describe('the page’s sample loader and the tempo of the piece', () => {
     expect(rendered).toContainEqual([pulse.id, 0, DEFAULT_BPM / 2])
     // No tempo is said for a sound with none.
     expect(rendered).toContainEqual([plain.id, 0, undefined])
+  })
+
+  it('says how many channels a sound has as its audio arrives, before its strokes are queued', async () => {
+    vi.stubGlobal('fetch', async (url: string | URL) => new Response(await readFile(fileURLToPath(String(url)))))
+    const { engine } = await createAudioTestHost()
+    engines.push(engine)
+    const told: string[] = []
+    const { hook } = mounted(engine, {
+      onHeard: (sampleId, channels) => void told.push(`heard ${sampleId} in ${channels}`),
+      onAudio: () => void told.push('queued'),
+    })
+    await act(() => hook.result.current.ensureSampleLoaded(plain.id, plain.url))
+    // A sound of an older piece is turned down before any stroke of it sounds (audio/one-channel.ts).
+    expect(told).toEqual([`heard ${plain.id} in 2`, 'queued'])
   })
 })

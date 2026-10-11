@@ -127,7 +127,7 @@ import { InvitationNote } from './invitation-note'
 import { LinkOfferNote, useLinkOffers } from './link-offer-note'
 import { type LiveInputState } from './live-input-controls'
 import { linkInputsHere } from './live-input-settings'
-import { revokeLocalSampleUrls } from './local-folder'
+import { isLocalFileOf, revokeLocalSampleUrls } from './local-folder'
 import type { InstrumentFormat } from '@/audio/instrument-files'
 import { instrumentPatchId, instrumentStamp, renderInstrumentPreview } from '@/audio/instrument-preview'
 import { ZONE_INSTRUMENT } from '@/audio/made-instruments'
@@ -569,12 +569,6 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     setStoredMark,
     drawnAtOpen,
   } = useArrangement(browserStorage(), stationSwitches.arrangement)
-  // A piece that comes in with sounds still to be heard asks whether their audio is here already
-  // (audio/one-channel.ts): what is in the engine is not loaded again.
-  useEffect(() => {
-    arrangement.listenWith((sampleId) => engineRef.current?.sample(sampleId)?.buffer.numberOfChannels)
-    return () => arrangement.listenWith(null)
-  }, [arrangement])
   // What is pressed on a remote and is no edit of the piece is the main station's to do: the handlers
   // below ask this first, and do it here where the station plays (`use-remote-presses.ts`).
   const remotePresses = useRemotePresses({ follows: stationSwitches.arrangement.follows, say: stationSay.say, arrangement })
@@ -2567,6 +2561,23 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     [arrangement],
   )
 
+  // A piece saved before a pan took one channel as it takes two listens for its sounds
+  // (audio/one-channel.ts). A Local sound is the piece's by its name: a folder opened before the
+  // piece may list another file under its number, and that file says nothing of the piece's sound.
+  const isPieceAudio = useCallback(
+    (sampleId: number): boolean => {
+      const sound = arrangement.snapshot.sounds.find((entry) => entry.sampleId === sampleId)
+      return !sound?.local || isLocalFileOf({ id: sampleId, name: sound.name }, localSamplesRef.current)
+    },
+    [arrangement],
+  )
+  // A piece that comes in asks whether the audio of its sounds is here already: what is in the engine is not loaded again.
+  useEffect(() => {
+    arrangement.listenWith((sampleId) =>
+      isPieceAudio(sampleId) ? engineRef.current?.sample(sampleId)?.buffer.numberOfChannels : undefined,
+    )
+    return () => arrangement.listenWith(null)
+  }, [arrangement, isPieceAudio])
   // Sounds get into the engine through here, when asked for and ahead of it (see use-sample-loader.ts).
   const sampleLoading = useSampleLoader({
     engineRef,
@@ -2582,8 +2593,10 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     setSampleFaults,
     // Strokes of a sound were skipped while it had no audio; queue them now.
     onAudio: resetSchedule,
-    // A piece saved before a pan took one channel as it takes two listens for its sounds (audio/one-channel.ts).
-    onHeard: (sampleId, channels) => arrangement.heard(sampleId, channels),
+    // The audio of one of the piece's sounds is here: one still to be heard is carried over now.
+    onHeard: (sampleId, channels) => {
+      if (isPieceAudio(sampleId)) arrangement.heard(sampleId, channels)
+    },
     // Factory sounds are rendered in the key of the piece, and follow it (use-generate.ts).
     factoryShift: generate.shift(),
     factoryShiftOf: generate.renderedShift,

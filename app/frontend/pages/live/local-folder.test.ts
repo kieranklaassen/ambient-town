@@ -3,6 +3,7 @@ import {
   directoryPickerAbortReason,
   filesToLocalSamples,
   isAudioFile,
+  isLocalFileOf,
   isAudioFileName,
   localFolderMode,
   nextLocalSampleId,
@@ -97,6 +98,17 @@ describe('local-folder helpers', () => {
       ['pad.wav', -1],
     ])
     for (const sample of samples) URL.revokeObjectURL(sample.url)
+  })
+  it('takes a listed file for a piece’s Local sound only when it has the sound’s number and its name', () => {
+    // A folder opened before the piece: its first file is -1, and so is the piece's first Local sound.
+    const listed = [
+      { id: -1, name: 'kick.wav' },
+      { id: -2, name: 'drone.wav' },
+    ]
+    expect(isLocalFileOf({ id: -1, name: 'kick.wav' }, listed)).toBe(true)
+    expect(isLocalFileOf({ id: -1, name: 'drone.wav' }, listed)).toBe(false)
+    expect(isLocalFileOf({ id: -3, name: 'drone.wav' }, listed)).toBe(false)
+    expect(isLocalFileOf({ id: -1, name: 'kick.wav' }, [])).toBe(false)
   })
 })
 

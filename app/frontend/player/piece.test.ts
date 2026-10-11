@@ -192,7 +192,7 @@ describe('the audio a piece loads for its strokes', () => {
   it('turns down a sound in one channel of a piece saved with its Depth at 0 before a pan took one channel as it takes two', async () => {
     const { rain, open } = await player()
     const { piece } = await open([rain('a', 0)], true)
-    expect(piece.arrangement.score.meta?.oneChannel).toEqual({ pan: 2, unheard: [7] })
+    expect(piece.arrangement.score.meta?.oneChannel).toEqual({ pan: 2, unheard: ['brush-7'] })
     // The loader says the sound's audio is in the engine, in one channel (`audio/one-channel.ts`).
     loader.loaded?.(7, { buffer: { numberOfChannels: 1 } }, true)
     expect(piece.arrangement.soundLevel(7)).toBe(0.707107)

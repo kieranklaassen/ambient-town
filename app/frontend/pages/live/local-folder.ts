@@ -66,6 +66,16 @@ export function nextLocalSampleId(existing: readonly Pick<SampleItem, 'id'>[]): 
 /** A local sound the arrangement already uses: a picked file of the same name takes its id, and its strokes with it. */
 export type KnownLocalSound = Pick<SampleItem, 'id' | 'name'>
 
+/**
+ * True when the file listed under a Local sound's number is that sound: a
+ * file of its name. A folder opened before a piece gives its files numbers
+ * the piece may have given to others, so a number alone says nothing of
+ * which file it is.
+ */
+export function isLocalFileOf(sound: KnownLocalSound, files: readonly KnownLocalSound[]): boolean {
+  return files.some((file) => file.id === sound.id && file.name === sound.name)
+}
+
 export function filesToLocalSamples(
   files: readonly File[],
   existing: readonly Pick<SampleItem, 'id'>[] = [],
