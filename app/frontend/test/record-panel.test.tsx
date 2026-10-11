@@ -139,6 +139,12 @@ describe('the Record panel', () => {
     fireEvent.click(screen.getByTestId('sing-grid-4'))
     expect(record.onSet).toHaveBeenLastCalledWith({ grid: 4 })
     expect(screen.getByTestId('sing-grid-2').getAttribute('aria-pressed')).toBe('true')
+    // The narrow block has no room for four cells a finger can press: there a list picks the step.
+    const list = screen.getByTestId('sing-grid') as HTMLSelectElement
+    expect(list.value).toBe('2')
+    expect([...list.options].map((option) => option.textContent)).toEqual(['Free', '1/4', '1/8', '1/16'])
+    fireEvent.change(list, { target: { value: '1' } })
+    expect(record.onSet).toHaveBeenLastCalledWith({ grid: 1 })
     fireEvent.click(screen.getByTestId('sing-feel-steady'))
     expect(record.onSet).toHaveBeenLastCalledWith({ feel: 'steady' })
     expect(text('sing-dynamics')).toContain('24 dB')

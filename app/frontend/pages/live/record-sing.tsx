@@ -14,7 +14,7 @@ import { VOICE_SOURCE_LABELS, type VoiceRange, type VoiceSource } from '@/audio/
 import { VOWELS, VOWEL_IDS, isVowelId, vowelLabel, type VowelEnd } from '@/audio/vowel'
 import { keyLine } from './info-keys'
 import { secondsShort } from './time-text'
-import { singGridSec, type SingChange, type SingLearning, type SingPitch, type SingView } from './use-sing'
+import { SING_GRIDS, singGridSec, type SingChange, type SingLearning, type SingPitch, type SingView } from './use-sing'
 import { movesLine, type VoiceMoveShown } from './use-voice-map'
 
 /** Sing, as the page holds it and the panel shows it. */
@@ -769,7 +769,8 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
                   label="The step a sung note waits for"
                   value={grid}
                   onChange={(next) => onSet({ grid: next })}
-                  options={[0, 1, 2, 4].map((perBeat) => ({
+                  className="al-sing__grid-cells"
+                  options={SING_GRIDS.map((perBeat) => ({
                     value: perBeat,
                     label: GRID_NAMES[perBeat],
                     props: {
@@ -784,6 +785,30 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
                     },
                   }))}
                 />
+                {/* Four cells a finger can press do not fit the narrow block: there the platform's own list picks the step. */}
+                <Dropdown
+                  label="The step a sung note waits for"
+                  value={String(grid)}
+                  onChange={(event) => {
+                    const next = SING_GRIDS.find((perBeat) => String(perBeat) === event.target.value)
+                    if (next !== undefined) onSet({ grid: next })
+                  }}
+                  className="al-sing__grid-list"
+                  title="The step a sung note waits for"
+                  data-testid="sing-grid"
+                  {...infoProps(
+                    'Time',
+                    grid === 0
+                      ? 'Free: notes play as soon as their pitch is known, and are kept where you sang them. With a step picked, a note sung a little ahead of it waits for it while the piece plays.'
+                      : `While the piece plays, a note you sing a little ahead of a step of ${GRID_NAMES[grid]} notes (${secondsShort(step)} apart at this tempo) waits for that step, so it is kept on it. A note sung after its step plays at once: what has been sung cannot be moved back. Tight says how far a note goes to its step.`,
+                  )}
+                >
+                  {SING_GRIDS.map((perBeat) => (
+                    <option key={perBeat} value={String(perBeat)}>
+                      {GRID_NAMES[perBeat]}
+                    </option>
+                  ))}
+                </Dropdown>
               </Row>
             )}
             <Row name="Tight">

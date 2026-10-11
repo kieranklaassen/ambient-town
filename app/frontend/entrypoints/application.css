@@ -8705,7 +8705,8 @@ html.al-number-dragging * {
 }
 
 /* Sing: its settings stand on three sides, picked by a choice, or by a list where three cells have no room. */
-.al-sing__side-list {
+.al-sing__side-list,
+.al-sing__grid-list {
   display: none;
 }
 
@@ -9155,6 +9156,28 @@ html.al-number-dragging * {
 
 /* A narrow block: no hints, Keep by its one word, and a row that is too long goes on under itself. */
 @container record (max-width: 299px) {
+  /*
+    Sing in the narrow block is what a phone has: nothing of it that is pressed is narrower than a finger (40 px).
+    The four steps of Time have no room as cells that wide, so a list picks the step there.
+  */
+  .al-sing :is(.lm-choice__option, .lm-plain-action, .lm-dropdown) {
+    min-inline-size: 40px;
+  }
+
+  .al-sing :is(.lm-choice__option, .lm-plain-action) {
+    justify-content: center;
+  }
+
+  .al-sing__grid-cells {
+    display: none;
+  }
+
+  .al-sing__grid-list {
+    display: block;
+    flex: none;
+    inline-size: 62px;
+  }
+
   .al-ways .lm-list-row {
     gap: 8px;
   }
