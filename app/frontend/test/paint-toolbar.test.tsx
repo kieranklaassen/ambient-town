@@ -159,12 +159,25 @@ describe('PaintToolbar in a narrow shell', () => {
     expect(screen.queryByTestId('depth-field')).toBeNull()
   })
 
-  it('shows the row of the selected stroke only while there is one', () => {
+  it('keeps the row of the selected stroke on a small screen while none is picked, so the field stands still', () => {
     toolbar({ compact: true })
-    expect(screen.queryByTestId('stroke-bar')).toBeNull()
+    // The row is there, a row tall, and says that it is empty and how it is filled.
+    const empty = screen.getByTestId('stroke-bar')
+    expect(empty.classList.contains('h-5')).toBe(true)
+    expect(screen.getByTestId('stroke-none').textContent).toBe('No stroke is picked. Select one to set it here.')
+    expect(empty.querySelectorAll('button, input, select')).toHaveLength(0)
+    expect(infoOf('stroke-bar')?.text).toMatch(/^The row of the selected stroke, and none is selected now/)
+    expect(infoOf('stroke-bar')?.text).toContain('the field stands still when a stroke is picked')
+    expect(screen.queryByTestId('stroke-name')).toBeNull()
+    expect(undescribedControls(document.body)).toEqual([])
     cleanup()
+    // The same row, as tall, holds the picked stroke.
     toolbar({ compact: true, selected: stroke() })
-    expect(screen.getByTestId('stroke-bar')).toBeTruthy()
+    const row = screen.getByTestId('stroke-bar')
+    expect(row.className).toBe(empty.className)
+    expect(row.contains(screen.getByTestId('stroke-name'))).toBe(true)
+    expect(screen.queryByTestId('stroke-none')).toBeNull()
+    expect(screen.getByTestId('paint-toolbar').children).toHaveLength(2)
     expect(undescribedControls(document.body)).toEqual([])
   })
 
