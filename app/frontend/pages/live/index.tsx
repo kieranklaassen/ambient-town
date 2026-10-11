@@ -2563,10 +2563,18 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     save: saveBlob,
   })
   // Edit sounds: the sounds of a made instrument in a window, each as a wave, to set where it starts and stops and how it fades.
+  // While the piece plays the instrument an edit stays in the piece; the library's is changed only by a save to it.
   const instrumentEditor = useInstrumentEditor({
     engineRef,
     made,
     instruments: madeLibrary.instruments,
+    playing: namedInstrument,
+    playingNow: () => arrangement.snapshot.instrument,
+    // Through the engine once it runs, so a tool is held off the sounds a person has just edited; before that the piece is written as it is.
+    namePlaying: (instrument, label, author) => {
+      const engine = engineRef.current
+      return engine ? engine.nameMadeInstrument(instrument, label, author) : arrangement.nameMadeInstrument(instrument, label)
+    },
     takeAudio: (sampleId) => takes.audio(sampleId),
     onHear: stopAuditions,
   })
@@ -5667,8 +5675,10 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     deleteMadeInstrument,
     previewMadeInstrument,
     instrumentSounds: instrumentEditor.sounds,
-    editInstrumentSounds: instrumentEditor.editInSeconds,
+    editInstrumentSounds: (id, sound, change, where) => instrumentEditor.editInSeconds(id, sound, change, where, AGENT_AUTHOR),
     hearInstrumentSound: instrumentEditor.hearSound,
+    saveInstrumentSounds: (id, to, name) => (to === 'new' ? instrumentEditor.saveAsNew(id, name, AGENT_AUTHOR) : instrumentEditor.saveToInstrument(id)),
+    revertInstrumentSounds: (id) => instrumentEditor.revertSounds(id, AGENT_AUTHOR),
     loadPreset: (preset) => factory.loadPreset(preset, AGENT_AUTHOR),
     loadChain: (chain, channel, sound) => factory.loadChain(chain, { channel, sound }, AGENT_AUTHOR),
     previewPreset: factory.previewPreset,
@@ -6465,9 +6475,14 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             sound: instrumentEditor.sound,
             hearing: instrumentEditor.hearing,
             note: instrumentEditor.note,
-            playing: instrumentEditor.instrument !== null && madeInstrument.named?.id === instrumentEditor.instrument.id,
+            where: instrumentEditor.where,
+            own: instrumentEditor.own,
+            differs: instrumentEditor.differs,
             onPick: instrumentEditor.pick,
             onEdit: instrumentEditor.edit,
+            onSave: instrumentEditor.save,
+            onSaveAs: instrumentEditor.saveNew,
+            onRevert: instrumentEditor.revert,
             onHear: instrumentEditor.hear,
             onClose: instrumentEditor.close,
           }}

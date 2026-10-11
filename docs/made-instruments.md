@@ -24,9 +24,11 @@ is said on it.
   the list, plays it beside the piece without loading it: its sampled keys
   one after the other, lowest first (of many, eight spread from the lowest
   to the highest), through the Zone Sampler, with its sounds as they are
-  edited now.
+  edited in the library now.
 - A double press on the row, Return, or **Load onto Keys** puts it under
-  the keys, in place of the instrument there. It is one undo step.
+  the keys, in place of the instrument there, as the library has it. It is
+  one undo step. Loaded again onto a piece that keeps edits of its own for
+  it, it is the library's again.
 - **×** at the end of the row deletes it for good (on a touch screen it is
   pressed twice). Its recording stays under Takes, and a line under the
   list says so. The one this piece plays is not deleted: the line says to
@@ -61,15 +63,20 @@ them at the left, and the picked one as a wave, as it was made.
   page shuts the window; an edit is kept as it is made. The focus goes back
   to what the window was opened from (the Edit sounds cell), unless something
   else has taken it meanwhile.
+- **The line over the wave** says where an edit goes (see below), and beside
+  it, while this piece plays the instrument, are **Save to instrument**,
+  **Save as new** and **Revert**.
 
 The window is 960 px wide where there is room, and its foot is then one row.
 In a narrower one, under 932 px, the foot is two rows: the five figures
 across the first, what plays and the cells in the second, so what plays is
-said whole and no cell stands in a row alone. Under 522 px (a phone) the
-title has a row of its own over the zooms and Close, the sounds lie over the
-wave three at a time, what plays is said in a row of its own under the wave,
-and the figures and cells wrap under it, so none is past the window's edge
-(`.al-sounds` in `application.css`, by the window's own width).
+said whole and no cell stands in a row alone. Under 642 px the line over the
+wave has a row of its own and its three cells share the row under it. Under
+522 px (a phone) the title has a row of its own over the zooms and Close, the
+sounds lie over the wave three at a time, the line over the wave takes two
+lines where one does not hold it, what plays is said in a row of its own
+under the wave, and the figures and cells wrap under it, so none is past the
+window's edge (`.al-sounds` in `application.css`, by the window's own width).
 
 An edit is a few numbers on the sound in the instrument's recipe (`edit`:
 `start`, `end`, `fadeIn`, `fadeOut` in frames of the take, and `gainDb`).
@@ -80,15 +87,58 @@ sound as it is handed over; the level is added to the level of the sound's
 zones. A zone's own start, end and loop are moved with a trimmed start,
 and a loop the trim cuts into is let go.
 
-**An edit is the instrument's, not one piece's.** The instrument is one
-thing, by its id, wherever it is played:
+### Where an edit goes
 
-- The open piece, if it plays the instrument, plays it as edited at once:
-  the Zone Sampler is handed the sounds again.
-- A piece exported or published afterwards is rendered with the edit.
-- Another saved piece that plays the instrument plays it as edited the next
-  time it is opened here, since it finds the instrument in the library.
-- An edit is not on the undo history. Reset undoes it.
+As a set and its preset are in Ableton Live: a piece has its own settings,
+and the instrument in the library is changed only when you save to it.
+
+**While this piece plays the instrument, an edit stays in this piece.** The
+line over the wave begins *Edits stay in this piece*.
+
+- It is under the keys at once: the Zone Sampler is handed the sounds again.
+- It is saved with the piece, and a piece exported or published afterwards is
+  rendered with it.
+- It is one undo step, as any edit of the piece is.
+- **The instrument in your library is left as it is**, and so is every other
+  piece that plays it.
+- The line goes on to say how the piece stands to the library: *it plays as
+  your library has it* while no edit has been made in this piece, then how
+  many of its sounds differ from the library's, or that they are the same.
+  The line under the instrument in the Keys chain says the same in a
+  sentence.
+
+From there, three cells beside the line:
+
+- **Save to instrument** writes this piece's edits over the ones the
+  library's instrument has. Every piece that plays the instrument as the
+  library has it plays it so the next time it is opened here. This piece
+  keeps its own edits, so nothing of the piece changes and there is no undo
+  step.
+- **Save as new** asks for a name, then saves the instrument as this piece
+  plays it as a new instrument of the library, on the same recording, and
+  has this piece play that one in the Zone Sampler it has, with its knobs as
+  they are. The instrument it played is left as it is. A name another
+  instrument has is given a number. It is one undo step for the piece; the
+  new instrument stays in the library either way.
+- **Revert** lets go of this piece's own edits: it plays the instrument as
+  the library has it again. One undo step brings them back.
+
+**A piece that has never had an edit of its own follows the library.** It
+plays the instrument as the library has it, also after the library's is
+changed. From its first own edit it keeps all of its sounds' edits itself,
+and a later change of the library's instrument does not reach it until
+Revert. **Reset** and **Reset all** in such a piece put its sounds back as
+they were made, which is not the same as Revert when the library's
+instrument has edits.
+
+**While this piece does not play the instrument, an edit goes to the
+instrument in your library.** The line begins *Edits go to your library*,
+and there is nothing to save or revert. Every piece that plays the
+instrument as the library has it plays it as edited the next time it is
+opened here. Such an edit is not on the undo history; Reset undoes it.
+
+What the list's row previews, and what **sfz** and **dsp** export, is the
+library's instrument.
 
 Under the instrument in the device strip, a line says which made
 instrument plays and how much of the 61 MB it uses, for example
@@ -119,26 +169,41 @@ Two things, and nothing else about a piece changed.
 
 1. In the score's meta, `instrument: { id, name }`: the made instrument the
    keys play. It counts only while the keys' device is the Zone Sampler;
-   picking any other instrument leaves it behind.
+   picking any other instrument leaves it behind. A piece that keeps edits
+   of its own for the instrument's sounds has them here too, as
+   `edits: [{ sound, start?, end?, fadeIn?, fadeOut?, gainDb? }, ...]`: one
+   entry for each sound that plays otherwise than it was made, by the
+   sound's name, in frames of the take and dB as in a recipe. A sound with
+   no entry plays as it was made. `edits` left out means the piece keeps
+   none and plays the instrument as the library has it; an empty list means
+   it keeps its own and every sound is as made.
 2. In the session's `made` list, after the made sounds, the recipe of that
    instrument: an entry with `kind: "instrument"` (`id`, `name`, `from`,
    `take`, `sounds`, `zones`, `createdAt`, and `attackSec` / `releaseSec`
-   where a file set them). Its take is in `takes` with the others. Where a
-   sound was edited, the sound carries `edit`, and the instrument
-   `editedAt`, the time of its last edit.
+   where a file set them). Its take is in `takes` with the others. It is
+   the instrument as the library has it, not as the piece plays it: where a
+   sound was edited in the library, the sound carries `edit`, and the
+   instrument `editedAt`, the time of its last edit there.
 
 A piece that plays no made instrument is saved byte for byte as before,
-and so is one that plays an instrument none of whose sounds was ever
-edited.
+and so is one that plays an instrument and has never had an edit of its
+own: `edits` is written only from a piece's first own edit.
 
 Opening a piece adds its instrument to the library here if no instrument
-with that id is in it, with the edits the piece carries. One that is here
-already is left as it is, its sounds' edits too: the library's copy wins,
-and a piece never changes an instrument of the library. A piece can be
-someone else's, shared or sent as a file, and an edit is the instrument's
-for every piece here that plays it, so `editedAt` is a record of when and
-decides nothing. An instrument edited on one machine therefore plays as it
-is in the library of another machine that already has it.
+with that id is in it, as the piece carries it. One that is here already is
+left as it is, its sounds' edits too: the library's copy wins, and **a
+piece never changes an instrument of the library**. A piece can be someone
+else's, shared or sent as a file; its own edits are in the piece and play
+only in that piece, and reach the library only when Save to instrument or
+Save as new is pressed. `editedAt` is a record of when and decides nothing.
+So a piece that keeps its own edits plays the same on every machine that
+has the instrument's recording, whatever that machine's library says of
+the instrument; a piece that keeps none plays the instrument as the
+library of the machine it is opened on has it.
+
+The edits are read leniently, as a recipe's are: an entry that is no edit
+is passed over, a sound that is not in the instrument is passed over, and
+a figure out of range is held where it is played.
 
 ## When the instrument is not here
 
@@ -172,6 +237,15 @@ thins it until it fits (`docs/instrument-files.md`).
   opens and plays the instrument, with every sound whole and unfaded: that
   build passes over `edit` and `editedAt`. If it has the instrument in its
   library it keeps its own copy, which has no edits.
+- **A build from before a piece kept its own edits, a piece that keeps
+  them.** It opens and plays the instrument as its library has it: that
+  build passes over `edits`. A save from that build keeps the entry as it
+  found it, `edits` with it, since the entry is written whole only when an
+  instrument is loaded.
+- **This build, a piece saved before a piece kept its own edits.** It names
+  its instrument with no `edits`, so it plays the instrument as the library
+  has it, as it did, and nothing is added to it until an edit is made in
+  it.
 
 ## Other formats
 
@@ -183,7 +257,10 @@ There is no reader for any other instrument format.
 `list_instruments`, `audition_instrument`, `load_instrument`,
 `rename_instrument`, `delete_instrument` and `edit_instrument_sounds`
 (trims, fades and levels in seconds, one sound or every sound, `reset`,
-`hear`); `docs/agent-native.md` has each.
+`hear`; `in` for the piece's edits or the library's, `save` to the
+instrument or as a new one, `revert`); `docs/agent-native.md` has each. An
+edit by a tool goes where a person's does: to the open piece while it plays
+the instrument, in the agent's name and as one undo step.
 
 ## In the Mac app
 

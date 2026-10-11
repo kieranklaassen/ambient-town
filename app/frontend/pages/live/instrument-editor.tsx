@@ -5,6 +5,7 @@ import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { GRAIN_WAVE_COLUMNS, grainWave, grainWavePath } from '@/audio/grain-picture'
 import {
+  INSTRUMENT_NAME_MAX,
   SOUND_FRAMES_MIN,
   SOUND_GAIN_MAX_DB,
   SOUND_GAIN_MIN_DB,
@@ -16,9 +17,10 @@ import {
   type MadeInstrument,
   type SoundEdit,
 } from '@/audio/made-instruments'
-import { keyLine } from './info-keys'
+import { keyLine, keysLine } from './info-keys'
 import { levelReadout } from './paint-tools'
 import { commaAsPoint } from './time-text'
+import type { EditScope } from './instrument-edits'
 
 /** Edit sounds, as the page holds it and the window shows it. */
 export interface InstrumentEditorTools {
@@ -32,14 +34,36 @@ export interface InstrumentEditorTools {
   hearing: string | null
   /** Why nothing was heard; null when there is nothing to say. */
   note: string | null
-  /** The open piece plays this instrument: an edit is under the keys as soon as it is made. */
-  playing: boolean
+  /**
+   * Where an edit made here goes. The open piece, where it plays this
+   * instrument: the edit stays in the piece and is under the keys as soon as
+   * it is made. Else the instrument in the library.
+   */
+  where: EditScope
+  /** The piece keeps edits of its own for this instrument's sounds, in place of the library's. */
+  own: boolean
+  /** How many of the sounds play otherwise in the piece than the library's instrument has them. */
+  differs: number
   onPick: (name: string) => void
   /** Changes one sound's edit, or every sound's (`name` null); `change` null puts it back as it was made. */
   onEdit: (name: string | null, change: SoundEdit | null) => void
+  /** Saves the piece's edits to the instrument in the library. */
+  onSave: () => void
+  /** Saves the instrument as the piece plays it as a new one of the library, under `name`, and has the piece play that one. */
+  onSaveAs: (name: string) => void
+  /** Lets go of the piece's own edits: it plays the instrument as the library has it again. */
+  onRevert: () => void
   /** Plays a sound as it is edited now; null stops. */
   onHear: (name: string | null) => void
   onClose: () => void
+}
+
+/** What the window says of where an edit goes: first where, then how the piece's sounds stand to the library's. */
+export function scopeLine(where: EditScope, own: boolean, differs: number, sounds: number): string {
+  if (where === 'library') return 'Edits go to your library · this piece does not play it'
+  if (!own) return 'Edits stay in this piece · it plays as your library has it'
+  if (differs === 0) return 'Edits stay in this piece · the same as your library now'
+  return `Edits stay in this piece · ${differs} of ${sounds} ${sounds === 1 ? 'sound differs' : 'sounds differ'} from your library`
 }
 
 /** How much of the sound the wave shows across the window: 1 is all of it. */
@@ -164,8 +188,11 @@ function FigureCell({ label, value, min, max, step, write, unit, onCommit, info,
  * set the same in figures, with its level. The recording is never changed.
  */
 export default function InstrumentEditorWindow({ enabled, editor }: { enabled: boolean; editor: InstrumentEditorTools }) {
-  const { instrument, take, sound, hearing, note, playing, onPick, onEdit, onHear, onClose } = editor
+  const { instrument, take, sound, hearing, note, where, own, differs, onPick, onEdit, onSave, onSaveAs, onRevert, onHear, onClose } = editor
+  const playing = where === 'piece'
   const [zoom, setZoom] = useState<(typeof EDITOR_ZOOMS)[number]>(1)
+  /** The name being typed for Save as new, and the instrument it is for; null while none is asked for. */
+  const [naming, setNaming] = useState<{ id: string; name: string } | null>(null)
   /** The edit as a drag has it, until the drag is let go and it is kept. */
   const [drag, setDrag] = useState<{ sound: string; part: Part; change: SoundEdit } | null>(null)
   const waveRef = useRef<HTMLDivElement>(null)
@@ -190,7 +217,15 @@ export default function InstrumentEditorWindow({ enabled, editor }: { enabled: b
   if (!instrument || !take || !sound) {
     // A drag the window was shut under is let go of: it is not painted when the window opens again.
     if (drag) setDrag(null)
+    if (naming) setNaming(null)
     return null
+  }
+  // A name was being typed for another instrument, or the piece left this one meanwhile: it is not asked for here.
+  const typing = naming && naming.id === instrument.id && playing ? naming : null
+  const saveAs = () => {
+    if (!typing) return
+    setNaming(null)
+    onSaveAs(typing.name)
   }
 
   const rate = take.sampleRate
@@ -271,7 +306,12 @@ export default function InstrumentEditorWindow({ enabled, editor }: { enabled: b
         data-instrument-id={instrument.id}
         {...infoProps(
           'Edit sounds',
-          'The sounds of an instrument of your own, each as a wave: where it starts and stops, how it fades in and out, and its level beside the others. An edit is kept as it is made and is the instrument\'s from then on: every piece that plays it plays it so. The recording that holds the sounds is never changed, so Reset puts a sound back as it was made.',
+          infoText(
+            'The sounds of an instrument of your own, each as a wave: where it starts and stops, how it fades in and out, and its level beside the others. An edit is kept as it is made. The recording that holds the sounds is never changed, so Reset puts a sound back as it was made.',
+            playing
+              ? 'This piece plays the instrument, so an edit stays in this piece, as a device\'s settings stay in a set: the instrument in your library is left as it is until you save to it.'
+              : 'This piece does not play the instrument, so an edit goes to the instrument in your library.',
+          ),
         )}
       >
         <div className="al-bar al-sounds__head flex shrink-0 items-stretch border-b border-al-border bg-al-raised" data-testid="instrument-editor-head">
@@ -295,6 +335,106 @@ export default function InstrumentEditorWindow({ enabled, editor }: { enabled: b
           <button type="button" onClick={onClose} className="al-cell w-[60px] border-l border-r-0" data-testid="instrument-editor-close" {...infoProps('Close', infoText('Closes Edit sounds. Every edit made is kept already.', keyLine('overlay.dismiss')))}>
             Close
           </button>
+        </div>
+        <div className="al-bar al-sounds__scope flex shrink-0 items-stretch border-b border-al-border" data-testid="instrument-editor-scope" data-where={where} data-own={own || undefined} data-differs={differs}>
+          {typing ? (
+            <>
+              <label htmlFor="instrument-editor-new-name" className="flex shrink-0 items-center px-1.5 text-[10px] whitespace-nowrap text-al-muted">
+                New instrument
+              </label>
+              <input
+                id="instrument-editor-new-name"
+                autoFocus
+                value={typing.name}
+                maxLength={INSTRUMENT_NAME_MAX}
+                onChange={(event) => setNaming({ id: instrument.id, name: event.target.value })}
+                onFocus={(event) => event.currentTarget.select()}
+                onKeyDown={(event) => {
+                  // The keys typed here are the field's: Esc lets go of the name, and the window stays open.
+                  event.stopPropagation()
+                  if (event.key === 'Enter') saveAs()
+                  if (event.key === 'Escape') setNaming(null)
+                }}
+                className="al-field min-w-0 flex-1 px-1 text-[10px]"
+                data-testid="instrument-editor-new-name"
+                {...infoProps('Name of the new instrument', infoText('The name the new instrument is listed under in your library. A name another instrument has is given a number. Esc lets go of it, and nothing is saved.', keysLine('Enter')))}
+              />
+              <button type="button" onClick={saveAs} className="al-cell w-[50px] shrink-0 border-l" data-testid="instrument-editor-new-save" {...infoProps('Save', 'Saves the instrument as this piece plays it as a new instrument of your library under this name, and has this piece play that one. The instrument it played is left as it is.')}>
+                Save
+              </button>
+              <button type="button" onClick={() => setNaming(null)} className="al-cell w-[56px] shrink-0 border-r-0" data-testid="instrument-editor-new-cancel" {...infoProps('Cancel', 'Lets go of the name. Nothing is saved, and this piece keeps its edits.')}>
+                Cancel
+              </button>
+            </>
+          ) : (
+            <>
+              <span
+                role="status"
+                className="al-sounds__where flex min-w-0 items-center px-1.5 text-[10px] text-al-muted"
+                data-testid="instrument-editor-where"
+                {...infoProps(
+                  'Where an edit goes',
+                  playing
+                    ? infoText(
+                        'This piece plays the instrument, so an edit made here stays in this piece, as a device\'s settings stay in a set: it is saved with the piece, it is on Undo, and it is under the keys as soon as it is made. The instrument in your library is left as it is, for every other piece, until you press Save to instrument or Save as new.',
+                        !own
+                          ? 'No edit has been made in this piece yet: it plays the instrument as your library has it, and follows it when the library\'s is changed.'
+                          : differs === 0
+                            ? 'This piece keeps edits of its own, and they are the same as the library\'s now. It keeps them when the library\'s is changed.'
+                            : `This piece keeps edits of its own: ${differs} of its ${instrument.sounds.length} ${instrument.sounds.length === 1 ? 'sound plays' : 'sounds play'} otherwise here than in your library.`,
+                      )
+                    : 'This piece does not play the instrument, so an edit made here goes to the instrument in your library: every piece that plays it as the library has it plays it so. A piece that keeps edits of its own for it is left as it is. An edit here is not on Undo; Reset puts a sound back.',
+                )}
+              >
+                <span>{scopeLine(where, own, differs, instrument.sounds.length)}</span>
+              </span>
+              {playing && (
+                <>
+                  <button
+                    type="button"
+                    disabled={!own || differs === 0}
+                    onClick={onSave}
+                    className="al-cell w-[104px] shrink-0"
+                    data-testid="instrument-editor-save"
+                    {...infoProps(
+                      'Save to instrument',
+                      !own
+                        ? 'This piece has no edits of its own to save: it plays the instrument as your library has it.'
+                        : differs === 0
+                          ? 'The instrument in your library already has this piece\'s edits.'
+                          : `Writes this piece's edits over the ones “${instrument.name}” has in your library: ${differs} ${differs === 1 ? 'sound changes' : 'sounds change'} there. Every piece that plays it as the library has it plays it so from then on. This piece keeps its own edits.`,
+                    )}
+                  >
+                    Save to instrument
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNaming({ id: instrument.id, name: instrument.name })}
+                    className="al-cell w-[76px] shrink-0"
+                    data-testid="instrument-editor-save-new"
+                    {...infoProps('Save as new', `Saves the instrument as this piece plays it as a new instrument of your library, on the same recording, and has this piece play that one. “${instrument.name}” is left as it is. A name is asked for first.`)}
+                  >
+                    Save as new
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!own}
+                    onClick={onRevert}
+                    className="al-cell w-[50px] shrink-0 border-r-0"
+                    data-testid="instrument-editor-revert"
+                    {...infoProps(
+                      'Revert',
+                      !own
+                        ? 'This piece plays the instrument as your library has it: there is nothing to let go of.'
+                        : `Lets go of this piece's own edits: it plays “${instrument.name}” as your library has it again, and follows it from then on. One undo step brings them back.`,
+                    )}
+                  >
+                    Revert
+                  </button>
+                </>
+              )}
+            </>
+          )}
         </div>
         <div className="al-sounds__body flex shrink-0 items-stretch">
           <ul
@@ -471,7 +611,7 @@ export default function InstrumentEditorWindow({ enabled, editor }: { enabled: b
               infoText(
                 `“${sound.name}” plays ${secondsRead(sec(edit.end - edit.start))} of the ${secondsRead(sec(frames))} it was made with${keys ? `, on ${keys}` : ''}.`,
                 edited === 0 ? 'No sound of this instrument is edited.' : `${edited} of its ${instrument.sounds.length} ${instrument.sounds.length === 1 ? 'sound is' : 'sounds are'} edited.`,
-                playing ? 'This piece plays the instrument: an edit is under the keys as soon as it is made.' : null,
+                playing ? 'This piece plays the instrument: an edit is under the keys as soon as it is made, and stays in this piece.' : null,
               ),
             )}
           >
