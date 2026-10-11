@@ -8645,6 +8645,114 @@ html.al-number-dragging * {
   font-size: 10.5px;
 }
 
+/* Sing: its settings stand on three sides, picked by a choice, or by a list where three cells have no room. */
+.al-sing__side-list,
+.al-sing__grid-list {
+  display: none;
+}
+
+/* How loud the voice is, or where its vowel stands: a bar that fills from the left as it moves. */
+.al-way__gauge {
+  position: relative;
+  flex: 0 0 34px;
+  box-sizing: border-box;
+  block-size: 8px;
+  overflow: hidden;
+  border: 1px solid var(--lm-edge);
+  border-radius: var(--lm-radius);
+  background: var(--lm-well);
+}
+
+.al-way__gauge > i {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  inline-size: calc(var(--al-gauge, 0) * 100%);
+  background: var(--lm-accent);
+}
+
+/* The knob a source moves, by its name: as much of the name as there is room for. */
+.lm-plain-action.al-way__pick-knob {
+  flex: 0 1 auto;
+  display: block;
+  min-inline-size: 40px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Picking a knob, and learning the vowels, are lit while they wait. */
+.al-sing .lm-plain-action[aria-pressed='true'] {
+  border-color: var(--lm-accent);
+  color: var(--lm-accent);
+}
+
+/* The two ends of the range a knob is moved over: a number each. */
+.lm-dropdown.al-way__range {
+  flex: none;
+  inline-size: 52px;
+  padding-inline: 5px 14px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.lm-plain-action.al-way__off {
+  justify-content: center;
+  inline-size: 20px;
+  padding: 0;
+}
+
+/* A knob's row and the vowels' go on under themselves where the block is narrow. */
+.al-way__move,
+.al-way__ends-row {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+
+/* While the voice is given a knob: what to do, said at the head of the page over the boxes. */
+.al-map-says {
+  position: fixed;
+  inset-block-start: 6px;
+  inset-inline: 0;
+  z-index: 61;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  inline-size: fit-content;
+  max-inline-size: calc(100vw - 24px);
+  margin: 0 auto;
+  padding: 4px 6px 4px 10px;
+  border: 1px solid var(--lm-accent);
+  border-radius: var(--lm-radius);
+  background: var(--lm-bg);
+  color: var(--lm-text);
+  font-size: 11px;
+  line-height: 14px;
+}
+
+.al-map-says > button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  block-size: 20px;
+  margin: 0;
+  padding: 0 7px;
+  border: 1px solid var(--lm-edge);
+  border-radius: var(--lm-radius);
+  background: var(--lm-raised);
+  color: var(--lm-text);
+  font: inherit;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.al-map-says kbd {
+  color: var(--lm-dim);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+}
+
 /* Freeze: the well is the pad that holds the moment, with what is held drawn in it. */
 .al-way__pad {
   border-color: var(--lm-accent);
@@ -8935,6 +9043,17 @@ html.al-number-dragging * {
     margin-block-end: 4px;
   }
 
+  /* Sing: the list picks the side, in the room three cells would take. */
+  .al-sing__side-cells {
+    display: none;
+  }
+
+  .al-sing__side-list {
+    display: block;
+    flex: none;
+    inline-size: 62px;
+  }
+
   .al-way__hold-name {
     font-size: 13px;
   }
@@ -8978,6 +9097,28 @@ html.al-number-dragging * {
 
 /* A narrow block: no hints, Keep by its one word, and a row that is too long goes on under itself. */
 @container record (max-width: 299px) {
+  /*
+    Sing in the narrow block is what a phone has: nothing of it that is pressed is narrower than a finger (40 px).
+    The four steps of Time have no room as cells that wide, so a list picks the step there.
+  */
+  .al-sing :is(.lm-choice__option, .lm-plain-action, .lm-dropdown) {
+    min-inline-size: 40px;
+  }
+
+  .al-sing :is(.lm-choice__option, .lm-plain-action) {
+    justify-content: center;
+  }
+
+  .al-sing__grid-cells {
+    display: none;
+  }
+
+  .al-sing__grid-list {
+    display: block;
+    flex: none;
+    inline-size: 62px;
+  }
+
   .al-ways .lm-list-row {
     gap: 8px;
   }
@@ -9071,6 +9212,18 @@ html.al-number-dragging * {
 @container record (max-height: 159px) and (max-width: 299px) {
   .al-way__now {
     display: none;
+  }
+
+  /*
+    Sing has a row more than the other ways (what a note is pulled to), under an action a finger tall: it
+    closes up there by as much as its drawing would otherwise lie under the foot of the panel.
+  */
+  .al-sing {
+    padding-block-start: 2px;
+  }
+
+  .al-sing .al-way__acts {
+    margin-block-end: 2px;
   }
 }
 

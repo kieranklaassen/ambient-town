@@ -90,7 +90,10 @@ import type { CleanJoin } from '@/audio/clean'
 import type { MadeInstrumentState } from '@/pages/live/use-made-instrument'
 import type { ShadowKind } from '@/audio/shadow'
 import type { TapeKeeps } from '@/pages/live/use-reel'
-import type { SingHeard, SingMode } from '@/pages/live/use-sing'
+import type { SingChange, SingFeel, SingHeard, SingLearning, SingMode, SingPitch } from '@/pages/live/use-sing'
+import type { VoiceMoveShown } from '@/pages/live/use-voice-map'
+import type { VoiceRange, VoiceSource } from '@/audio/voice-map'
+import type { VowelEnd } from '@/audio/vowel'
 import type { RecordingState } from '@/pages/live/use-live-recording'
 import type { ChooseResult, StationRole } from '@/station/roster'
 import type { StationSnapshot } from '@/station/station'
@@ -413,15 +416,34 @@ export interface AgentPageState {
   /**
    * Sing, in the Record panel beside Input: whether it listens, to what
    * (`voice`: sung notes that play the instrument; `hits`: mouth percussion),
-   * the snap, whether Keep takes the voice too, the step of the grid a hit
-   * snaps to, why it last did nothing, and what it has heard lately.
+   * what a sung note is pulled to and how far, the step a note waits for and
+   * a kept hit is moved to (steps in a beat, 0 for none) and how far, how
+   * readily a turn of the voice is a new note, how much its loudness counts,
+   * whether notes play at all, whether Keep takes the voice too, the two
+   * vowels the voice is placed between and whether they are being learned,
+   * the knobs the voice moves and the source that is being given one, the
+   * step of the grid a hit snaps to as it comes, why it last did nothing,
+   * and what it has heard lately. `snap` is the one switch the snap once was.
    */
   sing: {
     on: boolean
     busy: boolean
     mode: SingMode
     snap: boolean
+    pitch: SingPitch
+    pull: number
+    grid: number
+    hitGrid: number
+    tight: number
+    feel: SingFeel
+    dynamics: number
+    notes: boolean
     voice: boolean
+    vowelFrom: VowelEnd
+    vowelTo: VowelEnd
+    learning: SingLearning
+    moves: readonly VoiceMoveShown[]
+    picking: VoiceSource | null
     gridSec: number
     note: string | null
     heard: SingHeard
@@ -1232,8 +1254,26 @@ export interface AgentHost {
   }): Promise<boolean>
   /** Keep in the Clean window: the cleaned copy as a take of its own. The window shuts once it is kept. */
   keepCleaned(): Promise<KeepOutcome>
-  /** Sing: switches it on or off (on opens the live input, as Record does), and sets what it listens for. */
-  setSing(change: { on?: boolean; mode?: SingMode; snap?: boolean; voice?: boolean }): Promise<void>
+  /** Sing: switches it on or off (on opens the live input, as Record does), and sets what it listens for and how. */
+  setSing(change: SingChange & { on?: boolean }): Promise<void>
+  /** Learn in Sing: takes the two vowels from the voice as each is held. False when Sing is not listening for a voice. */
+  learnVowels(): boolean
+  stopLearningVowels(): void
+  /**
+   * Gives a knob or a fader to the voice: how loud it is, or the vowel it
+   * shapes, moves it over `range` of its travel; with none said, from where
+   * it stands to the top. A button is not taken.
+   */
+  mapVoice(source: VoiceSource, target: MapTarget, range?: VoiceRange): void
+  /** The part of its travel a knob the voice moves is moved over. */
+  setVoiceRange(target: ControlTarget, range: VoiceRange): void
+  unmapVoice(target: ControlTarget): void
+  /** Takes every knob off a source of the voice, or off both. */
+  clearVoice(source?: VoiceSource): void
+  /** Pick a knob, in Sing: the next knob or fader the person clicks is the source's. Null leaves the picking. */
+  pickVoiceKnob(source: VoiceSource | null): void
+  /** Add a filter, in Sing: a low-pass on the Keys with its frequency given to the vowel. Answers why it was not added, or null when it was. */
+  addVowelFilter(): Promise<string | null>
   /** Keep in the Record panel: what was sung, as notes the instrument played or as slices of the voice. */
   keepSung(): Promise<KeepOutcome>
   /** Takes a recording out of the Takes tab and out of this browser; one with strokes on the field stays. */

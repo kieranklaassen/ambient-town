@@ -300,6 +300,9 @@ const INPUT = {
   set_keep_source: refuse('keep'),
   // Sing listens to this station's own microphone, and a remote has no engine to hear it with.
   set_sing: refuse('live-input'),
+  // The knobs the voice moves are moved by what Sing hears, and Sing listens on the main station alone.
+  map_voice: refuse('live-input'),
+  unmap_voice: refuse('live-input'),
   keep_sung: refuse('keep'),
   // The Record panel is this station's own view: which way of recording it shows.
   set_record_mode: HERE,
