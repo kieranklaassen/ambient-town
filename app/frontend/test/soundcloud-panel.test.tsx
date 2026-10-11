@@ -1130,6 +1130,21 @@ describe('the cover', () => {
     expect(rects.length).toBeGreaterThan(painted)
   })
 
+  it('keeps the panel when the cover cannot be painted, and says so where a developer looks', async () => {
+    const { context } = recorder()
+    context.fillRect = () => {
+      throw new Error('this canvas takes no paint')
+    }
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as unknown as CanvasRenderingContext2D)
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await setup({ fake: null })
+    expect(said).toHaveBeenCalledWith('Ambient Town: the cover could not be painted', expect.any(Error))
+    // The square is there, unpainted, and the rest of the panel works.
+    expect(screen.getByTestId('soundcloud-cover').tagName).toBe('CANVAS')
+    await press('cover-style-rings')
+    expect(chosen('style', COVER_STYLES)).toEqual(['rings'])
+  })
+
   it('remembers the choice in the browser and opens on it the next time', async () => {
     await setup({ fake: null })
     await press('cover-style-stream')

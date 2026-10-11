@@ -82,6 +82,29 @@ function bell(random: () => number): number {
   return Math.sqrt(-2 * Math.log(1 - random())) * Math.cos(2 * Math.PI * random())
 }
 
+/**
+ * The sounds of a piece as the cover can tell them apart: the bands of one
+ * colour are one sound. `of` says which sound each band is of, by its place
+ * in `colors`.
+ */
+function soundsOf(bands: readonly CoverBand[]): { colors: string[]; of: number[] } {
+  const colors: string[] = []
+  const of = bands.map((band) => {
+    const known = colors.indexOf(band.color)
+    return known < 0 ? colors.push(band.color) - 1 : known
+  })
+  return { colors, of }
+}
+
+/** Where the greatest of some numbers is; the first place when none is greater than another. */
+function greatest(values: readonly number[]): number {
+  let most = 0
+  values.forEach((value, at) => {
+    if (value > values[most]) most = at
+  })
+  return most
+}
+
 /** How much of a band is heard at a depth of the room: all of it on its own rows, less the further off. */
 function atDepth(band: CoverBand, depth: number, reach: number): number {
   const off = Math.max(0, Math.abs(depth - bandMiddle(band)) - band.height / 2)
@@ -137,16 +160,23 @@ const grains: StyleMarks = (bands, { draws, ink }) => {
 const HAZE_LEAST = 0.045
 /** The most pools one band is drawn in. */
 const HAZE_POOLS = 10
+/**
+ * The most a whole cover has. A pool is the slowest mark to paint, so a piece
+ * of more strokes than share this out at ten each has fewer to a stroke, and
+ * is painted no slower for every stroke added.
+ */
+const HAZE_BUDGET = 600
 
 const haze: StyleMarks = (bands, { draws }) => {
   const marks: CoverMark[] = []
+  const most = clamp(Math.floor(HAZE_BUDGET / bands.length), 1, HAZE_POOLS)
   bands.forEach((band, index) => {
     const random = draws('haze', index)
     const { left, right } = bandSpan(band)
     const middle = bandMiddle(band)
     // Wider the further back, as the brush is softer there.
     const reach = HAZE_LEAST + band.height * (1.1 + 1.5 * clamp(middle, 0, 1)) + band.soft
-    const pools = clamp(Math.ceil((right - left) / (reach * 0.6)), 1, HAZE_POOLS)
+    const pools = clamp(Math.ceil((right - left) / (reach * 0.6)), 1, most)
     for (let pool = 0; pool < pools; pool += 1) {
       const x = left + ((right - left) * (pool + 0.5)) / pools
       const full = bandFullness(band, x)
@@ -255,6 +285,7 @@ const RIDGE_REST_ALPHA = 0.2
 const RIDGE_FILL_ALPHA = 0.13
 
 const ridges: StyleMarks = (bands, { ink }) => {
+  const sounds = soundsOf(bands)
   const marks: CoverMark[] = []
   for (let line = 0; line < RIDGE_LINES; line += 1) {
     const depth = (line + 0.5) / RIDGE_LINES
@@ -262,15 +293,16 @@ const ridges: StyleMarks = (bands, { ink }) => {
     // A stroke lifts the line through its middle most and the lines either side of it less, as a hill does.
     const near = bands.map((band) => band.weight * Math.exp(-(((depth - bandMiddle(band)) / (band.height * 0.5 + RIDGE_REACH)) ** 2)))
     const points: number[] = []
-    const heard = bands.map(() => 0)
+    const heard = sounds.colors.map(() => 0)
     let highest = 0
     for (let step = 0; step <= RIDGE_STEPS; step += 1) {
       const time = step / RIDGE_STEPS
       let sum = 0
       bands.forEach((band, index) => {
-        if (near[index] < 0.003) return
+        // Too far off to lift it. A band with no weight that can be counted lifts nothing either.
+        if (!(near[index] >= 0.003)) return
         const part = near[index] * bandFullness(band, time)
-        heard[index] += part
+        heard[sounds.of[index]] += part
         sum += part
       })
       highest = Math.max(highest, sum)
@@ -282,9 +314,8 @@ const ridges: StyleMarks = (bands, { ink }) => {
       marks.push({ kind: 'line', points, width: HAIR * 1.4, color: ink, alpha: RIDGE_REST_ALPHA })
       continue
     }
-    // The line takes the colour of the sound that lifts it most.
-    const most = heard.indexOf(Math.max(...heard))
-    const { color } = bands[most]
+    // The line takes the colour of the sound that lifts it most, all its strokes at this depth counted together.
+    const color = sounds.colors[greatest(heard)]
     marks.push({
       kind: 'shape',
       points: [...points, RIDGE_RIGHT, base, RIDGE_LEFT, base],
@@ -404,23 +435,24 @@ const dots: StyleMarks = (bands, { draws, ink }) => {
   const sin = Math.sin(turn)
   // Enough rows and columns to cover the square whichever way the screen is turned.
   const reach = Math.ceil(0.75 / pitch)
+  const sounds = soundsOf(bands)
+  const heard = sounds.colors.map(() => 0)
   const marks: CoverMark[] = []
   for (let row = -reach; row <= reach; row += 1) {
     for (let column = -reach; column <= reach; column += 1) {
       const x = 0.5 + (column * cos - row * sin) * pitch
       const y = 0.5 + (column * sin + row * cos) * pitch
       if (x < DOTS_MARGIN || x > 1 - DOTS_MARGIN || y < DOTS_MARGIN || y > 1 - DOTS_MARGIN) continue
+      // What is heard here of each sound, all its strokes counted together: the dot is the loudest sound's.
+      heard.fill(0)
       let sum = 0
-      let most = 0
-      let color = ink
-      for (const band of bands) {
+      bands.forEach((band, index) => {
         const part = band.weight * bandFullness(band, x) * atDepth(band, y, band.soft + pitch * 0.5)
+        if (!(part > 0)) return
+        heard[sounds.of[index]] += part
         sum += part
-        if (part > most) {
-          most = part
-          color = band.color
-        }
-      }
+      })
+      const color = sum > 0 ? sounds.colors[greatest(heard)] : ink
       // A dot's area is the loudness, so its radius is the root of it.
       const r = pitch * DOT_FULL * Math.sqrt(Math.min(1, sum))
       if (r < pitch * DOT_REST * 1.5) marks.push({ kind: 'dot', x, y, r: pitch * DOT_REST, color: ink, alpha: DOT_REST_ALPHA })

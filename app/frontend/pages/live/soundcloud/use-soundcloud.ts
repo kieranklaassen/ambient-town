@@ -24,6 +24,7 @@ import {
   paintCover,
   withTitle,
   type CoverGround,
+  type CoverLook,
   type CoverPalette,
   type CoverPiece,
   type CoverScene,
@@ -255,7 +256,7 @@ export interface Soundcloud {
   look: CoverChoices
   /** Sets the choices given and leaves the others. */
   setLook: (patch: Partial<CoverChoices>) => void
-  /** The cover as it stands, with the Title on it, for a canvas to paint. */
+  /** The cover as it stands, with the Title on it, for a canvas to paint. It is built when it is first read. */
   scene: CoverScene
   /** The cover as the file that goes up. Throws when this browser cannot draw it. */
   coverJpeg: () => Promise<Blob>
@@ -366,6 +367,27 @@ function fieldsOf(text: Partial<TrackText>, wanted: (field: TextField) => boolea
     ...(text.title !== undefined && wanted('title') ? { title: text.title } : {}),
     ...(text.description !== undefined && wanted('description') ? { description: text.description } : {}),
     ...(text.tags !== undefined && wanted('tags') ? { tags: [...text.tags] } : {}),
+  }
+}
+
+/** A value made the first time it is asked for, and kept. */
+function once<T>(make: () => T): () => T {
+  let made: { value: T } | null = null
+  return () => (made ??= { value: make() }).value
+}
+
+/**
+ * The cover's scene as chosen. The browser remembers the choices, so a
+ * style, a ground or a texture that cannot draw this piece would fail the
+ * page again every time it is opened: the piece is then given its first
+ * cover, the one drawn with nothing chosen.
+ */
+function sceneAsChosen(cover: CoverPiece, look: CoverLook): CoverScene {
+  try {
+    return coverScene(cover, look)
+  } catch (error) {
+    console.error('Ambient Town: the cover could not be drawn as chosen', error)
+    return coverScene(cover, { title: look.title, variation: look.variation, palette: look.palette })
   }
 }
 
@@ -500,12 +522,14 @@ export function useSoundcloud({
 
   // The cover -----------------------------------------------------------------------
 
+  // The cover is built when it is asked for and no sooner: by the panel while it is open, and for a file at a press.
+  // A stroke dragged on the field while the panel is shut builds none.
   // The bands and the grain are the piece's: a letter typed in the Title sets the title on them again, no more.
   const untitled = useMemo(
-    () => coverScene(cover, { title: '', variation, palette, ...look }),
+    () => once(() => sceneAsChosen(cover, { title: '', variation, palette, ...look })),
     [cover, variation, palette, look],
   )
-  const scene = useMemo(() => withTitle(untitled, text.title), [untitled, text.title])
+  const scene = useMemo(() => once(() => withTitle(untitled(), text.title)), [untitled, text.title])
   const sceneRef = useRef(scene)
   sceneRef.current = scene
   const another = useCallback(() => setVariation((current) => current + 1), [])
@@ -521,7 +545,7 @@ export function useSoundcloud({
     },
     [storage],
   )
-  const coverJpegNow = useCallback(() => coverFile(sceneRef.current), [])
+  const coverJpegNow = useCallback(() => coverFile(sceneRef.current()), [])
 
   // What the server is asked ----------------------------------------------------------
 
@@ -692,7 +716,7 @@ export function useSoundcloud({
       // What goes up is what the panel shows at this press, whatever it shows by the time the cover is drawn.
       const chosen = options.sharing ?? sharingRef.current
       const words: TrackText = { ...textRef.current, tags: [...textRef.current.tags] }
-      const picture = sceneRef.current
+      const picture = sceneRef.current()
       const source = fileRef.current
 
       let held = heldRef.current
@@ -856,7 +880,9 @@ export function useSoundcloud({
     another,
     look,
     setLook,
-    scene,
+    get scene() {
+      return scene()
+    },
     coverJpeg: coverJpegNow,
     file,
     sharing,

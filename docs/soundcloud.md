@@ -49,15 +49,15 @@ Three choices stand by the cover, each on its own, so any style goes on any grou
 | **Grains** | Each stroke is a cloud of grains, densest where the sound is fullest and scattering as it rings out; finer at the back of the room. |
 | **Haze** | Each stroke is pools of its colour with no edge, wider and softer the further back it is. |
 | **Rings** | The loop is a circle: time goes round clockwise from the top, the front of the room is the rim and the back wall the middle. A sound that rings past the end of the loop carries on over its start. |
-| **Ridges** | A line for each depth of the room, front to back. Where a sound plays at that depth the line lifts into a ridge, in the colour of the sound that lifts it most. |
+| **Ridges** | A line for each depth of the room, front to back. Where a sound plays at that depth the line lifts into a ridge, in the colour of the sound that lifts it most, all its strokes there counted together. |
 | **Stream** | One band across the square with a layer for each sound, as thick at each moment as the piece is full there, and a thread where it is silent. |
-| **Dots** | A screen of dots, each as large as the piece is loud at its place and in the colour of the loudest sound there. Another turns the screen and changes its pitch. |
+| **Dots** | A screen of dots, each as large as the piece is loud at its place and in the colour of the loudest sound there, all its strokes counted together. Another turns the screen and changes its pitch. |
 | **Threads** | Each stroke is a bundle of fine lines, tied where it comes in and where it has rung out; a louder stroke has more of them. |
 
 | Ground | What is behind it |
 | --- | --- |
 | **Plain** | The field's own colour, flat. |
-| **Fade** | A gradient across the square from the colour of the piece's leading sound to that of its second. Another turns it. |
+| **Fade** | A gradient across the square from the colour of the piece's leading sound to that of its second. It runs one of eight ways, the first of them the piece's own, and every Another turns it three ways on. |
 | **Mesh** | Pools of the piece's leading colours, up to three, each lying where its sound sits on the field. |
 | **Glow** | Lit from where the piece is heaviest, in the colour of its leading sound, falling off toward the edges. |
 
@@ -66,20 +66,25 @@ Three choices stand by the cover, each on its own, so any style goes on any grou
 | **Tape** | Hairlines along the loop and specks of dust. |
 | **Film** | Grain over the whole square, in light and dark only. |
 | **Paper** | Short fibres both ways and a fine, even grain. |
-| **None** | Nothing. |
+| **None** | Nothing. (A ground that fades keeps a breath of noise, too fine to see: see below.) |
 
 - **Every style reads the same piece.** A stroke has one shape along the loop (`cover-band.ts`: it comes in a little early, is fullest early and thins out as the sound rings on, longer and softer at the back of the room), weighed against the loudest stroke. Brush paints that shape; the other styles read it for how thick a cloud is, how tall a ridge, how wide the stream. A muted stroke is left off in all of them, and a piece with no strokes is drawn from its chords.
 - **A ground takes the hue of a sound and little of its lightness** (`cover-colour.ts`, mixed in OKLab), so a dark theme's ground is a deep shade of the sound's colour and a light theme's a pale one, and the marks drawn in the colour itself still stand on it. The leading sound is the one whose strokes cover the most of the square at the most weight. A piece with nothing on it gets a ground tinted faintly with the text colour.
 - **Film's grain is one tile of noise**, white and black at an alpha of their own, laid side by side: it lightens and darkens and leaves the colours alone. A grain is the same size against the square at any size, so the small cover is the large one seen from further off. A ground that fades gets a breath of the same noise under any texture, so a slow fade between two dark colours shows no stripes.
+- **Tape's and paper's marks are of two kinds**: some in the text colour, most knocked out to the ground, so they show where the sound is drawn and leave the bare ground alone. On a ground that fades, a mark is knocked out to the ground as it is under that mark: the painter paints the ground alone on a canvas of its own and fills those marks with it. Where there is no second canvas (a test, a browser that gives none) they are the one colour under the washes.
+- **The cover is built when it is asked for**: by the panel while it is open, and for a file at a press. A stroke dragged on the field with the panel shut builds none (`use-soundcloud.ts`: `scene` is read, not held). Haze's pools are the slowest marks to paint, so a cover has 600 of them at the most: a piece of more than sixty strokes has fewer to a stroke.
+- **A choice that cannot draw a piece does not take the page with it.** The browser remembers the choice, so a fault in a style would fail every visit: the piece is then given its first cover (Brush, Plain, Tape) and the fault is written to the console; a painting that fails leaves the square as far as it got. A sound the theme has no colour for is drawn in the text colour by every style but Brush, which is handed the piece as it always was.
 - **The browser remembers the three choices** (`ambient-live.cover` in its storage) and the next piece opens on them. The piece does not carry them: a saved piece, an export and a published piece's file are what they were, and a piece opened in another browser is drawn in that browser's choice.
 - **What goes up is the picture as it stands at the press**: a publish and an upload send the cover in the style, on the ground and under the texture chosen, and a published piece keeps the cover it went up with.
 
-In the code: `cover-art.ts` (the scene and the painter), `cover-styles.ts` (the seven styles beside Brush, as marks: dots, pools, lines and shapes), `cover-ground.ts` (the grounds and the textures), `cover-band.ts`, `cover-colour.ts`; `use-soundcloud.ts` holds the choices and `soundcloud-panel.tsx` shows them. A new style is one function from the piece's bands to marks and a line of words; the painter, the panel, the agent's tool and the matrix read the list.
+In the code: `cover-art.ts` (the scene and the painter), `cover-styles.ts` (the seven styles beside Brush, as marks: dots, pools, lines and shapes), `cover-ground.ts` (the grounds and the textures), `cover-band.ts`, `cover-colour.ts`; `use-soundcloud.ts` holds the choices and `soundcloud-panel.tsx` shows them. A new style is one function from the piece's bands to marks and a line of words; the painter, the panel's cells and the agent's tool read the list. Two places name the styles by hand: the matrix's row (`coverage.ts`), and the panel's Style grid, which is laid out for eight in two columns.
+
+The cover with nothing chosen is frozen in the suite (`cover-art.test.ts`, "the cover with nothing chosen"): prints of its scene and of its painting, taken from the code as it was before there was a choice, for seven pieces. A print that changes there is a change to covers already published.
 
 What was checked, on 10 October 2026, and what was not:
 
-- **Drawn in headless Chromium** (the page's own module, at 400 px and at the two sizes that go up): every style on two pieces, a sparse one and a dense one of fourteen strokes, in the graphite and the paper theme; the four grounds in graphite, dusk and sand; the four textures; a piece of one stroke and a piece of chords only. The one who looked at them was the session that wrote them.
-- **Measured there**: the largest cover as a JPEG at the first quality was 613 KB of the 2 MB it may be (Dots under Film), and the largest small cover 58 KB of 200 KB, over all 8 styles × 4 textures on a plain and a mesh ground in two themes. A painting of the 1400 px file took 31 to 565 ms (Haze on a mesh is the slow one: many soft pools), and of the panel's small canvas a few.
+- **Drawn in headless Chromium** (the page's own module, at 400 px and at the two sizes that go up): every style on two pieces, a sparse one and a dense one of fourteen strokes, in the graphite and the paper theme; the four grounds in graphite, dusk and sand; the four textures; a piece of one stroke and a piece of chords only; tape and paper on each ground, and a fade through four presses of Another. The one who looked at them was the session that wrote them.
+- **Measured there**: the largest cover as a JPEG at the first quality was 561 KB of the 2 MB it may be (Grains and Dots under Film), and the largest small cover 55 KB of 200 KB, over all 8 styles × 4 textures on a plain and a mesh ground in two themes. A painting of the 1400 px file took 20 to 595 ms (Haze on a mesh is the slow one: many soft pools), and one at 320 px 3 to 52 ms. That canvas is painted in software; a screen's is quicker. With Grains remembered and thirty strokes on the field, a stroke dragged with the panel shut built no cover in the built app (it built eighteen, 3 to 15 ms each, before the cover was made to wait until it is asked for).
 - **On the Publish page there**, 1440 wide and 390 wide: every cell pressed, each on the 20 px grid with nothing cut off; the tool and the cells agreed; a reload opened on the choice; Download cover saved the file.
 - **Not checked**: by a person's eye, which is the one that counts for a picture; Safari and Firefox, whose canvases blur and grade a little differently; a real phone; the desktop app; a cover on SoundCloud's own page or the Square's, at their sizes; how film's grain looks after SoundCloud has compressed the picture again.
 

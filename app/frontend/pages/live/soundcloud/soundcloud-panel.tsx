@@ -117,7 +117,13 @@ function CoverCanvas({ scene, destination }: { scene: CoverScene; destination: D
     canvas.height = side
     // Where no canvas can be drawn on, the square stays empty and the rest of the panel works.
     const context = canvas.getContext('2d')
-    if (context) paintCover(context, scene, side)
+    if (!context) return
+    try {
+      paintCover(context, scene, side)
+    } catch (error) {
+      // A cover that cannot be painted leaves its square as far as it got; the page stays.
+      console.error('Ambient Town: the cover could not be painted', error)
+    }
   }, [scene])
 
   return (

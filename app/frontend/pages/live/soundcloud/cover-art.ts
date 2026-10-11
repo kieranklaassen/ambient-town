@@ -29,7 +29,7 @@ import { strokeGainDb } from '../timeline-clips'
 import { LOOP_LENGTH_SEC, ROOM_ROWS } from '../timeline-model'
 import { BAND_FALL, BAND_LEAD, BAND_RISE, bandSpan } from './cover-band'
 import { withAlpha } from './cover-colour'
-import { groundOf, textureOf, type CoverGround, type CoverTexture } from './cover-ground'
+import { FADE_TURN, FADE_WAYS, groundOf, textureOf, type CoverGround, type CoverTexture } from './cover-ground'
 import { STYLE_MARKS, type CoverStyle } from './cover-styles'
 import { COVER_BYTE_LIMIT, COVER_SIZE, cut } from './track-text'
 
@@ -304,11 +304,15 @@ export function coverScene(piece: CoverPiece, look: CoverLook): CoverScene {
 
   const placed = againstTheLoudest(bands)
   const style = look.style ?? 'brush'
-  const ground = groundOf(look.ground ?? 'plain', palette, placed, draws('ground'))
+  // A style and a ground tell the sounds apart by their colours and mix them: a sound the theme has no colour for is the text colour's there. Brush is handed the bands as they are.
+  const sounds = placed.map((band) => (typeof band.color === 'string' ? band : { ...band, color: palette.ink }))
+  // Which way a fade runs is the piece's, and Another turns it on from there.
+  const turn = Math.floor(seededRandom(piece.seed, 'cover', 'turn')() * FADE_WAYS) + FADE_TURN * variation
+  const ground = groundOf(look.ground ?? 'plain', palette, sounds, draws('ground'), turn)
   return {
     ...ground,
     bands: style === 'brush' ? placed : [],
-    marks: style === 'brush' ? [] : STYLE_MARKS[style](placed, { draws, ink: palette.ink }),
+    marks: style === 'brush' ? [] : STYLE_MARKS[style](sounds, { draws, ink: palette.ink }),
     ...textureOf(look.texture ?? 'tape', ground.background, ground.washes.length > 0, draws('grain'), draws('noise')),
     title: { lines: titleLines(look.title), color: palette.ink },
   }
@@ -342,6 +346,7 @@ export type CoverContext = Pick<
   | 'fillText'
   | 'createLinearGradient'
   | 'createRadialGradient'
+  | 'createPattern'
   | 'drawImage'
 >
 
@@ -394,6 +399,8 @@ function paintPool(context: CoverContext, pool: CoverPool, size: number): void {
   const y = pool.y * size
   const r = pool.r * size
   const gradient = context.createRadialGradient(x, y, 0, x, y, r)
+  // A canvas that makes no gradient has no pool; the rest is drawn.
+  if (!gradient) return
   for (const stop of POOL_STOPS) gradient.addColorStop(stop.at, withAlpha(pool.color, stop.alpha))
   context.globalAlpha = pool.alpha
   context.fillStyle = gradient
@@ -413,10 +420,39 @@ function paintWash(context: CoverContext, wash: CoverWash, size: number): void {
     middle + across * half,
     middle + down * half,
   )
+  if (!gradient) return
   for (const stop of wash.stops) gradient.addColorStop(stop.at, stop.color)
   context.globalAlpha = 1
   context.fillStyle = gradient
   context.fillRect(0, 0, size, size)
+}
+
+/** The flat ground and the washes over it, on a context whose alpha is 1. */
+function paintGround(context: CoverContext, scene: CoverScene, size: number): void {
+  context.fillStyle = scene.background
+  context.fillRect(0, 0, size, size)
+  for (const wash of scene.washes) paintWash(context, wash, size)
+}
+
+/**
+ * The ground alone, as a paint: what the grain that is knocked out to the
+ * ground is filled with where the ground fades, so a fibre shows the ground
+ * as it is under that fibre and not the one colour under the washes. It is
+ * the ground painted on a canvas of its own and laid at the cover's own
+ * corner. Null on a plain ground, which is one colour everywhere, on a cover
+ * with no such grain, and where there is no canvas to paint on; the grain is
+ * then the colour under the washes.
+ */
+function groundAlone(context: CoverContext, scene: CoverScene, size: number): CanvasPattern | null {
+  if (scene.washes.length === 0 || !scene.grain.some((mark) => mark.tone === 'ground')) return null
+  if (typeof document === 'undefined') return null
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const own = canvas.getContext('2d')
+  if (!own) return null
+  paintGround(own, scene, size)
+  return context.createPattern(canvas, 'no-repeat') ?? null
 }
 
 /** A soft shape's outline is this many squares to the left of its shadow: off the canvas, however far past the edge the shape reaches. */
@@ -498,6 +534,7 @@ function noiseTile(noise: CoverNoise): HTMLCanvasElement | null {
   const context = tile.getContext('2d')
   if (!context || typeof context.createImageData !== 'function') return null
   const image = context.createImageData(NOISE_TILE, NOISE_TILE)
+  if (!image?.data) return null
   const random = seededRandom(noise.seed, 'cover-noise')
   const depth = Math.min(1, noise.amount * NOISE_DEPTH) * 255
   for (let at = 0; at < image.data.length; at += 4) {
@@ -533,9 +570,7 @@ function paintNoise(context: CoverContext, noise: CoverNoise, size: number): voi
 export function paintCover(context: CoverContext, scene: CoverScene, size: number = COVER_SIZE): void {
   context.globalAlpha = 1
   context.shadowColor = 'transparent'
-  context.fillStyle = scene.background
-  context.fillRect(0, 0, size, size)
-  for (const wash of scene.washes) paintWash(context, wash, size)
+  paintGround(context, scene, size)
 
   // A band is painted as the shadow of its outline, and the outline itself
   // is off the canvas, two squares to the left: the shadow is the outline
@@ -566,9 +601,11 @@ export function paintCover(context: CoverContext, scene: CoverScene, size: numbe
   context.lineJoin = 'round'
   for (const mark of scene.marks) paintMark(context, mark, size)
 
+  // A mark knocked out to the ground is the ground as it is there, laid back over what was drawn on it.
+  const ground = groundAlone(context, scene, size) ?? scene.background
   for (const mark of scene.grain) {
     context.globalAlpha = mark.alpha
-    context.fillStyle = mark.tone === 'ink' ? scene.title.color : scene.background
+    context.fillStyle = mark.tone === 'ink' ? scene.title.color : ground
     context.fillRect(mark.x * size, mark.y * size, mark.width * size, mark.height * size)
   }
   if (scene.noise) paintNoise(context, scene.noise, size)

@@ -6,7 +6,8 @@
 //
 // A colour that is not hex (a theme may one day name one another way) is left
 // as it is: it is used whole where it would have been mixed, so a cover is
-// always drawn.
+// always drawn. So is one that is no colour at all: a sound whose brush the
+// theme has no colour for.
 
 /** Red, green and blue, each 0 to 1, as the screen has them (sRGB). */
 export type Rgb = readonly [number, number, number]
@@ -15,6 +16,7 @@ const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i
 
 /** A hex colour as red, green and blue; null for anything else. */
 export function rgbOf(color: string): Rgb | null {
+  if (typeof color !== 'string') return null
   const match = HEX.exec(color.trim())
   if (!match) return null
   const digits = match[1].length === 3 ? [...match[1]].map((digit) => digit + digit).join('') : match[1]

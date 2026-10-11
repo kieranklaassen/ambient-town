@@ -39,12 +39,50 @@ export function look(patch: Partial<CoverLook> = {}): CoverLook {
   return { title: 'Low tide', variation: 0, palette: GRAPHITE, ...patch }
 }
 
+/** Twelve strokes of six sounds all over the field, one of them muted, seed 4242. */
+export function fullPiece(): CoverPiece {
+  return {
+    strokes: Array.from({ length: 12 }, (_, at) =>
+      stroke({
+        startSec: (at * 5.3) % 30,
+        durationSec: 2 + ((at * 1.7) % 9),
+        row: (at * 5) % 20,
+        rows: 1 + (at % 4),
+        gainDb: -((at * 2.5) % 18),
+        brush: 1 + (at % 6),
+        muted: at === 7,
+      }),
+    ),
+    chords: ['Dm', 'G'],
+    seed: 4242,
+  }
+}
+
+/**
+ * A short print of plain data: the same data gives the same print, and any
+ * other data another. Numbers are rounded to nine places first, so the last
+ * bit of a sine, which one machine may round another way, does not change it.
+ */
+export function printOf(value: unknown): string {
+  const text = JSON.stringify(value, (_key, part) => (typeof part === 'number' ? Number(part.toFixed(9)) : part))
+  let hash = 0x811c9dc5
+  for (let at = 0; at < text.length; at += 1) hash = Math.imul(hash ^ text.charCodeAt(at), 0x01000193) >>> 0
+  return hash.toString(16).padStart(8, '0')
+}
+
 /** A gradient as it was asked for: where it runs, and its stops. */
 export interface RecordedGradient {
   kind: 'linear' | 'radial'
   /** A linear one's two ends, or a radial one's middle and its two radii. */
   at: number[]
   stops: { at: number; color: string }[]
+}
+
+/** A picture made into a paint: the picture it is of. */
+export interface RecordedPattern {
+  kind: 'pattern'
+  of: unknown
+  repeat: string | null
 }
 
 /** The box a path takes up. */
@@ -61,10 +99,11 @@ interface Box {
  * each text, with `order` saying in which order the kinds came. As on a
  * canvas, a shape drawn with a shadow lands its paint the shadow's offset
  * away, so every `x` is where the paint is. A rectangle or an outline filled
- * with a gradient has that gradient as its `fill`.
+ * with a gradient has that gradient as its `fill`, and a rectangle filled
+ * with a picture made into a paint has that.
  */
 export function recorder() {
-  const rects: { x: number; y: number; w: number; h: number; fill: string | RecordedGradient; alpha: number }[] = []
+  const rects: { x: number; y: number; w: number; h: number; fill: string | RecordedGradient | RecordedPattern; alpha: number }[] = []
   const fills: (Box & { fill: string | RecordedGradient; alpha: number })[] = []
   const strokes: (Box & { stroke: string; alpha: number; width: number; cap: string; join: string })[] = []
   const texts: { text: string; x: number; y: number; fill: string; font: string; shadowed: boolean }[] = []
@@ -85,6 +124,7 @@ export function recorder() {
     }) as unknown as CanvasGradient
   }
   const paint = () => context.fillStyle as unknown as string | RecordedGradient
+  const patterns: RecordedPattern[] = []
   const context: CoverContext = {
     fillStyle: '#000',
     strokeStyle: '#000',
@@ -137,11 +177,16 @@ export function recorder() {
     },
     createLinearGradient: (x0, y0, x1, y1) => gradient('linear', [x0, y0, x1, y1]),
     createRadialGradient: (x0, y0, r0, x1, y1, r1) => gradient('radial', [x0, y0, r0, x1, y1, r1]),
+    createPattern: (of, repeat) => {
+      const pattern: RecordedPattern = { kind: 'pattern', of, repeat }
+      patterns.push(pattern)
+      return pattern as unknown as CanvasPattern
+    },
     drawImage(...args: unknown[]) {
       order.push('image')
       const [, x, y, w, h] = args as [unknown, number, number, number, number]
       images.push({ x, y, w, h, alpha: context.globalAlpha })
     },
   }
-  return { context, rects, fills, strokes, texts, images, order }
+  return { context, rects, fills, strokes, texts, images, patterns, order }
 }

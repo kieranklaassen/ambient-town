@@ -86,10 +86,36 @@ describe('the styles of the cover', () => {
   })
 
   it.each(OTHERS)('%s puts no sound on a piece with nothing on it', (style) => {
-    // What is left is the style's own bare frame, in the text colour: guides, a screen at rest, or nothing.
-    for (const mark of marksOf(style, piece({ strokes: [], chords: [] }))) expect(mark.color).toBe(GRAPHITE.ink)
+    const marks = marksOf(style, piece({ strokes: [], chords: [] }))
+    // Three styles have a frame of their own and keep it, in the text colour: the circles of the room, the lines
+    // at rest, the screen at rest. The others draw nothing at all.
+    expect(marks.length > 0, style).toBe(['rings', 'ridges', 'dots'].includes(style))
+    for (const mark of marks) expect(mark.color).toBe(GRAPHITE.ink)
+  })
+
+  it.each(OTHERS)('%s draws a sound the theme has no colour for in the text colour', (style) => {
+    // Brush 0 is no brush of the theme's.
+    const marks = marksOf(style, piece({ strokes: [stroke({ brush: 0 }), stroke({ brush: 2, row: 15 })] }))
+    expect(marks.length).toBeGreaterThan(0)
+    for (const mark of marks) expect(COLOURS).toContain(mark.color)
+  })
+
+  it.each(OTHERS)('%s draws a piece whose levels cannot be counted without failing', (style) => {
+    const uncounted = piece({ strokes: [stroke({ gainDb: Number.NaN }), stroke({ brush: 2, row: 15 })] })
+    expect(() => marksOf(style, uncounted)).not.toThrow()
+    for (const mark of marksOf(style, uncounted)) expect(typeof mark.color).toBe('string')
   })
 })
+
+/** One loud stroke of the first sound, and two of the second on the same rows at the same time, each a little quieter than it. */
+const twoAgainstOne = () =>
+  piece({
+    strokes: [
+      stroke({ brush: 1, gainDb: -3, row: 9, rows: 4 }),
+      stroke({ brush: 2, gainDb: -6, row: 9, rows: 4 }),
+      stroke({ brush: 2, gainDb: -6, row: 9, rows: 4 }),
+    ],
+  })
 
 describe('Grains', () => {
   it('makes a cloud of dots around the stroke: on its rows, from where it comes in to where it has rung out', () => {
@@ -140,6 +166,17 @@ describe('Haze', () => {
     expect(pools.length).toBeGreaterThan(2)
     const strongest = pools.reduce((most, pool) => (pool.alpha > most.alpha ? pool : most))
     expect(strongest.alpha).toBeGreaterThan(pools[pools.length - 1].alpha)
+  })
+
+  it('has no more pools than can be painted in good time, however many strokes the piece has', () => {
+    const long = (at: number) => stroke({ startSec: at % 8, durationSec: 22, row: at % 20, rows: 1, brush: 1 + (at % 6) })
+    const some = marksOf('haze', piece({ strokes: Array.from({ length: 40 }, (_, at) => long(at)) }))
+    const many = marksOf('haze', piece({ strokes: Array.from({ length: 400 }, (_, at) => long(at)) }))
+    // Forty long strokes have all the pools they ask for; four hundred share what there is, one each at the least.
+    expect(some.length).toBeGreaterThan(40 * 4)
+    expect(some.length).toBeLessThanOrEqual(600)
+    expect(many).toHaveLength(400)
+    expect(marksOf('haze', piece({ strokes: Array.from({ length: 150 }, (_, at) => long(at)) })).length).toBeLessThanOrEqual(600)
   })
 })
 
@@ -207,6 +244,14 @@ describe('Ridges', () => {
     const shapes = only(marksOf('ridges', alone()), 'shape')
     expect(shapes.length).toBeGreaterThan(0)
     for (const shape of shapes) expect(shape.alpha).toBeLessThan(0.25)
+  })
+
+  it('gives a line the colour of the sound that lifts it most, all its strokes counted together', () => {
+    const lifted = only(marksOf('ridges', twoAgainstOne()), 'line').filter((line) => line.color !== GRAPHITE.ink)
+    expect(lifted.length).toBeGreaterThan(0)
+    // Either stroke of the second sound is quieter than the first sound's one; the two together are louder.
+    const second = lifted.filter((line) => line.color === GRAPHITE.brushes[1])
+    expect(second.length).toBeGreaterThan(lifted.length / 2)
   })
 
   it('keeps every line on the square however much plays at one depth', () => {
@@ -332,6 +377,15 @@ describe('Dots', () => {
     expect(mean(first.map((dot) => dot.y))).toBeLessThan(0.35)
     expect(mean(second.map((dot) => dot.y))).toBeGreaterThan(0.65)
     expect(mean(first.map((dot) => dot.x))).toBeLessThan(mean(second.map((dot) => dot.x)))
+  })
+})
+
+describe('Dots, where two strokes of one sound play together', () => {
+  it('counts them together: the dots are that sound\'s, though another has the loudest single stroke', () => {
+    const sounding = only(marksOf('dots', twoAgainstOne()), 'dot').filter((dot) => dot.color !== GRAPHITE.ink)
+    expect(sounding.length).toBeGreaterThan(10)
+    const second = sounding.filter((dot) => dot.color === GRAPHITE.brushes[1])
+    expect(second.length).toBeGreaterThan(sounding.length / 2)
   })
 })
 

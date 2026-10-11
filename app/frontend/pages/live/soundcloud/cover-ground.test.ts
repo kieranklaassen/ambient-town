@@ -102,13 +102,20 @@ describe('the ground', () => {
     expect(stops[0].color).not.toBe(stops[5].color)
   })
 
-  it('turns the fade with Another, one of eight ways and a little off it', () => {
+  it('turns the fade with every Another: one of eight ways and a little off it, three ways on from the last', () => {
     const angles = Array.from({ length: 12 }, (_, variation) => fade(scene({ ground: 'fade', variation }).washes).angle)
-    expect(new Set(angles.map((angle) => Math.round(angle / (Math.PI / 4)))).size).toBeGreaterThan(3)
+    const ways = angles.map((angle) => ((Math.round(angle / (Math.PI / 4)) % 8) + 8) % 8)
+    // Eight covers in a row run all eight ways.
+    expect(new Set(ways.slice(0, 8)).size).toBe(8)
+    ways.slice(1).forEach((way, at) => expect((way - ways[at] + 8) % 8, `variation ${at + 1}`).toBe(3))
     for (const angle of angles) {
       expect(angle).toBeGreaterThan(-0.16)
       expect(angle).toBeLessThan(2 * Math.PI)
+      expect(Math.abs(angle / (Math.PI / 4) - Math.round(angle / (Math.PI / 4)))).toBeGreaterThan(0)
     }
+    // Which way the first runs is the piece's own.
+    const first = (seed: number) => Math.round(fade(scene({ ground: 'fade' }, piece({ seed })).washes).angle / (Math.PI / 4))
+    expect(new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(first)).size).toBeGreaterThan(2)
   })
 
   it('lays a mesh of one pool for each leading sound, where that sound sits on the field', () => {
@@ -162,6 +169,16 @@ describe('the ground', () => {
       expect([pool.x, pool.y, pool.r].every(Number.isFinite)).toBe(true)
       expect(lightnessOf(pool.color)).toBeLessThan(0.5)
     }
+  })
+
+  it.each(['fade', 'mesh', 'glow'] as const)('%s takes a sound the theme has no colour for as the text colour', (ground) => {
+    // Brush 0 is no brush of the theme's.
+    const drawn = scene({ ground }, piece({ strokes: [stroke({ brush: 0 })] }))
+    expect(drawn.background).toMatch(/^#[0-9a-f]{6}$/)
+    for (const pool of pools(drawn.washes)) expect(pool.color).toMatch(/^#[0-9a-f]{6}$/)
+    for (const stop of fade(drawn.washes)?.stops ?? []) expect(stop.color).toMatch(/^#[0-9a-f]{6}$/)
+    // Brush itself is handed the piece as it is.
+    expect(drawn.bands).toEqual(scene({}, piece({ strokes: [stroke({ brush: 0 })] })).bands)
   })
 
   it('draws a ground on a palette that is not hex without mixing it', () => {
@@ -457,6 +474,16 @@ describe('painting a ground, a style and a texture', () => {
       expect(tiles).toHaveLength(2)
     })
 
+    it('draws the cover without its noise and its pools on a canvas that makes neither', () => {
+      // A stand-in that takes every call and gives nothing back, as some tests of the page use.
+      const hollow = new Proxy({}, { get: () => () => undefined, set: () => true })
+      vi.stubGlobal('document', { createElement: () => ({ getContext: () => hollow }) })
+      for (const ground of COVER_GROUNDS) {
+        const drawn = scene({ style: 'haze', ground, texture: 'paper', variation: 36 })
+        expect(() => paintCover(hollow as never, drawn, 400), ground).not.toThrow()
+      }
+    })
+
     it('draws the cover without its noise where the canvas gives no context', () => {
       vi.stubGlobal('document', { createElement: () => ({ getContext: () => null }) })
       const { context, images, texts } = recorder()
@@ -464,5 +491,91 @@ describe('painting a ground, a style and a texture', () => {
       expect(images).toEqual([])
       expect(texts).toHaveLength(1)
     })
+  })
+})
+
+describe('the grain on a ground that fades', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  /** A stand-in for the page whose canvases write down what is drawn on them. */
+  function page() {
+    const canvases: (ReturnType<typeof recorder> & { width: number; height: number })[] = []
+    vi.stubGlobal('document', {
+      createElement: () => {
+        const drawn = recorder()
+        const canvas = {
+          ...drawn,
+          width: 0,
+          height: 0,
+          // The recorder's own context, so what it is set to is what it writes down.
+          getContext: () =>
+            Object.assign(drawn.context, {
+              createImageData: (width: number, height: number) => ({ data: new Uint8ClampedArray(width * height * 4) }),
+              putImageData: () => {},
+            }),
+        }
+        canvases.push(canvas)
+        return canvas
+      },
+    })
+    return canvases
+  }
+
+  it.each(['tape', 'paper'] as const)('knocks the %s out to the ground as it is under each mark, not to one colour', (texture) => {
+    const canvases = page()
+    const size = 700
+    const drawn = scene({ ground: 'glow', texture, variation: 41 })
+    const knocked = drawn.grain.filter((mark) => mark.tone === 'ground')
+    expect(knocked.length).toBeGreaterThan(100)
+    const { context, rects, patterns } = recorder()
+    paintCover(context, drawn, size)
+
+    // The ground alone was painted on a canvas of its own, as large as the cover: its colour and its washes, no more.
+    const ground = canvases.find((canvas) => canvas.rects.length > 0)!
+    expect(ground).toMatchObject({ width: size, height: size })
+    expect(ground.rects).toHaveLength(1 + drawn.washes.length)
+    expect(ground.rects[0]).toMatchObject({ x: 0, y: 0, w: size, h: size, fill: drawn.background })
+    expect(ground.fills).toEqual([])
+    // It is made into one paint, laid once at the cover's own corner.
+    expect(patterns).toEqual([{ kind: 'pattern', of: ground, repeat: 'no-repeat' }])
+
+    // Each mark knocked out is filled with it, where the mark is; the marks in the text colour are painted as ever.
+    const grain = rects.slice(1 + drawn.washes.length)
+    expect(grain).toHaveLength(drawn.grain.length)
+    drawn.grain.forEach((mark, at) => {
+      expect(grain[at].fill).toBe(mark.tone === 'ground' ? patterns[0] : GRAPHITE.ink)
+      expect(grain[at].alpha).toBe(mark.alpha)
+      expect(grain[at].x).toBeCloseTo(mark.x * size)
+      expect(grain[at].w).toBeCloseTo(mark.width * size)
+    })
+  })
+
+  it('paints the grain as it always did on a plain ground: no canvas is made for it', () => {
+    const canvases = page()
+    const drawn = scene({ texture: 'tape' })
+    const { context, images, rects, patterns } = recorder()
+    paintCover(context, drawn, 700)
+    expect(canvases).toEqual([])
+    expect(images).toEqual([])
+    expect(patterns).toEqual([])
+    expect(rects).toHaveLength(1 + drawn.grain.length)
+  })
+
+  it('makes no canvas for a ground that fades under a texture with no marks', () => {
+    const canvases = page()
+    paintCover(recorder().context, scene({ ground: 'mesh', texture: 'none', variation: 42 }), 700)
+    // The one canvas is the tile of noise.
+    expect(canvases).toHaveLength(1)
+    expect(canvases[0].rects).toEqual([])
+  })
+
+  it('knocks the grain out to the colour under the washes where there is no canvas to paint the ground on', () => {
+    const drawn = scene({ ground: 'fade', texture: 'tape' })
+    const { context, images, rects, patterns } = recorder()
+    paintCover(context, drawn, 700)
+    expect(images).toEqual([])
+    expect(patterns).toEqual([])
+    expect(rects).toHaveLength(1 + drawn.washes.length + drawn.grain.length)
+    expect(rects.some((rect) => rect.fill === drawn.background && rect.w < 700)).toBe(true)
   })
 })

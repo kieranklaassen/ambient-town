@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { LOOP_LENGTH_SEC, ROOM_ROWS } from '../timeline-model'
 import { coverJpeg, coverScene, paintCover, type CoverBand, type CoverCanvas, type CoverStroke } from './cover-art'
-import { GRAPHITE, look, piece, recorder, stroke } from './cover-testing'
+import { GRAPHITE, PAPER, fullPiece, look, piece, printOf, recorder, stroke } from './cover-testing'
 import { COVER_BYTE_LIMIT, COVER_SIZE } from './track-text'
 
 const ROW = 1 / ROOM_ROWS
@@ -262,5 +262,39 @@ describe('the cover as a JPEG', () => {
   it('says so when the canvas gives no image', async () => {
     const canvas: CoverCanvas = { toBlob: (callback) => callback(null) }
     await expect(coverJpeg(canvas)).rejects.toThrow('The cover could not be made into an image.')
+  })
+})
+
+describe('the cover with nothing chosen', () => {
+  // The cover every piece had before there was a style, a ground or a texture to choose, as prints taken from it
+  // then: of the scene, and of what is painted of it at 700 pixels. A piece published or uploaded with nothing
+  // chosen must go on getting that picture, so a print that changes here is a change to covers already out.
+  it.each([
+    ['three strokes', piece(), 0, GRAPHITE, '3d162569', '3813f6c4'],
+    ['three strokes, another variation', piece(), 3, GRAPHITE, 'd64376d8', '9a030754'],
+    ['three strokes on a light field', piece(), 0, PAPER, 'f10e0da3', '3a78397c'],
+    ['chords alone', piece({ strokes: [] }), 0, GRAPHITE, 'c692fe19', '2d720040'],
+    ['chords alone, another variation', piece({ strokes: [] }), 3, GRAPHITE, 'f82c42ef', '01ff364e'],
+    ['twelve strokes', fullPiece(), 0, GRAPHITE, 'fea15d6f', '22bf7578'],
+    ['twelve strokes, another variation', fullPiece(), 3, GRAPHITE, 'd553a8ad', 'd0ac3f32'],
+  ] as const)('is the picture it always was: %s', (_name, cover, variation, palette, sceneWas, paintWas) => {
+    const scene = coverScene(cover, { title: 'Low tide', variation, palette })
+    const { background, bands, grain, title } = scene
+    expect(printOf({ background, bands, grain, title })).toBe(sceneWas)
+    // What has come since is empty on it.
+    expect(scene.washes).toEqual([])
+    expect(scene.marks).toEqual([])
+    expect(scene.noise).toBeNull()
+    const { context, rects, fills, strokes, texts, images, order } = recorder()
+    paintCover(context, scene, 700)
+    expect(printOf({ rects, fills, strokes, texts, images, order })).toBe(paintWas)
+    // Brush, Plain and Tape by name are that same cover.
+    expect(coverScene(cover, { title: 'Low tide', variation, palette, style: 'brush', ground: 'plain', texture: 'tape' })).toEqual(scene)
+  })
+
+  it('tells one picture from another by its print', () => {
+    expect(printOf({ at: 0.1 })).toBe(printOf({ at: 0.1 + 1e-12 }))
+    expect(printOf({ at: 0.1 })).not.toBe(printOf({ at: 0.1001 }))
+    expect(printOf(coverScene(piece(), look()))).not.toBe(printOf(coverScene(piece(), look({ variation: 1 }))))
   })
 })

@@ -41,7 +41,10 @@ export const COVER_TEXTURE_WORDS: Record<CoverTexture, { label: string; info: st
   tape: { label: 'Tape', info: 'Hairlines along the loop and specks of dust, as on tape.' },
   film: { label: 'Film', info: 'The grain of film over the whole square, in light and dark, no colour of its own.' },
   paper: { label: 'Paper', info: 'The tooth of paper: short fibres both ways and a fine, even grain.' },
-  none: { label: 'None', info: 'Nothing over the picture.' },
+  none: {
+    label: 'None',
+    info: 'Nothing over the picture. A ground that fades keeps a breath of noise, too fine to see, so it fades without stripes.',
+  },
 }
 
 export function isCoverGround(value: unknown): value is CoverGround {
@@ -59,6 +62,9 @@ const TINT_STRONG = 0.85
 const TINT_FAINT = 0.3
 /** A fade is said in this many steps, each mixed where halfway looks halfway. */
 const FADE_STOPS = 6
+/** A fade runs one of this many ways across the square, and Another turns it on by this many of them: well round, and through every way in turn. */
+export const FADE_WAYS = 8
+export const FADE_TURN = 3
 /** How many pools a mesh has at most: one for each of the piece's leading sounds. */
 const MESH_POOLS = 3
 
@@ -101,12 +107,14 @@ export interface Ground {
 /**
  * The ground of a cover. A piece with nothing on it has no sound to take a
  * colour from: its ground is tinted with the text colour, a breath of it.
+ * `turn` is which of its ways a fade runs, counted on past the last of them.
  */
 export function groundOf(
   ground: CoverGround,
   palette: CoverPalette,
   bands: readonly CoverBand[],
   random: () => number,
+  turn: number,
 ): Ground {
   const field = palette.background
   if (ground === 'plain') return { background: field, washes: [] }
@@ -123,7 +131,8 @@ export function groundOf(
     const from = tint(field, first, strong)
     const to = tint(field, second, leads.length > 1 ? strong * 0.6 : TINT_FAINT)
     // One of eight ways across the square, and a little off it.
-    const angle = (Math.floor(random() * 8) * Math.PI) / 4 + (random() - 0.5) * 0.3
+    const way = ((turn % FADE_WAYS) + FADE_WAYS) % FADE_WAYS
+    const angle = (way * 2 * Math.PI) / FADE_WAYS + (random() - 0.5) * 0.3
     const stops = Array.from({ length: FADE_STOPS }, (_, stop) => {
       const at = stop / (FADE_STOPS - 1)
       return { at, color: mix(from, to, at) }
