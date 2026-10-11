@@ -15,8 +15,10 @@ class RadiosControllerTest < ActionDispatch::IntegrationTest
   ROW = 987_654_321
   # What the process that renders on the server hands back, as the test's stand-in says it.
   RENDERED = %(<div id="app" data-server-rendered="true">rendered on the server</div>)
-  # Everything the radio is told of a piece, and nothing more.
-  PIECE_KEYS = %w[ slug title by durationSec path audio file cover coverSmall ].freeze
+  # Everything the radio is told of a piece it plays the audio of, and nothing more.
+  PIECE_KEYS = %w[ slug title by durationSec path audio cover coverSmall ].freeze
+  # And of a piece it plays live: where the piece itself is, beside the rest.
+  PLAYABLE_KEYS = (PIECE_KEYS + %w[ file ]).freeze
 
   # Each test keeps its audio in a directory of its own: the workers run side by side.
   setup do
@@ -144,10 +146,10 @@ class RadiosControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_equal "radio/show", inertia_props["component"]
     props = inertia_props["props"]
-    assert_equal %w[ engine home list pieces square title ], props.keys.sort - %w[ errors ]
+    assert_equal %w[ engine home list pieces playable square title ], props.keys.sort - %w[ errors ]
     assert_equal [ RadiosController::TITLE, radio_pieces_path, public_pieces_path, root_path ],
                  props.values_at("title", "list", "square", "home")
-    assert_equal 1, props["pieces"].size
+    assert_equal [ 1, 0 ], props.values_at("pieces", "playable").map(&:size)
   end
 
   test "the page is told where the script that plays a playable piece is, as the build named it, whatever is published" do
@@ -176,11 +178,11 @@ class RadiosControllerTest < ActionDispatch::IntegrationTest
     pieces = inertia_props["props"]["pieces"]
     assert_equal [ "High water", "Low tide" ], pieces.pluck("title")
     assert_equal({ "slug" => second.slug, "title" => "High water", "by" => "Robin", "durationSec" => 361.2,
-                   "path" => public_piece_path(second.slug), "audio" => public_piece_audio_path(second.slug), "file" => nil,
+                   "path" => public_piece_path(second.slug), "audio" => public_piece_audio_path(second.slug),
                    "cover" => public_piece_cover_path(second.slug), "coverSmall" => public_piece_small_cover_path(second.slug) },
                  pieces.first)
     assert_equal({ "slug" => first.slug, "title" => "Low tide", "by" => "Sam", "durationSec" => 361.2,
-                   "path" => public_piece_path(first.slug), "audio" => public_piece_audio_path(first.slug), "file" => nil,
+                   "path" => public_piece_path(first.slug), "audio" => public_piece_audio_path(first.slug),
                    "cover" => nil, "coverSmall" => nil },
                  pieces.last)
   end
@@ -217,7 +219,7 @@ class RadiosControllerTest < ActionDispatch::IntegrationTest
     assert_equal [ kept.slug ], listed.pluck("slug")
   end
 
-  test "a playable piece with no audio beside it is on the list, with where the piece itself is and no audio: the page plays it live" do
+  test "a playable piece with no audio beside it is on a list of its own, with where the piece itself is and no audio: the page plays it live" do
     travel_to Time.utc(2026, 10, 5, 12)
     heard = publish(title: "Low tide")
     travel_to Time.utc(2026, 10, 8, 21)
@@ -226,20 +228,37 @@ class RadiosControllerTest < ActionDispatch::IntegrationTest
 
     get radio_path
 
-    pieces = inertia_props["props"]["pieces"]
-    assert_equal [ played.slug, heard.slug ], pieces.pluck("slug")
-    assert_equal({ "slug" => played.slug, "title" => "Tide table", "by" => "Robin", "durationSec" => 32.0,
-                   "path" => public_piece_path(played.slug), "audio" => nil, "file" => public_piece_file_path(played.slug),
-                   "cover" => public_piece_cover_path(played.slug), "coverSmall" => public_piece_small_cover_path(played.slug) },
-                 pieces.first)
+    props = inertia_props["props"]
+    assert_equal [ heard.slug ], props["pieces"].pluck("slug")
+    assert_equal [ { "slug" => played.slug, "title" => "Tide table", "by" => "Robin", "durationSec" => 32.0,
+                     "path" => public_piece_path(played.slug), "audio" => nil, "file" => public_piece_file_path(played.slug),
+                     "cover" => public_piece_cover_path(played.slug), "coverSmall" => public_piece_small_cover_path(played.slug) } ],
+                 props["playable"]
 
     get radio_pieces_path
-    assert_equal pieces, listed
+    assert_equal props.values_at("pieces", "playable"), [ listed, played_live ]
 
     # Where the list says the piece is, there is the file that was published.
-    get listed.first.fetch("file")
+    get played_live.sole.fetch("file")
     assert_response :success
     assert_equal [ "application/zip", AMBIENT ], [ response.media_type, response.body.b ]
+  end
+
+  test "a page that was open before playable pieces were played here reads `pieces` alone: it holds what it always did" do
+    heard = publish(title: "Low tide", cover: upload(JPEG), cover_small: upload(SMALL_JPEG))
+    publish_playable(users(:other), title: "Tide table")
+    both = publish_playable_with_audio(title: "High water")
+
+    get radio_pieces_path
+
+    assert_equal [ both.slug, heard.slug ], listed.pluck("slug")
+    assert_equal [ PIECE_KEYS.sort ], listed.map { |piece| piece.keys.sort }.uniq
+    # Such a page gives a deck whatever `audio` says, so each one says where an MP3 is.
+    listed.each do |piece|
+      get piece.fetch("audio")
+      assert_response :success
+      assert_equal "audio/mpeg", response.media_type
+    end
   end
 
   test "a playable piece published with audio beside it is on the list with that audio, which is what the radio plays of it" do
@@ -253,8 +272,9 @@ class RadiosControllerTest < ActionDispatch::IntegrationTest
 
     pieces = inertia_props["props"]["pieces"]
     assert_equal [ both.slug, heard.slug ], pieces.pluck("slug")
+    assert_equal [], inertia_props["props"]["playable"]
     assert_equal({ "slug" => both.slug, "title" => "Tide table", "by" => "Robin", "durationSec" => 187.5,
-                   "path" => public_piece_path(both.slug), "audio" => public_piece_audio_path(both.slug), "file" => nil,
+                   "path" => public_piece_path(both.slug), "audio" => public_piece_audio_path(both.slug),
                    "cover" => public_piece_cover_path(both.slug), "coverSmall" => public_piece_small_cover_path(both.slug) },
                  pieces.first)
 
@@ -267,15 +287,18 @@ class RadiosControllerTest < ActionDispatch::IntegrationTest
     assert_equal [ "audio/mpeg", MP3 ], [ response.media_type, response.body.b ]
   end
 
-  test "every piece has one thing to play: its audio, or the piece itself where there is no audio of it" do
+  test "every piece is on one list or the other, and has one thing to play: its audio, or the piece itself where there is no audio of it" do
     publish(title: "Low tide")
     publish_playable(users(:other), title: "Tide table")
     publish_playable_with_audio(title: "High water")
+    publish_playable(title: "Slack water")
 
     get radio_pieces_path
 
-    assert_equal [ [ "High water", true, false ], [ "Tide table", false, true ], [ "Low tide", true, false ] ],
+    assert_equal [ [ "High water", true, false ], [ "Low tide", true, false ] ],
                  listed.map { |piece| [ piece["title"], piece["audio"].present?, piece["file"].present? ] }
+    assert_equal [ [ "Slack water", false, true ], [ "Tide table", false, true ] ],
+                 played_live.map { |piece| [ piece["title"], piece["audio"].present?, piece["file"].present? ] }
   end
 
   test "a playable piece is left off the list until its file is whole" do
@@ -283,12 +306,12 @@ class RadiosControllerTest < ActionDispatch::IntegrationTest
     arriving.receive(StringIO.new(AMBIENT[0, 20_000]), offset: 0, length: 20_000)
 
     get radio_pieces_path
-    assert_equal [], listed
+    assert_equal [ [], [] ], [ listed, played_live ]
 
     arriving.receive(StringIO.new(AMBIENT[20_000..]), offset: 20_000, length: AMBIENT.bytesize - 20_000)
 
     get radio_pieces_path
-    assert_equal [ arriving.slug ], listed.pluck("slug")
+    assert_equal [ [], [ arriving.slug ] ], [ listed, played_live.pluck("slug") ]
   end
 
   test "a playable piece with audio beside it is left off the list until both of its files are whole, whichever comes last" do
@@ -299,10 +322,10 @@ class RadiosControllerTest < ActionDispatch::IntegrationTest
     assert File.file?(audio_whole.audio_path)
 
     get radio_path
-    assert_equal [], inertia_props["props"]["pieces"]
+    assert_equal [ [], [] ], inertia_props["props"].values_at("pieces", "playable")
 
     get radio_pieces_path
-    assert_equal [], listed
+    assert_equal [ [], [] ], [ listed, played_live ]
 
     audio_whole.receive(StringIO.new(AMBIENT), offset: 0, length: AMBIENT.bytesize)
 
@@ -337,8 +360,9 @@ class RadiosControllerTest < ActionDispatch::IntegrationTest
     get radio_pieces_path
 
     assert_equal PIECE_KEYS.sort, listed.sole.keys.sort
+    assert_equal [], played_live
     assert_not_includes response.body, public_piece_file_path(both.slug)
-    assert_not_includes response.body, "playable"
+    assert_not_includes listed.to_json, "playable"
   end
 
   test "a playable piece that was taken down leaves the list" do
@@ -346,12 +370,12 @@ class RadiosControllerTest < ActionDispatch::IntegrationTest
     taken_down = publish_playable(users(:other), title: "Tide table")
 
     get radio_pieces_path
-    assert_equal [ taken_down.slug, kept.slug ], listed.pluck("slug")
+    assert_equal [ [ kept.slug ], [ taken_down.slug ] ], [ listed, played_live ].map { |list| list.pluck("slug") }
 
     perform_enqueued_jobs { taken_down.destroy! }
 
     get radio_pieces_path
-    assert_equal [ kept.slug ], listed.pluck("slug")
+    assert_equal [ [ kept.slug ], [] ], [ listed, played_live ].map { |list| list.pluck("slug") }
   end
 
   test "with playable pieces alone the radio has those to play" do
@@ -359,7 +383,8 @@ class RadiosControllerTest < ActionDispatch::IntegrationTest
 
     get radio_pieces_path
 
-    assert_equal [ [ played.slug, nil, public_piece_file_path(played.slug) ] ], listed.map { |piece| piece.values_at("slug", "audio", "file") }
+    assert_equal [], listed
+    assert_equal [ [ played.slug, nil, public_piece_file_path(played.slug) ] ], played_live.map { |piece| piece.values_at("slug", "audio", "file") }
   end
 
   test "with nothing published the page is there, and its list is empty" do
@@ -367,27 +392,28 @@ class RadiosControllerTest < ActionDispatch::IntegrationTest
 
     assert_response :success
     assert_equal "radio/show", inertia_props["component"]
-    assert_equal [], inertia_props["props"]["pieces"]
+    assert_equal [ [], [] ], inertia_props["props"].values_at("pieces", "playable")
 
     get radio_pieces_path
 
     assert_response :success
-    assert_equal({ "pieces" => [] }, JSON.parse(response.body))
+    assert_equal({ "pieces" => [], "playable" => [] }, JSON.parse(response.body))
   end
 
   test "the list asked for by itself is the page's own, as JSON" do
     publish_with_covers
     publish(users(:other), title: "High water")
+    publish_playable(title: "Tide table")
 
     get radio_path
-    on_the_page = inertia_props["props"]["pieces"]
-    assert_equal 2, on_the_page.size
+    on_the_page = inertia_props["props"].slice("pieces", "playable")
+    assert_equal [ 2, 1 ], on_the_page.values.map(&:size)
 
     get radio_pieces_path
 
     assert_response :success
     assert_equal "application/json", response.media_type
-    assert_equal({ "pieces" => on_the_page }, JSON.parse(response.body))
+    assert_equal on_the_page, JSON.parse(response.body)
   end
 
   test "a piece published while the page plays is on the list the next time it is asked for" do
@@ -418,21 +444,36 @@ class RadiosControllerTest < ActionDispatch::IntegrationTest
     assert_equal 5.downto(1).map { |n| "Piece #{n}" }, listed.pluck("title")
   end
 
+  test "the limit is on the two lists together: the newest pieces of either kind" do
+    published_row(title: "Piece 1")
+    published_row(title: "Piece 2", kind: "playable")
+    published_row(title: "Piece 3")
+    published_row(title: "Piece 4", kind: "playable")
+
+    stub_const(RadiosController, :PIECE_LIMIT, 3) do
+      get radio_pieces_path
+      assert_equal [ [ "Piece 3" ], [ "Piece 4", "Piece 2" ] ], [ listed, played_live ].map { |list| list.pluck("title") }
+    end
+  end
+
   test "nothing the page or its list is given holds an email address, a piece's uid or a row's number" do
     publish_with_covers
+    publish_playable(title: "Tide table")
     row = published_row(id: ROW, uid: UID, title: "High water")
     assert_equal [ ROW, UID ], [ row.id, row.uid ]
 
     get radio_path
     assert_response :success
     assert_equal [ PIECE_KEYS.sort ], inertia_props["props"]["pieces"].map { |piece| piece.keys.sort }.uniq
-    assert_equal 2, inertia_props["props"]["pieces"].size
+    assert_equal [ PLAYABLE_KEYS.sort ], inertia_props["props"]["playable"].map { |piece| piece.keys.sort }.uniq
+    assert_equal [ 2, 1 ], inertia_props["props"].values_at("pieces", "playable").map(&:size)
     on_the_page = inertia_props.to_json
     whole_page = response.body
 
     get radio_pieces_path
     assert_response :success
     assert_equal [ PIECE_KEYS.sort ], listed.map { |piece| piece.keys.sort }.uniq
+    assert_equal [ PLAYABLE_KEYS.sort ], played_live.map { |piece| piece.keys.sort }.uniq
 
     # The page's stylesheets have an @ of their own, so the whole page is asked for the
     # address itself and what the page is given for any at all.
@@ -563,9 +604,14 @@ class RadiosControllerTest < ActionDispatch::IntegrationTest
       [ radio_path, radio_pieces_path ]
     end
 
-    # The pieces of the list that was just asked for.
+    # The pieces of the list that was just asked for which the radio plays the audio of.
     def listed
       JSON.parse(response.body).fetch("pieces")
+    end
+
+    # And the ones it plays live.
+    def played_live
+      JSON.parse(response.body).fetch("playable")
     end
 
     # A stylesheet as the build wrote it.

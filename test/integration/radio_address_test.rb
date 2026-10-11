@@ -58,11 +58,11 @@ class RadioAddressTest < ActionDispatch::IntegrationTest
 
     props = inertia_props["props"]
     assert_equal({ "path" => "http://#{SITE}/square/#{played.slug}", "audio" => nil, "file" => "/square/#{played.slug}/piece" },
-                 props["pieces"].first.slice("path", "audio", "file"))
+                 props["playable"].sole.slice("path", "audio", "file"))
     assert_equal ViteRuby.instance.manifest.path_for(PublicPiecesController::ENGINE), props["engine"]
     assert props["engine"].start_with?("/vite-test/assets/")
 
-    get props["pieces"].first["file"]
+    get props["playable"].sole["file"]
     assert_response :success
     assert_equal [ "application/zip", AMBIENT ], [ response.media_type, response.body.b ]
 

@@ -33,7 +33,7 @@ class RadiosController < InertiaController
     @address = RadioAddress.matches?(request) ? root_url : radio_url
 
     render inertia: "radio/show", props: {
-      title: @title, pieces: on_air, list: radio_pieces_path, square: site + public_pieces_path, home: site + root_path,
+      title: @title, **on_air, list: radio_pieces_path, square: site + public_pieces_path, home: site + root_path,
       engine: helpers.vite_asset_path(PublicPiecesController::ENGINE)
     }
   end
@@ -43,7 +43,7 @@ class RadiosController < InertiaController
   # own props asked for again through Inertia: a request made across a deploy is answered by
   # Inertia with a full page load, and that would stop the music.
   def pieces
-    render json: { pieces: on_air }
+    render json: on_air
   end
 
   private
@@ -76,21 +76,32 @@ class RadiosController < InertiaController
       RadioAddress.matches?(request) ? RadioAddress.site(request) : ""
     end
 
-    # What the radio plays: the published pieces, newest first, and of each only what the
-    # page says while it plays, with where its page, its file and its covers are. A piece
-    # there is audio of has `audio`, and the radio plays that: an audio piece, and a playable
-    # piece published with audio beside it. A playable piece with none has `file`, the piece
-    # itself, which the page plays live. Of a cover the list says only whether there is one,
-    # so its attachment is read and its file's record is not.
+    # What the radio plays: the published pieces, newest first, in two lists, and of each
+    # piece only what the page says while it plays, with where its page, its covers and the
+    # one thing the radio plays of it are. `pieces` are the ones there is audio of, which
+    # the radio plays: an audio piece, and a playable piece published with audio beside it.
+    # `playable` are the playable pieces with none, each with `file`, the piece itself,
+    # which the page plays live.
+    #
+    # They are two lists for the pages that were open before a playable piece was played
+    # here, and are still playing: such a page asks for this list every few minutes, reads
+    # `pieces` alone, and takes every piece in it for a file. It is handed what it always was.
     def on_air
-      PublishedPiece.published.newest_first.includes(:user, :cover_attachment, :cover_small_attachment).limit(PIECE_LIMIT).map do |piece|
-        piece.public_summary.slice(:slug, :title, :by, :durationSec).merge(
-          path: site + public_piece_path(piece.slug),
-          audio: (public_piece_audio_path(piece.slug) if piece.audio?),
-          file: (public_piece_file_path(piece.slug) unless piece.audio?),
-          cover: (public_piece_cover_path(piece.slug) if piece.cover.attached?),
-          coverSmall: (public_piece_small_cover_path(piece.slug) if piece.cover_small.attached?)
-        )
-      end
+      published = PublishedPiece.published.newest_first.includes(:user, :cover_attachment, :cover_small_attachment).limit(PIECE_LIMIT)
+      heard, played = published.partition(&:audio?)
+      {
+        pieces: heard.map { |piece| listed(piece).merge(audio: public_piece_audio_path(piece.slug)) },
+        playable: played.map { |piece| listed(piece).merge(audio: nil, file: public_piece_file_path(piece.slug)) }
+      }
+    end
+
+    # Of a cover the list says only whether there is one, so its attachment is read and its
+    # file's record is not.
+    def listed(piece)
+      piece.public_summary.slice(:slug, :title, :by, :durationSec).merge(
+        path: site + public_piece_path(piece.slug),
+        cover: (public_piece_cover_path(piece.slug) if piece.cover.attached?),
+        coverSmall: (public_piece_small_cover_path(piece.slug) if piece.cover_small.attached?)
+      )
     end
 end

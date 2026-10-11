@@ -5,6 +5,7 @@ import type { PublicPiece } from '../public-pieces/piece'
  * plays. It is the Square's piece with its wave, its words and its date left out. Each has
  * one thing to play (RadiosController): `audio`, a file, or `file`, the piece itself, where
  * a playable piece was published with no audio beside it. The radio plays that one live.
+ * The server hands the two kinds over in two lists, and the page plays them as one.
  */
 export type RadioPiece = Pick<PublicPiece, 'slug' | 'title' | 'by' | 'durationSec' | 'path' | 'audio' | 'cover' | 'coverSmall'> & {
   file?: string | null

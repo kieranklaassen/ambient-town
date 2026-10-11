@@ -73,10 +73,11 @@ const LIST = `${RADIO.path}/pieces`
 const ENGINE = '/vite/assets/playable-abc123.js'
 const Show = pages['radio/show']
 
-function open(pieces: RadioPiece[] = [tide, fog, dusk]) {
+/** The page with these pieces. The server hands the playable ones over in a list of their own, after the others. */
+function open(pieces: RadioPiece[] = [tide, fog, dusk], playable: RadioPiece[] = []) {
   return render(
     <StrictMode>
-      <Show title={TITLE} pieces={pieces} list={LIST} square={PLACE.path} home="/" engine={ENGINE} />
+      <Show title={TITLE} pieces={pieces} playable={playable} list={LIST} square={PLACE.path} home="/" engine={ENGINE} />
     </StrictMode>,
   )
 }
@@ -398,7 +399,7 @@ describe('a playable piece', () => {
   })
 
   it('is counted with the rest, and nothing of it is asked for before a press', () => {
-    open([tide, town])
+    open([tide], [town])
 
     expect(screen.getByText(`2 ${DIAL.pieces}`)).toBeTruthy()
     expect(engine.asked).toEqual([])
@@ -492,6 +493,32 @@ describe('a playable piece', () => {
     expect(within(strip()).getByRole('link', { name: dusk.title })).toBeTruthy()
     expect(within(strip().querySelector('.radio-next') as HTMLElement).getByText(town.title)).toBeTruthy()
     expect(decks()[1].getAttribute('src')).toBe(dusk.audio)
+  })
+
+  it('comes with a new list beside the others, and leaves the round when a list comes without the playable pieces', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const answers = [{ pieces: [fog], playable: [town] }, { pieces: [fog] }]
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve({ ok: true, json: () => Promise.resolve(answers.shift()) })),
+    )
+    await tuned()
+    const next = () => within(strip().querySelector('.radio-next') as HTMLElement)
+
+    vi.setSystemTime(Date.now() + 5 * 60 * 1000 + 1)
+    fireEvent.click(skip())
+    await settle()
+    // Fog is on the air and the round is out: the next is drawn from the two lists as one, and does not begin with Fog.
+    expect(next().getByText(town.title)).toBeTruthy()
+
+    engine.begun[0].open(staged().stage)
+    await settle()
+    vi.setSystemTime(Date.now() + 5 * 60 * 1000 + 1)
+    fireEvent.click(skip())
+    await settle()
+    // A server from before playable pieces were played here hands over no such list: the one on the air plays its turn out, and the round is the other pieces.
+    expect(within(strip()).getByRole('link', { name: town.title })).toBeTruthy()
+    expect(next().getByText(fog.title)).toBeTruthy()
   })
 })
 

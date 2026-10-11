@@ -18,8 +18,10 @@ const LIST_AGE_MS = 5 * 60 * 1000
 interface ShowProps {
   /** The document's title, as the server wrote it in the head. */
   title: string
-  /** Every published piece, newest first. The page draws the order itself. */
+  /** The published pieces there is audio of, newest first. The page draws the order itself. */
   pieces: RadioPiece[]
+  /** The playable pieces there is no audio of, which are played live. They take their turns among the others. */
+  playable: RadioPiece[]
   /** Where the same list is asked for again while the radio plays. */
   list: string
   /** Where the Square and Ambient Town are. */
@@ -36,9 +38,9 @@ interface ShowProps {
  * (radio.ts) and the page shows what plays, with Play and Skip. A playable piece with no
  * audio beside it is played live (live.ts), into the same mix as the files.
  */
-export default function Show({ title, pieces, list, square, home, engine }: ShowProps) {
+export default function Show({ title, pieces, playable, list, square, home, engine }: ShowProps) {
   const [live] = useState(() => createLivePieces(engine))
-  const [radio] = useState(() => createRadio(pieces, { opener: live }))
+  const [radio] = useState(() => createRadio(onTheList({ pieces, playable }), { opener: live }))
   const [ear, setEar] = useState<Ear | null>(null)
   const first = useRef<HTMLAudioElement>(null)
   const second = useRef<HTMLAudioElement>(null)
@@ -290,6 +292,15 @@ function useTitle(title: string) {
 }
 
 /**
+ * Everything the radio plays, from the two lists the server hands over (RadiosController):
+ * the pieces there is audio of, and the playable ones played live. A server from before
+ * playable pieces were played here hands over the first alone.
+ */
+function onTheList(lists: { pieces: RadioPiece[]; playable?: unknown }): RadioPiece[] {
+  return Array.isArray(lists.playable) ? [...lists.pieces, ...(lists.playable as RadioPiece[])] : lists.pieces
+}
+
+/**
  * Asks the server for the list again when a piece begins and the list is old: a piece
  * published since joins the round, and one taken down leaves it. An answer that is not the
  * list, from a server that is away or a site that has been closed, leaves the list as it is.
@@ -301,8 +312,8 @@ function useList(radio: Radio, list: string, now: RadioPiece | null) {
     read.current = Date.now()
     fetch(list, { headers: { accept: 'application/json' } })
       .then((answer) => (answer.ok ? answer.json() : null))
-      .then((body: { pieces?: unknown } | null) => {
-        if (Array.isArray(body?.pieces)) radio.update(body.pieces as RadioPiece[])
+      .then((body: { pieces?: unknown; playable?: unknown } | null) => {
+        if (Array.isArray(body?.pieces)) radio.update(onTheList({ pieces: body.pieces as RadioPiece[], playable: body.playable }))
       })
       .catch(() => {})
   }, [radio, list, now])

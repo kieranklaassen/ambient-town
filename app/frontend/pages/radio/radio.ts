@@ -604,7 +604,10 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
 
     /** The list as the server has it now: a piece published since joins the round, one taken down leaves it. */
     update(list: RadioPiece[]) {
-      order.update(playable(list))
+      const now = playable(list)
+      order.update(now)
+      // A piece that was taken and waits to sound leaves with the rest, and one that stays takes its new words.
+      held.splice(0, held.length, ...held.flatMap((piece) => now.find((one) => is(one, piece)) ?? []))
       set({ next: peek(), count: order.size() })
     },
 

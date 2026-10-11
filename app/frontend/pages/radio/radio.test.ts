@@ -1138,6 +1138,19 @@ describe('a playable piece, played live', () => {
     expect(radio.seconds()).toBe(50)
   })
 
+  it('leaves with the list though it was waiting behind another piece: it is not played, nor made ready any more', async () => {
+    const { opener, wanted } = wings()
+    const { radio, decks } = tuned([first, town, second], { opener })
+    await settle()
+    decks[0].stands(cueing, 200)
+    decks[0].stands(crossing, 200)
+    expect(radio.onAir()).toMatchObject({ now: second, next: town, count: 3 })
+
+    radio.update([first, second])
+    expect(radio.onAir()).toMatchObject({ now: second, next: first, count: 2 })
+    expect(wanted).toEqual(['town', null])
+  })
+
   it('has nothing made ready once the radio has gone quiet', async () => {
     const { opener, wanted } = wings()
     const { radio, decks } = tuned([first, town], { opener })
