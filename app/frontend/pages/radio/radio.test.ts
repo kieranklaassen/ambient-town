@@ -131,13 +131,30 @@ const list = [first, second, third]
 /** A lot that leaves every round in the order of the list. */
 const inOrder = () => 0.9999
 
+/** A lot from a seed: the same rounds each time it is drawn, and other rounds for another seed. */
+function lot(seed: number) {
+  let at = seed
+  return () => {
+    at = (at + 0x6d2b79f5) | 0
+    let mixed = Math.imul(at ^ (at >>> 15), 1 | at)
+    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed
+    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296
+  }
+}
+
 /**
  * A radio with stand-ins for its decks and its mix. With no turn named, a piece plays once,
  * whole, which is what everything but the turn's own tests is about.
  */
 function rig(
   pieces: RadioPiece[] = list,
-  { exact = true, turn = null as number | null, opener = undefined as Opener | undefined, clock = undefined as (() => number) | undefined } = {},
+  {
+    exact = true,
+    turn = null as number | null,
+    opener = undefined as Opener | undefined,
+    clock = undefined as (() => number) | undefined,
+    random = inOrder,
+  } = {},
 ) {
   const decks = [new Deck(), new Deck()]
   const fades: [deck: number, to: number, seconds: number][] = []
@@ -156,7 +173,7 @@ function rig(
     due.add(call)
     return () => void due.delete(call)
   }
-  const radio = createRadio(pieces, { random: inOrder, later, turn: () => turn, ...(opener ? { opener } : {}), ...(clock ? { clock } : {}) })
+  const radio = createRadio(pieces, { random, later, turn: () => turn, ...(opener ? { opener } : {}), ...(clock ? { clock } : {}) })
   radio.attach(decks, mix)
   /** Where each deck's level was last sent. */
   const levels = () => [0, 1].map((deck) => fades.findLast((fade) => fade[0] === deck)?.[1])
@@ -173,7 +190,10 @@ function rig(
 const settle = () => new Promise<void>((done) => setTimeout(done))
 
 /** Tuned in, with the first piece sounding on the first deck. */
-function tuned(pieces?: RadioPiece[], options?: { exact?: boolean; turn?: number | null; opener?: Opener; clock?: () => number }) {
+function tuned(
+  pieces?: RadioPiece[],
+  options?: { exact?: boolean; turn?: number | null; opener?: Opener; clock?: () => number; random?: () => number },
+) {
   const made = rig(pieces, options)
   made.radio.play()
   made.decks[0].says('playing')
@@ -1155,10 +1175,10 @@ describe('a playable piece, played live', () => {
     await settle()
     says.delete('town')
 
-    // Its turn runs out with the next piece not ready, and that one is then taken down.
+    // Its turn runs out with the next piece not ready, and that one is then taken down for another.
     decks[0].stands(crossing, Infinity)
     radio.update([town, third])
-    expect(radio.onAir()).toMatchObject({ now: town, next: town })
+    expect(radio.onAir()).toMatchObject({ now: town, next: third })
 
     radio.skip()
     expect(radio.onAir()).toMatchObject({ now: town, next: third, status: 'playing' })
@@ -1221,11 +1241,12 @@ describe('a playable piece, played live', () => {
   })
 
   it('is opened anew the next time it comes up after it could not be opened, on the one deck too', async () => {
-    const { opener, wanted } = wings({ town: 'gone' })
+    const { opener, says, wanted } = wings()
     const { radio, decks } = tuned([first, town], { opener, exact: false })
     await settle()
     expect(wanted).toEqual(['town'])
 
+    says.set('town', 'gone')
     decks[0].ends()
     // Passed over and let go of, and wanted again as the piece that comes up after this one.
     expect(radio.onAir()).toMatchObject({ now: first, next: town })
@@ -1233,22 +1254,25 @@ describe('a playable piece, played live', () => {
   })
 
   it('is opened anew at once when it could not be opened, and left alone for a minute when it could not be opened then either', async () => {
-    const { opener, says, wanted } = wings({ town: 'gone' })
+    const { opener, says, wanted } = wings()
     let time = 0
     const { radio, decks } = tuned([first, town], { opener, clock: () => time })
     await settle()
     expect(wanted).toEqual(['town'])
 
-    // Found gone as the file's end nears: let go of, and asked for again. The file goes first meanwhile.
-    for (const more of [0, 1, 2]) decks[0].stands(cueing + more, 200)
-    expect(radio.onAir()).toMatchObject({ now: first, next: first })
-    expect(wanted).toEqual(['town', null, 'town'])
-    decks[0].stands(crossing, 200)
-
-    // Found gone a second time: passed over, and not asked for however often the radio looks.
+    // Found gone as the file's end nears: let go of, and asked for again. It is waited for meanwhile.
     says.set('town', 'gone')
-    for (const more of [0, 1, 2]) decks[1].stands(cueing + more, 200)
+    for (const more of [0, 1, 2]) decks[0].stands(cueing + more, 200)
+    expect(radio.onAir()).toMatchObject({ now: first, next: town })
+    expect(wanted).toEqual(['town', null, 'town'])
+
+    // Found gone a second time: passed over, and not asked for however often the radio looks. The file is begun again.
+    says.set('town', 'gone')
+    for (const more of [0, 0.1, 0.2]) decks[0].stands(crossing + more, 200)
+    expect(decks[1].src).toBe(first.audio)
     expect(radio.onAir()).toMatchObject({ now: first, next: first })
+    expect(wanted).toEqual(['town', null, 'town', null])
+    for (const more of [0, 1, 2]) decks[1].stands(cueing + more, 200)
     expect(wanted).toEqual(['town', null, 'town', null])
 
     // A minute on it is asked for again, as the piece that comes up next.
@@ -1330,30 +1354,109 @@ describe('a playable piece, played live', () => {
     expect(radio.onAir().status).toBe('playing')
   })
 
-  it('says that the piece going down plays, where the browser refuses the file that follows two pieces that would not play', async () => {
-    const other = playable('other')
-    const { opener, says } = wings()
-    const { radio, decks, levels } = tuned([first, town, other], { opener })
+  it('says that the piece going down plays, where the browser refuses a file that follows two pieces that would not play', async () => {
+    const [other, third] = [playable('other'), playable('third')]
+    const { opener, says } = wings({ town: 'ready', other: 'ready' })
+    const { radio, decks, levels } = tuned([town, other, third], { opener })
     await settle()
-    decks[0].stands(30, 200)
-
-    radio.skip()
-    says.set('town', 'ready')
-    decks[0].stands(31, 200)
     says.delete('town')
-    expect(radio.onAir()).toMatchObject({ now: town, status: 'playing' })
+    decks[0].stands(30, Infinity)
 
-    // Neither playable piece will play, and the second was still to be made ready: the page says loading.
+    // The piece skipped to will not play, and the one after it is still to be made ready: the page says loading.
+    radio.skip()
+    says.delete('other')
     decks[1].says('error')
-    expect(radio.onAir()).toMatchObject({ now: other, status: 'loading' })
+    expect(radio.onAir()).toMatchObject({ now: third, status: 'loading' })
 
-    // A browser that plays only what was pressed refuses the file its second deck. The file sounds on the first all along.
+    // A file is published, that piece will not play either, and a browser that plays only what was pressed refuses the
+    // file its second deck. The piece that was going down sounds on the first all along.
+    radio.update([town, other, third, first])
     decks[1].refusal = new DOMException('no press', 'NotAllowedError')
     decks[1].says('error')
     expect(decks[1].src).toBe(first.audio)
     await settle()
-    expect(radio.onAir()).toMatchObject({ now: first, status: 'playing' })
+    expect(radio.onAir()).toMatchObject({ now: town, next: first, status: 'playing' })
     expect(levels()[0]).toBe(1)
+  })
+
+  it('lets the files take their turns while it never comes to be ready, and stands in line once however long that is', async () => {
+    const { radio, decks } = tuned([first, second, town], wings())
+    await settle()
+
+    // Round after round the two files cross, and the piece that is still being made ready is the one shown as next.
+    const heard: string[] = []
+    for (let turn = 0; turn < 6; turn += 1) {
+      const live = turn % 2
+      decks[live].stands(cueing, 200)
+      decks[live].stands(crossing, 200)
+      decks[1 - live].says('playing')
+      heard.push(radio.onAir().now?.slug ?? '')
+      expect(radio.onAir().status).toBe('playing')
+    }
+    expect(heard).toEqual(['second', 'first', 'second', 'first', 'second', 'first'])
+    expect(radio.onAir().next).toBe(town)
+  })
+
+  it('does not cost the piece on the air its next turn when a Skip is pressed before anything is ready', async () => {
+    const [other, third] = [playable('other'), playable('third')]
+    const { opener, says } = wings()
+    const { radio, decks } = tuned([first, town, other, third], { opener })
+    await settle()
+    decks[0].stands(1, 200)
+
+    radio.skip()
+    expect(radio.onAir()).toMatchObject({ now: first, next: town })
+
+    // Each comes up as it is ready, in the order of the round, and the file has its place in the round after.
+    const heard: string[] = []
+    for (const [turn, slug] of ['town', 'other', 'third'].entries()) {
+      says.set(slug, 'ready')
+      if (turn === 0) decks[0].stands(2, 200)
+      else radio.skip()
+      says.delete(slug)
+      heard.push(radio.onAir().now?.slug ?? '')
+    }
+    // The round after: the file's place in it is still there, before the three that are made ready in time again.
+    says.set('town', 'ready')
+    radio.skip()
+    heard.push(radio.onAir().now?.slug ?? '')
+    expect(heard).toEqual(['town', 'other', 'third', 'first'])
+  })
+
+  it('goes to the file at a Skip from a pause, where the pieces before it cannot be opened, whatever the lot', async () => {
+    const [other, third] = [playable('other'), playable('third')]
+    let began = 0
+    for (let seed = 1; seed <= 40; seed += 1) {
+      const { opener, says, wanted } = wings()
+      let time = 0
+      const { radio, decks } = rig([first, other, third], { opener, clock: () => time, random: lot(seed) })
+      radio.play()
+      // A round that begins with the file: one that begins with a piece nobody can open is another test's.
+      if (radio.onAir().now !== first) continue
+      began += 1
+      decks[0].says('playing')
+      await settle()
+      decks[0].stands(5, 200)
+
+      // Neither can be opened, the second time either: the Skip that waited for them is over, and the file plays on.
+      radio.skip()
+      for (let beat = 0; beat < 8; beat += 1) {
+        const asked = wanted.at(-1)
+        if (asked) says.set(asked, 'gone')
+        decks[0].stands(6 + beat, 200)
+      }
+      expect(radio.onAir(), `lot ${seed}`).toMatchObject({ now: first, next: first, status: 'playing' })
+
+      // More than a minute on they are tried again. Each that is handed to the deck fails there, and the file follows.
+      radio.pause()
+      time = RETRY_SECONDS + 20
+      radio.skip()
+      for (let handed = 0; handed < 6 && decks[0].opened; handed += 1) decks[0].says('error')
+      expect(radio.onAir(), `lot ${seed}`).toMatchObject({ now: first, failed: false })
+      expect(radio.onAir().status, `lot ${seed}`).not.toBe('off')
+      expect(decks[0].src, `lot ${seed}`).toBe(first.audio)
+    }
+    expect(began).toBeGreaterThan(5)
   })
 
   it('is waited for in silence only where it is all there is to play', () => {
@@ -1369,11 +1472,12 @@ describe('a playable piece, played live', () => {
   })
 
   it('is passed over when it could not be opened, the second time too', async () => {
-    const { opener, says } = wings({ town: 'gone' })
+    const { opener, says } = wings()
     const { radio, decks } = tuned([first, town, second], { opener })
     await settle()
 
     // The first time it gives its place away, as a piece that is not ready does, and is opened anew.
+    says.set('town', 'gone')
     decks[0].stands(cueing, 200)
     expect(radio.onAir()).toMatchObject({ now: first, next: second })
     expect(decks[1].src).toBe(second.audio)
