@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { AGENT_AUTHOR, controlTargetKey, type StorageLike } from '@kieranklaassen/live-mix'
-import type { RenderPatchOptions } from '@kieranklaassen/live-mix/dsp'
+import { isKitInstrument, type RenderPatchOptions } from '@kieranklaassen/live-mix/dsp'
 
 import { clampTapeSpeed } from '@/audio/tape'
 import {
@@ -32,6 +32,9 @@ import {
 import { BUILT_IN_INSTRUMENT, LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
 import { HITS_FIRST_KEY, hitKeys, keyReach, nextUsefulKey } from '@/audio/instrument-zones'
 import { ZONE_BUDGET_BYTES, ZONE_INSTRUMENT, instrumentBytes, keyName, type MadeInstrument } from '@/audio/made-instruments'
+import { instrumentPatchId } from '@/audio/instrument-preview'
+import { DEFAULT_PREVIEW_VOLUME_DB, clampPreviewVolume } from '@/pages/live/preview-volume'
+import { EDIT_NO_INSTRUMENT, editFromSeconds } from '@/pages/live/use-instrument-editor'
 import { IMPORT_NOTHING_WAITS } from '@/pages/live/use-instrument-files'
 import { WALK_AGENT_MIC, WALK_MAIN_NO_AUDIO, WALK_NOT_RECORDING, WALK_NOT_REMOTE } from '@/pages/live/use-walk'
 import { WalkInbox } from '@/audio/walk-catch'
@@ -43,7 +46,7 @@ import { NoteRouter } from '@/audio/play-tools'
 import { newPieceScore, type StartPlugin } from '@/audio/piece-start'
 import type { PluginHost } from '@/audio/plugin-host'
 import { nextTakeSampleId, takeNumber, takeUrl } from '@/audio/takes'
-import { beatSecAt } from '@/audio/tempo'
+import { beatSecAt, loopLengthAt } from '@/audio/tempo'
 import { Arrangement } from '@/pages/live/arrangement'
 import { Hand } from '@/pages/live/focus-hand'
 import { DialMacro, PERFORM_DIALS, PerformRig, followPiece } from '@/pages/live/perform'
@@ -72,14 +75,16 @@ import {
   type SessionLink,
   type SessionServer,
 } from '@/pages/live/saved-sessions'
+import type { KeptExport } from '@/pages/live/kept-exports/server'
+import type { KeepingFile } from '@/pages/live/kept-exports/use-kept-exports'
 import { MEGABYTE, MP3_BYTES_PER_SEC, type PublishLimits, type PublishedPiece } from '@/pages/live/publish/server'
-import { NOTHING_TO_RENDER, NO_NAME, SIGNED_OUT, pickedMp3, publishNote } from '@/pages/live/publish/use-publish'
+import { EXPORT_FIRST as PUBLISH_EXPORT_FIRST, NO_NAME, SIGNED_OUT, publishNote } from '@/pages/live/publish/use-publish'
 import { packSessionFile, readSessionFile } from '@/pages/live/session-file'
 import type { SessionFiles } from '@/pages/live/session-files'
 import type { SoundcloudUpload } from '@/pages/live/soundcloud/server'
 import { pieceFacts, textFromFacts } from '@/pages/live/soundcloud/track-text'
-import { EXPORT_MIME, overFullScaleDb } from '@/pages/live/export-file'
-import { HOSTED_SITE, isRunning, noServerNote } from '@/pages/live/soundcloud/use-soundcloud'
+import { EXPORT_MIME, overFullScaleDb, type RenderedFile } from '@/pages/live/export-file'
+import { EXPORT_FIRST, HOSTED_SITE, isRunning, noServerNote } from '@/pages/live/soundcloud/use-soundcloud'
 import type { Invitation, MadeInvitation } from '@/pages/live/use-invitations'
 import { DEFAULT_STROKE_ROWS } from '@/pages/live/timeline-model'
 import { clampZoom } from '@/pages/live/timeline-view'
@@ -91,6 +96,7 @@ import {
   ABSENT_LINK,
   type AgentHost,
   type AgentPageState,
+  type AgentKeptExports,
   type AgentPublish,
   type AgentSoundcloud,
   type AgentStation,
@@ -101,6 +107,9 @@ const here = dirname(fileURLToPath(import.meta.url))
 const libraryWasm = join(here, '../../../node_modules/@kieranklaassen/live-mix/dist/wasm')
 
 /** Node cannot fetch the device modules' urls, so they are read from where they are committed. */
+/** The rate a made instrument's sounds are read at here, where no recording is behind one. */
+export const STAND_IN_SAMPLE_RATE = 48000
+
 export const compileFromDisk: NonNullable<RenderPatchOptions['compile']> = async (_source, descriptor) =>
   WebAssembly.compile(
     await readFile(
@@ -410,6 +419,13 @@ function createTestAccount(email: string) {
 export interface TestHostOptions {
   /** Uploaded library samples: with any, the host says it has a server. */
   library?: SampleItem[]
+  /**
+   * Whether the account's server can be asked for its library and its kept
+   * exports. Left out, it can wherever the host has a server. True with
+   * `server` false is the desktop app, which is no page of the site and
+   * reaches the account through its shell.
+   */
+  accountServer?: boolean
   /** Takes already recorded and kept. */
   takes?: (SampleItem & { durationSec: number })[]
   server?: boolean
@@ -421,6 +437,8 @@ export interface TestHostOptions {
   nameless?: boolean
   /** Connected to SoundCloud as this username: a signed-in host then has an account to upload to. */
   soundcloud?: string
+  /** The page is the desktop app's, which uploads and publishes through the account and connects SoundCloud on the site. */
+  fromDesktop?: boolean
   engine?: LiveEngine | null
   storage?: StorageLike | null
   /** What the header's meter reads; nothing measured unless a test says. */
@@ -455,13 +473,12 @@ export interface TestHost extends AgentHost {
   /** Puts the note with the invitation's address away, as the person's × on it does. Nothing gives the address again. */
   dismissInvitationNote(): void
   /**
-   * What stands behind the host's SoundCloud, where the page has the export
-   * render, Rails and SoundCloud itself. A test replaces either to say how
-   * the next upload goes, or to hold it where it is.
+   * What stands behind the host's SoundCloud, where the page has Rails and
+   * SoundCloud itself. A test replaces it to say how the next upload goes,
+   * or to hold it where it is. What goes up is the last export's file, which
+   * a test puts in `page.lastExport`.
    */
   soundcloudRun: {
-    /** The render an upload makes: its length, and how far over full scale it is (0 when it is not). */
-    render: () => Promise<{ durationSec: number; overDb: number }>
     /** What becomes of an upload Rails has: how it ends, as the fields of it that change. */
     answer: (upload: SoundcloudUpload) => Promise<Partial<SoundcloudUpload>>
   }
@@ -480,9 +497,23 @@ export interface TestHost extends AgentHost {
     send: () => Promise<void>
   }
   /**
-   * The person's press on Publish in the Upload panel, which no tool has: the
-   * piece is rendered, sent and published under the panel's title. Resolves
-   * when the publish has ended, as the page's does.
+   * What stands behind the host's kept exports, where the page has an
+   * account's server. A test puts exports in `exports` as the account keeps
+   * them, and replaces `send` to hold a file on its way or to fail it. The
+   * files that go are the last export's, which a test puts in
+   * `page.lastExport`.
+   */
+  keptRun: {
+    /** The account's kept exports as the server has them, the newest first. The page has them once it has read the list. */
+    exports: KeptExport[]
+    /** A file on its way to the account: resolves once the server has kept it, and rejects with why it has not. */
+    send: () => Promise<void>
+  }
+  /**
+   * The person's press on Publish in the Export panel, which no tool has: the
+   * exported MP3 is sent, written first from the WAV where the export has
+   * none, and published under the page's title. Resolves when the publish
+   * has ended, as the page's does.
    */
   pressPublish(): Promise<void>
 }
@@ -577,6 +608,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     audio: { started: engine !== null, status: engine ? 'live' : 'starting', error: null },
     scheme: 'graphite',
     previewMode: true,
+    previewVolumeDb: DEFAULT_PREVIEW_VOLUME_DB,
     computerKeys: true,
     panes: { browserCols: 12, deviceRows: DEFAULT_VIEW_ROWS.chain },
     stripView: 'chain',
@@ -765,6 +797,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     exportFadeIn: 'off',
     exportFadeInSec: 30,
     sounds: [],
+    library: 'no-server',
     localFolderName: null,
     watchedFolder: null,
     sampleInfo: new Map(),
@@ -872,6 +905,12 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   noteRouter.onLatchedChange(() => {
     page.latched = noteRouter.latched
   })
+  // As on the page: the lock is the key of the piece while it is on, and nothing on a kit, whose keys
+  // are drums and not pitches. The page sets it as it is drawn; here it is set where one of the three
+  // changes, and in `settle` for an instrument a test put straight on `page`.
+  const relock = () => {
+    noteRouter.lock = page.scaleOn && !isKitInstrument(page.instrumentId) ? page.scale : null
+  }
 
   // What a mapped key or pad does when it is an action: a test reads the log.
   // The performance's are done as the page does them: a scene and a cue by
@@ -895,11 +934,32 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   }
   const storage = options.storage ?? null
   const server = options.server ?? (library.length > 0 || options.account !== undefined)
+  const accountServer = options.accountServer ?? server
+
+  // The last export's files as the Publish page has them, as far as a summary
+  // of one goes: a name, a size and a length. The same file is the same bytes
+  // for as long as that export is the last.
+  const exportedFiles = new WeakMap<object, RenderedFile>()
+  const exportedFile = (format: 'wav' | 'mp3'): RenderedFile | null => {
+    const last = page.lastExport
+    const summary = last?.files.find((each) => each.name.endsWith(`.${format}`))
+    if (!last || !summary) return null
+    const made = exportedFiles.get(summary) ?? {
+      blob: new Blob([new Uint8Array(summary.bytes)], { type: EXPORT_MIME[format] }),
+      name: summary.name,
+      durationSec: last.lengthSec,
+      peak: last.truePeakDb !== null && last.truePeakDb > 0 ? 10 ** (last.truePeakDb / 20) : 0.5,
+      wave: [],
+    }
+    exportedFiles.set(summary, made)
+    return made
+  }
+  // Which of an export's two files goes to SoundCloud: the WAV, until MP3 is chosen.
+  let uploadKind: 'wav' | 'mp3' = 'wav'
 
   // SoundCloud as the page's hook keeps it, with nothing behind it: an upload
-  // renders, is made as Rails would make it, and ends as `soundcloudRun` says.
+  // sends the exported file, is made as Rails would make it, and ends as `soundcloudRun` says.
   const soundcloudRun: TestHost['soundcloudRun'] = {
-    render: async () => ({ durationSec: 32, overDb: 0 }),
     answer: async (upload) => ({
       status: 'done',
       permalinkUrl: `https://soundcloud.com/${upload.username ?? 'you'}/${upload.uid}`,
@@ -907,11 +967,10 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     }),
   }
   let uploadsMade = 0
-  /** Rails has the upload: the panel goes back to private with no file picked, and the upload ends as SoundCloud answers. */
+  /** Rails has the upload: the page goes back to private, and the upload ends as SoundCloud answers. */
   const publish = async (upload: SoundcloudUpload) => {
     soundcloud.latest = upload
     soundcloud.sharing = 'private'
-    soundcloud.file = null
     soundcloud.stage = { kind: 'publishing' }
     const ended = { ...upload, ...(await soundcloudRun.answer(upload)) }
     soundcloud.latest = ended
@@ -924,6 +983,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     available: server,
     unavailable: server ? null : noServerNote(),
     site: server ? null : HOSTED_SITE,
+    connectAt: server && options.fromDesktop ? HOSTED_SITE : null,
     signedIn: options.account !== undefined,
     service:
       server && options.account !== undefined
@@ -982,20 +1042,20 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     setVariation: (variation) => {
       soundcloud.variation = variation
     },
-    file: null,
+    look: { style: 'brush', ground: 'plain', texture: 'tape' },
+    setLook: (patch) => {
+      soundcloud.look = { ...soundcloud.look, ...patch }
+    },
+    // The export's file of the kind chosen, and its other one where it wrote only that.
+    get file() {
+      return exportedFile(uploadKind) ?? exportedFile(uploadKind === 'wav' ? 'mp3' : 'wav')
+    },
     sharing: 'private',
     setSharing: (sharing) => {
       soundcloud.sharing = sharing
     },
-    // What turns Export on: audio, and a stroke that sounds, a held note or the chords.
-    get canRender() {
-      return (
-        engine !== null &&
-        (arrangement.strokes.some((stroke) => !stroke.muted) || page.latched.length > 0 || page.chordsPlaying)
-      )
-    },
     get canSend() {
-      return soundcloud.file !== null || soundcloud.canRender
+      return soundcloud.file !== null
     },
     stage: { kind: 'idle' },
     latest: null,
@@ -1004,9 +1064,9 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       const ended = soundcloud.stage.kind === 'failed' || soundcloud.stage.kind === 'interrupted'
       return ended && soundcloud.latest !== null && soundcloud.latest.canRetry
     },
-    // As the hook does: the text and the sharing are taken at the call, a
-    // picked file goes up in place of a render, a file that clips waits for
-    // Upload anyway, and that sends the file kept.
+    // As the hook does: the text and the sharing are taken at the call, the
+    // exported file goes up, a file that clips waits for Upload anyway, and
+    // that sends the file kept.
     upload: async (asked = {}) => {
       if (!server || isRunning(soundcloud.stage)) return
       // The log has what was asked for; what the upload was made as is in `latest`.
@@ -1015,25 +1075,20 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       const words = { ...soundcloud.text, tags: [...soundcloud.text.tags] }
       const kept = soundcloud.stage.kind === 'clipped' && asked.allowClipping === true
       if (!kept) {
-        let rendered: { durationSec: number; overDb: number }
-        if (soundcloud.file) {
-          log.push(`send ${soundcloud.file.name}`)
-          rendered = { durationSec: soundcloud.file.durationSec, overDb: overFullScaleDb(soundcloud.file.peak) }
-        } else {
-          if (!soundcloud.canRender) {
-            soundcloud.stage = { kind: 'failed', error: 'There is nothing to upload yet.' }
-            return
-          }
-          soundcloud.stage = { kind: 'rendering' }
-          log.push('render')
-          rendered = await soundcloudRun.render()
+        const { file } = soundcloud
+        if (!file) {
+          soundcloud.stage = { kind: 'failed', error: EXPORT_FIRST }
+          return
         }
+        const rendered = { durationSec: file.durationSec, overDb: overFullScaleDb(file.peak) }
         soundcloud.rendered = rendered
         if (rendered.overDb > 0 && !asked.allowClipping) {
           soundcloud.stage = { kind: 'clipped', overDb: rendered.overDb }
           return
         }
       }
+      // Nothing of a file that was stopped for clipping has left the page.
+      if (soundcloud.file) log.push(`send ${soundcloud.file.name}`)
       await publish({
         uid: `upload-${++uploadsMade}`,
         status: 'queued',
@@ -1059,18 +1114,23 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
   }
 
-  // Publishing as the page's hook keeps it, with a list in the place of Rails: a press renders
-  // the piece, sends it as `publishRun` says, and the piece is then on the list with an address.
+  // Publishing as the page's hook keeps it, with a list in the place of Rails: a press sends the
+  // export's MP3 as `publishRun` says, and the piece is then on the list with an address.
   const publishLimits: PublishLimits = { pieces: 20, bytes: 250 * MEGABYTE, pieceBytes: 60 * MEGABYTE }
   const placeAddress = `https://ambient.test${PLACE.path}`
   const publishRun: TestHost['publishRun'] = { pieces: [], read: async () => {}, send: async () => {} }
+  /** What a playable piece's file weighs here: a piece with no recordings in it. */
+  const PLAYABLE_BYTES = 8192
   let publishesMade = 0
   /** The list as Rails answers it, which the page keeps until it reads it again. */
   const readPublished = () => {
     const pieces = [...publishRun.pieces]
     publishing.pieces = pieces
     publishing.limits = publishLimits
-    publishing.used = { pieces: pieces.length, bytes: pieces.reduce((sum, piece) => sum + piece.byteSize, 0) }
+    publishing.used = {
+      pieces: pieces.length,
+      bytes: pieces.reduce((sum, piece) => sum + piece.byteSize + (piece.audioByteSize ?? 0), 0),
+    }
     publishing.place = placeAddress
     publishing.name = named
     publishing.listError = null
@@ -1078,17 +1138,113 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     const { stage } = publishing
     if (stage.kind === 'done' && !pieces.some((piece) => piece.uid === stage.piece.uid)) publishing.stage = { kind: 'idle' }
   }
+  // The account's kept exports as the page's hook keeps them, with nothing behind it: a file of the last
+  // export is sent as `keptRun` says, and is then on the account's list.
+  const keptRun: TestHost['keptRun'] = { exports: [], send: async () => {} }
+  const keptLimits = { files: 100, bytes: 5120 * MEGABYTE, fileBytes: 1200 * MEGABYTE }
+  const readKept = () => {
+    const exports = [...keptRun.exports]
+    keptExports.list = {
+      exports,
+      limits: keptLimits,
+      used: { files: exports.length, bytes: exports.reduce((sum, kept) => sum + kept.byteSize, 0) },
+    }
+  }
+  const keptExports: AgentKeptExports = {
+    get state() {
+      return !accountServer ? 'no-server' : options.account === undefined ? 'signed-out' : keptExports.keeping ? 'ready' : 'off'
+    },
+    keeping: true,
+    setKeeping: (on) => {
+      log.push(`keep exports ${on ? 'on' : 'off'}`)
+      keptExports.keeping = on
+    },
+    files: [],
+    get sending() {
+      return keptExports.files.some((file) => file.state.kind === 'sending' || file.state.kind === 'waiting')
+    },
+    get canKeepLast() {
+      const last = page.lastExport
+      const settled = last !== null && keptExports.files.length === last.files.length && keptExports.files.every((file) => file.state.kind !== 'failed')
+      return accountServer && options.account !== undefined && last !== null && !settled
+    },
+    list: null,
+    error: null,
+    saving: null,
+    // As the hook does: each file of the last export that is not kept is sent, one after another.
+    keepLast: async () => {
+      const last = page.lastExport
+      if (!last) throw new Error('There is no export to keep. Export the piece first.')
+      log.push('keep last export')
+      const before = new Map(keptExports.files.map((file) => [file.name, file]))
+      keptExports.files = last.files.map((file, at) => {
+        const kept = before.get(file.name)
+        return kept && kept.state.kind !== 'failed'
+          ? kept
+          : { uid: `kept-export-${at + 1}`, name: file.name, format: file.name.endsWith('.mp3') ? 'mp3' : 'wav', state: { kind: 'waiting' } }
+      })
+      for (const file of keptExports.files) {
+        if (file.state.kind !== 'waiting') continue
+        const size = last.files.find((each) => each.name === file.name)?.bytes ?? 0
+        const show = (state: KeepingFile['state']) => {
+          keptExports.files = keptExports.files.map((each) => (each.uid === file.uid ? { ...each, state } : each))
+        }
+        show({ kind: 'sending', sentBytes: 0, totalBytes: size })
+        try {
+          await keptRun.send()
+        } catch (error) {
+          show({ kind: 'failed', error: whyNot(error) })
+          continue
+        }
+        show({ kind: 'kept' })
+        keptRun.exports.unshift({
+          uid: file.uid,
+          name: file.name,
+          format: file.format,
+          status: 'kept',
+          byteSize: size,
+          bytesReceived: size,
+          durationSec: last.lengthSec,
+          lufs: last.loudnessLufs,
+          peakDb: last.truePeakDb,
+          piece: null,
+          madeOn: 'Website',
+          keptAt: '2026-10-08T21:30:00Z',
+          url: `/exports/${file.uid}/audio`,
+        })
+        if (keptExports.list) readKept()
+      }
+    },
+    refresh: async () => {
+      if (!accountServer || options.account === undefined) throw new Error('Sign in to keep exports in your account.')
+      readKept()
+    },
+    save: async (uid) => {
+      const kept = keptExports.list?.exports.find((each) => each.uid === uid)
+      if (!kept) throw new Error('That export is not in the list. Read the list again.')
+      log.push(`save kept ${kept.name}`)
+    },
+    remove: async (uid) => {
+      const at = keptRun.exports.findIndex((each) => each.uid === uid)
+      if (at < 0) throw new Error('That export is not in your account. It may have been deleted already.')
+      log.push(`delete kept ${keptRun.exports[at].name}`)
+      keptRun.exports.splice(at, 1)
+      keptExports.files = keptExports.files.filter((file) => file.uid !== uid)
+      readKept()
+    },
+  }
   const publishing: AgentPublish = {
     available: server,
     unavailable: server ? null : publishNote(),
     site: server ? null : HOSTED_SITE,
+    through: server && options.fromDesktop ? HOSTED_SITE : null,
     signedIn: options.account !== undefined,
     // Nothing of the account is known until the list is read, as on a page that never showed this side.
     name: null,
     limits: null,
     used: null,
     pieces: [],
-    place: server ? PLACE.path : `${HOSTED_SITE.url}${PLACE.path}`,
+    place: server && !options.fromDesktop ? PLACE.path : `${HOSTED_SITE.url}${PLACE.path}`,
     listError: null,
     // As the hook does: a read that fails leaves what was read before, with why.
     refresh: async () => {
@@ -1101,21 +1257,37 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       }
       readPublished()
     },
+    kind: 'audio',
+    // As the hook does: not while a publish runs, and what was asked or said of the other kind's file goes.
+    setKind: (next) => {
+      if (publishing.running || publishing.kind === next) return
+      log.push(`publish as ${next}`)
+      publishing.kind = next
+      const ended = publishing.stage.kind
+      if (ended === 'clipped' || ended === 'failed') publishing.stage = { kind: 'idle' }
+    },
     stage: { kind: 'idle' },
     get running() {
-      return publishing.stage.kind === 'rendering' || publishing.stage.kind === 'sending'
+      const { kind } = publishing.stage
+      return kind === 'encoding' || kind === 'packing' || kind === 'sending'
     },
-    get willRender() {
-      return pickedMp3(soundcloud.file) === null
+    get file() {
+      return exportedFile('mp3')
+    },
+    get willEncode() {
+      return publishing.kind !== 'playable' && page.lastExport !== null && exportedFile('mp3') === null
     },
     // What the hook says where Publish would be pressed, as far as a test host has it: no limit is ever reached here.
     get needs() {
       if (publishing.unavailable !== null) return publishing.unavailable
       if (!publishing.signedIn) return SIGNED_OUT
       if (publishing.limits !== null && publishing.name === null) return NO_NAME
-      if (pickedMp3(soundcloud.file) === null && !soundcloud.canRender) return NOTHING_TO_RENDER
+      // A playable piece is the piece as it stands: it waits for no export. Published as both, its audio does.
+      if (publishing.kind !== 'playable' && page.lastExport === null) return PUBLISH_EXPORT_FIRST
       return null
     },
+    // No press is ever stopped for size here.
+    stopped: null,
     // As the hook does: a piece Rails no longer has was gone already, which is what was asked for.
     unpublish: async (uid) => {
       if (!server) throw new Error(publishNote())
@@ -1136,15 +1308,43 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     }
     // The title is the panel's at the press, whatever it is by the time the piece is there.
     const { title } = soundcloud.text
-    const file = pickedMp3(soundcloud.file)
-    let durationSec = file?.durationSec ?? 0
-    if (!file) {
-      publishing.stage = { kind: 'rendering' }
-      log.push('render')
-      durationSec = (await soundcloudRun.render()).durationSec
+    // The kind is the one chosen at the press.
+    const kind = publishing.kind
+    // One pass of the loop is a playable piece's length, until an MP3 goes with it.
+    let durationSec = loopLengthAt(arrangement.bpm, arrangement.snapshot.bars)
+    let byteSize = 0
+    let audioByteSize: number | null = null
+    if (kind !== 'audio') {
+      // The piece itself, put together as its file.
+      publishing.stage = { kind: 'packing' }
+      log.push('put the piece together')
+      byteSize = PLAYABLE_BYTES
     }
-    const byteSize = file?.blob.size ?? Math.round(durationSec * MP3_BYTES_PER_SEC)
-    publishing.stage = { kind: 'sending', sentBytes: 0, totalBytes: byteSize }
+    if (kind !== 'playable') {
+      const last = page.lastExport!
+      let file = exportedFile('mp3')
+      if (!file) {
+        // The export is a WAV: its MP3 is written first, and stays with the export's files.
+        publishing.stage = { kind: 'encoding' }
+        log.push('write mp3')
+        const wav = last.files.find((each) => each.name.endsWith('.wav'))
+        const name = (wav?.name ?? 'ambient-town.wav').replace(/\.wav$/, '.mp3')
+        page.lastExport = {
+          ...last,
+          files: [...last.files, { name, bytes: Math.round(last.lengthSec * MP3_BYTES_PER_SEC) }],
+        }
+        file = exportedFile('mp3')!
+      }
+      durationSec = file.durationSec
+      // Published as both, the MP3 goes beside the piece's own file; as audio, it is the piece's file.
+      if (kind === 'both') audioByteSize = file.blob.size
+      else byteSize = file.blob.size
+      if (kind === 'both') log.push('send the piece')
+      log.push(`send ${file.name}`)
+    } else {
+      log.push('send the piece')
+    }
+    publishing.stage = { kind: 'sending', sentBytes: 0, totalBytes: byteSize + (audioByteSize ?? 0) }
     try {
       await publishRun.send()
     } catch (error) {
@@ -1154,18 +1354,19 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     const count = ++publishesMade
     const piece: PublishedPiece = {
       uid: `made-up-uid-${count}`,
+      kind: kind === 'audio' ? 'audio' : 'playable',
       status: 'published',
       title,
       durationSec,
       byteSize,
       bytesReceived: byteSize,
+      audioByteSize,
+      audioBytesReceived: audioByteSize ?? 0,
       publishedAt: new Date(Date.UTC(2026, 9, 7, 12, 0, count)).toISOString(),
       publishedOn: '7 October 2026',
       address: `${placeAddress}/piece-${count}`,
     }
     publishRun.pieces = [piece, ...publishRun.pieces]
-    // A pick was for this one publishing.
-    if (file) soundcloud.file = null
     publishing.stage = { kind: 'done', piece }
     readPublished()
   }
@@ -1184,6 +1385,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     page,
     log,
     server,
+    libraryServer: accountServer,
     arrangement,
     made,
     proposals,
@@ -1201,6 +1403,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     soundcloud,
     soundcloudRun,
     publish: publishing,
+    keptExports,
+    keptRun,
     publishRun,
     pressPublish,
     station: null,
@@ -1224,9 +1428,10 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       shown = null
     },
     engine: () => engine,
-    state: () => ({ ...page, sounds: sounds() }),
+    state: () => ({ ...page, sounds: sounds(), library: !accountServer ? 'no-server' : options.account === undefined ? 'signed-out' : 'ready' }),
     // As the page does when it is drawn again: the hand hears of the sounds there are now.
     settle: () => {
+      relock()
       hand.setSounds(
         sounds().map(({ id, name, url, source, kind, durationSec, description }) => ({
           id,
@@ -1255,6 +1460,9 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     setPreviewMode: (on) => {
       page.previewMode = on
+    },
+    setPreviewVolume: (db) => {
+      page.previewVolumeDb = clampPreviewVolume(db)
     },
     setComputerKeys: (on) => {
       page.computerKeys = on
@@ -1594,6 +1802,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     setFollow: (follow) => {
       page.follow = follow ? 'on' : 'off'
     },
+    tempoFollowed: async () => {},
     setTempo: (bpm) => {
       const before = arrangement.bpm
       const next = arrangement.setTempo(bpm)
@@ -1738,6 +1947,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       try {
         if (await engine?.setInstrument(deviceId, undefined, undefined, AGENT_AUTHOR)) {
           page.instrumentId = deviceId
+          relock()
         }
       } catch (error) {
         page.instrumentError = error instanceof Error ? error.message : String(error)
@@ -1750,6 +1960,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       log.push(`load instrument ${instrument.name}`)
       page.instrumentError = null
       page.instrumentId = ZONE_INSTRUMENT
+      relock()
       const usedBytes = instrumentBytes(instrument.sounds)
       page.madeInstrument = { ...NO_MADE_INSTRUMENT, named: { id, name: instrument.name }, instrument, usedBytes }
       return null
@@ -1758,6 +1969,37 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       if (page.madeInstrument.named?.id === id) return 'This piece plays it: pick another instrument first, then delete it.'
       log.push(`delete instrument ${id}`)
       return made.removeInstrument(id) ? null : 'That instrument is not in the library.'
+    },
+    // With no audio behind it: the instrument's row is the one that previews.
+    previewMadeInstrument: async (id) => {
+      const instrument = made.instrument(id)
+      if (!instrument) return EDIT_NO_INSTRUMENT
+      log.push(`preview instrument ${instrument.name}`)
+      page.previewingId = instrumentPatchId(id)
+      return null
+    },
+    // No recording is behind an instrument here: its sounds are read at `STAND_IN_SAMPLE_RATE`.
+    instrumentSounds: async (id) => {
+      const instrument = made.instrument(id)
+      return instrument ? { instrument, sampleRate: STAND_IN_SAMPLE_RATE } : { refused: EDIT_NO_INSTRUMENT }
+    },
+    editInstrumentSounds: async (id, sound, change) => {
+      const instrument = made.instrument(id)
+      if (!instrument) return { refused: EDIT_NO_INSTRUMENT }
+      if (sound !== null && !instrument.sounds.some((one) => one.name === sound)) {
+        return { refused: `“${instrument.name}” has no sound called “${sound}”: it has ${instrument.sounds.map((one) => `“${one.name}”`).join(', ')}.` }
+      }
+      log.push(`edit instrument ${instrument.name} ${sound ?? 'every sound'}${change === null ? ' reset' : ''}`)
+      const next = made.editInstrumentSounds(id, sound, change === null ? null : editFromSeconds(change, STAND_IN_SAMPLE_RATE))
+      if (next && page.madeInstrument.named?.id === id) page.madeInstrument = { ...page.madeInstrument, instrument: next }
+      return next ? { instrument: next, sampleRate: STAND_IN_SAMPLE_RATE } : { refused: EDIT_NO_INSTRUMENT }
+    },
+    hearInstrumentSound: async (id, sound) => {
+      const instrument = made.instrument(id)
+      if (!instrument) return EDIT_NO_INSTRUMENT
+      if (!instrument.sounds.some((one) => one.name === sound)) return `“${instrument.name}” has no sound called “${sound}”.`
+      log.push(`hear instrument ${instrument.name} ${sound}`)
+      return null
     },
     // Walk with no microphone: on a station made a remote (`page.walk.remote`) a catch that ends is three seconds, kept by a main station that is not there.
     walkCatch: async (change) => {
@@ -1837,6 +2079,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
         page.patchError = error instanceof Error ? error.message : String(error)
       }
       if (engine) page.instrumentId = engine.instrumentId
+      relock()
     },
     loadChain: async (chain, channel, sound) => {
       // As the page does (use-factory.ts): one chain at a time, and one asked for meanwhile does not start.
@@ -1898,11 +2141,11 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     setScaleOn: (on) => {
       page.scaleOn = on
-      noteRouter.lock = on ? page.scale : null
+      relock()
     },
     setScale: (scale) => {
       arrangement.setKey(scale)
-      if (page.scaleOn) noteRouter.lock = scale
+      relock()
     },
     setChords: (setup, label) => arrangement.setChords(setup, label),
     setChordsPlaying: (playing) => {
@@ -2520,22 +2763,10 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       log.push('save cover')
       return 'ambient-town-2026-10-02-0636-cover.jpg'
     },
-    // The last export's file of that kind, as far as a summary of it goes: its name, size and length.
+    // Which of the last export's files goes to SoundCloud; false when it wrote none of that kind.
     pickUploadFile: (format) => {
-      if (format === null) {
-        soundcloud.file = null
-        return true
-      }
-      const last = page.lastExport
-      const file = last?.files.find((each) => each.name.endsWith(`.${format}`))
-      if (!last || !file) return false
-      soundcloud.file = {
-        blob: new Blob([new Uint8Array(file.bytes)], { type: EXPORT_MIME[format] }),
-        name: file.name,
-        durationSec: last.lengthSec,
-        peak: last.truePeakDb !== null && last.truePeakDb > 0 ? 10 ** (last.truePeakDb / 20) : 0.5,
-        wave: [],
-      }
+      if (exportedFile(format) === null) return false
+      uploadKind = format
       return true
     },
     attach(next) {

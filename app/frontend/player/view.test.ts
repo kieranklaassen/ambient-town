@@ -204,6 +204,14 @@ describe('painting the field', () => {
     expect(drawn.find((entry) => entry.what === 'round')?.at).toEqual([50, 50, 2, 2, 1])
   })
 
+  it('draws a mark square in a browser that has no rounded rectangle', () => {
+    const { surface: canvas, drawn } = surface()
+    Reflect.deleteProperty(canvas, 'roundRect')
+    paintField(canvas, [mark({ w: 0.001, h: 0.001 })], frame({ bars: 1 }), PALETTE)
+    expect(drawn.some((entry) => entry.what === 'round')).toBe(false)
+    expect(drawn.at(-1)).toMatchObject({ what: 'rect', fill: 'two', alpha: 0.9, at: [50, 50, 2, 2] })
+  })
+
   it('draws the playhead last while the piece plays, from the first dot to the last', () => {
     const { surface: canvas, drawn } = surface()
     paintField(canvas, [mark()], frame({ playhead: 0.5 }), PALETTE)

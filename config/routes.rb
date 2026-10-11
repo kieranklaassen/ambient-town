@@ -1,4 +1,17 @@
 Rails.application.routes.draw do
+  # The radio's own address (RadioAddress): the site's host name with "radio." before it.
+  # There the radio is the front page. What its page asks for where it stands (its list, the
+  # audio and the covers of the pieces) goes on to the routes below, and every other address
+  # is sent to the same one at the site's own host. These come first, so nothing below
+  # answers at the radio's address but what is let through here. The last of them asks
+  # RadioAddress for itself: a route's own constraint takes the place of the block's.
+  constraints RadioAddress do
+    get "/", to: "radios#show", as: nil, format: false
+    get "radio", to: redirect("/", status: 302), as: nil, format: false
+  end
+  match "*anything", via: :all, as: nil, format: false, constraints: ->(request) { RadioAddress.elsewhere?(request) },
+    to: redirect(status: 302) { |_params, request| "#{RadioAddress.site(request)}#{request.fullpath}" }
+
   resource :early_access, only: %i[ new create ], path: "early-access"
   # The landing page, and the list of those who asked on it to be let in.
   resource :welcome, only: :show, format: false
@@ -19,6 +32,11 @@ Rails.application.routes.draw do
   resource :account, only: :update
   resources :account_invitations, only: %i[ index create destroy ], path: "invitations"
   resources :samples, only: %i[ create destroy ]
+  # The same library as a page or the desktop app asks for it with `fetch`: its list, a sound
+  # added or taken out, and a sound's audio (LibrarySoundsController).
+  resources :library_sounds, only: %i[ index create destroy ], path: "library" do
+    member { get :audio }
+  end
   resources :arrangements, only: %i[ index show create update destroy ] do
     # Who a piece is shared with, which is its owner's to see and change. `mine` is the share
     # of whoever asks, which a person it is shared with ends to take the piece off their list:
@@ -60,23 +78,49 @@ Rails.application.routes.draw do
     end
   end
 
-  # What an account has published: the list with its limits, a piece announced, its audio in
-  # slices, and one taken down (PublishedPiecesController).
+  # The exports an account keeps (ExportsController): the list with its limits, a file
+  # announced, its bytes put after it in slices, its audio handed back, and one deleted.
+  resources :exports, only: %i[ index create destroy ], param: :uid do
+    member do
+      put :audio
+      get :audio, action: :download
+    end
+  end
+
+  # What an account has published: the list with its limits, a piece announced, its file in
+  # slices, and one taken down (PublishedPiecesController). A playable piece's file is put
+  # where an audio piece's is: the address was named when audio was all there was. One with
+  # audio beside it has that put there, and its own file at `piece`. `mine` is what the
+  # public place's own pages ask, of whoever is looking: which pieces are theirs to delete
+  # there. It answers a stranger too, with none.
   resources :published_pieces, only: %i[ index create destroy ], path: "published", param: :uid do
-    member { put :audio }
+    get :mine, on: :collection
+    member do
+      put :audio
+      put :piece
+    end
   end
   # The public place for published pieces, open to anyone (PublicPiecesController): the list
-  # and its older pages, a piece's page, its audio and its covers. Its name is written here,
-  # in that controller's TITLE and in app/frontend/lib/place.ts, and nowhere else.
+  # and its older pages, a piece's page, its audio or, for a playable piece, the piece's own
+  # file, and its covers. Its name is written here, in that controller's TITLE and in
+  # app/frontend/lib/place.ts, and nowhere else.
   scope path: "square", controller: :public_pieces, format: false do
     get "/", action: :index, as: :public_pieces
     get "page/:page", action: :index, as: :public_pieces_page, constraints: { page: /[1-9]\d{0,5}/ }
     constraints slug: /[a-z0-9]+(?:-[a-z0-9]+)*/ do
       get ":slug", action: :show, as: :public_piece
       get ":slug/audio", action: :audio, as: :public_piece_audio
+      get ":slug/piece", action: :file, as: :public_piece_file
       get ":slug/cover", action: :cover, as: :public_piece_cover
       get ":slug/cover-small", action: :small_cover, as: :public_piece_small_cover
     end
+  end
+
+  # The radio (RadiosController): a page that plays every piece on the public place, one into
+  # the next, and the list of them, which the page asks for again while it plays.
+  scope path: "radio", controller: :radios, format: false do
+    get "/", action: :show, as: :radio
+    get "pieces", action: :pieces, as: :radio_pieces
   end
 
   # Redirect to localhost from 127.0.0.1 to use same IP address with Vite server

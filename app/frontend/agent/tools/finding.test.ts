@@ -112,7 +112,15 @@ describe('searchTools', () => {
 describe('find_tools', () => {
   it('answers a query with the best tools in full, and names the next ones', async () => {
     const result = await find({ query: 'soundcloud' })
-    expect(result.tools.map((tool: Row) => tool.name)).toEqual(['get_soundcloud', 'set_soundcloud', 'upload_to_soundcloud'])
+    // The three tools of SoundCloud, then the one that reads the other side of the page they share:
+    // its description and its rows of the matrix name them.
+    expect(result.tools.map((tool: Row) => tool.name)).toEqual([
+      'get_soundcloud',
+      'set_soundcloud',
+      'upload_to_soundcloud',
+      'get_published',
+    ])
+    expect(result.more).toBeUndefined()
     const upload = agentTool('upload_to_soundcloud')!
     expect(result.tools[2]).toEqual({
       name: 'upload_to_soundcloud',

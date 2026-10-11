@@ -22,11 +22,14 @@ class LiveController < InertiaController
       { url: download_path } if DesktopBuild.published.exists?
     end
 
+    # Each sound's audio is asked for at the account's own library (LibrarySoundsController),
+    # which answers the sign-in and sends the file from wherever it is kept. The desktop app
+    # asks for the same list there.
     def library
       return [] unless Current.user
 
       Current.user.samples.with_attached_audio_file.order(created_at: :desc).map do |sample|
-        { id: sample.id, name: sample.name, url: url_for(sample.audio_file) }
+        sample.summary.merge(url: audio_library_sound_path(sample))
       end
     end
 end

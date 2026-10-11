@@ -35,9 +35,11 @@ describe('the packs’ sounds', () => {
     const all = await call(host, 'list_sounds', { limit: 200 })
     expect(soundPacksArrived()).toBe(true)
     expect(all.total).toBe(FACTORY_SOUNDS.length + 6)
-    // The bank's first, as the browser lists them, then the packs'.
-    expect(all.sounds.slice(0, 100).every((row: Row) => row.pack === undefined)).toBe(true)
-    expect(all.sounds.slice(100).map((row: Row) => row.pack)).toEqual([first.id, first.id, first.id, second.id, second.id, second.id])
+    // The bank's first, as the browser lists them, then the packs': however many the bank holds, and one call may not reach its end.
+    const bank = FACTORY_SOUNDS.length
+    expect(all.sounds.every((row: Row, at: number) => (row.pack === undefined) === (at < bank))).toBe(true)
+    const after = await call(host, 'list_sounds', { offset: bank, limit: 200 })
+    expect(after.sounds.map((row: Row) => row.pack)).toEqual([first.id, first.id, first.id, second.id, second.id, second.id])
   })
 
   it('lists one pack’s sounds, each with its pack, and the bank’s alone under "factory"', async () => {

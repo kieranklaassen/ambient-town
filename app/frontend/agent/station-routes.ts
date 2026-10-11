@@ -182,6 +182,8 @@ const STROKES = {
   update_strokes: HERE,
   // Which variant of a sound comes next is the main station's to say, and its audio is rendered there.
   vary_strokes: MAIN,
+  // The audio of each chord is rendered where it sounds.
+  set_stroke_chords: MAIN,
   remove_strokes: HERE,
   duplicate_strokes: HERE,
   erase_span: HERE,
@@ -226,11 +228,17 @@ const MIX = {
   load_instrument: refuse('chain'),
   rename_instrument: refuse('chain'),
   delete_instrument: refuse('chain'),
+  // An edit is the instrument's, in the library of the station that plays.
+  edit_instrument_sounds: refuse('chain'),
   // Auditions: heard on the main station, on the instrument or the sound it has.
   audition_instrument_preset: MAIN,
+  audition_instrument: MAIN,
   audition_effect_preset: MAIN,
   add_effect: refuse('chain'),
   update_effect: refuse('chain'),
+  // An LFO on a knob is part of the chain, and is worked out by the effect that sounds.
+  set_knob_lfo: refuse('chain'),
+  remove_knob_lfo: refuse('chain'),
   move_effect: refuse('chain'),
   remove_effect: refuse('chain'),
   replace_effect: refuse('chain'),
@@ -330,12 +338,19 @@ const INPUT = {
   map_midi_control: HERE,
   unmap_midi_control: HERE,
   export_audio: refuse('export'),
+  // What the account keeps of its exports is the account's, whichever station asks: it is read, saved to this
+  // computer and deleted here. A remote exports nothing, so its switch waits for the day this browser is the main one.
+  get_kept_exports: HERE,
+  set_keep_exports: HERE,
+  save_kept_export: HERE,
+  delete_kept_export: HERE,
   get_soundcloud: HERE,
   // Refused whole, the report it gives with nothing to set as well: the panel's text is kept by this page and would go up with another piece.
   set_soundcloud: refuse('upload'),
   upload_to_soundcloud: refuse('upload'),
   // What the account has published is the account's, whichever station asks: it is read and taken down here. Publishing is no tool's.
   get_published: HERE,
+  set_published: refuse('upload'),
   unpublish_piece: HERE,
   get_map: HERE,
   set_map_mode: HERE,
@@ -577,6 +592,8 @@ const FIND: Readonly<Record<string, PressRow>> = {
   'hand.scatter': stands('scatter_hand'),
   // New in the hand makes a sound.
   'hand.new': stands('generate_sound'),
+  // The menu is this page's; what is set in it goes to the main station as set_stroke_chords.
+  'stroke.chords': 'here',
   'strip.mix': stands('set_layout'),
   'strip.chain': stands('set_layout'),
   // The station cell's own switch: a remote presses Play here to leave, and Control mode there changes nothing.

@@ -1,16 +1,20 @@
 // The session as a whole: what is on screen, starting audio, the look and
 // layout of the page, saving, and the sessions saved to the account.
 
+import { isKitInstrument } from '@kieranklaassen/live-mix/dsp'
+
 import { chordNames } from '@/audio/chords'
 import { currentPickKey } from '@/audio/device-ids'
 import { linkSenderLabel, parseLinkInputId } from '@/audio/link-receive'
 import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
+import { unknownLine, unknownPartChannel, unknownPartName, unknownParts } from '@/audio/unknown-devices'
 import { maxExportPasses } from '@/audio/passes'
 import { performanceNotes, shownMemoryBytes, type PerformanceReading } from '@/audio/performance'
 import { PLUGIN_SPACE, START_SPACES, keyName } from '@/audio/piece-start'
 import { NOTE_NAMES } from '@/audio/play-tools'
 import { DISPLAY_SIZES, type DisplaySize } from '@/pages/live/display-size'
 import { presetKey } from '@/pages/live/pick-prefs'
+import { PREVIEW_VOLUME_MAX_DB, PREVIEW_VOLUME_MIN_DB } from '@/pages/live/preview-volume'
 import { SESSION_NAME_LENGTH, type SavedBy, type SavedSummary } from '@/pages/live/saved-sessions'
 import type { AccountKeyStatus } from '@/pages/live/use-account-key'
 import type { NewerSave, SessionFile } from '@/pages/live/use-saved-sessions'
@@ -36,6 +40,7 @@ import {
   string,
   type AgentTool,
 } from '../tool'
+import { describeKeptBriefly, keptHint } from './kept-exports'
 import { describePublishedBriefly, publishHint } from './publish'
 import {
   AUDIO_HELD,
@@ -286,9 +291,20 @@ export function describeState(host: AgentHost) {
   }
   hints.push(...stationHints(host, remote))
   if (state.unplayable) hints.push(state.unplayable)
-  if (!host.server) {
+  // What the piece holds that this build does not have: kept as it came, silent or passed through here.
+  const unknown = engine ? unknownParts(host.arrangement.document.score, engine.engine.devices) : []
+  const unknownHint = unknownLine(unknown)
+  if (unknownHint) {
+    hints.push(`${unknownHint} An instrument among them plays nothing here and an effect passes its sound through; saving keeps them, and a build that has them plays them again. Do not replace them unless asked.`)
+  }
+  if (!host.libraryServer) {
     hints.push(
       'This is the static build: there is no server, so the uploaded library is empty and nothing can be uploaded. Factory and made sounds, presets and chains all work.',
+    )
+  } else if (!host.server && state.library === 'signed-out') {
+    // The desktop app: its library is the account's, and is listed once someone is signed in.
+    hints.push(
+      'Nobody is signed in, so the account\'s library is not listed here and nothing can be added to it: signing in, under File, is the person\'s. Factory and made sounds, presets and chains all work.',
     )
   }
   if (!host.made.saved) hints.push('The browser refused to store what was made: it lasts for this visit only.')
@@ -321,6 +337,8 @@ export function describeState(host: AgentHost) {
   if (uploading) hints.push(uploading)
   const publishing = publishHint(host)
   if (publishing) hints.push(publishing)
+  const keeping = keptHint(host)
+  if (keeping) hints.push(keeping)
   // On a remote the session is put aside, and the state says nothing of it.
   const sharing = remote ? null : sharingHint(state.session)
   if (sharing) hints.push(sharing)
@@ -425,6 +443,8 @@ export function describeState(host: AgentHost) {
         name: instrument?.name ?? state.instrumentId,
         loading: state.instrumentLoadingId,
         error: state.instrumentError,
+        // An instrument this build does not have, kept in the piece: the keys play nothing here.
+        ...(instrument?.unavailable ? { unavailable: true } : {}),
       },
       effects: engine
         ? {
@@ -439,6 +459,8 @@ export function describeState(host: AgentHost) {
       heldNotes: state.latched,
       scaleLock: {
         on: state.scaleOn,
+        // As set_play_tools says it: a kit's keys are drums, and the lock leaves them alone.
+        ...(state.scaleOn && isKitInstrument(state.instrumentId) ? { skippedFor: 'a kit: its keys are drums' } : {}),
         root: state.scale.root,
         rootName: NOTE_NAMES[state.scale.root],
         scale: state.scale.scale,
@@ -483,14 +505,20 @@ export function describeState(host: AgentHost) {
     made: { sounds: made.sounds.length, presets: made.presets.length, chains: made.chains.length },
     // Performing: how many scenes and cues the piece has, the scene in play, and whether anything rides on the piece (get_perform has the rest).
     perform: performed,
-    // The Upload panel: the SoundCloud account, and where the upload is (get_soundcloud has the rest).
+    // The Publish page of the Export panel: the SoundCloud account, and where the upload is (get_soundcloud has the rest).
     soundcloud: describeSoundcloudBriefly(host),
-    // The panel's other side: where a publish to the site's public place is, and how many pieces the account has there once that was read (get_published has the rest).
+    // The page's other side: where a publish to the site's public place is, and how many pieces the account has there once that was read (get_published has the rest).
     published: describePublishedBriefly(host),
+    // The exports the account keeps: whether an export is sent there, and where the last one's files stand (get_kept_exports has the rest).
+    kept: describeKeptBriefly(host),
+    // The account's library, the Library tab: whether a sound can be added to it here (ready), or why not.
+    library: { state: state.library },
     view: {
       theme: state.scheme,
       browser: state.browser,
       previewMode: state.previewMode,
+      // How loud the browser's previews are, in dB: the fader at the foot of its pane (0 is as they were made, -60 silent).
+      previewVolumeDb: state.previewVolumeDb,
       stripView: state.stripView,
       // The mixer is on screen: the bar open on the mix, or in focus mode brought up under the field (M).
       mixer: state.mixer,
@@ -514,6 +542,20 @@ export function describeState(host: AgentHost) {
     // Only where the site has a Mac app to download: the page it is downloaded from. Getting it is the person's.
     ...(state.desktopApp ? { desktopApp: { url: absoluteUrl(state.desktopApp.url) } } : {}),
     server: host.server,
+    // What the piece holds that this build does not have, each where it is; left out for a piece this build has all of.
+    ...(unknown.length > 0
+      ? {
+          notInThisBuild: unknown.map((part) => ({
+            what: part.kind,
+            says: unknownPartName(part),
+            deviceId: part.deviceId,
+            // The channel get_channel reads it on.
+            ...unknownPartChannel(part),
+            ...(part.kind === 'preset' ? { preset: part.preset } : {}),
+            ...(part.kind === 'settings' ? { params: part.params } : {}),
+          })),
+        }
+      : {}),
     hints,
   }
   return remote ? onRemote(whole, host, remote) : whole
@@ -563,7 +605,7 @@ export const sessionTools: AgentTool[] = [
     name: 'get_state',
     title: 'Read the session',
     description:
-      'The whole session at a glance: whether audio runs, the transport, when the piece comes round and where each sound\'s lane is (realign), how much is on the timeline and how many proposed strokes wait on it, the tool and brush with its size and Vary, the instrument and effects, scale lock and chords, the live input, what an export is set to and what the last one wrote, what has been made, how many scenes and cues there are to perform the piece with and whether it is being performed (perform; get_perform has the rest), the layout, which station of the account this is and where what is done on it is heard (station; get_stations has the rest), whose piece is on the field where it is someone else\'s, shared with the account (session.whose), who saved it since (session.newerInAccount.savedBy) and that a share of it ended (session.ended), and, where the site has a Mac app to download, the page it is downloaded from (desktopApp: tell the person the address; downloading and installing are theirs). Call it first, and again whenever you are unsure what the person sees. Lists are elsewhere: list_strokes, list_sounds, list_patches, get_mix, get_channel.',
+      'The whole session at a glance: whether audio runs, the transport, when the piece comes round and where each sound\'s lane is (realign), how much is on the timeline and how many proposed strokes wait on it, the tool and brush with its size and Vary, the instrument and effects, scale lock and chords, the live input, what an export is set to and what the last one wrote, what has been made, how many scenes and cues there are to perform the piece with and whether it is being performed (perform; get_perform has the rest), the layout, which station of the account this is and where what is done on it is heard (station; get_stations has the rest), whose piece is on the field where it is someone else\'s, shared with the account (session.whose), who saved it since (session.newerInAccount.savedBy) and that a share of it ended (session.ended), what the piece holds that this build does not have (notInThisBuild: an instrument, effect, preset or setting a newer build saved, kept in the piece as it came), and, where the site has a Mac app to download, the page it is downloaded from (desktopApp: tell the person the address; downloading and installing are theirs). Call it first, and again whenever you are unsure what the person sees. Lists are elsewhere: list_strokes, list_sounds, list_patches, get_mix, get_channel.',
     area: 'session',
     input: NO_ARGUMENTS,
     readOnly: true,
@@ -639,13 +681,14 @@ export const sessionTools: AgentTool[] = [
     name: 'set_layout',
     title: 'Arrange the panes',
     description:
-      'Changes what the person sees, never the music: the browser pane (which list and which tab), its width, its Preview mode (whether a click on one of its rows also plays that row), what the bottom bar shows (stripView "mix", where it starts: the mixer, an upright strip for every painted sound, the keys, the mic and the master, each with a Chain row at its foot; "chain": the chain the person went into from a strip, one channel drawn as a signal chain with its strip at the left and Mix as the way back; "perform": the perform deck, with the scenes, the sounds that are in, the three dials and the cues, see get_perform; it opens the bar when it is folded, and the performance goes on as it is when the deck is put away again), the mixer on one switch (mixer, what the M key and the Mix cell of the status bar do: true jumps to the mixer along the bottom, opening the bar on the mix, and in focus mode bringing it up under the field so the piece can be mixed there; false puts the bar back as it was before, on its chain, on the perform deck or folded, folds away a mixer that was there all along, and in focus mode leaves the field alone again), that bar\'s height in 20px cells (what dragging the dividers does; Chain, Mix and Perform each keep their own), where the agent sits while the person has it open (agentPane "docked": a pane at the right of the field; "floating": a window over the page, which is also what a page too narrow for the pane shows) and the docked pane\'s width, the info view (the box in the bottom left corner that says what the control under the person\'s pointer does), whether the browser shows and whether the bottom bar is open or folded to one row, focus mode (focus: the top bar, the browser, the bottom bar and the status bar are put away and the field is left with one bar under it, the hand, five sounds to draw with, see get_hand; a phone or an iPad starts in it, and leaving it brings the panes back as they were), which bar focus mode has under the field (focusBar "hand": the hand, to draw with; "perform": the perform bar, where the piece is played: its scenes, the hand\'s sounds as cues and the dials, and a press on a stroke brings its sound in or takes it out), full screen (fullScreen: the page takes the whole screen; a browser gives that only on a press of the person\'s own, so the answer says when it was refused), how large a touch screen draws the whole page (displaySize, in percent; the view has it only where it can be changed), and the keyboard-shortcut sheet. Opening and closing the agent is the person\'s: agentOpen in the answer says which it is. Use it to show the person where something you made is, e.g. browserTab "made".',
+      'Changes what the person sees, never the music: the browser pane (which list and which tab), its width, its Preview mode (whether a click on one of its rows also plays that row) and its preview volume (previewVolumeDb: how loud a row is heard, a sound, a preset, a chain or an effect, from the pane or from audition_sound and audition_patch; never the piece), what the bottom bar shows (stripView "mix", where it starts: the mixer, an upright strip for every painted sound, the keys, the mic and the master, each with a Chain row at its foot; "chain": the chain the person went into from a strip, one channel drawn as a signal chain with its strip at the left and Mix as the way back; "perform": the perform deck, with the scenes, the sounds that are in, the three dials and the cues, see get_perform; it opens the bar when it is folded, and the performance goes on as it is when the deck is put away again), the mixer on one switch (mixer, what the M key and the Mix cell of the status bar do: true jumps to the mixer along the bottom, opening the bar on the mix, and in focus mode bringing it up under the field so the piece can be mixed there; false puts the bar back as it was before, on its chain, on the perform deck or folded, folds away a mixer that was there all along, and in focus mode leaves the field alone again), that bar\'s height in 20px cells (what dragging the dividers does; Chain, Mix and Perform each keep their own), where the agent sits while the person has it open (agentPane "docked": a pane at the right of the field; "floating": a window over the page, which is also what a page too narrow for the pane shows) and the docked pane\'s width, the info view (the box in the bottom left corner that says what the control under the person\'s pointer does), whether the browser shows and whether the bottom bar is open or folded to one row, focus mode (focus: the top bar, the browser, the bottom bar and the status bar are put away and the field is left with one bar under it, the hand, five sounds to draw with, see get_hand; a phone or an iPad starts in it, and leaving it brings the panes back as they were), which bar focus mode has under the field (focusBar "hand": the hand, to draw with; "perform": the perform bar, where the piece is played: its scenes, the hand\'s sounds as cues and the dials, and a press on a stroke brings its sound in or takes it out), full screen (fullScreen: the page takes the whole screen; a browser gives that only on a press of the person\'s own, so the answer says when it was refused), how large a touch screen draws the whole page (displaySize, in percent; the view has it only where it can be changed), and the keyboard-shortcut sheet. Opening and closing the agent is the person\'s: agentOpen in the answer says which it is. Use it to show the person where something you made is, e.g. browserTab "made".',
     area: 'session',
     input: object({
       browserMode: choice('What the browser lists: the sounds to paint with, the instrument presets, the effect chains, or every effect with its own presets under it.', ['samples', 'presets', 'chains', 'effects']),
       browserTab: choice('Which samples the browser lists.', ['factory', 'made', 'library', 'local', 'takes']),
       browserCols: integer('Browser width in cells.', { minimum: 6, maximum: 60 }),
       previewMode: boolean('The browser\'s Preview cell: on, a click on a row plays it as well as picking it; off, only its play cell does. The person\'s own setting, kept across visits.'),
+      previewVolumeDb: number('The preview volume, in dB: the fader at the foot of the browser. 0 is a preview as loud as it was made, lower is quieter, and at the bottom (-60) previews are silent. It turns previews up and down, never the piece. The person\'s own setting, kept across visits and not saved with a piece.', { minimum: PREVIEW_VOLUME_MIN_DB, maximum: PREVIEW_VOLUME_MAX_DB }),
       deviceRows: integer('Height in cells of the view the bottom bar shows (after stripView, when both are given).', { minimum: 2, maximum: 40 }),
       stripView: choice('What the bottom bar shows: one channel\'s chain, the mix, or the perform deck.', STRIP_VIEWS),
       mixer: boolean('Show the mixer along the bottom (true), or put it away again and leave the bar as it was before (false): the M key. It works in focus mode too, where the mixer comes up under the field.'),
@@ -666,6 +709,7 @@ export const sessionTools: AgentTool[] = [
         browserTab?: 'factory' | 'made' | 'library' | 'local' | 'takes'
         browserCols?: number
         previewMode?: boolean
+        previewVolumeDb?: number
         deviceRows?: number
         stripView?: StripView
         mixer?: boolean
@@ -710,6 +754,7 @@ export const sessionTools: AgentTool[] = [
         })
       }
       if (args.previewMode !== undefined) host.setPreviewMode(args.previewMode)
+      if (args.previewVolumeDb !== undefined) host.setPreviewVolume(args.previewVolumeDb)
       if (args.infoView !== undefined) host.setInfoView(args.infoView)
       if (args.browserShown !== undefined) host.setBrowserShown(args.browserShown)
       if (args.barOpen !== undefined) host.setBarOpen(args.barOpen)

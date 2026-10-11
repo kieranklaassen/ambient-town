@@ -12,6 +12,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import {
   DEFAULT_SPACE,
   ScoreDocument,
+  clipSourceOnPass,
   decodeWav,
   holdRenderAt,
   readWavInfo,
@@ -85,6 +86,7 @@ import {
   scheduleNotes,
   trimToSound,
   undecodedSamples,
+  undecodedVariants,
   unrollPasses,
   wholeFileLimiter,
   type BrushState,
@@ -93,7 +95,11 @@ import {
 } from './bounce'
 import { planNotes, type NoteEvent } from './bounce-notes'
 import { mergeOps } from '@/pages/live/channel-merge'
+import { regionToClip } from '@/pages/live/regions-to-clips'
+import { chordChoices, strokeAudioIds } from '@/pages/live/stroke-chords'
+import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 import { FADE_IN_MAX_SEC, FADE_IN_SEC } from './fade-in'
+import { FACTORY_SAMPLES } from './factory-sounds'
 import { DEFAULT_CHORDS, chordDrift, chordParameters } from './chords'
 import {
   BUILT_IN_INSTRUMENT,
@@ -1021,25 +1027,260 @@ describe('a bounce of strokes that play variants of their sound', () => {
     expect(played[1].buffer).toBe(live.sample(VARIANT)?.buffer)
   })
 
-  it('plays the sound as it is listed where a variant has no audio yet: no stroke of the file is silent for it', async () => {
+  it('plays the sound as it is listed where a variant has no audio and none is coming: no stroke of the file is silent for it', async () => {
     const { live } = await build()
     await varied(live, false)
     const [seven] = captureMix(live).brushes
     expect(seven.clips.map((played) => played.sourceId)).toEqual(['7', '7'])
     expect(seven.variants).toBeUndefined()
-    await bounce(live, { devices, createContext })
+    // The variant the stroke names is kept beside it, for whoever knows whether it is on its way.
+    expect(seven.missing).toEqual([VARIANT])
+    expect(undecodedVariants(captureMix(live))).toEqual([VARIANT])
+    // Told nothing of it, or that another sound is loading, the render takes it to be one that will not come.
+    await bounce(live, { devices, createContext, loading: (sampleId) => sampleId === 7 })
     expect(offline[0].sources.map((source) => source.startCalls.calls[0]?.[0] as number).sort()).toEqual([0, 2])
+  })
+
+  it('waits for a variant that is on its way, as it waits for a sound: the file is not made with the sound as listed in its place', async () => {
+    const { live } = await build()
+    await varied(live, false)
+    const loading = (sampleId: number) => sampleId === VARIANT
+    await expect(bounce(live, { devices, createContext, loading })).rejects.toThrow(/still loading/)
+    expect(offline).toHaveLength(0)
+
+    // It has arrived: nothing is missing, and the stroke plays its own audio.
+    await live.loadSample(VARIANT, new ArrayBuffer(4))
+    expect(captureMix(live).brushes[0].missing).toBeUndefined()
+    expect(undecodedVariants(captureMix(live))).toEqual([])
+    await bounce(live, { devices, createContext, loading })
+    const played = offline[0].sources
+      .map((source) => ({ at: source.startCalls.calls[0]?.[0] as number, buffer: source.buffer }))
+      .sort((a, b) => a.at - b.at)
+    expect(played.map((each) => each.buffer)).toEqual([live.sample(7)?.buffer, live.sample(VARIANT)?.buffer])
+  })
+
+  it('does not wait for the variant of a sound that has no stroke left', async () => {
+    const { live } = await build()
+    await varied(live, false)
+    await live.loadSample(9, new ArrayBuffer(4))
+    await paint(live, clip('b', 9, 1))
+    await edit(
+      live,
+      { type: 'clip.remove', track: brushTrackName(7), id: 'a' },
+      { type: 'clip.remove', track: brushTrackName(7), id: 'v' },
+    )
+    expect(undecodedVariants(captureMix(live))).toEqual([])
+    await bounce(live, { devices, createContext, loading: (sampleId) => sampleId === VARIANT })
+    expect(offline).toHaveLength(1)
   })
 
   it('reads the variants off the strokes alone', () => {
     const audio = {} as AudioBuffer
-    const { clips, variants } = playedVariants(
+    const { clips, variants, missing } = playedVariants(
       7,
       [clip('a', 7), clip('b', 7, 2, { sourceId: '900' }), clip('c', 7, 4, { sourceId: '900' }), clip('d', 7, 6, { sourceId: '901' })],
       (sampleId) => (sampleId === 900 ? audio : null),
     )
     expect(clips.map((played) => played.sourceId)).toEqual(['7', '900', '900', '7'])
     expect(variants).toEqual([{ sampleId: 900, buffer: audio }])
+    // The one that had no audio, once however many strokes name it.
+    expect(missing).toEqual([901])
+    expect(playedVariants(7, [clip('a', 7)], () => null).missing).toEqual([])
+  })
+})
+
+describe('a bounce of a stroke that takes chords in turn', () => {
+  /** A sound of the bank, since only a factory sound has chords to take: one that can be put on two besides its own. */
+  function bankSound() {
+    const sound = FACTORY_SAMPLES.find((sample) => chordChoices(sample.id).length >= 3)
+    if (!sound) throw new Error('no sound of the bank has three chords to choose from')
+    return sound
+  }
+  const PAD = bankSound()
+  // Those two, as steps along the key from the sound's own chord.
+  const [NEAR, FAR] = chordChoices(PAD.id).filter((step) => step !== 0)
+
+  /** A stroke of it on these chords, each for `every` passes, as the field keeps one. */
+  const stroke = (steps: readonly number[], every = 1): SampleRegion => ({
+    ...createSampleRegion({ id: 'pad', sampleId: PAD.id, name: PAD.name, url: PAD.url, startSec: 0, durationSec: 2 }),
+    chords: { steps, every },
+  })
+
+  /**
+   * Lays the stroke down as the page holds it: its clip on the sound's track,
+   * and a source for the audio of each chord. The chords in `notYet` have no
+   * audio so far. Answers the audio of each chord, in the stroke's order.
+   */
+  async function chorded(live: LiveEngine, pad: SampleRegion, notYet: readonly number[] = []): Promise<number[]> {
+    const audio = strokeAudioIds(pad)
+    await live.loadSample(PAD.id, new ArrayBuffer(4))
+    await edit(live, ...soundOps(live.document.score, { sampleId: PAD.id, name: PAD.name }))
+    for (const id of new Set(audio)) {
+      // The sound's own chord is the sound as it is listed, which has its source.
+      if (id === PAD.id) continue
+      if (!notYet.includes(id)) await live.loadSample(id, new ArrayBuffer(4))
+      await edit(live, { type: 'source.add', source: { id: String(id) } })
+    }
+    await edit(live, { type: 'clip.add', track: brushTrackName(PAD.id), clip: regionToClip(pad) })
+    return audio
+  }
+
+  /** The audio the engine holds for each of these, which no two share. */
+  function buffersOf(live: LiveEngine, sampleIds: readonly number[]) {
+    const buffers = sampleIds.map((sampleId) => live.sample(sampleId)?.buffer)
+    expect(buffers.every((buffer) => buffer !== undefined)).toBe(true)
+    expect(new Set(buffers).size).toBe(sampleIds.length)
+    return buffers
+  }
+
+  /** What a render played, in the order it started: when, and which of `sampleIds` it was the audio of. */
+  function playedIn(ctx: MockOfflineAudioContext, live: LiveEngine, sampleIds: readonly number[]) {
+    const buffers = buffersOf(live, sampleIds)
+    return ctx.sources
+      .map((source) => ({ at: source.startCalls.calls[0]?.[0] as number, buffer: source.buffer }))
+      .sort((a, b) => a.at - b.at)
+      .map(({ at, buffer }) => [at, sampleIds[buffers.findIndex((each) => each === buffer)]])
+  }
+
+  it('captures the audio of every chord the stroke takes in turn, beside the sound itself', async () => {
+    const { live } = await build()
+    const [own, near, far] = await chorded(live, stroke([0, NEAR, FAR], 2))
+    // Three chords are three sounds, and the sound's own chord is the sound as it is listed.
+    expect(own).toBe(PAD.id)
+    const [sound, onNear, onFar] = buffersOf(live, [own, near, far])
+    const [pad, ...others] = captureMix(live).brushes
+    expect(others).toEqual([])
+    expect(pad.sampleId).toBe(PAD.id)
+    expect(pad.buffer).toBe(sound)
+    // The stroke as it was laid: on its first chord, and the three in turn, two passes each.
+    expect(pad.clips.map((played) => [played.id, played.sourceId, played.turns])).toEqual([
+      ['pad', String(own), { sourceIds: [String(own), String(near), String(far)], every: 2 }],
+    ])
+    expect(pad.variants?.map((variant) => variant.sampleId)).toEqual([near, far])
+    expect(pad.variants?.[0].buffer).toBe(onNear)
+    expect(pad.variants?.[1].buffer).toBe(onFar)
+  })
+
+  it('plays each pass of the file from the audio of the chord that pass is on', async () => {
+    const { live } = await build()
+    const [own, near] = await chorded(live, stroke([0, NEAR], 2))
+    const result = await bounce(live, { devices, createContext, passes: 5 })
+    expect(result.passes).toBe(5)
+    // Two chords, two passes each: the fifth pass is the first chord come round.
+    expect(playedIn(offline[0], live, [own, near])).toEqual([
+      [0, own],
+      [LOOP_LENGTH_SEC, own],
+      [2 * LOOP_LENGTH_SEC, near],
+      [3 * LOOP_LENGTH_SEC, near],
+      [4 * LOOP_LENGTH_SEC, own],
+    ])
+    // One pass is the stroke on the chord it starts on.
+    await bounce(live, { devices, createContext })
+    expect(playedIn(offline[1], live, [own, near])).toEqual([[0, own]])
+  })
+
+  it('leads a loop of the file in on the chord of its last pass', async () => {
+    const { live } = await build()
+    const [own, near, far] = await chorded(live, stroke([0, NEAR, FAR]))
+    // Sound all through: the part of a loop's render that is kept comes after its first second.
+    render = (ctx) => rendered(ctx, () => 0.25)
+    const result = await bounce(live, { devices, createContext, passes: 3, shape: 'loop' })
+    expect(result.shape).toBe('loop')
+    // The third pass once in front, on the third chord as it is in the file, and then the three.
+    expect(playedIn(offline[0], live, [own, near, far])).toEqual([
+      [0, far],
+      [LOOP_LENGTH_SEC, own],
+      [2 * LOOP_LENGTH_SEC, near],
+      [3 * LOOP_LENGTH_SEC, far],
+    ])
+  })
+
+  it('plays a stroke that starts on another chord than its sound’s from that chord’s audio', async () => {
+    const { live } = await build()
+    const [near, own] = await chorded(live, stroke([NEAR, 0]))
+    const [pad] = captureMix(live).brushes
+    expect(pad.clips.map((played) => played.sourceId)).toEqual([String(near)])
+    await bounce(live, { devices, createContext, passes: 3 })
+    expect(playedIn(offline[0], live, [own, near])).toEqual([
+      [0, near],
+      [LOOP_LENGTH_SEC, own],
+      [2 * LOOP_LENGTH_SEC, near],
+    ])
+  })
+
+  it('plays what the stroke starts on for a chord whose audio is not there yet: no pass of the file is silent for it', async () => {
+    const { live } = await build()
+    const pad = stroke([NEAR, 0, FAR])
+    const [near, own, far] = strokeAudioIds(pad)
+    await chorded(live, pad, [far])
+    expect(live.sample(far)).toBeUndefined()
+    const [captured] = captureMix(live).brushes
+    // The turn of the chord that is missing is the first chord's: the stroke's start, not the sound as it is listed.
+    expect(captured.clips.map((played) => [played.sourceId, played.turns])).toEqual([
+      [String(near), { sourceIds: [String(near), String(own), String(near)] }],
+    ])
+    expect(captured.variants?.map((variant) => variant.sampleId)).toEqual([near])
+    await bounce(live, { devices, createContext, passes: 3 })
+    expect(playedIn(offline[0], live, [own, near])).toEqual([
+      [0, near],
+      [LOOP_LENGTH_SEC, own],
+      [2 * LOOP_LENGTH_SEC, near],
+    ])
+  })
+
+  it('plays the sound as it is listed for every chord while none has audio', async () => {
+    const { live } = await build()
+    const pad = stroke([NEAR, FAR], 4)
+    await chorded(live, pad, strokeAudioIds(pad))
+    const [captured] = captureMix(live).brushes
+    expect(captured.clips.map((played) => [played.sourceId, played.turns])).toEqual([
+      [String(PAD.id), { sourceIds: [String(PAD.id), String(PAD.id)], every: 4 }],
+    ])
+    expect(captured.variants).toBeUndefined()
+    await bounce(live, { devices, createContext, passes: 2 })
+    expect(playedIn(offline[0], live, [PAD.id])).toEqual([
+      [0, PAD.id],
+      [LOOP_LENGTH_SEC, PAD.id],
+    ])
+  })
+
+  it('reads the chord audio off the strokes alone', () => {
+    // Audio that is its own and nothing else's: two of these are never taken for one another.
+    const first = { of: 900 } as unknown as AudioBuffer
+    const second = { of: 901 } as unknown as AudioBuffer
+    const asked: number[] = []
+    const strokes = [
+      clip('plain', 7),
+      // On the sound's own chord and two others, each with its audio.
+      clip('all', 7, 2, { turns: { sourceIds: ['7', '900', '901'], every: 2 } }),
+      // Its second chord has no audio yet: that turn is what the stroke starts on.
+      clip('one', 7, 4, { sourceId: '900', turns: { sourceIds: ['900', '902'] } }),
+      // Its first chord has none: the stroke starts on the sound as it is listed, and the second keeps its own.
+      clip('start', 7, 6, { sourceId: '903', turns: { sourceIds: ['903', '901'], every: 4 } }),
+    ]
+    const before = JSON.stringify(strokes)
+    const { clips, variants, missing } = playedVariants(7, strokes, (sampleId) => {
+      asked.push(sampleId)
+      return sampleId === 900 ? first : sampleId === 901 ? second : null
+    })
+    // The chords that had no audio: a render waits for one that is on its way.
+    expect(missing).toEqual([902, 903])
+    expect(clips.map((played) => [played.id, played.sourceId, played.turns])).toEqual([
+      ['plain', '7', undefined],
+      ['all', '7', { sourceIds: ['7', '900', '901'], every: 2 }],
+      ['one', '900', { sourceIds: ['900', '900'] }],
+      ['start', '7', { sourceIds: ['7', '901'], every: 4 }],
+    ])
+    expect('turns' in clips[0]).toBe(false)
+    // Each chord's audio once, however many strokes take it, and none for a chord that has none.
+    expect(variants.map((variant) => variant.sampleId)).toEqual([900, 901])
+    expect(variants[0].buffer).toBe(first)
+    expect(variants[1].buffer).toBe(second)
+    // The sound itself is not asked for as a variant, and each chord is looked up once.
+    expect(asked).toEqual([900, 901, 902, 903])
+    // Copies: the strokes it read are as they were.
+    expect(JSON.stringify(strokes)).toBe(before)
+    expect(clips[1].turns).not.toBe(strokes[1].turns)
   })
 })
 
@@ -1155,6 +1396,9 @@ describe('unrollPasses', () => {
     effects: [],
   })
   const laid = (brushes: BrushState[]) => brushes[0].clips.map((placed) => [placed.id, placed.startSec])
+  /** The audio each clip of a layout plays. */
+  const heard = (brush: BrushState) => brush.clips.map((placed) => [placed.id, placed.sourceId])
+  const withoutTurns = (brush: BrushState) => brush.clips.every((placed) => !('turns' in placed))
 
   it('leaves one pass as it is, with no chance left on a clip', () => {
     const brushes = [brushOf([clip('a', 7, 0), clip('b', 7, 4, { chance: 1 })], level)]
@@ -1245,6 +1489,112 @@ describe('unrollPasses', () => {
     expect(expected.length).toBeLessThan(13)
   })
 
+  it('gives each pass’s copy of a stroke the audio of the chord that pass is on, and leaves no turns on a clip', () => {
+    // Two chords, each for two passes: the fifth pass is the first chord come round.
+    const pad = clip('pad', 7, 0, { turns: { sourceIds: ['7', '900'], every: 2 } })
+    const brushes = [brushOf([pad])]
+    const [five] = unrollPasses(brushes, 5, 7)
+    expect(heard(five)).toEqual([
+      ['pad', '7'],
+      ['pad@2', '7'],
+      ['pad@3', '900'],
+      ['pad@4', '900'],
+      ['pad@5', '7'],
+    ])
+    expect(heard(five).map(([, sourceId]) => sourceId)).toEqual(
+      [0, 1, 2, 3, 4].map((pass) => clipSourceOnPass(pad, pass)),
+    )
+    // The render's clock counts no passes, so a clip that kept its turns would play its first on every one.
+    expect(withoutTurns(five)).toBe(true)
+    // Where each copy lies is as for any stroke, and everything else about it is the stroke's own.
+    expect(laid([five])).toEqual([0, 1, 2, 3, 4].map((pass) => [passClipId('pad', pass), pass * LOOP_LENGTH_SEC]))
+    expect({ ...five.clips[2], id: 'pad', startSec: 0 }).toEqual(clip('pad', 7, 0, { sourceId: '900' }))
+    // A chord a pass where no length is said, and a list of three comes round on the fourth.
+    const each = clip('pad', 7, 0, { sourceId: '900', turns: { sourceIds: ['900', '901', '902'] } })
+    expect(heard(unrollPasses([brushOf([each])], 4, 7)[0])).toEqual([
+      ['pad', '900'],
+      ['pad@2', '901'],
+      ['pad@3', '902'],
+      ['pad@4', '900'],
+    ])
+    // One pass is the stroke on its first chord, with no turns either.
+    const [one] = unrollPasses(brushes, 1, 7)
+    expect(heard(one)).toEqual([['pad', '7']])
+    expect(withoutTurns(one)).toBe(true)
+    // The mix it was laid out from keeps its turns.
+    expect(brushes[0].clips[0]).toEqual(clip('pad', 7, 0, { turns: { sourceIds: ['7', '900'], every: 2 } }))
+  })
+
+  it('counts a chord’s passes whether the stroke sounds on them or sits them out', () => {
+    const chords = ['7', '900', '901']
+    const maybe = clip('maybe', 7, 4, { chance: 0.5, turns: { sourceIds: chords } })
+    const [brush] = unrollPasses([brushOf([maybe])], 16, 7)
+    const sounding = Array.from({ length: 16 }, (_, pass) => pass).filter((pass) => soundsOnPass(maybe, pass, 7))
+    expect(heard(brush)).toEqual(sounding.map((pass) => [passClipId('maybe', pass), chords[pass % 3]]))
+    // Counted by the times it sounded, the chords would have slipped behind the piece.
+    expect(sounding.map((pass) => pass % 3)).not.toEqual(sounding.map((_, time) => time % 3))
+    expect(withoutTurns(brush)).toBe(true)
+    expect(brush.clips.every((placed) => !('chance' in placed))).toBe(true)
+  })
+
+  it('counts the chords of a sound whose lane has a length of its own on the passes of that lane, not the field’s', () => {
+    // A lane half as long as the field's pass comes round six times in three passes of the field.
+    const lane = LOOP_LENGTH_SEC / 2
+    const pad = clip('pad', 7, 1, { turns: { sourceIds: ['7', '900'], every: 2 } })
+    const [slid, field] = unrollPasses([{ ...brushOf([pad]), laneSec: lane }, brushOf([pad])], 3, 7)
+    expect(slid.clips.map((placed) => [placed.id, placed.startSec, placed.sourceId])).toEqual([
+      ['pad', 1, '7'],
+      ['pad@2', lane + 1, '7'],
+      // The lane's third pass starts inside the field's second, and is on the second chord all the same.
+      ['pad@3', 2 * lane + 1, '900'],
+      ['pad@4', 3 * lane + 1, '900'],
+      ['pad@5', 4 * lane + 1, '7'],
+      ['pad@6', 5 * lane + 1, '7'],
+    ])
+    expect(withoutTurns(slid)).toBe(true)
+    // The same stroke on a lane of the field's length changes with the field.
+    expect(field.clips.map((placed) => [placed.id, placed.startSec, placed.sourceId])).toEqual([
+      ['pad', 1, '7'],
+      ['pad@2', LOOP_LENGTH_SEC + 1, '7'],
+      ['pad@3', 2 * LOOP_LENGTH_SEC + 1, '900'],
+    ])
+    // A lane longer than the field's pass: 16 of its passes in the field's 19, a chord to each.
+    const long = 38
+    const [whole] = unrollPasses(
+      [{ ...brushOf([clip('pad', 7, 0, { turns: { sourceIds: ['7', '900'] } })]), laneSec: long }],
+      19,
+      7,
+    )
+    expect(whole.clips.map((placed) => [placed.startSec, placed.sourceId])).toEqual(
+      Array.from({ length: 16 }, (_, pass) => [pass * long, pass % 2 === 0 ? '7' : '900']),
+    )
+    // Its seventh pass starts in the field's eighth: counted on the field it would be on the other chord.
+    expect(Math.floor((6 * long) / LOOP_LENGTH_SEC) % 2).not.toBe(6 % 2)
+  })
+
+  it('lays a clip that takes no turns out as it always was, on its own audio in every pass', () => {
+    // A stroke of the sound as it is listed, and one of a variant of it, with all a stroke may say.
+    const plain = [
+      clip('a', 7, 0),
+      clip('v', 7, 4, { sourceId: '900', reversed: true, gainDb: -3, fadeInSec: 0.5, loop: true, pan: -0.5 }),
+    ]
+    const layouts: BrushState[] = [
+      unrollPasses([brushOf(plain)], 3, 7)[0],
+      unrollPasses([brushOf(plain)], 3, 7, LOOP_LENGTH_SEC, 'loop')[0],
+      unrollPasses([{ ...brushOf(plain), laneSec: 38 }], 3, 7, LOOP_LENGTH_SEC, 'loop')[0],
+    ]
+    // Three passes of two strokes; a loop has its last pass, or what the lane plays over it, once more in front.
+    expect(layouts.map((brush) => brush.clips.length)).toEqual([6, 8, 8])
+    for (const brush of layouts) {
+      for (const placed of brush.clips) {
+        const from = plain.find((each) => each.id === placed.id.split('@')[0])
+        if (!from) throw new Error(`no stroke for ${placed.id}`)
+        // To the key: nothing is added to a clip that had no turns, and nothing but its id and its place is changed.
+        expect({ ...placed, id: from.id, startSec: from.startSec }).toStrictEqual(from)
+      }
+    }
+  })
+
   it('starts the level lane of such a sound over at the lane’s length', () => {
     const [two] = unrollPasses([{ ...brushOf([clip('a', 7, 0)], level), laneSec: 38 }], 2, 7)
     expect(two.automation.map((point) => point.timeSec)).toEqual([1, 3, 38, 39, 41])
@@ -1307,6 +1657,36 @@ describe('unrollPasses', () => {
     expect(first).toBe(soundsOnPass(maybe, 0, seed as number))
   })
 
+  it('leads a loop in on the chord its last pass is on, not the one the piece starts on', () => {
+    const pad = clip('pad', 7, 0, { turns: { sourceIds: ['7', '900', '901'] } })
+    const [looped] = unrollPasses([brushOf([pad])], 3, 7, LOOP_LENGTH_SEC, 'loop')
+    // What is heard before the first pass when the file comes round is its third, on the third chord.
+    expect(heard(looped)).toEqual([
+      [leadClipId('pad'), '901'],
+      ['pad', '7'],
+      ['pad@2', '900'],
+      ['pad@3', '901'],
+    ])
+    expect(heard(looped)[0][1]).toBe(clipSourceOnPass(pad, 2))
+    expect(withoutTurns(looped)).toBe(true)
+    // Led in with two passes of four, each copy is on the chord of the pass it stands for: the third and the fourth.
+    const [longer] = unrollPasses([brushOf([pad])], 4, 7, LOOP_LENGTH_SEC, 'loop', 2)
+    expect(longer.clips.map((placed) => [placed.id, placed.startSec, placed.sourceId])).toEqual([
+      [leadClipId('pad'), 0, '901'],
+      [leadClipId('pad', 1), LOOP_LENGTH_SEC, '7'],
+      ['pad', 2 * LOOP_LENGTH_SEC, '7'],
+      ['pad@2', 3 * LOOP_LENGTH_SEC, '900'],
+      ['pad@3', 4 * LOOP_LENGTH_SEC, '901'],
+      ['pad@4', 5 * LOOP_LENGTH_SEC, '7'],
+    ])
+    // A loop of one pass is led in with that pass, on the first chord.
+    const [single] = unrollPasses([brushOf([pad])], 1, 7, LOOP_LENGTH_SEC, 'loop')
+    expect(heard(single)).toEqual([
+      [leadClipId('pad'), '7'],
+      ['pad', '7'],
+    ])
+  })
+
   it('starts a loop’s level lane over on every pass, the last one too', () => {
     const ramp: Breakpoint[] = [
       { timeSec: 0, value: -6, curve: 'linear' },
@@ -1361,6 +1741,55 @@ describe('a loop of sounds on lanes of their own (Realign)', () => {
       ['b', LOOP_LENGTH_SEC + 4],
       ['b@2', 2 * LOOP_LENGTH_SEC + 4],
       ['b@3', 3 * LOOP_LENGTH_SEC + 4],
+    ])
+  })
+
+  it('leads each lane in on the chords of the lane’s own passes that play there', () => {
+    const chords = ['7', '900', '901']
+    const [slid, field] = unrollPasses(
+      [
+        brushOf([clip('a', 7, 0, { turns: { sourceIds: chords } }), clip('late', 7, 30, { turns: { sourceIds: chords } })], lane),
+        brushOf([clip('b', 7, 4, { turns: { sourceIds: chords } })]),
+      ],
+      3,
+      7,
+      LOOP_LENGTH_SEC,
+      'loop',
+    )
+    // The lead-in is the piece from 64 s on: `late` at 68 s is of the lane's second pass, `a` at 76 s of its third.
+    expect(slid.clips.map((placed) => [placed.id, placed.startSec, placed.sourceId])).toEqual([
+      [leadClipId('late'), 4, '900'],
+      [leadClipId('a'), 12, '901'],
+      ['a', LOOP_LENGTH_SEC, '7'],
+      ['late', LOOP_LENGTH_SEC + 30, '7'],
+      ['a@2', LOOP_LENGTH_SEC + lane, '900'],
+      ['late@2', LOOP_LENGTH_SEC + lane + 30, '900'],
+      ['a@3', LOOP_LENGTH_SEC + 2 * lane, '901'],
+    ])
+    // The lane of the field's length is led in on its last pass's chord.
+    expect(field.clips.map((placed) => [placed.id, placed.sourceId])).toEqual([
+      [leadClipId('b'), '901'],
+      ['b', '7'],
+      ['b@2', '900'],
+      ['b@3', '901'],
+    ])
+    expect([slid, field].every((brush) => brush.clips.every((placed) => !('turns' in placed)))).toBe(true)
+    // A lane that comes round twice in the lead-in: both copies there, each on its own pass's chord.
+    const short = LOOP_LENGTH_SEC / 2
+    const [twice] = unrollPasses(
+      [brushOf([clip('a', 7, 1, { turns: { sourceIds: ['7', '900', '901', '902'] } })], short)],
+      2,
+      7,
+      LOOP_LENGTH_SEC,
+      'loop',
+    )
+    expect(twice.clips.map((placed) => [placed.id, placed.sourceId])).toEqual([
+      [leadClipId('a'), '901'],
+      [leadClipId('a', 1), '902'],
+      ['a', '7'],
+      ['a@2', '900'],
+      ['a@3', '901'],
+      ['a@4', '902'],
     ])
   })
 
@@ -2538,6 +2967,31 @@ describe('bounce with the instrument', () => {
       )
     } finally {
       if (live.engine.devices.has(id)) live.engine.devices.unregister(id)
+      await live.close()
+    }
+  })
+
+  it('stops when the notes would play on an instrument this build does not have, and renders the strokes when nothing plays it', async () => {
+    const saved = new ScoreDocument(createArrangementScore())
+    saved.apply({
+      type: 'device.replace',
+      id: instrumentOf(saved.score)!.id,
+      device: { id: 'later-1', deviceId: 'an-instrument-no-export-has', params: { tone: 1 }, bypass: false },
+    })
+    const { live } = await build(saved)
+    try {
+      await arrange(live)
+      // The file would be the piece without its notes, and nothing in it would say so.
+      await expect(bounce(live, { devices, createContext, hold, notes: drone })).rejects.toThrow(
+        'The export stopped: this build does not have the instrument An Instrument No Export Has, so the notes it plays would be missing from the file.',
+      )
+      // With no notes for it, the piece is its strokes: they are rendered as they are heard.
+      const { audio } = await bounce(live, { devices, createContext, hold })
+      expect(audio.channels[0].length).toBeGreaterThan(0)
+      expect(holds).toEqual([])
+      // The piece still names the instrument, with its settings.
+      expect(instrumentOf(live.document.score)).toMatchObject({ deviceId: 'an-instrument-no-export-has', params: { tone: 1 } })
+    } finally {
       await live.close()
     }
   })

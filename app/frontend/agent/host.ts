@@ -11,6 +11,7 @@ import type { PlayedAgain } from '@/audio/instrument-zones'
 import type { PullMoment } from '@/pages/live/use-pull-instrument'
 import type { LastNote, MadeOutcome, SampledKey } from '@/pages/live/use-sample-instrument'
 import type { InstrumentFormat } from '@/audio/instrument-files'
+import type { SoundEditSec, SoundsOutcome } from '@/pages/live/use-instrument-editor'
 import type { ExportOutcome, ImportOutcome } from '@/pages/live/use-instrument-files'
 import type { WalkPart } from '@/audio/walk-catch'
 import type { WalkKept, WalkOutcome, WalkPhase, WalkTakeOutcome } from '@/pages/live/use-walk'
@@ -67,6 +68,8 @@ import type { Invitations } from '@/pages/live/use-invitations'
 import type { NewerSave, OpenedSession, SessionFile } from '@/pages/live/use-saved-sessions'
 import type { WatchedFolderStatus } from '@/pages/live/watched-folder'
 import type { DisplaySize } from '@/pages/live/display-size'
+import type { LibraryState } from '@/pages/live/account-library'
+import type { KeptExports } from '@/pages/live/kept-exports/use-kept-exports'
 import type { Publish } from '@/pages/live/publish/use-publish'
 import type { Scheme } from '@/pages/live/scheme-switch'
 import type { Soundcloud } from '@/pages/live/soundcloud/use-soundcloud'
@@ -167,6 +170,8 @@ export interface AgentPageState {
   scheme: Scheme
   /** Whether a click on a row of the browser plays it as well as picking it. */
   previewMode: boolean
+  /** How loud the browser's previews are, in dB: the fader at the foot of its pane. */
+  previewVolumeDb: number
   /** Whether the computer's letter keys play notes (true) or are shortcuts, as in Ableton Live. */
   computerKeys: boolean
   /** `deviceRows` is the height of the bottom bar's view that shows; each view keeps its own. */
@@ -633,6 +638,8 @@ export interface AgentPageState {
   exportFadeInSec: number
   /** Every sound the browser lists, across its tabs. */
   sounds: readonly SoundEntry[]
+  /** Whether the account's library can be added to: it can, nobody is signed in, or the page has no server to ask. */
+  library: LibraryState
   /** The folder opened under Local by hand, by its name; null while none is. */
   localFolderName: string | null
   /**
@@ -697,24 +704,29 @@ export interface AgentStation {
 }
 
 /**
- * SoundCloud as the Upload panel has it: the account, the text and the cover
- * of the piece, and its upload. Disconnecting is left out, since only the
- * person lets go of their account, and so is what only the panel's canvas and
- * its own effects use.
+ * SoundCloud as the Export panel's Publish page has it: the account, the text
+ * and the cover of the piece, the exported file that goes up, and its upload.
+ * Disconnecting is left out, since only the person lets go of their account,
+ * and so is what only the page's canvas and its own effects use.
  */
-export type AgentSoundcloud = Omit<
-  Soundcloud,
-  'disconnect' | 'refresh' | 'scene' | 'another' | 'coverJpeg' | 'pickFile'
->
+export type AgentSoundcloud = Omit<Soundcloud, 'disconnect' | 'refresh' | 'scene' | 'another' | 'coverJpeg'>
 
 /**
- * Publishing on the site's public place as the Upload panel's other side has
+ * Publishing on the site's public place as the Publish page's other side has
  * it: what the account has published there and may hold, where a publish is,
  * and a piece taken down. The press that publishes is left out: a published
  * piece is public under the account's name, so it is the person's alone, and
  * no tool can call what the host does not hand over.
  */
 export type AgentPublish = Omit<Publish, 'publish'>
+
+/**
+ * The exports the account keeps, as the Export panel has them: whether an
+ * export is sent there, where the files of the last one stand, and the list
+ * to save from and delete from. What the page itself does when an export is
+ * written, and when another piece takes the field, is left out.
+ */
+export type AgentKeptExports = Omit<KeptExports, 'exported' | 'forget'>
 
 /** One throw of the hand: the strokes it laid, whether the throw before was taken back first, and which throw it was. */
 export interface HandThrow {
@@ -726,6 +738,8 @@ export interface HandThrow {
 export interface AgentHost {
   /** True in the Rails app: there is a server behind the library and uploads. False in the static build. */
   readonly server: boolean
+  /** True where the account's library can be asked: the Rails app, and the desktop app, which reaches the same account through its shell. */
+  readonly libraryServer: boolean
   readonly arrangement: Arrangement
   readonly made: MadeLibrary
   /** Strokes an agent has proposed and nobody has answered: the ghosts on the field. */
@@ -754,10 +768,12 @@ export interface AgentHost {
   readonly picks: PickPrefs
   /** An Ableton Push 2 or 3: whether one is connected, and what its pads and display are set to. */
   push: PushControl
-  /** The Upload panel's state. It is the page's as last rendered, so a tool reads it again after `settle()`. */
+  /** The Publish page's SoundCloud state. It is the page's as last rendered, so a tool reads it again after `settle()`. */
   readonly soundcloud: AgentSoundcloud
-  /** The Upload panel's other side, the site's public place. It is the page's as last rendered, so a tool reads it again after `settle()`. */
+  /** The Publish page's other side, the site's public place. It is the page's as last rendered, so a tool reads it again after `settle()`. */
   readonly publish: AgentPublish
+  /** The exports the account keeps. It is the page's as last rendered, so a tool reads it again after `settle()`. */
+  readonly keptExports: AgentKeptExports
   /** The page's station among the account's; null where it has none (`AgentPageState.station`). */
   readonly station: AgentStation | null
   /** Gives the account a name, as Your name in Settings does: resolves null once the server has kept it, or with why it did not. Null where there is no account to name. */
@@ -809,6 +825,8 @@ export interface AgentHost {
   startAudio(): Promise<void>
   setScheme(scheme: Scheme): void
   setPreviewMode(on: boolean): void
+  /** Moves the browser's preview volume, in dB; it is kept across visits, and not saved with a piece. */
+  setPreviewVolume(db: number): void
   setComputerKeys(on: boolean): void
   setPencil(on: boolean): void
   setPanes(panes: { browserCols?: number; deviceRows?: number; agentCols?: number }): void
@@ -901,6 +919,12 @@ export interface AgentHost {
   setFollow(follow: boolean): void
   /** The field's tempo: strokes keep their beats. Returns the tempo it now has. */
   setTempo(bpm: number): number
+  /**
+   * Resolves once the tempo the piece has now has been followed by the sounds
+   * that keep time (drum loops, pulses, bass lines): each one in use has been rendered at
+   * it and is under its strokes. At once where nothing had to follow.
+   */
+  tempoFollowed(): Promise<void>
   /** Ableton Link: joins or leaves the session, and its two switches. Nothing in a browser tab. */
   setLink(change: { enabled?: boolean; startStopSync?: boolean; audio?: boolean }): Promise<void>
 
@@ -919,7 +943,7 @@ export interface AgentHost {
   lookAtWatchedFolder(): Promise<void>
   /** Has the desktop app stop watching its folder. Nothing in the folder is touched; nothing happens outside the desktop app. */
   stopWatchingFolder(): Promise<void>
-  /** Sends audio to the server's library; rejects in the static build. */
+  /** Sends audio to the account's library; rejects with the server's sentence when it is refused (nobody is signed in), and where there is no server. */
   uploadSample(name: string, wav: ArrayBuffer): Promise<void>
   deleteLibrarySample(sampleId: number): Promise<void>
 
@@ -982,6 +1006,17 @@ export interface AgentHost {
   loadMadeInstrument(id: string): Promise<string | null>
   /** Deletes a made instrument from the library; its take stays. Answers why it cannot go, or null. */
   deleteMadeInstrument(id: string): string | null
+  /** Plays a made instrument's sampled keys beside the piece without loading it: the play cell on its row. Answers why it could not be heard, or null. */
+  previewMadeInstrument(id: string): Promise<string | null>
+  /** A made instrument's sounds as they are edited now, with the rate of the recording that holds them. */
+  instrumentSounds(id: string): Promise<SoundsOutcome>
+  /**
+   * Edit sounds: where a sound of a made instrument starts and stops, its fades and its level, in seconds
+   * from the start of the sound as it was made. `sound` null is every sound; `change` null puts back as made.
+   */
+  editInstrumentSounds(id: string, sound: string | null, change: SoundEditSec | null): Promise<SoundsOutcome>
+  /** Plays one sound of a made instrument as it is edited now, beside the piece. Answers why it could not be heard, or null. */
+  hearInstrumentSound(id: string, sound: string): Promise<string | null>
   loadPreset(preset: PresetPatch): Promise<void>
   /** False when the load did not start: the page loads one chain at a time, and another is still loading. */
   loadChain(chain: ChainPatch, channel: DeviceChannel, sound: ActiveSound | null): Promise<boolean>
@@ -1194,9 +1229,9 @@ export interface AgentHost {
   /** Hands the cover as it stands to the person's browser as a JPEG file, and says what it is called: Download cover. */
   saveCover(): Promise<string>
   /**
-   * Picks the last export's file of that kind to go up to SoundCloud, as its
-   * Upload in the export panel does, or with null lets the pick go so Upload
-   * renders the piece. False when the last export wrote no such file.
+   * Chooses the last export's file of that kind to go up to SoundCloud, as
+   * its cell beside the file on the Publish page does. False when the last
+   * export wrote no such file.
    */
-  pickUploadFile(format: 'wav' | 'mp3' | null): boolean
+  pickUploadFile(format: 'wav' | 'mp3'): boolean
 }

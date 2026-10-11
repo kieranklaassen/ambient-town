@@ -15,6 +15,7 @@
   top: 0;
 }
 
+.pieces-radio,
 .pieces-home {
   display: flex;
   align-items: center;
@@ -28,8 +29,14 @@
   color: var(--lm-muted);
 }
 
+.pieces-radio:hover,
 .pieces-home:hover {
   color: var(--lm-text);
+}
+
+/* The two ways out stand together at the bar's right: the radio, then the way home. */
+.pieces-radio + .pieces-home {
+  margin-left: 0;
 }
 
 /*
@@ -124,6 +131,84 @@
 .piece-row .piece-length,
 .piece-row .piece-date {
   text-align: right;
+}
+
+/*
+ * Delete, which only the account that published a piece is shown on it (delete.tsx). In a
+ * row it stands under the date, in the date's column, so a row of one's own is laid out as
+ * every other row is.
+ */
+
+.piece-delete {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: 12px/20px var(--mono);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  color: var(--lm-muted);
+  cursor: pointer;
+}
+
+.piece-delete:hover {
+  color: var(--lm-danger);
+}
+
+.piece-row .piece-delete {
+  grid-area: 1 / 6;
+  align-self: end;
+  justify-self: end;
+}
+
+/* The date is set in the same cell by name: left to find its own place, it would go to the next line, round Delete. */
+.piece-row[data-own] .piece-date {
+  grid-area: 1 / 6;
+  align-self: start;
+}
+
+/* The question Delete asks, across the row under it or under a piece's words, with its two answers. */
+
+.piece-ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  grid-column: 1 / -1;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--lm-hairline);
+}
+
+.piece-ask p {
+  flex: 1 1 280px;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+  color: var(--lm-muted);
+}
+
+/* Why a piece was not deleted has the line to itself, over the answers. */
+.piece-ask p[role='alert'] {
+  flex-basis: 100%;
+  order: -1;
+  color: var(--lm-danger);
+}
+
+.piece-ask .cell:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.cell-danger {
+  border-color: var(--lm-danger);
+  background: var(--lm-danger);
+  color: var(--lm-bg);
+}
+
+.cell-danger:hover {
+  border-color: var(--lm-danger);
+  filter: brightness(1.08);
 }
 
 /* Play: a cell of the instrument, filled while its piece plays. */
@@ -302,6 +387,313 @@
   margin-top: 28px;
 }
 
+/* Delete stands beside Copy link, and its question under both. */
+.piece-about .cell + .cell {
+  margin-left: 8px;
+}
+
+.piece-about .piece-ask {
+  margin-top: 20px;
+}
+
+.piece-about .piece-ask .cell {
+  margin: 0;
+}
+
+/*
+ * A playable piece's page (stage.tsx): its title, then its stage across the page, then its
+ * cover beside what was written about it.
+ */
+
+.piece-playable {
+  grid-template-areas:
+    'head head'
+    'stage stage'
+    'cover about';
+}
+
+/* With no cover what was written about the piece has the row to itself. */
+.piece-playable.piece-coverless {
+  grid-template-areas:
+    'head head'
+    'stage stage'
+    'about about';
+}
+
+.piece-playable .piece-head {
+  grid-area: head;
+}
+
+.piece-playable > .piece-cover {
+  grid-area: cover;
+}
+
+.piece-playable .piece-about {
+  grid-area: about;
+}
+
+.piece-playable .piece-about .piece-date {
+  margin-top: 0;
+}
+
+/* The audio that was published beside a playable piece: a line of words over it, then what an audio piece's page has. */
+.piece-recording {
+  margin-bottom: 24px;
+}
+
+.piece-recording .piece-sound {
+  margin-top: 10px;
+}
+
+/* In the list a playable piece has a line of words where an audio piece has its wave, and its kind where that has its length. */
+.piece-live {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+a.piece-play {
+  text-decoration: none;
+}
+
+.piece-row .piece-length {
+  /* "Playable" is wider than a length: it reaches back over the gap, not on into the date. */
+  justify-self: end;
+}
+
+/* A playable piece with its audio has a wave before that word, which leaves it the room it reaches back over. */
+.piece-row-both .wave {
+  margin-right: 24px;
+}
+
+/*
+ * The stage: the field, a bar with Play, and once the piece is open the blocks that play it.
+ * Every control is a cell of the instrument, 40px tall, so a finger finds each.
+ */
+
+.stage {
+  grid-area: stage;
+  min-width: 0;
+  border: 1px solid var(--lm-border);
+  background: var(--lm-panel);
+}
+
+.stage-field {
+  position: relative;
+  aspect-ratio: 16 / 5;
+  min-height: 180px;
+  width: 100%;
+  background: var(--lm-sunken);
+}
+
+.stage-field canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Over the field until the piece is open: what a playable piece is. */
+.stage-lead {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  gap: 8px;
+  padding: 24px;
+  font-size: clamp(17px, 1.6vw, 22px);
+  line-height: 1.4;
+  text-align: center;
+  text-wrap: balance;
+  color: var(--lm-muted);
+}
+
+.stage-lead p {
+  max-width: 30em;
+}
+
+.stage-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-top: 1px solid var(--lm-border);
+}
+
+/* The line beside Play takes the room there is, and is cut to one line where it has less. */
+.stage-line {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--lm-muted);
+}
+
+.stage-line[data-failed] {
+  white-space: normal;
+  color: var(--lm-danger);
+}
+
+.stage .cell:disabled {
+  border-color: var(--lm-hairline);
+  color: var(--lm-dim);
+  cursor: default;
+}
+
+/* The blocks stand side by side where there is room and wrap where there is not. The lines
+   between them are the ground showing through the gaps, so the last row is filled to the
+   edge: a block short of a full row grows to take it. */
+.stage-blocks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1px;
+  border-top: 1px solid var(--lm-border);
+  background: var(--lm-border);
+}
+
+.stage-block {
+  flex: 1 1 260px;
+  min-width: 0;
+  padding: 10px 12px 14px;
+  background: var(--lm-panel);
+}
+
+.stage-cells {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.stage-cells .cell {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A scene that waits for its bar has a line along its top, as in the instrument. */
+.stage-cells .cell[data-waits] {
+  box-shadow: inset 0 2px 0 var(--lm-accent);
+}
+
+/* A sound: its strokes' colour, then its name. Out, it is dim and its mark is hollow. */
+.stage-sound {
+  justify-content: flex-start;
+  gap: 8px;
+  padding-inline: 12px;
+}
+
+.stage-sound i {
+  flex: none;
+  width: 10px;
+  height: 10px;
+}
+
+.stage-sound[aria-pressed='false'] {
+  color: var(--lm-dim);
+}
+
+.stage-sound[aria-pressed='false'] i {
+  background: none !important;
+  box-shadow: inset 0 0 0 1px var(--lm-dim);
+}
+
+/* One the Energy dial holds down is in, and not heard for now. */
+.stage-sound[data-held] {
+  border-style: dashed;
+  color: var(--lm-muted);
+}
+
+.stage-sound[data-held] i {
+  opacity: 0.4;
+}
+
+.stage-dials {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+/*
+ * A dial is a cell that fills from the left to where it stands, with a mark where it rests.
+ * A drag across moves it and a drag down scrolls the page.
+ */
+.stage-dial {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--lm-hairline);
+  font-size: 14px;
+  letter-spacing: 0.03em;
+  cursor: ew-resize;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.stage-dial:hover {
+  border-color: var(--lm-text);
+}
+
+.stage-dial::before {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: calc(var(--at) * 100%);
+  border-right: 2px solid var(--lm-accent);
+  background: var(--lm-accent-soft);
+  content: '';
+}
+
+.stage-dial::after {
+  position: absolute;
+  top: 0;
+  left: calc(var(--rest) * 100% - 1px);
+  width: 1px;
+  height: 6px;
+  background: var(--lm-dim);
+  content: '';
+}
+
+.stage-dial span {
+  position: relative;
+  pointer-events: none;
+}
+
+.stage-dial-value {
+  font: 12px/20px var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--lm-muted);
+}
+
+/* By itself a dial is moved a step a bar: it is drawn gliding there, as it sounds. */
+.stage[data-self] .stage-dial::before {
+  transition: width 1.6s linear;
+}
+
+.stage-silent {
+  padding: 10px 12px;
+  border-top: 1px solid var(--lm-border);
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--lm-muted);
+}
+
+.stage :focus-visible {
+  outline: 1px solid var(--lm-accent);
+  outline-offset: 2px;
+}
+
 /* The foot of the window: a sentence when there is one to say, and the bar that shows what plays. */
 
 .pieces-foot {
@@ -360,6 +752,31 @@
     max-width: 420px;
     margin-bottom: 28px;
   }
+
+  /* A playable piece's page stands in the same order: its title, its stage, its cover, its words. */
+  .piece-playable .stage {
+    margin-block: 24px 28px;
+  }
+
+  .stage-bar {
+    flex-wrap: wrap;
+  }
+
+  /* The line has a row of its own under Play, By itself and Reset. */
+  .stage-line {
+    flex: 1 0 100%;
+    order: 1;
+    white-space: normal;
+  }
+
+  /* With nothing to say it takes no row. */
+  .stage-line:empty {
+    display: none;
+  }
+
+  .stage-bar .cell:last-of-type {
+    margin-left: auto;
+  }
 }
 
 @media (max-width: 640px) {
@@ -406,6 +823,8 @@
 
   .piece-row .wave {
     grid-area: wave;
+    /* The length has a column as wide as it needs here. */
+    margin-right: 0;
   }
 
   .piece-row .piece-length {
@@ -414,6 +833,30 @@
 
   .piece-row .piece-date {
     grid-area: date;
+  }
+
+  /* A row of one's own has Delete at the end of its second line, as tall as a finger needs. */
+  .piece-row[data-own] {
+    grid-template-columns: 48px minmax(0, 1fr) auto auto auto;
+    grid-template-areas:
+      'cover names names names play'
+      'wave wave length date delete';
+  }
+
+  .piece-row[data-own] .piece-date {
+    grid-area: date;
+    align-self: center;
+  }
+
+  .piece-row .piece-delete {
+    grid-area: delete;
+    align-self: center;
+    min-height: 40px;
+  }
+
+  .piece-row .piece-live {
+    grid-area: wave;
+    align-self: center;
   }
 
   /* A wave is something to press and drag on, so it is as tall as a control. */
@@ -440,5 +883,9 @@
   .piece-play[data-state='loading'] .icon {
     opacity: 0.5;
     animation: none;
+  }
+
+  .stage[data-self] .stage-dial::before {
+    transition: none;
   }
 }

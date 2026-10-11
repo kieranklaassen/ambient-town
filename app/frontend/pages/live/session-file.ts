@@ -22,7 +22,7 @@
 
 import { isRecord, type SavedSession, type SavedTake } from './saved-sessions'
 import { soundFileEntry, type CarriedSoundFile, type SavedSoundFile } from './session-audio-files'
-import { ZipError, unzip, zipFiles, type ZipEntry } from './zip'
+import { ZipError, unzip, zipFiles, type UnzipOptions, type ZipEntry } from './zip'
 
 /** What a session file's name ends in, without the dot. */
 export const SESSION_FILE_EXTENSION = 'ambient'
@@ -148,14 +148,14 @@ const isHiddenEntry = (name: string): boolean => name.slice(name.lastIndexOf('/'
  * no session of its own is read as that file, so what was saved there opens
  * again as it came, and so does a session someone zipped to send.
  */
-export async function readSessionFile(bytes: Uint8Array): Promise<SessionFromFile> {
-  return read(bytes, true)
+export async function readSessionFile(bytes: Uint8Array, options: UnzipOptions = {}): Promise<SessionFromFile> {
+  return read(bytes, true, options)
 }
 
-async function read(bytes: Uint8Array, mayBeWrapped: boolean): Promise<SessionFromFile> {
+async function read(bytes: Uint8Array, mayBeWrapped: boolean, options: UnzipOptions): Promise<SessionFromFile> {
   let entries: Map<string, Uint8Array>
   try {
-    entries = await unzip(bytes)
+    entries = await unzip(bytes, options)
   } catch (error) {
     throw new SessionFileError(error instanceof ZipError ? `${NOT_A_SESSION} ${error.message}` : NOT_A_SESSION)
   }
@@ -164,7 +164,12 @@ async function read(bytes: Uint8Array, mayBeWrapped: boolean): Promise<SessionFr
     const inside = [...entries].filter(
       ([name]) => name.toLowerCase().endsWith(`.${SESSION_FILE_EXTENSION}`) && !isHiddenEntry(name),
     )
-    if (mayBeWrapped && inside.length === 1) return read(inside[0][1], false)
+    if (mayBeWrapped && inside.length === 1) {
+      // The wrap and what it holds share one limit: the session is unpacked from what the wrap left of it.
+      const unpacked = [...entries.values()].reduce((sum, entry) => sum + entry.length, 0)
+      const most = options.most === undefined ? undefined : options.most - unpacked
+      return read(inside[0][1], false, most === undefined ? {} : { most })
+    }
     throw new SessionFileError(
       inside.length > 1
         ? 'This zip holds more than one session. Unzip it and open the one you want.'

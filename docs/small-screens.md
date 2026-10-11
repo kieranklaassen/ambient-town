@@ -8,7 +8,7 @@ The shell is laid out in 20px cells (`workstation-layout.ts`). Two things make a
 
 | Form | When | What changes |
 |---|---|---|
-| narrow | under 36 cells across (a phone upright, an iPad sharing its screen) | The browser is a drawer over the field. The info view is a strip above the bottom bar. The bottom bar's side column lies across a row of its own on top, and the open bar is that row taller (`BAR_SIDE_ROWS`), so a device has its seven rows on a phone too. |
+| narrow | under 36 cells across (a phone upright, an iPad sharing its screen) | The browser is a drawer over the field. The info view is a strip above the bottom bar. The bottom bar's side column lies across a row of its own on top, and the open bar is that row taller (`BAR_SIDE_ROWS`), so the view under it keeps the rows it was given: a chain has its fifteen, where its effects stand upright, on a phone too, as long as the screen leaves the field its six rows over the bar. |
 | short | under 28 rows down (a phone on its side) | Nothing of its own: see below. |
 | either | | The top bar is one row: playing, recording, undo and redo, in cells 30px wide so that all of them fit a phone drawn larger. The rest of its cells open under it from the Menu cell. The paint toolbar keeps the tools in one row and folds the piece's settings behind Piece. The browser starts put away and the bottom bar starts folded, so the field has the screen. |
 
@@ -18,7 +18,7 @@ That shell is what Leave brings back. A touch screen opens in **focus mode** (`d
 
 Two switches are on every screen, with Live's keys: the browser (Mod+Alt+B) and the bottom bar's fold (Mod+Alt+L). An agent has both in `set_layout` (`browserShown`, `barOpen`).
 
-The status bar has no row on a small screen. Its cells are in the menu, with the cells of the top bar's right end: Upload, the load, the computer keyboard's switch, the mapping modes, Info, the settings, and **Perform** (`docs/perform.md`), which puts the perform deck in the bottom bar and opens it.
+The status bar has no row on a small screen. Its cells are in the menu, with the cells of the top bar's right end: the load, the computer keyboard's switch, the mapping modes, Info, the settings, and **Perform** (`docs/perform.md`), which puts the perform deck in the bottom bar and opens it. Uploading and publishing have no cell of their own: they are the **Publish** page of **Export**, which is in the menu too (`docs/soundcloud.md`, `docs/publishing.md`).
 
 A new cell in the top bar needs nothing for a phone: it lands in the menu. Give it `data-lead=""` only if it has to stay in the one row.
 

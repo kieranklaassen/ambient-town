@@ -37,6 +37,10 @@ export default defineConfig(({ command, isSsrBuild, mode }) => ({
   },
   // The render worker is a module, and shares its chunks with the page.
   worker: { format: 'es' },
+  // An entry keeps what it exports. The script that plays a playable piece
+  // (entrypoints/playable.ts) is asked for by its address and read by its export; a build
+  // that takes an entry's exports for unused leaves that file empty.
+  build: { rollupOptions: { preserveEntrySignatures: 'exports-only' } },
   // The bundle that renders the landing page on the server (app/frontend/ssr/ssr.tsx) carries
   // everything it imports: the image keeps no node_modules for it to look in. The dev server
   // renders from node_modules as they are, which is how it can run React at all.

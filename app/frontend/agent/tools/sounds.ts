@@ -4,7 +4,7 @@
 import { encodeWav } from '@kieranklaassen/live-mix'
 
 import { planarFromSample } from '@/audio/factory'
-import { soundPackById, soundPacksArrived } from '@/audio/factory-sounds'
+import { keepsTime, knownDurationSec, soundPackById, soundPacksArrived } from '@/audio/factory-sounds'
 import { isWatchedUrl } from '@/audio/local-file-url'
 import { measureLevel } from '@/audio/made-render'
 
@@ -71,8 +71,11 @@ export function describeSound(host: AgentHost, sound: SoundEntry) {
     name: sound.name,
     source: sound.source,
     kind: info?.analysis?.kind ?? sound.kind ?? null,
-    durationSec: round(info?.durationSec ?? sound.durationSec ?? used?.durationSec ?? 0, 2) || null,
+    durationSec:
+      round(knownDurationSec(sound.id, info?.durationSec, sound.durationSec) ?? used?.durationSec ?? 0, 2) || null,
     ...(tempo ? { bpm: round(tempo.bpm, 1) } : {}),
+    // A drum loop or a pulse: it is played at the tempo of the piece, so its length goes with set_tempo.
+    ...(keepsTime(sound.id) ? { keepsTime: true } : {}),
     ...(sound.description ? { description: sound.description } : {}),
     ...(sound.pack ? { pack: sound.pack } : {}),
     strokes: used?.strokes ?? 0,
@@ -97,7 +100,7 @@ export const soundTools: AgentTool[] = [
     name: 'list_sounds',
     title: 'List sounds',
     description:
-      'The sounds there are to paint with, as the browser lists them: factory sounds that ship with the app, made sounds (yours and earlier ones), the uploaded library, the local folder, and takes recorded from the live input. Each has its id, kind (texture, pad, drone, oneshot, melodic, beat), length, and how many strokes of it are on the timeline; a factory sound of a pack names its pack. A sound that was tried and could not be read says why under unreadable: a file that is not audio the app decodes, or one that has gone. The factory bank alone is a hundred sounds and every pack that has sounds holds a hundred more (list_packs), so filter: total says how many match, and when that is more than came back, narrow by pack, kind or query, raise limit, or read on with offset. When the packs\' sounds could not be fetched (the page is offline) a note says so, and of the factory sounds only the bank\'s are listed.',
+      'The sounds there are to paint with, as the browser lists them: factory sounds that ship with the app, made sounds (yours and earlier ones), the uploaded library, the local folder, and takes recorded from the live input. Each has its id, kind (texture, pad, drone, oneshot, melodic, beat), length, and how many strokes of it are on the timeline; a factory sound of a pack names its pack. One with keepsTime is a loop written on a beat (drums, glitches, a pulse, a bass line): it is played at the tempo of the piece, so its length here is its length at that tempo and a stroke of it stays as many beats long when set_tempo moves. A sound that was tried and could not be read says why under unreadable: a file that is not audio the app decodes, or one that has gone. The factory bank alone is well over a hundred sounds and every pack that has sounds holds a hundred more (list_packs), so filter: total says how many match, and when that is more than came back, narrow by pack, kind or query, raise limit, or read on with offset. When the packs\' sounds could not be fetched (the page is offline) a note says so, and of the factory sounds only the bank\'s are listed.',
     area: 'sounds',
     input: object({
       source: choice('Only sounds from here; take is what was recorded from the live input.', ['factory', 'made', 'library', 'local', 'take']),
@@ -237,7 +240,7 @@ export const soundTools: AgentTool[] = [
     name: 'save_sound_to_library',
     title: 'Keep a sound in the library',
     description:
-      'Uploads a sound to the server\'s library as a WAV file, so it is there on every device the person signs in on: what the Library tab\'s Upload does with a file. Works for any sound, made ones included. Only in the Rails app (get_state says server: true).',
+      'Uploads a sound to the account\'s library as a WAV file, so it is there wherever the person signs in, on the website and in the desktop app: what the Library tab\'s Upload does with a file. Works for any sound, made ones included. Needs the person signed in (get_state says library.state: "ready"); the static build in a browser has no library.',
     area: 'sounds',
     input: object(
       {
@@ -248,7 +251,7 @@ export const soundTools: AgentTool[] = [
     ),
     needsAudio: true,
     run: async (args: { soundId: number; name?: string }, host) => {
-      if (!host.server) fail('There is no server in this build, so there is no library to upload to.')
+      if (!host.libraryServer) fail('There is no server in this build, so there is no library to upload to.')
       needEngine(host)
       const sound = findSound(host, args.soundId)
       const loaded = (await host.loadSample(sound.id, sound.url)) ?? fail(`"${sound.name}" could not be loaded.`)
@@ -264,12 +267,12 @@ export const soundTools: AgentTool[] = [
     name: 'delete_library_sound',
     title: 'Delete from the library',
     description:
-      'Deletes an uploaded sample from the server\'s library for good: the × on a Library row. Its strokes stay on the timeline and fall silent. This cannot be undone, so ask the person first.',
+      'Deletes an uploaded sample from the account\'s library for good, on the website and in the desktop app alike: the × on a Library row. Its strokes stay on the timeline and fall silent. This cannot be undone, so ask the person first.',
     area: 'sounds',
     input: object({ soundId: SOUND_ID }, ['soundId']),
     consequential: true,
     run: async (args: { soundId: number }, host) => {
-      if (!host.server) fail('There is no server in this build, so there is no library to delete from.')
+      if (!host.libraryServer) fail('There is no server in this build, so there is no library to delete from.')
       const sound = findSound(host, args.soundId)
       if (sound.source !== 'library') {
         fail(`"${sound.name}" is a ${sound.source} sound, not a library upload. A made sound is removed with delete_sound, a take with delete_take.`)

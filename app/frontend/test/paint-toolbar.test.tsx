@@ -2,7 +2,8 @@
 //
 // The paint toolbar's hint line, what it offers for a selected stroke and its
 // depth field, the handles and automation guides laid over a stroke on the
-// field, and the depth ruler beside it.
+// field, and the depth ruler beside it. Last, the Chords cell of the selected
+// stroke's row, which opens the stroke's menu (stroke-menu.test.tsx).
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
@@ -16,6 +17,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useEffect, useState, type ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { LOOP_LENGTH_SEC } from '@/audio/tempo'
 import { NO_VIBE, VIBES } from '@/audio/vibes'
 import { Arrangement } from '@/pages/live/arrangement'
@@ -24,6 +26,7 @@ import { DEPTH_ROWS, placeAt, strokePlace } from '@/pages/live/paint-depth'
 import PaintToolbar, { inHandOf, toolCellWidth } from '@/pages/live/paint-toolbar'
 import { PAINT_TOOLS, TOOL_HINTS, toolHint } from '@/pages/live/paint-tools'
 import { proposalHint, type Proposal } from '@/pages/live/proposals'
+import { chordsLine } from '@/pages/live/stroke-chords'
 import StrokeHandles, {
   AutomationGuide,
   FADE_KNOB_PX,
@@ -1902,6 +1905,103 @@ describe('Again', () => {
     toolbar({ selected: stroke(), vary: { amounts, onChange: vi.fn(), onAgain: vi.fn(), selectedVaries: true } })
     expect(infoOf('vary-stroke')?.text).toContain('the selected stroke another variant of its sound')
     expect((infoOf('vary-stroke')?.text ?? '').length).toBeLessThanOrEqual(400)
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+})
+
+describe('Chords', () => {
+  // A factory sound, so the chords are said by name as the page says them.
+  const [drone] = FACTORY_SAMPLES
+  /** The line the page hands the cell for a stroke of that sound with these chords, in a piece left in its own key. */
+  const line = (steps: number[], every: number) => chordsLine({ sampleId: drone.id, chords: { steps, every } }, 0)
+  /** What the cell says it opens, last in its info text whatever the stroke plays. */
+  const OPENS = "Opens the stroke's menu, where its chords are set: the same menu a right-click on the stroke, or a finger held on it, opens."
+
+  it('stands on the selected stroke\'s row after Reverse and Again, before Duplicate, and hands over the cell that was pressed', () => {
+    const onChordsSelected = vi.fn()
+    toolbar({ selected: stroke(), onChordsSelected })
+    const cell = screen.getByTestId('stroke-chords') as HTMLButtonElement
+    expect(cell.textContent).toBe('Chords')
+    expect(cell.disabled).toBe(false)
+    expect(cell.getAttribute('aria-haspopup')).toBe('menu')
+    expect(screen.getByTestId('selection-actions').contains(cell)).toBe(true)
+    expect(cell.previousElementSibling).toBe(screen.getByTestId('reverse-stroke'))
+    expect(cell.nextElementSibling).toBe(screen.getByRole('button', { name: 'Duplicate' }))
+    // The menu opens under the cell: the page is told which element that is.
+    fireEvent.click(cell)
+    expect(onChordsSelected).toHaveBeenCalledExactlyOnceWith(cell)
+    cleanup()
+    const amounts = { chords: 40, speed: 25, pattern: 50, touch: 50 }
+    toolbar({ selected: stroke(), onChordsSelected, vary: { amounts, onChange: vi.fn(), onAgain: vi.fn(), selectedVaries: true } })
+    expect(screen.getByTestId('stroke-chords').previousElementSibling).toBe(screen.getByTestId('vary-stroke'))
+  })
+
+  it('is on the stroke\'s own row on a small screen', () => {
+    const onChordsSelected = vi.fn()
+    toolbar({ compact: true, selected: stroke(), onChordsSelected })
+    const cell = screen.getByTestId('stroke-chords')
+    expect(screen.getByTestId('stroke-bar').contains(cell)).toBe(true)
+    fireEvent.click(cell)
+    expect(onChordsSelected).toHaveBeenCalledExactlyOnceWith(cell)
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+
+  it('is left out where nothing opens the stroke\'s menu, and where no stroke is in hand', () => {
+    toolbar({ selected: stroke(), selectedChords: line([0, 3], 4) })
+    expect(screen.queryByTestId('stroke-chords')).toBeNull()
+    cleanup()
+    toolbar({ onChordsSelected: vi.fn() })
+    expect(screen.queryByTestId('stroke-chords')).toBeNull()
+    cleanup()
+    // With the Paint tool the brush is in hand, and the row is the brush's.
+    toolbar({ tool: 'paint', selected: stroke(), onChordsSelected: vi.fn() })
+    expect(screen.queryByTestId('stroke-chords')).toBeNull()
+  })
+
+  it('is unlit on a stroke that stays on one chord, and says what chords would do', () => {
+    for (const none of [{}, { selectedChords: null }]) {
+      toolbar({ selected: stroke(), onChordsSelected: vi.fn(), ...none })
+      const cell = screen.getByTestId('stroke-chords')
+      expect(cell.className).not.toContain('al-cell--on')
+      expect(cell.title).toBe('Set the chords the selected stroke plays')
+      expect(infoOf('stroke-chords')).toEqual({
+        title: 'Chords',
+        text: `The selected stroke stays on one chord. It can take several in turn, a new one every few passes of the loop, or be held on another chord of the key.\n${OPENS}`,
+      })
+      expect(undescribedControls(document.body)).toEqual([])
+      cleanup()
+    }
+  })
+
+  it('is lit on a stroke that takes chords in turn, and says which and how long each lasts', () => {
+    const chords = line([0, 3, 2, -1], 4)
+    // Four chords by name, as the page says them.
+    expect(chords).toMatch(/^\S+, \S+, \S+, \S+, changing every 4 passes$/)
+    toolbar({ selected: stroke(), onChordsSelected: vi.fn(), selectedChords: chords })
+    const cell = screen.getByTestId('stroke-chords')
+    expect(cell.className).toContain('al-cell--on')
+    expect(cell.textContent).toBe('Chords')
+    expect(cell.title).toBe(`The selected stroke's chords: ${chords}`)
+    expect(infoOf('stroke-chords')).toEqual({ title: 'Chords', text: `The selected stroke's chords: ${chords}.\n${OPENS}` })
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+
+  it('is lit on a stroke held on another chord, and says which in a sentence that reads', () => {
+    const chords = line([3], 1)
+    expect(chords).toMatch(/^held on \S+$/)
+    toolbar({ selected: stroke(), onChordsSelected: vi.fn(), selectedChords: chords })
+    expect(screen.getByTestId('stroke-chords').className).toContain('al-cell--on')
+    expect(screen.getByTestId('stroke-chords').title).toBe(`The selected stroke's chords: ${chords}`)
+    expect(infoOf('stroke-chords')?.text).toBe(`The selected stroke's chords: ${chords}.\n${OPENS}`)
+    // "Plays held on" is no sentence.
+    expect(infoOf('stroke-chords')?.text).not.toContain('plays held on')
+  })
+
+  it('says no more than the info view holds of a stroke with as many chords as it may have', () => {
+    const chords = line([0, 3, 2, -1, 0, 3, 2, -1], 64)
+    toolbar({ selected: stroke(), onChordsSelected: vi.fn(), selectedChords: chords })
+    expect(infoOf('stroke-chords')?.text).toContain(chords)
+    expect((infoOf('stroke-chords')?.text ?? '').length).toBeLessThanOrEqual(400)
     expect(undescribedControls(document.body)).toEqual([])
   })
 })

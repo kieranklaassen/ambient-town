@@ -27,6 +27,7 @@ import RecordPanel, { type RecordTools } from './record-panel'
 import ReverbControls, { MasterControls, type ReverbSettings } from './reverb-controls'
 import { BarFoldCell } from './shell-cells'
 import { Flow, FlowLegend, Hint, InBlock, OutBlock, useStripLevel } from './signal-flow'
+import { UprightPlates, standsUpright } from './upright-plates'
 import type { PushHandle } from './use-push'
 import { useRenderCount } from './use-render-count'
 import { SwitchedOffLine } from './station-offer'
@@ -214,6 +215,8 @@ const LEGEND_ROWS = 2
 const SWITCH_ROWS = 1
 /** A strip on its side: pan, mute and solo, its tools, the level and the meter (the Master: two readings). */
 const SIDE_ROWS = 5
+/** Whose chain a sound's is, said under its strip: three lines of a name that wraps. */
+const SOUND_NOTE_ROWS = 3
 
 /** A sound in the chain's channel picker: the sound's id behind this. */
 const SOUND_KEY = 'sound:'
@@ -260,26 +263,6 @@ function SoundChain({
   }, [track, sound.sampleId])
   return (
     <>
-      <DeviceFrame
-        title={sound.name}
-        info="The painted sound whose chain this is: that of the selected stroke, else of the brush. Every stroke of it on the field runs through the effects to the right, after the stroke's own level."
-        className="w-[120px] shrink-0"
-        data-testid="device-sound"
-      >
-        <div className="flex items-start gap-1.5 p-1.5 text-[10px] leading-4 text-al-dim">
-          <span
-            aria-hidden="true"
-            className="mt-1 size-2 shrink-0 rounded-full border border-al-hairline"
-            style={
-              sound.colour
-                ? { background: `var(--lm-brush-${sound.colour})`, borderColor: 'transparent' }
-                : undefined
-            }
-          />
-          Effects on every stroke of this sound.
-        </div>
-      </DeviceFrame>
-      <Flow kind="audio" />
       {track && (
         <>
           <EffectChain
@@ -626,6 +609,19 @@ export default function DeviceStrip({
                   {shown !== PLUGINS_TAB.id && (
                     <MixView {...mixView} side={{ channel: shown, sampleId: sound?.sampleId ?? null }} />
                   )}
+                  {shown === 'sound' && sound && legendRows >= LEGEND_ROWS + SOUND_NOTE_ROWS && (
+                    // The chain starts at the strip's own edge: what it is the chain of is said here, in room nothing else had.
+                    <p
+                      className="al-side-note"
+                      data-testid="device-sound"
+                      {...infoProps(
+                        sound.name,
+                        'The painted sound whose chain this is: that of the selected stroke, else of the brush. Every stroke of it on the field runs through the effects to the right, after the stroke\'s own level.',
+                      )}
+                    >
+                      Effects on every stroke of <b>{sound.name}</b>.
+                    </p>
+                  )}
                   {legendRows >= 1 && <FlowLegend inline={legendRows < LEGEND_ROWS} />}
                 </div>
               )}
@@ -645,6 +641,8 @@ export default function DeviceStrip({
           className={`al-chain min-w-0 flex-1 overflow-x-auto ${view === 'chain' ? 'flex' : 'hidden'}`}
           style={{ '--lm-rack-rows': knobRows(bodyRows) } as CSSProperties}
           data-testid="device-chain"
+          // The effects stand upright where the bar has the rows for them.
+          data-upright={standsUpright(bodyRows) || undefined}
           data-channel={shown}
           // Tab can put the focus on a control the bar's edge cuts, and a browser does not scroll sideways
           // for one that is partly in view: the next key would turn a knob nobody sees.
@@ -658,6 +656,7 @@ export default function DeviceStrip({
               : `The ${shownLabel} channel as a signal chain: it starts on the left, passes each block in turn and ends in Out. The arrows between the blocks say whether notes or audio travel there.`,
           )}
         >
+          <UprightPlates value={standsUpright(bodyRows)}>
           {/* On a remote: where instruments and effects are chosen. Nothing on a station that plays. */}
           <SwitchedOffLine what="chain" className="w-60 shrink-0" />
           {/*
@@ -683,7 +682,7 @@ export default function DeviceStrip({
                 onNoteOff={onNoteOff}
                 compact
                 computerKeys={play.computerKeys}
-                lock={play.scaleOn ? play.scale : null}
+                lock={play.scaleOn && !play.unlocked ? play.scale : null}
                 latched={play.latched}
                 shown={play.shown}
               />
@@ -843,6 +842,7 @@ export default function DeviceStrip({
             </>
           )}
           {open === 'plugins' && plugins && <PluginsPanel {...plugins} />}
+          </UprightPlates>
         </div>
       </div>
     </section>

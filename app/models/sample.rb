@@ -8,12 +8,18 @@ class Sample < ApplicationRecord
   MAX_FILE_SIZE = 50.megabytes
 
   belongs_to :user
-  has_one_attached :audio_file
+  # Kept in the object store where one is set up, and on the server's disk otherwise (ObjectStore).
+  has_one_attached :audio_file, service: ObjectStore.for_attachment
 
   before_validation :derive_name_from_filename
 
   validates :name, presence: true
   validate :audio_file_must_be_attached_audio
+
+  # What a page lists of it. The controller adds where its audio is asked for.
+  def summary
+    { id: id, name: name, bytes: audio_file.byte_size, type: audio_file.content_type }
+  end
 
   private
     def derive_name_from_filename

@@ -52,7 +52,7 @@ import type { KeptChain } from './channel-merge'
 import { CarriedPanel, MergeAskPanel, type CarriedSound, type MergeAskSide } from './channel-panels'
 import type { DeviceChannel } from './device-strip'
 import { ChevronDown } from './picker'
-import { SILENT_READING, useHeldReading } from './signal-flow'
+import { READING_FLOOR_DB, SILENT_READING, readingText, useHeldReading } from './signal-flow'
 import StripToolCells, { ToolReductionMeter, ToolReductionReadout } from './strip-tool-cells'
 import { useSwitchedOff } from './use-station-notes'
 
@@ -150,13 +150,8 @@ export function levelText(level: number): string {
   return minus(db <= FADER_MIN_DB ? '-∞ dB' : formatControlValue(db, 'dB'))
 }
 
-/** Under this a reading is silence: a reverb's tail dies away through −100 and −200 dB long after it can be heard. */
-export const READING_FLOOR_DB = -90
-
-/** A meter's reading in dB to one decimal; "−∞" when there is nothing, or nothing that can be heard. */
-export function readingText(db: number): string {
-  return db > READING_FLOOR_DB ? minus(db.toFixed(1)) : '−∞'
-}
+// Where the numbers of a meter are written: Out, at the end of a chain, writes them the same way.
+export { READING_FLOOR_DB, readingText }
 
 /** A Chain row shows this many plate colours; the count beside them says the rest. */
 const MOST_PLATES = 6
@@ -301,7 +296,7 @@ interface StripProps {
   maxLevel?: number
   meter: MeterSource | null
   bars?: readonly ('peak' | 'rms')[]
-  /** The colour the head of the strip wears: the colour of the sound it carries. */
+  /** The colour the head of the strip wears, and its meter: the colour of the sound it carries, or the channel's own (`--al-ch-*`). */
   hue?: string
   effects: number
   /** The plate colour of each effect that has a look of its own, in chain order; null for one that has none. */
@@ -474,6 +469,7 @@ function Strip({
     return (
       <section
         className={`al-strip al-strip--side ${quiet ? 'al-strip--quiet' : ''} ${off ? 'al-strip--off' : ''}`}
+        style={hue ? ({ '--al-strip-hue': hue } as CSSProperties) : undefined}
         aria-label={`${name} strip`}
         data-testid={testId}
         data-side=""
@@ -983,6 +979,7 @@ export default function MixView({
       id="keys"
       name="Keys"
       icon={<KeysIcon />}
+      hue="var(--al-ch-keys)"
       note={instrument}
       disabled={!s}
       quiet={s ? s.mute || s.implicitlyMuted : false}
@@ -1025,6 +1022,7 @@ export default function MixView({
       id="mic"
       name="Mic"
       icon={<MicIcon />}
+      hue="var(--al-ch-mic)"
       note={mic.on ? 'On' : 'Off'}
       off={!mic.on}
       disabled={!s}
@@ -1077,6 +1075,7 @@ export default function MixView({
       id="master"
       name="Master"
       icon={<SpeakerIcon />}
+      hue="var(--al-ch-master)"
       note="To speakers"
       wide
       disabled={!live}
@@ -1153,6 +1152,8 @@ export default function MixView({
       <div
         ref={stripsHost}
         className={`al-mix__strips ${carry.carried ? 'al-mix__strips--carrying' : ''}`}
+        // How many strips it holds, the keys and the mic among them: the room it asks for is theirs at their widest.
+        style={{ '--al-mix-strips': channels.length + 2 } as CSSProperties}
         data-testid="mixer-strips"
       >
         {channels.map((channel) => (

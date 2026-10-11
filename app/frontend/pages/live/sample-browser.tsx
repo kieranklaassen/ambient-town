@@ -1,11 +1,13 @@
-import { router, useForm } from '@inertiajs/react'
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type FormEvent, type ReactNode } from 'react'
 import { FooterNote, FooterTitle, GroupHeader, KindCells, ListFooter, LOADED_ROW, Matched, MoreRow, PlayCell, ProgressLine, ScopeChips, SearchRow, StarCell, countOf, scopeInUse, scopeRows, useDoublePress, useFolds, useListKeys, type ListScope, type PreviewModeProps, type ScopeChip } from './browser-list'
+import { LIBRARY_UNAVAILABLE, type AccountLibrary } from './account-library'
 import { holdDrawerFoot } from './drawer-foot'
 import { filesToLocalSamples, localFolderMode, pickLocalFolderSamples, revokeLocalSampleUrls, type KnownLocalSound } from './local-folder'
 import { NO_FAULTS, type SampleFaults } from './sample-faults'
 import { sampleKey } from './pick-prefs'
 import { queryWords, searchRows } from './pick-search'
+import PreviewVolumeFader, { type PreviewVolumeProps } from './preview-volume-fader'
+import { DEFAULT_PREVIEW_VOLUME_DB } from './preview-volume'
 import { hideDragImage, setSampleDragData } from './sample-drag'
 import { ALL_SOUND_PACKS, SoundPackBar, inSoundPack, keepSoundPack, storedSoundPack, type SoundPackChoice } from './sound-pack-bar'
 import { ROWS_AT_A_TIME } from './patch-browser'
@@ -19,7 +21,7 @@ import type { SoundKind } from '@kieranklaassen/live-mix'
 import type { FactoryPack } from '@kieranklaassen/live-mix/dsp'
 import { SOUND_KIND_LABELS, SoundIcon, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
-import { SOUND_PACKS, loadSoundPacks } from '@/audio/factory-sounds'
+import { SOUND_PACKS, loadSoundPacks, shownBpm } from '@/audio/factory-sounds'
 import { GENERATED_KINDS, GENERATED_KIND_LABELS, type GeneratedKind } from '@/audio/generated-sounds'
 
 import type { SampleItem } from './sample-library'
@@ -90,7 +92,7 @@ const MODE_INFO: Record<BrowserMode, { tab: string; pane: string }> = {
 const TAB_INFO: Record<BrowserTab, string> = {
   factory: 'Lists the sounds that ship with the app, under their kind: the factory bank and, where there are packs, a hundred more to each pack. Each is rendered in the page the first time it is used.',
   made: 'Lists the sounds made in the app, kept in this browser: the ones the agent made, from New sound or its own pane, and the ones generated with the row of kinds. They are painted with, played and deleted like any other.',
-  library: 'Lists the samples uploaded to your library on the server. The row under the tabs uploads an audio file.',
+  library: 'Lists the samples of your library, kept in your account: the same list on the website and in the desktop app, read again when the window comes back to the front. The row under the tabs uploads an audio file.',
   local: 'Lists audio files from a folder on this computer, read where they are and not uploaded: WAV, AIFF, MP3, M4A, FLAC, Ogg, Opus and CAF. Open the folder again on a later visit to get them back.',
   takes: 'Lists what you recorded from the live input, newest last, kept in this browser. A take is painted with like any sample and can be saved as a WAV file.',
 }
@@ -172,7 +174,7 @@ export interface GenerateControls {
   onAnother: (sample: SampleItem) => void
 }
 
-interface SampleBrowserProps extends PreviewModeProps {
+interface SampleBrowserProps extends PreviewModeProps, PreviewVolumeProps {
   /**
    * Set while this station is a remote: the lists are what the main station can play and the piece's
    * own sounds, so nothing is made, uploaded or opened from here, and an empty tab says the piece has
@@ -181,6 +183,8 @@ interface SampleBrowserProps extends PreviewModeProps {
    */
   remote?: { main: string | null; library: boolean } | null
   samples: SampleItem[]
+  /** The account's library, for the Library tab's Upload row and the × on its rows. Left out, there is no account here: Upload says so and no row has a ×. */
+  library?: Pick<AccountLibrary, 'state' | 'busy' | 'error' | 'add' | 'remove'>
   /** The sounds that ship with the app; none hides the Factory tab. */
   factorySamples?: readonly FactorySampleItem[]
   /** The packs that have factory sounds, for the Factory tab's Pack bar: with none there is no bar. Left out, the ones the library has. */
@@ -312,7 +316,7 @@ export function initialBrowserView(samples: readonly SampleItem[], factorySample
   return { mode: 'samples', tab: samples.length === 0 && factorySamples.length > 0 ? 'factory' : 'library' }
 }
 
-export default function SampleBrowser({ remote = null, samples, factorySamples = NO_FACTORY_SAMPLES, soundPacks = SOUND_PACKS, onFetchSoundPacks = loadSoundPacks, madeSamples, generate, make, makeReady = false, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, onClean, onPull, takesPersistent = true, presets, chains, effects, localSamples, localFolderName, watchedFolder, enabled, playingSampleId, readingSampleId = null, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, onOpenChain, onLayAcross, layNote = null, onGrab, onDragChange, brushColours, inPiece, sampleInfo, sampleFaults = NO_FAULTS, previewMode = false, onPreviewModeChange, className = '', style, children }: SampleBrowserProps) {
+export default function SampleBrowser({ remote = null, samples, library, factorySamples = NO_FACTORY_SAMPLES, soundPacks = SOUND_PACKS, onFetchSoundPacks = loadSoundPacks, madeSamples, generate, make, makeReady = false, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, onClean, onPull, takesPersistent = true, presets, chains, effects, localSamples, localFolderName, watchedFolder, enabled, playingSampleId, readingSampleId = null, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, onOpenChain, onLayAcross, layNote = null, onGrab, onDragChange, brushColours, inPiece, sampleInfo, sampleFaults = NO_FAULTS, previewMode = false, onPreviewModeChange, previewVolume = DEFAULT_PREVIEW_VOLUME_DB, onPreviewVolumeChange, className = '', style, children }: SampleBrowserProps) {
   const list = useRef<HTMLDivElement>(null)
   const madeWays = { make: make !== undefined && makeReady, generate: generate !== undefined }
   const fileInput = useRef<HTMLInputElement>(null)
@@ -332,7 +336,10 @@ export default function SampleBrowser({ remote = null, samples, factorySamples =
   const [localError, setLocalError] = useState<string | null>(null)
   const [loadingLocal, setLoadingLocal] = useState(false)
   const folderMode = localFolderMode()
-  const { data, setData, post, processing, errors, reset } = useForm<{ name: string; audio_file: File | null }>({ name: '', audio_file: null })
+  // The Library tab's Upload row: the name, the file chosen, and why the last upload from this row was refused.
+  const [data, setUpload] = useState<{ name: string; audio_file: File | null }>({ name: '', audio_file: null })
+  const [uploadError, setUploadError] = useState<string | null>(null)
+  const processing = library?.busy ?? false
   // The Factory tab's Pack bar: every factory sound, the bank's own, or one pack's.
   const [soundPack, setSoundPack] = useState<SoundPackChoice>(() => storedSoundPack(soundPacks))
   const chooseSoundPack = (choice: SoundPackChoice) => { setSoundPack(choice); keepSoundPack(choice) }
@@ -407,15 +414,6 @@ export default function SampleBrowser({ remote = null, samples, factorySamples =
   useEffect(() => {
     if (list.current) list.current.scrollTop = 0
   }, [soundPack, tab, filter, scope, narrowed])
-  // The row whose play cell was pressed last, while the brush stays what it was: Return is for the sound being heard. Any pick of a brush lets it go.
-  const [heardId, setHeardId] = useState<number | null>(null)
-  // Let go as the list is drawn, not in an effect after it: a state set after every pick is one more drawing
-  // waiting behind each key, and with Down held React takes fifty of those in a row for a loop and throws.
-  const [heardUnder, setHeardUnder] = useState({ brushSampleId, tab })
-  if (heardUnder.brushSampleId !== brushSampleId || heardUnder.tab !== tab) {
-    setHeardUnder({ brushSampleId, tab })
-    setHeardId(null)
-  }
   const listKeys = useListKeys({
     container: list,
     rows: walkable,
@@ -435,9 +433,9 @@ export default function SampleBrowser({ remote = null, samples, factorySamples =
       if (brushSampleId !== sample.id) onPickBrush(sample)
       onPlay(sample)
     },
-    // The row of the play cell the focus is on, else the sound last heard from its play cell, else the brush. One that could not be read has nothing to lay.
-    onEnter: onLayAcross && ((picked, own) => {
-      const sample = (own ? undefined : activeList.find((entry) => entry.id === heardId)) ?? picked
+    // The row of the play cell the focus is on, else the brush: a play cell picks its row, so the brush is also the sound last heard.
+    // One that could not be read has nothing to lay.
+    onEnter: onLayAcross && ((sample) => {
       if (!sample || sampleFaults.has(sample.id)) return
       prefs.noteRecent(sampleKey(sample.id, sample.name))
       onLayAcross(sample)
@@ -454,7 +452,16 @@ export default function SampleBrowser({ remote = null, samples, factorySamples =
 
   function upload(e: FormEvent) {
     e.preventDefault()
-    post('/samples', { forceFormData: true, onSuccess: () => { reset(); if (fileInput.current) fileInput.current.value = '' } })
+    const { name, audio_file: file } = data
+    if (!file) return
+    // No library, or one with no server behind it, which is what a page with no server is handed.
+    if (!library || library.state === 'no-server') return setUploadError(LIBRARY_UNAVAILABLE['no-server'])
+    setUploadError(null)
+    // The library says why it refused a file (`library.error`); a file it took leaves the row empty for the next.
+    void library.add(name.trim(), file).then(
+      () => { setUpload({ name: '', audio_file: null }); if (fileInput.current) fileInput.current.value = '' },
+      () => {},
+    )
   }
   function onDragStart(event: DragEvent<HTMLLIElement>, sample: SampleItem) {
     setSampleDragData(event.dataTransfer, { sampleId: sample.id, name: sample.name, url: sample.url })
@@ -510,7 +517,8 @@ export default function SampleBrowser({ remote = null, samples, factorySamples =
       take,
       // What the sound was made as comes first, as its group has it: what is heard in it once it is read may be another kind.
       kind: described?.kind ?? info?.analysis?.kind,
-      bpm: info?.analysis?.tempo?.bpm,
+      // The tempo found in it; a sound that keeps time has the piece's, and the row says none.
+      bpm: shownBpm(sample.id, info?.analysis?.tempo),
       durationSec: info?.durationSec ?? described?.durationSec ?? take?.durationSec,
     }
   }
@@ -540,7 +548,7 @@ export default function SampleBrowser({ remote = null, samples, factorySamples =
         onPointerDown={(event) => { if (event.button === 0 && !(event.target as HTMLElement).closest('button')) act.current.onGrab?.(sample) }}
         onDragStart={(event) => act.current.onDragStart(event, sample)}
         onDragEnd={() => act.current.onDragChange?.(null)}
-        onClick={(event) => { act.current.began(sample, event.detail); setHeardId(null); act.current.prefs.noteRecent(sampleKey(sample.id, sample.name)); act.current.onPickBrush(sample); if (previewMode && enabled) act.current.onPlay(sample) }}
+        onClick={(event) => { act.current.began(sample, event.detail); act.current.prefs.noteRecent(sampleKey(sample.id, sample.name)); act.current.onPickBrush(sample); if (previewMode && enabled) act.current.onPlay(sample) }}
         // On the row itself, not on one of its buttons: the click before it made the sound the brush.
         onDoubleClick={(event) => { if (!(event.target as HTMLElement).closest('button')) act.current.onOpenChain?.(sample) }}
         aria-current={isBrush ? 'true' : undefined}
@@ -554,12 +562,12 @@ export default function SampleBrowser({ remote = null, samples, factorySamples =
           ? infoProps('Cannot be read', infoText(fault, 'It stays listed so you can see why it is silent. Its play cell tries to read it again.'))
           : infoProps(ROW_TITLES[tab], infoText(`${click} Drag it onto the field to lay one stroke there: it shows as that stroke while you carry it. Let go just beside the field, it lands at the nearest place: left of the start is the start.${onLayAcross ? ' Return lays it across the whole piece, on the first rows free the whole way; with none free it lays nothing.' : ''}${onOpenChain ? ' A double-click opens its effects in the bottom bar.' : ''}`, marks && `On the row: ${marks}.`)))}
       >
-        <PlayCell playing={playing} rendering={reading} disabled={!enabled} onClick={() => { if (playing || reading) act.current.onStop(); else { setHeardId(sample.id); act.current.onPlay(sample) } }} label={playing || reading ? 'Stop' : 'Play'} testId="sample-play" info={!enabled ? 'Cannot play while sound is off or another sound is loading. Sound turns on with your first click on the page.' : fault && !reading ? 'Tries to read this sound again. It has no audio now, and the row says why.' : reading ? 'The sound is being read and plays as soon as it is there. A press calls it off.' : playing ? 'Stops this sound. The field plays on as it was.' : `Plays this sound once without making it the brush. Anything else being auditioned stops.${onLayAcross ? ' Return then lays the sound you heard across the piece, and makes it the brush.' : ''}`} />
+        <PlayCell playing={playing} rendering={reading} disabled={!enabled} onClick={() => { if (playing || reading) act.current.onStop(); else { /* What is heard is what is picked: the arrows go on from this row. */ if (!isBrush) act.current.onPickBrush(sample); act.current.onPlay(sample) } }} label={playing || reading ? 'Stop' : 'Play'} testId="sample-play" info={!enabled ? 'Cannot play while sound is off or another sound is loading. Sound turns on with your first click on the page.' : fault && !reading ? 'Tries to read this sound again. It has no audio now, and the row says why.' : reading ? 'The sound is being read and plays as soon as it is there. A press calls it off.' : playing ? 'Stops this sound. The field plays on as it was.' : `Plays this sound once${isBrush ? '' : ' and picks its row, so it is the brush and the arrow keys go on from it'}. Anything else being auditioned stops.${onLayAcross ? ' Return then lays the sound you heard across the piece.' : ''}`} />
         <span className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5">
           {kind && <SoundIcon kind={kind} label={SOUND_KIND_LABELS[kind]} className="shrink-0 text-al-muted" />}
           <span className={`min-w-0 flex-1 truncate ${fault ? 'text-al-dim' : ''}`}><Matched text={sample.name} query={filter} /></span>
           {fault && <span className="shrink-0 font-mono text-[9px] text-al-danger" data-testid="sample-unreadable">unreadable</span>}
-          {bpm != null && <span className="al-list__aside al-list__aside--yields shrink-0 font-mono text-[9px] text-al-muted">{Math.round(bpm)}</span>}
+          {bpm != null && <span className="al-list__aside al-list__aside--yields shrink-0 font-mono text-[9px] text-al-muted">{bpm}</span>}
           {durationSec != null && <span className={`al-list__aside shrink-0 font-mono text-[9px] ${isBrush ? 'text-al-muted' : 'text-al-dim'}`}>{formatLength(durationSec)}</span>}
           {/* The brush dot: its place is kept, and filled once the sound has a colour on the field. */}
           <span
@@ -583,8 +591,8 @@ export default function SampleBrowser({ remote = null, samples, factorySamples =
           {tab === 'made' && onDeleteMade && (
             <button type="button" disabled={madeInUse?.has(sample.id)} title={madeInUse?.has(sample.id) ? 'In use: remove its strokes, and any sound made from it, first' : 'Delete this sound'} onClick={(event) => { event.stopPropagation(); twoPresses.press(`made:${sample.id}`, () => onDeleteMade(sample)) }} aria-label={twoPresses.armed === `made:${sample.id}` ? `Delete ${sample.name}: press again` : `Delete ${sample.name}`} className={`al-cell w-5 border-l border-r-0 al-on-hover hover:text-al-danger ${twoPresses.armed === `made:${sample.id}` ? 'al-cell--armed' : ''}`} data-testid="made-delete" {...infoProps('Delete sound', madeInUse?.has(sample.id) ? 'Held while this sound is in use. Remove its strokes from the field, and delete any sound made from it, and it can go.' : infoText('Deletes this made sound and its recipe for good. Undo does not bring it back.', TWO_PRESSES_INFO))}>×</button>
           )}
-          {tab === 'library' && (
-            <button type="button" onClick={(event) => { event.stopPropagation(); twoPresses.press(`library:${sample.id}`, () => router.delete(`/samples/${sample.id}`)) }} aria-label={twoPresses.armed === `library:${sample.id}` ? `Delete ${sample.name}: press again` : `Delete ${sample.name}`} className={`al-cell w-5 border-l border-r-0 al-on-hover hover:text-al-danger ${twoPresses.armed === `library:${sample.id}` ? 'al-cell--armed' : ''}`} data-testid="library-delete" {...infoProps('Delete sample', infoText('Deletes this sample from your library on the server for good. Strokes painted with it stay on the field and fall silent.', TWO_PRESSES_INFO))}>×</button>
+          {tab === 'library' && library?.state === 'ready' && (
+            <button type="button" disabled={library.busy} onClick={(event) => { event.stopPropagation(); twoPresses.press(`library:${sample.id}`, () => void library.remove(sample.id).catch(() => {})) }} aria-label={twoPresses.armed === `library:${sample.id}` ? `Delete ${sample.name}: press again` : `Delete ${sample.name}`} className={`al-cell w-5 border-l border-r-0 al-on-hover hover:text-al-danger ${twoPresses.armed === `library:${sample.id}` ? 'al-cell--armed' : ''}`} data-testid="library-delete" {...infoProps('Delete sample', infoText('Deletes this sample from your library for good, on the website and in the desktop app alike. Strokes painted with it stay on the field and fall silent.', TWO_PRESSES_INFO))}>×</button>
           )}
           {take && onSaveTake && (
             <button type="button" onClick={(event) => { event.stopPropagation(); onSaveTake(sample) }} aria-label={`Save ${sample.name} as a WAV file`} title="Save this take as a WAV file" className="al-cell w-5 border-l border-r-0 al-on-hover" data-testid="take-save" {...infoProps('Save take', 'Saves this take as a WAV file in your downloads, as it was recorded. Takes live in this browser only, so a file is how one leaves it.')}>↓</button>
@@ -670,17 +678,19 @@ export default function SampleBrowser({ remote = null, samples, factorySamples =
         takesPersistent ? null : (
           <p className="shrink-0 px-1.5 text-[10px] leading-5 text-al-danger shadow-[inset_0_-1px_0_var(--color-al-border)]" data-testid="takes-not-kept" {...infoProps('Takes not kept', 'The browser has refused the page its storage, or it is full, so takes are gone once the page closes. Save the ones you want as WAV files with the arrow on their rows.')}>This browser is not keeping takes: they last until the page closes.</p>
         )
+      ) : tab === 'library' && library?.state === 'signed-out' ? (
+        <p className="shrink-0 border-b border-al-border px-1.5 text-[10px] leading-5 text-al-muted" data-testid="library-signed-out" {...infoProps('Library', 'Your library is kept in your account, so it is the same list on the website and in the desktop app. Nobody is signed in here: sign in, and its sounds are listed and a file can be added.')}>{LIBRARY_UNAVAILABLE['signed-out']}</p>
       ) : tab === 'library' ? (
-        <form onSubmit={upload} className="shrink-0 border-b border-al-border" data-testid="sample-upload-form" {...infoProps('Upload', 'Adds an audio file from this computer to your library: name it, choose the file, then press Upload. A red line under the row says why an upload was refused.')}>
+        <form onSubmit={upload} className="shrink-0 border-b border-al-border" data-testid="sample-upload-form" {...infoProps('Upload', 'Adds an audio file from this computer to your library, which is kept in your account: name it, choose the file, then press Upload. It is then in the desktop app and on the website alike. A red line under the row says why an upload or a delete was refused.')}>
           <div className="al-bar flex h-5">
-            <input type="text" placeholder="Name" value={data.name} onChange={(e) => setData('name', e.target.value)} className="al-field min-w-0 flex-1 border-r border-al-border" aria-label="Sample name" {...infoProps('Sample name', 'What the uploaded sample is called in your library. Left empty, it takes the name of the file.')} />
+            <input type="text" placeholder="Name" value={data.name} onChange={(e) => setUpload((upload) => ({ ...upload, name: e.target.value }))} className="al-field min-w-0 flex-1 border-r border-al-border" aria-label="Sample name" {...infoProps('Sample name', 'What the uploaded sample is called in your library. Left empty, it takes the name of the file.')} />
             <label className="al-cell w-10 cursor-pointer" title={data.audio_file?.name ?? 'Choose an audio file'} {...infoProps('File', data.audio_file ? `Chosen for upload: ${data.audio_file.name}. A click chooses another file.` : 'Chooses the audio file to upload: WAV, MP3, M4A, FLAC, OGG or AIFF, up to 50 MB.')}>
               <span className="truncate">{data.audio_file ? data.audio_file.name : 'File'}</span>
-              <input ref={fileInput} type="file" accept="audio/*" onChange={(e) => setData('audio_file', e.target.files?.[0] ?? null)} className="sr-only" />
+              <input ref={fileInput} type="file" accept="audio/*" onChange={(e) => { const file = e.target.files?.[0] ?? null; setUpload((upload) => ({ ...upload, audio_file: file })) }} className="sr-only" />
             </label>
             <button type="submit" disabled={processing || !data.audio_file} className={`al-cell w-[60px] border-r-0 ${data.audio_file ? 'al-cell--on' : ''}`} {...infoProps('Upload', processing ? 'Sending the file to your library now.' : data.audio_file ? 'Sends the chosen file to your library on the server. It is then listed below, ready to paint with.' : 'Waits for a file: choose one with File, and Upload sends it to your library on the server.')}>Upload</button>
           </div>
-          {errors.audio_file && <p className="px-1.5 text-[10px] leading-5 text-al-danger">{errors.audio_file}</p>}
+          {(uploadError ?? library?.error) && <p className="px-1.5 text-[10px] leading-5 text-al-danger" role="alert" data-testid="library-error">{uploadError ?? library?.error}</p>}
         </form>
       ) : (
         <div className="shrink-0 border-b border-al-border" data-testid="local-folder-controls" {...infoProps('Local folder', 'Lists audio files straight from this computer, without uploading them. A red line under the row says what went wrong when a folder could not be read; a file that cannot be decoded says so on its own row.')}>
@@ -739,6 +749,14 @@ export default function SampleBrowser({ remote = null, samples, factorySamples =
         )
       })()}
       </>)}
+      {onPreviewVolumeChange && (
+        <PreviewVolumeFader
+          db={previewVolume}
+          onChange={onPreviewVolumeChange}
+          // A remote has no sound of its own: a row played from it is heard on the main station, as loud as previews are there.
+          held={remote ? `Held on a remote: a row played from here is heard on ${remote.main?.trim() || 'the main station'}, at the preview volume set there.` : null}
+        />
+      )}
       {children}
     </aside>
   )

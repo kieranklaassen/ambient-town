@@ -776,6 +776,127 @@ describe('effect edits on the live input', () => {
   })
 })
 
+describe.each([MASTER, SOUND, INSTRUMENT, INPUT])('an LFO on a knob of an effect on $title', ({ at }) => {
+  const live = (engine: LiveEngine) => {
+    const target = engine.effectHost(at.channel, at.soundId ?? null)!
+    return target.host.inserts.slice(target.pinned)
+  }
+
+  it('set_knob_lfo puts a slow sine on the knob, and get_channel names it without moving the knob', async () => {
+    const { host, engine, instances } = await audioHost()
+    await fill(host, at, 'tape-echo', 'stereo-widener')
+    const on = await ok(host, 'set_knob_lfo', { ...at, index: 0, param: 'feedback' })
+    expect(on.changed).toBe(true)
+    expect(on.effects[0].lfos).toEqual({ feedback: { shape: 'sine', rateHz: 0.25, depth: 0.15 } })
+    expect(on.effects[0].params).toEqual(TAPE_ECHO_DEFAULTS)
+    expect(on.effects[1].lfos).toBeUndefined()
+    expect((await ok(host, 'get_channel', at)).effects).toEqual(on.effects)
+    // It is the arrangement's: a modulator and a route, which a piece has always carried.
+    const saved = parseScore(host.arrangement.serialize())
+    expect(saved.modulators).toEqual([{ id: 'knob-lfo-1', kind: 'lfo', rateHz: 0.25, shape: 'sine', depth: 1, phase: 0 }])
+    expect(saved.routes).toMatchObject([{ source: 'knob-lfo-1', target: { kind: 'device', param: 'feedback' }, depth: 0.15, polarity: 'bipolar' }])
+    // And the effect itself was handed it, to work out on the audio thread.
+    await engine.whenRendered()
+    const echo = instances['tape-echo'].find((entry) => entry.device === live(engine)[0])!
+    expect(echo.modulations.feedback.routes).toMatchObject([{ depth: 0.15, polarity: 'bipolar', source: { kind: 'lfo', shape: 'sine', rateHz: 0.25 } }])
+    expect(echo.device.getParam('feedback')).toBe(TAPE_ECHO_DEFAULTS.feedback)
+  })
+
+  it('set_knob_lfo changes the one a knob has, leaving what it is not given', async () => {
+    const { host, engine, instances } = await audioHost()
+    await fill(host, at, 'tape-echo')
+    await ok(host, 'set_knob_lfo', { ...at, index: 0, param: 'mix', shape: 'triangle', rateHz: 2, depth: 0.5 })
+    const slower = await ok(host, 'set_knob_lfo', { ...at, index: 0, param: 'mix', rateHz: 0.1 })
+    expect(slower.effects[0].lfos).toEqual({ mix: { shape: 'triangle', rateHz: 0.1, depth: 0.5 } })
+    const stepped = await ok(host, 'set_knob_lfo', { ...at, index: 0, param: 'mix', shape: 'steps' })
+    expect(stepped.effects[0].lfos).toEqual({ mix: { shape: 'steps', rateHz: 0.1, depth: 0.5 } })
+    const same = await ok(host, 'set_knob_lfo', { ...at, index: 0, param: 'mix', shape: 'steps' })
+    expect(same.changed).toBe(false)
+    // A second knob gets one of its own.
+    const two = await ok(host, 'set_knob_lfo', { ...at, index: 0, param: 'time', shape: 'rampDown', depth: 0.2 })
+    expect(two.effects[0].lfos).toEqual({
+      mix: { shape: 'steps', rateHz: 0.1, depth: 0.5 },
+      time: { shape: 'rampDown', rateHz: 0.25, depth: 0.2 },
+    })
+    await engine.whenRendered()
+    const echo = instances['tape-echo'].find((entry) => entry.device === live(engine)[0])!
+    expect(Object.keys(echo.modulations).sort()).toEqual(['mix', 'time'])
+    expect(echo.modulations.mix.routes[0].source).toMatchObject({ kind: 'random', rateHz: 0.1, smooth: false })
+    expect(echo.modulations.time.routes[0]).toMatchObject({ depth: -0.2, source: { kind: 'lfo', shape: 'saw' } })
+  })
+
+  it('remove_knob_lfo takes it off and leaves the knob, and each is one undo step', async () => {
+    const { host, engine, instances } = await audioHost()
+    await fill(host, at, 'tape-echo')
+    await ok(host, 'update_effect', { ...at, index: 0, params: { mix: 0.6 } })
+    await ok(host, 'set_knob_lfo', { ...at, index: 0, param: 'mix', depth: 0.3 })
+    const off = await ok(host, 'remove_knob_lfo', { ...at, index: 0, param: 'mix' })
+    expect(off.effects[0].lfos).toBeUndefined()
+    expect(off.effects[0].params.mix).toBe(0.6)
+    const saved = parseScore(host.arrangement.serialize())
+    expect(saved.modulators).toEqual([])
+    expect(saved.routes).toEqual([])
+    await engine.whenRendered()
+    const echo = () => instances['tape-echo'].find((entry) => entry.device === live(engine)[0])!
+    expect(echo().modulations).toEqual({})
+
+    await ok(host, 'undo')
+    expect((await ok(host, 'get_channel', at)).effects[0].lfos).toEqual({ mix: { shape: 'sine', rateHz: 0.25, depth: 0.3 } })
+    await engine.whenRendered()
+    expect(Object.keys(echo().modulations)).toEqual(['mix'])
+    await ok(host, 'undo')
+    expect((await ok(host, 'get_channel', at)).effects[0].lfos).toBeUndefined()
+    await engine.whenRendered()
+    expect(echo().modulations).toEqual({})
+    expect(echo().device.getParam('mix')).toBe(0.6)
+  })
+
+  it('goes with its effect: taken out with it, back with an undo, and along when the effect moves', async () => {
+    const { host } = await audioHost()
+    await fill(host, at, 'tape-echo', 'stereo-widener')
+    await ok(host, 'set_knob_lfo', { ...at, index: 1, param: 'width', shape: 'drift' })
+    const moved = await ok(host, 'move_effect', { ...at, index: 1, toIndex: 0 })
+    expect(moved.effects[0].lfos).toEqual({ width: { shape: 'drift', rateHz: 0.25, depth: 0.15 } })
+    const gone = await ok(host, 'remove_effect', { ...at, index: 0 })
+    expect(gone.effects.map((effect: Result) => effect.lfos)).toEqual([undefined])
+    expect(parseScore(host.arrangement.serialize()).routes).toEqual([])
+    await ok(host, 'undo')
+    expect((await ok(host, 'get_channel', at)).effects[0].lfos).toEqual({ width: { shape: 'drift', rateHz: 0.25, depth: 0.15 } })
+  })
+
+  it('refuse what cannot be: a knob that is not there, a value outside its range, a knob with no LFO', async () => {
+    const { host } = await audioHost()
+    await fill(host, at, 'tape-echo')
+    expect(await refused(host, 'set_knob_lfo', { ...at, index: 0, param: 'size' })).toBe(
+      '"tape-echo" has no parameter "size"; it has time, feedback, heads, wow, flutter, drive, lowCut, highCut, spread, mix.',
+    )
+    expect(await refused(host, 'set_knob_lfo', { ...at, index: 0, param: 'constructor' })).toMatch(/^"tape-echo" has no parameter "constructor"/)
+    expect(await refused(host, 'set_knob_lfo', { ...at, index: 0, param: 'mix', rateHz: 50 })).toBe(
+      'Those arguments do not fit set_knob_lfo: rateHz expected ≤ 20, got 50.',
+    )
+    expect(await refused(host, 'set_knob_lfo', { ...at, index: 0, param: 'mix', shape: 'wobble' })).toMatch(
+      /^Those arguments do not fit set_knob_lfo: shape/,
+    )
+    expect(await refused(host, 'set_knob_lfo', { ...at, index: 3, param: 'mix' })).toMatch(/effect/)
+    expect(await refused(host, 'remove_knob_lfo', { ...at, index: 0, param: 'mix' })).toBe(
+      'There is no LFO on "mix" of that effect. get_channel lists each effect\'s lfos.',
+    )
+    expect(parseScore(host.arrangement.serialize()).modulators).toEqual([])
+  })
+})
+
+describe('an LFO on a knob of a plug-in', () => {
+  it('is refused with the reason: a plug-in\'s knobs are not moved on the audio thread', async () => {
+    const { host, engine, context } = await audioHost()
+    registerPlugin(engine, context)
+    await ok(host, 'add_effect', { channel: 'master', deviceId: 'native:test-verb' })
+    expect(await refused(host, 'set_knob_lfo', { channel: 'master', index: 0, param: 'mix' })).toBe(
+      'This effect cannot take an LFO yet: its knobs are not moved on the audio thread, so an export would not carry it.',
+    )
+    expect(parseScore(host.arrangement.serialize()).modulators).toEqual([])
+  })
+})
+
 describe('effects across channels', () => {
   it('lists every channel\'s effects in get_state and get_mix', async () => {
     const { host } = await audioHost()
@@ -1393,7 +1514,7 @@ describe('show_channel', () => {
     expect(host.page.stripView).toBe('chain')
     expect(host.page.deviceChannel).toBe('master')
     // Each view keeps its height: the chain comes back as it was, and so will the mix.
-    expect(host.page.panes.deviceRows).toBe(7)
+    expect(host.page.panes.deviceRows).toBe(15)
     expect((await ok(host, 'set_layout', { stripView: 'mix' })).deviceRows).toBe(14)
   })
 

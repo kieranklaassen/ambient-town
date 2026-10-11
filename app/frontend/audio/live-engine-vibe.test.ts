@@ -204,8 +204,9 @@ describe('LiveEngine vibe', () => {
     // The page is up and has no engine to ask yet: a session opened now is loaded as it is.
     const { live } = await build(document, { made: () => queueMicrotask(() => document.load(old)) })
     expect(live.unplayable).toBeNull()
-    expect(live.document.score.master.inserts.map((device) => device.id)).toEqual(['ambient-limiter-1'])
-    expect(live.engine.master.inserts).toHaveLength(MASTER_PINNED_INSERTS + 1)
+    // The device this build lacks is kept where it was saved, and stood in for on the graph.
+    expect(live.document.score.master.inserts.map((device) => device.id)).toEqual(['ambient-limiter-1', 'gone-1'])
+    expect(live.engine.master.inserts).toHaveLength(MASTER_PINNED_INSERTS + 2)
     // As it came it could not be made, which was said, before it was brought up.
     expect(errors).toHaveBeenCalled()
     await live.close()

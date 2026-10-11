@@ -16,6 +16,7 @@ import CommandPalette from '@/pages/live/command-palette'
 import { shortcutLabel, type ShortcutAction } from '@/pages/live/keymap'
 import {
   palettePlaces,
+  searchPalette,
   shortcutCommands,
   type PaletteAsk,
   type PaletteCommand,
@@ -609,6 +610,7 @@ describe('usePaletteCommands', () => {
       onDeal: vi.fn(),
       onScatter: vi.fn(),
       onNewInHand: vi.fn(),
+      onStrokeChords: vi.fn(),
       onStripView: vi.fn(),
       bpm: 120,
       onTempo: vi.fn(),
@@ -661,14 +663,15 @@ describe('usePaletteCommands', () => {
       'Brush size 3',
       'Brush size 4',
       'Show or hide the export panel',
-      'Show or hide the upload panel',
-      `Show the upload panel for ${PLACE.name}`,
+      'Show or hide Publish in the export panel, where a piece is uploaded',
+      `Show Publish for ${PLACE.name}`,
       'Show or hide the agent',
       'Stop the agent',
       'Focus mode on or off',
       'Deal the hand: five other sounds',
       'Scatter the hand onto the field',
       'New sound in the hand',
+      'Chords of the selected stroke',
       'Show the mix in the bottom bar',
       'Show the chain in the bottom bar',
     ])
@@ -688,13 +691,15 @@ describe('usePaletteCommands', () => {
     byTitle(list, 'Reseed').run()
     byTitle(list, 'Brush size 3').run()
     byTitle(list, 'Show or hide the export panel').run()
-    byTitle(list, 'Show or hide the upload panel').run()
+    byTitle(list, 'Show or hide Publish in the export panel, where a piece is uploaded').run()
+    byTitle(list, `Show Publish for ${PLACE.name}`).run()
     byTitle(list, 'Show or hide the agent').run()
     byTitle(list, 'Stop the agent').run()
     byTitle(list, 'Focus mode on or off').run()
     byTitle(list, 'Deal the hand: five other sounds').run()
     byTitle(list, 'Scatter the hand onto the field').run()
     byTitle(list, 'New sound in the hand').run()
+    byTitle(list, 'Chords of the selected stroke').run()
     byTitle(list, 'Show the mix in the bottom bar').run()
     byTitle(list, 'Show the chain in the bottom bar').run()
     expect(page.onShortcut).toHaveBeenCalledWith('loop.toggle')
@@ -704,11 +709,52 @@ describe('usePaletteCommands', () => {
     expect(page.onRealign).toHaveBeenCalledWith('1h')
     expect(page.onReseed).toHaveBeenCalledTimes(1)
     expect(page.onBrushRows).toHaveBeenCalledWith(3)
+    // The panel, its Publish page, and that page turned to the public place: one handler each.
     expect(page.onExportPanel).toHaveBeenCalledTimes(1)
     expect(page.onUploadPanel).toHaveBeenCalledTimes(1)
+    expect(page.onPublishPanel).toHaveBeenCalledTimes(1)
     expect(page.onAgent).toHaveBeenCalledTimes(1)
     expect(page.onStopAgent).toHaveBeenCalledTimes(1)
+    // The stroke's menu, where its chords are set: it has no key, so Find is how the keyboard gets there.
+    expect(page.onStrokeChords).toHaveBeenCalledTimes(1)
     expect(vi.mocked(page.onStripView).mock.calls).toEqual([['mix'], ['chain']])
+  })
+
+  it('finds Publish by the words there are for an upload, and the public place by its own', () => {
+    const { result } = renderHook(() => usePaletteCommands(actions()))
+    const found = (typed: string) =>
+      searchPalette(typed, result.current, []).map((entry) => (entry.kind === 'command' ? entry.command.id : entry.kind))
+    // There is no upload panel any more: its words lead to the page that took its place.
+    for (const typed of ['upload', 'soundcloud', 'cover', 'share']) expect(found(typed), typed).toEqual(['panel.upload'])
+    for (const typed of ['public', 'take down', 'unpublish', PLACE.name]) expect(found(typed), typed).toEqual(['panel.publish'])
+    // A piece is deleted there, so "delete" finds the page too, after whatever is Delete by name.
+    for (const typed of ['delete', 'remove']) expect(found(typed).at(-1), typed).toBe('panel.publish')
+    for (const typed of ['delete piece', `delete ${PLACE.label}`]) expect(found(typed), typed).toEqual(['panel.publish'])
+    // Both are Publish by name, and the page is found with the export panel, which it is a page of.
+    expect(found('publish')).toEqual(['panel.publish', 'panel.upload'])
+    expect(found('export panel')).toEqual(['panel.export', 'panel.upload'])
+  })
+
+  it('finds the stroke\'s chords by what they are called and by what they do', () => {
+    const { result } = renderHook(() => usePaletteCommands(actions()))
+    const found = (typed: string) =>
+      searchPalette(typed, result.current, []).map((entry) => (entry.kind === 'command' ? entry.command.id : entry.kind))
+    for (const typed of ['chords', 'progression', 'harmony', 'right click']) expect(found(typed), typed).toContain('stroke.chords')
+    expect(found('chords of the selected stroke')).toEqual(['stroke.chords'])
+  })
+
+  it('leads "upload" and "publish" to the Publish page first, among every place the page lists', () => {
+    const { result } = renderHook(() => usePaletteCommands(actions()))
+    const first = (typed: string) => {
+      const [found] = searchPalette(typed, result.current, palettePlaces())
+      return found.kind === 'command' ? found.command.id : `place: ${found.place.action}`
+    }
+    // The library has an Upload of its own, for a sound: the word is in this command's name, so the page comes first.
+    expect(palettePlaces().some((place) => /^Upload a sound/.test(place.action))).toBe(true)
+    expect(first('upload')).toBe('panel.upload')
+    expect(first('upload piece')).toBe('panel.upload')
+    expect(first('publish')).toBe('panel.publish')
+    expect(first(PLACE.name)).toBe('panel.publish')
   })
 
   it('keeps one list from render to render, and each row calls what was handed over last', () => {
@@ -737,6 +783,7 @@ describe('usePaletteCommands', () => {
       'Reverse the selected stroke',
       'Copy the selected stroke',
       'Cut the selected stroke',
+      'Chords of the selected stroke',
     ])
     rerender(actions({ loopEnabled: false }))
     expect(off(result.current)).toEqual([
@@ -770,6 +817,7 @@ describe('the tempo, set in Find', () => {
       onDeal: nothing,
       onScatter: nothing,
       onNewInHand: nothing,
+      onStrokeChords: nothing,
       onStripView: nothing,
       bpm: 120,
       onTempo: vi.fn(),

@@ -19,6 +19,7 @@ import {
   type ClipFades,
 } from './timeline-clips'
 import { DEFAULT_STROKE_ROWS, ROW_PX, type SampleRegion } from './timeline-model'
+import { shownBpm } from '@/audio/factory-sounds'
 import { chanceLabel } from '@/audio/passes'
 
 /** Hit marks closer together than this blur into a band, so the rest are dropped. */
@@ -40,6 +41,8 @@ interface TimelineClipProps {
   selected: boolean
   /** Left to chance, and the pass that is playing is one it sits out: it is drawn faint. */
   sitsOut?: boolean
+  /** The chord it is on in the pass that is playing, where it takes chords in turn: "F 2/4". */
+  chord?: string
   cursor: string
   onPointerDown: (
     event: ReactPointerEvent<HTMLElement>,
@@ -121,6 +124,13 @@ export function strokeNotes(
   const notes: string[] = []
   if (clip.muted) notes.push('Muted: it stays on the field and is left out of playback.')
   if (clip.reversed) notes.push('It plays backwards.')
+  if (clip.chords) {
+    notes.push(
+      clip.chords.steps.length > 1
+        ? `It takes ${clip.chords.steps.length} chords in turn, a new one every ${clip.chords.every === 1 ? 'pass' : `${clip.chords.every} passes`}; its tag says which it is on. A right-click, or a finger held on it, sets them.`
+        : 'It is held on another chord of the key than its sound is written on. A right-click, or a finger held on it, sets it.',
+    )
+  }
   if (isClipLooping(clip)) notes.push('It is longer than its sound, so it repeats it.')
   if (crossfade) notes.push('It crossfades with a stroke it overlaps.')
   if (bpm !== null) notes.push(`${bpm} bpm is the tempo found in its sound.`)
@@ -145,6 +155,7 @@ export default memo(function TimelineClip({
   rowPx,
   selected,
   sitsOut = false,
+  chord,
   cursor,
   onPointerDown,
   onPointerMove,
@@ -174,15 +185,20 @@ export default memo(function TimelineClip({
     return passHits(analysis.onsetsSec, from, audible, audible * pxPerSec)
   }, [analysis, from, clip.durationSec, pass, pxPerSec])
 
+  // The tempo found in its sound. A sound that keeps time says none: it is at the piece's.
+  const bpm = shownBpm(clip.sampleId, analysis?.tempo)
+
   const tags = useMemo(() => {
     const list: string[] = []
-    if (analysis?.tempo) list.push(`${Math.round(analysis.tempo.bpm)} bpm`)
+    if (bpm !== null) list.push(`${bpm} bpm`)
     const gain = gainTag(clip.rows, clip.gainDb)
     if (gain) list.push(gain)
     // A stroke left to chance says how often it sounds.
     if (clip.chance < 1) list.push(chanceLabel(clip.chance))
+    // One that takes chords in turn says which it is on.
+    if (chord) list.push(chord)
     return list
-  }, [analysis, clip.rows, clip.gainDb, clip.chance])
+  }, [bpm, clip.rows, clip.gainDb, clip.chance, chord])
 
   const automation = useMemo(
     () => (clip.automation.length > 0 ? { label: 'Level', points: clip.automation } : null),
@@ -194,13 +210,14 @@ export default memo(function TimelineClip({
       data-region={clip.id}
       data-testid="timeline-clip"
       data-sits-out={sitsOut ? 'true' : undefined}
+      data-chord={chord}
       {...infoProps(
         infoTitle ?? 'Stroke',
         // The marks are the whole stroke's: an entry about one part of it leaves them out.
         infoText(
           info,
           infoTitle === undefined &&
-            strokeNotes(clip, { crossfade, bpm: analysis?.tempo ? Math.round(analysis.tempo.bpm) : null }),
+            strokeNotes(clip, { crossfade, bpm }),
         ),
       )}
       title={`${clip.name} @ ${clip.startSec.toFixed(2)}s · ${clip.durationSec.toFixed(2)}s${
@@ -209,7 +226,7 @@ export default memo(function TimelineClip({
         clip.chance < 1
           ? ` · sounds ${chanceLabel(clip.chance)}${sitsOut ? ', sits this pass out' : ''}`
           : ''
-      }`}
+      }${chord ? ` · on ${chord}` : ''}`}
       onPointerDown={(event) => onPointerDown(event, clip, fades)}
       onPointerMove={(event) => onPointerMove(event, clip, fades)}
       onPointerUp={onPointerUp}

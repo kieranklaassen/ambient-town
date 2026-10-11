@@ -5,6 +5,7 @@ import { DeviceRegistry, parseScore, serializeScore, type Score } from '@kierank
 import { INSTRUMENT_META, createArrangementScore, instrumentOf, madeInstrumentOf, repairOps } from '@/audio/arrangement-score'
 import { ZONE_INSTRUMENT, type MadeInstrument } from '@/audio/made-instruments'
 import { takeSampleId } from '@/audio/takes'
+import { standInForUnknown } from '@/audio/unknown-devices'
 import before from '@/test/fixtures/session-before-instruments.json'
 
 import { Arrangement } from './arrangement'
@@ -132,6 +133,43 @@ describe('a session saved with a made instrument', () => {
     expect(made.snapshot.instruments).toEqual([{ ...FELT, name: 'Felt, renamed here' }])
   })
 
+  it('never takes a piece\'s edits over an instrument that is already here, however late the piece says they were made', () => {
+    const made = new MadeLibrary(storage())
+    const here: MadeInstrument = { ...FELT, name: 'Felt, renamed here', take: takeSampleId(30), sounds: [FELT.sounds[0]!, { ...FELT.sounds[1]!, edit: { fadeIn: 480 } }], editedAt: 1790000001000 }
+    made.saveInstrument(here)
+    // A piece from elsewhere, shared or sent as a file, with the same instrument edited otherwise and stamped later.
+    const theirs: MadeInstrument = { ...FELT, sounds: [{ ...FELT.sounds[0]!, edit: { start: 4800, fadeOut: 2400, gainDb: 12 } }, FELT.sounds[1]!], editedAt: 9990000000000 }
+    adoptMadeInstruments([theirs], made, new Map([[FELT.take, takeSampleId(31)]]))
+    expect(made.snapshot.instruments).toEqual([here])
+    // Nor does one with every sound put back take the edits made here away.
+    adoptMadeInstruments([{ ...FELT, editedAt: 9990000000001 }], made)
+    expect(made.snapshot.instruments).toEqual([here])
+  })
+
+  it('adds an instrument that is not here with its edits, as the piece carries it', () => {
+    const made = new MadeLibrary(storage())
+    const edited: MadeInstrument = { ...FELT, sounds: [{ ...FELT.sounds[0]!, edit: { start: 4800, fadeOut: 2400 } }, FELT.sounds[1]!], editedAt: 1790000005000 }
+    adoptMadeInstruments([edited], made, new Map([[FELT.take, takeSampleId(31)]]))
+    expect(made.snapshot.instruments).toEqual([{ ...edited, take: takeSampleId(31) }])
+  })
+
+  it('carries an edited instrument as it is edited, and one never edited byte for byte as before', () => {
+    const made = new MadeLibrary(storage())
+    made.saveInstrument(FELT)
+    const before = JSON.stringify(packSession(pieceWith(FELT), made, [FELT_TAKE]))
+    const edited = made.editInstrumentSounds(FELT.id, 'C3', { fadeOut: 4800 }, 1790000002000)!
+    const after = packSession(pieceWith(FELT), made, [FELT_TAKE])
+    expect(after.made).toEqual([edited])
+    expect(edited.sounds[1]).toEqual({ ...FELT.sounds[1]!, edit: { fadeOut: 4800 } })
+    // Put back, the recipe says nothing of an edit but when: the sounds and the piece are as they were.
+    const back = made.editInstrumentSounds(FELT.id, null, null, 1790000003000)!
+    expect(back.sounds).toEqual(FELT.sounds)
+    expect(JSON.stringify(packSession(pieceWith(FELT), made, [FELT_TAKE]).score)).toBe(JSON.stringify(JSON.parse(before).score))
+    // No such instrument or sound: nothing is changed and nothing is answered.
+    expect(made.editInstrumentSounds('nobody', null, { fadeIn: 1 })).toBeUndefined()
+    expect(made.editInstrumentSounds(FELT.id, 'B9', { fadeIn: 1 })).toBeUndefined()
+  })
+
   it('opens when the instrument is missing: the piece goes on naming it, and nothing is made up', () => {
     const made = new MadeLibrary(storage())
     made.saveInstrument(FELT)
@@ -168,13 +206,15 @@ describe('a build from before made instruments, given a piece saved with one', (
     expect(isMadeSound(FELT)).toBe(false)
   })
 
-  it('finds no Zone Sampler in its registry and puts the keys back on the sine core, as it does for any instrument it lacks', () => {
+  it('put the keys back on the sine core where it found no Zone Sampler; a registry without one now keeps it, as a stand-in', () => {
     const score: Score = parseScore(pieceWith(FELT))
-    // A registry as that build has it: without the Zone Sampler.
+    // A registry as that build has it: without the Zone Sampler. That build took the instrument out
+    // of the piece (it is out and cannot be mended); the same registry in this build takes nothing out.
     const older = new DeviceRegistry()
-    const ops = repairOps(score, older)
-    const replaced = ops.find((op) => op.type === 'device.replace')
-    expect(replaced).toMatchObject({ type: 'device.replace', device: { deviceId: 'sine' } })
+    expect(repairOps(score, older)).toEqual([])
+    standInForUnknown(score, older)
+    expect(older.describe(instrumentOf(score)!.deviceId)).toMatchObject({ unavailable: true, category: 'instrument' })
+    expect(madeInstrumentOf(score)).toEqual({ id: FELT.id, name: 'Felt' })
   })
 
   it('writes its library without touching the instruments, which have a key of their own', () => {

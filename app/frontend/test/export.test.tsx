@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 //
-// The header's Export cell and its panel, the choices an export is given,
-// one export from the render to its files, and what the page does with them.
+// The header's Export cell and its panel with its two pages, the choices an
+// export is given, one export from the render to its files, the MP3 written
+// afterwards from an exported WAV, and what the page does with the files.
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
@@ -10,9 +11,15 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { MASTER_OWNER, ScoreDocument } from '@kieranklaassen/live-mix'
+import { MASTER_OWNER, ScoreDocument, encodeWav, type PlanarAudio } from '@kieranklaassen/live-mix'
 
-import { BOUNCE_FADE_MAX_SEC, BOUNCE_FADE_SEC, type BounceOptions, type Rendered } from '@/audio/bounce'
+import {
+  BOUNCE_BIT_DEPTH,
+  BOUNCE_FADE_MAX_SEC,
+  BOUNCE_FADE_SEC,
+  type BounceOptions,
+  type Rendered,
+} from '@/audio/bounce'
 import { SYNTH_TRACK, createArrangementScore, soundOps } from '@/audio/arrangement-score'
 import { NO_NOTES } from '@/audio/bounce-notes'
 import { FADE_IN_MAX_SEC, FADE_IN_SEC } from '@/audio/fade-in'
@@ -25,6 +32,7 @@ import {
   exportDoneNote,
   exportFileName,
   exportWarning,
+  exportedFile,
   formatDb,
   formatDuration,
   formatFileSize,
@@ -40,8 +48,9 @@ import {
   type ExportResult,
 } from '@/pages/live/export-file'
 import { arrangementOps } from '@/pages/live/arrangement'
-import { runExport, type ExportProgress } from '@/pages/live/export-job'
+import { NO_WAV, mp3OfExport, runExport, type ExportProgress } from '@/pages/live/export-job'
 import ExportPanel, {
+  EXPORT_FIRST,
   fadeInLine,
   formatLine,
   lengthLine,
@@ -135,6 +144,24 @@ function panel(props: Partial<PanelProps> = {}) {
 
 const text = (testId: string) => screen.getByTestId(testId).textContent
 const button = (testId: string) => screen.getByTestId(testId) as HTMLButtonElement
+
+/** What the page hands the panel to publish with: here a line that only says it is there. */
+const PUBLISH = <p data-testid="publish-here">Where the file goes.</p>
+
+/** The panel drawn again, as these props have it. */
+const redrawn = (props: PanelProps) => (
+  <div data-lm-theme="graphite">
+    <div className="al-bar">
+      <ExportPanel {...props} />
+    </div>
+  </div>
+)
+
+/** Whether `lower` stands under `upper` in the panel, read from its top; each by its test id or as it was found. */
+function under(upper: string | Element, lower: string | Element): boolean {
+  const found = (which: string | Element) => (typeof which === 'string' ? screen.getByTestId(which) : which)
+  return (found(upper).compareDocumentPosition(found(lower)) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+}
 
 describe('ExportPanel', () => {
   it('is a cell of the header that opens the panel, also when there is nothing to export yet', () => {
@@ -597,18 +624,240 @@ describe('ExportPanel', () => {
     expect(screen.getByTestId('export-error').getAttribute('role')).toBe('alert')
   })
 
-  it('leaves room beside a file for something else to do with it', () => {
+  it('has the one page, and nothing about publishing, until it is handed what to publish with', () => {
+    const onPageChange = vi.fn()
+    // Asked for a Publish page it has nothing to show on, it is the export.
+    panel({ result: result(), page: 'publish', onPageChange })
+    for (const id of ['export-page-export', 'export-page-publish', 'export-publish', 'publish-export-first']) {
+      expect(screen.queryByTestId(id), id).toBeNull()
+    }
+    expect(screen.queryByText('Exported')).toBeNull()
+    expect(button('export-format-wav').getAttribute('aria-checked')).toBe('true')
+    expect(button('export-run').disabled).toBe(false)
+    expect(screen.getAllByTestId('export-file')).toHaveLength(2)
+    expect(onPageChange).not.toHaveBeenCalled()
+  })
+
+  it('turns between Export and Publish on the two cells at its top', () => {
+    const onPageChange = vi.fn()
+    const { view, props } = panel({ publish: PUBLISH, onPageChange })
+    expect(['export', 'publish'].map((page) => text(`export-page-${page}`))).toEqual(['Export', 'Publish'])
+    expect(button('export-page-export').getAttribute('aria-checked')).toBe('true')
+    expect(button('export-page-publish').getAttribute('aria-checked')).toBe('false')
+    // Above everything else in the panel.
+    expect(under('export-page-publish', screen.getByText('Format'))).toBe(true)
+    fireEvent.click(button('export-page-publish'))
+    expect(onPageChange).toHaveBeenLastCalledWith('publish')
+    // The page it shows is the one it is told: it turns when whoever holds it says so.
+    expect(button('export-page-export').getAttribute('aria-checked')).toBe('true')
+    expect(screen.queryByTestId('publish-here')).toBeNull()
+
+    view.rerender(redrawn({ ...props, page: 'publish' }))
+    expect(button('export-page-export').getAttribute('aria-checked')).toBe('false')
+    expect(button('export-page-publish').getAttribute('aria-checked')).toBe('true')
+    expect(under('export-page-publish', 'publish-export-first')).toBe(true)
+    fireEvent.click(button('export-page-export'))
+    expect(onPageChange).toHaveBeenLastCalledWith('export')
+    expect(onPageChange).toHaveBeenCalledTimes(2)
+  })
+
+  it('offers Publish under the files once there is an export, which turns the page and sends nothing', () => {
+    const onPageChange = vi.fn()
+    const { view, props, onExport, onSave } = panel({ publish: PUBLISH, onPageChange })
+    // Nothing is exported: there is nothing to publish yet.
+    expect(screen.queryByTestId('export-publish')).toBeNull()
+
+    view.rerender(redrawn({ ...props, result: result() }))
+    expect(text('export-publish')).toBe('Publish')
+    expect(under('export-files', 'export-publish')).toBe(true)
+    expect(under('export-result-line', 'export-publish')).toBe(true)
+    expect(button('export-publish').getAttribute('data-lm-info')).toContain('Nothing is sent by this press.')
+    fireEvent.click(button('export-publish'))
+    expect(onPageChange.mock.calls).toEqual([['publish']])
+    expect(onExport).not.toHaveBeenCalled()
+    expect(onSave).not.toHaveBeenCalled()
+    // What sends a file is on the other page.
+    expect(screen.queryByTestId('publish-here')).toBeNull()
+
+    // While another export runs the files are not there to publish, and neither is the cell.
+    view.rerender(
+      redrawn({
+        ...props,
+        result: result(),
+        startedAt: 0,
+        progress: { phase: 'rendering', fraction: 0.2, renderedSec: 12, totalSec: 64 },
+      }),
+    )
+    expect(screen.queryByTestId('export-publish')).toBeNull()
+  })
+
+  it('on Publish, has no settings and no export, and says to export first while there is no file', () => {
+    panel({ publish: PUBLISH, page: 'publish' })
+    expect(text('publish-export-first')).toBe(EXPORT_FIRST)
+    expect(EXPORT_FIRST).toContain('Export the piece first, under Export')
+    for (const id of [
+      'export-format-wav',
+      'export-shape-loop',
+      'export-fade-in-off',
+      'export-passes',
+      'export-run',
+      'export-progress',
+      'export-files',
+      'export-publish',
+    ]) {
+      expect(screen.queryByTestId(id), id).toBeNull()
+    }
+    for (const heading of ['Format', 'Shape', 'Fade in', 'Length', 'Exported']) {
+      expect(screen.queryByText(heading), heading).toBeNull()
+    }
+    // What it was handed to publish with stands under the note.
+    expect(text('publish-here')).toBe('Where the file goes.')
+    expect(under('publish-export-first', 'publish-here')).toBe(true)
+  })
+
+  it('on Publish, does not say to export first where what is published waits for no export', () => {
+    // A playable piece is the piece itself: nothing of an export goes with it.
+    const { view, props } = panel({ publish: PUBLISH, page: 'publish', publishNeedsExport: false })
+    expect(screen.queryByTestId('publish-export-first')).toBeNull()
+    expect(text('publish-here')).toBe('Where the file goes.')
+    // Exported all the same, the files are listed as they are for the other kind.
+    view.rerender(redrawn({ ...props, result: result() }))
+    expect(screen.getByTestId('export-files')).toBeTruthy()
+    expect(screen.queryByTestId('publish-export-first')).toBeNull()
+    // The other kind chosen again, the note is back while there is no file.
+    view.rerender(redrawn({ ...props, publishNeedsExport: true }))
+    expect(text('publish-export-first')).toBe(EXPORT_FIRST)
+  })
+
+  it('on Publish, lists the exported files under Exported, to play and to save, above what it publishes with', () => {
+    const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
+    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+    Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:file'), revokeObjectURL: vi.fn() })
     const last = result()
-    panel({
-      result: last,
-      fileActions: (written, whole) => (
-        <button type="button" data-testid={`upload-${written.format}`} data-lm-info="Sends the file on.">
-          {whole.files.length} to send
-        </button>
-      ),
+    const { onSave, onExport } = panel({ publish: PUBLISH, page: 'publish', result: last })
+    const heading = screen.getByText('Exported')
+    expect(under('export-page-publish', heading)).toBe(true)
+    expect(under(heading, 'export-files')).toBe(true)
+    expect(screen.getAllByTestId('export-file').map((row) => row.textContent)).toEqual([
+      'WAVambient-town-2026-10-02-0712.wav2.4 MBPlaySave',
+      'MP3ambient-town-2026-10-02-0712.mp3240 KBPlaySave',
+    ])
+    expect(text('export-result-line')).toBe(resultLine(last))
+    fireEvent.click(button('export-save-wav'))
+    expect(onSave).toHaveBeenCalledWith(last.files[0])
+    fireEvent.click(button('export-play-mp3'))
+    expect(play).toHaveBeenCalledTimes(1)
+    expect(button('export-play-mp3').textContent).toBe('Stop')
+    expect(button('export-play-wav').textContent).toBe('Play')
+
+    // The files are all of the export that is here: its settings and its button are on the other page.
+    for (const id of ['publish-export-first', 'publish-exporting', 'export-run', 'export-passes', 'export-publish']) {
+      expect(screen.queryByTestId(id), id).toBeNull()
+    }
+    expect(onExport).not.toHaveBeenCalled()
+    expect(under('export-files', 'publish-here')).toBe(true)
+    expect(under('export-result-line', 'publish-here')).toBe(true)
+  })
+
+  it('on Publish, says what is not as it should be in the exported files', () => {
+    panel({ publish: PUBLISH, page: 'publish', result: result({ peak: 1.26, truePeak: 1.3 }) })
+    expect(text('export-warning')).toBe('Clips by 2.0 dB: lower the master and export again.')
+    expect(under('export-warning', 'publish-here')).toBe(true)
+  })
+
+  it('on Publish, says how far a running export is where its files will be', () => {
+    const { view, props } = panel({
+      publish: PUBLISH,
+      page: 'publish',
+      // The export before this one: its files are on their way out.
+      result: result(),
+      startedAt: 0,
+      progress: { phase: 'rendering', fraction: 0.5, renderedSec: 80, totalSec: 160 },
     })
-    expect(text('upload-wav')).toBe('2 to send')
-    expect(text('upload-mp3')).toBe('2 to send')
+    expect(text('publish-exporting')).toBe('Rendering 1:20 of 2:40')
+    expect(text('export-percent')).toBe('50%')
+    for (const id of ['export-files', 'export-result-line', 'publish-export-first', 'export-progress', 'export-run']) {
+      expect(screen.queryByTestId(id), id).toBeNull()
+    }
+    expect(screen.queryByText('Exported')).toBeNull()
+    expect(under('publish-exporting', 'publish-here')).toBe(true)
+
+    // An export that is writing its own MP3 is said the same way.
+    const encoding: ExportProgress = { phase: 'encoding', fraction: 0.3, renderedSec: 0, totalSec: 0 }
+    view.rerender(redrawn({ ...props, progress: encoding }))
+    expect(text('publish-exporting')).toBe(progressLine(encoding))
+    expect(text('publish-exporting')).toBe('Writing the MP3')
+    expect(under('publish-exporting', 'publish-here')).toBe(true)
+
+    // The MP3 that a publish writes from the exported WAV is no export: the files stay where they are,
+    // to play and to save, and where it is published says how far the writing is.
+    view.rerender(redrawn({ ...props, progress: encoding, writingMp3: true }))
+    expect(screen.queryByTestId('publish-exporting')).toBeNull()
+    expect(screen.getByText('Exported')).toBeTruthy()
+    expect(screen.getAllByTestId('export-file')).toHaveLength(2)
+    expect(button('export-play-wav').disabled).toBe(false)
+    expect(text('export-percent')).toBe('30%')
+    expect(under('export-files', 'publish-here')).toBe(true)
+    view.rerender(redrawn({ ...props, progress: { ...encoding, phase: 'rendering' } }))
+
+    // The first export of a piece: the line stands where the note to export first was.
+    view.rerender(redrawn({ ...props, result: null }))
+    expect(text('publish-exporting')).toBe('Rendering 1:20 of 2:40')
+    expect(screen.queryByTestId('publish-export-first')).toBeNull()
+    expect(under('publish-exporting', 'publish-here')).toBe(true)
+  })
+
+  it('lets go of what was typed in a field and never taken when the page is turned to Publish', () => {
+    const settings: ExportSettings = { format: 'wav', shape: 'fade-out', passes: 4, fadeSec: 20, fadeIn: 'whole', fadeInSec: 30 }
+    const { view, props, onSettingsChange } = panel({ settings, publish: PUBLISH })
+    const fields = () =>
+      ['export-passes', 'export-fade', 'export-fade-in-sec'].map((id) => screen.getByTestId(id) as HTMLInputElement)
+    for (const field of fields()) fireEvent.change(field, { target: { value: '0' } })
+    expect(fields().map((field) => field.value)).toEqual(['0', '0', '0'])
+    // The fields go with their page, and a field taken off the page hears no blur.
+    view.rerender(redrawn({ ...props, page: 'publish' }))
+    expect(screen.queryByTestId('export-passes')).toBeNull()
+    view.rerender(redrawn({ ...props, page: 'export' }))
+    expect(fields().map((field) => field.value)).toEqual(['4', '20', '30'])
+    expect(onSettingsChange).not.toHaveBeenCalled()
+  })
+
+  it('says on its cell that a file can be published from it only where it can, and when one is on its way', () => {
+    const info = () => button('export').getAttribute('data-lm-info')
+    panel()
+    expect(info()).toContain('The last export’s files stay there to play or save again.')
+    expect(info()).not.toContain('Publish')
+    cleanup()
+    // Shut as well: the cell says what is in the panel before it is opened.
+    for (const open of [true, false]) {
+      panel({ publish: PUBLISH, open })
+      expect(info()).toContain('The last export’s files stay there to play or save again, and Publish, at its top, sends one on.')
+      cleanup()
+    }
+    panel({ publish: PUBLISH, open: false, sending: true })
+    expect(info()).toContain('An exported file is on its way to where it is published.')
+    expect(info()).toContain('under Publish')
+    cleanup()
+    // An export that is running is what the cell shows, so that is what it says.
+    panel({
+      publish: PUBLISH,
+      sending: true,
+      startedAt: 0,
+      progress: { phase: 'encoding', fraction: 0.4, renderedSec: 0, totalSec: 0 },
+    })
+    expect(info()).toContain('An export is running.')
+    expect(info()).not.toContain('on its way')
+    cleanup()
+    // The MP3 a publish writes from the exported WAV shows on the cell as an export does, and is said for what it is.
+    panel({
+      publish: PUBLISH,
+      sending: true,
+      writingMp3: true,
+      startedAt: 0,
+      progress: { phase: 'encoding', fraction: 0.4, renderedSec: 0, totalSec: 0 },
+    })
+    expect(info()).toContain('The MP3 of the exported piece is being written, to be published.')
+    expect(info()).not.toContain('An export is running')
   })
 
   it('offers a fade in: off, the whole piece or by layer, with its seconds once it is on', () => {
@@ -707,6 +956,44 @@ describe('ExportPanel', () => {
       const { view } = panel(state)
       // The panel hangs from the shell, outside the bar its cell is in.
       expect(undescribedControls(view.baseElement), JSON.stringify(Object.keys(state))).toEqual([])
+      for (const described of view.baseElement.querySelectorAll('[data-lm-info]')) {
+        expect(described.getAttribute('data-lm-info')?.length, described.outerHTML.slice(0, 120)).toBeLessThan(420)
+      }
+      cleanup()
+    }
+  })
+
+  it('says in the info view what every control does on both of its pages, in every state', () => {
+    const exporting: Partial<PanelProps> = {
+      startedAt: 0,
+      progress: { phase: 'rendering', fraction: 0.2, renderedSec: 12, totalSec: 84 },
+    }
+    const loop = result({ settings: { format: 'both', shape: 'loop', passes: 1, fadeSec: 20, fadeIn: 'off', fadeInSec: 30 } })
+    const states: Partial<PanelProps>[] = [
+      { page: 'export' },
+      { page: 'export', open: false },
+      { page: 'export', enabled: false },
+      { page: 'export', result: result() },
+      { page: 'export', result: loop, error: 'It failed.' },
+      { page: 'export', result: result(), ...exporting },
+      { page: 'export', sending: true },
+      { page: 'publish' },
+      { page: 'publish', open: false },
+      { page: 'publish', enabled: false },
+      { page: 'publish', result: result() },
+      { page: 'publish', result: loop },
+      { page: 'publish', result: result({ peak: 1.26, truePeak: 1.3 }) },
+      { page: 'publish', ...exporting },
+      { page: 'publish', result: result(), ...exporting },
+      { page: 'publish', result: result(), startedAt: 0, progress: { phase: 'encoding', fraction: 0.9, renderedSec: 0, totalSec: 0 } },
+      { page: 'publish', result: result(), sending: true },
+    ]
+    for (const state of states) {
+      const { view } = panel({ publish: PUBLISH, ...state })
+      const which = JSON.stringify({ ...state, result: state.result ? 'an export' : undefined })
+      // The page switch is there on both pages, and is described on both.
+      expect(screen.queryAllByTestId(/^export-page-/), which).toHaveLength(state.open === false ? 0 : 2)
+      expect(undescribedControls(view.baseElement), which).toEqual([])
       for (const described of view.baseElement.querySelectorAll('[data-lm-info]')) {
         expect(described.getAttribute('data-lm-info')?.length, described.outerHTML.slice(0, 120)).toBeLessThan(420)
       }
@@ -1105,6 +1392,24 @@ describe('runExport', () => {
     expect(gone).toEqual([true, false, false])
   })
 
+  it('tells the render which variants are on their way, so it waits for one a stroke plays', async () => {
+    const document = new ScoreDocument(createArrangementScore())
+    document.apply({ type: 'batch', ops: soundOps(document.score, { sampleId: 7, name: 'Take 1' }) })
+    const painted = { document } as unknown as LiveEngine
+    const { deps: with_ } = deps(DEFAULT_EXPORT_SETTINGS)
+    const render = with_.render
+    const loading: boolean[] = []
+    with_.render = async (live, options) => {
+      loading.push(options.loading?.(900) === true, options.loading?.(901) === true)
+      return render(live, options)
+    }
+    await runExport(painted, DEFAULT_EXPORT_SETTINGS, NO_NOTES, undefined, with_, undefined, (sampleId) => sampleId === 900)
+    expect(loading).toEqual([true, false])
+    // Told of none, none is waited for: a variant without audio plays the sound as it is listed.
+    await runExport(painted, DEFAULT_EXPORT_SETTINGS, NO_NOTES, undefined, with_)
+    expect(loading).toEqual([true, false, false, false])
+  })
+
   it('names a silent sound as the piece that was exported has it, though another piece is open by the end', async () => {
     const document = new ScoreDocument(createArrangementScore())
     document.apply({ type: 'batch', ops: soundOps(document.score, { sampleId: 7, name: 'Take 1' }) })
@@ -1200,7 +1505,180 @@ describe('runExport', () => {
   })
 })
 
+describe('mp3OfExport', () => {
+  const SAMPLE_RATE = 48000
+  const FRAMES = SAMPLE_RATE / 10
+  /** A tenth of a second in stereo, the left twice as far from silence as the right, and the other way. */
+  const sound: PlanarAudio = {
+    channels: [new Float32Array(FRAMES).fill(0.5), new Float32Array(FRAMES).fill(-0.25)],
+    sampleRate: SAMPLE_RATE,
+  }
+
+  /** An export that wrote only the WAV, as `runExport` writes one. */
+  function wavOnly(): ExportResult {
+    const at = new Date(2026, 9, 2, 7, 12)
+    return result({
+      at,
+      settings: { format: 'wav', shape: 'one-shot', passes: 1, fadeSec: 20, fadeIn: 'off', fadeInSec: 30 },
+      files: [
+        {
+          format: 'wav',
+          name: exportFileName(at, 'wav'),
+          blob: new Blob([encodeWav(sound, { bitDepth: BOUNCE_BIT_DEPTH })], { type: 'audio/wav' }),
+        },
+      ],
+    })
+  }
+
+  /** An encoder that keeps what it is handed, says twice how far it is, and writes four bytes. */
+  function encoder() {
+    const heard: PlanarAudio[] = []
+    const mp3 = vi.fn(async (audio: PlanarAudio, options: { onProgress: (fraction: number) => void }) => {
+      heard.push(audio)
+      options.onProgress(0.5)
+      options.onProgress(1)
+      return new Uint8Array([0xff, 0xfb, 0xe4, 0]).buffer
+    })
+    return { heard, mp3 }
+  }
+
+  it('encodes the sound of the export’s WAV, and names the file as the export’s own MP3 would be named', async () => {
+    const exported = wavOnly()
+    const { heard, mp3 } = encoder()
+    const written = await mp3OfExport(exported, undefined, { mp3 })
+
+    // The WAV decoded: its two channels, at its rate, as long as it is, holding what it holds.
+    expect(mp3).toHaveBeenCalledTimes(1)
+    expect(heard[0].sampleRate).toBe(SAMPLE_RATE)
+    expect(heard[0].channels.map((channel) => channel.length)).toEqual([FRAMES, FRAMES])
+    for (const frame of [0, FRAMES / 2, FRAMES - 1]) {
+      expect(heard[0].channels[0][frame]).toBeCloseTo(0.5, 5)
+      expect(heard[0].channels[1][frame]).toBeCloseTo(-0.25, 5)
+    }
+
+    expect(written.format).toBe('mp3')
+    expect(written.name).toBe(exportFileName(exported.at, 'mp3'))
+    expect(written.name).toBe('ambient-town-2026-10-02-0712.mp3')
+    expect(written.blob.type).toBe('audio/mpeg')
+    // The bytes are the encoder's.
+    expect(written.blob.size).toBe(4)
+    // The export is as it was: whoever asked puts the file with it.
+    expect(exported.files.map((each) => each.format)).toEqual(['wav'])
+  })
+
+  it('reads a WAV of one channel at another rate as that', async () => {
+    const mono: PlanarAudio = { channels: [new Float32Array(441).fill(0.125)], sampleRate: 44100 }
+    const exported = result({
+      files: [{ format: 'wav', name: 'piece.wav', blob: new Blob([encodeWav(mono, { bitDepth: BOUNCE_BIT_DEPTH })]) }],
+    })
+    const { heard, mp3 } = encoder()
+    await mp3OfExport(exported, undefined, { mp3 })
+    expect(heard[0].sampleRate).toBe(44100)
+    expect(heard[0].channels.map((channel) => channel.length)).toEqual([441])
+    expect(heard[0].channels[0][440]).toBeCloseTo(0.125, 5)
+  })
+
+  it('passes on how far the encoding is', async () => {
+    const told: number[] = []
+    await mp3OfExport(wavOnly(), (fraction) => told.push(fraction), { mp3: encoder().mp3 })
+    expect(told).toEqual([0.5, 1])
+  })
+
+  it('leaves the level of an export that is under the ceiling an MP3 is held at as it is', async () => {
+    // -1 dB and the tenth two meters may differ by: a piece resting on its limiter there.
+    const resting = { ...wavOnly(), truePeak: 10 ** (-0.95 / 20) }
+    const { heard, mp3 } = encoder()
+    const written = await mp3OfExport(resting, undefined, { mp3 })
+    expect(heard[0].channels[0][0]).toBeCloseTo(0.5, 5)
+    expect(written.heldDb).toBeUndefined()
+    expect('heldDb' in written).toBe(false)
+  })
+
+  it('turns an export whose peaks stand closer to full scale down to where an MP3 is held, and says how far', async () => {
+    // The limiter's Auto gain left a WAV at -0.3 dB: an export of an MP3 would have been held at -1 dB.
+    const close = { ...wavOnly(), truePeak: 10 ** (-0.3 / 20) }
+    const { heard, mp3 } = encoder()
+    const written = await mp3OfExport(close, undefined, { mp3 })
+
+    // The whole file by one gain, 0.7 dB: the same sound, each side as far from the other as it was.
+    const gain = 10 ** (-0.7 / 20)
+    for (const frame of [0, FRAMES / 2, FRAMES - 1]) {
+      expect(heard[0].channels[0][frame]).toBeCloseTo(0.5 * gain, 5)
+      expect(heard[0].channels[1][frame]).toBeCloseTo(-0.25 * gain, 5)
+    }
+    expect(written.heldDb).toBeCloseTo(0.7, 6)
+
+    // With that MP3 among its files the export has nothing to say of its level; the export's own MP3 at that level has.
+    const withIt = { ...close, files: [...close.files, written] }
+    expect(levelWarning(withIt)).toBeNull()
+    expect(levelWarning({ ...close, files: [...close.files, { ...written, heldDb: undefined }] })).toBe(
+      'Peaks reach -0.3 dB: the MP3 may clip. Lower the master a little.',
+    )
+    // The WAV it was written from is as it was exported.
+    const again = encoder()
+    await mp3OfExport({ ...wavOnly(), truePeak: 0.5 }, undefined, { mp3: again.mp3 })
+    expect(again.heard[0].channels[0][0]).toBeCloseTo(0.5, 5)
+  })
+
+  it('turns a file that is over full scale down by all of it, and leaves the clipping to be said', async () => {
+    const over = { ...wavOnly(), peak: 1.12, truePeak: 10 ** (1 / 20) }
+    const { mp3 } = encoder()
+    const written = await mp3OfExport(over, undefined, { mp3 })
+    expect(written.heldDb).toBeCloseTo(2, 6)
+    // The samples that were cut off are in the WAV, and so in the MP3: the export still says it clips.
+    expect(levelWarning({ ...over, files: [...over.files, written] })).toBe(
+      'Clips by 1.0 dB: lower the master and export again.',
+    )
+  })
+
+  it('writes from the WAV of an export that has both files', async () => {
+    const both = wavOnly()
+    both.files.push(file('mp3', 10))
+    const { heard, mp3 } = encoder()
+    const written = await mp3OfExport(both, undefined, { mp3 })
+    expect(heard[0].channels.map((channel) => channel.length)).toEqual([FRAMES, FRAMES])
+    expect(written.blob.size).toBe(4)
+  })
+
+  it('has nothing to write an MP3 from in an export without a WAV, and says what to do', async () => {
+    const { mp3 } = encoder()
+    await expect(mp3OfExport(result({ files: [file('mp3', 10)] }), undefined, { mp3 })).rejects.toThrow(NO_WAV)
+    await expect(mp3OfExport(result({ files: [] }), undefined, { mp3 })).rejects.toThrow(NO_WAV)
+    expect(NO_WAV).toBe('This export has no WAV to write an MP3 from. Export the piece again as an MP3.')
+    expect(mp3).not.toHaveBeenCalled()
+  })
+
+  it('fails as the encoder does, with nothing written', async () => {
+    const mp3 = async () => {
+      throw new Error('The encoder stopped.')
+    }
+    await expect(mp3OfExport(wavOnly(), undefined, { mp3 })).rejects.toThrow('The encoder stopped.')
+  })
+})
+
 describe('export file', () => {
+  it('picks the file of one kind out of an export, with what was measured of its sound', () => {
+    const wave = Array.from({ length: 120 }, (_, point) => point % 101)
+    const both = result({ wave })
+    const [wav, mp3] = both.files
+    expect(exportedFile(both, 'wav')).toEqual({ blob: wav.blob, name: wav.name, durationSec: 71.4, peak: 0.7, wave })
+    expect(exportedFile(both, 'mp3')).toEqual({ blob: mp3.blob, name: mp3.name, durationSec: 71.4, peak: 0.7, wave })
+    // The very bytes the export wrote, and the one wave: the two files are the same sound.
+    expect(exportedFile(both, 'wav')?.blob).toBe(wav.blob)
+    expect(exportedFile(both, 'mp3')?.blob).toBe(mp3.blob)
+    expect(exportedFile(both, 'mp3')?.name).toBe('ambient-town-2026-10-02-0712.mp3')
+    expect(exportedFile(both, 'mp3')?.wave).toBe(both.wave)
+    expect(exportedFile(both, 'mp3')).toEqual(renderedFile(both, mp3))
+
+    // An export of one kind has no file of the other.
+    const wavOnly = result({ wave, files: [file('wav', 1000)] })
+    expect(exportedFile(wavOnly, 'wav')?.blob).toBe(wavOnly.files[0].blob)
+    expect(exportedFile(wavOnly, 'mp3')).toBeNull()
+    const mp3Only = result({ wave, files: [file('mp3', 100)] })
+    expect(exportedFile(mp3Only, 'mp3')?.blob).toBe(mp3Only.files[0].blob)
+    expect(exportedFile(mp3Only, 'wav')).toBeNull()
+  })
+
   it('names the files after the local date and time', () => {
     expect(bounceFileName(new Date(2026, 9, 1, 14, 54))).toBe('ambient-town-2026-10-01-1454.wav')
     expect(bounceFileName(new Date(2027, 0, 9, 7, 5))).toBe('ambient-town-2027-01-09-0705.wav')

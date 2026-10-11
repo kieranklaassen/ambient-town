@@ -19,6 +19,7 @@ import {
 } from '@/audio/chords'
 import { CHAINS, PRESETS, instrumentName, type ChainPatch, type PresetPatch } from '@/audio/factory'
 import { packChains, packPresets } from '@/audio/factory-packs'
+import { knownDurationSec } from '@/audio/factory-sounds'
 import { FADE_IN_MAX_SEC, FADE_IN_MIN_SEC } from '@/audio/fade-in'
 import { BOUNCE_FADE_MAX_SEC, BOUNCE_FADE_MIN_SEC } from '@/audio/bounce'
 import { INPUT_MODES } from '@/audio/input-format'
@@ -1196,7 +1197,7 @@ export class PushPages {
       { sampleId: sound.id, name: sound.name, url: sound.url },
       page.arrangement.strokes,
       state.brushRows,
-      state.sampleInfo.get(sound.id)?.durationSec ?? sound.durationSec ?? null,
+      knownDurationSec(sound.id, state.sampleInfo.get(sound.id)?.durationSec, sound.durationSec) ?? null,
     )
     if (!region) {
       this.owner.say(noRoomAcross(state.brushRows))

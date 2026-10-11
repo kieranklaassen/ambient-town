@@ -3,7 +3,15 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
 
-import { AUDITION_MAX_FRAMES, auditionSeconds, loadSampleIntoInstrument, type InstrumentDevice } from './instrument'
+import {
+  AUDITION_MAX_FRAMES,
+  auditionSeconds,
+  loadSampleIntoInstrument,
+  playInstrumentSample,
+  setInstrumentSampleLevel,
+  stopInstrumentSample,
+  type InstrumentDevice,
+} from './instrument'
 import type { InstrumentMessage } from './messages'
 
 vi.mock('./instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
@@ -36,6 +44,28 @@ function sent(buffer: AudioBuffer) {
   if (message.type !== 'load-sample') throw new Error('No sample was sent.')
   return { message, transfer }
 }
+
+describe('the sample voice', () => {
+  it('is told to play at a level only where the level is not the sound’s own', () => {
+    const posted: InstrumentMessage[] = []
+    const device = { postMessage: (message: InstrumentMessage) => posted.push(message) } as unknown as InstrumentDevice
+    playInstrumentSample(device)
+    playInstrumentSample(device, 1)
+    playInstrumentSample(device, 0.25)
+    // Nothing is a level too: a preview at the foot of the fader starts silent.
+    playInstrumentSample(device, 0)
+    setInstrumentSampleLevel(device, 0.5)
+    stopInstrumentSample(device)
+    expect(posted).toEqual([
+      { type: 'play-sample' },
+      { type: 'play-sample' },
+      { type: 'play-sample', level: 0.25 },
+      { type: 'play-sample', level: 0 },
+      { type: 'sample-level', level: 0.5 },
+      { type: 'stop-sample' },
+    ])
+  })
+})
 
 describe('loadSampleIntoInstrument', () => {
   it('sends a stereo sound interleaved and a mono sound as it is, in a buffer the voice keeps', () => {

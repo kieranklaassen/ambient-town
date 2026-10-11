@@ -1,15 +1,19 @@
-// The header's Upload cell and the panel under it: the cover and the text
-// made from the piece, and, where there is a server and a SoundCloud account,
-// the upload with where it has got to. Everything it shows and changes is the
-// page's one SoundCloud state (`use-soundcloud.ts`), which the agent's tools
-// use too, so an upload carries on when the panel is shut and the header's
-// note says where it is.
+// The Publish page of the Export panel (`../export-panel.tsx`): the cover
+// and the text made from the piece, and, where there is a server and a
+// SoundCloud account, the upload with where it has got to. Everything it
+// shows and changes is the page's one SoundCloud state (`use-soundcloud.ts`),
+// which the agent's tools use too, so an upload carries on when the panel is
+// shut and the header's note says where it is.
 //
-// The piece goes to one of two places, and a switch at the top of the panel
+// The piece goes to one of two places, and a switch at the top of the page
 // says which (`../upload-destination.tsx`): the person's SoundCloud account,
 // or the site's own public place (`../publish/publish-panel.tsx`). The cover
 // and the text describe the piece and not where it goes, so they are the same
 // on both sides.
+//
+// What goes to either is a file the piece was exported to, so the page
+// stands in the Export panel, after the export: until the piece is exported
+// there is nothing to send, and the panel says so.
 
 import { useEffect, useRef, useState } from 'react'
 
@@ -17,15 +21,31 @@ import { infoProps } from '@kieranklaassen/live-mix/react'
 
 import { PLACE } from '@/lib/place'
 import { formatDuration, formatFileSize, saveCover } from '../export-file'
-import HeaderPanel, { PanelNote } from '../header-panel'
+import { PanelNote } from '../header-panel'
 import PublishPanel from '../publish/publish-panel'
 import type { Publish } from '../publish/use-publish'
 import { csrfToken } from '../saved-sessions'
 import { SignInForm, messageOf } from '../session-controls'
-import { COPIED_MS, DestinationSwitch, LINK, clipsBy, type Destination } from '../upload-destination'
+import {
+  COPIED_MS,
+  DestinationSwitch,
+  EXPORT_FIRST_NOTE,
+  LINK,
+  clipsBy,
+  type Destination,
+} from '../upload-destination'
 import type { SavedSessions } from '../use-saved-sessions'
 import { useSwitchedOff } from '../use-station-notes'
-import { paintCover, type CoverScene } from './cover-art'
+import {
+  COVER_GROUNDS,
+  COVER_GROUND_WORDS,
+  COVER_STYLES,
+  COVER_STYLE_WORDS,
+  COVER_TEXTURES,
+  COVER_TEXTURE_WORDS,
+  paintCover,
+  type CoverScene,
+} from './cover-art'
 import { CONNECTION_PATH, type Sharing, type SoundcloudConnection } from './server'
 import {
   COVER_SIZE,
@@ -36,10 +56,15 @@ import {
   startOf,
   type TrackText,
 } from './track-text'
-import { COVER_SKIPPED, HOSTED_SITE, STAGE_WORDS, isRunning, type Soundcloud, type UploadStage } from './use-soundcloud'
+import {
+  COVER_SKIPPED,
+  STAGE_WORDS,
+  isRunning,
+  type Soundcloud,
+  type UploadSite,
+  type UploadStage,
+} from './use-soundcloud'
 
-/** The panel's width: fifteen cells. */
-const PANEL_WIDTH = 300
 /** The cover's side in the panel: seven cells, less the hairline under it. */
 const COVER_VIEW = 139
 const MEGABYTE = 1024 * 1024
@@ -92,7 +117,13 @@ function CoverCanvas({ scene, destination }: { scene: CoverScene; destination: D
     canvas.height = side
     // Where no canvas can be drawn on, the square stays empty and the rest of the panel works.
     const context = canvas.getContext('2d')
-    if (context) paintCover(context, scene, side)
+    if (!context) return
+    try {
+      paintCover(context, scene, side)
+    } catch (error) {
+      // A cover that cannot be painted leaves its square as far as it got; the page stays.
+      console.error('Ambient Town: the cover could not be painted', error)
+    }
   }, [scene])
 
   return (
@@ -105,15 +136,59 @@ function CoverCanvas({ scene, destination }: { scene: CoverScene; destination: D
       data-testid="soundcloud-cover"
       {...infoProps(
         'Cover',
-        `The cover of the ${WORDS[destination].piece}, drawn from the strokes on the field where they sit in time and in the room, in the colours of the theme, with the title on it. The same piece gives the same cover.`,
+        `The cover of the ${WORDS[destination].piece}, drawn from the strokes on the field where they sit in time and in the room, in the colours of the theme, with the title on it. Style, Ground and Texture choose how. The same piece gives the same cover.`,
       )}
     />
   )
 }
 
-/** The cover beside what can be done with it: another one, and the file. */
+/**
+ * One of the cover's two choices that stand under it, as a row of cells: the
+ * name of the choice, then what can be chosen, the chosen one lit.
+ */
+function CoverChoice<Value extends string>({
+  name,
+  values,
+  words,
+  chosen,
+  onChoose,
+}: {
+  name: 'Ground' | 'Texture'
+  values: readonly Value[]
+  words: Record<Value, { label: string; info: string }>
+  chosen: Value
+  onChoose: (value: Value) => void
+}) {
+  return (
+    <div className="flex h-5 border-b border-al-border">
+      <span className={LABEL}>{name}</span>
+      <div className="al-bar flex min-w-0 flex-1" role="radiogroup" aria-label={`Cover ${name.toLowerCase()}`}>
+        {values.map((value) => (
+          <button
+            key={value}
+            type="button"
+            role="radio"
+            aria-checked={chosen === value}
+            onClick={() => onChoose(value)}
+            className={`al-cell flex-1 first:border-l last:border-r-0 ${chosen === value ? 'al-cell--on' : ''}`}
+            data-testid={`cover-${name.toLowerCase()}-${value}`}
+            {...infoProps(
+              `${name}: ${words[value].label}`,
+              `${words[value].info}${chosen === value ? ' Chosen now.' : ''} The browser remembers the choice for the next piece.`,
+            )}
+          >
+            {words[value].label}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+/** The cover beside what can be done with it (another one, the file, its style), and its ground and texture under it. */
 function Cover({ soundcloud, destination }: { soundcloud: Soundcloud; destination: Destination }) {
   const [error, setError] = useState<string | null>(null)
+  const { look, setLook } = soundcloud
 
   async function download() {
     setError(null)
@@ -125,40 +200,78 @@ function Cover({ soundcloud, destination }: { soundcloud: Soundcloud; destinatio
   }
 
   return (
-    <div className="flex h-[140px] border-b border-al-border">
-      <CoverCanvas scene={soundcloud.scene} destination={destination} />
-      <div className="flex min-w-0 flex-1 flex-col">
-        <button
-          type="button"
-          onClick={soundcloud.another}
-          className="al-tab"
-          data-testid="soundcloud-another"
-          {...infoProps(
-            'Another',
-            'Draws a different cover from the same piece. The title and the rest of the text stay as they are.',
-          )}
-        >
-          Another
-        </button>
-        <button
-          type="button"
-          onClick={() => void download()}
-          className="al-tab"
-          data-testid="soundcloud-download-cover"
-          {...infoProps(
-            'Download cover',
-            `Saves the cover as a JPEG file, ${COVER_SIZE} pixels square, as it would go up to ${WORDS[destination].where}. Nothing is uploaded.`,
-          )}
-        >
-          Download cover
-        </button>
-        {error && (
-          <PanelNote tone="error" testId="soundcloud-cover-error">
-            {error}
-          </PanelNote>
-        )}
+    <>
+      <div className="flex h-[140px] border-b border-al-border">
+        <CoverCanvas scene={soundcloud.scene} destination={destination} />
+        <div className="flex min-w-0 flex-1 flex-col">
+          <button
+            type="button"
+            onClick={soundcloud.another}
+            className="al-tab"
+            data-testid="soundcloud-another"
+            {...infoProps(
+              'Another',
+              'Draws a different cover from the same piece, in the same style on the same ground. The title and the rest of the text stay as they are.',
+            )}
+          >
+            Another
+          </button>
+          <button
+            type="button"
+            onClick={() => void download()}
+            className="al-tab"
+            data-testid="soundcloud-download-cover"
+            {...infoProps(
+              'Download cover',
+              `Saves the cover as a JPEG file, ${COVER_SIZE} pixels square, as it would go up to ${WORDS[destination].where}. Nothing is uploaded.`,
+            )}
+          >
+            Download cover
+          </button>
+          <p className="al-heading flex h-5 shrink-0 items-center border-b border-al-border px-1.5 text-al-dim">Style</p>
+          <div className="grid grid-cols-2" role="radiogroup" aria-label="Cover style">
+            {COVER_STYLES.map((style, index) => (
+              <button
+                key={style}
+                type="button"
+                role="radio"
+                aria-checked={look.style === style}
+                onClick={() => setLook({ style })}
+                className={`al-tab ${index % 2 === 0 ? 'border-r border-al-border' : ''} ${
+                  look.style === style ? 'al-tab--on' : ''
+                }`}
+                data-testid={`cover-style-${style}`}
+                {...infoProps(
+                  `Style: ${COVER_STYLE_WORDS[style].label}`,
+                  `${COVER_STYLE_WORDS[style].info}${look.style === style ? ' Chosen now.' : ''} The browser remembers the choice for the next piece.`,
+                )}
+              >
+                {COVER_STYLE_WORDS[style].label}
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
-    </div>
+      <CoverChoice
+        name="Ground"
+        values={COVER_GROUNDS}
+        words={COVER_GROUND_WORDS}
+        chosen={look.ground}
+        onChoose={(ground) => setLook({ ground })}
+      />
+      <CoverChoice
+        name="Texture"
+        values={COVER_TEXTURES}
+        words={COVER_TEXTURE_WORDS}
+        chosen={look.texture}
+        onChoose={(texture) => setLook({ texture })}
+      />
+      {error && (
+        <PanelNote tone="error" testId="soundcloud-cover-error">
+          {error}
+        </PanelNote>
+      )}
+    </>
   )
 }
 
@@ -356,6 +469,28 @@ function ConnectForm({ again }: { again: boolean }) {
   )
 }
 
+/**
+ * The way to the site, for what is only done there: a new tab in a browser,
+ * and from the desktop app the person's own browser. The page stays.
+ */
+function SiteLink({ site, does }: { site: UploadSite; does: string }) {
+  return (
+    <a
+      href={site.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={`al-tab truncate ${LINK}`}
+      data-testid="soundcloud-site"
+      {...infoProps(
+        `Open ${site.name}`,
+        `Opens ${site.name} in your browser, where ${does}. This window stays as it is, and what is playing carries on.`,
+      )}
+    >
+      Open {site.name}
+    </a>
+  )
+}
+
 /** Which account is connected, and the way to let go of it. */
 function AccountRow({ soundcloud, connection }: { soundcloud: Soundcloud; connection: SoundcloudConnection }) {
   const [error, setError] = useState<string | null>(null)
@@ -449,43 +584,40 @@ const PUBLISHING = {
 }
 
 /** Why Upload cannot be pressed, or null when it can. */
-function heldBack(soundcloud: Soundcloud, soundOn: boolean, publishing: boolean): { note: string; info: string } | null {
+function heldBack(soundcloud: Soundcloud, publishing: boolean): { note: string; info: string } | null {
   if (isRunning(soundcloud.stage)) {
     return { note: 'An upload is running.', info: 'An upload is running. This waits until it has ended.' }
   }
   if (publishing) return PUBLISHING
-  // A file that was exported is there to send, with the sound on or off.
-  if (soundcloud.file !== null) return null
-  if (!soundOn) {
+  if (soundcloud.file === null) {
     return {
-      note: 'The sound is off. Start it to render the piece.',
-      info: 'The sound is off, so the piece cannot be rendered. A click or a key anywhere on the page starts it.',
-    }
-  }
-  if (!soundcloud.canRender) {
-    return {
-      note: 'There is nothing to render yet. Paint a stroke, hold a note or play the chords.',
-      info: 'Nothing to upload yet. It needs something to render: a stroke that is not muted, a held note or the chords playing.',
+      note: EXPORT_FIRST_NOTE,
+      info: 'Nothing is exported yet, so there is no file to upload. Export the piece first, under Export in this panel: what goes up is the exported file, as it was set and heard there.',
     }
   }
   return null
 }
 
+/** The kinds of file an export writes, as the choice between them names them. */
+const KIND_LABEL = { wav: 'WAV', mp3: 'MP3' } as const
+
 /**
- * What goes up: the exported file picked for it in the export panel, with a
- * way back to rendering, or a line saying how the piece will be rendered.
+ * What goes up: the exported file, and, where the export wrote both kinds,
+ * the choice between them. Nothing while the piece is not exported.
  */
-function Source({ soundcloud, renders }: { soundcloud: Soundcloud; renders: string }) {
+function Source({
+  soundcloud,
+  kinds,
+  onKind,
+}: {
+  soundcloud: Soundcloud
+  kinds: readonly ('wav' | 'mp3')[]
+  onKind: (kind: 'wav' | 'mp3') => void
+}) {
   const { file } = soundcloud
-  if (!file) {
-    return (
-      <PanelNote testId="soundcloud-source">
-        Upload renders the piece as Export is set: {renders}. To send a file you exported, press Upload on it in the
-        Export panel.
-      </PanelNote>
-    )
-  }
+  if (!file) return null
   const facts = `${formatDuration(file.durationSec)} · ${formatFileSize(file.blob.size)}`
+  const running = isRunning(soundcloud.stage)
   return (
     <div className="al-bar flex h-5 border-b border-al-border">
       <p
@@ -494,25 +626,41 @@ function Source({ soundcloud, renders }: { soundcloud: Soundcloud; renders: stri
         data-testid="soundcloud-file"
         {...infoProps(
           'File to upload',
-          'The exported file that goes up, picked with its Upload in the Export panel: exactly what was exported and measured there. It is for one upload.',
+          'The exported file that goes up: exactly what was exported, measured and played back in this panel. To send the piece another way, export it again.',
         )}
       >
         <span className="min-w-0 truncate text-al-text">{file.name}</span>
         <span className="shrink-0 font-mono tabular-nums">{facts}</span>
       </p>
-      <button
-        type="button"
-        onClick={() => soundcloud.pickFile(null)}
-        disabled={isRunning(soundcloud.stage)}
-        className="al-cell w-20 border-l border-r-0"
-        data-testid="soundcloud-file-clear"
-        {...infoProps(
-          'Render instead',
-          `Lets the picked file go. Upload then renders the piece as Export is set: ${renders}.`,
-        )}
-      >
-        Render
-      </button>
+      {kinds.length > 1 && (
+        <div className="flex border-l border-al-border" role="radiogroup" aria-label="Which exported file goes up">
+          {kinds.map((kind) => {
+            const chosen = file.name.endsWith(`.${kind}`)
+            return (
+              <button
+                key={kind}
+                type="button"
+                role="radio"
+                aria-checked={chosen}
+                onClick={() => onKind(kind)}
+                disabled={running}
+                className={`al-cell w-10 last:border-r-0 ${chosen ? 'al-cell--on' : ''}`}
+                data-testid={`soundcloud-file-${kind}`}
+                {...infoProps(
+                  `Upload the ${KIND_LABEL[kind]}`,
+                  `${
+                    kind === 'wav'
+                      ? 'Sends the exported WAV: every sample of the render. SoundCloud makes its own smaller copies from it.'
+                      : 'Sends the exported MP3: a tenth of the size, for a slow line. It is the same sound.'
+                  }${chosen ? ' Chosen now.' : ''}${running ? ' It is held while an upload is on its way.' : ''}`,
+                )}
+              >
+                {KIND_LABEL[kind]}
+              </button>
+            )
+          })}
+        </div>
+      )}
     </div>
   )
 }
@@ -520,13 +668,13 @@ function Source({ soundcloud, renders }: { soundcloud: Soundcloud; renders: stri
 /** What goes up, Private or Public, Upload, and where the upload is: its stage, how much has gone, and how it ended. */
 function UploadControls({
   soundcloud,
-  soundOn,
-  renders,
+  kinds,
+  onKind,
   publishing,
 }: {
   soundcloud: Soundcloud
-  soundOn: boolean
-  renders: string
+  kinds: readonly ('wav' | 'mp3')[]
+  onKind: (kind: 'wav' | 'mp3') => void
   /** A publish to the site's public place is running: nothing else is sent from the page meanwhile. */
   publishing: boolean
 }) {
@@ -534,14 +682,14 @@ function UploadControls({
   const isPublic = sharing === 'public'
   // On a remote nothing is uploaded from here: the line under Upload says where a track is.
   const off = useSwitchedOff('upload')
-  const held = off ? { note: off.text, info: off.info } : heldBack(soundcloud, soundOn, publishing)
-  const what = file ? `Puts ${file.name}` : 'Renders the piece as Export is set and puts it'
+  const held = off ? { note: off.text, info: off.info } : heldBack(soundcloud, publishing)
+  const what = `Puts ${file?.name ?? 'the exported file'}`
   const elsewhere = stage.kind === 'sending' && stage.elsewhere === true
   const after = `It is never offered for download there.${elsewhere ? ' The transfer shown below makes way for it.' : ''}`
 
   return (
     <>
-      <Source soundcloud={soundcloud} renders={renders} />
+      <Source soundcloud={soundcloud} kinds={kinds} onKind={onKind} />
       <div className="al-bar flex h-5 border-b border-al-border" role="radiogroup" aria-label="Who can hear the track">
         {SHARINGS.map((entry) => (
           <button
@@ -602,9 +750,8 @@ function UploadControls({
       {stage.kind === 'clipped' && (
         <>
           <PanelNote testId="soundcloud-clipped">
-            {file
-              ? `${file.name} clips by ${clipsBy(stage.overDb)}. Export again with the master lower, or send it as it is.`
-              : `The render clips by ${clipsBy(stage.overDb)}. Lower the master and press Upload, or send it as it is.`}
+            {file?.name ?? 'The exported file'} clips by {clipsBy(stage.overDb)}. Export again with the master
+            lower, or send it as it is.
           </PanelNote>
           <div className="al-bar flex h-5 border-b border-al-border">
             <button
@@ -617,7 +764,7 @@ function UploadControls({
                 'Upload anyway',
                 publishing
                   ? PUBLISHING.info
-                  : 'Sends the file as it is, clipping and all, without rendering again. To mend it instead, lower the master and render again.',
+                  : 'Sends the exported file as it is, clipping and all. To mend it instead, lower the master and export again.',
               )}
             >
               Upload anyway
@@ -661,8 +808,8 @@ function UploadControls({
             {...infoProps(
               'Send again',
               stage.kind === 'interrupted'
-                ? 'The track may already be on SoundCloud: look there first. Sends the file the server kept again, without rendering, with the text and the sharing as they are now.'
-                : 'Sends the file the server kept again, without rendering, with the text and the sharing as they are now. The server keeps the file for a day.',
+                ? 'The track may already be on SoundCloud: look there first. Sends the file the server kept again, with the text and the sharing as they are now.'
+                : 'Sends the file the server kept again, with the text and the sharing as they are now. The server keeps the file for a day.',
             )}
           >
             Send again
@@ -681,14 +828,14 @@ function UploadControls({
 function Service({
   soundcloud,
   sessions,
-  soundOn,
-  renders,
+  kinds,
+  onKind,
   publishing,
 }: {
   soundcloud: Soundcloud
   sessions: SavedSessions
-  soundOn: boolean
-  renders: string
+  kinds: readonly ('wav' | 'mp3')[]
+  onKind: (kind: 'wav' | 'mp3') => void
   publishing: boolean
 }) {
   const { service, connection } = soundcloud
@@ -698,24 +845,24 @@ function Service({
       <>
         <PanelNote testId="soundcloud-unavailable">{soundcloud.unavailable}</PanelNote>
         {site && (
-          <a
-            href={site.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={`al-tab truncate ${LINK}`}
-            data-testid="soundcloud-site"
-            {...infoProps(
-              `Open ${site.name}`,
-              `Opens ${site.name} in your browser, where uploading to SoundCloud is done once you are signed in to your account. This window stays as it is, and what is playing carries on.`,
-            )}
-          >
-            Open {site.name}
-          </a>
+          <SiteLink site={site} does="uploading to SoundCloud is done once you are signed in to your account" />
         )}
       </>
     )
   }
-  if (!soundcloud.signedIn) return <SignInForm sessions={sessions} lead={SIGN_IN_LEAD} />
+  // The desktop app is no page of the site: SoundCloud sends the person back to a browser there, so connecting is done there.
+  const elsewhere = soundcloud.connectAt
+  if (!soundcloud.signedIn) {
+    return elsewhere ? (
+      <SignInForm
+        sessions={sessions}
+        lead={`Sign in to ${elsewhere.name} to upload to SoundCloud.`}
+        comes="The sessions saved to your account come with it, and uploading through the SoundCloud account connected there."
+      />
+    ) : (
+      <SignInForm sessions={sessions} lead={SIGN_IN_LEAD} />
+    )
+  }
   if (!service) {
     // The server has not said what it has: it is still being asked, or it would not say.
     return soundcloud.serviceError === null ? null : (
@@ -744,7 +891,18 @@ function Service({
     )
   }
   if (!connection) {
-    return (
+    return elsewhere ? (
+      <>
+        <PanelNote testId="soundcloud-connect-elsewhere">
+          No SoundCloud account is connected. Connect one on {elsewhere.name} in a browser: sign in there, open
+          Export, turn it to Publish and to SoundCloud, and press Connect. It shows here when you come back.
+        </PanelNote>
+        <SiteLink
+          site={elsewhere}
+          does="you connect your SoundCloud account, signed in: Export, Publish, SoundCloud, then Connect"
+        />
+      </>
+    ) : (
       <>
         <PanelNote>Connect opens SoundCloud in a new tab to approve the app. This page stays as it is.</PanelNote>
         <ConnectForm again={false} />
@@ -758,122 +916,69 @@ function Service({
           {connection.username === null
             ? 'SoundCloud no longer accepts the stored sign-in.'
             : `SoundCloud no longer accepts the sign-in for ${connection.username}.`}{' '}
-          Connect again to go on uploading.
+          {elsewhere
+            ? `Connect again on ${elsewhere.name} in a browser to go on uploading: Export, Publish, SoundCloud, then Connect again.`
+            : 'Connect again to go on uploading.'}
         </PanelNote>
-        <ConnectForm again />
+        {elsewhere ? (
+          <SiteLink
+            site={elsewhere}
+            does="you connect your SoundCloud account again, signed in: Export, Publish, SoundCloud, then Connect again"
+          />
+        ) : (
+          <ConnectForm again />
+        )}
       </>
     )
   }
   return (
     <>
       <AccountRow soundcloud={soundcloud} connection={connection} />
-      <UploadControls soundcloud={soundcloud} soundOn={soundOn} renders={renders} publishing={publishing} />
+      <UploadControls soundcloud={soundcloud} kinds={kinds} onKind={onKind} publishing={publishing} />
     </>
   )
 }
 
-/**
- * Upload beside a file in the export panel: that file is picked to go up,
- * and the page opens the Upload panel on it. Nothing is sent by this press.
- */
-export function ExportUpload({
-  soundcloud,
-  format,
-  onPick,
-}: {
+interface PublishPageProps {
+  /** The page's SoundCloud state: everything the SoundCloud side shows and changes. */
   soundcloud: Soundcloud
-  format: 'wav' | 'mp3'
-  onPick: () => void
-}) {
-  const running = isRunning(soundcloud.stage)
-  return (
-    <button
-      type="button"
-      onClick={onPick}
-      disabled={running}
-      className="al-cell w-10 border-r-0 px-0"
-      data-testid={`export-upload-${format}`}
-      {...infoProps(
-        'Upload the file',
-        running
-          ? 'An upload to SoundCloud is running. This waits until it has ended.'
-          : `Opens the Upload panel with this file picked to go up, to SoundCloud or to ${PLACE.name}: exactly what was exported and measured here, with the cover and the text of the piece. Nothing is sent until you press Upload or Publish there.`,
-      )}
-    >
-      Upload
-    </button>
-  )
-}
-
-interface SoundcloudPanelProps {
-  /** The page's SoundCloud state: everything the panel shows and changes. */
-  soundcloud: Soundcloud
-  /** The page's publishing to the site's public place: what the panel's other side shows and changes. */
+  /** The page's publishing to the site's public place: what the other side shows and changes. */
   publish: Publish
-  /** Which of the two the panel is on, and what the switch at its top calls (`useDestination`). */
+  /** Which of the two the page is on, and what the switch at its top calls (`useDestination`). */
   destination: Destination
   onDestination: (destination: Destination) => void
-  /** The account's side of the page: the panel asks for the sign-in with the form Save uses. */
+  /** The account's side of the page: the sign-in is asked for with the form Save uses. */
   sessions: SavedSessions
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  /** The audio is running: without it nothing can be rendered. */
-  soundOn: boolean
-  /** How Export is set, in a few words: what a render for an upload will be. */
-  renders: string
-  /** The same without the kind of file: a publish is an MP3 whatever Export is set to. */
-  publishRenders: string
-  /** How far the export that is running has got, 0 to 1; null while none is. */
-  renderProgress: number | null
+  /** The kinds of file the export wrote, in the order it wrote them: none while the piece is not exported. */
+  kinds: readonly ('wav' | 'mp3')[]
+  /** Chooses which of them goes to SoundCloud, where there are two. */
+  onKind: (kind: 'wav' | 'mp3') => void
+  /** How far the MP3 that is being written for a publish has got, 0 to 1; null while none is. */
+  encodeProgress: number | null
 }
 
 /**
- * The header's Upload cell and its panel. The switch, the cover and the text
- * are there in every state, since they need no SoundCloud and no account;
- * what stands under them is the chosen destination's, decided by where the
- * server and the account are.
+ * The Publish page of the Export panel, under the exported files. The
+ * switch, the cover and the text are there in every state, since they need
+ * no SoundCloud, no account and no export; what stands under them is the
+ * chosen destination's, decided by where the server, the account and the
+ * export are.
  */
-export default function SoundcloudPanel({
+export default function PublishPage({
   soundcloud,
   publish,
   destination,
   onDestination,
   sessions,
-  open,
-  onOpenChange,
-  soundOn,
-  renders,
-  publishRenders,
-  renderProgress,
-}: SoundcloudPanelProps) {
-  const running = isRunning(soundcloud.stage)
-  const name = destination === 'place' ? `Publish on ${PLACE.name}` : 'Upload to SoundCloud'
+  kinds,
+  onKind,
+  encodeProgress,
+}: PublishPageProps) {
   return (
-    <HeaderPanel
-      open={open}
-      onOpenChange={onOpenChange}
-      label="Upload"
-      title={`Upload the piece to SoundCloud or publish it on ${PLACE.name}, with a cover and text made from it`}
-      cellClassName="w-10 border-l border-r-0 px-0 in-[.al-statusbar]:border-l-0"
-      name={name}
-      width={PANEL_WIDTH}
-      align="right"
-      testId="soundcloud"
-      info={infoProps(
-        'Upload',
-        soundcloud.unavailable !== null
-          ? `Opens the cover and the text made from the piece, to save and to copy. Uploading to SoundCloud is done on ${(soundcloud.site ?? HOSTED_SITE).name}, signed in to your account, and so is publishing on ${PLACE.name}.`
-          : running
-            ? 'An upload to SoundCloud is on its way. Opens the panel, which says where it is.'
-            : publish.running
-              ? `A piece is on its way to ${PLACE.name}. Opens the panel, which says where it is.`
-              : `Opens the panel that puts the piece on your SoundCloud account or on ${PLACE.name}, the public place on this site: a cover drawn from the strokes, a title, a description and tags, then the upload and the link to it.`,
-      )}
-    >
-      <p className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim">{name}</p>
+    <>
       <DestinationSwitch destination={destination} onDestination={onDestination} />
       <Cover soundcloud={soundcloud} destination={destination} />
-      {/* The sign-in is what a signed-out panel waits for, so the focus starts there and not in Title. */}
+      {/* Where the page asks for a sign-in, the focus starts there; otherwise in the title, the first thing to look over. */}
       <TextFields
         soundcloud={soundcloud}
         focusTitle={soundcloud.unavailable !== null || soundcloud.signedIn}
@@ -881,60 +986,56 @@ export default function SoundcloudPanel({
       />
       <TextActions soundcloud={soundcloud} destination={destination} />
       {destination === 'place' ? (
-        <PublishPanel
-          publish={publish}
-          soundcloud={soundcloud}
-          sessions={sessions}
-          renders={publishRenders}
-          renderProgress={renderProgress}
-        />
+        <PublishPanel publish={publish} soundcloud={soundcloud} sessions={sessions} encodeProgress={encodeProgress} />
       ) : (
         <Service
           soundcloud={soundcloud}
           sessions={sessions}
-          soundOn={soundOn}
-          renders={renders}
+          kinds={kinds}
+          onKind={onKind}
           publishing={publish.running}
         />
       )}
-    </HeaderPanel>
+    </>
   )
 }
+
+/** Where the header's notes say the rest is. */
+const OPENS = 'Export, in the top bar, opens the panel, and Publish there shows it.'
 
 /** What the top bar says of a stage while the panel is shut. */
 function noteOf(stage: UploadStage): { text: string; info: string; error?: boolean } | null {
   switch (stage.kind) {
     case 'idle':
       return null
-    case 'rendering':
     case 'sending':
     case 'publishing': {
       const words = stageWords(stage)
       return {
         text: `Upload: ${words.charAt(0).toLowerCase()}${words.slice(1)}`,
-        info: 'Where the upload to SoundCloud is. It carries on with the panel shut; Upload, in the status bar or in the menu on a small screen, opens it.',
+        info: `Where the upload to SoundCloud is. It carries on with the panel shut. ${OPENS}`,
       }
     }
     case 'clipped':
       return {
-        text: `Clips by ${clipsBy(stage.overDb)}: open Upload to send it anyway`,
-        info: 'The file for the upload is over full scale, so nothing was sent. Upload, in the status bar or in the menu on a small screen, opens the panel, to send it as it is; or lower the master and upload again.',
+        text: `Clips by ${clipsBy(stage.overDb)}: open Export, Publish to send it anyway`,
+        info: `The exported file is over full scale, so nothing was sent. ${OPENS} Send it as it is from there, or lower the master and export again.`,
       }
     case 'done':
       return {
-        text: 'Uploaded: open Upload for the link',
-        info: 'The piece is on SoundCloud. Upload, in the status bar or in the menu on a small screen, opens the panel, with the link to the track.',
+        text: 'Uploaded: the link is under Export, Publish',
+        info: `The piece is on SoundCloud. ${OPENS} The link to the track is there.`,
       }
     case 'failed':
       return {
         text: stage.error,
-        info: 'Why the upload to SoundCloud stopped. Upload, in the status bar or in the menu on a small screen, opens the panel, to try again.',
+        info: `Why the upload to SoundCloud stopped. ${OPENS} Try again from there.`,
         error: true,
       }
     case 'interrupted':
       return {
         text: 'Cut off: check SoundCloud before sending again',
-        info: 'The upload was cut off after the audio had left for SoundCloud, so the track may or may not be there. Look on SoundCloud first; Upload, in the status bar or in the menu on a small screen, opens the panel, to send it again.',
+        info: `The upload was cut off after the audio had left for SoundCloud, so the track may or may not be there. Look on SoundCloud first. ${OPENS} Send it again from there.`,
       }
   }
 }
@@ -947,12 +1048,15 @@ export function SoundcloudNote({ soundcloud, panelOpen }: { soundcloud: Soundclo
   const { stage } = soundcloud
   const running = isRunning(stage)
   // An upload that ran while the panel was shut has an end nobody has looked
-  // at yet. One that had ended before the page was opened is old news.
+  // at yet. One that had ended before the page was opened is old news. A file
+  // that clips stops an upload before it runs, and is this page's question
+  // for as long as it stands.
+  const asks = stage.kind === 'clipped'
   const [unseen, setUnseen] = useState(false)
   useEffect(() => {
     if (panelOpen) setUnseen(false)
-    else if (running) setUnseen(true)
-  }, [panelOpen, running])
+    else if (running || asks) setUnseen(true)
+  }, [panelOpen, running, asks])
 
   const note = panelOpen || !(running || unseen) ? null : noteOf(stage)
   if (!note) return null

@@ -24,7 +24,7 @@ export interface PaletteActions {
   onReseed: () => void
   onExportPanel: () => void
   onUploadPanel: () => void
-  /** Opens the Upload panel turned to the site's public place, where a piece is published. */
+  /** Opens the Export panel on its Publish page, turned to the site's public place, where a piece is published. */
   onPublishPanel: () => void
   onAgent: () => void
   /** Stops the agent where it is, whatever handed it the work: its window, Find, the Make row, a sketch. */
@@ -35,6 +35,8 @@ export interface PaletteActions {
   onDeal: () => void
   onScatter: () => void
   onNewInHand: () => void
+  /** Opens the selected stroke's menu, where its chords are set (`stroke-menu.tsx`): the keyboard's way to a right-click on it. */
+  onStrokeChords: () => void
   /** The piece's tempo, in beats a minute, and what sets it: the tempo has no control on the page, so Find is where a person sets it. */
   bpm: number
   onTempo: (bpm: number) => void
@@ -262,17 +264,17 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
       },
       {
         id: 'panel.upload',
-        title: 'Show or hide the upload panel',
+        title: 'Show or hide Publish in the export panel, where a piece is uploaded',
         group: 'Panels',
-        words: 'cover publish share',
+        words: 'upload soundcloud cover share',
         run: () => now().onUploadPanel(),
       },
-      // The same panel, turned to the site's public place: shown, and left open when it already is.
+      // The same page, turned to the site's public place: shown, and left open when it already is.
       {
         id: 'panel.publish',
-        title: `Show the upload panel for ${PLACE.name}`,
+        title: `Show Publish for ${PLACE.name}`,
         group: 'Panels',
-        words: 'publish public place piece listen address take down',
+        words: 'publish public place piece listen address delete remove take down unpublish',
         run: () => now().onPublishPanel(),
       },
       {
@@ -318,6 +320,14 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
         group: 'The hand',
         words: 'focus generate make seed fresh',
         run: () => now().onNewInHand(),
+      },
+      {
+        id: 'stroke.chords',
+        title: 'Chords of the selected stroke',
+        group: 'Editing',
+        words: 'chord chords progression pattern harmony change turns passes random menu right click options',
+        disabled: !strokeSelected,
+        run: () => now().onStrokeChords(),
       },
       {
         id: 'strip.mix',

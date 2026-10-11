@@ -11,9 +11,12 @@ import {
 } from '@kieranklaassen/live-mix'
 
 import {
+  KEPT_META,
   channelGroupOf,
   channelOf,
   inTheMix,
+  keptFor,
+  keptParamsOf,
   mergedInto,
   soundStrip,
   soundStripOwner,
@@ -440,6 +443,50 @@ describe('the effects a merge keeps', () => {
     expect(bus(score, WIND).strip.inserts).toMatchObject([{ deviceId: 'echo', params: { time: 0.3 } }])
     expect(bus(score, WIND).strip.level).toBe(0.4)
     expect(validateScore(score)).toEqual([])
+  })
+})
+
+describe('what a build keeps beside an effect, through a merge and a split', () => {
+  /** As a build keeps the settings of a later one that its own effect has no knob for (`repairOps`). */
+  const keep = (arrangement: Arrangement, id: string, deviceId: string) =>
+    arrangement.document.apply(
+      { type: 'score.setMeta', patch: { [KEPT_META]: { params: { [id]: { deviceId, params: { later: 2 } } } } } },
+      { history: false },
+    )
+
+  it('goes with the effect to the id it is given on the bus, back with it on a split, and back by undo', () => {
+    const arrangement = piece()
+    effect(arrangement, 'brush-7', { id: 'plate-1', deviceId: 'plate', params: { mix: 0.4 } })
+    keep(arrangement, 'plate-1', 'plate')
+    arrangement.document.endGesture()
+    const before = arrangement.serialize()
+
+    arrangement.mergeChannel(RAIN, PIANO)
+    const [moved] = bus(arrangement.score, PIANO).strip.inserts
+    expect(moved.id).not.toBe('plate-1')
+    expect(keptParamsOf(arrangement.score)).toEqual({ [moved.id]: { deviceId: 'plate', params: { later: 2 } } })
+    expect(keptFor(keptParamsOf(arrangement.score), moved)?.params).toEqual({ later: 2 })
+
+    arrangement.splitChannel(RAIN)
+    const back = track(arrangement.score, PIANO).strip.inserts.find((device) => device.deviceId === 'plate')!
+    expect(keptFor(keptParamsOf(arrangement.score), back)?.params).toEqual({ later: 2 })
+    expect(Object.keys(keptParamsOf(arrangement.score))).toEqual([back.id])
+
+    arrangement.undo()
+    arrangement.undo()
+    expect(arrangement.serialize()).toBe(before)
+  })
+
+  it('gives no effect moved by a merge the id that another one’s settings are kept under', () => {
+    const arrangement = piece()
+    effect(arrangement, 'brush-7', { id: 'plate-5', deviceId: 'plate' })
+    // Kept for a plate that has left the piece: its id is free in the document, and is not this one's to take.
+    keep(arrangement, 'plate-1', 'plate')
+    arrangement.mergeChannel(RAIN, PIANO)
+    const [moved] = bus(arrangement.score, PIANO).strip.inserts
+    expect(moved.id).toBe('plate-2')
+    expect(keptFor(keptParamsOf(arrangement.score), moved)).toBeNull()
+    expect(Object.keys(keptParamsOf(arrangement.score))).toEqual(['plate-1'])
   })
 })
 

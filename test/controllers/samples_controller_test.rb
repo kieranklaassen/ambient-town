@@ -33,9 +33,8 @@ class SamplesControllerTest < ActionDispatch::IntegrationTest
   test "create takes an uploaded file and nothing in its place, another account's file least of all" do
     sign_in_as(@user)
     post samples_path, params: { name: "Mine", audio_file: wav_upload }
-    get root_path
-    # As it stands in the address the page is given for the sound.
-    signed_id = inertia_props["props"]["samples"].sole["url"][%r{/blobs/redirect/([^/]+)/}, 1]
+    # What stands for the file where Rails itself hands one out, which another account could come by.
+    signed_id = @user.samples.sole.audio_file.signed_id
 
     sign_in_as(users(:other))
     assert_no_difference -> { Sample.count } do

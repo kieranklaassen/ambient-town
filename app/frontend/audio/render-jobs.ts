@@ -33,11 +33,13 @@ export interface JobAudio {
 export type RenderJob =
   /**
    * A factory sound in full, `transpose` semitones from the bank's own key
-   * (the key of the piece; 0 when left out). A sound of the bank goes by its
-   * id alone. A pack's sound brings its recipe as `sound`: the packs are a
+   * (the key of the piece; 0 when left out). `bpm` is the tempo one that
+   * keeps time is played at, where that is not the tempo it is written at
+   * (see `soundTempo`); every other job has none. A sound of the bank goes by
+   * its id alone. A pack's sound brings its recipe as `sound`: the packs are a
    * script of their own that a render worker never fetches (see `soundJob`).
    */
-  | { kind: 'sound'; soundId: string; transpose?: number; sound?: FactorySound }
+  | { kind: 'sound'; soundId: string; transpose?: number; bpm?: number; sound?: FactorySound }
   /** Eight seconds of a preset; `sample` is what a sample instrument plays. */
   | { kind: 'preset'; patch: PresetPatch; sample?: JobAudio }
   /** Eight seconds of a chain, on `input` or on the library's dry electric piano. */
@@ -59,15 +61,37 @@ function soundOf(job: Extract<RenderJob, { kind: 'sound' }>): FactorySound | und
 }
 
 /**
- * The job that renders a factory sound `transpose` semitones from the bank's
- * own key. A sound of a pack takes its recipe along, so the job can be keyed
- * and run where the packs have not been fetched; a sound of the bank is found
- * by its id wherever the job goes, and its key is what it always was.
+ * The tempo a factory sound's render is named by when the piece is at `bpm`:
+ * that tempo for a sound that keeps time (a drum loop, a pulse: one with a
+ * `bpm` of its own), and nothing for every other sound, which is one render
+ * at any tempo. Nothing at the tempo the sound is written at either, so the
+ * render of a piece at that tempo goes by the name it always had.
  */
-export function soundJob(sound: FactorySound, transpose: number): Extract<RenderJob, { kind: 'sound' }> {
-  return soundsById.has(sound.id)
-    ? { kind: 'sound', soundId: sound.id, transpose }
-    : { kind: 'sound', soundId: sound.id, transpose, sound }
+export function soundTempo(sound: FactorySound, bpm: number | undefined): number | undefined {
+  if (sound.bpm === undefined || bpm === undefined || !Number.isFinite(bpm)) return undefined
+  return bpm === sound.bpm ? undefined : bpm
+}
+
+/**
+ * The job that renders a factory sound `transpose` semitones from the bank's
+ * own key, with the piece at `bpm`. A sound of a pack takes its recipe along,
+ * so the job can be keyed and run where the packs have not been fetched; a
+ * sound of the bank is found by its id wherever the job goes, and its key is
+ * what it always was.
+ */
+export function soundJob(
+  sound: FactorySound,
+  transpose: number,
+  bpm?: number,
+): Extract<RenderJob, { kind: 'sound' }> {
+  const tempo = soundTempo(sound, bpm)
+  return {
+    kind: 'sound',
+    soundId: sound.id,
+    transpose,
+    ...(tempo === undefined ? {} : { bpm: tempo }),
+    ...(soundsById.has(sound.id) ? {} : { sound }),
+  }
 }
 
 /** A short stamp of anything that can be written as JSON: two values with the same stamp are taken to be the same. */
@@ -113,7 +137,10 @@ export function renderJobKey(job: RenderJob): string | null {
   switch (job.kind) {
     case 'sound': {
       const sound = soundOf(job)
-      return sound ? `sound:${sound.id}:${soundStamp(sound)}:${job.transpose ?? 0}` : null
+      if (!sound) return null
+      // A tempo is named only where the render is played at one: every other key is what it was before sounds kept time.
+      const tempo = job.bpm === undefined ? '' : `:${job.bpm}bpm`
+      return `sound:${sound.id}:${soundStamp(sound)}:${job.transpose ?? 0}${tempo}`
     }
     case 'preset':
       if (job.sample && job.sample.key === null) return null
@@ -150,7 +177,7 @@ function startRenderJob(job: RenderJob, context: FactoryRenderContext): Promise<
     case 'sound': {
       const sound = soundOf(job)
       if (!sound) return Promise.reject(new Error(`There is no factory sound "${job.soundId}".`))
-      return renderSound(sound, context, job.transpose ?? 0)
+      return renderSound(sound, context, job.transpose ?? 0, job.bpm)
     }
     case 'preset':
       return renderPreset(job.patch, context, job.sample?.audio)

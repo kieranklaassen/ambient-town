@@ -94,10 +94,10 @@ describe('unzip', () => {
     expect((await unzip(padded.subarray(5, 5 + zip.length))).get('a.txt')).toEqual(ascii('hello'))
   })
 
-  it('reads a deflated entry, as another program writes one', async () => {
-    const body = ascii('ambient '.repeat(200))
+  /** A zip of `body` deflated, as another program writes one, saying it unpacks to `says` bytes. */
+  async function deflated(body: Uint8Array, says: number = body.length): Promise<Uint8Array> {
     const packed = new Uint8Array(
-      await new Response(new Blob([body]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer(),
+      await new Response(new Blob([body as BlobPart]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer(),
     )
     // The stored zip of the packed bytes, with its headers rewritten to say they are deflated.
     const zip = await bytesOf(zipOne('long.txt', packed))
@@ -106,9 +106,33 @@ describe('unzip', () => {
     for (const header of [0, central + 2]) {
       view.setUint16(header + 8, 8, true)
       view.setUint32(header + 14, crc32(body), true)
-      view.setUint32(header + 22, body.length, true)
+      view.setUint32(header + 22, says, true)
     }
-    expect((await unzip(zip)).get('long.txt')).toEqual(body)
+    return zip
+  }
+
+  it('reads a deflated entry, as another program writes one', async () => {
+    const body = ascii('ambient '.repeat(200))
+    expect((await unzip(await deflated(body))).get('long.txt')).toEqual(body)
+  })
+
+  it('refuses an entry that unpacks to more than it says, or to less', async () => {
+    // A megabyte of nothing packs into a kilobyte: it is given up once it is past what it said.
+    const nothing = new Uint8Array(1_048_576)
+    await expect(unzip(await deflated(nothing, 1000))).rejects.toThrow(/not the length it says/)
+    await expect(unzip(await deflated(nothing, nothing.length + 1))).rejects.toThrow(/not the length it says/)
+  })
+
+  it('refuses a file whose entries come to more than it is allowed, before unpacking the one that passes it', async () => {
+    const nothing = new Uint8Array(1_048_576)
+    const zip = await deflated(nothing)
+    expect(zip.length).toBeLessThan(4096)
+    expect((await unzip(zip, { most: nothing.length })).get('long.txt')).toEqual(nothing)
+    await expect(unzip(zip, { most: nothing.length - 1 })).rejects.toThrow(/more than can be opened here/)
+    // Stored entries count for what they are.
+    const stored = await bytesOf(zipFiles([{ name: 'a', bytes: ascii('hello') }, { name: 'b', bytes: ascii('world') }]))
+    expect((await unzip(stored, { most: 10 })).size).toBe(2)
+    await expect(unzip(stored, { most: 9 })).rejects.toBeInstanceOf(ZipError)
   })
 
   it('refuses what is not a zip, and one that is cut short', async () => {

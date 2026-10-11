@@ -2,8 +2,10 @@ import { Link, router } from '@inertiajs/react'
 import { useEffect, useState, type ReactNode } from 'react'
 
 import { PLACE } from '@/lib/place'
+import { RADIO } from '@/lib/radio'
 
 import { GONE, HOME, PLAYER } from './copy'
+import { OwnPieces, useOwned } from './delete'
 import { Play, Player, Times, usePlaying } from './player'
 import { Wave } from './wave'
 
@@ -12,39 +14,55 @@ import { Wave } from './wave'
  * top, the page, and at the foot of the window the bar that shows what plays. Each page
  * names it as its layout (index.tsx, show.tsx), so Inertia keeps it, and the audio element
  * in it, while the page under it changes: that is what keeps a piece playing from the list
- * to its own page and back.
+ * to its own page and back. It also holds which pieces are the visitor's own (delete.tsx).
  */
 export function Layout({ children }: { children: ReactNode }) {
-  const gone = useGone()
-
   return (
     <Player>
-      <header className="bar pieces-bar">
-        <div className="wrap bar-in">
-          {/* A visit inside these pages, so what plays goes on. */}
-          <Link className="name" href={PLACE.path}>
-            {PLACE.title}
-          </Link>
-          {/* A plain link: the landing page and the instrument each have an entry of their own. */}
-          <a className="pieces-home" href={HOME.path}>
-            {/* The app's own mark: a lower-case a whose bowl is a loop and whose stem is the playhead. */}
-            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-              <circle cx="10.5" cy="12" r="6.5" fill="none" stroke="currentColor" strokeWidth="2.2" />
-              <rect x="17" y="4.5" width="2.2" height="15" fill="var(--lm-accent)" />
-            </svg>
-            {HOME.name}
-          </a>
+      <OwnPieces>
+        <header className="bar pieces-bar">
+          <div className="wrap bar-in">
+            {/* A visit inside these pages, so what plays goes on. */}
+            <Link className="name" href={PLACE.path}>
+              {PLACE.title}
+            </Link>
+            {/* Plain links: the radio, and the landing page and the instrument, each have an entry of their own. */}
+            <a className="pieces-radio" href={RADIO.path}>
+              {RADIO.title}
+            </a>
+            <a className="pieces-home" href={HOME.path}>
+              {/* The app's own mark: a lower-case a whose bowl is a loop and whose stem is the playhead. */}
+              <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+                <circle cx="10.5" cy="12" r="6.5" fill="none" stroke="currentColor" strokeWidth="2.2" />
+                <rect x="17" y="4.5" width="2.2" height="15" fill="var(--lm-accent)" />
+              </svg>
+              {HOME.name}
+            </a>
+          </div>
+        </header>
+        {children}
+        <div className="pieces-foot">
+          <Said />
+          <Playing />
         </div>
-      </header>
-      {children}
-      <div className="pieces-foot">
-        {/* Always in the page, and empty until there is something to say, so a reader hears it when it comes. */}
-        <p className="pieces-said" role="status">
-          {gone ? GONE : ''}
-        </p>
-        <Playing />
-      </div>
+      </OwnPieces>
     </Player>
+  )
+}
+
+/**
+ * The sentence at the foot: that a piece a title led to is gone, or that one was deleted
+ * from here. Always in the page, and empty until there is something to say, so a reader
+ * hears it when it comes.
+ */
+function Said() {
+  const gone = useGone()
+  const { said } = useOwned()
+
+  return (
+    <p className="pieces-said" role="status">
+      {gone ? GONE : (said ?? '')}
+    </p>
   )
 }
 

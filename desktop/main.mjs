@@ -60,7 +60,7 @@ import { pluginHostBinaryPath, startPluginHost } from '@kieranklaassen/live-mix/
 
 import { startBridge } from '../bridge/server.mjs'
 import { AccountKey } from './account-key.mjs'
-import { Account } from './account.mjs'
+import { Account, isAccountAudio } from './account.mjs'
 import { AgentKey } from './agent-key.mjs'
 import { chooseModel, modelNow } from './agent-model.mjs'
 import { TurnFailed, answerTurn } from './agent-turn.mjs'
@@ -155,7 +155,26 @@ function watchedKey(url) {
   return host === 'ambient-live' && pathname.startsWith(WATCHED_ROUTE) ? pathname.slice(WATCHED_ROUTE.length) : null
 }
 
+/**
+ * A sound of the account's library or an export it keeps, which the page asks
+ * for at the address a page of the website asks the server at
+ * (`/library/12/audio`): the shell asks the account's server with the
+ * sign-in, and the file goes to the page as it arrives. Null for any other
+ * request.
+ */
+function accountAudio(request) {
+  const { host, pathname, search } = new URL(request.url)
+  if (host !== 'ambient-live' || search !== '' || !isAccountAudio(pathname)) return null
+  if (request.method !== 'GET' || !account) return new Response('Not found', { status: 404, headers: ISOLATION })
+  return account.audio(pathname, request.headers.get('range')).then(
+    (answer) => new Response(answer.body, { status: answer.status, headers: { ...Object.fromEntries(answer.headers), ...ISOLATION, 'Cache-Control': 'no-cache' } }),
+    () => new Response('Not found', { status: 502, headers: ISOLATION }),
+  )
+}
+
 async function serve(request) {
+  const audio = accountAudio(request)
+  if (audio) return audio
   const key = watchedKey(request.url)
   // A recording is read where it is, when it is asked for; one that is not listed now is not there to ask for.
   const file = key === null ? siteFile(request.url) : watchedFolder.file(key)

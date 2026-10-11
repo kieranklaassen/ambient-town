@@ -1803,6 +1803,10 @@ describe('PresetBrowser and ChainBrowser', () => {
 
   const chainHeadings = () => screen.getAllByRole('heading').map((heading) => heading.textContent)
   const labelOf = (id: string) => FACTORY_CHAIN_CATEGORIES.find((category) => category.id === id)!.label
+  /** The bank holds more chains than a list draws at first: press for the rest until every row is drawn. */
+  const drawEveryRow = () => {
+    for (let rest = screen.queryByTestId('chain-rest'); rest; rest = screen.queryByTestId('chain-rest')) fireEvent.click(rest)
+  }
 
   it('leads the chains with the groups that suit the channel lit in Onto, and hides none', () => {
     for (const channel of ['instrument', 'sound', 'input', 'master'] as const) {
@@ -1815,9 +1819,12 @@ describe('PresetBrowser and ChainBrowser', () => {
     expect(chip.textContent).toBe(`For Master${master.length}`)
     expect(chip.getAttribute('aria-pressed')).toBe('true')
     expect(chainHeadings()[0]).toBe('Master')
-    expect(chainHeadings()).toHaveLength(FACTORY_CHAIN_CATEGORIES.length)
     expect(screen.getAllByTestId('chain-row')).toHaveLength(drawnAtFirst(CHAINS.length))
     expect(screen.queryByTestId('chain-more')).toBeNull()
+    // A group that begins past the rows drawn at first has its heading with them, further down.
+    drawEveryRow()
+    expect(screen.getAllByTestId('chain-row')).toHaveLength(CHAINS.length)
+    expect(chainHeadings()).toHaveLength(FACTORY_CHAIN_CATEGORIES.length)
     expect(screen.getByTestId('chain-scope-all').textContent).toBe(`All${CHAINS.length}`)
     expect((screen.getByTestId('patch-filter') as HTMLInputElement).placeholder).toBe(`Search ${CHAINS.length} chains`)
     // The kind cells keep the bank's order and count every group.
@@ -1827,6 +1834,7 @@ describe('PresetBrowser and ChainBrowser', () => {
 
     // All puts the list back in the bank's order.
     fireEvent.click(screen.getByTestId('chain-scope-all'))
+    drawEveryRow()
     expect(chainHeadings()).toEqual(FACTORY_CHAIN_CATEGORIES.map((category) => category.label))
   })
 
@@ -2091,7 +2099,8 @@ describe('SampleBrowser with the factory bank', () => {
     )
     expect(screen.getByTestId('browser-tab-factory').getAttribute('aria-selected')).toBe('true')
     const rows = screen.getAllByTestId('sample-row')
-    expect(rows).toHaveLength(FACTORY_SAMPLES.length)
+    // The bank is more than a list draws at first; the rest is drawn as the view nears it.
+    expect(rows).toHaveLength(drawnAtFirst(FACTORY_SAMPLES.length))
     const [first] = FACTORY_SAMPLE_ITEMS
     expect(rows[0].textContent).toContain(first.name)
     expect(rows[0].title).toContain(first.description)
@@ -2113,7 +2122,7 @@ describe('SampleBrowser with the factory bank', () => {
     render(<SampleBrowser {...base} samples={[]} factorySamples={FACTORY_SAMPLE_ITEMS} onPickBrush={() => {}} {...overrides} />)
   const sampleRows = () => screen.getAllByTestId('sample-row')
 
-  it('leads each row with its play cell, which plays without picking the brush', () => {
+  it('leads each row with its play cell, which picks its row and plays it', () => {
     const onPlay = vi.fn()
     const onStop = vi.fn()
     const onPickBrush = vi.fn()
@@ -2128,9 +2137,12 @@ describe('SampleBrowser with the factory bank', () => {
     expect(sounding.getAttribute('aria-label')).toBe('Stop')
     fireEvent.click(idle)
     expect(onPlay).toHaveBeenCalledWith(first)
+    // What is heard is what is picked: the arrow keys go on from that row.
+    expect(onPickBrush).toHaveBeenCalledExactlyOnceWith(first)
     fireEvent.click(sounding)
     expect(onStop).toHaveBeenCalledTimes(1)
-    expect(onPickBrush).not.toHaveBeenCalled()
+    // Stopping a sound picks nothing.
+    expect(onPickBrush).toHaveBeenCalledTimes(1)
     // The row that sounds carries the line, as long as the sound is.
     const line = screen.getByTestId('row-progress')
     expect(sampleRows()[1].contains(line)).toBe(true)
@@ -2250,9 +2262,14 @@ describe('SampleBrowser with the factory bank', () => {
     expect(screen.queryByTestId('sample-count')).toBeNull()
 
     const [first] = screen.getAllByTestId('sample-group')
+    // The first group's rows lead the list until it is folded, and then the next group's do. The count alone
+    // cannot say so: a list draws so many rows at first, and the bank is more than that folded or not.
+    expect(groups[1].rows[0].name).not.toBe(groups[0].rows[0].name)
+    expect(sampleRows()[0].textContent).toContain(groups[0].rows[0].name)
     fireEvent.click(first)
     expect(first.getAttribute('aria-expanded')).toBe('false')
-    expect(sampleRows()).toHaveLength(FACTORY_SAMPLE_ITEMS.length - groups[0].rows.length)
+    expect(sampleRows()).toHaveLength(drawnAtFirst(FACTORY_SAMPLE_ITEMS.length - groups[0].rows.length))
+    expect(sampleRows()[0].textContent).toContain(groups[1].rows[0].name)
     // A search shows every match, folded or not, as one list with no heads.
     const name = groups[0].rows[0].name
     fireEvent.change(search, { target: { value: name } })
@@ -2278,7 +2295,7 @@ describe('SampleBrowser with the factory bank', () => {
     fireEvent.click(screen.getByTestId(`sample-kind-${other.kind}`))
     expect(sampleNames()).toEqual(other.rows.map((sample) => sample.name))
     fireEvent.click(screen.getByTestId(`sample-kind-${other.kind}`))
-    expect(sampleRows()).toHaveLength(FACTORY_SAMPLE_ITEMS.length)
+    expect(sampleRows()).toHaveLength(drawnAtFirst(FACTORY_SAMPLE_ITEMS.length))
 
     // A name only one sound has leaves the other kinds with nothing: they dim.
     fireEvent.change(screen.getByTestId('sample-filter'), { target: { value: one.rows[0].name } })
@@ -2538,6 +2555,8 @@ describe('useFactoryPreview', () => {
     expect(render.mock.calls[0][0].sampleRate).toBe(44100)
     expect(engine.playPreview).toHaveBeenCalledTimes(1)
     expect(engine.playPreview.mock.calls[0][0]).toBe(audio)
+    // A row heard before it is used: at the preview volume, and it follows it.
+    expect(engine.playPreview.mock.calls[0][2]).toEqual({ atPreviewVolume: true })
     expect(onStart).toHaveBeenCalledTimes(1)
     expect(hook.result.current.previewingId).toBe('warm')
     expect(hook.result.current.renderingId).toBeNull()

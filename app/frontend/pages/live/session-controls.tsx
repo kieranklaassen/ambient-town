@@ -30,7 +30,7 @@ export { ShareEndedNote, sessionFailure, useShareEndedPanel } from './share-ende
 
 /**
  * Email and password. Signing in keeps the page as it is: what is playing
- * carries on. The Upload panel asks with the same form.
+ * carries on. The Export panel's Publish page asks with the same form.
  */
 export function SignInForm({
   sessions,
@@ -725,7 +725,7 @@ function SavePanel({ sessions, onClose }: { sessions: SavedSessions; onClose: ()
       }}
       data-testid="save-session-form"
     >
-      <p className="flex h-5 items-center border-b border-al-border px-1.5 text-al-dim">
+      <p className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim">
         {current ? 'Save session' : 'Save session as'}
       </p>
       {ended && (

@@ -5,6 +5,7 @@ import { isNativeDeviceId } from '@kieranklaassen/live-mix/native'
 import { infoProps, infoText, useDevice } from '@kieranklaassen/live-mix/react'
 
 import type { PresetPatch } from '@/audio/factory'
+import { NOT_IN_THIS_BUILD } from '@/audio/unknown-devices'
 import { LOADED_ROW, PlayCell } from './browser-list'
 import { keysLine } from './info-keys'
 import type { InstrumentChoice } from './instrument-rack'
@@ -264,6 +265,12 @@ interface InstrumentBlockProps {
   channelLabel?: string
   /** Left out, preset rows have no play cell. */
   preview?: PresetPreview | null
+  /**
+   * Set while the instrument is one this build does not have, kept in the
+   * piece as a stand-in (`audio/unknown-devices.ts`): the preset the piece
+   * keeps for it, or null when it names none.
+   */
+  notHere?: { preset: string | null } | null
 }
 
 /**
@@ -305,6 +312,8 @@ interface BlockViewProps {
   onStep?: (delta: 1 | -1) => void
   /** Why the names and the cells are off, for the info view. */
   offInfo?: string
+  /** The instrument is not in this build: the preset is the one the piece keeps, shown dim, and there is none to step to. */
+  notHere?: boolean
 }
 
 function BlockView({
@@ -319,7 +328,10 @@ function BlockView({
   onOpen,
   onStep,
   offInfo,
+  notHere = false,
 }: BlockViewProps) {
+  // What the cells and the count say of an instrument that is not here.
+  const keptInfo = `${name} is not in this build, so its presets are not here to step through. The piece keeps the instrument as it came, and a build that has it plays it again.`
   const popup = {
     'aria-haspopup': 'dialog',
     'aria-expanded': open,
@@ -376,12 +388,14 @@ function BlockView({
               ? `Names the preset ${name} is on. The picker is open: a press on the name that opened it closes it.`
               : offInfo
                 ? infoText(`Names the preset ${name} is on.`, offInfo)
-                : canStep
-                  ? `Names the preset ${name} is on: Default while every knob is where the instrument starts, No preset when the knobs fit none. A press opens the picker with the cursor among the presets.`
-                  : `${name} has no presets of its own. A press opens the picker, to search every instrument and preset.`,
+                : notHere
+                  ? `${name} is not in this build. Where the piece names a preset for it, the name is shown here and kept with the piece. A press opens the picker, to search every instrument and preset.`
+                  : canStep
+                    ? `Names the preset ${name} is on: Default while every knob is where the instrument starts, No preset when the knobs fit none. A press opens the picker with the cursor among the presets.`
+                    : `${name} has no presets of its own. A press opens the picker, to search every instrument and preset.`,
           )}
         >
-          <span className="min-w-0 truncate">{preset}</span>
+          <span className={`min-w-0 truncate${notHere ? ' text-al-dim' : ''}`}>{preset}</span>
           <ChevronDown />
         </button>
         <button
@@ -395,7 +409,7 @@ function BlockView({
           {...infoProps(
             'Previous preset',
             disabled || !canStep
-              ? (offInfo ?? `${name} has no presets to step through.`)
+              ? (offInfo ?? (notHere ? keptInfo : `${name} has no presets to step through.`))
               : `Steps ${name} to the preset before this one, without opening the picker. From the first it goes round to the last, and with no preset on it takes the last.`,
           )}
         >
@@ -412,7 +426,7 @@ function BlockView({
           {...infoProps(
             'Next preset',
             disabled || !canStep
-              ? (offInfo ?? `${name} has no presets to step through.`)
+              ? (offInfo ?? (notHere ? keptInfo : `${name} has no presets to step through.`))
               : `Steps ${name} to the next preset, without opening the picker. From the last it goes round to the first, and with no preset on it takes the first.`,
           )}
         >
@@ -424,9 +438,11 @@ function BlockView({
         {...infoProps(
           'Preset position',
           offInfo ??
-            (canStep
-              ? `Which of the presets of ${name} is on, counted in the order the two cells step through, out of how many it has. A dash stands for none of them.`
-              : `${name} has no presets of its own, so there is nothing to count.`),
+            (notHere
+              ? keptInfo
+              : canStep
+                ? `Which of the presets of ${name} is on, counted in the order the two cells step through, out of how many it has. A dash stands for none of them.`
+                : `${name} has no presets of its own, so there is nothing to count.`),
         )}
       >
         <span className="shrink-0">Preset</span>
@@ -501,6 +517,7 @@ function LoadedBlock({
   onInstrumentChange,
   channelLabel = 'Keys',
   preview = null,
+  notHere = null,
 }: InstrumentBlockProps & { device: Device }) {
   const d = useDevice(device, registry ? { registry } : {})
   const { starred, recent, prefs } = usePickPrefs()
@@ -512,8 +529,10 @@ function LoadedBlock({
   const [last, setLast] = useState<{ deviceId: string; preset: string } | null>(null)
   const on = currentPreset(d.presets, d.values, device.params, last?.deviceId === device.id ? last.preset : null)
   const onAt = on ? d.presets.findIndex((preset) => preset.name === on.name) : -1
-  const presetLabel =
-    on?.name ?? (d.presets.length === 0 ? 'No presets' : atDefaults(d.values, device.params) ? 'Default' : 'No preset')
+  // An instrument that is not here has no presets to be on: the block shows the one the piece keeps for it.
+  const presetLabel = notHere
+    ? (notHere.preset ?? NOT_IN_THIS_BUILD)
+    : (on?.name ?? (d.presets.length === 0 ? 'No presets' : atDefaults(d.values, device.params) ? 'Default' : 'No preset'))
 
   function applyPreset(preset: string) {
     // The call the panel's own preset list made: through the arrangement where the instrument is in it.
@@ -824,14 +843,17 @@ function LoadedBlock({
         position={
           loading
             ? 'loading…'
-            : d.presets.length === 0
-              ? 'none'
-              : `${onAt >= 0 ? onAt + 1 : '–'} of ${d.presets.length}`
+            : notHere
+              ? NOT_IN_THIS_BUILD.toLowerCase()
+              : d.presets.length === 0
+                ? 'none'
+                : `${onAt >= 0 ? onAt + 1 : '–'} of ${d.presets.length}`
         }
         disabled={loading}
         open={open}
         panelId={panelId}
-        canStep={d.presets.length > 0}
+        canStep={!notHere && d.presets.length > 0}
+        notHere={notHere !== null}
         channelLabel={channelLabel}
         onOpen={openFrom}
         onStep={(delta) => {

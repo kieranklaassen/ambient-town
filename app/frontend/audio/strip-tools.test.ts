@@ -10,6 +10,7 @@ import { STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
 import { createAudioTestHost, standIn, type StandIn } from '@/agent/testing-engine'
 
 import { INPUT_TRACK, SYNTH_TRACK } from './arrangement-score'
+import { FACTORY_SAMPLES, isBassSound, type FactorySample } from './factory-sounds'
 import { MASTER_PINNED_INSERTS, brushTrackName, type EffectChannel, type LiveEngine } from './live-engine'
 import {
   STRIP_TOOLS,
@@ -106,6 +107,33 @@ describe('the strip tools', () => {
     expect(lowCut('Drone')).toBeLessThan(40)
     expect(lowCut('Texture')).toBeGreaterThan(100)
   })
+
+  it('start the EQ of a sound written wholly in the bass where its weight is kept, not as a layer', () => {
+    const lowCut = (preset: string) =>
+      patchDeviceParams(descriptor('ambient-eq'), { deviceId: 'ambient-eq', preset }).lowCut
+    // A bass line listed as melodic and a held bass tone listed as a pad: a layer's cut is over the notes they play.
+    const lowestHz = (sample: FactorySample) => 440 * 2 ** ((Math.min(...sample.sound.phrase.notes.map((note) => note.note)) - 69) / 12)
+    const basses = FACTORY_SAMPLES.filter((sample) => isBassSound(sample.id) && (sample.sound.kind === 'pad' || sample.sound.kind === 'melodic'))
+    expect(basses.length).toBeGreaterThan(0)
+    for (const sample of basses) {
+      const { kind } = sample.sound
+      expect(lowestHz(sample), sample.sound.id).toBeLessThan(lowCut('Layer') * 1.5)
+      expect(stripToolPreset('eq', 'sound', kind), sample.sound.id).toBe('Layer')
+      expect(stripToolPreset('eq', 'sound', kind, sample.id), sample.sound.id).toBe('Drone')
+      expect(lowCut(stripToolPreset('eq', 'sound', kind, sample.id)), sample.sound.id).toBeLessThan(lowestHz(sample))
+    }
+    // Every other sound starts where its kind puts it, whichever sound it is; so does a bass on a kind that is not cut.
+    for (const sample of FACTORY_SAMPLES) {
+      if (isBassSound(sample.id) && (sample.sound.kind === 'pad' || sample.sound.kind === 'melodic')) continue
+      expect(stripToolPreset('eq', 'sound', sample.sound.kind, sample.id), sample.sound.id).toBe(
+        stripToolPreset('eq', 'sound', sample.sound.kind),
+      )
+    }
+    // The other tools and the fixed channels take no notice of which sound it is.
+    const [bass] = basses
+    expect(stripToolPreset('comp', 'sound', bass.sound.kind, bass.id)).toBe('Level')
+    expect(stripToolPreset('eq', 'instrument', null, bass.id)).toBe('Keys')
+  })
 })
 
 describe('setStripTool on a painted sound', () => {
@@ -131,6 +159,30 @@ describe('setStripTool on a painted sound', () => {
     // The device in the graph was made with them.
     const device = findStripTool(engine.effectHost('sound', RAIN.id)!, stripTool('eq'))!
     expect(device.getParam('lowCut')).toBe(scored.params.lowCut)
+  })
+
+  it('starts a bass line\'s EQ from Drone though its kind is melodic: which sound it is reaches the settings', async () => {
+    const line = FACTORY_SAMPLES.find((sample) => isBassSound(sample.id) && sample.sound.kind === 'melodic')!
+    const bell = FACTORY_SAMPLES.find((sample) => !isBassSound(sample.id) && sample.sound.kind === 'melodic')!
+    const made = await audio()
+    const { engine } = made
+    const written = async (sample: FactorySample, tools: 'one' | 'several') => {
+      made.host.ensureSound(sample.id, sample.name, sample.url)
+      await engine.whenRendered()
+      const asked = { channel: 'sound' as const, sampleId: sample.id, kind: sample.sound.kind }
+      expect(
+        tools === 'one'
+          ? await setStripTool(engine, { ...asked, tool: 'eq', on: true })
+          : await setStripTools(engine, { ...asked, tools: { eq: true, comp: true } }),
+      ).toBe('changed')
+      return findStripHost(engine.arbiter.score, brushTrackName(sample.id))!.strip.inserts.find(
+        (device) => device.deviceId === 'ambient-eq',
+      )!.params
+    }
+    const preset = (name: string) => patchDeviceParams(descriptor('ambient-eq'), { deviceId: 'ambient-eq', preset: name })
+    expect(await written(line, 'one')).toEqual(preset('Drone'))
+    expect(await written(bell, 'several')).toEqual(preset('Layer'))
+    expect(preset('Drone').lowCut).toBeLessThan(preset('Layer').lowCut)
   })
 
   it('is one undo step, in the name of whoever switched it', async () => {

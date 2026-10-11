@@ -15,7 +15,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { AGENT_AUTHOR, findStripHost, type DeviceDescriptor } from '@kieranklaassen/live-mix'
 import { missingNativeDescriptor } from '@kieranklaassen/live-mix/native'
-import { STOCK_WASM_DEVICES, type WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
+import { KIT_INSTRUMENTS, STOCK_WASM_DEVICES, isKitInstrument, type WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
 import { findInfo, infoProps, LiveMixProvider, type FrameScheduler } from '@kieranklaassen/live-mix/react'
 import {
   FAKE_REVERB,
@@ -63,6 +63,7 @@ import {
 import { DEFAULT_REVERB_SETTINGS } from '@/pages/live/reverb-controls'
 import { TOOL_BAR_DB } from '@/pages/live/strip-tool-cells'
 import { useChords } from '@/pages/live/use-chords'
+import { UPRIGHT_PLATE_ROWS } from '@/pages/live/upright-plates'
 import { SwitchedOffContext } from '@/pages/live/use-station-notes'
 import {
   DEFAULT_DEVICE_ROWS,
@@ -297,8 +298,9 @@ function Strip({
   const [computerKeys, setComputerKeys] = useState(true)
   useEffect(() => router.onLatchedChange(() => setLatched(router.latched)), [router])
   useEffect(() => {
-    router.lock = scaleOn ? scale : null
-  }, [router, scaleOn, scale])
+    // As the page does: a kit's keys are drums, and the lock leaves them alone.
+    router.lock = scaleOn && !isKitInstrument(instrumentId) ? scale : null
+  }, [router, scaleOn, scale, instrumentId])
   useEffect(() => {
     router.latch = latch
   }, [router, latch])
@@ -371,6 +373,7 @@ function Strip({
           onLatchChange: setLatch,
           scaleOn,
           onScaleOnChange: setScaleOn,
+          unlocked: isKitInstrument(instrumentId),
           scale,
           onScaleChange: setScale,
           latched,
@@ -457,7 +460,7 @@ const chainOrder = () =>
     ...screen
       .getByTestId('device-chain')
       .querySelectorAll(
-        '[data-testid="flow-notes"], [data-testid="flow-audio"], section.lm-device, [role="list"], .al-add',
+        '[data-testid="flow-notes"], [data-testid="flow-audio"], section.lm-device, section.lm-plate, [role="list"], .al-add',
       ),
   ]
     .filter((element) => !element.closest('[hidden]') && !element.parentElement!.closest('[role="list"]'))
@@ -465,7 +468,8 @@ const chainOrder = () =>
 
 describe('knobRows', () => {
   it('gives a knob three cells of height under the one-row title bar', () => {
-    expect(knobRows(DEFAULT_DEVICE_ROWS)).toBe(2)
+    expect(knobRows(DEFAULT_DEVICE_ROWS)).toBe(4)
+    expect(knobRows(7)).toBe(2)
     expect(knobRows(MIN_DEVICE_ROWS)).toBe(1)
     expect(knobRows(6)).toBe(1)
     expect(knobRows(10)).toBe(3)
@@ -946,14 +950,16 @@ describe('DeviceStrip before audio starts', () => {
   it('ends a channel in an Out block that leads to the Master', () => {
     render(<Strip />)
     const out = screen.getByTestId('device-out')
-    expect(out.textContent).toBe('OutTo Master')
+    // Under the way on: the level that leaves on its scale, and the highest peak as a number.
+    expect(out.textContent).toBe('OutTo Master0−6−12−24−36−48−∞ dB')
     expect(within(out).getByRole('meter', { name: 'Keys output level' })).toBeTruthy()
+    expect(within(out).getByTestId('out-peak-instrument').textContent).toBe('−∞ dB')
     fireEvent.click(within(out).getByTestId('flow-to-master'))
     expect(shownChain()).toBe('master')
     expect(screen.getByTestId('device-chain').getAttribute('data-channel')).toBe('master')
     // The Master goes nowhere else: its Out says where the sound leaves.
     expect(screen.queryByTestId('flow-to-master')).toBeNull()
-    expect(screen.getByTestId('device-out').textContent).toBe('OutSpeakers')
+    expect(screen.getByTestId('device-out').textContent).toBe('OutSpeakers0−6−12−24−36−48−∞ dB')
   })
 
   it('starts the Master with what arrives there, each a way back to its channel', () => {
@@ -998,17 +1004,21 @@ describe('DeviceStrip before audio starts', () => {
   })
 
   it('shows the legend of the two arrows once the strip leaves room for it', () => {
-    // At its default height the column is full: the way back, the name, the strip.
-    const { rerender } = render(<Strip rows={DEFAULT_DEVICE_ROWS} />)
+    // In a bar of seven rows the column is full: the way back, the name, the strip.
+    const { rerender } = render(<Strip rows={7} />)
     expect(screen.queryByTestId('flow-legend')).toBeNull()
     rerender(<Strip rows={MIN_DEVICE_ROWS} />)
     expect(screen.queryByTestId('flow-legend')).toBeNull()
     // One row more and it lies on it, the two arrows side by side.
-    rerender(<Strip rows={DEFAULT_DEVICE_ROWS + 1} />)
+    rerender(<Strip rows={8} />)
     expect(screen.getByTestId('flow-legend').textContent).toBe('notesaudio')
     expect(screen.getByTestId('flow-legend').getAttribute('data-inline')).toBe('true')
-    // With two rows free it is one arrow under the other.
-    rerender(<Strip rows={DEFAULT_DEVICE_ROWS + 2} />)
+    // With two rows free it is one arrow under the other,
+    rerender(<Strip rows={9} />)
+    expect(screen.getByTestId('flow-legend').getAttribute('data-inline')).toBeNull()
+    // and so it is at the bar's default height, which leaves it eight.
+    rerender(<Strip rows={DEFAULT_DEVICE_ROWS} />)
+    expect(screen.getByTestId('flow-legend').textContent).toBe('notesaudio')
     expect(screen.getByTestId('flow-legend').getAttribute('data-inline')).toBeNull()
     // The Plug-ins list has no strip, so the legend has the room at any height.
     rerender(<Strip rows={DEFAULT_DEVICE_ROWS} plugins={hostProps().plugins} />)
@@ -1230,6 +1240,31 @@ describe('Playing tools on the keyboard', () => {
     expect((screen.getByTestId('scale-root') as HTMLSelectElement).value).toBe('2')
   })
 
+  it('leaves the keys of a kit as they are with the scale lock on: none is dimmed, and each plays its own drum', () => {
+    expect(KIT_INSTRUMENTS.length).toBeGreaterThan(0)
+    for (const kit of KIT_INSTRUMENTS) {
+      const notes: string[] = []
+      const { rerender, unmount } = render(<Strip enabled notes={notes} instrumentId={kit} />)
+      fireEvent.click(screen.getByTestId('scale-toggle'))
+      // The lock is on, for whatever instrument comes after the kit.
+      expect(screen.getByTestId('scale-toggle').getAttribute('aria-pressed'), kit).toBe('true')
+      // C sharp is not in C major: on a kit it is a drum of its own, and its key says so.
+      expect(key('w').className, kit).not.toContain('opacity-60')
+      expect(key('w').getAttribute('data-note'), kit).toBe('49')
+      tap('w')
+      expect(notes, kit).toEqual(['on 49', 'off 49'])
+
+      // An instrument with pitches for keys is locked again as soon as it is under them.
+      rerender(<Strip enabled notes={notes} instrumentId={BUILT_IN_INSTRUMENT} />)
+      expect(key('w').className, kit).toContain('opacity-60')
+      expect(key('w').getAttribute('data-note'), kit).toBe('48')
+      notes.length = 0
+      tap('w')
+      expect(notes, kit).toEqual(['on 48', 'off 48'])
+      unmount()
+    }
+  })
+
   it('latches: a key holds its note and lights until it is pressed again', () => {
     const notes: string[] = []
     render(<Strip enabled notes={notes} />)
@@ -1420,6 +1455,26 @@ describe('DeviceStrip with audio', () => {
     expect(screen.queryByTestId('sound-picker')).toBeNull()
   })
 
+  it('draws the instrument as a plate: its knobs, its display, standing as the effects after it do', async () => {
+    const { live } = await buildEngine()
+    const { container, rerender } = render(<Strip live={live} />)
+    const panel = () => screen.getByTestId('instrument-panel')
+    expect(panel().matches('section.lm-plate.lm-plate--spread.lm-plate--upright')).toBe(true)
+    // Every knob is on the plate: there is no cell to open the rest, and no lamp to switch an instrument off.
+    expect(screen.getByTestId('instrument-panel-gain')).toBeTruthy()
+    expect(screen.queryByTestId('instrument-panel-more')).toBeNull()
+    expect(screen.queryByTestId('instrument-panel-power')).toBeNull()
+    // The Sine is the app's own core, so its display is the app's, and it says what it draws.
+    const display = screen.getByTestId('instrument-panel-display')
+    expect(display.getAttribute('data-lm-display')).toBe(live.synth.device.id)
+    expect(display.getAttribute('data-lm-info')).toContain('what the Sine makes')
+    expect(undescribedControls(container)).toEqual([])
+    // In a bar too low for an upright plate it lies flat, as an effect does.
+    rerender(<Strip live={live} rows={DEFAULT_DEVICE_ROWS - 1} />)
+    expect(panel().classList.contains('lm-plate--upright')).toBe(false)
+    expect(undescribedControls(container)).toEqual([])
+  })
+
   it('locks the Instrument block while an instrument loads and reports a failure', async () => {
     const { live } = await buildEngine()
     render(<Strip live={live} loadingId="string-machine" error="Could not load String Machine" />)
@@ -1479,21 +1534,50 @@ describe('DeviceStrip with audio', () => {
     expect(live.synth.strip.inserts.map((d) => d.id)).toEqual(['repeat'])
   })
 
+  it('names the effects added lately at the end of a chain, a press each', async () => {
+    const { ctx, live } = await buildEngine()
+    registerFake(live, ctx, 'repeat', 'Repeat', 'delay')
+    render(<Strip live={live} sound={{ sampleId: 7, name: 'Rain on tin', colour: 2 }} />)
+    openChain('sound')
+    await waitFor(() => expect(screen.getByTestId('sound-chain')).toBeTruthy())
+    const track = live.brushTrack(7)!.track
+    // Picked in the list, it is the newest of the recent ones: the end of the chain names it.
+    await addEffect('sound', 'Repeat')
+    await waitFor(() => expect(track.strip.inserts.map((d) => d.id)).toEqual(['utility', 'repeat']))
+    const cell = await screen.findByTestId('sound-chain-add-quick-repeat')
+    expect(cell.textContent).toBe('Repeat')
+    expect(screen.getByTestId('sound-chain-add-quick').firstElementChild?.nextElementSibling).toBe(cell)
+    fireEvent.click(cell)
+    await waitFor(() => expect(track.strip.inserts.map((d) => d.id)).toEqual(['utility', 'repeat', 'repeat']))
+    // The list is not opened for it.
+    expect(screen.queryByTestId('pick-search')).toBeNull()
+  })
+
+  it('says whose chain a sound\'s is under its strip only where the bar has the rows', async () => {
+    const { live } = await buildEngine()
+    const { rerender } = render(<Strip live={live} sound={{ sampleId: 7, name: 'Rain on tin', colour: 2 }} rows={15} />)
+    openChain('sound')
+    expect(screen.getByTestId('device-sound')).toBeTruthy()
+    rerender(<Strip live={live} sound={{ sampleId: 7, name: 'Rain on tin', colour: 2 }} rows={8} />)
+    expect(screen.queryByTestId('device-sound')).toBeNull()
+    // The picker over the strip still names it.
+    expect(picker().selectedOptions[0].textContent).toBe('Rain on tin')
+  })
+
   it('gives the active sound its own chain behind the stroke level trim', async () => {
     const { ctx, live } = await buildEngine()
     registerFake(live, ctx, 'repeat', 'Repeat', 'delay')
     render(<Strip live={live} sound={{ sampleId: 7, name: 'Rain on tin', colour: 2 }} />)
     openChain('sound')
-    expect(screen.getByTestId('device-sound').textContent).toContain('Effects on every stroke')
-    expect(within(screen.getByTestId('device-sound')).getByRole('heading').textContent).toContain('Rain on tin')
+    // Whose chain it is stands under its strip, in the side column: the chain starts at the column's edge.
+    expect(screen.getByTestId('device-sound').textContent).toBe('Effects on every stroke of Rain on tin.')
+    expect(within(screen.getByTestId('chain-side')).getByTestId('device-sound')).toBeTruthy()
     // The strip asked the arrangement for the sound's track; the chain shows once the engine has it.
     await waitFor(() => expect(screen.getByTestId('sound-chain')).toBeTruthy())
     const track = live.brushTrack(7)!.track
     expect(track.strip.inserts).toHaveLength(1)
     expect(within(screen.getByTestId('sound-chain')).queryAllByRole('heading')).toEqual([])
     expect(chainOrder()).toEqual([
-      'device-sound',
-      'flow-audio',
       'sound-chain',
       'sound-chain-add-block',
       'flow-audio',
@@ -1660,6 +1744,43 @@ describe('DeviceStrip with audio', () => {
       expect(undescribedControls(document.body)).toEqual([])
     },
   )
+
+  it('says on the chain that its effects stand upright where the bar has fifteen rows for them', () => {
+    // The default height is the one an upright plate takes.
+    expect(DEFAULT_DEVICE_ROWS).toBe(UPRIGHT_PLATE_ROWS)
+    const { rerender } = render(<Strip />)
+    const upright = () => screen.getByTestId('device-chain').hasAttribute('data-upright')
+    expect(upright()).toBe(true)
+    rerender(<Strip rows={DEFAULT_DEVICE_ROWS + 3} />)
+    expect(upright()).toBe(true)
+    // A bar dragged a row lower, and any lower one, lays them flat.
+    rerender(<Strip rows={DEFAULT_DEVICE_ROWS - 1} />)
+    expect(upright()).toBe(false)
+    rerender(<Strip rows={MIN_DEVICE_ROWS} />)
+    expect(upright()).toBe(false)
+    // Across a narrow shell the side takes the first row: the chain under it needs its fifteen.
+    rerender(<Strip rows={DEFAULT_DEVICE_ROWS} narrow />)
+    expect(upright()).toBe(false)
+    rerender(<Strip rows={DEFAULT_DEVICE_ROWS + 1} narrow />)
+    expect(upright()).toBe(true)
+  })
+
+  it('draws an effect upright at the bar’s default height, and flat in a lower bar', async () => {
+    const { ctx, live } = await buildEngine()
+    registerFake(live, ctx, 'repeat', 'Repeat', 'delay')
+    const { rerender } = render(<Strip live={live} />)
+    await addEffect('instrument', 'Repeat')
+    await waitFor(() => expect(live.synth.strip.inserts.map((d) => d.id)).toEqual(['repeat']))
+    const plates = () => [...screen.getByTestId('instrument-chain').querySelectorAll('.lm-plate')]
+    expect(plates()).toHaveLength(1)
+    expect(plates()[0].classList.contains('lm-plate--upright')).toBe(true)
+    // The same effect in a bar of fourteen rows lies flat, and stands again when the bar is dragged back up.
+    rerender(<Strip live={live} rows={DEFAULT_DEVICE_ROWS - 1} />)
+    expect(plates()).toHaveLength(1)
+    expect(plates()[0].classList.contains('lm-plate--upright')).toBe(false)
+    rerender(<Strip live={live} rows={DEFAULT_DEVICE_ROWS} />)
+    expect(plates()[0].classList.contains('lm-plate--upright')).toBe(true)
+  })
 
   it('says of an effect’s knob what the library says of its parameter', async () => {
     const { ctx, live } = await buildEngine()
@@ -3660,7 +3781,10 @@ describe('The mix', () => {
       'A name picks the sound on the field.',
       'Chain, at the foot, opens its chain.',
     ])
-    rerender(<Strip live={live} view="mix" rows={DEFAULT_DEVICE_ROWS} mix={{ channels }} />)
+    // The hints want eight rows under the bar's title: a bar dragged down to eight has the counts alone.
+    rerender(<Strip live={live} view="mix" rows={9} mix={{ channels }} />)
+    expect(screen.getByTestId('mix-hints').querySelectorAll('p')).toHaveLength(3)
+    rerender(<Strip live={live} view="mix" rows={8} mix={{ channels }} />)
     expect(screen.queryByTestId('mix-hints')).toBeNull()
     expect(screen.getByTestId('mix-sounds').textContent).toBe('2')
   })

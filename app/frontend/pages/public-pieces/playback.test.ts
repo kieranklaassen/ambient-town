@@ -54,7 +54,9 @@ function piece(slug: string, durationSec = 200): PublicPiece {
     tags: [],
     description: '',
     path: `${PLACE.path}/${slug}`,
+    kind: 'audio',
     audio: `${PLACE.path}/${slug}/audio`,
+    file: null,
     cover: null,
     coverSmall: null,
   }
@@ -285,6 +287,199 @@ describe('the end of a piece', () => {
 
     expect(sound.src).toBe(first.audio)
     expect(playback.playing()).toEqual({ piece: first, status: 'stopped', failed: false })
+  })
+})
+
+describe('a playable piece, which has no audio and is played on its own page', () => {
+  const live: PublicPiece = { ...piece('live'), kind: 'playable', audio: null, file: `${PLACE.path}/live/piece` }
+
+  it('is not loaded by a play or a seek, and leaves what plays as it was', () => {
+    const { sound, playback } = playing()
+    playback.toggle(first, [first, live])
+    sound.says('playing')
+    const before = playback.playing()
+
+    playback.toggle(live, [first, live])
+    playback.seek(live, 0.5, [first, live])
+
+    expect(sound.src).toBe(first.audio)
+    expect(sound.paused).toBe(false)
+    expect(playback.playing()).toBe(before)
+  })
+
+  it('is passed over when the piece before it ends: the next row with audio plays', () => {
+    const { sound, playback } = playing()
+    playback.toggle(first, [first, live, third])
+    sound.says('playing')
+
+    sound.says('ended')
+
+    expect(sound.src).toBe(third.audio)
+    expect(playback.playing()).toEqual({ piece: third, status: 'loading', failed: false })
+  })
+
+  it('ends the list when nothing with audio comes after', () => {
+    const { sound, playback } = playing()
+    playback.toggle(first, [first, live])
+    sound.says('playing')
+
+    sound.paused = true
+    sound.says('ended')
+
+    expect(sound.src).toBe(first.audio)
+    expect(playback.playing()).toEqual({ piece: first, status: 'stopped', failed: false })
+  })
+})
+
+describe('a playable piece with audio beside it, which is played from that audio as an audio piece is', () => {
+  const live: PublicPiece = { ...piece('live'), kind: 'playable', audio: null, file: `${PLACE.path}/live/piece` }
+  const both: PublicPiece = { ...piece('both', 245), kind: 'playable', file: `${PLACE.path}/both/piece` }
+
+  it('is loaded from its audio and played by a play, and paused by a second press', () => {
+    const { sound, playback } = playing()
+
+    playback.toggle(both, [first, both])
+    expect(sound.src).toBe(both.audio)
+    expect(sound.paused).toBe(false)
+    expect(playback.playing()).toEqual({ piece: both, status: 'loading', failed: false })
+    expect(playback.length()).toBe(245)
+
+    sound.says('playing')
+    playback.toggle(both, [first, both])
+    expect(sound.paused).toBe(true)
+    expect(sound.src).toBe(both.audio)
+    expect(playback.playing()).toEqual({ piece: both, status: 'stopped', failed: false })
+  })
+
+  it('is loaded and played from the point of a seek when it is not what plays', () => {
+    const { sound, playback } = playing()
+    playback.toggle(first, [first, both])
+
+    playback.seek(both, 0.2, [first, both])
+
+    expect(sound.src).toBe(both.audio)
+    expect(sound.currentTime).toBe(49)
+    expect(sound.paused).toBe(false)
+    expect(playback.playing()).toEqual({ piece: both, status: 'loading', failed: false })
+  })
+
+  it('plays when the piece before it ends, and the playable piece with no audio is still passed over on the way to it', () => {
+    const { sound, playback } = playing()
+    playback.toggle(first, [first, live, both, third])
+    sound.says('playing')
+
+    sound.says('ended')
+
+    expect(sound.src).toBe(both.audio)
+    expect(sound.paused).toBe(false)
+    expect(playback.playing()).toEqual({ piece: both, status: 'loading', failed: false })
+  })
+
+  it('is followed by the next row with audio when it ends, and ends the list when it is the last with any', () => {
+    const { sound, playback } = playing()
+    playback.toggle(both, [both, live, third])
+    sound.says('playing')
+    sound.says('ended')
+    expect(sound.src).toBe(third.audio)
+    expect(playback.playing()).toEqual({ piece: third, status: 'loading', failed: false })
+
+    playback.toggle(both, [first, both, live])
+    sound.says('playing')
+    sound.paused = true
+    sound.says('ended')
+    expect(sound.src).toBe(both.audio)
+    expect(playback.playing()).toEqual({ piece: both, status: 'stopped', failed: false })
+  })
+
+  it('stops at its end when it was started alone, as from its own page', () => {
+    const { sound, playback } = playing()
+    playback.toggle(both, [both])
+    sound.says('playing')
+
+    sound.paused = true
+    sound.says('ended')
+
+    expect(sound.src).toBe(both.audio)
+    expect(playback.playing()).toEqual({ piece: both, status: 'stopped', failed: false })
+  })
+
+  it('is taken over at its second when it was started on the browser’s own control', () => {
+    const { sound, playback } = playing()
+
+    playback.adopt(both, 42, true)
+
+    expect(sound.src).toBe(both.audio)
+    expect(sound.currentTime).toBe(42)
+    expect(sound.paused).toBe(false)
+    expect(playback.playing()).toEqual({ piece: both, status: 'loading', failed: false })
+  })
+})
+
+describe('pausing for something else that is about to sound', () => {
+  it('pauses what plays, and what still loads, and keeps the piece where it was', () => {
+    const { sound, playback } = playing()
+    playback.toggle(first, list)
+    playback.pause()
+    expect(sound.paused).toBe(true)
+    expect(playback.playing()).toEqual({ piece: first, status: 'stopped', failed: false })
+
+    playback.toggle(first, list)
+    sound.says('playing')
+    sound.currentTime = 12
+    playback.pause()
+    expect(sound.paused).toBe(true)
+    expect(sound.src).toBe(first.audio)
+    expect(playback.seconds()).toBe(12)
+  })
+
+  it('tells nobody anything when nothing plays', () => {
+    const { playback } = playing()
+    let told = 0
+    playback.subscribe(() => void (told += 1))
+
+    playback.pause()
+    playback.toggle(first, list)
+    playback.toggle(first, list)
+    const after = told
+    playback.pause()
+
+    expect(told).toBe(after)
+  })
+})
+
+describe('a piece that was deleted', () => {
+  it('stops if it is the one loaded, and nothing is loaded in its place', () => {
+    const { sound, playback } = playing()
+    playback.toggle(second, list)
+    sound.says('playing')
+    let told = 0
+    playback.subscribe(() => (told += 1))
+
+    playback.drop(second)
+
+    expect(sound.paused).toBe(true)
+    expect(playback.playing()).toEqual({ piece: null, status: 'stopped', failed: false })
+    expect(told).toBe(1)
+    // What the element says of the pause that followed is no news.
+    sound.says('pause')
+    expect(told).toBe(1)
+  })
+
+  it('leaves another piece playing, and is passed over when that one ends', () => {
+    const { sound, playback } = playing()
+    playback.toggle(first, list)
+    sound.says('playing')
+    let told = 0
+    playback.subscribe(() => (told += 1))
+
+    playback.drop(second)
+
+    expect(sound.paused).toBe(false)
+    expect(playback.playing()).toEqual({ piece: first, status: 'playing', failed: false })
+    expect(told).toBe(0)
+
+    sound.says('ended')
+    expect(sound.src).toBe(third.audio)
   })
 })
 

@@ -1,8 +1,12 @@
 // What the page asks of the Rails app about an account's published pieces:
 // the list with the limits and what is used, a piece announced with a small
-// form, its audio in slices, each at its byte offset, and a piece taken
-// down. The server publishes a piece itself when it has counted the last
-// byte, so nothing is read afterwards to find out how it went.
+// form, its file in slices, each at its byte offset, and a piece taken
+// down. The file is an MP3 for an audio piece and the piece's own file for a
+// playable one; both go the same way. A playable piece may be announced
+// with audio beside it, a recording of it as an MP3: that piece is two
+// files, each sent to an address of its own. The server publishes a piece
+// itself when it has counted the last byte of all it was announced with, so
+// nothing is read afterwards to find out how it went.
 //
 // The numbers the page works with before it asks are here too. The server
 // checks the same ones (`PublishedPiece` in Ruby), and refuses whatever the
@@ -23,6 +27,24 @@ export const MP3_BYTES_PER_SEC = (MP3_BITRATE_KBPS * 1000) / 8
 /** The cover in the list of pieces is the panel's cover drawn small: a JPEG this many pixels a side. */
 export const SMALL_COVER_SIZE = 320
 
+/**
+ * The two kinds of published piece. An audio piece is a recording, an MP3
+ * that sounds the same every time. A playable piece is the piece itself, as
+ * the app saves one to a file, played live by the browser of whoever opens
+ * its page. A playable piece may have audio beside it (`audioByteSize`): a
+ * recording of it, to listen to on the same page.
+ */
+export type PieceKind = 'audio' | 'playable'
+
+/**
+ * Which of a piece's files a slice is of, by the address it is put at.
+ * `audio` is a piece's audio: an audio piece's file, and the MP3 beside a
+ * playable piece. It is also where a playable piece with no audio has its
+ * own file put, since it was the one address when such a piece was first
+ * sent. `piece` is the own file of a playable piece that has audio beside it.
+ */
+export type SliceOf = 'audio' | 'piece'
+
 /** Where a piece is, as Rails has it: its audio still coming in, or public. */
 type PieceStatus = 'receiving' | 'published'
 
@@ -32,12 +54,19 @@ const PIECE_STATUSES: readonly PieceStatus[] = ['receiving', 'published']
 export interface PublishedPiece {
   /** Made by the page: the piece's id for everything its account does. */
   uid: string
+  kind: PieceKind
   status: PieceStatus
   title: string
+  /** How long the audio is; of a playable piece with no audio, how long one pass of its loop is. */
   durationSec: number
+  /** The size of the piece's own file: an audio piece's MP3, a playable piece's own file. */
   byteSize: number
-  /** How many bytes of the audio Rails has. */
+  /** How many bytes of that file Rails has. */
   bytesReceived: number
+  /** The size of the audio beside a playable piece; null for a piece that has none, as every audio piece does. */
+  audioByteSize: number | null
+  /** How many bytes of that audio Rails has. */
+  audioBytesReceived: number
   /** When it was published; null while its audio is coming in. */
   publishedAt: string | null
   /** The same in words, as the server writes a date: `7 October 2026`. */
@@ -75,9 +104,13 @@ export interface PublishedList {
 export interface NewPiece extends TrackText {
   /** Made by the page, so announcing twice makes one piece. */
   uid: string
+  kind: PieceKind
   byteSize: number
+  /** The size of the MP3 that goes beside a playable piece; null for a piece that is one file. */
+  audioByteSize: number | null
+  /** How long the piece's audio is; for a playable piece with none, how long one pass of its loop is. */
   durationSec: number
-  /** The sound as a drawn wave (`audio/envelope.ts`). */
+  /** The audio as a drawn wave (`audio/envelope.ts`); none for a playable piece with no audio, which has no one sound to draw. */
   wave: number[]
   /** The panel's cover, and the same scene small for the list; null where the browser could not draw them. */
   cover: Blob | null
@@ -102,11 +135,12 @@ export interface PublishServer {
   /** Makes the piece that the audio is then sent to. Throws `NoRoom` when the account cannot hold it. */
   announce(piece: NewPiece): Promise<PublishedPiece>
   /**
-   * Puts `bytes` at `offset` of the piece's audio. The answer to the last
-   * byte is the piece as published. Throws `WrongOffset` when the server has
-   * another count.
+   * Puts `bytes` at `offset` of one of the piece's files: its audio, unless
+   * `of` says the piece's own file beside that audio. The answer to the byte
+   * that leaves nothing to come is the piece as published. Throws
+   * `WrongOffset` when the server has another count of that file.
    */
-  sendSlice(uid: string, offset: number, bytes: Blob): Promise<PublishedPiece>
+  sendSlice(uid: string, offset: number, bytes: Blob, of?: SliceOf): Promise<PublishedPiece>
   /** Removes a published piece, and answers the list as it then stands. */
   takeDown(uid: string): Promise<PublishedList>
 }
@@ -120,11 +154,16 @@ function pieceFrom(value: unknown): PublishedPiece {
   }
   return {
     uid: value.uid,
+    // A server from before there were two kinds says none: every piece it has is audio.
+    kind: value.kind === 'playable' ? 'playable' : 'audio',
     status,
     title: text(value.title),
     durationSec: count(value.duration),
     byteSize: count(value.byte_size),
     bytesReceived: count(value.bytes_received),
+    // A server from before a playable piece could have audio beside it says nothing of it: no piece it has does.
+    audioByteSize: typeof value.audio_byte_size === 'number' ? count(value.audio_byte_size) : null,
+    audioBytesReceived: count(value.audio_bytes_received),
     publishedAt: textOrNull(value.published_at),
     publishedOn: textOrNull(value.published_on),
     address: text(value.address),
@@ -207,18 +246,20 @@ export function railsPublishServer(send: typeof fetch = (input, init) => fetch(i
     async announce(piece) {
       const form = new FormData()
       form.set('uid', piece.uid)
+      form.set('kind', piece.kind)
       form.set('title', piece.title)
       form.set('description', piece.description)
       for (const tag of piece.tags) form.append('tags[]', tag)
       form.set('byte_size', String(piece.byteSize))
+      if (piece.audioByteSize !== null) form.set('audio_byte_size', String(piece.audioByteSize))
       form.set('duration', String(piece.durationSec))
       for (const height of piece.wave) form.append('wave[]', String(height))
       if (piece.cover) form.set('cover', piece.cover, 'cover.jpg')
       if (piece.coverSmall) form.set('cover_small', piece.coverSmall, 'cover-small.jpg')
       return pieceFrom(await request('POST', PUBLISHED_PATH, form))
     },
-    async sendSlice(uid, offset, bytes) {
-      return pieceFrom(await request('PUT', `${piecePath(uid)}/audio?offset=${offset}`, bytes))
+    async sendSlice(uid, offset, bytes, of = 'audio') {
+      return pieceFrom(await request('PUT', `${piecePath(uid)}/${of}?offset=${offset}`, bytes))
     },
     async takeDown(uid) {
       return listFrom(await request('DELETE', piecePath(uid)))

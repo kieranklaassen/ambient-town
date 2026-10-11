@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { parseScore, type Score, type StorageLike } from '@kieranklaassen/live-mix'
 
+import { loopLengthAt } from '@/audio/tempo'
 import type { Arrangement } from './arrangement'
 import type { MadeLibrary } from './made-library'
 import {
@@ -30,6 +31,7 @@ import {
 } from './saved-sessions'
 import type {
   NewerSave,
+  PieceFile,
   PieceMarks,
   SavedSessions,
   SessionBusy,
@@ -74,6 +76,7 @@ import { usePieceShares } from './use-piece-shares'
 export type {
   NewerSave,
   OpenedSession,
+  PieceFile,
   PieceMarks,
   SavedSessions,
   SessionBusy,
@@ -92,6 +95,41 @@ interface EarlierCopy {
 interface Carried {
   sounds: readonly SoundToCarry[]
   read: readonly CarriedSoundFile[]
+}
+
+/**
+ * What the piece's file is refused with when sounds that belong in it have
+ * no audio here: whoever opened the file would hear the piece without them.
+ */
+export function noAudioFor(names: readonly string[]): string {
+  const one = names.length === 1
+  const told = names.slice(0, 3).map((name) => `“${name}”`)
+  const more = names.length - told.length
+  const which =
+    more > 0
+      ? `${told.join(', ')} and ${more} more`
+      : told.length > 1
+        ? `${told.slice(0, -1).join(', ')} and ${told[told.length - 1]}`
+        : told[0]
+  return `The piece's file carries the audio of its sounds, and ${which} ${one ? 'has' : 'have'} none here. Open the folder ${one ? 'it is' : 'they are'} in, or take ${one ? 'it' : 'them'} out of the piece, and try again.`
+}
+
+/**
+ * What the piece's file is refused with when recordings that belong in it
+ * are not in this browser any more: their strokes would be silent for
+ * whoever opened the file.
+ */
+export function noRecordingFor(names: readonly string[]): string {
+  const one = names.length === 1
+  const told = names.slice(0, 3).map((name) => `“${name}”`)
+  const more = names.length - told.length
+  const which =
+    more > 0
+      ? `${told.join(', ')} and ${more} more`
+      : told.length > 1
+        ? `${told.slice(0, -1).join(', ')} and ${told[told.length - 1]}`
+        : told[0]
+  return `The piece's file carries its recordings, and ${which} ${one ? 'is' : 'are'} not in this browser any more. Take ${one ? 'it' : 'them'} out of the piece and try again.`
 }
 
 /** What a session that has never been saved is called, in the file it is first saved to. */
@@ -929,10 +967,24 @@ export function useSavedSessions({
 
   /** The bytes of a session file for what was read of the arrangement. */
   const fileBytes = useCallback(
-    async (serialized: string, name: string, carried: readonly CarriedSoundFile[]): Promise<Uint8Array> => {
+    async (
+      serialized: string,
+      name: string,
+      carried: readonly CarriedSoundFile[],
+      // `whole` refuses a file that would leave a take out, naming it by the names given; a save writes one all the same.
+      { whole }: { whole?: ReadonlyMap<number, string> } = {},
+    ): Promise<Uint8Array> => {
       // The audio of its takes goes into the file with it.
       const bundle = takesForFile()
-      const kept = await keepTakes(bundle.server, takesRef.current, takesIn(parseScore(serialized), made))
+      const wanted = takesIn(parseScore(serialized), made)
+      const kept = await keepTakes(bundle.server, takesRef.current, wanted)
+      if (whole) {
+        const here = new Set(kept.map((take) => take.sampleId))
+        const lost = wanted.filter((sampleId) => !here.has(sampleId))
+        if (lost.length > 0) {
+          throw new Error(noRecordingFor(lost.map((sampleId) => whole.get(sampleId) ?? 'A recording a made sound plays')))
+        }
+      }
       // So do the audio files of its Local and Library sounds, as they are.
       return packSessionFile({ name, ...packSession(serialized, made, kept), files: carried }, bundle.audio)
     },
@@ -1078,6 +1130,23 @@ export function useSavedSessions({
     },
     [aimed, arrangement, asking, carriedForFile, fileBytes, markSaved, pushAfterFile, readRecent, relink, requireFiles, requireOwnPiece],
   )
+
+  const pieceFile = useCallback(async (): Promise<PieceFile> => {
+    requireOwnPiece()
+    await beforeSaveRef.current?.()
+    // Read together: edits made while the file is put together are not in it, and neither is another piece.
+    const field = arrangement.piece
+    const mark = arrangement.changeMark
+    const passSec = loopLengthAt(arrangement.bpm, arrangement.bars)
+    const serialized = arrangement.serialize()
+    const names = new Map(arrangement.snapshot.sounds.map((sound) => [sound.sampleId, sound.name]))
+    const current = linkRef.current
+    // A sound that cannot be read here keeps the audio the session's own file has for it.
+    const carried = await carriedForFile(serialized, current?.file ?? null)
+    const without = soundsWithoutFile(carried.sounds, carried.read)
+    if (without.length > 0) throw new Error(noAudioFor(without.map((sound) => sound.name ?? `Sample ${sound.sampleId}`)))
+    return { bytes: await fileBytes(serialized, current?.name ?? UNTITLED, carried.read, { whole: names }), field, mark, passSec }
+  }, [arrangement, carriedForFile, fileBytes, requireOwnPiece])
 
   const openFile = useCallback(
     async (path?: string): Promise<SessionFile | null> => {
@@ -1357,6 +1426,7 @@ export function useSavedSessions({
     leaveShared,
     copyShared,
     saveFile,
+    pieceFile,
     openFile,
     recentFiles,
     startNew,

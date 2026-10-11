@@ -10,6 +10,7 @@ import { findingTools } from './finding'
 import { generatingTools } from './generating'
 import { handTools } from './hand'
 import { ioTools } from './io'
+import { keptExportTools } from './kept-exports'
 import { recordTools } from './record'
 import { instrumentTools } from './instruments'
 import { walkTools } from './walk'
@@ -59,6 +60,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   ...recordMoreTools,
   ...soundcloudTools,
   ...publishTools,
+  ...keptExportTools,
   ...mappingTools,
   ...pushTools,
 ]

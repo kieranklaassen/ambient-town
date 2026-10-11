@@ -334,11 +334,14 @@ export const transportTools: AgentTool[] = [
   {
     name: 'set_tempo',
     title: 'Set the tempo',
-    description: `The field's tempo, ${MIN_BPM} to ${MAX_BPM} beats a minute (120 until it is changed). The field keeps its bars of four beats at any tempo (sixteen, unless set_length changed it), so the loop gets longer or shorter in seconds (loopLengthSec) and so does the beat that strokes and the chords snap to. Every stroke stays on its bar and beat: its start moves to where that beat now is, and its sound plays at the speed and pitch it always had, so a stroke near the end can ring past it. While it plays, the playhead stays on its beat and what sounds goes on sounding. Saved with the arrangement, and not an undo step. In an Ableton Link session (set_link) the tempo is the session's: setting it here changes it for every program in the session.`,
+    description: `The field's tempo, ${MIN_BPM} to ${MAX_BPM} beats a minute (120 until it is changed). The field keeps its bars of four beats at any tempo (sixteen, unless set_length changed it), so the loop gets longer or shorter in seconds (loopLengthSec) and so does the beat that strokes and the chords snap to. Every stroke stays on its bar and beat: its start moves to where that beat now is, and its sound plays at the speed and pitch it always had, so a stroke near the end can ring past it. A sound that keeps time is the exception (a drum loop, a glitch loop, a pulse, a bass line: keepsTime in list_sounds): it is rendered again at the new tempo, hit for hit on the beats it was written on with no audio stretched, and a stroke of it stays as many beats long; this waits until those renders are in. While it plays, the playhead stays on its beat and what sounds goes on sounding. Saved with the arrangement, and not an undo step. In an Ableton Link session (set_link) the tempo is the session's: setting it here changes it for every program in the session.`,
     area: 'transport',
     input: object({ bpm: number('Beats a minute.', { minimum: MIN_BPM, maximum: MAX_BPM }) }, ['bpm']),
     run: async (args: { bpm: number }, host) => {
       host.setTempo(args.bpm)
+      await host.settle()
+      // The loops that keep time are rendered again at it: what is exported or heard next is the piece at this tempo.
+      await host.tempoFollowed()
       await host.settle()
       return { ...transportOf(host), strokes: host.arrangement.strokes.length }
     },

@@ -60,7 +60,8 @@ export function createPlayback() {
   const length = () => (known() ? sound!.duration : (state.piece?.durationSec ?? 0))
 
   function load(piece: PublicPiece, at: number, after = false) {
-    if (!sound) return
+    // A playable piece with no audio beside it has no file to play here: it is played on its own page (stage.tsx).
+    if (!sound || piece.audio === null) return
     followed = after
     sound.src = piece.audio
     from = at > 0 ? at : null
@@ -86,10 +87,14 @@ export function createPlayback() {
     from = known() ? null : at
   }
 
-  /** Plays the row after the loaded piece, in the list it was started from. False at the end of the list. */
+  /**
+   * Plays the row after the loaded piece, in the list it was started from: the next one that
+   * has audio, since a playable piece with none is played on its own page. False at the end
+   * of the list.
+   */
   function next(): boolean {
     const at = rows.findIndex((row) => row.slug === state.piece?.slug)
-    const after = at < 0 ? undefined : rows[at + 1]
+    const after = at < 0 ? undefined : rows.slice(at + 1).find((row) => row.audio !== null)
     if (!after) return false
     load(after, 0, true)
     start()
@@ -147,7 +152,7 @@ export function createPlayback() {
      * is started from; left out, or for a piece already loaded, the rows stay as they were.
      */
     toggle(piece: PublicPiece, list?: PublicPiece[]) {
-      if (!sound) return
+      if (!sound || piece.audio === null) return
       if (!loaded(piece) || state.failed) {
         if (list) rows = list
         load(piece, 0)
@@ -165,10 +170,30 @@ export function createPlayback() {
      * is moved and plays or stays paused as it was; any other is loaded and played from there.
      */
     seek(piece: PublicPiece, part: number, list?: PublicPiece[]) {
+      if (piece.audio === null) return
       if (loaded(piece) && !state.failed) return go(part * length())
       if (list) rows = list
       load(piece, part * piece.durationSec)
       start()
+    },
+
+    /** Pauses what plays, for something else that is about to sound: a playable piece on its page. */
+    pause() {
+      if (!sound || state.status === 'stopped') return
+      sound.pause()
+      set({ status: 'stopped' })
+    },
+
+    /**
+     * Lets go of a piece that was deleted: it stops if it is the one loaded, nothing is loaded
+     * in its place, and it is no longer among the rows that play on.
+     */
+    drop(piece: PublicPiece) {
+      rows = rows.filter((row) => row.slug !== piece.slug)
+      if (!loaded(piece)) return
+      sound?.pause()
+      from = null
+      set(NOTHING)
     },
 
     /** Moves the loaded piece by so many seconds, and no further than its ends. */

@@ -8,6 +8,8 @@ import { renderToString } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
 import { PLACE } from '@/lib/place'
+import { RADIO } from '@/lib/radio'
+import { OWN, PLAYER, STAGE } from '@/pages/public-pieces/copy'
 import type { PublicPiece } from '@/pages/public-pieces/piece'
 import { pages as landing } from '@/pages/welcome/pages'
 
@@ -29,7 +31,9 @@ function piece(slug: string, more: Partial<PublicPiece> = {}): PublicPiece {
     tags: [],
     description: '',
     path: `${PLACE.path}/${slug}`,
+    kind: 'audio',
     audio: `${PLACE.path}/${slug}/audio`,
+    file: null,
     cover: `${PLACE.path}/${slug}/cover`,
     coverSmall: `${PLACE.path}/${slug}/cover-small`,
     ...more,
@@ -65,11 +69,24 @@ describe('the public place, rendered on the server', () => {
     const top = root!.querySelector('header')!
     expect([...top.querySelectorAll('a')].map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
       [PLACE.title, PLACE.path],
+      [RADIO.title, RADIO.path],
       ['Ambient Town', '/'],
     ])
     // Nothing plays yet, and nothing is asked for.
     expect(root!.querySelector('audio')!.getAttribute('preload')).toBe('none')
     expect(root!.querySelector('audio')!.hasAttribute('src')).toBe(false)
+  })
+
+  it('sends the same page to everyone: nothing in it says whose a piece is, and nobody is offered Delete', async () => {
+    const tide = piece('low-tide-k3x9qa', { title: 'Low tide' })
+
+    const listed = await sent(list([tide]))
+    const shown = await sent(asked('public-pieces/show', { title: 'Low tide', piece: tide }, tide.path))
+
+    for (const { root } of [listed, shown]) {
+      expect(root!.querySelector('[data-own], .piece-delete, .piece-ask')).toBeNull()
+      expect([...root!.querySelectorAll('button')].map((button) => button.textContent).filter((said) => said === OWN.delete)).toEqual([])
+    }
   })
 
   it('sends the list with nothing on it as a page that says so', async () => {
@@ -91,6 +108,86 @@ describe('the public place, rendered on the server', () => {
     expect(control.hasAttribute('hidden')).toBe(false)
     expect(root!.querySelector('.piece-description')!.textContent).toBe('One take.\nNo edits.')
     expect(root!.querySelector('.wave path')).not.toBeNull()
+  })
+
+  it('sends a playable piece’s page as it stands before a press: the field, a sentence, Play, and no audio control', async () => {
+    const harbour = piece('harbour-7hk2pd', { title: 'Harbour', kind: 'playable', audio: null, file: `${PLACE.path}/harbour-7hk2pd/piece`, wave: [] })
+
+    const { root, data } = await sent(asked('public-pieces/show', { title: 'Harbour', piece: harbour, engine: '/vite/assets/playable-abc123.js' }, harbour.path))
+
+    expect(root!.querySelector('h1')!.textContent).toBe('Harbour')
+    const stage = root!.querySelector('section.stage')!
+    expect(stage.getAttribute('aria-label')).toBe(`${STAGE.label} Harbour`)
+    expect(stage.querySelector('canvas')).not.toBeNull()
+    expect(stage.querySelector('.stage-lead p')!.textContent).toBe(STAGE.lead)
+    expect(stage.querySelector('noscript')!.textContent).toContain(STAGE.unscripted)
+    expect(stage.querySelector('button.piece-play')!.getAttribute('aria-label')).toBe(`${STAGE.play} Harbour`)
+    expect(stage.querySelector('[role="group"]')).toBeNull()
+    expect(root!.querySelector('audio[controls]')).toBeNull()
+    expect(root!.querySelector('.wave')).toBeNull()
+    // The script that plays it is named to the page, and is no part of what the server ran to render it.
+    expect(data!.textContent).toContain('playable-abc123.js')
+  })
+
+  it('sends a playable piece as a row of the list that leads to its page, and says it is played live', async () => {
+    const harbour = piece('harbour-7hk2pd', { title: 'Harbour', kind: 'playable', audio: null, file: `${PLACE.path}/harbour-7hk2pd/piece`, wave: [] })
+
+    const { root } = await sent(list([harbour]))
+
+    const row = root!.querySelector('ol li')!
+    expect(row.querySelector('a.piece-play')!.getAttribute('href')).toBe(harbour.path)
+    expect(row.querySelector('a.piece-play')!.getAttribute('aria-label')).toBe(`${STAGE.open} Harbour`)
+    expect(row.querySelector('.piece-live')!.textContent).toBe(STAGE.row)
+    expect(row.querySelector('.piece-length')!.textContent).toBe(STAGE.kind)
+    expect(row.querySelector('.wave')).toBeNull()
+  })
+
+  it('sends the page of a playable piece that has audio beside it with the stage, and under it the label and the browser’s own audio control on that audio', async () => {
+    const estuary = piece('estuary-4vd8ns', { title: 'Estuary', kind: 'playable', file: `${PLACE.path}/estuary-4vd8ns/piece`, durationSec: 245 })
+
+    const { root, data } = await sent(asked('public-pieces/show', { title: 'Estuary', piece: estuary, engine: '/vite/assets/playable-abc123.js' }, estuary.path))
+
+    expect(root!.querySelector('h1')!.textContent).toBe('Estuary')
+    // The stage, as it stands before a press.
+    const stage = root!.querySelector('section.stage')!
+    expect(stage.getAttribute('aria-label')).toBe(`${STAGE.label} Estuary`)
+    expect(stage.querySelector('canvas')).not.toBeNull()
+    expect(stage.querySelector('.stage-lead p')!.textContent).toBe(STAGE.lead)
+    expect(stage.querySelector('button.piece-play')!.getAttribute('aria-label')).toBe(`${STAGE.play} Estuary`)
+    expect(stage.querySelector('audio')).toBeNull()
+    // The recording, after the stage: what a browser with no script plays it with.
+    expect(root!.querySelectorAll('.piece-recording')).toHaveLength(1)
+    const recording = root!.querySelector('.piece-recording')!
+    expect(stage.compareDocumentPosition(recording) & 4).toBe(4)
+    expect(recording.querySelector('p.label')!.textContent).toBe(STAGE.recording)
+    // It is a group named by that line, which tells its Play from the stage's of the same name.
+    expect(recording.getAttribute('role')).toBe('group')
+    expect(recording.getAttribute('aria-labelledby')).toBe(recording.querySelector('p.label')!.id)
+    expect(root!.querySelectorAll(`[id="${recording.querySelector('p.label')!.id}"]`)).toHaveLength(1)
+    expect(root!.querySelectorAll('audio[controls]')).toHaveLength(1)
+    const control = recording.querySelector('audio[controls]')!
+    expect(control.getAttribute('src')).toBe(estuary.audio)
+    expect(control.getAttribute('preload')).toBe('none')
+    expect(control.hasAttribute('hidden')).toBe(false)
+    expect(recording.querySelector('button.piece-play')!.getAttribute('aria-label')).toBe(`${PLAYER.play} Estuary`)
+    expect(recording.querySelector('.wave path')!.getAttribute('d')!.match(/M/g)!.length).toBe(4)
+    expect(recording.querySelector('.piece-length')!.textContent).toBe('4:05')
+    expect(data!.textContent).toContain('playable-abc123.js')
+  })
+
+  it('sends a playable piece that has audio beside it as a row of the list with Play and its wave, which says Playable where a length would be', async () => {
+    const estuary = piece('estuary-4vd8ns', { title: 'Estuary', kind: 'playable', file: `${PLACE.path}/estuary-4vd8ns/piece`, durationSec: 245 })
+
+    const { root } = await sent(list([estuary]))
+
+    const row = root!.querySelector('ol li')!
+    expect(row.querySelector('button.piece-play')!.getAttribute('aria-label')).toBe(`${PLAYER.play} Estuary`)
+    expect(row.querySelector('a.piece-play')).toBeNull()
+    expect(row.querySelector('.piece-live')).toBeNull()
+    expect(row.querySelector('.wave path')!.getAttribute('d')!.match(/M/g)!.length).toBe(4)
+    expect(row.querySelector('.piece-length')!.textContent).toBe(STAGE.kind)
+    // The one link in the row is its title, which leads to its page.
+    expect([...row.querySelectorAll('a')].map((link) => [link.textContent, link.getAttribute('href')])).toEqual([['Estuary', estuary.path]])
   })
 
   it('keeps the page whole when a title or a maker’s name opens a comment and a script', async () => {

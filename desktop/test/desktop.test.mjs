@@ -2099,7 +2099,11 @@ function socketTexts(bytes) {
  * And its cable, as much as a station's socket asks of it: a socket at `/cable`
  * is let in by the token its handshake carries, welcomed, and its subscription
  * confirmed; any other is told it is not signed in. `handshakes` is every one
- * as it arrived: its address, its Origin and its Authorization.
+ * as it arrived: its address, its Origin and its Authorization. And what the
+ * account publishes (`published`): a piece announced with a form, its audio
+ * counted slice by slice and published at the last byte (of the piece's own
+ * file and of the audio beside it, where it was announced with both), and a
+ * piece taken down; and its SoundCloud, to which no account is connected.
  */
 async function standInAccount({ email, password, name = null }) {
   // What the server says of who is signed in: the address, the name other people see, an id that is not the address, and whether it invites.
@@ -2110,10 +2114,35 @@ async function standInAccount({ email, password, name = null }) {
   const asked = []
   const handshakes = []
   const sockets = new Set()
+  /** The pieces the account has published, newest first, as the server lists them. */
+  const published = []
   /** Every API key the app sent, oldest first, and the one the account keeps now. */
   const keys = []
   let agentKey = null
   let made = 0
+  /** The account's library of sounds by id, the exports it keeps by the id the page gave them, and each asking for their audio. */
+  const library = new Map()
+  const exportsKept = new Map()
+  const audioAsked = []
+  const sampleRow = ([id, sound]) => ({ id, name: sound.name, url: `/library/${id}/audio` })
+  const keptRow = ({ bytes, ...row }) => ({ ...row, bytes_received: bytes.length, url: `/exports/${row.uid}/audio` })
+  const keptList = () => ({
+    // Newest first, as the server lists them.
+    exports: [...exportsKept.values()].reverse().map(keptRow),
+    limits: { files: 100, bytes: 5 * 1024 ** 3, file_bytes: 1200 * 1024 ** 2 },
+    used: { files: exportsKept.size, bytes: [...exportsKept.values()].reduce((sum, each) => sum + each.bytes.length, 0) },
+  })
+  /** The fields of a form as it was sent: each one's bytes by its name. */
+  const formFields = (raw, type) => {
+    const boundary = Buffer.from(`--${/boundary=("?)([^";]+)\1/.exec(type)[2]}`)
+    const fields = {}
+    for (let at = raw.indexOf(boundary), next; (next = raw.indexOf(boundary, at + boundary.length)) !== -1; at = next) {
+      const part = raw.subarray(at + boundary.length + 2, next - 2)
+      const head = part.indexOf('\r\n\r\n')
+      fields[/name="([^"]+)"/.exec(part.subarray(0, head).toString())[1]] = part.subarray(head + 4)
+    }
+    return fields
+  }
   const summary = (kept) => ({ id: kept.id, name: kept.name, updated_at: kept.updatedAt, revision: kept.revision })
   // Who saved last: the account, from here or another machine of its own, unless the piece is another person's and theirs was the last save.
   const savedBy = (kept) => (kept.by && !kept.mine ? { name: kept.by, you: false } : { name, you: true })
@@ -2136,10 +2165,20 @@ async function standInAccount({ email, password, name = null }) {
     among.set(id, kept)
     return kept
   }
+  // What the account may hold and what it holds, with the place its pieces are listed at.
+  const publishedList = (at) => ({
+    pieces: published,
+    limits: { pieces: 20, bytes: 250 * 1_048_576, piece_bytes: 60 * 1_048_576 },
+    used: { pieces: published.length, bytes: published.reduce((sum, piece) => sum + piece.bytes_received + piece.audio_bytes_received, 0) },
+    place: `${at}/square`,
+    name: account.name,
+  })
   const server = createServer((request, response) => {
-    let body = ''
-    request.on('data', (chunk) => (body += chunk))
+    const chunks = []
+    request.on('data', (chunk) => chunks.push(chunk))
     request.on('end', () => {
+      const raw = Buffer.concat(chunks)
+      const body = raw.toString()
       const answer = (status, value) => {
         response.writeHead(status, value === undefined ? {} : { 'Content-Type': 'application/json; charset=utf-8' })
         response.end(value === undefined ? undefined : JSON.stringify(value))
@@ -2162,8 +2201,106 @@ async function standInAccount({ email, password, name = null }) {
         if (method === 'DELETE') return tokens.delete(token), answer(204)
         return answer(200, { account })
       }
+      if (method === 'PATCH' && url === '/account') return (account.name = sent.name), answer(200, { account })
       if (url === '/takes') return answer(200, { takes: [] })
       if (url === '/sound_files') return answer(200, { sound_files: [] })
+      // A kept file, whole or the part a player asks for.
+      const sendAudio = (bytes, type) => {
+        audioAsked.push({ url, range: request.headers.range ?? null })
+        const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? '')
+        const head = { 'Content-Type': type, 'Accept-Ranges': 'bytes' }
+        if (!range) return response.writeHead(200, { ...head, 'Content-Length': bytes.length }).end(bytes)
+        const from = Number(range[1])
+        const to = Math.min(range[2] === '' ? Infinity : Number(range[2]), bytes.length - 1)
+        return response
+          .writeHead(206, { ...head, 'Content-Length': to - from + 1, 'Content-Range': `bytes ${from}-${to}/${bytes.length}` })
+          .end(bytes.subarray(from, to + 1))
+      }
+      // The account's library of sounds: the list, a file added to it as a form, one taken out, and a sound's audio.
+      if (url === '/library') {
+        if (method !== 'POST') return answer(200, { samples: [...library].map(sampleRow) })
+        const form = formFields(raw, request.headers['content-type'])
+        const id = library.size + 1
+        library.set(id, { name: form.name?.toString() || 'Untitled', type: 'audio/wav', bytes: Buffer.from(form.audio) })
+        return answer(201, { sample: sampleRow([id, library.get(id)]), samples: [...library].map(sampleRow) })
+      }
+      const [, sound, soundAudio] = /^\/library\/(\d+)(\/audio)?$/.exec(url) ?? []
+      if (sound && !library.has(Number(sound))) return answer(404, { error: 'That sample is no longer in your library.' })
+      if (sound && soundAudio && method === 'GET') return sendAudio(library.get(Number(sound)).bytes, library.get(Number(sound)).type)
+      if (sound && !soundAudio && method === 'DELETE') {
+        library.delete(Number(sound))
+        return answer(200, { samples: [...library].map(sampleRow) })
+      }
+      // The exports it keeps: the list, one announced, its file a slice at a time, the file back, and one deleted.
+      if (url === '/exports') {
+        if (method !== 'POST') return answer(200, keptList())
+        if (!exportsKept.has(sent.uid)) {
+          const { content_type: type, ...row } = sent
+          exportsKept.set(sent.uid, { ...row, format: type === 'audio/mpeg' ? 'mp3' : 'wav', status: 'receiving', kept_at: null, bytes: Buffer.alloc(0) })
+        }
+        return answer(201, keptRow(exportsKept.get(sent.uid)))
+      }
+      const [, keptUid, part = ''] = /^\/exports\/([A-Za-z0-9_-]+)(\/audio(?:\?offset=\d+)?)?$/.exec(url) ?? []
+      const file = exportsKept.get(keptUid)
+      if (keptUid && !file) return answer(404, { error: 'That export is no longer kept.' })
+      if (file && part === '/audio' && method === 'GET') return sendAudio(file.bytes, file.format === 'mp3' ? 'audio/mpeg' : 'audio/wav')
+      if (file && part.startsWith('/audio?offset=') && method === 'PUT') {
+        if (Number(part.slice('/audio?offset='.length)) !== file.bytes.length) {
+          return answer(409, { error: 'The file is not that far yet.', bytes_received: file.bytes.length })
+        }
+        file.bytes = Buffer.concat([file.bytes, raw])
+        if (file.bytes.length === file.byte_size) Object.assign(file, { status: 'kept', kept_at: new Date(Date.UTC(2026, 9, 8, 21, 30)).toISOString() })
+        return answer(200, keptRow(file))
+      }
+      if (file && part === '' && method === 'DELETE') {
+        exportsKept.delete(keptUid)
+        return answer(200, keptList())
+      }
+      const at = `http://${request.headers.host}`
+      if (url === '/published') {
+        if (method === 'GET') return answer(200, publishedList(at))
+        // A piece is announced as a browser's form is: read with the web's own parser.
+        return void new Response(raw, { headers: { 'Content-Type': request.headers['content-type'] } }).formData().then((form) => {
+          const piece = {
+            uid: form.get('uid'),
+            kind: form.get('kind'),
+            status: 'receiving',
+            title: form.get('title'),
+            duration: Number(form.get('duration')),
+            byte_size: Number(form.get('byte_size')),
+            bytes_received: 0,
+            // The audio beside a playable piece, where it was announced with one.
+            audio_byte_size: form.has('audio_byte_size') ? Number(form.get('audio_byte_size')) : null,
+            audio_bytes_received: 0,
+            published_at: null,
+            published_on: null,
+            address: `${at}/square/piece-${published.length + 1}`,
+            tags: form.getAll('tags[]'),
+            cover: form.get('cover')?.size ?? 0,
+          }
+          published.unshift(piece)
+          answer(201, piece)
+        })
+      }
+      const [, uid, slice, of, offset] = /^\/published\/([^/?]+)(\/(audio|piece)\?offset=(\d+))?$/.exec(url) ?? []
+      const piece = published.find((each) => each.uid === uid)
+      if (piece && method === 'PUT' && slice) {
+        // A piece with audio beside it takes its own file at `/piece` and the audio at `/audio`; any other has the one file, at `/audio`.
+        const both = piece.audio_byte_size !== null
+        if (of === 'piece' && !both) return answer(404, { error: 'That piece has one file.' })
+        const counted = both && of === 'audio' ? 'audio_bytes_received' : 'bytes_received'
+        if (Number(offset) !== piece[counted]) return answer(409, { error: 'Not there.', bytes_received: piece[counted] })
+        piece[counted] += raw.length
+        // Published by the server itself when it has counted the last byte of all there is.
+        if (piece.bytes_received === piece.byte_size && (!both || piece.audio_bytes_received === piece.audio_byte_size)) {
+          Object.assign(piece, { status: 'published', published_at: '2026-10-08T12:00:00Z', published_on: '8 October 2026' })
+        }
+        return answer(200, piece)
+      }
+      if (piece && method === 'DELETE' && !slice) return published.splice(published.indexOf(piece), 1), answer(200, publishedList(at))
+      if (method === 'GET' && url === '/soundcloud/connection') {
+        return answer(200, { configured: true, setup: null, redirect_uri: `${at}/soundcloud/callback`, draft: false, connection: null, upload: null })
+      }
       if (url === '/agent/key') {
         if (method === 'POST') keys.push((agentKey = sent.api_key))
         if (method === 'DELETE') agentKey = null
@@ -2265,9 +2402,17 @@ async function standInAccount({ email, password, name = null }) {
     tokens,
     sessions,
     shared,
+    published,
     keys,
     handshakes,
     id: account.id,
+    library,
+    kept: exportsKept,
+    audioAsked,
+    /** A sound that got into the library from another machine, and an export another machine kept. */
+    addSound: (soundName, bytes) => void library.set(library.size + 1, { name: soundName, type: 'audio/wav', bytes }),
+    keepExport: (row, bytes) =>
+      void exportsKept.set(row.uid, { format: 'wav', status: 'kept', byte_size: bytes.length, lufs: null, peak: null, piece: null, ...row, bytes }),
     agentKey: () => agentKey,
     saveElsewhere: (id, score) => keep(id, { ...sessions.get(id), score }, sessions.get(id).revision + 1),
     share({ name, by, score, takes = [], audio = {} }) {
@@ -2499,21 +2644,77 @@ describe(
       await page.getByTestId('saved-session-open').waitFor({ state: 'detached' })
     })
 
-    it('says where uploading is done, signed in as it is, and opens that site in the person’s browser', async () => {
-      // Signing in here reaches saved sessions and no more: the upload is the site's own, and so is
-      // publishing. With no SoundCloud account connected the panel opens turned to the site's public place.
-      await page.getByTestId('soundcloud').click()
-      assert.equal(
-        await page.getByTestId('publish-unavailable').textContent(),
-        `Publishing is done on ${account.host} in a browser, signed in to your account. Save the piece here, open it there and press Publish.`,
-      )
-      assert.equal(await page.getByTestId('publish-site').getAttribute('href'), `${account.url}/square`)
+    it('publishes the exported piece through the account, deletes it again, and says where SoundCloud is connected', async () => {
+      // Signing in here reaches what the account publishes too. Both ways out are the Publish page of the
+      // top bar's Export panel, which opens on its Export page: the piece is exported first.
+      await call('set_account_name', { name: 'Rain Owner' })
+      const nextDownload = await catchDownloads(app, home)
+      await runExport(page)
+      await page.getByTestId('export-file').first().waitFor({ timeout: 120000 })
+      readWav(await nextDownload())
 
+      // With no SoundCloud account connected the Publish page is turned to the site's public place.
+      await page.getByTestId('export-publish').click()
+      assert.equal(await page.getByTestId('publish-unavailable').count(), 0)
+      assert.equal(await page.getByTestId('publish-place').getAttribute('href'), `${account.url}/square`)
+      assert.match(await page.getByTestId('publish-as').textContent(), /Rain\s+Owner/)
+      await page.getByTestId('publish-piece').click()
+      const address = page.getByTestId('publish-address')
+      for (let tries = 0; tries < 1200 && (await address.count()) === 0; tries += 1) {
+        // A file that would clip is asked about first.
+        if ((await page.getByTestId('publish-anyway').count()) > 0) await page.getByTestId('publish-anyway').click()
+        if ((await page.getByTestId('publish-error').count()) > 0) assert.fail(await page.getByTestId('publish-error').textContent())
+        await new Promise((done) => setTimeout(done, 100))
+      }
+      assert.equal(await address.textContent(), `${account.url}/square/piece-1`)
+      // The server has the piece whole: the MP3 written from the export, under the piece's name, with the cover.
+      const [piece] = account.published
+      assert.deepEqual(
+        [account.published.length, piece.kind, piece.status, piece.title, piece.bytes_received],
+        [1, 'audio', 'published', 'Rain study', piece.byte_size],
+      )
+      assert.ok(piece.byte_size > 10000 && piece.cover > 1000, JSON.stringify(piece))
+      assert.ok(account.asked.includes('POST /published') && account.asked.includes(`PUT /published/${piece.uid}/audio?offset=0`))
+      assert.equal((await call('get_published')).pieces[0].address, `${account.url}/square/piece-1`)
+
+      await page.getByTestId('published-take-down').click()
+      await page.getByTestId('published-yes').click()
+      await page.getByTestId('published-piece').waitFor({ state: 'detached' })
+      assert.deepEqual(account.published, [])
+
+      // As both: one playable piece with the export's MP3 beside it. The piece's own file has an address
+      // of its own on the server, which the shell lets through as it does the audio's.
+      await page.getByTestId('publish-kind-both').click()
+      assert.equal(await page.getByTestId('publish-kind-both').getAttribute('aria-checked'), 'true')
+      await page.getByTestId('publish-piece').click()
+      for (let tries = 0; tries < 1200 && account.published[0]?.status !== 'published'; tries += 1) {
+        if ((await page.getByTestId('publish-anyway').count()) > 0) await page.getByTestId('publish-anyway').click()
+        if ((await page.getByTestId('publish-error').count()) > 0) assert.fail(await page.getByTestId('publish-error').textContent())
+        await new Promise((done) => setTimeout(done, 100))
+      }
+      const [both] = account.published
+      assert.deepEqual(
+        [account.published.length, both.kind, both.status, both.bytes_received, both.audio_bytes_received],
+        [1, 'playable', 'published', both.byte_size, both.audio_byte_size],
+      )
+      assert.ok(both.byte_size > 100 && both.audio_byte_size > 10000, JSON.stringify(both))
+      assert.ok(account.asked.includes(`PUT /published/${both.uid}/piece?offset=0`) && account.asked.includes(`PUT /published/${both.uid}/audio?offset=0`))
+      await page.getByTestId('published-piece').waitFor()
+      const listed = (await call('get_published')).pieces[0]
+      assert.deepEqual([listed.kind, listed.audio, listed.bytes], ['playable', true, both.byte_size + both.audio_byte_size])
+
+      await page.getByTestId('published-take-down').click()
+      await page.getByTestId('published-yes').click()
+      await page.getByTestId('published-piece').waitFor({ state: 'detached' })
+      assert.deepEqual(account.published, [])
+
+      // Connecting a SoundCloud account is the site's, in a browser: the app says so and links there.
       await page.getByTestId('destination-soundcloud').click()
       assert.equal(
-        await page.getByTestId('soundcloud-unavailable').textContent(),
-        `Uploading is done on ${account.host} in a browser, signed in to your account. Save the piece here, open it there and press Upload. The cover and the text work here.`,
+        await page.getByTestId('soundcloud-connect-elsewhere').textContent(),
+        `No SoundCloud account is connected. Connect one on ${account.host} in a browser: sign in there, open Export, turn it to Publish and to SoundCloud, and press Connect. It shows here when you come back.`,
       )
+      assert.equal(await page.getByTestId('soundcloud-connect').count(), 0)
       const link = page.getByTestId('soundcloud-site')
       assert.equal(await link.textContent(), `Open ${account.host}`)
       assert.equal(await link.getAttribute('href'), account.url)
@@ -2532,9 +2733,11 @@ describe(
       assert.deepEqual((await opened()).map((url) => new URL(url).origin), [account.url])
       // No window of the app's own, and the page is where it was.
       assert.equal(app.windows().length, windows)
-      await page.getByTestId('soundcloud-unavailable').waitFor()
+      await page.getByTestId('soundcloud-connect-elsewhere').waitFor()
+      // Escape shuts the Export panel, and the Publish page goes with it.
       await page.keyboard.press('Escape')
-      await page.getByTestId('soundcloud-unavailable').waitFor({ state: 'detached' })
+      await page.getByTestId('soundcloud-connect-elsewhere').waitFor({ state: 'detached' })
+      await page.getByTestId('export-panel').waitFor({ state: 'detached' })
     })
 
     it('is still signed in when the app is started again', async () => {
@@ -3118,6 +3321,249 @@ describe(
       await app.close()
       ;({ app, page, problems } = await launch(home, { ...surroundings, AMBIENT_LIVE_SERVER: '' }))
       assert.equal(await page.evaluate(() => 'account' in globalThis.ambientLiveDesktop), false)
+      assert.deepEqual(problems, [])
+    })
+  },
+)
+
+describe(
+  'Ambient Town desktop and the audio its account keeps',
+  { skip: packaged || existsSync(site) ? false : `not built: ${site}` },
+  () => {
+    const OWNER = { email: 'owner@example.com', password: 'the test’s own password' }
+    // What the account has from another machine: a sound of its library, and an export the website kept.
+    const RAIN = wavTone(0.6)
+    const DUSK = wavTone(1.2)
+    const DUSK_UID = 'dusk-from-the-website-01'
+    let home
+    let downloads
+    let account
+    let app
+    let page
+    let problems
+    let nextDownload
+
+    const call = async (tool, args = {}) => {
+      const outcome = await page.evaluate(([name, given]) => globalThis.ambientLive.call(name, given), [tool, args])
+      assert.equal(outcome.ok, true, `${tool}: ${outcome.error}`)
+      return outcome.result
+    }
+    /** What the page gets at an address of its own, whole or the part it asks for. */
+    const fetched = (path, range) =>
+      page.evaluate(
+        async ([at, part]) => {
+          const response = await fetch(at, part ? { headers: { Range: part } } : {})
+          return {
+            status: response.status,
+            type: response.headers.get('content-type'),
+            range: response.headers.get('content-range'),
+            bytes: [...new Uint8Array(await response.arrayBuffer())],
+          }
+        },
+        [path, range ?? null],
+      )
+    const asked = (line) => account.asked.filter((each) => each === line).length
+    const libraryRows = () => page.getByTestId('sample-row')
+
+    before(async () => {
+      home = mkdtempSync(join(tmpdir(), 'ambient-live-desktop-'))
+      downloads = join(home, 'Downloads')
+      mkdirSync(downloads)
+      account = await standInAccount(OWNER)
+      account.addSound('Rain on the roof', RAIN)
+      account.keepExport(
+        { uid: DUSK_UID, name: 'Dusk.wav', duration: 1.2, piece: 'Dusk', made_on: 'Website', kept_at: '2026-10-07T19:00:00.000Z' },
+        DUSK,
+      )
+      ;({ app, page, problems } = await launch(home, {
+        AMBIENT_LIVE_PLUGIN_HOST: join(home, 'no-such-build'),
+        AMBIENT_LIVE_SERVER: account.url,
+      }))
+      nextDownload = await catchDownloads(app, downloads)
+      await page.getByTestId('save-state').waitFor()
+    })
+
+    after(async () => {
+      await app?.close()
+      account?.close()
+      if (home) rmSync(home, { recursive: true, force: true })
+    })
+
+    it('says to sign in on the Library tab while nobody is signed in, and asks the server for no audio', async () => {
+      await page.getByTestId('browser-tab-library').click()
+      assert.equal(await page.getByTestId('library-signed-out').textContent(), 'Sign in to use your library.')
+      assert.equal(await page.getByTestId('sample-upload-form').count(), 0)
+      assert.equal(await libraryRows().count(), 0)
+      // A sound's address is answered by nobody: the shell has no sign-in to fetch it with.
+      assert.equal((await fetched('/library/1/audio')).status, 401)
+      assert.deepEqual([...new Set(account.asked)], ['GET /up'])
+    })
+
+    it('lists the account’s library once signed in, with the sound another machine added', async () => {
+      await page.getByTestId('session-menu').click()
+      await page.getByTestId('session-sign-in').click()
+      await page.getByTestId('sign-in-email').fill(OWNER.email)
+      await page.getByTestId('sign-in-password').fill(OWNER.password)
+      await page.getByTestId('sign-in-submit').click()
+      await page.getByTestId('sign-in-email').waitFor({ state: 'detached' })
+      // The File cell's lines stay open over the browser after a sign-in.
+      await page.keyboard.press('Escape')
+      await page.getByTestId('session-menu-lines').waitFor({ state: 'detached' })
+
+      await libraryRows().filter({ hasText: 'Rain on the roof' }).waitFor()
+      assert.equal(await libraryRows().count(), 1)
+      await page.getByTestId('sample-upload-form').waitFor()
+      const { sounds } = await call('list_sounds', { source: 'library' })
+      assert.deepEqual(sounds.map((sound) => sound.name), ['Rain on the roof'])
+    })
+
+    it('fetches a library sound at the address the website has it at, whole and in part, by way of the shell', async () => {
+      const whole = await fetched('/library/1/audio')
+      assert.equal(whole.status, 200)
+      assert.equal(whole.type, 'audio/wav')
+      assert.ok(Buffer.from(whole.bytes).equals(RAIN))
+      const part = await fetched('/library/1/audio', 'bytes=44-99')
+      assert.equal(part.status, 206)
+      assert.equal(part.range, `bytes 44-99/${RAIN.length}`)
+      assert.ok(Buffer.from(part.bytes).equals(RAIN.subarray(44, 100)))
+      assert.deepEqual(account.audioAsked.slice(-2), [
+        { url: '/library/1/audio', range: null },
+        { url: '/library/1/audio', range: 'bytes=44-99' },
+      ])
+      // Nothing but a sound's or a kept export's audio goes that way: the list is the shell's to ask, on the page's request.
+      const before = account.asked.length
+      assert.equal((await fetched('/library')).status, 404)
+      assert.equal((await fetched('/library/1/audio?token=1')).status, 404)
+      assert.equal((await fetched('/arrangements')).status, 404)
+      assert.equal(account.asked.length, before)
+    })
+
+    it('paints with a sound of the library, which is decoded from what the shell fetched', async () => {
+      const { sounds } = await call('list_sounds', { source: 'library' })
+      const { painted } = await call('add_strokes', { strokes: [{ soundId: sounds[0].soundId, startSec: 0 }] })
+      assert.equal(painted.length, 1)
+    })
+
+    it('adds a file to the library from the app, and the account’s server has its bytes', async () => {
+      const form = page.getByTestId('sample-upload-form')
+      const file = wavTone(0.3)
+      await form.getByRole('textbox', { name: 'Sample name' }).fill('Kettle')
+      await form.locator('input[type=file]').setInputFiles({ name: 'kettle.wav', mimeType: 'audio/wav', buffer: file })
+      await form.getByRole('button', { name: 'Upload' }).click()
+      await libraryRows().filter({ hasText: 'Kettle' }).waitFor()
+      assert.equal(await page.getByTestId('library-error').count(), 0)
+      assert.equal(account.library.get(2).name, 'Kettle')
+      assert.ok(account.library.get(2).bytes.equals(file))
+      assert.ok(Buffer.from((await fetched('/library/2/audio')).bytes).equals(file))
+    })
+
+    it('lists a sound added on another machine when the list is read again', async () => {
+      account.addSound('Tram bell', wavTone(0.2))
+      const before = asked('GET /library')
+      // What the window does when it comes back to the front.
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+      await libraryRows().filter({ hasText: 'Tram bell' }).waitFor()
+      assert.ok(asked('GET /library') > before)
+    })
+
+    it('takes a sound out of the library, and so out of the account', async () => {
+      const row = libraryRows().filter({ hasText: 'Tram bell' })
+      await row.hover()
+      // With a pointer its × asks once, as it does on the website; a finger is asked twice.
+      await row.getByTestId('library-delete').click()
+      await row.waitFor({ state: 'detached' })
+      assert.equal(account.library.has(3), false)
+      assert.deepEqual([...account.library.keys()], [1, 2])
+    })
+
+    it('saves an export to the downloads and keeps it in the account as well', async () => {
+      await runExport(page)
+      const saved = await nextDownload()
+      const wav = readWav(saved)
+      assert.ok(wav.seconds > 1, `${wav.seconds} s`)
+      await page.getByTestId('export-keeping-wav').filter({ hasText: 'In your account' }).waitFor({ timeout: 120000 })
+      assert.equal(await page.getByTestId('export-keeping-line').textContent(), 'Exports are kept in your account')
+
+      const [ours] = [...account.kept.values()].filter((each) => each.uid !== DUSK_UID)
+      assert.equal(ours.status, 'kept')
+      assert.equal(ours.made_on, 'Mac app')
+      assert.equal(ours.name, basename(saved))
+      // The file the account has is the file in the downloads, byte for byte.
+      assert.ok(ours.bytes.equals(readFileSync(saved)))
+      const { lastExport } = await call('get_kept_exports')
+      assert.deepEqual(lastExport.map((file) => [file.file, file.format, file.state]), [[basename(saved), 'wav', 'kept']])
+    })
+
+    it('lists what the account keeps under Kept, the website’s export beside the app’s own', async () => {
+      await page.getByTestId('export-page-kept').click()
+      const rows = page.getByTestId('kept-export')
+      await rows.nth(1).waitFor()
+      assert.deepEqual(
+        await rows.evaluateAll((all) => all.map((row) => row.getAttribute('data-uid'))),
+        [...account.kept.keys()].reverse(),
+      )
+      assert.match(await rows.filter({ hasText: 'Dusk.wav' }).textContent(), /WAVDusk\.wav0:01/)
+      assert.match(await page.getByTestId('kept-room').textContent(), /^2 of 100 files, /)
+    })
+
+    it('saves the website’s export to this computer, fetched whole by way of the shell', async () => {
+      await page.getByTestId('kept-export').filter({ hasText: 'Dusk.wav' }).getByTestId('kept-save').click()
+      const saved = await nextDownload()
+      assert.equal(basename(saved), 'Dusk.wav')
+      assert.ok(readFileSync(saved).equals(DUSK))
+      assert.deepEqual(account.audioAsked.at(-1), { url: `/exports/${DUSK_UID}/audio`, range: null })
+    })
+
+    it('plays a kept export as it arrives, and stops it', async () => {
+      const play = page.getByTestId('kept-export').filter({ hasText: 'Dusk.wav' }).getByTestId('kept-play')
+      const before = account.audioAsked.length
+      await play.click()
+      assert.equal(await play.getAttribute('aria-pressed'), 'true')
+      // The player asks for the file at its own address, and the shell fetches it.
+      for (let tries = 0; tries < 100 && account.audioAsked.length === before; tries += 1) {
+        await new Promise((done) => setTimeout(done, 50))
+      }
+      assert.equal(account.audioAsked.at(-1).url, `/exports/${DUSK_UID}/audio`)
+      // A file of a second and a bit may have run out by now, which stops it just the same.
+      if ((await play.getAttribute('aria-pressed')) === 'true') await play.click()
+      assert.equal(await play.getAttribute('aria-pressed'), 'false')
+    })
+
+    it('deletes a kept export from the account on two presses, and not on one', async () => {
+      const row = page.getByTestId('kept-export').filter({ hasText: 'Dusk.wav' })
+      await row.getByTestId('kept-delete').click()
+      assert.equal(account.kept.has(DUSK_UID), true)
+      await row.getByTestId('kept-delete').click()
+      await row.waitFor({ state: 'detached' })
+      assert.equal(account.kept.has(DUSK_UID), false)
+      assert.match(await page.getByTestId('kept-room').textContent(), /^1 of 100 files, /)
+    })
+
+    it('keeps the sign-in out of the page through all of it', async () => {
+      const [token] = account.tokens
+      const inPage = await page.evaluate(
+        (secret) => (JSON.stringify({ ...localStorage }) + document.documentElement.outerHTML).includes(secret),
+        token,
+      )
+      assert.equal(inPage, false)
+    })
+
+    it('shows nothing of the library or of what is kept once signed out', async () => {
+      await page.keyboard.press('Escape')
+      await page.getByTestId('export-panel').waitFor({ state: 'detached' })
+      // Signed out as a person does it, from the File cell: the page is told at once.
+      await page.getByTestId('session-menu').click()
+      await page.getByTestId('session-sign-out').click()
+      await page.getByTestId('library-signed-out').waitFor()
+      assert.equal(await libraryRows().count(), 0)
+      assert.equal((await fetched('/library/1/audio')).status, 401)
+      await page.getByTestId('export').click()
+      await page.getByTestId('export-page-kept').click()
+      assert.equal(await page.getByTestId('kept-signed-out').textContent(), 'Sign in to keep exports in your account.')
+      assert.equal(await page.getByTestId('kept-export').count(), 0)
+    })
+
+    it('raised no errors in the page', () => {
       assert.deepEqual(problems, [])
     })
   },
