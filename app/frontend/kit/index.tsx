@@ -1,0 +1,463 @@
+/**
+ * Parts of the live-mix kit that are not in it yet: the pieces the bottom bar's blocks are laid
+ * out with, kept here until they move into `@kieranklaassen/live-mix/react`. So nothing in this
+ * folder imports from the app, every class is one of the kit's (`lm-*`, in `entrypoints/kit.css`)
+ * and every colour is one of its tokens. Each part passes what it is not told about to its
+ * element: `infoProps`, a `data-testid`, a `title`.
+ */
+import {
+  useEffect,
+  useId,
+  type ButtonHTMLAttributes,
+  type CSSProperties,
+  type HTMLAttributes,
+  type ReactNode,
+} from 'react'
+
+type ButtonRest = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'type' | 'children' | 'onChange'>
+type DivRest = Omit<HTMLAttributes<HTMLDivElement>, 'children' | 'onChange'>
+/** `data-*` attributes pass through the parts as they do through an element. */
+type DataRest = { [name: `data-${string}`]: string | number | boolean | undefined }
+
+const join = (...names: (string | false | null | undefined)[]): string => names.filter(Boolean).join(' ')
+
+const GLYPH = {
+  width: 12,
+  height: 12,
+  viewBox: '0 0 12 12',
+  fill: 'none',
+  stroke: 'currentColor',
+  strokeWidth: 1.2,
+  strokeLinecap: 'round',
+  strokeLinejoin: 'round',
+  'aria-hidden': true,
+} as const
+
+/** A chevron: forward for "goes in", back for the way out. */
+export function Chevron({ back = false, className }: { back?: boolean; className?: string }) {
+  return (
+    <svg {...GLYPH} className={join('lm-chevron', className)}>
+      <path d={back ? 'M7.5 2.5L4 6L7.5 9.5' : 'M4.5 2.5L8 6L4.5 9.5'} />
+    </svg>
+  )
+}
+
+/* --- Places ------------------------------------------------------------------ */
+
+export interface PlaceItem<T extends string> {
+  id: T
+  name: string
+  /** One short line under the name: what the place holds now. */
+  note?: ReactNode
+  icon?: ReactNode
+  /** A thin level at the cell's edge, as a meter the caller draws. */
+  level?: ReactNode
+  /** What the cell's button is given besides: `infoProps`, a `data-testid`, a `title`. */
+  props?: ButtonRest & DataRest
+}
+
+/**
+ * The places of a surface as cells that are always there, the one in view filled with the accent:
+ * a column sharing the height it is given, or a row of words (`across`) where there is one row.
+ */
+export function Places<T extends string>({
+  items,
+  value,
+  onChange,
+  label,
+  across = false,
+  className,
+  ...rest
+}: {
+  items: readonly PlaceItem<T>[]
+  /** The place in view; null when the surface shows something that is none of them. */
+  value: T | null
+  onChange: (id: T) => void
+  /** The accessible name of the group. */
+  label: string
+  across?: boolean
+} & Omit<HTMLAttributes<HTMLElement>, 'children' | 'onChange'>) {
+  return (
+    <nav {...rest} aria-label={label} className={join('lm-places', className)} data-across={across || undefined}>
+      {items.map(({ id, name, note, icon, level, props }) => (
+        <button
+          {...props}
+          key={id}
+          type="button"
+          aria-pressed={value === id}
+          onClick={() => onChange(id)}
+          className={join('lm-place', props?.className)}
+        >
+          {icon}
+          <span className="lm-place__words">
+            <span className="lm-place__name">{name}</span>
+            {note !== undefined && <span className="lm-place__note">{note}</span>}
+          </span>
+          {level !== undefined && (
+            <span className="lm-place__level" aria-hidden="true">
+              {level}
+            </span>
+          )}
+        </button>
+      ))}
+    </nav>
+  )
+}
+
+/* --- A block's head, a list that goes in --------------------------------------- */
+
+/**
+ * The first row inside a block that was gone into: the way back out, what this is, and at the
+ * right its state in words, with a lamp that is lit while it is at work.
+ */
+export function BlockHead({
+  back,
+  title,
+  state,
+  on = false,
+  children,
+  className,
+  ...rest
+}: {
+  /** The way back: its word, what a press does, and what its button is given besides. */
+  back?: { label: string; onClick: () => void; props?: ButtonRest & DataRest }
+  title: ReactNode
+  state?: ReactNode
+  on?: boolean
+  /** Between the title and the state. */
+  children?: ReactNode
+} & DivRest) {
+  return (
+    <div {...rest} className={join('lm-block-head', className)}>
+      {back && (
+        <button {...back.props} type="button" onClick={back.onClick} className={join('lm-block-head__back', back.props?.className)}>
+          <Chevron back />
+          {back.label}
+        </button>
+      )}
+      <span className="lm-block-head__title">{title}</span>
+      <span className="lm-block-head__rest">{children}</span>
+      {state !== undefined && (
+        <span className="lm-block-head__state" data-on={on || undefined}>
+          <i aria-hidden="true" />
+          {state}
+        </span>
+      )}
+    </div>
+  )
+}
+
+/** One row of a list of things to go into: an icon, a name, one line of what it is, a mark while it is at work. */
+export function ListRow({
+  icon,
+  name,
+  line,
+  mark,
+  className,
+  ...rest
+}: {
+  icon?: ReactNode
+  name: ReactNode
+  line?: ReactNode
+  /** Said at the right while the thing is at work; with it the row is lifted. */
+  mark?: ReactNode
+} & ButtonRest) {
+  return (
+    <button {...rest} type="button" className={join('lm-list-row', className)} data-marked={mark ? '' : undefined}>
+      {icon !== undefined && <span className="lm-list-row__icon">{icon}</span>}
+      <span className="lm-list-row__words">
+        <span className="lm-list-row__name">{name}</span>
+        {line !== undefined && <span className="lm-list-row__line">{line}</span>}
+      </span>
+      {mark && (
+        <span className="lm-list-row__mark">
+          <i aria-hidden="true" />
+          {mark}
+        </span>
+      )}
+      <Chevron className="lm-list-row__go" />
+    </button>
+  )
+}
+
+/* --- What a block says, and its one main action -------------------------------- */
+
+/** The one sentence at the top of a block: what it does, in plain words. */
+export function Says({ children, className, ...rest }: HTMLAttributes<HTMLParagraphElement>) {
+  return (
+    <p {...rest} className={join('lm-says', className)}>
+      {children}
+    </p>
+  )
+}
+
+/** The one large action of a block: filled before it is taken, in line while it runs (Stop). */
+export function MainAction({
+  icon,
+  tone = 'fill',
+  children,
+  className,
+  ...rest
+}: {
+  icon?: ReactNode
+  tone?: 'fill' | 'line'
+  children: ReactNode
+} & ButtonRest) {
+  return (
+    <button {...rest} type="button" className={join('lm-main-action', className)} data-tone={tone}>
+      {icon}
+      {children}
+    </button>
+  )
+}
+
+/* --- Choices ------------------------------------------------------------------- */
+
+export interface ChoiceOption<T extends string | number> {
+  value: T
+  label: ReactNode
+  disabled?: boolean
+  /** What the option's button is given besides: `infoProps`, a `data-testid`, a `title`. */
+  props?: ButtonRest & DataRest
+}
+
+/** One of a few, side by side in one frame: the chosen one filled. */
+export function Choice<T extends string | number>({
+  options,
+  value,
+  onChange,
+  label,
+  disabled = false,
+  className,
+  ...rest
+}: {
+  options: readonly ChoiceOption<T>[]
+  value: T | null
+  onChange: (value: T) => void
+  /** The accessible name of the group. */
+  label: string
+  disabled?: boolean
+} & DivRest) {
+  return (
+    <div {...rest} role="group" aria-label={label} className={join('lm-choice', className)}>
+      {options.map((option) => (
+        <button
+          {...option.props}
+          key={String(option.value)}
+          type="button"
+          aria-pressed={option.value === value}
+          disabled={disabled || option.disabled}
+          onClick={() => onChange(option.value)}
+          className={join('lm-choice__option', option.props?.className)}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** A thing that is on or off, as a box with its word: the box fills when on. */
+export function Tick({
+  on,
+  onChange,
+  children,
+  className,
+  ...rest
+}: {
+  on: boolean
+  onChange: (on: boolean) => void
+  children: ReactNode
+} & ButtonRest) {
+  return (
+    <button {...rest} type="button" aria-pressed={on} onClick={() => onChange(!on)} className={join('lm-tick', className)}>
+      <i aria-hidden="true" />
+      {children}
+    </button>
+  )
+}
+
+/* --- Layout of a block's body -------------------------------------------------- */
+
+/** A named group of a block: its name in small capitals over what belongs to it. */
+export function Group({ name, children, className, ...rest }: { name: ReactNode; children: ReactNode } & DivRest) {
+  const id = useId()
+  return (
+    <div {...rest} role="group" aria-labelledby={id} className={join('lm-group', className)}>
+      <span id={id} className="lm-group__name">
+        {name}
+      </span>
+      {children}
+    </div>
+  )
+}
+
+/** One choice of a block on one row: its name at the left, the control, and a hint of what it means. */
+export function Row({
+  name,
+  hint,
+  children,
+  className,
+  ...rest
+}: {
+  name: ReactNode
+  hint?: ReactNode
+  children: ReactNode
+} & DivRest) {
+  return (
+    <div {...rest} className={join('lm-row', className)}>
+      <span className="lm-row__name">{name}</span>
+      {children}
+      {hint !== undefined && <span className="lm-row__hint">{hint}</span>}
+    </div>
+  )
+}
+
+/** A short line of help beside or under a control. */
+export function Hint({ children, className, ...rest }: HTMLAttributes<HTMLSpanElement>) {
+  return (
+    <span {...rest} className={join('lm-hint', className)}>
+      {children}
+    </span>
+  )
+}
+
+/** The sunken room of a block where what it hears is drawn; while idle its caption says what will show. */
+export function Well({ caption, children, className, ...rest }: { caption?: ReactNode; children?: ReactNode } & DivRest) {
+  return (
+    <div {...rest} className={join('lm-well lm-block-well', className)}>
+      {children}
+      {caption !== undefined && <span className="lm-block-well__caption">{caption}</span>}
+    </div>
+  )
+}
+
+/* --- Cards and chips ----------------------------------------------------------- */
+
+/**
+ * One of a few things in a row that can be picked, such as a chord of a loop. The picked one has
+ * the accent's frame; the one at work shows how far along it is on its lower edge
+ * (`progress`, 0 to 1, or left to the caller as the `--lm-card-progress` variable on the card).
+ */
+export function Card({
+  picked = false,
+  active = false,
+  progress,
+  children,
+  className,
+  style,
+  ...rest
+}: {
+  picked?: boolean
+  /** At work now: sounding, playing, running. */
+  active?: boolean
+  progress?: number
+  children: ReactNode
+} & ButtonRest) {
+  const shown = progress === undefined ? style : ({ ...style, '--lm-card-progress': progress } as CSSProperties)
+  return (
+    <button
+      {...rest}
+      type="button"
+      aria-pressed={picked}
+      className={join('lm-card', className)}
+      style={shown}
+      data-active={active || undefined}
+    >
+      {children}
+      {active && <i className="lm-card__progress" aria-hidden="true" />}
+    </button>
+  )
+}
+
+/** A small named thing to press: a swatch of its colour, its name, and a star when it is a starred one. */
+export function Chip({
+  swatch,
+  starred = false,
+  children,
+  className,
+  ...rest
+}: {
+  /** A CSS colour for the mark at the chip's left. */
+  swatch?: string
+  starred?: boolean
+  children: ReactNode
+} & ButtonRest) {
+  return (
+    <button {...rest} type="button" className={join('lm-chip', className)}>
+      {swatch !== undefined && <i className="lm-chip__swatch" aria-hidden="true" style={{ background: swatch }} />}
+      <span className="lm-chip__name">{children}</span>
+      {starred && <Star on className="lm-chip__star" />}
+    </button>
+  )
+}
+
+/** A star, filled when on. */
+export function Star({ on = false, className }: { on?: boolean; className?: string }) {
+  return (
+    <svg {...GLYPH} className={join('lm-star', className)} data-on={on || undefined}>
+      <path d="M6 1.2L7.5 4.2L10.8 4.7L8.4 7L9 10.3L6 8.7L3 10.3L3.6 7L1.2 4.7L4.5 4.2Z" fill={on ? 'currentColor' : 'none'} />
+    </svg>
+  )
+}
+
+/* --- Sheet --------------------------------------------------------------------- */
+
+/**
+ * A sheet over the page for what is set up once and then left: it stays mounted while closed
+ * (`hidden`), so what lives in it goes on working. Escape and a press beside it close it.
+ */
+export function Sheet({
+  open,
+  onClose,
+  title,
+  foot,
+  children,
+  className,
+  closeProps,
+  ...rest
+}: {
+  open: boolean
+  onClose: () => void
+  title: ReactNode
+  /** One line along the sheet's foot. */
+  foot?: ReactNode
+  children: ReactNode
+  /** What the Close button is given besides: `infoProps`, a `data-testid`. */
+  closeProps?: ButtonRest & DataRest
+} & DivRest) {
+  const id = useId()
+  useEffect(() => {
+    if (!open) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      event.preventDefault()
+      onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, onClose])
+  return (
+    <div
+      className="lm-sheet-ground"
+      role="presentation"
+      hidden={!open}
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose()
+      }}
+    >
+      <div {...rest} role="dialog" aria-modal="true" aria-labelledby={id} className={join('lm-sheet', className)}>
+        <div className="lm-sheet__head">
+          <h2 id={id} className="lm-sheet__title">
+            {title}
+          </h2>
+          <button {...closeProps} type="button" onClick={onClose} className={join('lm-sheet__close', closeProps?.className)}>
+            Close
+          </button>
+        </div>
+        <div className="lm-sheet__body">{children}</div>
+        {foot !== undefined && <div className="lm-sheet__foot">{foot}</div>}
+      </div>
+    </div>
+  )
+}
