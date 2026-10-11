@@ -331,6 +331,54 @@ is a made voice: a buzz at a pitch through the resonances of a mouth.
 - Learn takes two vowels that are on no list to within a quarter of a Bark,
   and after it the one stands at 0 and the other at 1.
 
+For Voice in the Play block and what Keep and Record take while a voice
+plays the Keys: `check.mjs` in `/mnt/project-files/ambient-live/voice-plays-keys/`
+(with `two.mjs` and `wander.mjs` beside it), in headless Chromium on the
+built app. The microphone is a made voice sung a little off the keys (61.4,
+64.4 and 66.6, which C major pulls to 60, 64 and 67) and the instrument is
+a sine, so the voice and what it plays are told apart by pitch and by
+harmonics.
+
+- The tick is Sing's own switch: lit by a press, by Sing's switch in the
+  Record panel and by an agent, and out on Hits; a press from Hits puts Sing
+  on a voice with its notes. With no microphone the Mic chain comes up on
+  Sing, which says why.
+- Keep, on Played, holds one section of the Keys with its three notes and
+  nothing of the input, draws no Input section and makes `Keys 1` alone.
+  Pointed at Input it holds the voice.
+- Record's take plays 60, 64 and 67 as a sine and nothing at the pitches
+  that were sung. With Keep my voice too it plays the voice, at 61.4, 64.4
+  and 66.6 with its harmonics.
+- A change under a recording gives two layers: the note before it is the
+  instrument's, the notes after it the voice's, and the first is not there
+  a second time.
+- Where a take lies, read inside one pass: with Hear myself on, where each
+  sung note comes in is read at the output while the pass is recorded, and
+  the take is then played alone. Over two runs of 18 notes a note of the
+  take began from 73 ms before to 87 ms after where it was sung, 2 and
+  29 ms after on the whole. Sing knows each note a different while after it
+  began and one number moves the whole take, so the notes are not all on
+  the mark.
+- A recording begun before any note was sung is placed by the delay Sing
+  expects. Its first note lay 0.11 to 0.2 s late over four runs, and the
+  notes after it within 0.1 s: the first note after Sing comes on is known
+  late here, the page being busy with the switch and the recording.
+- Two different passes cannot be laid against each other more closely than
+  a tenth of a second in this rig: the made microphone slips against the
+  app's clock, by 114 ms over six passes (`wander.mjs`). So nothing above
+  compares one pass with another.
+- A voice on a second device (`two.mjs`, made devices at 300 and 700 Hz):
+  while it plays the Keys the second device is 164 dB down in the channel
+  and in a take, the first is as loud as it was, and Sing still hears the
+  second. With Keep my voice too, and with Sing off, it is back as loud as
+  it was, and a take holds both.
+- At a phone's size (Chromium with a phone's viewport and touch: not
+  Safari, and not a phone), upright and on its side: Played from is two
+  lines, Computer keys and MIDI then Push and Voice, with Set up inputs
+  under them; the tick is whole, under nothing and over nothing, and a tap
+  switches Sing on with the Keys' chain still up. It is 18 px tall to a
+  finger, as Latch and Keep to the scale beside it are.
+
 Not checked: nobody has listened to it or sung into it. The thresholds were
 set against synthetic tones and noise, not a voice in a room. A made vowel
 has clean, steady resonances; a real voice has breath, a room and a

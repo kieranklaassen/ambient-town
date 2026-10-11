@@ -247,6 +247,14 @@ one device, an A from the moment the second plays in (as a voice over too,
 and with its Level at nothing), a D again when the second is switched off
 or unplugged while Sing listens.
 
+**A voice that plays the Keys:** `two.mjs` in
+`/mnt/project-files/ambient-live/voice-plays-keys/`, 15 checks, all
+passing. With Sing listening to the second device and its notes playing,
+the second device read 164 dB down at the output and in a recorded take,
+the first as loud as before (0.0 dB), and Sing still heard a note. With
+Keep my voice too, and with Sing off, the second was back as loud as it
+was, and a take held both at the ratio they had live.
+
 ## What nobody has tried
 
 Two real devices: everything above is made microphones in one computer.
