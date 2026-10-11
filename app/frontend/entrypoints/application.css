@@ -10148,3 +10148,252 @@ html.al-number-dragging * {
     display: none;
   }
 }
+
+/* --- Record under a finger, and the bar's small mends (round three, c) --- */
+
+/*
+  Record on a phone (`lm-finger`): every part a finger presses is 40 px tall, and 40 wide at the least, with 8 px
+  between one part and the next; the options of one choice and the rows of the list stand against each other,
+  each of them that size. What does not fit the bar scrolls under the way's action and Keep, which stay in view.
+*/
+.al-recway__body.lm-finger > .lm-block-head {
+  block-size: 44px;
+}
+
+.al-recway__body.lm-finger
+  :is(.lm-block-head__back, .lm-main-action, .lm-plain-action, .lm-choice__option, .lm-tick, .lm-dropdown, .al-field) {
+  block-size: 40px;
+}
+
+/* Seven rows of that height are more than a low bar has: the list scrolls. */
+.al-recway__body.lm-finger .lm-list-row {
+  flex: 1 0 auto;
+  min-block-size: 40px;
+}
+
+.al-recway__body.lm-finger .al-way {
+  padding-block-start: 0;
+}
+
+.al-recway__body.lm-finger .al-way > .lm-says {
+  margin-block: 6px 0;
+}
+
+/*
+  The sentence is what the way's row on the list said: it gives its room to the choices unless the bar is tall,
+  and so do the words in the two halves of Answer's round, which keep their names.
+*/
+@container record (max-height: 399px) {
+  .al-recway__body.lm-finger .al-way > .lm-says,
+  .al-recway__body.lm-finger .al-way__half > :not(.al-way__half-name) {
+    display: none;
+  }
+}
+
+/* The action and Keep keep their row at the head of what scrolls (in Freeze, where they stand under the pad, at its foot). */
+.al-recway__body.lm-finger .al-way__acts {
+  position: sticky;
+  inset-block: 0;
+  z-index: 1;
+  margin: 0;
+  padding: 8px 10px;
+  background: var(--lm-panel);
+}
+
+.al-recway__body.lm-finger .al-way__rows {
+  gap: 8px;
+  margin-block-end: 8px;
+}
+
+.al-recway__body.lm-finger .al-way .lm-block-row {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
+/* Freeze's pad and the wave Grains plays from are pressed too, and Instrument's keyboard is read. */
+.al-recway__body.lm-finger :is(.al-way__pad, .al-way__keys, .al-way__well:has(> [data-testid='grains-wave'])) {
+  min-block-size: 64px;
+}
+
+.al-recway__body.lm-finger .al-way__pad {
+  margin-block: 8px 0;
+}
+
+/* Under nine rows the pad is a finger tall and no more, so that Latch and Keep under it do not lie over it. */
+@container record (max-height: 189px) {
+  .al-recway__body.lm-finger .al-way > .al-way__pad {
+    min-block-size: 40px;
+  }
+}
+
+/* Tape: the parts of a step on lines 48 px apart, the speed strip a finger tall, and Keep with what it keeps at the foot of what scrolls. */
+.al-recway__body.lm-finger .al-way__step {
+  gap: 8px;
+  padding-block: 8px;
+}
+
+.al-recway__body.lm-finger .al-way__reel {
+  flex: none;
+  gap: 8px;
+  margin-block: 8px;
+}
+
+.al-recway__body.lm-finger .al-way__reel > .al-way__well {
+  min-block-size: 42px;
+}
+
+.al-recway__body.lm-finger .al-way__keeps {
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-block: 8px;
+  background: var(--lm-panel);
+}
+
+/* Its two lines stay at the foot where the bar has room for Rec over them (nine rows and up); lower, they scroll with the rest. */
+@container record (min-height: 190px) {
+  .al-recway__body.lm-finger .al-way__keeps {
+    position: sticky;
+    inset-block-end: 0;
+    z-index: 1;
+  }
+}
+
+/*
+  The Sound place. The three steps of an empty piece share the room they have, their words on as many lines as they
+  need, and are not cut at the window's edge (1024 wide, with the browser beside the field).
+*/
+.al-soundpick__steps > .lm-step {
+  flex: 1 1 0;
+}
+
+/* A name too long for a card's one line goes on to a second, as the place's own does. */
+.al-soundpick__name {
+  display: -webkit-box;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+/*
+  More cards than fit (`useCardRow` in `sound-pick.tsx`): each is as wide as leaves the last one in view half in
+  view, and the row fades at each end it goes on past, so a cut card says there is more.
+*/
+.al-soundpick__row[data-half] > .lm-card {
+  flex-basis: var(--al-card);
+}
+
+.al-soundpick__row[data-half] > .al-soundpick__yet {
+  flex-basis: max(220px, var(--al-card));
+}
+
+.al-soundpick__row[data-more~='end'] {
+  mask-image: linear-gradient(to right, black calc(100% - 48px), transparent);
+}
+
+.al-soundpick__row[data-more~='start'] {
+  mask-image: linear-gradient(to left, black calc(100% - 48px), transparent);
+}
+
+.al-soundpick__row[data-more~='start'][data-more~='end'] {
+  mask-image: linear-gradient(to right, transparent, black 48px, black calc(100% - 48px), transparent);
+}
+
+/*
+  The Mic place while a way of Record is at work. The lamp has a ring of its own ink, so that on the accent of the
+  place in view it reads as a lamp and not as a speck.
+*/
+.lm-place[data-at-work]::after {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--lm-accent) 35%, transparent);
+}
+
+.lm-place[data-at-work][aria-pressed='true']::after {
+  box-shadow: 0 0 0 2px color-mix(in srgb, currentcolor 35%, transparent);
+}
+
+/*
+  A column of places too narrow or too low for the notes (the kit leaves them out) still says what is at work
+  under Mic, in its first word ("Holding", "Sing", "2 ways"), down to where a place is too low for two lines.
+*/
+@container lm-places (max-width: 90px) and (min-height: 132px) {
+  .lm-place[data-at-work] .lm-place__note {
+    display: block;
+    white-space: nowrap;
+  }
+
+  /* A lighter face there: "Holding" stands clear of the level at the place's end. */
+  .lm-place[data-at-work] .al-places__note {
+    font-weight: 500;
+  }
+
+  .lm-place[data-at-work] .al-places__rest {
+    display: none;
+  }
+}
+
+@container lm-places (min-width: 90.02px) and (min-height: 132px) and (max-height: 150px) {
+  .lm-place[data-at-work] .lm-place__note {
+    display: block;
+  }
+}
+
+/* Across a phone's first row the word stands after Mic, in the room the lamp had. */
+.lm-places[data-across] > .lm-place[data-at-work] {
+  padding-inline-end: 6px;
+}
+
+.lm-places[data-across] > .lm-place[data-at-work]::after {
+  content: none;
+}
+
+.lm-places[data-across] > .lm-place[data-at-work] > .lm-place__words {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.lm-places[data-across] > .lm-place[data-at-work] .lm-place__note {
+  display: block;
+  overflow: visible;
+}
+
+.lm-places[data-across] > .lm-place[data-at-work] .al-places__rest {
+  display: none;
+}
+
+/* Perform has no places: its head says that a moment is held, after where the performance stands. */
+.al-deck__held {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  margin-inline-start: 10px;
+  color: var(--lm-accent);
+  white-space: nowrap;
+}
+
+.al-deck__held > i {
+  flex: none;
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: currentcolor;
+}
+
+/* A phone upright: under it, in the two cells the line has there, which then keeps to two lines of its own. */
+@container deck (max-width: 479px) {
+  .al-deck__line:has(> .al-deck__held) {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+  }
+
+  .al-deck__line > .al-deck__held {
+    margin-inline-start: 0;
+    line-height: 12px;
+  }
+
+  .al-deck__line:has(> .al-deck__held) > span:first-child {
+    -webkit-line-clamp: 2;
+  }
+}
