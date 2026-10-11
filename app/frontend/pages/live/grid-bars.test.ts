@@ -390,6 +390,15 @@ describe('a piece read by time, which is as it was before there was a grid', () 
     expect(dropPlace({ clientX: 645, clientY: 100 }, lane, lane, 2, 20)?.startSec).toBe(31.5)
   })
 
+  it('quantizes a stroke a hair off the beat onto it, as it did; on a grid such a stroke is on its line', () => {
+    const off: SampleRegion = { ...createSampleRegion({ sampleId: 1, name: 'pad', url: '/u', startSec: 1 + 1e-12 }), durationSec: 1, sourceDurationSec: 20 }
+    const on = quantizeClip(off, gridSec(), LOOP_LENGTH_SEC)
+    expect(on).not.toBe(off)
+    expect(on).toMatchObject({ startSec: 1, durationSec: 1, fixedLength: true })
+    setFieldTime('bpm', DEFAULT_SIGNATURE)
+    expect(quantizeClip(off, gridSec(), LOOP_LENGTH_SEC)).toBe(off)
+  })
+
   it('floors and ceils a time as the plain sum does, at a tempo whose beat is no round number', () => {
     // 90 to the minute: a beat is two thirds of a second, and seven beats come to a hair under 4.6667.
     setFieldTempo(90)
