@@ -196,7 +196,7 @@ export class Metronome {
       if (was !== undefined) {
         // Put down already. Eased since with no word of it, one not yet sounding goes with its beat.
         if (was <= now || Math.abs(was - time) < CLICK_MOVED_SEC) continue
-        this.takeBack(key)
+        this.takeBack(now, key)
       }
       this.tick({ ...due, time }, key)
     }
@@ -227,9 +227,11 @@ export class Metronome {
     source.stop(time + CLICK_SEC + 0.005)
   }
 
-  /** Takes back the ticks not yet heard, or the one of `key`; one that is sounding is let finish, which is a few hundredths of a second. */
-  private takeBack(key?: string): void {
-    const now = this.context.currentTime
+  /**
+   * Takes back the ticks not yet heard at `now`, or the one of `key`; one that is sounding is let finish, which
+   * is a few hundredths of a second. `now` is the caller's where it has judged by it: the clock goes on meanwhile.
+   */
+  private takeBack(now: number = this.context.currentTime, key?: string): void {
     for (const tick of this.ticks) {
       if (tick.time <= now || (key !== undefined && tick.key !== key)) continue
       this.ticks.delete(tick)

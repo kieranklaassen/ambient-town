@@ -424,4 +424,15 @@ describe('a piece read by time that keeps another signature underneath', () => {
     setFieldTime('bpm', SEVEN_EIGHT)
     expect(snapSec(1.8)).toBe(1.75)
   })
+
+  it('drops a sound inside the piece, which is then no whole number of beats', () => {
+    // Five bars of seven eight are 8.75 s: the last beat inside is at 8.5 s, and the one after is past the end.
+    setFieldTime('time', SEVEN_EIGHT)
+    setFieldBars(5)
+    expect(LOOP_LENGTH_SEC).toBe(8.75)
+    expect(snapDropSec(8.75)).toBe(8.5)
+    const lane = { left: 0, right: 875, top: 0, bottom: 480, width: 875 }
+    expect(dropPlace({ clientX: 875, clientY: 100 }, lane, lane, 2, 20)?.startSec).toBe(8.5)
+    expect(dropPlace({ clientX: 880, clientY: 100 }, lane, lane, 2, 20)?.startSec).toBe(8.5)
+  })
 })

@@ -107,7 +107,9 @@ step.
   transport is moved, the ticks not yet sounding are taken back and put
   where the beats now are at once; eased a little to stay with a Link
   session, which it does with no word of it, a tick put down and not yet
-  sounding is moved with its beat at the next look, 25 ms on at the most.
+  sounding is moved with its beat at the next look (25 ms on at the most
+  in a tab that is looked at) once the beat is a millisecond or more from
+  it.
 - **Tap** sets the tempo from taps: the second tap on gives a tempo, the
   last five are averaged, and a pause of two seconds starts over. A run of
   taps is one undo step on this page.
@@ -143,6 +145,11 @@ the click, and the step strokes land on in seconds.
 piece's signature.
 
 ## What a piece carries
+
+`STATION_COMPAT` (`app/frontend/station/compat.ts`) is raised to 4 with
+this: a station on a build from before it would read a BPM based piece as
+time based, and one of an odd length as a little longer or shorter than
+the station it is paired with has it.
 
 - `meta.time`: `{ by: "bpm" }` for a BPM based piece in four four,
   `{ by: "bpm", beats: 3, unit: 4 }` in another signature. `by` is left out

@@ -188,7 +188,7 @@ export const sketchTools: AgentTool[] = [
       }
       const snap = args.snap !== false
       const stepSec = snap ? gridSec() : 0
-      // A piece of whole steps refuses a start on its end, below; one whose last line stands nearer the end takes that line.
+      // Read by time a start on the end of the piece is refused, below; on a grid it takes the last line inside the piece.
       const startSec = snapDropSec(args.startSec, stepSec)
       // Room for the shortest sound is the least a sketch needs: a start off the grid a hair before the end has none either.
       if (startSec > LOOP_LENGTH_SEC - MIN_CLIP_SEC) fail(`startSec ${args.startSec} is at the end of the loop, which is ${round(LOOP_LENGTH_SEC, 2)} seconds long.`)

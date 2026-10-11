@@ -296,7 +296,9 @@ export function snapInsideSec(sec: number, stepSec: number = gridSec(), loopLeng
  * wholly past it otherwise.
  */
 export function snapDropSec(sec: number, stepSec: number = gridSec(), loopLengthSec: number = LOOP_LENGTH_SEC): number {
-  if (stepSec <= 0 || TIME_BASE !== 'bpm') return snapSec(sec, stepSec)
+  if (stepSec <= 0) return sec
+  // Read by time the piece is whole beats, unless it keeps a signature underneath that makes it otherwise.
+  if (TIME_BASE !== 'bpm' && gridFitsPiece(stepSec, loopLengthSec)) return snapSec(sec, stepSec)
   return snapInsideSec(sec, stepSec, loopLengthSec)
 }
 

@@ -380,7 +380,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
         description:
           'Paste the copied stroke at the playhead, on the rows it came from; the playhead goes to its end, so pasting again lays the next one after it',
       },
-      { keys: 'Mod+U', description: 'Quantize: put the selected stroke on the grid, its start and its end (on the beat, in a piece read by time)' },
+      { keys: 'Mod+U', description: 'In a piece read by BPM: Quantize, which puts the selected stroke on the grid, its start and its end' },
       { keys: 'Delete', description: 'Remove the selected stroke or marker' },
       {
         keys: '← / →',

@@ -1074,7 +1074,7 @@ export class PushScript {
       },
     })
     jobs.set('quantize', {
-      does: 'Moves the selected stroke onto the beat: its start, and its end where that does not make its sound start over. With Shift, onto the bar',
+      does: `Moves the selected stroke onto the ${TIME_BASE === 'bpm' ? 'grid' : 'beat'}: its start, and its end where that does not make its sound start over. With Shift, onto the bar`,
       led: selected ? 'ready' : 0,
       press: () => {
         if (!selected) {

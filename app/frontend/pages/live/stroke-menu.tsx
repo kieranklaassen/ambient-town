@@ -48,7 +48,7 @@ interface StrokeMenuProps {
   onQuantize: () => void
   /** Why Quantize is held, where it is: the stroke stands on the grid already. */
   quantizeHeld?: string
-  /** The piece is read by tempo and has a grid; read by time a stroke goes onto the beat. */
+  /** The piece is read by tempo and has a grid: only then is there a Quantize row. */
   byTempo?: boolean
   onMute: () => void
   onDelete: () => void
