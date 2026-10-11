@@ -26,3 +26,12 @@ export const DOOR = {
   /** Whose account the site's own sign-in is for, now that another account is named beside it. */
   account: 'Have an Ambient Town account?',
 } as const
+
+/**
+ * What the server said at the door, read from the page's errors: `wrong` goes by the email
+ * field and `refused` by the "Sign in with Every" button. Each is empty when nothing was said.
+ */
+export function doorSaid(errors: Partial<Record<string, string | string[]>> | undefined) {
+  const said = (key: string) => [errors?.[key] ?? []].flat().join(' ')
+  return { wrong: said('email_address'), refused: said('every') }
+}

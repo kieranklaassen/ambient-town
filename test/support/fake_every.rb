@@ -44,8 +44,7 @@ class FakeEvery
 
   EXPIRES_IN = 30 * 24 * 60 * 60
 
-  # What Every's own check of an address is (URI::MailTo::EMAIL_REGEXP), written out so the
-  # stand-in needs nothing but Ruby.
+  # Every's own check of an address, which Ruby carries: the stand-in needs nothing else.
   ADDRESS = URI::MailTo::EMAIL_REGEXP
 
   # What can be told to fail: the lookup, the account-making call, the token call and userinfo.
@@ -242,7 +241,7 @@ class FakeEvery
       elsif @accounts.key?(email.downcase)
         self.class.error(500, "Email has already been taken")
       else
-        @accounts[email.downcase] = { made: true, tags: tags_in(body["attribution"]), verify_email: body["verify_email"] }
+        @accounts[email.downcase] = { made: true, tags: tags_in(body["attribution"]) }
         [ 200, { user: { id: @accounts.size, email: email }, token: "session-#{SecureRandom.hex(8)}",
                  token_type: "Bearer", expires_at: (Time.now + EXPIRES_IN).utc.strftime("%FT%TZ") } ]
       end

@@ -21,6 +21,13 @@ module EveryTestHelper
     fake&.stop
   end
 
+  # The door on: Every's settings pointing at the stand-in, and a site code.
+  def with_door
+    with_fake_every do |fake|
+      with_early_access { yield fake }
+    end
+  end
+
   def with_every(**settings)
     every = Rails.configuration.x.every
     previous = settings.keys.index_with { |setting| every[setting] }

@@ -16,7 +16,7 @@ class Every::SignInsController < ApplicationController
   def create
     session[:every_state] = SecureRandom.urlsafe_base64(32)
     session[:every_verifier] = SecureRandom.urlsafe_base64(64)
-    session[:every_from] = params[:from] == LANDING_PAGE ? LANDING_PAGE : "code"
+    session[:every_from] = from_landing_page? ? LANDING_PAGE : CODE_PAGE
 
     redirect_to authorize_url, allow_other_host: true, status: :see_other
   end

@@ -55,7 +55,7 @@ module Every
     # Why the door is off although the owner has begun to set it up, or nil: with nothing of
     # Every's set the door is simply off, and with all of it in place it is on.
     def fault
-      if missing_settings.none?
+      if configured?
         if !EarlyAccess.required?
           "Every's settings are here but EARLY_ACCESS_PASSWORD is not set, so the door stays off."
         elsif owner_only?

@@ -41,6 +41,7 @@ class Every::ArrivalsController < ApplicationController
     elsif every.known?(address)
       turn_away_to_sign_in
     elsif full?
+      Rails.logger.error "Every door: the day's ceiling of #{Every::ACCOUNTS_A_DAY} accounts is reached, so none was made."
       turn_away_at_field FULL
     elsif every.make_account(address) == :taken
       turn_away_to_sign_in
@@ -56,20 +57,14 @@ class Every::ArrivalsController < ApplicationController
 
     # The day's ceiling on accounts made (Every::ACCOUNTS_A_DAY), counted from the list.
     def full?
-      (EveryArrival.made_in_the_last_day >= Every::ACCOUNTS_A_DAY).tap do |full|
-        Rails.logger.error "Every door: the day's ceiling of #{Every::ACCOUNTS_A_DAY} accounts is reached, so none was made." if full
-      end
+      EveryArrival.made_in_the_last_day >= Every::ACCOUNTS_A_DAY
     end
 
     def turn_away_at_field(sentence)
-      turn_away sentence, by: :email_address, on_landing_page: typed_on_landing_page?
+      turn_away sentence, by: :email_address, on_landing_page: from_landing_page?
     end
 
     def turn_away_to_sign_in
-      turn_away KNOWN, by: :every, on_landing_page: typed_on_landing_page?
-    end
-
-    def typed_on_landing_page?
-      params[:from] == LANDING_PAGE
+      turn_away KNOWN, by: :every, on_landing_page: from_landing_page?
     end
 end

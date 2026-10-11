@@ -24,8 +24,9 @@ class EveryArrival < ApplicationRecord
 
     # The address in what was typed, as the list would keep it, or nil when it is not one.
     def address_in(text)
-      arrival = new(email_address: text, kind: KINDS.first)
-      arrival.email_address if arrival.valid?
+      arrival = new(email_address: text)
+      arrival.validate
+      arrival.email_address unless arrival.errors.include?(:email_address)
     end
 
     # How many Every accounts the site made in the last day, which the ceiling reads.

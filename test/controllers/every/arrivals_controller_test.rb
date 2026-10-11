@@ -420,13 +420,6 @@ class Every::ArrivalsControllerTest < ActionDispatch::IntegrationTest
   end
 
   private
-    # The door on: Every's settings pointing at the stand-in, and a site code.
-    def with_door
-      with_fake_every do |fake|
-        with_early_access(PASSWORD) { yield fake }
-      end
-    end
-
     def with_ceiling(accounts)
       previous = Every::ACCOUNTS_A_DAY
       Every.send(:remove_const, :ACCOUNTS_A_DAY)

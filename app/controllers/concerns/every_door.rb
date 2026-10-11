@@ -6,9 +6,10 @@
 module EveryDoor
   extend ActiveSupport::Concern
 
-  # What the landing page's forms say with a post, so a sentence comes back to them there
-  # (EarlyAccessesController::LANDING_PAGE). Anything else is the page that asks for the code.
-  LANDING_PAGE = "welcome"
+  # What the landing page's forms say with a post, as its code's form does, so a sentence
+  # comes back to them there. Anything else is the page that asks for the code.
+  LANDING_PAGE = EarlyAccessesController::LANDING_PAGE
+  CODE_PAGE = "code"
 
   # The door's place on the landing page: a full page load would show the top of the page,
   # with the sentence out of view below it.
@@ -34,6 +35,10 @@ module EveryDoor
     # instrument: Every is asked nothing for it, and the list gets no entry.
     def send_on_if_inside
       redirect_to root_url if early_access?
+    end
+
+    def from_landing_page?
+      params[:from] == LANDING_PAGE
     end
 
     # A browser says where a form was sent from. One that says nothing is taken at its word,

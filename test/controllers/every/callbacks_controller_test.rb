@@ -1,7 +1,6 @@
 require "test_helper"
 
 class Every::CallbacksControllerTest < ActionDispatch::IntegrationTest
-  PASSWORD = "let me in"
   LANDING_PAGE = EveryDoor::LANDING_PAGE
 
   setup { @owner = users(:owner) }
@@ -250,12 +249,6 @@ class Every::CallbacksControllerTest < ActionDispatch::IntegrationTest
   end
 
   private
-    def with_door
-      with_fake_every do |fake|
-        with_early_access(PASSWORD) { yield fake }
-      end
-    end
-
     def press(from: LANDING_PAGE)
       post every_sign_in_path, params: { from: from }
       assert_response :see_other

@@ -78,12 +78,6 @@ class Every::SignInsControllerTest < ActionDispatch::IntegrationTest
   end
 
   private
-    def with_door
-      with_fake_every do |fake|
-        with_early_access(PASSWORD) { yield fake }
-      end
-    end
-
     # As production is set: the test environment turns the check for forged requests off.
     def with_forgery_protection
       previous, ActionController::Base.allow_forgery_protection = ActionController::Base.allow_forgery_protection, true

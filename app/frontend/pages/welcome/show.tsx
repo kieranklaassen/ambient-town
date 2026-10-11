@@ -1,7 +1,7 @@
 import { useForm, usePage } from '@inertiajs/react'
 import { type FormEvent, type ReactNode, type RefObject, createContext, useContext, useEffect, useId, useRef, useState } from 'react'
 
-import { DOOR } from '@/lib/every-door'
+import { DOOR, doorSaid } from '@/lib/every-door'
 import { PLACE } from '@/lib/place'
 
 import {
@@ -36,15 +36,13 @@ import { Town } from './town'
 /** Where the early access code is sent, and where on this page it is given. */
 const CODE_PATH = '/early-access'
 const CODE_HERE = '#code'
-/** Said with a code given here, so one that is wrong comes back here and not to the page that asks for it alone. */
-const CODE_FROM = 'welcome'
+/** Said with a code or an address given here, so what the server says of it comes back here and not to the page that asks for a code alone. */
+const FROM = 'welcome'
 /** Where a person with an account signs in. It asks for no code. */
 const SIGN_IN_PATH = '/session/new'
 const INVITES_PATH = '/invites'
 /** The Every door's place at the head of the page: a sentence from the server leads back to it (EveryDoor::PLACE). */
 const DOOR_PLACE = 'door'
-/** Said with what the door's forms send, as a code says it, so a sentence comes back here. */
-const DOOR_FROM = 'welcome'
 
 /** Whether the Every door is on, for the parts of the page that say something else when it is. */
 const Door = createContext(false)
@@ -319,9 +317,8 @@ function DoorForm({ inside, place, children }: { inside: boolean; place?: string
   const page = usePage()
   const field = useId()
   const input = useRef<HTMLInputElement>(null)
-  const form = useForm({ email_address: '', from: DOOR_FROM })
-  const wrong = [page.props.errors?.email_address ?? []].flat().join(' ')
-  const said = [page.props.errors?.every ?? []].flat().join(' ')
+  const form = useForm({ email_address: '', from: FROM })
+  const { wrong, refused } = doorSaid(page.props.errors)
 
   useTypedBefore(input, (typed) => form.setData('email_address', typed))
 
@@ -343,7 +340,7 @@ function DoorForm({ inside, place, children }: { inside: boolean; place?: string
   return (
     <div className="invite" id={place}>
       <form method="post" action={DOOR.arrivalsPath} onSubmit={submit}>
-        <input type="hidden" name="from" value={DOOR_FROM} />
+        <input type="hidden" name="from" value={FROM} />
         <label className="unseen" htmlFor={field}>
           {DOOR.label}
         </label>
@@ -361,7 +358,7 @@ function DoorForm({ inside, place, children }: { inside: boolean; place?: string
             onChange={(event) => form.setData('email_address', event.target.value)}
             aria-invalid={wrong ? true : undefined}
             // The note is read out with the field, so what the press does is heard before it.
-            aria-describedby={wrong ? `${field}-says ${field}-wrong` : `${field}-says`}
+            aria-describedby={wrong ? `${field}-note ${field}-wrong` : `${field}-note`}
           />
           <button className="cell cell-on" type="submit" disabled={form.processing}>
             {form.processing ? DOOR.sending : DOOR.button}
@@ -374,7 +371,7 @@ function DoorForm({ inside, place, children }: { inside: boolean; place?: string
         )}
       </form>
       <p className="invite-note">
-        <span id={`${field}-says`}>{DOOR.note}</span> {DOOR.read}{' '}
+        <span id={`${field}-note`}>{DOOR.note}</span> {DOOR.read}{' '}
         <a href={DOOR.terms.href} target="_blank" rel="noopener">
           {DOOR.terms.label}
         </a>{' '}
@@ -385,14 +382,14 @@ function DoorForm({ inside, place, children }: { inside: boolean; place?: string
         .
       </p>
       <form className="door-member" method="post" action={DOOR.signInPath}>
-        <input type="hidden" name="from" value={DOOR_FROM} />
+        <input type="hidden" name="from" value={FROM} />
         <span>{DOOR.member}</span>
         <button className="cell" type="submit">
           {DOOR.signIn}
         </button>
-        {said && (
+        {refused && (
           <p className="invite-wrong" role="alert">
-            {said}
+            {refused}
           </p>
         )}
       </form>
@@ -418,7 +415,7 @@ function CodeForm() {
   const page = usePage()
   const field = useId()
   const input = useRef<HTMLInputElement>(null)
-  const form = useForm({ password: '', from: CODE_FROM })
+  const form = useForm({ password: '', from: FROM })
   const wrong = [page.props.errors?.password ?? []].flat().join(' ')
 
   useTypedBefore(input, (typed) => form.setData('password', typed))
@@ -430,7 +427,7 @@ function CodeForm() {
 
   return (
     <form className="code" id="code" method="post" action={CODE_PATH} onSubmit={submit}>
-      <input type="hidden" name="from" value={CODE_FROM} />
+      <input type="hidden" name="from" value={FROM} />
       <div className="code-row">
         <label htmlFor={field}>{INVITE.code}</label>
         <input

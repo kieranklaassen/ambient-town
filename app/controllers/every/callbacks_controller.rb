@@ -38,6 +38,6 @@ class Every::CallbacksController < ApplicationController
 
     # To the page the press came from, or to the landing page when the session names none.
     def turn_away_at_button(sentence)
-      turn_away sentence, by: :every, on_landing_page: @from != "code"
+      turn_away sentence, by: :every, on_landing_page: @from != CODE_PAGE
     end
 end

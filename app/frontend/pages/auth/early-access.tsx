@@ -1,7 +1,7 @@
 import { Head, useForm, usePage } from '@inertiajs/react'
 import { type FormEvent, useId } from 'react'
 
-import { DOOR } from '@/lib/every-door'
+import { DOOR, doorSaid } from '@/lib/every-door'
 
 /** Said with each of the door's posts, so what the server says of it comes back here and not to the landing page. */
 const DOOR_FROM = 'code'
@@ -57,7 +57,7 @@ export default function EarlyAccess({ door = false }: EarlyAccessProps) {
           </button>
         </form>
 
-        {door && <Door />}
+        {door && <DoorForm />}
 
         <p className="text-center text-sm text-zinc-400">
           {door ? DOOR.account : 'Have an account?'}{' '}
@@ -77,12 +77,11 @@ export default function EarlyAccess({ door = false }: EarlyAccessProps) {
  * says of either is read from the page and not from the form: the return from Every arrives
  * on a full page load, where a form has nothing of its own to say.
  */
-function Door() {
+function DoorForm() {
   const page = usePage()
   const field = useId()
   const form = useForm({ email_address: '', from: DOOR_FROM })
-  const wrong = [page.props.errors?.email_address ?? []].flat().join(' ')
-  const refused = [page.props.errors?.every ?? []].flat().join(' ')
+  const { wrong, refused } = doorSaid(page.props.errors)
 
   function submit(event: FormEvent) {
     event.preventDefault()
