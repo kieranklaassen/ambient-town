@@ -58,7 +58,15 @@ them at the left, and the picked one as a wave, as it was made.
   fades. **Reset** puts the picked sound back as it was made, **Reset all**
   every sound.
 - **1×, 4×, 16×** zoom the wave. **Close**, Esc or a press on the dimmed
-  page shuts the window; an edit is kept as it is made.
+  page shuts the window; an edit is kept as it is made. The focus goes back
+  to what the window was opened from (the Edit sounds cell), unless something
+  else has taken it meanwhile.
+
+The window is 960 px wide where there is room. In a narrower one its foot
+wraps into rows, so no figure or cell is past its edge; under 520 px (a
+phone) the title has a row of its own over the zooms and Close, the sounds
+lie over the wave three at a time, and what plays is said in a row of its own
+under the wave (`.al-sounds` in `application.css`, by the window's own width).
 
 An edit is a few numbers on the sound in the instrument's recipe (`edit`:
 `start`, `end`, `fadeIn`, `fadeOut` in frames of the take, and `gainDb`).
