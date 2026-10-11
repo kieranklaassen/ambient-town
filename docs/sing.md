@@ -374,9 +374,11 @@ harmonics.
   began and one number moves the whole take, so the notes are not all on
   the mark.
 - A recording begun before any note was sung is placed by the delay Sing
-  expects. Its first note lay 0.11 to 0.2 s late over five runs, and the
-  notes after it within 0.1 s: the first note after Sing comes on is known
-  late here, the page being busy with the switch and the recording.
+  expects. Over seven runs its notes lay up to 0.2 s late, the first one
+  mostly the latest, and 0.05 to 0.11 s late on the whole: in the first
+  pass after Sing comes on a note is known later than the delay Sing
+  expects, here at least, the page being busy with the switch and the
+  recording.
 - Two different passes cannot be laid against each other more closely than
   a tenth of a second in this rig: the made microphone slips against the
   app's clock, by 114 ms over six passes (`wander.mjs`). So nothing above
