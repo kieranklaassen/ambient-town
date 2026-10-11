@@ -18,7 +18,13 @@ class Every::SignInsController < ApplicationController
     session[:every_verifier] = SecureRandom.urlsafe_base64(64)
     session[:every_from] = params[:from] == LANDING_PAGE ? LANDING_PAGE : "code"
 
-    redirect_to Every::Client.new.authorize_url(redirect_uri: every_callback_url, state: session[:every_state],
-      verifier: session[:every_verifier]), allow_other_host: true, status: :see_other
+    redirect_to authorize_url, allow_other_host: true, status: :see_other
   end
+
+  private
+    # Every's own sign-in, at the host the server is set to: nothing the browser sent is in it.
+    def authorize_url
+      Every::Client.new.authorize_url(redirect_uri: every_callback_url, state: session[:every_state],
+        verifier: session[:every_verifier])
+    end
 end
