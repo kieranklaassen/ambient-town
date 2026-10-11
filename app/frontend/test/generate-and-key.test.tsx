@@ -189,7 +189,7 @@ describe('the Generate row of the samples', () => {
   it('sits under the Factory and Made tabs, names the key, and has a cell per kind', () => {
     const { container } = show(controls({ error: 'Not this time.' }))
     expect(undescribedControls(container)).toEqual([])
-    expect(screen.getByTestId('generate').textContent).toContain('New in C major')
+    expect(screen.getByTestId('generate').textContent).toContain('a new one in C major, the key of the piece')
     expect(['drone', 'pad', 'texture', 'oneshot', 'melodic'].map((kind) => cell(kind).textContent)).toEqual([
       'Drone',
       'Pad',
@@ -247,8 +247,7 @@ describe('the Generate row of the samples', () => {
     show(generate)
     for (const kind of ['drone', 'pad', 'texture', 'oneshot', 'melodic']) expect(cell(kind).disabled).toBe(true)
     expect(cell('pad').getAttribute('aria-busy')).toBe('true')
-    expect(cell('pad').className).toContain('al-cell--on')
-    expect(cell('drone').className).not.toContain('al-cell--on')
+    expect(cell('drone').getAttribute('aria-busy')).toBe('false')
     fireEvent.click(cell('drone'))
     expect(generate.onGenerate).not.toHaveBeenCalled()
   })

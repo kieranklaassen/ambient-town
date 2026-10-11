@@ -700,6 +700,8 @@ export default function LiveInputControls({
           )}
           <dl
             className="al-input__readings"
+            // The line shows as many of the four as it has room for: all of them are here.
+            title={`${link ? `Link delay ${figures.link}` : `Input ${figures.input}`}, output ${figures.output}, base ${figures.base}, round trip ${figures.trip}`}
             data-testid="latency-readout"
             {...infoProps(
               'Latency',

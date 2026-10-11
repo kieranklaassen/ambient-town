@@ -453,10 +453,10 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
       {
         keys: '↑ / ↓',
         description:
-          'In a browser list: the row above or below, heard while Preview is on. There Space plays or stops it, and Enter loads a preset or a chain and lays a sample across the whole piece',
+          'In a browser list: the row above or below, heard while Play on click is on. There Space plays or stops it, and Enter loads a preset or a chain and lays a sample across the whole piece',
         own: true,
       },
-      { keys: 'Shift+Enter', description: 'In a browser list: hear the picked row, or stop it, whether Preview is on or off' },
+      { keys: 'Shift+Enter', description: 'In a browser list: hear the picked row, or stop it, whether Play on click is on or off' },
       {
         keys: 'Page Up / Page Down / Home / End',
         description:

@@ -872,7 +872,7 @@ describe('PatchBrowser', () => {
     expect(onPreview).toHaveBeenCalledWith(ROWS[1].patch)
   })
 
-  it('has the Preview cell beside the filter where the page holds the setting', () => {
+  it('has the Play on click switch beside the filter where the page holds the setting', () => {
     const without = setup()
     expect(screen.queryByTestId('preview-mode')).toBeNull()
     without.unmount()
@@ -2097,7 +2097,7 @@ describe('SampleBrowser with the factory bank', () => {
     render(
       <SampleBrowser {...base} samples={[]} factorySamples={FACTORY_SAMPLE_ITEMS} onPickBrush={onPickBrush} />,
     )
-    expect(screen.getByTestId('browser-tab-factory').getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByTestId('browser-tab-factory').getAttribute('aria-pressed')).toBe('true')
     const rows = screen.getAllByTestId('sample-row')
     // The bank is more than a list draws at first; the rest is drawn as the view nears it.
     expect(rows).toHaveLength(drawnAtFirst(FACTORY_SAMPLES.length))
@@ -2188,7 +2188,7 @@ describe('SampleBrowser with the factory bank', () => {
     expect(onPickBrush).toHaveBeenLastCalledWith(second)
     expect(onPlay).toHaveBeenLastCalledWith(second)
     // Walking the list is not painting with each: Recent stays empty.
-    expect(screen.getByTestId('sample-scope-recent').textContent).toBe('Recent0')
+    expect(screen.getByTestId('sample-scope-recent').textContent).toBe('Recent 0')
     view.rerender(<SampleBrowser {...props} brushSampleId={second.id} playingSampleId={second.id} />)
     fireEvent.keyDown(list, { key: ' ', code: 'Space' })
     expect(onStop).toHaveBeenCalledTimes(1)
@@ -2234,11 +2234,11 @@ describe('SampleBrowser with the factory bank', () => {
     expect(onPlay).not.toHaveBeenCalled()
   })
 
-  it('has the Preview cell beside the filter, lit while it is on', () => {
+  it('has the Play on click switch beside the filter, lit while it is on', () => {
     const onPreviewModeChange = vi.fn()
     const view = factory({ previewMode: true, onPreviewModeChange })
     const cell = () => screen.getByTestId('preview-mode')
-    expect(cell().textContent).toBe('Preview')
+    expect(cell().textContent).toBe('Play on click')
     expect(cell().getAttribute('aria-pressed')).toBe('true')
     expect(cell().title).toContain('a click on a row plays it')
     fireEvent.click(cell())
@@ -2374,7 +2374,7 @@ describe('SampleBrowser with the factory bank', () => {
     empty.unmount()
 
     factory({ inPiece: new Set([first.id, third.id]) })
-    expect(sampleChip('context').textContent).toBe('In this piece2')
+    expect(sampleChip('context').textContent).toBe('In this piece 2')
     expect(sampleChip('all').getAttribute('aria-pressed')).toBe('true')
     expect(screen.queryByTestId('sample-more')).toBeNull()
     fireEvent.click(sampleChip('context'))
@@ -2424,14 +2424,14 @@ describe('SampleBrowser with the factory bank', () => {
     const view = render(
       <SampleBrowser {...base} samples={[{ id: 1, name: 'Mine', url: '/a.wav' }]} factorySamples={FACTORY_SAMPLE_ITEMS} onPickBrush={() => {}} />,
     )
-    expect(screen.getByTestId('browser-tab-library').getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByTestId('browser-tab-library').getAttribute('aria-pressed')).toBe('true')
     expect(screen.getAllByTestId('sample-row')).toHaveLength(1)
     view.unmount()
 
     render(<SampleBrowser {...base} samples={[]} onPickBrush={() => {}} />)
     expect(screen.queryByTestId('browser-tab-factory')).toBeNull()
     expect(screen.queryByTestId('browser-mode-presets')).toBeNull()
-    expect(screen.getByTestId('browser-tab-library').getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByTestId('browser-tab-library').getAttribute('aria-pressed')).toBe('true')
   })
 
   it('switches between samples, presets and chains', () => {
@@ -2459,7 +2459,7 @@ describe('SampleBrowser with the factory bank', () => {
 
     // Back on the samples, the source tab is where it was left.
     fireEvent.click(screen.getByTestId('browser-mode-samples'))
-    expect(screen.getByTestId('browser-tab-factory').getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByTestId('browser-tab-factory').getAttribute('aria-pressed')).toBe('true')
   })
 
   it('says in the info view what every control does', () => {
