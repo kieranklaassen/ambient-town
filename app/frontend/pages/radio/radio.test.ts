@@ -917,6 +917,22 @@ describe('the list, read again while the radio plays', () => {
     expect(radio.onAir()).toEqual({ now: null, next: null, status: 'off', failed: false, count: 0 })
     expect(decks.map((deck) => deck.paused)).toEqual([true, true])
   })
+
+  it('draws no round ahead of its time where every piece is a file: a new piece is put into the one round that is drawn', async () => {
+    let lots = 0
+    const random = () => {
+      lots += 1
+      return inOrder()
+    }
+    const { radio } = tuned([first], { random })
+    await settle()
+    expect(radio.onAir()).toMatchObject({ now: first, next: first })
+
+    // One lot, for its place in the round the next piece is read from. Nothing was looked for past that.
+    lots = 0
+    radio.update([first, second])
+    expect(lots).toBe(1)
+  })
 })
 
 describe('a playable piece, played live', () => {
@@ -1462,7 +1478,12 @@ describe('a playable piece, played live', () => {
   it('stands where it stood however often the radio looks, so a file published since is heard within the round', async () => {
     const other = playable('other')
     const { opener, says } = wings()
-    const { radio, decks } = tuned([first, town, other], { opener, clock: () => 0 })
+    let lots = 0
+    const random = () => {
+      lots += 1
+      return inOrder()
+    }
+    const { radio, decks } = tuned([first, town, other], { opener, clock: () => 0, random })
     await settle()
 
     // The one cannot be opened, twice, and the other is still on its way: the file plays on, and the radio looks on every beat.
@@ -1470,13 +1491,15 @@ describe('a playable piece, played live', () => {
       says.set('town', 'gone')
       decks[0].stands(crossing + beat, 200)
     }
+    const drawn = lots
     for (let beat = 2; beat < 300; beat += 1) decks[0].stands(crossing + beat / 100, 200)
+    // A look draws no round that the looks before it had not drawn.
+    expect(lots).toBe(drawn)
     expect(radio.onAir()).toMatchObject({ now: first, next: other, status: 'playing' })
 
     says.set('other', 'ready')
     decks[0].stands(crossing + 3, 200)
     decks[1].says('playing')
-    says.delete('other')
     expect(radio.onAir()).toMatchObject({ now: other, next: first })
 
     // All that looking took nothing into the line: the new file comes up in the round after, behind the file that was there.

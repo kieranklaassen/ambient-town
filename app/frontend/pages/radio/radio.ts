@@ -189,6 +189,8 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
   const unopened = new Map<string, { at: number; again: boolean; twice: boolean }>()
   /** The playable piece that is being made ready. */
   let making: RadioPiece | null = null
+  /** There is a piece on the list that is played live. With none, nothing is looked for ahead of its time. */
+  let lives = playable(pieces).some(playedLive)
 
   let state: OnAir = { now: null, next: order.peek(), status: 'off', failed: false, count: order.size() }
   const listening = new Set<() => void>()
@@ -207,6 +209,7 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
    * it: one that takes long is not begun anew for a piece that could not be opened before.
    */
   function coming(): RadioPiece | null {
+    if (!lives) return null
     let soonest: RadioPiece | null = null
     let files = false
     for (let at = 0; at < places(); at += 1) {
@@ -786,6 +789,7 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
     update(list: RadioPiece[]) {
       const now = playable(list)
       order.update(now)
+      lives = now.some(playedLive)
       // A piece that was taken and waits to sound leaves with the rest, and one that stays takes its new words.
       held.splice(0, held.length, ...held.flatMap((piece) => now.find((one) => is(one, piece)) ?? []))
       set({ next: peek(), count: order.size() })
