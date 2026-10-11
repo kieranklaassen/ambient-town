@@ -55,6 +55,8 @@ interface PerformStripProps {
   /** The hand: its sounds are the cues here, played once on the next beat. */
   hand: readonly (HandSound | null)[]
   playing: boolean
+  /** Freeze holds a moment now: the bar has no places to say it, so the line over it does. */
+  holding?: boolean
   onPlay: () => void
   /** Go to a scene: the page starts the piece first if it stands still. */
   onGo: (scene: string) => void
@@ -109,6 +111,7 @@ export default function PerformStrip({
   sounds,
   hand,
   playing,
+  holding = false,
   onPlay,
   onGo,
   onFire,
@@ -171,7 +174,21 @@ export default function PerformStrip({
             'The scene the music is in, and the one that is waiting for its line. As composed: nothing is being performed.',
           )}
         >
-          {line}
+          <span>{line}</span>
+          {holding && (
+            <span
+              className="al-deck__held"
+              title="Freeze holds a moment: its pad is in Record, in the Mic place of the bottom bar"
+              data-testid="perform-strip-holding"
+              {...infoProps(
+                'Holding',
+                'A moment is held by Freeze and goes on sounding under the performance. It is let go where it was held: on the pad in Record, in the Mic place of the bottom bar outside focus mode, or with the pedal or the key that holds it. This only says so.',
+              )}
+            >
+              <i aria-hidden="true" />
+              Holding
+            </span>
+          )}
         </p>
         {(notes || tab) && (
           <div className="al-hand__notes">

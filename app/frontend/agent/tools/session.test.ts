@@ -112,6 +112,7 @@ describe('get_state', () => {
     })
     expect(state.view).toEqual({
       theme: 'graphite',
+      plates: 'studio',
       browser: { mode: 'samples', tab: 'factory' },
       previewMode: true,
       previewVolumeDb: 0,
@@ -360,6 +361,23 @@ describe('set_theme', () => {
   })
 })
 
+describe('set_plate_look', () => {
+  it('switches between the studio look and the flat one, and says which is in use', async () => {
+    const host = createTestHost()
+    expect(host.page.plateLook).toBe('studio')
+    expect(await call(host, 'set_plate_look', { look: 'flat' })).toEqual({ look: 'flat' })
+    expect(host.page.plateLook).toBe('flat')
+    expect(await call(host, 'set_plate_look', { look: 'studio' })).toEqual({ look: 'studio' })
+    expect(host.page.plateLook).toBe('studio')
+  })
+
+  it('refuses a look the app does not have', async () => {
+    const host = createTestHost()
+    expect(await refusal(host, 'set_plate_look', { look: 'glass' })).toContain('look')
+    expect(host.page.plateLook).toBe('studio')
+  })
+})
+
 describe('set_layout', () => {
   it('shows another list in the browser and keeps the tab', async () => {
     const host = createTestHost()
@@ -535,6 +553,7 @@ describe('set_layout', () => {
     })
     expect(view).toEqual({
       theme: 'water',
+      plates: 'studio',
       browser: { mode: 'samples', tab: 'local' },
       previewMode: true,
       previewVolumeDb: 0,

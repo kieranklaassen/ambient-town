@@ -23,7 +23,15 @@ import {
 } from '@kieranklaassen/live-mix'
 import { isKitInstrument } from '@kieranklaassen/live-mix/dsp'
 import { nativeDeviceId } from '@kieranklaassen/live-mix/native'
-import { LiveMixProvider, Meter, infoProps, infoText, themes } from '@kieranklaassen/live-mix/react'
+import {
+  LiveMixProvider,
+  Meter,
+  PlateLookProvider,
+  infoProps,
+  infoText,
+  themes,
+  type PlateLook,
+} from '@kieranklaassen/live-mix/react'
 
 import { findDesktopAgent } from '@/agent/desktop'
 import { generateAndKeep } from '@/agent/tools/generating'
@@ -254,6 +262,7 @@ import { readStoredPreviewMode, storePreviewMode } from './preview-mode'
 import { clampPreviewVolume, previewVolumeGain, readStoredPreviewVolume, storePreviewVolume } from './preview-volume'
 import { useDisplaySize } from './display-size'
 import Grit from './grit'
+import { readStoredPlateLook, storePlateLook } from './plate-look'
 import { readStoredScheme, storeScheme, type Scheme } from './scheme-switch'
 import {
   ZOOM_MIN,
@@ -1013,6 +1022,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const [pickedMarkerId, setPickedMarkerId] = useState<string | null>(null)
   const [renamingMarkerId, setRenamingMarkerId] = useState<string | null>(null)
   const [scheme, setScheme] = useState<Scheme>(() => readStoredScheme(browserStorage()))
+  // How the effects and the instruments are drawn: as boxes photographed from above (Studio), or flat.
+  const [plateLook, setPlateLook] = useState<PlateLook>(() => readStoredPlateLook(browserStorage()))
   // How large a touch screen draws the page: a phone starts a quarter larger, for a finger.
   const displaySize = useDisplaySize(browserStorage())
   // How far the timeline is zoomed in, and whether it follows the playhead.
@@ -2045,6 +2056,11 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   function changeScheme(next: Scheme) {
     setScheme(next)
     storeScheme(browserStorage(), next)
+  }
+
+  function changePlateLook(next: PlateLook) {
+    setPlateLook(next)
+    storePlateLook(browserStorage(), next)
   }
 
   function changeComputerKeys(on: boolean) {
@@ -4720,6 +4736,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const paletteCommands = usePaletteCommands({
     onShortcut: handleShortcut,
     onScheme: changeScheme,
+    onPlateLook: changePlateLook,
     onVibe: (id) => arrangement.setVibe({ id }),
     onAge: (rows) => arrangement.setAge(rows),
     onRealign: (next) => arrangement.setRealign(next),
@@ -5343,6 +5360,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const pageState: AgentPageState = {
     audio: { started, status: audioStatus, error: startError },
     scheme,
+    plateLook,
     previewMode,
     previewVolumeDb: previewVolume,
     computerKeys,
@@ -5718,6 +5736,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     performance: () => performanceMonitor.read(),
     startAudio: retryAudio,
     setScheme: changeScheme,
+    setPlateLook: changePlateLook,
     setPreviewMode: changePreviewMode,
     setPreviewVolume: changePreviewVolume,
     setComputerKeys: changeComputerKeys,
@@ -6413,7 +6432,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           infoText(
             mapping.mode === 'midi'
               ? 'MIDI Map is on: click a boxed control or a marker, then move a knob or fader or hit a pad on the controller. Press again, or Esc, to leave.'
-              : 'Gives the knobs, faders, pads and pedals of a MIDI controller to buttons, markers and knobs, as in Ableton Live: a click picks a boxed control, and the next thing moved on the controller is its. MIDI has to be connected, in the sheet Set up inputs opens in the Keys chain.',
+              : 'Gives the knobs, faders, pads and pedals of a MIDI controller to buttons, markers and knobs, as in Ableton Live: a click picks a boxed control, and the next thing moved on the controller is its. MIDI has to be connected first: Connect MIDI, in the sheet What plays the Keys, which Set up inputs in the Play block of the Keys opens.',
             keyLine('view.midiMap'),
           ),
         )}
@@ -6515,6 +6534,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       openAt={settingsAt}
       scheme={scheme}
       onSchemeChange={changeScheme}
+      plates={{ look: plateLook, onChange: changePlateLook }}
       onShortcuts={() => setShortcutsOpen(true)}
       time={timeControls}
       desktopApp={macApp}
@@ -6597,6 +6617,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     // With the arbiter the kit's faders, mutes and effect chains write to the
     // arrangement's document too, so they are saved and undone with the strokes.
     <LiveMixProvider engine={live?.engine ?? null} arbiter={live?.arbiter ?? null}>
+      {/* How every effect and instrument under it is drawn: Studio, or flat where that is picked or cannot be drawn. */}
+      <PlateLookProvider look={plateLook}>
       {/* The presets saved from single effects, for every place that lists an effect's presets. */}
       <SavedEffectPresetsProvider made={made}>
       {/* Set on a remote: every pane and control that is switched off there says so from it. */}
@@ -6922,7 +6944,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           // Put away it stays as it is, its list and its search kept, and is back at once.
           className={`relative sg-col-1 sg-span-1 sg-row-1 sg-rows-1 ${
             layout.browser === 'hidden' ? 'hidden' : layout.browser === 'drawer' ? `al-drawer ${sampleDrag ? 'al-drawer--away' : ''}` : ''
-          }${layout.browser === 'pane' && layout.browserRows < FOLDED_HEAD_ROWS ? ' al-browser--folds' : ''}${
+          }${layout.browser !== 'hidden' && layout.browserRows < FOLDED_HEAD_ROWS ? ' al-browser--folds' : ''}${
             layout.browser === 'pane' && layout.browserRows < LOW_BROWSER_ROWS ? ' al-browser--low' : ''
           }`}
           style={paneVars({
@@ -7246,6 +7268,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
                 sounds={perform.sounds}
                 hand={handSlots.map((slot) => slot.sound)}
                 playing={transport === 'playing'}
+                holding={freeze.held}
                 onPlay={() => handleShortcut('transport.spaceStop')}
                 onGo={(scene) => void goToScene(scene)}
                 onFire={(sound) => void fireSound(sound.id)}
@@ -7353,9 +7376,11 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
               brushKind={
                 brushSample ? (shownInfo.get(brushSample.id)?.analysis?.kind ?? null) : null
               }
+              brushSampleId={brushSample?.id ?? null}
               brushRows={brushRows}
               onBrushRowsChange={changeBrushRows}
               selected={selected}
+              selectedCount={chosen.length}
               onMuteSelected={muteSelected}
               onReverseSelected={reverseSelected}
               onDuplicateSelected={duplicateSelected}
@@ -7474,6 +7499,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             cueLook={cueLook}
             brush={brushSample ? { id: brushSample.id, name: brushSample.name } : null}
             playing={transport === 'playing'}
+            holding={freeze.held}
             onLeave={() => setStripView('mix')}
           >
             <PaneSplitter
@@ -7893,6 +7919,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       </main>
       </SwitchedOffContext>
       </SavedEffectPresetsProvider>
+      </PlateLookProvider>
     </LiveMixProvider>
   )
 }

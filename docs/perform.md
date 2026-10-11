@@ -48,7 +48,7 @@ The first row:
 | Go on | The line a move waits for: **Now**, the next **Beat**, the next **Bar**, or the next fourth bar. Kept with the piece |
 | Morph over | How many bars a scene takes to come in: 0 (a cut), 1, 2, 4 or 8. A scene can have its own. Kept with the piece |
 | Follow rules | Scenes hand over to each other by their own rules while this is on |
-| the line | Where the performance stands: the scene in play, and what waits and for how many beats. "As composed" when nothing is being performed |
+| the line | Where the performance stands: the scene in play, and what waits and for how many beats. "As composed" when nothing is being performed. While Freeze holds a moment (`docs/freeze.md`) it says **Holding** after that, since the deck has no Mic place to say it |
 | Capture | Keeps what is sounding now as a new scene, at the end of the row |
 | Edit | Shows a scene's settings under the pads in place of going to it |
 | Reset | Everything back as composed, over half a second |
@@ -194,6 +194,8 @@ On a phone the bar is two rows and has one slider, with a cell beside it
 that turns to the next dial. Under a finger on a phone it is three: the five
 cues have the middle row to themselves, each 40px tall and a fifth of the
 row wide (62px on a phone at 125%; they were 24px beside the slider).
+The line over the bar says where the performance stands, and **Holding**
+after it while Freeze holds a moment, as the deck's line does.
 
 With the perform bar up, **a press on a stroke takes its sound out**, and a
 press on it again brings it back. Nothing is selected, moved or erased while

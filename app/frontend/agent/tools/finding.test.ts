@@ -47,6 +47,8 @@ describe('searchTools', () => {
     expect(found('upload to soundcloud')[0]).toBe('upload_to_soundcloud')
     expect(found('export an mp3')[0]).toBe('export_audio')
     expect(found('color scheme')[0]).toBe('set_theme')
+    expect(found('3D stomp boxes')[0]).toBe('set_plate_look')
+    expect(found('flat effects')[0]).toBe('set_plate_look')
     expect(found('ableton link')[0]).toBe('set_link')
     expect(found('zoom the timeline')[0]).toBe('set_timeline_view')
     expect(found('the key, D minor')[0]).toBe('set_play_tools')

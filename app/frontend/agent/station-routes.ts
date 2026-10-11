@@ -83,6 +83,7 @@ const SESSION = {
   // Sent on, so that the answer is about the audio there is: running, or held until someone presses on the main station. A remote has none to start, and here the call would wait for an engine that never comes.
   start_audio: MAIN,
   set_theme: HERE,
+  set_plate_look: HERE,
   set_layout: HERE,
   get_picks: HERE,
   set_starred: HERE,
@@ -629,6 +630,7 @@ const FIND_OF: ReadonlyMap<string, PressRow> = new Map(Object.entries(FIND))
 const FIND_CHOICES: ReadonlyMap<string, PressRow> = new Map(
   Object.entries({
     scheme: stands('set_theme'),
+    plates: stands('set_plate_look'),
     vibe: stands('set_vibe'),
     age: stands('set_age'),
     realign: stands('set_realign'),

@@ -73,6 +73,7 @@ import type { LibraryState } from '@/pages/live/account-library'
 import type { KeptExports } from '@/pages/live/kept-exports/use-kept-exports'
 import type { Publish } from '@/pages/live/publish/use-publish'
 import type { Scheme } from '@/pages/live/scheme-switch'
+import type { PlateLook } from '@kieranklaassen/live-mix/react'
 import type { Soundcloud } from '@/pages/live/soundcloud/use-soundcloud'
 import type { SampleFaults } from '@/pages/live/sample-faults'
 import type { SampleInfo } from '@/pages/live/timeline'
@@ -173,6 +174,8 @@ export interface AgentPageState {
    */
   audio: { started: boolean; status: AudioStatus; error: string | null }
   scheme: Scheme
+  /** How the effects and the instruments are drawn: `studio`, boxes photographed from above, or `flat`. */
+  plateLook: PlateLook
   /** Whether a click on a row of the browser plays it as well as picking it. */
   previewMode: boolean
   /** How loud the browser's previews are, in dB: the fader at the foot of its pane. */
@@ -858,6 +861,8 @@ export interface AgentHost {
   /** Audio starts with the page; this tries again after a start that failed. */
   startAudio(): Promise<void>
   setScheme(scheme: Scheme): void
+  /** Picks how the effects and the instruments are drawn; kept in the browser, like the scheme. */
+  setPlateLook(look: PlateLook): void
   setPreviewMode(on: boolean): void
   /** Moves the browser's preview volume, in dB; it is kept across visits, and not saved with a piece. */
   setPreviewVolume(db: number): void

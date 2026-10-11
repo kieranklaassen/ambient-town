@@ -30,6 +30,8 @@ import {
 import { findInfo } from '@kieranklaassen/live-mix/react'
 import { MockAudioBuffer, asAudioContext, createMockContext } from '@kieranklaassen/live-mix/testing'
 
+import { soundFamily, type SoundFamily } from '@/audio/families'
+import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { Arrangement } from '@/pages/live/arrangement'
 import { shortcutLabel } from '@/pages/live/keymap'
 import {
@@ -246,6 +248,46 @@ describe('the perform deck', () => {
     press('leave')
     expect(props.onLeave).toHaveBeenCalledTimes(1)
     expect(undescribedControls(document.body)).toEqual([])
+  })
+
+  it('gives the glyph of a factory bass, drum loop or glitch loop its family\'s colour, on its sound, its cue and its row of a scene', () => {
+    const family = (wanted: SoundFamily) => FACTORY_SAMPLES.find((sample) => soundFamily(sample.id) === wanted)!
+    const [bass, drums] = [family('bass'), family('drums')]
+    const loop = { sampleId: drums.id, name: drums.name, colour: 3, kind: 'beat', track: soundTrack(drums.id) } as const
+    const line: PerformCue = { id: 'line', name: 'Line', sample: String(bass.id) }
+    const bowl: PerformCue = { id: 'bowl', name: 'Bowl', sample: '21' }
+    deck({
+      sounds: [...SOUNDS, loop],
+      set: { scenes: [DAWN], cues: [line, bowl] },
+      cueLook: (cue) => ({ name: cue.name, kind: 'melodic', known: true }),
+    })
+    const glyph = (id: string) => cell(id).querySelector('.lm-sound-icon')!.getAttribute('class')
+    expect(glyph(`sound-${drums.id}`)).toContain('al-family--drums')
+    expect(glyph('cue-1')).toContain('al-family--bass')
+    // A sound that is no factory sound of a family, and a cue of one, have their kind's colour alone.
+    expect(glyph('sound-11')).not.toContain('al-family--')
+    expect(glyph('cue-2')).not.toContain('al-family--')
+    // The scene's own list of sounds, with the scenes open to be changed.
+    press('edit')
+    expect(glyph(`scene-sound-${drums.id}`)).toContain('al-family--drums')
+    expect(glyph('scene-sound-11')).not.toContain('al-family--')
+  })
+
+  it('says in its head that Freeze holds a moment, and only says it', () => {
+    const { props, rerender } = deck()
+    expect(screen.queryByTestId('perform-holding')).toBeNull()
+    rerender(<PerformDeck {...props} holding />)
+    const held = cell('holding')
+    expect(held.textContent).toBe('Holding')
+    // After where the performance stands, in the line that is read out when it changes; nothing to press.
+    expect(cell('line').contains(held)).toBe(true)
+    expect(held.closest('button')).toBeNull()
+    expect(info('holding').title).toBe('Holding')
+    // Folded to its one row, the bar says it too.
+    rerender(<PerformDeck {...props} holding open={false} />)
+    expect(cell('open').textContent).toBe('Perform · As composed · Holding')
+    rerender(<PerformDeck {...props} open={false} />)
+    expect(cell('open').textContent).toBe('Perform · As composed')
   })
 
   it('has no scenes yet and no cues: only the cells that make one, and nothing to edit or reset', () => {

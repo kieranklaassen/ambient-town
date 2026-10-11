@@ -23,6 +23,7 @@ import { FACTORY_SAMPLES, type FactorySample } from '@/audio/factory-sounds'
 import { instrumentIdOfPatch, instrumentPatchId } from '@/audio/instrument-preview'
 import type { MadeInstrument } from '@/audio/made-instruments'
 import { soundTempo } from '@/audio/render-jobs'
+import { Choice, Dropdown, Hint, PlainAction, Row, Tally } from '@/kit'
 import { CHAIN_GROUPS_FOR, chainSteps } from './chain-rows'
 import { DEVICE_CHANNELS, type ActiveSound, type DeviceChannel } from './device-strip'
 import type { PreviewModeProps } from './browser-list'
@@ -230,18 +231,13 @@ function PackBar({ noun, packs, held, bankCount, value, onChange, waiting, faile
   const chosen = packs.find((pack) => pack.id === value)
   const packCount = packs.reduce((sum, pack) => sum + held(pack), 0)
   return (
-    <div className="shrink-0 border-b border-al-border" data-testid={`${noun}-packs`} data-pack={value}>
-      <div
-        className="al-bar flex h-5 items-stretch text-[10px]"
-        title={`Which ${plural} the list holds: every pack, the factory ${plural}, or one pack`}
-      >
-        <span className="flex w-10 shrink-0 items-center border-r border-al-border px-1.5 text-al-muted">Pack</span>
-        <select
-          aria-label="Pack"
+    <div className="al-head__pack" data-testid={`${noun}-packs`} data-pack={value}>
+      <Row name="Pack" title={`Which ${plural} the list holds: every pack, the factory ${plural}, or one pack`}>
+        <Dropdown
+          label="Pack"
           value={value}
           onChange={(event) => onChange(event.target.value)}
           // As the Samples' Pack field: a name and count wider than the field end in dots, so a count is never read short.
-          className="al-field min-w-0 flex-1 pr-1 text-ellipsis"
           data-testid={`${noun}-pack`}
           {...infoProps(
             'Pack',
@@ -260,39 +256,36 @@ function PackBar({ noun, packs, held, bankCount, value, onChange, waiting, faile
               {waiting ? pack.name : `${pack.name} · ${held(pack)}`}
             </option>
           ))}
-        </select>
-        {/* On one pack the list is a hundred of thousands, and the field alone does not say so: the way back to all of them is a cell, with their count. */}
+        </Dropdown>
+        {/* On one pack the list is a hundred of thousands, and the field alone does not say so: the way back to all of them is a button, with their count. */}
         {value !== ALL_PACKS && (
-          <button
-            type="button"
+          <PlainAction
             onClick={() => onChange(ALL_PACKS)}
-            className="al-cell shrink-0 border-l border-r-0 px-1.5"
             data-testid={`${noun}-pack-all`}
             {...infoProps(
               'All packs',
               `The list holds ${chosen ? `one pack's ${plural}` : `the factory ${plural} alone`}. A press shows every ${noun} again${waiting ? '' : `, ${bankCount + packCount} in all`}.`,
             )}
           >
-            All{waiting ? '' : ` ${bankCount + packCount}`}
-          </button>
+            All{!waiting && <> <Tally>{bankCount + packCount}</Tally></>}
+          </PlainAction>
         )}
-      </div>
+      </Row>
       {chosen && (
-        <p
-          className="border-t border-al-line px-1.5 py-0.5 text-[10px] leading-4 text-al-muted"
+        <Hint
+          className="al-head__line"
           title={chosen.description}
           data-testid={`${noun}-pack-note`}
           {...infoProps(chosen.name, `What this pack is: ${chosen.description}`)}
         >
           <span className="line-clamp-3">{chosen.description}</span>
-        </p>
+        </Hint>
       )}
       {waiting && value !== FACTORY_ONLY && (
         // The words of a fetch that failed are what says how it is mended, so where the pane is too narrow for them on one row they take a second.
-        <p className="flex min-h-5 items-center border-t border-al-line text-[10px] text-al-dim" data-testid={`${noun}-packs-waiting`}>
+        <Hint className="al-head__line" data-testid={`${noun}-packs-waiting`}>
           {failed === 'reload' ? (
             <span
-              className="px-1.5 leading-5"
               data-testid={`${noun}-packs-reload`}
               {...infoProps(
                 'Reload for the packs',
@@ -305,24 +298,23 @@ function PackBar({ noun, packs, held, bankCount, value, onChange, waiting, faile
             <button
               type="button"
               onClick={onFetch}
-              className="al-cell min-w-0 flex-1 justify-start self-stretch border-r-0 px-1.5 text-left whitespace-normal"
+              className="al-head__retry"
               data-testid={`${noun}-packs-retry`}
               {...infoProps(
                 'Fetch the packs',
                 `The ${plural} of the packs did not arrive, as when the page is offline. A press fetches them again. The factory ${plural} are here meanwhile.`,
               )}
             >
-              <span className="-mt-px leading-5">The packs did not arrive. Press to fetch them again.</span>
+              The packs did not arrive. Press to fetch them again.
             </button>
           ) : (
             <span
-              className="truncate px-1.5"
               {...infoProps('Fetching the packs', `The ${plural} of the packs are fetched once the page is up, and kept from then on. The factory ${plural} are here meanwhile.`)}
             >
               Fetching the packs…
             </span>
           )}
-        </p>
+        </Hint>
       )}
     </div>
   )
@@ -526,11 +518,9 @@ export function OntoBar({ noun, channel, onChannelChange, sound }: OntoBarProps)
   const chain = noun === 'chain'
   const one = chain ? 'a chain' : 'an effect'
   return (
-    <div className="shrink-0 border-b border-al-border">
-      <div
-        className="al-bar flex h-5 items-stretch text-[10px]"
-        role="radiogroup"
-        aria-label="Onto"
+    <div className="al-head__pack">
+      <Row
+        name="Onto"
         title={`The channel ${one} goes on: the one shown in the device strip`}
         data-testid={`${noun}-target`}
         data-channel={channel}
@@ -539,53 +529,43 @@ export function OntoBar({ noun, channel, onChannelChange, sound }: OntoBarProps)
           `The channel ${one} goes on. It is the channel the bottom bar shows, so a pick here turns the bottom bar to it as well.`,
         )}
       >
-        <span className="flex w-10 shrink-0 items-center border-r border-al-border px-1.5 text-al-muted">
-          Onto
-        </span>
-        {DEVICE_CHANNELS.map(({ id, label }, index) => (
-          <button
-            key={id}
-            type="button"
-            role="radio"
-            aria-checked={channel === id}
-            onClick={() => onChannelChange(id)}
-            className={`al-cell min-w-0 flex-1 text-[10px] ${channel === id ? 'al-cell--on' : ''} ${
-              index === DEVICE_CHANNELS.length - 1 ? 'border-r-0' : ''
-            }`}
-            data-testid={`${noun}-target-${id}`}
-            {...infoProps(
-              label,
-              channel === id
-                ? `${chain ? 'Chains load onto' : 'Effects are added to'} ${label} now: ${CHANNEL_INFO[id]}. The bottom bar shows the same channel.`
-                : `Aims the ${noun}s at ${label}: ${CHANNEL_INFO[id]}. The bottom bar turns to ${label} too.`,
-            )}
-          >
-            <span className="truncate">{label}</span>
-          </button>
-        ))}
-      </div>
+        <Choice
+          fill
+          label="Onto"
+          value={channel}
+          onChange={onChannelChange}
+          className="al-head__onto"
+          options={DEVICE_CHANNELS.map(({ id, label }) => ({
+            value: id,
+            label,
+            props: {
+              'data-testid': `${noun}-target-${id}`,
+              ...infoProps(
+                label,
+                channel === id
+                  ? `${chain ? 'Chains load onto' : 'Effects are added to'} ${label} now: ${CHANNEL_INFO[id]}. The bottom bar shows the same channel.`
+                  : `Aims the ${noun}s at ${label}: ${CHANNEL_INFO[id]}. The bottom bar turns to ${label} too.`,
+              ),
+            },
+          }))}
+        />
+      </Row>
       {channel === 'sound' && sound && (
-        <p
-          className="flex h-5 items-center gap-1.5 border-t border-al-line px-1.5 text-[10px] text-al-muted"
+        <Hint
+          className="al-head__line al-head__line--one al-head__sound"
           data-testid={`${noun}-onto-sound`}
           {...infoProps(
             'Sound',
             `What ${one} goes onto here: the sound of the selected stroke, or else the brush. The dot is its colour on the field.`,
           )}
         >
-          <span
-            aria-hidden="true"
-            className="size-2 shrink-0 rounded-full border border-al-hairline"
-            style={
-              sound.colour ? { background: `var(--lm-brush-${sound.colour})`, borderColor: 'transparent' } : undefined
-            }
-          />
-          <span className="truncate">{sound.name}</span>
-        </p>
+          <i aria-hidden="true" style={sound.colour ? { background: `var(--lm-brush-${sound.colour})`, borderColor: 'transparent' } : undefined} />
+          {sound.name}
+        </Hint>
       )}
       {needsSound && (
-        <p
-          className="px-1.5 text-[10px] leading-5 text-al-dim"
+        <Hint
+          className="al-head__line"
           data-testid={`${noun}-needs-sound`}
           {...infoProps(
             'No sound yet',
@@ -593,7 +573,7 @@ export function OntoBar({ noun, channel, onChannelChange, sound }: OntoBarProps)
           )}
         >
           Pick a sound first, then {chain ? 'load a chain onto' : 'add an effect to'} it.
-        </p>
+        </Hint>
       )}
     </div>
   )

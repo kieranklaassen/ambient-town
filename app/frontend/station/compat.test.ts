@@ -9,9 +9,10 @@ import {
   type Score,
 } from '@kieranklaassen/live-mix'
 
-import { BEATS_META } from '@/audio/arrangement-score'
+import { BEATS_META, INSTRUMENT_META, instrumentOf } from '@/audio/arrangement-score'
 import { DEFAULT_CHORDS } from '@/audio/chords'
 import { FACTORY_SAMPLES, variantSampleId } from '@/audio/factory-sounds'
+import { ZONE_INSTRUMENT } from '@/audio/made-instruments'
 import { drawStart, hostedStart } from '@/audio/piece-start'
 import { DEFAULT_BARS, DEFAULT_BPM, DEFAULT_SIGNATURE, setFieldBars, setFieldTempo, setFieldTime } from '@/audio/tempo'
 import { Arrangement } from '@/pages/live/arrangement'
@@ -27,7 +28,8 @@ import { MESSAGE_KINDS } from './wire'
 // stroke it touches, on every station alike, where no digest sees it.
 //
 // The fingerprint covers names, not the fields inside a message: the kinds
-// of message, the operation types, and the keys this build writes. A change
+// of message, the operation types, and the keys this build writes (those of
+// a piece's own edit of a sound of its made instrument among them). A change
 // to what a message carries, or to what a key means, does not show here and
 // is a reason to raise the number by hand all the same.
 
@@ -45,6 +47,8 @@ interface Fingerprint {
   /** How a variant is held: the fields of its source, and of that source's `meta`. */
   variantSource: readonly string[]
   variantMeta: readonly string[]
+  /** The words of one edit a piece keeps of its own for a sound of the made instrument it plays (`meta.instrument.edits`). */
+  soundEdit: readonly string[]
   /** Each entry of `score.meta` the build writes, and its keys. */
   meta: Readonly<Record<string, readonly string[]>>
 }
@@ -81,12 +85,14 @@ const HELD: { compat: number; fingerprint: Fingerprint } = {
     ],
     variantSource: ['durationSec', 'id', 'meta', 'url'],
     variantMeta: ['of'],
+    soundEdit: ['end', 'fadeIn', 'fadeOut', 'gainDb', 'sound', 'start'],
     meta: {
       age: ['rows'],
       beats: ['(clip id)'],
       chords: ['colours', 'degrees', 'drift', 'feel', 'length', 'octave', 'rhythm'],
       depth: ['amount'],
       deviceVersions: ['compressor', 'filter'],
+      instrument: ['edits', 'id', 'name'],
       key: ['root', 'scale'],
       length: ['bars'],
       markers: ['bpm', 'list'],
@@ -156,6 +162,26 @@ function fullPiece(): Score {
   arrangement.setMarkers([{ id: 'marker', sec: 2, name: 'Verse' }], 'Marker')
   arrangement.setPerform({ ...emptyPerformSet(), cues: [{ id: 'cue', name: 'Hit', sample: '7' }] }, 'Cues')
   arrangement.setVibe({ id: 'tape', amount: 0.4 })
+  // The keys play a made instrument, and the piece keeps an edit of its own for one of its sounds, with every word an edit has.
+  arrangement.document.apply({
+    type: 'batch',
+    label: 'Play Felt',
+    ops: [
+      {
+        type: 'device.replace',
+        id: instrumentOf(arrangement.score)!.id,
+        device: { id: 'zone-sampler-1', deviceId: ZONE_INSTRUMENT, params: {}, bypass: false },
+      },
+      { type: 'score.setMeta', patch: { [INSTRUMENT_META]: { id: 'felt', name: 'Felt' } } },
+    ],
+  })
+  arrangement.document.endGesture()
+  expect(
+    arrangement.nameMadeInstrument(
+      { id: 'felt', name: 'Felt', edits: [{ sound: 'C3', start: 4800, end: 96000, fadeIn: 480, fadeOut: 960, gainDb: -3 }] },
+      'Edit “C3” of Felt',
+    ),
+  ).toBe(true)
   // Read by BPM in three four: both words a piece's time has.
   arrangement.setSignature({ beats: 3, unit: 4 }, 'bpm')
   // The pass the strokes were painted in, and the one `fading` ages away on: it stays in the piece, marked gone.
@@ -166,6 +192,10 @@ function fullPiece(): Score {
 
 function object(value: unknown): JsonObject {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as JsonObject) : {}
+}
+
+function list(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : []
 }
 
 /** Every key any of `values` has, in order. */
@@ -192,6 +222,7 @@ function fingerprint(): Fingerprint {
     paint: keys(clips.map((clip) => object(clip.meta).paint)),
     variantSource: keys(variants),
     variantMeta: keys(variants.map((source) => source.meta)),
+    soundEdit: keys(list(object(score.meta?.[INSTRUMENT_META]).edits)),
     meta,
   }
 }
@@ -242,6 +273,9 @@ describe('the compatibility number', () => {
       expect.arrayContaining(['age', 'beats', 'chords', 'depth', 'key', 'length', 'markers', 'perform', 'realign', 'start', 'time', 'vibe']),
     )
     expect(now.meta.start).toContain('plugin')
+    // A made instrument under the keys, with an edit of the piece's own that has every word an edit can have.
+    expect(now.meta.instrument).toEqual(['edits', 'id', 'name'])
+    expect(now.soundEdit).toEqual(['end', 'fadeIn', 'fadeOut', 'gainDb', 'sound', 'start'])
   })
 
   it('says to raise the number when any part of the fingerprint changes without it', () => {
@@ -257,6 +291,8 @@ describe('the compatibility number', () => {
       { paint: [...now.paint, 'tilt'] },
       { variantSource: now.variantSource.slice(1) },
       { variantMeta: [...now.variantMeta, 'amounts'] },
+      { soundEdit: [...now.soundEdit, 'tune'] },
+      { meta: { ...now.meta, instrument: [...now.meta.instrument, 'layers'] } },
       { meta: { ...now.meta, vibe: [...now.meta.vibe, 'tone'] } },
       { meta: { ...now.meta, swing: ['amount'] } },
     ]

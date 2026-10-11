@@ -4,13 +4,13 @@ import { matchRanges } from './pick-search'
 
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
-import { SearchField, Tally, Tick } from '@/kit'
+import { Choice, Dropdown, NamedChip, SearchField, Tally, Tick } from '@/kit'
 
 import { keyLine, keysLine } from './info-keys'
 
-// What the browser's three lists share: the play cell that leads a row, the
+// What the browser's lists share: the play cell that leads a row, the
 // line that runs along a row while it sounds, the header a group folds under,
-// the search row with the Play on click switch, the chips and kind cells under it, the
+// the search row with the Play on click switch, the chips and the kinds under it, the
 // star that ends a row, and the footer the picked row opens in.
 
 /** Play on click as a list is given it: whether a click on a row also plays it, and the switch that turns that on and off. */
@@ -334,32 +334,33 @@ export function scopeStateInfo(on: boolean, count: number, dead: boolean): strin
   return 'The number is how many rows it holds for what is typed. One chip is on at a time.'
 }
 
-/** The chips under the search: one is on at a time, each with how many rows it holds. They wrap where the pane is narrow. */
+/** The chips under Show only: one choice, one on at a time, each with how many rows it holds. They go on to a second row where the pane is narrow. */
 export function ScopeChips({ chips, value, onChange, label, testId }: ScopeChipsProps) {
   return (
-    <div className="shrink-0 overflow-hidden border-b border-al-border" role="group" aria-label={label}>
-      <div className="al-bar al-chips" data-testid={testId}>
-        {chips.map(({ id, label: name, count, title, empty }) => {
-          const on = value === id
-          return (
-            <button
-              key={id}
-              type="button"
-              disabled={!on && (empty ?? count === 0)}
-              onClick={() => onChange(id)}
-              aria-pressed={on}
-              title={title}
-              className={`al-cell al-chip ${on ? 'al-cell--on' : ''}`}
-              data-testid={`${testId}-${id}`}
-              {...infoProps(name, infoText(/[.!?]$/.test(title) ? title : `${title}.`, scopeStateInfo(on, count, empty ?? count === 0)))}
-            >
-              <span className="truncate">{name}</span>
-              <span className="font-mono text-[9px] opacity-70" data-testid="chip-count">{count}</span>
-            </button>
-          )
-        })}
-      </div>
-    </div>
+    <Choice
+      wrap
+      label={label}
+      value={value}
+      onChange={onChange}
+      data-testid={testId}
+      options={chips.map(({ id, label: name, count, title, empty }) => ({
+        value: id,
+        label: (
+          <>
+            {name}
+            <Tally className="al-head__count" data-testid="chip-count">
+              {count}
+            </Tally>
+          </>
+        ),
+        disabled: value !== id && (empty ?? count === 0),
+        props: {
+          title,
+          'data-testid': `${testId}-${id}`,
+          ...infoProps(name, infoText(/[.!?]$/.test(title) ? title : `${title}.`, scopeStateInfo(value === id, count, empty ?? count === 0))),
+        },
+      }))}
+    />
   )
 }
 
@@ -370,18 +371,20 @@ export interface KindCell {
   count: number
 }
 
-interface KindCellsProps {
+interface KindChipsProps {
   kinds: readonly KindCell[]
   /** The kind the list is narrowed to, if any. */
   value: string | null
   onChange: (key: string | null) => void
   label: string
   testId: string
-  /** The test id of one cell, from its key. */
-  cellTestId: (key: string) => string
+  /** The test id of one chip, from its key. */
+  chipTestId: (key: string) => string
+  /** A CSS colour for the mark at each chip's left, where the kinds have colours of their own. */
+  swatch?: string
 }
 
-/** What a kind cell's tooltip says, by whether it is on and whether anything is behind it. */
+/** What a kind's chip says in its tooltip, by whether it is on and whether anything is behind it. */
 export function kindTitle(name: string, on: boolean, count: number): string {
   return on ? `Showing ${name} alone. Click to show every kind again.` : count === 0 ? `No ${name} here now` : `Show ${name} alone`
 }
@@ -395,31 +398,94 @@ export function kindInfo(name: string, on: boolean, count: number): string {
       : `Narrows the list to ${name} alone; another press shows every kind again. The number is how many rows of this kind the search and the chips leave.`
 }
 
-/** One cell per kind with how many rows it holds now: a click shows that kind alone, another click all again. */
-export function KindCells({ kinds, value, onChange, label, testId, cellTestId }: KindCellsProps) {
+/** The room at the end of the line of kinds where its last chips fade out under the picker: a chip brought into sight stops short of it. */
+const KIND_LINE_END = 14
+
+/**
+ * One chip per kind with how many rows it holds now: a press shows that kind
+ * alone, another press all again. In a pane with rows to spare they stand in
+ * columns, every one in sight. Where the head is folded they are one line
+ * that scrolls sideways, under the wheel too, and where that line holds more
+ * than is in sight a picker at its end lists every kind with its count: the
+ * chip of the one picked there is brought into sight.
+ */
+export function KindChips({ kinds, value, onChange, label, testId, chipTestId, swatch }: KindChipsProps) {
+  const line = useRef<HTMLDivElement>(null)
+  // Whether the line holds more than is in sight is the stylesheet's to act on: it is said on the element, not kept in state.
+  const says = () => {
+    const row = line.current
+    row?.parentElement?.toggleAttribute('data-spills', row.scrollWidth > row.clientWidth + 1)
+  }
+  // The counts change with what is typed, and the pane is dragged wider and narrower.
+  useEffect(says)
+  useEffect(() => {
+    if (!line.current || typeof ResizeObserver === 'undefined') return
+    const watch = new ResizeObserver(says)
+    watch.observe(line.current)
+    return () => watch.disconnect()
+  }, [])
+  // The chip that is on is in sight: one picked from the list at the line's end may stand past its edge.
+  useEffect(() => {
+    const row = line.current
+    const lit = value === null ? null : row?.querySelector<HTMLElement>('[aria-pressed="true"]')
+    if (!row || !lit) return
+    const start = lit.offsetLeft - row.offsetLeft
+    if (start < row.scrollLeft) row.scrollLeft = start
+    else if (start + lit.offsetWidth > row.scrollLeft + row.clientWidth - KIND_LINE_END) row.scrollLeft = start + lit.offsetWidth - row.clientWidth + KIND_LINE_END
+  }, [value])
   return (
-    <div className="shrink-0 overflow-hidden border-b border-al-border" role="group" aria-label={label}>
-      <div className="al-bar al-kinds" data-testid={testId}>
+    <div className="al-head__kindline">
+      <div
+        ref={line}
+        className="al-head__kinds"
+        role="group"
+        aria-label={label}
+        data-testid={testId}
+        // A wheel that turns up and down moves a line that only goes sideways.
+        onWheel={(event) => {
+          const row = event.currentTarget
+          if (row.scrollWidth > row.clientWidth && Math.abs(event.deltaY) > Math.abs(event.deltaX)) row.scrollLeft += event.deltaY
+        }}
+      >
         {kinds.map(({ key, label: name, count }) => {
           const on = value === key
           return (
-            <button
+            <NamedChip
               key={key}
-              type="button"
+              swatch={swatch}
+              count={<span data-testid="kind-count">{count}</span>}
+              on={on}
               disabled={!on && count === 0}
               onClick={() => onChange(on ? null : key)}
-              aria-pressed={on}
               title={kindTitle(name, on, count)}
-              className={`al-cell al-kind ${on ? 'al-cell--on' : ''}`}
-              data-testid={cellTestId(key)}
+              data-testid={chipTestId(key)}
               {...infoProps(name, kindInfo(name, on, count))}
             >
-              <span className="truncate">{name}</span>
-              <span className="al-kind__count font-mono text-[9px] opacity-70" data-testid="kind-count">{count}</span>
-            </button>
+              {name}
+            </NamedChip>
           )
         })}
       </div>
+      <Dropdown
+        label={`${label}, as a list`}
+        title="Every kind, as a list"
+        value={value ?? ''}
+        onChange={(event) => {
+          onChange(event.target.value === '' ? null : event.target.value)
+          // Every kind again: the line is back at its start.
+          if (event.target.value === '' && line.current) line.current.scrollLeft = 0
+        }}
+        className="al-head__kinds-all"
+        data-testid={`${testId}-menu`}
+        {...infoProps('Every kind', 'Lists every kind with how many rows it holds now, for the ones the line has no room to show. Picking one narrows the list to it, as a press on its chip does; Every kind shows them all again.')}
+      >
+        <option value="">Every kind</option>
+        {kinds.map(({ key, label: name, count }) => (
+          <option key={key} value={key} disabled={value !== key && count === 0}>
+            {name} · {count}
+          </option>
+        ))}
+      </Dropdown>
     </div>
   )
 }

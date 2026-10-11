@@ -224,6 +224,9 @@ describe('edit_instrument_sounds', () => {
     expect(host.page.madeInstrument.named).toEqual({ id: FELT.id, name: 'Felt' })
     expect(host.page.madeInstrument).toMatchObject({ own: false, differs: 0 })
     expect(host.log).toContain('revert sounds of Felt')
+    // With none of its own left there is nothing to let go of, and that is said, as it is for a save.
+    expect(await refusal(host, 'edit_instrument_sounds', { instrument: 'Felt', revert: true })).toBe('This piece keeps no edits of its own for “Felt”: it plays it as the library has it.')
+    expect(host.log.filter((line) => line === 'revert sounds of Felt')).toHaveLength(1)
   })
 
   it('refuses the piece\'s for an instrument the piece does not play, and save or revert with anything else', async () => {
