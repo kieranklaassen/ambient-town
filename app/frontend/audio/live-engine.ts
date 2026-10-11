@@ -1578,8 +1578,8 @@ export class LiveEngine {
    * in the chain's order: what `addEffect` does with one, for a whole chain.
    * Nothing comes off, where `loadChain` puts the chain in the place of what
    * is there. On the master they go in front of the limiter while that is
-   * the last thing there, and a chain that ends in a limiter of its own is
-   * added without it (`chainAddOps`). One edit of the document: saved with
+   * the last thing there, and a chain that ends in a limiter of the master's
+   * kind is added without it, where one of another kind stays (`chainAddOps`). One edit of the document: saved with
    * it, and one undo takes the whole chain back. Resolves false when the
    * sound has no track yet, the edit had to wait, or it was undone while the
    * effects were being made; throws when the chain names what this build
