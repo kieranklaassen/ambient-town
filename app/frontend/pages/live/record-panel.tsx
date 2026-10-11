@@ -1,8 +1,8 @@
-import { useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useSyncExternalStore, type ReactNode } from 'react'
 
 import { DeviceFrame, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
-import { BlockHead, ListRow } from '@/kit'
+import { BlockHead, FINGER, ListRow } from '@/kit'
 
 import { LIST_FRAME } from './instrument-rack'
 import { RECORD_MODES, recordMode, type RecordModeId } from './record-modes'
@@ -43,6 +43,8 @@ interface RecordPanelProps {
   instrument: string
   /** A narrow shell (a phone). The panel is as narrow as on a tight page there. */
   narrow?: boolean
+  /** The page width in px under which the panel gives way to its narrow form; left out, `RECORD_TIGHT_UNDER_PX`. */
+  tightUnder?: number
   record: RecordTools
 }
 
@@ -81,19 +83,14 @@ export const RECORD_PANEL_PX = 380
 /** How wide it is where the page is tight: eleven cells of the grid, with less said on each row. */
 export const RECORD_PANEL_TIGHT_PX = 220
 /**
- * A page this wide or narrower is tight: the chain of the live input (Input,
- * Record, the effects, Out) does not fit beside the mix with the panel at
- * its full width, so the panel gives way.
+ * A page narrower than this is tight: the chain of the live input (the
+ * places and the strip at the bar's left, Input, Record, the effects, Out)
+ * does not fit beside the browser with the panel at its full width, so the
+ * panel gives way. The bar says so where Input is wider (`tightUnder`).
  */
-export const RECORD_TIGHT_QUERY = '(max-width: 1439px)'
-
-function watchTight(changed: () => void): () => void {
-  if (typeof window === 'undefined' || !window.matchMedia) return () => {}
-  const query = window.matchMedia(RECORD_TIGHT_QUERY)
-  query.addEventListener?.('change', changed)
-  return () => query.removeEventListener?.('change', changed)
-}
-const isTight = () => (typeof window !== 'undefined' && window.matchMedia ? window.matchMedia(RECORD_TIGHT_QUERY).matches : false)
+export const RECORD_TIGHT_UNDER_PX = 1480
+const tightQuery = (under: number): string => `(max-width: ${under - 1}px)`
+export const RECORD_TIGHT_QUERY = tightQuery(RECORD_TIGHT_UNDER_PX)
 
 /** Scrolls the chain so that the panel a press landed in stands whole in it; nothing where it does already. */
 function bringWhole(body: HTMLElement): void {
@@ -114,10 +111,24 @@ function bringWhole(body: HTMLElement): void {
  * Going into a way or back only shows it: a way that is doing something
  * goes on.
  */
-export default function RecordPanel({ enabled, instrument, narrow = false, record }: RecordPanelProps) {
+export default function RecordPanel({ enabled, instrument, narrow = false, tightUnder = RECORD_TIGHT_UNDER_PX, record }: RecordPanelProps) {
   const { mode, inside, running, onModeChange, onList } = record
   // Where the page is tight the panel is narrower, and so is a narrow shell's.
-  const tight = useSyncExternalStore(watchTight, isTight, () => false)
+  const query = tightQuery(tightUnder)
+  const watchTight = useCallback(
+    (changed: () => void): (() => void) => {
+      if (typeof window === 'undefined' || !window.matchMedia) return () => {}
+      const media = window.matchMedia(query)
+      media.addEventListener?.('change', changed)
+      return () => media.removeEventListener?.('change', changed)
+    },
+    [query],
+  )
+  const tight = useSyncExternalStore(
+    watchTight,
+    () => (typeof window !== 'undefined' && window.matchMedia ? window.matchMedia(query).matches : false),
+    () => false,
+  )
   const shown = recordMode(mode)
   const now = RECORD_STATES[mode](record)
   // The ways at work beside the one shown: named in the head, since their marks are on the list.
@@ -136,7 +147,8 @@ export default function RecordPanel({ enabled, instrument, narrow = false, recor
       data-testid="device-record"
     >
       <div
-        className="al-recway__body"
+        // On a phone the way's controls are a finger's size (the kit's `FINGER`).
+        className={`al-recway__body ${narrow ? FINGER : ''}`}
         data-testid="record-body"
         data-mode={mode}
         data-view={inside ? 'way' : 'list'}

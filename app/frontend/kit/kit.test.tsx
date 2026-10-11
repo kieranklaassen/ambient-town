@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { Card, Choice, Group, Dropdown, Pill, Places, KeptSheet, SheetPart, Step, Tick } from '.'
+import { Card, Choice, FINGER, Group, Dropdown, Pill, Places, KeptSheet, Room, SheetPart, Step, Tick } from '.'
 
 afterEach(cleanup)
 
@@ -28,6 +28,21 @@ describe('Places', () => {
     rerender(<Places items={items} value={null} onChange={onChange} label="Places" across />)
     expect([one, two].map((cell) => cell.getAttribute('aria-pressed'))).toEqual(['false', 'false'])
     expect(group.hasAttribute('data-across')).toBe(true)
+  })
+})
+
+describe('Room', () => {
+  it('marks a surface worked with a finger, so the parts in it take a finger\'s size', () => {
+    const { rerender } = render(<Room data-testid="room">in it</Room>)
+    const room = screen.getByTestId('room')
+    expect(room.className).toBe('lm-room')
+    rerender(
+      <Room finger data-testid="room">
+        in it
+      </Room>,
+    )
+    expect(room.classList.contains(FINGER)).toBe(true)
+    expect(FINGER).toBe('lm-finger')
   })
 })
 

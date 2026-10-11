@@ -1659,6 +1659,10 @@ describe('DeviceStrip with audio', () => {
     expect(screen.queryByTestId('device-sound')).toBeNull()
     // The picker over the strip still names it.
     expect(picker().selectedOptions[0].textContent).toBe('Rain on tin')
+    // A long name is cut by the cell and by the Sound place: both say it whole in their title, and the info view first.
+    expect(picker().closest('label')?.title).toBe('Rain on tin: the channel whose chain shows')
+    expect(screen.getByTestId('bar-place-sound').title).toBe('The chain of the sound in hand: Rain on tin')
+    expect(findInfo(picker(), document.body)?.entry.text.startsWith('Rain on tin. ')).toBe(true)
   })
 
   it('gives the active sound its own chain behind the stroke level trim', async () => {
@@ -2150,7 +2154,10 @@ describe('Chords in front of the instrument', () => {
     expect(labels()).toEqual(['C', 'Em', 'Am', 'F'])
     expect(screen.getByTestId('chords-key').textContent).toBe('A loop of four chords, in C major')
     expect((screen.getByTestId('chords-play') as HTMLButtonElement).disabled).toBe(true)
-    expect(options('chords-feel')).toEqual(['House', 'Open', 'Arvo Pärt'])
+    expect(options('chords-feel')).toEqual(['House', 'Open', 'Steps'])
+    // A name tells the card how long it is, and its degree, so the card can set it to fit.
+    const name = screen.getByTestId('chord-name-1')
+    expect(['--al-name-chars', '--al-name-part', '--al-numeral-chars'].map((key) => name.style.getPropertyValue(key))).toEqual(['2', '2', '3'])
     // In seconds, at the tempo as it is: a bar is two of them at 120.
     expect(options('chords-length')).toEqual(['2 s', '4 s', '8 s', '16 s'])
     expect(select('chords-length').value).toBe('2')
@@ -2575,7 +2582,7 @@ describe('Chords in front of the instrument', () => {
     expect(select('chords-rhythm').value).toBe('0')
     expect(options('chords-colour')).toEqual(['Spare', 'Full', 'Bells'])
     expect(select('chords-colour').value).toBe('2')
-    // The Pärt feel is named by its two notes: the moving one and the triad note under it.
+    // The Steps feel is named by its two notes: the moving one and the triad note under it.
     expect(labels()).toEqual(['C · G', 'E · C', 'A · G', 'F · E'])
     // Its swaps are the scale, a swap a note with the step it is.
     expect([0, 1, 2, 3, 4, 5, 6].map((degree) => head(degree)[0])).toEqual([
@@ -2608,7 +2615,7 @@ describe('Chords in front of the instrument', () => {
     fireEvent.click(screen.getByTestId('chords-hold'))
     fireEvent.click(screen.getByTestId('chords-drift'))
     expect(undescribedControls(container)).toEqual([])
-    // The Pärt feel has swaps of its own, without dots.
+    // The Steps feel has swaps of its own, without dots.
     fireEvent.change(select('chords-feel'), { target: { value: '2' } })
     expect(screen.queryByTestId('chords-legend')).toBeNull()
     expect(undescribedControls(container)).toEqual([])
@@ -2692,6 +2699,24 @@ describe('Mix first', () => {
     expect(lit()).toEqual([])
     fireEvent.click(screen.getByTestId('strip-view-mix'))
     expect(lit()).toEqual(['strip-view-mix'])
+  })
+
+  it('starts a chain from its left when another one shows, and leaves the one in view where it stands', () => {
+    render(<Strip own />)
+    fireEvent.click(screen.getByTestId('bar-place-instrument'))
+    const chain = screen.getByTestId('device-chain')
+    chain.scrollLeft = 300
+    // Another place: its chain opens at its start, not where the last one was left.
+    fireEvent.click(screen.getByTestId('bar-place-input'))
+    expect(chain.scrollLeft).toBe(0)
+    // The same chain keeps its place over a look at the Mix,
+    chain.scrollLeft = 120
+    fireEvent.click(screen.getByTestId('strip-view-mix'))
+    fireEvent.click(screen.getByTestId('bar-place-input'))
+    expect(chain.scrollLeft).toBe(120)
+    // and the picker over the strip starts a chain from its left as a place does.
+    openChain('master')
+    expect(chain.scrollLeft).toBe(0)
   })
 
   it('picks a sound in the chain by its name: the sound is selected and its chain shows', async () => {

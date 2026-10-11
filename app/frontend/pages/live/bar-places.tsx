@@ -62,6 +62,7 @@ export default function BarPlaces({
   here,
   notes,
   levels,
+  sound,
   onShow,
   across = false,
 }: {
@@ -71,6 +72,8 @@ export default function BarPlaces({
   notes: Record<BarPlace, string>
   /** What each of the three chains sends on; the Mix has no level of its own. */
   levels: Record<Exclude<BarPlace, 'mix'>, MeterSource | null>
+  /** The sound in hand by its whole name, for the Sound place's title: the note under the word cuts a long one. */
+  sound?: string | null
   onShow: (place: BarPlace) => void
   /** Across the bar's first row, where it is narrow: the words alone. */
   across?: boolean
@@ -82,7 +85,7 @@ export default function BarPlaces({
     icon: <svg {...ICON}>{ICONS[id]}</svg>,
     level: id === 'mix' ? undefined : <Level source={levels[id]} label={`${name} level`} />,
     props: {
-      title,
+      title: id === 'sound' && sound ? `${title}: ${sound}` : title,
       // The Mix view is labelled by its place, and the place keeps the name its way back had: tests and tools press it by this.
       id: id === 'mix' ? 'strip-view-mix' : undefined,
       'data-testid': id === 'mix' ? 'strip-view-mix' : `bar-place-${id}`,
