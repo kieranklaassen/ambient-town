@@ -498,7 +498,7 @@ const Row = memo(ListRow) as typeof ListRow
 /**
  * A list of patches under a search. The chips say which of them show: the
  * ones that suit where things stand now, all, the ones loaded lately or the
- * starred; the kind cells count each group and narrow to one. At rest the
+ * starred; the kind chips count each group and narrow to one. At rest the
  * rows sit by category, each group under a header that folds; while a search
  * is typed they are one flat list, best match first. The cell that leads a
  * row sounds it first, beside the session, without loading anything; a click

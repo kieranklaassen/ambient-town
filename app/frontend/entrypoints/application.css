@@ -1954,12 +1954,11 @@
 }
 
 /*
-  The browser's lists (r9): the search row that heads one, the chips and kind
-  cells under it, the star that ends a row and the chips a chain's row names
-  its effects with. As a drawer the pane can be as narrow as six cells (beside
-  the field its least is eleven), so the chips and
-  kind cells wrap, and a row gives up everything but its name. The search
-  row is laid out at the end of this file.
+  The browser's lists (r9): the letters a search found, the star that ends a
+  row and the chips a chain's row names its effects with. As a drawer the pane
+  can be as narrow as six cells (beside the field its least is eleven), so a
+  row gives up everything but its name. The head of a list, with the search
+  row, the chips and the kinds, is laid out at the end of this file (`al-head`).
 */
 @layer components {
   /* The letters a search found in a name. */
@@ -1972,59 +1971,6 @@
   .al-cell--on .al-match {
     color: inherit;
     text-decoration: underline;
-  }
-
-  /* Chips and kind cells sit one pixel past the right and bottom edge of the
-     box that clips them, so the last cell of a row and the last row draw no
-     second line against the pane's. */
-  .al-chips {
-    display: flex;
-    flex-wrap: wrap;
-    margin: 0 -1px -1px 0;
-  }
-
-  /* A kind's name is never cut short: a cell is as wide as its words, and
-     the cells of a row share out what is left of it. The last row shares it
-     with the space after it, so one cell left over is not the whole row. */
-  .al-kinds {
-    display: flex;
-    flex-wrap: wrap;
-    margin: 0 -1px -1px 0;
-  }
-
-  .al-kinds::after {
-    flex: 1 0 0;
-    content: '';
-  }
-
-  .al-chip,
-  .al-kind {
-    block-size: 20px;
-    gap: 4px;
-    border-block-end: 1px solid var(--lm-border);
-    font-size: 10px;
-  }
-
-  .al-chip {
-    flex: 1 0 auto;
-    justify-content: flex-start;
-    max-inline-size: calc(100% + 1px);
-    padding: 0 6px;
-  }
-
-  .al-kind {
-    flex: 1 0 auto;
-    justify-content: space-between;
-    min-inline-size: 44px;
-    max-inline-size: calc(100% + 1px);
-    padding: 0 5px;
-  }
-
-  /* Room for three figures whatever the count, so a search that thins the
-     kinds out does not move the cells about while it is typed. */
-  .al-kind__count {
-    min-inline-size: 3ch;
-    text-align: end;
   }
 
   /* A star not yet given is dim; given, it is the accent. */
@@ -3461,19 +3407,14 @@
 
 /*
   The browser in groups: what narrows the list, and the list. A list stands
-  on its pane. The head of the Samples list is laid out at the end of this
-  file (`al-head`), and so is the search row.
+  on its pane. The head of a list, with its search row, is laid out at the
+  end of this file (`al-head`).
 */
 .al-browser > div {
   background-color: var(--lm-panel);
   box-shadow:
     inset 0 1px 0 var(--lm-light),
     0 1px 2px var(--lm-shade);
-}
-
-.al-browser > .al-search {
-  background-color: var(--lm-sunken);
-  box-shadow: inset 0 1px 2px var(--lm-shade-in);
 }
 
 .al-browser > .al-list {
@@ -6160,8 +6101,6 @@ html.al-number-dragging * {
 
 /* ---- Figures: one face, one size, one ink, wherever a thing is counted ---- */
 
-.al-chip > span + span,
-.al-kind__count,
 .al-pick-chip__count,
 [data-pinned-head] > span:last-child,
 .al-browser h3 > span + span {
@@ -6180,15 +6119,9 @@ html.al-number-dragging * {
 
 /* ---- The browser: what narrows the list is one block, its rows told apart by the quiet line ---- */
 
-.al-browser > div:not(.al-search, .al-list) {
+.al-browser > div:not(.al-list) {
   border-block-end-color: var(--al-line-quiet);
   box-shadow: none;
-}
-
-.al-chip,
-.al-kind {
-  border-inline-end-color: transparent;
-  border-block-end-color: var(--al-line-quiet);
 }
 
 .al-browser .al-bar > span:first-child,
@@ -6197,7 +6130,7 @@ html.al-number-dragging * {
 }
 
 /* What narrows the list stands a step under the pane, and the list on the pane: the eye goes to the list. */
-.al-browser > div:not(.al-list, .al-search, :first-child),
+.al-browser > div:not(.al-list, :first-child),
 .al-browser > .al-bar:not(:first-child) {
   background-color: var(--al-ground-low);
 }
@@ -6384,23 +6317,9 @@ html.al-number-dragging * {
 /*
   A browser pane of fewer than 24 rows is low (a laptop's window with the
   bottom bar at its height): the list is what is left of it, so what stands
-  around the list gives way. The kinds lie in one row that scrolls sideways
-  in place of three or four, and the foot says what is picked in one line.
+  around the list gives way. The foot says what is picked in one line, and
+  the groups of the head stand without their names (at the end of this file).
 */
-.al-browser--low .al-kinds {
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.al-browser--low .al-kinds::-webkit-scrollbar {
-  display: none;
-}
-
-.al-browser--low .al-kinds > .al-kind {
-  flex: 0 0 auto;
-}
-
 .al-browser--low .al-foot-note > span {
   -webkit-line-clamp: 1;
 }
@@ -6688,28 +6607,10 @@ html.al-number-dragging * {
 
 /* The selected strip keeps the accent on its head and its edge; its meter stays in its own colour. */
 
-/* Onto: each channel's cell wears its colour as a band at its head, as its strip does in the Mix. */
+/* Onto: each channel's option has its colour, which it wears as a band at its head (`al-head__onto`, at the end of this file). */
 [data-testid$='-target-instrument'] { --al-ch: var(--al-ch-keys); }
 [data-testid$='-target-input'] { --al-ch: var(--al-ch-mic); }
 [data-testid$='-target-master'] { --al-ch: var(--al-ch-master); }
-
-.workstation-shell [role='radiogroup'][aria-label='Onto'] > [role='radio'][data-testid].al-cell.al-cell {
-  background-image: linear-gradient(var(--al-ch), var(--al-ch));
-  background-position: top;
-  background-size: 100% 2px;
-  background-repeat: no-repeat;
-}
-
-/* Strokes is many sounds: the colours a stroke is painted in, side by side. */
-.workstation-shell [role='radiogroup'][aria-label='Onto'] > [role='radio'][data-testid$='-target-sound'].al-cell.al-cell {
-  background-image: linear-gradient(
-    to right,
-    var(--lm-brush-1) 0 25%,
-    var(--lm-brush-2) 0 50%,
-    var(--lm-brush-5) 0 75%,
-    var(--lm-brush-4) 0
-  );
-}
 
 /* The channel the bottom bar is in: the accent, as before, with the channel's colour at its head. */
 .al-here:has(option[value='instrument']:checked) { --al-ch: var(--al-ch-keys); }
@@ -9560,14 +9461,6 @@ html.al-number-dragging * {
   block-size: 20px;
 }
 
-/* Under Presets, Chains and Effects the search row heads the list by itself, over the rows that narrow it. */
-.al-browser > .al-search {
-  padding: 6px 4px;
-  border-block-end: 1px solid var(--al-line-quiet);
-  background-color: var(--al-ground-low);
-  box-shadow: none;
-}
-
 .al-head .lm-group {
   gap: 4px;
 }
@@ -9703,41 +9596,14 @@ html.al-number-dragging * {
 
 /*
   The list is what the head leaves of the pane, so in a pane that is not tall
-  the head gives way. Under 52 rows it folds (`al-browser--folds`): the groups
-  stand closer and Make a new sound gives up its sentence, which its buttons'
-  tooltips and the info view still say. Under 24 rows (`al-browser--low`) the
-  kinds lie in one row that scrolls sideways, as they did.
+  the head gives way. Under 52 rows it folds (`al-browser--folds`): Make a new
+  sound gives up its sentence, which its buttons' tooltips and the info view
+  still say; how close the groups stand then, and the kinds in one line that
+  scrolls sideways, are laid out with the head's other rows at the end of this
+  file. Under 24 rows (`al-browser--low`) the groups give up their names too.
 */
-.al-browser--folds .al-head {
-  gap: 5px;
-  padding-block: 4px;
-}
-
-.al-browser--folds .al-head .lm-group {
-  gap: 3px;
-}
-
-.al-browser--folds .al-head .lm-offer {
-  gap: 4px;
-  padding-block: 3px;
-}
-
 .al-browser--folds .al-head .lm-offer__line {
   display: none;
-}
-
-.al-browser--low .al-head__kinds {
-  display: flex;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.al-browser--low .al-head__kinds::-webkit-scrollbar {
-  display: none;
-}
-
-.al-browser--low .al-head__kinds > .lm-named-chip {
-  flex: 0 0 auto;
 }
 
 /* ---- The piece row, redrawn ---- */
