@@ -6474,7 +6474,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           // Put away it stays as it is, its list and its search kept, and is back at once.
           className={`relative sg-col-1 sg-span-1 sg-row-1 sg-rows-1 ${
             layout.browser === 'hidden' ? 'hidden' : layout.browser === 'drawer' ? `al-drawer ${sampleDrag ? 'al-drawer--away' : ''}` : ''
-          }${layout.browser === 'pane' && layout.browserRows < FOLDED_HEAD_ROWS ? ' al-browser--folds' : ''}${
+          }${layout.browser !== 'hidden' && layout.browserRows < FOLDED_HEAD_ROWS ? ' al-browser--folds' : ''}${
             layout.browser === 'pane' && layout.browserRows < LOW_BROWSER_ROWS ? ' al-browser--low' : ''
           }`}
           style={paneVars({

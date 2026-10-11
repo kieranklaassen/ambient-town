@@ -96,6 +96,33 @@ const rows = () => screen.queryAllByTestId('sample-row')
 const row = (name: string) => rows().find((item) => item.textContent!.includes(name))!
 
 describe('SampleBrowser Made tab', () => {
+  it('folds the ways to make a sound behind a press under Factory, and never under Made or over what went wrong', () => {
+    const { rerender, props } = show({ generate: GENERATE })
+    const offer = () => screen.getByTestId('generate')
+    // Where the head is folded the stylesheet shows the frame alone while it says shut: every way stays in the page.
+    expect(offer().dataset.folds).toBe('shut')
+    expect(within(offer()).getByTestId('generate-drone')).toBeTruthy()
+    const unfold = () => screen.getByTestId('generate-unfold')
+    expect(unfold().getAttribute('aria-expanded')).toBe('false')
+    expect(unfold().getAttribute('data-lm-info')).toContain('Shows the chord and the kinds')
+    fireEvent.click(unfold())
+    expect(offer().dataset.folds).toBe('open')
+    expect(unfold().getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(unfold())
+    expect(offer().dataset.folds).toBe('shut')
+
+    // Why the last sound was not made is inside the frame, so the frame is open while it is said.
+    rerender(<SampleBrowser {...props} generate={{ ...GENERATE, error: 'The sound could not be rendered.' }} />)
+    expect(offer().dataset.folds).toBe('open')
+    expect(screen.getByTestId('generate-error')).toBeTruthy()
+    rerender(<SampleBrowser {...props} generate={GENERATE} />)
+
+    // Under Made making is what the source is for: nothing folds, and there is no cell to fold it with.
+    fireEvent.click(tab('made'))
+    expect(offer().dataset.folds).toBeUndefined()
+    expect(screen.queryByTestId('generate-unfold')).toBeNull()
+  })
+
   it('reads from the top: the search, From with what the picked source holds, Show only, and Make a new sound in a frame of its own', () => {
     const pad: FactorySampleItem = { ...FACTORY[0], id: FACTORY[0].id + 1, name: 'Shipped pad', url: '/shipped-pad', kind: 'pad' }
     show({ factorySamples: [...FACTORY, pad], generate: GENERATE, onPreviewModeChange: () => {} })

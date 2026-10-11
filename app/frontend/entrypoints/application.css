@@ -9702,7 +9702,7 @@ html.al-number-dragging * {
 
 /*
   The list is what the head leaves of the pane, so in a pane that is not tall
-  the head gives way. Under 34 rows it folds (`al-browser--folds`): the groups
+  the head gives way. Under 52 rows it folds (`al-browser--folds`): the groups
   stand closer and Make a new sound gives up its sentence, which its buttons'
   tooltips and the info view still say. Under 24 rows (`al-browser--low`) the
   kinds lie in one row that scrolls sideways, as they did.
@@ -10147,4 +10147,214 @@ html.al-number-dragging * {
   .al-input .lm-group__name {
     display: none;
   }
+}
+
+/* --- The browser's head, lower and one look (round three, a) --- */
+
+/*
+  The four lists of the browser have one head: the search with Play on click,
+  then rows that say what the list holds and where a pick goes (From, Pack,
+  Onto), then Show only with its chips and the kinds, all of the kit's parts.
+  The list is what the head leaves of the pane, so in every pane but a very
+  tall one the head is folded (`al-browser--folds`): the kinds are one line
+  that scrolls sideways with a picker of every kind at its end, and under
+  Factory the ways to make a new sound wait behind a press on their frame.
+*/
+
+/* A row of the head has its name before it, as wide as the longest of them (Onto), so the controls of two rows start on one line. */
+.al-head .lm-block-row__name {
+  min-inline-size: 30px;
+}
+
+.al-head .lm-block-row > .lm-choice {
+  min-inline-size: 0;
+}
+
+/* How many a chip holds stands a little off its name. */
+.al-head__count {
+  margin-inline-start: 4px;
+}
+
+/* Onto: each channel's option wears its colour as a band at its head, as its strip does in the Mix. */
+.al-head__onto > .lm-choice__option[data-testid] {
+  background-image: linear-gradient(var(--al-ch), var(--al-ch));
+  background-position: top;
+  background-size: 100% 2px;
+  background-repeat: no-repeat;
+}
+
+/* Strokes is many sounds: the colours a stroke is painted in, side by side. */
+.al-head__onto > .lm-choice__option[data-testid$='-target-sound'] {
+  background-image: linear-gradient(to right, var(--lm-brush-1) 0 25%, var(--lm-brush-2) 0 50%, var(--lm-brush-5) 0 75%, var(--lm-brush-4) 0);
+}
+
+/* The sound a chain or an effect goes onto, under Onto: a dot in its colour on the field, then its name. */
+.al-head .al-head__sound {
+  padding-inline-start: 36px;
+}
+
+.al-head__sound > i {
+  display: inline-block;
+  box-sizing: border-box;
+  inline-size: 8px;
+  block-size: 8px;
+  margin-inline-end: 5px;
+  border: 1px solid var(--lm-hairline);
+  border-radius: 50%;
+}
+
+/* The kinds, with the picker of every kind at the end of their line: in a tall pane every chip is in sight and there is no picker. */
+.al-head__kindline {
+  display: flex;
+  gap: 3px;
+  min-inline-size: 0;
+}
+
+.al-head__kindline > .al-head__kinds {
+  flex: 1 1 0;
+}
+
+.al-head .al-head__kinds-all {
+  display: none;
+}
+
+/* The chord and the kinds of Make a new sound are one part of its head's row; the cell that folds them away shows only where the head is folded. */
+.al-head__on {
+  display: contents;
+}
+
+.al-head__unfold {
+  display: none;
+}
+
+/* Folded: the groups stand closer still, a name close over what it names. */
+.al-browser--folds .al-head {
+  gap: 4px;
+  padding-block: 3px 2px;
+}
+
+.al-browser--folds .al-head .lm-group {
+  gap: 2px;
+}
+
+.al-browser--folds .al-head :is(.lm-group__head, .lm-group > .lm-group__name) {
+  margin-block-end: -1px;
+}
+
+/* The kinds in one line: as wide as their words, on past the edge, where the last in sight fade out under the picker. */
+.al-browser--folds .al-head__kinds {
+  display: flex;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.al-browser--folds .al-head__kinds::-webkit-scrollbar {
+  display: none;
+}
+
+.al-browser--folds .al-head__kinds > .lm-named-chip {
+  flex: 0 0 auto;
+}
+
+.al-browser--folds .al-head__kindline[data-spills] > .al-head__kinds {
+  padding-inline-end: 14px;
+  mask-image: linear-gradient(to right, black calc(100% - 14px), transparent);
+}
+
+/* The picker is its arrow alone, a cell wide: what it lists is every kind, and the chip that is lit says which is picked. */
+.al-browser--folds .al-head__kindline[data-spills] > .al-head__kinds-all {
+  display: block;
+  flex: none;
+  inline-size: 20px;
+  padding: 0 19px 0 0;
+  background-position:
+    right 9px center,
+    right 5px center;
+}
+
+/* Make a new sound, folded: a low frame, and under Factory one row until it is pressed. */
+.al-browser--folds .al-head .lm-offer {
+  gap: 3px;
+  padding: 2px 4px;
+}
+
+.al-browser--folds .al-head .lm-offer[data-folds] .al-head__unfold {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  inline-size: 14px;
+  block-size: 16px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--lm-radius);
+  background: none;
+  color: var(--lm-muted);
+  cursor: pointer;
+}
+
+.al-head__unfold:focus-visible {
+  outline: 1px solid var(--lm-focus);
+  outline-offset: -1px;
+}
+
+.al-head__unfold[aria-expanded='true'] > svg {
+  transform: rotate(90deg);
+}
+
+/* The word before the chord gives its room to that cell. */
+.al-browser--folds .al-head .lm-offer[data-folds] .al-head__on > span {
+  display: none;
+}
+
+.al-browser--folds .al-head .lm-offer[data-folds='shut'] {
+  position: relative;
+}
+
+.al-browser--folds .al-head .lm-offer[data-folds='shut'] > :not(.lm-offer__head),
+.al-browser--folds .al-head .lm-offer[data-folds='shut'] .al-head__on {
+  display: none;
+}
+
+/* Shut, the whole frame is the press that opens it. */
+.al-browser--folds .al-head .lm-offer[data-folds='shut'] .al-head__unfold::after {
+  position: absolute;
+  inset: 0;
+  content: '';
+}
+
+.al-browser--folds .al-head .lm-offer[data-folds='shut']:hover {
+  border-color: var(--lm-text);
+}
+
+.al-browser--folds .al-head .lm-offer[data-folds='shut']:hover .al-head__unfold {
+  color: var(--lm-text);
+}
+
+/*
+  The three families that have a group of their own in the Samples list
+  (Bass, Drums, Glitch) have a colour each, as a kind has. The six brush hues
+  are the six kinds', so these three are found between the theme's two other
+  inks, its alarm and its accent, turned in hue until they stand as far from
+  the six and from each other as the six stand apart, on every theme.
+*/
+.workstation-shell {
+  --al-kind-bass: color-mix(in oklch longer hue, var(--lm-danger), var(--lm-accent));
+  --al-kind-drums: color-mix(in oklch, var(--lm-danger) 75%, var(--lm-accent));
+  --al-kind-glitch: color-mix(in oklch longer hue, var(--lm-danger) 75%, var(--al-kind-beat));
+}
+
+[data-testid^='sample-kind-'][data-testid$='-bass'] { --al-kind: var(--al-kind-bass); }
+[data-testid^='sample-kind-'][data-testid$='-drums'] { --al-kind: var(--al-kind-drums); }
+[data-testid^='sample-kind-'][data-testid$='-glitch'] { --al-kind: var(--al-kind-glitch); }
+
+/* The glyph of a sound of one of them wears that colour wherever a kind's colour shows: on its row, its card and its strip. */
+.workstation-shell .al-family--bass { color: var(--al-kind-bass); }
+.workstation-shell .al-family--drums { color: var(--al-kind-drums); }
+.workstation-shell .al-family--glitch { color: var(--al-kind-glitch); }
+
+/* A low pane (under 24 rows): the groups of the head stand without their names, which each control's title and the info view still say. */
+.al-browser--low .al-head :is(.lm-group__head, .lm-group > .lm-group__name) {
+  display: none;
 }

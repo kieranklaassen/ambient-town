@@ -5,6 +5,7 @@ import { DeviceFrame, SOUND_KIND_LABELS, SoundIcon, Waveform, infoProps, infoTex
 import { Card, Chevron, Hint, Room, Says, State, Step } from '@/kit'
 
 import type { LiveEngine } from '@/audio/live-engine'
+import { familyHueClass } from './family-hue'
 import { LIST_FRAME } from './instrument-rack'
 import { effectsText, listed, soundsText, strokesText, type MixChannel } from './mixer'
 import { Level, useStripLevel } from './signal-flow'
@@ -84,7 +85,7 @@ function SoundCard({ live, channel, onOpen }: { live: LiveEngine; channel: MixCh
     >
       <span className="al-soundpick__head">
         <span className="al-soundpick__kind" style={{ borderColor: hue }}>
-          {channel.kind ? <SoundIcon kind={channel.kind} size={14} /> : <i style={{ background: hue }} />}
+          {channel.kind ? <SoundIcon kind={channel.kind} size={14} className={familyHueClass(channel.sampleId)} /> : <i style={{ background: hue }} />}
         </span>
         <span className="al-soundpick__words">
           <span className="al-soundpick__name" data-testid={`sound-card-${channel.sampleId}-name`}>

@@ -52,6 +52,7 @@ import { useChannelCarry } from './channel-carry'
 import type { KeptChain } from './channel-merge'
 import { CarriedPanel, MergeAskPanel, type CarriedSound, type MergeAskSide } from './channel-panels'
 import type { DeviceChannel } from './device-strip'
+import { familyHueClass } from './family-hue'
 import { ChevronDown } from './picker'
 import { READING_FLOOR_DB, SILENT_READING, readingText, useHeldReading } from './signal-flow'
 import StripToolCells, { ToolReductionMeter, ToolReductionReadout } from './strip-tool-cells'
@@ -797,7 +798,7 @@ function SoundStrip({
       }
       hue={`var(--lm-brush-${channel.colour})`}
       note={merged.length > 0 ? soundsText(names.length) : strokesText(channel.strokes)}
-      noteIcon={channel.kind && <SoundIcon kind={channel.kind} className="shrink-0 text-al-muted" />}
+      noteIcon={channel.kind && <SoundIcon kind={channel.kind} className={`shrink-0 text-al-muted ${familyHueClass(channel.sampleId)}`} />}
       selected={selected}
       onSelect={onSelect}
       quiet={s.mute || s.implicitlyMuted}
