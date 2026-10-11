@@ -1724,6 +1724,21 @@ describe('a playable piece, played live', () => {
     expect(wanted).toEqual([])
   })
 
+  it('plays on from a pause at a Skip where it is the only piece, and is not opened a second time', async () => {
+    const { radio, decks } = tuned([town], wings({ town: 'ready' }))
+    await settle()
+    decks[0].stands(40, Infinity)
+
+    radio.pause()
+    radio.skip()
+    expect(radio.onAir()).toMatchObject({ now: town, next: town, status: 'loading' })
+    expect([decks[0].opened, decks[0].paused, decks[0].currentTime]).toEqual([town, false, 40])
+    expect(decks[0].letGone).toBe(0)
+
+    decks[0].says('playing')
+    expect(radio.onAir().status).toBe('playing')
+  })
+
   it('is begun again where it is when it ends by itself with more of its turn to come', async () => {
     const { radio, decks } = tuned([town, second], { ...wings({ town: 'ready' }), turn: 200 })
     await settle()

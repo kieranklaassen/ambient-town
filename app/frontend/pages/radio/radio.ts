@@ -740,13 +740,16 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
       set({ next: peek() })
       return play()
     }
+    // A piece played live that is all there is to play plays on, whatever is pressed: from where it was paused too.
+    if (can < 0 && waiting < 0 && own >= 0 && state.now && playedLive(state.now)) {
+      set({ next: peek() })
+      return play()
+    }
     if (state.status === 'paused') {
       if (leaving !== null) rest(leaving)
       set({ status: 'loading' })
       return follow(0, true, spot({ apart: true }))
     }
-    // A piece played live that is all there is to play plays on, whatever is pressed.
-    if (can < 0 && waiting < 0 && own >= 0 && state.now && playedLive(state.now)) return set({ next: peek() })
     follow(alone ? 0 : SKIP_SECONDS, alone, spot({ apart: true }))
   }
 
