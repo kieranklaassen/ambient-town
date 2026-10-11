@@ -180,6 +180,30 @@ describe('the page with several strokes selected', () => {
     expect(muted()).toEqual(['a', 'c'])
   }, 60_000)
 
+  it('goes by the stroke picked before when the one picked last leaves the field under an undo', async () => {
+    await open()
+    // A copy of `a` is laid, and then `a` is picked with it: the copy first, `a` last.
+    await shiftClick('a')
+    await key({ key: 'd', code: 'KeyD', metaKey: true })
+    await until(() => expect(onField()).toHaveLength(4))
+    const copy = onField().find((id) => !['a', 'b', 'c'].includes(id!))!
+    expect(lit()).toEqual([copy])
+    await shiftClick('a')
+    // The copy is taken out and put back, so it is the one picked last.
+    await shiftClick(copy)
+    await shiftClick(copy)
+    expect([...lit()].sort()).toEqual(['a', copy].sort())
+
+    // Undo takes the copy off the field. `a` is still selected, and is now the one stroke the page is about:
+    await key({ key: 'z', code: 'KeyZ', metaKey: true })
+    await until(() => expect(onField()).toHaveLength(3))
+    expect(lit()).toEqual(['a'])
+    // Copy and Paste are about it, as they are about a stroke selected by itself.
+    await key({ key: 'c', code: 'KeyC', metaKey: true })
+    await key({ key: 'v', code: 'KeyV', metaKey: true })
+    await until(() => expect(onField()).toHaveLength(4))
+  }, 60_000)
+
   it('selects every stroke on Mod+A, and lets one go again with Shift', async () => {
     await open()
     await key({ key: 'a', code: 'KeyA', metaKey: true })

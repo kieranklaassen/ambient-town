@@ -4,7 +4,7 @@ import { validateScore, type Score, type ScoreAudioTrack, type ScoreDevice } fro
 
 import { Arrangement } from './arrangement'
 import { strokePlace } from './paint-depth'
-import { regionToClip } from './regions-to-clips'
+import { automationDb, regionToClip } from './regions-to-clips'
 import {
   MERGE_CUT_FADE_SEC,
   MERGE_LIES_OVER,
@@ -195,6 +195,34 @@ describe('strokes of one sound on one line', () => {
   })
 })
 
+describe('a level line on a stroke of the sound that is not merged', () => {
+  it('is in the render where it lies over the parts: a sound has one lane for all its strokes', () => {
+    // `x` is not selected. Its line holds the rain at half from second 0 to second 4, and `a` starts under it.
+    const drawn = piece([
+      stroke(RAIN, 'x', 0, { row: 12, automation: [[0, 0.5], [1, 0.5]] }),
+      stroke(RAIN, 'a', 2),
+      stroke(RAIN, 'b', 8),
+    ])
+    const { automation } = made(drawn, { ids: ['a', 'b'] }).sounds[0]
+    // The render starts at second 2, part of the way along the line: it opens on the line's level there,
+    expect(automation[0]).toEqual({ timeSec: 0, value: automationDb(0.5), curve: 'linear' })
+    // holds it for the two seconds `x` has left, and is back at unity once `x` is over.
+    expect(automation.at(-2)).toMatchObject({ timeSec: 2, value: automationDb(0.5) })
+    expect(automation.at(-1)).toMatchObject({ value: 0, curve: 'step' })
+    expect(automation.at(-1)!.timeSec).toBeCloseTo(2.02, 9)
+  })
+
+  it('is no part of it once it is over before the merge starts, or lies on another sound', () => {
+    const over = piece([
+      stroke(RAIN, 'x', 0, { row: 12, durationSec: 1, automation: [[0, 0.5], [1, 0.5]] }),
+      stroke(WIND, 'w', 2, { row: 14, automation: [[0, 0.2], [1, 0.2]] }),
+      stroke(RAIN, 'a', 2),
+      stroke(RAIN, 'b', 8),
+    ])
+    expect(made(over, { ids: ['a', 'b'] }).sounds[0].automation).toEqual([])
+  })
+})
+
 describe('strokes on two lines', () => {
   const arrangement = () => piece([stroke(RAIN, 'a', 2), stroke(RAIN, 'b', 8, { row: 14 })])
 
@@ -238,6 +266,20 @@ describe('a flat field', () => {
       ['a', 6, 0],
       ['b', 0, 0],
     ])
+  })
+
+  it('is no lower than a stroke of the usual size has room for: parts on the last row are merged onto the last two', () => {
+    const last = ROOM_ROWS - 1
+    const field = piece([stroke(RAIN, 'a', 2, { row: last, rows: 1 }), stroke(PIANO, 'b', 8, { row: last, rows: 1 })])
+    // A pan on one channel: the channels are printed and the sizes are in the audio, so the stroke is two rows tall.
+    set(field, 'brush-8', 'pan', -0.4)
+    const merge = made(field, { depth: 0 })
+    expect(merge.lines).toEqual([{ row: ROOM_ROWS - 2, rows: 2, gainDb: 0 }])
+    const written = mergedField(merge, take(40), field.strokes, LOOP_LENGTH_SEC)
+    expect(written.stroke.row + written.stroke.rows).toBeLessThanOrEqual(ROOM_ROWS)
+    // The field holds it where it was put: nothing moves it as it is written.
+    field.commit(written.strokes, 'Merge strokes')
+    expect(field.strokes.find((each) => each.id === written.stroke.id)).toMatchObject({ row: written.stroke.row, rows: written.stroke.rows })
   })
 
   it('stays on the line of its parts where they share one', () => {
@@ -308,6 +350,38 @@ describe('strokes that are not merged', () => {
     expect(written.strokes.find((each) => each.id === 'w')).toMatchObject({ fadeInSec: 2, fadeOutSec: 0 })
     expect(effectiveFades(written.strokes).get(written.stroke.id)).toEqual({ fadeInSec: 0, fadeOutSec: 0 })
     expect(written).toMatchObject({ back: 0, over: false })
+  })
+
+  it('keep a cross-fade with another stroke that stays as the field\'s to give: only the end a part faded is written', () => {
+    // On one row: the first rain, the wind `s` over its end, and the wind `t` over the end of `s`. The second rain is elsewhere.
+    const field = piece([
+      stroke(RAIN, 'a', 0),
+      stroke(WIND, 's', 3, { durationSec: 6 }),
+      stroke(WIND, 't', 8),
+      stroke(RAIN, 'b', 20, { row: 12 }),
+    ])
+    // `s` comes in over one second of `a`, and goes out over one second of `t`.
+    expect(effectiveFades(field.strokes).get('s')).toEqual({ fadeInSec: 1, fadeOutSec: 1 })
+    const merge = made(field, { ids: ['a', 'b'] })
+    // Its fade in was from a part, and is held. Its fade out is from `t`, which stays, and is not written.
+    expect(merge.held).toEqual(new Map([['s', { fadeInSec: 1, fadeOutSec: 0 }]]))
+    const written = mergedField(merge, take(30), field.strokes, LOOP_LENGTH_SEC)
+    const kept = written.strokes.find((each) => each.id === 's')!
+    expect(kept).toMatchObject({ fadeInSec: 1, fadeOutSec: 0 })
+    // It sounds as it did,
+    expect(effectiveFades(written.strokes).get('s')).toEqual({ fadeInSec: 1, fadeOutSec: 1 })
+    // and with `t` taken away later it ends as it is, with no fade left behind.
+    expect(effectiveFades(written.strokes.filter((each) => each.id !== 't')).get('s')).toEqual({ fadeInSec: 1, fadeOutSec: 0 })
+    // `t` had no fade from a part.
+    expect(written.strokes.find((each) => each.id === 't')).toBe(field.strokes.find((each) => each.id === 't'))
+  })
+
+  it('keep a fade of their own that is longer than the one a part gave them', () => {
+    const field = piece([stroke(RAIN, 'a', 0), stroke(WIND, 's', 3, { durationSec: 6, fadeOutSec: 2.5 }), stroke(RAIN, 'b', 20, { row: 12 })])
+    const merge = made(field, { ids: ['a', 'b'] })
+    expect(merge.held).toEqual(new Map([['s', { fadeInSec: 1, fadeOutSec: 2.5 }]]))
+    const written = mergedField(merge, take(30), field.strokes, LOOP_LENGTH_SEC)
+    expect(written.strokes.find((each) => each.id === 's')).toMatchObject({ fadeInSec: 1, fadeOutSec: 2.5 })
   })
 
   it('send the merged stroke to the front when one of them crosses the end of the line', () => {

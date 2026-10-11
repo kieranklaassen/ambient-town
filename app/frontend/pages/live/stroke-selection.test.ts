@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   NO_SELECTION,
   isSelected,
+  leadId,
   pickLast,
   selectAll,
   selectOnly,
@@ -49,6 +50,18 @@ describe('the strokes that are selected', () => {
     // One that was not selected joins it.
     expect(pickLast(three, 'd')).toEqual({ id: 'd', also: ['a', 'b', 'c'] })
     expect(pickLast(NO_SELECTION, 'a')).toEqual({ id: 'a', also: [] })
+  })
+
+  it('goes by the stroke picked before, for the one stroke things are about, when the one picked last has left the field', () => {
+    const three = selectAll(['a', 'b', 'c'])
+    const lead = (field: { id: string }[]) => leadId(three, selectedStrokes(three, field))
+    expect(lead([{ id: 'a' }, { id: 'b' }, { id: 'c' }])).toBe('c')
+    // `c` is gone: `b` was picked before it. In the order picked, not the field's order.
+    expect(lead([{ id: 'b' }, { id: 'a' }])).toBe('b')
+    expect(lead([{ id: 'a' }])).toBe('a')
+    // None of them is on the field: the id picked last, which names nothing there.
+    expect(lead([{ id: 'z' }])).toBe('c')
+    expect(leadId(NO_SELECTION, [])).toBeNull()
   })
 
   it('selects a list of strokes, each once, the last of them picked last', () => {

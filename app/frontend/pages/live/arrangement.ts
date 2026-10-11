@@ -1646,6 +1646,19 @@ export class Arrangement {
     this.document.endGesture()
   }
 
+  /**
+   * A commit as one undo step of its own, whatever was being done: what was in
+   * hand goes on after it (`ownStep`). For an edit that lands when it is ready
+   * and not when the pointer is up, as a merge of strokes does once its render
+   * is back: made under a drag of another stroke it would otherwise be one step
+   * with the drag, and one undo would take back both.
+   */
+  commitApart(next: readonly SampleRegion[], label: string, also: readonly Operation[] = []): void {
+    const held = this.suspendGesture()
+    this.commit(next, label, also)
+    this.resumeGesture(held)
+  }
+
   /** Everything committed until `endGesture` undoes in one go: a drag, a painted stroke, an erase. */
   beginGesture(): void {
     this.document.endGesture()

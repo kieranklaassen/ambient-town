@@ -63,6 +63,19 @@ export function pickLast(selection: StrokeSelection, id: string): StrokeSelectio
 }
 
 /**
+ * The stroke the toolbar and the handles are about, given the strokes of the
+ * selection that are on the field (`selectedStrokes`): the last of them. So
+ * when the stroke picked last leaves the field (an undo, an erase, an aged
+ * pass) and others of the selection are still there, the one picked before
+ * it is the one, and what is about one stroke and what is about them all go
+ * by the same strokes. With none of them on the field it is the id picked
+ * last, which names a stroke that is not there yet or no longer.
+ */
+export function leadId(selection: StrokeSelection, onField: readonly { id: string }[]): string | null {
+  return onField.length > 0 ? onField[onField.length - 1].id : selection.id
+}
+
+/**
  * The strokes of the selection that are on the field, in the order they were
  * picked. `strokes` is the field's.
  */

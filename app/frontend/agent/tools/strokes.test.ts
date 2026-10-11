@@ -1702,7 +1702,7 @@ describe('merge_strokes', () => {
     const outcome = await call(host, 'merge_strokes', { strokeIds: [a.strokeId, b.strokeId] })
     expect(outcome).toMatchObject({ merged: 2, place: 'kept', channel: 'joined', total: 2 })
     expect(outcome.stroke).toMatchObject({ startSec: 2, durationSec: 10, row: 6, rows: 2 })
-    expect(storedIds(host)).toEqual([c.strokeId, outcome.stroke.strokeId])
+    expect(storedIds(host)).toEqual([c.strokeId, outcome.stroke.strokeId].sort())
     expect(host.page.selectedId).toBe(outcome.stroke.strokeId)
     expect(host.log).toContain(`merge ${a.strokeId} ${b.strokeId}`)
     // The take is a sound of its own, listed with the takes.

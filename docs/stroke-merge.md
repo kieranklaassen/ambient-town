@@ -25,8 +25,9 @@ any height.
 
 Every stroke selected is drawn selected. One of them is the stroke picked
 last (`stroke-selection.ts`): the handles are on it, and Copy, Cut, Duplicate,
-Again, the arrow keys and a drag are still about that one stroke. What is
-about all of them:
+Again, the arrow keys and a drag are still about that one stroke. If it
+leaves the field (an undo, the eraser) while others are still selected, the
+one picked before it takes its place. What is about all of them:
 
 | | With several selected |
 |---|---|
@@ -55,9 +56,15 @@ not merged: it stays where it is.
 A merge is rendered where the engine is: a station's remote has none, and
 says where a merge is made.
 
-While the render is out the piece can still be played and edited. If one of
-the strokes being merged changes meanwhile (an undo, another hand, a pass of
-Age), nothing is written and the merge says so; no take is made of it.
+While the render is out the status line says a merge is under way, and the
+piece can still be played and edited. When the render is back the merge is
+worked out again from the piece as it then stands, and written only if it
+comes to what was rendered. If it does not (one of the strokes changed or
+went under an undo, another hand or a pass of Age; a level line was drawn
+on their sound; their channel was merged or split; Depth was turned),
+nothing is written and the merge says so; no take is made of it. A merge
+that lands while something is in hand, such as a drag of another stroke, is
+still an undo step of its own.
 
 ### What stays live and what is in the audio
 
@@ -92,7 +99,8 @@ merge keeps every one of them:
   merged (a muted one too), are in the audio.
 - A stroke that stays, and had a fade from a part, keeps it: the fade is
   written into the stroke as its own, so it does not come in or leave harder
-  for the part having gone.
+  for the part having gone. Only the end a part faded is written; a
+  cross-fade with another stroke that stays is still the field's to give.
 - The merged stroke must get no new fade, so it sits only where it
   cross-fades with nothing: on its parts' line when that is clear; otherwise
   the place is printed and it goes in front, two rows tall or one; in a flat
@@ -115,9 +123,11 @@ pass:
 
 - It no longer follows the tempo or the key. Parts that kept time or were
   transposed are in it as they sounded when it was made.
-- A part left to chance is in it or out of it as on the first pass; parts
-  that took chords in turn are on the first pass's chords.
-- A level line drawn on a part is in the audio.
+- A part left to chance is always in it, and a part that took chords in
+  turn is on the chord it starts on.
+- A level line drawn on a part is in the audio. A sound has one level lane
+  for all its strokes, so a line drawn on another stroke of the same sound
+  is in it too, where that stroke lies over a part.
 - An effect that moves by itself (a chorus, an LFO) and is printed is caught
   at whatever phase the render had, not the one that was playing.
 - A tail that runs past the end of the loop is cut there, with a fade of at

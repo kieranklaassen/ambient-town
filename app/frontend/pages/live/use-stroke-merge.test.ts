@@ -249,6 +249,75 @@ describe('useStrokeMerge', () => {
     expect(ids(arrangement)).toEqual(['c', came.stroke.id])
   })
 
+  it('writes nothing where the depth of the field was turned meanwhile: the parts no longer sound as they were rendered', async () => {
+    // Two lines of a flat field: the place stays live, and each part was rendered with no place.
+    const flat = setup([stroke(RAIN, 'a', 0, { row: 2 }), stroke(RAIN, 'b', 4, { row: 10 })])
+    flat.arrangement.setDepth(0)
+    const outcome = flat.ask(['a', 'b'])
+    expect(flat.held.asked).toHaveLength(1)
+    act(() => flat.arrangement.setDepth(1))
+    expect(await flat.done(outcome)).toEqual({ merged: false, reason: MERGE_MOVED })
+    expect(ids(flat.arrangement)).toEqual(['a', 'b'])
+    expect(flat.onTake).not.toHaveBeenCalled()
+  })
+
+  it('writes nothing where the channel the take was to join was merged into another meanwhile', async () => {
+    const { arrangement, onTake, ask, done } = setup([...TWO, stroke(WIND, 'c', 20, { row: 12 })])
+    const outcome = ask(['a', 'b'])
+    act(() => void arrangement.mergeChannel(RAIN, WIND))
+    expect(await done(outcome)).toEqual({ merged: false, reason: MERGE_MOVED })
+    expect(ids(arrangement)).toEqual(['a', 'b', 'c'])
+    expect(onTake).not.toHaveBeenCalled()
+  })
+
+  it('writes nothing where a level line was drawn meanwhile on a stroke of the sound that lies over the parts', async () => {
+    const { arrangement, ask, done } = setup([...TWO, stroke(RAIN, 'x', 1, { row: 12 })])
+    const outcome = ask(['a', 'b'])
+    act(() =>
+      arrangement.commit(
+        arrangement.strokes.map((each) => (each.id === 'x' ? { ...each, automation: [[0, 0.5], [1, 0.5]] as SampleRegion['automation'] } : each)),
+        'Draw level',
+      ),
+    )
+    expect(await done(outcome)).toEqual({ merged: false, reason: MERGE_MOVED })
+    expect(ids(arrangement)).toEqual(['a', 'b', 'x'])
+  })
+
+  it('is an undo step of its own when it lands under a drag of another stroke: the drag goes on after it', async () => {
+    const { arrangement, ask, done } = setup([...TWO, stroke(WIND, 'c', 20, { row: 12 })])
+    const move = (startSec: number) =>
+      arrangement.commit(
+        arrangement.strokes.map((each) => (each.id === 'c' ? { ...each, startSec } : each)),
+        'Edit stroke',
+      )
+    const where = () => arrangement.strokes.find((each) => each.id === 'c')?.startSec
+    const outcome = ask(['a', 'b'])
+    // The pointer comes down on `c` while the two are rendered, and has moved it once when the render is back.
+    act(() => {
+      arrangement.beginGesture()
+      move(22)
+    })
+    const came = await done(outcome)
+    if (!came.merged) throw new Error(came.reason)
+    // The drag goes on, and ends.
+    act(() => {
+      move(24)
+      arrangement.endGesture()
+    })
+    expect(where()).toBe(24)
+    expect(ids(arrangement)).toEqual(['c', came.stroke.id])
+
+    // Undo takes back the rest of the drag, then the merge by itself, then the first of the drag.
+    expect(arrangement.undo()).toBe(true)
+    expect(where()).toBe(22)
+    expect(ids(arrangement)).toEqual(['c', came.stroke.id])
+    expect(arrangement.undo()).toBe(true)
+    expect(where()).toBe(22)
+    expect([...ids(arrangement)].sort()).toEqual(['a', 'b', 'c'])
+    expect(arrangement.undo()).toBe(true)
+    expect(where()).toBe(20)
+  })
+
   it('writes nothing to another piece that took the field meanwhile', async () => {
     const { arrangement, onTake, ask, done } = setup(TWO)
     const outcome = ask(['a', 'b'])

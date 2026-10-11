@@ -370,6 +370,7 @@ import { MERGE_NEEDS_TWO } from './stroke-merge'
 import {
   NO_SELECTION,
   isSelected,
+  leadId,
   pickLast,
   selectAll,
   selectOnly,
@@ -941,7 +942,10 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // What is selected on the field: one stroke, or with Shift several (`stroke-selection.ts`). The one picked last
   // is the stroke the toolbar, the handles and the Strokes channel are about.
   const [selection, setSelection] = useState<StrokeSelection>(NO_SELECTION)
-  const selectedId = selection.id
+  // Every stroke of the selection that is on the field, in the order picked: what Merge, Delete, Mute and Reverse work on.
+  const chosen = useMemo(() => selectedStrokes(selection, regions), [selection, regions])
+  // The last of them: where the stroke picked last has left the field and others have not, the one picked before it.
+  const selectedId = leadId(selection, chosen)
   /** One stroke selected by itself, or none: a plain press, a paste, a stroke just laid. The others selected with it are let go. */
   const setSelectedId = useCallback((next: string | null | ((previous: string | null) => string | null)) => {
     setSelection((previous) => {
@@ -1144,8 +1148,6 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     () => regions.find((region) => region.id === selectedId) ?? null,
     [regions, selectedId],
   )
-  // Every stroke of the selection that is on the field, in the order picked: what Merge, Delete, Mute and Reverse work on.
-  const chosen = useMemo(() => selectedStrokes(selection, regions), [selection, regions])
   // The ones selected beside the stroke picked last: the field draws them selected too.
   const alsoSelected = useMemo(
     () => new Set(chosen.filter((stroke) => stroke.id !== selectedId).map((stroke) => stroke.id)),
@@ -3464,7 +3466,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
 
   /** Mute: the stroke picked last is muted or unmuted, and the others selected with it go the same way. */
   function muteSelected() {
-    const lead = selected ?? chosen[chosen.length - 1]
+    const lead = chosen[chosen.length - 1]
     if (!lead) return
     const muted = !lead.muted
     changeChosen((stroke) => ({ ...stroke, muted }), muted ? 'Mute strokes' : 'Unmute strokes')
@@ -3528,6 +3530,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       sayInPassing(MERGE_NEEDS_TWO, 'merge')
       return
     }
+    // The render is a wait: the line says it is under way, and then what came of it.
+    sayInPassing(`Merging ${chosen.length} strokes…`, 'merge')
     void mergeStrokes(chosen.map((stroke) => stroke.id)).then((outcome) =>
       sayInPassing(outcome.merged ? outcome.note : outcome.reason, 'merge'),
     )

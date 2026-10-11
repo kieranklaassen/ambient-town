@@ -40,11 +40,16 @@
 // place is printed and it goes in front), in front at the usual size or one
 // row tall, and in a flat field on any row that is open. A stroke that is not
 // merged and had a fade from a part keeps it, written into the stroke, so it
-// does not come in or leave harder for the part having gone. Only where no
+// does not come in or leave harder for the part having gone (only the end a
+// part faded: a cross-fade with a stroke that stays is still the field's). Only where no
 // such line is open is the merge not quite its parts, and it says so. With a
 // printed place and the front taken, the merged stroke sits on the first open
 // line behind it, its level made up, and sounds that little further off. With
 // nowhere open at all it lies over another stroke and cross-fades with it.
+//
+// A sound has one level lane for all its strokes, so the render plays each
+// sound under its whole lane: a line drawn on a stroke that is not merged is
+// in the audio where that stroke lies over a part.
 //
 // What a merged stroke no longer is: strokes that follow the tempo or the key,
 // that sit some passes out, or that take chords in turn. It is audio, as a
@@ -65,7 +70,6 @@ import {
 import {
   brushTrackName,
   brushTrimId,
-  channelGroupName,
   channelGroupOf,
   channelOf,
   soundStripOwner,
@@ -229,7 +233,13 @@ export function planMerge({ selected, strokes, score, depth, channelsOf }: Merge
   const held = new Map<string, ClipFades>()
   for (const stroke of staying) {
     const had = fades.get(stroke.id)
-    if (had && !sameFades(had, without.get(stroke.id))) held.set(stroke.id, { ...had })
+    const has = without.get(stroke.id)
+    if (!had || !has || sameFades(had, has)) continue
+    // Only the end that had its fade from a part: a cross-fade with a stroke that stays is still the field's to give.
+    held.set(stroke.id, {
+      fadeInSec: had.fadeInSec === has.fadeInSec ? stroke.fadeInSec : had.fadeInSec,
+      fadeOutSec: had.fadeOutSec === has.fadeOutSec ? stroke.fadeOutSec : had.fadeOutSec,
+    })
   }
   const others = staying.map((stroke) => withHeldFades(stroke, held))
 
@@ -253,8 +263,14 @@ export function planMerge({ selected, strokes, score, depth, channelsOf }: Merge
   const lines: MergeLine[] = sized
     ? [{ row: parts[0].row, rows: parts[0].rows, gainDb: 0 }]
     : flat
-      ? // Every row sounds the same: by its parts, at the size that adds nothing.
-        [{ row: Math.min(...parts.map((stroke) => stroke.row)), rows: DEFAULT_STROKE_ROWS, gainDb: 0 }]
+      ? // Every row sounds the same: by its parts, at the size that adds nothing, and no lower than that size has room.
+        [
+          {
+            row: Math.min(...parts.map((stroke) => stroke.row), rowLimit(DEFAULT_STROKE_ROWS)),
+            rows: DEFAULT_STROKE_ROWS,
+            gainDb: 0,
+          },
+        ]
       : // In front, where a place does nothing: at the size that adds nothing, or one row tall with what that takes off given back.
         [
           { row: 0, rows: DEFAULT_STROKE_ROWS, gainDb: 0 },
@@ -281,8 +297,12 @@ export function planMerge({ selected, strokes, score, depth, channelsOf }: Merge
     return {
       sampleId,
       clips: own.map(clipOf),
-      // The level lines drawn on the parts, on the render's clock.
-      automation: automationBreakpoints(own.map((stroke) => ({ ...stroke, startSec: stroke.startSec - startSec }))),
+      // The level lines, on the render's clock. A sound has one lane for all its strokes, so a line drawn on a
+      // stroke that is not merged is heard on the parts it lies over: the lane is every stroke's of the sound.
+      automation: automationBreakpoints(
+        strokes.filter((stroke) => stroke.sampleId === sampleId),
+        startSec,
+      ).map((point) => ({ ...point, timeSec: point.timeSec - startSec })),
     }
   })
 
@@ -405,7 +425,7 @@ export function mergedField(
 export function joinOps(score: Score, plan: MergePlan, takeId: number): Operation[] {
   if (plan.join === null) return []
   const bus = channelGroupOf(score, plan.join)
-  if (bus) return [{ type: 'strip.route', id: brushTrackName(takeId), destination: groupDestination(channelGroupName(plan.join)) }]
+  if (bus) return [{ type: 'strip.route', id: brushTrackName(takeId), destination: groupDestination(bus.id) }]
   return mergeOps(score, takeId, plan.join, 'into')
 }
 
