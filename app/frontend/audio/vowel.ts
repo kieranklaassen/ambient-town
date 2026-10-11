@@ -150,6 +150,12 @@ export function createFormantReader(windowFrames: number, sampleRate: number): F
   const samples = new Float64Array(frames)
   const levels = new Float64Array(Math.ceil((0.47 * rate) / 40) + 2)
   const envelope = new Float64Array(FORMANT_ENVELOPE_POINTS + 1)
+  const turns = new Float64Array((order + 1) * (FORMANT_ENVELOPE_POINTS + 1))
+  for (let lag = 0; lag <= order; lag += 1) {
+    for (let point = 0; point <= FORMANT_ENVELOPE_POINTS; point += 1) {
+      turns[lag * (FORMANT_ENVELOPE_POINTS + 1) + point] = Math.cos((Math.PI * point * lag) / FORMANT_ENVELOPE_POINTS)
+    }
+  }
   const lags = new Float64Array(order + 1)
   const predictor = new Float64Array(order + 1)
   const previous = new Float64Array(order + 1)
@@ -181,14 +187,16 @@ export function createFormantReader(windowFrames: number, sampleRate: number): F
         // How loud each harmonic of the voice is, and between them a straight line (in dB): the shape of the
         // mouth with the pitch taken out of it, so that a harmonic is not taken for a formant.
         for (let harmonic = 1; harmonic <= harmonics; harmonic += 1) {
-          const turn = (2 * Math.PI * harmonic * pitchHz!) / rate
-          let real = 0
-          let imaginary = 0
+          // Goertzel: the window against one frequency, with no sine worked out for each sample.
+          const twice = 2 * Math.cos((2 * Math.PI * harmonic * pitchHz!) / rate)
+          let one = 0
+          let two = 0
           for (let index = 0; index < frames; index += 1) {
-            real += samples[index]! * Math.cos(turn * index)
-            imaginary -= samples[index]! * Math.sin(turn * index)
+            const next = samples[index]! + twice * one - two
+            two = one
+            one = next
           }
-          levels[harmonic] = Math.log(real * real + imaginary * imaginary + 1e-30)
+          levels[harmonic] = Math.log(Math.max(0, one * one + two * two - twice * one * two) + 1e-30)
         }
         for (let point = 0; point <= FORMANT_ENVELOPE_POINTS; point += 1) {
           const at = Math.max(1, Math.min(harmonics, ((point / FORMANT_ENVELOPE_POINTS) * rate) / 2 / pitchHz!))
@@ -200,7 +208,7 @@ export function createFormantReader(windowFrames: number, sampleRate: number): F
           let sum = 0
           for (let point = 0; point <= FORMANT_ENVELOPE_POINTS; point += 1) {
             const edge = point === 0 || point === FORMANT_ENVELOPE_POINTS ? 0.5 : 1
-            sum += edge * envelope[point]! * Math.cos((Math.PI * point * lag) / FORMANT_ENVELOPE_POINTS)
+            sum += edge * envelope[point]! * turns[lag * (FORMANT_ENVELOPE_POINTS + 1) + point]!
           }
           lags[lag] = sum
         }
