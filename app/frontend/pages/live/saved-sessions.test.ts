@@ -20,7 +20,7 @@ import { takeSampleId, takeUrl } from '@/audio/takes'
 import { memoryTakeShelf, tone } from '@/test/take-shelf'
 
 import { Arrangement, soundsOf } from './arrangement'
-import { MadeLibrary } from './made-library'
+import { MADE_LIBRARY_KEY, MADE_LIBRARY_VERSION, MadeLibrary } from './made-library'
 import {
   SESSION_NAME_LENGTH,
   ServerError,
@@ -976,6 +976,36 @@ describe('opening a session saved in another browser', () => {
     const again = adoptMadeSounds(scoreOf(arrangementOf(refused)), [sound(refused, { name: 'Bell' })], made)
     expect(made.sound(refused)?.name).toBe('Bell')
     expect(new Arrangement(parseScore(again)).strokes.map((entry) => entry.sampleId)).toEqual([refused])
+  })
+
+  it('knows a sound saved before a device changed what its numbers mean as the one this browser carried over', () => {
+    // A sound through a compressor, as a session saved before kept its recipe: nothing said of versions.
+    const squeezed = (sampleId: number): MadeSound => {
+      const made = sound(sampleId, { name: 'Squeezed' })
+      return { ...made, patch: { ...made.patch, effects: [{ deviceId: 'compressor', params: { threshold: -30, makeupDb: 6 } }] } }
+    }
+    const carried = {
+      ...squeezed(MADE).patch,
+      effects: [{ deviceId: 'compressor', params: { threshold: -30, makeupDb: 12.55 } }],
+      deviceVersions: { compressor: 2, filter: 2 },
+    }
+    const score = scoreOf(arrangementOf(MADE))
+
+    // This browser kept the same sound before too: read back it is carried over, and the session's is that one.
+    const { storage } = memoryStorage({
+      [MADE_LIBRARY_KEY]: JSON.stringify({ version: MADE_LIBRARY_VERSION, nextSampleId: MADE + 1, sounds: [squeezed(MADE)] }),
+    })
+    const here = new MadeLibrary(storage)
+    expect(here.sound(MADE)?.patch).toEqual(carried)
+    expect(adoptMadeSounds(score, [squeezed(MADE)], here)).toBe(score)
+    expect(here.snapshot.sounds).toHaveLength(1)
+
+    // A browser without it keeps it carried over, saying so: the next session that brings it finds it.
+    const elsewhere = new MadeLibrary()
+    expect(adoptMadeSounds(score, [squeezed(MADE)], elsewhere)).toBe(score)
+    expect(elsewhere.sound(MADE)?.patch).toEqual(carried)
+    expect(adoptMadeSounds(score, [squeezed(MADE)], elsewhere)).toBe(score)
+    expect(elsewhere.snapshot.sounds).toHaveLength(1)
   })
 
   it('knows a generated sound that has followed another key since as the same sound', () => {

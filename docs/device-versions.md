@@ -22,8 +22,9 @@ rewrites those numbers once so that the thing sounds as it did
   of what it was: the ratio whose decibels are the old number, to four places.
   The whole of the old knob (0.1 to 20) lands inside the new one (1.01 to 10).
   Every other shape is left alone: its Q always was a plain number.
-- A **lane** written on the Q or the Make-up is moved with it, point for
-  point.
+- A **lane** written on the Q or the Make-up has its points moved with it.
+- A setting stored outside its knob is read as the device played it: held
+  inside.
 
 ## How a thing says which version it is written for
 
@@ -75,7 +76,9 @@ the same `STATION_COMPAT` (raised to 2 with this):
 - It plays the rewritten numbers on the engine of before: a carried compressor
   is louder there by what the node adds, and a carried cut has another peak.
 - A compressor or a cut it adds to a piece that already says version 2 is
-  written with version-1 numbers, and nothing carries it later.
+  written with version-1 numbers, and nothing carries it later. The same goes
+  for a made sound it edits: the sound keeps what it says and gets the
+  numbers of before.
 
 ## What is not carried
 
@@ -91,9 +94,18 @@ the same `STATION_COMPAT` (raised to 2 with this):
   compressor set so hard that the node was adding more than the knob has room
   for stops there and is quieter by the rest: a threshold of -60 dB with no
   knee at 20:1 was getting 34.2 dB from the node. `carryScoreOver` answers
-  with which ones (`short`); nothing on the page says it.
-- **A lane on a threshold, a knee or a ratio.** The node's gain moved with
-  such a lane; the Make-up now holds what it was where the lane starts from.
+  with which ones in a piece (`short`), and nothing says it for a made chain
+  or a saved preset; nothing on the page says it either.
+- **What moves a setting while the piece plays.** The app writes none of
+  these on the two devices; a piece from elsewhere can hold one.
+  - A lane on a threshold, a knee or a ratio: the Make-up holds what the node
+    added at the device's own three settings, and old and new part where the
+    lane moves away from them.
+  - The line between two points of a lane on a cut's Q keeps the shape it is
+    written with, which is not the line it was: a straight leg ran straight
+    in decibels and now runs straight in the ratio.
+  - A lane that turns a filter between a cut and another shape, and a
+    modulator on a cut's Q.
 - **A device that is switched off.** It plays its dry sound as late as the
   device is when it works (a compressor: 6 ms), where it played it at once:
   switching it off and on no longer moves the sound in time.
@@ -109,13 +121,24 @@ numbers as saved, against the engine of today with the numbers carried:
 | Filter, low-pass and high-pass | 0.01 dB at any frequency | 0.01 dB at worst at a quarter, a half, once, twice and four times the corner, for Q from 0.1 to 20 |
 | Filter, every other shape | none: nothing is rewritten | the same to the last bit the browser keeps |
 
-Left alone, the same pieces come out 3.6 to 16 dB quieter (compressor) and
+Left alone, the same devices come out 3.6 to 16 dB quieter (compressor) and
 20 dB lower to 9.6 dB higher at the corner (filter).
+
+Whole pieces, made, saved and exported by the build before and then opened
+and exported by this one: the level is the same to 0.006 dB, and a build from
+before that opens and saves a carried piece keeps what it says and its
+numbers. Two things a null test of whole pieces shows that are the engine's
+and not the carry: an export leaves a switched-off device out, and at
+44.1 kHz the other strips are lined up 264 samples late beside a compressor
+where it was 265 (the node is 264 late), which leaves 28 dB under the piece
+when a compressor sits on one sound of several.
 
 ## When a device changes again
 
-`device-versions.test.ts` fails when any device of the library goes past its
-first version without an entry in `DEVICE_VERSIONS`, and when a preset or a
-default the carry reads is retuned. The fix is an entry in `DEVICE_VERSIONS`
+`device-versions.test.ts` fails when a device in the library's two lists
+(`NODE_DEVICES`, `STOCK_WASM_DEVICES`) goes past its first version without an
+entry in `DEVICE_VERSIONS`, and when a preset or a default the carry reads is
+retuned. It cannot see a meaning that changes without a version, as the
+parametric EQ's and the delay's did. The fix is an entry in `DEVICE_VERSIONS`
 and a branch in `carry` that says how a thing saved before is rewritten, or
 that nothing in it needs to be.

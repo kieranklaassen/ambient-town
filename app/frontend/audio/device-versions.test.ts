@@ -150,6 +150,29 @@ describe('a compressor from before', () => {
     expect(carryScoreOver(earlierPiece(compressor())).short).toEqual([])
   })
 
+  it('reads a setting kept outside its knob as the device played it: held inside', () => {
+    const spec = COMPRESSOR_DESCRIPTOR.params
+    // A Make-up under the knob played as none, with the node's 3.66 dB on top.
+    expect(carried(compressor({ makeupDb: -5 })).params.makeupDb).toBe(3.66)
+    // One over it played as 24 dB and the node's 3.66: that much is lost, and no more.
+    expect(carryScoreOver(earlierPiece(compressor({ makeupDb: 30 }))).short).toEqual([{ id: 'compressor-1', shortDb: 3.66 }])
+    // A threshold, a knee and a ratio past their ends are the ends.
+    const far = compressor({ threshold: -150, knee: 50, ratio: 30 })
+    const ends = compressor({ threshold: spec.threshold.min, knee: spec.knee.max, ratio: spec.ratio.max })
+    expect(carryScoreOver(earlierPiece(far)).short).toEqual(carryScoreOver(earlierPiece(ends)).short)
+    expect(carried(far).params.makeupDb).toBe(carried(ends).params.makeupDb)
+    // And a point of a lane under the knob was no Make-up either.
+    const piece = earlierPiece(compressor())
+    piece.lanes = [
+      {
+        id: 'makeup',
+        target: { kind: 'device', device: 'compressor-1', param: 'makeupDb' },
+        breakpoints: [{ timeSec: 0, value: -5, curve: 'linear' }],
+      },
+    ]
+    expect(withCurrentSettings(piece).lanes[0].breakpoints[0].value).toBe(3.66)
+  })
+
   it('carries what every preset was before, to the hundredth the library keeps', () => {
     // Each preset of today is its Make-up of before and the node's under it: the table here is the library's.
     const before: Record<string, number> = { Gentle: 2, Voice: 4, Glue: 1, Limit: 0 }
@@ -260,6 +283,27 @@ describe('carryScoreOver', () => {
     expect(once.master.inserts.at(-1)).toBe(piece.master.inserts.at(-1))
   })
 
+  it('reaches the strip of a return and the device it sends to, and the device an instrument track plays', () => {
+    const piece = earlierPiece()
+    const [synth] = piece.tracks
+    if (synth.kind !== 'instrument') throw new Error('the first track of a new piece plays an instrument')
+    // Neither is an instrument or a send effect in the app; a piece is read whole all the same.
+    piece.tracks = [{ ...synth, device: { ...filter({ q: 6 }), id: 'played' } }, ...piece.tracks.slice(1)]
+    piece.returns = [
+      {
+        id: 'return-1',
+        name: 'Room',
+        strip: { ...synth.strip, inserts: [{ ...compressor(), id: 'return-compressor' }], sends: [] },
+        device: { ...filter({ type: filterTypeIndex('highpass'), q: 2 }), id: 'return-device' },
+      },
+    ]
+    const once = withCurrentSettings(piece)
+    const [track] = once.tracks
+    expect(track.kind === 'instrument' && track.device.params).toEqual({ q: 1.9953 })
+    expect(once.returns[0].strip.inserts[0].params).toEqual({ makeupDb: 3.66 })
+    expect(once.returns[0].device.params).toEqual({ type: filterTypeIndex('highpass'), q: 1.2589 })
+  })
+
   it('moves a lane on the Q or the Make-up with it, and no other', () => {
     const piece = earlierPiece(compressor({ makeupDb: 3 }), filter({ q: 6 }), filter({ type: filterTypeIndex('peaking'), q: 6 }))
     piece.master.inserts[2] = { ...piece.master.inserts[2], id: 'filter-2' }
@@ -277,6 +321,35 @@ describe('carryScoreOver', () => {
     // 3.66 dB on every point, and no further than the knob goes.
     expect(lane('makeup').breakpoints).toEqual([point(0, 3.66), point(2, 24)])
     for (const id of ['cutoff', 'bell', brushLaneId(7)]) expect(lane(id)).toBe(piece.lanes.find((entry) => entry.id === id))
+  })
+
+  it('moves a lane on the Make-up of a compressor that is left on its preset', () => {
+    // The device says nothing new, and the lane was still under the node's gain: 7.85 dB on Voice.
+    const piece = earlierPiece(compressor({}, 'Voice'))
+    const point = (timeSec: number, value: number) => ({ timeSec, value, curve: 'linear' as const })
+    piece.lanes = [
+      { id: 'makeup', target: { kind: 'device', device: 'compressor-1', param: 'makeupDb' }, breakpoints: [point(0, 4), point(2, 0)] },
+    ]
+    const once = withCurrentSettings(piece)
+    expect(once.master.inserts[0]).toBe(piece.master.inserts[0])
+    expect(once.lanes[0].breakpoints).toEqual([point(0, 11.85), point(2, 7.85)])
+  })
+
+  it('leaves a lane that names what every object answers to, on a device it carries', () => {
+    // A stored lane can name anything as its setting; none of these is a knob.
+    const piece = earlierPiece(compressor(), filter())
+    const point = { timeSec: 0, value: 1, curve: 'linear' as const }
+    piece.lanes = ['valueOf', 'toString', 'constructor', 'hasOwnProperty', '__proto__'].flatMap((param) =>
+      ['compressor-1', 'filter-1'].map((device) => ({
+        id: `${device}-${param}`,
+        target: { kind: 'device' as const, device, param },
+        breakpoints: [point],
+      })),
+    )
+    const once = withCurrentSettings(piece)
+    expect(once.lanes).toEqual(piece.lanes)
+    once.lanes.forEach((lane, index) => expect(lane).toBe(piece.lanes[index]))
+    expect(once.master.inserts[0].params).toEqual({ makeupDb: 3.66 })
   })
 })
 

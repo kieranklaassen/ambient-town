@@ -35,8 +35,14 @@
 // stand up to 3.7 dB lower at their corner than they did. A Make-up that
 // would have to go over the knob's 24 dB stops there, and that compressor is
 // quieter by the rest (`CarriedShort`). A lane written on the Q or the
-// Make-up is moved with it; one on a threshold, a knee or a ratio is left,
-// and old and new part where it moves.
+// Make-up has its points moved with it, and the line between two points
+// keeps its shape as it is written: on a cut's Q that is not the line it was
+// (a straight leg ran straight in decibels, and now runs straight in the
+// ratio). A lane on a threshold, a knee or a ratio is left, and the Make-up
+// holds what the node added at the device's own three settings: old and new
+// part where such a lane moves away from them. So do they where a lane turns
+// a filter between a cut and another shape, and where a modulator swings a
+// cut's Q. The app writes none of those; a piece from elsewhere can hold one.
 
 import {
   COMPRESSOR_DESCRIPTOR,
@@ -128,23 +134,27 @@ interface CarriedMakeup {
   said: boolean
 }
 
-/** The Make-up a compressor saved at version 1 needs to be as loud as it was. */
+/**
+ * The Make-up a compressor saved at version 1 needs to be as loud as it was.
+ * Each setting is read as the device played it: held inside its knob, where
+ * what is stored may lie outside it.
+ */
 function carriedMakeup(device: Settings): CarriedMakeup {
   const descriptor = COMPRESSOR_DESCRIPTOR as DeviceDescriptor
   const spec = descriptor.params.makeupDb
   const own = device.params ?? {}
   const written = ownKey(own, 'makeupDb')
   const preset = device.preset
-  const earlier = written
-    ? own.makeupDb
-    : preset !== undefined && ownKey(EARLIER_COMPRESSOR_MAKEUP, preset)
-      ? EARLIER_COMPRESSOR_MAKEUP[preset]
-      : spec.default
-  const addedDb = compressorNodeMakeupDb(
-    settingOf(descriptor, device, 'threshold'),
-    settingOf(descriptor, device, 'knee'),
-    settingOf(descriptor, device, 'ratio'),
+  const earlier = clampParam(
+    spec,
+    written
+      ? own.makeupDb
+      : preset !== undefined && ownKey(EARLIER_COMPRESSOR_MAKEUP, preset)
+        ? EARLIER_COMPRESSOR_MAKEUP[preset]
+        : spec.default,
   )
+  const played = (name: string): number => clampParam(descriptor.params[name], settingOf(descriptor, device, name))
+  const addedDb = compressorNodeMakeupDb(played('threshold'), played('knee'), played('ratio'))
   const makeupDb = rounded(clampParam(spec, earlier + addedDb), MAKEUP_PLACES)
   return {
     makeupDb,
@@ -189,7 +199,7 @@ function carry(device: Settings, version: number): Carried | null {
     return {
       params: makeup.said ? {} : { makeupDb: makeup.makeupDb },
       // Each point of a lane was under the same threshold, knee and ratio: the device's own.
-      lanes: { makeupDb: (value) => rounded(clampParam(spec, value + makeup.addedDb), MAKEUP_PLACES) },
+      lanes: { makeupDb: (value) => rounded(clampParam(spec, clampParam(spec, value) + makeup.addedDb), MAKEUP_PLACES) },
       ...(makeup.shortDb > 0 ? { short: { shortDb: makeup.shortDb } } : {}),
     }
   }
@@ -287,8 +297,11 @@ export function carryScoreOver(score: Score): CarriedScore {
     meta: { ...score.meta, [DEVICE_VERSIONS_META]: broughtUp(versions) } as JsonObject,
   }
   out.lanes = score.lanes.map((lane): ScoreLane => {
-    const move = lane.target.kind === 'device' ? lanes.get(lane.target.device)?.[lane.target.param] : undefined
-    if (!move) return lane
+    if (lane.target.kind !== 'device') return lane
+    const moves = lanes.get(lane.target.device)
+    // A setting of its own, not a name every object answers to ("valueOf"): a stored lane can name anything.
+    if (!moves || !ownKey(moves, lane.target.param)) return lane
+    const move = moves[lane.target.param]
     return {
       ...lane,
       ...(lane.defaultValue === undefined ? {} : { defaultValue: move(lane.defaultValue) }),
