@@ -2,11 +2,13 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboa
 
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
+import { MainAction, PlainAction, Row, Says, Tick, Well } from '@/kit'
+
 import RecordNote from './record-mode-note'
 import { grainMarkPaths, grainMarks, grainWavePath } from '@/audio/grain-picture'
 import { keyboardNoteLabel } from './keymap'
 import { NUMBER_DRAG_INFO } from './number-drag'
-import { RECORD_BAR } from './record-sing'
+import { KeepAction, WAY_ICONS, type WayState } from './record-way'
 import { secondsShort } from './time-text'
 import { GRAIN_HOME_NOTE, GRAIN_RANGES, type GrainSound, type GrainView } from './use-grains'
 
@@ -47,8 +49,7 @@ export interface GrainsTools {
   onNoteDismiss: () => void
 }
 
-const NUMBER_FIELD =
-  'al-field min-w-0 flex-1 [appearance:textfield] px-1 text-right font-mono text-[10px] tabular-nums [&::-webkit-inner-spin-button]:appearance-none'
+const NUMBER_FIELD = 'al-field al-way__figure'
 
 /** How far an arrow key moves the spot: a fiftieth of the sound. */
 export const GRAIN_KEY_STEP = 0.02
@@ -72,8 +73,8 @@ function Setting({
   const range = GRAIN_RANGES[name]
   const [draft, setDraft] = useState<string | null>(null)
   return (
-    <label className="flex min-w-0 flex-1 items-center border-r border-al-border pl-1.5 text-[10px] text-al-muted last:border-r-0" title={text}>
-      <span className="shrink-0 pr-1">{label}</span>
+    <label className="al-way__number" title={text}>
+      <span>{label}</span>
       <input
         type="number"
         min={range.min}
@@ -143,10 +144,28 @@ function Cloud({ view, sounding }: { view: GrainView; sounding: boolean }) {
   )
 }
 
+/** What Grains is doing now: at the head of its controls, and on its row in the list. */
+export function grainsState(grains: GrainsTools): WayState {
+  const { sound, sounding, scrub } = grains
+  return {
+    text: sounding ? 'Sounding' : sound ? 'Sound open' : 'No sound open',
+    lit: sounding,
+    title: 'Grains, now',
+    info: sounding
+      ? 'Grains sound: small pieces of the open sound, played from the spot that is pressed.'
+      : sound
+        ? scrub
+          ? `${sound.name} is open, and Scrub is on: drag across its wave to hear it under the hand.`
+          : `${sound.name} is open: press a spot of its wave and grains play from there.`
+        : 'No sound is open yet, so there is nothing to press.',
+  }
+}
+
 /**
- * Grains, in the Record panel: Open and the sound that is open, the three
- * settings, Hold, Keep and Instrument, and under them the sound as a wave
- * that is pressed to play grains from a spot.
+ * Grains, in the Record panel: what it does in a sentence, Open with the
+ * sound that is open and Keep beside it, the three settings, Hold and Scrub
+ * and the way to the keys as rows, and under them the sound as a wave that
+ * is pressed to play grains from a spot.
  */
 export default function GrainsBody({ enabled, grains }: { enabled: boolean; grains: GrainsTools }) {
   const {
@@ -216,14 +235,15 @@ export default function GrainsBody({ enabled, grains }: { enabled: boolean; grai
   const away = pitch - GRAIN_HOME_NOTE
 
   return (
-    <>
-      <div className={RECORD_BAR}>
-        <button
-          type="button"
+    <div className="al-way">
+      <Says>Open any sound as a wave and press a spot of it: small grains of the sound play from there for as long as you press. The keys set their pitch.</Says>
+      <div className="al-way__acts">
+        <MainAction
+          icon={WAY_ICONS.open}
+          tone={sound ? 'line' : 'fill'}
           disabled={!enabled || busy || openable === null}
           title={openable ? `Open ${openable} as the wave` : 'Open a sound as the wave: pick one in the browser, or select a stroke'}
           onClick={onOpen}
-          className="al-cell w-[60px]"
           data-testid="grains-open"
           {...infoProps(
             'Open',
@@ -235,10 +255,10 @@ export default function GrainsBody({ enabled, grains }: { enabled: boolean; grai
                 ),
           )}
         >
-          {busy ? 'Opening' : 'Open'}
-        </button>
+          {busy ? 'Opening' : sound ? 'Open another' : 'Open a sound'}
+        </MainAction>
         <span
-          className="flex min-w-0 flex-1 items-center truncate border-r border-al-border px-1.5 text-[10px] text-al-muted"
+          className="al-way__now"
           data-testid="grains-sound"
           {...infoProps(
             'The open sound',
@@ -247,66 +267,13 @@ export default function GrainsBody({ enabled, grains }: { enabled: boolean; grai
               : 'No sound is open yet. Open takes the selected stroke\'s sound, or the one in hand in the browser.',
           )}
         >
-          {sound ? `${sound.name} · ${secondsShort(sound.durationSec)}` : 'No sound open'}
+          {sound ? `${sound.name} · ${secondsShort(sound.durationSec)}` : openable ? `It would open ${openable}` : 'Pick a sound or select a stroke first'}
         </span>
-        <span
-          className="flex w-[60px] shrink-0 items-center justify-center font-mono text-[10px] text-al-muted"
-          data-testid="grains-pitch"
-          {...infoProps(
-            'Pitch',
-            infoText(
-              `The keys set the pitch of the grains: ${pitchName} now, ${away === 0 ? 'the sound at its own pitch' : `${Math.abs(away)} ${Math.abs(away) === 1 ? 'semitone' : 'semitones'} ${away > 0 ? 'above' : 'below'} its own`}. ${keyboardNoteLabel(GRAIN_HOME_NOTE)} is its own pitch.`,
-              'While grains sound a key changes their pitch and does not play the instrument.',
-            ),
-          )}
-        >
-          {pitchName}
-        </span>
-      </div>
-      <div className={RECORD_BAR}>
-        <Setting name="size" label="Size" unit="ms" value={size} onSet={onSet} text="How long each grain lasts, in milliseconds. Short grains turn the spot into a grainy buzz; long ones let more of the sound through." />
-        <Setting name="spray" label="Spray" unit="" value={spray} onSet={onSet} text="How far from the spot a grain may start. At 0 every grain starts on the spot; at 1 they come from all over the sound." />
-        <Setting name="density" label="Dens" unit="" value={density} onSet={onSet} text="Density: how many grains overlap at once. Few leave a pulsing, broken sound; many a smooth cloud at the same loudness." />
-      </div>
-      <div className={RECORD_BAR}>
-        <button
-          type="button"
-          aria-pressed={hold}
-          title="Hold: grains go on sounding after the press is let go"
-          onClick={() => onHoldChange(!hold)}
-          className={`al-cell w-10 ${hold ? 'al-cell--on' : ''}`}
-          data-testid="grains-hold"
-          {...infoProps(
-            'Hold',
-            hold
-              ? 'On: grains go on sounding after the press is let go, and a new press moves the spot under them. Off lets them go.'
-              : 'Off: grains sound while the wave is pressed. On, they go on after the press is let go, so the hands are free for the keys and the settings.',
-          )}
-        >
-          Hold
-        </button>
-        <button
-          type="button"
-          aria-pressed={scrub}
-          title="Scrub: drag across the wave and hear the sound under the hand"
-          onClick={() => onScrubChange(!scrub)}
-          className={`al-cell w-[50px] ${scrub ? 'al-cell--on' : ''}`}
-          data-testid="grains-scrub"
-          {...infoProps(
-            'Scrub',
-            scrub
-              ? 'On: dragging across the wave plays the sound under the hand, forwards or backwards and as fast as the hand goes, and it is silent while the hand is still. No grains play. Keep keeps the last drag as a take. Off gives the wave back to the grains.'
-              : 'Off: a press on the wave plays grains. On, dragging across the wave plays the sound itself under the hand, like a reel pulled past a head, and Keep keeps that drag as a take.',
-          )}
-        >
-          Scrub
-        </button>
-        <button
-          type="button"
+        <KeepAction
+          keeping={keeping}
           disabled={!enabled || keeping}
           title="Keep what was heard as a take with its stroke"
           onClick={onKeep}
-          className="al-cell min-w-0 flex-1"
           data-testid="grains-keep"
           {...infoProps(
             'Keep what was heard',
@@ -317,27 +284,79 @@ export default function GrainsBody({ enabled, grains }: { enabled: boolean; grai
               scrub ? 'A new drag takes the place of the one before it.' : 'Presses with less than two seconds between them are one phrase. Grains that still sound are let go first.',
             ),
           )}
-        >
-          {keeping ? 'Keeping' : 'Keep'}
-        </button>
-        <button
-          type="button"
-          disabled={!enabled || sound === null}
-          title="Play the open sound from the keys, as the Grain instrument on this spot and these settings"
-          onClick={onInstrument}
-          className="al-cell w-20 border-r-0"
-          data-testid="grains-instrument"
-          {...infoProps(
-            'Instrument',
-            sound
-              ? 'Puts the Grain instrument under the keys, on this spot, Size, Spray and Density, playing the open sound: every key is then a cloud from the spot at its own pitch. The sound becomes the sound in hand. One undo step takes the instrument back.'
-              : 'Waits for a sound to be open. Then it puts the Grain instrument under the keys, on the spot and settings set here.',
-          )}
-        >
-          Instrument
-        </button>
+        />
       </div>
-      <div className="relative min-h-0 flex-1 overflow-hidden bg-al-sunken" data-testid="grains-display">
+      <div className="al-way__rows">
+        <Row name="Grain">
+          <Setting name="size" label="Size" unit="ms" value={size} onSet={onSet} text="How long each grain lasts, in milliseconds. Short grains turn the spot into a grainy buzz; long ones let more of the sound through." />
+          <Setting name="spray" label="Spray" unit="" value={spray} onSet={onSet} text="How far from the spot a grain may start. At 0 every grain starts on the spot; at 1 they come from all over the sound." />
+          <Setting name="density" label="Density" unit="" value={density} onSet={onSet} text="Density: how many grains overlap at once. Few leave a pulsing, broken sound; many a smooth cloud at the same loudness." />
+        </Row>
+        <Row name="Press" hint={scrub ? 'Drag to hear the sound itself' : hold ? 'Grains go on after you let go' : 'Grains sound while you press'}>
+          <Tick
+            on={hold}
+            onChange={onHoldChange}
+            title="Hold: grains go on sounding after the press is let go"
+            data-testid="grains-hold"
+            {...infoProps(
+              'Hold',
+              hold
+                ? 'On: grains go on sounding after the press is let go, and a new press moves the spot under them. Off lets them go.'
+                : 'Off: grains sound while the wave is pressed. On, they go on after the press is let go, so the hands are free for the keys and the settings.',
+            )}
+          >
+            Hold
+          </Tick>
+          <Tick
+            on={scrub}
+            onChange={onScrubChange}
+            title="Scrub: drag across the wave and hear the sound under the hand"
+            data-testid="grains-scrub"
+            {...infoProps(
+              'Scrub',
+              scrub
+                ? 'On: dragging across the wave plays the sound under the hand, forwards or backwards and as fast as the hand goes, and it is silent while the hand is still. No grains play. Keep keeps the last drag as a take. Off gives the wave back to the grains.'
+                : 'Off: a press on the wave plays grains. On, dragging across the wave plays the sound itself under the hand, like a reel pulled past a head, and Keep keeps that drag as a take.',
+            )}
+          >
+            Scrub
+          </Tick>
+        </Row>
+        <Row name="Keys" hint="The pitch the keys set">
+          <PlainAction
+            disabled={!enabled || sound === null}
+            title="Play the open sound from the keys, as the Grain instrument on this spot and these settings"
+            onClick={onInstrument}
+            data-testid="grains-instrument"
+            {...infoProps(
+              'Instrument',
+              sound
+                ? 'Puts the Grain instrument under the keys, on this spot, Size, Spray and Density, playing the open sound: every key is then a cloud from the spot at its own pitch. The sound becomes the sound in hand. One undo step takes the instrument back.'
+                : 'Waits for a sound to be open. Then it puts the Grain instrument under the keys, on the spot and settings set here.',
+            )}
+          >
+            Make it the instrument
+          </PlainAction>
+          <span
+            className="al-way__read"
+            data-testid="grains-pitch"
+            {...infoProps(
+              'Pitch',
+              infoText(
+                `The keys set the pitch of the grains: ${pitchName} now, ${away === 0 ? 'the sound at its own pitch' : `${Math.abs(away)} ${Math.abs(away) === 1 ? 'semitone' : 'semitones'} ${away > 0 ? 'above' : 'below'} its own`}. ${keyboardNoteLabel(GRAIN_HOME_NOTE)} is its own pitch.`,
+                'While grains sound a key changes their pitch and does not play the instrument.',
+              ),
+            )}
+          >
+            {pitchName}
+          </span>
+        </Row>
+      </div>
+      <Well
+        className="al-way__well"
+        caption={sound ? undefined : 'The sound shows here as a wave once it is open.'}
+        data-testid="grains-display"
+      >
         <div
           ref={waveRef}
           role="slider"
@@ -386,14 +405,9 @@ export default function GrainsBody({ enabled, grains }: { enabled: boolean; grai
             <path d={wave} stroke="var(--lm-muted)" strokeWidth="1" vectorEffect="non-scaling-stroke" data-testid="grains-wave-path" />
             <Cloud view={view} sounding={sounding} />
           </svg>
-          {!sound && (
-            <p className="absolute inset-0 flex items-center justify-center px-2 text-center text-[10px] text-al-dim">
-              Pick a sound or select a stroke, then Open
-            </p>
-          )}
         </div>
-      </div>
+      </Well>
       <RecordNote note={note} testId="grains-note" closes="Shuts this note and shows the controls it stands over again. The next press tries again." onDismiss={onNoteDismiss} />
-    </>
+    </div>
   )
 }

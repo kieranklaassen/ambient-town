@@ -254,7 +254,7 @@ describe('sample_instrument', () => {
       { key: 48, name: 'C3', takes: 1, velocityLayers: 1, reaches: ['G2', 'F♯3'] },
       { key: 60, name: 'C4', takes: 1, velocityLayers: 1, reaches: ['G3', 'G9'] },
     ])
-    expect(host.state().record).toEqual({ mode: 'instrument', running: ['instrument'] })
+    expect(host.state().record).toEqual({ mode: 'instrument', inside: true, running: ['instrument'] })
     expect((await call(host, 'sample_instrument', { nextKey: true })).askedFor).toEqual({ key: 72, name: 'C5' })
     expect(await refusal(host, 'sample_instrument', { dropKey: 50 })).toBe('D3 (50) is not sampled: the sampled keys are C2 (36), C3 (48), C4 (60).')
     expect((await call(host, 'sample_instrument', { dropKey: 48 })).sampledKeys.map((one: Row) => one.name)).toEqual(['C2', 'C4'])

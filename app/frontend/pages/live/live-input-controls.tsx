@@ -1,15 +1,17 @@
 import { useEffect, useRef } from 'react'
 
-import { DeviceFrame, Knob, STRIP_INFO, infoProps, infoText } from '@kieranklaassen/live-mix/react'
+import { DeviceFrame, Fader, STRIP_INFO, heldPeak, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { INPUT_MODES, type InputMode } from '@/audio/input-format'
 import { liveControl } from '@/audio/live-controls'
 import { formatMs, type ContextLatency } from '@/audio/latency'
 import type { RoundTripMeasurement } from '@/audio/latency-probe'
 import { linkChannelPhrase, linkInputLabel, parseLinkInputId } from '@/audio/link-receive'
+import { Choice, Dropdown, Group, Hint, Row, State, Tick } from '@/kit'
 import { LAYER_FADES_DB, type LayerFadeDb } from './layer-fade'
 import { linkEntryInfo, type TakeLatency } from './live-input-settings'
 import type { SecondInputSource } from './second-input-controls'
+import { readingText } from './signal-flow'
 import type { InputDevice } from './use-live-input'
 import { useSwitchedOff } from './use-station-notes'
 
@@ -84,6 +86,8 @@ export type LiveInputPanelProps = Omit<LiveInputControlsProps, 'enabled'>
 
 const LEVEL = liveControl('input.level')
 const PAN = liveControl('input.pan')
+/** The one mark of the pan's track: the middle. */
+const PAN_TICKS = [0.5] as const
 
 /** The channel modes as the panel names them: an interface's inputs are numbered from 1. */
 export const INPUT_MODE_LABELS: Record<InputMode, { label: string; title: string }> = {
@@ -127,6 +131,10 @@ const DEFAULT_DEVICE = ''
 export const METER_FLOOR_DB = -60
 /** At and above this the meter turns red: the input is about to clip. */
 export const METER_HOT = 0.89
+/** How long the meter's mark, and the number beside it, hold the highest level. */
+const PEAK_HOLD_MS = 2000
+/** The marks under the meter, in dB. */
+const METER_MARKS_DB = [-48, -24, -12, -6, 0] as const
 
 /** Where a level sits along the meter, 0..1: decibels, so quiet playing still shows. */
 export function meterPosition(level: number): number {
@@ -152,11 +160,14 @@ interface InputMeterNaming {
 const FIRST_METER: InputMeterNaming = {
   label: 'Input level',
   title: 'What the device is sending, before the effects, the level and the monitor switch',
-  info: `What the device is sending, before the effects, the level and the monitor switch, so it moves with Monitor off. The bar runs from −${Math.abs(METER_FLOOR_DB)} dB to full scale and changes colour when the input is about to clip.`,
+  info: `What the device is sending, before the effects, the level and the monitor switch, so it moves with Monitor off. The bar runs from −${Math.abs(METER_FLOOR_DB)} dB to full scale and changes colour when the input is about to clip. The mark on it holds the highest level of the last two seconds.`,
   testId: 'live-input-meter',
 }
 
-/** An input's level, drawn straight to the bar each frame so the panel does not re-render for it. */
+/**
+ * An input's level with its scale under it and the held peak as a number: all drawn straight to
+ * the elements each frame, so the panel does not re-render for it.
+ */
 export function InputMeter({
   active,
   readLevel,
@@ -167,25 +178,46 @@ export function InputMeter({
   naming?: InputMeterNaming
 }) {
   const fillRef = useRef<HTMLDivElement>(null)
+  const markRef = useRef<HTMLElement>(null)
+  const peakRef = useRef<HTMLOutputElement>(null)
   const readRef = useRef(readLevel)
   readRef.current = readLevel
 
   useEffect(() => {
     const fill = fillRef.current
-    if (!fill) return
+    const mark = markRef.current
+    const peak = peakRef.current
+    if (!fill || !mark || !peak) return
     if (!active || typeof requestAnimationFrame === 'undefined') {
       fill.style.transform = 'scaleX(0)'
       fill.dataset.hot = 'false'
+      mark.hidden = true
+      peak.textContent = `${readingText(-Infinity)} dB`
+      delete peak.dataset.hot
       return
     }
     let frame = 0
     let shown = 0
-    const draw = () => {
+    let held = { db: -Infinity, at: 0 }
+    let said = ''
+    const draw = (now: number) => {
       const level = readRef.current()
       // Up at once, down slowly, so a short note can be seen.
       shown = Math.max(level, shown * 0.92)
       fill.style.transform = `scaleX(${meterPosition(shown).toFixed(3)})`
       fill.dataset.hot = String(shown >= METER_HOT)
+      held = heldPeak(held, level > 0 ? 20 * Math.log10(level) : -Infinity, now, PEAK_HOLD_MS)
+      const at = meterPosition(10 ** (held.db / 20))
+      mark.hidden = at <= 0
+      mark.style.insetInlineStart = `${(at * 100).toFixed(1)}%`
+      // The number is written only when it changes: a held peak stands for two seconds.
+      const text = `${readingText(held.db)} dB`
+      if (text !== said) {
+        said = text
+        peak.textContent = text
+        if (10 ** (held.db / 20) >= METER_HOT) peak.dataset.hot = ''
+        else delete peak.dataset.hot
+      }
       frame = requestAnimationFrame(draw)
     }
     frame = requestAnimationFrame(draw)
@@ -193,20 +225,42 @@ export function InputMeter({
   }, [active])
 
   return (
-    <div
-      className="al-input-meter"
-      role="meter"
-      aria-label={naming.label}
-      title={naming.title}
-      data-testid={naming.testId}
-      {...infoProps(naming.label, infoText(naming.info, !active && 'Still while the input is off.'))}
-    >
-      <div ref={fillRef} className="al-input-meter__fill" data-hot="false" />
+    <div className="al-input-level">
+      <div
+        className="al-input-meter"
+        role="meter"
+        aria-label={naming.label}
+        title={naming.title}
+        data-testid={naming.testId}
+        {...infoProps(naming.label, infoText(naming.info, !active && 'Still while the input is off.'))}
+      >
+        <div ref={fillRef} className="al-input-meter__fill" data-hot="false" />
+        <i ref={markRef} className="al-input-meter__mark" aria-hidden="true" hidden />
+      </div>
+      <output
+        ref={peakRef}
+        className="al-input-level__peak"
+        data-testid={`${naming.testId}-peak`}
+        {...infoProps(
+          'Peak',
+          'The highest level of the last two seconds, in dBFS: the number the mark on the meter holds. It turns to the hot colour when the input is about to clip.',
+        )}
+      >
+        {readingText(-Infinity)} dB
+      </output>
+      <div className="al-input-level__scale" aria-hidden="true">
+        <span>dB</span>
+        {METER_MARKS_DB.map((db) => (
+          <span key={db} data-db={db} style={{ insetInlineStart: `${(1 - db / METER_FLOOR_DB) * 100}%` }}>
+            {db === 0 ? '0' : `−${-db}`}
+          </span>
+        ))}
+      </div>
     </div>
   )
 }
 
-/** Mic/instrument input: its device and channels, monitoring, a level and pan, and the latency readout. */
+/** Mic/instrument input in named groups: its device and channels, the level coming in, its place in the mix, what a take keeps, monitoring, and along the foot the timing. */
 export default function LiveInputControls({
   enabled,
   input,
@@ -263,7 +317,7 @@ export default function LiveInputControls({
           : `${LINK_TAKES}: it is moved earlier by the ${formatMs(linkDelaySec)} the channel plays behind its sender, plus what the master's chain holds back.`
       : source?.compensation.source === 'measured'
         ? 'How much earlier a take is placed, so that it sits where it was played: the round trip measured on this device.'
-        : 'How much earlier a take is placed, so that it sits where it was played. This is an estimate added up from the figures above; Measure gives the real one for this device.',
+        : 'How much earlier a take is placed, so that it sits where it was played. This is an estimate added up from the figures beside it; Measure gives the real one for this device.',
   )
   const linkDelayInfo = infoProps(
     'Link delay',
@@ -274,9 +328,34 @@ export default function LiveInputControls({
     ),
   )
 
+  // The head says the state in words; switched off, also what the switch does.
+  const stateLabel = input.busy
+    ? link
+      ? 'Opening Link…'
+      : 'Requesting input…'
+    : (input.deviceLabel ?? (input.enabled ? 'Input' : 'Off'))
+  const turnsOn =
+    input.enabled || waiting || input.busy
+      ? null
+      : !enabled
+        ? waits
+        : link
+          ? 'The switch listens to the Link channel.'
+          : 'The switch opens the input, and so does Record.'
+  // The figures of the timing line in words, for the info view: the line shows as many as it has room for.
+  const figures = {
+    base: latency ? formatMs(latency.baseLatencySec) : '—',
+    output: latency && latency.outputLatencySec > 0 ? formatMs(latency.outputLatencySec) : '—',
+    input: input.trackLatencySec !== null ? formatMs(input.trackLatencySec) : '—',
+    link: linkDelaySec !== null ? formatMs(linkDelaySec) : active ? 'settling' : '—',
+    trip: link ? 'not used' : measuring ? 'measuring…' : roundTripText(measurement),
+  }
+  const measured = source?.compensation.source === 'measured'
+
   return (
     <DeviceFrame
       title="Live input"
+      className="al-input-block"
       powered={input.enabled || waiting}
       // A Link channel that is waited for can be switched off again while it waits.
       disabled={!enabled || (input.busy && !waiting)}
@@ -303,24 +382,49 @@ export default function LiveInputControls({
                   !enabled && waits,
                 )
       }
+      actions={
+        <State on={input.enabled} className="al-input__state" data-testid="live-input-state">
+          <span>
+            {!input.busy && input.enabled && 'On, hearing '}
+            <span
+              title={input.deviceLabel ?? undefined}
+              data-testid="live-input-device"
+              {...infoProps(
+                'Input status',
+                link && input.busy
+                  ? 'The Link channel is in the session and is being opened.'
+                  : link && waiting
+                    ? 'The Link channel the input is set to. It is not playing in yet: the line at the foot says what it waits for.'
+                    : link && input.enabled
+                      ? 'The Link channel the input is coming from, and the program that sends it.'
+                      : input.busy
+                        ? 'The input is being opened: the browser may be asking whether this page may use the microphone.'
+                        : input.enabled
+                          ? 'The device the input is coming from, as the browser names it.'
+                          : 'The input is off. The power switch of this panel opens it, and so does Record.',
+              )}
+            >
+              {stateLabel}
+            </span>
+            {turnsOn && `. ${turnsOn}`}
+          </span>
+        </State>
+      }
       data-testid="device-live-input"
     >
-      <div className="flex h-full min-h-0">
-        <div className="flex w-52 shrink-0 flex-col border-r border-al-border">
+      <div className="al-input">
+        <div className="al-input__groups">
           {source && (
-            <>
-              <div className="al-bar flex h-5 shrink-0 border-b border-al-border">
-                <select
-                  aria-label="Input device"
+            <Group name="Input" className="al-input__source">
+              <div className="al-input__line">
+                <Dropdown
+                  label="Input device"
                   title="The device to play in from: pick the audio interface"
                   value={picked}
                   disabled={!enabled || (input.busy && !waiting)}
                   onChange={(event) =>
-                    source.onDeviceChange(
-                      event.target.value === DEFAULT_DEVICE ? null : event.target.value,
-                    )
+                    source.onDeviceChange(event.target.value === DEFAULT_DEVICE ? null : event.target.value)
                   }
-                  className="al-field min-w-0 flex-1"
                   data-testid="live-input-device-select"
                   {...infoProps(
                     'Input device',
@@ -355,19 +459,19 @@ export default function LiveInputControls({
                       {device.label}
                     </option>
                   ))}
-                </select>
+                </Dropdown>
                 {second && (
-                  <button
-                    type="button"
-                    aria-pressed={second.on}
+                  <Tick
+                    on={second.on}
+                    onChange={second.onOnChange}
                     disabled={!enabled}
-                    onClick={() => second.onOnChange(!second.on)}
+                    aria-label="Second input"
                     title={
                       second.on
                         ? 'A second device plays in beside this one. Click to take it out.'
                         : 'Play a second device in beside this one, at the same time'
                     }
-                    className={`al-cell w-9 shrink-0 border-l border-r-0 px-0 ${second.on ? 'al-cell--on' : ''}`}
+                    className="al-input__second"
                     data-testid="live-input-second"
                     {...infoProps(
                       second.on ? 'Second input: on' : 'Second input',
@@ -380,27 +484,23 @@ export default function LiveInputControls({
                       ),
                     )}
                   >
-                    2nd
-                  </button>
+                    {/* Where the block is short or narrow the word gives way to "2nd". */}
+                    <span data-short="2nd">Second input</span>
+                  </Tick>
                 )}
               </div>
-              <div
-                className="al-bar flex h-5 shrink-0 border-b border-al-border"
-                role="radiogroup"
-                aria-label="Input channels"
-              >
-                {INPUT_MODES.map((mode, index) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    role="radio"
-                    aria-checked={source.mode === mode}
-                    disabled={!enabled || (oneChannel && mode !== 'stereo' && mode !== 'mono')}
-                    onClick={() => source.onModeChange(mode)}
-                    title={INPUT_MODE_LABELS[mode].title}
-                    className={`al-cell flex-1 ${source.mode === mode ? 'al-cell--on' : ''} ${index === INPUT_MODES.length - 1 ? 'border-r-0' : ''}`}
-                    data-testid={`live-input-mode-${mode}`}
-                    {...infoProps(
+              <Choice
+                label="Input channels"
+                value={source.mode}
+                onChange={source.onModeChange}
+                options={INPUT_MODES.map((mode) => ({
+                  value: mode,
+                  label: INPUT_MODE_LABELS[mode].label,
+                  disabled: !enabled || (oneChannel && mode !== 'stereo' && mode !== 'mono'),
+                  props: {
+                    title: INPUT_MODE_LABELS[mode].title,
+                    'data-testid': `live-input-mode-${mode}`,
+                    ...infoProps(
                       INPUT_MODE_LABELS[mode].label,
                       infoText(
                         INPUT_MODE_INFO[mode],
@@ -409,80 +509,138 @@ export default function LiveInputControls({
                             ? 'The device that is open has one channel, which plays in the middle whichever of these is chosen.'
                             : 'Not offered now: the device that is open has one channel, so there is no single input to pick.'),
                       ),
-                    )}
-                  >
-                    {INPUT_MODE_LABELS[mode].label}
-                  </button>
-                ))}
-              </div>
-              <div className="al-bar flex h-5 shrink-0 border-b border-al-border">
-                <InputMeter active={active} readLevel={source.readLevel} />
-                <button
-                  type="button"
-                  aria-pressed={source.recordWet}
-                  disabled={!enabled}
-                  onClick={() => source.onRecordWetChange(!source.recordWet)}
-                  title={
-                    source.recordWet
-                      ? 'Takes are recorded with the input’s effects and level. Click to record the input as it comes in.'
-                      : 'Takes are recorded as the input comes in, without its effects. Click to record them with the effects.'
-                  }
-                  className="al-cell w-20 border-l border-r-0"
-                  data-testid="live-input-record-wet"
-                  {...infoProps(
-                    source.recordWet ? 'Rec: with FX' : 'Rec: dry',
-                    source.recordWet
-                      ? 'Takes are recorded after the effects and level of this channel, so a take sounds as the input did; the master reverb is not in it. The other setting, dry, records the input as it comes in.'
-                      : 'Takes are recorded as the input comes in, without the effects and level of this channel, so effects can still be chosen for the take afterwards. The other setting, with FX, records what the channel sounds like.',
-                  )}
-                >
-                  Rec: {source.recordWet ? 'with FX' : 'dry'}
-                </button>
-              </div>
-              <div
-                className="al-bar flex h-5 shrink-0 border-b border-al-border"
-                role="radiogroup"
-                aria-label="Layers fade"
-                title="While a recording runs on round the loop, each new layer lowers the ones before it by this much, like a tape loop wearing down"
-                {...infoProps(
-                  'Layers',
-                  'The tape loop: while a recording runs on round the loop, each new layer turns the earlier layers of that recording down by this many dB, so what was played first sinks further back. It can be changed while recording.',
+                    ),
+                  },
+                }))}
+              />
+              <Hint data-testid="live-input-mode-hint">{INPUT_MODE_LABELS[source.mode].title}</Hint>
+            </Group>
+          )}
+          {source && (
+            <Group name="Level coming in" className="al-input__level">
+              <InputMeter active={active} readLevel={source.readLevel} />
+            </Group>
+          )}
+          <Group name="In the mix" className="al-input__mix">
+            <Row name="Level">
+              <Fader
+                label={LEVEL.label}
+                orientation="horizontal"
+                hideLabel
+                value={input.level}
+                min={LEVEL.min}
+                max={LEVEL.max}
+                step={0.01}
+                defaultValue={LEVEL.default}
+                unit="ratio"
+                disabled={!active}
+                info={infoText(
+                  'How loud the input is in the mix, after the effects of this channel: the fader of the Mic strip. Where a take keeps the effects, it is recorded at this level too.',
+                  !active && 'Locked while the input is off.',
                 )}
-              >
-                <span className="w-[60px] shrink-0 border-r border-al-border px-1.5 text-[10px] leading-5 text-al-dim">
-                  Layers
-                </span>
-                {LAYER_FADES_DB.map((db, index) => (
-                  <button
-                    key={db}
-                    type="button"
-                    role="radio"
-                    aria-checked={source.layerFadeDb === db}
-                    disabled={!enabled}
-                    onClick={() => source.onLayerFadeChange(db)}
-                    className={`al-cell flex-1 ${source.layerFadeDb === db ? 'al-cell--on' : ''} ${index === LAYER_FADES_DB.length - 1 ? 'border-r-0' : ''}`}
-                    data-testid={`live-input-layer-fade-${db}`}
-                    {...infoProps(
+                onChange={onLevelChange}
+                data-testid="live-input-level"
+              />
+            </Row>
+            <Row name="Pan">
+              <Fader
+                label={PAN.label}
+                orientation="horizontal"
+                hideLabel
+                value={input.pan}
+                min={PAN.min}
+                max={PAN.max}
+                step={0.01}
+                defaultValue={PAN.default}
+                unit="pan"
+                ticks={PAN_TICKS}
+                disabled={!active}
+                info={infoText(STRIP_INFO.pan, !active && 'Locked while the input is off.')}
+                onChange={onPanChange}
+                data-testid="live-input-pan"
+              />
+            </Row>
+          </Group>
+          {source && (
+            <Group name="A take keeps" className="al-input__keeps">
+              <Choice
+                label="What a take keeps"
+                value={source.recordWet ? 'wet' : 'dry'}
+                onChange={(kept) => source.onRecordWetChange(kept === 'wet')}
+                disabled={!enabled}
+                options={[
+                  {
+                    value: 'wet',
+                    label: 'With effects',
+                    props: {
+                      title: 'Takes are recorded with the input’s effects and level',
+                      'data-testid': 'live-input-record-wet',
+                      ...infoProps(
+                        'A take keeps: with effects',
+                        'Takes are recorded after the effects and level of this channel, so a take sounds as the input did; the master reverb is not in it. The other setting, dry, records the input as it comes in.',
+                      ),
+                    },
+                  },
+                  {
+                    value: 'dry',
+                    label: 'Dry',
+                    props: {
+                      title: 'Takes are recorded as the input comes in, without its effects',
+                      'data-testid': 'live-input-record-dry',
+                      ...infoProps(
+                        'A take keeps: dry',
+                        'Takes are recorded as the input comes in, without the effects and level of this channel, so effects can still be chosen for the take afterwards. The other setting, with effects, records what the channel sounds like.',
+                      ),
+                    },
+                  },
+                ]}
+              />
+              <Hint>
+                {source.recordWet
+                  ? 'The channel as it sounds, with its effects and level'
+                  : 'The input as it comes in, so effects can be chosen after'}
+              </Hint>
+            </Group>
+          )}
+          {source && (
+            <Group name="A new layer" className="al-input__layer">
+              <Choice
+                label="Layers fade"
+                value={source.layerFadeDb}
+                onChange={source.onLayerFadeChange}
+                disabled={!enabled}
+                title="While a recording runs on round the loop, each new layer lowers the ones before it by this much, like a tape loop wearing down"
+                options={LAYER_FADES_DB.map((db) => ({
+                  value: db,
+                  label: db === 0 ? 'Keep' : `−${db}`,
+                  props: {
+                    'data-testid': `live-input-layer-fade-${db}`,
+                    ...infoProps(
                       db === 0 ? 'Keep layers' : `Layers −${db} dB`,
                       db === 0
                         ? 'Every layer of a recording stays at the level it was played at, however many passes of the loop follow.'
                         : `Each layer that lands turns the earlier layers of the same recording down by ${db} dB. They drop on their own faders in the mix, where a layer can be pushed back up.`,
-                    )}
-                  >
-                    {db === 0 ? 'Keep' : `−${db}`}
-                  </button>
-                ))}
-              </div>
-            </>
+                    ),
+                  },
+                }))}
+                {...infoProps(
+                  'Layers',
+                  'The tape loop: while a recording runs on round the loop, each new layer turns the earlier layers of that recording down by this many dB, so what was played first sinks further back. It can be changed while recording.',
+                )}
+              />
+              <Hint>
+                {source.layerFadeDb === 0
+                  ? 'Leaves the earlier layers of a recording as loud as they were'
+                  : `Turns the earlier layers of a recording down by ${source.layerFadeDb} dB`}
+              </Hint>
+            </Group>
           )}
-          <div className="al-bar flex h-5 shrink-0 border-b border-al-border">
-            <button
-              type="button"
-              aria-pressed={input.monitor}
+          <Group name="Monitor" className="al-input__monitor">
+            <Tick
+              on={input.monitor}
+              onChange={onMonitorChange}
               disabled={!active}
-              onClick={() => onMonitorChange(!input.monitor)}
               title="Hear the input through the mix while you play"
-              className={`al-cell w-[60px] ${input.monitor && active ? 'al-cell--on' : ''}`}
               data-testid="live-input-monitor"
               {...infoProps(
                 'Monitor',
@@ -498,37 +656,106 @@ export default function LiveInputControls({
                 ),
               )}
             >
-              Monitor
-            </button>
+              {link ? 'Hear the channel' : 'Hear myself'}
+            </Tick>
+            <Hint>
+              {link
+                ? 'Through the mix. Monitor here or in the sender, not in both'
+                : 'Through the mix. Use headphones, or the microphone feeds back'}
+            </Hint>
+          </Group>
+        </div>
+
+        <Row name="Timing" className="al-input__timing" data-alert={input.error || input.notice || measureError ? '' : undefined}>
+          {source && (
             <span
-              className="min-w-0 flex-1 truncate px-1.5 text-[10px] leading-5 text-al-dim"
-              title={input.deviceLabel ?? undefined}
-              data-testid="live-input-device"
-              {...infoProps(
-                'Input status',
-                link && input.busy
-                  ? 'The Link channel is in the session and is being opened.'
-                  : link && waiting
-                    ? 'The Link channel the input is set to. It is not playing in yet: the line below says what it waits for.'
-                    : link && input.enabled
-                      ? 'The Link channel the input is coming from, and the program that sends it.'
-                      : input.busy
-                        ? 'The input is being opened: the browser may be asking whether this page may use the microphone.'
-                        : input.enabled
-                          ? 'The device the input is coming from, as the browser names it.'
-                          : 'The input is off. The power switch of this panel opens it, and so does Record.',
-              )}
+              className="al-input__takes"
+              title={
+                link
+                  ? 'A take is placed by the beat Link carries: moved earlier by the channel’s delay and what the master’s chain holds back.'
+                  : 'A take is moved this much earlier, so it sits where it was played. Measure for the real figure on this device.'
+              }
+              data-testid="latency-takes"
+              data-seconds={source.compensation.sec}
+              data-source={source.compensation.source}
+              {...takesInfo}
             >
-              {input.busy
-                ? link
-                  ? 'Opening Link…'
-                  : 'Requesting input…'
-                : input.deviceLabel ?? (input.enabled ? 'Input' : 'Off')}
+              {link ? (
+                // Placed by the beat Link carries: a figure once the channel plays in and its delay has settled.
+                !active ? (
+                  'Takes are placed by the Link beat'
+                ) : linkDelaySec === null ? (
+                  'Takes wait for the Link delay to settle'
+                ) : (
+                  <>
+                    Takes move <b>{formatMs(source.compensation.sec)}</b> earlier, by the Link beat
+                  </>
+                )
+              ) : (
+                <>
+                  Takes move <b>{formatMs(source.compensation.sec)}</b> earlier, {measured ? 'measured' : 'an estimate'}
+                </>
+              )}
             </span>
-          </div>
+          )}
+          <dl
+            className="al-input__readings"
+            data-testid="latency-readout"
+            {...infoProps(
+              'Latency',
+              infoText(
+                'How long sound takes on its way through the computer: three figures the browser reports, the round trip Measure times, and how far a take is moved to make up for it.',
+                `Now: ${link ? `Link delay ${figures.link}` : `input ${figures.input}`}, output ${figures.output}, base ${figures.base}, round trip ${figures.trip}.`,
+              ),
+            )}
+          >
+            {link ? (
+              <div>
+                <dt {...linkDelayInfo}>Link</dt>
+                <dd
+                  className={linkDelaySec !== null ? 'text-al-text' : undefined}
+                  data-testid="latency-link"
+                  data-seconds={linkDelaySec ?? undefined}
+                  {...linkDelayInfo}
+                >
+                  {figures.link}
+                </dd>
+              </div>
+            ) : (
+              <div>
+                <dt {...LATENCY_INFO.input}>Input</dt>
+                <dd data-testid="latency-input" {...LATENCY_INFO.input}>
+                  {figures.input}
+                </dd>
+              </div>
+            )}
+            <div>
+              <dt {...LATENCY_INFO.output}>Output</dt>
+              <dd data-testid="latency-output" {...LATENCY_INFO.output}>
+                {figures.output}
+              </dd>
+            </div>
+            <div>
+              <dt {...LATENCY_INFO.base}>Base</dt>
+              <dd data-testid="latency-base" {...LATENCY_INFO.base}>
+                {figures.base}
+              </dd>
+            </div>
+            <div>
+              <dt {...tripInfo}>Trip</dt>
+              <dd
+                className={!link && measurement?.roundTripSec != null ? 'text-al-text' : undefined}
+                data-testid="latency-round-trip"
+                data-seconds={link ? undefined : (measurement?.roundTripSec ?? undefined)}
+                {...tripInfo}
+              >
+                {figures.trip}
+              </dd>
+            </div>
+          </dl>
           {input.notice && !input.error && (
             <p
-              className="overflow-hidden px-1.5 text-[10px] leading-4 text-al-muted"
+              className="al-input__alert"
               role="status"
               title={input.notice}
               data-testid="live-input-notice"
@@ -542,7 +769,8 @@ export default function LiveInputControls({
           )}
           {(input.error || measureError) && (
             <p
-              className="overflow-hidden px-1.5 text-[10px] leading-4 text-al-danger"
+              className="al-input__alert"
+              data-tone="danger"
               title={input.error ?? measureError ?? undefined}
               data-testid="live-input-error"
               {...infoProps(
@@ -557,142 +785,30 @@ export default function LiveInputControls({
               {input.error ?? measureError}
             </p>
           )}
-        </div>
-
-        <div className="flex min-w-0 flex-1 items-start gap-2 p-1.5">
-          <div className="flex shrink-0">
-            <Knob
-              label={LEVEL.label}
-              value={input.level}
-              min={LEVEL.min}
-              max={LEVEL.max}
-              step={0.01}
-              defaultValue={LEVEL.default}
-              unit="ratio"
-              size={28}
-              disabled={!active}
-              info={infoText(
-                'How loud the input is in the mix, after the effects of this channel: the fader of the Mic strip. With Rec: with FX, takes are recorded at this level too.',
-                !active && 'Locked while the input is off.',
-              )}
-              onChange={onLevelChange}
-              data-testid="live-input-level"
-            />
-            <Knob
-              label={PAN.label}
-              value={input.pan}
-              min={PAN.min}
-              max={PAN.max}
-              step={0.01}
-              defaultValue={PAN.default}
-              unit="raw"
-              bipolar
-              size={28}
-              disabled={!active}
-              info={infoText(STRIP_INFO.pan, !active && 'Locked while the input is off.')}
-              onChange={onPanChange}
-              data-testid="live-input-pan"
-            />
-          </div>
-
-          <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <dl
-              className="grid min-w-0 grid-cols-[auto_1fr] content-center gap-x-2 gap-y-px text-[10px] tabular-nums text-al-muted"
-              data-testid="latency-readout"
-              {...infoProps(
-                'Latency',
-                'How long sound takes on its way through the computer: three figures the browser reports, the round trip Measure times, and how far a take is moved to make up for it.',
-              )}
-            >
-              <dt className="text-al-dim" {...LATENCY_INFO.base}>Base</dt>
-              <dd data-testid="latency-base" {...LATENCY_INFO.base}>
-                {latency ? formatMs(latency.baseLatencySec) : '—'}
-              </dd>
-              <dt className="text-al-dim" {...LATENCY_INFO.output}>Output</dt>
-              <dd data-testid="latency-output" {...LATENCY_INFO.output}>
-                {latency && latency.outputLatencySec > 0 ? formatMs(latency.outputLatencySec) : '—'}
-              </dd>
-              {link ? (
-                <>
-                  <dt className="text-al-dim" {...linkDelayInfo}>Link</dt>
-                  <dd
-                    className={linkDelaySec !== null ? 'text-al-text' : undefined}
-                    data-testid="latency-link"
-                    data-seconds={linkDelaySec ?? undefined}
-                    {...linkDelayInfo}
-                  >
-                    {linkDelaySec !== null ? formatMs(linkDelaySec) : active ? 'settling' : '—'}
-                  </dd>
-                </>
-              ) : (
-                <>
-                  <dt className="text-al-dim" {...LATENCY_INFO.input}>Input</dt>
-                  <dd data-testid="latency-input" {...LATENCY_INFO.input}>
-                    {input.trackLatencySec !== null ? formatMs(input.trackLatencySec) : '—'}
-                  </dd>
-                </>
-              )}
-              <dt className="text-al-dim" {...tripInfo}>Trip</dt>
-              <dd
-                className={!link && measurement?.roundTripSec != null ? 'text-al-text' : undefined}
-                data-testid="latency-round-trip"
-                data-seconds={link ? undefined : (measurement?.roundTripSec ?? undefined)}
-                {...tripInfo}
-              >
-                {link ? 'not used' : measuring ? 'measuring…' : roundTripText(measurement)}
-              </dd>
-              {source && (
-                <>
-                  <dt className="text-al-dim" {...takesInfo}>Takes</dt>
-                  <dd
-                    title={
-                      link
-                        ? 'A take is placed by the beat Link carries: moved earlier by the channel’s delay and what the master’s chain holds back.'
-                        : 'A take is moved this much earlier, so it sits where it was played. Measure for the real figure on this device.'
-                    }
-                    data-testid="latency-takes"
-                    data-seconds={source.compensation.sec}
-                    data-source={source.compensation.source}
-                    {...takesInfo}
-                  >
-                    {link ? (
-                      // Placed by the beat Link carries: a figure once the channel plays in and its delay has settled.
-                      !active ? '—' : linkDelaySec === null ? 'settling' : `−${formatMs(source.compensation.sec)} Link`
-                    ) : (
-                      <>
-                        −{formatMs(source.compensation.sec)}
-                        {source.compensation.source === 'estimated' ? ' est.' : ''}
-                      </>
-                    )}
-                  </dd>
-                </>
-              )}
-            </dl>
-            <button
-              type="button"
-              disabled={!active || measuring || link}
-              onClick={onMeasure}
-              title={
-                link
-                  ? 'Not used for a Link channel: its takes are placed by the beat Link carries.'
-                  : 'Plays a short chirp through the output and times its return through the input (speakers → mic, or a loopback cable). Takes are moved earlier by what it finds.'
-              }
-              className="lm-button lm-button--neutral self-start"
-              data-testid="live-input-measure"
-              {...infoProps(
-                'Measure',
-                link
-                  ? 'Not used for a Link channel. Measure times sound on its way out of the speakers and back in, and a Link channel takes no such way: its takes are placed by the beat Link carries, which needs no measuring.'
-                  : infoText(
-                      'Plays three short chirps through the output and times their return through the input: speakers to microphone, or a loopback cable. Takes are then moved earlier by the round trip it finds, which is kept for this device.',
-                      measuring ? 'A measurement is running.' : !active && 'Switch the input on first.',
-                    ),
-              )}
-            >
-              Measure
-            </button>
-          </div>
-        </div>
+          <button
+            type="button"
+            disabled={!active || measuring || link}
+            onClick={onMeasure}
+            title={
+              link
+                ? 'Not used for a Link channel: its takes are placed by the beat Link carries.'
+                : 'Plays a short chirp through the output and times its return through the input (speakers → mic, or a loopback cable). Takes are moved earlier by what it finds.'
+            }
+            className="lm-button lm-button--neutral"
+            data-testid="live-input-measure"
+            {...infoProps(
+              'Measure',
+              link
+                ? 'Not used for a Link channel. Measure times sound on its way out of the speakers and back in, and a Link channel takes no such way: its takes are placed by the beat Link carries, which needs no measuring.'
+                : infoText(
+                    'Plays three short chirps through the output and times their return through the input: speakers to microphone, or a loopback cable. Takes are then moved earlier by the round trip it finds, which is kept for this device.',
+                    measuring ? 'A measurement is running.' : !active && 'Switch the input on first.',
+                  ),
+            )}
+          >
+            Measure
+          </button>
+        </Row>
       </div>
     </DeviceFrame>
   )

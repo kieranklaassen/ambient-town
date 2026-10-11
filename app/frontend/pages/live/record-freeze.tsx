@@ -2,8 +2,10 @@ import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'rea
 
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
+import { Hint, Says, Tick, Well } from '@/kit'
+
 import RecordNote from './record-mode-note'
-import { RECORD_BAR, RECORD_GAP } from './record-sing'
+import { KeepAction, WAY_ICONS, type WayState } from './record-way'
 import { FREEZE_BINS, type FreezeView } from './use-freeze'
 
 /** Freeze, as the page holds it and the panel shows it. */
@@ -20,7 +22,7 @@ export interface FreezeTools {
   inputOn: boolean
   /** What is held, read each frame by the drawing. */
   view: FreezeView
-  /** The cell went down, or came up. */
+  /** The pad went down, or came up. */
   onPress: (down: boolean) => void
   onLatchChange: (latch: boolean) => void
   onKeep: () => void
@@ -83,10 +85,22 @@ function Held({ view, held }: { view: FreezeView; held: boolean }) {
   )
 }
 
+/** What Freeze is doing now: at the head of its controls, and on its row in the list. */
+export function freezeState(freeze: FreezeTools): WayState {
+  return {
+    text: freeze.held ? 'Holding' : 'Nothing held',
+    lit: freeze.held,
+    title: 'Freeze, now',
+    info: freeze.held
+      ? 'The sound of one moment is held. It is not a loop: every overtone of that instant is kept sounding as it was.'
+      : 'Nothing is held. What was let go dies away in about a second.',
+  }
+}
+
 /**
- * Freeze, in the Record panel: the cell that holds the moment and what it
- * is doing, Latch and Keep under it, what is held drawn below, and a line
- * that says what it listens to.
+ * Freeze, in the Record panel: what it does in a sentence, the pad that
+ * holds the moment with what is held drawn in it, Latch and Keep under it,
+ * and a line that says what it listens to.
  */
 export default function FreezeBody({ enabled, freeze }: { enabled: boolean; freeze: FreezeTools }) {
   const { held, latch, note, keeping, inputOn, view, onPress, onLatchChange, onKeep, onNoteDismiss } = freeze
@@ -100,8 +114,18 @@ export default function FreezeBody({ enabled, freeze }: { enabled: boolean; free
   const listens = inputOn ? 'The keys and the live input' : 'The keys'
 
   return (
-    <>
-      <div className={RECORD_BAR}>
+    <div className="al-way">
+      <Says>Press and hold while the keys or the live input sound. The sound of that instant stays, every overtone of it, until you let go.</Says>
+      <Well
+        className="al-way__well al-way__pad"
+        data-held={held ? '' : undefined}
+        data-testid="freeze-display"
+        {...infoProps(
+          'What is held',
+          'The held sound as it is now: a bar for each band of it, low on the left, taller where it is louder. A still sound stands still here.',
+        )}
+      >
+        <Held view={view} held={held} />
         <button
           type="button"
           aria-pressed={held}
@@ -109,7 +133,7 @@ export default function FreezeBody({ enabled, freeze }: { enabled: boolean; free
           title={latch ? 'Freeze: a press holds the sound of this moment, the next lets it go' : 'Freeze: hold to keep the sound of this moment sounding'}
           onPointerDown={(event) => {
             if (event.button !== 0) return
-            // The hold is the cell's until the pointer comes up, wherever it has drifted to.
+            // The hold is the pad's until the pointer comes up, wherever it has drifted to.
             event.currentTarget.setPointerCapture?.(event.pointerId)
             onPress(true)
           }}
@@ -120,7 +144,7 @@ export default function FreezeBody({ enabled, freeze }: { enabled: boolean; free
           onBlur={() => {
             if (!latch && held) onPress(false)
           }}
-          className={`al-cell w-[100px] touch-none select-none ${held ? 'al-cell--on' : ''}`}
+          className="al-way__hold touch-none select-none"
           data-testid="freeze-hold"
           {...infoProps(
             'Freeze',
@@ -132,33 +156,26 @@ export default function FreezeBody({ enabled, freeze }: { enabled: boolean; free
                     : 'Holds the sound of the moment it is pressed in: play or sing, press, and that instant goes on sounding, still, with no end.',
                   latch
                     ? 'Latch is on: a press holds, the next press lets go.'
-                    : 'It holds for as long as the cell is held down, by the pointer or by Space or Enter with the cell in focus.',
+                    : 'It holds for as long as the pad is held down, by the pointer or by Space or Enter with the pad in focus.',
                   'Pressed in silence, it waits and holds the next sound that comes.',
+                  'The whole pad is the button, and what is held is drawn in it as bars, low on the left.',
                 ),
           )}
         >
-          {held ? 'Holding' : 'Freeze'}
+          <span className="al-way__hold-name">
+            {WAY_ICONS.hold}
+            {held ? 'Holding' : latch ? 'Press to freeze' : 'Hold to freeze'}
+          </span>
+          <span className="al-way__hold-says" data-testid="freeze-status">
+            {held ? (latch ? 'Held, press to let go' : 'Held while pressed') : 'The whole pad is the button. What is held shows as bars, low on the left.'}
+          </span>
         </button>
-        <span
-          className="flex min-w-0 flex-1 items-center truncate px-1.5 text-[10px] text-al-muted"
-          data-testid="freeze-status"
-          {...infoProps(
-            'Freeze, now',
-            held
-              ? 'The sound of one moment is held. It is not a loop: every overtone of that instant is kept sounding as it was.'
-              : 'Nothing is held. What was let go dies away in about a second.',
-          )}
-        >
-          {held ? (latch ? 'Held, press to let go' : 'Held while pressed') : latch ? 'Press to hold' : 'Hold to freeze'}
-        </span>
-      </div>
-      <div className={RECORD_BAR}>
-        <button
-          type="button"
-          aria-pressed={latch}
+      </Well>
+      <div className="al-way__acts">
+        <Tick
+          on={latch}
+          onChange={onLatchChange}
           title="Latch: a press holds the moment until the next press"
-          onClick={() => onLatchChange(!latch)}
-          className={`al-cell w-[60px] ${latch ? 'al-cell--on' : ''}`}
           data-testid="freeze-latch"
           {...infoProps(
             'Latch',
@@ -168,14 +185,14 @@ export default function FreezeBody({ enabled, freeze }: { enabled: boolean; free
           )}
         >
           Latch
-        </button>
-        <span className={RECORD_GAP} />
-        <button
-          type="button"
+        </Tick>
+        <Hint className="al-way__hint">{latch ? 'One press holds, the next lets go' : 'Held only while the pad is pressed'}</Hint>
+        <KeepAction
+          keeping={keeping}
+          more="the moment"
           disabled={!enabled || keeping}
           title="Keep the last moment held, as a take with its stroke"
           onClick={onKeep}
-          className="al-cell min-w-0 flex-1 border-r-0"
           data-testid="freeze-keep"
           {...infoProps(
             'Keep the moment',
@@ -184,22 +201,10 @@ export default function FreezeBody({ enabled, freeze }: { enabled: boolean; free
               'A moment that is still held is let go first.',
             ),
           )}
-        >
-          {keeping ? 'Keeping' : 'Keep'}
-        </button>
-      </div>
-      <div
-        className="relative min-h-0 flex-1 overflow-hidden bg-al-sunken"
-        data-testid="freeze-display"
-        {...infoProps(
-          'What is held',
-          'The held sound as it is now: a bar for each band of it, low on the left, taller where it is louder. A still sound stands still here.',
-        )}
-      >
-        <Held view={view} held={held} />
+        />
       </div>
       <p
-        className="flex h-5 shrink-0 items-center gap-1.5 border-t border-al-border px-1.5 text-[10px] text-al-muted"
+        className="al-way__foot"
         data-testid="freeze-listens"
         {...infoProps(
           'What it holds',
@@ -208,10 +213,10 @@ export default function FreezeBody({ enabled, freeze }: { enabled: boolean; free
             : 'Freeze listens to the keys as they are heard, after their effects. With the live input on it listens to that too; it never opens the microphone itself.',
         )}
       >
-        <span className="shrink-0 text-al-dim">Holds</span>
+        <span className="al-way__foot-name">Holds</span>
         <span className="min-w-0 truncate">{listens}</span>
       </p>
       <RecordNote note={note} testId="freeze-note" closes="Shuts this note and shows the controls it stands over again. The next press on Freeze or Keep tries again." onDismiss={onNoteDismiss} />
-    </>
+    </div>
   )
 }
