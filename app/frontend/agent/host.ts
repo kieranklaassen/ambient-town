@@ -83,6 +83,7 @@ import type { AudioStatus } from '@/pages/live/use-audio-start'
 import type { PushControl } from '@/push/connection'
 import type { InputDevice } from '@/pages/live/use-live-input'
 import type { KeepChannel, KeepOutcome, KeepSection, KeepSource, KeepState } from '@/pages/live/use-keep'
+import type { StrokeMergeOutcome } from '@/pages/live/use-stroke-merge'
 import type { RecordModeId } from '@/pages/live/record-modes'
 import type { ModeSource } from '@/audio/live-engine'
 import type { CleanJoin } from '@/audio/clean'
@@ -273,6 +274,11 @@ export interface AgentPageState {
   /** How far a new stroke of a factory sound is from the sound as listed, kind by kind in whole per cent; at 0 in all it is the sound itself (`pages/live/stroke-variants.ts`). */
   vary: VaryAmounts
   selectedId: string | null
+  /**
+   * Every selected stroke that is on the field, in the order picked: Shift and a click adds one
+   * (`pages/live/stroke-selection.ts`). `selectedId` is the last of them, the one the toolbar shows.
+   */
+  selectedIds: readonly string[]
   /** The marker picked in its lane, by id; picking a stroke lets go of it. */
   selectedMarkerId: string | null
   /** Key Map or MIDI Map mode, while one is on, and the control picked in it (its target key). */
@@ -959,7 +965,13 @@ export interface AgentHost {
   /** Sets how far a new stroke varies from its sound, 0 to 100 for each kind given, the others as they are; kept in the browser, not in the piece. */
   setVary(amounts: Partial<VaryAmounts>): void
   setTool(tool: PaintTool): void
-  select(strokeId: string | null): void
+  /** Selects a stroke by itself, or with null nothing. With `add` it joins what is selected, as Shift and a click does, and is the one picked last. */
+  select(strokeId: string | null, add?: boolean): void
+  /**
+   * Merge: the strokes with these ids become one stroke of one new take, rendered to audio
+   * (`pages/live/stroke-merge.ts`), which is then the one selected. One undo step.
+   */
+  mergeStrokes(strokeIds: readonly string[]): Promise<StrokeMergeOutcome>
   /** Picks a marker in its lane, or none. */
   selectMarker(markerId: string | null): void
   /** Gives a sound its track in the arrangement, so strokes and effects have somewhere to go. */

@@ -367,6 +367,19 @@ import {
   type StrokeChords,
 } from './stroke-chords'
 import StrokeMenu from './stroke-menu'
+import { MERGE_NEEDS_TWO } from './stroke-merge'
+import {
+  NO_SELECTION,
+  isSelected,
+  leadId,
+  pickLast,
+  selectAll,
+  selectOnly,
+  selectedStrokes,
+  toggleSelected,
+  type StrokeSelection,
+} from './stroke-selection'
+import { useStrokeMerge, type StrokeMergeOutcome } from './use-stroke-merge'
 import type { MenuAt } from './context-menu'
 import { useStrokeAge } from './use-stroke-age'
 import { takesNamed, useTakes } from './use-takes'
@@ -927,7 +940,20 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     () => new Set(perform.silent.split(' ').map(trackSound).filter((id) => id !== null)),
     [perform.silent],
   )
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  // What is selected on the field: one stroke, or with Shift several (`stroke-selection.ts`). The one picked last
+  // is the stroke the toolbar, the handles and the Strokes channel are about.
+  const [selection, setSelection] = useState<StrokeSelection>(NO_SELECTION)
+  // Every stroke of the selection that is on the field, in the order picked: what Merge, Delete, Mute and Reverse work on.
+  const chosen = useMemo(() => selectedStrokes(selection, regions), [selection, regions])
+  // The last of them: where the stroke picked last has left the field and others have not, the one picked before it.
+  const selectedId = leadId(selection, chosen)
+  /** One stroke selected by itself, or none: a plain press, a paste, a stroke just laid. The others selected with it are let go. */
+  const setSelectedId = useCallback((next: string | null | ((previous: string | null) => string | null)) => {
+    setSelection((previous) => {
+      const id = typeof next === 'function' ? next(previous.id) : next
+      return id === previous.id && previous.also.length === 0 ? previous : selectOnly(id)
+    })
+  }, [])
   // The marker picked in its lane: the arrows, Delete and Rename are about it while it is.
   const [pickedMarkerId, setPickedMarkerId] = useState<string | null>(null)
   const [renamingMarkerId, setRenamingMarkerId] = useState<string | null>(null)
@@ -1124,6 +1150,11 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const selected = useMemo(
     () => regions.find((region) => region.id === selectedId) ?? null,
     [regions, selectedId],
+  )
+  // The ones selected beside the stroke picked last: the field draws them selected too.
+  const alsoSelected = useMemo(
+    () => new Set(chosen.filter((stroke) => stroke.id !== selectedId).map((stroke) => stroke.id)),
+    [chosen, selectedId],
   )
   const brush: Brush | null = useMemo(
     () =>
@@ -3064,9 +3095,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // away. And Again: the stroke it varied stands where it stood. Again's line is a sentence, so it stands where
   // the status bar has its hint, and among the top bar's notes only where there is no status bar.
   // So is what a stroke's chords were set to (stroke-chords.ts): the stroke shows one chord of them at a time.
-  const [tapNote, setTapNote] = useState<{ says: string; of: 'tap' | 'again' | 'chords' } | null>(null)
+  const [tapNote, setTapNote] = useState<{ says: string; of: 'tap' | 'again' | 'chords' | 'merge' } | null>(null)
   const tapNoteTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  function sayInPassing(says: string, of: 'tap' | 'again' | 'chords') {
+  function sayInPassing(says: string, of: 'tap' | 'again' | 'chords' | 'merge') {
     if (tapNoteTimer.current !== null) clearTimeout(tapNoteTimer.current)
     setTapNote({ says, of })
     tapNoteTimer.current = setTimeout(
@@ -3292,8 +3323,12 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // The stroke's menu: a right-click on it, Chords on its row, or the command (stroke-menu.tsx).
   const [strokeMenu, setStrokeMenu] = useState<{ id: string; at: MenuAt } | null>(null)
   const menuStroke = strokeMenu ? (regions.find((stroke) => stroke.id === strokeMenu.id) ?? null) : null
+  // The menu of a stroke that is one of several selected is about all of them, where a row can be.
+  const menuSeveral = menuStroke !== null && chosen.length > 1 && chosen.some((stroke) => stroke.id === menuStroke.id)
   const openStrokeMenu = useCallback((id: string, at: MenuAt) => {
-    setSelectedId(id)
+    // A stroke that is one of several selected keeps them, and is then the one picked last: its menu has Merge for
+    // them all, and Again, Mute and the rest of the page go by the stroke that was pressed.
+    setSelection((previous) => (isSelected(previous, id) ? pickLast(previous, id) : selectOnly(id)))
     setStrokeMenu({ id, at })
   }, [])
   // The rest that asked for it was a palm's (timeline.tsx): that stroke's menu is shut, if it is the one open.
@@ -3365,7 +3400,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         arrangement.strokes.filter((item) => item.id !== clipId),
         'Delete stroke',
       )
-      setSelectedId((previous) => (previous === clipId ? null : previous))
+      // One of several selected leaves the others selected.
+      setSelection((previous) => (isSelected(previous, clipId) ? toggleSelected(previous, clipId) : previous))
     },
     [arrangement],
   )
@@ -3443,6 +3479,93 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     const copy = duplicateClip(selected)
     arrangement.commit([...arrangement.strokes, copy], 'Duplicate stroke')
     setSelectedId(copy.id)
+  }
+
+  /** A change to every selected stroke, as one undo step: one stroke is edited as ever, several under `label`. */
+  function changeChosen(change: (stroke: SampleRegion) => SampleRegion, label: string) {
+    if (chosen.length === 0) return
+    if (chosen.length === 1) {
+      changeClip(change(chosen[0]))
+      return
+    }
+    const ids = new Set(chosen.map((stroke) => stroke.id))
+    arrangement.commit(
+      arrangement.strokes.map((item) => (ids.has(item.id) ? change(item) : item)),
+      label,
+    )
+  }
+
+  /** Mute: the stroke picked last is muted or unmuted, and the others selected with it go the same way. */
+  function muteSelected() {
+    const lead = chosen[chosen.length - 1]
+    if (!lead) return
+    const muted = !lead.muted
+    changeChosen((stroke) => ({ ...stroke, muted }), muted ? 'Mute strokes' : 'Unmute strokes')
+  }
+
+  /** Reverse: every selected stroke is turned round. */
+  function reverseSelected() {
+    changeChosen(reverseClip, 'Reverse strokes')
+  }
+
+  /** Delete: every selected stroke goes, as one undo step. */
+  function deleteSelected() {
+    if (chosen.length === 0) return
+    if (chosen.length === 1) {
+      removeClip(chosen[0].id)
+      return
+    }
+    const gone = new Set(chosen.map((stroke) => stroke.id))
+    arrangement.commit(
+      arrangement.strokes.filter((item) => !gone.has(item.id)),
+      'Delete strokes',
+    )
+    setSelection(NO_SELECTION)
+  }
+
+  /** Shift and a press on a stroke: it joins the selection or leaves it. The field takes the keys, as on any press there. */
+  const toggleOnField = useCallback((clipId: string) => {
+    setSelection((previous) => toggleSelected(previous, clipId))
+    setPickedMarkerId(null)
+    const focused = document.activeElement
+    if (focused instanceof HTMLElement && focused !== document.body) focused.blur()
+  }, [])
+
+  /** Select All: every stroke on the field, the last to start picked last. */
+  function selectEveryStroke() {
+    setSelection(selectAll([...arrangement.strokes].sort((a, b) => a.startSec - b.startSec).map((stroke) => stroke.id)))
+    setPickedMarkerId(null)
+  }
+
+  // Merge: the selected strokes rendered to one take, and one stroke of it where they were (`stroke-merge.ts`).
+  const strokeMerge = useStrokeMerge({
+    engineRef,
+    arrangement,
+    takeIds: takes.ids,
+    takesReady: takes.ready,
+    ensureSound,
+    onTake: keepTake,
+  })
+  const mergeNow = strokeMerge.merge
+  /** Merges the strokes with these ids into one, which is then the one selected. */
+  async function mergeStrokes(ids: readonly string[]): Promise<StrokeMergeOutcome> {
+    const outcome = await mergeNow(ids)
+    if (outcome.merged) setSelection(selectOnly(outcome.stroke.id))
+    return outcome
+  }
+  /** Merge, as its key, its row of the stroke's menu and Find ask for it: the selection, and a line that says what came of it. */
+  function mergeSelected() {
+    // A remote has no engine to render on: it says where a merge is made.
+    if (stationNotes.refused(keymapRoute('stroke.merge'))) return
+    if (chosen.length < 2) {
+      sayInPassing(MERGE_NEEDS_TWO, 'merge')
+      return
+    }
+    // The render is a wait: the line says it is under way, and then what came of it.
+    sayInPassing(`Merging ${chosen.length} strokes…`, 'merge')
+    void mergeStrokes(chosen.map((stroke) => stroke.id)).then((outcome) =>
+      sayInPassing(outcome.merged ? outcome.note : outcome.reason, 'merge'),
+    )
   }
 
   // The stroke Copy or Cut took: the app's own clipboard, kept while the page is open.
@@ -4058,7 +4181,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
 
   function handleShortcut(action: ShortcutAction) {
     // On a remote a key that is switched off there says its line and does nothing.
-    if (stationNotes.refused(keymapRoute(action, selected !== null || selectedMarker !== null))) return
+    if (stationNotes.refused(keymapRoute(action, chosen.length > 0 || selectedMarker !== null))) return
     if (isChordPick(action)) {
       chords.tools.onSwap(chordPickDegree(action))
       return
@@ -4210,7 +4333,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       case 'stroke.delete':
         // What is selected goes: a marker, or a stroke.
         if (selectedMarker) removeMarkerById(selectedMarker.id)
-        else if (selected) removeClip(selected.id)
+        else deleteSelected()
         return
       case 'marker.set':
         toggleMarkerAtPlayhead()
@@ -4225,10 +4348,16 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         if (selectedMarker) setRenamingMarkerId(selectedMarker.id)
         return
       case 'stroke.mute':
-        if (selected) changeClip({ ...selected, muted: !selected.muted })
+        muteSelected()
         return
       case 'stroke.reverse':
-        if (selected) changeClip(reverseClip(selected))
+        reverseSelected()
+        return
+      case 'stroke.merge':
+        mergeSelected()
+        return
+      case 'stroke.selectAll':
+        selectEveryStroke()
         return
       case 'stroke.vary':
         void varyAgain()
@@ -4343,7 +4472,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     overlayOpen,
     computerKeys,
     markerSelected: selectedMarker !== null,
-    strokeSelected: selected !== null,
+    strokeSelected: chosen.length > 0,
     strokeCopied: () => copiedStroke.current !== null,
     takeKey: mapping.takeKey,
     liftKey: mapping.liftKey,
@@ -4375,7 +4504,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     bpm,
     onTempo: (next) => void changeTempo(next, 'here'),
     loopEnabled,
-    strokeSelected: selected !== null,
+    strokeSelected: chosen.length > 0,
     agentBusy: agent.window.busy,
     // Control mode and Play here, where the page has a station; and what Find's own commands do on a remote.
     onStation: pageStation.station ? stationNotes.choose : undefined,
@@ -5025,6 +5154,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     vary,
     // (The stroke that is selected and on the field: an id whose stroke is gone names nothing.)
     selectedId: selected?.id ?? null,
+    // Every selected stroke that is on the field, in the order picked: the one above is the last of them.
+    selectedIds: chosen.map((stroke) => stroke.id),
     selectedMarkerId: selectedMarker?.id ?? null,
     map: { mode: mapping.mode, picked: mapping.selected?.key ?? null, waiting: mapping.waiting },
     deviceChannel,
@@ -5391,7 +5522,11 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     setBrushRows: (rows) => setBrushRows(clampRows(rows)),
     setVary: changeVary,
     setTool,
-    select: setSelectedId,
+    select: (strokeId, add) => {
+      if (add && strokeId !== null) setSelection((previous) => pickLast(previous, strokeId))
+      else setSelectedId(strokeId)
+    },
+    mergeStrokes,
     selectMarker,
     ensureSound,
     keepProposals,
@@ -5737,8 +5872,16 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           className="truncate px-1.5 text-[10px] text-al-muted"
           role="status"
           title={tapNote.says}
-          data-testid={tapNote.of === 'again' ? 'again-note' : tapNote.of === 'chords' ? 'chords-note' : 'tap-note'}
-          {...(tapNote.of === 'chords'
+          data-testid={tapNote.of === 'again' ? 'again-note' : tapNote.of === 'chords' ? 'chords-note' : tapNote.of === 'merge' ? 'merge-note' : 'tap-note'}
+          {...(tapNote.of === 'merge'
+            ? infoProps(
+                'Merge',
+                infoText(
+                  'Merge made one stroke of the selected ones. This line says how many, what the new sound is called and what of them is in its audio, or why nothing was merged, and goes after a moment.',
+                  keyLine('stroke.merge'),
+                ),
+              )
+            : tapNote.of === 'chords'
             ? infoProps(
                 'Chords',
                 'The chords of a stroke were set. This line says which chords it now takes in turn and how many passes each lasts, or why it took none, and goes after a moment.',
@@ -6702,6 +6845,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           pencil={pencil}
           brush={brush}
           selectedId={selectedId}
+          alsoSelected={alsoSelected}
+          onSelectToggle={toggleOnField}
           depth={depth}
           playhead={playhead}
           startSec={startSec}
@@ -6876,11 +7021,11 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
               brushRows={brushRows}
               onBrushRowsChange={changeBrushRows}
               selected={selected}
-              onMuteSelected={() => selected && changeClip({ ...selected, muted: !selected.muted })}
-              onReverseSelected={() => selected && changeClip(reverseClip(selected))}
+              onMuteSelected={muteSelected}
+              onReverseSelected={reverseSelected}
               onDuplicateSelected={duplicateSelected}
               onCleanSelected={remoteSounds ? undefined : () => selected && void clean.open(selected.sampleId, selected.name)}
-              onDeleteSelected={() => selected && removeClip(selected.id)}
+              onDeleteSelected={deleteSelected}
               onClearAutomation={() => selected && changeClip({ ...selected, automation: [] })}
               onFadeInSelected={(sec) => selected && changeClip(setFadeIn(selected, sec))}
               onFadeOutSelected={(sec) => selected && changeClip(setFadeOut(selected, sec))}
@@ -7353,10 +7498,12 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             shift={keyShift}
             asksEnded={chordAsksEnded.get(menuStroke.id) ?? 0}
             againHeld={factorySample(menuStroke.sampleId) === undefined ? 'This stroke plays as it is: only factory sounds vary.' : undefined}
+            several={menuSeveral ? chosen.length : 1}
             onAgain={() => void varyAgain()}
-            onReverse={() => changeClip(reverseClip(menuStroke))}
-            onMute={() => changeClip({ ...menuStroke, muted: !menuStroke.muted })}
-            onDelete={() => removeClip(menuStroke.id)}
+            onReverse={() => (menuSeveral ? reverseSelected() : changeClip(reverseClip(menuStroke)))}
+            onMute={() => (menuSeveral ? muteSelected() : changeClip({ ...menuStroke, muted: !menuStroke.muted }))}
+            onDelete={() => (menuSeveral ? deleteSelected() : removeClip(menuStroke.id))}
+            onMerge={mergeSelected}
             onChords={(chords) => void giveChords([{ id: menuStroke.id, chords }])}
             onRandom={() => giveRandomChords(menuStroke)}
             onClose={() => setStrokeMenu(null)}

@@ -1638,6 +1638,134 @@ describe('select_stroke', () => {
     await call(host, 'select_stroke', { strokeId: stroke.strokeId })
     expect(host.arrangement.snapshot).toBe(before)
   })
+
+  it('adds a stroke to what is selected with add, and names them all in the order picked', async () => {
+    const { host, long } = await setup()
+    const [a, b, c] = await paint(host, [
+      { soundId: long.soundId, startSec: 0, durationSec: 2 },
+      { soundId: long.soundId, startSec: 4, durationSec: 2 },
+      { soundId: long.soundId, startSec: 8, durationSec: 2 },
+    ])
+    await call(host, 'select_stroke', { strokeId: a.strokeId })
+    expect(await call(host, 'select_stroke', { strokeId: c.strokeId, add: true })).toEqual({
+      selectedStrokeId: c.strokeId,
+      selectedStrokeIds: [a.strokeId, c.strokeId],
+    })
+    expect(await call(host, 'select_stroke', { strokeId: b.strokeId, add: true })).toEqual({
+      selectedStrokeId: b.strokeId,
+      selectedStrokeIds: [a.strokeId, c.strokeId, b.strokeId],
+    })
+    // One that is selected already is then the one picked last, and is there once.
+    expect(await call(host, 'select_stroke', { strokeId: a.strokeId, add: true })).toEqual({
+      selectedStrokeId: a.strokeId,
+      selectedStrokeIds: [c.strokeId, b.strokeId, a.strokeId],
+    })
+    expect((await call(host, 'list_strokes')).selectedStrokeIds).toEqual([c.strokeId, b.strokeId, a.strokeId])
+    expect((await call(host, 'get_state')).painting).toMatchObject({
+      selectedStrokeId: a.strokeId,
+      selectedStrokeIds: [c.strokeId, b.strokeId, a.strokeId],
+    })
+  })
+
+  it('lets the others go when a stroke is selected by itself', async () => {
+    const { host, long } = await setup()
+    const [a, b] = await paint(host, [
+      { soundId: long.soundId, startSec: 0, durationSec: 2 },
+      { soundId: long.soundId, startSec: 4, durationSec: 2 },
+    ])
+    await call(host, 'select_stroke', { strokeId: a.strokeId })
+    await call(host, 'select_stroke', { strokeId: b.strokeId, add: true })
+    expect(await call(host, 'select_stroke', { strokeId: a.strokeId })).toEqual({ selectedStrokeId: a.strokeId })
+    expect((await call(host, 'list_strokes')).selectedStrokeIds).toBeUndefined()
+    // Added to nothing, a stroke is selected by itself.
+    await call(host, 'select_stroke', { strokeId: null })
+    expect(await call(host, 'select_stroke', { strokeId: b.strokeId, add: true })).toEqual({ selectedStrokeId: b.strokeId })
+  })
+})
+
+describe('merge_strokes', () => {
+  async function three(audio = true) {
+    const set = await setup()
+    const strokes = await paint(set.host, [
+      { soundId: set.long.soundId, startSec: 2, durationSec: 4, row: 6 },
+      { soundId: set.long.soundId, startSec: 8, durationSec: 4, row: 6 },
+      { soundId: set.other.soundId, startSec: 20, durationSec: 2, row: 12 },
+    ])
+    // Audio has started. The host's merge renders nothing, so the engine is asked nothing.
+    if (audio) set.host.attach({ sample: () => undefined } as unknown as LiveEngine)
+    return { ...set, strokes }
+  }
+
+  it('makes one stroke of a take where the strokes were, and selects it', async () => {
+    const { host, strokes } = await three()
+    const [a, b, c] = strokes
+    const outcome = await call(host, 'merge_strokes', { strokeIds: [a.strokeId, b.strokeId] })
+    expect(outcome).toMatchObject({ merged: 2, place: 'kept', channel: 'joined', total: 2 })
+    expect(outcome.stroke).toMatchObject({ startSec: 2, durationSec: 10, row: 6, rows: 2 })
+    expect(storedIds(host)).toEqual([c.strokeId, outcome.stroke.strokeId].sort())
+    expect(host.page.selectedId).toBe(outcome.stroke.strokeId)
+    expect(host.log).toContain(`merge ${a.strokeId} ${b.strokeId}`)
+    // The take is a sound of its own, listed with the takes.
+    const { sounds } = await call(host, 'list_sounds', { source: 'take' })
+    expect((sounds as Row[]).map((sound) => [sound.soundId, sound.name])).toEqual([[outcome.stroke.soundId, 'Merged 1']])
+  })
+
+  it('says what of the strokes is in the audio', async () => {
+    const { host, strokes } = await three()
+    const [a, , c] = strokes
+    const outcome = await call(host, 'merge_strokes', { strokeIds: [a.strokeId, c.strokeId] })
+    // Two sounds on two lines: each place and each channel is printed, and the merged stroke sits in front.
+    expect(outcome).toMatchObject({ merged: 2, place: 'printed', channel: 'printed' })
+    expect(outcome.stroke).toMatchObject({ startSec: 2, row: 0, rows: 2 })
+    expect(outcome.setBack).toBeUndefined()
+    expect(outcome.liesOver).toBeUndefined()
+  })
+
+  it('is one undo step', async () => {
+    const { host, strokes } = await three()
+    const before = storedIds(host)
+    await call(host, 'merge_strokes', { strokeIds: strokes.map((stroke) => stroke.strokeId) })
+    expect(storedIds(host)).toHaveLength(1)
+    await call(host, 'undo')
+    expect(storedIds(host)).toEqual(before)
+  })
+
+  it('leaves a muted stroke where it is, and says how many stayed', async () => {
+    const { host, strokes } = await three()
+    const [a, b, c] = strokes
+    await update(host, c.strokeId, { muted: true })
+    const outcome = await call(host, 'merge_strokes', { strokeIds: [a.strokeId, b.strokeId, c.strokeId] })
+    expect(outcome).toMatchObject({ merged: 2, leftMuted: 1, total: 2 })
+    expect(storedIds(host)).toContain(c.strokeId)
+  })
+
+  it('names each stroke once', async () => {
+    const { host, strokes } = await three()
+    const [a, b] = strokes
+    const outcome = await call(host, 'merge_strokes', { strokeIds: [a.strokeId, b.strokeId, a.strokeId] })
+    expect(outcome.merged).toBe(2)
+  })
+
+  it('refuses fewer than two strokes that sound, and a stroke that is not there', async () => {
+    const { host, strokes } = await three()
+    const [a, b] = strokes
+    const before = host.arrangement.snapshot
+    expect(await refusal(host, 'merge_strokes', { strokeIds: [a.strokeId] })).toContain('strokeIds')
+    expect(await refusal(host, 'merge_strokes', {})).toContain('strokeIds is required')
+    expect(await refusal(host, 'merge_strokes', { strokeIds: [a.strokeId, 'region-none'] })).toContain('There is no stroke "region-none"')
+    // The same stroke twice is one stroke.
+    expect(await refusal(host, 'merge_strokes', { strokeIds: [a.strokeId, a.strokeId] })).toContain('Merge takes two strokes or more')
+    expect(host.arrangement.snapshot).toBe(before)
+    await update(host, b.strokeId, { muted: true })
+    expect(await refusal(host, 'merge_strokes', { strokeIds: [a.strokeId, b.strokeId] })).toContain('a muted stroke is not merged')
+    expect(storedIds(host)).toHaveLength(3)
+  })
+
+  it('needs audio: before it has started nothing is merged', async () => {
+    const { host, strokes } = await three(false)
+    expect(await refusal(host, 'merge_strokes', { strokeIds: strokes.map((stroke) => stroke.strokeId) })).toContain('start_audio')
+    expect(storedIds(host)).toHaveLength(3)
+  })
 })
 
 describe('set_paint_tool', () => {
