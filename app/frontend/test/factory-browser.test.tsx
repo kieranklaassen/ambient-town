@@ -22,6 +22,7 @@ import { MASTER_LIMITER } from '@/audio/arrangement-score'
 import { CHAINS, PRESETS, SINE_PRESETS, chainById, instrumentName, type ChainPatch, type PresetPatch } from '@/audio/factory'
 import { CHAIN_PACKS, PACKS, PACK_CHAIN_COUNT, PACK_PRESET_COUNT, loadPackChains, loadPacks, packChains, packPresets } from '@/audio/factory-packs'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
+import { soundFamily } from '@/audio/families'
 import type { LiveEngine } from '@/audio/live-engine'
 import type { ActiveSound, DeviceChannel } from '@/pages/live/device-strip'
 import {
@@ -38,7 +39,7 @@ import {
 import PatchBrowser, { ROWS_AT_A_TIME, groupPatches, patchSearchable, type PatchRow } from '@/pages/live/patch-browser'
 import { RECENT_STORAGE_KEY, STARRED_STORAGE_KEY, chainKey, resetPickPrefs, sampleKey, soundKey } from '@/pages/live/pick-prefs'
 import { searchScore } from '@/pages/live/pick-search'
-import SampleBrowser, { formatLength, groupByKind } from '@/pages/live/sample-browser'
+import SampleBrowser, { formatLength, groupByKind, sampleGroupOf } from '@/pages/live/sample-browser'
 import type { Renders } from '@/audio/renders'
 import { chainTargetKey, useFactory } from '@/pages/live/use-factory'
 import { useFactoryPreview, type FactoryPreview } from '@/pages/live/use-factory-preview'
@@ -2253,10 +2254,14 @@ describe('SampleBrowser with the factory bank', () => {
 
   it('puts the factory sounds under their kind, each header counting its rows and folding', () => {
     factory()
-    const groups = groupByKind(FACTORY_SAMPLE_ITEMS, (sample) => sample.kind)
+    const groups = groupByKind(FACTORY_SAMPLE_ITEMS, (sample) => sampleGroupOf(sample, sample.kind))
     expect(groups.reduce((count, group) => count + group.rows.length, 0)).toBe(FACTORY_SAMPLE_ITEMS.length)
-    expect(screen.getAllByRole('heading').map((heading) => heading.textContent)).toEqual(groups.map((group) => group.label))
-    expect(screen.getAllByTestId('group-count').map((count) => count.textContent)).toEqual(groups.map((group) => String(group.rows.length)))
+    // A head shows once every group before it is drawn whole: the list draws so many rows at first, and the last groups wait past them.
+    const before = (index: number) => groups.slice(0, index).reduce((count, group) => count + group.rows.length, 0)
+    const reached = groups.filter((_, index) => index === 0 || before(index) <= drawnAtFirst(FACTORY_SAMPLE_ITEMS.length))
+    expect(reached.length).toBeGreaterThan(1)
+    expect(screen.getAllByRole('heading').map((heading) => heading.textContent)).toEqual(reached.map((group) => group.label))
+    expect(screen.getAllByTestId('group-count').map((count) => count.textContent)).toEqual(reached.map((group) => String(group.rows.length)))
     const search = screen.getByTestId('sample-filter') as HTMLInputElement
     expect(search.placeholder).toBe(`Search ${FACTORY_SAMPLE_ITEMS.length} samples`)
     expect(screen.queryByTestId('sample-count')).toBeNull()
@@ -2279,7 +2284,7 @@ describe('SampleBrowser with the factory bank', () => {
     expect(screen.getByTestId('sample-count').textContent).toBe(`${sampleRows().length} of ${FACTORY_SAMPLE_ITEMS.length}`)
     fireEvent.keyDown(search, { key: 'Escape' })
     expect(search.value).toBe('')
-    expect(screen.getAllByTestId('sample-group')).toHaveLength(groups.length)
+    expect(screen.getAllByTestId('sample-group')).toHaveLength(reached.length)
   })
 
   const sampleChip = (id: string) => screen.getByTestId(`sample-scope-${id}`) as HTMLButtonElement
@@ -2287,7 +2292,7 @@ describe('SampleBrowser with the factory bank', () => {
 
   it('has a cell per kind of factory sound with its count, dim at none, that narrows the list', () => {
     factory()
-    const groups = groupByKind(FACTORY_SAMPLE_ITEMS, (sample) => sample.kind)
+    const groups = groupByKind(FACTORY_SAMPLE_ITEMS, (sample) => sampleGroupOf(sample, sample.kind))
     const cells = within(screen.getByTestId('sample-kinds')).getAllByRole('button') as HTMLButtonElement[]
     expect(cells.map((cell) => cell.textContent)).toEqual(groups.map((group) => `${group.label}${group.rows.length}`))
 
@@ -2304,6 +2309,42 @@ describe('SampleBrowser with the factory bank', () => {
     const empty = cells.filter((cell) => within(cell).getByTestId('kind-count').textContent === '0')
     expect(empty.length).toBeGreaterThan(0)
     for (const cell of empty) expect(cell.disabled).toBe(true)
+  })
+
+  it('has the drums, the glitches and the basses each in a group and a cell of their own, ahead of their kind', () => {
+    const drums = FACTORY_SAMPLE_ITEMS.filter((sample) => soundFamily(sample.id) === 'drums')
+    const glitch = FACTORY_SAMPLE_ITEMS.filter((sample) => soundFamily(sample.id) === 'glitch')
+    const bass = FACTORY_SAMPLE_ITEMS.filter((sample) => soundFamily(sample.id) === 'bass')
+    // Under the kind alone all three were beat loops, one-shots and drones among the others.
+    expect(drums.some((sample) => sample.kind === 'beat')).toBe(true)
+    expect(bass.some((sample) => sample.kind === 'oneshot')).toBe(true)
+
+    factory({ brushSampleId: drums[0].id })
+    const cell = (kind: string) => screen.getByTestId(`sample-kind-${kind}`)
+    expect(cell('drums').textContent).toBe(`Drums${drums.length}`)
+    expect(cell('glitch').textContent).toBe(`Glitch${glitch.length}`)
+    expect(cell('bass').textContent).toBe(`Bass${bass.length}`)
+    // What is left under Beat loop is no drum, glitch or bass: the pulses.
+    const pulses = FACTORY_SAMPLE_ITEMS.filter((sample) => sample.kind === 'beat' && soundFamily(sample.id) === undefined)
+    expect(cell('beat').textContent).toBe(`Beat loop${pulses.length}`)
+    expect(screen.getAllByRole('heading').map((heading) => heading.textContent)).toEqual(expect.arrayContaining(['Bass', 'Drums', 'Glitch']))
+
+    // The Drums cell shows the drum loops alone, and each row keeps the mark of its kind.
+    fireEvent.click(cell('drums'))
+    expect(sampleNames()).toEqual(drums.map((sample) => sample.name))
+    expect(screen.getAllByRole('heading').map((heading) => heading.textContent)).toEqual(['Drums'])
+    expect(screen.getAllByTestId('group-count').map((count) => count.textContent)).toEqual([String(drums.length)])
+    expect(resolveInfo(screen.getAllByTestId('sample-group')[0])?.text).toContain('Drum Kit')
+    // The brush is a drum loop: the foot names its group, as the head over it does.
+    expect(screen.getByTestId('sample-footer').textContent).toContain('Drums ·')
+    fireEvent.click(cell('drums'))
+
+    // "drums" finds them, though no name says so of most; "glitch" and "bass" find theirs.
+    fireEvent.change(screen.getByTestId('sample-filter'), { target: { value: 'drums' } })
+    expect(sampleNames()).toEqual(expect.arrayContaining(drums.map((sample) => sample.name)))
+    expect(cell('drums').textContent).toBe(`Drums${drums.length}`)
+    fireEvent.change(screen.getByTestId('sample-filter'), { target: { value: 'glitch' } })
+    expect(sampleNames()).toEqual(expect.arrayContaining(glitch.map((sample) => sample.name)))
   })
 
   it('stars a local file under its name, since its id is new on every visit', () => {

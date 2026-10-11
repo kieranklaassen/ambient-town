@@ -8,6 +8,7 @@ import { DEVICE_CATEGORIES } from '@kieranklaassen/live-mix'
 import type { PhraseNote } from '@kieranklaassen/live-mix/dsp'
 
 import { withCurrentPatchIds } from '@/audio/device-ids'
+import { INSTRUMENT_FAMILIES, instrumentFamily } from '@/audio/families'
 import { planarFromSample } from '@/audio/factory'
 import {
   MADE_DEFAULT_PEAK_DB,
@@ -310,20 +311,25 @@ export const makingTools: AgentTool[] = [
     name: 'list_devices',
     title: 'List instruments and effects',
     description:
-      'Every instrument and effect in the app with a line on what it is: the building blocks of a made sound, a preset, a chain, or a channel\'s effects. get_device gives one device\'s parameters and presets. Once audio runs the list also has devices that go on channels only (marked channelsOnly): a few plain filters, EQs and dynamics, and in the desktop app the VST3 and Audio Unit plug-ins found on the machine (marked plugin too). A made sound is rendered offline, from the devices without that mark.',
+      'Every instrument and effect in the app with a line on what it is: the building blocks of a made sound, a preset, a chain, or a channel\'s effects. get_device gives one device\'s parameters and presets. An instrument says its family, the group of the Presets list most of its presets are in (pad, keys, bass, bell, string, plucked, wind, voice, organ, drone, texture, drum): the picker lists the instruments under it, so family "drum" is the kits. Once audio runs the list also has devices that go on channels only (marked channelsOnly): a few plain filters, EQs and dynamics, and in the desktop app the VST3 and Audio Unit plug-ins found on the machine (marked plugin too). A made sound is rendered offline, from the devices without that mark.',
     area: 'making',
     input: object({
       category: choice(
         'Only this kind of device.',
         DEVICE_CATEGORIES.map((category) => category.id),
       ),
+      family: choice(
+        'Only the instruments of this family, as the instrument picker groups them: "drum" for the kits, "bass" for the basses.',
+        INSTRUMENT_FAMILIES.map((family) => family.id),
+      ),
       query: string('Only devices whose name or description has every one of these words.'),
     }),
     readOnly: true,
-    run: (args: { category?: string; query?: string }, host) => {
+    run: (args: { category?: string; family?: string; query?: string }, host) => {
       const words = (args.query ?? '').toLowerCase().split(/\s+/).filter(Boolean)
       const devices = listDevices(host)
         .filter((device) => !args.category || device.category === args.category)
+        .filter((device) => !args.family || (device.category === 'instrument' && instrumentFamily(device.id)?.id === args.family))
         .filter((device) => {
           const text = `${device.id} ${device.name} ${device.description ?? ''}`.toLowerCase()
           return words.every((word) => text.includes(word))
@@ -332,6 +338,7 @@ export const makingTools: AgentTool[] = [
           deviceId: device.id,
           name: device.name,
           category: device.category,
+          ...(device.category === 'instrument' && instrumentFamily(device.id) ? { family: instrumentFamily(device.id)!.id } : {}),
           description: device.description ?? '',
           parameters: Object.keys(device.params).length,
           presets: Object.keys(device.presets ?? {}),

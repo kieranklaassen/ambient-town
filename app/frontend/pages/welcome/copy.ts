@@ -419,7 +419,7 @@ export const SECTIONS: Section[] = [
       {
         title: 'The factory',
         features: [
-          { name: `${n(sounds)} sounds`, text: `A bank of ${COUNTS.bankSounds} and ${COUNTS.inAPack} more in each of ${packs} packs, listed by kind: Drone, Pad, Texture, One-shot, Melodic, Beat loop.` },
+          { name: `${n(sounds)} sounds`, text: `A bank of ${COUNTS.bankSounds} and ${COUNTS.inAPack} more in each of ${packs} packs, listed by kind: Drone, Pad, Texture, One-shot, Melodic, Beat loop, with the basses, the drums and the glitches in groups of their own.` },
           { name: 'Loops that come round', text: 'Drones, pads, textures and phrases are written to loop without a seam. The rest ring out.' },
           { name: 'Loops that keep time', text: 'Drum loops, glitches, pulses and bass lines are played at the tempo of the piece. Change the tempo and they follow it, and what you painted with them still fits.' },
           { name: 'Sounds follow the key', text: 'Change the key of the piece and the factory sounds move to it, names and all: Low drone D becomes Low drone A.' },

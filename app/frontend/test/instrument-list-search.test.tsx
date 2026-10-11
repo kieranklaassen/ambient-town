@@ -141,6 +141,18 @@ describe('The instrument picker’s search, on a name typed in full', () => {
     expect(action()).toBe('Load Chord Harp onto Keys')
   })
 
+  it('starts the list of instruments from its top again, however far it was scrolled by hand', () => {
+    draw()
+    const list = screen.getByTestId('instrument-list')
+    list.scrollTop = 240
+    // What answers the search leads the list: left where it was, the list would show the tail of what did not.
+    type('har')
+    expect(list.scrollTop).toBe(0)
+    list.scrollTop = 240
+    fireEvent.click(screen.getByRole('button', { name: /^Instruments/ }))
+    expect(list.scrollTop).toBe(0)
+  })
+
   it('puts the cursor on the preset of that name, and Return loads that one', async () => {
     const { onInstrumentChange } = draw()
     type('Slow strings')
@@ -172,13 +184,14 @@ describe('The instrument picker’s search, emptied again', () => {
     const { onInstrumentChange } = draw('harp')
     const opened = action()
     expect(selected('harp')).toBe('true')
-    // Pad is the first row and answers "pa"; with the letters taken out it is the first row still.
-    type('pa')
-    expect(selected('pad')).toBe('true')
+    // Chord Harp is the first row (the two harps are of a family the bank knows, so they lead the stand-ins that have none)
+    // and answers "cho"; with the letters taken out it is the first row still.
+    type('cho')
+    expect(selected('chord-harp')).toBe('true')
     type('')
-    expect(instruments()[0]).toBe('pad')
+    expect(instruments()[0]).toBe('chord-harp')
     expect(selected('harp')).toBe('true')
-    expect(selected('pad')).toBe('false')
+    expect(selected('chord-harp')).toBe('false')
     expect(action()).toBe(opened)
     // The same after a word nothing has.
     type('qqzz')

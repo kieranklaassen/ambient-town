@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
-import { soundResults, type PickInstrument, type SoundFilter } from './instrument-picker'
+import { instrumentFamily } from '@/audio/families'
+
+import { PLUGIN_FAMILY, instrumentSections, pickInstruments, soundResults, type PickInstrument, type SoundFilter } from './instrument-picker'
+import { instrumentChoices } from './instrument-rack'
 import { deviceKey, presetKey } from './pick-prefs'
 
 const instrument = (id: string, name: string, presets: string[], plugin = false): PickInstrument => ({
@@ -204,5 +207,88 @@ describe('soundResults', () => {
       expect(glass.shown).toBe(GLASS)
       expect(glass.left[0].byName).toBe(true)
     })
+  })
+})
+
+describe('the instruments under their families', () => {
+  // The app's own instruments as the picker lists them, with no engine: the families come from the bank.
+  const listed = pickInstruments(instrumentChoices(), null)
+  const results = (query: string, filter: SoundFilter = null) =>
+    soundResults({ instruments: listed, query, filter, shownId: null, loadedId: 'sine', starred: new Set(), recent: [] })
+
+  it('lists them family by family in the bank’s order, the sine first and the kits under Drums', () => {
+    const sections = instrumentSections(results('').left, false)
+    expect(sections.map((section) => section.label)).toEqual([
+      'Pads', 'Keys', 'Bass', 'Bells', 'Strings', 'Plucked', 'Wind', 'Voices', 'Organs', 'Drones', 'Textures', 'Drums',
+    ])
+    expect(sections.reduce((count, section) => count + section.rows.length, 0)).toBe(listed.length)
+    expect(sections[0].rows[0].instrument.id).toBe('sine')
+    const drums = sections.find((section) => section.key === 'drum')!
+    expect(names(drums.rows)).toEqual(['Drum Kit', 'Glitch Kit'])
+    // Inside a family the order is the list's own: by name.
+    for (const section of sections) {
+      const rest = names(section.rows).filter((name) => name !== 'Sine')
+      expect(rest, section.label).toEqual([...rest].sort((a, b) => a.localeCompare(b)))
+      for (const row of section.rows) expect(row.instrument.family?.id).toBe(section.key)
+    }
+    // The rows are in the order the heads are drawn in, so the arrow keys walk the column as it reads.
+    expect(sections.flatMap((section) => section.rows)).toEqual(results('').left)
+  })
+
+  it('finds the kits by drums and by beat, which neither is named', () => {
+    for (const typed of ['drums', 'beat', 'percussion', 'DRUMS']) {
+      const found = results(typed)
+      const matched = found.left.filter((row) => row.match && row.byName)
+      expect(names(matched), typed).toEqual(['Drum Kit', 'Glitch Kit'])
+      expect(found.shown?.id, typed).toBe('drum-kit')
+      expect(found.instrumentCount, typed).toBe(2)
+    }
+    // "drum" is in a name too: the one named so leads the one found by its family alone.
+    const drum = results('drum')
+    expect(names(drum.left.slice(0, 2))).toEqual(['Drum Kit', 'Glitch Kit'])
+    expect(drum.left[0].byFamily).toBeUndefined()
+    expect(drum.left[1].byFamily).toBe(true)
+    const [match, rest] = instrumentSections(drum.left, true)
+    expect([match.key, rest.key]).toEqual(['match', 'rest'])
+    expect(names(match.rows).slice(0, 2)).toEqual(['Drum Kit', 'Glitch Kit'])
+  })
+
+  it('finds a family’s instruments after the ones named by the word', () => {
+    const bass = results('bass')
+    const named = bass.left.filter((row) => row.byName && !row.byFamily)
+    expect(named.every((row) => row.instrument.name.toLowerCase().includes('bass'))).toBe(true)
+    // Every instrument of the family answers, named so or not, and none of another family does by its family.
+    const answering = bass.left.filter((row) => row.byName)
+    expect(answering.map((row) => row.instrument.id).sort()).toEqual(
+      listed.filter((instrument) => instrumentFamily(instrument.id)?.id === 'bass').map((instrument) => instrument.id).sort(),
+    )
+    // The Presets chip searches preset names alone: a family finds no instrument there.
+    expect(results('drums', 'presets').left.filter((row) => row.byName)).toEqual([])
+  })
+
+  it('lists a plug-in under Plug-ins after the families, and one with no family last', () => {
+    const hosted = { id: 'native:synth', name: 'A Hosted Synth', description: 'A plug-in.' }
+    const unknown = { id: 'not-in-the-bank', name: 'Aardvark', description: 'No preset of it is in the bank.' }
+    const picked = pickInstruments([...instrumentChoices(), hosted, unknown], null)
+    expect(picked.slice(-2).map((instrument) => [instrument.id, instrument.family?.id])).toEqual([
+      ['native:synth', PLUGIN_FAMILY.id],
+      ['not-in-the-bank', undefined],
+    ])
+    const sections = instrumentSections(
+      soundResults({ instruments: picked, query: '', filter: null, shownId: null, starred: new Set(), recent: [] }).left,
+      false,
+    )
+    expect(sections.slice(-3).map((section) => [section.key, section.label])).toEqual([
+      ['drum', 'Drums'],
+      ['plugin', 'Plug-ins'],
+      ['other', 'Other'],
+    ])
+  })
+
+  it('keeps one head, Instruments, over rows that were given no family', () => {
+    expect(instrumentSections(find('').left, false).map((section) => [section.key, section.label, section.rows.length])).toEqual([
+      ['all', 'Instruments', 5],
+    ])
+    expect(instrumentSections([], false)).toEqual([])
   })
 })
