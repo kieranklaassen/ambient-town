@@ -658,8 +658,8 @@ function Strip({
               )
             : infoText(
                 effects > 0
-                  ? 'The door into the chain of this channel, with each effect and its knobs from left to right. The number is how many effects it runs through, and the squares before it are the colours of their plates, in order; a plain one is an effect with no look of its own. Mix, in the first row there, comes back here.'
-                  : 'The door into the chain of this channel, where Add effect… puts an effect on; it has none yet. Mix, in the first row there, comes back here.',
+                  ? 'The door into the chain of this channel, with each effect and its knobs from left to right. The number is how many effects it runs through, and the squares before it are the colours of their plates, in order; a plain one is an effect with no look of its own. Mix, the first of the four places at the left edge of the bar, comes back here.'
+                  : 'The door into the chain of this channel, where Add effect… puts an effect on; it has none yet. Mix, the first of the four places at the left edge of the bar, comes back here.',
                 info.chain,
               ),
         )}
