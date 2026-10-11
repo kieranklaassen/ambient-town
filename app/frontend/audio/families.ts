@@ -90,6 +90,20 @@ export function instrumentFamilyById(id: string): InstrumentFamily | undefined {
   return familiesById.get(id)
 }
 
+/** What a family is asked for by: its id as the bank writes it ("drum"), and what its group is called ("drums"). */
+function namesOf(family: InstrumentFamily): string[] {
+  return [...new Set([family.id, family.label.toLowerCase()])]
+}
+
+/** Every name an instrument family is asked for by, a family's id ahead of its group's name: what a tool offers for its family. */
+export const INSTRUMENT_FAMILY_NAMES: readonly string[] = [...new Set(INSTRUMENT_FAMILIES.flatMap(namesOf))]
+
+/** An instrument family by its id or by what its group is called, so "drum" and "drums" are one family. An id wins where the two would name different families. */
+export function instrumentFamilyNamed(name: string): InstrumentFamily | undefined {
+  const asked = name.trim().toLowerCase()
+  return familiesById.get(asked) ?? INSTRUMENT_FAMILIES.find((family) => namesOf(family).includes(asked))
+}
+
 /** A typed word is taken for a family's from this many letters: "p" and "pa" are the start of a name, "pad" and "pia" may be a family. */
 const FAMILY_WORD_LETTERS = 3
 
@@ -113,6 +127,21 @@ export type SoundFamily = 'bass' | 'drums' | 'glitch'
 export type SoundGroup = SoundKind | SoundFamily
 
 export const SOUND_FAMILIES: readonly SoundFamily[] = ['bass', 'drums', 'glitch']
+
+/** What a family of sounds is asked for by: its own name, and the names of the instrument family that goes by it, so "drum" is the drum loops as it is the kits. */
+function soundFamilyNames(family: SoundFamily): string[] {
+  const instruments = instrumentFamilyNamed(family)
+  return [...new Set([family, ...(instruments ? namesOf(instruments) : [])])]
+}
+
+/** Every name a family of sounds is asked for by, its own name first. */
+export const SOUND_FAMILY_NAMES: readonly string[] = [...new Set(SOUND_FAMILIES.flatMap(soundFamilyNames))]
+
+/** A family of sounds by any name it is asked for by. */
+export function soundFamilyNamed(name: string): SoundFamily | undefined {
+  const asked = name.trim().toLowerCase()
+  return SOUND_FAMILIES.find((family) => family === asked) ?? SOUND_FAMILIES.find((family) => soundFamilyNames(family).includes(asked))
+}
 
 export const SOUND_FAMILY_LABELS: Readonly<Record<SoundFamily, string>> = {
   bass: 'Bass',

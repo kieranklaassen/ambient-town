@@ -3,7 +3,7 @@
 
 import { encodeWav } from '@kieranklaassen/live-mix'
 
-import { SOUND_FAMILIES, soundFamily } from '@/audio/families'
+import { SOUND_FAMILY_NAMES, soundFamily, soundFamilyNamed } from '@/audio/families'
 import { planarFromSample } from '@/audio/factory'
 import { keepsTime, knownDurationSec, soundPackById, soundPacksArrived } from '@/audio/factory-sounds'
 import { isWatchedUrl } from '@/audio/local-file-url'
@@ -108,7 +108,7 @@ export const soundTools: AgentTool[] = [
     input: object({
       source: choice('Only sounds from here; take is what was recorded from the live input.', ['factory', 'made', 'library', 'local', 'take']),
       kind: choice('Only sounds of this kind.', SOUND_KINDS),
-      family: choice('Only the factory sounds of this family: the basses, the drum loops, or the glitch loops.', SOUND_FAMILIES),
+      family: choice('Only the factory sounds of this family: the basses, the drum loops, or the glitch loops. "drum" is taken for drums, as list_devices names the kits\' family.', SOUND_FAMILY_NAMES),
       pack: string(`Only the factory sounds of this pack, by its id from list_packs; "${FACTORY_BANK}" for the factory sounds that belong to no pack.`),
       query: string('Only sounds whose name or description has every one of these words.'),
       onTimeline: boolean('Only sounds that have strokes on the timeline.'),
@@ -138,6 +138,7 @@ export const soundTools: AgentTool[] = [
         return args.pack === FACTORY_BANK ? sound.pack === undefined : sound.pack === args.pack
       }
       const words = (args.query ?? '').toLowerCase().split(/\s+/).filter(Boolean)
+      const family = args.family === undefined ? undefined : soundFamilyNamed(args.family)
       const rows = everySound(host)
         // On a remote, the sounds its main station can play: what this browser alone has is not painted with there.
         .filter((sound) => isOffered(host, sound.id))
@@ -145,7 +146,7 @@ export const soundTools: AgentTool[] = [
         .map((sound) => describeSound(host, sound))
         .filter((row) => !args.source || row.source === args.source)
         .filter((row) => !args.kind || row.kind === args.kind)
-        .filter((row) => !args.family || row.family === args.family)
+        .filter((row) => !family || row.family === family)
         .filter((row) => !args.onTimeline || row.strokes > 0)
         .filter((row) => {
           const text = `${row.name} ${row.description ?? ''}`.toLowerCase()
