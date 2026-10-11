@@ -10934,6 +10934,8 @@ html.al-number-dragging * {
 /* A low pane (under 24 rows): the groups of the head stand without their names, which each control's title and the info view still say. */
 .al-browser--low .al-head :is(.lm-group__head, .lm-group > .lm-group__name) {
   display: none;
+}
+
 /* --- The piece row keeps its names, and a selected stroke moves nothing (round three, b) --- */
 
 /*
