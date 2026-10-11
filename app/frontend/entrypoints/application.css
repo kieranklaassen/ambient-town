@@ -8554,7 +8554,8 @@ html.al-number-dragging * {
 
 /* Sing: its settings stand on three sides, picked by a choice, or by a list where three cells have no room. */
 .al-sing__side-list,
-.al-sing__grid-list {
+.al-sing__grid-list,
+.al-sing__feel-list {
   display: none;
 }
 
@@ -8593,10 +8594,10 @@ html.al-number-dragging * {
   color: var(--lm-accent);
 }
 
-/* The two ends of the range a knob is moved over: a number each. */
+/* The two ends of the range a knob is moved over: a number each, "43.4%" with room before the arrow. */
 .lm-dropdown.al-way__range {
   flex: none;
-  inline-size: 52px;
+  inline-size: 58px;
   padding-inline: 5px 14px;
   font-family: var(--font-mono);
   font-size: 10px;
@@ -9115,6 +9116,48 @@ html.al-number-dragging * {
   }
 }
 
+/*
+  Sing on a low bar: a fader, and a knob the voice moves, stay one thing under their name where the other rows
+  give theirs up. Side by side with the choices a fader was left a few px to be drawn in, and nothing said which
+  of two faders was Pull, or which of two knobs the vowel's. Under a finger a row with a fader is a line of its
+  own by the rule for every way of Record (round three): the width here is for a pointer.
+*/
+@container record (max-height: 229px) {
+  .al-sing .al-way__rows > :is(.lm-block-row:has(> .lm-fader), .al-way__move) {
+    display: flex;
+  }
+
+  .al-recway__body:not(.lm-finger) .al-sing .al-way__rows > .lm-block-row:has(> .lm-fader) {
+    flex: 1 1 150px;
+    flex-wrap: nowrap;
+  }
+
+  .al-sing .al-way__rows > .al-way__move {
+    flex: 0 1 auto;
+  }
+
+  .al-sing .al-way__rows > :is(.lm-block-row:has(> .lm-fader), .al-way__move) > .lm-block-row__name {
+    display: block;
+    flex: 0 0 34px;
+  }
+}
+
+/*
+  Low and narrow: each of them, and the two vowels, has a line to itself under the lists and the choices, and
+  whether notes play stands beside the list of sides, where the line has room for it.
+*/
+@container record (max-height: 229px) and (max-width: 299px) {
+  .al-sing .al-way__rows > :is(.lm-block-row:has(> .lm-fader), .al-way__move, .al-way__ends-row) {
+    display: flex;
+    flex: 1 0 100%;
+    order: 1;
+  }
+
+  .al-sing .al-way__rows > .al-sing__sides > * {
+    order: -1;
+  }
+}
+
 /* Low and narrow at once: what the way is doing is said in its head alone. */
 @container record (max-height: 159px) and (max-width: 299px) {
   .al-way__now {
@@ -9131,6 +9174,53 @@ html.al-number-dragging * {
 
   .al-sing .al-way__acts {
     margin-block-end: 2px;
+  }
+
+  /*
+    Feel and Moves are four lines there, which with a pointer is all the room under the action: the drawing is
+    the Notes side's, and these two are what they set. Under a finger each line is a finger tall (round three),
+    and the four scroll under the action where six and the drawing did.
+  */
+  .al-sing:not([data-side='notes']) > .al-way__well {
+    display: none;
+  }
+
+  /* Follows is a list beside Time's, so that the three lines under them are the three faders. */
+  .al-sing__feel-cells {
+    display: none;
+  }
+
+  .al-sing__feel-list {
+    display: block;
+    flex: none;
+  }
+
+  /* Three lists on a line: 60 px each is what the line has. */
+  .al-sing :is(.al-sing__side-list, .al-sing__grid-list, .al-sing__feel-list) {
+    inline-size: 60px;
+  }
+
+  /* With a pointer, four lines of 20 px with 2 px between are the 86 px there are: the foot of the last is the panel's. */
+  .al-sing .al-way__rows > :is(.lm-block-row:has(> .lm-fader), .al-way__move, .al-way__ends-row) {
+    min-block-size: 20px;
+  }
+
+  .al-sing .al-way__rows,
+  .al-sing > .al-way__well {
+    margin-block-end: 2px;
+  }
+
+  .al-sing .al-way__gauge {
+    flex-basis: 26px;
+  }
+
+  /* Add a filter by its one word, beside the knob it would be given. */
+  .al-sing__more {
+    display: none;
+  }
+
+  .al-sing__filter {
+    text-transform: capitalize;
   }
 }
 
