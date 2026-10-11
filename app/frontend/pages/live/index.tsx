@@ -3715,6 +3715,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     piece: uploadPiece,
     cover: coverPiece,
     palette: coverPalette,
+    storage: browserStorage(),
   })
   // The Export panel's second page, where the exported file is published; the header's notes about an
   // upload and a publish show while it is not on screen.
