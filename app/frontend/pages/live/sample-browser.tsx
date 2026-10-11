@@ -21,6 +21,7 @@ import type { SoundKind } from '@kieranklaassen/live-mix'
 import type { FactoryPack } from '@kieranklaassen/live-mix/dsp'
 import { SOUND_KIND_LABELS, SoundIcon, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
+import { SOUND_FAMILY_INFO, SOUND_FAMILY_LABELS, soundFamily, type SoundFamily, type SoundGroup } from '@/audio/families'
 import { SOUND_PACKS, loadSoundPacks, shownBpm } from '@/audio/factory-sounds'
 import { Choice, Dropdown, Group, Hint, NamedChip, Offer, PlainAction, Tally, type ChoiceOption } from '@/kit'
 import { GENERATED_KINDS, GENERATED_KIND_LABELS, type GeneratedKind } from '@/audio/generated-sounds'
@@ -91,7 +92,7 @@ const MODE_INFO: Record<BrowserMode, { tab: string; pane: string }> = {
 
 /** What the info view says of each source of samples, on its tab. */
 const TAB_INFO: Record<BrowserTab, string> = {
-  factory: 'Lists the sounds that ship with the app, under their kind: the factory bank and, where there are packs, a hundred more to each pack. Each is rendered in the page the first time it is used.',
+  factory: 'Lists the sounds that ship with the app, under their kind, with the basses, the drums and the glitches each in a group of their own: the factory bank and, where there are packs, a hundred more to each pack. Each is rendered in the page the first time it is used.',
   made: 'Lists the sounds made in the app, kept in this browser: the ones the agent made, from New sound or its own pane, and the ones generated with Make a new sound. They are painted with, played and deleted like any other.',
   library: 'Lists the samples of your library, kept in your account: the same list on the website and in the desktop app, read again when the window comes back to the front. The row under From uploads an audio file.',
   local: 'Lists audio files from a folder on this computer, read where they are and not uploaded: WAV, AIFF, MP3, M4A, FLAC, Ogg, Opus and CAF. Open the folder again on a later visit to get them back.',
@@ -285,20 +286,33 @@ export function formatLength(sec: number): string {
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`
 }
 
-/** A stretch of the list under one header: the factory sounds of one kind. */
+/** What each group of the factory sounds is called: the kinds as the library names them, and the families that have a group of their own. */
+export const SOUND_GROUP_LABELS: Readonly<Record<SoundGroup, string>> = { ...SOUND_KIND_LABELS, ...SOUND_FAMILY_LABELS }
+
+/**
+ * The group a factory sound is listed under: Bass, Drums or Glitch for one
+ * played on a bass or a kit (`audio/families.ts`), else its kind. A drum
+ * loop is a beat loop by its kind, and so is a bass line and a pulse on a
+ * marimba: under the kind alone the three were one group of a hundred.
+ */
+export function sampleGroupOf(sample: SampleItem, kind: SoundKind | undefined): SoundGroup | undefined {
+  return soundFamily(sample.id) ?? kind
+}
+
+/** A stretch of the list under one header: the factory sounds of one kind, or of one family. */
 export interface SampleGroup<T extends SampleItem> {
-  kind: SoundKind
+  kind: SoundGroup
   label: string
   rows: T[]
 }
 
-/** Sounds under their kind, kinds in the order the list first names them; a sound whose kind is not known is left out. */
-export function groupByKind<T extends SampleItem>(samples: readonly T[], kindOf: (sample: T) => SoundKind | undefined): SampleGroup<T>[] {
-  const groups = new Map<SoundKind, SampleGroup<T>>()
+/** Sounds under their group, groups in the order the list first names them; a sound whose group is not known is left out. */
+export function groupByKind<T extends SampleItem>(samples: readonly T[], kindOf: (sample: T) => SoundGroup | undefined): SampleGroup<T>[] {
+  const groups = new Map<SoundGroup, SampleGroup<T>>()
   for (const sample of samples) {
     const kind = kindOf(sample)
     if (!kind) continue
-    const group = groups.get(kind) ?? { kind, label: SOUND_KIND_LABELS[kind], rows: [] }
+    const group = groups.get(kind) ?? { kind, label: SOUND_GROUP_LABELS[kind], rows: [] }
     group.rows.push(sample)
     groups.set(kind, group)
   }
@@ -367,7 +381,7 @@ export default function SampleBrowser({ remote = null, samples, library, factory
   const emptyOnRemote = remote ? emptyRemoteList(tab, remote) : null
   // The chip clicked last. Until one is, All is on: "In this piece" would close the list round the brush at the first stroke.
   const [chosen, setChosen] = useState<ListScope | null>(null)
-  const [kind, setKind] = useState<SoundKind | null>(null)
+  const [kind, setKind] = useState<SoundGroup | null>(null)
   const { starred, recent, prefs } = usePickPrefs()
   // With a finger, a × that takes something away for good asks twice.
   const twoPresses = useTwoPresses()
@@ -379,18 +393,20 @@ export default function SampleBrowser({ remote = null, samples, library, factory
       const described = describedById.get(sample.id)
       // The kind its row and its group show: what it was made as, before what is heard in it once it is read.
       const sampleKind = described?.kind ?? sampleInfo.get(sample.id)?.analysis?.kind
-      return { sample, name: sample.name, more: [sampleKind ? SOUND_KIND_LABELS[sampleKind] : '', described?.description ?? '', (described?.pack && packNames.get(described.pack)) ?? ''] }
+      // A drum loop is found by "drums" as well as by "beat": its family is searched with its kind.
+      const family = tab === 'factory' ? soundFamily(sample.id) : undefined
+      return { sample, name: sample.name, more: [sampleKind ? SOUND_KIND_LABELS[sampleKind] : '', family ? SOUND_FAMILY_LABELS[family] : '', described?.description ?? '', (described?.pack && packNames.get(described.pack)) ?? ''] }
     })
     return searchRows(entries, filter).map((entry) => entry.sample)
-  }, [activeList, describedById, sampleInfo, filter, packNames])
+  }, [activeList, describedById, sampleInfo, filter, packNames, tab])
   const pieceApplies = useMemo(() => inPiece !== undefined && activeList.some((sample) => inPiece.has(sample.id)), [activeList, inPiece])
   const scope = scopeInUse(chosen, 'all', pieceApplies)
   const { counts, rows: scoped } = useMemo(
     () => scopeRows({ found, scope, keyOf: (sample: SampleItem) => sampleKey(sample.id, sample.name), starred, recent, inContext: (sample) => inPiece?.has(sample.id) ?? false, searching }),
     [found, scope, starred, recent, inPiece, searching],
   )
-  // The factory sounds come by kind, known from their recipes; the other lists fill in as files are read, so they stay flat.
-  const kindOf = (sample: SampleItem) => describedById.get(sample.id)?.kind
+  // The factory sounds come by kind, known from their recipes, with the basses, the drums and the glitches each in a group of their own; the other lists fill in as files are read, so they stay flat.
+  const kindOf = (sample: SampleItem) => sampleGroupOf(sample, describedById.get(sample.id)?.kind)
   const kinds = useMemo(() => (tab === 'factory' ? groupByKind(activeList, kindOf) : null), [tab, activeList, describedById])
   const narrowed = kinds && kind !== null && kinds.some((group) => group.kind === kind) ? kind : null
   const visible = narrowed ? scoped.filter((sample) => kindOf(sample) === narrowed) : scoped
@@ -688,7 +704,7 @@ export default function SampleBrowser({ remote = null, samples, library, factory
       {mode === 'effects' && effects}
       {mode === 'samples' && (<>
       <div className="al-head shrink-0" data-testid="sample-head">
-        <SearchRow value={filter} onChange={setFilter} placeholder={`Search ${countOf(activeList.length, 'sample')}`} shown={visible.length} total={activeList.length} label="Search samples" testId="sample-filter" countTestId="sample-count" info="Finds samples in this list by a word of their name, their kind or what they are made of. Folded groups open while something is typed." onInto={intoList} previewMode={previewMode} onPreviewModeChange={onPreviewModeChange} />
+        <SearchRow value={filter} onChange={setFilter} placeholder={`Search ${countOf(activeList.length, 'sample')}`} shown={visible.length} total={activeList.length} label="Search samples" testId="sample-filter" countTestId="sample-count" info="Finds samples in this list by a word of their name, their kind or what they are made of; a factory bass, drum loop or glitch loop by Bass, Drums or Glitch too. Folded groups open while something is typed." onInto={intoList} previewMode={previewMode} onPreviewModeChange={onPreviewModeChange} />
         <Group name="From" note={<span data-testid="source-holds">{SOURCE_HOLDS[tab]}</span>}>
           <Choice wrap label="Browser source" value={tab} onChange={setTab} options={sources} />
           {tab === 'factory' && soundPacks.length > 0 && <SoundPackBar packs={soundPacks} value={soundPack} onChange={chooseSoundPack} bankCount={bankCount} waiting={packsWaiting} onFetch={onFetchSoundPacks} />}
@@ -807,7 +823,7 @@ export default function SampleBrowser({ remote = null, samples, library, factory
               if (!reached) return null
               return (
                 <section key={group.kind} aria-label={group.label} data-group={group.kind}>
-                  <GroupHeader label={group.label} count={group.rows.length} open={open} onToggle={() => toggle(group.kind)} testId="sample-group" info={`The factory sounds of one kind: ${group.label}.`} />
+                  <GroupHeader label={group.label} count={group.rows.length} open={open} onToggle={() => toggle(group.kind)} testId="sample-group" info={SOUND_FAMILY_INFO[group.kind as SoundFamily] ?? `The factory sounds of one kind: ${group.label}.`} />
                   {open && <ul role="list">{rows.map(listed)}</ul>}
                 </section>
               )
@@ -821,9 +837,11 @@ export default function SampleBrowser({ remote = null, samples, library, factory
         const { kind, durationSec, described } = describe(brush)
         // Inside one pack every row is from it: the foot need not say so.
         const from = soundPack === ALL_SOUND_PACKS && described?.pack ? packNames.get(described.pack) : undefined
-        const meta = [kind && SOUND_KIND_LABELS[kind], durationSec != null && formatLength(durationSec), from].filter(Boolean).join(' · ')
+        // What its group in the list is called: a drum loop's foot says Drums, as its header does.
+        const group = tab === 'factory' ? sampleGroupOf(brush, kind) : kind
+        const meta = [group && SOUND_GROUP_LABELS[group], durationSec != null && formatLength(durationSec), from].filter(Boolean).join(' · ')
         return (
-          <ListFooter testId="sample-footer" press={doublePress.props} infoTitle="Brush" info={`The sound you paint with: its name, its kind and its length, and for a sound of a pack which pack. A factory or made sound adds a line on how it sounds, and one that cannot be read a line on why.${onLayAcross ? ' When Return finds no rows free across the whole piece it lays nothing, and the line says so until the field or the brush changes.' : ''}`}>
+          <ListFooter testId="sample-footer" press={doublePress.props} infoTitle="Brush" info={`The sound you paint with: its name, its kind (Bass, Drums or Glitch for a factory sound in one of those groups) and its length, and for a sound of a pack which pack. A factory or made sound adds a line on how it sounds, and one that cannot be read a line on why.${onLayAcross ? ' When Return finds no rows free across the whole piece it lays nothing, and the line says so until the field or the brush changes.' : ''}`}>
             <FooterTitle name={brush.name} meta={meta} />
             {layNote ? <p className="shrink-0 border-b border-al-line px-1.5 py-0.5 text-[10px] leading-4 text-al-danger" role="status" title={layNote} data-testid="sample-lay-note"><span className="line-clamp-2">{layNote}</span></p> : sampleFaults.has(brush.id) ? <FooterNote>{sampleFaults.get(brush.id)!}</FooterNote> : described?.description && <FooterNote>{described.description}</FooterNote>}
           </ListFooter>

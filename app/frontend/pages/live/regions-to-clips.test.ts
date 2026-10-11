@@ -250,6 +250,24 @@ describe('automationBreakpoints', () => {
     ])
   })
 
+  it('is the lane from a second on, for a render that starts there: it opens on the level the lane has then', () => {
+    const flat = region({ startSec: 4, durationSec: 8, automation: [[0.25, 0.5]] })
+    // Part of the way along the stroke: the level there, and the bends before it left out.
+    expect(automationBreakpoints([flat], 8)).toEqual([
+      { timeSec: 8, value: -20, curve: 'linear' },
+      { timeSec: 12, value: -20, curve: 'linear' },
+      { timeSec: 12 + AUTOMATION_RELEASE_SEC, value: 0, curve: 'step' },
+    ])
+    // Ahead of the stroke: unity up to it, as from the top of the loop.
+    expect(automationBreakpoints([flat], 2)).toEqual([{ timeSec: 2, value: 0, curve: 'step' }, ...automationBreakpoints([flat]).slice(1)])
+    // Where the stroke starts: the lane as it is from there.
+    expect(automationBreakpoints([flat], 4)).toEqual(automationBreakpoints([flat]).slice(1))
+    // Once the stroke and its release are over there is no lane left.
+    expect(automationBreakpoints([flat], 12 + AUTOMATION_RELEASE_SEC)).toEqual([])
+    // From the top of the loop it is the lane itself.
+    expect(automationBreakpoints([flat], 0)).toEqual(automationBreakpoints([flat]))
+  })
+
   it('adds nothing for strokes without automation or muted ones', () => {
     expect(automationBreakpoints([])).toEqual([])
     expect(automationBreakpoints([region()])).toEqual([])

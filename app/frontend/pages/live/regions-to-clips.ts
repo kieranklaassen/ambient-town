@@ -105,19 +105,25 @@ function strokeLevelDb(region: SampleRegion, timeSec: number): number | null {
  * The sample has one lane for all of its strokes, so where two automated ones
  * overlap the louder line wins: neither stroke is pulled under its own line,
  * and no stroke's release can silence one that is still sounding.
+ *
+ * With `fromSec` the lane is the part of it from that second on, for a render
+ * that starts there (a merge, `stroke-merge.ts`): it opens on the level the
+ * lane has at that second, and the bends before it are left out.
  */
-export function automationBreakpoints(regions: readonly SampleRegion[]): Breakpoint[] {
+export function automationBreakpoints(regions: readonly SampleRegion[], fromSec = 0): Breakpoint[] {
   const automated = regions
-    .filter((region) => !region.muted && region.automation.length > 0)
+    .filter((region) => !region.muted && region.automation.length > 0 && clipEndSec(region) + AUTOMATION_RELEASE_SEC > fromSec)
     .sort((a, b) => a.startSec - b.startSec)
   if (automated.length === 0) return []
 
   // Every second the merged lane can bend at: each stroke's edges, the seconds
   // of its own breakpoints, and its release.
-  const bends: { timeSec: number; curve: Breakpoint['curve'] }[] = []
+  let bends: { timeSec: number; curve: Breakpoint['curve'] }[] = []
   // A lane reads its first breakpoint's value before it, so without this the
   // strokes ahead of the first automated one would play at that stroke's level.
-  if (automated[0].startSec > 0) bends.push({ timeSec: 0, curve: 'step' })
+  if (automated[0].startSec > fromSec) bends.push({ timeSec: fromSec, curve: 'step' })
+  // A stroke already sounding there: the lane opens part of the way along its line.
+  else if (automated[0].startSec < fromSec) bends.push({ timeSec: fromSec, curve: 'linear' })
   for (const region of automated) {
     const at = ([t]: AutomationPoint): number => region.startSec + t * region.durationSec
     const end = clipEndSec(region)
@@ -127,7 +133,7 @@ export function automationBreakpoints(regions: readonly SampleRegion[]): Breakpo
     bends.push({ timeSec: end, curve: 'linear' })
     bends.push({ timeSec: end + AUTOMATION_RELEASE_SEC, curve: 'step' })
   }
-  bends.sort((a, b) => a.timeSec - b.timeSec)
+  bends = bends.filter((bend) => bend.timeSec >= fromSec).sort((a, b) => a.timeSec - b.timeSec)
 
   return bends.map(({ timeSec, curve }) => {
     const levels = automated

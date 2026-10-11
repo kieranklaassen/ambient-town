@@ -5,6 +5,12 @@
 // takes in turn (`stroke-chords.ts`): which chords, in what order, and how
 // many passes each lasts.
 //
+// A stroke that is one of several selected (Shift and a click, `stroke-selection.ts`)
+// has the menu of them all where a row can be: Reverse, Mute and Delete are
+// about every selected stroke, and Merge makes one stroke of them
+// (`stroke-merge.ts`). Again, how often it sounds and the chords stay the
+// pressed stroke's own.
+//
 // The chords are set a turn at a time: the row of turns says the chords in
 // order, a press on one picks it, and a press on a chord of the key puts that
 // turn there. The menu stays open while they are set, since each press is
@@ -23,6 +29,7 @@ import type { VaryAmounts } from '@/audio/factory-sounds'
 import ContextMenu, { MenuCell, MenuCells, MenuItem, MenuNote, MenuSection, type MenuAt } from './context-menu'
 import { shortcutLabel } from './keymap'
 import { RandomizeSection } from './randomize'
+import { MERGE_NEEDS_TWO } from './stroke-merge'
 import {
   CHORD_PASS_CHOICES,
   DEFAULT_CHORD_PASSES,
@@ -47,6 +54,8 @@ interface StrokeMenuProps {
   asksEnded?: number
   /** Why Again is held, where it is: the stroke's sound is one that does not vary. */
   againHeld?: string
+  /** How many strokes are selected with this one, itself among them: with two or more, Reverse, Mute, Delete and Merge are about them all. */
+  several?: number
   onAgain: () => void
   /** Vary: how far each new stroke is from its sound, kind by kind, which Again gives this stroke another variant at. */
   vary: VaryAmounts
@@ -58,6 +67,8 @@ interface StrokeMenuProps {
   onReverse: () => void
   onMute: () => void
   onDelete: () => void
+  /** Merge the selected strokes into one. Left out, the menu has no Merge. */
+  onMerge?: () => void
   /** The stroke's chords as they now are to be: undefined for none of its own. */
   onChords: (chords: StrokeChords | undefined) => void
   /** Draws a pattern nobody chose and gives it to the stroke; what it drew, or undefined where the sound has too few chords. */
@@ -79,7 +90,10 @@ export function chordToAdd(steps: readonly number[], choices: readonly number[])
 
 const PASS_NOTE = 'A pass is one time round the loop, or round the sound\'s own lane where Repeats gave it one. Passes are counted from Stop.'
 
-export default function StrokeMenu({ at, stroke, shift, asksEnded = 0, againHeld, onAgain, vary, onVary, onChance, brief, onReverse, onMute, onDelete, onChords, onRandom, onClose }: StrokeMenuProps) {
+export default function StrokeMenu({ at, stroke, shift, asksEnded = 0, againHeld, several = 1, onAgain, vary, onVary, onChance, brief, onReverse, onMute, onDelete, onMerge, onChords, onRandom, onClose }: StrokeMenuProps) {
+  // The rows that are about every selected stroke say how many that is.
+  const all = several > 1
+  const these = all ? `${several} strokes` : ''
   // What the menu shows is what was last asked for here: the stroke takes it a moment later, once its audio is made.
   const has = chordsShown(stroke)
   const [draft, setDraft] = useState<StrokeChords>(has)
@@ -106,23 +120,52 @@ export default function StrokeMenu({ at, stroke, shift, asksEnded = 0, againHeld
   return (
     <ContextMenu at={at} label={`Stroke ${stroke.name}`} onClose={onClose} testId="stroke-menu">
       <MenuItem
-        label={stroke.reversed ? 'Play forwards' : 'Reverse'}
+        label={all ? `Reverse ${these}` : stroke.reversed ? 'Play forwards' : 'Reverse'}
         keys={shortcutLabel('stroke.reverse')}
-        info={{ title: 'Reverse', text: stroke.reversed ? 'Plays this stroke forwards again.' : 'Plays this stroke backwards.' }}
+        info={{
+          title: 'Reverse',
+          text: all
+            ? `Turns each of the ${these} selected round: one that plays forwards plays backwards, and one that plays backwards plays forwards again. One undo step.`
+            : stroke.reversed
+              ? 'Plays this stroke forwards again.'
+              : 'Plays this stroke backwards.',
+        }}
         onPick={onReverse}
         testId="stroke-menu-reverse"
       />
       <MenuItem
-        label={stroke.muted ? 'Unmute' : 'Mute'}
+        label={`${stroke.muted ? 'Unmute' : 'Mute'}${all ? ` ${these}` : ''}`}
         keys={shortcutLabel('stroke.mute')}
-        info={{ title: stroke.muted ? 'Unmute' : 'Mute', text: stroke.muted ? 'Lets this stroke sound again.' : 'Leaves this stroke out of playback. It stays on the field.' }}
+        info={{
+          title: stroke.muted ? 'Unmute' : 'Mute',
+          text: all
+            ? stroke.muted
+              ? `Lets the ${these} selected sound again. One undo step.`
+              : `Leaves the ${these} selected out of playback. They stay on the field. One undo step.`
+            : stroke.muted
+              ? 'Lets this stroke sound again.'
+              : 'Leaves this stroke out of playback. It stays on the field.',
+        }}
         onPick={onMute}
         testId="stroke-menu-mute"
       />
+      {onMerge && (
+        <MenuItem
+          label={all ? `Merge ${these}` : 'Merge'}
+          keys={shortcutLabel('stroke.merge')}
+          held={all ? undefined : MERGE_NEEDS_TWO}
+          info={{
+            title: 'Merge',
+            text: 'Makes one stroke of the selected strokes: they are rendered to one piece of audio, kept as a take, and one stroke of it stands where they were, sounding as they did. What they share stays live (a line of the field, a channel of the mix); the rest is in the audio. A muted stroke stays. One undo step.',
+          }}
+          onPick={onMerge}
+          testId="stroke-menu-merge"
+        />
+      )}
       <MenuItem
-        label="Delete"
+        label={all ? `Delete ${these}` : 'Delete'}
         keys={shortcutLabel('stroke.delete')}
-        info={{ title: 'Delete', text: 'Takes this stroke off the field. Undo brings it back.' }}
+        info={{ title: 'Delete', text: all ? `Takes the ${these} selected off the field. Undo brings them back.` : 'Takes this stroke off the field. Undo brings it back.' }}
         onPick={onDelete}
         testId="stroke-menu-delete"
       />
