@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { chordMoves, chordName, keyChord, soundDegree } from '@kieranklaassen/live-mix/dsp'
 
-import { FACTORY_SAMPLES, variantChanges, variantNotes, variantOf, variantOnChord, variantSampleId, variantSoundSampleId } from '@/audio/factory-sounds'
+import { FACTORY_SAMPLES, VARIANT_SEEDS, variantChanges, variantNotes, variantOf, variantOnChord, variantSampleId, variantSoundSampleId } from '@/audio/factory-sounds'
 
 import {
   CHORD_PASS_CHOICES,
@@ -46,14 +46,28 @@ vi.mock('@kieranklaassen/live-mix/dsp', async (original) => {
     chordMoves: (sound: Parameters<typeof actual.chordMoves>[0]) => actual.chordMoves(sound).filter((step) => !dropped.has(step)),
   }
 })
-afterEach(() => dropped.clear())
+// The audio the library leaves where its sound is written in a test, though it is that sound on a said chord: what
+// saying a chord the written notes cannot stand on comes to. Empty outside the tests that say so.
+const unsaid = vi.hoisted(() => new Set<number>())
+vi.mock('@/audio/factory-sounds', async (original) => {
+  const actual = await original<typeof import('@/audio/factory-sounds')>()
+  return {
+    ...actual,
+    variantChanges: (sampleId: number) => {
+      const changes = actual.variantChanges(sampleId)
+      return changes && unsaid.has(sampleId) ? { ...changes, chordSteps: 0 } : changes
+    },
+  }
+})
+afterEach(() => {
+  dropped.clear()
+  unsaid.clear()
+})
 
 /** A sound of the bank that can be put on plenty of chords, and one made of another sound's audio if the bank has one. */
 const pad = FACTORY_SAMPLES.reduce((best, each) => (chordMoves(each.sound).length > chordMoves(best.sound).length ? each : best))
 const moves = chordMoves(pad.sound)
 const [first, second, third] = moves
-/** A chord the sound cannot take, where it has one inside the reach. */
-const out = [-3, -2, -1, 1, 2, 3].find((step) => !moves.includes(step))
 
 let strokes = 0
 function stroke(more: Partial<SampleRegion> = {}, sample = pad): SampleRegion {
@@ -335,12 +349,12 @@ describe('chords asked for strokes of a piece', () => {
     expect(refused).toEqual([{ strokeId: take.id, name: 'Take 1', why: chordsRefusal(take) }])
     // Chords taken off a take are nothing to refuse.
     expect(strokesGivenChords([take], [{ id: take.id, chords: undefined }], 0).refused).toEqual([])
-    if (out !== undefined) {
-      const far = strokesGivenChords([a], [{ id: a.id, chords: { steps: [0, out], every: 4 } }], 0)
-      expect(far.given).toEqual([])
-      expect(far.refused[0].why).toContain(`cannot be put ${chordStepWords(out)} (${out})`)
-      expect(far.refused[0].why).toContain(`0 (${chordNameOf(pad.id, 0, 0)})`)
-    }
+    // A chord the sound cannot take, asked of a sound that has one in reach: the bank's richest may have none.
+    const b = stroke({}, narrow)
+    const far = strokesGivenChords([b], [{ id: b.id, chords: { steps: [0, never], every: 4 } }], 0)
+    expect(far.given).toEqual([])
+    expect(far.refused[0].why).toContain(`cannot be put ${chordStepWords(never)} (${never})`)
+    expect(far.refused[0].why).toContain(`0 (${chordNameOf(narrow.id, 0, 0)})`)
   })
 
   const REACH = [-3, -2, -1, 1, 2, 3]
@@ -353,13 +367,13 @@ describe('chords asked for strokes of a piece', () => {
   /** Vary as it is until somebody moves it, in per cent. */
   const VARY = { chords: 40, speed: 25, pattern: 50, touch: 50 }
   /**
-   * The first variant of a sound of the bank whose seed drew a chord that passes `test`: the sample, the variant
-   * and the chord. Null where no seed tried drew one.
+   * The first variant of a sound of `sounds` whose seed, of the first `seeds`, drew a chord that passes `test`: the
+   * sample, the variant and the chord. Null where no seed tried drew one.
    */
-  function drawn(test: (sample: (typeof FACTORY_SAMPLES)[number], drew: number, variant: number) => boolean) {
-    for (const sample of FACTORY_SAMPLES) {
+  function drawn(test: (sample: (typeof FACTORY_SAMPLES)[number], drew: number, variant: number) => boolean, seeds = 120, sounds = FACTORY_SAMPLES) {
+    for (const sample of sounds) {
       if (chordMoves(sample.sound).length < 3) continue
-      for (let seed = 1; seed <= 120; seed += 1) {
+      for (let seed = 1; seed <= seeds; seed += 1) {
         const variant = variantSampleId(sample.sound, seed, VARY)
         const drew = variantChanges(variant)?.chordSteps ?? 0
         if (drew !== 0 && Math.abs(drew) <= 3 && test(sample, drew, variant)) return { sample, variant, drew }
@@ -447,13 +461,32 @@ describe('chords asked for strokes of a piece', () => {
     expect(variantNotes(strokeAudioIds(given[0])[0])).toBe(variantNotes(variant))
   })
 
-  it('refuse the chord a variant drew where the library cannot put the sound there by name', (context) => {
+  it('refuse the chord a variant drew where the library cannot put the sound there by name', () => {
     // A seed's draw is tried on the notes as Speed and Pattern left them, a chord said on the notes as written:
     // some seeds land where the written notes cannot stand, and saying that chord would play the sound's own.
+    // Stood for here, whatever the bank holds: the variant of the test above, its drawn chord left unsaid.
+    const found = drawn((each, step) => chordMoves(each.sound).includes(step))
+    if (!found) throw new Error('no variant of the bank drew a chord its sound is offered')
+    const { sample, variant, drew } = found
+    const laid = stroke({ variant }, sample)
+    const next = chordMoves(sample.sound).find((step) => step !== drew) as number
+    dropped.add(drew)
+    unsaid.add(variantOnChord(sample.id, variant, drew) as number)
+    expect(ownChordStep(laid)).toBe(drew)
+    expect(chordPlays(laid, drew)).toBe(false)
+    const { given, refused } = strokesGivenChords([laid], [{ id: laid.id, chords: { steps: [drew, next], every: 4 } }], 0)
+    expect(given).toEqual([])
+    expect(refused[0].why).toContain(`cannot be put ${chordStepWords(drew)} (${drew})`)
+  })
+
+  it('refuse it of a variant of the bank whose seed drew such a chord, where the bank has one', (context) => {
     // Chosen by what plays, not by what is offered: the library may offer a sound fewer chords than it plays.
-    const found = drawn((each, step, of) => !chordPlays({ sampleId: each.id, variant: of }, step))
-    // A library whose every drawn chord can also be said has no such variant: then there is nothing to refuse,
-    // and the test says it was skipped rather than pass on nothing.
+    // Whether a chord can be said is asked of the notes as written, the same for every seed: so the sounds tried
+    // are the ones with a chord in reach they cannot be put on, over every seed there is.
+    const stuck = FACTORY_SAMPLES.filter((each) => REACH.some((step) => !chordPlays({ sampleId: each.id, variant: undefined }, step)))
+    const found = drawn((each, step, of) => !chordPlays({ sampleId: each.id, variant: of }, step), VARIANT_SEEDS, stuck)
+    // A bank none of whose seeds draws such a chord has nothing of its own to refuse: the test above still stands
+    // for it, and this one says it was skipped rather than pass on nothing.
     if (!found) return context.skip()
     const { sample, variant, drew } = found
     const laid = stroke({ variant }, sample)
