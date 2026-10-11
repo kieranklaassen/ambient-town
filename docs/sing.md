@@ -149,7 +149,7 @@ new note once it has gone more than half a semitone. A hosted plug-in under
 the keys plays the nearest key.
 
 A note that waits for its step sounds that same moment after the step
-(about 70 ms in the headless run), as every sung note sounds that much after
+(74 ms in the headless run), as every sung note sounds that much after
 the voice; Keep takes the moment off again, which puts the kept note on the
 step. A note sung after its step cannot be moved back.
 
@@ -215,17 +215,17 @@ is a made voice: a buzz at a pitch through the resonances of a mouth.
 
 - O held, opened to A over two seconds, A held: the vowel reads 0.05, rises
   without a step back, and reads 0.98; the filter Add a filter put on goes
-  from 456 Hz to 4.8 kHz with it, and the instrument is three times as
+  from 457 Hz to 4.7 kHz with it, and the instrument is three times as
   bright above 1.5 kHz at A as at O. With Play notes off the output is
   silent and the filter still opens.
 - A note sung at 65.80 (a fifth of a semitone under F sharp) in C major
   plays at 65.80 Free, 66.00 on Keys, 65.90 on Keys at 50%, 65.00 on Key,
   65.40 at 50%, 65.60 at 25% and 65.80 at 0%, each to the cent.
-- A swell of 30 dB takes the loudness from 0.09 to 0.98 without a step
+- A swell of 30 dB takes the loudness from 0.08 to 1 without a step
   back, and the Keys' fader over the range it was given.
-- Notes sung 20 and 10 dB softer than the loudest play 13.6 and 5.3 dB
-  softer with Loud at 100%, 7.8 and 3.3 dB at 50%, and at one level at 0.
-- With Time on 1/4, the notes sung ahead of a step sound together, 70 ms
+- Notes sung 20 and 10 dB softer than the loudest play 13.7 and 5.3 dB
+  softer with Loud at 100%, 7.8 and 3.4 dB at 50%, and at one level at 0.
+- With Time on 1/4, the notes sung ahead of a step sound together, 74 ms
   after it, and none in the quarter before a step; kept and played back,
   they are within 10 ms of their steps.
 - Learn takes two vowels that are on no list to within a quarter of a Bark,
