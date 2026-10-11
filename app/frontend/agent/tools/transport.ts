@@ -26,6 +26,7 @@ import {
   BEAT_SEC,
   COMMON_SIGNATURES,
   DEFAULT_BARS,
+  DEFAULT_BAR_BEATS,
   DEFAULT_BPM,
   GRID_STEPS,
   MAX_BARS,
@@ -159,7 +160,7 @@ export function realignOf(host: AgentHost) {
 }
 
 /** What the times come to at the tempo a new piece has: the field's length is the tempo's, so they move with it. */
-const DEFAULT_LOOP_SEC = loopLengthAt(DEFAULT_BPM, DEFAULT_BARS)
+const DEFAULT_LOOP_SEC = loopLengthAt(DEFAULT_BPM, DEFAULT_BARS, DEFAULT_BAR_BEATS)
 const HORIZONS = (['10m', '1h', '8h'] as const)
   .map((every) => `"${every}" is ${formatSpan(realignHorizonSec(every, DEFAULT_LOOP_SEC) ?? 0)}`)
   .join(', ')

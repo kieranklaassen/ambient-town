@@ -11,6 +11,7 @@ import {
   clampRow,
   clampRows,
   gridSec,
+  lastLineSec,
   snapDownSec,
   snapUpSec,
   stepAfterSec,
@@ -183,9 +184,11 @@ export function paintedSpan(
   const min = stepSec > 0 ? stepSec : 0.05
   const floor = (sec: number) => snapDownSec(sec, stepSec)
   const ceil = (sec: number) => snapUpSec(sec, stepSec)
-  const anchor = Math.min(Math.max(0, floor(anchorSec)), loopLengthSec - min)
-  // The cell the press landed in: a step, or what is left of the bar where the grid starts over at it.
-  const cell = stepSec > 0 ? stepAfterSec(anchor, stepSec) : min
+  // The last line a stroke can start on: a step before the end, or nearer it where the piece is no whole number of steps.
+  const last = stepSec > 0 ? lastLineSec(stepSec, loopLengthSec) : loopLengthSec - min
+  const anchor = Math.min(Math.max(0, floor(anchorSec)), last)
+  // The cell the press landed in: a step, or what is left of the bar or of the piece where the grid stops short of one.
+  const cell = stepSec > 0 ? Math.min(stepAfterSec(anchor, stepSec), loopLengthSec - anchor) : min
   const forward = pointerSec >= anchor
   const from = forward ? anchor : Math.max(0, floor(pointerSec))
   const to = forward ? Math.min(loopLengthSec, Math.max(anchor + cell, ceil(pointerSec))) : anchor + cell

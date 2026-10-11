@@ -124,6 +124,7 @@ import {
   createSampleRegion,
   gridSec,
   rowPxFor,
+  snapInsideSec,
   snapSec,
   type AutomationPoint,
   type SampleRegion,
@@ -1945,7 +1946,8 @@ export default function Timeline({
     if (!payload || !at) return
     // The stroke shown during the drag is the size the drop makes it.
     const rows = dragged?.sampleId === payload.sampleId ? dragged.rows : (brush?.rows ?? DEFAULT_STROKE_ROWS)
-    onDropSample(payload, snapSec(at.sec), paintRow(at.y, rows, rowPx))
+    // On a line inside the piece: the one past its end is none to start on.
+    onDropSample(payload, snapInsideSec(at.sec), paintRow(at.y, rows, rowPx))
   }
 
   /** The brush comes down and lays its stroke. `sounding` while the pointer is still down: the brush is heard as long as it is held. */

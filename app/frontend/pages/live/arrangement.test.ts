@@ -5367,4 +5367,21 @@ describe('how the piece is read, and its time signature', () => {
     expect(further.bars).toBe(21)
     expect(LOOP_LENGTH_SEC).toBe(31.5)
   })
+
+  it('takes no bars for the part of a stroke that hangs over the end as the piece stands', () => {
+    // A stroke of two seconds from 30 s; at twice the tempo it starts at 15 s of 16 and keeps its length.
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke({ id: 's0', startSec: 30, durationSec: 2 })], 'Paint')
+    arrangement.setTempo(240)
+    expect(spans(arrangement)).toEqual([[15, 2]])
+    expect(LOOP_LENGTH_SEC).toBe(16)
+    // Eight eighths are a bar as long as four quarters: nothing about the length changes.
+    arrangement.setSignature({ beats: 8, unit: 8 })
+    expect(arrangement.bars).toBe(16)
+    expect(LOOP_LENGTH_SEC).toBe(16)
+    // Two four: twice the bars hold what is painted up to the end, and none are added for what hangs over it.
+    arrangement.setSignature({ beats: 2, unit: 4 })
+    expect(arrangement.bars).toBe(32)
+    expect(LOOP_LENGTH_SEC).toBe(16)
+  })
 })

@@ -4,7 +4,7 @@ import { isTakeUrl, takeSampleIdFromUrl } from '@/audio/takes'
 
 import { paintRow } from './paint-tools'
 import { MIN_CLIP_SEC, applySourceDuration, openRow, rowLimit } from './timeline-clips'
-import { LOOP_LENGTH_SEC, SNAP_SEC, clampRows, createSampleRegion, snapSec, type SampleRegion } from './timeline-model'
+import { LOOP_LENGTH_SEC, clampRows, createSampleRegion, snapInsideSec, type SampleRegion } from './timeline-model'
 
 export const SAMPLE_DRAG_MIME = 'application/x-ambient-sample'
 
@@ -177,10 +177,10 @@ export function dropPlace(
   }
   const x = Math.min(right, Math.max(left, point.clientX))
   const y = Math.min(bottom, Math.max(top, point.clientY))
-  const startSec = snapSec(((x - lane.left) / lane.width) * LOOP_LENGTH_SEC)
+  // At the end there is no room for a stroke: one let go on it or beyond it lands on the last line before it.
+  const startSec = snapInsideSec(((x - lane.left) / lane.width) * LOOP_LENGTH_SEC)
   return {
-    // Past the end there is no room for a stroke: one let go beyond it lands on the last step before it.
-    startSec: point.clientX > right ? Math.min(startSec, snapSec(LOOP_LENGTH_SEC - SNAP_SEC)) : startSec,
+    startSec,
     row: paintRow(y - lane.top, rows, rowPx),
   }
 }

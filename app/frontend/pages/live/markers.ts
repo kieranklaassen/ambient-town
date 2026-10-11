@@ -11,7 +11,9 @@
 
 import type { JsonObject, JsonValue } from '@kieranklaassen/live-mix'
 
-import { LOOP_LENGTH_SEC, snapSec } from './timeline-model'
+import { BEATS_PER_BAR, BEAT_SEC } from '@/audio/tempo'
+
+import { LOOP_LENGTH_SEC, gridSec, snapSec } from './timeline-model'
 
 export interface Marker {
   id: string
@@ -124,7 +126,10 @@ export function markerByNumber(markers: readonly Marker[], number: number): Mark
  * press never lands on the moment that was meant.
  */
 export function markerPlaceFor(sec: number, playing: boolean): number {
-  return clampMarkerSec(playing ? snapSec(sec) : sec)
+  if (!playing) return clampMarkerSec(sec)
+  // A bar at the widest: a grid of several bars would put it far from the moment.
+  const stepSec = Math.min(gridSec(), BEATS_PER_BAR * BEAT_SEC)
+  return clampMarkerSec(snapSec(sec, stepSec))
 }
 
 export interface MarkerEdit {

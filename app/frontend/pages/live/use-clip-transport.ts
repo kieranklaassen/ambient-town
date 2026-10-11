@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { Transport, type TransportChange } from '@kieranklaassen/live-mix'
 
 import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
-import { FIELD_BARS } from '@/audio/tempo'
+import { BEATS_PER_BAR, FIELD_BARS } from '@/audio/tempo'
 import type { LinkSync } from '@/audio/link-sync'
 import type { RemoteStatus, TransportPart } from '@/station/status'
 import { drawPlayhead, type DrawnPlayhead } from './playhead-clock'
@@ -17,6 +17,8 @@ interface UseClipTransportOptions {
   loopEnabled: boolean
   /** How many bars the piece is: the loop is that long at the field's tempo. */
   bars?: number
+  /** How many beats a bar of it is: with the bars, how long the piece is. */
+  barBeats?: number
   /** Called as the transport is set playing, so an audition from the browser can stop: the loop is heard on its own. */
   onPlay?: () => void
   /**
@@ -105,6 +107,7 @@ export function useClipTransport({
   started,
   loopEnabled,
   bars = FIELD_BARS,
+  barBeats = BEATS_PER_BAR,
   onPlay,
   linkRef,
   remote = null,
@@ -226,15 +229,15 @@ export function useClipTransport({
     // whether it loops is said here.
     if (engineRef.current) activeTransport().setLoop({ enabled: loopEnabled })
     else activeTransport().setLoop({ enabled: loopEnabled, lengthSec: LOOP_LENGTH_SEC })
-    // (`bars`: the length the wall-clock transport is told is the field's, read as it is now.)
-  }, [activeTransport, engineRef, loopEnabled, started, bars])
+    // (`bars` and `barBeats`: the length the wall-clock transport is told is the field's, read as it is now.)
+  }, [activeTransport, engineRef, loopEnabled, started, bars, barBeats])
 
   // The place the playhead was last put is no place any more once the piece ends before it.
   useEffect(() => {
     if (startRef.current < LOOP_LENGTH_SEC) return
     startRef.current = 0
     setStartSec(0)
-  }, [bars])
+  }, [bars, barBeats])
 
   // Drawn playhead: read the position off the active transport each frame,
   // and even out the audio clock's grain (see playhead-clock).

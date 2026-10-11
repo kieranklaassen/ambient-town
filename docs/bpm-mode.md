@@ -60,12 +60,24 @@ Steps, widest first: 8 bars, 4 bars, 2 bars, 1 bar, 1/2, 1/4, 1/8, 1/16,
 the bar steps are left whole. **Snap** off keeps the lines and lets a stroke
 be put anywhere.
 
-A new grid is one line on every count of the signature (1/4 in four four,
-1/8 in six eight), with Snap on.
+A new grid is 1/4, a line on every quarter note, with Snap on.
+
+A step that does not go into the bar a whole number of times (a half note
+in three four, a quarter note in seven eight) starts over at each bar: a
+bar line is always a line, in what is drawn and in what is landed on.
 
 Everything that lands on a beat in a time based piece lands on the grid in
 a BPM based one: a painted stroke, a dropped sound, a move, a trim, a
-marker, the loop brace, a nudge with the arrow keys, Push's quantize.
+marker, the loop brace, a nudge with the arrow keys, what an agent lays
+with `snap`, Push's Quantize (with Shift it is the bar, as before). A
+marker set while the piece plays lands no further than a bar from the
+moment, however wide the grid.
+
+Where the piece is not a whole number of steps (twelve bars on a grid of
+eight, or any grid that starts over at the bar), the last line is the last
+one inside the piece and the end of the piece is a line for an end to land
+on: nothing is put before the start or past the end. A step wider than the
+piece has the start for its one line.
 
 The grid is a way of working, like the zoom: it is kept in this browser
 (`ambient-live.grid`), not in the piece, and changing it is not an undo
@@ -82,12 +94,15 @@ step.
   the first of each bar higher. It is heard and is nowhere else: not in an
   export, not in what Keep or the tape reel hold, not in the audio a Link
   session is sent. It is kept in this browser (`ambient-live.click`), and is
-  silent in a time based piece. Each tick is put on the audio clock ahead of
-  time (`audio/metronome.ts`), so it is on the beat however busy the page
-  is.
+  silent in a time based piece. Each tick is put on the audio clock up to
+  0.3 s ahead of time (`audio/metronome.ts`), so it is on the beat however
+  busy the page is, and later by what the master chain holds the piece back
+  (its limiter's look-ahead), so it is on the beat as heard. When the
+  transport is moved, or eased to stay with a Link session, the ticks not
+  yet sounding are taken back and put where the beats now are.
 - **Tap** sets the tempo from taps: the second tap on gives a tempo, the
   last five are averaged, and a pause of two seconds starts over. A run of
-  taps is one undo step.
+  taps is one undo step on this page.
 
 ## Keys
 
@@ -128,8 +143,13 @@ piece's signature.
   was before there was a choice.
 - `meta.length.bars` stays written in bars of four, whatever the signature
   (sixteen bars of three four are written as 12). A build from before this
-  reads such a piece as time based in four four and the same number of
-  seconds long, and plays it as it sounds.
+  reads such a piece as time based in four four and plays it as it sounds.
+  It is the same number of seconds long there where its length is a whole
+  number of bars of four. Where it is not (five bars of three four are
+  written as 3.75), that build takes the nearest whole bar of four: the
+  piece is up to half a bar of four longer or shorter there, and a stroke
+  past a shorter end is not heard. Nothing is lost from the piece: opened in
+  this build again it is as it was saved, unless the older build saved it.
 
 The tempo is where it always was, in the score's tempo map.
 
@@ -142,6 +162,9 @@ The tempo is where it always was, in the score's tempo map.
 - In a tab that is not looked at the browser runs timers seldom: the click
   looks a second and a half ahead there, and can still lose a tick when the
   tab has been away a long time.
+- Tapped on a remote of a station, every tap that gives a tempo is an undo
+  step of its own on the station.
+- Push's pads are a beat each, whatever the grid.
 - Other texts that name a place or a length (a stroke's hint, what the
   agent's tools answer about strokes and markers) still say seconds.
 - Where the page has no status bar (a small screen) the tempo, signature

@@ -65,7 +65,9 @@ import {
   clampRows,
   createRegionId,
   createSampleRegion,
-  snapSec,
+  gridSec,
+  snapInsideSec,
+  snapLengthSec,
   type AutomationPoint,
   type SampleRegion,
 } from '@/pages/live/timeline-model'
@@ -330,15 +332,17 @@ export function withFields(stroke: SampleRegion, fields: StrokeFields, snap: boo
   withinLoop('startSec', fields.startSec)
   withinLoop('durationSec', fields.durationSec)
   let next = stroke
-  if (fields.durationSec !== undefined) {
-    const durationSec = snap ? Math.max(SNAP_SEC, snapSec(fields.durationSec)) : fields.durationSec
-    next = { ...next, durationSec, fixedLength: true }
-  }
+  // The step a call lands on: none where it asks for none, or where the grid's own snap is off.
+  const stepSec = snap ? gridSec() : 0
   if (fields.startSec !== undefined) {
     // Whole and inside the loop, as a dragged stroke stays: there is always room for the shortest stroke.
     // Only a start the call gives is held to that: a stroke off the grid in the last beat is not moved by muting it.
-    const startSec = snap ? snapSec(fields.startSec) : fields.startSec
-    next = { ...next, startSec: Math.min(startSec, LOOP_LENGTH_SEC - (snap ? SNAP_SEC : MIN_CLIP_SEC)) }
+    const startSec = stepSec > 0 ? snapInsideSec(fields.startSec, stepSec) : Math.min(fields.startSec, LOOP_LENGTH_SEC - MIN_CLIP_SEC)
+    next = { ...next, startSec }
+  }
+  if (fields.durationSec !== undefined) {
+    // From where the stroke now starts: on a grid that starts over at each bar a length is counted to a line.
+    next = { ...next, durationSec: snapLengthSec(next.startSec, fields.durationSec, stepSec), fixedLength: true }
   }
   if ((fields.startSec !== undefined || fields.durationSec !== undefined) && clipEndSec(next) > LOOP_LENGTH_SEC) {
     next = { ...next, durationSec: LOOP_LENGTH_SEC - next.startSec, fixedLength: true }

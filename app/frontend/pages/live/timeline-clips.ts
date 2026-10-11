@@ -9,9 +9,8 @@ import {
   clampRows,
   clampStrokeGainDb,
   createRegionId,
-  gridBarSec,
-  snapDownSec,
-  snapSec,
+  snapEndSec,
+  snapInsideSec,
   stepAfterSec,
   type AutomationPoint,
   type SampleRegion,
@@ -491,13 +490,12 @@ export function duplicateClip(
  * start moves.
  */
 export function quantizeClip(stroke: SampleRegion, gridSec: number, loopLengthSec: number): SampleRegion {
-  if (!(gridSec > 0) || !(loopLengthSec >= gridSec)) return stroke
-  const on = (sec: number) => snapSec(sec, gridSec)
-  // The last line a stroke can start on: a step before the end, or the last of the last bar.
-  const lastSec = gridBarSec(gridSec) === 0 ? loopLengthSec - gridSec : snapDownSec(loopLengthSec - 1e-6, gridSec)
-  const startSec = Math.min(Math.max(on(stroke.startSec), 0), lastSec)
-  // At least to the next line, which is nearer than a step where the grid starts over at a bar.
-  let endSec = Math.min(Math.max(on(clipEndSec(stroke)), startSec + stepAfterSec(startSec, gridSec)), loopLengthSec)
+  if (!(gridSec > 0) || !(loopLengthSec > 0)) return stroke
+  // The last line a stroke can start on: a step before the end, or nearer it where the piece is no whole number of steps.
+  const startSec = snapInsideSec(stroke.startSec, gridSec, loopLengthSec)
+  // At least to the next line, which is nearer than a step where the grid starts over at a bar or the piece ends.
+  const cell = Math.min(stepAfterSec(startSec, gridSec), loopLengthSec - startSec)
+  let endSec = Math.min(Math.max(snapEndSec(clipEndSec(stroke), gridSec, loopLengthSec), startSec + cell), loopLengthSec)
   const pass = passLengthSec(stroke)
   if (pass !== null && !isClipLooping(stroke) && endSec - startSec > pass + 1e-6) {
     endSec = Math.min(loopLengthSec, startSec + Math.min(stroke.durationSec, pass))

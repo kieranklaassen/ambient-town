@@ -119,7 +119,7 @@ export default function LengthField({ bars, bpm = DEFAULT_BPM, byTempo = false, 
         <span className="pr-1 whitespace-nowrap">{byTempo ? 'Bars' : 'Length'}</span>
         <input
           type="text"
-          inputMode="decimal"
+          inputMode={byTempo ? 'numeric' : 'decimal'}
           // Dragged as a number field is: the length is set where the drag ends, as a typed one is on Return.
           data-number-drag=""
           min={byTempo ? MIN_BARS : range.min}

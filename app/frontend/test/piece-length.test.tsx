@@ -809,6 +809,22 @@ describe('The playhead readout of a piece read by BPM', () => {
     expect(infoOf('playhead-readout')?.text).not.toMatch(/\bseconds\b/)
   })
 
+  it('reads a playhead put on a beat as on it, at a tempo where a beat is no whole number of hundredths', () => {
+    // At 90 a beat is two thirds of a second, and the playhead is kept to a hundredth: beat three is at 1.33.
+    const { playhead } = bar({ bpm: 90 })
+    const place = screen.getByTestId('playhead-bars')
+    const beatSec = 60 / 90
+    for (let beat = 0; beat < 32; beat++) {
+      playhead.set(Math.round(beat * beatSec * 100) / 100)
+      expect(place.textContent, `beat ${beat}`).toBe(barPlaceLabel(beat, { beats: 4, unit: 4 }))
+    }
+    // And a sixteenth, a sixth of a second there.
+    for (let part = 0; part < 64; part++) {
+      playhead.set(Math.round(part * (beatSec / 4) * 100) / 100)
+      expect(place.textContent, `sixteenth ${part}`).toBe(barPlaceLabel(part / 4, { beats: 4, unit: 4 }))
+    }
+  })
+
   it('counts the same place in the bars of the signature it is handed', () => {
     const { playhead } = bar({ signature: { beats: 3, unit: 4 } })
     const place = screen.getByTestId('playhead-bars')

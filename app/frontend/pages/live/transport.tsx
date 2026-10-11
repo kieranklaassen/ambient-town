@@ -953,6 +953,9 @@ function PlayheadSeconds({ playhead, figures: width }: { playhead: PlayheadStore
   )
 }
 
+/** How fine a place the playhead is kept to after it is put somewhere, in seconds (`use-clip-transport.ts`). */
+const PLAYHEAD_GRAIN_SEC = 0.01
+
 /**
  * The playhead as bar, beat and sixteenth, for a piece read by tempo: written
  * to the page as the playhead moves, as the seconds are, into a cell as wide
@@ -969,7 +972,9 @@ function PlayheadBars({ playhead, bpm, bars, signature }: { playhead: PlayheadSt
     const beatSec = beatSecAt(bpm)
     let shown = ''
     const move = () => {
-      const next = barPlaceLabel(playhead.get() / beatSec, { beats, unit })
+      // The playhead is kept to a hundredth of a second, which at most tempos is no whole part of a beat: half
+      // of that is added, so a playhead put on a line reads as on it and not as a sixteenth before.
+      const next = barPlaceLabel((playhead.get() + PLAYHEAD_GRAIN_SEC / 2) / beatSec, { beats, unit })
       if (next === shown) return
       shown = next
       if (figures.firstChild) figures.firstChild.nodeValue = next

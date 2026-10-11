@@ -1,4 +1,4 @@
-import { BEATS_PER_BAR, BEAT_SEC, LOOP_LENGTH_SEC, SNAP_ON, SNAP_SEC } from '@/audio/tempo'
+import { BEATS_PER_BAR, BEAT_SEC, LOOP_LENGTH_SEC, SNAP_ON, SNAP_SEC, TIME_BASE } from '@/audio/tempo'
 
 /**
  * The loop's length and the grid's step, in seconds at the field's tempo:
@@ -206,9 +206,12 @@ export function dragSnapSec(event: { altKey: boolean; metaKey?: boolean }): numb
  * number of times has a line on every bar line by itself, which is every step
  * in four four, and a step of bars is bars. One that does not (a half note in
  * three four, a quarter in seven eight) starts over at each bar, so a bar
- * line is always a line and the last step of a bar is the shorter one.
+ * line is always a line and the last step of a bar is the shorter one. Only
+ * in a piece read by tempo: read by time it shows no bars, and lands on beats
+ * counted from the start whatever signature it keeps underneath.
  */
 export function gridBarSec(stepSec: number): number {
+  if (TIME_BASE !== 'bpm') return 0
   const barSec = BEATS_PER_BAR * BEAT_SEC
   if (!(stepSec > 0) || !(stepSec < barSec)) return 0
   const fits = barSec / stepSec
@@ -236,7 +239,8 @@ export function snapSec(sec: number, stepSec: number = gridSec()): number {
 export function snapDownSec(sec: number, stepSec: number = gridSec()): number {
   if (stepSec <= 0) return sec
   const barSec = gridBarSec(stepSec)
-  if (barSec === 0) return Math.floor(sec / stepSec) * stepSec
+  // A time a hair under a line is on it: a third of a beat is not a float.
+  if (barSec === 0) return Math.floor(sec / stepSec + 1e-9) * stepSec
   return linesAround(sec, stepSec, barSec).before
 }
 
@@ -244,9 +248,60 @@ export function snapDownSec(sec: number, stepSec: number = gridSec()): number {
 export function snapUpSec(sec: number, stepSec: number = gridSec()): number {
   if (stepSec <= 0) return sec
   const barSec = gridBarSec(stepSec)
-  if (barSec === 0) return Math.ceil(sec / stepSec) * stepSec
+  if (barSec === 0) return Math.ceil(sec / stepSec - 1e-9) * stepSec
   const { before, after } = linesAround(sec, stepSec, barSec)
   return sec - before < 1e-9 ? before : after
+}
+
+/**
+ * Whether a piece `loopLengthSec` long is whole steps of a grid counted from
+ * its start: a beat always is, and so is every step of a bar or less in four
+ * four. A step of several bars in a piece that is no multiple of them is not,
+ * nor one that starts over at each bar: there the last line stands nearer the
+ * end than a step, or the step is wider than the piece.
+ */
+export function gridFitsPiece(stepSec: number = gridSec(), loopLengthSec: number = LOOP_LENGTH_SEC): boolean {
+  if (!(stepSec > 0) || gridBarSec(stepSec) !== 0) return false
+  const steps = loopLengthSec / stepSec
+  return steps >= 1 - 1e-6 && Math.abs(steps - Math.round(steps)) < 1e-6
+}
+
+/**
+ * The last line of the grid inside a piece, which is the last place a thing
+ * can start: a step before the end where the piece is whole steps, the start
+ * of the piece where the step is wider than it.
+ */
+export function lastLineSec(stepSec: number = gridSec(), loopLengthSec: number = LOOP_LENGTH_SEC): number {
+  if (stepSec <= 0) return loopLengthSec
+  if (gridFitsPiece(stepSec, loopLengthSec)) return Math.max(0, loopLengthSec - stepSec)
+  return Math.max(0, snapDownSec(loopLengthSec - 1e-6, stepSec))
+}
+
+/** The nearest line that is inside the piece: where a thing put or dropped starts. `stepSec` of 0 leaves the time free. */
+export function snapInsideSec(sec: number, stepSec: number = gridSec(), loopLengthSec: number = LOOP_LENGTH_SEC): number {
+  if (stepSec <= 0) return sec
+  return Math.min(Math.max(0, snapSec(sec, stepSec)), lastLineSec(stepSec, loopLengthSec))
+}
+
+/** The nearest line to where a thing ends, the end of the piece being one whatever the grid. `stepSec` of 0 leaves the time free. */
+export function snapEndSec(sec: number, stepSec: number = gridSec(), loopLengthSec: number = LOOP_LENGTH_SEC): number {
+  if (stepSec <= 0) return sec
+  if (gridFitsPiece(stepSec, loopLengthSec)) return Math.min(snapSec(sec, stepSec), loopLengthSec)
+  const before = Math.min(snapDownSec(sec, stepSec), loopLengthSec)
+  const after = Math.min(snapUpSec(sec, stepSec), loopLengthSec)
+  return sec - before < after - sec ? before : after
+}
+
+/**
+ * How long a thing put at `startSec` for `durationSec` is on the grid: whole
+ * steps, one at least. Where the grid starts over at each bar a length is no
+ * whole number of steps: there its end is the nearest line, the next one at
+ * least. The end of the piece cuts it either way, which is the caller's.
+ */
+export function snapLengthSec(startSec: number, durationSec: number, stepSec: number = gridSec()): number {
+  if (stepSec <= 0) return durationSec
+  if (gridBarSec(stepSec) === 0) return Math.max(stepSec, snapSec(durationSec, stepSec))
+  return Math.max(stepAfterSec(startSec, stepSec), snapSec(startSec + durationSec, stepSec) - startSec)
 }
 
 /**
@@ -273,6 +328,15 @@ export function steppedSec(sec: number, direction: 1 | -1): number {
   if (direction > 0) return after
   // From a line, the line before it; from between two, the one it has passed.
   return sec - before > 1e-9 ? before : linesAround(before - 1e-6, stepSec, barSec).before
+}
+
+/**
+ * Where the playhead goes one step on or back: `steppedSec`, kept to the
+ * lines a piece has, from its start to the last before its end.
+ */
+export function steppedInsideSec(sec: number, direction: 1 | -1, loopLengthSec: number = LOOP_LENGTH_SEC): number {
+  const last = gridSec() > 0 ? lastLineSec(gridSec(), loopLengthSec) : loopLengthSec - SNAP_SEC
+  return Math.min(Math.max(0, last), Math.max(0, steppedSec(sec, direction)))
 }
 
 export function advancePlayhead(

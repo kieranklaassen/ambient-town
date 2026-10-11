@@ -2120,7 +2120,9 @@ export class Arrangement {
     const markers = this.markersEntry.of(score)
     // The bars it takes to hold what is on the field: up to the end of the last stroke, and the bar each
     // marker is in, since a marker stands before the end and never on it.
-    const strokeBars = Math.max(0, ...strokes.map((stroke) => Math.ceil((stroke.startSec + stroke.durationSec) / beatSec / barBeats - 1e-6)))
+    // A stroke may hang over the end as the piece stands (a tempo change leaves it its length): that part asks for no bars.
+    const fieldSec = loopLengthAt(tempoOf(score), barsOf(score), barBeatsIn(score))
+    const strokeBars = Math.max(0, ...strokes.map((stroke) => Math.ceil(Math.min(stroke.startSec + stroke.durationSec, fieldSec) / beatSec / barBeats - 1e-6)))
     const markerBars = Math.max(0, ...markers.map((marker) => Math.floor(marker.sec / beatSec / barBeats + 1e-6) + 1))
     const bars = clampBars(Math.max(barsOf(score), strokeBars, markerBars), barBeats)
     const endSec = loopLengthAt(tempoOf(score), bars, barBeats)

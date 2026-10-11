@@ -32,6 +32,7 @@ import { GENERATED_KIND_LABELS, factoryShift } from '@/audio/generated-sounds'
 import {
   BEAT_SEC,
   TAP_GAP_MS,
+  barBeatsOf,
   beatSecAt,
   clampBpm,
   gridStepped,
@@ -280,6 +281,7 @@ import {
   clampRow,
   clampRows,
   snapSec,
+  steppedInsideSec,
   steppedSec,
   type SampleRegion,
 } from './timeline-model'
@@ -1366,6 +1368,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     started,
     loopEnabled,
     bars,
+    barBeats: barBeatsOf(pieceTime.signature),
     onPlay: stopAuditions,
     linkRef,
     remote: remotePresses.remote?.status ?? null,
@@ -3980,8 +3983,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       if (moved !== selected) changeClip(moved)
       return
     }
-    const next = steppedSec(playhead.get(), direction)
-    placePlayhead(Math.min(LOOP_LENGTH_SEC - SNAP_SEC, Math.max(0, next)))
+    placePlayhead(steppedInsideSec(playhead.get(), direction))
   }
 
   /** F1 to F8: the mixer's strips in the order it draws them, every painted sound, then the keys, then the mic. */

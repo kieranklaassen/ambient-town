@@ -2338,7 +2338,8 @@ export class LiveEngine {
       this.metronome?.stop()
       return
     }
-    this.metronome ??= new Metronome(this.context, this.engine.transport)
+    // A beat is heard once the mix is through the master: the click waits that long too, as it now is.
+    this.metronome ??= new Metronome(this.context, this.engine.transport, undefined, undefined, () => this.masterLatencySec())
     this.metronome.start()
   }
 

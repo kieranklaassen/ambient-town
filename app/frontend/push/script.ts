@@ -48,7 +48,9 @@ import {
   maxBars,
   MAX_BPM,
   MIN_BPM,
+  SNAP_SEC,
   TEMPO_TURN_MS,
+  TIME_BASE,
   barsLabel,
 } from '@/audio/tempo'
 import type { ChordTools } from '@/pages/live/chords-panel'
@@ -1076,12 +1078,15 @@ export class PushScript {
       led: selected ? 'ready' : 0,
       press: () => {
         if (!selected) {
-          this.say('Select a stroke to put on the beat')
+          this.say(`Select a stroke to put on the ${TIME_BASE === 'bpm' ? 'grid' : 'beat'}`)
           return
         }
-        const grid = shift ? BEAT_SEC * BEATS_PER_BAR : BEAT_SEC
+        // The step the field lands on: a beat in a piece read by time, the grid's in one read by tempo.
+        const byTempo = TIME_BASE === 'bpm'
+        const grid = shift ? BEAT_SEC * BEATS_PER_BAR : SNAP_SEC
         const moved = this.editSelected(page, 'Quantize stroke', (stroke) => quantizeClip(stroke, grid, LOOP_LENGTH_SEC))
-        this.say(moved ? `On the ${shift ? 'bar' : 'beat'}` : `Already on the ${shift ? 'bar' : 'beat'}`)
+        const on = shift ? 'bar' : byTempo ? 'grid' : 'beat'
+        this.say(moved ? `On the ${on}` : `Already on the ${on}`)
       },
     })
     jobs.set('automate', {

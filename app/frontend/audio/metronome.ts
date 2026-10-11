@@ -9,20 +9,26 @@
 // a way of working, like the grid, and is this browser's own.
 //
 // Each tick is put on the audio clock ahead of time, at the moment the
-// transport says its beat is reached (`contextTimeAt`), so it is on the beat
-// to the sample however late this page's own timer runs. The timer only looks
+// transport says its beat is reached (`contextTimeAt`) and the mix has come
+// through the master (its latency), so it is on the beat as it is heard, to
+// the sample, however late this page's own timer runs. The timer only looks
 // a little ahead and puts down the ticks that fall in that stretch; whatever
 // moves the transport (a seek, a pause, a tempo, the tape) takes back the
 // ticks not yet heard, and they are put down again from where it now is.
+//
+// A tick is known by the pass and the count it is of, and is put down once:
+// each look is from now on, not from where the last one ended, so a transport
+// eased a few milliseconds along with no word of it (Link, keeping in step)
+// neither drops the tick it was eased past nor plays one twice.
 //
 // Boundary rule (plan KTD-8 / R16): this module imports nothing from Inertia,
 // pages, or server-derived state.
 
 import { BEAT_SEC, LOOP_LENGTH_SEC, SIGNATURE, unitBeatsOf } from './tempo'
 
-/** How often the timer looks ahead, and how far: the second is several of the first, so one late turn loses nothing. */
+/** How often the timer looks ahead, and how far: the second is many of the first, so a page held up for a quarter of a second loses nothing. */
 export const CLICK_TIMER_MS = 25
-export const CLICK_AHEAD_SEC = 0.12
+export const CLICK_AHEAD_SEC = 0.3
 /** In a tab that is not looked at a timer runs once a second at best: the look ahead is longer than that. */
 export const CLICK_AHEAD_HIDDEN_SEC = 1.5
 /** How long a tick lasts, how high it is on a count and on the first of a bar, and how loud each is, as a gain. */
@@ -51,10 +57,12 @@ export interface ClickGrid {
   endSec: number
 }
 
-/** A tick: when it sounds on the audio clock, and whether it is the first of a bar. */
+/** A tick: when it sounds on the audio clock, whether it is the first of a bar, and the pass and the count of it that it is. */
 export interface ClickTime {
   time: number
   bar: boolean
+  iteration: number
+  step: number
 }
 
 /** The count the click keeps now, from the field's live tempo and signature. */
@@ -93,7 +101,7 @@ export function clicksDue(transport: ClickTransport, from: number, until: number
     const time = transport.contextTimeAt(positionSec, iteration)
     if (!(time < until)) break
     // One whose moment has gone by is not played late.
-    if (time >= from) due.push({ time, bar: step % Math.max(1, barSteps) === 0 })
+    if (time >= from) due.push({ time, bar: step % Math.max(1, barSteps) === 0, iteration, step })
     step += 1
   }
   return due
@@ -103,6 +111,8 @@ interface Tick {
   source: OscillatorNode
   gain: GainNode
   time: number
+  /** The pass and the count it is of: one of those is put down once. */
+  key: string
 }
 
 /**
@@ -112,16 +122,20 @@ interface Tick {
 export class Metronome {
   private timer: ReturnType<typeof setInterval> | null = null
   private stopFollowing: (() => void) | null = null
-  /** Up to here on the audio clock the ticks are put down. */
-  private until = 0
   /** The ticks put down and not yet over. */
   private readonly ticks = new Set<Tick>()
+  /** The ticks put down, by pass and count, and when each sounds: none of them is put down again. */
+  private readonly put = new Map<string, number>()
+  /** A tab that stops being looked at is looked ahead for at once: its timer is about to run seldom. */
+  private readonly onVisibility = () => this.look()
 
   constructor(
     private readonly context: BaseAudioContext,
     private readonly transport: ClickTransport,
     private readonly grid: () => ClickGrid = fieldClickGrid,
     private readonly hidden: () => boolean = () => typeof document !== 'undefined' && document.hidden,
+    /** How long the mix takes through the master, in seconds: a tick is that much after its beat on the clock, as the beat is heard. */
+    private readonly latency: () => number = () => 0,
   ) {}
 
   get running(): boolean {
@@ -130,10 +144,10 @@ export class Metronome {
 
   start(): void {
     if (this.timer !== null) return
-    this.until = this.context.currentTime
     // Whatever moves the transport moves every tick still to come.
     this.stopFollowing = this.transport.onChange(() => this.again())
     this.timer = setInterval(() => this.look(), CLICK_TIMER_MS)
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.onVisibility)
     this.look()
   }
 
@@ -143,7 +157,9 @@ export class Metronome {
     this.timer = null
     this.stopFollowing?.()
     this.stopFollowing = null
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.onVisibility)
     this.takeBack()
+    this.put.clear()
   }
 
   /**
@@ -154,21 +170,31 @@ export class Metronome {
   again(): void {
     if (this.timer === null) return
     this.takeBack()
-    this.until = this.context.currentTime
+    // The counts are counted afresh from where the transport now is: only a tick that is sounding this
+    // moment is still known, so a change that comes twice in an instant does not sound its count twice.
+    this.put.clear()
+    const now = this.context.currentTime
+    for (const tick of this.ticks) if (tick.time + CLICK_SEC > now) this.put.set(tick.key, tick.time)
     this.look()
   }
 
-  /** Puts down the ticks that fall in the stretch ahead that has none yet. */
+  /** Puts down the ticks of the stretch ahead that are not put down yet. */
   private look(): void {
+    if (this.timer === null) return
     const now = this.context.currentTime
-    const from = Math.max(now, this.until)
-    const until = now + (this.hidden() ? CLICK_AHEAD_HIDDEN_SEC : CLICK_AHEAD_SEC)
-    if (!(until > from)) return
-    for (const due of clicksDue(this.transport, from, until, this.grid())) this.tick(due)
-    this.until = until
+    // A beat reached on the clock at `t` is heard once the mix is through the master.
+    const late = Math.max(0, this.latency())
+    const ahead = this.hidden() ? CLICK_AHEAD_HIDDEN_SEC : CLICK_AHEAD_SEC
+    for (const due of clicksDue(this.transport, now - late, now - late + ahead, this.grid())) {
+      const key = `${due.iteration}:${due.step}`
+      if (this.put.has(key)) continue
+      this.tick({ ...due, time: due.time + late }, key)
+    }
+    // Those long over are forgotten: the pass comes round to the same count under another number.
+    for (const [key, time] of this.put) if (time < now - 1) this.put.delete(key)
   }
 
-  private tick({ time, bar }: ClickTime): void {
+  private tick({ time, bar }: ClickTime, key: string): void {
     const source = this.context.createOscillator()
     const gain = this.context.createGain()
     const level = bar ? CLICK_BAR_GAIN : CLICK_GAIN
@@ -180,8 +206,9 @@ export class Metronome {
     gain.gain.exponentialRampToValueAtTime(0.0001, time + CLICK_SEC)
     source.connect(gain)
     gain.connect(this.context.destination)
-    const tick: Tick = { source, gain, time }
+    const tick: Tick = { source, gain, time, key }
     this.ticks.add(tick)
+    this.put.set(key, time)
     source.onended = () => {
       this.ticks.delete(tick)
       gain.disconnect()
@@ -196,6 +223,7 @@ export class Metronome {
     for (const tick of this.ticks) {
       if (tick.time <= now) continue
       this.ticks.delete(tick)
+      this.put.delete(tick.key)
       tick.source.onended = null
       try {
         tick.source.stop()

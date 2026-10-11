@@ -21,7 +21,10 @@ import { MIN_CLIP_SEC } from '@/pages/live/timeline-clips'
 import {
   LOOP_LENGTH_SEC,
   MAX_STROKE_ROWS,
-  SNAP_SEC,
+  gridFitsPiece,
+  gridSec,
+  snapInsideSec,
+  snapLengthSec,
   snapSec,
   type AutomationPoint,
   type SampleRegion,
@@ -186,10 +189,12 @@ export const sketchTools: AgentTool[] = [
         fail(`The field holds ${MAX_SKETCHES} sketches at once and it is full. Fill one (fill_sketch) or let one go (drop_sketches).`)
       }
       const snap = args.snap !== false
-      const startSec = snap ? snapSec(args.startSec) : args.startSec
+      const stepSec = snap ? gridSec() : 0
+      // A piece of whole steps refuses a start on its end, below; one whose last line stands nearer the end takes that line.
+      const startSec = stepSec > 0 ? (gridFitsPiece(stepSec) ? snapSec(args.startSec, stepSec) : snapInsideSec(args.startSec, stepSec)) : args.startSec
       // Room for the shortest sound is the least a sketch needs: a start off the grid a hair before the end has none either.
       if (startSec > LOOP_LENGTH_SEC - MIN_CLIP_SEC) fail(`startSec ${args.startSec} is at the end of the loop, which is ${round(LOOP_LENGTH_SEC, 2)} seconds long.`)
-      const wanted = snap ? Math.max(SNAP_SEC, snapSec(args.durationSec)) : args.durationSec
+      const wanted = snapLengthSec(startSec, args.durationSec, stepSec)
       const durationSec = Math.min(wanted, LOOP_LENGTH_SEC - startSec)
       const levels = args.levels ?? []
       for (let index = 1; index < levels.length; index += 1) {

@@ -1020,9 +1020,19 @@ describe('quantizeClip', () => {
     expect(clipEndSec(sixteenths)).toBeCloseTo(16.25, 10)
   })
 
-  it('leaves the stroke alone for a grid of no width, or one wider than the piece', () => {
+  it('leaves the stroke alone for a grid of no width', () => {
     const off = clip({ startSec: 4.2 })
     expect(quantizeClip(off, 0, LOOP_LENGTH_SEC)).toBe(off)
-    expect(quantizeClip(off, 64, LOOP_LENGTH_SEC)).toBe(off)
+  })
+
+  it('puts the stroke at the start for a grid wider than the piece, whose one line that is', () => {
+    // A sound that plays once keeps its length there.
+    const once = quantizeClip(clip({ startSec: 4.2 }), 64, LOOP_LENGTH_SEC)
+    expect(once.startSec).toBe(0)
+    expect(once.durationSec).toBe(6)
+    // One that repeats runs to the end of the piece, the only line after.
+    const looping = quantizeClip(clip({ startSec: 4.2, durationSec: 20, sourceDurationSec: 2 }), 64, LOOP_LENGTH_SEC)
+    expect(looping.startSec).toBe(0)
+    expect(clipEndSec(looping)).toBe(LOOP_LENGTH_SEC)
   })
 })

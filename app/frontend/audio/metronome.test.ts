@@ -242,6 +242,86 @@ describe('Metronome', () => {
     expect(heard(audio).map((tick) => tick.time)).toEqual([0])
   })
 
+  it('puts a tick down once when the transport is eased back with no word of it, as Link eases it', () => {
+    const audio = context()
+    audio.currentTime = 0.4
+    const playing = transport()
+    const metronome = click(audio, playing)
+    metronome.start()
+    expect(heard(audio).map((tick) => tick.time)).toEqual([0.5])
+    // Twenty milliseconds back: the count that was at 0.5 is now at 0.52, and it is the same count.
+    const eased = transport({ startedAt: 0.02 })
+    playing.position = eased.position
+    playing.contextTimeAt = eased.contextTimeAt
+    audio.currentTime += CLICK_TIMER_MS / 1000
+    vi.advanceTimersByTime(CLICK_TIMER_MS)
+    expect(heard(audio).map((tick) => tick.time)).toEqual([0.5])
+    metronome.stop()
+  })
+
+  it('does not lose the tick a transport is eased past', () => {
+    const audio = context()
+    audio.currentTime = 0.1
+    const playing = transport()
+    const metronome = click(audio, playing)
+    metronome.start()
+    // The count at 0.5 is beyond what was looked at: nothing yet.
+    expect(heard(audio)).toEqual([])
+    // Thirty milliseconds on, with no word of it: that count is now at 0.47.
+    const eased = transport({ startedAt: -0.03 })
+    playing.position = eased.position
+    playing.contextTimeAt = eased.contextTimeAt
+    for (let turn = 0; turn < 16; turn += 1) {
+      audio.currentTime += CLICK_TIMER_MS / 1000
+      vi.advanceTimersByTime(CLICK_TIMER_MS)
+    }
+    expect(heard(audio).map((tick) => Math.round(tick.time * 1000) / 1000)).toEqual([0.47])
+    metronome.stop()
+  })
+
+  it('sounds a count once when the transport says twice in an instant that it moved', () => {
+    const audio = context()
+    const playing = transport()
+    const metronome = click(audio, playing)
+    metronome.start()
+    // The count at 0 is sounding: it is not taken back, and not put down again.
+    playing.change()
+    playing.change()
+    expect(audio.started.map((tick) => tick.time)).toEqual([0])
+    metronome.stop()
+  })
+
+  it('sounds the same count again after the transport was put back to it', () => {
+    const audio = context()
+    const playing = transport()
+    const metronome = click(audio, playing)
+    metronome.start()
+    for (let turn = 0; turn < 44; turn += 1) {
+      audio.currentTime += CLICK_TIMER_MS / 1000
+      vi.advanceTimersByTime(CLICK_TIMER_MS)
+    }
+    expect(heard(audio).map((tick) => tick.time)).toEqual([0, 0.5, 1])
+    // Put back to the start at 1.1 s on the clock: the count that was at 1.5 goes, and the first count comes again.
+    const again = transport({ startedAt: audio.currentTime })
+    playing.position = again.position
+    playing.contextTimeAt = again.contextTimeAt
+    playing.change()
+    expect(heard(audio).map((tick) => Math.round(tick.time * 1000) / 1000)).toEqual([0, 0.5, 1, 1.1])
+    metronome.stop()
+  })
+
+  it('waits as long as the mix takes through the master, so the tick is on the beat as it is heard', () => {
+    const audio = context()
+    const metronome = new Metronome(audio as unknown as BaseAudioContext, transport(), () => FOUR, () => false, () => 0.02)
+    metronome.start()
+    for (let turn = 0; turn < 20; turn += 1) {
+      audio.currentTime += CLICK_TIMER_MS / 1000
+      vi.advanceTimersByTime(CLICK_TIMER_MS)
+    }
+    expect(heard(audio).map((tick) => Math.round(tick.time * 1000) / 1000)).toEqual([0.02, 0.52])
+    metronome.stop()
+  })
+
   it('looks further ahead in a tab nobody is looking at, where its timer runs seldom', () => {
     const audio = context()
     const metronome = new Metronome(audio as unknown as BaseAudioContext, transport(), () => FOUR, () => true)
