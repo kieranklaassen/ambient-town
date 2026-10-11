@@ -1,7 +1,11 @@
 <svg width="512" height="512" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
-  <!-- Ambient Town: a lower-case a in Futura's shape. The bowl is a loop, the stem is the playhead. Paper ground, the ink and accent of the paper scheme. -->
-  <rect width="512" height="512" rx="112" fill="#f4f5f0"/>
-  <rect x="2" y="2" width="508" height="508" rx="110" fill="none" stroke="#c4ccbf" stroke-width="4"/>
-  <circle cx="249" cy="256" r="92" fill="none" stroke="#1b2622" stroke-width="28"/>
-  <rect x="341" y="150" width="28" height="212" fill="#2e6f63"/>
+  <!-- Ambient Town: the paint field at night. Three sounds as strokes and the playhead that has just crossed them. This is the small drawing, for a browser tab: flat, on a 32-unit step so every edge lands on a pixel at 16 px. The full drawing (lit strokes, their waveforms, the grid) is public/icon.png, and desktop/icon.svg has it on the Mac's grid. -->
+  <clipPath id="t"><rect width="512" height="512" rx="112"/></clipPath>
+  <g clip-path="url(#t)">
+    <rect width="512" height="512" fill="#1e2220"/>
+    <rect x="32" y="64" width="352" height="96" rx="48" fill="#62d0bf"/>
+    <rect x="160" y="208" width="416" height="96" rx="48" fill="#f0c84e"/>
+    <rect x="-64" y="352" width="352" height="96" rx="48" fill="#5fa8e0"/>
+    <rect x="288" y="0" width="32" height="512" fill="#f4fffc"/>
+  </g>
 </svg>
