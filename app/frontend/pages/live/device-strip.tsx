@@ -454,7 +454,8 @@ export default function DeviceStrip({
       notes={{
         mix: sounds === 0 ? 'No sounds yet' : sounds === 1 ? '1 sound' : `${sounds} sounds`,
         // With none in hand a press opens the first sound of the piece: its name stands here already.
-        sound: sound?.name ?? mix.channels[0]?.name ?? 'None yet',
+        // In the place itself with none in hand (a tool can show it so), nothing is named that is not shown.
+        sound: sound?.name ?? (place === 'sound' ? 'None picked' : (mix.channels[0]?.name ?? 'None yet')),
         instrument: instrumentName,
         input: liveInput.input.enabled ? 'On' : 'Off',
       }}
