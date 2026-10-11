@@ -6,18 +6,22 @@
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
 
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { act, cleanup, render, screen, within } from '@testing-library/react'
+import { useRef } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import KeyControl from '@/pages/live/key-control'
 import { createPlayheadStore } from '@/pages/live/playhead-store'
-import Transport, { roomWith, type LinkCell, type TransportRoom } from '@/pages/live/transport'
+import Transport, { roomWith, useTransportRoom, type LinkCell, type TransportRoom } from '@/pages/live/transport'
 import { createValueStore } from '@/pages/live/value-store'
 import { undescribedControls } from './info-coverage'
 
 vi.mock('@inertiajs/react', () => import('../../../standalone/inertia-stub'))
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
 
 const OFF: LinkCell = { status: 'off', peers: 0, waiting: false, unfollowedBpm: null, offsetBeats: 0 }
 
@@ -159,5 +163,103 @@ describe('the room the transport has', () => {
     expect(roomWith('wide', 100)).toBe('tight')
     // A row that wrapped has less than nothing.
     expect(roomWith('mid', -60)).toBe('tight')
+  })
+})
+
+/** What jsdom does not lay out, as the bar would measure: its width and height, the notes' width and how far down they are, the right half's. */
+interface Measures {
+  bar: { width: number; height: number }
+  notes: { width: number; top: number }
+  end: { width: number; top: number }
+}
+
+function RoomBar({ shown = true }: { shown?: boolean }) {
+  const bar = useRef<HTMLDivElement>(null)
+  const room = useTransportRoom(bar, false, shown)
+  return (
+    <div ref={bar} data-testid="bar" data-room={room}>
+      {shown && <div className="al-topbar__notes" />}
+      <div className="al-topbar__end" />
+    </div>
+  )
+}
+
+/** The bar with its measures stubbed: `measure` sets them and tells the hook as a resize would. */
+function renderRoomBar(first: Measures) {
+  let measures = first
+  let resized: () => void = () => {}
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: () => void) {
+        resized = callback
+      }
+      observe() {}
+      disconnect() {}
+    },
+  )
+  const stub = (el: Element, name: string, read: () => number) =>
+    Object.defineProperty(el, name, { configurable: true, get: read })
+  const view = render(<RoomBar />)
+  const stubAll = () => {
+    const bar = screen.getByTestId('bar')
+    stub(bar, 'offsetWidth', () => measures.bar.width)
+    stub(bar, 'offsetHeight', () => measures.bar.height)
+    for (const part of ['notes', 'end'] as const) {
+      const el = bar.querySelector(`.al-topbar__${part}`)
+      if (!el) continue
+      stub(el, 'offsetWidth', () => measures[part].width)
+      stub(el, 'offsetTop', () => measures[part].top)
+    }
+  }
+  const measure = (next: Measures = measures) => {
+    measures = next
+    stubAll()
+    act(() => resized())
+    return screen.getByTestId('bar').dataset.room
+  }
+  return { measure, show: (shown: boolean) => view.rerender(<RoomBar shown={shown} />) }
+}
+
+/** One row, with this much for the notes. */
+const oneRow = (notes: number): Measures => ({
+  bar: { width: 1200, height: 20 },
+  notes: { width: notes, top: 0 },
+  end: { width: 300, top: 0 },
+})
+
+describe('the room the transport measures off the bar', () => {
+  it('is tried again at the same width once the row has clearly more to spare than when it was given up', () => {
+    const { measure } = renderRoomBar(oneRow(260))
+    // The tight row has 200 to spare, so the words come; they take more than was reckoned, and go again.
+    expect(measure()).toBe('mid')
+    expect(measure(oneRow(40))).toBe('tight')
+    // The same measure at the same width does not bring them back,
+    expect(measure(oneRow(260))).toBe('tight')
+    expect(measure(oneRow(270))).toBe('tight')
+    // but a cell gone from the bar does.
+    expect(measure(oneRow(330))).toBe('mid')
+  })
+
+  it('reads the first row while only the right half is under it, and steps down where the notes are', () => {
+    const { measure } = renderRoomBar(oneRow(560))
+    expect(measure()).toBe('wide')
+    // The right half on a second row, and no room that would have it back: the first row's room stays the transport's.
+    const endUnder: Measures = { bar: { width: 900, height: 40 }, notes: { width: 200, top: 0 }, end: { width: 700, top: 20 } }
+    expect(measure(endUnder)).toBe('wide')
+    // Giving up the names would have the right half back in the row: they go.
+    expect(measure({ ...endUnder, notes: { width: 380, top: 0 }, end: { width: 500, top: 20 } })).toBe('mid')
+    // The notes under the transport: its own row has wrapped, and the room below is tried.
+    expect(measure({ ...endUnder, notes: { width: 900, top: 20 }, end: { width: 700, top: 40 } })).toBe('tight')
+  })
+
+  it('measures afresh when the bar is shown again', () => {
+    const { measure, show } = renderRoomBar(oneRow(260))
+    expect(measure()).toBe('mid')
+    expect(measure(oneRow(40))).toBe('tight')
+    expect(measure(oneRow(260))).toBe('tight')
+    show(false)
+    show(true)
+    expect(measure()).toBe('mid')
   })
 })

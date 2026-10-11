@@ -20,7 +20,7 @@ import {
   storeRecordMode,
 } from '@/pages/live/record-modes'
 import { FINGER } from '@/kit'
-import RecordPanel, { RECORD_PANEL_PX, RECORD_PANEL_TIGHT_PX, RECORD_TIGHT_QUERY, type RecordTools } from '@/pages/live/record-panel'
+import RecordPanel, { RECORD_PANEL_PX, RECORD_PANEL_TIGHT_PX, RECORD_TIGHT_UNDER_PX, type RecordTools } from '@/pages/live/record-panel'
 import { SING_DRAWN_SEC, singPaths, type SingTools } from '@/pages/live/record-sing'
 import { undescribedControls } from './info-coverage'
 import { recordTools, singTools, tapeTools } from './record-tools'
@@ -250,7 +250,7 @@ describe('the Record panel on a tight page', () => {
   })
   const page = (tight: boolean) => {
     window.matchMedia = ((query: string) => ({
-      matches: tight && query === RECORD_TIGHT_QUERY,
+      matches: tight && query === `(max-width: ${RECORD_TIGHT_UNDER_PX - 1}px)`,
       addEventListener: () => {},
       removeEventListener: () => {},
     })) as unknown as typeof window.matchMedia

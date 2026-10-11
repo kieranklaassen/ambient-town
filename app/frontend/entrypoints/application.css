@@ -6315,11 +6315,10 @@ html.al-number-dragging * {
   background-color: var(--lm-raised);
 }
 
-/* A caption before a value: Length, Realign, Vibe, Depth, Age, Seed, Key. */
+/* A caption before a value: Length, Repeats, Vibe, Depth, Age, Seed. */
 .al-toolbar label > span:first-child,
 .al-toolbar [role='radiogroup'] > span:first-child,
-.al-toolbar [role='group'] > span:first-child,
-.al-topbar [data-testid='master-key'] > span:first-child {
+.al-toolbar [role='group'] > span:first-child {
   color: var(--al-ink-quiet);
 }
 
@@ -6499,7 +6498,6 @@ html.al-number-dragging * {
 .al-toolbar label > span:first-child,
 .al-toolbar [role='radiogroup'] > span:first-child,
 .al-toolbar [role='group'] > span:first-child,
-.al-topbar [data-testid='master-key'] > span:first-child,
 .al-browser .al-bar > span:first-child {
   font-size: 10px;
 }
@@ -6944,21 +6942,6 @@ html.al-number-dragging * {
 /* Record's dot glows a little at rest, as an armed lamp does; while a take runs the whole button is the lamp (in the transport's own section). */
 .al-record:not(.al-record--on, :disabled) > svg {
   filter: drop-shadow(0 0 3px color-mix(in srgb, var(--lm-danger) 75%, transparent));
-}
-
-/* The transport is what the top bar is for: its glyphs are a size up, in the text ink. */
-.al-topbar__cells > :is([data-testid='transport-play-pause'], [data-testid='transport-stop'], [data-testid='transport-record']) > svg {
-  inline-size: 12px;
-  block-size: 12px;
-}
-
-.al-topbar__cells > :is([data-testid='transport-play-pause'], [data-testid='transport-stop']):not(.al-cell--on, :disabled) {
-  color: var(--lm-text);
-}
-
-/* The time is the bar's one well: it goes in. */
-.al-topbar__cells > [data-testid='playhead-readout'] {
-  box-shadow: inset 0 4px 3px var(--lm-shade-in);
 }
 
 /* A meter's clip lamp, lit. */
@@ -8360,19 +8343,8 @@ html.al-number-dragging * {
     display: none;
   }
 
-  /* The chord has what the card leaves between its place and its state: a name is set by that. */
-  .al-chord-card__chord {
-    container-type: inline-size;
-  }
-
   .al-chord-card__name {
     --al-chord-name: 14px;
-
-    font-size: min(
-      var(--al-chord-name),
-      max(9px, calc((100cqi - 5px - var(--al-numeral-chars, 2) * 6px) / (var(--al-name-chars, 2) * 0.57)))
-    );
-    line-height: 18px;
   }
 
   .al-chord {
@@ -9462,6 +9434,11 @@ html.al-number-dragging * {
   inset: -4px -3px;
 }
 
+/* A choice has no such area around it: it is the row's own height. */
+.al-top[data-menu] .al-transport__loose > .lm-dropdown {
+  block-size: 20px;
+}
+
 /* The arrow beside Link is narrower than a cell: it is the end of Link's frame, not a button apart. */
 .al-transport .lm-joined > [aria-haspopup] {
   min-inline-size: 16px;
@@ -9951,6 +9928,16 @@ html.al-number-dragging * {
 
 .lm-place[data-at-work][aria-pressed='true']::after {
   background: currentColor;
+}
+
+/* Across a phone's first row a place is as wide as its word: the lamp has room of its own after it. */
+.lm-places[data-across] > .lm-place[data-at-work] {
+  padding-inline-end: 14px;
+}
+
+.lm-places[data-across] > .lm-place[data-at-work]::after {
+  inset-block-start: 7px;
+  inset-inline-end: 4px;
 }
 
 /* ---- The bar, mended after the first try-out ---- */

@@ -7,7 +7,8 @@ they pass.
 
 ## Where it is
 
-The small window cell in the header, right after **Keep** and its picker.
+**Long listen**, in the Record group of the header, right after **Keep** and
+its picker; its sign alone where the header is narrow.
 A press shows its panel; it listens to nothing until its switch is pressed.
 
 - **Open the window** (the switch at the top) starts listening to the live

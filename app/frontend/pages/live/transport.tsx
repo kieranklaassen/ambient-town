@@ -146,7 +146,7 @@ type WideRoom = Exclude<TransportRoom, 'menu'>
  * names of the groups as well.
  */
 const ROOM_TAKES: Record<WideRoom, number> = { tight: 0, mid: 171, wide: 419 }
-/** A row of the bar, in px: a bar taller than this has wrapped. */
+/** A row of the bar, in px: notes this far down it are under the transport's row, which has wrapped. */
 const BAR_ROW_PX = 20
 /** The row's notes keep this much of it whatever is said in the bar (the first width of `al-topbar__notes`). */
 const NOTES_PX = 60
@@ -182,22 +182,39 @@ export function useTransportRoom(bar: RefObject<HTMLElement | null>, menu: boole
   // The bar's width when a room was last given up: at that width it is not given again, so a
   // measure that is off (a face not loaded yet) cannot set the two going round.
   const gaveUpAt = useRef(-1)
+  // What the row had to spare when it was first measured after that. With clearly more than
+  // that at the same width (a cell gone from the bar) the room is tried again.
+  const spareThen = useRef<number | null>(null)
   useLayoutEffect(() => {
     const el = bar.current
     const notes = el?.querySelector<HTMLElement>('.al-topbar__notes')
     if (!el || !notes || !shown) return
+    // Shown again, the bar is measured as if for the first time.
+    gaveUpAt.current = -1
+    spareThen.current = null
     const fit = () => {
       // A bar not laid out has nothing to read: the room stays.
       if (el.offsetHeight === 0) return
       const now = roomRef.current
-      const wrapped = el.offsetHeight > BAR_ROW_PX
+      // The transport's own row has wrapped where the notes are under it. The right half on a
+      // row of its own is not that: the notes still say what the first row has.
+      const wrapped = notes.offsetTop >= BAR_ROW_PX
+      let sparePx = notes.offsetWidth - NOTES_PX + ROOM_TAKES[now]
+      // With the right half under the row, the room that would have it back in the row comes
+      // first; where none would, the first row's own room is the transport's.
+      const end = el.querySelector<HTMLElement>('.al-topbar__end')
+      if (end && end.offsetTop > notes.offsetTop && sparePx >= end.offsetWidth) sparePx -= end.offsetWidth
       // Wrapped, the notes' width says nothing of the row: the room below is tried.
-      const next = wrapped
-        ? ROOMS[Math.max(0, ROOMS.indexOf(now) - 1)]
-        : roomWith(now, notes.offsetWidth - NOTES_PX + ROOM_TAKES[now])
+      const next = wrapped ? ROOMS[Math.max(0, ROOMS.indexOf(now) - 1)] : roomWith(now, sparePx)
       const up = ROOMS.indexOf(next) - ROOMS.indexOf(now)
-      if (up === 0 || (up > 0 && gaveUpAt.current === el.offsetWidth)) return
-      if (up < 0) gaveUpAt.current = el.offsetWidth
+      const held = gaveUpAt.current === el.offsetWidth
+      if (held && !wrapped && spareThen.current === null) spareThen.current = sparePx
+      if (up === 0) return
+      if (up > 0 && held && (spareThen.current === null || sparePx <= spareThen.current + ROOM_SPARE_PX)) return
+      if (up < 0) {
+        gaveUpAt.current = el.offsetWidth
+        spareThen.current = null
+      }
       roomRef.current = next
       setRoom(next)
     }

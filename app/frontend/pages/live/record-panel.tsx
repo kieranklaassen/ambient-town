@@ -90,7 +90,6 @@ export const RECORD_PANEL_TIGHT_PX = 220
  */
 export const RECORD_TIGHT_UNDER_PX = 1480
 const tightQuery = (under: number): string => `(max-width: ${under - 1}px)`
-export const RECORD_TIGHT_QUERY = tightQuery(RECORD_TIGHT_UNDER_PX)
 
 /** Scrolls the chain so that the panel a press landed in stands whole in it; nothing where it does already. */
 function bringWhole(body: HTMLElement): void {

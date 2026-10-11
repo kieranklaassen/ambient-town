@@ -158,6 +158,16 @@ describe('DropdownButton and ChoiceList', () => {
     fireEvent.keyDown(rows[0], { key: 'Escape' })
     expect(around).toHaveBeenCalledTimes(1)
   })
+
+  it('stops the Tab key on a row that is on: the first such while the picked row is off', () => {
+    const off = [{ value: 'a', name: 'Every pass', props: { disabled: true } }, ...options.slice(1)]
+    const { rerender } = render(<ChoiceList label="Repeats" value="a" onChange={vi.fn()} options={off} />)
+    expect(screen.getAllByRole('radio').map((row) => row.tabIndex)).toEqual([-1, 0, -1])
+    rerender(<ChoiceList label="Repeats" value={null} onChange={vi.fn()} options={off} />)
+    expect(screen.getAllByRole('radio').map((row) => row.tabIndex)).toEqual([-1, 0, -1])
+    rerender(<ChoiceList label="Repeats" value="c" onChange={vi.fn()} options={off} />)
+    expect(screen.getAllByRole('radio').map((row) => row.tabIndex)).toEqual([-1, -1, 0])
+  })
 })
 
 describe('BarGroup and Figure', () => {
@@ -272,6 +282,14 @@ describe('BarGroup, Joined and PlainAction', () => {
     // Bare, the name is not drawn and names the group all the same; low, its parts are lower.
     expect(screen.getByRole('group', { name: 'Pass' }).hasAttribute('data-bare')).toBe(true)
     expect(group.hasAttribute('data-low')).toBe(true)
+    // Ruled, a rule is drawn before it.
+    expect(group.hasAttribute('data-ruled')).toBe(false)
+    rerender(
+      <BarGroup name="Pass" ruled data-testid="group">
+        <PlainAction>1</PlainAction>
+      </BarGroup>,
+    )
+    expect(group.hasAttribute('data-ruled')).toBe(true)
   })
 
   it('says of a plain action whether it is its icon alone, and lights one that is on', () => {

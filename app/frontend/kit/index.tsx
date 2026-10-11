@@ -361,11 +361,9 @@ export function ChoiceList<T extends string | number>({
   label: string
   ref?: Ref<HTMLDivElement>
 } & DivRest) {
-  // The Tab key stops on the picked row, or on the first while none is.
-  const stop = Math.max(
-    0,
-    options.findIndex((option) => option.value === value),
-  )
+  // The Tab key stops on the picked row, or on the first while none is: a row that is off is passed over.
+  const on = options.filter((option) => !option.props?.disabled)
+  const stop = options.indexOf(on.find((option) => option.value === value) ?? on[0] ?? options[0])
   return (
     <div
       {...rest}

@@ -28,11 +28,14 @@ describe('the Mic place and the ways of Record', () => {
     expect(screen.getByTestId('bar-place-input-note').textContent).toBe('Holding')
     expect(screen.getByTestId('bar-place-input-note').hasAttribute('data-at-work')).toBe(true)
     expect(screen.getByTestId('bar-place-input').hasAttribute('data-at-work')).toBe(true)
+    // Where the note is not shown, the place's title says it.
+    expect(screen.getByTestId('bar-place-input').title).toBe('The chain of the live input: Holding')
     expect(screen.getByTestId('bar-place-instrument').hasAttribute('data-at-work')).toBe(false)
     expect(screen.getByTestId('bar-place-sound-note').hasAttribute('data-at-work')).toBe(false)
 
     rerender(<BarPlaces here="mix" notes={{ ...NOTES, input: inputPlaceNote(false, []) }} levels={LEVELS} onShow={() => {}} />)
     expect(screen.getByTestId('bar-place-input-note').textContent).toBe('Off')
     expect(screen.getByTestId('bar-place-input').hasAttribute('data-at-work')).toBe(false)
+    expect(screen.getByTestId('bar-place-input').title).toBe('The chain of the live input')
   })
 })

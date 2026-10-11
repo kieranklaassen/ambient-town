@@ -105,7 +105,8 @@ export default function BarPlaces({
     icon: <svg {...ICON}>{ICONS[id]}</svg>,
     level: id === 'mix' ? undefined : <Level source={levels[id]} label={`${name} level`} />,
     props: {
-      title: id === 'sound' && sound ? `${title}: ${sound}` : title,
+      // Where the note is not shown only the lamp says a way of Record is at work: the title says which.
+      title: id === 'sound' && sound ? `${title}: ${sound}` : id === 'input' && atWork ? `${title}: ${notes.input}` : title,
       // The Mix view is labelled by its place, and the place keeps the name its way back had: tests and tools press it by this.
       id: id === 'mix' ? 'strip-view-mix' : undefined,
       'data-testid': id === 'mix' ? 'strip-view-mix' : `bar-place-${id}`,
