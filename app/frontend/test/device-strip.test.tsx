@@ -4315,6 +4315,12 @@ describe('The mix', () => {
     await waitFor(() => expect(text(7, 'db')).toBe('0.0 dB'))
     // A sound's fader runs the whole scale: nothing is marked off at the top.
     expect(screen.queryByTestId('mixer-strip-7-stop')).toBeNull()
+    // Its scale says so; the scale of a fader with a stop, the Keys', names where the hatched top begins.
+    expect(findInfo(screen.getByTestId('mixer-strip-7-scale'), document.body)?.entry.text).toContain('the 6 dB it can add.')
+    expect(screen.getByTestId('mixer-strip-keys-stop')).toBeTruthy()
+    expect(findInfo(screen.getByTestId('mixer-strip-keys-scale'), document.body)?.entry.text).toContain(
+      'as far as +3.5 dB, where the hatched top begins.',
+    )
 
     fireEvent.keyDown(fader(7, 'pan'), { key: 'ArrowLeft' })
     await waitFor(() => expect(track.pan).toBeCloseTo(-0.01, 5))

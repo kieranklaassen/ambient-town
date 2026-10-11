@@ -580,7 +580,11 @@ function Strip({
         data-testid={`${testId}-scale`}
         {...infoProps(
           'Meter scale',
-          'What the meter and the fader are both read against: dB under 0, from 0 at the top down to 60 at the foot. For the meter 0 is full scale, where a channel clips. For the fader 0 is the level the channel came in at, the line across its slot: a fader level with the 12 is at −12 dB, and what is over the 0 is the 6 dB it can add.',
+          `What the meter and the fader are both read against: dB under 0, from 0 at the top down to 60 at the foot. For the meter 0 is full scale, where a channel clips. For the fader 0 is the level the channel came in at, the line across its slot: a fader level with the 12 is at −12 dB, and what is over the 0 is ${
+            maxLevel !== undefined && stop < 1
+              ? `what it can add, as far as ${levelText(maxLevel)}, where the hatched top begins.`
+              : 'the 6 dB it can add.'
+          }`,
         )}
       />
     </div>

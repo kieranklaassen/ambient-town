@@ -45,15 +45,19 @@ describe('the stylesheet of a mixer strip', () => {
 
   it('changes the column over at heights where the layout before still fits', () => {
     expect(HEIGHTS).toEqual([147, 106, 86, 69.9, 45])
+    /** How many of the stylesheet's changes of layout a bar of this many rows has taken. */
+    const taken = (rows: number) => HEIGHTS.filter((height) => bodyOf(rows) <= height).length
+    // Ten rows (111px of body) have the first change only, and nine (91px) the second too: the fader's
+    // number is still there, with the switches in a row.
+    expect(taken(10)).toBe(1)
+    expect(taken(9)).toBe(2)
     // One column wants 70px for the peak, the knob, the two switches in a row and the fader's number
-    // (16 + 22 + 16 + 10 and three gaps of 2): eight rows leave 71, and under that the column is two.
-    expect(bodyOf(8)).toBe(71)
-    expect(bodyOf(8)).toBeGreaterThan(69.9)
-    // Two columns want 43px (the knob over the switches, 22 + 3 + 18): seven rows leave 51, and one row
-    // takes over at 45. One row wants 31px, which is what six rows, the lowest bar, leave.
-    expect(bodyOf(7)).toBeLessThanOrEqual(69.9)
-    expect(bodyOf(7)).toBeGreaterThan(45)
-    expect(bodyOf(6)).toBe(31)
+    // (16 + 22 + 16 + 10 and three gaps of 2): eight rows leave 71, so the column is still one, drawn closer.
+    expect(taken(8)).toBe(3)
+    // Two columns want 43px (the knob over the switches, 22 + 3 + 18): seven rows leave 51, so they fit.
+    expect(taken(7)).toBe(4)
+    // One row wants 31px, which is what six rows, the lowest bar, leave.
+    expect(taken(6)).toBe(5)
   })
 
   it('takes the fader out at the very height the column becomes two, and gives the bars the whole well', () => {
@@ -78,8 +82,12 @@ describe('the stylesheet of a mixer strip', () => {
   })
 
   it('keeps the fader\'s number in the column from nine rows down to eight', () => {
+    // The number itself, alone or in a list of selectors; the "dB" under it does go, at the first change.
+    const hidesTheNumber = /\.al-strip__db\s*(?:,[^{]*)?\{\s*display: none/
+    expect('.al-strip__stands > .al-strip__db,\n  .al-strip__reading > span {\n    display: none;').toMatch(hidesTheNumber)
+    expect('.al-strip__db > small {\n    display: none;').not.toMatch(hidesTheNumber)
     for (const height of ['147', '106', '86']) {
-      expect(block(`@container strip-body (max-height: ${height}px) {`)).not.toMatch(/\.al-strip__db \{\s*display: none/)
+      expect(block(`@container strip-body (max-height: ${height}px) {`)).not.toMatch(hidesTheNumber)
     }
   })
 
