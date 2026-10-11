@@ -445,12 +445,17 @@ export function Well({ caption, children, className, ...rest }: { caption?: Reac
  * One of a few things in a row that can be picked, such as a chord of a loop. The picked one has
  * the accent's frame; the one at work shows how far along it is on its lower edge
  * (`progress`, 0 to 1, or left to the caller as the `--lm-card-progress` variable on the card,
- * which `ref` reaches).
+ * which `ref` reaches). A card that `goes` into its thing is not picked or unpicked: a press
+ * leaves the row. One for a thing that is not there `yet` has a dashed frame.
  */
 export function Card({
   picked = false,
   active = false,
+  goes = false,
+  yet = false,
   progress,
+  hue,
+  level,
   children,
   className,
   style,
@@ -459,7 +464,15 @@ export function Card({
   picked?: boolean
   /** At work now: sounding, playing, running. */
   active?: boolean
+  /** A press goes into the thing: the card has no picked state to tell. */
+  goes?: boolean
+  /** The thing is not there yet. */
+  yet?: boolean
   progress?: number
+  /** A CSS colour for a band along the card's upper edge: the colour the thing has elsewhere. */
+  hue?: string
+  /** A thin level at the card's edge, as a meter the caller draws. */
+  level?: ReactNode
   children: ReactNode
   ref?: Ref<HTMLButtonElement>
 } & ButtonRest) {
@@ -468,14 +481,64 @@ export function Card({
     <button
       {...rest}
       type="button"
-      aria-pressed={picked}
+      aria-pressed={goes ? undefined : picked}
       className={join('lm-card', className)}
       style={shown}
       data-active={active || undefined}
+      data-goes={goes || undefined}
+      data-yet={yet || undefined}
+      data-level={level !== undefined || undefined}
     >
+      {hue !== undefined && <i className="lm-card__hue" aria-hidden="true" style={{ background: hue }} />}
       {children}
+      {level !== undefined && (
+        <span className="lm-card__level" aria-hidden="true">
+          {level}
+        </span>
+      )}
       {active && <i className="lm-card__progress" aria-hidden="true" />}
     </button>
+  )
+}
+
+/**
+ * One step of a few toward a thing that is not there yet, in a dashed frame: its number, its name,
+ * a line of what to do and a foot that says where. Words, not a control.
+ */
+export function Step({
+  icon,
+  number,
+  name,
+  line,
+  foot,
+  children,
+  className,
+  ...rest
+}: {
+  icon?: ReactNode
+  /** Its place among the steps; left out, a frame that stands by itself. */
+  number?: number
+  name: ReactNode
+  line?: ReactNode
+  foot?: ReactNode
+  /** Between the line and the foot. */
+  children?: ReactNode
+} & DivRest) {
+  return (
+    <div {...rest} className={join('lm-step', className)}>
+      <span className="lm-step__head">
+        {icon !== undefined && (
+          <span className="lm-step__icon" aria-hidden="true">
+            {icon}
+          </span>
+        )}
+        {number !== undefined && <span className="lm-step__number">{number}</span>}
+        <span className="lm-step__name">{name}</span>
+      </span>
+      {line !== undefined && <span className="lm-step__line">{line}</span>}
+      {children}
+      {foot !== undefined && <span className="lm-step__foot">{foot}</span>}
+    </div>
   )
 }
 

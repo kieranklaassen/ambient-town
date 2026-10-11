@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { Choice, Group, Dropdown, Pill, Places, KeptSheet, SheetPart, Tick } from '.'
+import { Card, Choice, Group, Dropdown, Pill, Places, KeptSheet, SheetPart, Step, Tick } from '.'
 
 afterEach(cleanup)
 
@@ -94,6 +94,53 @@ describe('Group and Pill', () => {
     expect(screen.getByRole('group', { name: 'Played from' })).toBeTruthy()
     expect(screen.getByTestId('lit').hasAttribute('data-on')).toBe(true)
     expect(screen.getByTestId('dark').hasAttribute('data-on')).toBe(false)
+  })
+})
+
+describe('Card and Step', () => {
+  it('tells which card is picked, and gives a card that goes into its thing no picked state', () => {
+    const onClick = vi.fn()
+    render(
+      <>
+        <Card picked active progress={0.5} data-testid="picked">
+          One
+        </Card>
+        <Card goes hue="red" level={<b data-testid="level" />} onClick={onClick} data-testid="goes">
+          Two
+        </Card>
+        <Card goes yet data-testid="yet">
+          Three
+        </Card>
+      </>,
+    )
+    const picked = screen.getByTestId('picked')
+    expect(picked.getAttribute('aria-pressed')).toBe('true')
+    expect(picked.style.getPropertyValue('--lm-card-progress')).toBe('0.5')
+    expect(picked.querySelector('.lm-card__progress')).toBeTruthy()
+    const goes = screen.getByTestId('goes')
+    expect(goes.hasAttribute('aria-pressed')).toBe(false)
+    // The band of the thing's colour, and the level the caller draws at the card's edge.
+    expect((goes.querySelector('.lm-card__hue') as HTMLElement).style.background).toBe('red')
+    expect(within(goes.querySelector('.lm-card__level') as HTMLElement).getByTestId('level')).toBeTruthy()
+    expect(goes.hasAttribute('data-level')).toBe(true)
+    expect(picked.querySelector('.lm-card__hue, .lm-card__level')).toBeNull()
+    fireEvent.click(goes)
+    expect(onClick).toHaveBeenCalledTimes(1)
+    expect(screen.getByTestId('yet').hasAttribute('data-yet')).toBe(true)
+    expect(goes.hasAttribute('data-yet')).toBe(false)
+  })
+
+  it('says a step in words: its number, its name, a line and a foot, and is no control', () => {
+    render(
+      <>
+        <Step number={2} name="Lay it down" line="Drag it there." foot="Over the bar" data-testid="step" />
+        <Step name="Alone" data-testid="alone" />
+      </>,
+    )
+    const step = screen.getByTestId('step')
+    expect(step.textContent).toBe('2Lay it downDrag it there.Over the bar')
+    expect(within(step).queryAllByRole('button')).toEqual([])
+    expect(screen.getByTestId('alone').textContent).toBe('Alone')
   })
 })
 

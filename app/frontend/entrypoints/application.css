@@ -9127,3 +9127,270 @@ html.al-number-dragging * {
     display: -webkit-box;
   }
 }
+
+/* ---- The Sound place with no sound in hand, redrawn ---- */
+
+/*
+  The block takes the width of the chain and never more: the cards scroll
+  sideways inside it, as the strips of the Mix do, and the bar keeps its size.
+*/
+.al-soundpick-frame {
+  flex: 1 1 0;
+  min-inline-size: 0;
+}
+
+.al-soundpick__state {
+  padding-inline: 8px;
+}
+
+.al-soundpick {
+  color: var(--lm-text);
+  font-size: 11px;
+}
+
+.al-soundpick__sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-sizing: border-box;
+  block-size: 100%;
+  padding: 8px 10px;
+}
+
+.al-soundpick__says {
+  display: flex;
+  flex: none;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.al-soundpick__says > .lm-says {
+  flex: 1 1 0;
+  min-inline-size: 0;
+}
+
+.al-soundpick__key {
+  flex: none;
+  white-space: nowrap;
+}
+
+/* Two pixels round the cards for the ring of the one the keys are on, which a scrolling row would cut. */
+.al-soundpick__row,
+.al-soundpick__steps {
+  display: flex;
+  flex: 1 1 0;
+  align-items: stretch;
+  gap: 8px;
+  min-block-size: 0;
+  min-inline-size: 0;
+  margin: -2px;
+  padding: 2px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--lm-dim) transparent;
+}
+
+.al-soundpick__row > .lm-card {
+  flex: 1 0 176px;
+  gap: 6px;
+  max-inline-size: 420px;
+  padding-block-start: 10px;
+}
+
+.al-soundpick__row > .al-soundpick__yet {
+  flex: 1 0 220px;
+  justify-content: center;
+}
+
+.al-soundpick__steps > .lm-step {
+  flex: 1 0 220px;
+}
+
+.al-soundpick__head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+}
+
+/* The kind of sound in a frame of the sound's colour; a dot of the colour where the kind is not known. */
+.al-soundpick__kind {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  inline-size: 24px;
+  block-size: 24px;
+  border: 1px solid var(--lm-border);
+  border-radius: var(--lm-radius);
+  background: var(--lm-sunken);
+  color: var(--lm-text);
+}
+
+.al-soundpick__kind > i {
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 50%;
+}
+
+.al-soundpick__words {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+
+.al-soundpick__name,
+.al-soundpick__what {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.al-soundpick__name,
+.al-soundpick__yet-name {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 16px;
+}
+
+.al-soundpick__yet-name {
+  min-inline-size: 0;
+}
+
+.al-soundpick__what {
+  color: var(--lm-muted);
+  font-size: 10.5px;
+  line-height: 13px;
+}
+
+.al-soundpick__go {
+  color: var(--lm-dim);
+}
+
+/* The sound itself, drawn in its colour, where the bar is tall enough to have a picture. */
+.al-soundpick__wave {
+  display: block;
+  flex: 1 1 0;
+  box-sizing: border-box;
+  min-block-size: 0;
+  padding: 4px 6px;
+}
+
+.al-soundpick__foot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  overflow: hidden;
+  color: var(--lm-muted);
+  font-size: 10.5px;
+  line-height: 13px;
+  white-space: nowrap;
+}
+
+.al-soundpick__foot > i {
+  flex: none;
+  inline-size: 1px;
+  block-size: 10px;
+  background: var(--lm-border);
+}
+
+.al-soundpick__foot > [data-none] {
+  color: var(--lm-dim);
+}
+
+.al-soundpick__line {
+  color: var(--lm-muted);
+  font-size: 11.5px;
+  line-height: 15px;
+}
+
+.al-soundpick__also {
+  color: var(--lm-dim);
+  font-size: 10.5px;
+  line-height: 13px;
+}
+
+/* Low, nine rows: the cards are their words, with no picture. */
+@container lm-room (max-height: 220px) {
+  .al-soundpick__sheet {
+    gap: 6px;
+    padding-block: 6px;
+  }
+
+  .al-soundpick__wave {
+    display: none;
+  }
+
+  .al-soundpick__row > .lm-card {
+    gap: 2px;
+    padding-block-start: 7px;
+  }
+
+  .al-soundpick__kind {
+    inline-size: 20px;
+    block-size: 20px;
+  }
+}
+
+/* Lowest, seven rows. */
+@container lm-room (max-height: 140px) {
+  .al-soundpick__sheet {
+    gap: 4px;
+    padding-block: 4px;
+  }
+
+  .al-soundpick__also {
+    display: none;
+  }
+}
+
+/* Narrow, a phone: the card says for itself what its edge is. */
+@container lm-room (max-width: 520px) {
+  .al-soundpick__key {
+    display: none;
+  }
+
+  .al-soundpick__row > .lm-card {
+    flex-basis: 168px;
+  }
+
+  .al-soundpick__row > .al-soundpick__yet {
+    flex-basis: 220px;
+  }
+}
+
+/* Narrow: the three steps one under the other, all in view at once. */
+@container lm-room (max-width: 520px) {
+  .al-soundpick__steps {
+    flex-direction: column;
+    gap: 4px;
+    overflow: hidden;
+  }
+
+  .al-soundpick__steps > .lm-step {
+    flex: 1 1 0;
+    gap: 2px;
+    justify-content: center;
+    padding: 2px 8px;
+  }
+
+  .al-soundpick__steps .lm-step__foot {
+    display: none;
+  }
+}
+
+/* Narrow and low: each step is its name. */
+@container lm-room (max-width: 520px) and (max-height: 220px) {
+  .al-soundpick__steps {
+    gap: 2px;
+  }
+
+  .al-soundpick__steps .lm-step__line {
+    display: none;
+  }
+}

@@ -30,6 +30,7 @@ import RecordPanel, { type RecordTools } from './record-panel'
 import ReverbControls, { MasterControls, type ReverbSettings } from './reverb-controls'
 import { BarFoldCell } from './shell-cells'
 import { Flow, FlowLegend, Hint, InBlock, OutBlock, useStripLevel } from './signal-flow'
+import SoundPick, { type SoundPickSamples } from './sound-pick'
 import { UprightPlates, standsUpright } from './upright-plates'
 import type { PushHandle } from './use-push'
 import { useRenderCount } from './use-render-count'
@@ -180,6 +181,11 @@ interface DeviceStripProps {
   onViewChange?: (view: StripView) => void
   /** The painted sounds and the keys' level and pan, for the Mix view. */
   mix: MixProps
+  /**
+   * The browser's Samples list, which the Sound place points to while no sound is in hand; left out
+   * where there is no browser to show, the place only says where sounds come from.
+   */
+  samples?: SoundPickSamples
   /** The desktop app's plug-in host; with it the strip gains a Plug-ins tab. */
   plugins?: PluginsProps | null
   /** The strip's height in cells of the shell's module, title row included. */
@@ -346,6 +352,7 @@ export default function DeviceStrip({
   view: shownView,
   onViewChange,
   mix,
+  samples,
   plugins = null,
   rows,
   open: barOpen = true,
@@ -736,18 +743,23 @@ export default function DeviceStrip({
                 preview={effectPreview}
                 out={out('sound')}
               />
+            ) : live ? (
+              // No sound in hand: the sounds of the piece to pick from. A card opens a chain as Chain at the foot of a strip in the Mix does.
+              <SoundPick
+                live={live}
+                channels={mix.channels}
+                onOpen={(sampleId) => {
+                  mix.onSelect(sampleId)
+                  mixView.onOpenChain('sound')
+                }}
+                samples={samples}
+              />
             ) : (
               <Hint
                 infoTitle="No sound picked"
-                info={
-                  live
-                    ? 'The Strokes channel shows the chain of one painted sound at a time: that of the selected stroke, else of the brush. Once a sound is picked its effects can be set up here, before or after it is painted.'
-                    : 'The Strokes channel shows the chain of one painted sound at a time: that of the selected stroke, else of the brush. It appears once a sound is picked and the audio engine runs.'
-                }
+                info="The Strokes channel shows the chain of one painted sound at a time: that of the selected stroke, else of the brush. It appears once a sound is picked and the audio engine runs."
               >
-                {live
-                  ? 'Pick a sound in the browser or the mix to give it its own effects.'
-                  : 'Pick a sound to give it its own effects.'}
+                Pick a sound to give it its own effects.
               </Hint>
             ))}
           {open === 'input' && (
