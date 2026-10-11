@@ -168,6 +168,7 @@ const PATCHES = {
   get_patch: MAIN,
   load_preset: refuse('chain'),
   load_chain: refuse('chain'),
+  add_chain: refuse('chain'),
   audition_patch: MAIN,
   measure_patch: MAIN,
   save_preset: refuse('chain'),

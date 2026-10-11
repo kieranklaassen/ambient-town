@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-395 things a person can do: 382 an agent can do too, through 207 tools, and 13 only a person can.
+398 things a person can do: 385 an agent can do too, through 208 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
@@ -755,6 +755,9 @@ message.
 | Hear one sound of a made instrument as it is edited | Edit sounds window: Hear | `edit_instrument_sounds`, `stop_audition` | hear true with sound. At the pitch it was recorded at. The agent cannot hear it. |
 | Put a sound of a made instrument, or every sound, back as it was made | Edit sounds window: Reset, Reset all; a double-click on an end of the wave puts that end back | `edit_instrument_sounds` | reset true, with sound or without. Edits are not on the undo history: this is how one is undone. |
 | Add an effect to the instrument, a sound, the input or the master, as it starts or on one of its presets | Add effect cell at the end of a chain; a row of its picker, return or a double-click; a preset name pressed beside the list; one of the starred or recent effects named in the empty place at the end of a chain | `add_effect` | add_effect takes the preset by name. |
+| Add a whole chain to the instrument, a sound, the input or the master, after the effects it has | Add chain cell at the end of a chain, under Add effect; a row on the Chains side of its list, return or a double-click, or Shift+Return to add it and keep the list open; one of the recent chains named in the empty place at the end of a chain | `add_chain` | Its effects go in after the ones there, in the chain's order, and nothing comes off: one undo step takes the whole chain back. On the master, while its limiter is last, they go in front of it and a chain that ends in a limiter of its own is added without it. load_chain is the browser's Load onto, which puts the chain in the place of what is there. |
+| Go between the effects and the chains in the list at the end of a chain; search the chains and narrow them | The list of Add effect or Add chain: Effects and Chains at its head; on the Chains side the search, For this channel, All, Recent, Starred and the group chips | `list_patches`, `get_patch`, `get_picks` | Which side is up, the search and the chips are the person's view. The agent lists the chains with list_patches (type "chain", query, category, pack), reads one with get_patch, and what was picked lately with get_picks. |
+| Hear a chain from the list at the end of a chain before adding it | The Chains side of the list: the play cell beside the picked chain's count of effects | `audition_patch`, `stop_audition` | The same eight seconds the browser's Chains list plays. The agent cannot hear it; measure_patch reads it. |
 | Open a picker, search it and narrow it with its chips | Add effect cell; Instrument block | `list_devices`, `get_device`, `get_channel` | A picker is the person's view. The agent searches with query and category, reads a device's controls and presets with get_device, and what is already in the piece with get_channel. |
 | Star an effect, an instrument or a preset; see what is starred and what was picked lately | Pickers, the star of a row; Starred and Recent chips | `set_starred`, `get_picks` | Stars and recent picks are the person's own, kept in the browser, not in the arrangement. |
 | Turn an effect's knobs, bypass it | Effect panel; a switch among the knobs (Off and On, or one of two) goes over at a press, or at Enter with the keys on it | `update_effect` |  |
@@ -1060,6 +1063,7 @@ message.
 | `get_patch` | Read a preset or chain | reads only |
 | `load_preset` | Load a preset | needs audio |
 | `load_chain` | Load a chain | needs audio |
+| `add_chain` | Add a chain | needs audio |
 | `audition_patch` | Preview a preset or chain | needs audio |
 | `measure_patch` | Measure a preset or chain | reads only |
 | `save_preset` | Save an instrument preset |  |
