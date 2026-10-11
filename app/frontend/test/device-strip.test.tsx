@@ -232,10 +232,13 @@ function Strip({
   open,
   onOpenChange,
   narrow,
+  mixShown,
 }: {
   /** Whether the bar is open and what its fold cell calls, as the page hands them over; left out, a bar with no fold. */
   open?: boolean
   onOpenChange?: (open: boolean) => void
+  /** Whether the Mix is on screen, as the page knows it; left out, whenever the bar is open on it. */
+  mixShown?: boolean
   /** A narrow shell: the bar's side lies across its first row. */
   narrow?: boolean
   /** The way into MIDI Map mode, as the page hands it over. */
@@ -359,6 +362,7 @@ function Strip({
         rows={rows}
         open={open}
         onOpenChange={onOpenChange}
+        mixShown={mixShown}
         narrow={narrow}
         settings={{ ...DEFAULT_REVERB_SETTINGS, masterGain }}
         onChange={(field, value) => {
@@ -2718,7 +2722,7 @@ describe('The mix', () => {
     const { rerender, container } = render(<Strip live={live} view="mix" input={withInput({})} />)
     // Off: the line under the name is the switch, unlit, and a press asks for the input.
     expect(part('mic', 'note').contains(power())).toBe(true)
-    expect(power().getAttribute('aria-label')).toBe('Live input')
+    expect(power().getAttribute('aria-label')).toBe('Mic input: Off')
     expect(power().getAttribute('aria-pressed')).toBe('false')
     expect(infoOf(power())).toBe('Input')
     expect(findInfo(power(), document.body)?.entry.text).toContain('A press opens the input device')
@@ -2802,6 +2806,45 @@ describe('The mix', () => {
     rerender(<Strip live={live} input={withInput({ error: refused })} onViewChange={onViewChange} />)
     expect(views).toEqual([])
     expect(screen.getByTestId('mixer')).toBeTruthy()
+  })
+
+  it('leaves the bar alone when the Mix was left before the input was refused', async () => {
+    const { live } = await buildEngine()
+    const refused = 'The microphone is not allowed on this page.'
+    const withInput = (state: Partial<LiveInputPanelProps['input']>): LiveInputPanelProps => ({
+      ...liveInput,
+      input: { ...liveInput.input, ...state },
+    })
+    const views: StripView[] = []
+    const onViewChange = (view: StripView) => void views.push(view)
+    /** A press on the switch in the Mix, with the browser still asking. */
+    const pressInTheMix = (rerender: (ui: React.ReactElement) => void, props: Partial<Parameters<typeof Strip>[0]> = {}) => {
+      fireEvent.click(screen.getByTestId('strip-view-mix'))
+      fireEvent.click(part('mic', 'power'))
+      rerender(<Strip live={live} input={withInput({ busy: true })} onViewChange={onViewChange} {...props} />)
+      views.length = 0
+    }
+    const { rerender } = render(<Strip live={live} input={withInput({})} onViewChange={onViewChange} />)
+
+    // To the chain of the Keys while the browser asks: it stays the Keys' chain.
+    pressInTheMix(rerender)
+    fireEvent.click(screen.getByTestId('mix-open-chain-keys'))
+    views.length = 0
+    rerender(<Strip live={live} input={withInput({ error: refused })} onViewChange={onViewChange} />)
+    expect(views).toEqual([])
+    expect(shownChain()).toBe('instrument')
+
+    // Under the perform deck the bar is put away on the Mix it showed last: the page says it is not on screen.
+    pressInTheMix(rerender)
+    rerender(<Strip live={live} input={withInput({ busy: true })} onViewChange={onViewChange} mixShown={false} />)
+    rerender(<Strip live={live} input={withInput({ error: refused })} onViewChange={onViewChange} mixShown={false} />)
+    expect(views).toEqual([])
+
+    // Folded while the browser asks: the folded row goes on naming the Mix.
+    pressInTheMix(rerender, { open: true, onOpenChange: () => {} })
+    rerender(<Strip live={live} input={withInput({ busy: true })} onViewChange={onViewChange} open={false} onOpenChange={() => {}} />)
+    rerender(<Strip live={live} input={withInput({ error: refused })} onViewChange={onViewChange} open={false} onOpenChange={() => {}} />)
+    expect(views).toEqual([])
   })
 
   it('names the Keys strip after a plug-in that is not here, as the instrument’s panel does', async () => {

@@ -197,6 +197,12 @@ interface DeviceStripProps {
    */
   foldsAway?: boolean
   /**
+   * Whether the Mix is on screen, where the page knows better than the strip: the bar is put away
+   * under the perform deck and in focus mode, on the view it showed last. Left out, it is on screen
+   * whenever the bar is open on it.
+   */
+  mixShown?: boolean
+  /**
    * A narrow shell: what stands at the left of the bar (where you are, the
    * way back, the mix's counts) lies across its first row, and the strips or
    * the chain have the whole width under it. A chain's own strip is left to the Mix.
@@ -351,6 +357,7 @@ export default function DeviceStrip({
   open: barOpen = true,
   onOpenChange,
   foldsAway = false,
+  mixShown,
   narrow = false,
   className = '',
   style,
@@ -429,9 +436,10 @@ export default function DeviceStrip({
   // The Mic strip's switch was pressed for on, and what came of it is not known yet.
   const micAsked = useRef(false)
   // The input could not be opened from the mix: its chain says why (the microphone refused, none found)
-  // and what to do about it, so the bar turns to it. Not where the person has gone elsewhere meanwhile.
+  // and what to do about it, so the bar turns to it. Not where the person has gone elsewhere meanwhile:
+  // to a chain, to the perform deck, or with the bar folded or put away.
   const showRefusal = useEffectEvent(() => {
-    if (view !== 'mix') return
+    if (!(mixShown ?? (view === 'mix' && barOpen))) return
     show('input')
     setView('chain')
   })

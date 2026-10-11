@@ -285,7 +285,7 @@ interface StripProps {
   /** A click on the note; without it the note is plain text. */
   onNote?: () => void
   /** The note is the switch of what plays into the strip, as the mic's is: lit while it is switched on. */
-  power?: Toggle & { label: string; title: string; disabled?: boolean }
+  power?: Toggle & { title: string; disabled?: boolean }
   /** Not heard right now: muted, silenced by a solo elsewhere, or switched off. */
   quiet?: boolean
   /** Switched off altogether, as the mic is until it is enabled. */
@@ -638,7 +638,8 @@ function Strip({
           <Tick
             on={power.on}
             onChange={power.onChange}
-            aria-label={power.label}
+            // The word that shows is part of the name: "Opening" and "Waiting" are said too.
+            aria-label={`${name} input: ${note}`}
             title={power.title}
             disabled={disabled || power.disabled}
             data-testid={`${testId}-power`}
@@ -1092,8 +1093,11 @@ export default function MixView({
         mic.onOnChange && {
           on: mic.on || micWaiting,
           onChange: mic.onOnChange,
-          label: 'Live input',
-          title: mic.on || micWaiting ? 'Switch the live input off' : (mic.error ?? 'Switch the live input on'),
+          title: micOpening
+            ? 'The live input is being opened'
+            : mic.on || micWaiting
+              ? 'Switch the live input off'
+              : (mic.error ?? 'Switch the live input on'),
           // One device is opened at a time: the browser's answer is waited for.
           disabled: micOpening,
         }
