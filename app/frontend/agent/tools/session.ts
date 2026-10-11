@@ -18,6 +18,7 @@ import { PREVIEW_VOLUME_MAX_DB, PREVIEW_VOLUME_MIN_DB } from '@/pages/live/previ
 import { SESSION_NAME_LENGTH, type SavedBy, type SavedSummary } from '@/pages/live/saved-sessions'
 import type { AccountKeyStatus } from '@/pages/live/use-account-key'
 import type { NewerSave, SessionFile } from '@/pages/live/use-saved-sessions'
+import { PLATE_LOOKS } from '@/pages/live/plate-look'
 import { SCHEMES } from '@/pages/live/scheme-switch'
 import { ROOM_ROWS, SNAP_SEC } from '@/pages/live/timeline-model'
 import { STRIP_VIEWS, type StripView } from '@/pages/live/workstation-layout'
@@ -515,6 +516,8 @@ export function describeState(host: AgentHost) {
     library: { state: state.library },
     view: {
       theme: state.scheme,
+      // How the effects and the instruments are drawn: studio (boxes photographed from above) or flat.
+      plates: state.plateLook,
       browser: state.browser,
       previewMode: state.previewMode,
       // How loud the browser's previews are, in dB: the fader at the foot of its pane (0 is as they were made, -60 silent).
@@ -675,6 +678,22 @@ export const sessionTools: AgentTool[] = [
       host.setScheme(args.theme)
       await host.settle()
       return { theme: host.state().scheme }
+    },
+  },
+  {
+    name: 'set_plate_look',
+    title: 'Change how effects and instruments are drawn',
+    description:
+      'Switches the look of every effect and instrument: studio draws each as a box photographed from above, with real knobs, a screen under glass and a lamp; flat draws each in its own three colours. Only the look changes: every knob, screen and preset is the same in both. Kept in the browser, like the colour scheme. Where the browser cannot draw studio (no WebGL) the plates stay flat whatever is picked.',
+    area: 'session',
+    input: object(
+      { look: choice('The look.', PLATE_LOOKS.map((entry) => entry.look)) },
+      ['look'],
+    ),
+    run: async (args: { look: (typeof PLATE_LOOKS)[number]['look'] }, host) => {
+      host.setPlateLook(args.look)
+      await host.settle()
+      return { look: host.state().plateLook }
     },
   },
   {

@@ -2974,6 +2974,20 @@
   }
 
   /*
+    On a plate in the studio look the cell is a small pane of glass in the
+    photograph (it says so with `data-lm-pane`): no line and no ground of its
+    own, and the name in the colours of the plate's screen.
+  */
+  .lm-plate[data-lm-look='studio'] .al-fxp {
+    --al-fxp-ink: var(--lm-studio-screen, var(--lm-plate-ink));
+    --al-fxp-ground: var(--lm-studio-glass, var(--lm-plate));
+
+    border-color: transparent;
+    border-radius: 3px;
+    background: transparent;
+  }
+
+  /*
     On a plate the cell has the room the plate's name leaves, and the preset's
     name comes first. Under 136px the step cells give it their room; under
     50px there is room for the chevron alone, which opens the list.

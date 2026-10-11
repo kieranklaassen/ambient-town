@@ -610,6 +610,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   const page: AgentPageState = {
     audio: { started: engine !== null, status: engine ? 'live' : 'starting', error: null },
     scheme: 'graphite',
+    plateLook: 'studio',
     previewMode: true,
     previewVolumeDb: DEFAULT_PREVIEW_VOLUME_DB,
     computerKeys: true,
@@ -1502,6 +1503,9 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     setScheme: (scheme) => {
       page.scheme = scheme
+    },
+    setPlateLook: (look) => {
+      page.plateLook = look
     },
     setPreviewMode: (on) => {
       page.previewMode = on

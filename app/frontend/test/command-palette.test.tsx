@@ -638,6 +638,8 @@ describe('usePaletteCommands', () => {
       'Theme: groovebox',
       'Theme: chalk',
       'Theme: mist',
+      'Effects and instruments: studio',
+      'Effects and instruments: flat',
       'Tempo: 120 bpm',
       'Vibe: clean',
       'Vibe: tape',
