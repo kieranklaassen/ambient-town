@@ -29,6 +29,21 @@ class EveryArrivalTest < ActiveSupport::TestCase
     assert_equal 1, EveryArrival.count
   end
 
+  test "an address that came as a member stays a member when the field is tried with it later" do
+    member = EveryArrival.note("someone@example.com", "member")
+
+    assert_equal member, EveryArrival.note("someone@example.com", "made")
+    assert_equal "member", member.reload.kind
+    assert_equal 1, EveryArrival.count
+  end
+
+  test "two plus-addresses of one mailbox are two entries" do
+    EveryArrival.note("someone+one@example.com", "made")
+    EveryArrival.note("someone+two@example.com", "made")
+
+    assert_equal %w[ someone+one@example.com someone+two@example.com ], EveryArrival.oldest_first.pluck(:email_address)
+  end
+
   test "what is not an address is not kept" do
     [ nil, "", "nobody", "no body@example.com", "#{"a" * 250}@example.com" ].each do |not_an_address|
       arrival = EveryArrival.note(not_an_address, "made")
