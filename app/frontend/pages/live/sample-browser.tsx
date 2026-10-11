@@ -92,7 +92,7 @@ const MODE_INFO: Record<BrowserMode, { tab: string; pane: string }> = {
 
 /** What the info view says of each source of samples, on its tab. */
 const TAB_INFO: Record<BrowserTab, string> = {
-  factory: 'Lists the sounds that ship with the app, under their kind: the factory bank and, where there are packs, a hundred more to each pack. Each is rendered in the page the first time it is used.',
+  factory: 'Lists the sounds that ship with the app, under their kind, with the basses, the drums and the glitches each in a group of their own: the factory bank and, where there are packs, a hundred more to each pack. Each is rendered in the page the first time it is used.',
   made: 'Lists the sounds made in the app, kept in this browser: the ones the agent made, from New sound or its own pane, and the ones generated with Make a new sound. They are painted with, played and deleted like any other.',
   library: 'Lists the samples of your library, kept in your account: the same list on the website and in the desktop app, read again when the window comes back to the front. The row under From uploads an audio file.',
   local: 'Lists audio files from a folder on this computer, read where they are and not uploaded: WAV, AIFF, MP3, M4A, FLAC, Ogg, Opus and CAF. Open the folder again on a later visit to get them back.',
@@ -670,7 +670,7 @@ export default function SampleBrowser({ remote = null, samples, library, factory
       {mode === 'effects' && effects}
       {mode === 'samples' && (<>
       <div className="al-head shrink-0" data-testid="sample-head">
-        <SearchRow value={filter} onChange={setFilter} placeholder={`Search ${countOf(activeList.length, 'sample')}`} shown={visible.length} total={activeList.length} label="Search samples" testId="sample-filter" countTestId="sample-count" info="Finds samples in this list by a word of their name, their kind or what they are made of. Folded groups open while something is typed." onInto={intoList} previewMode={previewMode} onPreviewModeChange={onPreviewModeChange} />
+        <SearchRow value={filter} onChange={setFilter} placeholder={`Search ${countOf(activeList.length, 'sample')}`} shown={visible.length} total={activeList.length} label="Search samples" testId="sample-filter" countTestId="sample-count" info="Finds samples in this list by a word of their name, their kind or what they are made of; a factory bass, drum loop or glitch loop by Bass, Drums or Glitch too. Folded groups open while something is typed." onInto={intoList} previewMode={previewMode} onPreviewModeChange={onPreviewModeChange} />
         <Group name="From" note={<span data-testid="source-holds">{SOURCE_HOLDS[tab]}</span>}>
           <Choice wrap label="Browser source" value={tab} onChange={setTab} options={sources} />
           {tab === 'factory' && soundPacks.length > 0 && <SoundPackBar packs={soundPacks} value={soundPack} onChange={chooseSoundPack} bankCount={bankCount} waiting={packsWaiting} onFetch={onFetchSoundPacks} />}
@@ -807,7 +807,7 @@ export default function SampleBrowser({ remote = null, samples, library, factory
         const group = tab === 'factory' ? sampleGroupOf(brush, kind) : kind
         const meta = [group && SOUND_GROUP_LABELS[group], durationSec != null && formatLength(durationSec), from].filter(Boolean).join(' · ')
         return (
-          <ListFooter testId="sample-footer" press={doublePress.props} infoTitle="Brush" info={`The sound you paint with: its name, its kind and its length, and for a sound of a pack which pack. A factory or made sound adds a line on how it sounds, and one that cannot be read a line on why.${onLayAcross ? ' When Return finds no rows free across the whole piece it lays nothing, and the line says so until the field or the brush changes.' : ''}`}>
+          <ListFooter testId="sample-footer" press={doublePress.props} infoTitle="Brush" info={`The sound you paint with: its name, its kind (Bass, Drums or Glitch for a factory sound in one of those groups) and its length, and for a sound of a pack which pack. A factory or made sound adds a line on how it sounds, and one that cannot be read a line on why.${onLayAcross ? ' When Return finds no rows free across the whole piece it lays nothing, and the line says so until the field or the brush changes.' : ''}`}>
             <FooterTitle name={brush.name} meta={meta} />
             {layNote ? <p className="shrink-0 border-b border-al-line px-1.5 py-0.5 text-[10px] leading-4 text-al-danger" role="status" title={layNote} data-testid="sample-lay-note"><span className="line-clamp-2">{layNote}</span></p> : sampleFaults.has(brush.id) ? <FooterNote>{sampleFaults.get(brush.id)!}</FooterNote> : described?.description && <FooterNote>{described.description}</FooterNote>}
           </ListFooter>
