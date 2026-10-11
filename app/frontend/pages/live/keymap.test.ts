@@ -628,6 +628,38 @@ describe('resolveShortcutAction', () => {
     }
   })
 
+  it('maps Mod+A to every stroke and Mod+J to merging the selected ones, as Live selects all and consolidates', () => {
+    const all = { key: 'a', code: 'KeyA', metaKey: true }
+    const merge = { key: 'j', code: 'KeyJ', ctrlKey: true }
+    expect(resolveShortcutAction(event(all))).toBe('stroke.selectAll')
+    expect(resolveShortcutAction(event({ ...all, strokeSelected: true }))).toBe('stroke.selectAll')
+    expect(resolveShortcutAction(event({ ...merge, strokeSelected: true }))).toBe('stroke.merge')
+    // Nothing selected, nothing to merge: the key is the browser's.
+    expect(resolveShortcutAction(event(merge))).toBeNull()
+    // Text selected on the page is what Select All goes on from.
+    expect(resolveShortcutAction(event({ ...all, textSelected: true }))).toBeNull()
+    // A text field keeps both, and a held key acts once.
+    for (const keys of [all, merge]) {
+      expect(resolveShortcutAction(event({ ...keys, strokeSelected: true, typing: true }))).toBeNull()
+      expect(resolveShortcutAction(event({ ...keys, strokeSelected: true, repeat: true }))).toBeNull()
+      expect(resolveShortcutAction(event({ ...keys, strokeSelected: true, overlayOpen: true }))).toBeNull()
+    }
+    // Bare A and J are notes of the computer keyboard, a stroke selected or not.
+    expect(resolveShortcutAction(event({ key: 'j', code: 'KeyJ', strokeSelected: true }))).not.toBe('stroke.merge')
+    expect(resolveShortcutAction(event({ key: 'a', code: 'KeyA' }))).not.toBe('stroke.selectAll')
+    // The browser would select the whole page, or open its downloads.
+    for (const action of ['stroke.selectAll', 'stroke.merge'] as const) expect(shouldPreventDefault(action)).toBe(true)
+    expect(shortcutKeys('stroke.selectAll')).toBe('Mod+A')
+    expect(shortcutKeys('stroke.merge')).toBe('Mod+J')
+  })
+
+  it('lists Shift and a click, Select All and Merge with the editing keys', () => {
+    const editing = SHORTCUT_SECTIONS.find((section) => section.entries.some((entry) => entry.keys === 'Mod+J'))
+    expect(editing?.entries.find((entry) => entry.keys === 'Shift+click a stroke')?.description).toMatch(/add the stroke to the selection/)
+    expect(editing?.entries.find((entry) => entry.keys === 'Mod+A')?.description).toMatch(/every stroke/i)
+    expect(editing?.entries.find((entry) => entry.keys === 'Mod+J')?.description).toMatch(/merge/i)
+  })
+
   it('maps the digits 1-5 to the paint tools', () => {
     expect(resolveShortcutAction(event({ key: '1', code: 'Digit1' }))).toBe('tool.select')
     expect(resolveShortcutAction(event({ key: '2', code: 'Digit2' }))).toBe('tool.paint')

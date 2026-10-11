@@ -1272,7 +1272,7 @@ export interface Bounce extends Rendered {
  * play the captured one from the first frame: it is made on its settings and
  * its state instead of gliding there from its defaults.
  */
-function onePassScore(mix: MixState, instrument?: InstrumentState): Score {
+export function onePassScore(mix: MixState, instrument?: InstrumentState): Score {
   const score = createArrangementScore()
   score.transport.loop = { enabled: false, lengthSec: null }
   // The master's effects are the captured ones, the limiter among them when
@@ -1296,7 +1296,8 @@ function onePassScore(mix: MixState, instrument?: InstrumentState): Score {
   return score
 }
 
-const browserContext: OfflineContextFactory = ({ numberOfChannels, length, sampleRate }) =>
+/** The offline context a render runs on in a browser; a test hands in its own. */
+export const browserContext: OfflineContextFactory = ({ numberOfChannels, length, sampleRate }) =>
   new OfflineAudioContext(numberOfChannels, length, sampleRate)
 
 /** Runs the limiter at `params` over finished audio where it lies, and says how far its auto gain turned it up. */

@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-397 things a person can do: 384 an agent can do too, through 207 tools, and 13 only a person can.
+399 things a person can do: 386 an agent can do too, through 208 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
@@ -674,10 +674,12 @@ message.
 | Set how many passes a stroke stays on each of its chords | The stroke's menu, Chords, Every: 1, 2, 4 or 8 | `set_stroke_chords` | every, a whole number of passes of the stroke's lane (the loop, or the sound's own length where Repeats gave it one), counted from Stop. Send the steps with it. |
 | Draw chords nobody chose for a stroke | The stroke's menu, Chords, Random | `set_stroke_chords` | random: four chords the sound can stand on, the first its own, drawn from the piece's seed. Each press, and each call, draws others. |
 | Take the chords off a stroke | The stroke's menu, Chords, Reset | `set_stroke_chords` | Empty steps: the stroke plays the one chord its sound, or its variant, is on. |
-| Open a stroke's menu | A right-click on a stroke, with any tool in hand; a finger that rests on it for half a second, where a finger takes hold of strokes (the Select tool, or any tool once a pen has touched the screen and Pencil is lit); Chords on the selected stroke's row; Find, Chords of the selected stroke | `select_stroke`, `vary_strokes`, `update_strokes`, `remove_strokes`, `set_stroke_chords` | The menu is the person's way to things that each have a tool: Again (vary_strokes), Reverse and Mute (update_strokes), Delete (remove_strokes), and the stroke's chords (set_stroke_chords). A right-click selects the stroke. |
+| Open a stroke's menu | A right-click on a stroke, with any tool in hand; a finger that rests on it for half a second, where a finger takes hold of strokes (the Select tool, or any tool once a pen has touched the screen and Pencil is lit); Chords on the selected stroke's row; Find, Chords of the selected stroke | `select_stroke`, `vary_strokes`, `update_strokes`, `remove_strokes`, `merge_strokes`, `set_stroke_chords` | The menu is the person's way to things that each have a tool: Again (vary_strokes), Reverse and Mute (update_strokes), Delete (remove_strokes), Merge (merge_strokes), and the stroke's chords (set_stroke_chords). A right-click selects the stroke; on one of several selected it keeps them all. |
 | Paint a stroke; drop a sound on the field | Timeline drag, with a mouse, a finger or a pen; drag from browser | `add_strokes` |  |
 | Lay a sound as one stroke across the whole piece | Browser, Samples, with the list focused: Return on the picked row | `add_strokes` | startSec 0 and durationSec the loop's length (loopLengthSec in get_state), no row: it takes the first free one, as Return does. A sound shorter than the piece repeats inside the stroke. With no rows free the whole way Return lays nothing; add_strokes without a row puts the stroke in the top rows, on what is there, so look at list_strokes first. |
 | Select a stroke | Timeline click | `select_stroke` |  |
+| Select several strokes together | Timeline, with the Select tool: Shift and a click on a stroke adds it to the selection, or takes it out again; Mod+A selects every stroke | `select_stroke` | With add, a stroke at a time. The person's Mute, Reverse, Delete and Merge then work on every selected stroke; the agent's own edits take stroke ids and need no selection. list_strokes and get_state name the strokes selected together (selectedStrokeIds). |
+| Merge the selected strokes into one stroke of one new sound | The menu of a stroke that is one of several selected, Merge; Mod+J; Find | `merge_strokes` | By stroke ids, not by what is selected. The strokes are rendered to one take and one stroke of it stands where they were, as one undo step; the answer says what of them is in the audio (place, channel). |
 | Move, resize, repeat, trim a stroke; on or off the grid | Stroke body and edges; Cmd+drag on a Mac and Alt+drag elsewhere let go of the snap; left and right arrows | `update_strokes` | Up and down is also nearer and further away: the row sets a stroke's place in the depth. |
 | Set how much a stroke's height on the field changes its sound | The row over the field, Piece, Depth | `set_depth` |  |
 | Pick the vibe of the piece and how much of it there is | The row over the field, Piece, Vibe | `set_vibe` | get_state reports the vibe. |
@@ -1086,6 +1088,7 @@ message.
 | `set_age` | Set how fast strokes age |  |
 | `set_vibe` | Set the vibe of the piece |  |
 | `select_stroke` | Select a stroke |  |
+| `merge_strokes` | Merge strokes into one | needs audio |
 | `set_paint_tool` | Pick the paint tool |  |
 | `set_brush` | Pick the brush |  |
 | `propose_strokes` | Propose strokes |  |

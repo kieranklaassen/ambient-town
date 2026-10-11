@@ -71,6 +71,8 @@ export type ShortcutAction =
   | 'stroke.copy'
   | 'stroke.cut'
   | 'stroke.paste'
+  | 'stroke.merge'
+  | 'stroke.selectAll'
   | 'nudge.left'
   | 'nudge.right'
   | 'mixer.solo'
@@ -265,6 +267,8 @@ const ACTION_KEYS: Partial<Record<ShortcutAction, string>> = {
   'stroke.copy': 'Mod+C',
   'stroke.cut': 'Mod+X',
   'stroke.paste': 'Mod+V',
+  'stroke.merge': 'Mod+J',
+  'stroke.selectAll': 'Mod+A',
   'nudge.left': '←',
   'nudge.right': '→',
   'mixer.solo': 'S',
@@ -367,6 +371,17 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
         keys: 'Mod+V',
         description:
           'Paste the copied stroke at the playhead, on the rows it came from; the playhead goes to its end, so pasting again lays the next one after it',
+      },
+      {
+        keys: 'Shift+click a stroke',
+        description:
+          'With Select: add the stroke to the selection, or take it out. Mute, Reverse, Delete and Merge then work on every stroke selected',
+      },
+      { keys: 'Mod+A', description: 'Select every stroke on the field' },
+      {
+        keys: 'Mod+J',
+        description:
+          'Merge the selected strokes into one stroke of one new sound, rendered to audio (Live\'s Consolidate); a right-click on one of them has Merge too',
       },
       { keys: 'Delete', description: 'Remove the selected stroke or marker' },
       {
@@ -876,6 +891,12 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
         return event.strokeCopied ? 'stroke.paste' : null
       case 'd':
         return 'stroke.duplicate'
+      // Select All: every stroke on the field. With text selected on the page the key stays the browser's.
+      case 'a':
+        return event.textSelected ? null : 'stroke.selectAll'
+      // Consolidate: the selected strokes become one. With none selected the key stays the browser's.
+      case 'j':
+        return event.strokeSelected ? 'stroke.merge' : null
       case 'f':
         return 'browser.focusFilter'
       case 'k':
@@ -995,6 +1016,8 @@ export function shouldPreventDefault(action: ShortcutAction): boolean {
     case 'stroke.copy':
     case 'stroke.cut':
     case 'stroke.paste':
+    case 'stroke.merge':
+    case 'stroke.selectAll':
     case 'nudge.left':
     case 'nudge.right':
     case 'history.undo':
