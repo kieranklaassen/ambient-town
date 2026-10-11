@@ -713,6 +713,48 @@ describe('the touch strip and the pedal', () => {
     expect(host.log).toEqual(['note on 36', 'note on 40', 'note off 36', 'note off 40'])
   })
 
+  it('is the control a pedal was given in MIDI Map, in place of the sustain: Freeze under a foot', async () => {
+    const { device, push, host } = await rig()
+    host.surface.map({ source: { kind: 'cc', channel: 1, controller: 64 }, target: { kind: 'action', id: 'freeze.hold' } })
+    device.receive([0xb0, 64, 127])
+    expect(host.page.freeze.held).toBe(true)
+    expect(host.noteRouter.sustain).toBe(false)
+    push.tapPad(0, 0)
+    expect(host.log).toEqual(['action freeze.hold', 'note on 36', 'note off 36'])
+    device.receive([0xb0, 64, 0])
+    expect(host.page.freeze.held).toBe(false)
+    // Taken off, it is the sustain again.
+    host.surface.clear()
+    device.receive([0xb0, 64, 127])
+    expect(host.noteRouter.sustain).toBe(true)
+    expect(host.page.freeze.held).toBe(false)
+  })
+
+  it('is given to the control that waits for a controller, and lets go of what it sustained', async () => {
+    const { device, push, host } = await rig()
+    device.receive([0xb0, 64, 127])
+    push.tapPad(0, 0)
+    expect(host.noteRouter.sustain).toBe(true)
+    // The pedal comes up with a control picked in MIDI Map: that move is the mapping.
+    host.surface.beginLearn({ kind: 'action', id: 'freeze.hold' }, { inferMode: true })
+    device.receive([0xb0, 64, 0])
+    expect(host.surface.table).toMatchObject([{ source: { kind: 'cc', channel: 1, controller: 64 } }])
+    expect(host.noteRouter.sustain).toBe(false)
+    expect(host.log).toEqual(['note on 36', 'note off 36'])
+  })
+
+  it('gives the second pedal to a control the same way, which is then not Record', async () => {
+    const { device, host } = await rig()
+    host.page.input = { ...host.page.input, enabled: true }
+    host.surface.map({ source: { kind: 'cc', channel: 1, controller: 69 }, target: { kind: 'action', id: 'freeze.hold' } })
+    device.receive([0xb0, 69, 127])
+    await Promise.resolve()
+    expect(host.page.freeze.held).toBe(true)
+    expect(host.page.recording.state).toBe('idle')
+    device.receive([0xb0, 69, 0])
+    expect(host.page.freeze.held).toBe(false)
+  })
+
   it('lets go of the pedal when the Push goes', async () => {
     const { device, push, host, script } = await rig()
     device.receive([0xb0, 64, 127])
