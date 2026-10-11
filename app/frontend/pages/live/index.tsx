@@ -7063,6 +7063,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
                 sounds={perform.sounds}
                 hand={handSlots.map((slot) => slot.sound)}
                 playing={transport === 'playing'}
+                holding={freeze.held}
                 onPlay={() => handleShortcut('transport.spaceStop')}
                 onGo={(scene) => void goToScene(scene)}
                 onFire={(sound) => void fireSound(sound.id)}

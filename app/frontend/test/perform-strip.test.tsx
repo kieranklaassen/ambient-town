@@ -245,6 +245,25 @@ describe('the perform bar of focus mode', () => {
     expect(info('leave').text).toContain(`${shortcutLabel('view.fullScreen')} twice`)
   })
 
+  it('says in the line over the field that Freeze holds a moment, and only says it', () => {
+    const { props, rerender } = strip()
+    expect(screen.queryByTestId('perform-strip-holding')).toBeNull()
+    expect(cell('line').textContent).toBe('As composed')
+    rerender(<PerformStrip {...props} holding />)
+    const held = cell('holding')
+    expect(held.textContent).toBe('Holding')
+    // After where the performance stands, in the line that is read out when it changes; nothing to press.
+    expect(cell('line').contains(held)).toBe(true)
+    expect(cell('line').firstElementChild?.textContent).toBe('As composed')
+    expect(held.closest('button')).toBeNull()
+    expect(held.querySelector('i')?.getAttribute('aria-hidden')).toBe('true')
+    expect(info('holding').title).toBe('Holding')
+    expect(info('holding').text).toContain('A moment is held by Freeze')
+    expect(undescribedControls(document.body)).toEqual([])
+    rerender(<PerformStrip {...props} />)
+    expect(screen.queryByTestId('perform-strip-holding')).toBeNull()
+  })
+
   it('says a line over the field, and has the top bar\'s notes and the tab beside it', () => {
     strip({
       notes: <p data-testid="a-note">Click once for sound</p>,
