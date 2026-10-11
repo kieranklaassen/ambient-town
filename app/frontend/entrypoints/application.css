@@ -9895,3 +9895,36 @@ html.al-number-dragging * {
 .al-mix .al-strip--selected > .al-strip__name {
   font-weight: 600;
 }
+
+/* ---- The Mic place says a way of Record is at work ---- */
+
+.al-places__note[data-at-work] {
+  color: var(--lm-accent);
+  font-weight: 600;
+}
+
+/* Lit, the place is filled with the accent: the note is in the ink of what it stands on. */
+.lm-place[aria-pressed='true'] .al-places__note[data-at-work] {
+  color: inherit;
+}
+
+/* A lamp at the place's corner says it too where the bar is too low or too narrow for the note. */
+.lm-place[data-at-work] {
+  position: relative;
+}
+
+.lm-place[data-at-work]::after {
+  position: absolute;
+  inset-block-start: 4px;
+  /* Clear of the thin bar of its level at the place's end. */
+  inset-inline-end: 16px;
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: var(--lm-accent);
+  content: '';
+}
+
+.lm-place[data-at-work][aria-pressed='true']::after {
+  background: currentColor;
+}

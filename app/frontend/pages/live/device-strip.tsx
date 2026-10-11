@@ -10,7 +10,7 @@ import ChordsPanel, { type ChordTools } from './chords-panel'
 import { useRevealAdded } from './chain-reveal'
 import { KeptSheet, SheetPart } from '@/kit'
 
-import BarPlaces, { type BarPlace } from './bar-places'
+import BarPlaces, { inputPlaceNote, type BarPlace } from './bar-places'
 import { useEdgeScroll } from './effect-drag'
 import EffectChain from './effect-picker'
 import type { EffectPreview } from './effect-presets'
@@ -469,8 +469,9 @@ export default function DeviceStrip({
         // With none in hand a press shows the sounds of the piece to pick from, so none is named here.
         sound: sound?.name ?? (mix.channels.length > 0 ? 'None picked' : 'None yet'),
         instrument: instrumentName,
-        input: liveInput.input.enabled ? 'On' : 'Off',
+        input: inputPlaceNote(liveInput.input.enabled, record?.running ?? []),
       }}
+      atWork={(record?.running.length ?? 0) > 0}
       levels={{ sound: levels.sound, instrument: levels.instrument, input: levels.input }}
       onShow={(next) => {
         if (next === 'mix') return setView('mix')
