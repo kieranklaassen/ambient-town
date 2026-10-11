@@ -382,8 +382,8 @@ export const SECTIONS: Section[] = [
         features: [
           { name: 'Vibe', text: 'One choice for the sound of the whole piece, faded in from clean: Tape, Cassette, Dust, Radio, Crunch, Grit, Fog or Glass. It sets the room behind the strokes and the medium the mix is put on.' },
           { name: 'Age', text: 'Let strokes drift back a row or more with every pass and fade at the back wall. A piece left alone thins itself out, like a tape loop wearing down.' },
-          { name: 'Seed', text: 'A number from 1 to 9999 decides everything left to chance, so the same seed plays the same way again. Reseed draws another.' },
-          { name: 'Realign', text: 'Give each sound a slightly different loop length and they slide apart, to meet again after ten minutes, an hour, eight hours or never. Each sound gets its own playhead.' },
+          { name: 'Seed', text: 'A number from 1 to 9999 decides everything left to chance, so the same seed plays the same way again. New seed draws another.' },
+          { name: 'Repeats', text: 'Give each sound a slightly different loop length and they slide apart, to meet again after ten minutes, an hour, eight hours or never. Each sound gets its own playhead.' },
           { name: 'Passes', text: 'The transport counts the passes of the loop, and steps back and forward through them to hear what a given pass does.' },
           { name: 'Markers', keys: 'Shift+M', text: 'Up to 64 named places on the ruler. Click to jump, double click to play from there, and give the first nine the digits.' },
           { name: 'Tempo, by asking', text: 'A piece runs at 120 bpm unless you type "tempo 96" into Find. There is no tempo box, on purpose.' },
@@ -419,7 +419,7 @@ export const SECTIONS: Section[] = [
       {
         title: 'The factory',
         features: [
-          { name: `${n(sounds)} sounds`, text: `A bank of ${COUNTS.bankSounds} and ${COUNTS.inAPack} more in each of ${packs} packs, listed by kind: Drone, Pad, Texture, One-shot, Melodic, Beat loop.` },
+          { name: `${n(sounds)} sounds`, text: `A bank of ${COUNTS.bankSounds} and ${COUNTS.inAPack} more in each of ${packs} packs, listed by kind: Drone, Pad, Texture, One-shot, Melodic, Beat loop, with the basses, the drums and the glitches in groups of their own.` },
           { name: 'Loops that come round', text: 'Drones, pads, textures and phrases are written to loop without a seam. The rest ring out.' },
           { name: 'Loops that keep time', text: 'Drum loops, glitches, pulses and bass lines are played at the tempo of the piece. Change the tempo and they follow it, and what you painted with them still fits.' },
           { name: 'Sounds follow the key', text: 'Change the key of the piece and the factory sounds move to it, names and all: Low drone D becomes Low drone A.' },

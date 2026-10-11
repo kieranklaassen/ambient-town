@@ -75,7 +75,7 @@ export function chordToAdd(steps: readonly number[], choices: readonly number[])
   return order.find((step) => !steps.includes(step)) ?? order[0] ?? last ?? 0
 }
 
-const PASS_NOTE = 'A pass is one time round the loop, or round the sound\'s own lane where Realign gave it one. Passes are counted from Stop.'
+const PASS_NOTE = 'A pass is one time round the loop, or round the sound\'s own lane where Repeats gave it one. Passes are counted from Stop.'
 
 export default function StrokeMenu({ at, stroke, shift, asksEnded = 0, againHeld, several = 1, onAgain, onReverse, onMute, onDelete, onMerge, onChords, onRandom, onClose }: StrokeMenuProps) {
   // The rows that are about every selected stroke say how many that is.

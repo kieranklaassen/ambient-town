@@ -2869,7 +2869,7 @@ export default function Timeline({
                     infoText(
                       `The brace along the top of the ruler is the loop: the whole piece, ${secondsWords(pieceLengthSec)}. It is lit while the loop is on (${shortcutLabel('loop.toggle')}).`,
                       `Drag its end to make the piece longer or shorter, in steps of ${secondsShort(barSecAt())}. Held at the edge of the pane, the drag runs on. Shorter cuts the piece off at the new end: what starts past it goes and a stroke over it is cut, and one undo brings it all back.`,
-                      `With the end focused the arrow keys step it by ${secondsShort(barSecAt())}, Shift by ${secondsShort(barSecAt() * LENGTH_SHIFT_STEP)}. Length above the ruler types it in seconds, and ×2 there duplicates the loop.`,
+                      `With the end focused the arrow keys step it by ${secondsShort(barSecAt())}, Shift by ${secondsShort(barSecAt() * LENGTH_SHIFT_STEP)}. Length above the ruler types it in seconds, and Double there duplicates the loop.`,
                     ),
                   )}
                 />

@@ -267,7 +267,7 @@ import {
   snapSec,
   type SampleRegion,
 } from './timeline-model'
-import Transport, { FollowCell, ZoomCells, type LinkMenu, type TransportState } from './transport'
+import Transport, { FollowCell, ZoomCells, useTransportRoom, type LinkMenu, type TransportState } from './transport'
 import { agentOut, useAgent, type AgentServer } from './use-agent'
 import { railsAccountKeyServer, useAccountKey, type ServedAgent } from './use-account-key'
 import { railsAccountNameServer, useAccountName } from './use-account-name'
@@ -387,7 +387,7 @@ import { useMixerKey } from './use-mixer-key'
 import { useWatchedFolder } from './use-watched-folder'
 import { LONG_RECORDING_BYTES, sameSamples, watchedIds, watchedSamples, type WatchedFile } from './watched-folder'
 import { useWorkstationPanes } from './use-workstation-panes'
-import { barIsNarrow, LOW_BROWSER_ROWS, paneVars, readStoredSwitch, storeSwitch } from './workstation-layout'
+import { barIsNarrow, FOLDED_HEAD_ROWS, LOW_BROWSER_ROWS, paneVars, readStoredSwitch, storeSwitch } from './workstation-layout'
 
 interface LiveProps {
   samples: SampleItem[]
@@ -1133,6 +1133,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     moveAgentDrag,
     endDrag,
   } = useWorkstationPanes(browserStorage(), agent.window.open, focus.on)
+  // The names of the transport's groups and the words on its buttons go before the top bar would take a row more.
+  const transportWords = useTransportRoom(barRef, layout.menuBar, !layout.menuBar && !layout.focus)
 
   const clipFades = useMemo(() => effectiveFades(regions), [regions])
   // A marker an undo took away is no longer the one selected.
@@ -6127,7 +6129,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           infoText(
             mapping.mode === 'midi'
               ? 'MIDI Map is on: click a boxed control or a marker, then move a knob or fader or hit a pad on the controller. Press again, or Esc, to leave.'
-              : 'Gives the knobs, faders, pads and pedals of a MIDI controller to buttons, markers and knobs, as in Ableton Live: a click picks a boxed control, and the next thing moved on the controller is its. MIDI has to be connected, in the Keys chain.',
+              : 'Gives the knobs, faders, pads and pedals of a MIDI controller to buttons, markers and knobs, as in Ableton Live: a click picks a boxed control, and the next thing moved on the controller is its. MIDI has to be connected, in the sheet Set up inputs opens in the Keys chain.',
             keyLine('view.midiMap'),
           ),
         )}
@@ -6516,6 +6518,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             link={linkState}
             onLinkToggle={() => void changeLink({ enabled: linkState.status !== 'on' })}
             linkMenu={linkMenu}
+            room={transportWords}
           />
           <KeyControl scale={scale} onScaleChange={(next) => arrangement.setKey(next)} />
           {!layout.menuBar && !layout.focus && <div className="al-topbar__notes">{topBarNotes}</div>}
@@ -6614,7 +6617,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           // Put away it stays as it is, its list and its search kept, and is back at once.
           className={`relative sg-col-1 sg-span-1 sg-row-1 sg-rows-1 ${
             layout.browser === 'hidden' ? 'hidden' : layout.browser === 'drawer' ? `al-drawer ${sampleDrag ? 'al-drawer--away' : ''}` : ''
-          }${layout.browser === 'pane' && layout.browserRows < LOW_BROWSER_ROWS ? ' al-browser--low' : ''}`}
+          }${layout.browser === 'pane' && layout.browserRows < FOLDED_HEAD_ROWS ? ' al-browser--folds' : ''}${
+            layout.browser === 'pane' && layout.browserRows < LOW_BROWSER_ROWS ? ' al-browser--low' : ''
+          }`}
           style={paneVars({
             col: 1,
             span: layout.browserCols,
@@ -7161,6 +7166,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           // In focus mode there is no folded row to leave: the bar goes away whole.
           onOpenChange={layout.focus ? (open) => setFocusMixer(open) : setBarOpen}
           foldsAway={layout.focus}
+          mixShown={mixerShown}
           narrow={layout.narrow}
           enabled={started}
           // On a remote the keys, a MIDI keyboard and the chords play the main station's instrument.
@@ -7236,6 +7242,18 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             },
             maxLevel: STRIP_LEVEL_MAX,
           }}
+          // In focus mode there is no browser to show.
+          samples={
+            layout.focus
+              ? undefined
+              : {
+                  beside: layout.browser === 'pane',
+                  onShow: () => {
+                    setBrowserShown(true)
+                    setBrowserView((previous) => ({ ...previous, mode: 'samples' }))
+                  },
+                }
+          }
           settings={settings}
           onChange={changeSetting}
           onNoteOn={noteOn}

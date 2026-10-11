@@ -4,6 +4,7 @@ import { presetParams, resolvePreset, type Device, type DeviceRegistry } from '@
 import { isNativeDeviceId } from '@kieranklaassen/live-mix/native'
 import { infoProps, infoText, useDevice } from '@kieranklaassen/live-mix/react'
 
+import { INSTRUMENT_FAMILIES, familyAnswers, instrumentFamily, type InstrumentFamily } from '@/audio/families'
 import type { PresetPatch } from '@/audio/factory'
 import { NOT_IN_THIS_BUILD } from '@/audio/unknown-devices'
 import { LOADED_ROW, PlayCell } from './browser-list'
@@ -64,19 +65,42 @@ export interface PickInstrument {
   presets: readonly string[]
   /** A hosted plug-in, not one of the app's own. */
   plugin: boolean
+  /**
+   * The family it is listed under and found by (`audio/families.ts`): Drums
+   * for a kit, Keys for a piano. Left out, it has none: it is listed after
+   * the families, and no family's word finds it.
+   */
+  family?: InstrumentFamily
 }
 
-/** The instruments of the list with the presets the registry has for each. */
+/** The plug-in instruments are a family of their own, after the app's: what a plug-in is cannot be read off it. */
+export const PLUGIN_FAMILY: InstrumentFamily = { id: 'plugin', label: 'Plug-ins', words: ['plug-ins', 'plugins'] }
+
+/** Where a family stands in the list: the bank's order, then the plug-ins, then the instruments with none. */
+function familyPlace(family: InstrumentFamily | undefined): number {
+  if (!family) return INSTRUMENT_FAMILIES.length + 1
+  const at = INSTRUMENT_FAMILIES.findIndex((known) => known.id === family.id)
+  return at < 0 ? INSTRUMENT_FAMILIES.length : at
+}
+
+/**
+ * The instruments of the list with the presets the registry has for each and
+ * the family each is listed under, in the list's own order: `soundResults`
+ * puts them under their families while nothing is searched for.
+ */
 export function pickInstruments(
   choices: readonly InstrumentChoice[],
   registry: DeviceRegistry | null,
 ): PickInstrument[] {
   return choices.map((choice) => {
     const descriptor = registry?.get(choice.id)
+    const plugin = descriptor?.kind === 'native' || isNativeDeviceId(choice.id)
+    const family = plugin ? PLUGIN_FAMILY : instrumentFamily(choice.id)
     return {
       ...choice,
       presets: Object.keys(descriptor?.presets ?? {}),
-      plugin: descriptor?.kind === 'native' || isNativeDeviceId(choice.id),
+      plugin,
+      ...(family ? { family } : {}),
     }
   })
 }
@@ -87,8 +111,10 @@ export type SoundFilter = 'instruments' | 'presets' | 'recent' | 'starred' | 'pl
 /** An instrument in the left column. */
 export interface InstrumentRow {
   instrument: PickInstrument
-  /** The search found its own name. */
+  /** The search found the instrument itself: by its own name, or by its family's ("drums" finds both kits). */
   byName: boolean
+  /** It was found by its family and not by its own name: its name does not have every word typed. */
+  byFamily?: boolean
   /** How many of its presets the search found. */
   found: number
   /** It answers the search, by its name or by a preset. */
@@ -128,6 +154,12 @@ export interface SoundResults {
    * search found; -1 when there is none.
    */
   startAt: number
+  /**
+   * The best answer of the search is a preset, so the cursor starts among
+   * the presets: no instrument was found by its own name, and either none
+   * by its family or a preset is named just as typed.
+   */
+  onPreset: boolean
   /** How many instruments and presets the search and the filter leave, and how many there are. */
   instrumentCount: number
   presetCount: number
@@ -176,33 +208,54 @@ export function soundResults({
   const named = new Set(
     filter === 'presets' ? [] : searchRows(listed, query).map((instrument) => instrument.id),
   )
+  // A family's word finds every instrument of the family: "drums" and "beat" the kits, "piano" the keys.
+  const words = queryWords(query)
+  const inFamily = new Set(
+    filter === 'presets'
+      ? []
+      : listed.filter((instrument) => familyAnswers(instrument.family, words)).map((instrument) => instrument.id),
+  )
   const foundIn = (instrument: PickInstrument) =>
     filter === 'instruments' ? [] : presetsOf(instrument).filter((preset) => presetFound(instrument, preset, query))
 
   const rows = listed.map((instrument, index) => {
     const found = searching ? foundIn(instrument).length : presetsOf(instrument).length
-    const byName = named.has(instrument.id)
-    return { instrument, byName, found, match: searching ? byName || found > 0 : true, index }
+    const byFamily = searching && !named.has(instrument.id) && inFamily.has(instrument.id)
+    const byName = named.has(instrument.id) || byFamily
+    return { instrument, byName, ...(byFamily ? { byFamily } : {}), found, match: searching ? byName || found > 0 : true, index }
   })
-  // By name first, then the ones with the most presets found (of two alike,
-  // the one that is playing); the rest keep the list's order.
-  const rank = (row: (typeof rows)[number]) => (!searching ? 0 : !row.match ? 2 : row.byName ? 0 : 1)
+  // With a search: by name first, then by family, then the ones with the most presets found (of two
+  // alike, the one that is playing), each in the list's own order, and the rest in it too. With none:
+  // family by family, as the heads over them read.
+  const rank = (row: (typeof rows)[number]) =>
+    !searching ? 0 : !row.match ? 3 : row.byName ? (row.byFamily ? 1 : 0) : 2
   const playing = (row: (typeof rows)[number]) => Number(row.instrument.id === loadedId)
   const left = [...rows].sort(
     (a, b) =>
       rank(a) - rank(b) ||
-      (searching && rank(a) === 1 ? b.found - a.found || playing(b) - playing(a) : 0) ||
+      (searching
+        ? rank(a) === 2
+          ? b.found - a.found || playing(b) - playing(a)
+          : 0
+        : familyPlace(a.instrument.family) - familyPlace(b.instrument.family)) ||
       a.index - b.index,
   )
 
-  // The rows keep their order, and the cursor starts on the one named as typed: an instrument found by
-  // name, else, where none was, the first instrument that has a preset of that name.
-  const start =
-    searching && left[0]?.match
-      ? left[0].byName
-        ? left.find((row) => row.byName && namedAsTyped(row.instrument.name, query))
-        : left.find((row) => row.found > 0 && foundIn(row.instrument).some((preset) => namedAsTyped(preset, query)))
-      : undefined
+  // The rows keep their order, and the cursor starts on the best answer. An instrument found by its own
+  // name: the one named as typed. Else a preset named as typed, in the first instrument that has one.
+  // Else an instrument found by its family: the first that is not playing already, so that Return
+  // loads one ("pad" with the sine on is the next pad). Else the first preset found.
+  const top = searching && left[0]?.match ? left[0] : undefined
+  const presetAsTyped = top
+    ? left.find((row) => row.found > 0 && foundIn(row.instrument).some((preset) => namedAsTyped(preset, query)))
+    : undefined
+  const ownName = top !== undefined && top.byName && !top.byFamily
+  const onPreset = top !== undefined && !ownName && (!top.byFamily || presetAsTyped !== undefined)
+  const start = !top
+    ? undefined
+    : ownName
+      ? left.find((row) => row.byName && namedAsTyped(row.instrument.name, query))
+      : (presetAsTyped ?? (top.byFamily ? left.find((row) => row.byFamily && !playing(row)) : undefined))
   // A search that found nothing has no row to start on. The cursor stays on the instrument it was put on
   // while the chip leaves that one listed, and is on none otherwise: not on the first row under No match.
   const first = searching && !left[0]?.match ? undefined : (start ?? left[0])
@@ -219,7 +272,8 @@ export function soundResults({
   const namedAt = own.findIndex((row) => row.match && namedAsTyped(row.preset, query))
   const others: PresetRow[] =
     searching || keeps
-      ? listed
+      ? // In the order the instruments stand in at the left while nothing is searched for: family by family.
+        (searching ? listed : left.map((row) => row.instrument))
           .filter((instrument) => instrument !== shown)
           .flatMap((instrument) =>
             (searching ? foundIn(instrument) : presetsOf(instrument)).map((preset) => ({
@@ -236,6 +290,7 @@ export function soundResults({
     own,
     others,
     startAt: namedAt >= 0 ? namedAt : [...own, ...others].findIndex((row) => row.match),
+    onPreset,
     // Under Starred and Recent an instrument that is only there for a preset of its own is not counted.
     instrumentCount: rows.filter(
       (row) => (!searching || row.byName) && (!keeps || kept.has(deviceKey(row.instrument.id))),
@@ -246,6 +301,42 @@ export function soundResults({
         : rows.reduce((count, row) => count + (searching ? row.found : presetsOf(row.instrument).length), 0),
     total: instruments.reduce((count, instrument) => count + 1 + instrument.presets.length, 0),
   }
+}
+
+/** A stretch of the left column under one head. */
+export interface InstrumentSection {
+  /** "match" and "rest" for a search, a family's id, "other" for the instruments with no family, "all" where none has one. */
+  key: string
+  label: string
+  /** False for the rows a search found nothing in: they are drawn dim. */
+  match: boolean
+  rows: InstrumentRow[]
+}
+
+/**
+ * The left column under its heads. With a search typed, the instruments that
+ * answer it and then the rest; with none, the instruments under their
+ * families, in the order they are listed. Rows that were given no family at
+ * all stand under one head, Instruments.
+ */
+export function instrumentSections(left: readonly InstrumentRow[], searching: boolean): InstrumentSection[] {
+  if (searching) {
+    return [
+      { key: 'match', label: 'Instruments that match', match: true, rows: left.filter((row) => row.match) },
+      { key: 'rest', label: 'No match', match: false, rows: left.filter((row) => !row.match) },
+    ].filter((section) => section.rows.length > 0)
+  }
+  if (left.length === 0) return []
+  if (!left.some((row) => row.instrument.family)) return [{ key: 'all', label: 'Instruments', match: true, rows: [...left] }]
+  const sections: InstrumentSection[] = []
+  for (const row of left) {
+    const { family } = row.instrument
+    const key = family?.id ?? 'other'
+    const last = sections[sections.length - 1]
+    if (last?.key === key) last.rows.push(row)
+    else sections.push({ key, label: family?.label ?? 'Other', match: true, rows: [row] })
+  }
+  return sections
 }
 
 // The block ----------------------------------------------------------------------
@@ -574,6 +665,22 @@ function LoadedBlock({
   const rightId = (index: number) => `${panelId}-preset-${index}`
   const activeId = onPresets ? rightId(rightAt) : shown ? leftId(leftAt) : undefined
   useRowInView(activeId, open)
+  // Another search, or a chip that leaves other rows or another order of them, is another list: it
+  // starts from its top and then shows the cursor's row. A row is named by where it stands, so the first
+  // row of one search and of the next are one name, and a list scrolled by hand would stay in the tail
+  // of what did not match. A chip that leaves the rows as they are leaves the list where it is, and so
+  // does a row that comes or goes under the chip that is lit: a star taken off, a load that is kept.
+  const instrumentList = useRef<HTMLDivElement>(null)
+  const leftOrder = left.map((row) => row.instrument.id).join()
+  const listedAs = useRef({ query, filter, leftOrder })
+  useEffect(() => {
+    const was = listedAs.current
+    listedAs.current = { query, filter, leftOrder }
+    if (was.query === query && (was.filter === filter || was.leftOrder === leftOrder)) return
+    if (instrumentList.current) instrumentList.current.scrollTop = 0
+    if (activeId) document.getElementById(activeId)?.scrollIntoView?.({ block: 'nearest' })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query, filter, leftOrder])
 
   const searching = query.trim() !== ''
   const loading = loadingId !== null
@@ -672,7 +779,7 @@ function LoadedBlock({
     setShownId(found ? (next.shown?.id ?? null) : device.id)
     setPresetCursor(null)
     setPane(
-      found && !next.left[0]?.byName && next.own.length + next.others.length > 0
+      found && next.onPreset && next.own.length + next.others.length > 0
         ? 'right'
         : 'left',
     )
@@ -729,7 +836,10 @@ function LoadedBlock({
         // answers it. A row the search put it on that no longer does is not left for Return to load: the
         // cursor goes where the search puts it under the chip, and back to what plays when it finds nothing.
         const under = soundResults({ instruments, query, filter: next, shownId, loadedId: device.id, starred, recent })
-        if (!under.left.find((row) => row.instrument.id === shownId)?.match) aim(query, next)
+        // A preset the search found is such a row too: its instrument may still answer (by its family,
+        // or by a preset kept under the chip) while no preset of the search's is left to be on.
+        const presetGone = onPresets && target?.match === true && under.startAt < 0
+        if (presetGone || !under.left.find((row) => row.instrument.id === shownId)?.match) aim(query, next)
       }}
       title={title}
       testId={`sound-filter-${id}`}
@@ -912,7 +1022,7 @@ function LoadedBlock({
           testId="sound-search"
           info={infoProps(
             'Search',
-            'Finds instruments and presets by name as you type, both at once, and lights the letters it found. The cursor goes to the best match: an instrument found by name, else a preset, in each case one named just as typed before the others. Up and Down move it, Left and Right change column, Return loads.',
+            'Finds instruments and presets by name as you type, both at once, and lights the letters it found. A family finds its instruments too: drums or beat the kits, piano the keys, bass the basses. The cursor goes to the best match: an instrument found by name, else a preset, in each case one named just as typed before the others. A family’s word puts it on an instrument of the family that is not playing yet, unless a preset is named just as typed. Up and Down move it, Left and Right change column, Return loads.',
           )}
           countInfo={infoProps(
             'Count',
@@ -961,37 +1071,42 @@ function LoadedBlock({
             aria-label="Instrument"
             className="al-pick__list w-[220px] shrink-0 border-r border-al-border @max-[479px]:w-[150px]"
             data-testid="instrument-list"
+            ref={instrumentList}
             // A list that scrolls is a Tab stop of the browser's own making: the keys reach its rows from the search field.
             tabIndex={-1}
             data-warm-list=""
             {...infoProps(
               'Instruments',
-              `The instruments ${channelLabel} can play. With a search typed the ones that match lead and the rest follow under No match. A press on a row shows its presets at the right; the number on a row counts them.`,
+              `The instruments ${channelLabel} can play, under their families: the pads first and the drums last, as the Presets list has its groups. With a search typed the ones that match lead and the rest follow under No match. A press on a row shows its presets at the right; the number on a row counts them.`,
             )}
           >
-            {[true, false].map((match) => {
-              const rows = left.filter((row) => row.match === match)
-              if (rows.length === 0) return null
+            {instrumentSections(left, searching).map(({ key, label, match, rows }) => {
               return (
-                <div key={String(match)} role="group">
+                <div key={key} role="group" aria-label={label}>
                   <PickGroup
-                    label={!searching ? 'Instruments' : match ? 'Instruments that match' : 'No match'}
+                    label={label}
                     count={rows.length}
+                    testId={`instrument-group-${key}`}
                     info={
-                      !searching
+                      key === 'match'
                         ? infoProps(
-                            'Instruments',
-                            'Heads the instruments listed now: all of them, or what a lit chip leaves. The number counts them.',
+                            'Instruments that match',
+                            'Heads the instruments that answer the search: the ones found by their own name first, then the ones of a family the search names (drums, piano, bass), then the ones with a preset that was found, most presets first. The number counts them.',
                           )
-                        : match
+                        : key === 'rest'
                           ? infoProps(
-                              'Instruments that match',
-                              'Heads the instruments that answer the search: the ones found by their own name first, then the ones with a preset that was found, most presets first. The number counts them.',
-                            )
-                          : infoProps(
                               'No match',
-                              'Heads the instruments the search found nothing in, by name or by preset. They stay listed and can still be shown and loaded. The number counts them.',
+                              'Heads the instruments the search found nothing in, by name, by family or by preset. They stay listed and can still be shown and loaded. The number counts them.',
                             )
+                          : key === 'all'
+                            ? infoProps(
+                                'Instruments',
+                                'Heads the instruments listed now: all of them, or what a lit chip leaves. The number counts them.',
+                              )
+                            : infoProps(
+                                label,
+                                `Heads one family of instruments, ${label}: the ones most of whose presets are ${label} in the Presets list. The families stand in the order of that list's groups, and the search finds a family by its name. The number counts the instruments under it.`,
+                              )
                     }
                   />
                   {rows.map((row) => {
