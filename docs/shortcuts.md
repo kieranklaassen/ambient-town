@@ -117,13 +117,13 @@ Only bare keys are mapped. A press with Shift, Ctrl, Alt or Cmd held is always a
 Undo and redo are one history of the piece, shared with the agent. A press takes back one edit, whoever made it:
 
 - **Strokes**: painted, moved, resized, trimmed, faded, muted, reversed, left to chance, their level and their automation; duplicated, cut, pasted, deleted, erased; the field cleared; a proposal kept; what was played kept.
-- **The piece**: its length and Duplicate, the loop switch, the seed, depth, age, the vibe and its amount, realign, the key and the chords, markers set, moved, named and removed.
+- **The piece**: its length and Duplicate, the loop switch, the seed, depth, age, the vibe and its amount, realign, the key and the chords, markers set, moved, named and removed. And its tempo, set in Find or by the agent: undo puts the tempo, the length of the loop in seconds and every stroke and marker back where they were, and the loops that keep time are rendered at it again. Each tempo set in Find or by the agent is a step of its own; a controller's encoder turned, or a tempo tapped, is one step for the whole turn. In a Link session the session's tempo goes back with it.
 - **The mix**: level, pan, mute, solo and the EQ, Comp and Limit cells of every strip (each painted sound, Keys, the Mic, all painted sound together, the Master), and the master reverb's mix, decay, damping and predelay. A fader or a knob turned is one step for the whole turn, however far it went. Two channels merged into one, with the chain that was kept and the one that was taken off, are one step, and so is a sound split off again.
 - **Instrument and effects**: the instrument chosen, its knobs and its preset; on every channel, the Mic's too, an effect added, turned, bypassed, moved or removed, a chain loaded, and an LFO put on a knob, changed or taken off (a drag of its rate or its depth is one step).
 
 Not on the history, so undo leaves them where they are:
 
-- **The tempo.** It is set in Find or by the agent, and can come from an Ableton Link session, where it is everyone's, so a change of tempo is never undone: undo steps over it and puts what it brings back on its beat at the tempo there is now (`docs/link.md`).
+- **A tempo that comes from an Ableton Link session.** It is everyone's in the session, so it is not yours to take back: undo steps over it and puts what it brings back on its beat at the tempo there is now (`docs/link.md`). A tempo you set yourself is a step, above.
 - **Switches of the instrument you play**: scale lock on or off, latch, and the computer keyboard. They are how the keys are played, not part of the piece.
 - **Key and MIDI mappings**, which input device is picked and its format, the colour scheme, the zoom, Follow, the panes: they belong to the browser, not the piece.
 - **What cannot be brought back**: a new session, a session opened over this one, and a sound, a take, a made preset or a saved session deleted. Each of those asks first.
