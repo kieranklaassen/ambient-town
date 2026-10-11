@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PLACE } from '@/lib/place'
 import { RADIO } from '@/lib/radio'
 import { DIAL, ON_AIR } from '@/pages/radio/copy'
+import { HUSH_SECONDS } from '@/pages/radio/deck'
 import { createMix } from '@/pages/radio/mix'
 import { pages } from '@/pages/radio/pages'
 import type { RadioPiece } from '@/pages/radio/piece'
@@ -472,10 +473,13 @@ describe('a playable piece', () => {
     fireEvent.click(play())
     await flush()
     expect([seen.plays, seen.stops, play().dataset.state]).toEqual([1, 1, 'paused'])
+    // What rings on after the piece has stopped is taken down with it, at the piece's own level.
+    expect(context.gains[2].asked.at(-1)).toEqual(['ramp', 0, 10 + HUSH_SECONDS])
 
     fireEvent.click(play())
     await flush()
     expect([seen.plays, seen.stops, play().dataset.state]).toEqual([2, 1, 'playing'])
+    expect(context.gains[2].asked.at(-1)).toEqual(['ramp', 1, 10 + HUSH_SECONDS])
 
     fireEvent.click(skip())
     expect(decks()[0].getAttribute('src')).toBe(dusk.audio)

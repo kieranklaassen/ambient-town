@@ -5,6 +5,12 @@ import type { Stand } from './mix'
 import type { RadioPiece } from './piece'
 import type { Sound } from './radio'
 
+/**
+ * How long a piece played live takes to go quiet at a pause, and to come back at a play, in
+ * seconds: a pause that is heard as one, and no click.
+ */
+export const HUSH_SECONDS = 0.2
+
 /** What a play is refused with when another piece took its place, as an audio element says it. */
 const overtaken = () => new DOMException('Another piece took its place.', 'AbortError')
 
@@ -41,7 +47,9 @@ function silence(): string {
  * by the audio clock. It says so on each of its beats, which the engine keeps by a clock
  * that goes on in a tab nobody is looking at, as an element's own word does. A pause stops
  * it, and a play after that begins it again from its start: it is made anew as it plays,
- * and has no place to go on from.
+ * and has no place to go on from. A piece that is stopped lets what was sounding ring
+ * out, which its echoes and reverbs do for seconds. A pause is to be quiet as a file's is,
+ * so the deck takes the piece's own level down at a pause, and brings it back at a play.
  *
  * A browser may let an element play by itself only once it has played in a press. The
  * radio starts both elements in its first press with the files they are to play. A deck
@@ -69,6 +77,8 @@ export function createDeck(element: HTMLAudioElement, at: number, pieces: LivePi
   let over = false
   /** The piece that is being started: a second play of it in that time waits on the first. */
   let starting: LivePiece | null = null
+  /** How many times it was paused. */
+  let pauses = 0
   let leave: (() => void)[] = []
   const hearing = new Map<string, Map<() => void, () => void>>()
 
@@ -90,11 +100,23 @@ export function createDeck(element: HTMLAudioElement, at: number, pieces: LivePi
     tell('error')
   }
 
-  /** Stops counting, and stops the piece where it plays. */
+  /** Moves the piece's own level, under the deck's, which is the radio's to move. */
+  function level(to: number) {
+    const gain = held?.output.gain
+    if (!gain) return
+    const at = now()
+    gain.cancelScheduledValues(at)
+    gain.setValueAtTime(gain.value, at)
+    gain.linearRampToValueAtTime(to, at + HUSH_SECONDS)
+  }
+
+  /** Stops counting, stops the piece where it plays, and takes what rings on after it down. */
   function hold() {
     if (since !== null) before += Math.max(0, now() - since)
     since = null
+    pauses += 1
     if (stage?.state.playing) void stage.stop()
+    level(0)
   }
 
   /** Lets go of the piece that was played live, and closes it. */
@@ -115,12 +137,15 @@ export function createDeck(element: HTMLAudioElement, at: number, pieces: LivePi
     const opened = stage
     if (!live || !opened || starting === live) return
     starting = live
+    const paused = pauses
     await opened.play().finally(() => {
       if (starting === live) starting = null
     })
     if (held !== live) return
     // Paused while it was starting.
     if (!wanted) return void opened.stop()
+    // Paused and played again in that time: the pause may have stopped it, and it is started anew.
+    if (!opened.state.playing && pauses !== paused) return sound()
     if (!opened.state.playing) return fail()
     over = false
     since = now()
@@ -241,6 +266,7 @@ export function createDeck(element: HTMLAudioElement, at: number, pieces: LivePi
       }
       refuse()
       wanted = true
+      level(1)
       if (since !== null) return Promise.resolve()
       return new Promise<void>((resolve, reject) => {
         asked = { resolve, reject }

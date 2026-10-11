@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { Stage } from '@/player/stage'
 
-import { createDeck } from './deck'
+import { createDeck, HUSH_SECONDS } from './deck'
 import type { LivePiece, LivePieces } from './live'
 import type { Stand } from './mix'
 import type { RadioPiece } from './piece'
@@ -100,10 +100,24 @@ function rig(at = 1) {
   const made = staged()
   let open: (stage: Stage) => void = () => {}
   let fail: (why: Error) => void = () => {}
-  const output = { into: [] as unknown[], connect: (node: unknown) => void output.into.push(node) }
+  /** The piece's own level: it writes down where it was sent, and by when. */
+  const output = {
+    into: [] as unknown[],
+    connect: (node: unknown) => void output.into.push(node),
+    sent: [] as [to: number, by: number][],
+    gain: {
+      value: 1,
+      cancelScheduledValues() {},
+      setValueAtTime() {},
+      linearRampToValueAtTime(to: number, by: number) {
+        output.sent.push([to, by])
+        output.gain.value = to
+      },
+    },
+  }
   const live = {
     piece: town,
-    output: output as unknown as AudioNode,
+    output: output as unknown as GainNode,
     stage: new Promise<Stage>((resolve, reject) => {
       open = resolve
       fail = reject
@@ -252,6 +266,40 @@ describe('a deck handed a playable piece', () => {
     expect(seen.plays).toBe(2)
     clock.currentTime = 504
     expect(deck.currentTime).toBe(34)
+  })
+
+  it('is quiet at a pause as a file is: the piece\'s own level goes down under what rings on, and comes back at the play', async () => {
+    const { deck, clock, output, opens } = rig()
+    deck.open?.(town)
+    opens()
+    await deck.play()
+    // Up from where it stood, which is where a piece is opened: nothing to hear in that.
+    expect(output.sent).toEqual([[1, 100 + HUSH_SECONDS]])
+
+    clock.currentTime = 130
+    deck.pause()
+    expect(output.sent.at(-1)).toEqual([0, 130 + HUSH_SECONDS])
+
+    clock.currentTime = 131
+    await deck.play()
+    expect(output.sent.at(-1)).toEqual([1, 131 + HUSH_SECONDS])
+  })
+
+  it('is heard when it is played again before the play that a pause cut short has started it', async () => {
+    const { deck, clock, output, said, seen, opens } = rig()
+    deck.open?.(town)
+    opens()
+    await settle()
+    const first = deck.play().catch((refusal: Error) => refusal.name)
+    clock.currentTime = 101
+    deck.pause()
+    clock.currentTime = 102
+    await deck.play()
+
+    expect(await first).toBe('AbortError')
+    // The pause stopped what the first play had started, so it was started once more, and nothing failed.
+    expect([seen.plays, seen.stops, said]).toEqual([2, 1, ['playing']])
+    expect(output.sent.at(-1)).toEqual([1, 102 + HUSH_SECONDS])
   })
 
   it('does not start a piece that was paused before it had opened', async () => {

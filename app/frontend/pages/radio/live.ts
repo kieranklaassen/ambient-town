@@ -10,8 +10,11 @@ import type { Opener, Readiness } from './radio'
 /** A playable piece on its way to sounding on the radio, or there. */
 export interface LivePiece {
   readonly piece: RadioPiece
-  /** Where its sound comes out: a node of the mix's audio context, which a deck leads into its own level. */
-  readonly output: AudioNode
+  /**
+   * Where its sound comes out: a level of its own in the mix's audio context, which a deck
+   * leads into the deck's level. It stands at 1 but while the piece is paused (deck.ts).
+   */
+  readonly output: GainNode
   /** The piece, open on its stage (player/stage.ts). Rejects when it cannot be opened. */
   readonly stage: Promise<Stage>
   readonly state: Readiness
