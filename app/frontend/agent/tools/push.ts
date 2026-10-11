@@ -56,7 +56,7 @@ export const pushTools: AgentTool[] = [
     name: 'get_push',
     title: 'Read the Push',
     description:
-      'An Ableton Push 2 or 3 as the Push block of the Keys channel shows it: whether this browser can talk to one (MIDI for pads, buttons and encoders; WebUSB for its screen), whether one is connected, what its pads are (notes, the chord grid over notes, the paint field, or the performance with its scenes, sounds and cues), which page its display and eight encoders are on, what the display shows right now (the labels over and under it, the name and value at each encoder or the rows of a list, and anything it is saying for a moment), and for every button of the device what it does as the page stands and whether it is lit. docs/push.md has the whole control map.',
+      'An Ableton Push 2 or 3 as the Push part of the sheet of what plays the Keys shows it: whether this browser can talk to one (MIDI for pads, buttons and encoders; WebUSB for its screen), whether one is connected, what its pads are (notes, the chord grid over notes, the paint field, or the performance with its scenes, sounds and cues), which page its display and eight encoders are on, what the display shows right now (the labels over and under it, the name and value at each encoder or the rows of a list, and anything it is saying for a moment), and for every button of the device what it does as the page stands and whether it is lit. docs/push.md has the whole control map.',
     area: 'input',
     input: NO_ARGUMENTS,
     readOnly: true,
@@ -101,7 +101,7 @@ export const pushTools: AgentTool[] = [
             fail(
               status.screenError ??
                 (status.usbSupported
-                  ? 'The browser has not been allowed this USB device yet: the person clicks Connect screen in the Push block once, and from then on it comes by itself.'
+                  ? 'The browser has not been allowed this USB device yet: the person clicks Connect screen under Push, in the sheet Set up inputs opens, once, and from then on it comes by itself.'
                   : 'This browser has no WebUSB, so the Push screen stays dark. Chrome, Edge and the desktop app have it.'),
             )
           }

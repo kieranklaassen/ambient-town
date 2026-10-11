@@ -43,6 +43,8 @@ export interface ChordTools {
   onDriftChange: (drift: boolean) => void
   /** One of the four was clicked by name: edits go to it, and a held loop moves to it. */
   onPick: (slot: number) => void
+  /** Sends the swaps to another place while the loop is held on one: the hold stays where it is. */
+  onAim: (slot: number) => void
   /** Four new chords, or with a place (0 to 3) a new chord there only. */
   onGenerate: (replace: number | null) => void
   /** A place takes this chord of the key (a scale degree, 0 to 6); with no place, the target does. */
@@ -207,6 +209,7 @@ export default function ChordsPanel({
   onHoldChange,
   onDriftChange,
   onPick,
+  onAim,
   onGenerate,
   onSwap,
   onNudge,
@@ -327,7 +330,32 @@ export default function ChordsPanel({
             >
               Drift
             </Tick>
-            <Hint className="al-chords__hint">Hold stays on one chord. Drift changes one each time round.</Hint>
+            {hold === null ? (
+              <Hint className="al-chords__hint">Hold stays on one chord. Drift changes one each time round.</Hint>
+            ) : (
+              <span className="al-chords__aim">
+                <span className="al-chords__aim-name">Swaps go to</span>
+                <Choice
+                  label="The chord the swaps go to"
+                  value={target}
+                  onChange={onAim}
+                  options={CHORD_SLOTS.map((slot) => ({
+                    value: slot,
+                    label: slot + 1,
+                    props: {
+                      'aria-label': `Swaps go to chord ${slot + 1}`,
+                      'data-testid': `chords-aim-${slot}`,
+                      ...infoProps(
+                        `Swaps go to chord ${slot + 1}`,
+                        slot === hold
+                          ? `The swaps, the step buttons and Any go to chord ${slot + 1}, the one the loop is held on.`
+                          : `Sends the swaps, the step buttons and Any to chord ${slot + 1} while the loop stays held on chord ${hold + 1}. A press on a card moves the loop there.`,
+                      ),
+                    },
+                  }))}
+                />
+              </span>
+            )}
             <PlainAction
               icon={<DiceGlyph />}
               title="Compose four new chords"

@@ -154,4 +154,37 @@ describe('Sheet', () => {
     fireEvent.mouseDown(screen.getByTestId('sheet').parentElement!)
     expect(onClose).toHaveBeenCalledTimes(2)
   })
+
+  it('hears Escape before the page does, so a page that takes the key for itself is not told', () => {
+    const onClose = vi.fn()
+    const page = vi.fn((event: KeyboardEvent) => event.preventDefault())
+    window.addEventListener('keydown', page)
+    render(<Opened onClose={onClose} />)
+    fireEvent.click(screen.getByTestId('opener'))
+    fireEvent.keyDown(screen.getByTestId('inside'), { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(page).not.toHaveBeenCalled()
+    // Closed, the key is the page's again.
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(page).toHaveBeenCalledTimes(1)
+    window.removeEventListener('keydown', page)
+  })
+
+  it('keeps the Tab key inside while it is open: round from the last stop to the first, and back', () => {
+    render(<Opened onClose={() => {}} />)
+    fireEvent.click(screen.getByTestId('opener'))
+    const close = screen.getByTestId('close')
+    const inside = screen.getByTestId('inside')
+    inside.focus()
+    expect(fireEvent.keyDown(inside, { key: 'Tab' })).toBe(false)
+    expect(document.activeElement).toBe(close)
+    expect(fireEvent.keyDown(close, { key: 'Tab', shiftKey: true })).toBe(false)
+    expect(document.activeElement).toBe(inside)
+    // Between two stops of the sheet the key is the browser's.
+    expect(fireEvent.keyDown(inside, { key: 'Tab', shiftKey: true })).toBe(true)
+    // From outside it the focus comes in.
+    screen.getByTestId('opener').focus()
+    fireEvent.keyDown(document.body, { key: 'Tab' })
+    expect(document.activeElement).toBe(close)
+  })
 })

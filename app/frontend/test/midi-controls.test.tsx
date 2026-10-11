@@ -87,6 +87,7 @@ function block(
     hidePort?: (name: string) => boolean
     enabled?: boolean
     surface?: ControlSurface
+    onInputsChange?: (count: number) => void
   } = {},
 ) {
   const surface = options.surface ?? createLiveControlSurface(() => null, { storage: null })
@@ -100,6 +101,7 @@ function block(
       onKeep={() => played.push('keep')}
       storage={options.storage}
       hidePort={options.hidePort}
+      onInputsChange={options.onInputsChange}
     />
   )
 }
@@ -312,6 +314,19 @@ describe('a MIDI keyboard', () => {
     send(keys, 0x90, 60, 100)
     send(pads, 0x90, 36, 100)
     expect(played.map((entry) => entry.slice(0, 5))).toEqual(['on 36'])
+  })
+
+  it('counts the keyboards that are listened to: all of them, the picked one, none with None', async () => {
+    midi([port('1', 'Keystation 61'), port('2', 'Pads')])
+    const counts: number[] = []
+    render(block({ onInputsChange: (count) => counts.push(count) }))
+    expect(counts.at(-1)).toBe(0)
+    await connect()
+    expect(counts.at(-1)).toBe(2)
+    await pick('2')
+    expect(counts.at(-1)).toBe(1)
+    await pick('')
+    expect(counts.at(-1)).toBe(0)
   })
 
   it('says in the info view what every control does, before and after MIDI is connected', async () => {

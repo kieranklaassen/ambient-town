@@ -149,6 +149,8 @@ import {
   performActionPlace,
   performMapTargets,
   uiAction,
+  uiChordSwap,
+  uiRecordMode,
 } from './map-targets'
 import {
   addMarker,
@@ -312,7 +314,7 @@ import { useLiveInput } from './use-live-input'
 import { useSecondInput } from './use-second-input'
 import type { SecondInputSource } from './second-input-controls'
 import { useKeep, type KeepChannel } from './use-keep'
-import { readRecordMode, storeRecordMode, type RecordModeId } from './record-modes'
+import { RECORD_MODES, readRecordMode, storeRecordMode, type RecordModeId } from './record-modes'
 import { singGridSec, useSing } from './use-sing'
 import { useFreeze } from './use-freeze'
 import CleanWindow from './clean-window'
@@ -3962,7 +3964,15 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       case MARKER_NEXT_ACTION:
         return () => stepMarker(1)
     }
-    return uiAction(id)
+    const press = uiAction(id)
+    if (press) return press
+    // Two kinds of button are on the page only some of the time, and a key or pad given to one goes on working
+    // by name while the block it is in shows: a way of recording from inside another, a swap for a chord that is not picked.
+    const way = RECORD_MODES.find((one) => one.id === uiRecordMode(id))
+    if (way && document.querySelector('[data-testid="record-back"]')) return () => showRecordMode(way.id)
+    const swap = uiChordSwap(id)
+    if (swap && document.querySelector('[data-testid="chords-ring"]')) return () => chords.tools.onSwap(swap.degree, swap.slot)
+    return undefined
   }
 
   function handleShortcut(action: ShortcutAction) {

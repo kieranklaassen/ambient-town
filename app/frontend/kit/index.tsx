@@ -512,9 +512,13 @@ export function Star({ on = false, className }: { on?: boolean; className?: stri
 
 /* --- Sheet --------------------------------------------------------------------- */
 
+/** What the Tab key can reach inside a sheet. */
+const TABBABLE = 'a[href], button, input, select, textarea, [tabindex]'
+
 /**
  * A sheet over the page for what is set up once and then left: it stays mounted while closed
- * (`hidden`), so what lives in it goes on working. Escape and a press beside it close it.
+ * (`hidden`), so what lives in it goes on working. Escape and a press beside it close it, and the
+ * Tab key stays inside it while it is open. Put it where nothing of the page stacks over it.
  */
 export function Sheet({
   open,
@@ -536,7 +540,12 @@ export function Sheet({
   closeProps?: ButtonRest & DataRest
 } & DivRest) {
   const id = useId()
+  const sheet = useRef<HTMLDivElement>(null)
   const close = useRef<HTMLButtonElement>(null)
+  const closing = useRef(onClose)
+  useEffect(() => {
+    closing.current = onClose
+  }, [onClose])
   // The focus goes into the sheet as it opens, and back to where it was as it closes.
   useEffect(() => {
     if (!open) return
@@ -546,16 +555,34 @@ export function Sheet({
       if (before instanceof HTMLElement && before.isConnected) before.focus()
     }
   }, [open])
+  // Heard before the page hears it: Escape is the sheet's while it is open, and Tab goes round inside it.
   useEffect(() => {
     if (!open) return
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return
-      event.preventDefault()
-      onClose()
+      if (event.isComposing) return
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        closing.current()
+        return
+      }
+      if (event.key !== 'Tab' || !sheet.current) return
+      const stops = [...sheet.current.querySelectorAll<HTMLElement>(TABBABLE)].filter(
+        (stop) => stop.tabIndex >= 0 && !(stop as HTMLButtonElement).disabled && stop.closest('[hidden]') === null,
+      )
+      const first = stops[0]
+      const last = stops[stops.length - 1]
+      if (!first || !last) return
+      const at = document.activeElement
+      const outside = !sheet.current.contains(at)
+      if (event.shiftKey ? outside || at === first : outside || at === last) {
+        event.preventDefault()
+        ;(event.shiftKey ? last : first).focus()
+      }
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open, onClose])
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [open])
   return (
     <div
       className="lm-sheet-ground"
@@ -565,7 +592,7 @@ export function Sheet({
         if (event.target === event.currentTarget) onClose()
       }}
     >
-      <div {...rest} role="dialog" aria-modal="true" aria-labelledby={id} className={join('lm-sheet', className)}>
+      <div {...rest} ref={sheet} role="dialog" aria-modal="true" aria-labelledby={id} className={join('lm-sheet', className)}>
         <div className="lm-sheet__head">
           <h2 id={id} className="lm-sheet__title">
             {title}

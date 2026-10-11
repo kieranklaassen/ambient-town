@@ -104,6 +104,8 @@ export function useChords(options: UseChordsOptions): Chords {
   const [round, setRound] = useState(-1)
   const [ownHold, setHold] = useState<number | null>(null)
   const [picked, setPicked] = useState<number | null>(null)
+  /** Where the swaps go while the loop is held elsewhere: good for the hold it was named under, and gone when that moves. */
+  const [aim, setAim] = useState<{ hold: number; slot: number } | null>(null)
   // On a remote the player is the main station's: Play, the chord that sounds and Hold are shown as it says them.
   const main = options.main ?? null
   const mainPart = useValue(main?.part ?? NO_VALUE)
@@ -182,10 +184,10 @@ export function useChords(options: UseChordsOptions): Chords {
   player.parameters = parameters
   useEffect(() => () => player.stop(), [player])
 
-  // Edits go to the chord the loop stays on, else the one that was clicked,
-  // else the one that sounds.
+  // Edits go to the chord the loop stays on, or the one named for them while it stays there,
+  // else the one that was clicked, else the one that sounds.
   const shownStep = said ? said.step : playing ? (hold ?? step) : -1
-  const target = hold ?? picked ?? Math.max(0, said ? said.step : step)
+  const target = hold !== null ? (aim?.hold === hold ? aim.slot : hold) : (picked ?? Math.max(0, said ? said.step : step))
   const change = (next: ChordSetup, label: string) => {
     if (sameChords(next, sounding)) return
     if (next.drift) {
@@ -237,10 +239,13 @@ export function useChords(options: UseChordsOptions): Chords {
     },
     onPick: (slot) => {
       // While the loop stays on a chord the four places are pads: a click moves it there.
+      if (hold !== null) setAim(null)
       if (hold !== null && main?.send({ hold: slot })) return
       if (hold !== null) setHold(slot)
       else setPicked(picked === slot ? null : slot)
     },
+    // While the loop stays on a chord the cards are pads, so another of the four is named for the swaps here.
+    onAim: (slot) => setAim(hold === null || slot === hold ? null : { hold, slot }),
     onGenerate: (replace) =>
       change(
         { ...sounding, degrees: generateChords(sounding, scale, replace, options.random) },

@@ -1113,7 +1113,7 @@ describe('DeviceStrip before audio starts', () => {
     // the strip on its side is left to the Mix, and the label no longer speaks of it,
     expect(screen.queryByTestId('chain-side')).toBeNull()
     const here = screen.getByTestId('device-channel').closest('label')!
-    expect(findInfo(here, container)?.entry.text).not.toContain('on its side')
+    expect(findInfo(here, container)?.entry.text).not.toContain('its strip from the Mix')
     // and the row is taken from the knobs: eight rows hold what seven do beside a side column.
     expect(screen.getByTestId('device-chain').style.getPropertyValue('--lm-rack-rows')).toBe('2')
     expect(undescribedControls(container)).toEqual([])
@@ -2119,9 +2119,23 @@ describe('Chords in front of the instrument', () => {
     expect(notes.filter((note) => note.startsWith('on'))).toEqual(
       voiced(withChord(DEFAULT_CHORDS, 2, 3), 2)[0].map((note) => `on ${note}`),
     )
+    // Another of the four is changed without leaving the held one: the swaps are sent there, and the loop stays.
+    expect(screen.getByTestId('chords-aim-2').getAttribute('aria-pressed')).toBe('true')
+    notes.length = 0
+    fireEvent.click(screen.getByTestId('chords-aim-0'))
+    expect(screen.getByTestId('chords-swap-title').textContent).toBe('Swap chord 1 for')
+    fireEvent.click(cell(0, 4))
+    advance(clock, 0.05)
+    expect(labels()).toEqual(['G', 'Em', 'F', 'F'])
+    expect(notes).toEqual([])
+    expect(chord(2).getAttribute('aria-current')).toBe('step')
+    // A press on a card moves the loop, and the swaps go with it again.
+    fireEvent.click(chord(2))
+    expect(screen.getByTestId('chords-aim-2').getAttribute('aria-pressed')).toBe('true')
     // Letting go picks the loop up where the bars are: nine seconds in, the second chord.
     notes.length = 0
     fireEvent.click(hold)
+    expect(screen.queryByTestId('chords-aim-0')).toBeNull()
     advance(clock, 0.05)
     expect(hold.getAttribute('aria-pressed')).toBe('false')
     expect(chord(1).getAttribute('aria-current')).toBe('step')

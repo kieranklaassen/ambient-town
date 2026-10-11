@@ -118,7 +118,7 @@ export default function PushPanel({ enabled, connection, status }: PushPanelProp
           data-testid="push-status"
           {...infoProps(
             'Connected Push',
-            'The model that is connected, and whether its display is taken up too. While it is connected its ports leave the list of the MIDI block, so a pad is not played twice.',
+            'The model that is connected, and whether its display is taken up too. While it is connected its ports leave the list of MIDI inputs above, so a pad is not played twice.',
           )}
         >
           Push {status.model}
@@ -131,7 +131,7 @@ export default function PushPanel({ enabled, connection, status }: PushPanelProp
           data-testid="push-disconnect"
           {...infoProps(
             'Disconnect',
-            'Lets go of the Push: it gets back its own colours and settings, and no longer comes back by itself. Its ports return to the list of the MIDI block, where it is a keyboard like any other.',
+            'Lets go of the Push: it gets back its own colours and settings, and no longer comes back by itself. Its ports return to the list of MIDI inputs above, where it is a keyboard like any other.',
           )}
         >
           Disconnect

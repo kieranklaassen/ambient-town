@@ -59,6 +59,7 @@ export default function PlayToolsBar({
   from,
 }: PlayTools & { from?: PlayedFrom }) {
   return (
+    <div className="al-play-room">
     <div className="al-play" data-testid="play-tools">
       <Group name="Key" className="al-play__group">
         <div className="al-play__line">
@@ -195,6 +196,7 @@ export default function PlayToolsBar({
           </PlainAction>
         </Group>
       )}
+    </div>
     </div>
   )
 }

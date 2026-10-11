@@ -68,19 +68,19 @@ export type DeviceChannel = (typeof DEVICE_CHANNELS)[number]['id']
 const HERE_INFO: Record<DeviceChannel | typeof PLUGINS_TAB.id, { title: string; text: string }> = {
   instrument: {
     title: 'Keys chain',
-    text: 'You are in the chain of the Keys: the on-screen keys, a MIDI keyboard, a Push and the chords, through the instrument and its effects. Under this row is its strip from the Mix, on its side. The list opens the chain of another channel.',
+    text: 'You are in the chain of the Keys: the on-screen keys, a MIDI keyboard, a Push and the chords, through the instrument and its effects. Under this row is its strip from the Mix. The list opens the chain of another channel.',
   },
   sound: {
     title: 'Sound chain',
-    text: 'You are in the chain of one painted sound: every stroke of it runs through these effects. It is the sound of the selected stroke, else of the brush. Under this row is its strip from the Mix, on its side. The list opens the chain of another sound or channel.',
+    text: 'You are in the chain of one painted sound: every stroke of it runs through these effects. It is the sound of the selected stroke, else of the brush. Under this row is its strip from the Mix. The list opens the chain of another sound or channel.',
   },
   input: {
     title: 'Mic chain',
-    text: 'You are in the chain of the live input: a microphone or an instrument on the audio input of the computer. Under this row is its strip from the Mix, on its side. The list opens the chain of another channel.',
+    text: 'You are in the chain of the live input: a microphone or an instrument on the audio input of the computer. Under this row is its strip from the Mix. The list opens the chain of another channel.',
   },
   master: {
     title: 'Master chain',
-    text: 'You are in the chain of the Master: every channel added together, through the reverb, on the way to the speakers. Under this row is its strip from the Mix, on its side. The list opens the chain of another channel.',
+    text: 'You are in the chain of the Master: every channel added together, through the reverb, on the way to the speakers. Under this row is its strip from the Mix. The list opens the chain of another channel.',
   },
   plugins: {
     title: 'Plug-ins',
@@ -595,8 +595,8 @@ export default function DeviceStrip({
                   className={narrow ? 'al-here flex-[1_1_0]' : 'al-here min-w-0 flex-1'}
                   {...infoProps(
                     HERE_INFO[shown].title,
-                    // The strip on its side has no room here: it is in the Mix.
-                    narrow ? HERE_INFO[shown].text.replace(/ Under this row is its strip from the Mix, on its side\./, '') : HERE_INFO[shown].text,
+                    // The strip has no room here: it is in the Mix.
+                    narrow ? HERE_INFO[shown].text.replace(/ Under this row is its strip from the Mix\./, '') : HERE_INFO[shown].text,
                   )}
                 >
                   {shown === 'sound' && sound?.colour ? (

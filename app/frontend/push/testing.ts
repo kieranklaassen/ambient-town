@@ -44,6 +44,7 @@ export function testChordTools(host: TestHost): ChordTools {
     onHoldChange: host.setChordHold,
     onDriftChange: host.setChordDrift,
     onPick: host.pickChord,
+    onAim: () => {},
     onGenerate: (replace) =>
       change({ ...setup, degrees: generateChords(setup, scale, replace, () => 0.3) }, 'New chords'),
     onSwap: (degree, slot = target) => change(withChord(setup, slot, degree), 'Swap chord'),

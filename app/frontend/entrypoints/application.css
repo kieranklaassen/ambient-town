@@ -1852,18 +1852,6 @@
     border: 1px solid var(--lm-border);
   }
 
-  /* A field that is the value of a labelled row: on the row's own ground, set to its right edge. */
-  .al-field--value {
-    background: transparent;
-    text-align: end;
-    text-align-last: end;
-    cursor: pointer;
-  }
-
-  .al-field--value:hover {
-    background: var(--lm-raised);
-  }
-
   /*
     A field of several lines: each line of its text takes a row of the grid,
     and what does not fit scrolls inside it, with a thin bar in the scheme's
@@ -7254,15 +7242,26 @@ html.al-number-dragging * {
 
 /* ---- The Play block and the sheet of what plays the Keys, redrawn ---- */
 
-.al-play {
+/* The frame is measured, and the block inside it is laid out by that measure. */
+.al-play-room {
   container: play / size;
+  block-size: 100%;
+}
+
+.al-play {
   display: flex;
   flex-direction: column;
   gap: 10px;
   box-sizing: border-box;
   block-size: 100%;
   padding: 8px 10px;
-  overflow: hidden;
+  overflow: hidden auto;
+  scrollbar-width: none;
+}
+
+/* A sheet lies over the whole page: the part of the shell it is opened from comes to the front with it. */
+.workstation-shell.sg-grid > :has(.lm-sheet-ground:not([hidden])) {
+  z-index: 60;
 }
 
 .al-play__group {
@@ -7292,8 +7291,8 @@ html.al-number-dragging * {
 /* Where the bar lies flat the names of the groups go and the groups close up: the controls say what they are. */
 @container play (max-height: 170px) {
   .al-play {
-    gap: 6px;
-    padding-block: 6px;
+    gap: 4px;
+    padding-block: 4px;
   }
 
   .al-play .lm-group__name {
@@ -7303,11 +7302,6 @@ html.al-number-dragging * {
 
 /* At the bar's least height what plays is named in the sheet alone: its way in stays. */
 @container play (max-height: 110px) {
-  .al-play {
-    gap: 4px;
-    padding-block: 4px;
-  }
-
   .al-play__from > .al-play__line {
     display: none;
   }
@@ -7891,6 +7885,23 @@ html.al-number-dragging * {
 .al-chords__hint {
   flex: 1 1 0;
   overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* While the loop is held the cards are pads: the place the swaps go to is named here, where the hint was. */
+.al-chords__aim {
+  display: flex;
+  min-inline-size: 0;
+  flex: 1 1 0;
+  align-items: center;
+  gap: 6px;
+}
+
+.al-chords__aim-name {
+  overflow: hidden;
+  color: var(--lm-muted);
+  font-size: 10.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
