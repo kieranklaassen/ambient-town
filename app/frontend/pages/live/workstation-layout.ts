@@ -238,6 +238,8 @@ export function defaultViewRows(view: StripView, rowCount: number): number {
 }
 /** A browser pane of fewer rows than this is low: what stands around its list gives way to the list (`al-browser--low`). */
 export const LOW_BROWSER_ROWS = 24
+/** A browser pane of fewer rows than this folds the head of its Samples list: Make a new sound gives up its sentence, and the groups stand closer (`al-browser--folds`). */
+export const FOLDED_HEAD_ROWS = 34
 export const STRIP_VIEW_STORAGE_KEY = 'ambient-live.strip-view'
 
 export function isStripView(value: unknown): value is StripView {

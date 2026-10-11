@@ -14,6 +14,9 @@ import {
   serializeScore,
   validateScore,
   type DeviceDescriptor,
+  type JsonValue,
+  type Operation,
+  type Score,
 } from '@kieranklaassen/live-mix'
 import { STOCK_WASM_DEVICES, registerStockWasmDevices } from '@kieranklaassen/live-mix/dsp'
 
@@ -24,6 +27,7 @@ import {
   EARLIER_MASTER_LIMITER_PARAMS,
   INPUT_TRACK,
   KEPT_META,
+  LENGTH_META,
   LIMITER_AUTO_GAIN,
   LOOP_LENGTH_SEC,
   MASTER_LIMITER,
@@ -31,12 +35,16 @@ import {
   MASTER_LIMITER_PARAMS,
   MIX_META,
   SYNTH_TRACK,
+  TIME_META,
   addedEffectIndex,
+  barBeatsIn,
+  barsOf,
   brushLaneId,
   brushSampleId,
   brushTrackName,
   brushTracksOf,
   brushTrimId,
+  chainAddOps,
   chainOps,
   createArrangementScore,
   freshDeviceId,
@@ -46,13 +54,20 @@ import {
   keptFor,
   keptParamsOf,
   keptRenameOps,
+  lengthOps,
   masterLimiterOf,
   repairOps,
   restoreOps,
   soundMeta,
   soundOps,
+  tempoOf,
+  tempoOps,
+  timeOf,
+  timeOps,
   upgradeOps,
+  type PieceTime,
 } from './arrangement-score'
+import { DEFAULT_SIGNATURE, setFieldTime, type TimeBase, type TimeSignature } from './tempo'
 import { standInForUnknown } from './unknown-devices'
 
 /** An instrument as the engine's registry lists one; nothing here makes it. */
@@ -127,7 +142,8 @@ describe('arrangement score', () => {
       // The live input, beside it: a strip of its own and no effects yet.
       { kind: 'live', id: INPUT_TRACK, name: 'Live input', destination: { kind: 'master' }, strip: defaultStrip() },
     ])
-    expect(instrumentOf(score)).toBe(findTrack(score, SYNTH_TRACK)?.device)
+    const synth = findTrack(score, SYNTH_TRACK)
+    expect(instrumentOf(score)).toBe(synth?.kind === 'instrument' ? synth.device : undefined)
     expect(instrumentOf(createScore())).toBeNull()
     // The track is no sound's: the field and the mixer do not list it.
     expect(brushTracksOf(score)).toEqual([])
@@ -138,11 +154,13 @@ describe('arrangement score', () => {
     const score = createArrangementScore()
     expect(score.master.inserts).toEqual([LIMITER])
     expect(masterLimiterOf(score)).toEqual(LIMITER)
-    // And which version of a device its numbers are written for: today's (`device-versions.ts`).
+    // And which version of a device its numbers are written for: today's (`device-versions.ts`),
+    // as the pan its levels are written for is (`one-channel.ts`).
     expect(score.meta).toEqual({
       [MASTER_LIMITER_META]: { given: true },
       [MIX_META]: { held: true },
       deviceVersions: { compressor: 2, filter: 2 },
+      oneChannel: { pan: 2 },
     })
     // What the Limit cell of the Master strip sets it to: the device's own "Full level".
     expect(MASTER_LIMITER_PARAMS).toEqual(
@@ -319,6 +337,91 @@ describe('arrangement score', () => {
     bypassed.apply({ type: 'batch', ops: chainOps(bypassed.score, 'master', chain), label: 'Load' })
     expect(bypassed.score.master.inserts.map((device) => device.params)).toEqual([{ ceiling: -6 }, {}, {}])
   })
+  it('adds a chain after the effects a strip has, in its order, as one step that takes nothing off', () => {
+    const document = withSound(7)
+    document.apply({
+      type: 'device.add',
+      owner: 'brush-7',
+      device: { id: 'utility-1', deviceId: 'utility', params: { pan: -1 }, bypass: false },
+    })
+    // Two of one effect are two devices, and neither takes an id that is there.
+    const chain = { effects: [{ deviceId: 'utility', params: { pan: 0.5 } }, { deviceId: 'utility', bypass: true }] }
+    const ops = chainAddOps(document.score, 'brush-7', chain)
+    expect(ops.map((op) => op.type)).toEqual(['device.add', 'device.add'])
+    document.apply({ type: 'batch', ops, label: 'Add' })
+    expect(findTrack(document.score, 'brush-7')?.strip.inserts).toEqual([
+      expect.objectContaining({ id: 'brush-7-trim' }),
+      { id: 'utility-1', deviceId: 'utility', params: { pan: -1 }, bypass: false },
+      { id: 'utility-2', deviceId: 'utility', params: { pan: 0.5 }, bypass: false },
+      { id: 'utility-3', deviceId: 'utility', params: {}, bypass: true },
+    ])
+    // The master has none of it, and one undo takes the whole chain back.
+    expect(document.score.master.inserts).toEqual([LIMITER])
+    document.undo()
+    expect(findTrack(document.score, 'brush-7')?.strip.inserts.map((device) => device.id)).toEqual(['brush-7-trim', 'utility-1'])
+    // The instrument's strip and the input's take one the same way; a strip the piece does not have is said.
+    document.apply({ type: 'batch', ops: chainAddOps(document.score, SYNTH_TRACK, chain), label: 'Add' })
+    expect(findTrack(document.score, SYNTH_TRACK)?.strip.inserts.map((device) => device.id)).toEqual(['utility-2', 'utility-3'])
+    expect(() => chainAddOps(document.score, 'brush-99', chain)).toThrow('The piece has no "brush-99" to add effects to')
+  })
+
+  it('adds a chain to the master in front of the limiter, without the limiter the chain ends in', () => {
+    const document = withSound(7)
+    document.apply({
+      type: 'device.add',
+      owner: 'master',
+      device: { id: 'echo', deviceId: 'utility', params: {}, bypass: false },
+      index: 0,
+    })
+    const chain = {
+      effects: [{ deviceId: 'utility', params: { pan: 0.5 } }, { deviceId: 'utility' }, { deviceId: MASTER_LIMITER, params: { ceiling: -2 } }],
+    }
+    document.apply({ type: 'batch', ops: chainAddOps(document.score, 'master', chain), label: 'Add' })
+    expect(document.score.master.inserts).toEqual([
+      { id: 'echo', deviceId: 'utility', params: {}, bypass: false },
+      { id: 'utility-1', deviceId: 'utility', params: { pan: 0.5 }, bypass: false },
+      { id: 'utility-2', deviceId: 'utility', params: {}, bypass: false },
+      // The piece's own, as it was: its ceiling and its Auto gain are not the chain's to set here.
+      LIMITER,
+    ])
+    document.undo()
+    expect(document.score.master.inserts.map((device) => device.id)).toEqual(['echo', LIMITER.id])
+
+    // A limiter alone leaves nothing to add there.
+    expect(chainAddOps(document.score, 'master', { effects: [{ deviceId: MASTER_LIMITER }] })).toEqual([])
+    // One that is not the chain's last effect is one of its effects, and goes with them.
+    const inside = { effects: [{ deviceId: MASTER_LIMITER, params: { ceiling: -6 } }, { deviceId: 'utility' }] }
+    document.apply({ type: 'batch', ops: chainAddOps(document.score, 'master', inside), label: 'Add' })
+    expect(document.score.master.inserts.map((device) => device.id)).toEqual(['echo', 'ambient-limiter-2', 'utility-1', LIMITER.id])
+    // A limiter of another kind is one of the chain's effects wherever it stands, its last place too: only the master's kind is left out.
+    document.undo()
+    const squashed = { effects: [{ deviceId: 'utility' }, { deviceId: 'fet-limiter', params: { input: 0.5 } }] }
+    document.apply({ type: 'batch', ops: chainAddOps(document.score, 'master', squashed), label: 'Add' })
+    expect(document.score.master.inserts.map((device) => device.id)).toEqual(['echo', 'utility-1', 'fet-limiter-1', LIMITER.id])
+  })
+
+  it('adds a whole chain, its limiter too, at the end of a master whose limiter is not last, and of any other strip', () => {
+    const chain = { effects: [{ deviceId: 'utility' }, { deviceId: MASTER_LIMITER, params: { ceiling: -2 } }] }
+    // Taken off the master: the chain's own is the only ceiling there is.
+    const bare = withSound(7)
+    bare.apply({ type: 'device.remove', id: LIMITER.id })
+    bare.apply({ type: 'batch', ops: chainAddOps(bare.score, 'master', chain), label: 'Add' })
+    expect(bare.score.master.inserts.map((device) => device.id)).toEqual(['utility-1', 'ambient-limiter-1'])
+    // Moved in front of another effect by hand: what is added goes last, as one effect does.
+    const moved = withSound(7)
+    moved.apply({ type: 'device.add', owner: 'master', device: { id: 'echo', deviceId: 'utility', params: {}, bypass: false } })
+    moved.apply({ type: 'batch', ops: chainAddOps(moved.score, 'master', chain), label: 'Add' })
+    expect(moved.score.master.inserts.map((device) => device.id)).toEqual([LIMITER.id, 'echo', 'utility-1', 'ambient-limiter-2'])
+    // A sound's strip has no limiter of the piece's to keep last.
+    const sound = withSound(7)
+    sound.apply({ type: 'batch', ops: chainAddOps(sound.score, 'brush-7', chain), label: 'Add' })
+    expect(findTrack(sound.score, 'brush-7')?.strip.inserts.map((device) => device.id)).toEqual([
+      'brush-7-trim',
+      'utility-1',
+      'ambient-limiter-2',
+    ])
+  })
+
   it('starts on seed 1, and gives an arrangement saved before there was a seed the same one', () => {
     const score = createArrangementScore()
     expect(score.transport.seed).toBe(1)
@@ -750,5 +853,327 @@ describe('arrangement score', () => {
     })
     expect(repairOps(document.score, registry)).toEqual([])
     expect(isRenderable(document.score, registry)).toBe(true)
+  })
+})
+
+/** A new piece with `entry` as its time entry, as a saved one would carry it. */
+function withTime(entry: JsonValue): Score {
+  const score = createArrangementScore()
+  score.meta = { ...score.meta, [TIME_META]: entry }
+  return score
+}
+
+/** The score after `ops`, applied the way a document applies them. */
+function applied(score: Score, ops: Operation[]): Score {
+  const document = new ScoreDocument(score)
+  for (const op of ops) document.apply(op)
+  return document.score
+}
+
+/** A piece of `bars` bars in `signature` at `bpm`, made by the operations the page makes it with. */
+function pieceIn(signature: TimeSignature, bars: number, bpm = 120, by: TimeBase = 'bpm'): Score {
+  let score = createArrangementScore()
+  score = applied(score, tempoOps(score, bpm))
+  score = applied(score, timeOps(score, { by, signature }))
+  return applied(score, lengthOps(score, bars))
+}
+
+const FOUR_FOUR: PieceTime = { by: 'time', signature: { beats: 4, unit: 4 } }
+
+describe('how a piece is read, and its signature, in the document', () => {
+  it('is by time and in four four where the piece does not say', () => {
+    const score = createArrangementScore()
+    expect(score.meta).not.toHaveProperty(TIME_META)
+    expect(timeOf(score)).toEqual({ by: 'time', signature: { beats: 4, unit: 4 } })
+    expect(timeOf(score).signature).toBe(DEFAULT_SIGNATURE)
+    expect(barBeatsIn(score)).toBe(4)
+    // A score with no entries at all reads the same.
+    expect(timeOf(createScore())).toEqual(FOUR_FOUR)
+  })
+
+  it('reads a piece told to go by tempo, in four four where it names no signature', () => {
+    expect(timeOf(withTime({ by: 'bpm' }))).toEqual({ by: 'bpm', signature: { beats: 4, unit: 4 } })
+    expect(barBeatsIn(withTime({ by: 'bpm' }))).toBe(4)
+  })
+
+  it('reads a signature, by time where the entry does not say how', () => {
+    expect(timeOf(withTime({ beats: 3, unit: 4 }))).toEqual({ by: 'time', signature: { beats: 3, unit: 4 } })
+    expect(barBeatsIn(withTime({ beats: 3, unit: 4 }))).toBe(3)
+  })
+
+  it('reads both together', () => {
+    expect(timeOf(withTime({ by: 'bpm', beats: 6, unit: 8 }))).toEqual({ by: 'bpm', signature: { beats: 6, unit: 8 } })
+    expect(barBeatsIn(withTime({ by: 'bpm', beats: 6, unit: 8 }))).toBe(3)
+    expect(barBeatsIn(withTime({ by: 'bpm', beats: 7, unit: 8 }))).toBe(3.5)
+  })
+
+  it('takes four for whichever half of a signature is left out', () => {
+    expect(timeOf(withTime({ beats: 3 })).signature).toEqual({ beats: 3, unit: 4 })
+    expect(timeOf(withTime({ unit: 8 })).signature).toEqual({ beats: 4, unit: 8 })
+  })
+
+  it('reads an entry it cannot make sense of as time and four four', () => {
+    expect(timeOf(withTime('bpm'))).toEqual(FOUR_FOUR)
+    expect(timeOf(withTime(['bpm', 3, 4]))).toEqual(FOUR_FOUR)
+    expect(timeOf(withTime(null))).toEqual(FOUR_FOUR)
+    expect(timeOf(withTime(7))).toEqual(FOUR_FOUR)
+    expect(timeOf(withTime({}))).toEqual(FOUR_FOUR)
+    expect(timeOf(withTime({ by: 'bars' }))).toEqual(FOUR_FOUR)
+  })
+
+  it('reads a signature the field cannot be in as four four, and still by tempo where the entry says so', () => {
+    expect(timeOf(withTime({ beats: 0, unit: 4 }))).toEqual(FOUR_FOUR)
+    expect(timeOf(withTime({ beats: 3, unit: 3 }))).toEqual(FOUR_FOUR)
+    expect(timeOf(withTime({ beats: '3', unit: 4 }))).toEqual(FOUR_FOUR)
+    expect(timeOf(withTime({ beats: 3.5, unit: 4 }))).toEqual(FOUR_FOUR)
+    expect(timeOf(withTime({ beats: 40, unit: 4 }))).toEqual(FOUR_FOUR)
+    expect(timeOf(withTime({ by: 'bpm', beats: 0, unit: 4 }))).toEqual({ by: 'bpm', signature: { beats: 4, unit: 4 } })
+    expect(timeOf(withTime({ by: 'bpm', unit: 3 }))).toEqual({ by: 'bpm', signature: { beats: 4, unit: 4 } })
+    expect(barBeatsIn(withTime({ by: 'bpm', beats: 0, unit: 4 }))).toBe(4)
+  })
+
+  it('writes nothing when the piece is already read that way', () => {
+    expect(timeOps(createArrangementScore(), FOUR_FOUR)).toEqual([])
+    const waltz: PieceTime = { by: 'bpm', signature: { beats: 3, unit: 4 } }
+    expect(timeOps(withTime({ by: 'bpm', beats: 3, unit: 4 }), waltz)).toEqual([])
+    // An entry that only reads as the default is as good as none.
+    expect(timeOps(withTime({ by: 'time', beats: 4, unit: 4 }), FOUR_FOUR)).toEqual([])
+  })
+
+  it('leaves out how it is read for a piece read by time, and the signature for one in four four', () => {
+    const score = createArrangementScore()
+    expect(timeOps(score, { by: 'bpm', signature: { beats: 4, unit: 4 } })).toEqual([
+      { type: 'score.setMeta', patch: { time: { by: 'bpm' } } },
+    ])
+    expect(timeOps(score, { by: 'time', signature: { beats: 3, unit: 4 } })).toEqual([
+      { type: 'score.setMeta', patch: { time: { beats: 3, unit: 4 } } },
+    ])
+    expect(timeOps(score, { by: 'bpm', signature: { beats: 6, unit: 8 } })).toEqual([
+      { type: 'score.setMeta', patch: { time: { by: 'bpm', beats: 6, unit: 8 } } },
+    ])
+  })
+
+  it('writes the whole entry again when only half of it changes', () => {
+    const score = withTime({ by: 'bpm', beats: 3, unit: 4 })
+    expect(timeOps(score, { by: 'time', signature: { beats: 3, unit: 4 } })).toEqual([
+      { type: 'score.setMeta', patch: { time: { beats: 3, unit: 4 } } },
+    ])
+    expect(timeOps(score, { by: 'bpm', signature: { beats: 4, unit: 4 } })).toEqual([
+      { type: 'score.setMeta', patch: { time: { by: 'bpm' } } },
+    ])
+  })
+
+  it('takes the entry away when the piece goes back to time and four four: it is saved as it was before there was a choice', () => {
+    const plain = createArrangementScore()
+    const before = serializeScore(plain)
+    const byTempo = applied(plain, timeOps(plain, { by: 'bpm', signature: { beats: 7, unit: 8 } }))
+    expect(byTempo.meta?.[TIME_META]).toEqual({ by: 'bpm', beats: 7, unit: 8 })
+    expect(serializeScore(byTempo)).not.toBe(before)
+
+    const ops = timeOps(byTempo, FOUR_FOUR)
+    expect(ops).toEqual([{ type: 'score.setMeta', patch: { time: null } }])
+    const back = applied(byTempo, ops)
+    expect(back.meta).not.toHaveProperty(TIME_META)
+    expect(timeOf(back)).toEqual(FOUR_FOUR)
+    expect(serializeScore(back)).toBe(before)
+  })
+})
+
+describe('the length of a piece in another signature, in the document', () => {
+  it('makes a new document sixteen bars of four, whatever the field is read in as it is made', () => {
+    setFieldTime('bpm', { beats: 3, unit: 4 })
+    try {
+      const score = createArrangementScore()
+      expect(score.transport.loop.lengthSec).toBe(32)
+      expect(barsOf(score)).toBe(16)
+      expect(timeOf(score)).toEqual({ by: 'time', signature: { beats: 4, unit: 4 } })
+    } finally {
+      setFieldTime('time', DEFAULT_SIGNATURE)
+    }
+  })
+
+  /**
+   * The loop as a build from before a piece had a signature works it out: the
+   * length entry's figure as whole bars of four beats, sixteen where there is
+   * none, at the document's tempo.
+   */
+  function olderLoopSec(score: Score): number {
+    const entry = score.meta?.[LENGTH_META]
+    const written =
+      typeof entry === 'object' && entry !== null && !Array.isArray(entry) && typeof entry.bars === 'number'
+        ? entry.bars
+        : 16
+    const bars = Math.min(256, Math.max(1, Math.round(written)))
+    return (bars * 4 * 60) / tempoOf(score)
+  }
+
+  /** The loop as this build works it out: the piece's own bars, each as long as its signature says. */
+  function loopSec(score: Score): number {
+    return (barsOf(score) * barBeatsIn(score) * 60) / tempoOf(score)
+  }
+
+  it('writes a piece in four four exactly as it was written before there were signatures', () => {
+    const score = createArrangementScore()
+    // Sixteen bars are what a piece is: nothing to write, and no length entry made.
+    expect(lengthOps(score, 16)).toEqual([])
+    expect(score.meta).not.toHaveProperty(LENGTH_META)
+    expect(barsOf(score)).toBe(16)
+
+    expect(lengthOps(score, 32)).toEqual([
+      { type: 'score.setMeta', patch: { length: { bars: 32 } } },
+      { type: 'transport.loop', lengthSec: 64 },
+    ])
+    const longer = applied(score, lengthOps(score, 32))
+    expect(barsOf(longer)).toBe(32)
+    expect(lengthOps(longer, 32)).toEqual([])
+    expect(lengthOps(longer, 16)).toEqual([
+      { type: 'score.setMeta', patch: { length: { bars: 16 } } },
+      { type: 'transport.loop', lengthSec: 32 },
+    ])
+    expect(lengthOps(score, 1000)).toEqual([
+      { type: 'score.setMeta', patch: { length: { bars: 256 } } },
+      { type: 'transport.loop', lengthSec: 512 },
+    ])
+  })
+
+  it('writes the same for a piece in four four that is read by tempo', () => {
+    const score = withTime({ by: 'bpm' })
+    expect(lengthOps(score, 16)).toEqual([])
+    expect(lengthOps(score, 24)).toEqual([
+      { type: 'score.setMeta', patch: { length: { bars: 24 } } },
+      { type: 'transport.loop', lengthSec: 48 },
+    ])
+  })
+
+  it('writes sixteen bars of three four as twelve bars of four, and reads them back as sixteen', () => {
+    const waltz = withTime({ beats: 3, unit: 4 })
+    expect(lengthOps(waltz, 16)).toEqual([
+      { type: 'score.setMeta', patch: { length: { bars: 12 } } },
+      { type: 'transport.loop', lengthSec: 24 },
+    ])
+    const sixteen = applied(waltz, lengthOps(waltz, 16))
+    expect(sixteen.meta?.[LENGTH_META]).toEqual({ bars: 12 })
+    expect(barsOf(sixteen)).toBe(16)
+    expect(sixteen.transport.loop.lengthSec).toBe(24)
+    // Nothing more to write once it says so.
+    expect(lengthOps(sixteen, 16)).toEqual([])
+  })
+
+  it('writes five bars of three four as three and three quarter bars of four', () => {
+    const waltz = withTime({ beats: 3, unit: 4 })
+    expect(lengthOps(waltz, 5)).toEqual([
+      { type: 'score.setMeta', patch: { length: { bars: 3.75 } } },
+      { type: 'transport.loop', lengthSec: 7.5 },
+    ])
+    const five = applied(waltz, lengthOps(waltz, 5))
+    expect(barsOf(five)).toBe(5)
+    expect(lengthOps(five, 5)).toEqual([])
+  })
+
+  it('writes bars of seven eight and of twelve eight the same way', () => {
+    const seven = pieceIn({ beats: 7, unit: 8 }, 16)
+    expect(seven.meta?.[LENGTH_META]).toEqual({ bars: 14 })
+    expect(barsOf(seven)).toBe(16)
+    expect(seven.transport.loop.lengthSec).toBe(28)
+    const five = pieceIn({ beats: 7, unit: 8 }, 5)
+    expect(five.meta?.[LENGTH_META]).toEqual({ bars: 4.375 })
+    expect(barsOf(five)).toBe(5)
+    const twelve = pieceIn({ beats: 12, unit: 8 }, 8)
+    expect(twelve.meta?.[LENGTH_META]).toEqual({ bars: 12 })
+    expect(barsOf(twelve)).toBe(8)
+    expect(twelve.transport.loop.lengthSec).toBe(24)
+  })
+
+  it('holds a length to the most bars the signature allows', () => {
+    const waltz = withTime({ beats: 3, unit: 4 })
+    // 341 bars of three are 1023 beats: 255.75 bars of four, 511.5 s at 120.
+    expect(lengthOps(waltz, 1000)).toEqual([
+      { type: 'score.setMeta', patch: { length: { bars: 255.75 } } },
+      { type: 'transport.loop', lengthSec: 511.5 },
+    ])
+    expect(barsOf(applied(waltz, lengthOps(waltz, 1000)))).toBe(341)
+    expect(barsOf(applied(waltz, lengthOps(waltz, 0)))).toBe(1)
+  })
+
+  it('counts in the bars of a signature the piece is about to take, where it is handed them', () => {
+    const score = createArrangementScore()
+    // Still in four four: sixteen bars of three are asked for in the same change as the signature.
+    const ops = [...timeOps(score, { by: 'bpm', signature: { beats: 3, unit: 4 } }), ...lengthOps(score, 16, 3)]
+    expect(ops).toEqual([
+      { type: 'score.setMeta', patch: { time: { by: 'bpm', beats: 3, unit: 4 } } },
+      { type: 'score.setMeta', patch: { length: { bars: 12 } } },
+      { type: 'transport.loop', lengthSec: 24 },
+    ])
+    const waltz = applied(score, ops)
+    expect(barsOf(waltz)).toBe(16)
+    // What its sixteen bars of three would be in bars of four, and of six.
+    expect(barsOf(waltz, 4)).toBe(12)
+    expect(barsOf(waltz, 6)).toBe(8)
+  })
+
+  it('reads a piece with no length entry as the sixteen bars of four it always was, in the nearest bars of its own', () => {
+    // 64 beats are 21 bars of three and a beat over.
+    expect(barsOf(withTime({ beats: 3, unit: 4 }))).toBe(21)
+    expect(barsOf(withTime({ beats: 6, unit: 4 }))).toBe(11)
+    expect(barsOf(withTime({ by: 'bpm' }))).toBe(16)
+    expect(barsOf(withTime({ beats: 2, unit: 4 }))).toBe(32)
+  })
+
+  it('writes a figure that only rounds to the piece’s bars as what the piece now is', () => {
+    // A build from before signatures made a waltz 16 bars of four long: 21 bars of three and a beat.
+    let score = withTime({ beats: 3, unit: 4 })
+    score = applied(score, [{ type: 'score.setMeta', patch: { [LENGTH_META]: { bars: 16 } } }])
+    expect(barsOf(score)).toBe(21)
+    expect(lengthOps(score, 21)).toEqual([
+      { type: 'score.setMeta', patch: { length: { bars: 15.75 } } },
+      { type: 'transport.loop', lengthSec: 31.5 },
+    ])
+  })
+
+  it('comes to the same seconds for a build from before signatures, where the piece is whole bars of four long', () => {
+    // Eight bars of twelve eight are 48 beats: twelve bars of four.
+    const twelveEight = pieceIn({ beats: 12, unit: 8 }, 8)
+    expect(olderLoopSec(twelveEight)).toBe(24)
+    expect(loopSec(twelveEight)).toBe(24)
+    expect(twelveEight.transport.loop.lengthSec).toBe(24)
+
+    // Sixteen bars of three four are 48 beats too.
+    const threeFour = pieceIn({ beats: 3, unit: 4 }, 16)
+    expect(olderLoopSec(threeFour)).toBe(24)
+    expect(loopSec(threeFour)).toBe(24)
+    expect(threeFour.transport.loop.lengthSec).toBe(24)
+
+    // Eight bars of six eight are 24 beats: six bars of four.
+    const sixEight = pieceIn({ beats: 6, unit: 8 }, 8)
+    expect(olderLoopSec(sixEight)).toBe(12)
+    expect(loopSec(sixEight)).toBe(12)
+    expect(sixEight.transport.loop.lengthSec).toBe(12)
+
+    // At another tempo, and read by time: 24 bars of three four at 90 are 72 beats, 48 s.
+    const slower = pieceIn({ beats: 3, unit: 4 }, 24, 90, 'time')
+    expect(slower.meta?.[LENGTH_META]).toEqual({ bars: 18 })
+    expect(olderLoopSec(slower)).toBe(48)
+    expect(loopSec(slower)).toBe(48)
+    expect(slower.transport.loop.lengthSec).toBe(48)
+  })
+
+  it('comes to the nearest whole bars of four for that build where the piece is not', () => {
+    // Five bars of three four are 15 beats, 7.5 s; the older build reads 3.75 as four bars, 8 s.
+    const five = pieceIn({ beats: 3, unit: 4 }, 5)
+    expect(loopSec(five)).toBe(7.5)
+    expect(five.transport.loop.lengthSec).toBe(7.5)
+    expect(olderLoopSec(five)).toBe(8)
+  })
+
+  it('keeps its bars when the tempo changes: the loop is that many bars of the signature at the new tempo', () => {
+    const waltz = pieceIn({ beats: 3, unit: 4 }, 16)
+    expect(tempoOps(waltz, 60)).toEqual([
+      { type: 'tempo.set', segments: [{ atSec: 0, bpm: 60 }] },
+      { type: 'transport.loop', lengthSec: 48 },
+    ])
+    const slower = applied(waltz, tempoOps(waltz, 60))
+    expect(barsOf(slower)).toBe(16)
+    expect(slower.meta?.[LENGTH_META]).toEqual({ bars: 12 })
+    expect(olderLoopSec(slower)).toBe(48)
   })
 })

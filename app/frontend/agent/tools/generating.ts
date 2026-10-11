@@ -109,7 +109,7 @@ async function generate(host: AgentHost, args: GenerateArguments) {
     chordNumber: how?.pitched ? how.degree + 1 : null,
     followsKey: how?.pitched ?? false,
     url: madeSoundUrl(sampleId),
-    where: 'Browser, Samples, Made tab',
+    where: 'Browser, Samples, From: Made',
   }
 }
 
@@ -157,7 +157,7 @@ export const generatingTools: AgentTool[] = [
     name: 'generate_sound',
     title: 'Generate a sound',
     description:
-      'Makes a new sound from a seed, in the key of the piece, and puts it in the browser\'s Made tab: a drone, a pad, a texture (wind, rain, a grain cloud), a single hit (a bell, a bowl, a piano note) or a short phrase in free time. The seed decides which instrument plays, how it is set and, for a phrase, the line; the key (set_play_tools, root and scale) and the chord of the key decide the notes. The same seed, kind and chord in the same key always give the same sound, so a sound can be made again from what the result says. With soundId the new sound takes the place of a generated one, and its strokes play the new one: leave seed out for another of the same kind on the same chord, or give its seed and a chord to move it to that chord. A generated sound follows the key: when the key changes it is made again there (weather with no pitch stays as it is). The result says what was rendered: detected kind, level, length, the chord by name. Paint it with add_strokes; nothing is on the timeline until you do. For a sound described part by part, use create_sound.',
+      'Makes a new sound from a seed, in the key of the piece, and puts it in the browser under Made: a drone, a pad, a texture (wind, rain, a grain cloud), a single hit (a bell, a bowl, a piano note) or a short phrase in free time. The seed decides which instrument plays, how it is set and, for a phrase, the line; the key (set_play_tools, root and scale) and the chord of the key decide the notes. The same seed, kind and chord in the same key always give the same sound, so a sound can be made again from what the result says. With soundId the new sound takes the place of a generated one, and its strokes play the new one: leave seed out for another of the same kind on the same chord, or give its seed and a chord to move it to that chord. A generated sound follows the key: when the key changes it is made again there (weather with no pitch stays as it is). The result says what was rendered: detected kind, level, length, the chord by name. Paint it with add_strokes; nothing is on the timeline until you do. For a sound described part by part, use create_sound.',
     area: 'making',
     input: object({
       kind: choice(

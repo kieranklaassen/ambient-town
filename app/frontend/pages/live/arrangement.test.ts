@@ -13,17 +13,26 @@ import {
 
 import { brushLaneId, createArrangementScore, soundOps, tempoOf, upgradeOps } from '@/audio/arrangement-score'
 import {
+  BEATS_PER_BAR,
   DEFAULT_BARS,
   DEFAULT_BPM,
+  DEFAULT_SIGNATURE,
   FIELD_BARS,
   FIELD_BEATS,
   LOOP_LENGTH_SEC,
   MAX_BPM,
   MIN_BPM,
+  SIGNATURE,
   SNAP_SEC,
   TEMPO_TURN_MS,
+  TIME_BASE,
+  defaultGrid,
   setFieldBars,
+  setFieldGrid,
   setFieldTempo,
+  setFieldTime,
+  type TimeBase,
+  type TimeSignature,
 } from '@/audio/tempo'
 import { DEFAULT_CHORDS, withChord } from '@/audio/chords'
 import { chordMoves } from '@kieranklaassen/live-mix/dsp'
@@ -1334,12 +1343,13 @@ describe('Arrangement', () => {
     arrangement.setDepth(0.5)
     expect(arrangement.snapshot.depth).toBe(0.5)
     // Beside the marks every piece carries: that it was given its master limiter, that it holds the Master fader,
-    // and which version of a device its numbers are written for.
+    // and which version of a device, and which pan, its numbers are written for.
     expect(arrangement.score.meta).toEqual({
       depth: { amount: 0.5 },
       masterLimiter: { given: true },
       mix: { held: true },
       deviceVersions: { compressor: 2, filter: 2 },
+      oneChannel: { pan: 2 },
       beats: { a: 6 },
     })
     const half = strokePlace({ row: 12, rows: 2 }, 0.5)
@@ -1490,11 +1500,12 @@ describe('Arrangement', () => {
     expect(arrangement.snapshot.key).toEqual(DEFAULT_SCALE_LOCK)
     expect(arrangement.snapshot.chords).toEqual(DEFAULT_CHORDS)
     // Neither is written until it is set: a new piece's meta says only that it has its master limiter, that it
-    // holds the Master fader, and which version of a device its numbers are written for.
+    // holds the Master fader, and which version of a device, and which pan, its numbers are written for.
     expect(arrangement.score.meta).toEqual({
       masterLimiter: { given: true },
       mix: { held: true },
       deviceVersions: { compressor: 2, filter: 2 },
+      oneChannel: { pan: 2 },
     })
 
     arrangement.setKey({ root: 2, scale: 'dorian' })
@@ -4868,5 +4879,515 @@ describe('a stroke that takes chords in turn', () => {
     expect(saved).not.toContain('"turns"')
     expect(saved).toBe(serializeScore(arrangement.score))
     expect(arrangement.strokes.every((each) => !('chords' in each))).toBe(true)
+  })
+})
+
+describe('how the piece is read, and its time signature', () => {
+  afterEach(() => {
+    // The signature first: the bars are counted in bars of it.
+    setFieldTime('time', DEFAULT_SIGNATURE)
+    setFieldGrid(defaultGrid())
+    setFieldTempo(DEFAULT_BPM)
+    setFieldBars(DEFAULT_BARS)
+  })
+
+  const THREE_FOUR: TimeSignature = { beats: 3, unit: 4 }
+
+  /** A stroke per start time, each 4 s of one sound. */
+  function painted(...starts: number[]): Arrangement {
+    const arrangement = new Arrangement()
+    arrangement.commit(
+      starts.map((startSec, index) => stroke({ id: `s${index}`, startSec })),
+      'Paint',
+    )
+    return arrangement
+  }
+  const spans = (arrangement: Arrangement) =>
+    arrangement.strokes.map((kept) => [kept.startSec, kept.durationSec])
+  /** Everything of the piece that sounds, and how long it is. */
+  const sounding = (arrangement: Arrangement) => ({
+    bpm: arrangement.bpm,
+    bars: arrangement.bars,
+    loop: arrangement.score.transport.loop,
+    fieldSec: LOOP_LENGTH_SEC,
+    strokes: arrangement.strokes,
+    markers: arrangement.snapshot.markers,
+    tracks: arrangement.score.tracks,
+    lanes: arrangement.score.lanes,
+  })
+
+  it('is by time and in four four until it is told otherwise, and is saved with no word of either', () => {
+    const arrangement = new Arrangement()
+    expect(arrangement.time).toEqual({ by: 'time', signature: { beats: 4, unit: 4 } })
+    expect(arrangement.snapshot.time).toBe(arrangement.time)
+    expect(TIME_BASE).toBe('time')
+    expect(BEATS_PER_BAR).toBe(4)
+    // An ordinary edit or two later it still says nothing of how it is read.
+    arrangement.commit([stroke()], 'Paint')
+    arrangement.setBars(24)
+    arrangement.setTempo(96)
+    expect(arrangement.score.meta).not.toHaveProperty('time')
+    expect(parseScore(arrangement.serialize()).meta).not.toHaveProperty('time')
+    expect(arrangement.serialize()).not.toContain('"time"')
+  })
+
+  it('read by tempo and then by time again, is saved exactly as it was before', () => {
+    const arrangement = painted(3, 14)
+    arrangement.setMarkers([{ id: 'm1', sec: 4, name: 'In' }], 'Set marker')
+    const saved = arrangement.serialize()
+
+    arrangement.setTimeBase('bpm')
+    expect(arrangement.score.meta?.time).toEqual({ by: 'bpm' })
+    expect(arrangement.serialize()).not.toBe(saved)
+    expect(parseScore(arrangement.serialize()).meta?.time).toEqual({ by: 'bpm' })
+
+    arrangement.setTimeBase('time')
+    expect(arrangement.score.meta).not.toHaveProperty('time')
+    expect(arrangement.serialize()).toBe(saved)
+  })
+
+  it('is saved exactly as it was when the change is undone, of the reading and of the signature', () => {
+    const arrangement = painted(3, 14)
+    arrangement.setMarkers([{ id: 'm1', sec: 4, name: 'In' }], 'Set marker')
+    const saved = arrangement.serialize()
+
+    arrangement.setTimeBase('bpm')
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.serialize()).toBe(saved)
+
+    arrangement.setSignature(THREE_FOUR, 'bpm')
+    expect(arrangement.serialize()).not.toBe(saved)
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.serialize()).toBe(saved)
+    expect(arrangement.score.meta).not.toHaveProperty('time')
+    expect(arrangement.score.meta).not.toHaveProperty('length')
+  })
+
+  it('is read by tempo in one undo step that changes nothing that sounds', () => {
+    const arrangement = painted(3, 14)
+    arrangement.setMarkers([{ id: 'm1', sec: 4, name: 'In' }], 'Set marker')
+    arrangement.setBars(24)
+    arrangement.setTempo(60)
+    const before = sounding(arrangement)
+    expect(before).toMatchObject({ bpm: 60, bars: 24, fieldSec: 96 })
+    const steps = arrangement.undoSteps.length
+
+    expect(arrangement.setTimeBase('bpm')).toBe('bpm')
+    expect(arrangement.time).toEqual({ by: 'bpm', signature: { beats: 4, unit: 4 } })
+    expect(TIME_BASE).toBe('bpm')
+    expect(arrangement.undoSteps).toHaveLength(steps + 1)
+    expect(arrangement.undoLabel).toBe('Read the piece in bars')
+    // The tempo, the bars, the loop and every stroke, marker, clip and lane are what they were.
+    expect(sounding(arrangement)).toEqual(before)
+    expect(arrangement.score.meta?.length).toEqual({ bars: 24 })
+
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.time.by).toBe('time')
+    expect(TIME_BASE).toBe('time')
+    expect(sounding(arrangement)).toEqual(before)
+    expect(arrangement.redo()).toBe(true)
+    expect(arrangement.time.by).toBe('bpm')
+    expect(TIME_BASE).toBe('bpm')
+
+    // And back by time, a step of its own.
+    expect(arrangement.setTimeBase('time')).toBe('time')
+    expect(arrangement.undoSteps).toHaveLength(steps + 2)
+    expect(arrangement.undoLabel).toBe('Read the piece in seconds')
+    expect(sounding(arrangement)).toEqual(before)
+  })
+
+  it('adds no step when it is told to be read the way it already is, or a way there is none of', () => {
+    const arrangement = painted(3)
+    const listener = vi.fn()
+    arrangement.onChange(listener)
+    const steps = arrangement.undoSteps.length
+    expect(arrangement.setTimeBase('time')).toBe('time')
+    expect(arrangement.setTimeBase('bars' as TimeBase)).toBe('time')
+    expect(arrangement.undoSteps).toHaveLength(steps)
+    expect(listener).not.toHaveBeenCalled()
+    arrangement.setTimeBase('bpm')
+    expect(arrangement.setTimeBase('bpm')).toBe('bpm')
+    expect(arrangement.setTimeBase('bars' as TimeBase)).toBe('bpm')
+    expect(arrangement.undoSteps).toHaveLength(steps + 1)
+  })
+
+  it('keeps its sixteen bars in three four when nothing is painted: 24 seconds at 120, and one undo brings four four back', () => {
+    const arrangement = new Arrangement()
+    const steps = arrangement.undoSteps.length
+    expect(arrangement.setSignature(THREE_FOUR)).toEqual({ beats: 3, unit: 4 })
+    expect(arrangement.time).toEqual({ by: 'time', signature: { beats: 3, unit: 4 } })
+    expect(arrangement.bars).toBe(16)
+    expect(arrangement.snapshot.bars).toBe(16)
+    expect(arrangement.score.transport.loop).toMatchObject({ lengthSec: 24 })
+    // The field is read in the new bars at once.
+    expect(SIGNATURE).toEqual({ beats: 3, unit: 4 })
+    expect(BEATS_PER_BAR).toBe(3)
+    expect(FIELD_BARS).toBe(16)
+    expect(FIELD_BEATS).toBe(48)
+    expect(LOOP_LENGTH_SEC).toBe(24)
+    // Written so a build from before signatures comes to the same 24 s: twelve bars of four.
+    expect(arrangement.score.meta?.length).toEqual({ bars: 12 })
+    expect(arrangement.score.meta?.time).toEqual({ beats: 3, unit: 4 })
+    expect(arrangement.undoSteps).toHaveLength(steps + 1)
+    expect(arrangement.undoLabel).toBe('Change time signature')
+
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.time).toEqual({ by: 'time', signature: { beats: 4, unit: 4 } })
+    expect(arrangement.bars).toBe(16)
+    expect(arrangement.score.transport.loop).toMatchObject({ lengthSec: 32 })
+    expect(BEATS_PER_BAR).toBe(4)
+    expect(FIELD_BEATS).toBe(64)
+    expect(LOOP_LENGTH_SEC).toBe(32)
+    expect(arrangement.undoSteps).toHaveLength(steps)
+
+    expect(arrangement.redo()).toBe(true)
+    expect(arrangement.time.signature).toEqual({ beats: 3, unit: 4 })
+    expect(arrangement.bars).toBe(16)
+    expect(BEATS_PER_BAR).toBe(3)
+    expect(LOOP_LENGTH_SEC).toBe(24)
+  })
+
+  it('keeps its count of bars where that cuts nothing off', () => {
+    // The last stroke ends at 24 s, beat 48: just what sixteen bars of three hold.
+    const arrangement = painted(3, 20)
+    arrangement.setSignature(THREE_FOUR)
+    expect(arrangement.bars).toBe(16)
+    expect(LOOP_LENGTH_SEC).toBe(24)
+    expect(spans(arrangement)).toEqual([
+      [3, 4],
+      [20, 4],
+    ])
+    // Longer bars leave room to spare: sixteen of six beats are 48 s.
+    arrangement.setSignature({ beats: 12, unit: 8 })
+    expect(arrangement.bars).toBe(16)
+    expect(LOOP_LENGTH_SEC).toBe(48)
+    expect(arrangement.score.meta?.length).toEqual({ bars: 24 })
+    // And back in four four it is the sixteen bars it started as.
+    arrangement.setSignature({ beats: 4, unit: 4 })
+    expect(arrangement.bars).toBe(16)
+    expect(LOOP_LENGTH_SEC).toBe(32)
+    expect(arrangement.score.meta?.length).toEqual({ bars: 16 })
+    expect(arrangement.score.meta).not.toHaveProperty('time')
+    expect(spans(arrangement)).toEqual([
+      [3, 4],
+      [20, 4],
+    ])
+  })
+
+  it('takes as many bars as hold what is painted, where its own count of them would end sooner', () => {
+    // The last stroke ends at 30 s, beat 60: twenty bars of three, where sixteen hold only 48 beats.
+    const arrangement = painted(3, 26)
+    const steps = arrangement.undoSteps.length
+    arrangement.setSignature(THREE_FOUR)
+    expect(arrangement.bars).toBe(20)
+    expect(FIELD_BARS).toBe(20)
+    expect(LOOP_LENGTH_SEC).toBe(30)
+    expect(arrangement.score.transport.loop).toMatchObject({ lengthSec: 30 })
+    expect(arrangement.score.meta?.length).toEqual({ bars: 15 })
+    // Every stroke stays where it is and as long as it is.
+    expect(spans(arrangement)).toEqual([
+      [3, 4],
+      [26, 4],
+    ])
+    // The signature and the length are the one step.
+    expect(arrangement.undoSteps).toHaveLength(steps + 1)
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.bars).toBe(16)
+    expect(LOOP_LENGTH_SEC).toBe(32)
+    expect(spans(arrangement)).toEqual([
+      [3, 4],
+      [26, 4],
+    ])
+  })
+
+  it('takes a bar more for a stroke that ends part of the way into one', () => {
+    // Ends at 25 s, beat 50: sixteen bars of three and two beats, so seventeen.
+    const arrangement = painted(21)
+    arrangement.setSignature(THREE_FOUR)
+    expect(arrangement.bars).toBe(17)
+    expect(LOOP_LENGTH_SEC).toBe(25.5)
+    expect(spans(arrangement)).toEqual([[21, 4]])
+  })
+
+  it('counts a marker as it counts a stroke', () => {
+    const arrangement = new Arrangement()
+    // At 28 s, beat 56: in the nineteenth bar of three.
+    arrangement.setMarkers([{ id: 'm1', sec: 28, name: 'Late' }], 'Set marker')
+    arrangement.setSignature(THREE_FOUR)
+    expect(arrangement.bars).toBe(19)
+    expect(LOOP_LENGTH_SEC).toBe(28.5)
+    expect(arrangement.snapshot.markers).toEqual([{ id: 'm1', sec: 28, name: 'Late' }])
+  })
+
+  it('takes the signature and the reading in one undo step when it is handed both', () => {
+    const arrangement = painted(3)
+    const steps = arrangement.undoSteps.length
+    expect(arrangement.setSignature(THREE_FOUR, 'bpm')).toEqual({ beats: 3, unit: 4 })
+    expect(arrangement.time).toEqual({ by: 'bpm', signature: { beats: 3, unit: 4 } })
+    expect(arrangement.score.meta?.time).toEqual({ by: 'bpm', beats: 3, unit: 4 })
+    expect(TIME_BASE).toBe('bpm')
+    expect(BEATS_PER_BAR).toBe(3)
+    expect(arrangement.undoSteps).toHaveLength(steps + 1)
+
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.time).toEqual({ by: 'time', signature: { beats: 4, unit: 4 } })
+    expect(TIME_BASE).toBe('time')
+    expect(BEATS_PER_BAR).toBe(4)
+    expect(LOOP_LENGTH_SEC).toBe(32)
+  })
+
+  it('keeps how it is read when it is handed a signature alone', () => {
+    const arrangement = new Arrangement()
+    arrangement.setTimeBase('bpm')
+    arrangement.setSignature({ beats: 6, unit: 8 })
+    expect(arrangement.time).toEqual({ by: 'bpm', signature: { beats: 6, unit: 8 } })
+    arrangement.setSignature({ beats: 5, unit: 4 }, 'time')
+    expect(arrangement.time).toEqual({ by: 'time', signature: { beats: 5, unit: 4 } })
+    expect(arrangement.score.meta?.time).toEqual({ beats: 5, unit: 4 })
+  })
+
+  it('only changes how it is read when it is handed the signature it has', () => {
+    const arrangement = painted(3)
+    arrangement.setSignature(THREE_FOUR)
+    const before = sounding(arrangement)
+    const steps = arrangement.undoSteps.length
+    expect(arrangement.setSignature({ beats: 3, unit: 4 }, 'bpm')).toEqual({ beats: 3, unit: 4 })
+    expect(arrangement.time).toEqual({ by: 'bpm', signature: { beats: 3, unit: 4 } })
+    expect(arrangement.undoSteps).toHaveLength(steps + 1)
+    expect(arrangement.undoLabel).toBe('Read the piece in bars')
+    expect(sounding(arrangement)).toEqual(before)
+    // The signature and the reading it has: no step at all.
+    arrangement.setSignature({ beats: 3, unit: 4 }, 'bpm')
+    arrangement.setSignature({ beats: 3, unit: 4 })
+    expect(arrangement.undoSteps).toHaveLength(steps + 1)
+  })
+
+  it('changes nothing for a signature the field cannot be in, not even how it is read', () => {
+    const arrangement = painted(3)
+    const saved = arrangement.serialize()
+    const steps = arrangement.undoSteps.length
+    for (const signature of [
+      { beats: 0, unit: 4 },
+      { beats: 3, unit: 3 },
+      { beats: 3.5, unit: 4 },
+      { beats: 33, unit: 16 },
+      { beats: 17, unit: 4 },
+    ]) {
+      expect(arrangement.setSignature(signature, 'bpm')).toEqual({ beats: 4, unit: 4 })
+    }
+    expect(arrangement.time).toEqual({ by: 'time', signature: { beats: 4, unit: 4 } })
+    expect(arrangement.undoSteps).toHaveLength(steps)
+    expect(arrangement.serialize()).toBe(saved)
+    expect(BEATS_PER_BAR).toBe(4)
+    expect(TIME_BASE).toBe('time')
+  })
+
+  it('is made longer and shorter in bars of its signature, up to the most of them it can hold', () => {
+    const arrangement = painted(3, 14)
+    arrangement.setSignature(THREE_FOUR)
+    // Eight bars of three are 12 s: the stroke at 14 starts past the end.
+    expect(arrangement.setBars(8)).toBe(8)
+    expect(LOOP_LENGTH_SEC).toBe(12)
+    expect(arrangement.score.meta?.length).toEqual({ bars: 6 })
+    expect(spans(arrangement)).toEqual([[3, 4]])
+    // 341 bars of three are 1023 beats: 511.5 s at 120.
+    expect(arrangement.setBars(1000)).toBe(341)
+    expect(arrangement.bars).toBe(341)
+    expect(FIELD_BARS).toBe(341)
+    expect(LOOP_LENGTH_SEC).toBe(511.5)
+    expect(arrangement.score.meta?.length).toEqual({ bars: 255.75 })
+    expect(arrangement.setBars(0)).toBe(1)
+    expect(LOOP_LENGTH_SEC).toBe(1.5)
+  })
+
+  it('does not duplicate a piece in three four past the 341 bars it can hold', () => {
+    const arrangement = painted(3)
+    arrangement.setSignature(THREE_FOUR)
+    arrangement.setBars(171)
+    const steps = arrangement.undoSteps.length
+    // Twice 171 is one bar too many.
+    expect(arrangement.duplicateBars()).toBe(false)
+    expect(arrangement.bars).toBe(171)
+    expect(arrangement.undoSteps).toHaveLength(steps)
+
+    arrangement.setBars(170)
+    expect(arrangement.duplicateBars()).toBe(true)
+    expect(arrangement.bars).toBe(340)
+    expect(LOOP_LENGTH_SEC).toBe(510)
+    // The copy stands one length of the piece later: 170 bars of three are 255 s.
+    expect(spans(arrangement)).toEqual([
+      [3, 4],
+      [258, 4],
+    ])
+    expect(arrangement.duplicateBars()).toBe(false)
+  })
+
+  it('duplicates a piece in four four that one in three four could not: its bars are counted, not the field’s before', () => {
+    const arrangement = painted(3)
+    arrangement.setBars(128)
+    expect(arrangement.duplicateBars()).toBe(true)
+    expect(arrangement.bars).toBe(256)
+    expect(arrangement.duplicateBars()).toBe(false)
+  })
+
+  it('is cut only where it is already as long as a piece can be', () => {
+    const arrangement = painted(3)
+    arrangement.setBars(256)
+    // The last four of its 512 seconds.
+    arrangement.commit([...arrangement.strokes, stroke({ id: 'late', startSec: 508 })], 'Paint')
+    const steps = arrangement.undoSteps.length
+    // 256 bars of six beats would be 1536 beats; a piece holds 1024, so 170 bars: 510 s.
+    arrangement.setSignature({ beats: 12, unit: 8 })
+    expect(arrangement.bars).toBe(170)
+    expect(LOOP_LENGTH_SEC).toBe(510)
+    expect(spans(arrangement)).toEqual([
+      [3, 4],
+      [508, 2],
+    ])
+    expect(arrangement.undoSteps).toHaveLength(steps + 1)
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.bars).toBe(256)
+    expect(spans(arrangement)).toEqual([
+      [3, 4],
+      [508, 4],
+    ])
+  })
+
+  it('keeps its bars of three when the tempo changes, with every stroke on its beat', () => {
+    const arrangement = painted(3)
+    arrangement.setSignature(THREE_FOUR)
+    arrangement.setTempo(60)
+    expect(arrangement.bars).toBe(16)
+    expect(arrangement.time.signature).toEqual({ beats: 3, unit: 4 })
+    expect(LOOP_LENGTH_SEC).toBe(48)
+    expect(arrangement.score.transport.loop).toMatchObject({ lengthSec: 48 })
+    expect(arrangement.score.meta?.length).toEqual({ bars: 12 })
+    // Beat 6 is at 6 s now.
+    expect(spans(arrangement)).toEqual([[6, 4]])
+  })
+
+  it('hands the same snapshot entry back until how it is read or its signature changes', () => {
+    const arrangement = new Arrangement()
+    arrangement.setSignature(THREE_FOUR, 'bpm')
+    const time = arrangement.snapshot.time
+    expect(arrangement.time).toBe(time)
+    arrangement.commit([stroke()], 'Paint')
+    arrangement.setBars(8)
+    arrangement.setTempo(96)
+    arrangement.setMarkers([{ id: 'm1', sec: 2, name: '' }], 'Set marker')
+    expect(arrangement.snapshot.time).toBe(time)
+    arrangement.setTimeBase('time')
+    expect(arrangement.snapshot.time).not.toBe(time)
+    expect(arrangement.snapshot.time).toEqual({ by: 'time', signature: { beats: 3, unit: 4 } })
+    // Back as it was, the entry is the one that came with the change.
+    arrangement.undo()
+    expect(arrangement.snapshot.time).toEqual(time)
+  })
+
+  it('gives a new snapshot when only how the piece is read changed', () => {
+    const arrangement = new Arrangement()
+    const before = arrangement.snapshot
+    arrangement.setTimeBase('bpm')
+    const after = arrangement.snapshot
+    expect(after).not.toBe(before)
+    expect(after.time).toEqual({ by: 'bpm', signature: { beats: 4, unit: 4 } })
+    expect(after.strokes).toBe(before.strokes)
+    expect(after.bars).toBe(before.bars)
+    expect(after.bpm).toBe(before.bpm)
+  })
+
+  it('is saved with the piece and read back by whoever opens it', () => {
+    const other = painted(3)
+    other.setSignature(THREE_FOUR, 'bpm')
+    other.setBars(20)
+    const saved = parseScore(other.serialize())
+    setFieldTime('time', DEFAULT_SIGNATURE)
+    setFieldBars(DEFAULT_BARS)
+
+    const reopened = new Arrangement(saved)
+    expect(reopened.time).toEqual({ by: 'bpm', signature: { beats: 3, unit: 4 } })
+    expect(reopened.bars).toBe(20)
+    expect(TIME_BASE).toBe('bpm')
+    expect(BEATS_PER_BAR).toBe(3)
+    expect(FIELD_BARS).toBe(20)
+    expect(LOOP_LENGTH_SEC).toBe(30)
+    expect(spans(reopened)).toEqual([[3, 4]])
+    // Opening it wrote nothing: it is saved as it was.
+    expect(reopened.serialize()).toBe(other.serialize())
+
+    // Another piece put in its place is read by time, in four four.
+    reopened.replace()
+    expect(reopened.time).toEqual({ by: 'time', signature: { beats: 4, unit: 4 } })
+    expect(reopened.bars).toBe(16)
+    expect(TIME_BASE).toBe('time')
+    expect(BEATS_PER_BAR).toBe(4)
+    expect(LOOP_LENGTH_SEC).toBe(32)
+    expect(reopened.score.transport.loop).toMatchObject({ lengthSec: 32 })
+  })
+
+  it('tells whoever listens after the field already has the new bars', () => {
+    const arrangement = painted(3)
+    const seen: [number, number][] = []
+    arrangement.onChange(() => seen.push([BEATS_PER_BAR, LOOP_LENGTH_SEC]))
+    arrangement.setSignature(THREE_FOUR)
+    arrangement.undo()
+    expect(seen.length).toBeGreaterThan(0)
+    expect(seen[0]).toEqual([3, 24])
+    expect(seen[seen.length - 1]).toEqual([4, 32])
+  })
+
+  it('takes a bar more for a marker that would stand on the new end, where a marker never stands', () => {
+    const arrangement = new Arrangement()
+    arrangement.setMarkers([{ id: 'm1', sec: 24, name: 'Out' }], 'Set marker')
+    arrangement.setSignature(THREE_FOUR)
+    // Sixteen bars of three end at 24 s, on the marker: seventeen have it inside them.
+    expect(arrangement.bars).toBe(17)
+    expect(LOOP_LENGTH_SEC).toBe(25.5)
+    expect(arrangement.snapshot.markers).toEqual([{ id: 'm1', sec: 24, name: 'Out' }])
+    // Saved and opened again it is on the same beat.
+    const saved = parseScore(arrangement.serialize())
+    expect(new Arrangement(saved).snapshot.markers).toEqual([{ id: 'm1', sec: 24, name: 'Out' }])
+
+    arrangement.undo()
+    expect(arrangement.bars).toBe(16)
+    expect(arrangement.time.signature).toEqual({ beats: 4, unit: 4 })
+    expect(arrangement.snapshot.markers).toEqual([{ id: 'm1', sec: 24, name: 'Out' }])
+  })
+
+  it('keeps its bars for a marker that is inside them, and takes as many as hold one further on', () => {
+    const inside = new Arrangement()
+    inside.setMarkers([{ id: 'm1', sec: 23.5, name: '' }], 'Set marker')
+    inside.setSignature(THREE_FOUR)
+    expect(inside.bars).toBe(16)
+
+    setFieldTime('time', DEFAULT_SIGNATURE)
+    setFieldBars(DEFAULT_BARS)
+    const further = new Arrangement()
+    further.setMarkers([{ id: 'm1', sec: 30, name: '' }], 'Set marker')
+    further.setSignature(THREE_FOUR)
+    // Beat 60 is the first of bar 21.
+    expect(further.bars).toBe(21)
+    expect(LOOP_LENGTH_SEC).toBe(31.5)
+  })
+
+  it('takes no bars for the part of a stroke that hangs over the end as the piece stands', () => {
+    // A stroke of two seconds from 30 s; at twice the tempo it starts at 15 s of 16 and keeps its length.
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke({ id: 's0', startSec: 30, durationSec: 2 })], 'Paint')
+    arrangement.setTempo(240)
+    expect(spans(arrangement)).toEqual([[15, 2]])
+    expect(LOOP_LENGTH_SEC).toBe(16)
+    // Eight eighths are a bar as long as four quarters: nothing about the length changes.
+    arrangement.setSignature({ beats: 8, unit: 8 })
+    expect(arrangement.bars).toBe(16)
+    expect(LOOP_LENGTH_SEC).toBe(16)
+    // Two four: twice the bars hold what is painted up to the end, and none are added for what hangs over it.
+    arrangement.setSignature({ beats: 2, unit: 4 })
+    expect(arrangement.bars).toBe(32)
+    expect(LOOP_LENGTH_SEC).toBe(16)
+    // The stroke is whole through all of it, the part past the end too: back at the tempo it was laid at it is as it was.
+    expect(spans(arrangement)).toEqual([[15, 2]])
+    arrangement.setTempo(120)
+    expect(spans(arrangement)).toEqual([[30, 2]])
   })
 })

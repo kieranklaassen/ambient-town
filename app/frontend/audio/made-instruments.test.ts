@@ -21,11 +21,15 @@ import {
   keyName,
   layInstrumentSheet,
   madeInstrumentRefFrom,
+  playedInstrument,
   soundAudio,
   soundEdit,
+  soundEdits,
   soundFrames,
+  soundsThatDiffer,
   withEditedSounds,
   withSoundEdit,
+  withSoundEdits,
   type MadeInstrument,
 } from './made-instruments'
 import { takeSampleId } from './takes'
@@ -296,5 +300,70 @@ describe('a sound edited after its instrument was made', () => {
 
   it('is left out, as before, when it runs past the end of its take', () => {
     expect(soundAudio(instrument().sounds[1]!, { sampleRate: 48000, channels: [ramp(120)] })).toBeNull()
+  })
+})
+
+describe('a piece\'s own edits of its instrument\'s sounds', () => {
+  const two = instrument({
+    sounds: [
+      { name: 'C3', start: 0, frames: 1000, channels: 1 },
+      { name: 'C4', start: 1000, frames: 2000, channels: 1 },
+    ],
+  })
+
+  it('are read from what the piece says of its instrument, leniently, and left out where it keeps none', () => {
+    expect(madeInstrumentRefFrom({ id: 'felt', name: 'Felt' })).toEqual({ id: 'felt', name: 'Felt' })
+    expect(madeInstrumentRefFrom({ id: 'felt', name: 'Felt', edits: [] })).toEqual({ id: 'felt', name: 'Felt', edits: [] })
+    expect(madeInstrumentRefFrom({ id: 'felt', name: 'Felt', edits: [{ sound: 'C3', start: 100, fadeOut: 50, gainDb: -3, more: 'x' }] })).toEqual({
+      id: 'felt',
+      name: 'Felt',
+      edits: [{ sound: 'C3', start: 100, fadeOut: 50, gainDb: -3 }],
+    })
+    // What is no edit is passed over; edits that are no list at all are as none kept.
+    expect(madeInstrumentRefFrom({ id: 'felt', name: 'Felt', edits: [null, 4, { start: 3 }, { sound: '' }, { sound: 'C4', end: 'soon', fadeIn: Number.NaN }] })).toEqual({
+      id: 'felt',
+      name: 'Felt',
+      edits: [{ sound: 'C4' }],
+    })
+    expect(madeInstrumentRefFrom({ id: 'felt', name: 'Felt', edits: { C3: { start: 1 } } })).toEqual({ id: 'felt', name: 'Felt' })
+  })
+
+  it('are the edits of the sounds that play otherwise than made, each as it plays', () => {
+    expect(soundEdits(two)).toEqual([])
+    const edited = withEditedSounds(two, 'C4', { start: 500, fadeOut: 5000, gainDb: 40 })
+    expect(soundEdits(edited)).toEqual([{ sound: 'C4', start: 500, fadeOut: 1500, gainDb: SOUND_GAIN_MAX_DB }])
+  })
+
+  it('take the place of the library\'s: a sound they do not name plays as it was made', () => {
+    const library = withEditedSounds(two, null, { fadeIn: 10 })
+    const played = playedInstrument(library, { edits: [{ sound: 'C4', end: 1500 }] })
+    expect(played.sounds.map((sound) => sound.edit)).toEqual([undefined, { end: 1500 }])
+    expect(played).toMatchObject({ id: library.id, take: library.take, zones: library.zones })
+    // The library's instrument is not written to.
+    expect(library.sounds.map((sound) => sound.edit)).toEqual([{ fadeIn: 10 }, { fadeIn: 10 }])
+    // None kept: the instrument as the library has it, the very same.
+    expect(playedInstrument(library, {})).toBe(library)
+    // Kept and the same as the library's: the same object, so nothing is handed to the device again.
+    expect(playedInstrument(library, { edits: soundEdits(library) })).toBe(library)
+    // A sound named twice plays as the later says, one that is not there is passed over, and figures are held in range.
+    expect(withSoundEdits(two, [{ sound: 'C3', start: 100 }, { sound: 'C3', start: 200 }, { sound: 'D9', start: 5 }, { sound: 'C4', start: 99999 }]).sounds.map((sound) => sound.edit)).toEqual([
+      { start: 200 },
+      { start: 2000 - SOUND_FRAMES_MIN },
+    ])
+    // A sound may be named as anything, what every object answers to among it.
+    const odd = instrument({ sounds: [{ name: '__proto__', start: 0, frames: 1000, channels: 1 }, { name: 'constructor', start: 1000, frames: 1000, channels: 1 }] })
+    const kept = soundEdits(withEditedSounds(odd, null, { fadeIn: 7 }))
+    expect(kept).toEqual([{ sound: '__proto__', fadeIn: 7 }, { sound: 'constructor', fadeIn: 7 }])
+    expect(withSoundEdits(odd, kept).sounds.map((sound) => sound.edit)).toEqual([{ fadeIn: 7 }, { fadeIn: 7 }])
+    expect(madeInstrumentRefFrom(JSON.parse(JSON.stringify({ id: 'odd', name: 'Odd', edits: kept })))?.edits).toEqual(kept)
+  })
+
+  it('are counted against the library\'s by how the sounds play', () => {
+    const library = withEditedSounds(two, 'C3', { fadeIn: 10 })
+    expect(soundsThatDiffer(library, library)).toBe(0)
+    expect(soundsThatDiffer(playedInstrument(library, { edits: [] }), library)).toBe(1)
+    expect(soundsThatDiffer(playedInstrument(library, { edits: [{ sound: 'C3', fadeIn: 10 }, { sound: 'C4', gainDb: -2 }] }), library)).toBe(1)
+    // Written otherwise, played the same: an end at the sound's own length is no trim.
+    expect(soundsThatDiffer(playedInstrument(library, { edits: [{ sound: 'C3', fadeIn: 10, end: 1000 }] }), library)).toBe(0)
   })
 })

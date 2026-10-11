@@ -4,7 +4,7 @@
 // these tools can hear it, so a patch is measured when it is saved, and can
 // be measured before (patch-meter.ts).
 
-import { capturePatchDevice, type Patch, type PatchDevice, type PlanarAudio } from '@kieranklaassen/live-mix'
+import { AGENT_AUTHOR, capturePatchDevice, type Patch, type PatchDevice, type PlanarAudio } from '@kieranklaassen/live-mix'
 import {
   CHAIN_PREVIEW_INPUT_SECONDS,
   FACTORY_CHAIN_CATEGORIES,
@@ -447,6 +447,37 @@ export const patchTools: AgentTool[] = [
         fail(`The chain loaded without ${missing.join(', ')}: the engine could not make ${missing.length === 1 ? 'it' : 'them'} here. The channel now has ${effects.join(', ') || 'no effects'}.`)
       }
       return { loaded: patch.name, channel: args.channel, effects }
+    },
+  },
+  {
+    name: 'add_chain',
+    title: 'Add a chain',
+    description:
+      'Adds an effect chain\'s effects to a channel after the effects it has, in the chain\'s order, and takes nothing off: the Add chain cell at the end of a chain in the bottom bar, a row on the Chains side of its list, or one of its recent chains. load_chain puts a chain in the place of what is there instead. It is saved with the arrangement, and one undo step takes the whole chain back. On the master, while its limiter is the last thing there, the effects go in front of it and a chain that ends in an Ambient Limiter of its own, the kind the master keeps, is added without it. A limiter of another kind is one of the chain\'s effects and goes in with them.',
+    area: 'patches',
+    input: object({ patchId: PATCH_ID, ...CHANNEL_ARGUMENTS }, ['patchId', 'channel']),
+    needsAudio: true,
+    run: async (
+      args: { patchId: string; channel: 'instrument' | 'sound' | 'input' | 'master'; soundId?: number },
+      host,
+    ) => {
+      const engine = needEngine(host)
+      const { patch, type } = findPatch(host, args.patchId)
+      if (type !== 'chain') fail(`"${args.patchId}" is an instrument preset: load it with load_preset.`)
+      const resolved = await resolveChannel(host, args)
+      const sampleId = resolved.sound?.id ?? null
+      const before = describeEffects(engine, resolved.target).length
+      // What the engine refuses (an effect this build cannot make, a limiter alone on the master, a control the person holds) it says in a sentence.
+      const added = await engine
+        .addChain(args.channel, patch, sampleId, AGENT_AUTHOR)
+        .catch((error: unknown) => fail(error instanceof Error ? error.message : String(error)))
+      await host.settle()
+      if (!added) {
+        fail(`"${patch.name}" was undone or taken out while it was being made: none of it is in the chain, and there is nothing of it to undo.`)
+      }
+      const target = engine.effectHost(args.channel, sampleId) ?? resolved.target
+      const effects = describeEffects(engine, target).map((effect) => effect.deviceId)
+      return { added: patch.name, channel: args.channel, count: effects.length - before, effects }
     },
   },
   {

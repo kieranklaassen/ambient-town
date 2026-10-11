@@ -136,12 +136,15 @@ import {
   brushLaneId,
   brushTrackName,
   brushTracksOf,
+  chainAddOps,
   chainOps,
   createArrangementScore,
   freshDeviceId,
   instrumentOf,
   channelGroupName,
   isArrangementScore,
+  madeInstrumentEntry,
+  madeInstrumentOf,
   isRenderable,
   repairOps,
   restoreOps,
@@ -190,6 +193,7 @@ import {
 import { INSTRUMENT_KEY_GAIN, SINE_KEY_GAIN } from './key-gain'
 import { REVERB_PARAMS, reverbOf, type ReverbParam, type ReverbValues } from './live-controls'
 import type { InstrumentMessage, InstrumentReply } from './messages'
+import { Metronome } from './metronome'
 import { knownLook, knownSample, type SoundLook, type SoundReader } from './sound-look'
 import { LIMITER_LIFT_METER } from './strip-tools'
 import { StrokeEdits } from './stroke-edits'
@@ -691,6 +695,8 @@ export class LiveEngine {
   private readonly foundLevel: FoundLevel
   private readonly stopFollowingPlugins: () => void
   private readonly stopFollowingTransport: () => void
+  /** The click, made the first time it is switched on. */
+  private metronome: Metronome | null = null
   private readonly stopFollowingMaster: () => void
   // The vibe the graph was last told to be, and the room waiting for it to rest.
   private vibeValue: VibeSetting = NO_VIBE
@@ -1387,6 +1393,19 @@ export class LiveEngine {
     return true
   }
 
+  /**
+   * Writes again what the piece says of the made instrument it plays, as one
+   * undo step: its own edits of the instrument's sounds (`edits`; left out,
+   * it plays the instrument as the library has it), or another instrument
+   * of the library in the Zone Sampler that is there, with its knobs as they
+   * are. False where the piece plays no made instrument, or the arbiter did
+   * not let the edit in. The audio follows through `setZoneInstrument`.
+   */
+  nameMadeInstrument(instrument: MadeInstrumentRef, label: string, author?: Author): boolean {
+    if (!madeInstrumentOf(this.document.score)) return false
+    return this.write({ type: 'score.setMeta', patch: { [INSTRUMENT_META]: madeInstrumentEntry(instrument) } }, label, author)
+  }
+
   /** Call when a sample finishes decoding or the instrument changes: the instrument may be waiting for the sound. */
   private feedInstrument(): void {
     const zones = this.zoneInstrumentValue
@@ -1542,16 +1561,7 @@ export class LiveEngine {
     sampleId: number | null = null,
     author?: Author,
   ): Promise<boolean> {
-    const owner =
-      channel === 'master'
-        ? MASTER_OWNER
-        : channel === 'instrument'
-          ? SYNTH_TRACK
-          : channel === 'input'
-            ? INPUT_TRACK
-            : sampleId === null || !findTrack(this.document.score, brushTrackName(sampleId))
-              ? null
-              : soundStrip(this.document.score, sampleId).owner
+    const owner = this.effectOwner(channel, sampleId)
     if (owner === null) return false
     const index = addedEffectIndex(this.document.score, owner)
     const device = scoreDeviceFromPatch(freshDeviceId(this.document.score, effect.deviceId), effect)
@@ -1570,6 +1580,73 @@ export class LiveEngine {
       throw new Error(`${name} could not be loaded here, so it makes no sound. Undo takes it out of the piece.`)
     }
     return applied
+  }
+
+  /** What the document calls the strip a channel's effects are on; null for a sound that has no track yet. */
+  private effectOwner(channel: EffectChannel, sampleId: number | null): string | null {
+    if (channel === 'master') return MASTER_OWNER
+    if (channel === 'instrument') return SYNTH_TRACK
+    if (channel === 'input') return INPUT_TRACK
+    if (sampleId === null || !findTrack(this.document.score, brushTrackName(sampleId))) return null
+    return soundStrip(this.document.score, sampleId).owner
+  }
+
+  /**
+   * Add a chain's effects to a channel's chain, after the effects it has and
+   * in the chain's order: what `addEffect` does with one, for a whole chain.
+   * Nothing comes off, where `loadChain` puts the chain in the place of what
+   * is there. On the master they go in front of the limiter while that is
+   * the last thing there, and a chain that ends in a limiter of the master's
+   * kind is added without it, where one of another kind stays (`chainAddOps`). One edit of the document: saved with
+   * it, and one undo takes the whole chain back. Resolves false when the
+   * sound has no track yet, the edit had to wait, or it was undone while the
+   * effects were being made; throws when the chain names what this build
+   * cannot make, when there is nothing of it to add, or when an effect is
+   * written and could not be made.
+   */
+  async addChain(
+    channel: EffectChannel,
+    chain: Patch,
+    sampleId: number | null = null,
+    author?: Author,
+  ): Promise<boolean> {
+    const owner = this.effectOwner(channel, sampleId)
+    return owner === null ? false : this.addChainTo(owner, chain, author)
+  }
+
+  /** The same for a strip the document knows as `owner`: the chain the bottom bar shows knows its strip, not its sound. */
+  async addChainTo(owner: string, chain: Patch, author?: Author): Promise<boolean> {
+    // The renderer refuses a document that names a device it cannot make.
+    const [issue] = validatePatch(chain, this.engine.devices)
+    if (issue) throw new Error(`"${chain.name}" cannot be added: ${issue.path} ${issue.message}`)
+    const lacking = unknownInPatch(chain, this.engine.devices)
+    if (lacking) throw new Error(`"${chain.name}" cannot be added: ${lacking}`)
+    const ops = chainAddOps(this.document.score, owner, chain)
+    if (ops.length === 0) {
+      throw new Error(
+        // A chain has an effect at least (`validatePatch`); a preset given here may be an instrument alone.
+        chain.effects.length === 0
+          ? `"${chain.name}" has no effects to add.`
+          : `"${chain.name}" is a limiter alone, and the Master keeps its own as the last thing the mix passes: nothing was added.`,
+      )
+    }
+    const label = `Add ${chain.name}`
+    const applied = this.write({ type: 'batch', ops, label }, label, author)
+    await this.whenRendered()
+    if (!applied) return false
+    const added = ops.flatMap((op) => (op.type === 'device.add' ? [op.device] : []))
+    // Undone while they were being made: they are in no piece to be missing from. One batch, so all or none.
+    const kept = added.filter((device) => findDevice(this.document.score, device.id))
+    if (kept.length === 0) return false
+    // The engine only logs a device it could not make: one the graph does not have says so.
+    const missing = kept.filter((device) => !this.deviceInGraph(device.id))
+    if (missing.length > 0) {
+      const names = [...new Set(missing.map((device) => this.engine.devices.get(device.deviceId)?.name ?? device.deviceId))]
+      throw new Error(
+        `${names.join(', ')} of "${chain.name}" could not be loaded here, so ${names.length === 1 ? 'it makes' : 'they make'} no sound. Undo takes the chain out of the piece.`,
+      )
+    }
+    return true
   }
 
   /**
@@ -2325,6 +2402,30 @@ export class LiveEngine {
     return dry ? [this.synth.strip.fader, dry] : [this.synth.strip.fader]
   }
 
+  /**
+   * The click (`metronome.ts`): a tick on every count of the bar while the
+   * piece plays, straight to the output, so it is in nothing that is kept,
+   * exported or sent on. Off until it is switched on.
+   */
+  setClick(on: boolean): void {
+    if (!on) {
+      this.metronome?.stop()
+      return
+    }
+    // A beat is heard once the mix is through the master: the click waits that long too, as it now is.
+    this.metronome ??= new Metronome(this.context, this.engine.transport, undefined, undefined, () => this.masterLatencySec())
+    this.metronome.start()
+  }
+
+  get click(): boolean {
+    return this.metronome?.running ?? false
+  }
+
+  /** The count the click keeps changed (a tempo, a time signature): its ticks to come are put down again. */
+  clickAgain(): void {
+    this.metronome?.again()
+  }
+
   /** Where the playhead is at a time on the audio clock, and the loop it runs in (null where it does not come round). */
   placeAt(contextTime: number): { positionSec: number; loopSec: number | null } {
     const { transport } = this.engine
@@ -3031,6 +3132,7 @@ export class LiveEngine {
 
   /** Takes the graph down and leaves the context open: all a bounce's engine needs, on a context with no `close`. */
   dispose(): void {
+    this.metronome?.stop()
     this.forgetStrokeEdits()
     this.loopRecorderValue?.dispose()
     this.takeRecorder?.dispose()

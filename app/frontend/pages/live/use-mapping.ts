@@ -52,6 +52,8 @@ export interface MappingModel {
   table: (kind: MapKind) => MappingTable
   /** What a control is called in the list: as it was called when it was picked, else by what it is. */
   labelFor: (target: ControlTarget) => string
+  /** Keeps what a control is called, so it can be named while it is not on the page. */
+  remember: (target: MapTarget) => void
   enter: (kind: MapKind) => void
   leave: () => void
   /** The mode's key and its header cell: into the mode, or out of it again. */
@@ -270,6 +272,7 @@ export function useMapping({ keys, midi, storage, blocked }: UseMappingOptions):
       waiting: learning !== null,
       table: (kind) => (kind === 'key' ? keyTable : midiTable),
       labelFor: (target) => labels[controlTargetKey(target)] ?? fallbackTargetLabel(target),
+      remember,
       enter,
       leave,
       toggle,
@@ -288,6 +291,7 @@ export function useMapping({ keys, midi, storage, blocked }: UseMappingOptions):
       midiTable,
       learning,
       labels,
+      remember,
       enter,
       leave,
       toggle,

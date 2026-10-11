@@ -23,7 +23,22 @@ import {
   type InfoEntry,
 } from '@kieranklaassen/live-mix/react'
 
-import { BEATS_PER_BAR, BEAT_SEC, FIELD_BARS, MAX_BARS, MIN_BARS, SNAP_SEC } from '@/audio/tempo'
+import {
+  BEATS_PER_BAR,
+  BEAT_SEC,
+  DEFAULT_SIGNATURE,
+  FIELD_BARS,
+  FIELD_GRID,
+  MIN_BARS,
+  barBeatsOf,
+  barsLabel,
+  gridLabel,
+  maxBars,
+  signatureLabel,
+  type FieldGrid,
+  type TimeBase,
+  type TimeSignature,
+} from '@/audio/tempo'
 
 import DepthRuler from './depth-ruler'
 import {
@@ -107,7 +122,9 @@ import {
   ROOM_ROWS,
   dragSnapSec,
   createSampleRegion,
+  gridSec,
   rowPxFor,
+  snapDropSec,
   snapSec,
   type AutomationPoint,
   type SampleRegion,
@@ -115,9 +132,16 @@ import {
 import { strokeAudioId } from './stroke-chords'
 import {
   ZOOM_MIN,
+  barRulerLabel,
+  barRulerScale,
+  beatMarks,
+  beatMarksAround,
   centredScroll,
   followScroll,
+  gridLineBeats,
+  gridMarks,
   heldInPane,
+  onBarLine,
   pinchZoom,
   rulerLabelPx,
   rulerMarks,
@@ -127,11 +151,12 @@ import {
   wheelZoom,
   zoomAnchor,
   zoomMax,
+  type BarRulerScale,
   type RulerScale,
   type ZoomAnchor,
 } from './timeline-view'
 import { fingerHand, useClipDrag, type ClipDragTarget, type ClipHand } from './use-clip-drag'
-import { barSecAt, clockText, pieceSec, secondsShort, secondsWords } from './time-text'
+import { barSecAt, barWords, clockText, pieceSec, pieceWords, secondsShort, secondsWords } from './time-text'
 import { LENGTH_SHIFT_STEP, useLengthDrag } from './use-length-drag'
 import type { KeepChannel, KeepGhostStroke } from './use-keep'
 import type { RecordingStroke } from './use-live-recording'
@@ -546,6 +571,11 @@ interface TimelineProps {
   pencil?: boolean
   brush: Brush | null
   selectedId: string | null
+  /**
+   * The other strokes selected with `selectedId` (`stroke-selection.ts`): drawn selected, as it is. The handles,
+   * and whatever a press takes hold of, stay the one stroke's.
+   */
+  alsoSelected?: ReadonlySet<string>
   /** The strokes left to chance that sit the playing pass out, by id. */
   sittingOut?: ReadonlySet<string>
   /** The chord each stroke that takes chords in turn is on in the playing pass, by the stroke's id: said on the stroke. */
@@ -625,6 +655,11 @@ interface TimelineProps {
   onGestureStart: () => void
   onGestureEnd: () => void
   onSelect: (clipId: string | null) => void
+  /**
+   * Shift and a press on a stroke with the select tool, as Shift and a click in Live: the stroke joins the
+   * selection, or leaves it, and nothing is taken hold of. Left out, Shift changes nothing about a press.
+   */
+  onSelectToggle?: (clipId: string) => void
   /** The part of a stroke under the pointer changed; null when it is over none. */
   onHoverChange?: (hover: StrokeHover | null) => void
   /** Painting is playing: the brush sounds while it is held down. */
@@ -671,6 +706,14 @@ interface TimelineProps {
   sketchBlank?: SketchBlank | null
   /** How many bars the piece is: the ruler, the grid and the brace along the top of the ruler run to its end. */
   bars?: number
+  /**
+   * How the piece is read and the signature of its bars. Read by `bpm` the
+   * ruler counts bars and beats and the field has the lines of the grid; left
+   * out, or by `time`, the ruler counts seconds and the field is open.
+   */
+  time?: { by: TimeBase; signature: TimeSignature }
+  /** The grid of a piece read by tempo: where its lines are drawn. Left out, the field's own. */
+  grid?: FieldGrid
   /** The loop is on: the brace is lit. */
   loopEnabled?: boolean
   /**
@@ -703,6 +746,7 @@ interface TimelineProps {
 }
 
 const NO_RECORDING: readonly RecordingStroke[] = []
+const TIME_BY_SECONDS = { by: 'time', signature: DEFAULT_SIGNATURE } as const
 const NO_LANE_PLAYHEADS: readonly LanePlayhead[] = []
 /** For this long after a hand takes the view, following leaves it alone: by then it has been rendered as waiting. */
 const HAND_SCROLL_MS = 100
@@ -719,7 +763,7 @@ const NO_SKETCH = () => {}
 const NO_PLAYED: ReadableValue<readonly KeepGhostStroke[]> = createValueStore<readonly KeepGhostStroke[]>([])
 const noneOf = (pieces: readonly unknown[]) => pieces.length === 0
 /** The grid step of a sketch drag: Alt alone leaves the grid, since the other key for that is the one that sketches. */
-const sketchSnapSec = (event: { altKey: boolean }) => (event.altKey ? 0 : SNAP_SEC)
+const sketchSnapSec = (event: { altKey: boolean }) => (event.altKey ? 0 : gridSec())
 const NO_KEEP = () => {}
 
 export default function Timeline({
@@ -731,6 +775,7 @@ export default function Timeline({
   pencil = false,
   brush,
   selectedId,
+  alsoSelected,
   sittingOut,
   chordTags,
   onStrokeMenu,
@@ -761,6 +806,7 @@ export default function Timeline({
   onGestureStart,
   onGestureEnd,
   onSelect,
+  onSelectToggle,
   onHoverChange,
   onPaintStart,
   onPaintEnd,
@@ -781,6 +827,8 @@ export default function Timeline({
   sketchHeld = null,
   sketchBlank = null,
   bars = FIELD_BARS,
+  time = TIME_BY_SECONDS,
+  grid = FIELD_GRID,
   loopEnabled = true,
   onBarsChange,
   toolbar,
@@ -1813,6 +1861,11 @@ export default function Timeline({
   const pieceLengthSec = pieceSec(bars)
   const rulerPxPerSec = (loopPx > 0 ? loopPx : UNMEASURED_LOOP_PX) / pieceLengthSec
   const scale = rulerScale(rulerPxPerSec)
+  // Read by tempo the ruler counts bars and beats, and the field has the lines of the grid what is placed lands on.
+  const byTempo = time.by === 'bpm'
+  const pxPerBeat = (loopPx > 0 ? loopPx : UNMEASURED_LOOP_PX) / fieldBeats
+  const barScale = byTempo ? barRulerScale(pxPerBeat, time.signature) : null
+  const lengthWords = pieceWords(bars, byTempo)
   // The pane the loop is seen through; nothing before it is measured, and then every mark is on the page.
   const panePx = lengthView ? (viewRef.current?.clientWidth ?? 0) : size.width / zoom
   // The whole room in the pane, however tall the pane is: nothing painted is ever under its edge.
@@ -1867,7 +1920,8 @@ export default function Timeline({
     const pressed = strokeUnder(event.target)
     if (!pressed || !regionsRef.current.some((region) => region.id === pressed.id)) return
     event.preventDefault()
-    onSelect(pressed.id)
+    // A stroke that is one of several selected keeps them all: its menu is about the selection.
+    if (pressed.id !== selectedIdRef.current && !alsoSelected?.has(pressed.id)) onSelect(pressed.id)
     onStrokeMenu(pressed.id, { x: event.clientX, y: event.clientY })
   }
 
@@ -1905,7 +1959,8 @@ export default function Timeline({
     if (!payload || !at) return
     // The stroke shown during the drag is the size the drop makes it.
     const rows = dragged?.sampleId === payload.sampleId ? dragged.rows : (brush?.rows ?? DEFAULT_STROKE_ROWS)
-    onDropSample(payload, snapSec(at.sec), paintRow(at.y, rows, rowPx))
+    // On the nearest line, and never on one past the end of the piece.
+    onDropSample(payload, snapDropSec(at.sec), paintRow(at.y, rows, rowPx))
   }
 
   /** The brush comes down and lays its stroke. `sounding` while the pointer is still down: the brush is heard as long as it is held. */
@@ -2247,6 +2302,8 @@ export default function Timeline({
       }
     }
 
+    // With Shift a selection is being put together: a press that misses a stroke leaves it as it is.
+    if (tool === 'select' && event.shiftKey && onSelectToggle) return
     // Open field with the select tool: let go of the selection and move the playhead.
     onSelect(null)
     onSeek(at.sec)
@@ -2548,6 +2605,13 @@ export default function Timeline({
     // Paint, erase and automate work on the stroke through the field's handler, and so does a performance.
     if (event.button !== 0 || toolOf(event) !== 'select' || onPerformPress) return
     if (unheard(event)) return
+    // Shift adds the stroke to the selection or takes it out, and takes hold of nothing. (A finger has no Shift.)
+    if (event.shiftKey && onSelectToggle && pointerKind(event) !== 'touch') {
+      // The browser's own Shift and click stretches a selection of text.
+      event.preventDefault()
+      onSelectToggle(clip.id)
+      return
+    }
     // A finger: should the pen come down or a second finger join it, the stroke goes back as it was.
     if (pointerKind(event) === 'touch') {
       // While the view runs with the playhead this press is what makes it wait.
@@ -2653,6 +2717,8 @@ export default function Timeline({
     // A double-click does not say what made it: the press before it did.
     // (The brush's double-click is the field's own: it has paint to take back first.)
     if (pointerTool(tool, lastKindRef.current, { pencil: pencil && penWatch.seen }) !== 'select') return
+    // Two quick presses with Shift put the stroke in the selection and took it out again: nothing is opened.
+    if (event.shiftKey && onSelectToggle && lastKindRef.current !== 'touch') return
     const part = clipDrag.targetAt(event, clip, fades, handOn(lastKindRef.current, clip.id))
     if (part === 'fade-in') onClipChange(setFadeIn(clip, 0))
     else if (part === 'fade-out') onClipChange(setFadeOut(clip, 0))
@@ -2740,7 +2806,7 @@ export default function Timeline({
       aria-label="Paint field"
       {...infoProps(
         'Paint field',
-        `The loop as a field to paint on: ${secondsWords(pieceLengthSec)} from left to right, and every stroke on it a sound that plays as the playhead crosses it. A stroke's length is how long it plays, its height how loud, its row how near.`,
+        `The loop as a field to paint on: ${lengthWords} from left to right, and every stroke on it a sound that plays as the playhead crosses it. A stroke's length is how long it plays, its height how loud, its row how near.`,
       )}
     >
       {toolbar}
@@ -2792,9 +2858,11 @@ export default function Timeline({
                 data-testid="timeline-ruler"
                 aria-hidden="true"
                 {...infoProps(
-                  'Time ruler',
+                  byTempo ? 'Bar ruler' : 'Time ruler',
                   infoText(
-                    `The time along the loop, from 0:00 to its end at ${clockText(pieceLengthSec)}. A click puts the playhead there: the loop carries on from that point if it is playing, and if not, Space plays from there and Stop returns to it.`,
+                    byTempo
+                      ? `The bars along the loop, ${barsLabel(bars)} of ${signatureLabel(time.signature)}: a bar's number stands at its line, and zoomed in the beats are counted after it, as 3.2. A click puts the playhead there: the loop carries on from that point if it is playing, and if not, Space plays from there and Stop returns to it.`
+                      : `The time along the loop, from 0:00 to its end at ${clockText(pieceLengthSec)}. A click puts the playhead there: the loop carries on from that point if it is playing, and if not, Space plays from there and Stop returns to it.`,
                     'The brace along the top is the loop itself, lit while the loop is on: its end drags to make the piece longer or shorter.',
                     `${formatShortcutKeys('Mod', isMacPlatform())} and the wheel zoom in and out around the pointer. Zoomed in, the wheel alone moves along the loop.`,
                     'On a touch screen two fingers on the field pinch to zoom and, moved together, carry the loop along; zoomed in, one finger dragged across the open field does the same.',
@@ -2803,7 +2871,11 @@ export default function Timeline({
                   ),
                 )}
               >
-                <RulerMarks scroll={scroll} scale={scale} loopSec={pieceLengthSec} pxPerSec={rulerPxPerSec} panePx={panePx} />
+                {barScale ? (
+                  <BarRulerMarks scroll={scroll} scale={barScale} signature={time.signature} fieldBeats={fieldBeats} pxPerBeat={pxPerBeat} panePx={panePx} />
+                ) : (
+                  <RulerMarks scroll={scroll} scale={scale} loopSec={pieceLengthSec} pxPerSec={rulerPxPerSec} panePx={panePx} />
+                )}
                 {startMarked && (
                   <div
                     className="pointer-events-none absolute bottom-0 size-0 -translate-x-1/2 border-x-4 border-t-[6px] border-x-transparent border-t-al-muted"
@@ -2830,22 +2902,24 @@ export default function Timeline({
                   aria-label="Length of the piece"
                   aria-orientation="horizontal"
                   aria-valuemin={MIN_BARS}
-                  aria-valuemax={MAX_BARS}
+                  aria-valuemax={maxBars()}
                   aria-valuenow={bars}
-                  aria-valuetext={secondsWords(pieceLengthSec)}
+                  aria-valuetext={lengthWords}
                   // The post at the end of the brace: always drawn, so there is something to take hold of.
                   className={`absolute top-0 right-0 z-10 h-5 w-2.5 cursor-ew-resize touch-none border-r-4 ${
                     loopEnabled ? 'border-al-accent' : 'border-al-muted/60'
                   } ${lengthDragging ? 'bg-al-accent/40' : 'hover:bg-al-accent/30 focus-visible:bg-al-accent/30'}`}
-                  title={`The piece is ${secondsWords(pieceLengthSec)} long: drag to make it longer or shorter`}
+                  title={`The piece is ${lengthWords} long: drag to make it longer or shorter`}
                   data-testid="loop-brace-end"
                   {...lengthDrag.handleProps}
                   {...infoProps(
                     'Loop brace',
                     infoText(
-                      `The brace along the top of the ruler is the loop: the whole piece, ${secondsWords(pieceLengthSec)}. It is lit while the loop is on (${shortcutLabel('loop.toggle')}).`,
-                      `Drag its end to make the piece longer or shorter, in steps of ${secondsShort(barSecAt())}. Held at the edge of the pane, the drag runs on. Shorter cuts the piece off at the new end: what starts past it goes and a stroke over it is cut, and one undo brings it all back.`,
-                      `With the end focused the arrow keys step it by ${secondsShort(barSecAt())}, Shift by ${secondsShort(barSecAt() * LENGTH_SHIFT_STEP)}. Length above the ruler types it in seconds, and ×2 there duplicates the loop.`,
+                      `The brace along the top of the ruler is the loop: the whole piece, ${lengthWords}. It is lit while the loop is on (${shortcutLabel('loop.toggle')}).`,
+                      `Drag its end to make the piece longer or shorter, in steps of ${barWords(byTempo)}. Held at the edge of the pane, the drag runs on. Shorter cuts the piece off at the new end: what starts past it goes and a stroke over it is cut, and one undo brings it all back.`,
+                      byTempo
+                        ? `With the end focused the arrow keys step it by a bar, Shift by ${barsLabel(LENGTH_SHIFT_STEP)}. Bars above the ruler types the count, and Double there duplicates the loop.`
+                        : `With the end focused the arrow keys step it by ${secondsShort(barSecAt())}, Shift by ${secondsShort(barSecAt() * LENGTH_SHIFT_STEP)}. Length above the ruler types it in seconds, and Double there duplicates the loop.`,
                     ),
                   )}
                 />
@@ -2894,7 +2968,11 @@ export default function Timeline({
                   data-testid="timeline-surface"
                   {...infoProps(fieldEntry.title, fieldEntry.text)}
                 >
-                  <FieldTimeLines scroll={scroll} scale={scale} loopSec={pieceLengthSec} pxPerSec={rulerPxPerSec} panePx={panePx} />
+                  {byTempo ? (
+                    <FieldGridLines scroll={scroll} grid={grid} signature={time.signature} fieldBeats={fieldBeats} pxPerBeat={pxPerBeat} panePx={panePx} />
+                  ) : (
+                    <FieldTimeLines scroll={scroll} scale={scale} loopSec={pieceLengthSec} pxPerSec={rulerPxPerSec} panePx={panePx} />
+                  )}
                   {regions.length === 0 &&
                     recording.length === 0 &&
                     proposals.length === 0 &&
@@ -2940,7 +3018,7 @@ export default function Timeline({
                           brush={brushColours.get(region.sampleId) ?? 1}
                           pxPerSec={pxPerSec}
                           rowPx={rowPx}
-                          selected={region.id === selectedId}
+                          selected={region.id === selectedId || (alsoSelected?.has(region.id) ?? false)}
                           sitsOut={sittingOut?.has(region.id) ?? false}
                           chord={chordTags?.get(region.id)}
                           cursor={
@@ -3382,6 +3460,104 @@ function FieldTimeLines(props: TimeMarksProps) {
           data-sec={sec}
         />
       ))}
+    </div>
+  )
+}
+
+interface BeatMarksProps {
+  /** How far the pane is scrolled: the marks listen for the page of it, not for every pixel. */
+  scroll: ValueStore<number>
+  signature: TimeSignature
+  /** How long the piece is, in beats. */
+  fieldBeats: number
+  pxPerBeat: number
+  /** How wide the pane is; 0 before it is measured, and then every mark is made. */
+  panePx: number
+}
+
+/** The beats marked every `stepBeats` for the part of the loop in and beside the pane, as `useTimeMarks` has the times. */
+function useBeatMarks(stepBeats: number, { scroll, fieldBeats, pxPerBeat, panePx }: BeatMarksProps, barBeats?: number): number[] {
+  const page = useValueSelectorAtOnce(scroll, (scrollPx) => (panePx > 0 ? Math.floor(scrollPx / panePx) : 0))
+  if (!(panePx > 0) || !(pxPerBeat > 0)) {
+    return barBeats === undefined ? beatMarks(stepBeats, fieldBeats) : gridMarks(stepBeats, barBeats, fieldBeats)
+  }
+  return beatMarksAround(stepBeats, fieldBeats, page, panePx / pxPerBeat, barBeats)
+}
+
+/**
+ * The ruler of a piece read by tempo: a label at each bar the zoom has room
+ * for ("1", "5"), and zoomed in at each beat ("5.2") and each sixteenth
+ * ("5.2.3"), with shorter marks between them. They stand at bars and beats,
+ * whatever those come to in seconds.
+ */
+function BarRulerMarks(props: BeatMarksProps & { scale: BarRulerScale }) {
+  const { scale, signature, fieldBeats, pxPerBeat } = props
+  const marks = useBeatMarks(scale.stepBeats, props)
+  const stepPx = scale.stepBeats * pxPerBeat
+  return (
+    // Nothing of a mark reaches past the end of the piece, where it would give the pane a pixel to scroll.
+    <div className="pointer-events-none absolute inset-0 overflow-hidden" data-testid="bar-ruler-marks">
+      {marks.map((beat) => {
+        // The last mark's room runs to the end of the piece.
+        const room = Math.min(scale.stepBeats, fieldBeats - beat)
+        const label = barRulerLabel(scale, beat, signature)
+        return (
+          <span
+            key={beat}
+            className={`absolute inset-y-0 overflow-hidden border-l pl-1 font-mono text-[9px] leading-5 tabular-nums ${
+              onBarLine(beat, signature) ? 'border-al-muted text-al-muted' : 'border-al-rule text-al-dim'
+            }`}
+            style={{
+              left: `${(beat / fieldBeats) * 100}%`,
+              width: `${(room / fieldBeats) * 100}%`,
+              // The shorter marks, along the foot: drawn by each label for its own stretch, so they stay under it.
+              backgroundImage: 'linear-gradient(to right, var(--color-al-rule) 1px, transparent 1px)',
+              backgroundSize: `${(scale.minorBeats / scale.stepBeats) * stepPx}px ${RULER_TICK_PX}px`,
+              backgroundPosition: '-1px 100%',
+              backgroundRepeat: 'repeat-x',
+            }}
+            data-beat={beat}
+          >
+            {room * pxPerBeat >= label.length * 6 + 4 && label}
+          </span>
+        )
+      })}
+    </div>
+  )
+}
+
+/**
+ * The lines of the grid, down the field of a piece read by tempo: what is
+ * placed lands on them, and the bar lines among them are drawn stronger. A
+ * grid too fine for the zoom is drawn at the next step that has room
+ * (`gridLineBeats`); a piece read by time has none of these, and its field
+ * is open (`FieldTimeLines`).
+ */
+function FieldGridLines(props: BeatMarksProps & { grid: FieldGrid }) {
+  const { grid, signature, fieldBeats, pxPerBeat } = props
+  const stepBeats = gridLineBeats(grid, pxPerBeat, signature)
+  // The lines start over at each bar where the step does not fit it, as what is placed lands.
+  const marks = useBeatMarks(stepBeats, props, barBeatsOf(signature))
+  return (
+    <div
+      className="pointer-events-none absolute inset-0 overflow-hidden"
+      aria-hidden="true"
+      data-testid="field-grid-lines"
+      data-grid={gridLabel(grid)}
+      data-step-beats={stepBeats}
+    >
+      {marks.map((beat) => {
+        const bar = onBarLine(beat, signature)
+        return (
+          <i
+            key={beat}
+            className="absolute inset-y-0 w-px"
+            style={{ left: `${(beat / fieldBeats) * 100}%`, background: bar ? 'var(--lm-grid-line-strong)' : 'var(--lm-grid-line)' }}
+            data-beat={beat}
+            data-bar={bar ? '' : undefined}
+          />
+        )
+      })}
     </div>
   )
 }

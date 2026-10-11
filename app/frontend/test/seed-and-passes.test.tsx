@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// The controls of the seed and the counted passes: the Seed field and Reseed in
+// The controls of the seed and the counted passes: the Seed field and New seed in
 // the header, the pass count in the transport, Sounds in the paint toolbar,
 // and a stroke drawn faint on a pass it sits out. The passes of an export
 // are in the export panel (export.test.tsx).
@@ -8,7 +8,7 @@
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -57,7 +57,7 @@ describe('SeedControl', () => {
     expect(field('seed-field').value).toBe('7')
   })
 
-  it('asks for another seed on Reseed, and shows the one the piece then has', () => {
+  it('asks for another seed on New seed, and shows the one the piece then has', () => {
     const { onSeedChange, onNewSeed, show } = seedControl(7)
     fireEvent.change(field('seed-field'), { target: { value: '' } })
     fireEvent.click(screen.getByTestId('seed-new'))
@@ -87,7 +87,9 @@ describe('the pass count in the transport', () => {
 
   it('numbers the passes from 1 and steps back and on', () => {
     const onPassChange = transport(4)
-    expect(button('pass-readout').textContent).toBe('Pass5')
+    // The count's word is the name of its group.
+    expect(button('pass-readout').textContent).toBe('5')
+    expect(within(screen.getByRole('group', { name: 'Pass' })).getByTestId('pass-readout')).toBe(button('pass-readout'))
     expect(button('pass-readout').dataset.pass).toBe('5')
     fireEvent.click(button('pass-back'))
     expect(onPassChange).toHaveBeenLastCalledWith(3)
@@ -102,7 +104,7 @@ describe('the pass count in the transport', () => {
 
   it('has no pass before the first', () => {
     const onPassChange = transport(0)
-    expect(button('pass-readout').textContent).toBe('Pass1')
+    expect(button('pass-readout').textContent).toBe('1')
     expect(button('pass-back').disabled).toBe(true)
     fireEvent.click(button('pass-back'))
     expect(onPassChange).not.toHaveBeenCalled()
@@ -125,10 +127,13 @@ function stroke(overrides: Partial<SampleRegion> = {}): SampleRegion {
   }
 }
 
+// On a small screen, where the selected stroke has a row of its own. A wide one has it under Randomize, in the
+// stroke's menu and at the head of its sound's chain (randomize.test.tsx, stroke-menu.test.tsx).
 describe('Sounds in the paint toolbar', () => {
-  function toolbar(selected: SampleRegion | null) {
+  function toolbar(selected: SampleRegion | null, compact = true) {
     const onChanceSelected = vi.fn()
     const props: ComponentProps<typeof PaintToolbar> = {
+      compact,
       tool: 'select',
       onToolChange: vi.fn(),
       brushName: 'pad',
@@ -185,6 +190,11 @@ describe('Sounds in the paint toolbar', () => {
 
   it('is not there without a selected stroke', () => {
     toolbar(null)
+    expect(screen.queryByTestId('stroke-chance')).toBeNull()
+  })
+
+  it('is not in the one row of a wide screen: the stroke\'s menu and its sound\'s chain have it', () => {
+    toolbar(stroke({ chance: 1 / 3 }), false)
     expect(screen.queryByTestId('stroke-chance')).toBeNull()
   })
 })

@@ -66,9 +66,10 @@ describe('a piece saved with a tempo of 98 and twenty bars', () => {
     // A stroke painted at 4 s and one at 21.5 s, at 120 bpm: beats 8 and 43, whatever the tempo is now.
     expect(meta.beats).toEqual({ a: 8, b: 43 })
     // The whole of it, as it was written before the page read in seconds: the code that writes it was not touched.
-    // (`deviceVersions` came later, and says nothing of time: `audio/device-versions.ts`.)
+    // (`deviceVersions` and `oneChannel` came later, and say nothing of time: `audio/device-versions.ts`,
+    // `audio/one-channel.ts`.)
     expect(JSON.stringify(meta)).toBe(
-      '{"beats":{"a":8,"b":43},"deviceVersions":{"compressor":2,"filter":2},"length":{"bars":20},"masterLimiter":{"given":true},"mix":{"held":true}}',
+      '{"beats":{"a":8,"b":43},"deviceVersions":{"compressor":2,"filter":2},"length":{"bars":20},"masterLimiter":{"given":true},"mix":{"held":true},"oneChannel":{"pan":2}}',
     )
     expect(JSON.stringify((JSON.parse(text) as { score: { tempo: unknown } }).score.tempo)).toBe('[{"atSec":0,"bpm":98}]')
   })

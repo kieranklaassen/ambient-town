@@ -20,7 +20,9 @@
 // channel that stays is the choice marked. The other chain is taken off.
 //
 // A sound's own track under a bus is left at unity, in the middle, unmuted:
-// what is heard is what the one strip shows. Split off again, a sound takes
+// what is heard is what the one strip shows. (But for a sound of an older
+// piece that is turned down under its bus as its audio arrives,
+// `audio/one-channel.ts`.) Split off again, a sound takes
 // the channel's level, pan, mute and solo with it, so nothing jumps but the
 // effects it leaves behind; and a bus left with only its own sound is taken
 // away again, its level and its effects back on that sound's track.

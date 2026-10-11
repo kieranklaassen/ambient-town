@@ -628,6 +628,38 @@ describe('resolveShortcutAction', () => {
     }
   })
 
+  it('maps Mod+A to every stroke and Mod+J to merging the selected ones, as Live selects all and consolidates', () => {
+    const all = { key: 'a', code: 'KeyA', metaKey: true }
+    const merge = { key: 'j', code: 'KeyJ', ctrlKey: true }
+    expect(resolveShortcutAction(event(all))).toBe('stroke.selectAll')
+    expect(resolveShortcutAction(event({ ...all, strokeSelected: true }))).toBe('stroke.selectAll')
+    expect(resolveShortcutAction(event({ ...merge, strokeSelected: true }))).toBe('stroke.merge')
+    // Nothing selected, nothing to merge: the key is the browser's.
+    expect(resolveShortcutAction(event(merge))).toBeNull()
+    // Text selected on the page is what Select All goes on from.
+    expect(resolveShortcutAction(event({ ...all, textSelected: true }))).toBeNull()
+    // A text field keeps both, and a held key acts once.
+    for (const keys of [all, merge]) {
+      expect(resolveShortcutAction(event({ ...keys, strokeSelected: true, typing: true }))).toBeNull()
+      expect(resolveShortcutAction(event({ ...keys, strokeSelected: true, repeat: true }))).toBeNull()
+      expect(resolveShortcutAction(event({ ...keys, strokeSelected: true, overlayOpen: true }))).toBeNull()
+    }
+    // Bare A and J are notes of the computer keyboard, a stroke selected or not.
+    expect(resolveShortcutAction(event({ key: 'j', code: 'KeyJ', strokeSelected: true }))).not.toBe('stroke.merge')
+    expect(resolveShortcutAction(event({ key: 'a', code: 'KeyA' }))).not.toBe('stroke.selectAll')
+    // The browser would select the whole page, or open its downloads.
+    for (const action of ['stroke.selectAll', 'stroke.merge'] as const) expect(shouldPreventDefault(action)).toBe(true)
+    expect(shortcutKeys('stroke.selectAll')).toBe('Mod+A')
+    expect(shortcutKeys('stroke.merge')).toBe('Mod+J')
+  })
+
+  it('lists Shift and a click, Select All and Merge with the editing keys', () => {
+    const editing = SHORTCUT_SECTIONS.find((section) => section.entries.some((entry) => entry.keys === 'Mod+J'))
+    expect(editing?.entries.find((entry) => entry.keys === 'Shift+click a stroke')?.description).toMatch(/add the stroke to the selection/)
+    expect(editing?.entries.find((entry) => entry.keys === 'Mod+A')?.description).toMatch(/every stroke/i)
+    expect(editing?.entries.find((entry) => entry.keys === 'Mod+J')?.description).toMatch(/merge/i)
+  })
+
   it('maps the digits 1-5 to the paint tools', () => {
     expect(resolveShortcutAction(event({ key: '1', code: 'Digit1' }))).toBe('tool.select')
     expect(resolveShortcutAction(event({ key: '2', code: 'Digit2' }))).toBe('tool.paint')
@@ -723,6 +755,75 @@ describe('resolveShortcutAction', () => {
     ).toBeNull()
   })
 
+  it('maps Mod+1 to Mod+4 to the grid while the piece has one, on Cmd and on Ctrl', () => {
+    const keys = [
+      ['1', 'Digit1', 'grid.narrow'],
+      ['2', 'Digit2', 'grid.widen'],
+      ['3', 'Digit3', 'grid.triplet'],
+      ['4', 'Digit4', 'grid.snap'],
+    ] as const
+    for (const [key, code, action] of keys) {
+      expect(resolveShortcutAction(event({ key, code, metaKey: true, gridShown: true })), code).toBe(action)
+      expect(resolveShortcutAction(event({ key, code, ctrlKey: true, gridShown: true })), code).toBe(action)
+      // Whatever the computer keyboard does: a figure is no note.
+      expect(resolveShortcutAction(event({ key, code, ctrlKey: true, gridShown: true, computerKeys: false })), code).toBe(action)
+    }
+    // The next figure along is nobody's, and the number pad's are not the row's.
+    expect(resolveShortcutAction(event({ key: '5', code: 'Digit5', metaKey: true, gridShown: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: '0', code: 'Digit0', metaKey: true, gridShown: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ key: '1', code: 'Numpad1', metaKey: true, gridShown: true }))).toBeNull()
+    // Bare, the same keys are still the tools.
+    expect(resolveShortcutAction(event({ key: '1', code: 'Digit1', gridShown: true }))).toBe('tool.select')
+    expect(resolveShortcutAction(event({ key: '4', code: 'Digit4', gridShown: true }))).toBe('tool.automate')
+  })
+
+  it('reads the grid keys by position, whatever the layout prints on the digit row', () => {
+    // A French board types these on the row unshifted.
+    expect(resolveShortcutAction(event({ key: '&', code: 'Digit1', ctrlKey: true, gridShown: true }))).toBe('grid.narrow')
+    expect(resolveShortcutAction(event({ key: 'é', code: 'Digit2', ctrlKey: true, gridShown: true }))).toBe('grid.widen')
+    expect(resolveShortcutAction(event({ key: '"', code: 'Digit3', metaKey: true, gridShown: true }))).toBe('grid.triplet')
+    expect(resolveShortcutAction(event({ key: "'", code: 'Digit4', metaKey: true, gridShown: true }))).toBe('grid.snap')
+  })
+
+  it('leaves Mod+1 to Mod+4 the browser\'s in a piece read by time, which has no grid', () => {
+    for (const code of ['Digit1', 'Digit2', 'Digit3', 'Digit4']) {
+      const key = code.slice(-1)
+      expect(resolveShortcutAction(event({ key, code, metaKey: true })), code).toBeNull()
+      expect(resolveShortcutAction(event({ key, code, ctrlKey: true, gridShown: false })), code).toBeNull()
+    }
+  })
+
+  it('takes Mod+U for Quantize with a stroke selected in a piece read by BPM, and leaves it the browser\'s otherwise', () => {
+    const press = { key: 'u', code: 'KeyU' }
+    expect(resolveShortcutAction(event({ ...press, metaKey: true, strokeSelected: true, gridShown: true }))).toBe('stroke.quantize')
+    expect(resolveShortcutAction(event({ ...press, ctrlKey: true, strokeSelected: true, gridShown: true }))).toBe('stroke.quantize')
+    // A piece read by time has no grid to put a stroke on, and with no stroke there is nothing to put.
+    expect(resolveShortcutAction(event({ ...press, metaKey: true, strokeSelected: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ ...press, ctrlKey: true, strokeSelected: true, gridShown: false }))).toBeNull()
+    expect(resolveShortcutAction(event({ ...press, metaKey: true, gridShown: true }))).toBeNull()
+  })
+
+  it('keeps the grid keys to Mod alone, and out of text fields, lists and from under the overlay', () => {
+    for (const code of ['Digit1', 'Digit2', 'Digit3', 'Digit4']) {
+      const press = { key: code.slice(-1), code, gridShown: true }
+      // With Shift or Alt they are other keys: Shift and a figure names a chord, bare.
+      expect(resolveShortcutAction(event({ ...press, metaKey: true, shiftKey: true })), code).toBeNull()
+      expect(resolveShortcutAction(event({ ...press, ctrlKey: true, shiftKey: true })), code).toBeNull()
+      expect(resolveShortcutAction(event({ ...press, metaKey: true, altKey: true })), code).toBeNull()
+      expect(resolveShortcutAction(event({ ...press, ctrlKey: true, altKey: true })), code).toBeNull()
+      expect(resolveShortcutAction(event({ ...press, altKey: true })), code).toBeNull()
+      // Ctrl and Cmd together are neither platform's Mod.
+      expect(resolveShortcutAction(event({ ...press, metaKey: true, ctrlKey: true })), code).toBeNull()
+      // A field of text keeps every key, and so does a list: only undo and redo reach the page from one.
+      expect(resolveShortcutAction(event({ ...press, metaKey: true, typing: true })), code).toBeNull()
+      expect(resolveShortcutAction(event({ ...press, ctrlKey: true, typing: true, textEntry: true })), code).toBeNull()
+      expect(resolveShortcutAction(event({ ...press, ctrlKey: true, typing: true, textEntry: false })), code).toBeNull()
+      expect(resolveShortcutAction(event({ ...press, metaKey: true, overlayOpen: true })), code).toBeNull()
+      // Held, the grid does not run on down its steps.
+      expect(resolveShortcutAction(event({ ...press, metaKey: true, repeat: true })), code).toBeNull()
+    }
+  })
+
   it('maps Mod+D to stroke.duplicate and leaves bare D to the synth', () => {
     expect(resolveShortcutAction(event({ key: 'd', code: 'KeyD', metaKey: true }))).toBe(
       'stroke.duplicate',
@@ -771,6 +872,16 @@ describe('shouldPreventDefault', () => {
 
   it('prevents default for Mod+D, which the browser would take as a bookmark', () => {
     expect(shouldPreventDefault('stroke.duplicate')).toBe(true)
+  })
+
+  it('prevents default for the grid keys, which the browser would take as a tab', () => {
+    for (const action of ['grid.narrow', 'grid.widen', 'grid.triplet', 'grid.snap'] as const) {
+      expect(shouldPreventDefault(action), action).toBe(true)
+    }
+  })
+
+  it('prevents default for Mod+U, which some browsers take as the page’s source', () => {
+    expect(shouldPreventDefault('stroke.quantize')).toBe(true)
   })
 
   it('leaves the tool and stroke keys their default', () => {
@@ -954,6 +1065,24 @@ describe('formatShortcutKeys / isTypingTarget', () => {
     expect(shortcutLabel('loop.toggle', false)).toBe('Ctrl+L')
     expect(shortcutLabel('transport.record', true)).toBe('F9')
     expect(shortcutLabel('chord.pick.2', false)).toBe('Shift+3')
+  })
+
+  it('names the grid keys Mod+1 to Mod+4, as the platform prints them', () => {
+    expect((['grid.narrow', 'grid.widen', 'grid.triplet', 'grid.snap'] as const).map(shortcutKeys)).toEqual([
+      'Mod+1',
+      'Mod+2',
+      'Mod+3',
+      'Mod+4',
+    ])
+    expect(shortcutLabel('grid.narrow', true)).toBe('⌘+1')
+    expect(shortcutLabel('grid.narrow', false)).toBe('Ctrl+1')
+    expect(shortcutLabel('grid.widen', true)).toBe('⌘+2')
+    expect(shortcutLabel('grid.triplet', false)).toBe('Ctrl+3')
+    expect(shortcutLabel('grid.snap', true)).toBe('⌘+4')
+    // The sheet lists them under the view, and says they are for a piece read by BPM.
+    const listed = SHORTCUT_HELP.filter((help) => /^Mod\+[1-4]/.test(help.keys))
+    expect(listed.map((help) => help.keys)).toEqual(['Mod+1 / Mod+2', 'Mod+3', 'Mod+4'])
+    expect(listed.every((help) => help.description.startsWith('In a piece read by BPM'))).toBe(true)
   })
 
   it('leaves the arrows to nothing that is not an element', () => {

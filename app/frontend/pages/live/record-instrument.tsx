@@ -98,7 +98,7 @@ export function instrumentState(instrument: InstrumentTools): WayState {
   const { recording, busy, keys } = instrument
   const caught = `${keys.length} ${keys.length === 1 ? 'key' : 'keys'} caught`
   return {
-    text: busy ? 'Wait' : recording ? (keys.length > 0 ? `Listening · ${caught}` : 'Listening') : keys.length > 0 ? caught : 'Nothing caught',
+    text: busy ? 'Wait' : recording ? (keys.length > 0 ? `Listening · ${caught}` : 'Listening') : keys.length > 0 ? caught : 'No keys yet',
     lit: recording,
     title: 'Instrument, now',
     info: recording
@@ -118,7 +118,7 @@ export function instrumentState(instrument: InstrumentTools): WayState {
 export default function InstrumentBody({ enabled, instrument }: { enabled: boolean; instrument: InstrumentTools }) {
   const { recording, busy, again, name, keys, last, asked, usedBytes, budgetBytes, skipped, note, onRecord, onStop, onAgainChange, onNameChange, onNext, onDropLast, onNoteDismiss } = instrument
   const takes = keys.reduce((sum, one) => sum + one.takes, 0)
-  const status = last ? `${last.name} ${cents(last.cents)}` : recording ? 'Play a note' : keys.length > 0 ? 'Stopped' : 'Nothing caught'
+  const status = last ? `${last.name} ${cents(last.cents)}` : recording ? 'Play a note' : keys.length > 0 ? 'Stopped' : 'No keys yet'
   return (
     <div className="al-way">
       <Says>Play the notes of an instrument one at a time into the live input. Each is caught and laid over the keyboard, and Stop makes an instrument of them under the keys.</Says>

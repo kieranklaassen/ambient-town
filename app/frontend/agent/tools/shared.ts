@@ -175,7 +175,7 @@ export function variantToLayHere(
   return remoteOf(host) ? undefined : variantToLay(among(), soundId, seed, vary)
 }
 
-/** What an agent that sets Vary on a remote is told, as the toolbar tells the person in the place of Vary. */
+/** What an agent that sets Vary on a remote is told, as the app tells the person in the place of Vary. */
 export const VARY_OFF_ON_REMOTE =
   'Vary is off on a station in control mode: a stroke laid here takes its sound as it is listed, whatever these amounts are. They are kept in this browser, and vary the strokes laid once this station plays here again.'
 

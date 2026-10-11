@@ -36,6 +36,7 @@ import {
   type StripToolId,
 } from '@/audio/strip-tools'
 import { channelChoice, hostsPlugin, splitOps, type KeptChain, type MergeSide } from '@/pages/live/channel-merge'
+import { heldPeakDb, resetPeaks, soundPeakKey, type PeakKey } from '@/pages/live/peak-holds'
 
 import type { AgentHost } from '../host'
 import {
@@ -65,6 +66,15 @@ function describeControls(host: AgentHost) {
   }))
 }
 
+/**
+ * The highest peak a strip holds since it was last reset, in dBFS to one
+ * place: the number at the head of the strip. Left out while it holds none.
+ */
+function heldPeak(key: PeakKey): { peakDb?: number } {
+  const db = heldPeakDb(key)
+  return Number.isFinite(db) ? { peakDb: round(db, 1) } : {}
+}
+
 function describeMixRow(host: AgentHost, sampleId: number) {
   const engine = needEngine(host)
   const sound = host.arrangement.snapshot.sounds.find((entry) => entry.sampleId === sampleId)
@@ -88,6 +98,8 @@ function describeMixRow(host: AgentHost, sampleId: number) {
     pan: round(strip?.pan ?? 0, 4),
     mute: strip?.mute ?? false,
     solo: strip?.solo ?? false,
+    // The peak is the channel's: a sound merged into another reads that one's.
+    ...heldPeak(soundPeakKey(channel)),
     tools: stripToolStates(engine, 'sound', sampleId),
     effects: engine.effectIds('sound', sampleId),
   }
@@ -163,7 +175,7 @@ function describeFixedStrips(host: AgentHost) {
   const engine = needEngine(host)
   return FIXED_STRIPS.map(({ channel, name }) => {
     const strip = channel === 'instrument' ? engine.synth.strip : engine.input.strip
-    return { channel, name, mute: strip.mute, solo: strip.solo, tools: stripToolStates(engine, channel) }
+    return { channel, name, mute: strip.mute, solo: strip.solo, ...heldPeak(channel), tools: stripToolStates(engine, channel) }
   })
 }
 
@@ -232,7 +244,7 @@ export const mixTools: AgentTool[] = [
     name: 'get_mix',
     title: 'Read the mix',
     description:
-      'The mixer as the person sees it in the bottom bar\'s Mix view: a strip for every painted sound with its level (0 to 2, 1 is unity), pan (-1 left to 1 right), mute, solo and effects (a sound merged into another\'s channel says playsThrough and reads that channel\'s strip, and the channel says which sounds it carries); mute and solo of the Keys ("instrument") and Mic ("input") strips; on every strip and on the master, its tools (eq, comp, and limit on the master: "none", "on", or "off" for one that is there but bypassed) and, for a tool that is on, reductionDb: how many dB it is taking off right now; on the master, while the limiter\'s Auto gain is on, autoGainDb: how many dB it is turning the mix up by right now (it finds that from the sound and then holds it, so read it after the piece has played; it starts finding again when another piece is opened, and after an audition that moved it while the piece stood still); the fixed controls (reverb, master gain, synth, clips bus, live input) with their values and ranges; and the output meter\'s peak right now (0 to 1, above 1 clips).',
+      'The mixer as the person sees it in the bottom bar\'s Mix view: a strip for every painted sound with its level (0 to 2, 1 is unity), pan (-1 left to 1 right), mute, solo and effects (a sound merged into another\'s channel says playsThrough and reads that channel\'s strip, and the channel says which sounds it carries); mute and solo of the Keys ("instrument") and Mic ("input") strips; on every strip and on the master, its tools (eq, comp, and limit on the master: "none", "on", or "off" for one that is there but bypassed) and, for a tool that is on, reductionDb: how many dB it is taking off right now; on the master, while the limiter\'s Auto gain is on, autoGainDb: how many dB it is turning the mix up by right now (it finds that from the sound and then holds it, so read it after the piece has played; it starts finding again when another piece is opened, and after an audition that moved it while the piece stood still); the fixed controls (reverb, master gain, synth, clips bus, live input) with their values and ranges; and the output meter\'s peak right now (0 to 1, above 1 clips). Every strip and the master also say peakDb once anything has sounded: the highest peak the channel has reached since it was last reset, in dBFS (0 is full scale: the channel clipped), which is the number at the head of the strip; reset_peaks lets it go.',
     area: 'mix',
     input: NO_ARGUMENTS,
     readOnly: true,
@@ -246,7 +258,7 @@ export const mixTools: AgentTool[] = [
           ),
         ),
         Promise.all(describeFixedStrips(host).map((strip) => withReductions(engine, strip, strip.channel))),
-        withReductions(engine, { tools: stripToolStates(engine, 'master') }, 'master'),
+        withReductions(engine, { ...heldPeak('master'), tools: stripToolStates(engine, 'master') }, 'master'),
       ])
       return {
         sounds,
@@ -388,7 +400,7 @@ export const mixTools: AgentTool[] = [
     name: 'set_channel_mix',
     title: 'Mute or solo the keys or the mic',
     description:
-      'Mute and solo on the Keys ("instrument") and Mic ("input") strips of the mixer: the M and S cells. Solo is in place: while any strip is soloed, only soloed strips are heard. Muting the mic is the same switch as input.monitor turned round. Both are saved with the arrangement and undoable. Their level and pan are set_control (synth.level, synth.pan, input.level, input.pan); a painted sound\'s strip is set_sound_mix.',
+      'Mute and solo on the Keys ("instrument") and Mic ("input") strips of the mixer: the strip\'s number, which is its switch and is lit while the strip is heard, and S. Solo is in place: while any strip is soloed, only soloed strips are heard. Muting the mic is the same switch as input.monitor turned round. Both are saved with the arrangement and undoable. Their level and pan are set_control (synth.level, synth.pan, input.level, input.pan); a painted sound\'s strip is set_sound_mix.',
     area: 'mix',
     input: object(
       {
@@ -409,6 +421,39 @@ export const mixTools: AgentTool[] = [
       await engine.whenRendered()
       await host.settle()
       return describeFixedStrips(host).find((entry) => entry.channel === args.channel)
+    },
+  },
+  {
+    name: 'reset_peaks',
+    title: 'Reset the peak numbers of the mix',
+    description:
+      'Lets go of the highest peak the strips of the mixer hold. The number at the head of each strip keeps the highest level its channel has reached since it was last reset (peakDb in get_mix), and is lit red once the channel has reached full scale and clipped. With no argument every strip is reset, the master among them: Reset in the Mix. With a channel, that one: "sound" with a soundId for a painted sound (a sound merged into another\'s channel resets that channel), "instrument" for the Keys, "input" for the Mic, "master". It is what a press on the number does. The peaks are the page\'s own: not saved with the piece, not an undo step, and reset when another piece is opened. To learn how high a passage peaks, reset, let it play, then read get_mix. The page reads them as it draws, so while its tab is hidden behind another nothing is held (outputPeak in get_mix still reads the output right now).',
+    area: 'mix',
+    input: object({
+      channel: choice('The one strip to reset; left out, every strip.', ['sound', 'instrument', 'input', 'master']),
+      soundId: integer('For the "sound" channel: a painted sound.'),
+    }),
+    needsAudio: true,
+    run: (args: { channel?: 'sound' | 'instrument' | 'input' | 'master'; soundId?: number }, host) => {
+      const engine = needEngine(host)
+      if (args.channel === undefined) {
+        if (args.soundId !== undefined) fail('Give channel "sound" with a soundId, or leave both out to reset every strip.')
+        resetPeaks()
+        return { reset: 'all' }
+      }
+      if (args.channel !== 'sound') {
+        if (args.soundId !== undefined) fail('soundId goes with channel "sound".')
+        resetPeaks(args.channel)
+        return { reset: args.channel }
+      }
+      if (args.soundId === undefined) fail('Give the soundId of the painted sound whose strip to reset.')
+      const sound = findSound(host, args.soundId)
+      if (!host.arrangement.snapshot.sounds.some((entry) => entry.sampleId === sound.id)) {
+        fail(`${sound.name} has no strip in the mix: nothing is painted with it.`)
+      }
+      const { channel } = soundStrip(engine.arbiter.score, sound.id)
+      resetPeaks(soundPeakKey(channel))
+      return { reset: 'sound', soundId: channel }
     },
   },
   {

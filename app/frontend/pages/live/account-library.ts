@@ -33,7 +33,7 @@ export type LibraryState = 'ready' | 'signed-out' | 'no-server'
 /** Why nothing can be added or deleted, in a sentence, for each state but `ready`. */
 export const LIBRARY_UNAVAILABLE: Record<Exclude<LibraryState, 'ready'>, string> = {
   'signed-out': 'Sign in to use your library.',
-  'no-server': 'This needs an account. Use the Local tab to load your own files.',
+  'no-server': 'This needs an account. Choose Local under From to load your own files.',
 }
 
 function sampleFrom(value: unknown): SampleItem {

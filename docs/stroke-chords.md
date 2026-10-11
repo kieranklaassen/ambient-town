@@ -57,7 +57,7 @@ The model is `pages/live/stroke-chords.ts`; the engine's part is
 ## When it changes
 
 A chord lasts whole passes. A pass is one time round the stroke's lane: the
-piece's loop, or the sound's own length where Realign gave it one. Passes are
+piece's loop, or the sound's own length where Repeats gave it one. Passes are
 counted from Stop. Which chord sounds is read from the counted pass and
 nothing else (`steps[floor(pass / every) % steps.length]`), so pass 9 plays
 the same chord every time, a jump to a pass lands on its chord, and an export
@@ -72,8 +72,9 @@ playing and its turn ("F 2/4").
 
 ## Setting them
 
-- **A right-click on a stroke** opens its menu (`stroke-menu.tsx`): Again,
-  Reverse, Mute, Delete, and Chords. On a touch screen a finger that rests
+- **A right-click on a stroke** opens its menu (`stroke-menu.tsx`):
+  Reverse, Mute, Delete, Randomize (Again, Vary and how often the stroke
+  sounds; `randomize.tsx`), and Chords. On a touch screen a finger that rests
   on the stroke for half a second opens it too, wherever a finger takes hold
   of strokes: with the Select tool, or with any tool once a pen has been seen
   and Pencil is lit (`docs/pencil.md`). The row of turns says the chords in

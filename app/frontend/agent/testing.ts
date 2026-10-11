@@ -32,12 +32,34 @@ import {
   LIVE_CONTROLS,
   createLiveControlSurface,
 } from '@/audio/live-controls'
+import {
+  VOICE_MAP_STORAGE_KEY,
+  clearVoiceKnobs,
+  giveVoiceKnob,
+  setVoiceKnobRange,
+  voiceEvent,
+  markGone,
+  voiceMoves,
+  voiceShare,
+  withVoiceSemantics,
+  type VoiceSource,
+} from '@/audio/voice-map'
+import {
+  VOWEL_FILTER_CLOSED,
+  VOWEL_FILTER_LABEL,
+  VOWEL_FILTER_OPEN,
+  VOWEL_FILTER_REFUSALS,
+  addVowelFilter,
+  vowelFilterAmong,
+} from '@/audio/vowel-filter'
+import { DEFAULT_SING, changedSing, singSnap } from '@/pages/live/use-sing'
 import { BUILT_IN_INSTRUMENT, LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
 import { HITS_FIRST_KEY, hitKeys, keyReach, nextUsefulKey } from '@/audio/instrument-zones'
-import { ZONE_BUDGET_BYTES, ZONE_INSTRUMENT, instrumentBytes, keyName, type MadeInstrument } from '@/audio/made-instruments'
+import { ZONE_BUDGET_BYTES, ZONE_INSTRUMENT, instrumentBytes, keyName, playedInstrument, soundsThatDiffer, type MadeInstrument } from '@/audio/made-instruments'
 import { instrumentPatchId } from '@/audio/instrument-preview'
 import { DEFAULT_PREVIEW_VOLUME_DB, clampPreviewVolume } from '@/pages/live/preview-volume'
 import { EDIT_NO_INSTRUMENT, editFromSeconds } from '@/pages/live/use-instrument-editor'
+import { changeSounds, revertSounds, saveSoundsAsNew, saveSoundsToInstrument, seenSounds, type EditPlace } from '@/pages/live/instrument-edits'
 import { IMPORT_NOTHING_WAITS } from '@/pages/live/use-instrument-files'
 import { WALK_AGENT_MIC, WALK_MAIN_NO_AUDIO, WALK_NOT_RECORDING, WALK_NOT_REMOTE } from '@/pages/live/use-walk'
 import { WalkInbox } from '@/audio/walk-catch'
@@ -49,7 +71,7 @@ import { NoteRouter } from '@/audio/play-tools'
 import { newPieceScore, type StartPlugin } from '@/audio/piece-start'
 import type { PluginHost } from '@/audio/plugin-host'
 import { nextTakeSampleId, takeNumber, takeUrl } from '@/audio/takes'
-import { beatSecAt, loopLengthAt } from '@/audio/tempo'
+import { beatSecAt, defaultGrid, loopLengthAt, setFieldGrid } from '@/audio/tempo'
 import { Arrangement } from '@/pages/live/arrangement'
 import { Hand } from '@/pages/live/focus-hand'
 import { DialMacro, PERFORM_DIALS, PerformRig, followPiece } from '@/pages/live/perform'
@@ -89,6 +111,7 @@ import { pieceFacts, textFromFacts } from '@/pages/live/soundcloud/track-text'
 import { EXPORT_MIME, overFullScaleDb, type RenderedFile } from '@/pages/live/export-file'
 import { EXPORT_FIRST, HOSTED_SITE, isRunning, noServerNote } from '@/pages/live/soundcloud/use-soundcloud'
 import type { Invitation, MadeInvitation } from '@/pages/live/use-invitations'
+import { MERGED_LABEL, joinOps, mergeNote, mergedField, planMerge } from '@/pages/live/stroke-merge'
 import { DEFAULT_STROKE_ROWS } from '@/pages/live/timeline-model'
 import { clampZoom } from '@/pages/live/timeline-view'
 import { DEFAULT_AGENT_COLS, DEFAULT_VIEW_ROWS, type StripView } from '@/pages/live/workstation-layout'
@@ -461,6 +484,12 @@ export interface TestHost extends AgentHost {
   log: string[]
   /** Audio starts: from here the host has an engine. */
   attach(engine: LiveEngine): void
+  /**
+   * The person sings: where the vowel or the loudness of their voice stands,
+   * 0 to 1, as Sing would hear it. The knobs it was given follow. No tool
+   * does this: an agent has no voice.
+   */
+  sing(source: VoiceSource, value: number): void
   /** The page's station; none, as in the static build, unless a test gives it one (`station-testing.ts`). */
   station: AgentStation | null
   /** The account the host saves to, and the second person in it: what a test has them do, and which of the two answers the page. */
@@ -539,6 +568,31 @@ function describeTestPrompt(kind: PromptKind, index: number, shown: boolean): Ag
 export function createTestHost(options: TestHostOptions = {}): TestHost {
   const arrangement = new Arrangement()
   const made = new MadeLibrary(options.storage ?? null)
+  // The library and the piece as an edit of an instrument's sounds reaches them. No document is behind
+  // the instrument here, so what the piece says of it is the page's own word.
+  const soundEdits: EditPlace = {
+    made,
+    playingNow: () => page.madeInstrument.named,
+    namePlaying: (named) => {
+      if (!page.madeInstrument.named) return false
+      page.madeInstrument = { ...page.madeInstrument, named }
+      return true
+    },
+  }
+  /** What the page shows of the instrument the piece plays, once the library's or the piece's own edits have changed. */
+  const showPlayed = () => {
+    const { named } = page.madeInstrument
+    const kept = named ? made.instrument(named.id) : undefined
+    if (!named || !kept) return
+    const instrument = playedInstrument(kept, named)
+    page.madeInstrument = {
+      ...page.madeInstrument,
+      instrument,
+      own: named.edits !== undefined,
+      differs: soundsThatDiffer(instrument, kept),
+      usedBytes: instrumentBytes(instrument.sounds),
+    }
+  }
   const proposals = new Proposals()
   const sketches = new Sketches()
   // Always the same hand: its lots are drawn by this seed.
@@ -607,6 +661,10 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   let mixerFrom: { view: StripView; open: boolean } | null = null
   let focusMixer = false
 
+  // The grid is the field's own, kept outside any one page: each one made here starts on the grid a browser starts on.
+  setFieldGrid(defaultGrid())
+  // The strokes selected beside the one picked last (`select` with `add`), and the stroke they were picked with.
+  let alsoSelected: { with: string | null; ids: string[] } = { with: null, ids: [] }
   const page: AgentPageState = {
     audio: { started: engine !== null, status: engine ? 'live' : 'starting', error: null },
     scheme: 'graphite',
@@ -637,6 +695,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     pass: 0,
     tapeSpeed: 1,
     zoom: 1,
+    grid: defaultGrid(),
+    click: false,
     follow: 'on',
     link: { ...ABSENT_LINK },
     saveState: 'saved',
@@ -683,6 +743,14 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     // Scripts lay the sounds as they are listed unless they turn Vary up.
     vary: NO_VARY,
     selectedId: null,
+    // As the page has it: the strokes selected beside the one picked last, then that one. Whatever
+    // selects a stroke by itself lets the others go, so they count only beside the stroke they were picked with.
+    get selectedIds() {
+      const id: string | null = this.selectedId
+      if (id === null) return []
+      const beside = alsoSelected.with === id ? alsoSelected.ids.filter((each) => each !== id) : []
+      return [...beside, id].filter((each) => arrangement.strokes.some((stroke) => stroke.id === each))
+    },
     selectedMarkerId: null,
     map: { mode: null, picked: null, waiting: false },
     deviceChannel: 'instrument',
@@ -774,7 +842,18 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     sampling: { recording: false, again: 'replace', name: '', keys: [], last: null, asked: null, usedBytes: 0, budgetBytes: ZONE_BUDGET_BYTES, skipped: 0, note: null },
     clean: { sound: null, parts: [], join: 'close', fade: 30, afterSec: 0, hearing: null, note: null },
     tape: { recording: false, playing: false, reel: null, from: 'keys', fast: false, speed: 1, wobble: 0, shadow: false, after: 4, kind: 'half', keeps: 'reel', passSec: 0, lineSec: 0, note: null },
-    sing: { on: false, busy: false, mode: 'voice', snap: true, voice: false, gridSec: 0.125, note: null, heard: { notes: [], hits: [] } },
+    sing: {
+      on: false,
+      busy: false,
+      ...DEFAULT_SING,
+      snap: singSnap(DEFAULT_SING),
+      learning: null,
+      moves: [],
+      picking: null,
+      gridSec: 0.125,
+      note: null,
+      heard: { notes: [], hits: [], loudness: 0, vowel: null, formants: null },
+    },
     // A take on the field, or that a made sound is made from, is in use, as on the page.
     get takesInUse() {
       const isTake = (sampleId: number | null) => takes.some((take) => take.id === sampleId)
@@ -1415,17 +1494,34 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
 
   const surface = createLiveControlSurface(() => engine, { storage, action })
   const keySurface = createLiveControlSurface(() => engine, { storage, key: KEY_MAP_STORAGE_KEY, action })
+  // The knobs the voice moves, as Sing hears it.
+  const voiceSurface = createLiveControlSurface(() => engine, {
+    storage,
+    key: VOICE_MAP_STORAGE_KEY,
+    semantics: withVoiceSemantics,
+    history: false,
+  })
   // What is held is let go when its key, pad or pedal comes up, as on the page.
   followHeldActions([surface, keySurface], (id) =>
     id === FREEZE_HOLD_ACTION ? { press: () => pressFreeze(true), release: () => pressFreeze(false) } : undefined,
   )
   // A controller's knob given to a dial turns it, as on the page.
-  for (const each of [surface, keySurface]) {
+  for (const each of [surface, keySurface, voiceSurface]) {
     for (const dial of PERFORM_DIALS) {
       each.registerMacro(performDialMacro(dial.id), new DialMacro(perform, dial.id, dial.rest))
     }
   }
   const mapLabels = new Map<string, string>()
+  /** The page hears of the voice's knobs as the surface has them. */
+  const voiceMoved = () => {
+    page.sing = {
+      ...page.sing,
+      moves: voiceMoves(voiceSurface.table).map((move) => ({
+        ...move,
+        label: mapLabels.get(move.key) ?? fallbackTargetLabel(move.target),
+      })),
+    }
+  }
 
   const host: TestHost = {
     page,
@@ -1474,7 +1570,13 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       shown = null
     },
     engine: () => engine,
-    state: () => ({ ...page, sounds: sounds(), library: !accountServer ? 'no-server' : options.account === undefined ? 'signed-out' : 'ready' }),
+    state: () => ({
+      ...page,
+      // On an engine that runs, a knob that is no longer there is listed as gone, as on the page.
+      sing: engine && typeof engine.addEffect === 'function' ? { ...page.sing, moves: markGone(page.sing.moves, voiceSurface) } : page.sing,
+      sounds: sounds(),
+      library: !accountServer ? 'no-server' : options.account === undefined ? 'signed-out' : 'ready',
+    }),
     // As the page does when it is drawn again: the hand hears of the sounds there are now.
     settle: () => {
       relock()
@@ -1848,6 +1950,13 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     setZoom: (zoom) => {
       page.zoom = clampZoom(zoom)
     },
+    setGrid: (grid) => {
+      page.grid = grid
+      setFieldGrid(grid)
+    },
+    setClick: (on) => {
+      page.click = on
+    },
     setFollow: (follow) => {
       page.follow = follow ? 'on' : 'off'
     },
@@ -1911,9 +2020,48 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     setTool: (tool) => {
       page.tool = tool
     },
-    select: (strokeId) => {
+    select: (strokeId, add) => {
+      alsoSelected = add && strokeId !== null ? { with: strokeId, ids: [...page.selectedIds] } : { with: null, ids: [] }
       page.selectedId = strokeId
       if (strokeId !== null) page.selectedMarkerId = null
+    },
+    // Merge without a render behind it: what a merge comes to is worked out as on the page, and the
+    // take is as long as its parts were.
+    mergeStrokes: async (ids) => {
+      log.push(`merge ${ids.join(' ')}`)
+      const wanted = new Set(ids)
+      const plan = planMerge({
+        selected: arrangement.strokes.filter((stroke) => wanted.has(stroke.id)),
+        strokes: arrangement.strokes,
+        score: arrangement.score,
+        depth: arrangement.snapshot.depth,
+        channelsOf: () => 2,
+      })
+      if (!plan.ok) return { merged: false, reason: plan.why }
+      const soundId = nextTakeSampleId(takes.map((take) => take.id))
+      const name = `${MERGED_LABEL} ${takeNumber(soundId)}`
+      const url = takeUrl(soundId)
+      takes.push({ id: soundId, name, url, durationSec: plan.spanSec })
+      host.ensureSound(soundId, name, url)
+      const field = mergedField(
+        plan,
+        { sampleId: soundId, name, url, durationSec: plan.spanSec },
+        arrangement.strokes,
+        LOOP_LENGTH_SEC,
+      )
+      arrangement.commit(field.strokes, 'Merge strokes', joinOps(arrangement.score, plan, soundId))
+      host.select(field.stroke.id)
+      return {
+        merged: true,
+        stroke: field.stroke,
+        parts: plan.parts.length,
+        left: plan.left.length,
+        place: plan.place,
+        channel: plan.channel,
+        back: field.back,
+        over: field.over,
+        note: mergeNote(plan, name, field),
+      }
     },
     selectMarker: (markerId) => {
       page.selectedMarkerId = markerId
@@ -2021,27 +2169,35 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       return null
     },
     // No recording is behind an instrument here: its sounds are read at `STAND_IN_SAMPLE_RATE`.
-    instrumentSounds: async (id) => {
-      const instrument = made.instrument(id)
-      return instrument ? { instrument, sampleRate: STAND_IN_SAMPLE_RATE } : { refused: EDIT_NO_INSTRUMENT }
+    instrumentSounds: async (id, where) => {
+      const seen = seenSounds(soundEdits, id, where)
+      return seen.refused !== undefined ? seen : { ...seen, sampleRate: STAND_IN_SAMPLE_RATE }
     },
-    editInstrumentSounds: async (id, sound, change) => {
-      const instrument = made.instrument(id)
-      if (!instrument) return { refused: EDIT_NO_INSTRUMENT }
-      if (sound !== null && !instrument.sounds.some((one) => one.name === sound)) {
-        return { refused: `“${instrument.name}” has no sound called “${sound}”: it has ${instrument.sounds.map((one) => `“${one.name}”`).join(', ')}.` }
-      }
-      log.push(`edit instrument ${instrument.name} ${sound ?? 'every sound'}${change === null ? ' reset' : ''}`)
-      const next = made.editInstrumentSounds(id, sound, change === null ? null : editFromSeconds(change, STAND_IN_SAMPLE_RATE))
-      if (next && page.madeInstrument.named?.id === id) page.madeInstrument = { ...page.madeInstrument, instrument: next }
-      return next ? { instrument: next, sampleRate: STAND_IN_SAMPLE_RATE } : { refused: EDIT_NO_INSTRUMENT }
+    editInstrumentSounds: async (id, sound, change, where) => {
+      const outcome = changeSounds(soundEdits, id, sound, change === null ? null : editFromSeconds(change, STAND_IN_SAMPLE_RATE), where, AGENT_AUTHOR)
+      if (outcome.refused !== undefined) return outcome
+      log.push(`edit instrument ${outcome.instrument.name} ${sound ?? 'every sound'}${change === null ? ' reset' : ''}${outcome.where === 'piece' ? ' in the piece' : ''}`)
+      showPlayed()
+      return { ...outcome, sampleRate: STAND_IN_SAMPLE_RATE }
     },
-    hearInstrumentSound: async (id, sound) => {
-      const instrument = made.instrument(id)
-      if (!instrument) return EDIT_NO_INSTRUMENT
-      if (!instrument.sounds.some((one) => one.name === sound)) return `“${instrument.name}” has no sound called “${sound}”.`
-      log.push(`hear instrument ${instrument.name} ${sound}`)
+    hearInstrumentSound: async (id, sound, where) => {
+      const seen = seenSounds(soundEdits, id, where)
+      if (seen.refused !== undefined) return seen.refused
+      if (!seen.instrument.sounds.some((one) => one.name === sound)) return `“${seen.instrument.name}” has no sound called “${sound}”.`
+      log.push(`hear instrument ${seen.instrument.name} ${sound}`)
       return null
+    },
+    saveInstrumentSounds: (id, to, name) => {
+      const outcome = to === 'new' ? saveSoundsAsNew(soundEdits, id, name, AGENT_AUTHOR) : saveSoundsToInstrument(soundEdits, id)
+      if (outcome.refused === undefined) log.push(`save sounds of ${id} ${to === 'new' ? `as ${outcome.instrument.name}` : 'to the instrument'}`)
+      showPlayed()
+      return outcome
+    },
+    revertInstrumentSounds: (id) => {
+      const outcome = revertSounds(soundEdits, id, AGENT_AUTHOR)
+      if (outcome.refused === undefined) log.push(`revert sounds of ${outcome.instrument.name}`)
+      showPlayed()
+      return outcome
     },
     // Walk with no microphone: on a station made a remote (`page.walk.remote`) a catch that ends is three seconds, kept by a main station that is not there.
     walkCatch: async (change) => {
@@ -2152,6 +2308,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     setMapMode: (mode) => {
       surface.cancelLearn()
       page.map = { mode, picked: null, waiting: false }
+      // One thing is picked at a time, as on the page.
+      if (mode !== null) page.sing = { ...page.sing, picking: null }
     },
     pickMapTarget: (target) => {
       const midi = page.map.mode === 'midi'
@@ -2746,8 +2904,75 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
         // The tests' input opens unless the page was given a reason it cannot.
         note = page.input.error ? `Sing listens to the live input. ${page.input.error}` : null
       }
-      const set = Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined))
-      page.sing = { ...page.sing, ...set, on: on === undefined ? page.sing.on : on && note === null, note }
+      const set = changedSing(page.sing, rest)
+      const listens = on === undefined ? page.sing.on : on && note === null
+      page.sing = {
+        ...page.sing,
+        ...set,
+        snap: singSnap(set),
+        on: listens,
+        // Learn listens to the voice: it ends with the listening.
+        learning: listens && set.mode === 'voice' ? page.sing.learning : null,
+        note,
+      }
+    },
+    // Learn with no voice behind it: it waits for the first vowel, and no test sings one.
+    learnVowels: () => {
+      log.push('learn vowels')
+      if (!page.sing.on || page.sing.mode !== 'voice') {
+        page.sing = {
+          ...page.sing,
+          note: 'Learn listens to your voice: switch Sing on, set to Voice, then press Learn and hold one vowel, then the other.',
+        }
+        return false
+      }
+      page.sing = { ...page.sing, learning: 'from', note: null }
+      return true
+    },
+    stopLearningVowels: () => {
+      page.sing = { ...page.sing, learning: null }
+    },
+    sing: (source, value) => {
+      voiceSurface.handle(voiceEvent(source, value))
+    },
+    mapVoice: (source, target, range) => {
+      if (!giveVoiceKnob(voiceSurface, source, target.target, range)) return
+      mapLabels.set(controlTargetKey(target.target), target.label)
+      page.sing = { ...page.sing, picking: null }
+      voiceMoved()
+    },
+    setVoiceRange: (target, range) => {
+      setVoiceKnobRange(voiceSurface, target, range)
+      voiceMoved()
+    },
+    unmapVoice: (target) => {
+      voiceSurface.unmap(target)
+      voiceMoved()
+    },
+    clearVoice: (source) => {
+      clearVoiceKnobs(voiceSurface, source)
+      voiceMoved()
+    },
+    pickVoiceKnob: (source) => {
+      // One thing is picked at a time, as on the page.
+      if (source !== null) host.setMapMode(null)
+      page.sing = { ...page.sing, picking: source }
+    },
+    // On an engine that can take an effect; a test's bare engine has no chain to put one on.
+    addVowelFilter: async () => {
+      log.push('add vowel filter')
+      if (!engine || typeof engine.addEffect !== 'function') return VOWEL_FILTER_REFUSALS.failed
+      const vowels = voiceMoves(voiceSurface.table).filter((move) => move.source === 'vowel')
+      if (vowelFilterAmong(engine, vowels.map((move) => move.target))) return VOWEL_FILTER_REFUSALS.there
+      const target = await addVowelFilter(engine)
+      if (!target) return VOWEL_FILTER_REFUSALS.failed
+      const standing = voiceSurface.read(target)
+      host.mapVoice(
+        'vowel',
+        { target, label: VOWEL_FILTER_LABEL },
+        { from: standing === null ? VOWEL_FILTER_CLOSED : voiceShare(target, standing), to: VOWEL_FILTER_OPEN },
+      )
+      return null
     },
     // Keep in the Record panel: the sections of the channel the mode makes, named as the page names them.
     keepSung: async () => {

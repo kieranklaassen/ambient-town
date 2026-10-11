@@ -86,10 +86,12 @@ import {
   clampParam,
   createScore,
   defaultStrip,
+  findStripHost,
   findTrack,
   groupDestination,
   masterDestination,
   patchEffectOps,
+  scoreDeviceFromPatch,
   validateScore,
   type DeviceRegistry,
   type JsonObject,
@@ -110,7 +112,21 @@ import {
 import { currentDeviceId } from './device-ids'
 import { DEVICE_VERSIONS_META, currentDeviceVersions } from './device-versions'
 import { isLocalFileUrl } from './local-file-url'
-import { DEFAULT_BARS, DEFAULT_BPM, clampBars, clampBpm, loopLengthAt } from './tempo'
+import {
+  DEFAULT_BARS,
+  DEFAULT_BAR_BEATS,
+  DEFAULT_BPM,
+  DEFAULT_SIGNATURE,
+  DEFAULT_TIME_BASE,
+  barBeatsOf,
+  clampBars,
+  clampBpm,
+  isSignature,
+  loopLengthAt,
+  sameSignature,
+  type TimeBase,
+  type TimeSignature,
+} from './tempo'
 import { ZONE_INSTRUMENT, madeInstrumentRefFrom, type MadeInstrumentRef } from './made-instruments'
 import { ownKey } from './own-key'
 
@@ -154,11 +170,22 @@ export const AGE_META = 'age'
  */
 export const MARKERS_META = 'markers'
 /**
- * The entry that holds how long the piece is: `{ bars }`, whole bars of four
- * beats. Missing, the piece is the sixteen bars every piece was before it
- * could be made longer.
+ * The entry that holds how long the piece is: `{ bars }`, counted in bars of
+ * four beats whatever the piece's signature is, so sixteen bars of three four
+ * are written as 12 and five of them as 3.75. A build from before a piece had
+ * a signature reads it as it always did and comes to the same length, or the
+ * nearest it knows. Missing, the piece is the sixteen bars of four every
+ * piece was before it could be made longer.
  */
 export const LENGTH_META = 'length'
+/**
+ * The entry that holds how the piece is read and what its bars are:
+ * `{ by: 'bpm', beats, unit }`. `by` is left out of a piece read by time, and
+ * `beats` and `unit` of one in four four; a piece read by time in four four,
+ * which is every piece saved before there was a choice, has no entry at all.
+ * `audio/tempo.ts` says what the two ways of reading are.
+ */
+export const TIME_META = 'time'
 /**
  * The entry that holds the beat every stroke starts on, by its clip's id. A
  * clip's own start is that beat in seconds at the document's tempo; an undo
@@ -174,7 +201,9 @@ export const BEATS_META = 'beats'
  * synth track is the Zone Sampler; missing, or with another instrument there,
  * the piece plays no made instrument. The instrument itself is in the
  * person's library and not here: a piece that names one this browser does not
- * have opens all the same, and says so.
+ * have opens all the same, and says so. With `edits`, the entry also holds
+ * the piece's own edits of the instrument's sounds, by sound name, which it
+ * plays in place of the ones the library's instrument has.
  */
 export const INSTRUMENT_META = 'instrument'
 
@@ -201,6 +230,15 @@ export const MASTER_LIMITER_META = 'masterLimiter'
 export const REVERB_META = 'reverb'
 /** The entry that says the document's master level is the Master fader's: `{ held: true }`. */
 export const MIX_META = 'mix'
+/**
+ * The entry that says which pan a piece's levels are written for: `{ pan: 2 }`,
+ * with `unheard`, the ids of its sounds still to be heard, while it is being
+ * carried over. A piece without it is from before a pan took two channels
+ * whatever it was handed. `audio/one-channel.ts` says what follows from it.
+ */
+export const ONE_CHANNEL_META = 'oneChannel'
+/** The pan a new piece's levels are written for: the one that plays a sound in one channel as loud as the same sound in two. */
+export const ONE_CHANNEL_PAN = 2
 /** Where the Master fader stands in a new piece. */
 export const DEFAULT_MASTER_GAIN = 0.8
 
@@ -355,7 +393,8 @@ function masterLimiter(
 export function createArrangementScore(): Score {
   const score = createScore({ id: ARRANGEMENT_SCORE_ID, name: 'Ambient Town' })
   // A new document is at 120 bpm, which is live-mix's own default tempo map.
-  score.transport.loop = { enabled: true, lengthSec: loopLengthAt(DEFAULT_BPM, DEFAULT_BARS) }
+  // In bars of four, whatever the field is read in as this is made: a new document says no signature.
+  score.transport.loop = { enabled: true, lengthSec: loopLengthAt(DEFAULT_BPM, DEFAULT_BARS, DEFAULT_BAR_BEATS) }
   score.transport.seed = NEW_PIECE_SEED
   score.groups = [
     { id: CLIPS_GROUP, name: 'Clips', destination: masterDestination(), strip: defaultStrip() },
@@ -367,6 +406,7 @@ export function createArrangementScore(): Score {
     [MASTER_LIMITER_META]: { given: true },
     [MIX_META]: { held: true },
     [DEVICE_VERSIONS_META]: currentDeviceVersions(),
+    [ONE_CHANNEL_META]: { pan: ONE_CHANNEL_PAN },
   }
   return score
 }
@@ -393,11 +433,67 @@ export function tempoOf(score: Score): number {
   return clampBpm(score.tempo[0]?.bpm ?? DEFAULT_BPM)
 }
 
-/** How many bars the document's field is. */
-export function barsOf(score: Score): number {
-  const entry = score.meta?.[LENGTH_META]
-  if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return DEFAULT_BARS
-  return typeof entry.bars === 'number' ? clampBars(entry.bars) : DEFAULT_BARS
+/** How the document's piece is read, and its time signature. */
+export interface PieceTime {
+  by: TimeBase
+  signature: TimeSignature
+}
+
+const DEFAULT_PIECE_TIME: PieceTime = { by: DEFAULT_TIME_BASE, signature: DEFAULT_SIGNATURE }
+
+/** How the document's piece is read and what its bars are: by time and in four four where it does not say. */
+export function timeOf(score: Score): PieceTime {
+  const entry = score.meta?.[TIME_META]
+  if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return DEFAULT_PIECE_TIME
+  const by: TimeBase = entry.by === 'bpm' ? 'bpm' : 'time'
+  const signature = { beats: entry.beats ?? DEFAULT_SIGNATURE.beats, unit: entry.unit ?? DEFAULT_SIGNATURE.unit }
+  if (!isSignature(signature)) return by === DEFAULT_TIME_BASE ? DEFAULT_PIECE_TIME : { by, signature: DEFAULT_SIGNATURE }
+  if (by === DEFAULT_TIME_BASE && sameSignature(signature, DEFAULT_SIGNATURE)) return DEFAULT_PIECE_TIME
+  return { by, signature: sameSignature(signature, DEFAULT_SIGNATURE) ? DEFAULT_SIGNATURE : signature }
+}
+
+/** How many beats (quarter notes) a bar of the document's piece is. */
+export function barBeatsIn(score: Score): number {
+  return barBeatsOf(timeOf(score).signature)
+}
+
+/** The entry that says `time`, or null for the piece every piece was before there was a choice: no entry at all. */
+function timeEntry(time: PieceTime): JsonObject | null {
+  const entry: JsonObject = {}
+  if (time.by !== DEFAULT_TIME_BASE) entry.by = time.by
+  if (!sameSignature(time.signature, DEFAULT_SIGNATURE)) {
+    entry.beats = time.signature.beats
+    entry.unit = time.signature.unit
+  }
+  return Object.keys(entry).length > 0 ? entry : null
+}
+
+/**
+ * What it takes to have the document's piece read as `time` says: the entry,
+ * or its going. The length is counted in bars of the signature, so a change
+ * of signature comes with `lengthOps` from whoever applies this
+ * (`pages/live/arrangement.ts`).
+ */
+export function timeOps(score: Score, time: PieceTime): Operation[] {
+  const now = timeOf(score)
+  if (now.by === time.by && sameSignature(now.signature, time.signature)) return []
+  return [{ type: 'score.setMeta', patch: { [TIME_META]: timeEntry(time) } }]
+}
+
+/** How many bars of `barBeats` beats a length entry's figure comes to: it is written in bars of four. */
+function barsWritten(entry: JsonValue | undefined, barBeats: number): number {
+  const written =
+    typeof entry === 'object' && entry !== null && !Array.isArray(entry) && typeof entry.bars === 'number'
+      ? entry.bars
+      : DEFAULT_BARS
+  // In four four the figure is the bars, as it was written before a piece had a signature.
+  if (barBeats === DEFAULT_BAR_BEATS) return clampBars(written, barBeats)
+  return clampBars((written * DEFAULT_BAR_BEATS) / barBeats, barBeats)
+}
+
+/** How many bars the document's field is, in bars of its own signature (or of `barBeats`, for a signature it is about to take). */
+export function barsOf(score: Score, barBeats: number = barBeatsIn(score)): number {
+  return barsWritten(score.meta?.[LENGTH_META], barBeats)
 }
 
 /**
@@ -411,7 +507,7 @@ export function tempoOps(score: Score, bpm: number): Operation[] {
   if (score.tempo.length !== 1 || score.tempo[0].bpm !== next) {
     ops.push({ type: 'tempo.set', segments: [{ atSec: 0, bpm: next }] })
   }
-  const lengthSec = loopLengthAt(next, barsOf(score))
+  const lengthSec = loopLengthAt(next, barsOf(score), barBeatsIn(score))
   if (score.transport.loop.lengthSec !== lengthSec) ops.push({ type: 'transport.loop', lengthSec })
   return ops
 }
@@ -420,15 +516,24 @@ export function tempoOps(score: Score, bpm: number): Operation[] {
  * What it takes to make the document's field another number of bars: the
  * entry that says so, and the loop at that many bars of its tempo. What
  * becomes of the strokes past a nearer end is up to whoever applies this
- * (`pages/live/arrangement.ts`).
+ * (`pages/live/arrangement.ts`). The bars are of the document's signature, or
+ * of `barBeats` beats for one it takes in the same change.
  */
-export function lengthOps(score: Score, bars: number): Operation[] {
-  const next = clampBars(bars)
+export function lengthOps(score: Score, bars: number, barBeats: number = barBeatsIn(score)): Operation[] {
+  const next = clampBars(bars, barBeats)
   const ops: Operation[] = []
-  if (barsOf(score) !== next || (next !== DEFAULT_BARS && score.meta?.[LENGTH_META] === undefined)) {
-    ops.push({ type: 'score.setMeta', patch: { [LENGTH_META]: { bars: next } } })
+  // Written in bars of four, which in four four is the bars themselves: such a piece is saved as it always was.
+  const written = barBeats === DEFAULT_BAR_BEATS ? next : (next * barBeats) / DEFAULT_BAR_BEATS
+  const entry = score.meta?.[LENGTH_META]
+  // In another signature the figure is kept exact too: one that only rounds to these bars (a build from
+  // before signatures set it) is written as what the piece now is.
+  const exact =
+    barBeats === DEFAULT_BAR_BEATS ||
+    (typeof entry === 'object' && entry !== null && !Array.isArray(entry) && entry.bars === written)
+  if (barsOf(score, barBeats) !== next || !exact || (written !== DEFAULT_BARS && entry === undefined)) {
+    ops.push({ type: 'score.setMeta', patch: { [LENGTH_META]: { bars: written } } })
   }
-  const lengthSec = loopLengthAt(tempoOf(score), next)
+  const lengthSec = loopLengthAt(tempoOf(score), next, barBeats)
   if (score.transport.loop.lengthSec !== lengthSec) ops.push({ type: 'transport.loop', lengthSec })
   return ops
 }
@@ -443,6 +548,17 @@ export function instrumentOf(score: Score): ScoreDevice | null {
 export function madeInstrumentOf(score: Score): MadeInstrumentRef | null {
   if (instrumentOf(score)?.deviceId !== ZONE_INSTRUMENT) return null
   return madeInstrumentRefFrom(score.meta?.[INSTRUMENT_META])
+}
+
+/**
+ * What a piece says of its instrument as the entry it is kept in
+ * (`INSTRUMENT_META`): `edits` only where the piece keeps its own, so a piece
+ * that keeps none is saved as one always was.
+ */
+export function madeInstrumentEntry(instrument: MadeInstrumentRef): JsonObject {
+  const entry: JsonObject = { id: instrument.id, name: instrument.name }
+  if (instrument.edits !== undefined) entry.edits = instrument.edits.map((edit) => ({ ...edit }))
+  return entry
 }
 
 /**
@@ -484,6 +600,42 @@ export function chainOps(
     if (op.type === 'device.remove') return op.id === limiter.id ? [] : [op]
     if (op.type === 'device.add') return [{ ...op, index: pinned + added++ }]
     return [op]
+  })
+}
+
+/**
+ * The edits that add a chain's effects to `owner` after the effects it has, in
+ * the chain's order, each where an effect added alone would go: at the end,
+ * and on the master in front of the limiter while that is the last thing
+ * there. Nothing comes off. On such a master a chain that ends in a limiter
+ * of the master's kind (`MASTER_LIMITER`) is added without it: the piece's
+ * stays the ceiling, with the Auto gain it has, and a second one behind it
+ * would only be in the way. That limiter anywhere else in a chain, and a
+ * limiter of another kind wherever it stands, the chain's last place
+ * included, is one of its effects and goes with them, as `chainOps` has it.
+ * Apply them as one `batch` and the chain is one undo step. Throws when the
+ * score has no such owner.
+ */
+export function chainAddOps(score: Score, owner: string, chain: Pick<Patch, 'effects'>): Operation[] {
+  if (owner !== MASTER_OWNER && !findStripHost(score, owner)) {
+    throw new Error(`The piece has no "${owner}" to add effects to`)
+  }
+  const at = addedEffectIndex(score, owner)
+  const last = chain.effects[chain.effects.length - 1]
+  const effects = at !== undefined && last?.deviceId === MASTER_LIMITER ? chain.effects.slice(0, -1) : chain.effects
+  // Two of one effect in a chain are two devices: each takes an id nothing has, the one before it included.
+  const taken = takenDeviceIds(score)
+  return effects.map((effect, index): Operation => {
+    let n = 1
+    while (taken.has(`${effect.deviceId}-${n}`)) n += 1
+    const id = `${effect.deviceId}-${n}`
+    taken.add(id)
+    return {
+      type: 'device.add',
+      owner,
+      device: scoreDeviceFromPatch(id, effect),
+      ...(at !== undefined ? { index: at + index } : {}),
+    }
   })
 }
 

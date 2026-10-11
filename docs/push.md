@@ -145,7 +145,7 @@ What a press came to is written across the title line for a moment.
 | Chords | **Note** twice | Play, Hold, Drift, New, Another | Feel, Rhythm, Length, Octave, Colour, the picked chord | The four chords by name; the chord before and after on the ring |
 | Scale | **Scale** | In key, and six roots | Scale, Root, Pad octave | Lock keys, and the other six roots |
 | Perform | **Session** twice | Dials, Sounds, Follow, Capture, Update, Reset | Energy, Space, Tone, Go on, Morph over, Follow rules; with Sounds, how far each sound is let through | The sounds of the pads' columns: a press takes one out or brings it back |
-| Piece | **Session display** (Push 3); Setup, then Piece | Loop, Follow, Link, Reseed, Another, Plain, × 2, Marker | Tempo, Length, Depth, Seed, Comes round, Strokes age, Vibe, Vibe amount; then Zoom, Brush height, Keep hears | Marker before, Marker after, To start, Select, Paint, Erase, Automate, Sketch |
+| Piece | **Session display** (Push 3); Setup, then Piece | Loop, Follow, Link, New seed, Another, Plain, Double, Marker | Tempo, Length, Depth, Seed, Comes round, Strokes age, Vibe, Vibe amount; then Zoom, Brush height, Keep hears | Marker before, Marker after, To start, Select, Paint, Erase, Automate, Sketch |
 | Browse | **Add**, **Swap** (Push 3); **Browse**, **Add Track**, **Add Device** (Push 2) | Sounds, Presets, Chains, Instruments, Effects, Its presets; Hear; and what the list is for: Lay across, Load, Add | Any of them walks the list, a row every four clicks | The eight rows shown: a press picks one, another does what the list is for |
 | Setup | **Setup** | Input on and off, Rec with FX, Measure, Beat light, Keys play, Info view | Input device, Channels, Input level, Monitor, Layers fade, Keep hears, Pad lights, Display | Sessions, Export, Piece |
 | Sessions | **Sets** (Push 3), Setup then Sessions | Save, New, Refresh, Open | Any of them walks the list | The sessions shown: a press picks one, another opens it |
@@ -160,8 +160,9 @@ before them when their button is pressed again.
 In the browser, **Sounds** pressed again goes round its tabs (Factory, Made,
 Library, Local, Takes), and the row the cursor comes to is the brush. The
 factory sounds are in the order of the browser on screen, by kind (drones,
-pads and so on), with the kind written over each name; **Shift** and
-**Page left** or **right** go to the kind before and after. Presets
+pads and so on, with the basses, the drums and the glitches each a group of
+their own), with the group written over each name; **Shift** and
+**Page left** or **right** go to the group before and after. Presets
 and instruments go on the keys and chains and effects on the channel in
 view, as the person's own hand: nothing an agent is holding is refused, and
 each is one undo step. **Its presets** lists the presets of the device the
@@ -186,7 +187,7 @@ seconds does it.
 | **Undo** | Undo, and says what it took back; with Shift, redo |
 | **Delete** | The selected stroke or marker. Held: a pad of the field, a scene button, a device button. With Perform on the pads, held: a scene button deletes its scene, a cue pad takes its cue away; pressed by itself it does nothing there |
 | **Duplicate** | The selected stroke. Held: a pad of the field. With Perform on the pads, held: a scene button copies its scene |
-| **Quantize** | The selected stroke onto the beat; with Shift, onto the bar. A take or a sample that plays once keeps its length: it is not stretched into a loop |
+| **Quantize** | The selected stroke onto the beat, or onto the grid in a piece read by BPM; with Shift, onto the bar. A take or a sample that plays once keeps its length: it is not stretched into a loop |
 | **Automate** | The Automate tool on screen, on and off; with Shift, clears the selected stroke's level curve |
 | **New** | A new piece (asked twice when this one is not saved); with Shift, another start for this piece |
 | **Save** (Push 3) | Saves: in this browser, and over the session's file or saved session where it has one |

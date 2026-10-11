@@ -82,7 +82,7 @@ describe('the Local tab while a folder is watched', () => {
     show()
     expect(line()!.textContent).toBe('Watching Recordings · 2 audio files')
     expect(line()!.getAttribute('title')).toBe('/Users/someone/Recordings')
-    expect(line()!.className).not.toContain('text-al-danger')
+    expect(line()!.className).not.toContain('al-head__line--alarm')
     const info = resolveInfo(line()!)!
     expect(info.title).toBe('Watched folder')
     expect(info.text).toContain('The app watches Recordings')
@@ -92,9 +92,9 @@ describe('the Local tab while a folder is watched', () => {
   it('says why in red when the folder cannot be read, in whole', () => {
     show({ localSamples: [], watchedFolder: { ...RECORDINGS, files: [], error: SHUT_OUT } })
     expect(line()!.textContent).toBe(SHUT_OUT)
-    expect(line()!.className).toContain('text-al-danger')
+    expect(line()!.className).toContain('al-head__line--alarm')
     // A reason is read, so it wraps where a count is cut short.
-    expect(line()!.className).not.toContain('truncate')
+    expect(line()!.className).not.toContain('al-head__line--one')
   })
 
   it('picks a recording as the brush like any local sound', () => {

@@ -84,6 +84,7 @@ describe('list_devices', () => {
       deviceId: 'sine',
       name: 'Sine',
       category: 'instrument',
+      family: 'pad',
       description: 'Pure tones: the built-in sine voices.',
       parameters: 1,
       presets: [],
@@ -91,6 +92,19 @@ describe('list_devices', () => {
     const ids = devices.map((device: Result) => device.deviceId)
     expect(new Set(ids).size).toBe(ids.length)
     expect(ids.slice(1)).toEqual(STOCK_WASM_DEVICES.map((device) => device.id))
+
+    // Every instrument says its family, the group the picker lists it under; an effect has none.
+    for (const device of devices) expect('family' in device, device.deviceId).toBe(device.category === 'instrument')
+    const kits = await ok(host, 'list_devices', { family: 'drum' })
+    expect(kits.devices.map((device: Result) => [device.deviceId, device.family])).toEqual([
+      ['drum-kit', 'drum'],
+      ['glitch-kit', 'drum'],
+    ])
+    expect((await ok(host, 'list_devices', { family: 'drum', category: 'delay' })).total).toBe(0)
+    // The family is taken by its group's name as well: "drums" is the same two kits, and their rows still say the id.
+    expect((await ok(host, 'list_devices', { family: 'drums' })).devices).toEqual(kits.devices)
+    expect((await ok(host, 'list_devices', { family: 'pads' })).devices).toEqual((await ok(host, 'list_devices', { family: 'pad' })).devices)
+    expect(await refused(host, 'list_devices', { family: 'beat' })).toContain('family')
 
     const echo = devices.find((device: Result) => device.deviceId === 'tape-echo')
     expect(echo).toMatchObject({ name: 'Tape Echo', category: 'delay', parameters: 10 })
@@ -304,7 +318,7 @@ describe('create_sound before audio has started', () => {
       level: { peakDb: -6, averageDb: -14.9 },
       loops: false,
       url: `made:${FIRST}`,
-      where: 'Browser, Samples, Made tab',
+      where: 'Browser, Samples, From: Made',
     })
     // The browser turns to where the sound is; nothing is painted or picked.
     expect(host.page.browser).toEqual({ mode: 'samples', tab: 'made' })
