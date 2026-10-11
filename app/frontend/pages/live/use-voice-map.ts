@@ -150,9 +150,9 @@ export function useVoiceMap({ surface, labelFor, remember, nowSec }: UseVoiceMap
     [],
   )
 
-  // Esc leaves the picking, before it is the page's. A menu or a sheet that is open has it first, and
-  // so does a field that is typed in: each closes or clears what it is, as it always does, and the
-  // next Esc leaves the picking.
+  // Esc leaves the picking, before it is the page's. A menu that is open has it first and closes on it,
+  // as it always does; a field that is typed in keeps it, and Leave, or Esc from anywhere else, leaves
+  // the picking.
   useEffect(() => {
     if (picking === null) return
     const heard = (event: KeyboardEvent) => {
