@@ -825,7 +825,7 @@ message.
 
 | What a person can do | Where | Agent tool | Note |
 | --- | --- | --- | --- |
-| Turn the live input on and off | Device strip, Input | `set_live_input`, `get_live_input` | The first time, the browser asks the person for the microphone. |
+| Turn the live input on and off | Device strip, Input; the switch under the name of the Mic strip of the mix | `set_live_input`, `get_live_input` | The first time, the browser asks the person for the microphone. |
 | Monitor, level and pan of the input | Device strip, Input, Monitor and In the mix | `set_control` | Saved with the piece, as the input's effects are, and undone with the rest. |
 | Measure round-trip latency | Device strip, Input, the Timing line, Measure | `measure_latency` |  |
 | Pick the input device and its channels: stereo, mono, or one input alone | Device strip, Input; the device also in Settings, Audio, Input | `set_input_source`, `get_live_input` | Device names show once the person has allowed the microphone. |

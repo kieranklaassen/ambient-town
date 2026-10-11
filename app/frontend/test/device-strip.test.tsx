@@ -233,10 +233,13 @@ function Strip({
   open,
   onOpenChange,
   narrow,
+  mixShown,
 }: {
   /** Whether the bar is open and what its fold cell calls, as the page hands them over; left out, a bar with no fold. */
   open?: boolean
   onOpenChange?: (open: boolean) => void
+  /** Whether the Mix is on screen, as the page knows it; left out, whenever the bar is open on it. */
+  mixShown?: boolean
   /** A narrow shell: the bar's side lies across its first row. */
   narrow?: boolean
   /** The way into MIDI Map mode, as the page hands it over. */
@@ -362,6 +365,7 @@ function Strip({
         rows={rows}
         open={open}
         onOpenChange={onOpenChange}
+        mixShown={mixShown}
         narrow={narrow}
         settings={{ ...DEFAULT_REVERB_SETTINGS, masterGain }}
         onChange={(field, value) => {
@@ -2962,6 +2966,143 @@ describe('The mix', () => {
     )
     expect(text('mic', 'note')).toBe('On')
     expect(strip('mic').classList.contains('al-strip--off')).toBe(false)
+  })
+
+  it('switches the live input on and off from the Mic strip, as the power switch in its chain does', async () => {
+    const { live } = await buildEngine()
+    const asked: boolean[] = []
+    const withInput = (state: Partial<LiveInputPanelProps['input']>): LiveInputPanelProps => ({
+      ...liveInput,
+      input: { ...liveInput.input, ...state },
+      onInputEnabledChange: (on) => asked.push(on),
+    })
+    const power = () => part('mic', 'power') as HTMLButtonElement
+    const { rerender, container } = render(<Strip live={live} view="mix" input={withInput({})} />)
+    // Off: the line under the name is the switch, unlit, and a press asks for the input.
+    expect(part('mic', 'note').contains(power())).toBe(true)
+    expect(power().getAttribute('aria-label')).toBe('Mic input: Off')
+    expect(power().getAttribute('aria-pressed')).toBe('false')
+    expect(infoOf(power())).toBe('Input')
+    expect(findInfo(power(), document.body)?.entry.text).toContain('A press opens the input device')
+    fireEvent.click(power())
+    expect(asked).toEqual([true])
+
+    // While the browser is asked for the device there is nothing to press.
+    rerender(<Strip live={live} view="mix" input={withInput({ busy: true })} />)
+    expect(text('mic', 'note')).toBe('Opening')
+    expect(power().disabled).toBe(true)
+
+    // On: lit, and a press closes the input.
+    rerender(<Strip live={live} view="mix" input={withInput({ enabled: true })} />)
+    expect(text('mic', 'note')).toBe('On')
+    expect(power().getAttribute('aria-pressed')).toBe('true')
+    expect(power().disabled).toBe(false)
+    expect(findInfo(power(), document.body)?.entry.text).toContain('A press closes it')
+    fireEvent.click(power())
+    expect(asked).toEqual([true, false])
+
+    // A Link channel that is waited for is switched on, and a press lets go of it.
+    rerender(<Strip live={live} view="mix" input={withInput({ kind: 'link', waiting: true })} />)
+    expect(text('mic', 'note')).toBe('Waiting')
+    expect(power().getAttribute('aria-pressed')).toBe('true')
+    expect(strip('mic').classList.contains('al-strip--off')).toBe(true)
+    fireEvent.click(power())
+    expect(asked).toEqual([true, false, false])
+    // A Link channel that is being opened is waited for too: it can be let go of meanwhile.
+    rerender(<Strip live={live} view="mix" input={withInput({ kind: 'link', waiting: true, busy: true })} />)
+    expect(text('mic', 'note')).toBe('Opening')
+    expect(power().disabled).toBe(false)
+    // Set to a Link channel and off, the switch says no microphone is asked for.
+    rerender(<Strip live={live} view="mix" input={withInput({ kind: 'link' })} />)
+    expect(findInfo(power(), document.body)?.entry.text).toContain('no microphone is asked for')
+    expect(undescribedControls(container)).toEqual([])
+  })
+
+  it('has nothing to press on the Mic strip’s switch before audio starts', () => {
+    const asked: boolean[] = []
+    render(<Strip view="mix" input={{ ...liveInput, onInputEnabledChange: (on) => asked.push(on) }} />)
+    const power = part('mic', 'power') as HTMLButtonElement
+    expect(power.disabled).toBe(true)
+    expect(findInfo(power, document.body)?.entry.text).toContain('Works once audio has started.')
+    fireEvent.click(power)
+    expect(asked).toEqual([])
+  })
+
+  it('turns to the chain of the Mic when the input could not be opened from the mix', async () => {
+    const { live } = await buildEngine()
+    const refused = 'The microphone is not allowed on this page.'
+    const withInput = (state: Partial<LiveInputPanelProps['input']>): LiveInputPanelProps => ({
+      ...liveInput,
+      input: { ...liveInput.input, ...state },
+    })
+    const views: StripView[] = []
+    const onViewChange = (view: StripView) => void views.push(view)
+    const { rerender } = render(<Strip live={live} input={withInput({})} onViewChange={onViewChange} />)
+    fireEvent.click(screen.getByTestId('strip-view-mix'))
+    views.length = 0
+    // A refusal that was there before the press (Record met it, say) turns nothing.
+    rerender(<Strip live={live} input={withInput({ error: refused })} onViewChange={onViewChange} />)
+    expect(views).toEqual([])
+    expect(findInfo(part('mic', 'power'), document.body)?.entry.text).toContain(refused)
+    expect(part('mic', 'power').title).toBe(refused)
+
+    fireEvent.click(part('mic', 'power'))
+    rerender(<Strip live={live} input={withInput({ busy: true })} onViewChange={onViewChange} />)
+    expect(views).toEqual([])
+    rerender(<Strip live={live} input={withInput({ error: refused })} onViewChange={onViewChange} />)
+    // The chain of the Mic says why, in its Live input block.
+    expect(views).toEqual(['chain'])
+    expect(shownChain()).toBe('input')
+    expect(screen.getByTestId('live-input-error').textContent).toBe(refused)
+
+    // An input that opens leaves the mix where it is, and so does a refusal met later some other way.
+    fireEvent.click(screen.getByTestId('strip-view-mix'))
+    views.length = 0
+    fireEvent.click(part('mic', 'power'))
+    rerender(<Strip live={live} input={withInput({ busy: true })} onViewChange={onViewChange} />)
+    rerender(<Strip live={live} input={withInput({ enabled: true })} onViewChange={onViewChange} />)
+    rerender(<Strip live={live} input={withInput({ error: refused })} onViewChange={onViewChange} />)
+    expect(views).toEqual([])
+    expect(screen.getByTestId('mixer')).toBeTruthy()
+  })
+
+  it('leaves the bar alone when the Mix was left before the input was refused', async () => {
+    const { live } = await buildEngine()
+    const refused = 'The microphone is not allowed on this page.'
+    const withInput = (state: Partial<LiveInputPanelProps['input']>): LiveInputPanelProps => ({
+      ...liveInput,
+      input: { ...liveInput.input, ...state },
+    })
+    const views: StripView[] = []
+    const onViewChange = (view: StripView) => void views.push(view)
+    /** A press on the switch in the Mix, with the browser still asking. */
+    const pressInTheMix = (rerender: (ui: React.ReactElement) => void, props: Partial<Parameters<typeof Strip>[0]> = {}) => {
+      fireEvent.click(screen.getByTestId('strip-view-mix'))
+      fireEvent.click(part('mic', 'power'))
+      rerender(<Strip live={live} input={withInput({ busy: true })} onViewChange={onViewChange} {...props} />)
+      views.length = 0
+    }
+    const { rerender } = render(<Strip live={live} input={withInput({})} onViewChange={onViewChange} />)
+
+    // To the chain of the Keys while the browser asks: it stays the Keys' chain.
+    pressInTheMix(rerender)
+    fireEvent.click(screen.getByTestId('mix-open-chain-keys'))
+    views.length = 0
+    rerender(<Strip live={live} input={withInput({ error: refused })} onViewChange={onViewChange} />)
+    expect(views).toEqual([])
+    expect(shownChain()).toBe('instrument')
+
+    // Under the perform deck the bar is put away on the Mix it showed last: the page says it is not on screen.
+    pressInTheMix(rerender)
+    rerender(<Strip live={live} input={withInput({ busy: true })} onViewChange={onViewChange} mixShown={false} />)
+    rerender(<Strip live={live} input={withInput({ error: refused })} onViewChange={onViewChange} mixShown={false} />)
+    expect(views).toEqual([])
+
+    // Folded while the browser asks: the folded row goes on naming the Mix.
+    pressInTheMix(rerender, { open: true, onOpenChange: () => {} })
+    rerender(<Strip live={live} input={withInput({ busy: true })} onViewChange={onViewChange} open={false} onOpenChange={() => {}} />)
+    rerender(<Strip live={live} input={withInput({ error: refused })} onViewChange={onViewChange} open={false} onOpenChange={() => {}} />)
+    expect(views).toEqual([])
   })
 
   it('names the Keys strip after a plug-in that is not here, as the instrument’s panel does', async () => {
