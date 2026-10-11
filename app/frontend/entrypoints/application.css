@@ -8595,10 +8595,10 @@ html.al-number-dragging * {
   color: var(--lm-accent);
 }
 
-/* The two ends of the range a knob is moved over: a number each. */
+/* The two ends of the range a knob is moved over: a number each, "43.4%" with room before the arrow. */
 .lm-dropdown.al-way__range {
   flex: none;
-  inline-size: 52px;
+  inline-size: 58px;
   padding-inline: 5px 14px;
   font-family: var(--font-mono);
   font-size: 10px;
@@ -9120,14 +9120,15 @@ html.al-number-dragging * {
 /*
   Sing on a low bar: a fader, and a knob the voice moves, stay one thing under their name where the other rows
   give theirs up. Side by side with the choices a fader was left a few px to be drawn in, and nothing said which
-  of two faders was Pull, or which of two bars the vowel's.
+  of two faders was Pull, or which of two knobs the vowel's. Under a finger a row with a fader is a line of its
+  own by the rule for every way of Record (round three): the width here is for a pointer.
 */
 @container record (max-height: 229px) {
   .al-sing .al-way__rows > :is(.lm-block-row:has(> .lm-fader), .al-way__move) {
     display: flex;
   }
 
-  .al-sing .al-way__rows > .lm-block-row:has(> .lm-fader) {
+  .al-recway__body:not(.lm-finger) .al-sing .al-way__rows > .lm-block-row:has(> .lm-fader) {
     flex: 1 1 150px;
     flex-wrap: nowrap;
   }
@@ -9177,8 +9178,9 @@ html.al-number-dragging * {
   }
 
   /*
-    Feel and Moves are four lines there, which is all the room under the action: the drawing is the Notes
-    side's, and these two are what they set.
+    Feel and Moves are four lines there, which with a pointer is all the room under the action: the drawing is
+    the Notes side's, and these two are what they set. Under a finger each line is a finger tall (round three),
+    and the four scroll under the action where six and the drawing did.
   */
   .al-sing:not([data-side='notes']) > .al-way__well {
     display: none;
@@ -9199,7 +9201,7 @@ html.al-number-dragging * {
     inline-size: 60px;
   }
 
-  /* Four lines of 20 px with 2 px between are the 86 px there are: the foot of the last is the panel's. */
+  /* With a pointer, four lines of 20 px with 2 px between are the 86 px there are: the foot of the last is the panel's. */
   .al-sing .al-way__rows > :is(.lm-block-row:has(> .lm-fader), .al-way__move, .al-way__ends-row) {
     min-block-size: 20px;
   }
