@@ -19,7 +19,8 @@ class EarlyAccessesController < ApplicationController
   def new
     return redirect_to root_url if early_access?
 
-    render inertia: "auth/early-access"
+    # Where the Every door is on, the page offers its two ways in under the password's.
+    render inertia: "auth/early-access", props: { door: Every.door? }
   end
 
   def create

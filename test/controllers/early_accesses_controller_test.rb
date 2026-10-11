@@ -277,6 +277,42 @@ class EarlyAccessesControllerTest < ActionDispatch::IntegrationTest
     assert_operator filters.index(:require_this_site), :<, filters.rindex { |filter| filter.is_a?(Proc) }
   end
 
+  test "with the Every door on, the page that asks for the password offers the door too" do
+    with_fake_every do
+      with_early_access do
+        get new_early_access_path
+
+        assert_response :success
+        assert_equal "auth/early-access", inertia_props["component"]
+        assert_equal true, inertia_props["props"]["door"]
+      end
+    end
+  end
+
+  test "with nothing of Every's set, the page asks for the password and offers no door" do
+    with_early_access do
+      get new_early_access_path
+
+      assert_response :success
+      assert_equal "auth/early-access", inertia_props["component"]
+      assert_equal false, inertia_props["props"]["door"]
+    end
+  end
+
+  test "an owner-only site has no door, whatever of Every's is set: the page asks for the password only" do
+    with_fake_every do
+      with_early_access do
+        with_owner_only do
+          get new_early_access_path
+
+          assert_response :success
+          assert_equal "auth/early-access", inertia_props["component"]
+          assert_equal false, inertia_props["props"]["door"]
+        end
+      end
+    end
+  end
+
   private
     # As production is set: the test environment turns the check for forged requests off.
     def with_forgery_protection

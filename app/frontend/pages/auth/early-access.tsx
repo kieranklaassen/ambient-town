@@ -1,7 +1,17 @@
-import { Head, useForm } from '@inertiajs/react'
-import type { FormEvent } from 'react'
+import { Head, useForm, usePage } from '@inertiajs/react'
+import { type FormEvent, useId } from 'react'
 
-export default function EarlyAccess() {
+import { DOOR } from '@/lib/every-door'
+
+/** Said with each of the door's posts, so what the server says of it comes back here and not to the landing page. */
+const DOOR_FROM = 'code'
+
+interface EarlyAccessProps {
+  /** The server offers the Every door (Every.door?): two more ways in, under the code's form. */
+  door?: boolean
+}
+
+export default function EarlyAccess({ door = false }: EarlyAccessProps) {
   const { data, setData, post, processing, errors } = useForm({ password: '' })
 
   function submit(e: FormEvent) {
@@ -12,46 +22,141 @@ export default function EarlyAccess() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-zinc-950 text-zinc-100">
       <Head title="Early access - Ambient Town" />
-      <form onSubmit={submit} className="w-full max-w-sm space-y-6 rounded-xl border border-zinc-800 bg-zinc-900 p-8">
-        <div>
-          <h1 className="text-xl font-medium tracking-wide">Ambient Town</h1>
-          <p className="mt-1 text-sm text-zinc-400">Early access. Enter the password to come in.</p>
-        </div>
+      <div className="w-full max-w-sm space-y-6 rounded-xl border border-zinc-800 bg-zinc-900 p-8">
+        <form onSubmit={submit} className="space-y-6">
+          <div>
+            <h1 className="text-xl font-medium tracking-wide">Ambient Town</h1>
+            <p className="mt-1 text-sm text-zinc-400">Early access. Enter the password to come in.</p>
+          </div>
 
-        {errors.password && (
-          <p className="rounded-md border border-red-900 bg-red-950 px-3 py-2 text-sm text-red-300">
-            {errors.password}
-          </p>
-        )}
+          {errors.password && (
+            <p className="rounded-md border border-red-900 bg-red-950 px-3 py-2 text-sm text-red-300">
+              {errors.password}
+            </p>
+          )}
 
-        <label className="block">
-          <span className="mb-1 block text-sm text-zinc-400">Password</span>
-          <input
-            type="password"
-            autoComplete="off"
-            autoFocus
-            required
-            value={data.password}
-            onChange={(e) => setData('password', e.target.value)}
-            className="w-full rounded-md border-zinc-700 bg-zinc-800 text-zinc-100 focus:border-teal-500 focus:ring-teal-500"
-          />
-        </label>
+          <label className="block">
+            <span className="mb-1 block text-sm text-zinc-400">Password</span>
+            <input
+              type="password"
+              autoComplete="off"
+              autoFocus
+              required
+              value={data.password}
+              onChange={(e) => setData('password', e.target.value)}
+              className="w-full rounded-md border-zinc-700 bg-zinc-800 text-zinc-100 focus:border-teal-500 focus:ring-teal-500"
+            />
+          </label>
 
-        <button
-          type="submit"
-          disabled={processing}
-          className="w-full rounded-md bg-teal-600 px-4 py-2 font-medium text-white transition hover:bg-teal-500 disabled:opacity-50"
-        >
-          Unlock
-        </button>
+          <button
+            type="submit"
+            disabled={processing}
+            className="w-full rounded-md bg-teal-600 px-4 py-2 font-medium text-white transition hover:bg-teal-500 disabled:opacity-50"
+          >
+            Unlock
+          </button>
+        </form>
+
+        {door && <Door />}
 
         <p className="text-center text-sm text-zinc-400">
-          Have an account?{' '}
+          {door ? DOOR.account : 'Have an account?'}{' '}
           <a href="/session/new" className="text-teal-400 underline hover:text-teal-300">
             Sign in
           </a>
           .
         </p>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * The Every door, under the code's form: an address makes a free Every account and lets the
+ * browser in, and "Sign in with Every" lets in someone Every already knows. What the server
+ * says of either is read from the page and not from the form: the return from Every arrives
+ * on a full page load, where a form has nothing of its own to say.
+ */
+function Door() {
+  const page = usePage()
+  const field = useId()
+  const form = useForm({ email_address: '', from: DOOR_FROM })
+  const wrong = [page.props.errors?.email_address ?? []].flat().join(' ')
+  const refused = [page.props.errors?.every ?? []].flat().join(' ')
+
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    form.post(DOOR.arrivalsPath)
+  }
+
+  return (
+    <div className="space-y-6 border-t border-zinc-800 pt-6">
+      <form method="post" action={DOOR.arrivalsPath} onSubmit={submit} className="space-y-3">
+        <input type="hidden" name="from" value={DOOR_FROM} />
+        <div>
+          <label htmlFor={field} className="mb-1 block text-sm text-zinc-400">
+            {DOOR.label}
+          </label>
+          <input
+            id={field}
+            type="email"
+            name="email_address"
+            required
+            maxLength={254}
+            autoComplete="email"
+            placeholder={DOOR.placeholder}
+            value={form.data.email_address}
+            onChange={(event) => form.setData('email_address', event.target.value)}
+            aria-invalid={wrong ? true : undefined}
+            aria-describedby={wrong ? `${field}-note ${field}-wrong` : `${field}-note`}
+            className="w-full rounded-md border-zinc-700 bg-zinc-800 text-zinc-100 focus:border-teal-500 focus:ring-teal-500"
+          />
+        </div>
+
+        {wrong && (
+          <p id={`${field}-wrong`} role="alert" className="rounded-md border border-red-900 bg-red-950 px-3 py-2 text-sm text-red-300">
+            {wrong}
+          </p>
+        )}
+
+        <p className="text-xs text-zinc-500">
+          <span id={`${field}-note`}>{DOOR.note}</span> {DOOR.read}{' '}
+          <a href={DOOR.terms.href} target="_blank" rel="noopener" className="text-teal-400 underline hover:text-teal-300">
+            {DOOR.terms.label}
+          </a>{' '}
+          {DOOR.and}{' '}
+          <a href={DOOR.privacy.href} target="_blank" rel="noopener" className="text-teal-400 underline hover:text-teal-300">
+            {DOOR.privacy.label}
+          </a>
+          .
+        </p>
+
+        <button
+          type="submit"
+          disabled={form.processing}
+          className="w-full rounded-md border border-zinc-700 px-4 py-2 font-medium text-zinc-100 transition hover:border-teal-500 disabled:opacity-50"
+        >
+          {form.processing ? DOOR.sending : DOOR.button}
+        </button>
+      </form>
+
+      {/* A plain form: the press leaves the page for Every, so nothing here sends it in the browser's place. */}
+      <form method="post" action={DOOR.signInPath} className="space-y-3">
+        <input type="hidden" name="from" value={DOOR_FROM} />
+        <p className="text-sm text-zinc-400">{DOOR.member}</p>
+
+        {refused && (
+          <p role="alert" className="rounded-md border border-red-900 bg-red-950 px-3 py-2 text-sm text-red-300">
+            {refused}
+          </p>
+        )}
+
+        <button
+          type="submit"
+          className="w-full rounded-md border border-zinc-700 px-4 py-2 font-medium text-zinc-100 transition hover:border-teal-500"
+        >
+          {DOOR.signIn}
+        </button>
       </form>
     </div>
   )
