@@ -19,6 +19,7 @@ import {
 } from '@/pages/live/paint-depth'
 import { PAINT_TOOLS, type PaintTool } from '@/pages/live/paint-tools'
 import { AGE_FADE_DB_PER_ROW, AGE_ROWS, passesLeft } from '@/pages/live/stroke-age'
+import { MERGE_LIES_OVER, MERGE_SET_BACK } from '@/pages/live/stroke-merge'
 import {
   CHORD_PASS_CHOICES,
   CHORD_STEP_RANGE,
@@ -90,6 +91,7 @@ import {
   VARY_OFF_ON_REMOTE,
   describeVibe,
   isHeard,
+  needEngine,
   paintSound,
   remoteOf,
   samePiece,
@@ -421,7 +423,15 @@ export const strokeTools: AgentTool[] = [
         .filter((stroke) => args.fromSec === undefined || clipEndSec(stroke) > args.fromSec)
         .filter((stroke) => args.toSec === undefined || stroke.startSec < args.toSec)
         .map(describeIn(host))
-      return { ...fieldOf(host), total: strokes.length, selectedStrokeId: host.state().selectedId, strokes }
+      const { selectedId, selectedIds } = host.state()
+      return {
+        ...fieldOf(host),
+        total: strokes.length,
+        selectedStrokeId: selectedId,
+        // Only where there are several: the strokes selected together, the one above picked last.
+        ...(selectedIds.length > 1 ? { selectedStrokeIds: selectedIds } : {}),
+        strokes,
+      }
     },
   },
   {
@@ -871,15 +881,48 @@ export const strokeTools: AgentTool[] = [
     name: 'select_stroke',
     title: 'Select a stroke',
     description:
-      'Selects a stroke on the field (or with null, nothing), as a click on it does: the toolbar then shows its mute, reverse and size, and the Strokes channel ("sound") shows its sound\'s effects. Selection only points things out to the person; your own edits take stroke ids and need no selection.',
+      'Selects a stroke on the field (or with null, nothing), as a click on it does: the toolbar then shows its mute, reverse and size, and the Strokes channel ("sound") shows its sound\'s effects. With add, the stroke joins what is selected, as Shift and a click on it does: it is then the one the toolbar shows, the others stay selected with it, and the person\'s Mute, Reverse, Delete and Merge work on all of them. Selection only points things out to the person; your own edits take stroke ids and need no selection.',
     area: 'strokes',
-    input: object({ strokeId: { type: ['string', 'null'], description: 'The stroke to select, or null to select nothing.' } }, [
-      'strokeId',
-    ]),
-    run: async (args: { strokeId: string | null }, host) => {
-      host.select(args.strokeId === null ? null : findStroke(host, args.strokeId).id)
+    input: object(
+      {
+        strokeId: { type: ['string', 'null'], description: 'The stroke to select, or null to select nothing.' },
+        add: boolean('Add it to the strokes that are selected (true), instead of selecting it by itself.'),
+      },
+      ['strokeId'],
+    ),
+    run: async (args: { strokeId: string | null; add?: boolean }, host) => {
+      host.select(args.strokeId === null ? null : findStroke(host, args.strokeId).id, args.add === true)
       await host.settle()
-      return { selectedStrokeId: host.state().selectedId }
+      const { selectedId, selectedIds } = host.state()
+      // Several are named only where there are several: the one above is the last of them.
+      return { selectedStrokeId: selectedId, ...(selectedIds.length > 1 ? { selectedStrokeIds: selectedIds } : {}) }
+    },
+  },
+  {
+    name: 'merge_strokes',
+    title: 'Merge strokes into one',
+    description:
+      'Makes one stroke of several: Merge on the menu of a selected stroke (Mod+J, Consolidate in Ableton Live). The strokes are rendered to one piece of audio, which is kept as a take ("Merged 3", source "take" in list_sounds), and one stroke of that take stands where they were, from the start of the first to the end of the last; the strokes that were merged go. One undo step. The merged stroke sounds as its parts did. What they share stays live, and what they do not is in the audio: strokes on one line of the field (the same row and size) leave a stroke on that line, whose place is still its row\'s, and otherwise each stroke\'s place and the room it rang in are in the audio and the merged stroke sits in front (row 0, where a place does nothing; one row tall when the usual two are taken); strokes that play through one channel of the mix leave a take that plays through that channel too, its level, pan and effects still on the mixer, and otherwise each channel is in the audio and the take has a channel of its own with nothing set (place and channel in the answer say which: kept or printed, joined or printed). The cross-fades the strokes had on the field are in the audio, and a stroke that is not merged keeps a fade it had from one that is: it is written into that stroke. The merged stroke is put where it cross-fades with nothing. Only then is it not quite its parts, and the answer says so: with a printed place and the front rows taken it sits on the first open line behind them, its level made up, and sounds a little further off (setBack); with no line open at all it lies over another stroke and cross-fades with it (liesOver). Muted strokes are not merged and stay where they are; a mute or a solo on the mixer is not in the audio. The result is audio: it no longer follows the tempo or the key, plays on every pass whatever the chance of its parts was, and holds the chord each part plays first. Fails with fewer than two strokes that sound, while a sound of them is still loading, and when a stroke changed while the audio was made.',
+    area: 'strokes',
+    input: object({ strokeIds: list('The strokes to merge: two or more.', STROKE_ID, { minItems: 2, maxItems: 256 }) }, ['strokeIds']),
+    needsAudio: true,
+    run: async (args: { strokeIds: string[] }, host) => {
+      needEngine(host)
+      const ids = [...new Set(args.strokeIds.map((id) => findStroke(host, id).id))]
+      const outcome = await host.mergeStrokes(ids)
+      await host.settle()
+      if (!outcome.merged) fail(outcome.reason)
+      return {
+        merged: outcome.parts,
+        ...(outcome.left > 0 ? { leftMuted: outcome.left } : {}),
+        place: outcome.place,
+        channel: outcome.channel,
+        ...(outcome.back > 0 ? { setBack: MERGE_SET_BACK } : {}),
+        ...(outcome.over ? { liesOver: MERGE_LIES_OVER } : {}),
+        stroke: describeIn(host)(outcome.stroke),
+        total: host.arrangement.strokes.length,
+        ...(host.state().takesPersistent ? {} : { note: 'This browser is not keeping takes: they last until the page closes.' }),
+      }
     },
   },
   {

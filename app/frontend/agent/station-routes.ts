@@ -192,6 +192,8 @@ const STROKES = {
   set_age: HERE,
   set_vibe: HERE,
   select_stroke: HERE,
+  // A merge makes a sound: the strokes are rendered to one take on the engine that plays them, and the take is kept there.
+  merge_strokes: refuse('sounds'),
   set_paint_tool: HERE,
   set_brush: HERE,
   propose_strokes: HERE,
@@ -523,6 +525,9 @@ const KEYS: Readonly<Record<KeyAction, PressRow>> = {
   'stroke.copy': 'here',
   'stroke.cut': stands('remove_strokes'),
   'stroke.paste': stands('add_strokes'),
+  'stroke.merge': stands('merge_strokes'),
+  // What is selected is this page's own.
+  'stroke.selectAll': 'here',
   // A stroke or a marker that is selected is moved, which is an edit. With nothing selected the arrows move the playhead.
   'nudge.left': { tool: 'update_strokes', unselected: 'seek' },
   'nudge.right': { tool: 'update_strokes', unselected: 'seek' },

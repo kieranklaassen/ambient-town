@@ -134,7 +134,7 @@ export function channelCommands(
 }
 
 /** The shortcuts that do nothing without a stroke selected. */
-const NEEDS_STROKE: ReadonlySet<string> = new Set(['stroke.mute', 'stroke.reverse', 'stroke.copy', 'stroke.cut'])
+const NEEDS_STROKE: ReadonlySet<string> = new Set(['stroke.mute', 'stroke.reverse', 'stroke.copy', 'stroke.cut', 'stroke.merge'])
 
 /** What is typed after the tempo's name for Find to write it there: Enter on its row puts this in the field. */
 export const TEMPO_TYPED = 'tempo '

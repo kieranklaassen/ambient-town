@@ -783,6 +783,7 @@ describe('usePaletteCommands', () => {
       'Reverse the selected stroke',
       'Copy the selected stroke',
       'Cut the selected stroke',
+      'Merge the selected strokes into one',
       'Chords of the selected stroke',
     ])
     rerender(actions({ loopEnabled: false }))
