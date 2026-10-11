@@ -353,6 +353,15 @@ describe('where the cursor starts on a family’s word', () => {
     expect(search('bow').onPreset).toBe(false)
   })
 
+  it('lists the presets of other instruments in the order the instruments stand in, family by family, while nothing is typed', () => {
+    const kept = [presetKey('clarinet', 'Low reed'), presetKey('felt-piano', 'Soft'), presetKey('ember', 'Warm pad')]
+    const starred = soundResults({ instruments: LISTED, query: '', filter: 'starred', shownId: null, loadedId: 'sine', starred: new Set(kept), recent: [] })
+    // By name the clarinet is before the piano; by family the pads, the keys, then the wind.
+    expect(names(starred.left)).toEqual(['Ember', 'Felt Piano', 'Clarinet'])
+    expect(presets(starred.own)).toEqual(['Ember · Warm pad'])
+    expect(presets(starred.others)).toEqual(['Felt Piano · Soft', 'Clarinet · Low reed'])
+  })
+
   it('is on the first preset found when no instrument answers by name or family', () => {
     expect(cursor('cello')).toBe('Bow · Cello')
     expect(search('cello').onPreset).toBe(true)

@@ -425,24 +425,33 @@ describe('PickerPanel, the row the cursor is on', () => {
     expect(onMove).toHaveBeenCalledTimes(3)
   })
 
-  it('moves a page short by the rows that group heads on the way take the room of', () => {
-    const onMove = vi.fn()
-    openPicker({ onMove })
-    // A list 60 high with rows of 20 shows three: a page is two. The cursor is on Coil, and a head as tall as a row stands between it and Dust.
-    Object.defineProperty(screen.getByTestId('list'), 'clientHeight', { value: 60 })
-    Object.defineProperty(screen.getByTestId('row-Coil'), 'offsetHeight', { value: 20 })
-    const laid = (name: string, top: number) =>
-      vi.spyOn(screen.getByTestId(`row-${name}`), 'getBoundingClientRect').mockReturnValue(new DOMRect(0, top, 100, 20))
-    laid('Air', 0)
-    laid('Bell', 20)
-    laid('Coil', 40)
-    laid('Dust', 80)
-    // Down, the head is on the way: Dust is the one row seen with Coil.
+  it('moves a page short by the rows that group heads on the way take the room of, down and up', () => {
+    // Four rows of 20 with a head as tall as a row after the first and before the last.
+    const lay = () => {
+      Object.defineProperty(screen.getByTestId('list'), 'clientHeight', { value: 80, configurable: true })
+      for (const [name, top] of [['Air', 0], ['Bell', 40], ['Coil', 60], ['Dust', 100]] as const) {
+        const row = screen.getByTestId(`row-${name}`)
+        Object.defineProperty(row, 'offsetHeight', { value: 20, configurable: true })
+        vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, top, 100, 20))
+      }
+    }
+    // A list 80 high holds four rows: a page is three, which from Air would be Dust. With the heads on the
+    // way Air and Coil are the furthest two seen at once: the page is two, and Dust is not passed unseen.
+    const down = vi.fn()
+    openPicker({ on: 'Air', onMove: down })
+    lay()
     fireEvent.keyDown(screen.getByTestId('search'), { key: 'PageDown' })
-    expect(onMove).toHaveBeenLastCalledWith(1)
-    // Up, no head is: the page is its two rows.
+    expect(down).toHaveBeenLastCalledWith(2)
+    // Up from Air there is no row: the step is one, which the list stops.
     fireEvent.keyDown(screen.getByTestId('search'), { key: 'PageUp' })
-    expect(onMove).toHaveBeenLastCalledWith(-2)
+    expect(down).toHaveBeenLastCalledWith(-1)
+    cleanup()
+    // Up from Dust the same: Bell is the furthest seen with it.
+    const up = vi.fn()
+    openPicker({ on: 'Dust', onMove: up })
+    lay()
+    fireEvent.keyDown(screen.getByTestId('search'), { key: 'PageUp' })
+    expect(up).toHaveBeenLastCalledWith(-2)
   })
 
   it('moves one row a page in a list too short for two rows, not the ten of a list that cannot be measured', () => {

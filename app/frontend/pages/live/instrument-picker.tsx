@@ -272,7 +272,8 @@ export function soundResults({
   const namedAt = own.findIndex((row) => row.match && namedAsTyped(row.preset, query))
   const others: PresetRow[] =
     searching || keeps
-      ? listed
+      ? // In the order the instruments stand in at the left while nothing is searched for: family by family.
+        (searching ? listed : left.map((row) => row.instrument))
           .filter((instrument) => instrument !== shown)
           .flatMap((instrument) =>
             (searching ? foundIn(instrument) : presetsOf(instrument)).map((preset) => ({
@@ -664,17 +665,22 @@ function LoadedBlock({
   const rightId = (index: number) => `${panelId}-preset-${index}`
   const activeId = onPresets ? rightId(rightAt) : shown ? leftId(leftAt) : undefined
   useRowInView(activeId, open)
-  // Another search, or another order of the instruments under a chip, is another list: it starts from
-  // its top and then shows the cursor's row. A row is named by where it stands, so the first row of one
-  // search and of the next are one name, and a list scrolled by hand would stay in the tail of what did
-  // not match. A chip that leaves the rows as they are leaves the list where it is.
+  // Another search, or a chip that leaves other rows or another order of them, is another list: it
+  // starts from its top and then shows the cursor's row. A row is named by where it stands, so the first
+  // row of one search and of the next are one name, and a list scrolled by hand would stay in the tail
+  // of what did not match. A chip that leaves the rows as they are leaves the list where it is, and so
+  // does a row that comes or goes under the chip that is lit: a star taken off, a load that is kept.
   const instrumentList = useRef<HTMLDivElement>(null)
   const leftOrder = left.map((row) => row.instrument.id).join()
+  const listedAs = useRef({ query, filter, leftOrder })
   useEffect(() => {
+    const was = listedAs.current
+    listedAs.current = { query, filter, leftOrder }
+    if (was.query === query && (was.filter === filter || was.leftOrder === leftOrder)) return
     if (instrumentList.current) instrumentList.current.scrollTop = 0
     if (activeId) document.getElementById(activeId)?.scrollIntoView?.({ block: 'nearest' })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, leftOrder])
+  }, [query, filter, leftOrder])
 
   const searching = query.trim() !== ''
   const loading = loadingId !== null
@@ -830,7 +836,10 @@ function LoadedBlock({
         // answers it. A row the search put it on that no longer does is not left for Return to load: the
         // cursor goes where the search puts it under the chip, and back to what plays when it finds nothing.
         const under = soundResults({ instruments, query, filter: next, shownId, loadedId: device.id, starred, recent })
-        if (!under.left.find((row) => row.instrument.id === shownId)?.match) aim(query, next)
+        // A preset the search found is such a row too: its instrument may still answer (by its family,
+        // or by a preset kept under the chip) while no preset of the search's is left to be on.
+        const presetGone = onPresets && target?.match === true && under.startAt < 0
+        if (presetGone || !under.left.find((row) => row.instrument.id === shownId)?.match) aim(query, next)
       }}
       title={title}
       testId={`sound-filter-${id}`}
