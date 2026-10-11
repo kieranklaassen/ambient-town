@@ -127,7 +127,7 @@ function FigureCell({ label, value, min, max, step, write, unit, onCommit, info,
     if (text.trim() !== '' && Number.isFinite(typed) && held(typed) !== value) onCommit(held(typed))
   }
   return (
-    <label className="flex shrink-0 items-center border-r border-al-border pl-1.5 text-[10px] text-al-muted" {...infoProps(label, infoText(info, `Return keeps what is typed; Esc leaves it as it was. Up and Down step by ${step} ${unit}.`))}>
+    <label className="al-sounds__figure flex shrink-0 items-center border-r border-al-border pl-1.5 text-[10px] text-al-muted" {...infoProps(label, infoText(info, `Return keeps what is typed; Esc leaves it as it was. Up and Down step by ${step} ${unit}.`))}>
       <span className="pr-1 whitespace-nowrap">{label}</span>
       <input
         type="text"
@@ -149,7 +149,7 @@ function FigureCell({ label, value, min, max, step, write, unit, onCommit, info,
           }
         }}
         aria-label={`${label}, in ${unit}`}
-        className="al-field w-12 px-1 font-mono text-[10px]"
+        className="al-field w-12 grow px-1 font-mono text-[10px]"
         data-testid={testId}
       />
     </label>
