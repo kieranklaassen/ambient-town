@@ -350,7 +350,7 @@
   justify-content: center;
   gap: 6px;
   box-sizing: border-box;
-  block-size: 30px;
+  block-size: var(--lm-main-action-height, 30px);
   margin: 0;
   padding: 0 14px 0 10px;
   border: 1px solid var(--lm-accent);
@@ -398,9 +398,23 @@
   border-radius: var(--lm-radius);
 }
 
+/* Across the width it is given, the options sharing it. */
+.lm-choice[data-fill] {
+  display: flex;
+  flex: 1 1 0;
+  min-inline-size: 0;
+}
+
+.lm-choice[data-fill] > .lm-choice__option {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  padding: 0 2px;
+  overflow: hidden;
+}
+
 .lm-choice__option {
   box-sizing: border-box;
-  block-size: 18px;
+  block-size: var(--lm-choice-height, 18px);
   margin: 0;
   padding: 0 8px;
   border: 0;
@@ -482,6 +496,108 @@
   cursor: default;
 }
 
+.lm-action {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  box-sizing: border-box;
+  block-size: 20px;
+  margin: 0;
+  padding: 0 8px 0 6px;
+  border: 1px solid var(--lm-edge);
+  border-radius: var(--lm-radius);
+  background: var(--lm-raised);
+  color: var(--lm-text);
+  font: inherit;
+  font-size: 10.5px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+
+.lm-action > svg {
+  flex: none;
+}
+
+.lm-action:hover:not(:disabled) {
+  border-color: var(--lm-accent);
+}
+
+.lm-action:focus-visible {
+  outline: 1px solid var(--lm-focus);
+  outline-offset: 1px;
+}
+
+.lm-action:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* A named picker: the name over the list, or beside it where `--lm-picker-flow` is `column`. */
+.lm-picker {
+  display: grid;
+  grid-auto-flow: var(--lm-picker-flow, row);
+  align-items: center;
+  gap: 4px;
+  min-inline-size: 0;
+}
+
+.lm-picker__name {
+  color: var(--lm-dim);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  line-height: 12px;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.lm-picker__field {
+  position: relative;
+  display: flex;
+  min-inline-size: 0;
+}
+
+/* The mark at the list's end that says it opens. */
+.lm-picker__field::after {
+  position: absolute;
+  inset-block-start: 8px;
+  inset-inline-end: 7px;
+  border-inline: 3px solid transparent;
+  border-block-start: 4px solid var(--lm-muted);
+  content: '';
+  pointer-events: none;
+}
+
+.lm-picker__list {
+  flex: 1 1 auto;
+  box-sizing: border-box;
+  block-size: 20px;
+  min-inline-size: 52px;
+  margin: 0;
+  padding: 0 20px 0 6px;
+  border: 1px solid var(--lm-edge);
+  border-radius: var(--lm-radius);
+  background: var(--lm-raised);
+  color: var(--lm-text);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1;
+  appearance: none;
+  cursor: pointer;
+}
+
+.lm-picker__list:focus-visible {
+  outline: 1px solid var(--lm-focus);
+  outline-offset: 1px;
+}
+
+.lm-picker__list > option {
+  background: var(--lm-panel);
+  color: var(--lm-text);
+}
+
 /* --- Layout of a block's body ---------------------------------------------- */
 
 .lm-group {
@@ -555,7 +671,7 @@
   box-sizing: border-box;
   min-inline-size: 0;
   margin: 0;
-  padding: 8px 10px 10px;
+  padding: var(--lm-card-pad, 8px 10px 10px);
   overflow: hidden;
   border: 1px solid var(--lm-edge);
   border-radius: var(--lm-radius);

@@ -11,7 +11,10 @@ import {
   type ButtonHTMLAttributes,
   type CSSProperties,
   type HTMLAttributes,
+  type LabelHTMLAttributes,
   type ReactNode,
+  type Ref,
+  type SelectHTMLAttributes,
 } from 'react'
 
 type ButtonRest = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'type' | 'children' | 'onChange'>
@@ -191,7 +194,10 @@ export function Says({ children, className, ...rest }: HTMLAttributes<HTMLParagr
   )
 }
 
-/** The one large action of a block: filled before it is taken, in line while it runs (Stop). */
+/**
+ * The one large action of a block: filled before it is taken, in line while it runs (Stop).
+ * A block with little room sets its height with `--lm-main-action-height`.
+ */
 export function MainAction({
   icon,
   tone = 'fill',
@@ -221,13 +227,18 @@ export interface ChoiceOption<T extends string | number> {
   props?: ButtonRest & DataRest
 }
 
-/** One of a few, side by side in one frame: the chosen one filled. */
+/**
+ * One of a few, side by side in one frame: the chosen one filled. With `fill` the frame takes the
+ * width it is given and the options share it; `--lm-choice-height` sets how tall they are, for
+ * options of two lines.
+ */
 export function Choice<T extends string | number>({
   options,
   value,
   onChange,
   label,
   disabled = false,
+  fill = false,
   className,
   ...rest
 }: {
@@ -237,9 +248,10 @@ export function Choice<T extends string | number>({
   /** The accessible name of the group. */
   label: string
   disabled?: boolean
+  fill?: boolean
 } & DivRest) {
   return (
-    <div {...rest} role="group" aria-label={label} className={join('lm-choice', className)}>
+    <div {...rest} role="group" aria-label={label} className={join('lm-choice', className)} data-fill={fill || undefined}>
       {options.map((option) => (
         <button
           {...option.props}
@@ -274,6 +286,45 @@ export function Tick({
       <i aria-hidden="true" />
       {children}
     </button>
+  )
+}
+
+/** A small plain action beside the main one: an icon and its word. */
+export function Action({ icon, children, className, ...rest }: { icon?: ReactNode; children: ReactNode } & ButtonRest) {
+  return (
+    <button {...rest} type="button" className={join('lm-action', className)}>
+      {icon}
+      {children}
+    </button>
+  )
+}
+
+/**
+ * A named picker: its name in small capitals over a list that opens, the options as children.
+ * `list` is what the list itself is given (its value, what a choice does, a `data-testid`); the
+ * rest goes to the label round both. A block with little room puts the name beside the list
+ * with `--lm-picker-flow: column`.
+ */
+export function Picker({
+  name,
+  list,
+  children,
+  className,
+  ...rest
+}: {
+  name: ReactNode
+  list: Omit<SelectHTMLAttributes<HTMLSelectElement>, 'children'> & DataRest
+  children: ReactNode
+} & Omit<LabelHTMLAttributes<HTMLLabelElement>, 'children'>) {
+  return (
+    <label {...rest} className={join('lm-picker', className)}>
+      <span className="lm-picker__name">{name}</span>
+      <span className="lm-picker__field">
+        <select {...list} className={join('lm-picker__list', list.className)}>
+          {children}
+        </select>
+      </span>
+    </label>
   )
 }
 
@@ -337,7 +388,8 @@ export function Well({ caption, children, className, ...rest }: { caption?: Reac
 /**
  * One of a few things in a row that can be picked, such as a chord of a loop. The picked one has
  * the accent's frame; the one at work shows how far along it is on its lower edge
- * (`progress`, 0 to 1, or left to the caller as the `--lm-card-progress` variable on the card).
+ * (`progress`, 0 to 1, or left to the caller as the `--lm-card-progress` variable on the card,
+ * which `ref` reaches). A block with little room sets the card's padding with `--lm-card-pad`.
  */
 export function Card({
   picked = false,
@@ -353,6 +405,7 @@ export function Card({
   active?: boolean
   progress?: number
   children: ReactNode
+  ref?: Ref<HTMLButtonElement>
 } & ButtonRest) {
   const shown = progress === undefined ? style : ({ ...style, '--lm-card-progress': progress } as CSSProperties)
   return (

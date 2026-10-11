@@ -1,6 +1,8 @@
-import { Fragment, useEffect, useMemo, useRef, type ReactNode } from 'react'
+import { Fragment, useEffect, useMemo, useRef } from 'react'
 
 import { DeviceFrame, infoProps, infoText } from '@kieranklaassen/live-mix/react'
+
+import { Action, Card, Chevron, Choice, Hint, MainAction, Picker, Tick } from '@/kit'
 
 import {
   CHORD_FEELS,
@@ -57,9 +59,6 @@ interface ChordsPanelProps extends ChordTools {
   enabled: boolean
 }
 
-/** The picker of a setting: a boxed field under its name. */
-const VALUE = 'al-field al-field--boxed al-chords__value'
-
 /** As many dots as a swap has room for; a chord of more notes can share more. */
 const PIPS = [0, 1, 2] as const
 
@@ -72,21 +71,6 @@ const BLACK_KEYS = [
   [8, 4],
   [10, 5],
 ] as const
-
-function Chevron({ direction }: { direction: -1 | 1 }) {
-  return (
-    <svg
-      viewBox="0 0 6 10"
-      className="h-2.5 w-1.5 shrink-0"
-      aria-hidden="true"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.25"
-    >
-      <path d={direction < 0 ? 'M5 1 L1 5 L5 9' : 'M1 1 L5 5 L1 9'} />
-    </svg>
-  )
-}
 
 /** What a click on Play does next: a triangle to start, a square to stop. */
 function PlayGlyph({ playing }: { playing: boolean }) {
@@ -156,35 +140,31 @@ function Pips({ count }: { count: number }) {
   )
 }
 
-/** The line along the lower edge of the card that sounds: as far across as the chord is through its length. */
-function Progress({ read }: { read: () => number }) {
-  const fillRef = useRef<HTMLSpanElement>(null)
+/**
+ * How far the chord that sounds is through its length, written on its card frame by frame as the
+ * variable its lower edge is drawn from: nothing of React is told.
+ */
+function useCardProgress(step: number, read: () => number) {
+  const cards = useRef<(HTMLButtonElement | null)[]>([])
   const readRef = useRef(read)
   readRef.current = read
 
   useEffect(() => {
-    const fill = fillRef.current
-    if (!fill || typeof requestAnimationFrame === 'undefined') return
+    const card = cards.current[step]
+    if (!card || typeof requestAnimationFrame === 'undefined') return
     let frame = 0
     const draw = () => {
-      fill.style.transform = `scaleX(${readRef.current().toFixed(3)})`
+      card.style.setProperty('--lm-card-progress', readRef.current().toFixed(3))
       frame = requestAnimationFrame(draw)
     }
     draw()
-    return () => cancelAnimationFrame(frame)
-  }, [])
+    return () => {
+      cancelAnimationFrame(frame)
+      card.style.removeProperty('--lm-card-progress')
+    }
+  }, [step])
 
-  return <span ref={fillRef} className="al-chord-fill" aria-hidden="true" data-testid="chord-progress" />
-}
-
-/** One setting, a named picker: what it is over its value. `info` is what the info view says of it. */
-function Setting({ label, info, children }: { label: string; info: string; children: ReactNode }) {
-  return (
-    <label className="al-chords__setting" {...infoProps(label, info)}>
-      <span className="al-chords__setting-name">{label}</span>
-      <span className="al-chords__pick">{children}</span>
-    </label>
-  )
+  return cards
 }
 
 function plural(count: number, word: string): string {
@@ -250,10 +230,11 @@ export default function ChordsPanel({
   const crowded = rows[target].some((choice) => (choice.shared ?? 0) > PIPS.length)
   // The chord a swap is heard after: the one before the picked place, or the held chord itself.
   const before = hold === target ? 'the chord it replaces' : `${names[(target + 3) % 4].label} before it`
-  // What the info view says about each setting, on its picker and on its field alike.
+  // What the info view says about each setting, on its picker and on its list alike.
   const feel = CHORD_FEELS.find(({ id }) => id === setup.feel)
   // A chord's length in seconds, at the tempo as it is now: read when it is shown.
   const chordSec = (CHORD_LENGTHS.find(({ value }) => value === setup.length) ?? CHORD_LENGTHS[0]).seconds
+  const cards = useCardProgress(step, progress)
   const settingInfo = {
     feel: `The style the four chords are composed and voiced in. ${
       feel ? `${feel.label}: ${feel.description}. ` : ''
@@ -295,14 +276,14 @@ export default function ChordsPanel({
       <div className="al-chords">
         <div className="al-chords__sheet">
           <div className="al-chords__bar">
-            <button
-              type="button"
+            <MainAction
+              icon={<PlayGlyph playing={playing} />}
+              tone={playing ? 'line' : 'fill'}
               aria-label="Play"
               aria-pressed={playing}
               disabled={!enabled}
               title="Play the four chords on the instrument, in time with the timeline while it runs"
               onClick={() => onPlayingChange(!playing)}
-              className="al-chords__play"
               data-testid="chords-play"
               {...infoProps(
                 playing ? 'Stop chords' : 'Play chords',
@@ -313,15 +294,12 @@ export default function ChordsPanel({
                     : 'Plays the four chords on the instrument, one after the other and round again. While the field plays they keep time with it, and an export has them in it.',
               )}
             >
-              <PlayGlyph playing={playing} />
               {playing ? 'Stop' : 'Play the loop'}
-            </button>
-            <button
-              type="button"
-              aria-pressed={hold !== null}
+            </MainAction>
+            <Tick
+              on={hold !== null}
+              onChange={onHoldChange}
               title="Stay on one chord until you move on: press another card, or swap it in the row under the cards"
-              onClick={() => onHoldChange(hold === null)}
-              className="al-chords__tick"
               data-testid="chords-hold"
               {...infoProps(
                 'Hold',
@@ -330,15 +308,12 @@ export default function ChordsPanel({
                   : `Stays on one chord instead of going round: chord ${target + 1}, the card with the frame. From there you move on by hand, with a press on another card or on a swap.`,
               )}
             >
-              <span className="al-chords__box" aria-hidden="true" />
               Hold
-            </button>
-            <button
-              type="button"
-              aria-pressed={drift}
+            </Tick>
+            <Tick
+              on={drift}
+              onChange={onDriftChange}
               title="Each time the loop comes round, one chord moves on by itself. The first stays as home."
-              onClick={() => onDriftChange(!drift)}
-              className="al-chords__tick"
               data-testid="chords-drift"
               {...infoProps(
                 'Drift',
@@ -350,32 +325,26 @@ export default function ChordsPanel({
                 ),
               )}
             >
-              <span className="al-chords__box" aria-hidden="true" />
               Drift
-            </button>
-            <span className="al-chords__hint">
-              Hold stays on one chord. Drift changes one chord each time round.
-            </span>
-            <button
-              type="button"
+            </Tick>
+            <Hint className="al-chords__hint">Hold stays on one chord. Drift changes one chord each time round.</Hint>
+            <Action
+              icon={<DiceGlyph />}
               title="Compose four new chords"
               onClick={() => onGenerate(null)}
-              className="al-chords__act"
               data-testid="chords-generate"
               {...infoProps(
                 'New four',
                 'Composes four new chords in the current feel and key, in place of all four. One undo step.',
               )}
             >
-              <DiceGlyph />
               New four
-            </button>
-            <button
-              type="button"
+            </Action>
+            <Action
+              icon={<Chevron back />}
               aria-label={`Chord ${target + 1} one step down the ring`}
               title={`Chord ${target + 1} moves to its nearest neighbour on the left ( [ )`}
               onClick={() => onNudge(-1)}
-              className="al-chords__act"
               data-testid="chords-nudge-down"
               {...infoProps(
                 'Step left',
@@ -385,15 +354,13 @@ export default function ChordsPanel({
                 ),
               )}
             >
-              <Chevron direction={-1} />
               <span className="al-chords__word">Step left</span>
-            </button>
-            <button
-              type="button"
+            </Action>
+            <Action
+              icon={<Chevron />}
               aria-label={`Chord ${target + 1} one step up the ring`}
               title={`Chord ${target + 1} moves to its nearest neighbour on the right ( ] )`}
               onClick={() => onNudge(1)}
-              className="al-chords__act"
               data-testid="chords-nudge-up"
               {...infoProps(
                 'Step right',
@@ -403,9 +370,8 @@ export default function ChordsPanel({
                 ),
               )}
             >
-              <Chevron direction={1} />
               <span className="al-chords__word">Step right</span>
-            </button>
+            </Action>
           </div>
           <div
             className="al-chords__loop"
@@ -421,22 +387,22 @@ export default function ChordsPanel({
                 <Fragment key={slot}>
                   {slot > 0 && (
                     <span className="al-chords__then" aria-hidden="true">
-                      <Chevron direction={1} />
+                      <Chevron />
                     </span>
                   )}
-                  <button
-                    type="button"
+                  <Card
+                    ref={(card) => {
+                      cards.current[slot] = card
+                    }}
+                    picked={target === slot}
+                    active={step === slot}
                     aria-current={step === slot ? 'step' : undefined}
-                    aria-pressed={target === slot}
                     title={`${names[slot].detail}. ${
                       hold === null ? 'Press to pick this chord for swapping.' : 'Press to move to this chord.'
                     }`}
                     onClick={() => onPick(slot)}
-                    className={`al-chord-card ${step === slot ? 'al-chord-card--on' : ''} ${
-                      target === slot ? 'al-chord-card--target' : ''
-                    }`}
+                    className="al-chord-card"
                     data-testid={`chord-${slot}`}
-                    data-sounding={step === slot || undefined}
                     {...infoProps(
                       `Chord ${slot + 1}`,
                       infoText(
@@ -454,32 +420,33 @@ export default function ChordsPanel({
                       ),
                     )}
                   >
-                    <span className="al-chord-card__place" aria-hidden="true">
-                      {slot + 1}
-                    </span>
-                    <span className="al-chord-card__state" data-testid={`chord-state-${slot}`}>
-                      {step === slot ? (
-                        <span className="al-chord-card__sounding">sounding</span>
-                      ) : hold === slot ? (
-                        'held'
-                      ) : (
-                        secondsShort(chordSec)
-                      )}
-                    </span>
-                    <span className="al-chord-card__chord">
-                      <span className="al-chord-card__name" data-testid={`chord-name-${slot}`}>
-                        {names[slot].label}
+                    <span className="al-chord-card__face">
+                      <span className="al-chord-card__place" aria-hidden="true">
+                        {slot + 1}
                       </span>
-                      <span className="al-chord-card__numeral" data-testid={`chord-numeral-${slot}`}>
-                        {current?.numeral}
+                      <span className="al-chord-card__state" data-testid={`chord-state-${slot}`}>
+                        {step === slot ? (
+                          <span className="al-chord-card__sounding">sounding</span>
+                        ) : hold === slot ? (
+                          'held'
+                        ) : (
+                          secondsShort(chordSec)
+                        )}
                       </span>
+                      <span className="al-chord-card__chord">
+                        <span className="al-chord-card__name" data-testid={`chord-name-${slot}`}>
+                          {names[slot].label}
+                        </span>
+                        <span className="al-chord-card__numeral" data-testid={`chord-numeral-${slot}`}>
+                          {current?.numeral}
+                        </span>
+                      </span>
+                      <span className="al-chord-card__notes" data-testid={`chord-notes-${slot}`}>
+                        {spelled(current?.notes ?? '')}
+                      </span>
+                      <KeysPicture notes={current?.notes ?? ''} />
                     </span>
-                    <span className="al-chord-card__notes" data-testid={`chord-notes-${slot}`}>
-                      {spelled(current?.notes ?? '')}
-                    </span>
-                    <KeysPicture notes={current?.notes ?? ''} />
-                    {step === slot && <Progress read={progress} />}
-                  </button>
+                  </Card>
                 </Fragment>
               )
             })}
@@ -499,7 +466,7 @@ export default function ChordsPanel({
                 Swap chord {target + 1} for
               </span>
               {counted && (
-                <span
+                <Hint
                   className="al-chords__legend"
                   data-testid="chords-legend"
                   {...infoProps(
@@ -511,53 +478,57 @@ export default function ChordsPanel({
                 >
                   Dots: notes shared with {hold === target ? 'the chord it replaces' : 'the chord before'}
                   {crowded ? ', three for three or more' : ''}
-                </span>
+                </Hint>
               )}
             </span>
-            {rows[target].map((choice) => (
-              <button
-                key={choice.degree}
-                type="button"
-                aria-pressed={choice.current}
-                aria-label={`Chord ${target + 1}: ${choice.label}`}
-                title={choiceTitle(choice, before)}
-                onClick={() => onSwap(choice.degree, target)}
-                className={`al-chord ${choice.current ? 'al-chord--on' : ''}`}
-                data-testid={`chord-cell-${target}-${choice.degree}`}
-                data-shared={choice.shared ?? undefined}
-                {...infoProps(
-                  `Chord ${target + 1}: ${choice.label}`,
-                  infoText(
-                    choice.current
-                      ? `${choice.label} (${choice.numeral}) is the chord in place ${target + 1} now: ${choice.notes}.`
-                      : `Puts ${choice.label} (${choice.numeral}: ${choice.notes}) in place ${target + 1} of the loop; the other three stay. One undo step.`,
-                    choice.shared !== null && `The dots: it shares ${plural(choice.shared, 'note')} with ${before}.`,
-                    keysLine(`Shift+${choice.degree + 1}`),
+            <Choice
+              fill
+              label={`Chord ${target + 1}`}
+              className="al-chords__ring"
+              value={setup.degrees[target]}
+              onChange={(degree) => onSwap(degree, target)}
+              options={rows[target].map((choice) => ({
+                value: choice.degree,
+                label: (
+                  <span className="al-chord">
+                    <span className="al-chord__head" data-testid={`chord-head-${choice.degree}`}>
+                      <span>{choice.label}</span>
+                      <span className="al-chord__numeral">{choice.numeral}</span>
+                    </span>
+                    {choice.shared !== null && <Pips count={choice.shared} />}
+                  </span>
+                ),
+                props: {
+                  'aria-label': `Chord ${target + 1}: ${choice.label}`,
+                  title: choiceTitle(choice, before),
+                  'data-testid': `chord-cell-${target}-${choice.degree}`,
+                  'data-shared': choice.shared ?? undefined,
+                  ...infoProps(
+                    `Chord ${target + 1}: ${choice.label}`,
+                    infoText(
+                      choice.current
+                        ? `${choice.label} (${choice.numeral}) is the chord in place ${target + 1} now: ${choice.notes}.`
+                        : `Puts ${choice.label} (${choice.numeral}: ${choice.notes}) in place ${target + 1} of the loop; the other three stay. One undo step.`,
+                      choice.shared !== null && `The dots: it shares ${plural(choice.shared, 'note')} with ${before}.`,
+                      keysLine(`Shift+${choice.degree + 1}`),
+                    ),
                   ),
-                )}
-              >
-                <span className="al-chord__head" data-testid={`chord-head-${choice.degree}`}>
-                  <span>{choice.label}</span>
-                  <span className="al-chord__numeral">{choice.numeral}</span>
-                </span>
-                {choice.shared !== null && <Pips count={choice.shared} />}
-              </button>
-            ))}
-            <button
-              type="button"
+                },
+              }))}
+            />
+            <Action
+              icon={<DiceGlyph />}
               aria-label={`New chord ${target + 1}`}
               title={`A new chord in place ${target + 1}, chosen to fit its neighbours`}
               onClick={() => onGenerate(target)}
-              className="al-chords__act"
               data-testid="chords-another"
               {...infoProps(
                 'New chord',
                 `Replaces chord ${target + 1} alone with a new one chosen to fit its neighbours; the other three stay. Chord ${target + 1} is the card with the frame.`,
               )}
             >
-              <DiceGlyph />
               Any
-            </button>
+            </Action>
           </div>
           <div
             className="al-chords__settings"
@@ -567,110 +538,118 @@ export default function ChordsPanel({
               'How the four chords are played: their feel, rhythm, length, octave and the notes they are made of. Each change is saved with the arrangement and is one undo step.',
             )}
           >
-            <Setting label="Feel" info={settingInfo.feel}>
-              <select
-                aria-label="Feel"
-                title={CHORD_FEELS.find(({ id }) => id === setup.feel)?.description ?? 'Feel'}
-                value={setup.feel}
-                onChange={(event) => onFeelChange(Number(event.target.value))}
-                className={VALUE}
-                data-testid="chords-feel"
-                {...infoProps('Feel', settingInfo.feel)}
-              >
-                {CHORD_FEELS.map(({ id, label }) => (
-                  <option key={id} value={id}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </Setting>
-            <Setting label="Rhythm" info={settingInfo.rhythm}>
-              <select
-                aria-label="Rhythm"
-                title="Hold each chord, or pulse it"
-                value={setup.rhythm}
-                onChange={(event) => onSetupChange({ rhythm: Number(event.target.value) })}
-                className={VALUE}
-                data-testid="chords-rhythm"
-                {...infoProps('Rhythm', settingInfo.rhythm)}
-              >
-                {CHORD_RHYTHMS.map(({ value, label }) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </Setting>
-            <Setting label="Each chord" info={settingInfo.length}>
-              <select
-                aria-label="Chord length"
-                title="How long each chord lasts"
-                value={setup.length}
-                onChange={(event) => onSetupChange({ length: Number(event.target.value) })}
-                className={`${VALUE} font-mono`}
-                data-testid="chords-length"
-                {...infoProps('Each chord', settingInfo.length)}
-              >
-                {CHORD_LENGTHS.map(({ value, seconds }) => (
-                  <option key={value} value={value}>
-                    {secondsShort(seconds)}
-                  </option>
-                ))}
-              </select>
-            </Setting>
-            <Setting label="Octave" info={settingInfo.octave}>
-              <select
-                aria-label="Octave"
-                title="The octave the chords are built in"
-                value={setup.octave}
-                onChange={(event) => onSetupChange({ octave: Number(event.target.value) })}
-                className={`${VALUE} font-mono`}
-                data-testid="chords-octave"
-                {...infoProps('Octave', settingInfo.octave)}
-              >
-                {CHORD_OCTAVES.map((octave) => (
-                  <option key={octave} value={octave}>
-                    {octave}
-                  </option>
-                ))}
-              </select>
-            </Setting>
-            <Setting label="Notes" info={settingInfo.colour}>
-              <select
-                aria-label="Colour of all four chords"
-                title="How many notes the chords have, and which: all four at once"
-                value={shared ? setup.colours[0] : ''}
-                onChange={(event) => onColourChange(null, Number(event.target.value))}
-                className={VALUE}
-                data-testid="chords-colour"
-                {...infoProps('Notes', settingInfo.colour)}
-              >
-                {!shared && <option value="">Mixed</option>}
-                {colours.map(({ value, label }) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </Setting>
+            <Picker
+              name="Feel"
+              {...infoProps('Feel', settingInfo.feel)}
+              list={{
+                ...infoProps('Feel', settingInfo.feel),
+                'aria-label': 'Feel',
+                title: feel?.description ?? 'Feel',
+                value: setup.feel,
+                onChange: (event) => onFeelChange(Number(event.target.value)),
+                'data-testid': 'chords-feel',
+              }}
+            >
+              {CHORD_FEELS.map(({ id, label }) => (
+                <option key={id} value={id}>
+                  {label}
+                </option>
+              ))}
+            </Picker>
+            <Picker
+              name="Rhythm"
+              {...infoProps('Rhythm', settingInfo.rhythm)}
+              list={{
+                ...infoProps('Rhythm', settingInfo.rhythm),
+                'aria-label': 'Rhythm',
+                title: 'Hold each chord, or pulse it',
+                value: setup.rhythm,
+                onChange: (event) => onSetupChange({ rhythm: Number(event.target.value) }),
+                'data-testid': 'chords-rhythm',
+              }}
+            >
+              {CHORD_RHYTHMS.map(({ value, label }) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </Picker>
+            <Picker
+              name="Each chord"
+              {...infoProps('Each chord', settingInfo.length)}
+              list={{
+                ...infoProps('Each chord', settingInfo.length),
+                'aria-label': 'Chord length',
+                title: 'How long each chord lasts',
+                value: setup.length,
+                onChange: (event) => onSetupChange({ length: Number(event.target.value) }),
+                className: 'font-mono',
+                'data-testid': 'chords-length',
+              }}
+            >
+              {CHORD_LENGTHS.map(({ value, seconds }) => (
+                <option key={value} value={value}>
+                  {secondsShort(seconds)}
+                </option>
+              ))}
+            </Picker>
+            <Picker
+              name="Octave"
+              {...infoProps('Octave', settingInfo.octave)}
+              list={{
+                ...infoProps('Octave', settingInfo.octave),
+                'aria-label': 'Octave',
+                title: 'The octave the chords are built in',
+                value: setup.octave,
+                onChange: (event) => onSetupChange({ octave: Number(event.target.value) }),
+                className: 'font-mono',
+                'data-testid': 'chords-octave',
+              }}
+            >
+              {CHORD_OCTAVES.map((octave) => (
+                <option key={octave} value={octave}>
+                  {octave}
+                </option>
+              ))}
+            </Picker>
+            <Picker
+              name="Notes"
+              {...infoProps('Notes', settingInfo.colour)}
+              list={{
+                ...infoProps('Notes', settingInfo.colour),
+                'aria-label': 'Colour of all four chords',
+                title: 'How many notes the chords have, and which: all four at once',
+                value: shared ? setup.colours[0] : '',
+                onChange: (event) => onColourChange(null, Number(event.target.value)),
+                'data-testid': 'chords-colour',
+              }}
+            >
+              {!shared && <option value="">Mixed</option>}
+              {colours.map(({ value, label }) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </Picker>
             {/* The same chord the swaps, the step buttons and Any change. */}
-            <Setting label={`Chord ${target + 1} only`} info={settingInfo.one}>
-              <select
-                aria-label={`Colour of chord ${target + 1}`}
-                title={`How many notes chord ${target + 1} has, and which`}
-                value={setup.colours[target]}
-                onChange={(event) => onColourChange(target, Number(event.target.value))}
-                className={VALUE}
-                data-testid={`chord-colour-${target}`}
-                {...infoProps(`Chord ${target + 1} only`, settingInfo.one)}
-              >
-                {colours.map(({ value, label }) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </Setting>
+            <Picker
+              name={`Chord ${target + 1} only`}
+              {...infoProps(`Chord ${target + 1} only`, settingInfo.one)}
+              list={{
+                ...infoProps(`Chord ${target + 1} only`, settingInfo.one),
+                'aria-label': `Colour of chord ${target + 1}`,
+                title: `How many notes chord ${target + 1} has, and which`,
+                value: setup.colours[target],
+                onChange: (event) => onColourChange(target, Number(event.target.value)),
+                'data-testid': `chord-colour-${target}`,
+              }}
+            >
+              {colours.map(({ value, label }) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </Picker>
           </div>
         </div>
       </div>

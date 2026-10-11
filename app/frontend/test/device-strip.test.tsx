@@ -1837,21 +1837,23 @@ describe('Chords in front of the instrument', () => {
   const cell = (slot: number, degree: number) => screen.getByTestId(`chord-cell-${slot}-${degree}`)
   const labels = () => [0, 1, 2, 3].map((index) => screen.getByTestId(`chord-name-${index}`).textContent)
   const spelled = () => [0, 1, 2, 3].map((index) => screen.getByTestId(`chord-notes-${index}`).textContent)
-  /** A column's chord and its numeral, as the head of the grid shows the two. */
+  /** A chord of the key and its numeral, as its swap shows the two. */
   const head = (degree: number) =>
     [...screen.getByTestId(`chord-head-${degree}`).children].map((part) => part.textContent)
-  /** How many of a cell's three pips are filled; null where it has none. */
+  /** Where each of the four chords stands in the key, as its card says it. */
+  const numerals = () => [0, 1, 2, 3].map((index) => screen.getByTestId(`chord-numeral-${index}`).textContent)
+  /** How far along its lower edge a card is filled; empty on a card that does not sound. */
+  const filled = (index: number) => chord(index).style.getPropertyValue('--lm-card-progress')
+  /** How many of a swap's three dots are filled; null where it has none. */
   const pips = (slot: number, degree: number) => {
     const drawn = cell(slot, degree).querySelectorAll('.al-pip')
     return drawn.length ? cell(slot, degree).querySelectorAll('.al-pip--on').length : null
   }
   const select = (id: string) => screen.getByTestId(id) as HTMLSelectElement
   const options = (id: string) => [...select(id).options].map((option) => option.textContent)
-  /** The degree lit in each of the four rows of the grid. */
-  const lit = () =>
-    [0, 1, 2, 3].map((slot) =>
-      [0, 1, 2, 3, 4, 5, 6].filter((degree) => cell(slot, degree).getAttribute('aria-pressed') === 'true'),
-    )
+  /** The degrees lit in the row of swaps, which is the picked card's. */
+  const lit = (slot: number) =>
+    [0, 1, 2, 3, 4, 5, 6].filter((degree) => cell(slot, degree).getAttribute('aria-pressed') === 'true')
   const voiced = (setup: ChordSetup, hold: number | null = null) =>
     voiceChords(chordParameters(setup, DEFAULT_SCALE_LOCK, hold))
   const C_MAJOR_LOOP = voiced(DEFAULT_CHORDS)
@@ -1865,7 +1867,7 @@ describe('Chords in front of the instrument', () => {
     render(<Strip />)
     expect(headings().slice(2, 5)).toEqual(['Play', 'Chords', 'Instrument'])
     expect(labels()).toEqual(['C', 'Em', 'Am', 'F'])
-    expect(screen.getByTestId('chords-key').textContent).toBe('in C major')
+    expect(screen.getByTestId('chords-key').textContent).toBe('A loop of four chords, in C major')
     expect((screen.getByTestId('chords-play') as HTMLButtonElement).disabled).toBe(true)
     expect(options('chords-feel')).toEqual(['House', 'Open', 'Arvo Pärt'])
     // In seconds, at the tempo as it is: a bar is two of them at 120.
@@ -1877,9 +1879,18 @@ describe('Chords in front of the instrument', () => {
     expect(screen.queryByTestId('device-chords')).toBeNull()
   })
 
-  it('shows the loop on a grid: the key in a ring of thirds across, the four places down', () => {
+  it('shows the loop as cards left to right, and the swaps for the picked card in a ring of thirds', () => {
     render(<Strip />)
-    // Each column is headed by its chord and where that stands in the key.
+    // Each card names its chord, where that stands in the key, its notes and how long it lasts.
+    expect(labels()).toEqual(['C', 'Em', 'Am', 'F'])
+    expect(numerals()).toEqual(['I', 'iii', 'vi', 'IV'])
+    expect(spelled()).toEqual(['C E G', 'E G B', 'A C E', 'F A C'])
+    expect(screen.getByTestId('chord-state-2').textContent).toBe('8 s')
+    // The keys of a card's notes are lit on its keyboard picture: three of the twelve for a triad.
+    expect(chord(0).querySelectorAll('.al-chord-keys__lit')).toHaveLength(3)
+    expect(chord(0).querySelectorAll('.al-chord-keys rect')).toHaveLength(12)
+    // One row of swaps, for the picked card: each swap names its chord and where that stands in the key.
+    expect(screen.getByTestId('chords-swap-title').textContent).toBe('Swap chord 1 for')
     expect([3, 5, 0, 2, 4, 6, 1].map(head)).toEqual([
       ['F', 'IV'],
       ['Am', 'vi'],
@@ -1889,24 +1900,24 @@ describe('Chords in front of the instrument', () => {
       ['Bdim', 'vii°'],
       ['Dm', 'ii'],
     ])
-    expect(screen.getByTestId('chord-head-6').title).toBe('Bdim (vii°)')
-    // Each place spells its chord out beside the name.
-    expect(spelled()).toEqual(['C E G', 'E G B', 'A C E', 'F A C'])
-    expect(lit()).toEqual([[0], [2], [5], [3]])
-    // A lit cell says where its chord stands in the key; the others carry no words.
-    expect(cell(0, 0).textContent).toBe('I')
-    expect(cell(2, 5).textContent).toBe('vi')
-    expect(cell(0, 5).textContent).toBe('')
-    // Each cell knows how smooth it would be after the chord before its place,
-    // and draws it: a pip for each note the two share.
+    expect([...screen.getByTestId('chords-ring').querySelectorAll('[data-testid^="chord-cell-"]')].map((swap) => swap.getAttribute('data-testid'))).toEqual(
+      [3, 5, 0, 2, 4, 6, 1].map((degree) => `chord-cell-0-${degree}`),
+    )
+    expect(cell(0, 6).getAttribute('aria-label')).toBe('Chord 1: Bdim')
+    expect(lit(0)).toEqual([0])
+    // A press on a card picks it: the row is that card's.
+    fireEvent.click(chord(1))
+    expect(screen.getByTestId('chords-swap-title').textContent).toBe('Swap chord 2 for')
+    expect(screen.queryByTestId('chord-cell-0-0')).toBeNull()
+    expect(lit(1)).toEqual([2])
+    // Each swap knows how smooth it would be after the chord before its place,
+    // and draws it: a dot for each note the two share. The chord that is there has its dots too.
     expect(cell(1, 5).dataset.shared).toBe('2')
     expect(pips(1, 5)).toBe(2)
     expect(pips(1, 6)).toBe(0)
     expect(pips(1, 0)).toBe(3)
-    expect(pips(1, 2)).toBeNull()
-    expect(screen.getByTestId('chords-legend').textContent).toBe(
-      'shares 3 notes with the chord beforeshares 1',
-    )
+    expect(pips(1, 2)).toBe(2)
+    expect(screen.getByTestId('chords-legend').textContent).toBe('Dots: notes shared with the chord before')
     expect(cell(1, 5).title).toBe('Am (vi): A C E. Shares 2 notes with C before it.')
     expect(cell(1, 6).title).toBe('Bdim (vii°): B D F. Shares 0 notes with C before it.')
   })
@@ -1925,31 +1936,32 @@ describe('Chords in front of the instrument', () => {
     expect(play.textContent).toBe('Stop')
     expect(chord(0).getAttribute('aria-current')).toBe('step')
     expect(chord(1).getAttribute('aria-current')).toBeNull()
-    expect(screen.getByTestId('chord-row-0').dataset.sounding).toBe('true')
-    // The chord that sounds fills along its foot: two seconds of its eight are a quarter.
-    const fill = () => screen.getByTestId('chord-progress')
-    expect(chord(0).contains(fill())).toBe(true)
+    expect(chord(0).dataset.active).toBe('true')
+    expect(screen.getByTestId('chord-state-0').textContent).toBe('sounding')
+    expect(screen.getByTestId('chord-state-1').textContent).toBe('8 s')
+    // The card that sounds fills along its lower edge: two seconds of its eight are a quarter.
     advance(clock, 1.95)
-    await waitFor(() => expect(fill().style.transform).toBe('scaleX(0.250)'))
+    await waitFor(() => expect(filled(0)).toBe('0.250'))
     // Eight seconds a chord: the second one follows the first.
     notes.length = 0
     advance(clock, 6.05)
     expect(notes.slice(0, 3)).toEqual(C_MAJOR_LOOP[0].map((note) => `off ${note}`))
     expect(notes).toContain(`on ${C_MAJOR_LOOP[1][0]}`)
     expect(chord(1).getAttribute('aria-current')).toBe('step')
-    expect(screen.getByTestId('chord-row-0').dataset.sounding).toBeUndefined()
-    expect(chord(1).contains(fill())).toBe(true)
+    expect(chord(0).dataset.active).toBeUndefined()
+    expect(filled(0)).toBe('')
+    await waitFor(() => expect(filled(1)).not.toBe(''))
     advance(clock, 0.05)
     notes.length = 0
     fireEvent.click(play)
     expect(notes).toEqual(C_MAJOR_LOOP[1].map((note) => `off ${note}`))
     expect(play.getAttribute('aria-pressed')).toBe('false')
-    expect(play.textContent).toBe('Play')
+    expect(play.textContent).toBe('Play the loop')
     expect(chord(1).getAttribute('aria-current')).toBeNull()
-    expect(screen.queryByTestId('chord-progress')).toBeNull()
+    expect(filled(1)).toBe('')
   })
 
-  it('swaps a chord where the grid is clicked, heard at once on the chord that sounds', () => {
+  it('swaps the picked chord where a swap is pressed, heard at once on the chord that sounds', () => {
     const notes: string[] = []
     const edits: string[] = []
     const clock = { now: 50, tick: () => {} }
@@ -1957,14 +1969,17 @@ describe('Chords in front of the instrument', () => {
     fireEvent.click(screen.getByTestId('chords-play'))
     advance(clock, 1)
     notes.length = 0
-    // The second place, not sounding yet: nothing is struck, the loop is another.
+    // The second place, picked and not sounding yet: nothing is struck, the loop is another.
+    fireEvent.click(chord(1))
     fireEvent.click(cell(1, 4))
     advance(clock, 0.05)
     expect(labels()).toEqual(['C', 'G', 'Am', 'F'])
-    expect(lit()).toEqual([[0], [4], [5], [3]])
+    expect(numerals()).toEqual(['I', 'V', 'vi', 'IV'])
+    expect(lit(1)).toEqual([4])
     expect(notes).toEqual([])
     // The first place, sounding now: C gives way to Am there and then.
     const swapped = withChord(withChord(DEFAULT_CHORDS, 1, 4), 0, 5)
+    fireEvent.click(chord(0))
     fireEvent.click(cell(0, 5))
     advance(clock, 0.05)
     expect(labels()[0]).toBe('Am')
@@ -2006,7 +2021,7 @@ describe('Chords in front of the instrument', () => {
       voiced(DEFAULT_CHORDS, 2)[0].map((note) => `on ${note}`),
     )
     expect(chord(2).getAttribute('aria-current')).toBe('step')
-    // A swap on the grid lands on the chord being held.
+    // The row of swaps is the held chord's: a swap lands on it.
     notes.length = 0
     fireEvent.click(cell(2, 3))
     advance(clock, 0.05)
@@ -2053,16 +2068,17 @@ describe('Chords in front of the instrument', () => {
     expect(chord(1).title).toContain('Em7/D: D2 E3 G4 B4.')
   })
 
-  it('points the arrows and New chord at the chord that was clicked', () => {
+  it('points the steps and Any at the chord that was clicked', () => {
     const edits: string[] = []
     render(<Strip enabled edits={edits} />)
     // Nothing plays and nothing was clicked: the first chord is the one.
     expect(chord(0).getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getByTestId('chords-another').textContent).toBe('New chord 1')
+    expect(screen.getByTestId('chords-another').textContent).toBe('Any')
+    expect(screen.getByTestId('chords-another').getAttribute('aria-label')).toBe('New chord 1')
     fireEvent.click(chord(1))
     expect(chord(1).getAttribute('aria-pressed')).toBe('true')
     expect(chord(0).getAttribute('aria-pressed')).toBe('false')
-    expect(screen.getByTestId('chords-another').textContent).toBe('New chord 2')
+    expect(screen.getByTestId('chords-another').getAttribute('aria-label')).toBe('New chord 2')
     // Em sits between C and G on the ring.
     fireEvent.click(screen.getByTestId('chords-nudge-up'))
     expect(labels()).toEqual(['C', 'G', 'Am', 'F'])
@@ -2229,7 +2245,7 @@ describe('Chords in front of the instrument', () => {
   it('colours one chord or all four', () => {
     render(<Strip enabled />)
     expect(options('chords-colour')).toEqual(['Triad', 'Sus 2', '6th', '7th', 'Add 9', '9th'])
-    // One row sets the chord that edits go to, and says which: the first, then the one clicked.
+    // One picker sets the chord that edits go to, and says which: the first, then the one clicked.
     expect(select('chord-colour-0').closest('label')?.textContent).toContain('Chord 1 only')
     fireEvent.click(chord(1))
     expect(screen.queryByTestId('chord-colour-0')).toBeNull()
@@ -2245,10 +2261,13 @@ describe('Chords in front of the instrument', () => {
     expect(options('chords-colour')).toHaveLength(6)
     expect(select('chords-colour').value).toBe('2')
     expect(select('chord-colour-1').value).toBe('2')
-    // A chord of four notes can share more than three pips show; the legend says so.
+    // A chord of four notes can share more than three dots show; the legend says so.
+    fireEvent.click(chord(2))
     expect(cell(2, 2).dataset.shared).toBe('4')
     expect(pips(2, 2)).toBe(3)
-    expect(screen.getByTestId('chords-legend').textContent).toContain('shares 3 notes or more')
+    expect(screen.getByTestId('chords-legend').textContent).toBe(
+      'Dots: notes shared with the chord before, three for three or more',
+    )
   })
 
   it("takes a feel's rhythm and colours with it", () => {
@@ -2263,7 +2282,7 @@ describe('Chords in front of the instrument', () => {
     expect(select('chords-colour').value).toBe('2')
     // The Pärt feel is named by its two notes: the moving one and the triad note under it.
     expect(labels()).toEqual(['C · G', 'E · C', 'A · G', 'F · E'])
-    // Its grid is the scale, a column a note, and a lit cell says which step it is.
+    // Its swaps are the scale, a swap a note with the step it is.
     expect([0, 1, 2, 3, 4, 5, 6].map((degree) => head(degree)[0])).toEqual([
       'C',
       'D',
@@ -2274,8 +2293,10 @@ describe('Chords in front of the instrument', () => {
       'B',
     ])
     expect(head(5)).toEqual(['A', '6'])
-    expect(cell(2, 5).textContent).toBe('6')
-    // It counts no shared notes: no pips, and no legend for them.
+    fireEvent.click(chord(2))
+    expect(lit(2)).toEqual([5])
+    expect(cell(2, 5).textContent).toBe('A6')
+    // It counts no shared notes: no dots, and no legend for them.
     expect(pips(2, 0)).toBeNull()
     expect(screen.queryByTestId('chords-legend')).toBeNull()
     fireEvent.change(select('chords-octave'), { target: { value: '4' } })
@@ -2292,7 +2313,7 @@ describe('Chords in front of the instrument', () => {
     fireEvent.click(screen.getByTestId('chords-hold'))
     fireEvent.click(screen.getByTestId('chords-drift'))
     expect(undescribedControls(container)).toEqual([])
-    // The Pärt feel has a grid of its own, without pips.
+    // The Pärt feel has swaps of its own, without dots.
     fireEvent.change(select('chords-feel'), { target: { value: '2' } })
     expect(screen.queryByTestId('chords-legend')).toBeNull()
     expect(undescribedControls(container)).toEqual([])
