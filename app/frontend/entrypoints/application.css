@@ -1983,44 +1983,10 @@
   cells under it, the star that ends a row and the chips a chain's row names
   its effects with. As a drawer the pane can be as narrow as six cells (beside
   the field its least is eleven), so the chips and
-  kind cells wrap, the search row gives up its magnifier and its count before
-  it gives up the field, and a row gives up everything but its name.
+  kind cells wrap, and a row gives up everything but its name. The search
+  row is laid out at the end of this file.
 */
 @layer components {
-  .al-search {
-    container-type: inline-size;
-  }
-
-  .al-search__glass,
-  .al-search__count {
-    display: flex;
-  }
-
-  /* What the field suggests ends in an ellipsis where the pane is too narrow for it, not in half a letter. */
-  .al-search__field {
-    padding-inline-start: 2px;
-    text-overflow: ellipsis;
-  }
-
-  .al-search__preview {
-    inline-size: 60px;
-  }
-
-  @container (max-width: 199px) {
-    .al-search__glass,
-    .al-search__count {
-      display: none;
-    }
-
-    .al-search__field {
-      padding-inline-start: 6px;
-    }
-
-    .al-search__preview {
-      inline-size: auto;
-    }
-  }
-
   /* The letters a search found in a name. */
   .al-match {
     background: none;
@@ -3460,9 +3426,9 @@
 }
 
 /*
-  The browser in groups: where to look, what to show, and the list. Samples
-  have what to make between the first two. A list stands on its pane; only
-  the search box is sunken.
+  The browser in groups: what narrows the list, and the list. A list stands
+  on its pane. The head of the Samples list is laid out at the end of this
+  file (`al-head`), and so is the search row.
 */
 .al-browser > div {
   background-color: var(--lm-panel);
@@ -3491,11 +3457,6 @@
   box-shadow:
     0 -1px 0 var(--lm-accent),
     0 1px 2px var(--lm-shade);
-}
-
-.al-browser > .al-browser__group-end {
-  margin-block-end: 4px;
-  border-block-end-width: 0;
 }
 
 /*
@@ -6293,10 +6254,6 @@ html.al-number-dragging * {
   box-shadow: none;
 }
 
-.al-browser > .al-browser__group-end {
-  border-block-end-width: 0;
-}
-
 .al-chip,
 .al-kind {
   border-inline-end-color: transparent;
@@ -6536,19 +6493,6 @@ html.al-number-dragging * {
 }
 
 /*
-  The browser's two rows of tabs said the same thing twice: a row of words
-  with a line of the accent under one. The first is the pane's head and keeps
-  the line. The second says where the list comes from: its chosen tab stands
-  on the pane's own ground, joined to the rows it heads, and the others a
-  step under it.
-*/
-.al-browser > .al-bar:not(:first-child)[role='tablist'] > [role='tab'].al-cell--on,
-.al-browser > .al-bar:not(:first-child)[role='tablist'] > [role='tab'].al-cell--on:hover:not(:disabled) {
-  background: var(--lm-panel);
-  box-shadow: inset 0 1px 0 var(--lm-light);
-}
-
-/*
   Design pass two: alive. The field is the stage, so it is given air: near
   the top it is clear and a little lit, and lower down, where a stroke
   sounds further off, a haze of the theme's own hue lies over it, as deep
@@ -6773,37 +6717,20 @@ html.al-number-dragging * {
 }
 
 /*
-  A cell that narrows the samples to a kind, or makes a sound of one: a pip
-  of the kind before its name. The cells are found by what they are
-  (`sample-kind-…`, `generate-…`): the kinds of an effect are other things.
+  A chip that narrows the samples to a kind has the kind's colour for its
+  swatch. The chips are found by what they are (`sample-kind-…`): the kinds
+  of an effect are other things.
 */
-:is([data-testid^='sample-kind-'], [data-testid^='generate-']) {
+[data-testid^='sample-kind-'] {
   --al-kind: var(--lm-dim);
 }
 
-:is([data-testid^='sample-kind-'], [data-testid^='generate-'])[data-testid$='-drone'] { --al-kind: var(--al-kind-drone); }
-:is([data-testid^='sample-kind-'], [data-testid^='generate-'])[data-testid$='-pad'] { --al-kind: var(--al-kind-pad); }
-:is([data-testid^='sample-kind-'], [data-testid^='generate-'])[data-testid$='-texture'] { --al-kind: var(--al-kind-texture); }
-:is([data-testid^='sample-kind-'], [data-testid^='generate-']):is([data-testid$='-oneshot'], [data-testid$='-hit']) { --al-kind: var(--al-kind-oneshot); }
-:is([data-testid^='sample-kind-'], [data-testid^='generate-']):is([data-testid$='-melodic'], [data-testid$='-phrase']) { --al-kind: var(--al-kind-melodic); }
-:is([data-testid^='sample-kind-'], [data-testid^='generate-'])[data-testid$='-beat'] { --al-kind: var(--al-kind-beat); }
-
-.al-cell:is([data-testid='generate-drone'], [data-testid='generate-pad'], [data-testid='generate-texture'], [data-testid='generate-oneshot'], [data-testid='generate-hit'], [data-testid='generate-melodic'], [data-testid='generate-phrase'], [data-testid='generate-beat'])::before,
-.al-kind[data-testid^='sample-kind-'] > span:first-child::before {
-  content: '';
-  display: inline-block;
-  flex: 0 0 auto;
-  inline-size: 2px;
-  block-size: 8px;
-  margin-inline-end: 5px;
-  background: var(--al-kind);
-  vertical-align: -1px;
-}
-
-.al-cell:is([data-testid='generate-drone'], [data-testid='generate-pad'], [data-testid='generate-texture'], [data-testid='generate-oneshot'], [data-testid='generate-hit'], [data-testid='generate-melodic'], [data-testid='generate-phrase'], [data-testid='generate-beat']):disabled::before,
-.al-kind[data-testid^='sample-kind-']:disabled > span:first-child::before {
-  opacity: 0.45;
-}
+[data-testid^='sample-kind-'][data-testid$='-drone'] { --al-kind: var(--al-kind-drone); }
+[data-testid^='sample-kind-'][data-testid$='-pad'] { --al-kind: var(--al-kind-pad); }
+[data-testid^='sample-kind-'][data-testid$='-texture'] { --al-kind: var(--al-kind-texture); }
+[data-testid^='sample-kind-']:is([data-testid$='-oneshot'], [data-testid$='-hit']) { --al-kind: var(--al-kind-oneshot); }
+[data-testid^='sample-kind-']:is([data-testid$='-melodic'], [data-testid$='-phrase']) { --al-kind: var(--al-kind-melodic); }
+[data-testid^='sample-kind-'][data-testid$='-beat'] { --al-kind: var(--al-kind-beat); }
 
 /* ---- Channels: Keys, Mic and Master have a colour, as a sound has ---- */
 
@@ -9517,4 +9444,225 @@ html.al-number-dragging * {
 
 .al-top:not([data-menu]) .al-topbar :is(.al-transport[data-room='tight'] .lm-bar-group, .al-transport[data-room='tight'] ~ .lm-bar-group).al-gap {
   padding-inline-start: 7px;
+}
+
+/* ---- The browser's head, redrawn ---- */
+
+/*
+  The head of the Samples list reads from the top: the search with Play on
+  click beside it, From (where the list comes from, and what belongs to that
+  source), Show only (what narrows it) and Make a new sound in a frame of its
+  own. It is built of the kit's parts; what is here is how they lie in a pane
+  that is eleven cells wide at the least, six as a phone's drawer.
+*/
+.al-head {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 6px 4px;
+  border-block-end: 1px solid var(--lm-border);
+  container: al-head / inline-size;
+}
+
+/* The search row: the field takes what the switch leaves, and the switch goes under it where the pane is too narrow for both. */
+.al-search {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+
+.al-search > .lm-search-field {
+  flex: 1 1 110px;
+  container: al-search-field / inline-size;
+}
+
+/* A field too narrow for what is typed and how many it found keeps what is typed: the choice under it counts what was found too. */
+@container al-search-field (max-width: 179px) {
+  .al-search .lm-tally {
+    display: none;
+  }
+}
+
+.al-search > .lm-tick {
+  block-size: 20px;
+}
+
+/* Under Presets, Chains and Effects the search row heads the list by itself, over the rows that narrow it. */
+.al-browser > .al-search {
+  padding: 6px 4px;
+  border-block-end: 1px solid var(--al-line-quiet);
+  background-color: var(--al-ground-low);
+  box-shadow: none;
+}
+
+.al-head .lm-group {
+  gap: 4px;
+}
+
+/* A row of the head: a name as wide as its word, and the picker takes the rest. */
+.al-head .lm-block-row {
+  gap: 6px;
+  min-block-size: 20px;
+}
+
+.al-head .lm-block-row__name {
+  flex-basis: auto;
+}
+
+.al-head .lm-block-row > .lm-dropdown {
+  flex: 1 1 0;
+}
+
+.al-head__pack,
+.al-head__local {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-inline-size: 0;
+}
+
+.al-head__row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-inline-size: 0;
+}
+
+.al-head__folder {
+  flex: 1 1 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A line of the head that says how things stand: under what it is about, on as many rows as it needs. */
+.al-head__line {
+  display: block;
+}
+
+.al-head .al-head__line--one {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.al-head .al-head__line--alarm {
+  color: var(--color-al-danger);
+}
+
+/* The line of a fetch that failed is the button that mends it: it reads as the line it is, underlined. */
+.al-head__retry {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--lm-text);
+  font: inherit;
+  text-align: start;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* A row of cells from before the kit (a name and a file to upload, the words a sound is made from) stands in the head in a frame. */
+.al-head__bar {
+  overflow: hidden;
+  border: 1px solid var(--lm-edge);
+  border-radius: var(--lm-radius);
+  background: var(--lm-raised);
+}
+
+.al-head__bar > div {
+  border-block-end-width: 0;
+}
+
+/*
+  The kinds in three columns, each as wide as the longest name in it with its
+  count, sharing out what is left: at the pane's own width the six are whole
+  on two rows. A pane dragged narrower has them in two columns, and a phone's
+  drawer at its narrowest in one.
+*/
+.al-head__kinds {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, auto));
+  gap: 3px;
+  min-inline-size: 0;
+}
+
+@container al-head (max-width: 227px) {
+  .al-head__kinds {
+    grid-template-columns: repeat(2, minmax(0, auto));
+  }
+}
+
+@container al-head (max-width: 159px) {
+  .al-head__kinds {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.al-head__kinds > .lm-named-chip {
+  gap: 3px;
+  block-size: 20px;
+  max-inline-size: none;
+  min-inline-size: 0;
+  padding: 0 4px 0 3px;
+  font-size: 10px;
+}
+
+/* The kinds a sound is made of: each button as wide as its word, on to a second row where the pane is narrow. */
+.al-head__makes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-inline-size: 0;
+}
+
+.al-head__makes > .lm-plain-action {
+  flex: 1 0 auto;
+  justify-content: center;
+  padding: 0 4px;
+}
+
+.al-head .lm-offer__beside > .lm-dropdown {
+  block-size: 18px;
+  padding-inline-end: 15px;
+}
+
+/*
+  The list is what the head leaves of the pane, so in a pane that is not tall
+  the head gives way. Under 34 rows it folds (`al-browser--folds`): the groups
+  stand closer and Make a new sound gives up its sentence, which its buttons'
+  tooltips and the info view still say. Under 24 rows (`al-browser--low`) the
+  kinds lie in one row that scrolls sideways, as they did.
+*/
+.al-browser--folds .al-head {
+  gap: 5px;
+  padding-block: 4px;
+}
+
+.al-browser--folds .al-head .lm-group {
+  gap: 3px;
+}
+
+.al-browser--folds .al-head .lm-offer {
+  gap: 4px;
+  padding-block: 3px;
+}
+
+.al-browser--folds .al-head .lm-offer__line {
+  display: none;
+}
+
+.al-browser--low .al-head__kinds {
+  display: flex;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.al-browser--low .al-head__kinds::-webkit-scrollbar {
+  display: none;
+}
+
+.al-browser--low .al-head__kinds > .lm-named-chip {
+  flex: 0 0 auto;
 }

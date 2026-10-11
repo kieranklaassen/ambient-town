@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { BarGroup, Card, Choice, Dropdown, Group, Joined, KeptSheet, Pill, Places, PlainAction, SheetPart, Step, Tick } from '.'
+import { BarGroup, Card, Choice, Dropdown, Group, Joined, KeptSheet, NamedChip, Offer, Pill, Places, PlainAction, SearchField, SheetPart, Step, Tally, Tick } from '.'
 
 afterEach(cleanup)
 
@@ -189,6 +189,88 @@ describe('BarGroup, Joined and PlainAction', () => {
     const lit = screen.getByTestId('lit')
     expect(lit.hasAttribute('data-alone')).toBe(false)
     expect(lit.hasAttribute('data-on')).toBe(true)
+  })
+})
+
+describe('the parts of a list\'s head', () => {
+  it('says what a group holds in a note beside its name, which stays the group\'s name', () => {
+    render(
+      <Group name="From" note="The sounds that ship">
+        <Choice
+          wrap
+          label="Source"
+          value="all"
+          onChange={() => {}}
+          options={[
+            { value: 'all', label: <>All <Tally data-testid="tally">12</Tally></> },
+            { value: 'starred', label: 'Starred' },
+          ]}
+        />
+      </Group>,
+    )
+    const group = screen.getByRole('group', { name: 'From' })
+    expect(group.textContent).toContain('The sounds that ship')
+    // A choice that wraps says so, and a tally is in the option it counts for.
+    const choice = screen.getByRole('group', { name: 'Source' })
+    expect(choice.hasAttribute('data-wrap')).toBe(true)
+    expect(within(choice).getAllByRole('button')[0].textContent).toBe('All 12')
+    expect(screen.getByTestId('tally').className).toBe('lm-tally')
+  })
+
+  it('counts what a chip holds, and fills a chip that is on', () => {
+    const onClick = vi.fn()
+    render(
+      <>
+        <NamedChip count={348} on onClick={onClick} data-testid="on">
+          Drone
+        </NamedChip>
+        <NamedChip count={0} on={false} data-testid="off">
+          Pad
+        </NamedChip>
+        <NamedChip data-testid="plain">Warm</NamedChip>
+      </>,
+    )
+    expect(screen.getByTestId('on').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('on').textContent).toBe('Drone348')
+    expect(screen.getByTestId('off').getAttribute('aria-pressed')).toBe('false')
+    // A chip that is not told is no switch.
+    expect(screen.getByTestId('plain').hasAttribute('aria-pressed')).toBe(false)
+    fireEvent.click(screen.getByTestId('on'))
+    expect(onClick).toHaveBeenCalledTimes(1)
+  })
+
+  it('names an offer, with what stands beside the name, its sentence and the ways to take it', () => {
+    render(
+      <Offer name="Make a new sound" beside={<span data-testid="beside">on any chord</span>} line="Press a kind." data-testid="offer">
+        <button type="button">Drone</button>
+      </Offer>,
+    )
+    const offer = screen.getByRole('group', { name: 'Make a new sound' })
+    expect(offer).toBe(screen.getByTestId('offer'))
+    expect(within(offer).getByTestId('beside')).toBeTruthy()
+    expect(offer.querySelector('p')!.textContent).toBe('Press a kind.')
+    expect(within(offer).getByRole('button', { name: 'Drone' })).toBeTruthy()
+  })
+
+  it('searches with a field that says what it found and empties on its cross, once something is typed', () => {
+    const onChange = vi.fn()
+    const onClear = vi.fn()
+    const { rerender } = render(<SearchField label="Search samples" value="" onChange={onChange} placeholder="Search 3 samples" data-testid="field" />)
+    const field = screen.getByRole<HTMLInputElement>('searchbox', { name: 'Search samples' })
+    expect(field).toBe(screen.getByTestId('field'))
+    expect(field.parentElement!.hasAttribute('data-typed')).toBe(false)
+    expect(screen.queryByRole('button')).toBeNull()
+    fireEvent.change(field, { target: { value: 'pad' } })
+    expect(onChange).toHaveBeenCalledTimes(1)
+    rerender(
+      <SearchField label="Search samples" value="pad" onChange={onChange} found={<Tally>1 of 3</Tally>} onClear={onClear} clearProps={{ 'data-testid': 'clear' }} />,
+    )
+    expect(field.parentElement!.hasAttribute('data-typed')).toBe(true)
+    expect(field.parentElement!.textContent).toBe('1 of 3')
+    const clear = screen.getByRole('button', { name: 'Clear the search' })
+    expect(clear).toBe(screen.getByTestId('clear'))
+    fireEvent.click(clear)
+    expect(onClear).toHaveBeenCalledTimes(1)
   })
 })
 

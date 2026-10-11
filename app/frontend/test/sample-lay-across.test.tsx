@@ -84,9 +84,9 @@ describe('Return in the Samples list', () => {
 
   it('counts as picking it to paint with: it is in Recent', () => {
     show()
-    expect(screen.getByTestId('sample-scope-recent').textContent).toBe('Recent0')
+    expect(screen.getByTestId('sample-scope-recent').textContent).toBe('Recent 0')
     fireEvent.keyDown(list(), { key: 'Enter' })
-    expect(screen.getByTestId('sample-scope-recent').textContent).toBe('Recent1')
+    expect(screen.getByTestId('sample-scope-recent').textContent).toBe('Recent 1')
   })
 
   it('lays nothing while no row is picked', () => {

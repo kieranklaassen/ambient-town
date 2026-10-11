@@ -425,6 +425,21 @@
   block-size: 34px;
 }
 
+/* Each option as wide as its words, and on to a second row where one row is too narrow: the frame's ground is the line between them. */
+.lm-choice[data-wrap] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1px;
+  min-inline-size: 0;
+  background: var(--lm-edge);
+}
+
+.lm-choice[data-wrap] > .lm-choice__option {
+  flex: 1 0 auto;
+  padding: 0 3px;
+  border-inline-start: 0;
+}
+
 .lm-choice__option {
   box-sizing: border-box;
   block-size: 18px;
@@ -598,6 +613,12 @@
   cursor: default;
 }
 
+/* What it started is under way. */
+.lm-plain-action[aria-busy='true'] {
+  border-color: var(--lm-accent);
+  color: var(--lm-accent);
+}
+
 .lm-pill {
   display: inline-flex;
   flex: none;
@@ -631,6 +652,99 @@
   background: currentColor;
 }
 
+.lm-tally {
+  color: var(--lm-dim);
+  font-family: var(--lm-font-mono);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+
+[aria-pressed='true'] > .lm-tally {
+  color: inherit;
+  opacity: 0.75;
+}
+
+/* A search field: the frame of a choice, sunken, with the magnifier before the field. */
+.lm-search-field {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: 5px;
+  box-sizing: border-box;
+  block-size: 20px;
+  min-inline-size: 0;
+  padding: 0 2px 0 6px;
+  border: 1px solid var(--lm-edge);
+  border-radius: var(--lm-radius);
+  background: var(--lm-sunken);
+  color: var(--lm-dim);
+}
+
+.lm-search-field:focus-within {
+  border-color: var(--lm-focus);
+}
+
+.lm-search-field__glass {
+  flex: none;
+}
+
+.lm-search-field[data-typed] > .lm-search-field__glass {
+  color: var(--lm-accent);
+}
+
+.lm-search-field__field {
+  flex: 1 1 0;
+  box-sizing: border-box;
+  block-size: 100%;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--lm-text);
+  font: inherit;
+  font-size: var(--lm-font-size);
+  text-overflow: ellipsis;
+}
+
+/* The frame says the field has the keys: the field draws no ring inside it. */
+.lm-search-field > .lm-search-field__field:focus-visible {
+  outline: 0;
+}
+
+.lm-search-field__field::placeholder {
+  color: var(--lm-dim);
+  opacity: 1;
+}
+
+.lm-search-field__clear {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  inline-size: 16px;
+  block-size: 16px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--lm-radius);
+  background: transparent;
+  color: var(--lm-muted);
+  cursor: pointer;
+}
+
+.lm-search-field__clear:hover {
+  color: var(--lm-text);
+}
+
+.lm-search-field__clear:focus-visible {
+  outline: 1px solid var(--lm-focus);
+  outline-offset: -1px;
+}
+
 /* --- Layout of a block's body ---------------------------------------------- */
 
 /* A row of a block is `lm-block-row`: `lm-row` is the kit's channel row. */
@@ -649,6 +763,27 @@
   letter-spacing: 0.08em;
   line-height: 12px;
   text-transform: uppercase;
+}
+
+/* The name's row with a note at its end: the note goes under the name where the row is too narrow for both. */
+.lm-group__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 8px;
+  min-inline-size: 0;
+}
+
+.lm-group__head > .lm-group__name {
+  flex: none;
+}
+
+.lm-group__note {
+  min-inline-size: 0;
+  color: var(--lm-dim);
+  font-size: 10px;
+  line-height: 12px;
 }
 
 .lm-block-row {
@@ -924,9 +1059,81 @@
   white-space: nowrap;
 }
 
+.lm-named-chip__count {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--lm-dim);
+  font-family: var(--lm-font-mono);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* On: it fills, as the chosen one of a choice does. */
+.lm-named-chip[aria-pressed='true'] {
+  border-color: var(--lm-accent);
+  background: var(--lm-accent);
+  color: var(--lm-bg);
+}
+
+.lm-named-chip[aria-pressed='true'] > .lm-named-chip__count {
+  color: inherit;
+  opacity: 0.75;
+}
+
 .lm-named-chip__star,
 .lm-star[data-on] {
   color: var(--lm-accent);
+}
+
+/* An offer to make something new: a dashed frame sets it apart from what stands around it. */
+.lm-offer {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  box-sizing: border-box;
+  min-inline-size: 0;
+  padding: 6px;
+  border: 1px dashed var(--lm-edge);
+  border-radius: var(--lm-radius);
+}
+
+/* What stands beside the name goes under it where the frame is too narrow for both. */
+.lm-offer__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 5px;
+  min-inline-size: 0;
+}
+
+.lm-offer__plus {
+  flex: none;
+  color: var(--lm-accent);
+}
+
+.lm-offer__name {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  color: var(--lm-text);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 15px;
+}
+
+.lm-offer__beside {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  color: var(--lm-muted);
+  font-size: 10.5px;
+}
+
+.lm-offer__line {
+  margin: 0;
+  color: var(--lm-muted);
+  font-size: 10.5px;
+  line-height: 13px;
 }
 
 /* --- Sheet ----------------------------------------------------------------- */
