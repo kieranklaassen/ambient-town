@@ -62,6 +62,29 @@ describe('a round', () => {
   })
 })
 
+describe('pieces that wait to sound already', () => {
+  it('are left out of what is left of the round, so none is in it a second time', () => {
+    const order = createOrder(five, lot(3))
+    const [first, second] = [order.take()!, order.take()!]
+    // The round is out for neither: a new one is drawn only once nothing is left.
+    order.omit([first, second])
+    const rest = names([order.take(), order.take(), order.take()])
+    expect([...rest, first.slug, second.slug].sort()).toEqual(['a', 'b', 'c', 'd', 'e'])
+
+    // The next round is drawn whole, and they are taken out of it.
+    order.peek()
+    order.omit([first, second])
+    expect(names([order.take(), order.take(), order.take()]).sort()).toEqual([...rest].sort())
+  })
+
+  it('leaves the round alone where nothing waits', () => {
+    const order = createOrder(five, lot(3))
+    const next = order.peek()
+    order.omit([])
+    expect(order.take()).toBe(next)
+  })
+})
+
 describe('a list that changes while the radio plays', () => {
   it('takes a piece that was taken down out of what is left of the round', () => {
     const order = createOrder(five, lot(5))
