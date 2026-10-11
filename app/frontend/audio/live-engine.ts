@@ -1726,6 +1726,20 @@ export class LiveEngine {
     this.engine.master.setLevel(value)
   }
 
+  /**
+   * Sends everything the engine sounds into `node`, a node of its own context, in place of
+   * that context's output: a piece played inside another page's mix, which keeps the
+   * piece's level in its own hands (`player/piece.ts`, the radio). The master's meter is
+   * the last thing every sound passes on its way out, so the meter is what is led there.
+   */
+  soundInto(node: AudioNode): void {
+    const master = this.engine.master
+    const last = master.meter?.output
+    if (!last) throw new Error('The engine has no meter on its master to lead elsewhere.')
+    last.disconnect(master.router.output)
+    last.connect(node)
+  }
+
   /** The document changed: the master reverb's knobs go where it now has them. */
   private followReverb(): void {
     const next = reverbOf(this.document.score)

@@ -791,10 +791,19 @@ for `kind` does.
 
 ## The Radio, and an address of its own
 
-The Radio is a page at `/radio` that plays every audio piece on the Square, and
-the audio beside a playable piece that has it, one into the next (`docs/radio.md`). Nothing is set up for it and nothing on the server
+The Radio is a page at `/radio` that plays every piece on the Square, one into
+the next (`docs/radio.md`): an audio piece and the audio beside a playable
+piece from their files, and a playable piece with no audio live, in the
+listener's browser. Nothing is set up for it and nothing on the server
 is new: no table, no variable, no secret. It is shown to whoever the Square is
 shown to.
+
+A Radio tab plays on across a deploy, and asks the new build for its list
+every few minutes. The list is two lists for that (`pieces` and `playable`,
+`RadiosController#on_air`): a tab from before playable pieces were played
+there reads `pieces` alone, which holds what it always did, and a tab of this
+build left open across a rollback to the build before is handed no
+`playable`, and plays the recordings.
 
 It can have an address of its own, `radio.ambient.town`, where it is the front
 page. The site knows that address without being told: a host whose name is

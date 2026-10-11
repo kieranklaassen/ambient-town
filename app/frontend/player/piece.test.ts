@@ -316,3 +316,92 @@ describe('a piece whose sounds stop coming', () => {
     }
   })
 })
+
+describe('a piece played inside another page’s mix', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  /** A player whose engine writes down what was asked of it, and an audio context that says when it was closed. */
+  async function lent() {
+    vi.resetModules()
+    const { LiveEngine } = await import('@/audio/live-engine')
+    const { Arrangement } = await import('@/pages/live/arrangement')
+    const { MadeLibrary } = await import('@/pages/live/made-library')
+    const { packSession } = await import('@/pages/live/saved-sessions')
+    const { packSessionFile } = await import('@/pages/live/session-file')
+    const { createSampleRegion } = await import('@/pages/live/timeline-model')
+    const { asAudioContext, createMockContext } = await import('@kieranklaassen/live-mix/testing')
+    const { openPiece } = await import('./piece')
+    const asked = { into: [] as unknown[], disposed: 0, closed: 0 }
+    vi.spyOn(LiveEngine, 'build').mockImplementation(
+      async (engine) =>
+        ({
+          engine,
+          context: engine.context,
+          unplayable: null,
+          synth: { strip: null },
+          clips: {},
+          brushTrack: () => undefined,
+          toneStage: { set: () => {} },
+          setPerformSpace: () => {},
+          whenRendered: () => Promise.resolve(),
+          onRendered: () => () => {},
+          setMasterGain: () => {},
+          soundInto: (node: unknown) => void asked.into.push(node),
+          dispose: () => {
+            asked.disposed += 1
+            engine.dispose()
+          },
+          close: async () => {
+            asked.closed += 1
+            engine.dispose()
+          },
+        }) as unknown as import('@/audio/live-engine').LiveEngine,
+    )
+    const arrangement = new Arrangement()
+    arrangement.commit(
+      [createSampleRegion({ id: 'a', sampleId: 7, name: 'Rain', url: '/rain.wav', startSec: 0, sourceDurationSec: 4 })],
+      'Paint',
+    )
+    const bytes = await packSessionFile(
+      { name: 'Evening', ...packSession(arrangement.serialize(), new MadeLibrary(null)) },
+      new Map(),
+    )
+    const mock = createMockContext({ sampleRate: 48_000 })
+    const context = asAudioContext(mock) as AudioContext
+    const closes = vi.spyOn(context, 'close')
+    return { openPiece, bytes, context, closes, asked, output: mock.createGain() as unknown as AudioNode }
+  }
+
+  it('sounds into the node it was handed, and leaves the audio context open when it is closed', async () => {
+    const { openPiece, bytes, context, closes, asked, output } = await lent()
+
+    const piece = await openPiece(bytes, { context, output })
+    expect(asked.into).toEqual([output])
+
+    await piece.close()
+    expect([asked.disposed, asked.closed]).toEqual([1, 0])
+    expect(closes).not.toHaveBeenCalled()
+  })
+
+  it('leaves the audio context open when what it was handed is not a piece', async () => {
+    const { openPiece, context, closes, output } = await lent()
+
+    await expect(openPiece(Uint8Array.from([1, 2, 3]), { context, output })).rejects.toThrow()
+    expect(closes).not.toHaveBeenCalled()
+  })
+
+  it('closes a context that is its own to close, as it did: one handed over with nowhere named to sound', async () => {
+    const { openPiece, bytes, context, asked } = await lent()
+
+    const piece = await openPiece(bytes, { context })
+    expect(asked.into).toEqual([])
+    await piece.close()
+    expect([asked.disposed, asked.closed]).toEqual([0, 1])
+
+    const again = await lent()
+    await expect(again.openPiece(Uint8Array.from([1, 2, 3]), { context: again.context })).rejects.toThrow()
+    expect(again.closes).toHaveBeenCalledTimes(1)
+  })
+})
