@@ -173,6 +173,7 @@ describe('the routes of a station in control mode', () => {
       ['add_effect', 'chain'],
       ['load_preset', 'chain'],
       ['load_chain', 'chain'],
+      ['add_chain', 'chain'],
       ['create_sound', 'sounds'],
       ['generate_sound', 'sounds'],
       ['save_sound_to_library', 'sounds'],

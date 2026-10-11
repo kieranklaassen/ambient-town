@@ -14,7 +14,6 @@ import { infoProps } from '@kieranklaassen/live-mix/react'
 import {
   CHAINS,
   PRESETS,
-  describeFactoryDevice,
   instrumentName,
   type ChainPatch,
   type PresetPatch,
@@ -24,6 +23,7 @@ import { FACTORY_SAMPLES, type FactorySample } from '@/audio/factory-sounds'
 import { instrumentIdOfPatch, instrumentPatchId } from '@/audio/instrument-preview'
 import type { MadeInstrument } from '@/audio/made-instruments'
 import { soundTempo } from '@/audio/render-jobs'
+import { CHAIN_GROUPS_FOR, chainSteps } from './chain-rows'
 import { DEVICE_CHANNELS, type ActiveSound, type DeviceChannel } from './device-strip'
 import type { PreviewModeProps } from './browser-list'
 import PatchBrowser, { type PatchContext, type PatchRow } from './patch-browser'
@@ -93,6 +93,9 @@ export function packSampleItems(samples: readonly FactorySample[], shift: number
   }))
 }
 
+// The Add effect place lists chains too, and reads these where it does.
+export { CHAIN_GROUPS_FOR, chainSteps }
+
 const CATEGORY_LABELS = new Map(
   [...FACTORY_PRESET_CATEGORIES, ...FACTORY_CHAIN_CATEGORIES].map(({ id, label }) => [id, label]),
 )
@@ -126,11 +129,6 @@ function storedPackChoice(key: string, packs: readonly FactoryPack[]): PackChoic
     // Storage blocked: the list starts on every pack.
   }
   return ALL_PACKS
-}
-
-/** A chain's effects by name, in the order the signal runs through them. */
-export function chainSteps(patch: ChainPatch): string[] {
-  return patch.effects.map((effect) => describeFactoryDevice(effect.deviceId)?.name ?? effect.deviceId)
 }
 
 /** A chain with its devices by name in order: its row draws them as chips, and a search finds it by them. */
@@ -168,22 +166,6 @@ const CHANNEL_INFO: Record<DeviceChannel, string> = {
 const NOTHING_LOADED: ReadonlyMap<string, string> = new Map()
 
 const NONE_MADE: readonly never[] = []
-
-/**
- * The chain groups that suit each channel, first one first: what "For Keys",
- * "For Strokes", "For Mic" and "For Master" put at the head of the list. The
- * rule is small on purpose. Notes played on Keys are dry and short, so they
- * get a room, repeats and movement. Strokes are finished sounds laid on the
- * field, so they get what changes their grain: tape, texture and pitch. A
- * voice or an instrument at the Mic wants repeats to play against and a room.
- * The Master group was made for the whole mix and nothing else is.
- */
-export const CHAIN_GROUPS_FOR: Readonly<Record<DeviceChannel, readonly string[]>> = {
-  instrument: ['space', 'echo', 'motion'],
-  sound: ['tape', 'texture', 'pitch'],
-  input: ['echo', 'space'],
-  master: ['master'],
-}
 
 /** What a fetch of the packs that failed leaves to do: a press fetches again, or only a reload does. */
 type PacksFailed = false | 'press' | 'reload'
