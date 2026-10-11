@@ -230,11 +230,11 @@ function Strip({
   masterGain = DEFAULT_REVERB_SETTINGS.masterGain,
   onMasterGain = () => {},
   frames,
+  randomize,
   midiMap,
   open,
   onOpenChange,
   narrow,
-  randomize,
 }: {
   /** What is left to chance about a stroke, as the page hands it over; left out, a painted sound's chain starts at its effects. */
   randomize?: RandomizeTools
