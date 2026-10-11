@@ -17,6 +17,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useEffect, useState, type ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { SOUND_FAMILIES, soundFamily } from '@/audio/families'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { LOOP_LENGTH_SEC } from '@/audio/tempo'
 import { NO_VIBE, VIBES } from '@/audio/vibes'
@@ -261,6 +262,25 @@ describe('PaintToolbar, what is in hand', () => {
     // Piece, pressed, keeps the piece's settings up over either.
     expect(inHandOf('paint', true, true)).toBe('piece')
     expect(inHandOf('select', true, true)).toBe('piece')
+  })
+
+  it('gives the brush\'s glyph the colour of its family where the brush is a factory bass, drum loop or glitch loop', () => {
+    const glyph = () => screen.getByTestId('brush-readout').querySelector('.lm-sound-icon')!
+    for (const family of SOUND_FAMILIES) {
+      const one = FACTORY_SAMPLES.find((sample) => soundFamily(sample.id) === family)!
+      toolbar({ tool: 'paint', brushName: one.name, brushKind: 'beat', brushSampleId: one.id })
+      expect(glyph().classList.contains(`al-family--${family}`), family).toBe(true)
+      // The glyph is still its kind's, which the family's colour is laid over.
+      expect(glyph().classList.contains('lm-sound-icon--beat')).toBe(true)
+      cleanup()
+    }
+    // Any other brush, and one whose sample is not told, has its kind's colour alone.
+    const plain = FACTORY_SAMPLES.find((sample) => soundFamily(sample.id) === undefined)!
+    toolbar({ tool: 'paint', brushKind: 'pad', brushSampleId: plain.id })
+    expect(glyph().getAttribute('class')).not.toContain('al-family--')
+    cleanup()
+    toolbar({ tool: 'paint', brushKind: 'pad' })
+    expect(glyph().getAttribute('class')).not.toContain('al-family--')
   })
 
   it('shows the brush and its sizes while painting, and nothing of the piece', () => {

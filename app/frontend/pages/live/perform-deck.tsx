@@ -23,6 +23,7 @@ import {
 } from '@kieranklaassen/live-mix'
 import { Knob, SoundIcon, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
+import { familyHueClass } from './family-hue'
 import { bringIntoSight, showsSomeOf } from './in-sight'
 import { keyLine } from './info-keys'
 import {
@@ -49,6 +50,7 @@ import {
   MORPH_CHOICES,
   QUANTIZE_CHOICES,
   cueIdFor,
+  cueSampleId,
   followBars,
   followTargetKey,
   followTargetOf,
@@ -719,7 +721,7 @@ export default function PerformDeck({
                             color: cell.colour === null ? 'var(--lm-muted)' : `var(--lm-brush-${cell.colour})`,
                           }}
                         />
-                        {cell.kind && <SoundIcon kind={cell.kind} className="shrink-0" />}
+                        {cell.kind && <SoundIcon kind={cell.kind} className={`shrink-0 ${familyHueClass(cell.sampleId)}`} />}
                         <span className="al-pad__name min-w-0 flex-1">{cell.name}</span>
                         <span className="al-pad__sub">{cell.word}</span>
                       </button>
@@ -781,7 +783,7 @@ export default function PerformDeck({
                       )}
                     >
                       <span className="al-pad__top">
-                        {look.kind && <SoundIcon kind={look.kind} className="shrink-0" />}
+                        {look.kind && <SoundIcon kind={look.kind} className={`shrink-0 ${familyHueClass(cueSampleId(cue))}`} />}
                         <span className="al-pad__name min-w-0">{cue.name}</span>
                       </span>
                     </button>
@@ -1207,7 +1209,7 @@ function SceneEditor({ set, scene, index, sounds, state, rig, onChange, onPick, 
                   data-in={stand === 'in' ? '' : undefined}
                   style={{ color: sound.colour === null ? 'var(--lm-muted)' : `var(--lm-brush-${sound.colour})` }}
                 />
-                {sound.kind && <SoundIcon kind={sound.kind} className="shrink-0" />}
+                {sound.kind && <SoundIcon kind={sound.kind} className={`shrink-0 ${familyHueClass(sound.sampleId)}`} />}
                 <span className="al-pad__name min-w-0 flex-1">{sound.name}</span>
                 <span className="al-pad__sub">{{ in: 'In', out: 'Out', leaves: 'Leaves' }[stand]}</span>
               </button>

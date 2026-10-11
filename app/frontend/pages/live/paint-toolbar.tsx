@@ -32,6 +32,7 @@ import {
   type VibeSetting,
 } from "@/audio/vibes";
 import { BarGroup, Choice, Dropdown, Figure, Hint } from "@/kit";
+import { familyHueClass } from "./family-hue";
 import { keyLine, keysLine } from "./info-keys";
 import LengthField from "./length-field";
 import { shortcutLabel } from "./keymap";
@@ -66,6 +67,8 @@ interface PaintToolbarProps {
   brushName: string | null;
   brushColour: number | null;
   brushKind: SoundKind | null;
+  /** The brush's sample, by which a factory bass, drum loop or glitch loop wears its family's colour; left out, the kind's. */
+  brushSampleId?: number | null;
   brushRows: number;
   onBrushRowsChange: (rows: number) => void;
   selected: SampleRegion | null;
@@ -888,6 +891,7 @@ export default function PaintToolbar({
   brushName,
   brushColour,
   brushKind,
+  brushSampleId = null,
   brushRows,
   onBrushRowsChange,
   selected,
@@ -1068,7 +1072,11 @@ export default function PaintToolbar({
             style={{ background: `var(--lm-brush-${brushColour ?? 1})` }}
           />
           {brushKind && (
-            <SoundIcon kind={brushKind} label={SOUND_KIND_LABELS[brushKind]} />
+            <SoundIcon
+              kind={brushKind}
+              label={SOUND_KIND_LABELS[brushKind]}
+              className={familyHueClass(brushSampleId)}
+            />
           )}
           <span className="truncate text-al-text">{brushName}</span>
         </>
