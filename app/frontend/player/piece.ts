@@ -255,7 +255,8 @@ export async function openPiece(bytes: Uint8Array, options: OpenPieceOptions = {
         sampleUrl: urlOf,
         takeAudio: (sampleId) => shelf.audio(sampleId),
         fetch: options.fetch ?? fetchBytes,
-        loaded: () => {},
+        // A piece saved before a pan took one channel as it takes two listens for its sounds (audio/one-channel.ts).
+        loaded: (sampleId, sample) => arrangement.heard(sampleId, sample.buffer.numberOfChannels),
         // Everything loaded here is the piece's: none of it is let go.
         inUse: () => true,
         spare: () => Promise.resolve(),
