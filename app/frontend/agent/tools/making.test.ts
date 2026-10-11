@@ -97,11 +97,12 @@ describe('list_devices', () => {
     for (const device of devices) expect('family' in device, device.deviceId).toBe(device.category === 'instrument')
     const kits = await ok(host, 'list_devices', { family: 'drum' })
     expect(kits.devices.map((device: Result) => [device.deviceId, device.family])).toEqual([
+      ['club-kit', 'drum'],
       ['drum-kit', 'drum'],
       ['glitch-kit', 'drum'],
     ])
     expect((await ok(host, 'list_devices', { family: 'drum', category: 'delay' })).total).toBe(0)
-    // The family is taken by its group's name as well: "drums" is the same two kits, and their rows still say the id.
+    // The family is taken by its group's name as well: "drums" is the same three kits, and their rows still say the id.
     expect((await ok(host, 'list_devices', { family: 'drums' })).devices).toEqual(kits.devices)
     expect((await ok(host, 'list_devices', { family: 'pads' })).devices).toEqual((await ok(host, 'list_devices', { family: 'pad' })).devices)
     expect(await refused(host, 'list_devices', { family: 'beat' })).toContain('family')

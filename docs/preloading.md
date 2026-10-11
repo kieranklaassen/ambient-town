@@ -38,6 +38,7 @@ inside the page from the click to the row's play cell saying it sounds.
 | Play on any of the 100, later visits | | 17 to 29 ms held in memory, 27 to 67 ms read back from the store |
 | All 176 rendered and kept, first visit (the bank with its 76 loops that keep time, 2026-10-10, four cores) | | 31.6 s after audio starts; 0.2 s on the next visit |
 | All 244 rendered and kept, first visit (the bank with its 68 bass sounds, 2026-10-10, four cores, a slower machine that hour) | | 86.5 and 92.9 s after audio starts, about 20 s of that the bass; 0.2 s on the next visit |
+| All 325 rendered and kept, first visit (the bank with the 81 sounds of the house pack, 2026-10-11, four cores, a machine shared with other work) | | 67.7 and 68.0 s after audio starts, about 10 s of that the house pack (the 244 before it took 59.9 and 64.1 s in the build without it, the same hour); 0.4 s on the next visit |
 
 What still waits: a click on a sound in the first seconds of the very first
 visit, before the background reached it. It then takes what the render takes
@@ -193,7 +194,7 @@ audio thread's time, and stops while a heavy session plays.
 
 Each pack of presets also has a hundred sounds, which are its presets played
 (live-mix, `docs/factory.md`). They are listed in the Factory tab after the
-bank's hundred, with a Pack bar to narrow the list to one pack. What holds
+bank's own sounds, with a Pack bar to narrow the list to one pack. What holds
 for the bank does not scale to them, so they differ in four ways:
 
 - **Their recipes are a script of their own.** `audio/factory-sounds.ts`
@@ -205,7 +206,7 @@ for the bank does not scale to them, so they differ in four ways:
   the packs before it takes a factory name for missing
   (`factorySoundKnown`), and loads nothing for a name that is no sound.
 - **None is rendered at start.** Opening the app renders and keeps the
-  bank's hundred and nothing else, as before.
+  bank's own sounds and nothing else, as before.
 - **Being on screen is not a reason to render one.** The handler for
   `sample:` passes `idle` over for a pack's sound, so scrolling through
   2,600 rows renders nothing. `near` stands: the pointer on a row, the rows
@@ -389,6 +390,19 @@ table's last row the 176 sounds around them took about 68 s and the bass
 about 20 s, on a machine that took twice as long over everything as the one
 the row above was measured on.
 
+The 81 sounds of the house pack (401 to 502: grooves, layers and fills on
+the Club Kit of 2 to 8 seconds, single hits and booms of 2 to 7, rises and
+sweeps of 2 to 16, chord riffs and bass lines of 8) are 331 seconds of audio
+and bring the bank to 325 sounds, 2,151 seconds and 724 MB decoded at
+44.1 kHz, which is what the store held after a first visit. They stand at the end of
+the list, so what is held is the same as before: 62 sounds, 237 MB, in the
+runs of the table's last row, with the page's own memory (the heap the
+browser reports) at 299 and 303 MB against 298 and 300 MB without them. On
+the first visit they took about 10 s of the 68, after the 244 before them.
+A click on the first row of the list as soon as audio ran waited one render
+with them and without: 711 and 779 ms against 678 and 715 ms, and on the
+next visit, read back from the store, 69 and 87 ms against 89 and 271 ms.
+
 The store keeps up to 1 GB of rendered audio (`RENDER_STORE_BUDGET_BYTES`)
 and drops what was used longest ago.
 
@@ -396,8 +410,9 @@ and drops what was used longest ago.
 
 Factory sounds are rendered in the key of the piece, so the key is part of a
 factory sound's render (`transpose` on the job, the last part of its key in
-the store). Every key is its own set of 244 renders, about 610 MB: the store
-holds the key used last whole and about two thirds of the one before it, and
+the store). Every key is its own set of 325 renders, about 724 MB: the store
+holds the key used last whole and about two fifths of the one before it (it
+was two thirds with 244 sounds and 613 MB), and
 going back to that one reads those sounds back and renders the rest again in
 the background (with 176 sounds it held both whole). A loop that keeps time is also one render
 for each tempo it has been played at; at 120 it has the key it would have

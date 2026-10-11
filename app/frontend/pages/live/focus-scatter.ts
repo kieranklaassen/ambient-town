@@ -10,6 +10,7 @@
 // long one. Nothing lands on a stroke that is there: a throw that finds no
 // room for one of its strokes leaves that one out.
 
+import { endsInTime } from '@/audio/factory-sounds'
 import { CHANCE_CHOICES } from '@/audio/passes'
 import { BEATS_PER_BAR } from '@/audio/tempo'
 import { seededRandom } from '@kieranklaassen/live-mix'
@@ -98,12 +99,18 @@ export function scatterHand(input: ScatterInput): SampleRegion[] {
     const count = whole(Math.min(fall.count[0], most), most)
     const decodedSec = input.decodedSec(sound.id)
     const ownSec = decodedSec ?? sound.durationSec ?? null
+    // A sound that keeps time and ends (a rise, a sweep) falls whole, once, from a bar line, whatever its slot:
+    // it is whole bars played once, so it is not laid over more bars than it has, nor faded where it ends.
+    const once = ownSec !== null && endsInTime(sound.id)
 
     for (let nth = 0; nth < count; nth += 1) {
       const tall = whole(fall.tall[0], fall.tall[1])
       let durationSec: number
       let fixedLength = true
-      if ('bars' in fall.length) {
+      if (once) {
+        durationSec = Math.max(MIN_CLIP_SEC, Math.min(ownSec, loopSec))
+        fixedLength = durationSec < ownSec - 1e-6
+      } else if ('bars' in fall.length) {
         durationSec = Math.min(loopBars, whole(fall.length.bars[0], fall.length.bars[1])) * barSec
       } else if ('share' in fall.length) {
         const least = Math.max(1, Math.round(loopBars * fall.length.share[0]))
@@ -113,7 +120,7 @@ export function scatterHand(input: ScatterInput): SampleRegion[] {
         durationSec = Math.max(MIN_CLIP_SEC, Math.min(ownSec ?? barSec, fall.length.own * barSec, loopSec))
         fixedLength = ownSec === null ? false : durationSec < ownSec - 1e-6
       }
-      const stepSec = fall.on === 'bar' ? barSec : beatSec
+      const stepSec = once || fall.on === 'bar' ? barSec : beatSec
       const steps = Math.max(0, Math.floor((loopSec - durationSec) / stepSec + 1e-6))
       const lastRow = Math.min(fall.rows[1], rowLimit(tall))
       const firstRow = Math.min(fall.rows[0], lastRow)
@@ -129,7 +136,7 @@ export function scatterHand(input: ScatterInput): SampleRegion[] {
         if (input.strokes.some((stroke) => overlaps(place, stroke)) || laid.some((stroke) => overlaps(place, stroke))) {
           continue
         }
-        const fadeSec = fall.fade > 0 ? Math.min(barSec, durationSec * fall.fade) : 0
+        const fadeSec = fall.fade > 0 && !once ? Math.min(barSec, durationSec * fall.fade) : 0
         laid.push({
           ...createSampleRegion({
             sampleId: sound.id,

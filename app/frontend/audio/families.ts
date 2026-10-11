@@ -152,7 +152,7 @@ export const SOUND_FAMILY_LABELS: Readonly<Record<SoundFamily, string>> = {
 /** What the info view says a family's group holds. */
 export const SOUND_FAMILY_INFO: Readonly<Record<SoundFamily, string>> = {
   bass: 'The factory sounds played on a bass, all of them low: single notes, held tones and bass lines. A line keeps time with the piece.',
-  drums: 'The factory sounds played on the Drum Kit: loops of kick, snare, hats, toms and brushes. Each keeps time with the piece.',
+  drums: 'The factory sounds played on the Drum Kit and the Club Kit: loops of kick, snare, hats, toms, brushes and hand drums, fills, and single hits. A loop or a fill keeps time with the piece; a fill ends, and a single hit is played as it is.',
   glitch: 'The factory sounds played on the Glitch Kit: loops of clicks, pops, static and small digital faults. Each keeps time with the piece.',
 }
 
@@ -172,10 +172,10 @@ function instrumentOfSound(sound: FactorySound): string | undefined {
 
 /**
  * The family of a factory sound, from its recipe: one played on a kit is a
- * drum loop or, on the Glitch Kit, a glitch; one played on an instrument of
- * the Bass family and written wholly in the bass is a bass. Every other
- * sound has none and goes by its kind. A low drone on a cello is a drone: a
- * bass is what a bass plays.
+ * drum sound (a loop, a fill, a single hit) or, on the Glitch Kit, a glitch;
+ * one played on an instrument of the Bass family and written wholly in the
+ * bass is a bass. Every other sound has none and goes by its kind. A low
+ * drone on a cello is a drone: a bass is what a bass plays.
  */
 export function familyOfSound(sound: FactorySound): SoundFamily | undefined {
   if (sound.kit) return instrumentOfSound(sound) === GLITCH_KIT ? 'glitch' : 'drums'

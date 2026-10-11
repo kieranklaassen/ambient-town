@@ -224,7 +224,7 @@ describe('the instruments under their families', () => {
     expect(sections.reduce((count, section) => count + section.rows.length, 0)).toBe(listed.length)
     expect(sections[0].rows[0].instrument.id).toBe('sine')
     const drums = sections.find((section) => section.key === 'drum')!
-    expect(names(drums.rows)).toEqual(['Drum Kit', 'Glitch Kit'])
+    expect(names(drums.rows)).toEqual(['Club Kit', 'Drum Kit', 'Glitch Kit'])
     // Inside a family the order is the list's own: by name.
     for (const section of sections) {
       const rest = names(section.rows).filter((name) => name !== 'Sine')
@@ -239,18 +239,19 @@ describe('the instruments under their families', () => {
     for (const typed of ['drums', 'beat', 'percussion', 'DRUMS']) {
       const found = results(typed)
       const matched = found.left.filter((row) => row.match && row.byName)
-      expect(names(matched), typed).toEqual(['Drum Kit', 'Glitch Kit'])
-      expect(found.shown?.id, typed).toBe('drum-kit')
-      expect(found.instrumentCount, typed).toBe(2)
+      expect(names(matched), typed).toEqual(['Club Kit', 'Drum Kit', 'Glitch Kit'])
+      expect(found.shown?.id, typed).toBe('club-kit')
+      expect(found.instrumentCount, typed).toBe(3)
     }
-    // "drum" is in a name too: the one named so leads the one found by its family alone.
+    // "drum" is in a name too: the one named so leads the two found by their family alone.
     const drum = results('drum')
-    expect(names(drum.left.slice(0, 2))).toEqual(['Drum Kit', 'Glitch Kit'])
+    expect(names(drum.left.slice(0, 3))).toEqual(['Drum Kit', 'Club Kit', 'Glitch Kit'])
     expect(drum.left[0].byFamily).toBeUndefined()
     expect(drum.left[1].byFamily).toBe(true)
+    expect(drum.left[2].byFamily).toBe(true)
     const [match, rest] = instrumentSections(drum.left, true)
     expect([match.key, rest.key]).toEqual(['match', 'rest'])
-    expect(names(match.rows).slice(0, 2)).toEqual(['Drum Kit', 'Glitch Kit'])
+    expect(names(match.rows).slice(0, 3)).toEqual(['Drum Kit', 'Club Kit', 'Glitch Kit'])
   })
 
   it('finds a family’s instruments after the ones named by the word, each in the list’s own order', () => {

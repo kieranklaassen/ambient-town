@@ -92,7 +92,7 @@ export function typedBpm(text: string): number {
 }
 
 const TEMPO_INFO = infoText(
-  `The tempo of the piece, in beats a minute, ${MIN_BPM} to ${MAX_BPM}. Strokes keep their place in the piece when it changes and play at the speed and pitch they always had; a loop that keeps time is played at the new tempo.`,
+  `The tempo of the piece, in beats a minute, ${MIN_BPM} to ${MAX_BPM}. Strokes keep their place in the piece when it changes and play at the speed and pitch they always had; a sound that keeps time (a loop, a fill, a rise) is played at the new tempo.`,
   'Type a tempo and press Return, drag it up or down, or step it with the arrow keys: Shift steps by ten. In a Link session it is the session\'s tempo.',
 )
 

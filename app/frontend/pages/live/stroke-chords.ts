@@ -198,7 +198,7 @@ export function chordsRefusal(stroke: Pick<SampleRegion, 'sampleId' | 'name'>): 
   if (!isFactorySampleId(stroke.sampleId)) return `"${stroke.name}" is audio: only factory sounds have chords to change.`
   const sound = factorySample(stroke.sampleId)?.sound
   if (!sound) return `"${stroke.name}" is still arriving: its chords can be changed once it is here.`
-  // A loop played on a kit (Drum Kit, Glitch Kit): its notes say which drum, so there is no chord under it.
+  // A sound played on a kit (Drum Kit, Glitch Kit, Club Kit): its notes say which drum, so there is no chord under it.
   if (sound.kit) return `"${stroke.name}" is played on a kit: its keys are drums, so it has no chord to change.`
   return `"${stroke.name}" is made of another sound's audio and has no chord to move.`
 }

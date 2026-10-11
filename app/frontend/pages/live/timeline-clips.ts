@@ -2,6 +2,7 @@
 // can never disagree: the timeline renders from these helpers and the clip
 // scheduler plays from them.
 
+import { endsInTime } from '@/audio/factory-sounds'
 import { TIME_BASE } from '@/audio/tempo'
 
 import {
@@ -72,6 +73,19 @@ export function clipRepeats(clip: SampleRegion): number {
 
 export function isClipLooping(clip: SampleRegion): boolean {
   return clipRepeats(clip) > 1 + 1e-6
+}
+
+/**
+ * The longest a stroke may be for its sound's sake, in seconds. A sound that
+ * keeps time and ends (a fill, a rise: `endsInTime`) is whole bars played
+ * once: a stroke of it is no longer than what is left of the sound from
+ * where the stroke enters it, and ends with it. Any other sound has no such
+ * limit, since a longer stroke repeats it, and nor has one that is not
+ * decoded yet (`applySourceDuration` holds its stroke to it when it is).
+ */
+export function mostLengthSec(clip: SampleRegion): number {
+  if (!endsInTime(clip.sampleId)) return Infinity
+  return passLengthSec(clip) ?? Infinity
 }
 
 /**
@@ -216,7 +230,9 @@ export function moveClipRows(
 
 /**
  * Drags the right edge: only the audible length changes. Past the end of the
- * source the stroke repeats it, so the only limit outward is the loop.
+ * source the stroke repeats it, so the only limit outward is the loop. A
+ * sound that keeps time and ends is not repeated: the edge stops at its end
+ * (`mostLengthSec`).
  */
 export function trimClipEnd(
   clip: SampleRegion,
@@ -224,7 +240,7 @@ export function trimClipEnd(
   loopLengthSec: number = LOOP_LENGTH_SEC,
 ): SampleRegion {
   if (clip.sourceDurationSec == null) return clip
-  const maxDuration = Math.max(MIN_CLIP_SEC, loopLengthSec - clip.startSec)
+  const maxDuration = Math.max(MIN_CLIP_SEC, Math.min(loopLengthSec - clip.startSec, mostLengthSec(clip)))
   const durationSec = clamp(clip.durationSec + deltaSec, MIN_CLIP_SEC, maxDuration)
   if (durationSec === clip.durationSec) return clip
   return withClampedFades({ ...clip, durationSec })
@@ -263,9 +279,12 @@ export function applySourceDuration(
         offsetSec: 0,
         durationSec: Math.max(MIN_CLIP_SEC, Math.min(sourceDurationSec, room)),
       }
+  // One painted longer than a sound that keeps time and ends, while that was
+  // still decoding, ends with the sound now.
+  const held = heldToSound(forwards)
   // A stroke turned round while its sound was still decoding could only take
   // the flag. It turns round now, so it keeps the part it was painted over.
-  return withClampedFades(clip.reversed ? reverseClip(forwards) : forwards)
+  return withClampedFades(clip.reversed ? reverseClip(held) : held)
 }
 
 /**
@@ -434,6 +453,24 @@ export function eraseSpan(clip: SampleRegion, fromSec: number, toSec: number): S
   keep(start, from, true)
   keep(to, end, pieces.length === 0)
   return pieces
+}
+
+/**
+ * The stroke no longer than its sound lets it be (`mostLengthSec`): one of a
+ * sound that keeps time and ends, made longer than what is left of the
+ * sound, ends with the sound, and keeps the part of its level line that lay
+ * over it. Every other stroke is given back as it is. Whatever lays or
+ * lengthens a stroke comes through here (`Arrangement.commit`), so a fill or
+ * a rise is never played twice by one stroke, however it was laid.
+ */
+export function heldToSound(clip: SampleRegion): SampleRegion {
+  const most = mostLengthSec(clip)
+  if (clip.durationSec <= most + TOUCH_SLACK_SEC) return clip
+  return withClampedFades({
+    ...clip,
+    durationSec: most,
+    automation: sliceAutomation(clip.automation, 0, most / clip.durationSec),
+  })
 }
 
 /** A stroke's start or end this close to the field's end is on it: beats in seconds leave float dust. */

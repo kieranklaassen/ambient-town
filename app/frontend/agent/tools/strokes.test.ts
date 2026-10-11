@@ -152,6 +152,34 @@ describe('add_strokes', () => {
     expect(once.repeats).toBeUndefined()
   })
 
+  it('ends a stroke of a sound that keeps time and ends with the sound, however long it was asked for', async () => {
+    const { host } = await setup()
+    const banked = (number: number) => FACTORY_SAMPLES.find((sample) => sample.sound.number === number)!
+    // A fill of one bar, a rise of eight, and a groove of two bars that comes round.
+    const [fill, rise, groove] = [437, 474, 401].map(banked)
+    const [filled, risen, round] = await paint(host, [
+      { soundId: fill.id, startSec: 0, durationSec: 16 },
+      { soundId: rise.id, startSec: 0, durationSec: 32 },
+      { soundId: groove.id, startSec: 0, durationSec: 16 },
+    ])
+    // The fill and the rise come back as long as their sounds and say nothing of repeating; the groove goes round four times.
+    expect(filled).toMatchObject({ startSec: 0, durationSec: 2, endSec: 2 })
+    expect(risen).toMatchObject({ startSec: 0, durationSec: 16, endSec: 16 })
+    expect(filled.repeats ?? risen.repeats).toBeUndefined()
+    expect(round).toMatchObject({ durationSec: 16, repeats: true })
+    expect(stored(host, filled.strokeId)).toMatchObject({ durationSec: 2, sourceDurationSec: 2 })
+    // Made longer afterwards, it ends where the sound does; made shorter, it is cut as any stroke is.
+    const longer = await update(host, filled.strokeId, { durationSec: 8 })
+    expect(longer.durationSec).toBe(2)
+    expect(longer.repeats).toBeUndefined()
+    expect(stored(host, filled.strokeId).durationSec).toBe(2)
+    expect((await update(host, filled.strokeId, { durationSec: 1 })).durationSec).toBe(1)
+    // Entered half a second in, what is left of the sound is a second and a half.
+    const [late] = await paint(host, [{ soundId: fill.id, startSec: 8, offsetSec: 0.5, durationSec: 6 }])
+    expect(late).toMatchObject({ startSec: 8, durationSec: 1.5 })
+    expect(late.repeats).toBeUndefined()
+  })
+
   it('puts a stroke on the row it names, at the brush size it names', async () => {
     const { host, long } = await setup()
     const [stroke] = await paint(host, [{ soundId: long.soundId, startSec: 0, row: 7, rows: 3 }])

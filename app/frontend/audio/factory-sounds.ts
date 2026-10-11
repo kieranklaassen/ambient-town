@@ -367,14 +367,49 @@ export function factorySoundFromUrl(url: string): FactorySound | undefined {
 }
 
 /**
- * True for a factory sound that keeps time (a drum loop, a pulse: one with a
- * `bpm` of its own), by its sample id or by a variant's. Such a sound is
- * rendered at the tempo of the piece, so its length goes with the tempo, and
- * a stroke of it is as many beats long at any tempo (arrangement.ts).
+ * True for a factory sound that keeps time (a drum loop, a pulse, a fill, a
+ * rise: one with a `bpm` of its own), by its sample id or by a variant's.
+ * Such a sound is rendered at the tempo of the piece, so its length goes with
+ * the tempo, and a stroke of it is as many beats long at any tempo
+ * (arrangement.ts). Most of them come round; `endsInTime` tells the ones
+ * that do not.
  */
 export function keepsTime(sampleId: number): boolean {
   const of = variantSoundSampleId(sampleId) ?? sampleId
   return samplesById.get(of)?.sound.bpm !== undefined
+}
+
+/**
+ * True for a factory sound that keeps time and ends (a fill, a rise, a sweep:
+ * a `bpm` of its own and no `loopCrossfadeSec`), by its sample id or by a
+ * variant's. It is whole bars played once from a bar line, with nothing
+ * folded over its start: played again from its end it would start over where
+ * it was written to stop. So a stroke of it ends with the sound
+ * (`mostLengthSec` in pages/live/timeline-clips.ts), where a stroke of any
+ * other sound that is longer than the sound repeats it.
+ */
+export function endsInTime(sampleId: number): boolean {
+  const of = variantSoundSampleId(sampleId) ?? sampleId
+  const sound = samplesById.get(of)?.sound
+  return sound !== undefined && sound.bpm !== undefined && sound.loopCrossfadeSec === undefined
+}
+
+/**
+ * What is shown of a factory sound that keeps time, with the kind its recipe
+ * names in place of the one read from its render. The bank's word is the
+ * right one there: read alone, swung hats, a roll in thirty-seconds or one
+ * crash in four bars are taken for a texture or a single hit, and a loop
+ * that reads as a beat at 120 can read as something else at another tempo
+ * (live-mix, `docs/factory.md`). So a row, a strip, a stroke and the agent's
+ * list call it what the Samples list files it as, at every tempo. Any other
+ * sound, and a look with nothing read, is given back as it is.
+ */
+export function lookAsListed<Look extends { analysis: { kind: FactorySound['kind'] } | null }>(sampleId: number, look: Look): Look {
+  if (look.analysis === null) return look
+  const of = variantSoundSampleId(sampleId) ?? sampleId
+  const sound = samplesById.get(of)?.sound
+  if (sound === undefined || sound.bpm === undefined || sound.kind === look.analysis.kind) return look
+  return { ...look, analysis: { ...look.analysis, kind: sound.kind } }
 }
 
 /** The highest note of a sound that is all bass: E3, 165 Hz in the key the bank is written in. */

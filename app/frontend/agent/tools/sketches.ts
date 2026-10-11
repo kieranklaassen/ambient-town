@@ -5,6 +5,7 @@
 // person does with the pointer an agent does with these tools: draw a sketch,
 // read the ones that wait, fill one, let one go.
 
+import { endsInTime, keepsTime } from '@/audio/factory-sounds'
 import { MAX_LOOP_LENGTH_SEC } from '@/audio/tempo'
 import {
   MAX_SKETCHES,
@@ -97,10 +98,12 @@ export async function fillSketchWith(host: AgentHost, sketchId: string, soundId:
   // Called off while the sound was measured (Stop on the sketch's question): nothing is put on the field.
   if (stopped?.()) return null
   stillThere(host, sound, 'nothing was put on the field')
-  // A made sound says whether it comes round; of the others, a single hit ends.
+  // A made sound says whether it comes round; of the others, a single hit ends, and so does a factory sound
+  // that keeps time and ends (a fill, a rise), whatever its kind. A factory sound that keeps time says it
+  // by its recipe: a bar of hats that comes round is a loop, though read alone it is taken for a hit.
   const made = host.made.sound(sound.id)
   const kind = host.state().sampleInfo.get(sound.id)?.analysis?.kind ?? sound.kind
-  const ends = made ? made.loopCrossfadeSec === 0 : kind === 'oneshot'
+  const ends = made ? made.loopCrossfadeSec === 0 : keepsTime(sound.id) ? endsInTime(sound.id) : kind === 'oneshot'
   // The sketch may have been let go while the sound was measured, or the tempo or the length of the piece
   // changed: it is read again, as it stands now. Gone because another call filled it first, it is a stroke
   // under its id, and the answer says that and not that it was let go.

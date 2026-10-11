@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
+import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
+
 import { HAND_KINDS, type HandSound } from './focus-hand'
 import { FALLS, scatterHand, scatterLine, type ScatterInput } from './focus-scatter'
 import { clipEndSec } from './timeline-clips'
@@ -122,6 +124,37 @@ describe('scatterHand', () => {
       // One stroke of a sound to every two bars: no sound twice in a loop this short.
       expect(new Set(laid.map((stroke) => stroke.sampleId)).size).toBe(laid.length)
     }
+  })
+
+  it('lays a sound that keeps time and ends whole, once, from a bar line, with no fade where it ends', () => {
+    // The bank's sounds of that sort that the hand deals: a rise is a texture, a chord rise a pad, a sweep a hit.
+    const banked = (number: number, kind: HandSound['kind']): HandSound => {
+      const sample = FACTORY_SAMPLES.find((entry) => entry.sound.number === number)!
+      return { id: sample.id, name: sample.name, url: sample.url, kind, durationSec: sample.sound.durationSec }
+    }
+    const [chordRise, rise, sweep] = [banked(475, 'pad'), banked(472, 'texture'), banked(476, 'oneshot')]
+    const hand = SOUNDS.map((sound) => (sound.kind === 'pad' ? chordRise : sound.kind === 'texture' ? rise : sound.kind === 'oneshot' ? sweep : sound))
+    for (let seed = 1; seed <= 40; seed += 1) {
+      const laid = scatterHand(input({ seed, sounds: hand }))
+      for (const sound of [chordRise, rise, sweep]) {
+        const strokes = laid.filter((stroke) => stroke.sampleId === sound.id)
+        expect(strokes.length, sound.name).toBeGreaterThanOrEqual(1)
+        for (const stroke of strokes) {
+          // As long as the sound and no longer, where a pad or a texture is laid over bars it would come round in.
+          expect(stroke.durationSec, sound.name).toBe(sound.durationSec)
+          expect(stroke.offsetSec, sound.name).toBe(0)
+          expect(onGrid(stroke.startSec, BAR), sound.name).toBe(true)
+          expect(stroke.fadeInSec + stroke.fadeOutSec, sound.name).toBe(0)
+          expect(clipEndSec(stroke), sound.name).toBeLessThanOrEqual(16 * BAR + 1e-6)
+        }
+      }
+      // The drone beside them still lies long at the back, as it did.
+      expect(laid.find((stroke) => stroke.sampleId === 1)?.durationSec).toBeGreaterThanOrEqual(8 * BAR)
+    }
+    // In a piece shorter than the sound it is cut at the end, from the start of the piece.
+    const short = scatterHand(input({ sounds: [null, chordRise, null, null, null], loopSec: 2 * BAR }))
+    expect(short).toHaveLength(1)
+    expect(short[0]).toMatchObject({ startSec: 0, durationSec: 2 * BAR, fixedLength: true })
   })
 
   it('takes a read sound at its real length, and lays an empty hand as nothing', () => {

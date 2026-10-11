@@ -86,8 +86,9 @@ Filled, it is a stroke like any other under the id the sketch had, and that
 is one undo step ("Fill sketch"). Undo takes the stroke away; the sound
 stays in the browser under Made.
 
-A sound that ends before the sketch does (a single hit) is not played twice:
-the stroke ends with the sound and keeps the part of the line drawn over it.
+A sound that ends before the sketch does (a single hit, or a factory fill or
+rise, which keeps time and ends) is not played twice: the stroke ends with
+the sound and keeps the part of the line drawn over it.
 
 ## How the sound is made
 

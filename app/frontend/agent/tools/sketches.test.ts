@@ -3,6 +3,7 @@
 
 import { describe, expect, it, vi } from 'vitest'
 
+import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { MAX_SKETCHES } from '@/pages/live/sketches'
 
 import { runTool, type ToolCaller } from '../run'
@@ -270,6 +271,39 @@ describe('fill_sketch', () => {
     expect(stroke.automation[0]).toEqual([0, 1])
     expect(stroke.automation[stroke.automation.length - 1][0]).toBe(1)
     expect(stroke.automation[stroke.automation.length - 1][1]).toBeGreaterThan(0.5)
+  })
+
+  it('ends the stroke with a factory sound that keeps time and ends, though its kind is no single hit, and fills it with a loop', async () => {
+    const host = createTestHost()
+    const banked = (number: number) => FACTORY_SAMPLES.find((sample) => sample.sound.number === number)!
+    // A rise of two bars, which is a texture by its kind, and a groove of two bars that comes round.
+    const [rise, groove] = [472, 401].map(banked)
+    const first = (await call(host, 'sketch_sound', { startSec: 0, durationSec: 16, levels: [[0, 1], [1, 0]] })).sketched
+    const risen = await call(host, 'fill_sketch', { sketchId: first.sketchId, soundId: rise.id })
+    expect(risen.filled).toMatchObject({ startSec: 0, durationSec: 4 })
+    expect(risen.filled.repeats).toBeUndefined()
+    expect(risen.note).toMatch(/ends after 4 s and the sketch was 16 s, so the stroke ends with the sound/)
+    // The quarter of the line drawn over it: from full down to three quarters.
+    const stroke = host.arrangement.snapshot.strokes.find((entry) => entry.id === first.sketchId)!
+    expect(stroke.automation).toEqual([[0, 1], [1, 0.75]])
+    const second = (await call(host, 'sketch_sound', { startSec: 0, durationSec: 16 })).sketched
+    const round = await call(host, 'fill_sketch', { sketchId: second.sketchId, soundId: groove.id })
+    expect(round.filled).toMatchObject({ durationSec: 16, repeats: true })
+    expect(round.note).toBeUndefined()
+  })
+
+  it('fills the sketch with a loop that keeps time though the page measured it as a single hit', async () => {
+    const host = createTestHost()
+    // A bar of hats that comes round: read alone it is taken for a hit, and it is a loop all the same.
+    const hats = FACTORY_SAMPLES.find((sample) => sample.sound.number === 423)!
+    expect(hats.sound.loopCrossfadeSec).toBeGreaterThan(0)
+    host.page.sampleInfo = new Map([
+      [hats.id, { peaks: null, durationSec: hats.sound.durationSec, analysis: { kind: 'oneshot', onsetsSec: [0], tempo: null, loop: false } }],
+    ])
+    const { sketched } = await call(host, 'sketch_sound', { startSec: 0, durationSec: 16 })
+    const result = await call(host, 'fill_sketch', { sketchId: sketched.sketchId, soundId: hats.id })
+    expect(result.filled).toMatchObject({ durationSec: 16, repeats: true })
+    expect(result.note).toBeUndefined()
   })
 
   it('takes a sound made as long as the sketch is listed for one that fills it', async () => {

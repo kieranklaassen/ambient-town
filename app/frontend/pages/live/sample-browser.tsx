@@ -2,7 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type Dr
 import { FooterNote, FooterTitle, GroupHeader, KindChips, ListFooter, LOADED_ROW, Matched, MoreRow, PlayCell, ProgressLine, SearchRow, StarCell, countOf, scopeInUse, scopeRows, scopeStateInfo, useDoublePress, useFolds, useListKeys, type ListScope, type PreviewModeProps, type ScopeChip } from './browser-list'
 import { LIBRARY_UNAVAILABLE, type AccountLibrary } from './account-library'
 import { holdDrawerFoot } from './drawer-foot'
-import { familyHueClass } from './family-hue'
+import { familyHueClass, soundKindLabel } from './family-hue'
 import { filesToLocalSamples, localFolderMode, pickLocalFolderSamples, revokeLocalSampleUrls, type KnownLocalSound } from './local-folder'
 import { NO_FAULTS, type SampleFaults } from './sample-faults'
 import { sampleKey } from './pick-prefs'
@@ -37,7 +37,7 @@ import {
 } from '@kieranklaassen/live-mix/react'
 
 import { SOUND_FAMILY_INFO, SOUND_FAMILY_LABELS, soundFamily, type SoundFamily, type SoundGroup } from '@/audio/families'
-import { SOUND_PACKS, loadSoundPacks, shownBpm } from '@/audio/factory-sounds'
+import { SOUND_PACKS, endsInTime, loadSoundPacks, shownBpm } from '@/audio/factory-sounds'
 import { GENERATED_KINDS, GENERATED_KIND_LABELS, type GeneratedKind } from '@/audio/generated-sounds'
 
 import type { SampleItem } from './sample-library'
@@ -604,7 +604,7 @@ export default function SampleBrowser({ remote = null, samples, library, factory
     // Why it has no audio, when it was tried and could not be read.
     const fault = sampleFaults.get(sample.id)
     // What the row shows beside the name, in the order it shows it.
-    const marks = [kind && `its kind (${SOUND_KIND_LABELS[kind]})`, bpm != null && 'its tempo in BPM', durationSec != null && 'its length', colour && 'a dot in its colour on the field'].filter(Boolean).join(', ')
+    const marks = [kind && `its kind (${soundKindLabel(kind, sample.id)})`, bpm != null && 'its tempo in BPM', durationSec != null && 'its length', colour && 'a dot in its colour on the field'].filter(Boolean).join(', ')
     const heard = previewMode && enabled
     const click = isBrush
       ? `The brush now, marked by the bar at its left: the strokes you paint play it, and so does a granular synth or sampler on Keys.${heard ? ' Play on click is on, so a click plays it.' : ''}`
@@ -638,11 +638,11 @@ export default function SampleBrowser({ remote = null, samples, library, factory
         data-unreadable={fault ? '' : undefined}
         {...(fault
           ? infoProps('Cannot be read', infoText(fault, 'It stays listed so you can see why it is silent. Its play cell tries to read it again.'))
-          : infoProps(ROW_TITLES[tab], infoText(`${click} Drag it onto the field to lay one stroke there: it shows as that stroke while you carry it. Let go just beside the field, it lands at the nearest place: left of the start is the start.${onLayAcross ? ' Return lays it across the whole piece, on the first rows free the whole way; with none free it lays nothing.' : ''}${onOpenChain ? ' A double-click opens its effects in the bottom bar.' : ''}${onRowMenu ? ' A right-click opens its menu: Randomize, how far the strokes it lays vary.' : ''}`, marks && `On the row: ${marks}.`)))}
+          : infoProps(ROW_TITLES[tab], infoText(`${click} Drag it onto the field to lay one stroke there: it shows as that stroke while you carry it. Let go just beside the field, it lands at the nearest place: left of the start is the start.${onLayAcross ? (endsInTime(sample.id) ? ' Return lays it once, from the start of the piece: it keeps time and ends, so no stroke plays it twice.' : ' Return lays it across the whole piece, on the first rows free the whole way; with none free it lays nothing.') : ''}${onOpenChain ? ' A double-click opens its effects in the bottom bar.' : ''}${onRowMenu ? ' A right-click opens its menu: Randomize, how far the strokes it lays vary.' : ''}`, marks && `On the row: ${marks}.`)))}
       >
         <PlayCell playing={playing} rendering={reading} disabled={!enabled} onClick={() => { if (playing || reading) act.current.onStop(); else { /* What is heard is what is picked: the arrows go on from this row. */ if (!isBrush) act.current.onPickBrush(sample); act.current.onPlay(sample) } }} label={playing || reading ? 'Stop' : 'Play'} testId="sample-play" info={!enabled ? 'Cannot play while sound is off or another sound is loading. Sound turns on with your first click on the page.' : fault && !reading ? 'Tries to read this sound again. It has no audio now, and the row says why.' : reading ? 'The sound is being read and plays as soon as it is there. A press calls it off.' : playing ? 'Stops this sound. The field plays on as it was.' : `Plays this sound once${isBrush ? '' : ' and picks its row, so it is the brush and the arrow keys go on from it'}. Anything else being auditioned stops.${onLayAcross ? ' Return then lays the sound you heard across the piece.' : ''}`} />
         <span className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5">
-          {kind && <SoundIcon kind={kind} label={SOUND_KIND_LABELS[kind]} className={`shrink-0 text-al-muted ${familyHueClass(sample.id)}`} />}
+          {kind && <SoundIcon kind={kind} label={soundKindLabel(kind, sample.id)} className={`shrink-0 text-al-muted ${familyHueClass(sample.id)}`} />}
           <span className={`min-w-0 flex-1 truncate ${fault ? 'text-al-dim' : ''}`}><Matched text={sample.name} query={filter} /></span>
           {fault && <span className="shrink-0 font-mono text-[9px] text-al-danger" data-testid="sample-unreadable">unreadable</span>}
           {bpm != null && <span className="al-list__aside al-list__aside--yields shrink-0 font-mono text-[9px] text-al-muted">{bpm}</span>}

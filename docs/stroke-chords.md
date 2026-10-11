@@ -20,8 +20,8 @@ The model is `pages/live/stroke-chords.ts`; the engine's part is
 - **Which chords a sound can take** is the library's to say
   (`chordMoves`): never the chord on the seventh of the key, and none that
   takes the sound out of its range. A sound made of another sound's audio has
-  none, a loop played on a kit (Drum Kit, Glitch Kit) has none, since its
-  keys are drums, and neither has anything that is not a factory sound: a
+  none, a sound played on a kit (Drum Kit, Glitch Kit, Club Kit) has none,
+  since its keys are drums, and neither has anything that is not a factory sound: a
   made sound, a file and a take are audio with no notes to move. The menu
   and the agent say which of these it is (`chordsRefusal`). A pulse on a
   pitched instrument keeps time and takes chords like any sound of notes:

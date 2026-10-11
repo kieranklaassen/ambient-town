@@ -47,6 +47,7 @@ import {
   duplicateClip,
   eraseSpan,
   freeRow,
+  heldToSound,
   isClipLooping,
   moveClip,
   moveClipRows,
@@ -125,7 +126,7 @@ export const STROKE_FIELDS = {
     maximum: MAX_LOOP_LENGTH_SEC,
   }),
   durationSec: number(
-    'How long it sounds. Longer than the sound and it repeats; shorter and it is cut. Left out, a new stroke is one pass of the sound.',
+    'How long it sounds. Longer than the sound and it repeats; shorter and it is cut. Left out, a new stroke is one pass of the sound. A sound that keeps time and ends (ends in list_sounds: a fill, a rise) is not repeated: a stroke of it asked for longer ends with the sound, and comes back with that length.',
     { minimum: MIN_CLIP_SEC, maximum: MAX_LOOP_LENGTH_SEC },
   ),
   row: integer(
@@ -349,6 +350,8 @@ export function withFields(stroke: SampleRegion, fields: StrokeFields, snap: boo
   if ((fields.startSec !== undefined || fields.durationSec !== undefined) && clipEndSec(next) > LOOP_LENGTH_SEC) {
     next = { ...next, durationSec: LOOP_LENGTH_SEC - next.startSec, fixedLength: true }
   }
+  // A sound that keeps time and ends is not repeated: a length past its end is cut there, as the handle on the field stops there.
+  if (fields.durationSec !== undefined) next = heldToSound(next)
   if (fields.rows !== undefined) next = { ...next, rows: clampRows(fields.rows) }
   if (fields.row !== undefined || fields.rows !== undefined) {
     next = { ...next, row: Math.min(fields.row ?? next.row, rowLimit(next.rows)) }

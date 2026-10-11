@@ -17,7 +17,6 @@ import {
   Hint,
   infoProps,
   infoText,
-  SOUND_KIND_LABELS,
   SoundIcon,
 } from "@kieranklaassen/live-mix/react";
 
@@ -36,7 +35,7 @@ import {
   type Vibe,
   type VibeSetting,
 } from "@/audio/vibes";
-import { familyHueClass } from "./family-hue";
+import { familyHueClass, soundKindLabel } from "./family-hue";
 import { keyLine, keysLine } from "./info-keys";
 import LengthField from "./length-field";
 import { shortcutLabel } from "./keymap";
@@ -1062,7 +1061,7 @@ export default function PaintToolbar({
           {brushKind && (
             <SoundIcon
               kind={brushKind}
-              label={SOUND_KIND_LABELS[brushKind]}
+              label={soundKindLabel(brushKind, brushSampleId)}
               className={familyHueClass(brushSampleId)}
             />
           )}

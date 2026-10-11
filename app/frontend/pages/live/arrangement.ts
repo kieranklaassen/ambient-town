@@ -206,6 +206,7 @@ import { cleanChords, sameChords, strokeAudioIds, strokeChordsToJson } from './s
 import { DEFAULT_AGE_ROWS, ageStrokesBy, clampAgeRows, type AgeRows } from './stroke-age'
 import {
   applySourceDuration,
+  heldToSound,
   cropStrokes,
   effectiveFades,
   repeatStrokes,
@@ -1650,8 +1651,12 @@ export class Arrangement {
   /**
    * Makes the document hold exactly `next`. Outside a gesture this is one
    * undo step; inside one, every commit until `endGesture` is the same step.
+   * One thing is not taken as given: a stroke of a sound that keeps time and
+   * ends, laid longer than what is left of the sound, ends with the sound
+   * (`heldToSound`), whoever laid it and how.
    */
-  commit(next: readonly SampleRegion[], label: string, also: readonly Operation[] = []): void {
+  commit(given: readonly SampleRegion[], label: string, also: readonly Operation[] = []): void {
+    const next = given.map(heldToSound)
     this.touch(this.strokes, next)
     this.prepare(next)
     // `also` rides in the same step: what an edit changes besides the strokes.

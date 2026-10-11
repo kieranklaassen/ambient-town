@@ -1784,7 +1784,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     faults: sampleFaults,
     // A variant a stroke plays may still be on its way where the piece was just opened: the export waits for it.
     loading: (sampleId) => sampleLoadingRef.current?.isLoading(sampleId) ?? false,
-    // The loops that keep time have been rendered at the tempo the piece has now.
+    // The sounds that keep time have been rendered at the tempo the piece has now.
     ready: generate.followed,
     // The account keeps an export that was made signed in (`keptExports`, further down): it hears of each here.
     exported: (result) => keepExportRef.current(result),

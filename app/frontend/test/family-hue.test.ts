@@ -8,8 +8,8 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
 import { SOUND_FAMILIES, soundFamily } from '@/audio/families'
-import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
-import { familyHueClass } from '@/pages/live/family-hue'
+import { FACTORY_SAMPLES, endsInTime } from '@/audio/factory-sounds'
+import { familyHueClass, soundKindLabel } from '@/pages/live/family-hue'
 
 const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../entrypoints/application.css'), 'utf8')
 
@@ -34,5 +34,19 @@ describe('the colour of a family of factory sounds', () => {
       expect(css).toContain(`[data-testid^='sample-kind-'][data-testid$='-${family}'] { --al-kind: var(--al-kind-${family}); }`)
       expect(css).toContain(`.workstation-shell .al-family--${family} { color: var(--al-kind-${family}); }`)
     }
+  })
+
+  it('calls a beat that keeps time and ends a fill, and every other sound by its kind', () => {
+    const fills = FACTORY_SAMPLES.filter((sample) => sample.sound.kind === 'beat' && endsInTime(sample.id))
+    expect(fills.map((sample) => sample.sound.number)).toEqual([437, 438, 439, 440, 441, 442])
+    for (const fill of fills) expect(soundKindLabel('beat', fill.id), fill.name).toBe('Fill')
+    // A groove comes round, and is a loop; a rise ends too, and is of a kind that was never called a loop.
+    const numbered = (number: number) => FACTORY_SAMPLES.find((sample) => sample.sound.number === number)!
+    expect(soundKindLabel('beat', numbered(401).id)).toBe('Beat loop')
+    expect(soundKindLabel('texture', numbered(472).id)).toBe('Texture')
+    expect(soundKindLabel('oneshot', numbered(476).id)).toBe('One-shot')
+    // A sound of the library, and what has no sample at all.
+    expect(soundKindLabel('beat', 7)).toBe('Beat loop')
+    expect(soundKindLabel('beat', null)).toBe('Beat loop')
   })
 })
