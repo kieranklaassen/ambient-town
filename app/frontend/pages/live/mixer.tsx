@@ -58,7 +58,7 @@ import { keyLine } from './info-keys'
 import type { MixerMuteAction } from './keymap'
 import { resetPeaks, soundPeakKey, useHeldPeak, usePeakResets, type PeakKey } from './peak-holds'
 import { ChevronDown } from './picker'
-import { READING_FLOOR_DB, SILENT_READING, readingText } from './signal-flow'
+import { MASTER_PEAK_HOT_DB, PEAK_HOT_DB, READING_FLOOR_DB, SILENT_READING, readingText } from './signal-flow'
 import StripToolCells, { ToolReductionMeter, ToolReductionReadout } from './strip-tool-cells'
 import { useSwitchedOff } from './use-station-notes'
 
@@ -142,12 +142,16 @@ export interface MixMic {
   onPanChange: (pan: number) => void
 }
 
-const position = (db: number) => normalizeValue(db, FADER_MIN_DB, FADER_MAX_DB, 'fader')
-/** From this peak up the number takes the meter's hot colour: the channel is close to clipping. */
-const PEAK_HOT_DB = -6
+/**
+ * Where a level stands along an upright strip's fader: straight in dB, as the meter beside it is
+ * drawn, so the one scale in the well is read by both. The cap at −12 dB is level with the "12".
+ */
+const position = (db: number) => normalizeValue(db, FADER_MIN_DB, FADER_MAX_DB, 'linear')
+/** 0 dB on that fader: the top of the meter. What is over it is the fader's own, the dB it can add. */
+const UNITY = position(0)
 const PAN_TICKS = [0.5] as const
-/** The one mark of a fader: 0 dB. */
-const UNITY_TICK = [position(0)] as const
+/** The one mark of a fader on its side, which keeps the kit's law and has no scale beside it: 0 dB. */
+const UNITY_TICK = [normalizeValue(0, FADER_MIN_DB, FADER_MAX_DB, 'fader')] as const
 /** The two bars of every upright strip's meter. */
 const PEAK_AND_RMS = ['peak', 'rms'] as const
 const PEAK = ['peak'] as const
@@ -230,6 +234,15 @@ function SpeakerIcon() {
   return (
     <svg {...ICON}>
       <path d="M0.5 3.5H2.5L5.5 1V9L2.5 6.5H0.5ZM7.5 3.5V6.5M9.5 2V8" />
+    </svg>
+  )
+}
+
+/** A turn back to the start: what Reset is drawn as where the Mix's head has no room for the word. */
+function ResetIcon() {
+  return (
+    <svg {...ICON}>
+      <path d="M1.5 5A3.5 3.5 0 1 0 2.5 2.5L1.5 3.5M1.5 1.5V3.5H3.5" />
     </svg>
   )
 }
@@ -535,11 +548,11 @@ function Strip({
   )
   // The level as it stands: a well that holds the fader, and the meter with the scale it is read against.
   const well = (
-    <div className="al-strip__level lm-well">
+    <div className="al-strip__level lm-well" style={{ '--al-fader-over': 1 - UNITY } as CSSProperties}>
       <div className="al-strip__fader">
-        {/* The fader's one mark, 0 dB: a line across its slot, under the cap. */}
-        <i aria-hidden="true" className="al-strip__unity" style={{ bottom: `${UNITY_TICK[0] * 100}%` }} />
-        <Fader {...fader} look="cap" />
+        {/* 0 dB, where the meter's scale starts: a line across the fader's slot, under the cap. */}
+        <i aria-hidden="true" className="al-strip__unity" />
+        <Fader {...fader} taper="linear" look="cap" />
         {stop < 1 && (
           // The part of its travel this fader does not reach.
           <span
@@ -564,7 +577,7 @@ function Strip({
         data-testid={`${testId}-scale`}
         {...infoProps(
           'Meter scale',
-          'What the meter is read against: dB under full scale, 0 at the top, where a channel clips, down to 60 at the foot. The fader is not read against it: the line beside the fader is its 0 dB, and where it stands is the number at the foot of the column on the left.',
+          'What the meter and the fader are both read against: dB under 0, from 0 at the top down to 60 at the foot. For the meter 0 is full scale, where a channel clips. For the fader 0 is the level the channel came in at, the line across its slot: a fader level with the 12 is at −12 dB, and what is over the 0 is the 6 dB it can add.',
         )}
       />
     </div>
@@ -942,8 +955,12 @@ function SoundStrip({
 }
 
 /** What the info view says of the number at the head of a strip. */
-const PEAK_INFO =
-  'The highest peak this channel has reached since the number was last reset, in dBFS. It turns to the hot colour from −6, and is filled with it once the channel has reached 0 and clipped. A press resets it, with the mark and the lamp of the meter. It is not saved with the piece.'
+const peakInfo = (hot: string) =>
+  `The highest peak this channel has reached since the number was last reset, in dBFS. ${hot}, and is filled with it once the channel has reached 0 and clipped. A press resets it, with the mark and the lamp of the meter. It is not saved with the piece.`
+const PEAK_INFO = peakInfo('It turns to the hot colour from −6')
+const MASTER_PEAK_INFO = peakInfo(
+  'The limiter holds every piece just under 0, so here it turns to the hot colour only within a tenth of a dB of 0, which the mix reaches with the limiter off or its ceiling raised',
+)
 
 /**
  * The highest peak a channel has reached, and the button that lets it go. The
@@ -954,10 +971,11 @@ function StripPeak({ id, name, testId }: { id: PeakKey; name: string; testId: st
   const db = useHeldPeak(id)
   // On a remote the meters are the main station's: the number here has nothing to hold.
   const metersOff = useSwitchedOff('meters')
+  const master = id === 'master'
   return (
     <PeakReadout
       db={db}
-      hotDb={PEAK_HOT_DB}
+      hotDb={master ? MASTER_PEAK_HOT_DB : PEAK_HOT_DB}
       floorDb={READING_FLOOR_DB}
       onReset={() => resetPeaks(id)}
       // The name is what the button does, and stays as it is: MIDI Map lists a control by it. What it reads is said after it.
@@ -966,7 +984,7 @@ function StripPeak({ id, name, testId }: { id: PeakKey; name: string; testId: st
       title="Highest peak, dBFS. A press resets it"
       className="al-strip__peak"
       data-testid={testId}
-      {...infoProps('Peak', infoText(PEAK_INFO, metersOff?.info))}
+      {...infoProps('Peak', infoText(master ? MASTER_PEAK_INFO : PEAK_INFO, metersOff?.info))}
     />
   )
 }
@@ -1465,7 +1483,7 @@ const HINT_ROWS = 6
  * Beside the strips, under the bar's title: how many sounds there are, how
  * many strips are soloed with a cell that takes the solos off, the cell that
  * resets every strip's peak, and what the strips do while there is room to
- * say it.
+ * say it. Across a phone's head the three lie in one row.
  */
 export function MixSide({
   live,
@@ -1497,8 +1515,8 @@ export function MixSide({
   const soloed = useSoloCount(strips)
   return (
     <div
-      // Across a phone's head the two lines share the row, and neither is narrower than its words: at 320 wide equal halves left Clear under the fold cell.
-      // Where the row has no room for both, the count of sounds gives way to the solo count and Clear (`al-mix-across`).
+      // Across a phone's head the lines share the row, and none is narrower than its words: at 320 wide equal halves left Clear under the fold cell.
+      // Where the row has no room for all three, Reset is drawn as a sign and then the count of sounds gives way (`al-mix-across`).
       className={across ? 'al-mix-across flex min-w-0 flex-1 [&>*]:min-w-max [&>*]:flex-1 [&>*]:border-l' : 'flex min-h-0 flex-1 flex-col'}
       data-testid="mix-side"
       {...infoProps('Mix', 'What the mix holds: how many sounds play through it, and how many strips are soloed.')}
@@ -1544,30 +1562,32 @@ export function MixSide({
           Clear
         </button>
       </div>
-      {!across && (
-        <div
-          className={LINE}
+      <div
+        className={LINE}
+        data-line="peaks"
+        {...infoProps(
+          'Peaks',
+          'The number at the head of each strip is the highest peak its channel has reached since it was last reset. Each resets with a press on it; Reset does all of them at once.',
+        )}
+      >
+        <span data-word="">Peaks</span>
+        <button
+          type="button"
+          // Across a phone's head the cell is as wide as its sign; the name is what a screen reader and the info view say.
+          aria-label="Reset the peak of every strip"
+          title="Reset the peak of every strip"
+          onClick={() => resetPeaks()}
+          className="al-cell ml-auto h-full w-10 border-l border-r-0"
+          data-testid="mix-reset-peaks"
           {...infoProps(
-            'Peaks',
-            'The number at the head of each strip is the highest peak its channel has reached since it was last reset. Each resets with a press on it; Reset does all of them at once.',
+            'Reset peaks',
+            'Resets the peak number of every strip at once, the Master among them, and puts out the lamps over their meters. The numbers then show the highest peak from here on.',
           )}
         >
-          Peaks
-          <button
-            type="button"
-            title="Reset the peak of every strip"
-            onClick={() => resetPeaks()}
-            className="al-cell ml-auto h-full w-10 border-l border-r-0"
-            data-testid="mix-reset-peaks"
-            {...infoProps(
-              'Reset peaks',
-              'Resets the peak number of every strip at once, the Master among them, and puts out the lamps over their meters. The numbers then show the highest peak from here on.',
-            )}
-          >
-            Reset
-          </button>
-        </div>
-      )}
+          {across && <ResetIcon />}
+          <span data-word="">Reset</span>
+        </button>
+      </div>
       {!across && rows >= 3 + HINT_ROWS && (
         <div
           className="mt-auto flex shrink-0 flex-col gap-1 px-1.5 pb-1 text-[10px] leading-[14px] text-al-dim"
