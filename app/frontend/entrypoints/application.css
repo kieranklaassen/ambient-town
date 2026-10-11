@@ -7111,6 +7111,11 @@ html.al-number-dragging * {
   meter, and five cells is what the three need. The strips ask for their widest together (`--al-mix-strips`
   is how many there are, each with the gap after it): a row of items that may
   shrink is otherwise measured at their narrowest.
+
+  On a phone upright the strips have the page less the Master (120px) beside
+  them, which is under two strips of five cells: there a strip is half that
+  room, down to four cells, so two stand whole, as Keys and Mic do before a
+  sound is painted, and a finger finds the Chain cell of the second.
 */
 .al-bottom .al-mix__strips {
   flex: 0 1 calc(var(--al-mix-strips, 0) * 124px);
@@ -7119,7 +7124,7 @@ html.al-number-dragging * {
 .al-mix__strips > .al-strip {
   flex: 1 1 100px;
   inline-size: auto;
-  min-inline-size: 100px;
+  min-inline-size: clamp(80px, calc((100vw - 128px) / 2), 100px);
   max-inline-size: 120px;
 }
 
@@ -10171,6 +10176,28 @@ html.al-number-dragging * {
 
 .al-strip__marks {
   color: var(--al-ink-quiet);
+}
+
+/*
+  A strip of a phone's width (under five cells): the scale stands closer to
+  the meter while the well still holds it, and under 92px it goes, where its
+  numbers would stand out of the strip. The fader's line at 0 dB and the
+  meter's warm and hot segments still say where a level is.
+*/
+@container strip-body (max-width: 87px) {
+  .al-strip__marks {
+    flex-basis: 13px;
+  }
+
+  .al-strip__marks > span {
+    inset-inline-start: 2px;
+  }
+}
+
+@container strip-body (max-width: 81.9px) {
+  .al-strip__marks {
+    display: none;
+  }
 }
 
 /* The Peak row of the Master on its side: the number is the button, as in the Mix. */
