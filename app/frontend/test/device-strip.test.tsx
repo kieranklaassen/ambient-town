@@ -1659,6 +1659,12 @@ describe('DeviceStrip with audio', () => {
     rerender(<Strip live={live} rows={12} />)
     expect(strip().getAttribute('data-side')).toBe('')
     expect(strip().querySelector('.al-strip__level')).toBeNull()
+    // Lying down the fader keeps the kit's law, with its one mark at 0 dB: it has no scale beside it to be level with.
+    const level = within(strip()).getByRole('slider', { name: /level/i })
+    expect(level.getAttribute('aria-orientation')).toBe('horizontal')
+    const alongLevel = level.closest('.lm-fader')!
+    expect(alongLevel.querySelector<HTMLElement>('.lm-fader__tick')!.style.left).toMatch(/^79\.\d+%$/)
+    expect(alongLevel.querySelector<HTMLElement>('.lm-fader__thumb')!.style.left).toMatch(/^79\.\d+%$/)
     // Lying down it has the one bar it had, no scale and no peak number, and says nothing of a click that resets one.
     expect(bars()).toEqual(['peak'])
     expect(within(strip()).queryByTestId('mixer-strip-keys-scale')).toBeNull()

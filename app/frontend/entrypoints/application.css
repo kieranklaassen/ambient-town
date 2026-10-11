@@ -10607,13 +10607,25 @@ html.al-number-dragging * {
 }
 
 /*
-  Seven rows: the well is too short for a fader (the rule at the head of this
-  sheet takes it out), so the column becomes two and the numbers stay: the
-  knob over the switches, and beside them the held peak over the level the
-  fader stands at. The Master, with a peak and two figures, still has room
-  for its one column.
+  Under eight rows: the one column no longer holds its four parts (they want
+  70px), and the well is soon too short for a fader, so the fader steps out
+  here, the bars have the well to themselves, and the column becomes two with
+  the numbers kept: the knob over the switches, and beside them the held peak
+  over the level the fader stands at. The Master, with a peak and two
+  figures, still has room for its one column. The measure is the body's own,
+  so a bar that is not a whole number of rows high (a phone's, a window with
+  no status bar) changes over at the same height as one that is: eight rows
+  leave the body 71px, seven 51px.
 */
-@container strip-body (max-height: 65px) {
+@container strip-body (max-height: 69.9px) {
+  .al-strip__level > .al-strip__fader {
+    display: none;
+  }
+
+  .al-strip__level > :is(.al-strip__meter, .al-strip__marks, .al-strip__gr) {
+    margin-block: 0;
+  }
+
   .al-strip__ctl:has(.al-strip__switches) {
     display: grid;
     flex: none;
@@ -10707,6 +10719,11 @@ html.al-number-dragging * {
     margin-block-start: 0;
   }
 
+  /* Beside those two columns the Master's well holds its bars and the reduction bar, and not the scale too. */
+  .al-strip__ctl:not(:has(.al-strip__switches)) + .al-strip__level > .al-strip__marks {
+    display: none;
+  }
+
   .al-strip__body .al-strip__level {
     padding: 5px 1px 3px;
   }
@@ -10717,7 +10734,7 @@ html.al-number-dragging * {
   column: it keeps the knob, the switches and the meter, and gives up the two
   numbers. Where the fader stands is in the channel's chain.
 */
-@container strip-body (max-height: 65px) and (max-width: 85.9px) {
+@container strip-body (max-height: 69.9px) and (max-width: 85.9px) {
   .al-strip__ctl:has(.al-strip__switches) {
     grid-template-columns: 34px;
   }
