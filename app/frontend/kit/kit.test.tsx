@@ -66,23 +66,18 @@ describe('Choice, Tick and Picker', () => {
     expect(onChange).toHaveBeenCalledWith(true)
   })
 
-  it('gives the picked value back as it was given, a number as a number', () => {
+  it('names a picker, lists its children and tells a pick the select\'s own way', () => {
     const onChange = vi.fn()
     render(
-      <Picker
-        label="Key"
-        value={0}
-        onChange={onChange}
-        options={[
-          { value: 0, label: 'C' },
-          { value: 2, label: 'D' },
-        ]}
-      />,
+      <Picker label="Key" value="0" onChange={(event) => onChange(event.target.value)}>
+        <option value="0">C</option>
+        <option value="2">D</option>
+      </Picker>,
     )
     const list = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Key' })
     expect([...list.options].map((option) => option.textContent)).toEqual(['C', 'D'])
     fireEvent.change(list, { target: { value: '2' } })
-    expect(onChange).toHaveBeenCalledWith(2)
+    expect(onChange).toHaveBeenCalledWith('2')
   })
 })
 

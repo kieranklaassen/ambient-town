@@ -1087,7 +1087,7 @@ export default function MixView({
         ),
         mute: 'Stops the live input being heard in the mix: Monitor on the Mic channel, turned round. A muted input is still recorded.',
         level:
-          'How loud the live input is in the mix, after its effects. With Rec: with FX on the Mic channel, takes are recorded at this level too.',
+          'How loud the live input is in the mix, after its effects. Where a take keeps the effects (A take keeps, on the Live input block), it is recorded at this level too.',
         meter: infoText(
           'What the live input sends to the Master, after its effects, pan, fader and mute, so it is still while the input is muted. The meter on the Mic channel shows what the device itself sends.',
           PEAK_BAR,

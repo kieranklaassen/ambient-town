@@ -34,9 +34,6 @@ export interface PlayedFrom {
   onSetUp: () => void
 }
 
-const KEYS = NOTE_NAMES.map((label, value) => ({ value, label }))
-const SCALE_CHOICES = SCALES.map(({ id, label }) => ({ value: id as ScaleId, label }))
-
 const GEAR = (
   <svg width="11" height="11" viewBox="0 0 11 11" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" aria-hidden="true">
     <circle cx="5.5" cy="5.5" r="1.7" />
@@ -68,29 +65,39 @@ export default function PlayToolsBar({
           <Picker
             label="Key"
             title="Key of the scale lock and of the chords"
-            options={KEYS}
             value={scale.root}
-            onChange={(root) => onScaleChange({ ...scale, root })}
+            onChange={(event) => onScaleChange({ ...scale, root: Number(event.target.value) })}
             className="al-play__key"
             data-testid="scale-root"
             {...infoProps(
               'Key',
               'The note the scale starts on. The scale lock snaps to this key and the chords are built in it. It is saved with the arrangement, and a change is one undo step.',
             )}
-          />
+          >
+            {NOTE_NAMES.map((name, root) => (
+              <option key={name} value={root}>
+                {name}
+              </option>
+            ))}
+          </Picker>
           <Picker
             label="Scale"
             title="Scale of the scale lock and of the chords"
-            options={SCALE_CHOICES}
             value={scale.scale}
-            onChange={(next) => onScaleChange({ ...scale, scale: next })}
+            onChange={(event) => onScaleChange({ ...scale, scale: event.target.value as ScaleId })}
             className="al-play__scale"
             data-testid="scale-name"
             {...infoProps(
               'Scale',
               'Which notes belong to the key: the ones the scale lock lets through and the chords are made of. A five-note scale gives the chords the seven-note scale it is cut from.',
             )}
-          />
+          >
+            {SCALES.map(({ id, label }) => (
+              <option key={id} value={id}>
+                {label}
+              </option>
+            ))}
+          </Picker>
         </div>
       </Group>
       <Group name="While you play" className="al-play__group">

@@ -750,12 +750,12 @@ export default function DeviceStrip({
             ))}
           {open === 'input' && (
             <>
-              <div className="w-[420px] shrink-0 [&>*]:h-full">
+              <div className="w-[480px] max-w-full shrink-0 [&>*]:h-full">
                 <LiveInputControls enabled={enabled} {...liveInput} />
               </div>
               {liveInput.second?.on && (
                 // Beside the first, with no arrow between them: the two play in side by side and meet before the effects.
-                <div className="w-[262px] shrink-0 [&>*]:h-full">
+                <div className="w-[300px] max-w-full shrink-0 [&>*]:h-full">
                   <SecondInputControls enabled={enabled} second={liveInput.second} />
                 </div>
               )}
