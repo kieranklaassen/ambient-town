@@ -695,6 +695,114 @@ describe('saved effect presets', () => {
   })
 })
 
+describe('what was kept before a device changed what its numbers mean', () => {
+  // A compressor into a low-pass, as a build with those two at version 1 kept it: the chain says nothing of versions.
+  const squeeze: MadeChain = {
+    id: 'made-squeeze',
+    name: 'Squeeze',
+    category: 'dynamics',
+    description: 'A compressor into a cut.',
+    effects: [
+      { deviceId: 'compressor', params: { threshold: -30, makeupDb: 6 } },
+      { deviceId: 'filter', preset: 'Low-pass gentle' },
+    ],
+  }
+  const carried = {
+    ...squeeze,
+    effects: [
+      { deviceId: 'compressor', params: { threshold: -30, makeupDb: 12.55 } },
+      { deviceId: 'filter', preset: 'Low-pass gentle', params: { q: 1.0593 } },
+    ],
+    deviceVersions: { compressor: 2, filter: 2 },
+  }
+  const earlier = (over: Record<string, unknown> = {}) =>
+    memoryStorage({
+      [MADE_LIBRARY_KEY]: JSON.stringify({
+        version: MADE_LIBRARY_VERSION,
+        nextSampleId: MADE_SAMPLE_ID_BASE + 1,
+        sounds: [sound(MADE_SAMPLE_ID_BASE)],
+        presets: [preset('made-strings'), { ...squeeze, id: 'made-held', instrument: { deviceId: 'sine' } }],
+        chains: [chain('made-wash'), squeeze],
+        effects: [
+          { name: 'Hard', deviceId: 'compressor', deviceVersion: 1, params: { threshold: -40, knee: 30, ratio: 12, makeupDb: 0 } },
+          { name: 'Dull', deviceId: 'filter', deviceVersion: 1, params: { type: 0, frequency: 900, q: 6, gain: 0 } },
+          { name: 'Slow tape', deviceId: 'tape-echo', deviceVersion: 1, params: { mix: 0.3 } },
+        ],
+        ...over,
+      }),
+    })
+
+  it('reads a chain, a preset and a saved effect preset rewritten to sound as they did', () => {
+    const { storage } = earlier()
+    const library = new MadeLibrary(storage)
+    expect(library.snapshot.chains).toEqual([chain('made-wash'), carried])
+    expect(library.snapshot.presets).toEqual([
+      preset('made-strings'),
+      { ...carried, id: 'made-held', instrument: { deviceId: 'sine' } },
+    ])
+    expect(library.snapshot.effects).toEqual([
+      // 12.05 dB is what the node added under a threshold of -40 dB.
+      { name: 'Hard', deviceId: 'compressor', deviceVersion: 2, params: { threshold: -40, knee: 30, ratio: 12, makeupDb: 12.05 } },
+      { name: 'Dull', deviceId: 'filter', deviceVersion: 2, params: { type: 0, frequency: 900, q: 1.9953, gain: 0 } },
+      { name: 'Slow tape', deviceId: 'tape-echo', deviceVersion: 1, params: { mix: 0.3 } },
+    ])
+    // What holds neither device is the recipe it was: a session's copy of it is still the same sound.
+    expect(library.snapshot.sounds).toEqual([sound(MADE_SAMPLE_ID_BASE)])
+  })
+
+  it('leaves the browser as it was until something is kept, then writes it rewritten, and not again', () => {
+    const { storage, items } = earlier()
+    const before = items.get(MADE_LIBRARY_KEY)
+    const library = new MadeLibrary(storage)
+    expect(items.get(MADE_LIBRARY_KEY)).toBe(before)
+    library.saveEffectPreset({ name: 'Wide', deviceId: 'tape-echo', deviceVersion: 1, params: { mix: 0.6 } })
+    expect((stored(items)?.chains as unknown[])[1]).toEqual(carried)
+    // Read again, by this build or the next: it says what it is written for.
+    const again = new MadeLibrary(storage)
+    expect(again.snapshot).toEqual(library.snapshot)
+    expect(again.snapshot.chains[1]).toEqual(carried)
+  })
+
+  it('is read as it is by a build from before, which keeps what it says', () => {
+    // An earlier build reads a patch whole and writes it back whole (`isPatch` asks for no more than it knows).
+    const { storage, items } = earlier({ chains: [carried] })
+    const kept = (stored(items)?.chains as unknown[])[0]
+    expect(kept).toEqual(carried)
+    expect(new MadeLibrary(storage).snapshot.chains).toEqual([carried])
+  })
+
+  it('keeps a chain made today as written for the devices of today', () => {
+    const { storage, items } = memoryStorage()
+    const library = new MadeLibrary(storage)
+    library.savePatch(squeeze)
+    library.savePatch(chain('made-wash'))
+    expect(stored(items)?.chains).toEqual([
+      { ...squeeze, deviceVersions: { compressor: 2, filter: 2 } },
+      // A chain with neither device says nothing: it is the chain it would have been.
+      chain('made-wash'),
+    ])
+    expect(new MadeLibrary(storage).snapshot.chains[0].effects).toEqual(squeeze.effects)
+  })
+
+  it('keeps a sound made today the same way, and one without either device as it was handed over', () => {
+    const { storage, items } = memoryStorage()
+    const library = new MadeLibrary(storage)
+    const plain = sound(MADE_SAMPLE_ID_BASE)
+    const squeezed: MadeSound = {
+      ...sound(MADE_SAMPLE_ID_BASE + 1),
+      patch: { ...sound(MADE_SAMPLE_ID_BASE + 1).patch, effects: squeeze.effects },
+    }
+    library.saveSound(plain)
+    library.saveSound(squeezed)
+    expect(library.sound(MADE_SAMPLE_ID_BASE)).toBe(plain)
+    expect((stored(items)?.sounds as MadeSound[])[1].patch).toEqual({
+      ...squeezed.patch,
+      deviceVersions: { compressor: 2, filter: 2 },
+    })
+    expect(new MadeLibrary(storage).sound(MADE_SAMPLE_ID_BASE + 1)?.patch.effects).toEqual(squeeze.effects)
+  })
+})
+
 describe('two tabs of the app', () => {
   const kept = (name: string, mix = 0.3): MadeEffectPreset => ({
     name,

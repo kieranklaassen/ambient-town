@@ -7,6 +7,7 @@
 import { isPatch, type Patch, type StorageLike } from '@kieranklaassen/live-mix'
 
 import { currentDeviceId, withCurrentPatchIds } from '@/audio/device-ids'
+import { stampedPatch, withCurrentPatchSettings, withCurrentPresetSettings } from '@/audio/device-versions'
 import type { ChainPatch, PresetPatch } from '@/audio/factory'
 import { instrumentName, isMadeInstrument, withEditedSounds, type MadeInstrument, type SoundEdit } from '@/audio/made-instruments'
 import {
@@ -145,10 +146,23 @@ export function isMadeEffectPreset(value: unknown): value is MadeEffectPreset {
   )
 }
 
-/** A saved effect preset under its effect's id of today; the same object when the effect was not renamed. */
+/**
+ * A saved effect preset under its effect's id of today, with its numbers
+ * written for the effect as it is today (`audio/device-versions.ts`); the
+ * same object when the effect was not renamed and means what it meant.
+ */
 function currentEffectPreset(preset: MadeEffectPreset): MadeEffectPreset {
   const deviceId = currentDeviceId(preset.deviceId)
-  return deviceId === preset.deviceId ? preset : { ...preset, deviceId }
+  return withCurrentPresetSettings(deviceId === preset.deviceId ? preset : { ...preset, deviceId })
+}
+
+/**
+ * A made preset or chain as it is read: its devices under their ids of today,
+ * and its numbers written for them as they are today, which it says from
+ * then on (`audio/device-versions.ts`).
+ */
+function currentPatch<T extends Patch>(patch: T): T {
+  return withCurrentPatchSettings(withCurrentPatchIds(patch))
 }
 
 /** A preset's name as it is kept: no space around it, and one space where several were typed. */
@@ -171,9 +185,13 @@ function onePerName(presets: readonly MadeEffectPreset[]): MadeEffectPreset[] {
   )
 }
 
-/** A sound's recipe with its devices under their ids of today; the same object when none was renamed. */
+/**
+ * A sound's recipe with its devices under their ids of today and its numbers
+ * written for them as they are today; the same object when no device was
+ * renamed and the recipe says it is written for today's.
+ */
 export function currentMadeSound(sound: MadeSound): MadeSound {
-  const patch = withCurrentPatchIds(sound.patch)
+  const patch = currentPatch(sound.patch)
   return patch === sound.patch ? sound : { ...sound, patch }
 }
 
@@ -213,17 +231,19 @@ export function readMadeLibrary(storage: StorageLike | null): MadeLibrarySnapsho
   try {
     const saved = readSaved(storage)
     if (!saved) return instruments.length > 0 ? { ...EMPTY, instruments } : EMPTY
-    // What was made while a device went by another id names it by the id of today (`audio/device-ids.ts`).
+    // What was made while a device went by another id names it by the id of today (`audio/device-ids.ts`),
+    // and what was made while its numbers meant something else has them rewritten (`audio/device-versions.ts`).
+    // Storage is left as it is until the next thing is kept or deleted here.
     return {
       sounds: readList(saved.sounds, isMadeSound).map(currentMadeSound),
       presets: readList(
         saved.presets,
         (entry): entry is MadePreset => isPatch(entry) && entry.instrument !== undefined,
-      ).map(withCurrentPatchIds),
+      ).map(currentPatch),
       chains: readList(
         saved.chains,
         (entry): entry is MadeChain => isPatch(entry) && entry.instrument === undefined,
-      ).map(withCurrentPatchIds),
+      ).map(currentPatch),
       // A library kept before effects could be saved has no such list.
       effects: onePerName(readList(saved.effects, isMadeEffectPreset).map(currentEffectPreset)),
       instruments,
@@ -375,8 +395,14 @@ export class MadeLibrary {
     if (this.nextId === sampleId + 1 && !this.sound(sampleId)) this.nextId = sampleId
   }
 
-  /** Adds a sound, or replaces the one with the same sample id. */
-  saveSound(sound: MadeSound): void {
+  /**
+   * Adds a sound, or replaces the one with the same sample id. Its recipe is
+   * kept as written for the devices of today: what is handed here was made
+   * on them, or was carried over as it came in (`currentMadeSound`).
+   */
+  saveSound(made: MadeSound): void {
+    const patch = stampedPatch(made.patch)
+    const sound: MadeSound = patch === made.patch ? made : { ...made, patch }
     this.claims.delete(sound.sampleId)
     const others = this.value.sounds.filter((entry) => entry.sampleId !== sound.sampleId)
     const at = this.value.sounds.findIndex((entry) => entry.sampleId === sound.sampleId)
@@ -394,8 +420,9 @@ export class MadeLibrary {
     return true
   }
 
-  /** Adds a preset or a chain, or replaces the one with the same id. */
-  savePatch(patch: Patch): void {
+  /** Adds a preset or a chain, or replaces the one with the same id. It is kept as written for the devices of today. */
+  savePatch(made: Patch): void {
+    const patch = stampedPatch(made)
     const list = patch.instrument ? 'presets' : 'chains'
     const current: readonly Patch[] = this.value[list]
     const at = current.findIndex((entry) => entry.id === patch.id)
