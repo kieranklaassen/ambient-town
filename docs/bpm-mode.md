@@ -21,6 +21,12 @@ BPM based shows them and lets them be something other than four four.
   and redo: **Tap**, the tempo (`120 bpm`, typed or dragged), the signature
   (`4/4`), **Grid** (`1/4`, a menu) and **Click**. A time based piece's
   status bar is as it was.
+- **A small screen** (a phone) has no status bar. There the same group is
+  in the top bar's menu, after Link: on a row of its own on a narrow phone,
+  beside Link where there is room. Undo, redo and Settings are in the top
+  bar there for the same reason. A time based piece's menu is as it was.
+  Settings and the top bar's Info text name the place the screen has it in;
+  in focus mode, which puts both bars away, they name none.
 - **The top bar** keeps its cells. In a BPM based piece the playhead reads
   `bar.beat.sixteenth` (`3.2.1`) instead of seconds, and the loop's length
   is a count of bars.
@@ -189,8 +195,6 @@ The tempo is where it always was, in the score's tempo map.
   lines.
 - Other texts that name a place or a length (a stroke's hint, what the
   agent's tools answer about strokes and markers) still say seconds.
-- Where the page has no status bar (a small screen) the tempo, signature
-  and grid are in Settings and under their keys only.
 - The devices do not know the tempo: a delay's time and an LFO's rate are in
   milliseconds and hertz, not note values. That is the engine's to give
   (`live-mix`).

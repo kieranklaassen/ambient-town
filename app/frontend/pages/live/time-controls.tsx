@@ -6,7 +6,9 @@
 //
 // They stand at the foot because the top bar is full: it already gives up
 // its words to stay on one row. What the top bar does say
-// is where the playhead is, in bars and beats (`transport.tsx`).
+// is where the playhead is, in bars and beats (`transport.tsx`). A screen too
+// small for a status bar has the group in the top bar's menu instead, where
+// that bar's other cells are folded away to (`TimeCellsPlace`).
 //
 // A piece is read by time until it is told otherwise (`audio/tempo.ts`), and
 // then none of these are on the page but the choice itself, in the settings:
@@ -39,6 +41,12 @@ import { keyLine } from './info-keys'
 import { shortcutLabel } from './keymap'
 import { commaAsPoint } from './time-text'
 
+/**
+ * Where the page has the group of `TimeCells`: in the status bar at its foot,
+ * or, on a screen too small for one, in the menu of the top bar.
+ */
+export type TimeCellsPlace = 'foot' | 'menu'
+
 /** What a piece's time is and how it is changed: handed to every control here by the page. */
 export interface PieceTimeControls {
   by: TimeBase
@@ -54,15 +62,25 @@ export interface PieceTimeControls {
   onClickChange: (on: boolean) => void
   /** One tap of a tempo tapped in: the piece takes the tempo of the last few. */
   onTap: () => void
+  /** Where the group is on this screen, for the texts that say so. Left out, the page has it nowhere (focus mode). */
+  cellsAt?: TimeCellsPlace
 }
 
 /** What the two ways of reading a piece are called. */
 export const TIME_BASE_NAME: Record<TimeBase, string> = { time: 'Time', bpm: 'BPM' }
 
-/** What each way of reading a piece is, for the info view. */
-export const TIME_BASE_INFO: Record<TimeBase, string> = {
-  time: 'The piece is read in seconds: the ruler counts time, lengths are seconds, and the field is open, with no bars or grid drawn. What is placed still lands on the beats of the tempo underneath, which Find sets. It is how every piece starts.',
-  bpm: 'The piece is read in bars and beats: the ruler counts bars, the tempo, the time signature and the grid are at the foot of the page, and the field has a grid that is drawn and that everything placed lands on. Nothing that sounds changes with the choice.',
+/** Where the group is, as a text says it. */
+const CELLS_AT: Record<TimeCellsPlace, string> = {
+  foot: 'at the foot of the page',
+  menu: 'in the menu at the top of the page',
+}
+
+/** What each way of reading a piece is, for the info view: the tempo and the grid are named where this screen has them. */
+export function timeBaseInfo(by: TimeBase, cellsAt?: TimeCellsPlace): string {
+  if (by === 'time') {
+    return 'The piece is read in seconds: the ruler counts time, lengths are seconds, and the field is open, with no bars or grid drawn. What is placed still lands on the beats of the tempo underneath, which Find sets. It is how every piece starts.'
+  }
+  return `The piece is read in bars and beats: the ruler counts bars, the tempo, the time signature and the grid are ${cellsAt ? CELLS_AT[cellsAt] : 'in the rows below'}, and the field has a grid that is drawn and that everything placed lands on. Nothing that sounds changes with the choice.`
 }
 
 /** The tempo as typed: "124", "98.5", or "98,5" from a keyboard whose decimal key is a comma. NaN for anything else. */
@@ -363,6 +381,14 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
+/** The line under the rows of a piece read by tempo: where else on this screen they are, when they are. */
+export function timeNote(cellsAt?: TimeCellsPlace): string {
+  const length = 'Length is typed in bars.'
+  if (cellsAt === 'foot') return `The tempo, the signature, the grid and the click are at the foot of the page too, beside undo. ${length}`
+  if (cellsAt === 'menu') return `The tempo, the signature, the grid and the click are in the menu at the top of the page too, under Link. ${length}`
+  return length
+}
+
 /**
  * The Time section of the settings window: how the piece is read, and while
  * it is read by tempo, its tempo, time signature and grid. The choice is the
@@ -391,7 +417,7 @@ export function TimeRows({ time }: { time: PieceTimeControls }) {
             onClick={() => time.onByChange(by)}
             className={`al-cell flex-1 last:border-r-0 ${time.by === by ? 'al-cell--on' : ''}`}
             data-testid={`time-base-${by}`}
-            {...infoProps(`${TIME_BASE_NAME[by]} based`, TIME_BASE_INFO[by])}
+            {...infoProps(`${TIME_BASE_NAME[by]} based`, timeBaseInfo(by, time.cellsAt))}
           >
             {TIME_BASE_NAME[by]}
           </button>
@@ -465,7 +491,7 @@ export function TimeRows({ time }: { time: PieceTimeControls }) {
             <ClickCell on={time.click} onChange={time.onClickChange} testId="settings-click" className="flex-1 border-r-0" />
           </div>
           <p className="border-b border-al-border px-1.5 py-0.5 text-[10px] leading-4 text-al-muted" data-testid="time-note">
-            The tempo, the signature, the grid and the click are at the foot of the page too, beside undo. Length is typed in bars.
+            {timeNote(time.cellsAt)}
           </p>
         </>
       ) : (
