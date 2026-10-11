@@ -28,7 +28,7 @@ execution: code
 
 Where the landing page asks for an invite today, it offers one email field and a "Sign in with Every" button. A new address gets a free Every account, made by the site with ambient.town's tags on it, and that browser plays at once. An address Every already knows comes in through "Sign in with Every". Either way the browser gets what the site's code gives today and nothing more, and the site keeps a list for its owner of each address, when it came and whether it was new.
 
-Product Contract preservation: changed: R12 — Every's login page does not forward a member who is already signed in, so a tagged link to it would make every such member sign in again (KTD5). Changed: R19 — a ceiling on accounts made in a day, because the limit for one network address does not stop a script (KTD13). Clarified without a change of meaning: R25 names the Radio, which now stands in front of early access too.
+Product Contract preservation: changed: R12 — Every's login page does not forward a member who is already signed in, so a tagged link to it would make every such member sign in again (KTD5). Changed: R19 — a ceiling on accounts made in a day, because the limit for one network address does not stop a script (KTD13). Clarified without a change of meaning: R25 names the Radio, which now stands in front of early access too; the second success criterion counts by the campaign `door`, because the landing page's own link to Every carries the same source.
 
 ### Problem Frame
 
@@ -155,7 +155,7 @@ This plan covers Ambient Town's door. The breakdown below is the current underst
 ### Success Criteria
 
 - A sign-up made at the door shows in Every's admin list of sign-ups under the `utm_source` of ambient.town.
-- The entries on the site's list marked as made by the site are as many as the Every accounts listed under that source. An account made on Every's own pages after a press on "Sign in with Every" is in neither count: it returns as a member (R12).
+- The entries on the site's list marked as made by the site are as many as the Every accounts listed under that source with the campaign `door` (KTD10). An account from a visit through the landing page's own link to Every carries the same source with the campaign `landing_page` and is not among them. An account made on Every's own pages after a press on "Sign in with Every" is in neither count: it returns as a member (R12).
 - A new person goes from the landing page to the instrument with one field and one press.
 
 ### Scope Boundaries
@@ -175,11 +175,13 @@ Considered and not built:
 - Tags on the way to Every's sign-in (the first wording of R12). Every records tags only at the top of a public page's address, and its login page keeps a signed-in member waiting for a login link. What would change the call: Every's login page forwarding a member who is already signed in, or a trial on the real site that shows tags on the authorize address are recorded.
 - A pause in asking Every after several failures in a row. The waits of KTD9 and the limits bound what one network address can hold. What would change the call: the log showing the door's posts holding the site's threads while Every is slow.
 - A setting that names one return address for a site reached under several names. Each name is registered with Every instead, which `DEPLOYING.md` says. What would change the call: Every allowing a client one return address only.
-- Letting a browser in when the list cannot be written, or when Every says "taken" a moment after saying "not found". The visitor comes in as a member on the next try. What would change the call: the count of entries marked made falling short of Every's count.
+- Letting a browser in when the list cannot be written, or when Every says "taken" a moment after saying "not found". The visitor comes in as a member on the next try. What would change the call: the count of entries marked made falling short of Every's count under the campaign `door`.
 - The bot check Every's API accepts (a recaptcha token). It needs a third party's script on a page that says it has none. What would change the call: Every requiring it for an outside site.
 - Every's mark on the "Sign in with Every" button. The button is words. What would change the call: the owner supplying the file.
 - A page inside the instrument for the list. The owner reads it as text at an address, as the invite list is read. What would change the call: the owner wanting to act on entries, which would bring the instrument's rules for a control with it.
 - A limit on presses of "Sign in with Every". The press asks nothing of Every. The return is limited instead (KTD9).
+- A door with "Sign in with Every" alone. One switch turns both ways in on (KTD2), so a site with the client and no product key has no door. A new person would then sign up on Every's own pages, which the owner chose against. What would change the call: Every's team issuing the client and declining the products API, or withdrawing the key later.
+- The bar's cell reading "Come in" with the door on. It still reads "Enter code" and leads to the code's field, which stands just under the email field. What would change the call: the owner wanting the bar to name the door.
 
 #### Deferred to Follow-Up Work
 
@@ -222,6 +224,7 @@ None of these blocks the build. Each is for the owner to put to Every's team bef
 
 - The door tells a visitor whether an address has an Every account (R4). Every's own login page does not say this in production. Whether Every accepts that from an outside site is Every's call.
 - A script can make Every accounts for addresses that are not its own: five a minute from one network address (R19), and 500 a day across the site (KTD13). Each such address is then sent Every's newsletters. The decision to make accounts from a typed address accepts this within those bounds. Every's team should know it before issuing the key, and should say how it would find and remove accounts made in a burst under this source.
+- The product key opens more at Every than the two calls the door makes. Read from Every's code at `4b468f5`, any product key also makes Every mail an existing account a login link to an address the caller names (`POST /api/v1/sessions`), and the lookup answers with a member's name, tier and subscription dates. Every's team should know that this key is kept on a server outside Every's own before issuing it.
 - The ceiling of 500 a day is a guess. On a day when more real people than that arrive, the later ones are sent to "Sign in with Every". The owner picks the number.
 
 ### Sources / Research
@@ -254,7 +257,7 @@ None of these blocks the build. Each is for the owner to put to Every's team bef
 - KTD10. **The tags are `utm_source=ambient.town`, `utm_medium=referral` and `utm_campaign=door`.** Serves R11. Source and medium are the ones on the landing page's link to Every. The campaign tells a sign-up at the door from a visit through that link, which says `landing_page`.
 - KTD11. **The door's words are a `DOOR` block in the landing page's copy, with a door-on wording for each sentence R18 names.** Serves R17, R18, R23. Where the door is off the page renders today's text unchanged. The two sentences that say the page has no tracker stay as they are: the page still loads none, and the sentence of R17 says what is sent to Every.
 - KTD12. **The "Sign in with Every" button is words.** Serves R1. No image of Every's mark is added.
-- KTD13. **The site makes at most 500 Every accounts in any 24 hours.** Serves R3, R19. The origin check stops another site's form, not a script, and the limit of R19 is for one network address. Without a ceiling a script could make accounts for thousands of strangers' addresses in a day, each sent Every's newsletters, and nobody would see it. The count is read from the list. Over it, the post asks Every nothing, says one sentence that names "Sign in with Every" and the code, and logs at error level. The number is a constant the owner can change.
+- KTD13. **The site makes at most 500 Every accounts in any 24 hours.** Serves R3, R19. The origin check stops another site's form, not a script, and the limit of R19 is for one network address. Without a ceiling a script could make accounts for thousands of strangers' addresses in a day, each sent Every's newsletters, and nobody would see it. The count is read from the list. Over it, the post makes no account at Every once the lookup has said the address is new (U3), says one sentence that names "Sign in with Every" and the code, and logs at error level. The number is a constant the owner can change.
 - KTD14. **A browser that is already let in is sent to the instrument by all three of the door's actions.** Serves R7. Nothing is asked of Every and nothing is written. The back button, a second tab and a return opened twice all reach the door from inside.
 
 ### High-Level Technical Design
@@ -388,7 +391,7 @@ These are bets made while planning, with no one to confirm them. A word from the
 - **Switching on is a setting, not a deploy.** The rehearsal sees the door off. The way back from a door that misbehaves is to unset `EVERY_CLIENT_ID` and restart, which `DEPLOYING.md` says.
 - **A new code asks everyone again.** The cookie is made from the site's code, so a new code sends each browser the door let in back through "Sign in with Every". The list is unchanged (R14).
 - **A new table.** It becomes the newest migration, and `DEPLOYING.md` counts its ways back from the newest one.
-- **An Every account made with nobody let in.** Every can answer after the site's wait has run out, the list write can fail, and a second press without script can discard the first answer. The visitor then comes in through "Sign in with Every" as a member, and the list's count of made falls one short of Every's.
+- **An Every account made with nobody let in.** Every can answer after the site's wait has run out, the list write can fail, and a second press without script can discard the first answer. The visitor then comes in through "Sign in with Every" as a member, and the list's count of made falls one short of Every's count under the campaign `door`.
 - **A mailed link opened in another browser.** Every signs a member in by a mailed link. Opened in a mail app's browser, the return has no session and is refused with the sentence that says to press again there, where the member is by then signed in at Every.
 
 ### Sequencing
@@ -407,11 +410,11 @@ U1 and U2 stand alone. U3 and U4 need both. U5 and U6 need the addresses U3 and 
 - **Files:** `app/models/every.rb`, `app/models/every/client.rb`, `config/initializers/every.rb`, `test/support/fake_every.rb`, `test/test_helpers/every_test_helper.rb`, `test/test_helper.rb`, `test/models/every_test.rb`, `test/models/every/client_test.rb`.
 - **Approach:**
   1. `Every` holds the settings, `configured?`, `door?`, a sentence for a half-set configuration, and the errors: `Every::Error`, `Every::Refused` and `Every::Unreachable`. An error's message is one sentence and never carries a body, the key or the secret.
-  2. `Every::Client` speaks `Net::HTTP`. The two products-API calls send JSON with the `X-API-Key` header. The token call is form-encoded with the client's id and secret. The userinfo call sends the access token as a bearer.
+  2. `Every::Client` speaks `Net::HTTP`. The two products-API calls send JSON with the `X-API-Key` header. The lookup sends the address as `email`. The account-making call sends it as `user[email]` and the three tags of KTD10 as `attribution[utm_source]`, `attribution[utm_medium]` and `attribution[utm_campaign]`: Every keeps tags only from that object and ignores them anywhere else. The token call is form-encoded with the client's id and secret. The userinfo call sends the access token as a bearer.
   3. The client answers in the site's terms: whether an address is known, whether an account was made or the address turned out to be taken, the authorize address, and the address behind a code.
   4. The initializer reads the settings and logs the half-set sentence after boot.
   5. `FakeEvery` is a `TCPServer` that answers the lookup, the account-making call, the authorize address, the token call and userinfo. It records each request, can be told to refuse or hang up on the next call to an endpoint, can be given addresses it already knows, can approve or decline at the authorize address, and runs by hand on a port.
-  6. The stand-in refuses what Every's code refuses: a wrong key (401), an address outside `user[email]`, a return address that is not registered with it, a token call without the secret or the verifier. It remembers what it made, so an address it made is known afterwards.
+  6. The stand-in refuses what Every's code refuses: a wrong key (401), an address outside `user[email]`, a return address that is not registered with it, a token call without the secret or the verifier. It remembers what it made, so an address it made is known afterwards. It records as an account's tags only what arrives under `attribution`, as Every does.
   7. The helper empties Every's settings when it loads and offers `with_fake_every` and `with_every`. `test/test_helper.rb` requires it by name.
 - **Patterns to follow:** `app/models/soundcloud.rb`, `app/models/soundcloud/client.rb`, `config/initializers/soundcloud.rb`, `config/initializers/object_store.rb` for the log line, `test/support/fake_soundcloud.rb`, `test/test_helpers/soundcloud_test_helper.rb`.
 - **Test scenarios:**
@@ -422,7 +425,7 @@ U1 and U2 stand alone. U3 and U4 need both. U5 and U6 need the addresses U3 and 
   - The lookup of an address the stand-in knows answers "known".
   - A lookup answered 401, 422 or 500 raises `Every::Refused` and never reads as "not known". One the stand-in hangs up on raises `Every::Unreachable`.
   - A refused or unanswered call writes one error line to the log with the status, and neither the key nor the body.
-  - Making an account sends the address and the three tags of KTD10, and sends neither `verify_email` nor a recaptcha token.
+  - Making an account sends the address under `user` and the three tags of KTD10 under `attribution`, and sends neither `verify_email` nor a recaptcha token. The account the stand-in then holds has the three tags.
   - Making an account for an address taken in the meantime (500, "Email has already been taken") answers "taken" and does not raise.
   - Making an account answered 500 with "Email is invalid", or with another field "already been taken", raises `Every::Refused` and does not read as "taken".
   - Making an account the stand-in refuses with 403 raises `Every::Refused`, and the message carries neither the key nor the body.
@@ -460,7 +463,7 @@ U1 and U2 stand alone. U3 and U4 need both. U5 and U6 need the addresses U3 and 
 - **Files:** `app/controllers/concerns/every_door.rb`, `app/controllers/every/arrivals_controller.rb`, `config/routes.rb`, `test/controllers/every/arrivals_controller_test.rb`.
 - **Approach:**
   1. The concern holds what both ways in share: the 404 where the door is off, sending on a browser that is already let in (KTD14), the check that a post came from this site, letting a browser in and sending it on, and sending a sentence back to the page it was typed on.
-  2. A post names its page in a hidden `from` field, as the code's does. A sentence returns to the landing page for `welcome` and to the code page otherwise.
+  2. A post names its page in a hidden `from` field, as the code's does. A sentence returns to the landing page for `welcome` and to the code page otherwise. On the landing page it returns to the fragment `door`, the hero's door (U5), as the code's refusal returns to `#code`: a full page load would otherwise show the top of the page with the sentence out of view.
   3. `create` stands in front of early access and of the sign-in, except on a site that is its owner's alone. `index` is behind both, answers the owner only, and does not ask whether the door is on.
   4. The ceiling of KTD13 is asked after the lookup has said the address is new and before the account is made.
   5. After a yes from Every the order is: write the entry, set the cookie, redirect to the page the gate remembered or to the front door.
@@ -486,6 +489,7 @@ U1 and U2 stand alone. U3 and U4 need both. U5 and U6 need the addresses U3 and 
   - A post with another site's `Origin` is answered 403 before it is counted against the limit.
   - A post with no forgery token is accepted where forged requests are refused, as the code's is.
   - A post from the code page (`from` is not `welcome`) returns its sentence to the code page.
+  - A refused post from the landing page redirects to the front door with the fragment `door`.
   - A post that follows a visit to a gated page redirects to that page once let in.
   - With no settings, with no site code, and on a site that is its owner's alone, the post answers 404 and the stand-in receives nothing.
   - A browser too old for the instrument is answered 406 and the stand-in receives nothing.
@@ -502,7 +506,7 @@ U1 and U2 stand alone. U3 and U4 need both. U5 and U6 need the addresses U3 and 
 - **Approach:**
   1. The press is `POST /every/sign-in`. It keeps the state, the verifier and the page it came from in the session and answers 303 to the authorize address.
   2. The return is `GET /every/callback`. It takes the three out of the session before anything else, so a return is answered once.
-  3. A return with `error` gets the declined sentence. A missing or different state gets the sentence that says to press again in this browser. Any `Every::Error`, an answer with no address included, gets the sentence that Every could not complete the sign-in. Each goes to the page the press came from, or to the landing page when the session names none.
+  3. A return with `error` gets the declined sentence. A missing or different state gets the sentence that says to press again in this browser. Any `Every::Error`, an answer with no address included, gets the sentence that Every could not complete the sign-in. Each goes to the page the press came from, or to the landing page when the session names none, and on the landing page to the fragment `door` as in U3.
   4. A return with a yes writes the entry as `member`, sets the cookie and redirects as U3 does. The access token is used for the one userinfo call and is not kept.
 - **Patterns to follow:** `app/controllers/soundcloud/connections_controller.rb` and `app/controllers/soundcloud/callbacks_controller.rb` for the state, the verifier and the order of checks; `test/controllers/soundcloud/callbacks_controller_test.rb` for playing the browser's hop in a test.
 - **Test scenarios:**
@@ -521,6 +525,7 @@ U1 and U2 stand alone. U3 and U4 need both. U5 and U6 need the addresses U3 and 
   - A press that follows a visit to a gated page ends on that page.
   - An eleventh return within three minutes gets the wait sentence and makes no call to the stand-in.
   - A press with another site's `Origin` is answered 403. A press with no token is accepted where forged requests are refused.
+  - A refused return that began on the landing page, or that has no page named in the session, redirects to the front door with the fragment `door`.
   - With the door off, the press and the return answer 404.
   - Nothing the stand-in handed over is stored: no column, session key or cookie holds the access token after the return.
 - **Verification:** The round trip passes against the stand-in from a press to the instrument's address, and each refusal ends on the page it began on with one sentence.
@@ -533,7 +538,7 @@ U1 and U2 stand alone. U3 and U4 need both. U5 and U6 need the addresses U3 and 
 - **Files:** `app/controllers/welcomes_controller.rb`, `app/frontend/pages/welcome/show.tsx`, `app/frontend/pages/welcome/copy.ts`, `app/frontend/entrypoints/welcome.css`, `app/frontend/test/welcome-page.test.tsx`, `test/controllers/welcomes_controller_test.rb`.
 - **Approach:**
   1. The controller adds the prop `door`. Its header comments are rewritten for a page with two more forms.
-  2. A new component stands in both places the invite form stands, when the door is on and the browser is not let in. It holds the email form, the sentence of R17 with the links to Every's terms and privacy notice, the plain form for "Sign in with Every", and the notes about a code and an account that the invite form has.
+  2. A new component stands in both places the invite form stands, when the door is on and the browser is not let in. It holds the email form, the sentence of R17 with the links to Every's terms and privacy notice, the plain form for "Sign in with Every", and the notes about a code and an account that the invite form has. The one in the hero has the id `door`; the closing one has none. Each email field names the sentence of R17 in `aria-describedby`, with its error sentence beside it when there is one, as the join page's address field names its note, so the notice is heard before the press.
   3. The email form posts through Inertia when the script is there and as a plain form before it, takes up what was typed early, and reads its sentence from the page's errors under `email_address`. The sign-in form has no script path, and its sentence is read under `every`.
   4. With the door on and the browser let in, both places show the link into the instrument and no form.
   5. The copy gains the `DOOR` block and the door-on wordings in the tables above, the line that names whose account the other sign-in is for among them. The page picks a wording by the prop.
@@ -546,6 +551,8 @@ U1 and U2 stand alone. U3 and U4 need both. U5 and U6 need the addresses U3 and 
   - Submitting the email form with the script posts the address through Inertia. The "Sign in with Every" form has no submit handler.
   - A sentence under `email_address` shows by both email fields as an alert. A sentence under `every` shows by both sign-in buttons.
   - Each "Sign in with Every" form stands outside the email form.
+  - Exactly one element has the id `door`, and it holds the hero's email field and "Sign in with Every" form.
+  - Each email field's accessible description holds the sentence of R17, and still holds it when a sentence under `email_address` is shown.
   - With `door` true the link to the account sign-in reads "Have an Ambient Town account?".
   - With `door` true the page shows the door-on wordings and none of the three sentences they replace. The two sentences about no tracker are unchanged.
   - With `door` true and the browser let in, both places show the link into the instrument and no form.
@@ -561,11 +568,11 @@ U1 and U2 stand alone. U3 and U4 need both. U5 and U6 need the addresses U3 and 
 - **Requirements:** R1, R4, R6, R23; KTD2, KTD5, KTD6.
 - **Dependencies:** U3, U4.
 - **Files:** `app/controllers/early_accesses_controller.rb`, `app/frontend/pages/auth/early-access.tsx`, `app/frontend/test/early-access-page.test.tsx`, `test/controllers/early_accesses_controller_test.rb`.
-- **Approach:** `new` passes the prop `door`. Under the code's form the page shows the email form, the sentence of R17 and the "Sign in with Every" form, in the page's own Tailwind styles. The email form posts through Inertia with `from` naming this page, and the sign-in form is a plain post. Sentences are read under the same two keys as on the landing page, from the page's own errors: a sentence from the return arrives on a full page load, where the form's errors are empty.
+- **Approach:** `new` passes the prop `door`. Under the code's form the page shows the email form, the sentence of R17 and the "Sign in with Every" form, in the page's own Tailwind styles. The email form posts through Inertia with `from` naming this page, and the sign-in form is a plain post. Sentences are read under the same two keys as on the landing page, from the page's own errors: a sentence from the return arrives on a full page load, where the form's errors are empty. The email field names the sentence of R17 in `aria-describedby`, as on the landing page.
 - **Patterns to follow:** the existing form in `app/frontend/pages/auth/early-access.tsx`.
 - **Test scenarios:**
   - With `door` false the page is today's: the code's field, "Unlock" and the link to the account sign-in, and nothing of the door.
-  - With `door` true the page also has an email field, the sentence of R17 and a "Sign in with Every" button in a form that posts to `/every/sign-in` with `from` naming the code page.
+  - With `door` true the page also has an email field whose accessible description holds the sentence of R17, and a "Sign in with Every" button in a form that posts to `/every/sign-in` with `from` naming the code page.
   - Submitting the email form posts the address and `from` to `/every/arrivals`.
   - A sentence under `email_address` or under `every` in the page's errors is shown as an alert on a first load.
   - With `door` true the link to the account sign-in reads "Have an Ambient Town account?".
@@ -587,9 +594,11 @@ U1 and U2 stand alone. U3 and U4 need both. U5 and U6 need the addresses U3 and 
      - how to switch the door on and off;
      - the list's address, beside the invite list's;
      - the two limits, and that one network address is shared by everyone behind it;
+     - the day's ceiling of KTD13, the sentence a visitor gets over it, and the constant that holds its number;
+     - that Every's key opens more at Every than the door uses, and that Every's team is asked for a new key and a new client secret if the server or `.kamal/secrets` is ever exposed;
      - that a new site code sends everyone the door let in back through "Sign in with Every";
      - the way back for the new migration, with the step counts of the older ways back moved by one.
-  4. `DEPLOYING.md` also gains a check for the day the door is switched on, since the first real call is made in production: come in with a fresh address, see the instrument, the entry in the list and the sign-up in Every's admin under `ambient.town`; then sign in with Every from a second browser and see one entry, still marked made.
+  4. `DEPLOYING.md` also gains a check for the day the door is switched on, since the first real call is made in production: come in with a fresh address, see the instrument, the entry in the list and the sign-up in Every's admin under `ambient.town` with the campaign `door` (Every's admin filters by the source alone, and the landing page's own link shares that source, so the campaign column is the one to read); then sign in with Every from a second browser and see one entry, still marked made; then once on a phone whose mail app opens Every's login link in its own browser, to see what the press-again sentence asks of a member there.
   5. `README.md` names the door in its hosting lines and its table of variables.
   6. `docs/every-door.md` says what the door does, how to run the stand-in by hand, that a plus-address counts as another address, and that nothing in the work was ever sent to the real Every.
 - **Patterns to follow:** the object store's block in `config/deploy.yml`, its lines in the two example files, "The way back" texts in `DEPLOYING.md`, `docs/soundcloud.md`.
@@ -610,7 +619,7 @@ U1 and U2 stand alone. U3 and U4 need both. U5 and U6 need the addresses U3 and 
 | Build | `bin/vite build` and the renderer's build as `Dockerfile` runs them | the landing page's entry and the renderer still build |
 | The migration | `bin/rails db:migrate` then `bin/rails db:rollback` on a copy of a filled database | U2's way back |
 | A walk in a browser | the server started with the stand-in by hand (`ruby test/support/fake_every.rb`), driven in headless Chromium | F1 to F4 on the real pages, at phone and desktop widths |
-| Door off | the same server with no Every setting | R23: today's pages, and 404 under `/every` |
+| Door off | the same server with no Every setting | R23: today's pages, and 404 under `/every` but the owner's list (KTD2) |
 | The deploy rehearsal | run by the Deploy thread on the pull request's head, outside this repository | the head as an upgrade from the live build and back, with the door off, on the image's Ruby 3.4.2 |
 
 No check calls the real Every. GitHub Actions starts no job on this repository, so the commands above are run by hand and their results are written in the pull request.
@@ -622,7 +631,7 @@ No check calls the real Every. GitHub Actions starts no job on this repository, 
 **Global**
 
 - Every requirement R1 to R25 is met, with R12 as reworded, and every acceptance example AE1 to AE10 has a passing test that names it.
-- With no Every setting, the landing page and the code page render as they did before this work, and every address under `/every` answers 404.
+- With no Every setting, the landing page and the code page render as they did before this work, and every address under `/every` answers 404 but the owner's list (KTD2).
 - Every check in the Verification Contract that this repository can run has run on the final head, and its result is in the pull request. Anything not run is named there with the reason.
 - The pull request is a draft, says it is held for the deploy rehearsal, and lists the Outstanding Questions, the Assumptions and the trial against the real Every as things for the owner.
 - No file holds a key, a secret or a real address, and nothing in the work called Every.
