@@ -916,8 +916,10 @@ describe('reset_peaks and the peak a strip holds', () => {
     ])
     expect(await ok(host, 'reset_peaks', { channel: 'sound', soundId: RAIN.id })).toEqual({ reset: 'sound', soundId: SEA.id })
     expect(heldPeakDb(soundPeakKey(SEA.id))).toBe(-Infinity)
-    // What the rain's own channel held before the merge is not the strip's to let go.
-    expect(heldPeakDb(soundPeakKey(RAIN.id))).toBe(-12.34)
+    expect((await peaks(host)).slice(0, 2)).toEqual([
+      [RAIN.id, undefined],
+      [SEA.id, undefined],
+    ])
   })
 
   it('refuses a sound it is not told, a soundId where none goes, a sound with no strip and a strip there is not', async () => {

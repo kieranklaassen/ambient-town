@@ -134,8 +134,9 @@ const PEAK_HOT_DB = -6
 const PAN_TICKS = [0.5] as const
 /** The one mark of a fader: 0 dB. */
 const UNITY_TICK = [position(0)] as const
-/** The two bars of every strip's meter. */
+/** The two bars of every upright strip's meter. */
 const PEAK_AND_RMS = ['peak', 'rms'] as const
+const PEAK = ['peak'] as const
 /** The size of the pan knob where the strip has all its room, in px; the stylesheet draws it smaller where it has not. */
 const PAN_KNOB_PX = 32
 /** F1 to F8 switch the first eight strips, as their numbers do. */
@@ -233,7 +234,10 @@ interface StripInfo {
   /** Where mute is not the plain mute of a channel. */
   mute?: string
   level: string
+  /** What the meter reads. What its bars are is said after it, by how the strip lies. */
   meter: string
+  /** The bars, where they are not a strip's usual ones: the Master's. */
+  bars?: string
   /** What is counted as an effect here, and what else opening the chain does. */
   chain: string
 }
@@ -243,9 +247,13 @@ const NEEDS_AUDIO = 'Works once audio has started.'
 /** How two channels are merged, on the name that is carried. */
 const MERGE_BY_NAME =
   'Dragged onto the name of another sound it merges the two channels: this one goes into that one, and its strokes play through that strip from then on, at that strip\'s level and pan and not at its own. With a finger, hold the name a moment first. If both have effects you are asked which chain to keep.'
-/** How the two bars of a strip's meter are read. */
+/** How the two bars of a strip's meter are read, where the strip stands upright. */
 const METER_BARS =
-  'The wide bar is the peak, with a mark that holds the highest one for a moment, and the narrow bar the average level (RMS), both read against the scale at their right. They are lit in segments: warm from −12 dB, hot from −6. A click on the meter resets the peak number and the lamp over the bars.'
+  'The wide bar is the peak, with a mark that holds the highest one for a moment, and the narrow bar the average level (RMS), both read against the scale at their right. They are lit in segments: warm from −12 dB, hot from −6.'
+/** What a click on an upright strip's meter does. */
+const METER_RESET = 'A click on the meter resets the peak number and the lamp over the bars.'
+/** The one bar of a strip laid on its side; the Master says its own two. */
+const FLAT_BAR = 'The bar is the peak, with a mark that holds the highest one for a moment.'
 /** What a channel's number says, where it is the plain switch of a channel. */
 const SWITCH_BY_NUMBER =
   'The number of this channel in the mix, and its switch. Lit, the channel is heard; a press silences it and the number goes dark, and another press brings it back. Its effects keep their settings.'
@@ -307,6 +315,8 @@ interface StripProps {
   /** Where this fader stops, when that is short of the top of the scale. */
   maxLevel?: number
   meter: MeterSource | null
+  /** The bars of the meter while the strip lies on its side; upright it has both. */
+  flatBars?: readonly ('peak' | 'rms')[]
   /** The colour the head of the strip wears, and its meter: the colour of the sound it carries, or the channel's own (`--al-ch-*`). */
   hue?: string
   effects: number
@@ -361,6 +371,7 @@ function Strip({
   onLevelEnd,
   maxLevel,
   meter,
+  flatBars = PEAK,
   hue,
   effects,
   plates,
@@ -376,11 +387,13 @@ function Strip({
   const stop = maxLevel === undefined ? 1 : position(levelToFaderDb(maxLevel))
   // A press on the peak lets go of the meter's mark and lamp too: the meter is drawn anew.
   const resets = usePeakResets(peak)
+  // On its side the strip has the meter it had: no scale beside it, and no press that resets.
+  const flat = side === 'flat'
   const meterProps = {
-    bars: PEAK_AND_RMS,
+    bars: flat ? flatBars : PEAK_AND_RMS,
     showReadout: false,
     label: `${name} level`,
-    info: infoText(info.meter, metersOff?.info),
+    info: infoText(info.meter, info.bars ?? (flat ? FLAT_BAR : METER_BARS), !flat && METER_RESET, metersOff?.info),
     'data-testid': `${testId}-meter`,
   } as const
   const waiting = disabled && (mixOff?.info ?? NEEDS_AUDIO)
@@ -889,7 +902,7 @@ function SoundStrip({
               ),
         level:
           'How loud this sound is in the mix: every stroke painted with it passes through this fader, after the effects of the sound. With Layers set on the Mic channel, a recording turns its earlier takes down on these faders.',
-        meter: infoText('What this sound sends to the Master, after its effects, pan, fader and mute.', METER_BARS),
+        meter: 'What this sound sends to the Master, after its effects, pan, fader and mute.',
         chain: 'EQ and Comp count as effects. Opening the chain also makes this sound the brush.',
       }}
     />
@@ -915,7 +928,9 @@ function StripPeak({ id, name, testId }: { id: PeakKey; name: string; testId: st
       hotDb={PEAK_HOT_DB}
       floorDb={READING_FLOOR_DB}
       onReset={() => resetPeaks(id)}
-      aria-label={`Reset the peak of ${name}: ${readingText(db)} dBFS`}
+      // The name is what the button does, and stays as it is: MIDI Map lists a control by it. What it reads is said after it.
+      aria-label={`Reset the peak of ${name}`}
+      aria-description={`${readingText(db)} dBFS`}
       title="Highest peak, dBFS. A press resets it"
       className="al-strip__peak"
       data-testid={testId}
@@ -1107,7 +1122,7 @@ export default function MixView({
           'What the keys are playing right now. Another instrument is picked in the chain of the Keys: Chain, at the foot of this strip.',
         ),
         level: 'How loud the instrument under the keys is in the mix, after its effects.',
-        meter: infoText('What the keys send to the Master, after the effects, pan, fader and mute of this strip.', METER_BARS),
+        meter: 'What the keys send to the Master, after the effects, pan, fader and mute of this strip.',
         chain: 'EQ and Comp count as effects; the instrument itself does not.',
       }}
     />
@@ -1158,10 +1173,8 @@ export default function MixView({
         mute: 'The number of the Mic in the mix, and whether the live input is heard in it: Monitor on the Mic channel. Lit, it is heard; a press silences it and the number goes dark. An input that is not heard is still recorded.',
         level:
           'How loud the live input is in the mix, after its effects. Where a take keeps the effects (A take keeps, on the Live input block), it is recorded at this level too.',
-        meter: infoText(
+        meter:
           'What the live input sends to the Master, after its effects, pan, fader and mute, so it is still while the input is muted. The meter on the Mic channel shows what the device itself sends.',
-          METER_BARS,
-        ),
         chain: 'EQ and Comp count as effects. The device, its channels and Monitor are there too.',
       }}
     />
@@ -1195,6 +1208,7 @@ export default function MixView({
       onLevelChange={master.onLevelChange}
       maxLevel={maxLevel}
       meter={live?.engine.master ?? null}
+      flatBars={PEAK_AND_RMS}
       effects={effects}
       plates={plates}
       onOpenChain={() => onOpenChain('master')}
@@ -1206,8 +1220,8 @@ export default function MixView({
         note: infoProps('Output', 'The Master is the end of the line: what leaves it goes to the speakers.'),
         level:
           'How loud everything is once the channels are added up. The master reverb and the effects on the Master come after this fader, so it also sets how hard they are driven.',
-        meter:
-          'What goes to the speakers, after the master reverb and the effects on the Master. The bars show the peak, with a mark that holds the highest one for a moment, and the average level (RMS). At 0 dB the output clips. A click on the meter resets the peak number and the lamp over the bars.',
+        meter: 'What goes to the speakers, after the master reverb and the effects on the Master.',
+        bars: 'The bars show the peak, with a mark that holds the highest one for a moment, and the average level (RMS). At 0 dB the output clips.',
         chain: 'The master reverb is one of them, as are EQ, Comp and Limit once they are on.',
       }}
     />

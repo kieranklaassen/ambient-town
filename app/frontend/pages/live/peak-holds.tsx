@@ -16,13 +16,15 @@ import { READING_FLOOR_DB } from './signal-flow'
  * The highest peak each channel of the mix has reached since it was last let
  * go: the number at the head of a strip, which a press resets. It is the
  * page's own and no part of a piece: nothing of it is saved, and another
- * piece on the field starts every channel from nothing.
+ * piece on the field lets go of every channel's. (What still rings of the
+ * piece before, as a reverb's tail does, is read from then on like any sound.)
  *
  * The readings come on frames, so they are kept here and not in React: a
  * channel's number is the one leaf that follows them, and the watch that
  * takes them draws nothing. The channels are watched for as long as the page
  * is open, whether the Mix shows or not, so a peak reached while the bar was
- * on a chain is there when the Mix comes back.
+ * on a chain is there when the Mix comes back. Frames stop while the browser
+ * hides the page (a tab behind another), so what sounds then is not read.
  */
 
 /** The channel a peak is held for: a sound's, by the sample its channel is of, or one of the three that are always there. */
@@ -100,12 +102,20 @@ export function usePeaksOfPiece(piece: number): void {
   useEffect(() => resetPeaks(), [piece])
 }
 
+/**
+ * How often a channel is read. A meter hears the last 2048 samples, 43 ms of
+ * them at 48 kHz and 21 ms at 96: read on every frame of a 60 Hz screen, no
+ * sample goes by unheard at either, where the meters' own 30 a second would
+ * skip a third of them at 96 kHz.
+ */
+const WATCH_INTERVAL_MS = frameIntervalMs(60)
+
 /** Reads one channel's meter on frames for its peak; draws nothing. */
 function PeakOf({ id, source }: { id: PeakKey; source: MeterSource | null }) {
   const frame = useFrameScheduler()
   useEffect(() => {
     if (!source) return
-    return subscribeFrames(frame, frameIntervalMs(), () => notePeak(id, readMeter(source).peakDb))
+    return subscribeFrames(frame, WATCH_INTERVAL_MS, () => notePeak(id, readMeter(source).peakDb))
   }, [frame, id, source])
   useEffect(() => () => forgetPeak(id), [id])
   return null
