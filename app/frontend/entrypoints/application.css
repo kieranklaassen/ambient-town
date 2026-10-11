@@ -264,11 +264,9 @@
   min-height: 0;
 }
 
-/* Too short a bar to hold a fader: the rows around it stay, the fader steps out. */
+/* Too short a well to hold a fader: the meter stays, the fader steps out. */
 @container (max-height: 39px) {
-  .al-strip__level > .al-strip__fader,
-  .al-strip__level > .lm-meter,
-  .al-strip__level > .al-strip__gr {
+  .al-strip__level > .al-strip__fader {
     display: none;
   }
 }
@@ -1556,11 +1554,6 @@
     font-variant-numeric: tabular-nums;
   }
 
-  .al-strip__db {
-    justify-content: center;
-    border-block-start: 1px solid var(--lm-grid-line-strong);
-  }
-
   .al-strip__chain {
     gap: 0;
     padding-inline-end: 0;
@@ -1771,50 +1764,20 @@
     color: var(--lm-text);
   }
 
-  /* The fader between its scale and its meter; all three as tall as the strip leaves. */
+  /* The fader, the meter and the meter's scale; all three as tall as the strip leaves. */
   .al-strip__level {
     display: flex;
     flex: 1 1 0;
     justify-content: center;
-    gap: 4px;
+    gap: 2px;
     min-block-size: 0;
-    padding: 8px 6px 6px;
+    padding: 10px 2px 8px 3px;
     overflow: hidden;
     container-type: size;
   }
 
   .al-strip--quiet .al-strip__level {
     opacity: 0.45;
-  }
-
-  .al-strip__scale {
-    position: relative;
-    flex: 0 0 20px;
-    margin-inline-end: 4px;
-    color: var(--lm-dim);
-    font-family: var(--font-mono);
-    font-size: 9px;
-    font-variant-numeric: tabular-nums;
-    line-height: 1;
-  }
-
-  .al-strip__scale > span {
-    position: absolute;
-    inset-inline-end: 0;
-    transform: translateY(50%);
-  }
-
-  /* The marks thin out as the fader gets shorter, so two never touch. */
-  @container (max-height: 159px) {
-    .al-strip__scale > span[data-above='160'] {
-      display: none;
-    }
-  }
-
-  @container (max-height: 79px) {
-    .al-strip__scale {
-      visibility: hidden;
-    }
   }
 
   .al-strip__fader {
@@ -3775,115 +3738,12 @@
   pointer-events: none;
 }
 
-/* The level: a well that holds the scale, the fader and the meter. */
-:is(.al-mix, .al-strip--side-up) .al-strip__level {
-  gap: 0;
-  margin: 4px;
-  padding: 10px 4px 8px 2px;
-}
-
 /*
-  A Mix dragged down to eight rows or seven has no room for a fader, and the
-  well's own edges would push the dB number and the Chain row off the foot.
-  The Mix measures itself: at eight rows the well keeps its outline and gives
-  up the room inside it, and at seven it steps out with the fader.
+  A level of −10 dB or under is seven figures and a space: the gap before the
+  unit is half a space where a strip on its side writes its level along a row.
 */
-.al-mix {
-  container: mix / size;
-}
-
-@container mix (max-height: 179px) {
-  .al-mix .al-strip__level {
-    padding-block: 0;
-  }
-}
-
-@container mix (max-height: 159px) {
-  .al-mix .al-strip__level {
-    display: none;
-  }
-}
-
-/* Scale, fader and meter each have a column: 26, 24 and what is left, which is the meter's own width and more. */
-:is(.al-mix, .al-strip--side-up) .al-strip__scale {
-  flex: 0 0 26px;
-  margin: 0;
-  color: var(--lm-muted);
-}
-
-:is(.al-mix, .al-strip--side-up) .al-strip__scale > span {
-  inset-inline-end: 9px;
-}
-
-:is(.al-mix, .al-strip--side-up) .al-strip__scale > span[data-unity] {
-  color: var(--lm-text);
-}
-
-:is(.al-mix, .al-strip--side-up) .al-strip__scale > span::after {
-  position: absolute;
-  inset-block-start: 50%;
-  inset-inline-end: -9px;
-  inline-size: 6px;
-  block-size: 1px;
-  background: currentcolor;
-  content: '';
-}
-
-:is(.al-mix, .al-strip--side-up) .al-strip__scale > i {
-  position: absolute;
-  inset-inline-end: 0;
-  inline-size: 3px;
-  block-size: 1px;
-  background: var(--lm-dim);
-  transform: translateY(50%);
-}
-
-:is(.al-mix, .al-strip--side-up) .al-strip__level > .lm-meter {
-  flex: 0 0 auto;
-  margin-inline-start: 3px;
-}
-
-/* The foot: where the fader stands, and the highest peak. */
-.al-strip__foot {
-  gap: 0;
-  padding: 0;
-  border-block-start: 1px solid var(--lm-grid-line-strong);
-}
-
-.al-strip__foot > output {
-  display: grid;
-  flex: 1 1 0;
-  place-items: center;
-  block-size: 100%;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-variant-numeric: tabular-nums;
-}
-
-.al-strip__foot > .al-strip__db {
-  border-block-start: 0;
-  padding-inline: 1px;
-}
-
-/*
-  A level of −10 dB or under and the peak beside it are thirteen figures and a
-  space: the whole 78px of a strip, so the level touched both edges of its
-  cell and the peak stood a pixel over the strip's own edge. The gap before
-  the unit is half a space wherever a strip writes its level, and at the foot
-  the level has a pixel clear on each side.
-*/
-.al-strip__db,
 .al-strip__value {
   word-spacing: -3px;
-}
-
-.al-strip__peak {
-  border-inline-start: 1px solid var(--lm-hairline);
-  color: var(--lm-muted);
-}
-
-.al-strip__peak[data-hot] {
-  color: var(--lm-meter-hot);
 }
 
 /* What is sunken goes in a little: the field. */
@@ -6426,15 +6286,6 @@ html.al-number-dragging * {
   border-inline-end-color: var(--al-line-quiet);
 }
 
-.al-mix .al-strip__scale {
-  color: var(--al-ink-quiet);
-}
-
-.al-strip__foot,
-.al-strip__db {
-  border-block-start-color: var(--al-line-quiet);
-}
-
 /* The Mix's side column: what it counts, then how it is worked, set at its foot as one quiet paragraph. */
 .al-mix-side > div > div {
   border-block-end-color: transparent;
@@ -7328,8 +7179,9 @@ html.al-number-dragging * {
 
 /*
   A strip of the Mix is as wide as six cells where the bar has the room, so a
-  name of two or three words reads whole, and gives way to four before the
-  strips scroll. The strips ask for their widest together (`--al-mix-strips`
+  name of two or three words reads whole, and gives way to five before the
+  strips scroll: its controls stand in a column beside the fader and the
+  meter, and five cells is what the three need. The strips ask for their widest together (`--al-mix-strips`
   is how many there are, each with the gap after it): a row of items that may
   shrink is otherwise measured at their narrowest.
 */
@@ -7338,9 +7190,9 @@ html.al-number-dragging * {
 }
 
 .al-mix__strips > .al-strip {
-  flex: 1 1 80px;
+  flex: 1 1 100px;
   inline-size: auto;
-  min-inline-size: 80px;
+  min-inline-size: 100px;
   max-inline-size: 120px;
 }
 
@@ -7432,15 +7284,6 @@ html.al-number-dragging * {
 .al-strip.al-strip--side-up {
   flex: 1 1 0;
   min-block-size: 0;
-}
-
-/* Where a sound's strip has no dB scale to share the well with, the fader and the meter stand in its middle. */
-.al-strip--side-up .al-strip__level {
-  justify-content: center;
-}
-
-.al-strip--side-up > .al-strip__foot {
-  flex: none;
 }
 
 /* ---- Live input and Second input, redrawn ---- */
@@ -9138,4 +8981,321 @@ html.al-number-dragging * {
   .al-ways .lm-list-row__line {
     display: -webkit-box;
   }
+}
+
+/* ---- A strip of the Mix as a channel of a console: its controls in a column beside the fader and a tall meter ---- */
+
+/*
+  Under the strip's head its body: at the left a column with the held peak,
+  pan as a knob, the channel's number, which is its switch, solo, and where
+  the fader stands; at the right the well, with the fader, the meter and the
+  scale the meter is read against. The body measures itself, and the column
+  gives up what has no room as the bar gets lower: first the words under the
+  figures, then the fader's number, then the peak.
+*/
+.al-strip__body {
+  display: flex;
+  flex: 1 1 0;
+  gap: 4px;
+  box-sizing: border-box;
+  min-block-size: 0;
+  padding: 4px;
+  container: strip-body / size;
+}
+
+.al-strip__ctl {
+  display: flex;
+  flex: 0 0 34px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  min-inline-size: 0;
+  min-block-size: 0;
+}
+
+.al-strip--wide .al-strip__ctl {
+  flex-basis: 38px;
+}
+
+/* Switched off, as the mic is until it is enabled: what turns it and switches it steps back with its name. */
+.al-strip--off :is(.al-strip__knob, .al-strip__switches) {
+  opacity: 0.5;
+}
+
+/* The knob is as wide as the column, with what it is turned to under it. */
+.al-strip .al-strip__knob.lm-knob {
+  gap: 0;
+  inline-size: 100%;
+}
+
+.al-strip__knob .lm-knob__value {
+  margin-block-start: -3px;
+  color: var(--al-ink-quiet);
+  font-size: 9px;
+  line-height: 1;
+}
+
+.al-strip__switches {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.al-strip__number {
+  block-size: 24px;
+  font-size: 13px;
+}
+
+.al-strip__solo {
+  block-size: 20px;
+  font-size: 11px;
+}
+
+/* A figure with its caption over it: the Master's average level, and what its limiter takes off. */
+.al-strip__reading {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  color: var(--lm-control-value);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.al-strip__reading > span,
+.al-strip__db > small {
+  color: var(--al-ink-quiet);
+  font-family: var(--lm-font);
+  font-size: 8px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* At the foot of the column: where the fader stands, and over it what the Master's limiter takes off. */
+.al-strip__stands {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  margin-block-start: auto;
+}
+
+.al-strip__db {
+  display: block;
+  line-height: 1;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.al-strip__db > small {
+  display: block;
+  margin-block-start: 2px;
+  text-transform: none;
+}
+
+/* The fader keeps the well's left, as narrow as the strip makes it; a line across its slot is 0 dB. */
+.al-strip__body .al-strip__fader {
+  flex: 0 1 20px;
+  min-inline-size: 14px;
+}
+
+.al-strip__fader .lm-fader--vertical {
+  inline-size: 100%;
+}
+
+.al-strip__fader .lm-fader--vertical .lm-fader__track {
+  inline-size: 100%;
+}
+
+.al-strip__unity {
+  position: absolute;
+  inset-inline: 1px;
+  block-size: 1px;
+  background: var(--lm-muted);
+  transform: translateY(50%);
+  pointer-events: none;
+}
+
+.al-strip__body .al-strip__stop {
+  inset-inline: calc(50% - 3px);
+}
+
+/* The meter: two bars, the peak's the wider, as wide together as the well leaves them. */
+.al-strip__meter {
+  display: flex;
+  flex: 1 1 11px;
+  min-inline-size: 11px;
+  max-inline-size: 17px;
+  cursor: pointer;
+}
+
+.al-strip--wide .al-strip__meter {
+  max-inline-size: 25px;
+}
+
+.al-strip__meter > .lm-meter--vertical {
+  flex: 1 1 0;
+  align-items: stretch;
+}
+
+.al-strip__meter .lm-meter__bar {
+  flex: 2 1 0;
+  inline-size: auto;
+  min-inline-size: 0;
+}
+
+.al-strip__meter .lm-meter__bar--peak {
+  flex-grow: 3;
+}
+
+.al-strip--wide .al-strip__meter .lm-meter__bar {
+  flex-grow: 1;
+}
+
+.al-strip__level > .al-strip__gr {
+  margin-inline-start: 0;
+}
+
+.al-strip__marks {
+  color: var(--al-ink-quiet);
+}
+
+/* The Peak row of the Master on its side: the number is the button, as in the Mix. */
+.al-strip__readout > .lm-peak-readout {
+  block-size: 16px;
+  inline-size: 40px;
+}
+
+/* A strip on its side keeps its two switches as the cells of a row. */
+.al-strip__cells > .lm-channel-switch {
+  flex: 1 1 0;
+  block-size: 100%;
+  border: 0;
+  border-radius: 0;
+  font-size: inherit;
+}
+
+.al-strip__cells > .lm-channel-switch + .lm-channel-switch {
+  border-inline-start: 1px solid var(--al-line-quiet);
+}
+
+/* Low: the knob is drawn smaller, and the words under the figures go. */
+@container strip-body (max-height: 147px) {
+  .al-strip__ctl {
+    gap: 3px;
+  }
+
+  .al-strip__knob .lm-knob__value,
+  .al-strip__db > small {
+    display: none;
+  }
+
+  .al-strip__knob .lm-knob__control {
+    inline-size: 26px !important;
+    block-size: 26px !important;
+  }
+
+  .al-strip__knob .lm-knob__control > svg {
+    inline-size: 100%;
+    block-size: 100%;
+  }
+
+  .al-strip__switches {
+    gap: 3px;
+  }
+
+  .al-strip__number {
+    block-size: 20px;
+    font-size: 12px;
+  }
+
+  .al-strip__solo {
+    block-size: 18px;
+  }
+}
+
+/* Lower: the two switches share a row, and the fader's number goes: the fader itself says where it stands. */
+@container strip-body (max-height: 106px) {
+  .al-strip__ctl {
+    gap: 3px;
+  }
+
+  .al-strip__knob .lm-knob__control {
+    inline-size: 24px !important;
+    block-size: 24px !important;
+  }
+
+  .al-strip__switches {
+    flex-direction: row;
+    gap: 2px;
+  }
+
+  .al-strip__number,
+  .al-strip__solo {
+    flex: 1 1 0;
+    block-size: 18px;
+    font-size: 10px;
+  }
+
+  .al-strip__stands > .al-strip__db,
+  .al-strip__reading > span {
+    display: none;
+  }
+
+  /* The Master has no knob and no switches: it keeps its figures and gives up the average level. */
+  .al-strip__ctl > .al-strip__reading {
+    display: none;
+  }
+
+  .al-strip__ctl:not(:has(.al-strip__switches)) > .al-strip__stands > .al-strip__db {
+    display: block;
+  }
+
+  .al-strip__stands {
+    gap: 2px;
+  }
+
+  .al-strip__body .al-strip__level {
+    padding-block: 8px 4px;
+  }
+}
+
+/* Lowest: the bar at its seven rows. The peak goes too; the meter's lamp still says a clip. */
+@container strip-body (max-height: 65px) {
+  .al-strip__ctl > .lm-peak-readout {
+    display: none;
+  }
+
+  .al-strip__ctl:not(:has(.al-strip__switches)) > .lm-peak-readout {
+    display: block;
+  }
+}
+
+/*
+  The bars stand on the well's own ground, their unlit segments a breath of
+  the strip's colour: on the slot's grey the pale colours of a light theme lit
+  up to almost what they were unlit.
+*/
+.al-strip__meter .lm-meter--segments.lm-meter--vertical .lm-meter__bar {
+  background-color: transparent;
+  background-image: repeating-linear-gradient(
+    to top,
+    color-mix(in srgb, var(--al-strip-hue, var(--lm-meter)) 22%, transparent) 0 2px,
+    transparent 2px 3px
+  );
+}
+
+.al-strip__meter .lm-meter--segments.lm-meter--vertical .lm-meter__fill:not(.lm-meter__fill--lufs) {
+  --al-meter-ink: color-mix(in srgb, var(--al-strip-hue, var(--lm-meter)) 78%, var(--lm-text));
+
+  background: linear-gradient(
+    to top,
+    var(--al-meter-ink) 0 var(--lm-meter-warm-at, 100%),
+    var(--lm-meter-warm) var(--lm-meter-warm-at, 100%) var(--lm-meter-hot-at, 100%),
+    var(--lm-meter-hot) var(--lm-meter-hot-at, 100%)
+  );
 }

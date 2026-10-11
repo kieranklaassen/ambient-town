@@ -169,6 +169,7 @@ describe('the routes of a station in control mode', () => {
       ['set_live_input', 'live-input'],
       ['set_sound_mix', 'mixer'],
       ['set_channel_mix', 'mixer'],
+      ['reset_peaks', 'mixer'],
       ['set_instrument', 'chain'],
       ['add_effect', 'chain'],
       ['load_preset', 'chain'],

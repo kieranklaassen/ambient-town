@@ -213,6 +213,8 @@ const MIX = {
   get_mix: MAIN,
   set_sound_mix: refuse('mixer'),
   set_channel_mix: refuse('mixer'),
+  // The peaks a strip holds are read where the sound is: a remote's strips hold none.
+  reset_peaks: refuse('mixer'),
   // Which sounds share a strip is the mix as much as a strip's level is.
   merge_channels: refuse('mixer'),
   split_channel: refuse('mixer'),

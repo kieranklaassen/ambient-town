@@ -19,6 +19,7 @@ import { FACTORY_SAMPLES, isBassSound } from '@/audio/factory-sounds'
 import { LIVE_CONTROLS, liveControlsOf } from '@/audio/live-controls'
 import { HELD_NOTICE, type LiveEngine } from '@/audio/live-engine'
 import { STRIP_TOOLS } from '@/audio/strip-tools'
+import { heldPeakDb, notePeak, resetPeaks, soundPeakKey } from '@/pages/live/peak-holds'
 
 import type { AgentHost } from '../host'
 import { runTool } from '../run'
@@ -72,6 +73,8 @@ const NO_MASTER_TOOLS = { tools: { ...NO_TOOLS, limit: 'none' } }
 
 afterEach(async () => {
   for (const engine of engines.splice(0)) await engine.close()
+  // The held peaks are the page's own, not an engine's.
+  resetPeaks()
 })
 
 /** A mixer row as a sound has it before anyone touches it. */
@@ -804,6 +807,144 @@ describe('set_channel_mix', () => {
       'Those arguments do not fit set_channel_mix: channel expected one of "instrument", "input", got "master".',
     )
     expect(engine.synth.strip.mute).toBe(false)
+  })
+})
+
+describe('reset_peaks and the peak a strip holds', () => {
+  /** The rain and the sea painted, and a peak held on every strip, as the page's watch would have read them. */
+  async function peaked() {
+    const made = await audioHost()
+    await ok(made.host, 'add_strokes', {
+      strokes: [
+        { soundId: RAIN.id, startSec: 0 },
+        { soundId: SEA.id, startSec: 2 },
+      ],
+    })
+    notePeak(soundPeakKey(RAIN.id), -12.34)
+    notePeak(soundPeakKey(SEA.id), -3.06)
+    notePeak('instrument', -20)
+    notePeak('input', -6.449)
+    notePeak('master', 0)
+    return made
+  }
+
+  /** What get_mix says each strip holds: sounds by id, then the keys, the mic and the master. */
+  async function peaks(host: AgentHost) {
+    const mix = await ok(host, 'get_mix')
+    return [
+      ...mix.sounds.map((row: Result) => [row.soundId, row.peakDb]),
+      ...mix.channels.map((row: Result) => [row.channel, row.peakDb]),
+      ['master', mix.master.peakDb],
+    ]
+  }
+
+  it('needs the audio engine', async () => {
+    expect(await refused(createTestHost(), 'reset_peaks')).toBe(AUDIO_OFF)
+  })
+
+  it('get_mix reads the peak each strip holds to one place, and leaves it out of a strip that holds none', async () => {
+    const { host } = await audioHost()
+    await ok(host, 'add_strokes', { strokes: [{ soundId: RAIN.id, startSec: 0 }] })
+    const before = await ok(host, 'get_mix')
+    expect(before.sounds).toEqual([untouched(RAIN, 1)])
+    expect('peakDb' in before.master).toBe(false)
+    expect(before.channels.some((row: Result) => 'peakDb' in row)).toBe(false)
+
+    notePeak(soundPeakKey(RAIN.id), -12.34)
+    notePeak('input', -6.449)
+    notePeak('master', 0)
+    expect(await peaks(host)).toEqual([
+      [RAIN.id, -12.3],
+      ['instrument', undefined],
+      ['input', -6.4],
+      ['master', 0],
+    ])
+  })
+
+  it('resets every strip with no argument', async () => {
+    const { host } = await peaked()
+    expect(await ok(host, 'reset_peaks')).toEqual({ reset: 'all' })
+    expect(await peaks(host)).toEqual([
+      [RAIN.id, undefined],
+      [SEA.id, undefined],
+      ['instrument', undefined],
+      ['input', undefined],
+      ['master', undefined],
+    ])
+  })
+
+  it('resets the one strip it is told, and leaves the others what they hold', async () => {
+    const { host } = await peaked()
+    expect(await ok(host, 'reset_peaks', { channel: 'sound', soundId: SEA.id })).toEqual({ reset: 'sound', soundId: SEA.id })
+    expect(await ok(host, 'reset_peaks', { channel: 'input' })).toEqual({ reset: 'input' })
+    expect(await peaks(host)).toEqual([
+      [RAIN.id, -12.3],
+      [SEA.id, undefined],
+      ['instrument', -20],
+      ['input', undefined],
+      ['master', 0],
+    ])
+    expect(await ok(host, 'reset_peaks', { channel: 'master' })).toEqual({ reset: 'master' })
+    expect(await ok(host, 'reset_peaks', { channel: 'instrument' })).toEqual({ reset: 'instrument' })
+    expect(await peaks(host)).toEqual([
+      [RAIN.id, -12.3],
+      [SEA.id, undefined],
+      ['instrument', undefined],
+      ['input', undefined],
+      ['master', undefined],
+    ])
+  })
+
+  it('is no edit of the piece: nothing to undo, nothing to save', async () => {
+    const { host, engine } = await audioHost()
+    notePeak('master', -3)
+    notePeak('instrument', -9)
+    const score = JSON.stringify(engine.document.score)
+    await ok(host, 'reset_peaks', { channel: 'master' })
+    await ok(host, 'reset_peaks')
+    expect(host.arrangement.snapshot.canUndo).toBe(false)
+    expect(JSON.stringify(engine.document.score)).toBe(score)
+  })
+
+  it('reads and resets the channel a merged sound plays through', async () => {
+    const { host } = await peaked()
+    await ok(host, 'merge_channels', { soundId: RAIN.id, intoSoundId: SEA.id })
+    // Both rows read the one strip there is: the sea's.
+    expect((await peaks(host)).slice(0, 2)).toEqual([
+      [RAIN.id, -3.1],
+      [SEA.id, -3.1],
+    ])
+    expect(await ok(host, 'reset_peaks', { channel: 'sound', soundId: RAIN.id })).toEqual({ reset: 'sound', soundId: SEA.id })
+    expect(heldPeakDb(soundPeakKey(SEA.id))).toBe(-Infinity)
+    // What the rain's own channel held before the merge is not the strip's to let go.
+    expect(heldPeakDb(soundPeakKey(RAIN.id))).toBe(-12.34)
+  })
+
+  it('refuses a sound it is not told, a soundId where none goes, a sound with no strip and a strip there is not', async () => {
+    const { host } = await peaked()
+    expect(await refused(host, 'reset_peaks', { channel: 'sound' })).toBe(
+      'Give the soundId of the painted sound whose strip to reset.',
+    )
+    expect(await refused(host, 'reset_peaks', { soundId: RAIN.id })).toBe(
+      'Give channel "sound" with a soundId, or leave both out to reset every strip.',
+    )
+    expect(await refused(host, 'reset_peaks', { channel: 'master', soundId: RAIN.id })).toBe(
+      'soundId goes with channel "sound".',
+    )
+    expect(await refused(host, 'reset_peaks', { channel: 'sound', soundId: 999 })).toMatch(/999/)
+    expect(await refused(host, 'reset_peaks', { channel: 'keys' })).toBe(
+      'Those arguments do not fit reset_peaks: channel expected one of "sound", "instrument", "input", "master", got "keys".',
+    )
+    // Refused, nothing was let go.
+    expect(heldPeakDb('master')).toBe(0)
+    expect(heldPeakDb(soundPeakKey(RAIN.id))).toBe(-12.34)
+  })
+
+  it('refuses a sound nothing is painted with', async () => {
+    const { host } = await audioHost()
+    expect(await refused(host, 'reset_peaks', { channel: 'sound', soundId: RAIN.id })).toBe(
+      'Rain has no strip in the mix: nothing is painted with it.',
+    )
   })
 })
 

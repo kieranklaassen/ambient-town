@@ -224,6 +224,7 @@ import { afterPluginState, channelChoice, type KeptChain } from './channel-merge
 import { readStoredComputerKeys, storeComputerKeys } from './computer-keys'
 import { readStoredPencil, storePencil, usePenSeen } from './pen-input'
 import { toggleStrip } from './mix-keys'
+import { usePeaksOfPiece } from './peak-holds'
 import { readStoredPreviewMode, storePreviewMode } from './preview-mode'
 import { clampPreviewVolume, previewVolumeGain, readStoredPreviewVolume, storePreviewVolume } from './preview-volume'
 import { useDisplaySize } from './display-size'
@@ -1817,6 +1818,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     takeAudio: takes.audio,
   })
 
+  // The highest peak each channel has reached is this piece's: another piece on the field starts from nothing.
+  usePeaksOfPiece(arrangement.piece)
   // The mix has a strip for each sound with strokes on the field. Their tracks
   // are made from the document, so a strip shows once the engine has caught up.
   // A sound merged into another's channel has no strip: it is listed on that one's.
