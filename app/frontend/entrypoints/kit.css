@@ -1,0 +1,725 @@
+/*
+  Styles of the parts in `app/frontend/kit`: pieces of the live-mix kit that
+  are not in it yet. Classes are the kit's (`lm-*`) and colours its tokens, so
+  the file moves into the kit's stylesheet as it is. Sizes follow the kit's
+  module: rows of 20 px, text at `--lm-font-size`, small capitals at 10 px.
+*/
+
+.lm-chevron,
+.lm-star {
+  flex: none;
+}
+
+/* --- Places ---------------------------------------------------------------- */
+
+.lm-places {
+  display: flex;
+  flex: 0 0 112px;
+  flex-direction: column;
+  gap: 4px;
+  box-sizing: border-box;
+  min-block-size: 0;
+  padding: 4px;
+  container: lm-places / size;
+}
+
+.lm-place {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  min-block-size: 0;
+  margin: 0;
+  padding: 0 10px 0 6px;
+  overflow: hidden;
+  border: 1px solid var(--lm-edge);
+  border-radius: var(--lm-radius);
+  background: var(--lm-raised);
+  color: var(--lm-text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  user-select: none;
+}
+
+.lm-place:hover {
+  background: var(--lm-sunken);
+}
+
+.lm-place[aria-pressed='true'] {
+  border-color: var(--lm-accent);
+  background: var(--lm-accent);
+  color: var(--lm-bg);
+}
+
+.lm-place:focus-visible {
+  outline: 1px solid var(--lm-text);
+  outline-offset: -3px;
+}
+
+.lm-place > svg {
+  flex: none;
+}
+
+.lm-place__words {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+
+.lm-place__name {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 14px;
+}
+
+.lm-place__note {
+  overflow: hidden;
+  color: var(--lm-muted);
+  font-size: 10px;
+  line-height: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lm-place[aria-pressed='true'] .lm-place__note {
+  color: inherit;
+  opacity: 0.8;
+}
+
+.lm-place__level {
+  position: absolute;
+  inset-block: 3px;
+  inset-inline-end: 3px;
+  display: flex;
+  inline-size: 3px;
+}
+
+.lm-place__level .lm-meter--vertical {
+  flex: 1 1 0;
+  block-size: 100%;
+  min-block-size: 0;
+}
+
+.lm-place__level .lm-meter--vertical .lm-meter__bar {
+  inline-size: 3px;
+}
+
+/* A low column: the word alone, on one line. */
+@container lm-places (max-height: 150px) {
+  .lm-place__note {
+    display: none;
+  }
+}
+
+/* Across one row: words only, cell beside cell. */
+.lm-places[data-across] {
+  flex: 0 0 auto;
+  flex-direction: row;
+  gap: 0;
+  padding: 0;
+  container-type: normal;
+}
+
+.lm-places[data-across] > .lm-place {
+  flex: 0 0 auto;
+  gap: 4px;
+  block-size: 20px;
+  padding: 0 6px;
+  border: 0;
+  border-block-end: 1px solid var(--lm-border);
+  border-inline-end: 1px solid var(--lm-border);
+  border-radius: 0;
+  background: transparent;
+}
+
+.lm-places[data-across] > .lm-place[aria-pressed='true'] {
+  background: var(--lm-accent);
+}
+
+.lm-places[data-across] .lm-place__note,
+.lm-places[data-across] .lm-place__level {
+  display: none;
+}
+
+.lm-places[data-across] .lm-place__name {
+  font-size: var(--lm-font-size);
+  font-weight: inherit;
+}
+
+/* --- A block's head -------------------------------------------------------- */
+
+.lm-block-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  block-size: 20px;
+  padding: 0 6px 0 2px;
+  border-block-end: 1px solid var(--lm-border);
+  color: var(--lm-text);
+}
+
+.lm-block-head__back {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 1px;
+  box-sizing: border-box;
+  block-size: 16px;
+  margin: 0;
+  padding: 0 6px 0 2px;
+  border: 1px solid var(--lm-border);
+  border-radius: var(--lm-radius);
+  background: var(--lm-raised);
+  color: var(--lm-muted);
+  font: inherit;
+  font-size: 10px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.lm-block-head__back:hover {
+  color: var(--lm-text);
+}
+
+.lm-block-head__title {
+  flex: none;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.lm-block-head__rest {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  min-inline-size: 0;
+}
+
+.lm-block-head__state {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 4px;
+  min-inline-size: 0;
+  overflow: hidden;
+  color: var(--lm-dim);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lm-block-head__state > i {
+  flex: none;
+  box-sizing: border-box;
+  inline-size: 6px;
+  block-size: 6px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+}
+
+.lm-block-head__state[data-on] {
+  color: var(--lm-accent);
+}
+
+.lm-block-head__state[data-on] > i {
+  background: currentColor;
+}
+
+/* --- A list that goes in --------------------------------------------------- */
+
+.lm-list-row {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-block-size: 20px;
+  margin: 0;
+  padding: 0 6px 0 8px;
+  border: 0;
+  border-block-end: 1px solid var(--lm-border);
+  background: transparent;
+  color: var(--lm-text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.lm-list-row:last-child {
+  border-block-end: 0;
+}
+
+.lm-list-row:hover,
+.lm-list-row[data-marked] {
+  background: var(--lm-raised);
+}
+
+.lm-list-row:focus-visible {
+  outline: 1px solid var(--lm-focus);
+  outline-offset: -2px;
+}
+
+.lm-list-row:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.lm-list-row__icon {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  inline-size: 24px;
+  block-size: 24px;
+  border: 1px solid var(--lm-border);
+  border-radius: var(--lm-radius);
+  background: var(--lm-raised);
+  color: var(--lm-muted);
+}
+
+.lm-list-row[data-marked] .lm-list-row__icon {
+  border-color: var(--lm-accent);
+  color: var(--lm-accent);
+}
+
+.lm-list-row__words {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+
+.lm-list-row__name {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 15px;
+}
+
+.lm-list-row__line {
+  overflow: hidden;
+  color: var(--lm-muted);
+  font-size: 10.5px;
+  line-height: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lm-list-row__mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  color: var(--lm-accent);
+  font-family: var(--lm-font-mono);
+  font-size: 9.5px;
+}
+
+.lm-list-row__mark > i {
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.lm-list-row__go {
+  color: var(--lm-dim);
+}
+
+/* --- What a block says, its main action ------------------------------------ */
+
+.lm-says {
+  margin: 0;
+  color: var(--lm-muted);
+  font-size: 11.5px;
+  line-height: 15px;
+}
+
+.lm-main-action {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  box-sizing: border-box;
+  block-size: 30px;
+  margin: 0;
+  padding: 0 14px 0 10px;
+  border: 1px solid var(--lm-accent);
+  border-radius: var(--lm-radius);
+  background: var(--lm-accent);
+  color: var(--lm-bg);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+
+.lm-main-action[data-tone='line'] {
+  background: var(--lm-raised);
+  color: var(--lm-accent);
+}
+
+.lm-main-action > svg {
+  flex: none;
+}
+
+.lm-main-action:focus-visible {
+  outline: 1px solid var(--lm-focus);
+  outline-offset: 1px;
+}
+
+.lm-main-action:disabled {
+  border-color: var(--lm-border);
+  background: transparent;
+  color: var(--lm-dim);
+  cursor: default;
+}
+
+/* --- Choices --------------------------------------------------------------- */
+
+.lm-choice {
+  display: inline-flex;
+  flex: none;
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 1px solid var(--lm-edge);
+  border-radius: var(--lm-radius);
+}
+
+.lm-choice__option {
+  box-sizing: border-box;
+  block-size: 18px;
+  margin: 0;
+  padding: 0 8px;
+  border: 0;
+  border-inline-start: 1px solid var(--lm-edge);
+  border-radius: 0;
+  background: var(--lm-raised);
+  color: var(--lm-text);
+  font: inherit;
+  font-size: 10.5px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.lm-choice__option:first-child {
+  border-inline-start: 0;
+}
+
+.lm-choice__option[aria-pressed='true'] {
+  background: var(--lm-accent);
+  color: var(--lm-bg);
+}
+
+.lm-choice__option:focus-visible {
+  outline: 1px solid var(--lm-focus);
+  outline-offset: -2px;
+}
+
+.lm-choice__option:disabled {
+  color: var(--lm-dim);
+  cursor: default;
+}
+
+.lm-tick {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  box-sizing: border-box;
+  block-size: 18px;
+  margin: 0;
+  padding: 0 7px 0 4px;
+  border: 1px solid var(--lm-edge);
+  border-radius: var(--lm-radius);
+  background: var(--lm-raised);
+  color: var(--lm-text);
+  font: inherit;
+  font-size: 10.5px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.lm-tick > i {
+  flex: none;
+  box-sizing: border-box;
+  inline-size: 8px;
+  block-size: 8px;
+  border: 1px solid var(--lm-edge);
+  border-radius: 1px;
+}
+
+.lm-tick[aria-pressed='true'] {
+  border-color: var(--lm-accent);
+}
+
+.lm-tick[aria-pressed='true'] > i {
+  border-color: var(--lm-accent);
+  background: var(--lm-accent);
+}
+
+.lm-tick:focus-visible {
+  outline: 1px solid var(--lm-focus);
+  outline-offset: 1px;
+}
+
+.lm-tick:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* --- Layout of a block's body ---------------------------------------------- */
+
+.lm-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-inline-size: 0;
+}
+
+.lm-group__name,
+.lm-row__name {
+  color: var(--lm-dim);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  line-height: 12px;
+  text-transform: uppercase;
+}
+
+.lm-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  min-block-size: 22px;
+  min-inline-size: 0;
+}
+
+.lm-row__name {
+  flex: 0 0 54px;
+}
+
+.lm-row__hint,
+.lm-hint {
+  min-inline-size: 0;
+  color: var(--lm-dim);
+  font-size: 10.5px;
+  line-height: 13px;
+}
+
+.lm-row__hint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lm-block-well {
+  position: relative;
+  box-sizing: border-box;
+  min-block-size: 0;
+  overflow: hidden;
+}
+
+.lm-block-well__caption {
+  position: absolute;
+  inset-inline: 8px;
+  inset-block-end: 5px;
+  color: var(--lm-dim);
+  font-size: 10.5px;
+  line-height: 13px;
+  pointer-events: none;
+}
+
+/* --- Cards and chips ------------------------------------------------------- */
+
+.lm-card {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  justify-content: space-between;
+  box-sizing: border-box;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 8px 10px 10px;
+  overflow: hidden;
+  border: 1px solid var(--lm-edge);
+  border-radius: var(--lm-radius);
+  background: var(--lm-raised);
+  color: var(--lm-text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.lm-card[aria-pressed='true'] {
+  border-color: var(--lm-accent);
+  box-shadow: inset 0 0 0 1px var(--lm-accent);
+}
+
+.lm-card:focus-visible {
+  outline: 1px solid var(--lm-focus);
+  outline-offset: 1px;
+}
+
+.lm-card__progress {
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline-start: 0;
+  inline-size: 100%;
+  block-size: 3px;
+  background: var(--lm-accent);
+  transform: scaleX(var(--lm-card-progress, 0));
+  transform-origin: 0 50%;
+}
+
+.lm-chip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  block-size: 22px;
+  max-inline-size: 100%;
+  margin: 0;
+  padding: 0 8px 0 6px;
+  border: 1px solid var(--lm-edge);
+  border-radius: var(--lm-radius);
+  background: var(--lm-raised);
+  color: var(--lm-text);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.lm-chip:hover {
+  border-color: var(--lm-accent);
+}
+
+.lm-chip:focus-visible {
+  outline: 1px solid var(--lm-focus);
+  outline-offset: 1px;
+}
+
+.lm-chip:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.lm-chip__swatch {
+  flex: none;
+  inline-size: 4px;
+  block-size: 12px;
+}
+
+.lm-chip__name {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lm-chip__star,
+.lm-star[data-on] {
+  color: var(--lm-accent);
+}
+
+/* --- Sheet ----------------------------------------------------------------- */
+
+.lm-sheet-ground {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  padding: 16px;
+  background: color-mix(in srgb, var(--lm-bg) 70%, transparent);
+}
+
+.lm-sheet-ground[hidden] {
+  display: none;
+}
+
+.lm-sheet {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  inline-size: 100%;
+  max-inline-size: 640px;
+  max-block-size: 100%;
+  overflow: hidden;
+  border: 1px solid var(--lm-edge);
+  border-radius: calc(var(--lm-radius) + 2px);
+  background: var(--lm-panel);
+  color: var(--lm-text);
+  box-shadow: 0 6px 20px color-mix(in srgb, var(--lm-text) 22%, transparent);
+  font-size: var(--lm-font-size);
+}
+
+.lm-sheet__head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px 8px 14px;
+  border-block-end: 1px solid var(--lm-border);
+}
+
+.lm-sheet__title {
+  flex: 1 1 0;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+}
+
+.lm-sheet__close {
+  box-sizing: border-box;
+  block-size: 22px;
+  margin: 0;
+  padding: 0 10px;
+  border: 1px solid var(--lm-border);
+  border-radius: var(--lm-radius);
+  background: var(--lm-raised);
+  color: var(--lm-text);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.lm-sheet__close:focus-visible {
+  outline: 1px solid var(--lm-focus);
+  outline-offset: 1px;
+}
+
+.lm-sheet__body {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  overflow-y: auto;
+}
+
+.lm-sheet__foot {
+  flex: none;
+  padding: 6px 14px;
+  border-block-start: 1px solid var(--lm-border);
+  color: var(--lm-dim);
+  font-size: 10.5px;
+  line-height: 14px;
+}
