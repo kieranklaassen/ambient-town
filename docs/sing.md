@@ -84,8 +84,10 @@ What is different under a finger (`(pointer: coarse)`):
 - Nothing of Sing that is pressed is narrower than 40 px in the narrow
   panel: the choices' cells, the lists, Pick a knob, Learn. Time's four
   steps do not fit as cells that wide, so there a list picks the step.
-  **Sing** and **Keep** in a row 40 px tall is the kit's finger size
-  (`lm-finger`), which comes with the bar's own redraw.
+  **Sing** and **Keep** stand in a row 40 px tall, the kit's finger size
+  (`lm-finger`). With a phone on its side the panel is six rows low: Sing
+  closes up by a few pixels there, so that the drawing of what is heard is
+  whole above the foot of the panel.
 - The microphone is asked for with **echo cancelling**, and with the rest of
   the browser's voice processing off. A phone's speaker stands beside its
   microphone: without it the instrument that a sung note plays is heard by

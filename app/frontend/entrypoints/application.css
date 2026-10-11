@@ -9154,6 +9154,18 @@ html.al-number-dragging * {
   .al-way__now {
     display: none;
   }
+
+  /*
+    Sing has a row more than the other ways (what a note is pulled to), under an action a finger tall: it
+    closes up there by as much as its drawing would otherwise lie under the foot of the panel.
+  */
+  .al-sing {
+    padding-block-start: 2px;
+  }
+
+  .al-sing .al-way__acts {
+    margin-block-end: 2px;
+  }
 }
 
 /* Narrow and tall enough for the lines of the list: each is a box that can be cut at its second row. */
