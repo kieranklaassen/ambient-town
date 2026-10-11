@@ -397,7 +397,7 @@ export function kindInfo(name: string, on: boolean, count: number): string {
       : `Narrows the list to ${name} alone; another press shows every kind again. The number is how many rows of this kind the search and the chips leave.`
 }
 
-/** The room at the end of the line of kinds where its last chips fade out under the picker: a chip brought into sight stops short of it. */
+/** The room at each end of the line of kinds where the chips fade out, at its end under the picker and at its start once it is scrolled on: a chip brought into sight stops short of it. */
 const KIND_LINE_END = 14
 
 /**
@@ -429,7 +429,7 @@ export function KindChips({ kinds, value, onChange, label, testId, chipTestId, s
     const lit = value === null ? null : row?.querySelector<HTMLElement>('[aria-pressed="true"]')
     if (!row || !lit) return
     const start = lit.offsetLeft - row.offsetLeft
-    if (start < row.scrollLeft) row.scrollLeft = start
+    if (start < row.scrollLeft + KIND_LINE_END) row.scrollLeft = Math.max(0, start - KIND_LINE_END)
     else if (start + lit.offsetWidth > row.scrollLeft + row.clientWidth - KIND_LINE_END) row.scrollLeft = start + lit.offsetWidth - row.clientWidth + KIND_LINE_END
   }, [value])
   return (

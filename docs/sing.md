@@ -97,7 +97,11 @@ What is different under a finger (`(pointer: coarse)`):
   steps do not fit as cells that wide, so there a list picks the step.
   **Sing** and **Keep** stand in a row 40 px tall, the kit's finger size
   (`lm-finger`), and so does a row with a fader (Pull, Tight, Loud), whose
-  track takes a press anywhere in that height. With a phone on its side
+  track takes a press anywhere in that height. While Sing listens, what it
+  listens for (Hum, sing or whistle) is said between **Stop** and **Keep**
+  in that row, on two or three short lines, and not on a line of its own
+  under them: switching Sing on moves nothing below, and **Keep my voice
+  too** stays whole over the panel's foot. With a phone on its side
   the panel is six rows low: Sing closes up by a few pixels there, so that
   the drawing of what is heard is whole above the foot of the panel. In a
   bar as low as that the rows run on in one line without their names, but
