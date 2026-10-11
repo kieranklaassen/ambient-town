@@ -18,6 +18,7 @@
 // shows what the screen shows whoever made the change.
 
 import {
+  absoluteEvent,
   PUSH_LOWER_BUTTONS,
   PUSH_SCENE_BUTTONS,
   PUSH_TRACK_ENCODERS,
@@ -115,6 +116,8 @@ export interface PushScriptOptions {
 
 /** The name the pads' notes are held under in the note router, beside `keys` and `midi`. */
 export const PUSH_NOTE_SOURCE = 'push'
+/** The controller a pedal at each of the two jacks sends: what MIDI Map knows the pedal by. */
+export const PUSH_PEDAL_CONTROLLERS = { 1: 64, 2: 69 } as const
 
 /** Encoder steps from one end of a parameter to the other: a turn and a third. */
 export const PUSH_STEPS_PER_RANGE = 280
@@ -426,7 +429,18 @@ export class PushScript {
         this.say(() => `Reverb ${controlParam(page, 'reverb.mix').text()}`)
         return
       }
-      case 'pedal':
+      case 'pedal': {
+        // A pedal given to a control in MIDI Map, or about to be, is that control and not its job here, as
+        // a keyboard's pedal is: Freeze under a foot. The map hears it as the controller its jack sends.
+        const source = { kind: 'cc', channel: 1, controller: PUSH_PEDAL_CONTROLLERS[event.pedal] } as const
+        if (page.surface.handle(absoluteEvent(source, event.value)).consumed) {
+          // A sustain that was down when it became a control's no longer says when it comes up: it lets go now.
+          if (event.pedal === 1 && this.pedalDown) {
+            this.pedalDown = false
+            page.noteRouter.pedal(PUSH_NOTE_SOURCE, false)
+          }
+          return
+        }
         if (event.pedal === 1) {
           // A sustain pedal holds what is played while it is down.
           this.pedalDown = event.value >= 0.5
@@ -436,6 +450,7 @@ export class PushScript {
         // The second pedal is Record under a foot, for hands that are on an instrument.
         if (event.value >= 0.5) this.record(page)
         return
+      }
       default:
         return
     }
