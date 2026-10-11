@@ -224,6 +224,7 @@ function Strip({
   onViewChange,
   own = false,
   mix = {},
+  samples,
   input = liveInput,
   masterGain = DEFAULT_REVERB_SETTINGS.masterGain,
   onMasterGain = () => {},
@@ -232,10 +233,13 @@ function Strip({
   open,
   onOpenChange,
   narrow,
+  mixShown,
 }: {
   /** Whether the bar is open and what its fold cell calls, as the page hands them over; left out, a bar with no fold. */
   open?: boolean
   onOpenChange?: (open: boolean) => void
+  /** Whether the Mix is on screen, as the page knows it; left out, whenever the bar is open on it. */
+  mixShown?: boolean
   /** A narrow shell: the bar's side lies across its first row. */
   narrow?: boolean
   /** The way into MIDI Map mode, as the page hands it over. */
@@ -254,6 +258,8 @@ function Strip({
   onViewChange?: (view: StripView) => void
   /** What the page hands the Mix view; what is left out is an empty mix with the keys at unity. */
   mix?: Partial<MixProps>
+  /** The browser's Samples list, as the page hands it to the Sound place; left out, a page with no browser to show. */
+  samples?: { beside: boolean; onShow: () => void }
   /** The live input as the page has it. */
   input?: LiveInputPanelProps
   masterGain?: number
@@ -359,6 +365,7 @@ function Strip({
         rows={rows}
         open={open}
         onOpenChange={onOpenChange}
+        mixShown={mixShown}
         narrow={narrow}
         settings={{ ...DEFAULT_REVERB_SETTINGS, masterGain }}
         onChange={(field, value) => {
@@ -404,6 +411,7 @@ function Strip({
           maxLevel: STRIP_LEVEL_MAX,
           ...mix,
         }}
+        samples={samples}
       />
     </LiveMixProvider>
   )
@@ -1655,6 +1663,10 @@ describe('DeviceStrip with audio', () => {
     expect(screen.queryByTestId('device-sound')).toBeNull()
     // The picker over the strip still names it.
     expect(picker().selectedOptions[0].textContent).toBe('Rain on tin')
+    // A long name is cut by the cell and by the Sound place: both say it whole in their title, and the info view first.
+    expect(picker().closest('label')?.title).toBe('Rain on tin: the channel whose chain shows')
+    expect(screen.getByTestId('bar-place-sound').title).toBe('The chain of the sound in hand: Rain on tin')
+    expect(findInfo(picker(), document.body)?.entry.text.startsWith('Rain on tin. ')).toBe(true)
   })
 
   it('gives the active sound its own chain behind the stroke level trim', async () => {
@@ -1690,13 +1702,200 @@ describe('DeviceStrip with audio', () => {
     expect(track.strip.inserts.map((d) => d.id)).toEqual(['utility'])
   })
 
-  it('asks for a sound when none is active', async () => {
-    const { live } = await buildEngine()
-    render(<Strip live={live} />)
-    openChain('sound')
-    expect(screen.getByTestId('device-chain').textContent).toContain('Pick a sound in the browser')
-    expect(flows()).toEqual([])
-    expect(live.brushTracks()).toEqual([])
+  describe('the Sound place with no sound in hand', () => {
+    const SOUNDS = [
+      { sampleId: 7, name: 'Rain on tin' },
+      { sampleId: 9, name: 'Choir pad' },
+    ]
+
+    /** An engine with a track for each sound, and the channels the page would list for them. */
+    async function pieceOf(...sounds: { sampleId: number; name: string }[]) {
+      const { live, ctx } = await buildEngine()
+      for (const sound of sounds) {
+        live.document.apply({ type: 'batch', ops: soundOps(live.document.score, sound) }, { history: false })
+      }
+      await live.whenRendered()
+      const channels: MixChannel[] = sounds.map((sound, index) => ({
+        ...sound,
+        colour: index + 2,
+        kind: index === 0 ? 'texture' : null,
+        strokes: index === 0 ? 2 : 1,
+        strip: live.brushTrack(sound.sampleId)!.track.strip,
+        pinned: BRUSH_PINNED_INSERTS,
+      }))
+      return { live, ctx, channels }
+    }
+
+    const cards = () =>
+      [...screen.getByTestId('sound-cards').children].map((card) => card.getAttribute('data-testid'))
+    const cardText = (id: number, part: string) => screen.getByTestId(`sound-card-${id}-${part}`).textContent
+
+    it('says the three steps to a first sound in a piece with none, as words', async () => {
+      const { live } = await buildEngine()
+      const { container } = render(<Strip live={live} channel="sound" samples={{ beside: true, onShow: () => {} }} />)
+      expect(screen.getByTestId('sound-pick-state').textContent).toBe('No sounds in the piece yet')
+      const steps = screen.getByTestId('sound-steps')
+      expect([...steps.children].map((step) => step.querySelector('.lm-step__name')!.textContent)).toEqual([
+        'Pick a sound in the browser',
+        'Lay it on the field',
+        'Or record one',
+      ])
+      expect(screen.getByTestId('sound-step-1').textContent).toContain('The browser is the column at the left')
+      // The steps are read, not pressed, and there is no card to pick.
+      expect(within(steps).queryAllByRole('button')).toEqual([])
+      expect(screen.queryByTestId('sound-cards')).toBeNull()
+      expect(flows()).toEqual([])
+      expect(live.brushTracks()).toEqual([])
+      expect(screen.getByTestId('bar-place-sound-note').textContent).toBe('None yet')
+      expect(undescribedControls(container)).toEqual([])
+    })
+
+    it('says where the browser is by where it is: put away, it opens from the top bar', async () => {
+      const { live } = await buildEngine()
+      const { rerender } = render(<Strip live={live} channel="sound" samples={{ beside: false, onShow: () => {} }} />)
+      expect(screen.getByTestId('sound-step-1').textContent).toContain('The browser opens from the top bar')
+      // With no browser to show (focus mode) the step does not point to one.
+      rerender(<Strip live={live} channel="sound" />)
+      expect(screen.getByTestId('sound-step-1').querySelector('.lm-step__foot')).toBeNull()
+    })
+
+    it('comes up from a press on the Sound place with none in hand: no sound is picked for the person', async () => {
+      const { live, ctx, channels } = await pieceOf(...SOUNDS)
+      const onSelect = vi.fn()
+      render(<Strip live={live} mix={{ channels, onSelect }} samples={{ beside: true, onShow: () => {} }} />)
+      expect(screen.getByTestId('bar-place-sound-note').textContent).toBe('None picked')
+      fireEvent.click(screen.getByTestId('bar-place-sound'))
+      expect(onSelect).not.toHaveBeenCalled()
+      expect(cards()).toEqual(['sound-card-7', 'sound-card-9', 'sound-card-yet'])
+      await ctx.close()
+    })
+
+    it('shows a card for each sound of the piece in the order of the Mix, and a last one for a sound not in it', async () => {
+      const { live, ctx, channels } = await pieceOf(...SOUNDS)
+      const { container } = render(
+        <Strip live={live} channel="sound" mix={{ channels }} samples={{ beside: true, onShow: () => {} }} />,
+      )
+      expect(screen.getByTestId('sound-pick-state').textContent).toBe('2 sounds in the piece, none in hand')
+      expect(cards()).toEqual(['sound-card-7', 'sound-card-9', 'sound-card-yet'])
+      // Its name, the kind of sound it is where that is known, its strokes and its effects.
+      expect(cardText(7, 'name')).toBe('Rain on tin')
+      expect(cardText(7, 'kind')).toBe('Texture')
+      expect(cardText(7, 'strokes')).toBe('2 strokes')
+      expect(cardText(7, 'effects')).toBe('No effects')
+      expect(cardText(9, 'kind')).toBe('Sound')
+      expect(cardText(9, 'strokes')).toBe('1 stroke')
+      // Its level is a meter at the card's edge, as a strip's is in the Mix.
+      expect(screen.getByTestId('sound-card-7').querySelector('.lm-card__level .lm-meter')).toBeTruthy()
+      // A card goes into a chain: it is not one of a few that is picked.
+      expect(screen.getByTestId('sound-card-7').hasAttribute('aria-pressed')).toBe(false)
+      expect(screen.queryByTestId('sound-steps')).toBeNull()
+      expect(screen.queryByTestId('sound-chain')).toBeNull()
+      expect(undescribedControls(container)).toEqual([])
+      await ctx.close()
+    })
+
+    it('counts the effects of a sound on its card, without the strokes’ level trim', async () => {
+      const { live, ctx, channels } = await pieceOf(...SOUNDS)
+      registerFake(live, ctx, 'repeat', 'Repeat', 'delay')
+      render(<Strip live={live} channel="sound" mix={{ channels }} />)
+      expect(cardText(9, 'effects')).toBe('No effects')
+      await act(async () => {
+        await live.addEffect('sound', { deviceId: 'repeat', params: {} }, 9)
+        await live.whenRendered()
+      })
+      await waitFor(() => expect(cardText(9, 'effects')).toBe('1 effect'))
+      expect(cardText(7, 'effects')).toBe('No effects')
+      await ctx.close()
+    })
+
+    it('opens the chain of the sound whose card is pressed, as Chain on its strip in the Mix does', async () => {
+      const { live, ctx, channels } = await pieceOf(...SOUNDS)
+      const picked: number[] = []
+      const seen: StripView[] = []
+      function Page() {
+        const [active, setActive] = useState<number | null>(null)
+        const sound = SOUNDS.find((entry) => entry.sampleId === active)
+        return (
+          <Strip
+            live={live}
+            channel="sound"
+            onViewChange={(next) => seen.push(next)}
+            sound={sound ? { ...sound, colour: 3 } : null}
+            mix={{
+              channels,
+              activeSampleId: active,
+              onSelect: (id) => {
+                picked.push(id)
+                setActive(id)
+              },
+            }}
+          />
+        )
+      }
+      render(<Page />)
+      expect(screen.getByTestId('bar-place-sound-note').textContent).toBe('None picked')
+      fireEvent.click(screen.getByTestId('sound-card-9'))
+      // The sound is selected and the bar is in its chain: the cards give way to it.
+      expect(picked).toEqual([9])
+      expect(seen).toEqual(['chain'])
+      expect(shownChain()).toBe('sound')
+      expect(picker().value).toBe('sound:9')
+      expect(screen.getByRole('region', { name: 'Choir pad chain' })).toBeTruthy()
+      expect(screen.getByTestId('bar-place-sound-note').textContent).toBe('Choir pad')
+      expect(screen.queryByTestId('sound-pick')).toBeNull()
+      await waitFor(() => expect(screen.getByTestId('sound-chain')).toBeTruthy())
+      await ctx.close()
+    })
+
+    it('shows a merged channel as one card that says how many sounds it carries', async () => {
+      const KEYS_PAD = { sampleId: 11, name: 'Felt keys' }
+      const { live, ctx, channels } = await pieceOf(...SOUNDS, KEYS_PAD)
+      // The choir and the felt keys were merged into the rain: one channel is left, and so one card.
+      const merged = [
+        { ...SOUNDS[1], colour: 3, strokes: 1 },
+        { ...KEYS_PAD, colour: 4, strokes: 3 },
+      ]
+      const picked: number[] = []
+      render(
+        <Strip
+          live={live}
+          channel="sound"
+          mix={{ channels: [{ ...channels[0], strokes: 6, merged }], onSelect: (id) => picked.push(id) }}
+        />,
+      )
+      expect(cards()).toEqual(['sound-card-7', 'sound-card-yet'])
+      expect(screen.getByTestId('sound-pick-state').textContent).toBe('3 sounds in the piece, none in hand')
+      expect(cardText(7, 'name')).toBe('Rain on tin')
+      expect(cardText(7, 'kind')).toBe('3 sounds on one channel')
+      // Every stroke that plays through the channel, those of the sounds merged into it too.
+      expect(cardText(7, 'strokes')).toBe('6 strokes')
+      expect(findInfo(screen.getByTestId('sound-card-7'), document.body)?.entry.text).toContain(
+        'Rain on tin, Choir pad and Felt keys',
+      )
+      // A press opens the channel by the sound it is named after.
+      fireEvent.click(screen.getByTestId('sound-card-7'))
+      expect(picked).toEqual([7])
+      await ctx.close()
+    })
+
+    it('brings the Samples list of the browser into view from the last card, which is words where there is no browser', async () => {
+      const { live, ctx, channels } = await pieceOf(SOUNDS[0])
+      const onShow = vi.fn()
+      const { rerender } = render(
+        <Strip live={live} channel="sound" mix={{ channels }} samples={{ beside: true, onShow }} />,
+      )
+      const yet = screen.getByTestId('sound-card-yet')
+      expect(yet.tagName).toBe('BUTTON')
+      expect(yet.textContent).toContain('A sound not in the piece yet')
+      expect(infoOf(yet)).toBe('A sound not in the piece yet')
+      fireEvent.click(yet)
+      expect(onShow).toHaveBeenCalledTimes(1)
+      rerender(<Strip live={live} channel="sound" mix={{ channels }} />)
+      expect(screen.getByTestId('sound-card-yet').tagName).toBe('DIV')
+      expect(screen.getByTestId('sound-card-yet').textContent).toContain('A sound not in the piece yet')
+      expect(infoOf(screen.getByTestId('sound-card-yet'))).toBe('A sound not in the piece yet')
+      await ctx.close()
+    })
   })
 
   it('adds effects to the live input and, after the plate, to the master', async () => {
@@ -1959,7 +2158,10 @@ describe('Chords in front of the instrument', () => {
     expect(labels()).toEqual(['C', 'Em', 'Am', 'F'])
     expect(screen.getByTestId('chords-key').textContent).toBe('A loop of four chords, in C major')
     expect((screen.getByTestId('chords-play') as HTMLButtonElement).disabled).toBe(true)
-    expect(options('chords-feel')).toEqual(['House', 'Open', 'Arvo Pärt'])
+    expect(options('chords-feel')).toEqual(['House', 'Open', 'Steps'])
+    // A name tells the card how long it is, and its degree, so the card can set it to fit.
+    const name = screen.getByTestId('chord-name-1')
+    expect(['--al-name-chars', '--al-name-part', '--al-numeral-chars'].map((key) => name.style.getPropertyValue(key))).toEqual(['2', '2', '3'])
     // In seconds, at the tempo as it is: a bar is two of them at 120.
     expect(options('chords-length')).toEqual(['2 s', '4 s', '8 s', '16 s'])
     expect(select('chords-length').value).toBe('2')
@@ -2384,7 +2586,7 @@ describe('Chords in front of the instrument', () => {
     expect(select('chords-rhythm').value).toBe('0')
     expect(options('chords-colour')).toEqual(['Spare', 'Full', 'Bells'])
     expect(select('chords-colour').value).toBe('2')
-    // The Pärt feel is named by its two notes: the moving one and the triad note under it.
+    // The Steps feel is named by its two notes: the moving one and the triad note under it.
     expect(labels()).toEqual(['C · G', 'E · C', 'A · G', 'F · E'])
     // Its swaps are the scale, a swap a note with the step it is.
     expect([0, 1, 2, 3, 4, 5, 6].map((degree) => head(degree)[0])).toEqual([
@@ -2417,7 +2619,7 @@ describe('Chords in front of the instrument', () => {
     fireEvent.click(screen.getByTestId('chords-hold'))
     fireEvent.click(screen.getByTestId('chords-drift'))
     expect(undescribedControls(container)).toEqual([])
-    // The Pärt feel has swaps of its own, without dots.
+    // The Steps feel has swaps of its own, without dots.
     fireEvent.change(select('chords-feel'), { target: { value: '2' } })
     expect(screen.queryByTestId('chords-legend')).toBeNull()
     expect(undescribedControls(container)).toEqual([])
@@ -2501,6 +2703,24 @@ describe('Mix first', () => {
     expect(lit()).toEqual([])
     fireEvent.click(screen.getByTestId('strip-view-mix'))
     expect(lit()).toEqual(['strip-view-mix'])
+  })
+
+  it('starts a chain from its left when another one shows, and leaves the one in view where it stands', () => {
+    render(<Strip own />)
+    fireEvent.click(screen.getByTestId('bar-place-instrument'))
+    const chain = screen.getByTestId('device-chain')
+    chain.scrollLeft = 300
+    // Another place: its chain opens at its start, not where the last one was left.
+    fireEvent.click(screen.getByTestId('bar-place-input'))
+    expect(chain.scrollLeft).toBe(0)
+    // The same chain keeps its place over a look at the Mix,
+    chain.scrollLeft = 120
+    fireEvent.click(screen.getByTestId('strip-view-mix'))
+    fireEvent.click(screen.getByTestId('bar-place-input'))
+    expect(chain.scrollLeft).toBe(120)
+    // and the picker over the strip starts a chain from its left as a place does.
+    openChain('master')
+    expect(chain.scrollLeft).toBe(0)
   })
 
   it('picks a sound in the chain by its name: the sound is selected and its chain shows', async () => {
@@ -2704,6 +2924,143 @@ describe('The mix', () => {
     )
     expect(text('mic', 'note')).toBe('On')
     expect(strip('mic').classList.contains('al-strip--off')).toBe(false)
+  })
+
+  it('switches the live input on and off from the Mic strip, as the power switch in its chain does', async () => {
+    const { live } = await buildEngine()
+    const asked: boolean[] = []
+    const withInput = (state: Partial<LiveInputPanelProps['input']>): LiveInputPanelProps => ({
+      ...liveInput,
+      input: { ...liveInput.input, ...state },
+      onInputEnabledChange: (on) => asked.push(on),
+    })
+    const power = () => part('mic', 'power') as HTMLButtonElement
+    const { rerender, container } = render(<Strip live={live} view="mix" input={withInput({})} />)
+    // Off: the line under the name is the switch, unlit, and a press asks for the input.
+    expect(part('mic', 'note').contains(power())).toBe(true)
+    expect(power().getAttribute('aria-label')).toBe('Mic input: Off')
+    expect(power().getAttribute('aria-pressed')).toBe('false')
+    expect(infoOf(power())).toBe('Input')
+    expect(findInfo(power(), document.body)?.entry.text).toContain('A press opens the input device')
+    fireEvent.click(power())
+    expect(asked).toEqual([true])
+
+    // While the browser is asked for the device there is nothing to press.
+    rerender(<Strip live={live} view="mix" input={withInput({ busy: true })} />)
+    expect(text('mic', 'note')).toBe('Opening')
+    expect(power().disabled).toBe(true)
+
+    // On: lit, and a press closes the input.
+    rerender(<Strip live={live} view="mix" input={withInput({ enabled: true })} />)
+    expect(text('mic', 'note')).toBe('On')
+    expect(power().getAttribute('aria-pressed')).toBe('true')
+    expect(power().disabled).toBe(false)
+    expect(findInfo(power(), document.body)?.entry.text).toContain('A press closes it')
+    fireEvent.click(power())
+    expect(asked).toEqual([true, false])
+
+    // A Link channel that is waited for is switched on, and a press lets go of it.
+    rerender(<Strip live={live} view="mix" input={withInput({ kind: 'link', waiting: true })} />)
+    expect(text('mic', 'note')).toBe('Waiting')
+    expect(power().getAttribute('aria-pressed')).toBe('true')
+    expect(strip('mic').classList.contains('al-strip--off')).toBe(true)
+    fireEvent.click(power())
+    expect(asked).toEqual([true, false, false])
+    // A Link channel that is being opened is waited for too: it can be let go of meanwhile.
+    rerender(<Strip live={live} view="mix" input={withInput({ kind: 'link', waiting: true, busy: true })} />)
+    expect(text('mic', 'note')).toBe('Opening')
+    expect(power().disabled).toBe(false)
+    // Set to a Link channel and off, the switch says no microphone is asked for.
+    rerender(<Strip live={live} view="mix" input={withInput({ kind: 'link' })} />)
+    expect(findInfo(power(), document.body)?.entry.text).toContain('no microphone is asked for')
+    expect(undescribedControls(container)).toEqual([])
+  })
+
+  it('has nothing to press on the Mic strip’s switch before audio starts', () => {
+    const asked: boolean[] = []
+    render(<Strip view="mix" input={{ ...liveInput, onInputEnabledChange: (on) => asked.push(on) }} />)
+    const power = part('mic', 'power') as HTMLButtonElement
+    expect(power.disabled).toBe(true)
+    expect(findInfo(power, document.body)?.entry.text).toContain('Works once audio has started.')
+    fireEvent.click(power)
+    expect(asked).toEqual([])
+  })
+
+  it('turns to the chain of the Mic when the input could not be opened from the mix', async () => {
+    const { live } = await buildEngine()
+    const refused = 'The microphone is not allowed on this page.'
+    const withInput = (state: Partial<LiveInputPanelProps['input']>): LiveInputPanelProps => ({
+      ...liveInput,
+      input: { ...liveInput.input, ...state },
+    })
+    const views: StripView[] = []
+    const onViewChange = (view: StripView) => void views.push(view)
+    const { rerender } = render(<Strip live={live} input={withInput({})} onViewChange={onViewChange} />)
+    fireEvent.click(screen.getByTestId('strip-view-mix'))
+    views.length = 0
+    // A refusal that was there before the press (Record met it, say) turns nothing.
+    rerender(<Strip live={live} input={withInput({ error: refused })} onViewChange={onViewChange} />)
+    expect(views).toEqual([])
+    expect(findInfo(part('mic', 'power'), document.body)?.entry.text).toContain(refused)
+    expect(part('mic', 'power').title).toBe(refused)
+
+    fireEvent.click(part('mic', 'power'))
+    rerender(<Strip live={live} input={withInput({ busy: true })} onViewChange={onViewChange} />)
+    expect(views).toEqual([])
+    rerender(<Strip live={live} input={withInput({ error: refused })} onViewChange={onViewChange} />)
+    // The chain of the Mic says why, in its Live input block.
+    expect(views).toEqual(['chain'])
+    expect(shownChain()).toBe('input')
+    expect(screen.getByTestId('live-input-error').textContent).toBe(refused)
+
+    // An input that opens leaves the mix where it is, and so does a refusal met later some other way.
+    fireEvent.click(screen.getByTestId('strip-view-mix'))
+    views.length = 0
+    fireEvent.click(part('mic', 'power'))
+    rerender(<Strip live={live} input={withInput({ busy: true })} onViewChange={onViewChange} />)
+    rerender(<Strip live={live} input={withInput({ enabled: true })} onViewChange={onViewChange} />)
+    rerender(<Strip live={live} input={withInput({ error: refused })} onViewChange={onViewChange} />)
+    expect(views).toEqual([])
+    expect(screen.getByTestId('mixer')).toBeTruthy()
+  })
+
+  it('leaves the bar alone when the Mix was left before the input was refused', async () => {
+    const { live } = await buildEngine()
+    const refused = 'The microphone is not allowed on this page.'
+    const withInput = (state: Partial<LiveInputPanelProps['input']>): LiveInputPanelProps => ({
+      ...liveInput,
+      input: { ...liveInput.input, ...state },
+    })
+    const views: StripView[] = []
+    const onViewChange = (view: StripView) => void views.push(view)
+    /** A press on the switch in the Mix, with the browser still asking. */
+    const pressInTheMix = (rerender: (ui: React.ReactElement) => void, props: Partial<Parameters<typeof Strip>[0]> = {}) => {
+      fireEvent.click(screen.getByTestId('strip-view-mix'))
+      fireEvent.click(part('mic', 'power'))
+      rerender(<Strip live={live} input={withInput({ busy: true })} onViewChange={onViewChange} {...props} />)
+      views.length = 0
+    }
+    const { rerender } = render(<Strip live={live} input={withInput({})} onViewChange={onViewChange} />)
+
+    // To the chain of the Keys while the browser asks: it stays the Keys' chain.
+    pressInTheMix(rerender)
+    fireEvent.click(screen.getByTestId('mix-open-chain-keys'))
+    views.length = 0
+    rerender(<Strip live={live} input={withInput({ error: refused })} onViewChange={onViewChange} />)
+    expect(views).toEqual([])
+    expect(shownChain()).toBe('instrument')
+
+    // Under the perform deck the bar is put away on the Mix it showed last: the page says it is not on screen.
+    pressInTheMix(rerender)
+    rerender(<Strip live={live} input={withInput({ busy: true })} onViewChange={onViewChange} mixShown={false} />)
+    rerender(<Strip live={live} input={withInput({ error: refused })} onViewChange={onViewChange} mixShown={false} />)
+    expect(views).toEqual([])
+
+    // Folded while the browser asks: the folded row goes on naming the Mix.
+    pressInTheMix(rerender, { open: true, onOpenChange: () => {} })
+    rerender(<Strip live={live} input={withInput({ busy: true })} onViewChange={onViewChange} open={false} onOpenChange={() => {}} />)
+    rerender(<Strip live={live} input={withInput({ error: refused })} onViewChange={onViewChange} open={false} onOpenChange={() => {}} />)
+    expect(views).toEqual([])
   })
 
   it('names the Keys strip after a plug-in that is not here, as the instrument’s panel does', async () => {

@@ -388,7 +388,7 @@ export const makingTools: AgentTool[] = [
     name: 'create_sound',
     title: 'Make a sound',
     description:
-      'Makes a new sound to paint with, rendered here from the app\'s own instruments and effects, and puts it in the browser\'s Made tab. Two ways: (1) an instrument (or presetId) playing "notes" through "effects": a pad, a drone, a bell line, a texture; (2) "effects" alone over "sourceSoundId": a processed version of an existing sound (frozen, shimmered, reversed-sounding, degraded). A sample instrument such as the granular synth plays sourceSoundId. For anything sustained set loop so strokes of any length repeat cleanly, and skipSec of a few seconds so it starts with the reverb already full. The result says what was rendered: detected kind, hits, level, length. A silent render is refused. Paint it with add_strokes; nothing is on the timeline until you do.',
+      'Makes a new sound to paint with, rendered here from the app\'s own instruments and effects, and puts it in the browser under Made. Two ways: (1) an instrument (or presetId) playing "notes" through "effects": a pad, a drone, a bell line, a texture; (2) "effects" alone over "sourceSoundId": a processed version of an existing sound (frozen, shimmered, reversed-sounding, degraded). A sample instrument such as the granular synth plays sourceSoundId. For anything sustained set loop so strokes of any length repeat cleanly, and skipSec of a few seconds so it starts with the reverb already full. The result says what was rendered: detected kind, hits, level, length. A silent render is refused. Paint it with add_strokes; nothing is on the timeline until you do.',
     area: 'making',
     input: object(
       {
@@ -424,7 +424,7 @@ export const makingTools: AgentTool[] = [
       if (args.brush) host.pickBrush(entry)
       if (args.audition && host.engine()) await host.playSample(entry)
       await host.settle()
-      return { ...made, url: madeSoundUrl(sampleId), where: 'Browser, Samples, Made tab' }
+      return { ...made, url: madeSoundUrl(sampleId), where: 'Browser, Samples, From: Made' }
     },
   },
   {
@@ -480,7 +480,7 @@ export const makingTools: AgentTool[] = [
     name: 'delete_sound',
     title: 'Delete a made sound',
     description:
-      'Removes a made sound from the Made tab: the × on its row. It is refused while the sound has strokes on the timeline (remove them first, or they would fall silent). A deleted recipe is gone, so ask the person before deleting a sound you did not make in this conversation.',
+      'Removes a made sound from the browser: the × on its row under Made. It is refused while the sound has strokes on the timeline (remove them first, or they would fall silent). A deleted recipe is gone, so ask the person before deleting a sound you did not make in this conversation.',
     area: 'making',
     input: object({ soundId: SOUND_ID }, ['soundId']),
     consequential: true,

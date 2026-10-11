@@ -12,6 +12,7 @@ import {
   type ButtonHTMLAttributes,
   type CSSProperties,
   type HTMLAttributes,
+  type InputHTMLAttributes,
   type ReactNode,
   type Ref,
   type SelectHTMLAttributes,
@@ -240,6 +241,8 @@ export interface ChoiceOption<T extends string | number> {
 /**
  * One of a few, side by side in one frame: the chosen one filled. With `fill` the frame takes the
  * width it is given and the options share it; `tall` options hold two lines, a name over a mark.
+ * With `wrap` each option is as wide as its words and they go on to a second row where one is
+ * too narrow for them, so no word is cut.
  */
 export function Choice<T extends string | number>({
   options,
@@ -249,6 +252,7 @@ export function Choice<T extends string | number>({
   disabled = false,
   fill = false,
   tall = false,
+  wrap = false,
   className,
   ...rest
 }: {
@@ -260,6 +264,7 @@ export function Choice<T extends string | number>({
   disabled?: boolean
   fill?: boolean
   tall?: boolean
+  wrap?: boolean
 } & DivRest) {
   return (
     <div
@@ -269,6 +274,7 @@ export function Choice<T extends string | number>({
       className={join('lm-choice', className)}
       data-fill={fill || undefined}
       data-tall={tall || undefined}
+      data-wrap={wrap || undefined}
     >
       {options.map((option) => (
         <button
@@ -307,6 +313,108 @@ export function Dropdown({
   )
 }
 
+/**
+ * The frame of a `Dropdown` over a list of the caller's own: a button that says what is picked,
+ * and a press opens the list. The caller says whether it is open (`aria-expanded`).
+ */
+export function DropdownButton({
+  children,
+  className,
+  ...rest
+}: {
+  children: ReactNode
+  ref?: Ref<HTMLButtonElement>
+} & ButtonRest) {
+  return (
+    <button {...rest} type="button" className={join('lm-dropdown', className)}>
+      {children}
+    </button>
+  )
+}
+
+export interface ChoiceListOption<T extends string | number> {
+  value: T
+  name: ReactNode
+  /** One sentence under the name: what the choice does. */
+  line?: ReactNode
+  /** What the option's button is given besides: `infoProps`, a `data-testid`, a `title`. */
+  props?: ButtonRest & DataRest
+}
+
+/**
+ * One of a few, each on a row of a list with a sentence under its name: the picked one has its
+ * ring filled. For a choice whose options need saying what they do. The arrow keys, Home and End
+ * move among the rows, and a press picks.
+ */
+export function ChoiceList<T extends string | number>({
+  options,
+  value,
+  onChange,
+  label,
+  className,
+  ...rest
+}: {
+  options: readonly ChoiceListOption<T>[]
+  value: T | null
+  onChange: (value: T) => void
+  /** The accessible name of the group. */
+  label: string
+  ref?: Ref<HTMLDivElement>
+} & DivRest) {
+  // The Tab key stops on the picked row, or on the first while none is: a row that is off is passed over.
+  const on = options.filter((option) => !option.props?.disabled)
+  const stop = options.indexOf(on.find((option) => option.value === value) ?? on[0] ?? options[0])
+  return (
+    <div
+      {...rest}
+      role="radiogroup"
+      aria-label={label}
+      className={join('lm-choice-list', className)}
+      onKeyDown={(event) => {
+        rest.onKeyDown?.(event)
+        const rows = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]:not(:disabled)')]
+        const at = rows.indexOf(event.target as HTMLElement)
+        const held = event.shiftKey || event.altKey || event.ctrlKey || event.metaKey
+        if (event.defaultPrevented || held || at < 0) return
+        const to =
+          event.key === 'ArrowDown'
+            ? Math.min(at + 1, rows.length - 1)
+            : event.key === 'ArrowUp'
+              ? Math.max(at - 1, 0)
+              : event.key === 'Home'
+                ? 0
+                : event.key === 'End'
+                  ? rows.length - 1
+                  : -1
+        if (to < 0) return
+        // The keys are the list's: a panel around it has nothing left to do with them.
+        event.preventDefault()
+        event.stopPropagation()
+        rows[to]?.focus()
+      }}
+    >
+      {options.map((option, index) => (
+        <button
+          {...option.props}
+          key={String(option.value)}
+          type="button"
+          role="radio"
+          aria-checked={option.value === value}
+          tabIndex={index === stop ? 0 : -1}
+          onClick={() => onChange(option.value)}
+          className={join('lm-choice-list__option', option.props?.className)}
+        >
+          <i className="lm-choice-list__ring" aria-hidden="true" />
+          <span className="lm-choice-list__words">
+            <span className="lm-choice-list__name">{option.name}</span>
+            {option.line !== undefined && <span className="lm-choice-list__line">{option.line}</span>}
+          </span>
+        </button>
+      ))}
+    </div>
+  )
+}
+
 /** A thing that is on or off, as a box with its word: the box fills when on. */
 export function Tick({
   on,
@@ -327,18 +435,26 @@ export function Tick({
   )
 }
 
-/** A small button that does one plain thing: an icon, a word. Beside a main action, never in place of one. */
+/**
+ * A small button that does one plain thing: an icon, a word. Beside a main action, never in place of one.
+ * With no word it is its icon alone, and the caller names it (`aria-label`). `on` lights it while
+ * what it starts goes on, and so does `aria-busy` while what it started is under way.
+ */
 export function PlainAction({
   icon,
+  on = false,
   children,
   className,
   ...rest
 }: {
   icon?: ReactNode
-  children: ReactNode
+  on?: boolean
+  children?: ReactNode
+  ref?: Ref<HTMLButtonElement>
 } & ButtonRest) {
+  const alone = children === undefined || children === null
   return (
-    <button {...rest} type="button" className={join('lm-plain-action', className)}>
+    <button {...rest} type="button" className={join('lm-plain-action', className)} data-on={on || undefined} data-alone={alone || undefined}>
       {icon}
       {children}
     </button>
@@ -355,29 +471,152 @@ export function Pill({ on = false, children, className, ...rest }: { on?: boolea
   )
 }
 
+/** How many of a thing, in the figures' face beside its name. Not a control. */
+export function Tally({ children, className, ...rest }: HTMLAttributes<HTMLSpanElement>) {
+  return (
+    <span {...rest} className={join('lm-tally', className)}>
+      {children}
+    </span>
+  )
+}
+
+/**
+ * The field a list is searched with: a magnifier, the field, and at its end what the search found
+ * (`found`) and, with `onClear`, a cross that empties it. The magnifier is lit while something is
+ * typed. What it is not told about goes to the field itself.
+ */
+export function SearchField({
+  label,
+  found,
+  onClear,
+  clearProps,
+  className,
+  ...rest
+}: {
+  /** The accessible name of the field. */
+  label: string
+  found?: ReactNode
+  onClear?: () => void
+  /** What the cross is given besides: `infoProps`, a `data-testid`, a `title`. */
+  clearProps?: ButtonRest & DataRest
+} & Omit<InputHTMLAttributes<HTMLInputElement>, 'type' | 'children'>) {
+  const typed = rest.value !== undefined && rest.value !== ''
+  return (
+    <span className={join('lm-search-field', className)} data-typed={typed || undefined}>
+      <svg {...GLYPH} className="lm-search-field__glass">
+        <circle cx="5" cy="5" r="3.2" />
+        <path d="M7.4 7.4L10.4 10.4" />
+      </svg>
+      <input {...rest} type="text" role="searchbox" aria-label={label} className="lm-search-field__field" />
+      {found}
+      {onClear && (
+        <button
+          aria-label="Clear the search"
+          {...clearProps}
+          type="button"
+          onClick={onClear}
+          className={join('lm-search-field__clear', clearProps?.className)}
+        >
+          <svg {...GLYPH} width={10} height={10}>
+            <path d="M3 3L9 9M9 3L3 9" />
+          </svg>
+        </button>
+      )}
+    </span>
+  )
+}
+
 /* --- Layout of a block's body -------------------------------------------------- */
 
 /**
  * A named group of a block: its name in small capitals over what belongs to it. With `beside`
- * the name stands beside it where the room is low (`Room`).
+ * the name stands beside it where the room is low (`Room`). A `note` is one line at the end of
+ * the name's row: what the group holds now.
  */
 export function Group({
   name,
+  note,
   beside = false,
   children,
   className,
   ...rest
 }: {
   name: ReactNode
+  note?: ReactNode
   beside?: boolean
   children: ReactNode
 } & DivRest) {
   const id = useId()
+  const named = (
+    <span id={id} className="lm-group__name">
+      {name}
+    </span>
+  )
   return (
     <div {...rest} role="group" aria-labelledby={id} className={join('lm-group', className)} data-beside={beside || undefined}>
-      <span id={id} className="lm-group__name">
+      {note === undefined ? (
+        named
+      ) : (
+        <span className="lm-group__head">
+          {named}
+          <span className="lm-group__note">{note}</span>
+        </span>
+      )}
+      {children}
+    </div>
+  )
+}
+
+/**
+ * A named group of a bar that is one row tall: its name in small capitals beside what belongs to
+ * it, and the parts in it as low as the row, 16 px; `low`, 14 px, in a bar whose row keeps its
+ * edges for a bevel. `bare` leaves the name undrawn where the bar has no room for it: it names
+ * the group all the same. `ruled` draws a rule before it, in a bar whose groups stand on one ground.
+ */
+export function BarGroup({
+  name,
+  bare = false,
+  low = false,
+  ruled = false,
+  children,
+  className,
+  ...rest
+}: {
+  name: ReactNode
+  bare?: boolean
+  low?: boolean
+  ruled?: boolean
+  children: ReactNode
+} & DivRest) {
+  const id = useId()
+  return (
+    <div
+      {...rest}
+      role="group"
+      aria-labelledby={id}
+      className={join('lm-bar-group', className)}
+      data-bare={bare || undefined}
+      data-low={low || undefined}
+      data-ruled={ruled || undefined}
+    >
+      <span id={id} className="lm-bar-group__name">
         {name}
       </span>
+      {children}
+    </div>
+  )
+}
+
+/** The class of a surface worked with a finger: the parts in it take a finger's size (`Room`'s `finger`, or the class by itself). */
+export const FINGER = 'lm-finger'
+
+/**
+ * Parts that are one control, in one frame with a rule between them: a thing and the picker of
+ * what it works on, a count between its two steps.
+ */
+export function Joined({ children, className, ...rest }: { children: ReactNode } & DivRest) {
+  return (
+    <div {...rest} className={join('lm-joined', className)}>
       {children}
     </div>
   )
@@ -387,10 +626,12 @@ export function Group({
  * The body of a block that tells the parts in it how much room there is: a main action, a card,
  * a tall choice and a group with its name `beside` are drawn lower where the bar is low, and a
  * card closer on a phone. A block lays out what is its own by the same container, `lm-room`.
+ * With `finger` the parts in it are a finger's size: a main action 40 px tall, and nothing that
+ * is pressed narrower than 40 px.
  */
-export function Room({ children, className, ...rest }: { children: ReactNode } & DivRest) {
+export function Room({ finger = false, children, className, ...rest }: { finger?: boolean; children: ReactNode } & DivRest) {
   return (
-    <div {...rest} className={join('lm-room', className)}>
+    <div {...rest} className={join('lm-room', finger && FINGER, className)}>
       {children}
     </div>
   )
@@ -429,6 +670,31 @@ export function Hint({ children, className, ...rest }: HTMLAttributes<HTMLSpanEl
   )
 }
 
+/**
+ * A number in a frame with what it is counted in: the caller's own field or a readout, and its
+ * unit after it. `chars` is how many figures a field shows.
+ */
+export function Figure({
+  unit,
+  chars,
+  children,
+  className,
+  style,
+  ...rest
+}: {
+  unit?: ReactNode
+  chars?: number
+  children: ReactNode
+} & HTMLAttributes<HTMLSpanElement>) {
+  const shown = chars === undefined ? style : ({ ...style, '--lm-figure-chars': chars } as CSSProperties)
+  return (
+    <span {...rest} className={join('lm-figure', className)} style={shown}>
+      {children}
+      {unit !== undefined && <span className="lm-figure__unit">{unit}</span>}
+    </span>
+  )
+}
+
 /** The sunken room of a block where what it hears is drawn; while idle its caption says what will show. */
 export function Well({ caption, children, className, ...rest }: { caption?: ReactNode; children?: ReactNode } & DivRest) {
   return (
@@ -445,12 +711,17 @@ export function Well({ caption, children, className, ...rest }: { caption?: Reac
  * One of a few things in a row that can be picked, such as a chord of a loop. The picked one has
  * the accent's frame; the one at work shows how far along it is on its lower edge
  * (`progress`, 0 to 1, or left to the caller as the `--lm-card-progress` variable on the card,
- * which `ref` reaches).
+ * which `ref` reaches). A card that `goes` into its thing is not picked or unpicked: a press
+ * leaves the row. One for a thing that is not there `yet` has a dashed frame.
  */
 export function Card({
   picked = false,
   active = false,
+  goes = false,
+  yet = false,
   progress,
+  hue,
+  level,
   children,
   className,
   style,
@@ -459,7 +730,15 @@ export function Card({
   picked?: boolean
   /** At work now: sounding, playing, running. */
   active?: boolean
+  /** A press goes into the thing: the card has no picked state to tell. */
+  goes?: boolean
+  /** The thing is not there yet. */
+  yet?: boolean
   progress?: number
+  /** A CSS colour for a band along the card's upper edge: the colour the thing has elsewhere. */
+  hue?: string
+  /** A thin level at the card's edge, as a meter the caller draws. */
+  level?: ReactNode
   children: ReactNode
   ref?: Ref<HTMLButtonElement>
 } & ButtonRest) {
@@ -468,21 +747,77 @@ export function Card({
     <button
       {...rest}
       type="button"
-      aria-pressed={picked}
+      aria-pressed={goes ? undefined : picked}
       className={join('lm-card', className)}
       style={shown}
       data-active={active || undefined}
+      data-goes={goes || undefined}
+      data-yet={yet || undefined}
+      data-level={level !== undefined || undefined}
     >
+      {hue !== undefined && <i className="lm-card__hue" aria-hidden="true" style={{ background: hue }} />}
       {children}
+      {level !== undefined && (
+        <span className="lm-card__level" aria-hidden="true">
+          {level}
+        </span>
+      )}
       {active && <i className="lm-card__progress" aria-hidden="true" />}
     </button>
   )
 }
 
-/** A small named thing to press: a swatch of its colour, its name, and a star when it is a starred one. */
+/**
+ * One step of a few toward a thing that is not there yet, in a dashed frame: its number, its name,
+ * a line of what to do and a foot that says where. Words, not a control.
+ */
+export function Step({
+  icon,
+  number,
+  name,
+  line,
+  foot,
+  children,
+  className,
+  ...rest
+}: {
+  icon?: ReactNode
+  /** Its place among the steps; left out, a frame that stands by itself. */
+  number?: number
+  name: ReactNode
+  line?: ReactNode
+  foot?: ReactNode
+  /** Between the line and the foot. */
+  children?: ReactNode
+} & DivRest) {
+  return (
+    <div {...rest} className={join('lm-step', className)}>
+      <span className="lm-step__head">
+        {icon !== undefined && (
+          <span className="lm-step__icon" aria-hidden="true">
+            {icon}
+          </span>
+        )}
+        {number !== undefined && <span className="lm-step__number">{number}</span>}
+        <span className="lm-step__name">{name}</span>
+      </span>
+      {line !== undefined && <span className="lm-step__line">{line}</span>}
+      {children}
+      {foot !== undefined && <span className="lm-step__foot">{foot}</span>}
+    </div>
+  )
+}
+
+/**
+ * A small named thing to press: a swatch of its colour, its name, and a star when it is a starred
+ * one. A `count` stands at its end, how many it holds; told `on` or not, it is a thing that is on
+ * or off, and it fills while on.
+ */
 export function NamedChip({
   swatch,
   starred = false,
+  count,
+  on,
   children,
   className,
   ...rest
@@ -490,14 +825,54 @@ export function NamedChip({
   /** A CSS colour for the mark at the chip's left. */
   swatch?: string
   starred?: boolean
+  count?: ReactNode
+  on?: boolean
   children: ReactNode
 } & ButtonRest) {
   return (
-    <button {...rest} type="button" className={join('lm-named-chip', className)}>
+    <button aria-pressed={on} {...rest} type="button" className={join('lm-named-chip', className)}>
       {swatch !== undefined && <i className="lm-named-chip__swatch" aria-hidden="true" style={{ background: swatch }} />}
       <span className="lm-named-chip__name">{children}</span>
+      {count !== undefined && <span className="lm-named-chip__count">{count}</span>}
       {starred && <Star on className="lm-named-chip__star" />}
     </button>
+  )
+}
+
+/**
+ * An offer to make something new, set apart from what stands around it by a dashed frame: a plus
+ * and its name, beside the name what the new thing is made on, one sentence on what a press
+ * makes, and under it the ways to take it.
+ */
+export function Offer({
+  name,
+  beside,
+  line,
+  children,
+  className,
+  ...rest
+}: {
+  name: ReactNode
+  /** At the end of the name's row: a choice the new thing is made with. */
+  beside?: ReactNode
+  line?: ReactNode
+  children?: ReactNode
+} & DivRest) {
+  const id = useId()
+  return (
+    <div {...rest} role="group" aria-labelledby={id} className={join('lm-offer', className)}>
+      <div className="lm-offer__head">
+        <svg {...GLYPH} className="lm-offer__plus">
+          <path d="M6 2v8M2 6h8" />
+        </svg>
+        <span id={id} className="lm-offer__name">
+          {name}
+        </span>
+        {beside !== undefined && <span className="lm-offer__beside">{beside}</span>}
+      </div>
+      {line !== undefined && <p className="lm-offer__line">{line}</p>}
+      {children}
+    </div>
   )
 }
 

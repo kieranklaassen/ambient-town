@@ -198,7 +198,7 @@ describe('the Pack bar of the Factory tab', () => {
     expect(bar().options[0].textContent).toBe(`All packs · ${BANK.length}`)
     // The words say what a press does, so they are not cut to one row: in a narrow pane they take a second.
     expect(retry.querySelector('.truncate')).toBeNull()
-    expect(retry.className).toContain('whitespace-normal')
+    expect(retry.className).toBe('al-head__retry')
     expect(undescribedControls(failed.container)).toEqual([])
     // Offline, a press is what there is to try: it asks again, and the line stays one to press.
     const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
@@ -220,7 +220,7 @@ describe('the Pack bar of the Factory tab', () => {
   it('ends a pack and its count in dots where the field is too narrow for them', () => {
     show()
     // Cut plainly at the field's edge, "· 100" read "· 10" in a phone's drawer.
-    expect(bar().classList.contains('text-ellipsis')).toBe(true)
+    expect(bar().classList.contains('lm-dropdown')).toBe(true)
   })
 
   it('does not ask for the packs again once their sounds are listed', () => {
