@@ -23,7 +23,15 @@ import {
 } from '@kieranklaassen/live-mix'
 import { isKitInstrument } from '@kieranklaassen/live-mix/dsp'
 import { nativeDeviceId } from '@kieranklaassen/live-mix/native'
-import { LiveMixProvider, Meter, infoProps, infoText, themes } from '@kieranklaassen/live-mix/react'
+import {
+  LiveMixProvider,
+  Meter,
+  PlateLookProvider,
+  infoProps,
+  infoText,
+  themes,
+  type PlateLook,
+} from '@kieranklaassen/live-mix/react'
 
 import { findDesktopAgent } from '@/agent/desktop'
 import { generateAndKeep } from '@/agent/tools/generating'
@@ -254,6 +262,7 @@ import { readStoredPreviewMode, storePreviewMode } from './preview-mode'
 import { clampPreviewVolume, previewVolumeGain, readStoredPreviewVolume, storePreviewVolume } from './preview-volume'
 import { useDisplaySize } from './display-size'
 import Grit from './grit'
+import { readStoredPlateLook, storePlateLook } from './plate-look'
 import { readStoredScheme, storeScheme, type Scheme } from './scheme-switch'
 import {
   ZOOM_MIN,
@@ -1013,6 +1022,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const [pickedMarkerId, setPickedMarkerId] = useState<string | null>(null)
   const [renamingMarkerId, setRenamingMarkerId] = useState<string | null>(null)
   const [scheme, setScheme] = useState<Scheme>(() => readStoredScheme(browserStorage()))
+  // How the effects and the instruments are drawn: as boxes photographed from above (Studio), or flat.
+  const [plateLook, setPlateLook] = useState<PlateLook>(() => readStoredPlateLook(browserStorage()))
   // How large a touch screen draws the page: a phone starts a quarter larger, for a finger.
   const displaySize = useDisplaySize(browserStorage())
   // How far the timeline is zoomed in, and whether it follows the playhead.
@@ -2045,6 +2056,11 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   function changeScheme(next: Scheme) {
     setScheme(next)
     storeScheme(browserStorage(), next)
+  }
+
+  function changePlateLook(next: PlateLook) {
+    setPlateLook(next)
+    storePlateLook(browserStorage(), next)
   }
 
   function changeComputerKeys(on: boolean) {
@@ -4720,6 +4736,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const paletteCommands = usePaletteCommands({
     onShortcut: handleShortcut,
     onScheme: changeScheme,
+    onPlateLook: changePlateLook,
     onVibe: (id) => arrangement.setVibe({ id }),
     onAge: (rows) => arrangement.setAge(rows),
     onRealign: (next) => arrangement.setRealign(next),
@@ -5343,6 +5360,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const pageState: AgentPageState = {
     audio: { started, status: audioStatus, error: startError },
     scheme,
+    plateLook,
     previewMode,
     previewVolumeDb: previewVolume,
     computerKeys,
@@ -5718,6 +5736,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     performance: () => performanceMonitor.read(),
     startAudio: retryAudio,
     setScheme: changeScheme,
+    setPlateLook: changePlateLook,
     setPreviewMode: changePreviewMode,
     setPreviewVolume: changePreviewVolume,
     setComputerKeys: changeComputerKeys,
@@ -6515,6 +6534,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       openAt={settingsAt}
       scheme={scheme}
       onSchemeChange={changeScheme}
+      plates={{ look: plateLook, onChange: changePlateLook }}
       onShortcuts={() => setShortcutsOpen(true)}
       time={timeControls}
       desktopApp={macApp}
@@ -6597,6 +6617,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     // With the arbiter the kit's faders, mutes and effect chains write to the
     // arrangement's document too, so they are saved and undone with the strokes.
     <LiveMixProvider engine={live?.engine ?? null} arbiter={live?.arbiter ?? null}>
+      {/* How every effect and instrument under it is drawn: Studio, or flat where that is picked or cannot be drawn. */}
+      <PlateLookProvider look={plateLook}>
       {/* The presets saved from single effects, for every place that lists an effect's presets. */}
       <SavedEffectPresetsProvider made={made}>
       {/* Set on a remote: every pane and control that is switched off there says so from it. */}
@@ -7897,6 +7919,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       </main>
       </SwitchedOffContext>
       </SavedEffectPresetsProvider>
+      </PlateLookProvider>
     </LiveMixProvider>
   )
 }

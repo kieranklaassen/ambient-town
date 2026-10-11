@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-419 things a person can do: 406 an agent can do too, through 212 tools, and 13 only a person can.
+420 things a person can do: 407 an agent can do too, through 213 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
@@ -524,6 +524,7 @@ message.
 | Have audio running; try again when it failed to start | Starts with the page; header, Retry | `start_audio` |  |
 | Click or press a key once so the browser lets sound through | Anywhere on the page | Person only | A browser keeps a page silent until a person has used it. The engine is built and every tool works meanwhile; get_state and start_audio say when sound is held. |
 | Change the colour scheme | Settings, Look, Colour scheme | `set_theme` |  |
+| Change how the effects and instruments are drawn: studio (3D, photographed from above) or flat | Settings, Look, Effects and instruments | `set_plate_look` | Only the look: the stomp boxes keep every knob, screen and preset. The look in use is in get_state, view.plates. |
 | Switch the browser between samples, presets and chains, and between its tabs | Browser tabs; under Samples, the From choice (Factory, Made, Library, Local, Takes) | `set_layout` |  |
 | Turn Play on click on and off: whether a click on a browser row also plays it | Browser, Play on click beside the search | `set_layout` | What a row sounds like is the agent's through audition_sound and audition_patch either way. |
 | Set the preview volume: how loud a browser row is heard | Browser, the fader at its foot | `set_layout` | previewVolumeDb; the level is in get_state. It turns what audition_sound and audition_patch play up and down too, never the piece. |
@@ -1004,6 +1005,7 @@ message.
 | `get_guide` | Read the guide | reads only |
 | `start_audio` | Wait for audio |  |
 | `set_theme` | Change the colour scheme |  |
+| `set_plate_look` | Change how effects and instruments are drawn |  |
 | `set_layout` | Arrange the panes |  |
 | `get_picks` | Read what is starred and what was picked lately | reads only |
 | `set_starred` | Star something, or take its star off |  |
