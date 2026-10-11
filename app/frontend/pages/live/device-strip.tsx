@@ -33,7 +33,7 @@ import ReverbControls, { MasterControls, type ReverbSettings } from './reverb-co
 import { BarFoldCell } from './shell-cells'
 import { Flow, FlowLegend, Hint, InBlock, OutBlock, useStripLevel } from './signal-flow'
 import SoundPick, { type SoundPickSamples } from './sound-pick'
-import { UprightPlates, standsUpright } from './upright-plates'
+import { UprightPlates, plateZoom, standsUpright } from './upright-plates'
 import type { PushHandle } from './use-push'
 import { useRenderCount } from './use-render-count'
 import { SwitchedOffLine } from './station-offer'
@@ -761,7 +761,8 @@ export default function DeviceStrip({
           ref={chainBar}
           hidden={view !== 'chain'}
           className={`al-chain min-w-0 flex-1 overflow-x-auto ${view === 'chain' ? 'flex' : 'hidden'}`}
-          style={{ '--lm-rack-rows': knobRows(bodyRows) } as CSSProperties}
+          // An upright plate is as tall as the view's rows: the stylesheet draws it that much larger.
+          style={{ '--lm-rack-rows': knobRows(bodyRows), '--al-plate-zoom': plateZoom(bodyRows) } as CSSProperties}
           data-testid="device-chain"
           // The effects stand upright where the bar has the rows for them.
           data-upright={standsUpright(bodyRows) || undefined}

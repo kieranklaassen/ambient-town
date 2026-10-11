@@ -182,7 +182,7 @@ export interface AgentPageState {
   previewVolumeDb: number
   /** Whether the computer's letter keys play notes (true) or are shortcuts, as in Ableton Live. */
   computerKeys: boolean
-  /** `deviceRows` is the height of the bottom bar's view that shows; each view keeps its own. */
+  /** `deviceRows` is the height of the bottom bar's view that shows; the chain and the mix share one, the perform deck keeps its own. */
   panes: { browserCols: number; deviceRows: number }
   /** What the bottom bar shows: one channel as a signal chain, or the mixer. */
   stripView: StripView

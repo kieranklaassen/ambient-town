@@ -17,6 +17,18 @@ export function standsUpright(rows: number): boolean {
   return rows >= UPRIGHT_PLATE_ROWS
 }
 
+/** The most an upright plate grows in a bar dragged taller: half as large again. */
+export const MOST_PLATE_ZOOM = 1.5
+
+/**
+ * How much larger than the kit draws it an upright plate stands in a chain view with so many rows: as tall as
+ * the rows, so the bar a chain shares with the mix is filled from its top to its foot. A plate that lies flat
+ * is as the kit draws it.
+ */
+export function plateZoom(rows: number): number {
+  return standsUpright(rows) ? Math.min(MOST_PLATE_ZOOM, rows / UPRIGHT_PLATE_ROWS) : 1
+}
+
 export const UprightPlates = createContext(false)
 
 export function useUprightPlates(): boolean {

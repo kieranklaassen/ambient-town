@@ -7519,7 +7519,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             <PaneSplitter
               orientation="horizontal"
               label="Resize the perform deck"
-              info="Drag up or down to set how tall the perform deck is. Perform, the chain and the mix each keep their own height, and the field takes the room that is left."
+              info="Drag up or down to set how tall the perform deck is. The deck keeps a height of its own, the chain and the mix share theirs, and the field takes the room that is left."
               testId="pane-splitter-perform"
               onPointerDown={startDeviceDrag}
               onPointerMove={moveDeviceDrag}
@@ -7856,7 +7856,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           <PaneSplitter
             orientation="horizontal"
             label="Resize devices"
-            info="Drag up or down to set how tall the bottom bar is. Chain and mix each keep their own height, and the field takes the room that is left."
+            info="Drag up or down to set how tall the bottom bar is. The mix and every chain are this tall, so the bar stays as it is from one to the other, and the field takes the room that is left."
             testId="pane-splitter-devices"
             onPointerDown={startDeviceDrag}
             onPointerMove={moveDeviceDrag}

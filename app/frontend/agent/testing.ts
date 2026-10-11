@@ -114,7 +114,7 @@ import type { Invitation, MadeInvitation } from '@/pages/live/use-invitations'
 import { MERGED_LABEL, joinOps, mergeNote, mergedField, planMerge } from '@/pages/live/stroke-merge'
 import { DEFAULT_STROKE_ROWS } from '@/pages/live/timeline-model'
 import { clampZoom } from '@/pages/live/timeline-view'
-import { DEFAULT_AGENT_COLS, DEFAULT_VIEW_ROWS, type StripView } from '@/pages/live/workstation-layout'
+import { DEFAULT_AGENT_COLS, DEFAULT_VIEW_ROWS, barHeightOf, type BarHeight, type StripView } from '@/pages/live/workstation-layout'
 import { PLACE } from '@/lib/place'
 import { PushConnection } from '@/push/connection'
 
@@ -650,11 +650,11 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     ...takes.map((take) => ({ ...take, source: 'take' as const })),
   ]
 
-  // As on the page: the bottom bar's two views each keep their own height.
-  const viewRows = { ...DEFAULT_VIEW_ROWS }
+  // As on the page: the chain and the mix have one height between them, and the perform deck keeps its own.
+  const barRows: Record<BarHeight, number> = { bar: DEFAULT_VIEW_ROWS.mix, perform: DEFAULT_VIEW_ROWS.perform }
   const showView = (view: StripView) => {
     page.stripView = view
-    page.panes = { ...page.panes, deviceRows: viewRows[view] }
+    page.panes = { ...page.panes, deviceRows: barRows[barHeightOf(view)] }
   }
 
   // As on the page: what the bar was on before the mixer was asked for, and whether focus mode has it up.
@@ -1625,7 +1625,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     setPanes: ({ agentCols, ...panes }) => {
       page.panes = { ...page.panes, ...panes }
       if (agentCols !== undefined) page.agentCols = agentCols
-      viewRows[page.stripView] = page.panes.deviceRows
+      barRows[barHeightOf(page.stripView)] = page.panes.deviceRows
     },
     setStripView: showView,
     showMixer: (shown) => {

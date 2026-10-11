@@ -38,7 +38,7 @@ const PLACES: readonly { id: BarPlace; name: string; title: string }[] = [
 const INFO: Record<BarPlace, { title: string; text: string }> = {
   mix: {
     title: 'Mix',
-    text: 'One of the four places of the bottom bar, always here at its left edge: every channel as a mixer strip, with its level, pan, mute and solo. The place you are in is lit. The bar has a height of its own in the Mix and in a chain.',
+    text: 'One of the four places of the bottom bar, always here at its left edge: every channel as a mixer strip, with its level, pan, mute and solo. The place you are in is lit. The bar is as tall in the Mix as in a chain.',
   },
   sound: {
     title: 'Sound chain',
