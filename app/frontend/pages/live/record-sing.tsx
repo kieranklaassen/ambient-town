@@ -601,7 +601,9 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
               hits
                 ? 'Lays what was just sung on the field: each phrase of the last pass of the loop as a take of slices, one for each hit, where it was made. One undo step.'
                 : 'Lays what was just sung on the field: each phrase of the last pass of the loop as a take of what the instrument played, where it was sung. One undo step.',
-              'Keep in the top bar keeps everything played instead, the voice as it came in.',
+              hits
+                ? 'Keep in the top bar keeps everything played instead, the voice as it came in.'
+                : 'Keep in the top bar keeps everything played instead: the same notes, and the voice as it came in only with Keep my voice too on.',
               keyLine('transport.keep'),
             ),
           )}
@@ -767,8 +769,8 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
                   hits
                     ? 'For Voice only: in Hits what is kept is made of the voice already.'
                     : voice
-                      ? 'On: Keep here keeps the voice itself too, as a take of the input beside the notes, in the same step. Off, only what the instrument played is kept.'
-                      : 'Off: Keep here keeps what the instrument played. On, the voice itself is kept too, as a take of the input beside it.',
+                      ? 'On: the voice itself is kept too. Keep here lays it as a take of the input beside the notes, in the same step, and Keep and Record in the top bar take the microphone as ever. Off, the microphone is in no take while it plays the Keys: only what the instrument played is kept and recorded.'
+                      : 'Off: while your voice plays the Keys the microphone itself is in no take. Keep, here and in the top bar, and Record take what the instrument played. On, the voice itself is kept too, as a take of the input beside the notes, and Record records the microphone.',
                 )}
               >
                 Keep my voice too

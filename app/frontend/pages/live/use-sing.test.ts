@@ -9,6 +9,7 @@ import type { ScaleLock } from '@/audio/play-tools'
 import type { KeepHow, KeepSource } from './use-keep'
 import { MADE_VOWELS, madeVowel } from '@/test/made-voice'
 import type { VoiceSource } from '@/audio/voice-map'
+import { SING_SETTLE_SEC } from '@/audio/sing-listener'
 import { DEFAULT_SING, SING_KEY, changedSing, noteName, readSing, singGridSec, singSnap, sungPitch, useSing } from './use-sing'
 
 vi.mock('@/audio/instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
@@ -59,6 +60,7 @@ async function singing({
   const engine = {
     context,
     singRecorder: vi.fn(async () => recorder),
+    setVoiceOnly: vi.fn(),
     engine: {
       transport: {
         get state() {
@@ -727,5 +729,84 @@ describe('useSing', () => {
     expect(earlier).toBeLessThan(0.2)
     // The voice itself is moved by its round trip already.
     expect(hook.result.current.earlierSec('input')).toBe(0)
+    // A take of what the voice plays is placed by the same.
+    expect(hook.result.current.lagSec()).toBe(earlier)
+  })
+
+  it('places a take that begins before the first note by the lag it expects', async () => {
+    const { hook, hear } = await singing()
+    // Sing has not listened yet: there is nothing a note would be late by.
+    expect(hook.result.current.lagSec()).toBe(0)
+    await act(async () => void (await hook.result.current.setOn(true)))
+    // No note yet, and nothing has come in: the time the pitch takes to settle and half a window, and the way in.
+    expect(hook.result.current.lagSec()).toBeCloseTo(SING_SETTLE_SEC + 1024 / RATE + 0.02, 6)
+    // Silence comes in, a chunk at a time: a chunk is waited for too.
+    act(() => hear(new Float32Array(CHUNK * 4)))
+    const expected = hook.result.current.lagSec()
+    expect(expected).toBeCloseTo(SING_SETTLE_SEC + (1024 + CHUNK) / RATE + 0.02, 6)
+    // Nothing sung can be in Keep's buffer yet: Keep moves nothing.
+    expect(hook.result.current.earlierSec('keys')).toBe(0)
+    // A slower feel settles later.
+    act(() => hook.result.current.change({ feel: 'steady' }))
+    expect(hook.result.current.lagSec()).toBeGreaterThan(expected)
+  })
+
+  it('plays the Keys with the voice from one switch: Sing on, hearing a voice, its notes playing', async () => {
+    // Left on Hits with the notes off: Voice in the Play block asks for the voice to play, whatever Sing was set to.
+    const { hook, engine, recorder, played, hear } = await singing({ stored: JSON.stringify({ mode: 'hits', notes: false }) })
+    expect(hook.result.current.plays).toBe(false)
+    let plays = false
+    await act(async () => {
+      plays = await hook.result.current.play(true)
+    })
+    expect(plays).toBe(true)
+    expect(hook.result.current).toMatchObject({ on: true, mode: 'voice', notes: true, plays: true })
+    expect(recorder.start).toHaveBeenCalledTimes(1)
+    act(() => hear(tone(60, 0.5)))
+    expect(played()).toEqual([60])
+    // The microphone is in no take while it only plays the Keys.
+    expect(engine.setVoiceOnly).toHaveBeenLastCalledWith(true)
+
+    // Sing's own switches are the same ones: no notes, or hits, and the voice does not play the Keys.
+    act(() => hook.result.current.change({ notes: false }))
+    expect(hook.result.current).toMatchObject({ on: true, plays: false })
+    expect(engine.setVoiceOnly).toHaveBeenLastCalledWith(false)
+    act(() => hook.result.current.change({ notes: true }))
+    expect(hook.result.current.plays).toBe(true)
+    act(() => hook.result.current.setMode('hits'))
+    expect(hook.result.current).toMatchObject({ on: true, plays: false })
+
+    // Off is Sing off.
+    await act(async () => void (await hook.result.current.play(true)))
+    await act(async () => {
+      plays = await hook.result.current.play(false)
+    })
+    expect(plays).toBe(false)
+    expect(hook.result.current).toMatchObject({ on: false, plays: false })
+    expect(recorder.stop).toHaveBeenCalledTimes(1)
+    expect(engine.setVoiceOnly).toHaveBeenLastCalledWith(false)
+  })
+
+  it('leaves the microphone in the takes once the voice is asked for too', async () => {
+    const { hook, engine } = await singing()
+    await act(async () => void (await hook.result.current.play(true)))
+    expect(engine.setVoiceOnly).toHaveBeenLastCalledWith(true)
+    act(() => hook.result.current.setVoice(true))
+    expect(hook.result.current.plays).toBe(true)
+    expect(engine.setVoiceOnly).toHaveBeenLastCalledWith(false)
+    act(() => hook.result.current.setVoice(false))
+    expect(engine.setVoiceOnly).toHaveBeenLastCalledWith(true)
+  })
+
+  it('says why the voice does not play when there is no input, and stays off', async () => {
+    const none = await singing({ input: false })
+    let plays = true
+    await act(async () => {
+      plays = await none.hook.result.current.play(true)
+    })
+    expect(plays).toBe(false)
+    expect(none.hook.result.current).toMatchObject({ on: false, plays: false })
+    expect(none.hook.result.current.note).toBe('Sing listens to the live input. No microphone was found.')
+    expect(none.engine.setVoiceOnly).not.toHaveBeenCalledWith(true)
   })
 })

@@ -79,6 +79,8 @@ interface TransportProps {
   recording?: RecordingState
   /** Audio has started, so there is something to record with. */
   recordEnabled?: boolean
+  /** A voice plays the Keys and is not itself recorded (Voice, in the Play block): a take is of what it plays. */
+  recordsKeys?: boolean
   onRecordToggle?: () => void
   /** Why the last press on Record did not record; said under the button until it is shut or the next press. */
   recordError?: string | null
@@ -369,6 +371,12 @@ const RECORD_INFO: Record<RecordingState, string> = {
   finishing: 'The last of the take is arriving. It lands on the field as a stroke in a moment.',
 }
 
+/** The record button while a voice plays the Keys and is not itself recorded: what it says in place of the above while it waits. */
+export const RECORD_KEYS_TITLE = `Record what your voice plays onto the field (${shortcutKeys('transport.record')})`
+/** What the info view adds to the record button then. */
+export const RECORD_KEYS_INFO =
+  'Your voice plays the Keys now (Voice, in the Play block), so the take is of what the instrument plays, where you sang it, and not of the microphone itself. Keep my voice too, in Sing, records the microphone again.'
+
 /** Where Keep stands, as the bar shows it. */
 export interface KeepStatus {
   state: KeepState
@@ -466,6 +474,7 @@ export default function Transport({
   onLoopEnabledChange,
   recording,
   recordEnabled = false,
+  recordsKeys = false,
   onRecordToggle,
   recordError = null,
   recordFault = null,
@@ -643,7 +652,15 @@ export default function Transport({
               data-lead=""
               data-recording={recording}
               data-refused={refused ? '' : undefined}
-              title={recordOff ? recordOff.text : refused ? `${recordHeading}: ${recordError}` : RECORD_TITLES[recording]}
+              title={
+                recordOff
+                  ? recordOff.text
+                  : refused
+                    ? `${recordHeading}: ${recordError}`
+                    : recordsKeys && recording === 'idle'
+                      ? RECORD_KEYS_TITLE
+                      : RECORD_TITLES[recording]
+              }
               {...infoProps(
                 'Record',
                 infoText(
@@ -651,6 +668,7 @@ export default function Transport({
                     ? RECORD_INFO[recording]
                     : (recordOff?.info ??
                         'Waits for the audio engine: until it runs there is nothing to record with. After that it records the live input onto the field.'),
+                  recordEnabled && recordsKeys && RECORD_KEYS_INFO,
                   refused && `${cutShort ? 'The last take was cut short.' : 'The last press did not record.'} ${recordError}`,
                   recordEnabled && (recording === 'idle' || recording === 'recording') && keyLine('transport.record'),
                 ),

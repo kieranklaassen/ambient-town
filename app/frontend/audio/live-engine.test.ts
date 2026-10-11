@@ -2756,6 +2756,42 @@ describe('LiveEngine keeping what was played', () => {
     expect([held(first), held(beside)]).toEqual([false, false])
     await live.close()
   })
+
+  it('leaves a voice that only plays the Keys out of everything played, and holds the keys while a take is of them', async () => {
+    const { live } = await build()
+    const first = await live.keepBuffer({}, takeDevices)
+    const beside = await live.keepInputBuffer({}, takeDevices)
+    const held = (buffer: typeof first) => (buffer as unknown as { held: boolean }).held
+    live.enableLiveInput(mockStream().stream)
+    expect(live.voiceOnly).toBe(false)
+    live.setVoiceOnly(true)
+    expect(live.voiceOnly).toBe(true)
+    // The microphone is not held beside the notes it played.
+    expect([held(first), held(beside)]).toEqual([false, true])
+    // Pointed at the input alone, Keep was asked for the voice.
+    live.setKeepSource('input')
+    expect([held(first), held(beside)]).toEqual([false, false])
+    live.setKeepSource('played')
+    expect([held(first), held(beside)]).toEqual([false, true])
+    // A take is of the Keys then: the buffer that holds them is held for as long as one is recorded.
+    expect(live.takeSource).toBe('keys')
+    live.holdKeepInput(true)
+    expect([held(first), held(beside)]).toEqual([true, true])
+    // The strokes or the mix are not what the take is of.
+    live.setKeepSource('strokes')
+    expect(held(first)).toBe(false)
+    live.setKeepSource('played')
+    expect([held(first), held(beside)]).toEqual([true, true])
+    live.holdKeepInput(false)
+    expect([held(first), held(beside)]).toEqual([false, true])
+    // The voice is asked for too, or stops playing: the input is kept beside the keys as ever.
+    live.setVoiceOnly(false)
+    expect(live.takeSource).toBe('input')
+    expect([held(first), held(beside)]).toEqual([false, false])
+    live.holdKeepInput(true)
+    expect([held(first), held(beside)]).toEqual([false, true])
+    await live.close()
+  })
 })
 
 describe('LiveEngine recording the live input', () => {
@@ -2832,6 +2868,98 @@ describe('LiveEngine recording the live input', () => {
     expect(output.reaches(node)).toBe(true)
     live.disableLiveInput()
     expect(output.reaches(node)).toBe(false)
+  })
+
+  it('records the Keys in place of a voice that only plays them, and the input again after', async () => {
+    const { ctx, live } = await build()
+    live.enableLiveInput(mockStream().stream)
+    const looper = await live.loopRecorder(handlers, takeDevices)
+    const node = capture(ctx)
+    const fader = live.input.strip.fader as unknown as MockAudioNode
+    const keys = live.synth.strip.fader as unknown as MockAudioNode
+    const retake = vi.spyOn(looper, 'retake')
+    expect(live.takeSource).toBe('input')
+
+    live.setVoiceOnly(true)
+    expect(live.takeSource).toBe('keys')
+    // After the instrument's effects and level, as Keep hears the keys; nothing of the microphone.
+    expect(keys.isConnectedTo(node)).toBe(true)
+    expect(fader.isConnectedTo(node)).toBe(false)
+    expect(ctx.streamSources[0].reaches(node)).toBe(false)
+    // A recording under way goes over with it.
+    expect(retake).toHaveBeenCalledTimes(1)
+    // Said again, or the input asked for dry: the Keys still, and nothing goes over.
+    live.setVoiceOnly(true)
+    live.setRecordWet(false)
+    expect(keys.isConnectedTo(node)).toBe(true)
+    expect(ctx.streamSources[0].reaches(node)).toBe(false)
+    expect(retake).toHaveBeenCalledTimes(1)
+    // Another microphone under it: still the Keys.
+    live.enableLiveInput(mockStream().stream)
+    expect(keys.isConnectedTo(node)).toBe(true)
+    expect(ctx.streamSources[1].reaches(node)).toBe(false)
+
+    live.setVoiceOnly(false)
+    expect(live.takeSource).toBe('input')
+    expect(keys.isConnectedTo(node)).toBe(false)
+    expect(ctx.streamSources[1].reaches(node)).toBe(true)
+    expect(retake).toHaveBeenCalledTimes(2)
+    await live.close()
+  })
+
+  it('takes a voice on a second device out of the channel while it only plays the Keys: the first is recorded without it', async () => {
+    const { ctx, live } = await build()
+    withChannelNodes(ctx)
+    live.enableLiveInput(mockStream().stream)
+    const looper = await live.loopRecorder(handlers, takeDevices)
+    const retake = vi.spyOn(looper, 'retake')
+    const node = capture(ctx)
+    const sing = (await live.singRecorder({ createNode: mockNodeFactory })).node as unknown as MockAudioNode
+    const fader = live.input.strip.fader as unknown as MockAudioNode
+    const limiterIn = live.engine.master.inserts[MASTER_PINNED_INSERTS].input as unknown as MockAudioNode
+    live.enableSecondInput(mockStream().stream, 'stereo', 0.25)
+    const trim = ctx.gains.find((gain) => gain.gain.value === 0.25)!
+    const toLimiter = ctx.gains.find((gain) => trim.isConnectedTo(gain) && gain.isConnectedTo(limiterIn))!
+    const toChannel = ctx.gains.find((gain) => trim.isConnectedTo(gain) && gain !== toLimiter)!
+    expect(toChannel.gain.value).toBe(1)
+
+    ctx.currentTime = 3
+    live.setVoiceOnly(true)
+    // The voice is on the second device: its way to the channel is shut, with no click, and the first is recorded as ever.
+    expect(toChannel.gain.lastEvent('setTargetAtTime')?.args).toEqual([0, 3, 0.005])
+    expect(toLimiter.gain.lastEvent('setTargetAtTime')).toBeUndefined()
+    expect(live.takeSource).toBe('input')
+    expect(fader.isConnectedTo(node)).toBe(true)
+    expect(retake).not.toHaveBeenCalled()
+    // Sing hears it ahead of that way, and goes on hearing it.
+    expect(ctx.streamSources[1].reaches(sing)).toBe(true)
+    // A voice over, and back: the way to the channel stays shut.
+    live.setSecondInputVoiceOver(true)
+    expect(toChannel.gain.lastEvent('setTargetAtTime')?.args[0]).toBe(0)
+    expect(toLimiter.gain.lastEvent('setTargetAtTime')?.args[0]).toBe(1)
+    live.setSecondInputVoiceOver(false)
+    expect(toChannel.gain.lastEvent('setTargetAtTime')?.args[0]).toBe(0)
+    expect(toLimiter.gain.lastEvent('setTargetAtTime')?.args[0]).toBe(0)
+
+    // The first device gone: the second is the whole input, back in its channel, and a take is of the Keys.
+    live.disableLiveInput()
+    expect(toChannel.gain.lastEvent('setTargetAtTime')?.args[0]).toBe(1)
+    expect(live.takeSource).toBe('keys')
+    expect(retake).toHaveBeenCalledTimes(1)
+    live.enableLiveInput(mockStream().stream)
+    expect(toChannel.gain.lastEvent('setTargetAtTime')?.args[0]).toBe(0)
+    expect(live.takeSource).toBe('input')
+
+    // A second device opened while the voice only plays the Keys starts out of the channel.
+    live.enableSecondInput(mockStream().stream, 'stereo', 0.5)
+    const trimNow = ctx.gains.findLast((gain) => gain.gain.value === 0.5)!
+    const shut = ctx.gains.find((gain) => trimNow.isConnectedTo(gain) && !gain.isConnectedTo(limiterIn))!
+    expect(shut.gain.value).toBe(0)
+    // The voice asked for too: in the channel again, beside the first.
+    live.setVoiceOnly(false)
+    expect(shut.gain.lastEvent('setTargetAtTime')?.args[0]).toBe(1)
+    expect(live.takeSource).toBe('input')
+    await live.close()
   })
 
   it('records in time with the transport the engine plays on', async () => {

@@ -91,7 +91,7 @@ import type { CleanJoin } from '@/audio/clean'
 import type { MadeInstrumentState } from '@/pages/live/use-made-instrument'
 import type { ShadowKind } from '@/audio/shadow'
 import type { TapeKeeps } from '@/pages/live/use-reel'
-import type { SingChange, SingFeel, SingHeard, SingLearning, SingMode, SingPitch } from '@/pages/live/use-sing'
+import type { SingChange, SingFeel, SingHeard, SingLearning, SingMode, SingPitch, VoiceTakes } from '@/pages/live/use-sing'
 import type { VoiceMoveShown } from '@/pages/live/use-voice-map'
 import type { VoiceRange, VoiceSource } from '@/audio/voice-map'
 import type { VowelEnd } from '@/audio/vowel'
@@ -429,10 +429,17 @@ export interface AgentPageState {
    * the knobs the voice moves and the source that is being given one, the
    * step of the grid a hit snaps to as it comes, why it last did nothing,
    * and what it has heard lately. `snap` is the one switch the snap once was.
+   * `plays` says the voice plays the Keys (it listens for a voice, with its
+   * notes on: Voice, in the Play block of the Keys), and `takes` what Keep
+   * and Record take while it does: the Keys alone, the first input without
+   * the voice on a second device, or with the voice asked for too the
+   * microphone as ever.
    */
   sing: {
     on: boolean
     busy: boolean
+    plays: boolean
+    takes: VoiceTakes
     mode: SingMode
     snap: boolean
     pitch: SingPitch

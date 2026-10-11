@@ -34,6 +34,13 @@ view of the line gives every figure.
 loop if it is not running, and records from where the playhead is. Press again
 to stop recording; the loop plays on with the take in it.
 
+**While a voice plays the Keys** (Voice, in the Play block of the Keys: Sing
+with its notes on) and is not kept too, Record records what the instrument
+plays in place of the microphone, after the instrument's effects and level,
+and lays the take where it was sung. The button says "Record what your voice
+plays" then. Switched under a recording, the layer in hand ends there and the
+next is a layer of its own (`docs/sing.md`).
+
 **When there is no input to record from.** The press does not sit silent: the
 dot is ringed and a note hangs under it that says what Record needs, what the
 browser said of the microphone, and what to do about it. No device found:

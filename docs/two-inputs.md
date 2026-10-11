@@ -62,6 +62,13 @@ unplugged. Its status line says "Sing into the 2nd input" then, and
 **+ Voice** keeps the second device's sound as the voice. The notes are
 still placed by the first device's latency.
 
+While that voice plays the Keys and is not kept too (Keep my voice too off),
+the second device is out of the Mic channel: its way there is shut over a
+few milliseconds, as a voice over's is, so Record, Keep and the channel hear
+the first device without it. Sing still hears it, ahead of that way. It
+comes back into the channel when Sing stops, when its notes are switched
+off, or with Keep my voice too (`docs/sing.md`).
+
 The second device follows the first: it is opened when the input comes on
 and closed when it goes off, so the input's power switch and Record cover
 both, and switching it on never opens a microphone by itself. Record waits

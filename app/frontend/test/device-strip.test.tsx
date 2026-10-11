@@ -52,6 +52,7 @@ import { instrumentChoices } from '@/pages/live/instrument-rack'
 import { mapTargetFor } from '@/pages/live/map-targets'
 import type { MidiMapLink } from '@/pages/live/midi-map-cell'
 import { deviceKey, pickPrefs, resetPickPrefs } from '@/pages/live/pick-prefs'
+import { VOICE_TAKES, type PlayVoice } from '@/pages/live/play-tools-bar'
 import {
   effectsText,
   levelText,
@@ -236,7 +237,10 @@ function Strip({
   onOpenChange,
   narrow,
   mixShown,
+  voice,
 }: {
+  /** The voice as a thing that plays the Keys, as the page hands it over; left out, a page with no Sing to offer. */
+  voice?: PlayVoice
   /** What is left to chance about a stroke, as the page hands it over; left out, a painted sound's chain starts at its effects. */
   randomize?: RandomizeTools
   /** Whether the bar is open and what its fold cell calls, as the page hands them over; left out, a bar with no fold. */
@@ -390,6 +394,7 @@ function Strip({
           onScaleChange: setScale,
           latched,
           computerKeys,
+          voice,
         }}
         chords={chords.tools}
         surface={surface}
@@ -1444,6 +1449,70 @@ describe('Playing tools on the keyboard', () => {
     expect(screen.queryByTestId('played-from-push')).toBeNull()
     fireEvent.click(screen.getByTestId('computer-keys-toggle'))
     expect(screen.getByTestId('played-from-keys').hasAttribute('data-on')).toBe(false)
+  })
+
+  it('has Voice among what plays the Keys as the one that is switched there, on Sing\'s own switch', () => {
+    const onChange = vi.fn()
+    const onSetUp = vi.fn()
+    const voice = (over: Partial<PlayVoice> = {}): PlayVoice => ({ on: false, busy: false, takes: 'keys', onChange, onSetUp, ...over })
+    const infoText = (element: Element) => findInfo(element, document.body)?.entry.text ?? ''
+    // A page with no Sing to offer, as a remote is: no Voice, in the block or in the sheet.
+    const { rerender, container } = render(<Strip enabled />)
+    expect(screen.queryByTestId('played-from-voice')).toBeNull()
+    expect(screen.queryByTestId('device-voice')).toBeNull()
+
+    rerender(<Strip enabled voice={voice()} />)
+    const tick = () => screen.getByTestId<HTMLButtonElement>('played-from-voice')
+    // After the three that are lit by what is plugged in, on their line.
+    expect(screen.getByTestId('played-from').lastElementChild).toBe(tick())
+    expect(tick().textContent).toBe('Voice')
+    expect(tick().getAttribute('aria-pressed')).toBe('false')
+    expect(infoOf(tick())).toBe('Voice')
+    expect(infoText(tick())).toContain('This is Sing, in the Record panel of the Mic: the same switch')
+    // The microphone itself is in no take while it plays the Keys.
+    expect(infoText(tick())).toContain(VOICE_TAKES.keys)
+    fireEvent.click(tick())
+    expect(onChange).toHaveBeenLastCalledWith(true)
+
+    rerender(<Strip enabled voice={voice({ on: true })} />)
+    expect(tick().getAttribute('aria-pressed')).toBe('true')
+    expect(infoText(tick())).toContain('On: your voice plays the Keys.')
+    fireEvent.click(tick())
+    expect(onChange).toHaveBeenLastCalledWith(false)
+    // The voice asked for too, or sung into a second device: what Keep and Record take is said as it stands.
+    rerender(<Strip enabled voice={voice({ on: true, takes: 'voice' })} />)
+    expect(infoText(tick())).toContain(VOICE_TAKES.voice)
+    rerender(<Strip enabled voice={voice({ on: true, takes: 'first' })} />)
+    expect(infoText(tick())).toContain(VOICE_TAKES.first)
+
+    // While the input is opened for it, and before audio has started, there is nothing to press.
+    rerender(<Strip enabled voice={voice({ busy: true })} />)
+    expect(tick().disabled).toBe(true)
+    expect(tick().getAttribute('aria-busy')).toBe('true')
+    rerender(<Strip enabled voice={voice({ disabled: true })} />)
+    expect(tick().disabled).toBe(true)
+    expect(infoText(tick())).toContain('Waits for the audio engine')
+
+    // In the sheet of what plays the Keys it is a part like the others, with the same switch and the way to Sing.
+    rerender(<Strip enabled voice={voice({ on: true })} />)
+    fireEvent.click(screen.getByTestId('inputs-open'))
+    const part = screen.getByTestId('device-voice')
+    expect(within(screen.getByTestId('note-sources')).getByTestId('device-voice')).toBe(part)
+    expect(within(part).getByRole('heading', { name: 'Voice' })).toBeTruthy()
+    expect(within(part).getByText('Playing the Keys').hasAttribute('data-on')).toBe(true)
+    expect(part.textContent).toContain(VOICE_TAKES.keys)
+    const inSheet = screen.getByTestId('device-voice-on')
+    expect(inSheet.getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(inSheet)
+    expect(onChange).toHaveBeenCalledTimes(3)
+    expect(onChange).toHaveBeenLastCalledWith(false)
+    expect(undescribedControls(container)).toEqual([])
+    // Sing is set up in the Record panel of the Mic, under the sheet: it gets out of the way.
+    fireEvent.click(screen.getByTestId('device-voice-set-up'))
+    expect(onSetUp).toHaveBeenCalledTimes(1)
+    expect(screen.getByTestId('inputs-sheet').parentElement!.hidden).toBe(true)
+    rerender(<Strip enabled voice={voice()} />)
+    expect(within(screen.getByTestId('device-voice')).getByText('Off').hasAttribute('data-on')).toBe(false)
   })
 
   it('says in the info view what the playing tools and the keys do, latched and locked', () => {

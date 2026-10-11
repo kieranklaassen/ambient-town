@@ -24,6 +24,15 @@ measures both).
 - **Start listening** switches listening on and off. On, it asks for the
   live input if it is not on yet. Nothing else opens the microphone: Keep
   never does.
+- **Voice**, in the Play block of the Keys chain, is the same switch shown
+  where the Keys are played: the tick after Computer keys, MIDI and Push
+  under Played from. On, Sing listens for a voice with its notes playing,
+  whatever it was last set to hear; off stops the listening. The chain of
+  the Keys stays up. If the microphone cannot be opened, the Mic chain comes
+  up on this panel, where Sing says why. The sheet behind Set up inputs has
+  Voice as a part of its own, with **Set up Sing**, which closes the sheet
+  and brings this panel up. A remote has no Voice: the microphone is the
+  main station's.
 - **Keep** keeps what was sung in the last pass of the loop.
 - **Set** picks which of Sing's settings show: **Notes**, **Feel** or
   **Moves**. On a low bar it is a list.
@@ -36,7 +45,9 @@ Notes:
   **Key** the nearest note of the piece's key (the Key in the Play block of
   the Keys). In Hits the row is the grid a kept hit moves to: Free, 1/8, 1/16.
 - **Kept**: **Keep my voice too** keeps the voice itself beside the notes, as
-  an Input take.
+  an Input take, and has Keep and Record in the top bar take the microphone
+  as ever. Off, as it comes, the microphone is in no take while the voice
+  plays the Keys (see "The microphone is not recorded" below).
 
 Feel:
 
@@ -164,6 +175,55 @@ timeline's, so the wait follows the tape's speed. A voice sings one note at
 a time: of two notes sung into one step the later one sounds, and a note
 that still rings out its wait ends as the next begins. A change of the mode
 or of Follows drops a note that still waits.
+
+## The microphone is not recorded while the voice plays the Keys
+
+A voice that plays the instrument is a way of playing it, as a keyboard is:
+what is wanted on the field is what the instrument played, not the humming
+that played it. So for as long as Sing is on, hears a Voice, has Play notes
+on and Keep my voice too off, the microphone itself is in no take:
+
+- **Keep** in the top bar, set to Played, holds the notes the instrument
+  played and no longer the microphone beside them. No Input section is drawn
+  on the field, and Keep makes `Keys N` takes alone. Pointed at Input, Keep
+  was asked for the voice and still holds it.
+- **Record** (F9) records the Keys in place of the live input: after the
+  instrument's effects and level, where Keep hears the keys. The take is
+  moved earlier by the moment the notes come after the voice (the time the
+  pitch took to settle, and the input's round trip), so it lands where the
+  line was sung. The record button says "Record what your voice plays" then.
+  While such a take is recorded Keep does not hold the keys as well, as it
+  does not hold the input while the input is recorded.
+- A change under a recording (Voice ticked or cleared, Keep my voice too,
+  Play notes, Hears) ends the layer in hand on that frame and the recording
+  carries on with a layer of its own, as it does when the playhead is moved
+  (`LoopRecorder.retake`), so no layer holds some of each and each is placed
+  by its own delay.
+
+Before this, with Sing on, Keep from Played held both the notes and the
+microphone, drew both on the field and kept both (`Keys N` and `Input N`),
+and Record recorded the microphone and none of the instrument. Only Keep in
+this panel left the voice out.
+
+What it does not change: **Hear myself** on the Input tab (the microphone is
+heard or not as that switch says), the other ways of recording that listen
+to the input (Tape from the input, Open window, Freeze, Instrument), Hits
+(the hits are the voice), and Play notes off (the voice only moves knobs, and
+the microphone is kept and recorded as ever).
+
+With a second input device beside a first, the voice is on the second
+(`docs/two-inputs.md`). While it plays the Keys and is not kept too, the
+second device is taken out of the Mic channel, over a few milliseconds, so
+the first is heard, kept and recorded as ever, without the voice. It is not
+heard through the channel then either; a voice over is, and Keep my voice
+too puts it back.
+
+In the code: the page tells the engine (`LiveEngine.setVoiceOnly`, from
+`use-sing.ts`), which holds the input's keep buffer, points the take
+recorder at the Keys (`takeSource`) and shuts the second device's way to the
+channel. `voiceTakes` in `use-sing.ts` is the same rule for what the page
+and an agent say (`set_sing`: `playsKeys` and `microphone`; `set_recording`:
+`records`).
 
 ## The voice as a controller
 
