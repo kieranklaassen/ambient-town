@@ -24,6 +24,15 @@ measures both).
 - **Start listening** switches listening on and off. On, it asks for the
   live input if it is not on yet. Nothing else opens the microphone: Keep
   never does.
+- **Voice**, in the Play block of the Keys chain, is the same switch shown
+  where the Keys are played: the tick after Computer keys, MIDI and Push
+  under Played from. On, Sing listens for a voice with its notes playing,
+  whatever it was last set to hear; off stops the listening. The chain of
+  the Keys stays up. If the microphone cannot be opened, the Mic chain comes
+  up on this panel, where Sing says why. The sheet behind Set up inputs has
+  Voice as a part of its own, with **Set up Sing**, which closes the sheet
+  and brings this panel up. A remote has no Voice: the microphone is the
+  main station's.
 - **Keep** keeps what was sung in the last pass of the loop.
 - **Set** picks which of Sing's settings show: **Notes**, **Feel** or
   **Moves**. On a low bar it is a list.
@@ -36,7 +45,9 @@ Notes:
   **Key** the nearest note of the piece's key (the Key in the Play block of
   the Keys). In Hits the row is the grid a kept hit moves to: Free, 1/8, 1/16.
 - **Kept**: **Keep my voice too** keeps the voice itself beside the notes, as
-  an Input take.
+  an Input take, and has Keep and Record in the top bar take the microphone
+  as ever. Off, as it comes, the microphone is in no take while the voice
+  plays the Keys (see "The microphone is not recorded" below).
 
 Feel:
 
@@ -183,6 +194,55 @@ a time: of two notes sung into one step the later one sounds, and a note
 that still rings out its wait ends as the next begins. A change of the mode
 or of Follows drops a note that still waits.
 
+## The microphone is not recorded while the voice plays the Keys
+
+A voice that plays the instrument is a way of playing it, as a keyboard is:
+what is wanted on the field is what the instrument played, not the humming
+that played it. So for as long as Sing is on, hears a Voice, has Play notes
+on and Keep my voice too off, the microphone itself is in no take:
+
+- **Keep** in the top bar, set to Played, holds the notes the instrument
+  played and no longer the microphone beside them. No Input section is drawn
+  on the field, and Keep makes `Keys N` takes alone. Pointed at Input, Keep
+  was asked for the voice and still holds it.
+- **Record** (F9) records the Keys in place of the live input: after the
+  instrument's effects and level, where Keep hears the keys. The take is
+  moved earlier by the moment the notes come after the voice (the time the
+  pitch took to settle, and the input's round trip), so it lands where the
+  line was sung. The record button says "Record what your voice plays" then.
+  While such a take is recorded Keep does not hold the keys as well, as it
+  does not hold the input while the input is recorded.
+- A change under a recording (Voice ticked or cleared, Keep my voice too,
+  Play notes, Hears) ends the layer in hand on that frame and the recording
+  carries on with a layer of its own, as it does when the playhead is moved
+  (`LoopRecorder.retake`), so no layer holds some of each and each is placed
+  by its own delay.
+
+Before this, with Sing on, Keep from Played held both the notes and the
+microphone, drew both on the field and kept both (`Keys N` and `Input N`),
+and Record recorded the microphone and none of the instrument. Only Keep in
+this panel left the voice out.
+
+What it does not change: **Hear myself** on the Input tab (the microphone is
+heard or not as that switch says), the other ways of recording that listen
+to the input (Tape from the input, Open window, Freeze, Instrument), Hits
+(the hits are the voice), and Play notes off (the voice only moves knobs, and
+the microphone is kept and recorded as ever).
+
+With a second input device beside a first, the voice is on the second
+(`docs/two-inputs.md`). While it plays the Keys and is not kept too, the
+second device is taken out of the Mic channel, over a few milliseconds, so
+the first is heard, kept and recorded as ever, without the voice. It is not
+heard through the channel then either; a voice over is, and Keep my voice
+too puts it back.
+
+In the code: the page tells the engine (`LiveEngine.setVoiceOnly`, from
+`use-sing.ts`), which holds the input's keep buffer, points the take
+recorder at the Keys (`takeSource`) and shuts the second device's way to the
+channel. `voiceTakes` in `use-sing.ts` is the same rule for what the page
+and an agent say (`set_sing`: `playsKeys` and `microphone`; `set_recording`:
+`records`).
+
 ## The voice as a controller
 
 Beside its notes a voice has a loudness and a vowel
@@ -284,6 +344,56 @@ is a made voice: a buzz at a pitch through the resonances of a mouth.
   the vowel's again. Asked for a second filter, it adds none and says why.
 - Learn takes two vowels that are on no list to within a quarter of a Bark,
   and after it the one stands at 0 and the other at 1.
+
+For Voice in the Play block and what Keep and Record take while a voice
+plays the Keys: `check.mjs` in `/mnt/project-files/ambient-live/voice-plays-keys/`
+(with `two.mjs` and `wander.mjs` beside it), in headless Chromium on the
+built app. The microphone is a made voice sung a little off the keys (61.4,
+64.4 and 66.6, which C major pulls to 60, 64 and 67) and the instrument is
+a sine, so the voice and what it plays are told apart by pitch and by
+harmonics.
+
+- The tick is Sing's own switch: lit by a press, by Sing's switch in the
+  Record panel and by an agent, and out on Hits; a press from Hits puts Sing
+  on a voice with its notes. With no microphone the Mic chain comes up on
+  Sing, which says why.
+- Keep, on Played, holds one section of the Keys with its three notes and
+  nothing of the input, draws no Input section and makes `Keys 1` alone.
+  Pointed at Input it holds the voice.
+- Record's take plays 60, 64 and 67 as a sine and nothing at the pitches
+  that were sung. With Keep my voice too it plays the voice, at 61.4, 64.4
+  and 66.6 with its harmonics.
+- A change under a recording gives two layers: the note before it is the
+  instrument's, the notes after it the voice's, and the first is not there
+  a second time.
+- Where a take lies, read inside one pass: with Hear myself on, where each
+  sung note comes in is read at the output while the pass is recorded, and
+  the take is then played alone. Over three runs of 18 notes a note of the
+  take began from 73 ms before to 92 ms after where it was sung: 2, 29 and
+  33 ms after on the whole. Sing knows each note a different while after it
+  began and one number moves the whole take, so the notes are not all on
+  the mark.
+- A recording begun before any note was sung is placed by the delay Sing
+  expects. Over seven runs its notes lay up to 0.2 s late, the first one
+  mostly the latest, and 0.05 to 0.11 s late on the whole: in the first
+  pass after Sing comes on a note is known later than the delay Sing
+  expects, here at least, the page being busy with the switch and the
+  recording.
+- Two different passes cannot be laid against each other more closely than
+  a tenth of a second in this rig: the made microphone slips against the
+  app's clock, by 114 ms over six passes (`wander.mjs`). So nothing above
+  compares one pass with another.
+- A voice on a second device (`two.mjs`, made devices at 300 and 700 Hz):
+  while it plays the Keys the second device is 164 dB down in the channel
+  and in a take, the first is as loud as it was, and Sing still hears the
+  second. With Keep my voice too, and with Sing off, it is back as loud as
+  it was, and a take holds both.
+- At a phone's size (Chromium with a phone's viewport and touch: not
+  Safari, and not a phone), upright and on its side: Played from is two
+  lines, Computer keys and MIDI then Push and Voice, with Set up inputs
+  under them; the tick is whole, under nothing and over nothing, and a tap
+  switches Sing on with the Keys' chain still up. It is 18 px tall to a
+  finger, as Latch and Keep to the scale beside it are.
 
 Not checked: nobody has listened to it or sung into it. The thresholds were
 set against synthetic tones and noise, not a voice in a room. A made vowel

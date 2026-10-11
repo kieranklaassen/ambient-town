@@ -378,6 +378,27 @@ describe('set_plate_look', () => {
     expect(await refusal(host, 'set_plate_look', { look: 'glass' })).toContain('look')
     expect(host.page.plateLook).toBe('studio')
   })
+
+  it('says the plates are flat where studio is picked and the browser has no WebGL to draw it with', async () => {
+    const host = createTestHost({ studioDrawn: false })
+    const before = (await call(host, 'get_state')) as { view: { plates: string; platesDrawn?: string } }
+    expect(before.view.plates).toBe('studio')
+    expect(before.view.platesDrawn).toBe('flat')
+    const flat = await call(host, 'set_plate_look', { look: 'flat' })
+    expect(flat).toEqual({ look: 'flat' })
+    expect(((await call(host, 'get_state')) as typeof before).view.platesDrawn).toBeUndefined()
+    const studio = (await call(host, 'set_plate_look', { look: 'studio' })) as { look: string; drawn?: string; note?: string }
+    expect(studio.look).toBe('studio')
+    expect(studio.drawn).toBe('flat')
+    expect(studio.note).toContain('WebGL')
+  })
+
+  it('leaves platesDrawn out where the plates are drawn as picked', async () => {
+    const host = createTestHost()
+    const state = (await call(host, 'get_state')) as { view: Record<string, unknown> }
+    expect(state.view.plates).toBe('studio')
+    expect('platesDrawn' in state.view).toBe(false)
+  })
 })
 
 describe('set_layout', () => {

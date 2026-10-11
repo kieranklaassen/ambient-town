@@ -26,10 +26,12 @@ import { KEEP_SOURCE_LABELS, keepChannels, type Keep, type KeepChannel, type Kee
 // knobs they were given (`audio/voice-map.ts`).
 //
 // Nothing is kept here. What the sung notes play runs into Keep's buffer like
-// any other playing, and the voice itself is in Keep's buffer for the live
-// input: Keep in the panel keeps what Sing made, through `use-keep.ts`.
-// Sing asks for the live input when it is switched on, as Record does; Keep
-// never does.
+// any other playing: Keep in the panel keeps what Sing made, through
+// `use-keep.ts`. The voice itself is in no take while it plays the Keys,
+// unless it is asked for too (`voice`): the page tells the engine, which
+// then holds the microphone out of Keep and records the Keys in its place
+// (`LiveEngine.setVoiceOnly`). Sing asks for the live input when it is
+// switched on, as Record does; Keep never does.
 
 export { SING_FEELS, SING_MODES, type SingFeel, type SingMode }
 
@@ -69,7 +71,7 @@ export interface SingSettings {
   dynamics: number
   /** Voice: sung notes play the instrument. Off, the voice only moves the knobs it was given. */
   notes: boolean
-  /** Voice: Keep keeps the voice itself too, as a take beside the notes. */
+  /** Voice: the voice itself is kept too, as a take beside the notes. Off, its microphone is in no take while it plays the Keys. */
   voice: boolean
   /** The two vowels the voice is placed between: the first is where a knob starts, the second where it ends. */
   vowelFrom: VowelEnd
@@ -188,6 +190,34 @@ export function changedSing(now: SingSettings, change: SingChange): SingSettings
 export function sungPitch(midi: number, settings: Pick<SingSettings, 'pitch' | 'pull'>, scale: ScaleLock): number {
   if (settings.pitch === 'free') return pulledNote(midi, midi, 0)
   return pulledNote(midi, sungNote(midi, settings.pitch === 'key' ? scale : null), settings.pull)
+}
+
+/**
+ * Whether the voice plays the Keys: Sing listens for a voice, and its notes
+ * play the instrument. Voice in the Play block of the Keys says this, and
+ * switches it.
+ */
+export function voicePlays(sing: { on: boolean } & Pick<SingSettings, 'mode' | 'notes'>): boolean {
+  return sing.on && sing.mode === 'voice' && sing.notes
+}
+
+/**
+ * What Keep and Record take while the voice plays the Keys: the Keys alone,
+ * the microphone being in no take; the first input without the voice, which
+ * is sung into a second device; or, with the voice asked for too (`voice`),
+ * the microphone as ever beside the notes.
+ */
+export type VoiceTakes = 'keys' | 'first' | 'voice'
+
+/**
+ * What Keep and Record take while the voice plays the Keys, as the engine
+ * has it (`LiveEngine.setVoiceOnly`, `takeSource`). A second device only
+ * plays in beside a first, and is the voice's microphone: out of the channel
+ * as a voice over, or while the voice is not asked for itself.
+ */
+export function voiceTakes(voice: boolean, second: { enabled: boolean; voiceOver: boolean }): VoiceTakes {
+  if (second.enabled && (!voice || second.voiceOver)) return 'first'
+  return voice ? 'voice' : 'keys'
 }
 
 /** The channel of Keep that holds what a mode makes. */
@@ -552,6 +582,20 @@ export function useSing(options: UseSingOptions) {
     },
     [endLearning, heardByKeep, letGo, store],
   )
+  /**
+   * The voice plays the Keys, or stops: Voice in the Play block. On is Sing
+   * listening for a voice with its notes playing, whatever it was set to
+   * hear before; off stops the listening, as Sing's own switch does.
+   * Answers whether the voice plays.
+   */
+  const play = useCallback(
+    async (next: boolean): Promise<boolean> => {
+      if (!next) return setOn(false)
+      change({ mode: 'voice', notes: true })
+      return setOn(true)
+    },
+    [change, setOn],
+  )
   const setMode = useCallback((mode: SingMode) => change({ mode }), [change])
   const setSnap = useCallback((snap: boolean) => change({ snap }), [change])
   const setVoice = useCallback((voice: boolean) => change({ voice }), [change])
@@ -604,6 +648,12 @@ export function useSing(options: UseSingOptions) {
 
   useEffect(() => stop, [stop])
 
+  // While the voice plays the Keys and was not asked for itself, its microphone is in no take: the engine is told.
+  const voiceOnly = voicePlays({ on, mode: settings.mode, notes: settings.notes }) && !settings.voice
+  useEffect(() => {
+    if (started) engineRef.current?.setVoiceOnly(voiceOnly)
+  }, [engineRef, started, voiceOnly])
+
   /**
    * Keeps what was sung. Voice: the notes as the instrument played them, each
    * section a take, and with `voice` on the voice itself beside it. Hits: each
@@ -636,18 +686,32 @@ export function useSing(options: UseSingOptions) {
   }, [])
 
   /**
-   * How much earlier than it sounded a section of a channel lands: the notes
-   * a sung line played were struck once its pitch had settled and the capture
-   * had come in, and the line itself was sung that much before.
+   * How long after it was sung a note the voice plays is heard: the notes a
+   * sung line plays are struck once its pitch has settled and the capture
+   * has come in. A take of what the voice plays is placed by it. 0 until
+   * Sing has listened once.
    */
-  const earlierSec = useCallback((from: KeepChannel): number => {
-    if (from !== 'keys') return 0
+  const lagSec = useCallback((): number => {
     const listener = listenerRef.current?.listener
     if (!listener) return 0
-    // Only while something sung can still be in the buffer.
-    if (performance.now() - sungAt.current > LOOP_LENGTH_SEC * 1000) return 0
-    return listener.lagSec + Math.max(0, optionsRef.current.inputLatencySec())
+    // Before a note has been measured, as it is expected to be: a recording may begin ahead of the first note,
+    // and is laid by one number from its first layer to its last.
+    return (listener.lagSec || listener.expectedLagSec) + Math.max(0, optionsRef.current.inputLatencySec())
   }, [])
+
+  /**
+   * How much earlier than it sounded a section of a channel lands: the notes
+   * a sung line played sounded that much after the line itself was sung.
+   */
+  const earlierSec = useCallback(
+    (from: KeepChannel): number => {
+      if (from !== 'keys') return 0
+      // Only while something sung can still be in the buffer.
+      if (performance.now() - sungAt.current > LOOP_LENGTH_SEC * 1000) return 0
+      return lagSec()
+    },
+    [lagSec],
+  )
 
   const view: SingView = useMemo(
     () => ({
@@ -688,12 +752,15 @@ export function useSing(options: UseSingOptions) {
     ...settings,
     /** The one switch the snap once was: Voice to the piece's key, Hits to the grid. */
     snap: singSnap(settings),
+    /** The voice plays the Keys. */
+    plays: voicePlays({ on, mode: settings.mode, notes: settings.notes }),
     learning,
     note,
     clearNote: useCallback(() => setNote(null), []),
     /** Says something where Sing says why it did not do what was asked. */
     say: useCallback((said: string) => setNote(said), []),
     setOn,
+    play,
     change,
     setMode,
     setSnap,
@@ -701,6 +768,7 @@ export function useSing(options: UseSingOptions) {
     learn,
     cancelLearn: endLearning,
     keepSung,
+    lagSec,
     earlierSec,
     view,
     heard,

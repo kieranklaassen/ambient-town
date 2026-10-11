@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 
 import { parsePushPortName, type ControlSurface, type StorageLike } from '@kieranklaassen/live-mix'
-import { DeviceFrame, infoProps, infoText, KeptSheet, type MeterSource, SheetPart } from '@kieranklaassen/live-mix/react'
+import { DeviceFrame, infoProps, infoText, KeptSheet, type MeterSource, PlainAction, SheetPart, Tick } from '@kieranklaassen/live-mix/react'
 
 import { soundStripOwner } from '@/audio/arrangement-score'
 import type { PluginBuffer, PluginHostState } from '@/audio/plugin-host'
@@ -23,7 +23,7 @@ import MidiControls from './midi-controls'
 import MidiMapCell, { type MidiMapLink } from './midi-map-cell'
 import MixView, { MixSide, type MixProps } from './mixer'
 import { PeakWatch } from './peak-holds'
-import PlayToolsBar, { type PlayTools } from './play-tools-bar'
+import PlayToolsBar, { type PlayTools, VOICE_TAKES, voiceInfo } from './play-tools-bar'
 import PluginsPanel from './plugins-panel'
 import PushPanel from './push-panel'
 import type { RandomizeTools } from './randomize'
@@ -786,7 +786,7 @@ export default function DeviceStrip({
             <>
               <DeviceFrame
                 title="Play"
-                info="Where the Keys channel starts: what is played on the computer's keys, MIDI or a Push comes in here. Latch holds it, and the scale lock snaps it to the key and scale chosen here, which is also the key the chords are in. Set up inputs opens the sheet of what plays."
+                info="Where the Keys channel starts: what is played on the computer's keys, MIDI or a Push comes in here, and with Voice ticked what you sing. Latch holds it, and the scale lock snaps it to the key and scale chosen here, which is also the key the chords are in. Set up inputs opens the sheet of what plays."
                 className="w-[212px] shrink-0"
                 data-testid="device-play"
               >
@@ -1031,6 +1031,43 @@ export default function DeviceStrip({
             >
               <div className="al-inputs__list">
                 <PushPanel enabled={enabled} connection={push.connection} status={push.status} />
+              </div>
+            </SheetPart>
+          )}
+          {play.voice && (
+            <SheetPart
+              name="Voice"
+              state={play.voice.on ? 'Playing the Keys' : 'Off'}
+              on={play.voice.on}
+              line={`Hum, sing or whistle into the microphone and each note plays the instrument. ${VOICE_TAKES[play.voice.takes]}`}
+              data-testid="device-voice"
+              {...infoProps('Voice', voiceInfo(play.voice))}
+            >
+              <div className="al-inputs__row">
+                <Tick
+                  on={play.voice.on}
+                  onChange={play.voice.onChange}
+                  disabled={play.voice.disabled || play.voice.busy}
+                  aria-busy={play.voice.busy || undefined}
+                  data-testid="device-voice-on"
+                  {...infoProps('Voice', voiceInfo(play.voice))}
+                >
+                  Play with my voice
+                </Tick>
+                {/* Sing's panel is under this sheet: the sheet gets out of its way. */}
+                <PlainAction
+                  onClick={() => {
+                    play.voice?.onSetUp()
+                    setInputsOpen(false)
+                  }}
+                  data-testid="device-voice-set-up"
+                  {...infoProps(
+                    'Set up Sing',
+                    'Closes this sheet and shows Sing in the Record panel of the Mic: how sung notes are pulled to the key, their timing and loudness, what your vowel moves, and whether your voice is kept too.',
+                  )}
+                >
+                  Set up Sing
+                </PlainAction>
               </div>
             </SheetPart>
           )}

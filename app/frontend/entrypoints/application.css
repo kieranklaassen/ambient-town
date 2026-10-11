@@ -7164,9 +7164,16 @@ html.al-number-dragging * {
   }
 }
 
-/* At the bar's least height what plays is named in the sheet alone: its way in stays. */
+/* At the bar's least height what plays is named in the sheet alone: its way in stays, and beside it the one of them that is switched here, the voice. */
 @container play (max-height: 110px) {
-  .al-play__from > .al-play__line {
+  .al-play__from {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .al-play__from > .al-play__line > .lm-pill,
+  .al-play__from > .al-play__line:not(:has(.lm-tick)) {
     display: none;
   }
 }
@@ -7268,6 +7275,14 @@ html.al-number-dragging * {
   max-inline-size: 360px;
   overflow-y: auto;
   font-size: 11px;
+}
+
+/* A switch and the way to where it is set up, side by side; on a narrow sheet the second goes under the first. */
+.al-inputs__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
 }
 
 /* ---- The strip at a chain's left with its fader standing, as in the Mix ---- */

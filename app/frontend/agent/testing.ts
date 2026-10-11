@@ -52,7 +52,7 @@ import {
   addVowelFilter,
   vowelFilterAmong,
 } from '@/audio/vowel-filter'
-import { DEFAULT_SING, changedSing, singSnap } from '@/pages/live/use-sing'
+import { DEFAULT_SING, changedSing, singSnap, voicePlays, voiceTakes } from '@/pages/live/use-sing'
 import { BUILT_IN_INSTRUMENT, LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
 import { HITS_FIRST_KEY, hitKeys, keyReach, nextUsefulKey } from '@/audio/instrument-zones'
 import { ZONE_BUDGET_BYTES, ZONE_INSTRUMENT, instrumentBytes, keyName, playedInstrument, soundsThatDiffer, type MadeInstrument } from '@/audio/made-instruments'
@@ -454,6 +454,8 @@ export interface TestHostOptions {
   accountServer?: boolean
   /** Takes already recorded and kept. */
   takes?: (SampleItem & { durationSec: number })[]
+  /** False for a browser with no WebGL: the studio look is picked there and the plates are drawn flat. */
+  studioDrawn?: boolean
   server?: boolean
   /** Where session files are written and read: the disk and its dialogs, as the test has them. */
   files?: SessionFiles
@@ -611,6 +613,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   // A chain is being loaded: the page loads one at a time (use-factory.ts).
   let chainBusy = false
   const library = options.library ?? []
+  const studioDrawn = options.studioDrawn ?? true
   const takes = options.takes ?? []
   const walkInbox = new WalkInbox()
   // The chord a click on the panel chose for edits, as `useChords` keeps it.
@@ -669,6 +672,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     audio: { started: engine !== null, status: engine ? 'live' : 'starting', error: null },
     scheme: 'graphite',
     plateLook: 'studio',
+    plateLookDrawn: studioDrawn ? 'studio' : 'flat',
     previewMode: true,
     previewVolumeDb: DEFAULT_PREVIEW_VOLUME_DB,
     computerKeys: true,
@@ -846,6 +850,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     sing: {
       on: false,
       busy: false,
+      plays: false,
+      takes: voiceTakes(DEFAULT_SING.voice, { enabled: false, voiceOver: false }),
       ...DEFAULT_SING,
       snap: singSnap(DEFAULT_SING),
       learning: null,
@@ -1573,8 +1579,14 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     engine: () => engine,
     state: () => ({
       ...page,
-      // On an engine that runs, a knob that is no longer there is listed as gone, as on the page.
-      sing: engine && typeof engine.addEffect === 'function' ? { ...page.sing, moves: markGone(page.sing.moves, voiceSurface) } : page.sing,
+      sing: {
+        ...page.sing,
+        // As the page says them: whether the voice plays the Keys, and what Keep and Record take while it does.
+        plays: voicePlays(page.sing),
+        takes: voiceTakes(page.sing.voice, page.input.second),
+        // On an engine that runs, a knob that is no longer there is listed as gone, as on the page.
+        moves: engine && typeof engine.addEffect === 'function' ? markGone(page.sing.moves, voiceSurface) : page.sing.moves,
+      },
       sounds: sounds(),
       library: !accountServer ? 'no-server' : options.account === undefined ? 'signed-out' : 'ready',
     }),
@@ -1609,6 +1621,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     setPlateLook: (look) => {
       page.plateLook = look
+      // A test's browser draws Studio unless the test says it cannot (`studioDrawn`).
+      page.plateLookDrawn = look === 'studio' && !studioDrawn ? 'flat' : look
     },
     setPreviewMode: (on) => {
       page.previewMode = on

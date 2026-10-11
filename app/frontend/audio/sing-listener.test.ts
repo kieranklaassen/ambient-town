@@ -150,6 +150,24 @@ describe('SingListener, Voice', () => {
     expect(listener.lagSec).toBeLessThan(0.16)
   })
 
+  it('expects that lag before a note has been measured: near what it then measures, and later with a steadier feel', () => {
+    const fresh = new SingListener({ sampleRate: RATE, snap: (midi) => sungNote(midi, null), onNoteOn: () => {}, onNoteOff: () => {} })
+    expect(fresh.lagSec).toBe(0)
+    // Nothing has come in: the settling and half a window.
+    const before = fresh.expectedLagSec
+    expect(before).toBeGreaterThan(0.06)
+    // Whole chunks, as a capture sends them.
+    const { listener } = listen(samples.subarray(0, samples.length - (samples.length % CHUNK)))
+    // A chunk of the capture is waited for too, once one has been heard.
+    expect(listener.expectedLagSec).toBeCloseTo(before + CHUNK / RATE, 9)
+    expect(Math.abs(listener.expectedLagSec - listener.lagSec)).toBeLessThan(0.03)
+    const even = listener.expectedLagSec
+    listener.setFeel('steady')
+    expect(listener.expectedLagSec).toBeGreaterThan(even)
+    listener.setFeel('quick')
+    expect(listener.expectedLagSec).toBeLessThan(even)
+  })
+
   it('hears nothing in hiss, and ends the note that sounds when the listening does', () => {
     let state = 3
     const hiss = Float32Array.from({ length: RATE }, () => {

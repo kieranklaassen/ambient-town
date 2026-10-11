@@ -151,6 +151,8 @@ export class SingListener {
   private lastHitFrame = -Infinity
   /** The frame after the last sample heard. */
   private endFrame = 0
+  /** How long the last chunk heard was, in frames: 0 before any. */
+  private chunkFrames = 0
   /** The loudest sample of the last chunk, for a meter. */
   level = 0
   /** How loud the voice is and where its vowel stands, as of the last window. */
@@ -228,6 +230,18 @@ export class SingListener {
     return sorted[sorted.length >> 1]! / this.options.sampleRate
   }
 
+  /**
+   * `lagSec` as it is expected to be before a note has been measured: the
+   * time the pitch takes to settle, with the feel as it is; half a window,
+   * since a note begins at the middle of the first window that held it; and
+   * a chunk of the capture, which is waited for before any of it is heard.
+   * A recording that begins before the first note is placed by it.
+   */
+  get expectedLagSec(): number {
+    const frames = (SING_WINDOW_FRAMES * this.step) / 2 + this.chunkFrames
+    return SING_FEEL[this.feelValue].settleSec + frames / this.options.sampleRate
+  }
+
   /** Nothing is listened to any more: the note that sounds ends, and what was half heard is dropped. */
   silence(): void {
     for (const event of this.settler.end(this.windows)) if (event.type === 'off') this.noteOff(this.endFrame)
@@ -271,6 +285,7 @@ export class SingListener {
     if (this.modeValue === 'voice') this.hearVoice(samples, chunk.startFrame)
     else this.hearHits(samples, chunk.startFrame)
     this.endFrame = chunk.startFrame + samples.length
+    this.chunkFrames = samples.length
     this.forget()
   }
 

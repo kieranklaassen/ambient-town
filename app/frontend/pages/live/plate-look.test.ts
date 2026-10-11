@@ -7,6 +7,7 @@ import {
   PLATE_LOOKS,
   PLATE_LOOK_STORAGE_KEY,
   isPlateLook,
+  plateLookDrawn,
   readStoredPlateLook,
   storePlateLook,
 } from './plate-look'
@@ -39,6 +40,14 @@ describe('plate looks', () => {
     expect(PLATE_LOOKS.map((entry) => entry.look)).toEqual(['studio', 'flat'])
     expect(PLATE_LOOKS.map((entry) => entry.label)).toEqual(['Studio', 'Flat'])
     expect(DEFAULT_PLATE_LOOK).toBe('studio')
+  })
+
+  it('says what the plates are drawn in: flat where Studio is picked and cannot be drawn', () => {
+    expect(plateLookDrawn('studio', true)).toBe('studio')
+    expect(plateLookDrawn('studio', false)).toBe('flat')
+    // Flat is drawn as picked whatever the browser can do; it is not asked.
+    expect(plateLookDrawn('flat', false)).toBe('flat')
+    expect(plateLookDrawn('flat', true)).toBe('flat')
   })
 
   it('knows a look from anything else', () => {

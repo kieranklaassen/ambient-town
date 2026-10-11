@@ -30,6 +30,7 @@ import {
   infoProps,
   infoText,
   themes,
+  useStudioLook,
   type PlateLook,
 } from '@kieranklaassen/live-mix/react'
 
@@ -262,7 +263,7 @@ import { readStoredPreviewMode, storePreviewMode } from './preview-mode'
 import { clampPreviewVolume, previewVolumeGain, readStoredPreviewVolume, storePreviewVolume } from './preview-volume'
 import { useDisplaySize } from './display-size'
 import Grit from './grit'
-import { readStoredPlateLook, storePlateLook } from './plate-look'
+import { plateLookDrawn, readStoredPlateLook, storePlateLook } from './plate-look'
 import { readStoredScheme, storeScheme, type Scheme } from './scheme-switch'
 import {
   ZOOM_MIN,
@@ -358,7 +359,7 @@ import { useSecondInput } from './use-second-input'
 import type { SecondInputSource } from './second-input-controls'
 import { useKeep, type KeepChannel } from './use-keep'
 import { RECORD_MODES, readRecordMode, storeRecordMode, type RecordModeId } from './record-modes'
-import { singGridSec, useSing } from './use-sing'
+import { singGridSec, useSing, voiceTakes } from './use-sing'
 import { useFreeze } from './use-freeze'
 import CleanWindow from './clean-window'
 import InstrumentEditorWindow from './instrument-editor'
@@ -1027,6 +1028,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const [scheme, setScheme] = useState<Scheme>(() => readStoredScheme(browserStorage()))
   // How the effects and the instruments are drawn: as boxes photographed from above (Studio), or flat.
   const [plateLook, setPlateLook] = useState<PlateLook>(() => readStoredPlateLook(browserStorage()))
+  // What they are really drawn in: flat where Studio is picked and this browser has no WebGL to draw it with.
+  // The kit is only asked whether it can while Studio is picked, so Flat never builds a shader.
+  const platesDrawn = plateLookDrawn(plateLook, useStudioLook(plateLook))
   // How large a touch screen draws the page: a phone starts a quarter larger, for a finger.
   const displaySize = useDisplaySize(browserStorage())
   // How far the timeline is zoomed in, and whether it follows the playhead.
@@ -2380,6 +2384,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
 
   // Recording the live input ---------------------------------------------------
 
+  // Sing is set up further down: how long after it was sung a note the voice plays is heard reaches a take through a ref.
+  const singLag = useRef<() => number>(() => 0)
   const recording = useLiveRecording({
     engineRef,
     arrangement,
@@ -2394,7 +2400,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       return on
     },
     inputRefusal: () => recordRefusal(input.refusal()),
-    latencySec: () => input.compensationRef.current.sec,
+    // A take of what the voice plays (Voice, in the Play block) lands where it was sung: its notes sounded a moment after.
+    latencySec: () => (engineRef.current?.takeSource === 'keys' ? singLag.current() : input.compensationRef.current.sec),
     layerFadeDb: input.layerFadeNow,
     transportRef,
     changeTransport,
@@ -2507,6 +2514,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     keep,
   })
   singEarlier.current = sing.earlierSec
+  singLag.current = sing.lagSec
+  // What Keep and Record take while the voice plays the Keys: the Play block, the record button and the agent say it.
+  const singTakes = voiceTakes(sing.voice, { enabled: secondInput.capture.enabled, voiceOver: secondInput.voiceOver })
   // Freeze: a hold keeps the sound of this moment sounding, on a voice of the engine's own.
   const freeze = useFreeze({ engineRef, started, storage: browserStorage(), keep })
   // Grains: a sound opened as a wave and played from a spot of it, on a voice of the engine's own.
@@ -2585,6 +2595,11 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     storeRecordMode(browserStorage(), mode)
   }, [])
   const showRecordList = useCallback(() => setRecordInside(false), [])
+  /** Brings up Sing, in the Record panel of the Mic: where the voice that plays the Keys is set up, and where it says what it could not do. */
+  const showSing = useCallback(() => {
+    showChain('input')
+    showRecordMode('sing')
+  }, [showChain, showRecordMode])
   const promptShown = recordInside && recordModeId === 'play'
   // Play this: a chord, a pattern or a phrase to play, shown while its controls are the ones open.
   const prompt = usePrompt({
@@ -5367,6 +5382,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     audio: { started, status: audioStatus, error: startError },
     scheme,
     plateLook,
+    plateLookDrawn: platesDrawn,
     previewMode,
     previewVolumeDb: previewVolume,
     computerKeys,
@@ -5511,6 +5527,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     sing: {
       on: sing.on,
       busy: sing.busy,
+      plays: sing.plays,
+      takes: singTakes,
       mode: sing.mode,
       snap: sing.snap,
       pitch: sing.pitch,
@@ -6546,7 +6564,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       openAt={settingsAt}
       scheme={scheme}
       onSchemeChange={changeScheme}
-      plates={{ look: plateLook, onChange: changePlateLook }}
+      plates={{ look: plateLook, drawn: platesDrawn, onChange: changePlateLook }}
       onShortcuts={() => setShortcutsOpen(true)}
       time={timeControls}
       desktopApp={macApp}
@@ -6808,6 +6826,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             onLoopEnabledChange={(enabled) => arrangement.setLoopEnabled(enabled)}
             recording={recording.state}
             recordEnabled={started}
+            recordsKeys={sing.plays && singTakes === 'keys'}
             onRecordToggle={recording.toggle}
             recordError={recording.error}
             recordFault={recording.fault}
@@ -7653,6 +7672,22 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             latched,
             computerKeys,
             shown: promptShown ? prompt.keys : undefined,
+            // The microphone is the main station's: a remote has none to sing into.
+            voice:
+              audioStatus === 'remote'
+                ? undefined
+                : {
+                    on: sing.plays,
+                    busy: sing.busy,
+                    disabled: !started,
+                    takes: singTakes,
+                    onChange: (on) =>
+                      void sing.play(on).then((plays) => {
+                        // It did not come on: Sing says why beside its own switch, which is brought up.
+                        if (on && !plays) showSing()
+                      }),
+                    onSetUp: showSing,
+                  },
           }}
           chords={chords.tools}
           surface={surface}
