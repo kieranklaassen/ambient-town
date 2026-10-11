@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
 import { strokeSounds } from '@/audio/passes'
-import { DEFAULT_BPM, setFieldTempo } from '@/audio/tempo'
+import { DEFAULT_BARS, DEFAULT_BPM, DEFAULT_SIGNATURE, defaultGrid, setFieldBars, setFieldGrid, setFieldTempo, setFieldTime } from '@/audio/tempo'
 
 import { runTool } from '../run'
 import { createTestHost, type TestHost } from '../testing'
@@ -842,6 +842,252 @@ describe('set_length', () => {
     expect((await call(host, 'get_state')).export).toMatchObject({ maxPasses: 9 })
     expect(await refusal(host, 'set_length', { duplicate: true })).toContain('past the 256')
     expect(host.arrangement.bars).toBe(200)
+  })
+})
+
+describe('set_time', () => {
+  afterEach(() => {
+    // How the field is read, its signature, its bars and its grid are the module's own: the next test starts from a new piece's.
+    setFieldTime('time', DEFAULT_SIGNATURE)
+    setFieldBars(DEFAULT_BARS)
+    setFieldTempo(DEFAULT_BPM)
+    setFieldGrid(defaultGrid())
+  })
+
+  /** What the tool says of the time, without what it says of the loop and the strokes beside it. */
+  const timeOf = ({ loopLengthSec: _loop, strokes: _strokes, ...time }: Record<string, any>) => time
+
+  it('reads all of it when called with nothing: a fresh piece is read by time, in four four, with a grid that is not drawn', async () => {
+    const host = createTestHost()
+    expect(await call(host, 'set_time')).toMatchObject({
+      by: 'time',
+      signature: '4/4',
+      barBeats: 4,
+      bars: 16,
+      mostBars: 256,
+      bpm: 120,
+      grid: { step: '1/4', triplets: false, snap: true, label: '1/4', drawn: false },
+      // Read by time a stroke lands on the beat, always.
+      snapSec: 0.5,
+      landsOn: true,
+      loopLengthSec: 32,
+      strokes: 0,
+    })
+    expect(host.arrangement.undoSteps).toHaveLength(0)
+  })
+
+  it('switches the piece to bpm as one undo step, and undo puts it back', async () => {
+    const host = createTestHost()
+    await paint(host, 4)
+    const steps = host.arrangement.undoSteps.length
+    const time = await call(host, 'set_time', { by: 'bpm' })
+    expect(time).toMatchObject({ by: 'bpm', signature: '4/4', bars: 16, loopLengthSec: 32, strokes: 1 })
+    // The grid is drawn now, and it is what a stroke lands on.
+    expect(time.grid).toMatchObject({ step: '1/4', drawn: true })
+    expect(host.arrangement.time.by).toBe('bpm')
+    expect(host.arrangement.undoSteps).toHaveLength(steps + 1)
+    expect(host.arrangement.undoLabel).toBe('Read the piece in bars')
+    // Nothing that sounds changed.
+    expect(starts(host)).toEqual([4])
+
+    // Asked for again, it is no step.
+    await call(host, 'set_time', { by: 'bpm' })
+    expect(host.arrangement.undoSteps).toHaveLength(steps + 1)
+
+    expect(await call(host, 'undo')).toMatchObject({ undone: 1, strokes: 1, canUndo: true, canRedo: true })
+    expect(host.arrangement.time.by).toBe('time')
+    expect(await call(host, 'set_time')).toMatchObject({ by: 'time', grid: { drawn: false } })
+    // And back by time is a step of its own.
+    await call(host, 'redo')
+    expect(await call(host, 'set_time', { by: 'time' })).toMatchObject({ by: 'time', signature: '4/4' })
+    expect(host.arrangement.undoLabel).toBe('Read the piece in seconds')
+  })
+
+  it('sets a signature on a piece read by time and reads it in bars, both in one undo step', async () => {
+    const host = createTestHost()
+    expect(await call(host, 'set_time', { signature: '3/4' })).toMatchObject({
+      by: 'bpm',
+      signature: '3/4',
+      barBeats: 3,
+      // The count of bars is kept: sixteen of three are 48 beats, 24 s at 120.
+      bars: 16,
+      mostBars: 341,
+      loopLengthSec: 24,
+      grid: { drawn: true },
+    })
+    expect(host.arrangement.time).toEqual({ by: 'bpm', signature: { beats: 3, unit: 4 } })
+    expect(host.arrangement.undoSteps).toHaveLength(1)
+    expect(await call(host, 'undo')).toEqual({ undone: 1, strokes: 0, canUndo: false, canRedo: true })
+    expect(await call(host, 'set_time')).toMatchObject({ by: 'time', signature: '4/4', barBeats: 4, bars: 16, mostBars: 256, loopLengthSec: 32 })
+  })
+
+  it('takes as many bars of the new signature as hold what is painted, with every stroke on its beat', async () => {
+    const host = createTestHost()
+    // The second stroke ends on the end of the piece: beat 64.
+    await paint(host, 4, 30)
+    const steps = host.arrangement.undoSteps.length
+    // Sixteen bars of three would end at beat 48: twenty two hold 64.
+    expect(await call(host, 'set_time', { signature: '3/4' })).toMatchObject({ signature: '3/4', bars: 22, loopLengthSec: 33, strokes: 2 })
+    expect(starts(host)).toEqual([4, 30])
+    expect(host.arrangement.undoSteps).toHaveLength(steps + 1)
+    await call(host, 'undo')
+    expect(host.arrangement.bars).toBe(16)
+    expect(host.arrangement.time).toEqual({ by: 'time', signature: { beats: 4, unit: 4 } })
+    expect(starts(host)).toEqual([4, 30])
+  })
+
+  it('keeps the piece read by time when by says so with the signature', async () => {
+    const host = createTestHost()
+    expect(await call(host, 'set_time', { signature: '3/4', by: 'time' })).toMatchObject({
+      by: 'time',
+      signature: '3/4',
+      barBeats: 3,
+      mostBars: 341,
+      grid: { drawn: false },
+      snapSec: 0.5,
+      landsOn: true,
+    })
+    expect(host.arrangement.undoSteps).toHaveLength(1)
+  })
+
+  it('reads a piece in bars for the signature it already has, and takes one a list would not offer', async () => {
+    const host = createTestHost()
+    expect(await call(host, 'set_time', { signature: '4/4' })).toMatchObject({ by: 'bpm', signature: '4/4', bars: 16 })
+    expect(host.arrangement.undoSteps).toHaveLength(1)
+    // Seven eighths are three and a half beats: 256 bars of four hold 292 of them.
+    expect(await call(host, 'set_time', { signature: '7/8' })).toMatchObject({ by: 'bpm', signature: '7/8', barBeats: 3.5, mostBars: 292 })
+    expect(await call(host, 'set_time', { signature: '6 8' })).toMatchObject({ signature: '6/8', barBeats: 3 })
+  })
+
+  it('refuses a signature the piece cannot take, and says what one is', async () => {
+    const host = createTestHost()
+    for (const signature of ['5/3', '0/4', '33/4', '32/2', 'waltz', '3', '']) {
+      const said = await refusal(host, 'set_time', { signature })
+      expect(said, signature).toContain(`"${signature}" is no time signature the piece can take`)
+      expect(said, signature).toContain('written as "3/4"')
+    }
+    expect(await refusal(host, 'set_time', { signature: 34 })).toContain('signature')
+    expect(await refusal(host, 'set_time', { by: 'beats' })).toContain('by')
+    expect(host.arrangement.time).toEqual({ by: 'time', signature: { beats: 4, unit: 4 } })
+    expect(host.arrangement.undoSteps).toHaveLength(0)
+  })
+
+  it('refuses the grid while the piece is read by time, and leaves the grid as it was', async () => {
+    const host = createTestHost()
+    for (const args of [{ grid: '1/16' }, { triplets: true }, { snap: false }, { grid: '1/8', by: 'time' }]) {
+      expect(await refusal(host, 'set_time', args), JSON.stringify(args)).toContain('only while the piece is read by bpm')
+    }
+    expect(host.page.grid).toEqual(defaultGrid())
+    // Asked to be read by time in the same call, a piece read by bpm refuses it too, and stays as it is.
+    await call(host, 'set_time', { by: 'bpm' })
+    expect(await refusal(host, 'set_time', { by: 'time', grid: '1/16' })).toContain('only while the piece is read by bpm')
+    expect(host.arrangement.time.by).toBe('bpm')
+    expect(host.page.grid).toEqual(defaultGrid())
+    expect(await refusal(host, 'set_time', { grid: '1/3' })).toContain('grid')
+    expect(await refusal(host, 'set_time', { snap: 'off' })).toContain('snap')
+  })
+
+  it('takes the grid together with by "bpm", or with a signature, which reads the piece in bars', async () => {
+    const host = createTestHost()
+    const time = await call(host, 'set_time', { by: 'bpm', grid: '1/16', triplets: true })
+    expect(time).toMatchObject({
+      by: 'bpm',
+      grid: { step: '1/16', triplets: true, snap: true, label: '1/16T', drawn: true },
+      // A sixteenth triplet is a sixth of a beat: a twelfth of a second at 120.
+      snapSec: 0.0833,
+      landsOn: true,
+    })
+    expect(host.page.grid).toEqual({ step: '1/16', triplet: true, snap: true })
+
+    const other = createTestHost()
+    expect(await call(other, 'set_time', { signature: '6/8', grid: '1/8' })).toMatchObject({
+      by: 'bpm',
+      signature: '6/8',
+      grid: { step: '1/8', triplets: false, snap: true, label: '1/8', drawn: true },
+      snapSec: 0.25,
+    })
+  })
+
+  it('sets the step, the triplets and the snap each on its own, with no undo step for any of them', async () => {
+    const host = createTestHost()
+    await call(host, 'set_time', { by: 'bpm' })
+    const history = { canUndo: host.arrangement.snapshot.canUndo, steps: host.arrangement.undoSteps.length }
+    expect(history).toEqual({ canUndo: true, steps: 1 })
+
+    expect((await call(host, 'set_time', { grid: '2 bars' })).grid).toEqual({ step: '2 bars', triplets: false, snap: true, label: '2 bars', drawn: true })
+    // Two bars of four are eight beats: four seconds.
+    expect(await call(host, 'set_time')).toMatchObject({ snapSec: 4, landsOn: true })
+    expect((await call(host, 'set_time', { grid: '1/8' })).grid).toMatchObject({ step: '1/8', triplets: false, snap: true })
+    expect((await call(host, 'set_time', { triplets: true })).grid).toMatchObject({ step: '1/8', triplets: true, snap: true, label: '1/8T' })
+    // With the snap off the step is still a step, and nothing lands on it.
+    expect(await call(host, 'set_time', { snap: false })).toMatchObject({
+      grid: { step: '1/8', triplets: true, snap: false, label: '1/8T', drawn: true },
+      snapSec: 0.1667,
+      landsOn: false,
+    })
+    expect(host.page.grid).toEqual({ step: '1/8', triplet: true, snap: false })
+    expect({ canUndo: host.arrangement.snapshot.canUndo, steps: host.arrangement.undoSteps.length }).toEqual(history)
+
+    // Undo takes back how the piece is read, not the grid: it is this browser's own, like the zoom.
+    await call(host, 'undo')
+    expect(await call(host, 'set_time')).toMatchObject({
+      by: 'time',
+      grid: { step: '1/8', triplets: true, snap: false, drawn: false },
+      snapSec: 0.5,
+      landsOn: true,
+    })
+  })
+
+  it('says the same of the time as get_state does', async () => {
+    const host = createTestHost()
+    expect((await call(host, 'get_state')).transport.time).toEqual(timeOf(await call(host, 'set_time')))
+    const set = await call(host, 'set_time', { signature: '3/4', grid: '1/8', triplets: true, snap: false })
+    const { transport } = await call(host, 'get_state')
+    expect(transport.time).toEqual(timeOf(set))
+    expect(transport.time).toMatchObject({ by: 'bpm', signature: '3/4', barBeats: 3, mostBars: 341, landsOn: false })
+    expect(transport.snapSec).toBe(transport.time.snapSec)
+  })
+
+  it('starts each new piece on the grid a browser starts on', async () => {
+    const host = createTestHost()
+    await call(host, 'set_time', { by: 'bpm', grid: '1/32', snap: false })
+    const next = createTestHost()
+    expect(next.page.grid).toEqual(defaultGrid())
+    expect(await call(next, 'set_time')).toMatchObject({ by: 'time', signature: '4/4', snapSec: 0.5, landsOn: true })
+  })
+})
+
+describe('set_length, in bars of another signature', () => {
+  afterEach(() => {
+    setFieldTime('time', DEFAULT_SIGNATURE)
+    setFieldBars(DEFAULT_BARS)
+    setFieldGrid(defaultGrid())
+  })
+
+  it('takes as many bars of three as come to 1024 quarter notes, and refuses one more', async () => {
+    const host = createTestHost()
+    await call(host, 'set_time', { signature: '3/4' })
+    // 1024 beats in threes: 341 bars, 511.5 s at 120.
+    expect(await call(host, 'set_length', { bars: 341 })).toMatchObject({ bars: 341, loopLengthSec: 511.5 })
+    expect(await refusal(host, 'set_length', { bars: 342 })).toBe('A piece in 3/4 can be 341 bars at most: bars was 342.')
+    expect(host.arrangement.bars).toBe(341)
+    // More than four four allows is a length here.
+    expect(await call(host, 'set_length', { bars: 300 })).toMatchObject({ bars: 300, loopLengthSec: 450 })
+  })
+
+  it('refuses in four four what only a shorter bar has room for', async () => {
+    const host = createTestHost()
+    expect(await refusal(host, 'set_length', { bars: 300 })).toBe('A piece in 4/4 can be 256 bars at most: bars was 300.')
+    expect(host.arrangement.bars).toBe(16)
+  })
+
+  it('doubles a piece of three four up to its own most, and says that most when it refuses', async () => {
+    const host = createTestHost()
+    await call(host, 'set_time', { signature: '3/4' })
+    await call(host, 'set_length', { bars: 170 })
+    expect(await call(host, 'set_length', { duplicate: true })).toMatchObject({ bars: 340 })
+    expect(await refusal(host, 'set_length', { duplicate: true })).toContain('past the 341')
+    expect(host.arrangement.bars).toBe(340)
   })
 })
 

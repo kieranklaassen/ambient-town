@@ -56,6 +56,18 @@ describe('get_state', () => {
       pass: 1,
       seed: 1,
       snapSec: SNAP_SEC,
+      // Read by time, as every piece starts: four four underneath, and a grid that is not drawn.
+      time: {
+        by: 'time',
+        signature: '4/4',
+        barBeats: 4,
+        bars: 16,
+        mostBars: 256,
+        bpm: 120,
+        grid: { step: '1/4', triplets: false, snap: true, label: '1/4', drawn: false },
+        snapSec: SNAP_SEC,
+        landsOn: true,
+      },
       follow: 'on',
       zoom: 1,
       markers: [],

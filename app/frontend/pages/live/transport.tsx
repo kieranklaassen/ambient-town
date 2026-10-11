@@ -7,7 +7,7 @@ import { tapeLabel, tapeReach } from '@/audio/tape'
 import HeaderPanel from './header-panel'
 import OpenWindowCell, { type OpenWindowTools } from './open-window'
 import { keyLine } from './info-keys'
-import { DEFAULT_BPM, FIELD_BARS, MAX_BPM, MIN_BPM, bpmLabel, loopLengthAt } from '@/audio/tempo'
+import { DEFAULT_BPM, FIELD_BARS, MAX_BPM, MIN_BPM, barPlaceLabel, beatSecAt, bpmLabel, loopLengthAt, type TimeSignature } from '@/audio/tempo'
 import { formatShortcutKeys, isMacPlatform, shortcutKeys, shortcutLabel } from './keymap'
 import { ChevronDown } from './picker'
 import type { PlayheadStore } from './playhead-store'
@@ -118,6 +118,12 @@ interface TransportProps {
   bpm?: number
   /** How many bars the piece is; left out, the field's own. */
   bars?: number
+  /**
+   * The piece's time signature, while it is read by tempo: the playhead is
+   * then said in bars and beats, and the loop's length in bars. Left out, the
+   * piece is read by time and the bar says seconds.
+   */
+  signature?: TimeSignature
   /** Ableton Link; left out, the bar has no Link cell. */
   link?: LinkCell
   onLinkToggle?: () => void
@@ -372,6 +378,7 @@ export default function Transport({
   markers,
   bpm,
   bars = FIELD_BARS,
+  signature,
   link,
   onLinkToggle,
   linkMenu,
@@ -400,7 +407,9 @@ export default function Transport({
   const linkable = link?.status === 'on' || link?.status === 'off'
   // How long the loop is: the piece's length at this tempo, in seconds.
   const loopSec = loopLengthAt(bpm ?? DEFAULT_BPM, bars)
-  const loopLabel = `${formatSeconds(loopSec)}s`
+  const loopLabel = signature ? String(bars) : `${formatSeconds(loopSec)}s`
+  // Read by tempo the length is a count of bars, and says so where the bar has the room: at 1280 px it has none.
+  const loopUnit = signature ? <span className="pl-1 text-al-dim max-[1379px]:hidden">{bars === 1 ? 'bar' : 'bars'}</span> : null
   // The room the length has, and the drift in its place: six figures, or as many as a long piece's length takes ("626.94s").
   const loopRoom = { width: `${Math.max(6, loopLabel.length)}ch` }
   return (
@@ -627,10 +636,16 @@ export default function Transport({
         data-testid="playhead-readout"
         {...infoProps(
           'Playhead',
-          'Where the playhead is, in seconds from the start of the loop, and after the slash how long the loop is. A click on the ruler or the open field puts the playhead there.',
+          signature
+            ? 'Where the playhead is, as bar, beat and sixteenth from the start of the loop, and after the slash how many bars the loop is. A click on the ruler or the open field puts the playhead there.'
+            : 'Where the playhead is, in seconds from the start of the loop, and after the slash how long the loop is. A click on the ruler or the open field puts the playhead there.',
         )}
       >
-        <PlayheadSeconds playhead={playhead} figures={readoutOf(loopSec).length} />
+        {signature ? (
+          <PlayheadBars playhead={playhead} bpm={bpm ?? DEFAULT_BPM} bars={bars} signature={signature} />
+        ) : (
+          <PlayheadSeconds playhead={playhead} figures={readoutOf(loopSec).length} />
+        )}
         <span className="px-1 text-al-dim">/</span>
         {drifting ? (
           // In the place of the loop's length, and as wide: how far off speed the tape runs.
@@ -655,9 +670,15 @@ export default function Transport({
           </span>
         ) : tape ? (
           // Room for the drift, so nothing in the bar moves when a hand takes the tape.
-          <span className="text-right" style={loopRoom}>{loopLabel}</span>
+          <>
+            <span className="text-right" style={loopRoom}>{loopLabel}</span>
+            {loopUnit}
+          </>
         ) : (
-          loopLabel
+          <>
+            {loopLabel}
+            {loopUnit}
+          </>
         )}
       </span>
       {pass !== undefined && onPassChange && (
@@ -928,6 +949,38 @@ function PlayheadSeconds({ playhead, figures: width }: { playhead: PlayheadStore
   return (
     <span ref={cellRef} className="al-ticking text-al-control-value">
       <span ref={figuresRef} />
+    </span>
+  )
+}
+
+/**
+ * The playhead as bar, beat and sixteenth, for a piece read by tempo: written
+ * to the page as the playhead moves, as the seconds are, into a cell as wide
+ * as the last place of the piece is written.
+ */
+function PlayheadBars({ playhead, bpm, bars, signature }: { playhead: PlayheadStore; bpm: number; bars: number; signature: TimeSignature }) {
+  const figuresRef = useRef<HTMLSpanElement>(null)
+  const { beats, unit } = signature
+  // The widest the place is ever written: the last sixteenth of the last bar.
+  const widest = `${bars}.${beats}.4`.replace(/\d/g, '0')
+  useLayoutEffect(() => {
+    const figures = figuresRef.current
+    if (!figures) return
+    const beatSec = beatSecAt(bpm)
+    let shown = ''
+    const move = () => {
+      const next = barPlaceLabel(playhead.get() / beatSec, { beats, unit })
+      if (next === shown) return
+      shown = next
+      if (figures.firstChild) figures.firstChild.nodeValue = next
+      else figures.textContent = next
+    }
+    move()
+    return playhead.subscribe(move)
+  }, [playhead, bpm, beats, unit])
+  return (
+    <span className="al-ticking text-right text-al-control-value" data-figures={widest} data-testid="playhead-bars">
+      <span ref={figuresRef} className="text-right" />
     </span>
   )
 }

@@ -1,4 +1,4 @@
-import { LOOP_LENGTH_SEC, SNAP_SEC } from '@/audio/tempo'
+import { BEATS_PER_BAR, BEAT_SEC, LOOP_LENGTH_SEC, SNAP_ON, SNAP_SEC } from '@/audio/tempo'
 
 /**
  * The loop's length and the grid's step, in seconds at the field's tempo:
@@ -184,17 +184,95 @@ export function clampStrokeGainDb(gainDb: number): number {
 }
 
 /**
+ * The step what is placed lands on, or 0 where it lands nowhere: a piece read
+ * by tempo can have its snap switched off (`audio/tempo.ts`). `SNAP_SEC` is
+ * still a step then, for whoever moves by one.
+ */
+export function gridSec(): number {
+  return SNAP_ON ? SNAP_SEC : 0
+}
+
+/**
  * The grid step of a drag: Alt lets go of the grid for the length of the
  * press, and so does Cmd, which is the key for it on a Mac in Ableton Live.
  */
 export function dragSnapSec(event: { altKey: boolean; metaKey?: boolean }): number {
-  return event.altKey || event.metaKey ? 0 : SNAP_SEC
+  return event.altKey || event.metaKey ? 0 : gridSec()
+}
+
+/**
+ * The bar the lines of a step start over at, in seconds, or 0 where they are
+ * counted from the start of the piece. A step that goes into the bar a whole
+ * number of times has a line on every bar line by itself, which is every step
+ * in four four, and a step of bars is bars. One that does not (a half note in
+ * three four, a quarter in seven eight) starts over at each bar, so a bar
+ * line is always a line and the last step of a bar is the shorter one.
+ */
+export function gridBarSec(stepSec: number): number {
+  const barSec = BEATS_PER_BAR * BEAT_SEC
+  if (!(stepSec > 0) || !(stepSec < barSec)) return 0
+  const fits = barSec / stepSec
+  return Math.abs(fits - Math.round(fits)) < 1e-6 ? 0 : barSec
+}
+
+/** The lines either side of `sec` on a grid that starts over at each bar of `barSec`. */
+function linesAround(sec: number, stepSec: number, barSec: number): { before: number; after: number } {
+  const bar = Math.floor(sec / barSec + 1e-9) * barSec
+  const within = Math.max(0, sec - bar)
+  const before = Math.floor(within / stepSec + 1e-9) * stepSec
+  return { before: bar + before, after: bar + Math.min(before + stepSec, barSec) }
 }
 
 /** Rounds to the snap grid; `stepSec` of 0 leaves the time free. */
-export function snapSec(sec: number, stepSec: number = SNAP_SEC): number {
+export function snapSec(sec: number, stepSec: number = gridSec()): number {
   if (stepSec <= 0) return sec
-  return Math.round(sec / stepSec) * stepSec
+  const barSec = gridBarSec(stepSec)
+  if (barSec === 0) return Math.round(sec / stepSec) * stepSec
+  const { before, after } = linesAround(sec, stepSec, barSec)
+  return sec - before < after - sec ? before : after
+}
+
+/** The line of the snap grid at or before `sec`; `stepSec` of 0 leaves the time free. */
+export function snapDownSec(sec: number, stepSec: number = gridSec()): number {
+  if (stepSec <= 0) return sec
+  const barSec = gridBarSec(stepSec)
+  if (barSec === 0) return Math.floor(sec / stepSec) * stepSec
+  return linesAround(sec, stepSec, barSec).before
+}
+
+/** The line of the snap grid at or after `sec`; `stepSec` of 0 leaves the time free. */
+export function snapUpSec(sec: number, stepSec: number = gridSec()): number {
+  if (stepSec <= 0) return sec
+  const barSec = gridBarSec(stepSec)
+  if (barSec === 0) return Math.ceil(sec / stepSec) * stepSec
+  const { before, after } = linesAround(sec, stepSec, barSec)
+  return sec - before < 1e-9 ? before : after
+}
+
+/**
+ * How far it is from the line at `lineSec` to the next: the step, or what is
+ * left of the bar where the grid starts over there.
+ */
+export function stepAfterSec(lineSec: number, stepSec: number = gridSec()): number {
+  if (stepSec <= 0) return 0
+  const barSec = gridBarSec(stepSec)
+  if (barSec === 0) return stepSec
+  return linesAround(lineSec, stepSec, barSec).after - lineSec
+}
+
+/**
+ * Where `sec` is one step on (`1`) or back (`-1`), for whoever moves by one:
+ * the arrow keys. On the grid where there is one to land on, a step free of
+ * it where the snap is off.
+ */
+export function steppedSec(sec: number, direction: 1 | -1): number {
+  const stepSec = gridSec()
+  const barSec = gridBarSec(stepSec)
+  if (barSec === 0) return snapSec(sec + direction * SNAP_SEC)
+  const { before, after } = linesAround(sec, stepSec, barSec)
+  if (direction > 0) return after
+  // From a line, the line before it; from between two, the one it has passed.
+  return sec - before > 1e-9 ? before : linesAround(before - 1e-6, stepSec, barSec).before
 }
 
 export function advancePlayhead(

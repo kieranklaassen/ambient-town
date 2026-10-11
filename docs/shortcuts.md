@@ -17,6 +17,7 @@ The keys are Ableton Live's wherever Live has a key for something the app does, 
 | ← → | Nudge the selection by the grid; with nothing selected, move the insert marker | Nudge the selected stroke or marker one step of the snap; with none selected, the playhead. Held, it walks on, step by step. In the browser's Effects list, while it has the keys, the two are the list's, as in Live's browser: → opens the picked effect's presets under it, ← folds them away or goes from a preset back to its effect, and a press with nothing to open or fold does nothing. The other three lists have no use for them, so there they still nudge |
 | 0 | Activate or deactivate the selection | Mute or unmute the selected stroke, on the top row or the number pad. With no stroke selected it does nothing. In a field that takes figures (Length, the seed, a search) a 0 is typed, and a 0 given to a control in Key Map mode does that and not this |
 | R | Reverse the selected audio clip | Play the selected stroke backwards, or forwards again |
+| Mod+U | Quantize | Put the selected stroke on the grid, its start and its end: the grid as it stands in a piece read by BPM, the beat in a piece read by time. With no stroke selected the key is the browser's |
 | Mod+C | Copy | Copy the selected stroke |
 | Mod+X | Cut | Cut the selected stroke: it is copied and comes off the field |
 | Mod+V | Paste at the insert marker | Paste the copied stroke at the playhead, on the rows it came from. Stopped, the playhead goes to the end of what was pasted, so the next paste lands after it |
@@ -36,6 +37,9 @@ The keys are Ableton Live's wherever Live has a key for something the app does, 
 | Mod+Shift+F (Alt+Shift+F too) | Follow | Follow |
 | + and - | Zoom in and out | Zoom the timeline in and out |
 | W | Fit the whole song in the window | Show the whole loop |
+| Mod+1 and Mod+2 | Narrow and widen the grid | In a piece read by BPM: the grid a step narrower (down to 1/32) or wider (up to 8 bars). In a piece read by time there is no grid, and the keys are the browser's |
+| Mod+3 | Triplet grid | In a piece read by BPM: the grid in triplets, on or off |
+| Mod+4 | Snap to grid | In a piece read by BPM: whether what is painted, dropped, moved or trimmed lands on the grid |
 | Mod+Alt+M | Show and hide the mixer | The mixer along the bottom, as a bare **M** does (see the app's own keys) |
 | Mod+Alt+B | Show and hide the browser | The same: the browser pane at the left of the field, or on a narrow screen the drawer over it |
 | Mod+Alt+L | Show and hide the detail view | Fold the bottom bar down to one row, or open it again |
@@ -139,7 +143,7 @@ On a remote (`docs/stations.md`) a key does what it does anywhere, on the statio
 
 ## Live keys with nothing behind them yet
 
-The app has no multiple selection and no split, so Mod+A and Mod+E do nothing. Cut, copy and paste are about one stroke; the clipboard is the app's own and is forgotten when the page is closed. Mod+R names a marker and nothing else: strokes have no names. With the computer keyboard off, Z and X are free: Live zooms to the selection and back on them, which the app does not do. C (velocity) is free too, and V, Live's other velocity key, is Again here: the computer keys play at one level. The grid has one step, a beat, so Live's keys for a narrower or wider grid (Mod+1 to Mod+5) have nothing to set.
+The app has no multiple selection and no split, so Mod+A and Mod+E do nothing. Cut, copy and paste are about one stroke; the clipboard is the app's own and is forgotten when the page is closed. Mod+R names a marker and nothing else: strokes have no names. With the computer keyboard off, Z and X are free: Live zooms to the selection and back on them, which the app does not do. C (velocity) is free too, and V, Live's other velocity key, is Again here: the computer keys play at one level. A piece read by time has one step to land on, a beat, and no grid drawn, so Live's keys for the grid (Mod+1 to Mod+4) are left to the browser there; in a piece read by BPM they are the grid's (`docs/bpm-mode.md`). Mod+5, Live's switch between a fixed and an adaptive grid, has nothing to set: the grid is fixed, and only drawn thinner from far off.
 
 ## What has not been checked
 

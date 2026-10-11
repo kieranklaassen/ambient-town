@@ -45,7 +45,7 @@ import {
   BEATS_PER_BAR,
   BEAT_SEC,
   LOOP_LENGTH_SEC,
-  MAX_BARS,
+  maxBars,
   MAX_BPM,
   MIN_BPM,
   TEMPO_TURN_MS,
@@ -55,7 +55,7 @@ import type { ChordTools } from '@/pages/live/chords-panel'
 import { DEVICE_CHANNELS, type DeviceChannel } from '@/pages/live/device-strip'
 import { historyLine } from '@/pages/live/history-line'
 import { markerByNumber, removeMarker } from '@/pages/live/markers'
-import { clipEndSec, duplicateClip, isClipLooping, openRow, passLengthSec, rowLimit } from '@/pages/live/timeline-clips'
+import { clipEndSec, duplicateClip, openRow, quantizeClip, rowLimit } from '@/pages/live/timeline-clips'
 import {
   DEFAULT_STROKE_ROWS,
   clampRows,
@@ -969,7 +969,7 @@ export class PushScript {
     })
     jobs.set('doubleLoop', {
       does: 'Doubles the piece, with everything painted again in the second half',
-      led: arrangement.bars * 2 <= MAX_BARS ? 'ready' : 0,
+      led: arrangement.bars * 2 <= maxBars() ? 'ready' : 0,
       press: () => {
         if (arrangement.duplicateBars()) this.say(`${barsLabel(arrangement.bars)}: the piece twice over`)
         else this.say('The piece is as long as it can be')
@@ -1080,19 +1080,7 @@ export class PushScript {
           return
         }
         const grid = shift ? BEAT_SEC * BEATS_PER_BAR : BEAT_SEC
-        const moved = this.editSelected(page, 'Quantize stroke', (stroke) => {
-          const startSec = clamp(snapSec(stroke.startSec, grid), 0, LOOP_LENGTH_SEC - grid)
-          let endSec = clamp(snapSec(clipEndSec(stroke), grid), startSec + grid, LOOP_LENGTH_SEC)
-          // A take that plays once is not stretched to the beat: it would start over for the sliver
-          // past its own end. It keeps its length there, and only its start moves.
-          const pass = passLengthSec(stroke)
-          if (pass !== null && !isClipLooping(stroke) && endSec - startSec > pass + 1e-6) {
-            endSec = Math.min(LOOP_LENGTH_SEC, startSec + Math.min(stroke.durationSec, pass))
-          }
-          return startSec === stroke.startSec && endSec === clipEndSec(stroke)
-            ? stroke
-            : { ...stroke, startSec, durationSec: endSec - startSec, fixedLength: true }
-        })
+        const moved = this.editSelected(page, 'Quantize stroke', (stroke) => quantizeClip(stroke, grid, LOOP_LENGTH_SEC))
         this.say(moved ? `On the ${shift ? 'bar' : 'beat'}` : `Already on the ${shift ? 'bar' : 'beat'}`)
       },
     })

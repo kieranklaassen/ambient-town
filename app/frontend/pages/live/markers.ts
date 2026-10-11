@@ -11,7 +11,7 @@
 
 import type { JsonObject, JsonValue } from '@kieranklaassen/live-mix'
 
-import { LOOP_LENGTH_SEC, SNAP_SEC, snapSec } from './timeline-model'
+import { LOOP_LENGTH_SEC, snapSec } from './timeline-model'
 
 export interface Marker {
   id: string
@@ -124,7 +124,7 @@ export function markerByNumber(markers: readonly Marker[], number: number): Mark
  * press never lands on the moment that was meant.
  */
 export function markerPlaceFor(sec: number, playing: boolean): number {
-  return clampMarkerSec(playing ? snapSec(sec, SNAP_SEC) : sec)
+  return clampMarkerSec(playing ? snapSec(sec) : sec)
 }
 
 export interface MarkerEdit {

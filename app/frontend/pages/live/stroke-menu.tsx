@@ -44,6 +44,12 @@ interface StrokeMenuProps {
   againHeld?: string
   onAgain: () => void
   onReverse: () => void
+  /** Puts the stroke on the grid: its start and its end. */
+  onQuantize: () => void
+  /** Why Quantize is held, where it is: the stroke stands on the grid already. */
+  quantizeHeld?: string
+  /** The piece is read by tempo and has a grid; read by time a stroke goes onto the beat. */
+  byTempo?: boolean
   onMute: () => void
   onDelete: () => void
   /** The stroke's chords as they now are to be: undefined for none of its own. */
@@ -67,7 +73,7 @@ export function chordToAdd(steps: readonly number[], choices: readonly number[])
 
 const PASS_NOTE = 'A pass is one time round the loop, or round the sound\'s own lane where Realign gave it one. Passes are counted from Stop.'
 
-export default function StrokeMenu({ at, stroke, shift, asksEnded = 0, againHeld, onAgain, onReverse, onMute, onDelete, onChords, onRandom, onClose }: StrokeMenuProps) {
+export default function StrokeMenu({ at, stroke, shift, asksEnded = 0, againHeld, onAgain, onReverse, onQuantize, quantizeHeld, byTempo = false, onMute, onDelete, onChords, onRandom, onClose }: StrokeMenuProps) {
   // What the menu shows is what was last asked for here: the stroke takes it a moment later, once its audio is made.
   const has = chordsShown(stroke)
   const [draft, setDraft] = useState<StrokeChords>(has)
@@ -107,6 +113,19 @@ export default function StrokeMenu({ at, stroke, shift, asksEnded = 0, againHeld
         info={{ title: 'Reverse', text: stroke.reversed ? 'Plays this stroke forwards again.' : 'Plays this stroke backwards.' }}
         onPick={onReverse}
         testId="stroke-menu-reverse"
+      />
+      <MenuItem
+        label="Quantize"
+        keys={shortcutLabel('stroke.quantize')}
+        held={quantizeHeld}
+        info={{
+          title: 'Quantize',
+          text: byTempo
+            ? 'Puts this stroke on the grid as it now stands: its start on the nearest line, and its end on the nearest after that. A sound that plays once keeps its length, and only its start moves. One undo step.'
+            : 'Puts this stroke on the beat: its start on the nearest one, and its end on the nearest after that. A sound that plays once keeps its length, and only its start moves. One undo step.',
+        }}
+        onPick={onQuantize}
+        testId="stroke-menu-quantize"
       />
       <MenuItem
         label={stroke.muted ? 'Unmute' : 'Mute'}

@@ -8,9 +8,12 @@ import { TOUCH_SLACK_SEC } from './timeline-clips'
 import {
   LOOP_LENGTH_SEC,
   ROW_PX,
-  SNAP_SEC,
   clampRow,
   clampRows,
+  gridSec,
+  snapDownSec,
+  snapUpSec,
+  stepAfterSec,
   type AutomationPoint,
   type SampleRegion,
 } from './timeline-model'
@@ -174,16 +177,18 @@ export interface PaintedSpan {
 export function paintedSpan(
   anchorSec: number,
   pointerSec: number,
-  stepSec: number = SNAP_SEC,
+  stepSec: number = gridSec(),
   loopLengthSec: number = LOOP_LENGTH_SEC,
 ): PaintedSpan {
   const min = stepSec > 0 ? stepSec : 0.05
-  const floor = (sec: number) => (stepSec > 0 ? Math.floor(sec / stepSec) * stepSec : sec)
-  const ceil = (sec: number) => (stepSec > 0 ? Math.ceil(sec / stepSec) * stepSec : sec)
+  const floor = (sec: number) => snapDownSec(sec, stepSec)
+  const ceil = (sec: number) => snapUpSec(sec, stepSec)
   const anchor = Math.min(Math.max(0, floor(anchorSec)), loopLengthSec - min)
+  // The cell the press landed in: a step, or what is left of the bar where the grid starts over at it.
+  const cell = stepSec > 0 ? stepAfterSec(anchor, stepSec) : min
   const forward = pointerSec >= anchor
   const from = forward ? anchor : Math.max(0, floor(pointerSec))
-  const to = forward ? Math.min(loopLengthSec, Math.max(anchor + min, ceil(pointerSec))) : anchor + min
+  const to = forward ? Math.min(loopLengthSec, Math.max(anchor + cell, ceil(pointerSec))) : anchor + cell
   return { startSec: from, durationSec: to - from }
 }
 

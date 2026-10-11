@@ -19,6 +19,7 @@ import {
   moveClipRows,
   passLengthSec,
   passSourceStartSec,
+  quantizeClip,
   removeAutomationPoint,
   reverseClip,
   rowsOverlap,
@@ -960,5 +961,68 @@ describe('repeatStrokes', () => {
     expect(new Set([first.id, second.id, copies[0].id, copies[1].id]).size).toBe(4)
     // The strokes copied from are not touched.
     expect(first.startSec).toBe(4)
+  })
+})
+
+describe('quantizeClip', () => {
+  // A grid of half a second in a piece of 32 seconds: quarter notes at 120.
+  const quantized = (overrides: Partial<SampleRegion>, gridSec = 0.5) => quantizeClip(clip(overrides), gridSec, LOOP_LENGTH_SEC)
+
+  it('puts the start on the nearest line and the end on the nearest after it', () => {
+    const moved = quantized({ startSec: 4.2, durationSec: 12.1, sourceDurationSec: 20 })
+    expect(moved.startSec).toBe(4)
+    expect(clipEndSec(moved)).toBe(16.5)
+    expect(moved.fixedLength).toBe(true)
+  })
+
+  it('rounds to the nearer line either way', () => {
+    expect(quantized({ startSec: 4.26, durationSec: 3.5, sourceDurationSec: 20 }).startSec).toBe(4.5)
+    expect(quantized({ startSec: 4.24, durationSec: 3.5, sourceDurationSec: 20 }).startSec).toBe(4)
+  })
+
+  it('answers the same stroke when it is on the grid already', () => {
+    const on = clip({ startSec: 4, durationSec: 6 })
+    expect(quantizeClip(on, 0.5, LOOP_LENGTH_SEC)).toBe(on)
+  })
+
+  it('leaves a stroke at least one line long', () => {
+    const short = quantized({ startSec: 4.1, durationSec: 0.1, sourceDurationSec: 20 })
+    expect(short.startSec).toBe(4)
+    expect(short.durationSec).toBe(0.5)
+  })
+
+  it('keeps a stroke inside the piece', () => {
+    const late = quantized({ startSec: 31.9, durationSec: 0.1, sourceDurationSec: 20 })
+    expect(late.startSec).toBe(31.5)
+    expect(clipEndSec(late)).toBe(LOOP_LENGTH_SEC)
+    const early = quantized({ startSec: 0.1, durationSec: 3.95, sourceDurationSec: 20 })
+    expect(early.startSec).toBe(0)
+    expect(clipEndSec(early)).toBe(4)
+  })
+
+  it('moves only the start of a sound that plays once and would have to start over to reach the line', () => {
+    // 1.3 s of sound from 4.2: the nearest line after its end is 5.5, past where the sound is over.
+    const once = quantized({ startSec: 4.2, durationSec: 1.3, sourceDurationSec: 1.3 })
+    expect(once.startSec).toBe(4)
+    expect(once.durationSec).toBeCloseTo(1.3, 10)
+    expect(isClipLooping(once)).toBe(false)
+  })
+
+  it('takes a sound that repeats to the line', () => {
+    const looping = quantized({ startSec: 4.2, durationSec: 7.1, sourceDurationSec: 2 })
+    expect(looping.startSec).toBe(4)
+    expect(clipEndSec(looping)).toBe(11.5)
+  })
+
+  it('follows the grid it is given', () => {
+    const sixteenths = quantized({ startSec: 4.2, durationSec: 12.1, sourceDurationSec: 20 }, 0.125)
+    expect(sixteenths.startSec).toBe(4.25)
+    expect(clipEndSec(sixteenths)).toBeCloseTo(16.25, 10)
+  })
+
+  it('leaves the stroke alone for a grid of no width, or one wider than the piece', () => {
+    const off = clip({ startSec: 4.2 })
+    expect(quantizeClip(off, 0, LOOP_LENGTH_SEC)).toBe(off)
+    expect(quantizeClip(off, 64, LOOP_LENGTH_SEC)).toBe(off)
   })
 })

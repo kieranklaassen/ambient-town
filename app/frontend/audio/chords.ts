@@ -23,14 +23,15 @@ import {
 } from './lilt/music'
 import { driftRandom } from './passes'
 import { NOTE_NAMES, type ScaleId, type ScaleLock } from './play-tools'
-import { BEATS_PER_BAR, BEAT_SEC } from './tempo'
+import { BEAT_SEC, DEFAULT_BAR_BEATS } from './tempo'
 
 /** The loop is four chords, as in Lilt. */
 export const CHORD_SLOTS = [0, 1, 2, 3] as const
 
 /** One beat of the chords is one beat of the field, at its tempo: a live value (`tempo.ts`). */
 export { BEAT_SEC as CHORD_BEAT_SEC } from './tempo'
-export const CHORD_BEATS_PER_BAR = BEATS_PER_BAR
+/** The chords count their bars in fours, as Lilt does, whatever signature the piece is in. */
+export const CHORD_BEATS_PER_BAR = DEFAULT_BAR_BEATS
 
 /** Lilt's feel that composes from one moving note and the tonic triad; it has its own colours. */
 const PART_FEEL = 2
@@ -54,7 +55,7 @@ export const CHORD_LENGTHS = [0, 1, 2, 3].map((value) => ({
   value,
   bars: 1 << value,
   get seconds(): number {
-    return (1 << value) * BEATS_PER_BAR * BEAT_SEC
+    return (1 << value) * CHORD_BEATS_PER_BAR * BEAT_SEC
   },
 }))
 

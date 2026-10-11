@@ -49,7 +49,7 @@ import { NoteRouter } from '@/audio/play-tools'
 import { newPieceScore, type StartPlugin } from '@/audio/piece-start'
 import type { PluginHost } from '@/audio/plugin-host'
 import { nextTakeSampleId, takeNumber, takeUrl } from '@/audio/takes'
-import { beatSecAt, loopLengthAt } from '@/audio/tempo'
+import { beatSecAt, defaultGrid, loopLengthAt, setFieldGrid } from '@/audio/tempo'
 import { Arrangement } from '@/pages/live/arrangement'
 import { Hand } from '@/pages/live/focus-hand'
 import { DialMacro, PERFORM_DIALS, PerformRig, followPiece } from '@/pages/live/perform'
@@ -607,6 +607,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   let mixerFrom: { view: StripView; open: boolean } | null = null
   let focusMixer = false
 
+  // The grid is the field's own, kept outside any one page: each one made here starts on the grid a browser starts on.
+  setFieldGrid(defaultGrid())
   const page: AgentPageState = {
     audio: { started: engine !== null, status: engine ? 'live' : 'starting', error: null },
     scheme: 'graphite',
@@ -636,6 +638,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     pass: 0,
     tapeSpeed: 1,
     zoom: 1,
+    grid: defaultGrid(),
+    click: false,
     follow: 'on',
     link: { ...ABSENT_LINK },
     saveState: 'saved',
@@ -1843,6 +1847,13 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     setZoom: (zoom) => {
       page.zoom = clampZoom(zoom)
+    },
+    setGrid: (grid) => {
+      page.grid = grid
+      setFieldGrid(grid)
+    },
+    setClick: (on) => {
+      page.click = on
     },
     setFollow: (follow) => {
       page.follow = follow ? 'on' : 'off'

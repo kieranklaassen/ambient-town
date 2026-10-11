@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-394 things a person can do: 381 an agent can do too, through 206 tools, and 13 only a person can.
+397 things a person can do: 384 an agent can do too, through 207 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
@@ -598,7 +598,7 @@ message.
 | Have the timeline follow the playhead, or stay put | The row over the field, Follow at its end; Mod+Shift+F | `set_timeline_view` | Scrolling by hand or editing while it plays makes following wait until the next play. |
 | Zoom the timeline in and out, and scroll along it | The row over the field, zoom at its end; + and -; W for the whole loop; Mod+wheel; wheel or trackpad; on a touch screen two fingers on the field, pinched or moved together, and one finger dragged across the open field | `set_timeline_view` | The agent sets the zoom. It does not scroll: with follow on, seek brings a place into view. |
 | Loop on or off | Header transport; Mod+L | `set_loop` | Saved with the piece, and an undo step. |
-| Make the piece longer or shorter | The end of the brace along the top of the ruler, dragged; the row over the field, Piece, Length, typed in seconds | `set_length` | The page reads the length in seconds and the tool sets it in whole bars, which is what the piece keeps. A shorter piece loses what starts past its new end, and a stroke that runs over it is cut there: one undo step. The loop, the ruler and exports run to the new end. |
+| Make the piece longer or shorter | The end of the brace along the top of the ruler, dragged; the row over the field, Piece, Length, typed in seconds, or Bars, typed in bars, in a piece read by BPM | `set_length` | The page reads the length in seconds, or in bars in a piece read by BPM, and the tool sets it in whole bars, which is what the piece keeps. A shorter piece loses what starts past its new end, and a stroke that runs over it is cut there: one undo step. The loop, the ruler and exports run to the new end. |
 | Duplicate the loop: the piece twice as long, with every stroke painted again in its second half | The row over the field, Piece, ×2; Mod+D with no stroke selected; Mod+Shift+D | `set_length` | duplicate: true. Markers stay where they are. |
 | Choose how long before the piece comes round to the same place: every pass, a time, or never | The row over the field, Piece, Realign | `set_realign` | Each sound then loops at a length of its own, picked from that one choice. get_state lists the lengths, where each lane is, and when they next all meet, as the bar's "meets in" does. |
 | Set a marker where the playhead is, or anywhere on the timeline | Timeline, the Set cell at the left of the marker lane; Shift+M; a double click in the lane | `set_marker` | Markers are saved with the piece and are an undo step. They are counted from the left: marker 3 is the third from the start. |
@@ -606,7 +606,10 @@ message.
 | Move, name and remove a marker | Marker lane: drag it (Alt lets go of the snap), or left and right arrows with it selected; Mod+R names it; Delete removes it, and so does the Set cell (Del) with the playhead on it | `set_marker`, `remove_marker` |  |
 | See which pass of the loop is playing; go on or back a pass, or to the first | Header transport, the pass count with − and +; a click on the count | `set_pass` | Passes are counted from Stop: a pause, a click on the timeline and the loop switch stay in the pass. With the seed, the pass fixes everything left to chance. |
 | Set the piece's seed, or have another picked | The row over the field, Piece, Seed and Reseed | `set_seed` | One seed always plays the same passes, live and exported; another is another take of the same piece. Saved with the piece, and an undo step. |
-| Set the tempo | Find (Mod+K), typed as "tempo 96"; or ask the agent. The Link cell in the top bar says what the tempo is | `set_tempo` | The tempo has no control on the page. The piece keeps its bars at any tempo. Strokes keep their bar and beat and play at their own speed; it is saved with the arrangement and is an undo step, which puts the tempo and every stroke back where they were. A tempo that comes from an Ableton Link session is the session's and is no step. |
+| Read the piece by time, in seconds, or by BPM, in bars and beats on a grid | Settings, Time; Find (Mod+K), "BPM based" and "Time based" | `set_time` | Every piece starts read by time. Switching changes nothing that sounds: it is saved with the piece and is an undo step. Read by BPM the top bar has the tempo and the time signature, the ruler counts bars, Length is Bars, and the field has a grid. |
+| Set the time signature | Top bar after Link, in a piece read by BPM; Settings, Time; Find, typed as "signature 3/4" | `set_time` | Strokes stay on their beats: only the bar lines move. The piece keeps its count of bars where that cuts nothing off. One undo step. Find and the agent take signatures the list on the page does not have. |
+| Set the grid of the field: how far apart its lines are, triplets, and whether what is placed lands on it | Status bar, Grid, in a piece read by BPM; Settings, Time; Mod+1 and Mod+2 for a narrower and a wider grid, Mod+3 for triplets, Mod+4 for the snap; Find, typed as "grid 1/16" | `set_time` | The grid is this browser's own, like the zoom: not saved with the piece and no undo step. Alt, or Cmd on a Mac, held in a drag lets go of it. |
+| Set the tempo | Find (Mod+K), typed as "tempo 96"; or ask the agent. The Link cell in the top bar says what the tempo is. In a piece read by BPM, the tempo in the top bar after Link, and Settings, Time | `set_tempo` | In a piece read by time the tempo has no control on the page. The piece keeps its bars at any tempo. Strokes keep their bar and beat and play at their own speed; it is saved with the arrangement and is an undo step, which puts the tempo and every stroke back where they were. A tempo that comes from an Ableton Link session is the session's and is no step. |
 | Keep in time with Ableton Live and other Link apps: join and leave the session | Header transport, Link (the desktop app) | `set_link` | Ableton Link runs in the desktop app's plug-in host. A browser tab cannot reach the network Link uses: the cell is there and says so, and the tool reports "absent". |
 | Share play and stop with Link peers | Header transport, the arrow beside Link, Link Start Stop Sync; Settings, Link (the desktop app) | `set_link` |  |
 | Send the master to Link peers as audio | Header transport, the arrow beside Link, Link Audio; Settings, Link (the desktop app) | `set_link` | Link Audio: the master is a channel named "Main" that Live can monitor or record. |
@@ -1015,6 +1018,7 @@ message.
 | `set_timeline_view` | Follow the playhead; zoom the timeline |  |
 | `set_loop` | Loop on or off |  |
 | `set_length` | Set the length |  |
+| `set_time` | Time based or BPM based; signature; grid |  |
 | `set_realign` | Choose when the piece comes round |  |
 | `set_pass` | Go to a pass |  |
 | `set_seed` | Set the seed |  |

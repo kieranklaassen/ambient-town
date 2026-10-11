@@ -122,6 +122,8 @@ const TRANSPORT = {
   set_timeline_view: HERE,
   set_loop: HERE,
   set_length: HERE,
+  // How the piece is read and its time signature are edits, set up as its length is; the grid is this station's own view.
+  set_time: HERE,
   set_realign: HERE,
   set_pass: MAIN,
   set_seed: HERE,
@@ -518,6 +520,7 @@ const KEYS: Readonly<Record<KeyAction, PressRow>> = {
   'stroke.delete': stands('remove_strokes'),
   'stroke.mute': stands('update_strokes'),
   'stroke.reverse': stands('update_strokes'),
+  'stroke.quantize': stands('update_strokes'),
   'stroke.vary': stands('vary_strokes'),
   // The clipboard is this page's.
   'stroke.copy': 'here',
@@ -549,6 +552,11 @@ const KEYS: Readonly<Record<KeyAction, PressRow>> = {
   'view.zoomIn': stands('set_timeline_view'),
   'view.zoomOut': stands('set_timeline_view'),
   'view.zoomAll': stands('set_timeline_view'),
+  // The grid is this station's own view, as the zoom is.
+  'grid.narrow': stands('set_time'),
+  'grid.widen': stands('set_time'),
+  'grid.triplet': stands('set_time'),
+  'grid.snap': stands('set_time'),
   // A pane that is switched off on a remote is still shown and put away: that is the view, and its line says where it is worked.
   'view.fullScreen': stands('set_layout'),
   'view.perform': stands('set_layout'),
@@ -579,6 +587,9 @@ const MIXER_MUTE: PressRow = stands('set_sound_mix')
 /** The commands Find has beside the shortcuts (`use-palette-commands.ts`), by their ids. */
 const FIND: Readonly<Record<string, PressRow>> = {
   'tempo.set': stands('set_tempo'),
+  'signature.set': stands('set_time'),
+  'grid.set': stands('set_time'),
+  'click.toggle': stands('set_time'),
   'seed.another': stands('set_seed'),
   // The panels are for nothing but the export and the upload, so their commands answer as those do.
   'panel.export': stands('export_audio'),
@@ -610,6 +621,7 @@ const FIND_CHOICES: ReadonlyMap<string, PressRow> = new Map(
     vibe: stands('set_vibe'),
     age: stands('set_age'),
     realign: stands('set_realign'),
+    time: stands('set_time'),
     brush: stands('set_brush'),
   }),
 )

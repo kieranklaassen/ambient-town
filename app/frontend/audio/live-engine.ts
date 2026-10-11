@@ -190,6 +190,7 @@ import {
 import { INSTRUMENT_KEY_GAIN, SINE_KEY_GAIN } from './key-gain'
 import { REVERB_PARAMS, reverbOf, type ReverbParam, type ReverbValues } from './live-controls'
 import type { InstrumentMessage, InstrumentReply } from './messages'
+import { Metronome } from './metronome'
 import { knownLook, knownSample, type SoundLook, type SoundReader } from './sound-look'
 import { LIMITER_LIFT_METER } from './strip-tools'
 import { StrokeEdits } from './stroke-edits'
@@ -691,6 +692,8 @@ export class LiveEngine {
   private readonly foundLevel: FoundLevel
   private readonly stopFollowingPlugins: () => void
   private readonly stopFollowingTransport: () => void
+  /** The click, made the first time it is switched on. */
+  private metronome: Metronome | null = null
   private readonly stopFollowingMaster: () => void
   // The vibe the graph was last told to be, and the room waiting for it to rest.
   private vibeValue: VibeSetting = NO_VIBE
@@ -2325,6 +2328,29 @@ export class LiveEngine {
     return dry ? [this.synth.strip.fader, dry] : [this.synth.strip.fader]
   }
 
+  /**
+   * The click (`metronome.ts`): a tick on every count of the bar while the
+   * piece plays, straight to the output, so it is in nothing that is kept,
+   * exported or sent on. Off until it is switched on.
+   */
+  setClick(on: boolean): void {
+    if (!on) {
+      this.metronome?.stop()
+      return
+    }
+    this.metronome ??= new Metronome(this.context, this.engine.transport)
+    this.metronome.start()
+  }
+
+  get click(): boolean {
+    return this.metronome?.running ?? false
+  }
+
+  /** The count the click keeps changed (a tempo, a time signature): its ticks to come are put down again. */
+  clickAgain(): void {
+    this.metronome?.again()
+  }
+
   /** Where the playhead is at a time on the audio clock, and the loop it runs in (null where it does not come round). */
   placeAt(contextTime: number): { positionSec: number; loopSec: number | null } {
     const { transport } = this.engine
@@ -3031,6 +3057,7 @@ export class LiveEngine {
 
   /** Takes the graph down and leaves the context open: all a bounce's engine needs, on a context with no `close`. */
   dispose(): void {
+    this.metronome?.stop()
     this.forgetStrokeEdits()
     this.loopRecorderValue?.dispose()
     this.takeRecorder?.dispose()

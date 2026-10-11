@@ -614,6 +614,10 @@ describe('usePaletteCommands', () => {
       onStripView: vi.fn(),
       bpm: 120,
       onTempo: vi.fn(),
+      time: { by: 'time', signature: { beats: 4, unit: 4 }, grid: { step: '1/4', triplet: false, snap: true } },
+      onTimeBase: vi.fn(),
+      onSignature: vi.fn(),
+      onGrid: vi.fn(),
       loopEnabled: true,
       strokeSelected: true,
       agentBusy: true,
@@ -639,6 +643,10 @@ describe('usePaletteCommands', () => {
       'Theme: chalk',
       'Theme: mist',
       'Tempo: 120 bpm',
+      'Time based: read the piece in seconds',
+      'BPM based: read the piece in bars and beats, on a grid',
+      'Time signature: 4/4',
+      'Grid: the piece is read by time, and has none',
       'Vibe: clean',
       'Vibe: tape',
       'Vibe: cassette',
@@ -772,12 +780,14 @@ describe('usePaletteCommands', () => {
   })
 
   it('dims what there is nothing for: the stroke\'s own with none selected, Realign with the loop off, Stop with the agent at rest', () => {
+    // Read by BPM, so the grid's rows have a grid to set: read by time they are dimmed too, which the next test is about.
+    const time: PaletteActions['time'] = { by: 'bpm', signature: { beats: 4, unit: 4 }, grid: { step: '1/4', triplet: false, snap: true } }
     const { result, rerender } = renderHook((page: PaletteActions) => usePaletteCommands(page), {
-      initialProps: actions(),
+      initialProps: actions({ time }),
     })
     const off = (list: readonly PaletteCommand[]) => list.filter((entry) => entry.disabled).map((entry) => entry.title)
     expect(off(result.current)).toEqual([])
-    rerender(actions({ strokeSelected: false }))
+    rerender(actions({ time, strokeSelected: false }))
     expect(off(result.current)).toEqual([
       'Mute or unmute the selected stroke',
       'Reverse the selected stroke',
@@ -785,7 +795,7 @@ describe('usePaletteCommands', () => {
       'Cut the selected stroke',
       'Chords of the selected stroke',
     ])
-    rerender(actions({ loopEnabled: false }))
+    rerender(actions({ time, loopEnabled: false }))
     expect(off(result.current)).toEqual([
       'Realign: every pass',
       'Realign: 10 minutes',
@@ -793,8 +803,25 @@ describe('usePaletteCommands', () => {
       'Realign: 8 hours',
       'Realign: never',
     ])
-    rerender(actions({ agentBusy: false }))
+    rerender(actions({ time, agentBusy: false }))
     expect(off(result.current)).toEqual(['Stop the agent'])
+  })
+
+  it('dims the grid\'s rows while the piece is read by time, which has no grid', () => {
+    const { result, rerender } = renderHook((page: PaletteActions) => usePaletteCommands(page), { initialProps: actions() })
+    const off = (list: readonly PaletteCommand[]) => list.filter((entry) => entry.disabled).map((entry) => entry.title)
+    expect(off(result.current)).toEqual([
+      'Narrower grid',
+      'Wider grid',
+      'Triplet grid on or off',
+      'Snap to grid on or off',
+      'Grid: the piece is read by time, and has none',
+    ])
+    rerender(actions({ time: { by: 'bpm', signature: { beats: 3, unit: 4 }, grid: { step: '1/8', triplet: true, snap: false } } }))
+    expect(off(result.current)).toEqual([])
+    const titles = result.current.map((entry) => entry.title)
+    expect(titles).toContain('Time signature: 3/4')
+    expect(titles).toContain('Grid: 1/8T, snap off')
   })
 })
 
@@ -821,6 +848,10 @@ describe('the tempo, set in Find', () => {
       onStripView: nothing,
       bpm: 120,
       onTempo: vi.fn(),
+      time: { by: 'time', signature: { beats: 4, unit: 4 }, grid: { step: '1/4', triplet: false, snap: true } },
+      onTimeBase: vi.fn(),
+      onSignature: vi.fn(),
+      onGrid: vi.fn(),
       loopEnabled: true,
       strokeSelected: false,
       ...over,

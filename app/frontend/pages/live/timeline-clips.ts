@@ -9,6 +9,10 @@ import {
   clampRows,
   clampStrokeGainDb,
   createRegionId,
+  gridBarSec,
+  snapDownSec,
+  snapSec,
+  stepAfterSec,
   type AutomationPoint,
   type SampleRegion,
 } from './timeline-model'
@@ -475,4 +479,30 @@ export function duplicateClip(
   // Room up to the very end of the loop is room: the lengths added up can land a hair past it.
   const startSec = after + clip.durationSec <= loopLengthSec + FIELD_END_SLACK_SEC ? after : 0
   return { ...clip, id: createRegionId(), startSec }
+}
+
+/**
+ * A stroke put on a grid of `gridSec`: its start on the nearest line, and its
+ * end on the nearest one after that, inside a piece `loopLengthSec` long. The
+ * stroke itself when it stands there already, or the grid is none.
+ *
+ * A sound that plays once is not stretched to the line: it would start over
+ * for the sliver past its own end. It keeps its length there, and only its
+ * start moves.
+ */
+export function quantizeClip(stroke: SampleRegion, gridSec: number, loopLengthSec: number): SampleRegion {
+  if (!(gridSec > 0) || !(loopLengthSec >= gridSec)) return stroke
+  const on = (sec: number) => snapSec(sec, gridSec)
+  // The last line a stroke can start on: a step before the end, or the last of the last bar.
+  const lastSec = gridBarSec(gridSec) === 0 ? loopLengthSec - gridSec : snapDownSec(loopLengthSec - 1e-6, gridSec)
+  const startSec = Math.min(Math.max(on(stroke.startSec), 0), lastSec)
+  // At least to the next line, which is nearer than a step where the grid starts over at a bar.
+  let endSec = Math.min(Math.max(on(clipEndSec(stroke)), startSec + stepAfterSec(startSec, gridSec)), loopLengthSec)
+  const pass = passLengthSec(stroke)
+  if (pass !== null && !isClipLooping(stroke) && endSec - startSec > pass + 1e-6) {
+    endSec = Math.min(loopLengthSec, startSec + Math.min(stroke.durationSec, pass))
+  }
+  return startSec === stroke.startSec && endSec === clipEndSec(stroke)
+    ? stroke
+    : { ...stroke, startSec, durationSec: endSec - startSec, fixedLength: true }
 }
