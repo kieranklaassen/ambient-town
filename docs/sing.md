@@ -155,7 +155,7 @@ it has gone more than half a semitone. A hosted plug-in under the keys plays
 the nearest key.
 
 A note that waits for its step sounds that same moment after the step
-(82 ms in the headless run), as every sung note sounds that much after
+(64 to 84 ms over the headless runs), as every sung note sounds that much after
 the voice; Keep takes the moment off again, which puts the kept note on the
 step. A note sung after its step cannot be moved back. The steps are the
 timeline's, so the wait follows the tape's speed. A voice sings one note at
@@ -251,13 +251,13 @@ is a made voice: a buzz at a pitch through the resonances of a mouth.
 - A note sung at 65.80 (a fifth of a semitone under F sharp) in C major
   plays at 65.80 Free, 66.00 on Keys, 65.90 on Keys at 50%, 65.00 on Key,
   65.40 at 50%, 65.60 at 25% and 65.80 at 0%, each to the cent.
-- A swell of 30 dB takes the loudness from 0.04 to 0.98 without a step
+- A swell of 30 dB takes the loudness from under 0.1 to 1 without a step
   back, and the Keys' fader over the range it was given.
-- Notes sung 20 and 10 dB softer than the loudest play 13.7 and 5.3 dB
-  softer with Loud at 100%, 7.8 and 3.4 dB at 50%, and at one level at 0.
-- With Time on 1/4, the notes sung ahead of a step sound together, 82 ms
-  after it, and none in the quarter before a step; kept and played back,
-  they are within 11 ms of their steps.
+- Notes sung 20 and 10 dB softer than the loudest play about 14 and 5 dB
+  softer with Loud at 100%, about 8 and 3 dB at 50%, and at one level at 0.
+- With Time on 1/4, the notes sung ahead of a step sound together, 64 to
+  84 ms after it from run to run, and none in the quarter before a step; kept and played back,
+  they are within about 10 ms of their steps.
 - After six seconds of a voice moving a filter and a fader in turn, the
   first undo takes away the filter that Add a filter added and the second
   an edit made by hand before it; redo brings both back, and the filter is
