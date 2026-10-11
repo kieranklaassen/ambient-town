@@ -19,6 +19,7 @@ import {
   BAR_STORAGE_KEY,
   DEFAULT_DEVICE_ROWS,
   DEFAULT_MIX_ROWS,
+  STATUS_ROWS,
   STRIP_VIEW_STORAGE_KEY,
 } from '@/pages/live/workstation-layout'
 
@@ -119,9 +120,12 @@ function mount({ focus = false, stored = {} }: { focus?: boolean; stored?: Recor
 }
 
 describe('M out of focus mode', () => {
-  it('jumps from a chain to the mixer, and back to the chain', () => {
+  it('jumps from a chain to the mixer, and back to the chain, and the bar is as tall all the way', () => {
     const shell = mount({ stored: { [STRIP_VIEW_STORAGE_KEY]: 'chain' } })
     expect(shell.mixer.shown).toBe(false)
+    // The chain has the mix's height, more than the least its effects stand upright in.
+    expect(shell.panes.layout.deviceRows).toBe(DEFAULT_MIX_ROWS)
+    expect(DEFAULT_MIX_ROWS).toBeGreaterThan(DEFAULT_DEVICE_ROWS)
     shell.press()
     expect(shell.mixer.shown).toBe(true)
     expect(shell.panes.stripView).toBe('mix')
@@ -130,7 +134,17 @@ describe('M out of focus mode', () => {
     expect(shell.mixer.shown).toBe(false)
     expect(shell.panes.stripView).toBe('chain')
     expect(shell.panes.barOpen).toBe(true)
-    expect(shell.panes.layout.deviceRows).toBe(DEFAULT_DEVICE_ROWS)
+    expect(shell.panes.layout.deviceRows).toBe(DEFAULT_MIX_ROWS)
+    // Dragged on the chain, the height is the mixer's too, and the chain's again after it. Out of focus mode the
+    // status bar lies under the bar: its top edge is that one row higher.
+    shell.dragTo(16 + STATUS_ROWS)
+    expect(shell.panes.layout.deviceRows).toBe(16)
+    shell.press()
+    expect(shell.panes.stripView).toBe('mix')
+    expect(shell.panes.layout.deviceRows).toBe(16)
+    shell.press()
+    expect(shell.panes.stripView).toBe('chain')
+    expect(shell.panes.layout.deviceRows).toBe(16)
   })
 
   it('opens a folded bar on the mixer, and folds it again', () => {
@@ -215,7 +229,8 @@ describe('M in focus mode', () => {
     expect(shell.panes.stripView).toBe('chain')
     expect(shell.storage.items.get(BAR_STORAGE_KEY)).toBeUndefined()
     shell.setFocus(false)
-    expect(shell.panes.layout).toMatchObject({ focus: false, barOpen: true, deviceRows: DEFAULT_DEVICE_ROWS })
+    // Its chain is as tall as the mixer was.
+    expect(shell.panes.layout).toMatchObject({ focus: false, barOpen: true, deviceRows: DEFAULT_MIX_ROWS })
   })
 
   it('goes back to the mixer from a chain gone into there, and M after that puts the bar away', () => {
@@ -224,7 +239,8 @@ describe('M in focus mode', () => {
     // The Chain door at the foot of a strip.
     act(() => shell.panes.setStripView('chain'))
     expect(shell.mixer.shown).toBe(false)
-    expect(shell.panes.layout.deviceRows).toBe(DEFAULT_DEVICE_ROWS)
+    // The chain is as tall as the mixer it was gone into from: the bar under the field does not jump.
+    expect(shell.panes.layout.deviceRows).toBe(DEFAULT_MIX_ROWS)
     shell.press()
     expect(shell.mixer.shown).toBe(true)
     shell.press()
@@ -247,7 +263,7 @@ describe('M in focus mode', () => {
     shell.setFocus(false)
     expect(shell.panes.focusMixer).toBe(false)
     expect(shell.panes.stripView).toBe('chain')
-    expect(shell.panes.layout).toMatchObject({ focus: false, deviceRows: DEFAULT_DEVICE_ROWS })
+    expect(shell.panes.layout).toMatchObject({ focus: false, deviceRows: DEFAULT_MIX_ROWS })
     shell.setFocus(true)
     expect(shell.panes.layout).toMatchObject({ focus: true, deviceRows: 0 })
     expect(shell.mixer.shown).toBe(false)
@@ -276,5 +292,12 @@ describe('M in focus mode', () => {
     // The mix keeps the height it was dragged to for the next time.
     shell.press()
     expect(shell.panes.layout.deviceRows).toBe(18)
+    // Dragged again, to another height, it is the chain's too once the mode is left.
+    shell.dragTo(14)
+    expect(shell.panes.layout.deviceRows).toBe(14)
+    shell.press()
+    shell.setFocus(false)
+    expect(shell.panes.layout).toMatchObject({ focus: false, barOpen: true, deviceRows: 14 })
+    expect(shell.panes.stripView).toBe('chain')
   })
 })

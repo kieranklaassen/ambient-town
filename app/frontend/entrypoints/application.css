@@ -3090,8 +3090,8 @@
 /*
   The gap over the bottom bar is the foot of the panes above it, not the head
   of the bar: the bar and the info view beside it keep every pixel of their
-  rows, so a chain's fifteen rows are the 300px its upright plates are built
-  for. The shell's own ground shows in it. In a narrow shell the info view is
+  rows, so a chain's rows are the height its upright plates are drawn
+  at. The shell's own ground shows in it. In a narrow shell the info view is
   a strip over the bar, and its gap is at its foot like theirs.
 
   A window is seldom a whole number of rows tall. What is left under the last
@@ -11678,4 +11678,16 @@ html.al-number-dragging * {
   .al-randomize-spine__name {
     display: none;
   }
+}
+
+/* --- The boxes of a chain stand as tall as the bar (round six) --- */
+
+/*
+  A chain's bar is as tall as the mix's, so the bar does not jump between them, and an upright plate (300px as
+  the kit draws it) is drawn that much larger to fill it: 1.2 times in the mix's eighteen rows, never under its
+  own size, and at most half as large again in a bar dragged taller (`plateZoom`). The whole plate grows, its
+  knobs, screen and preset cell with it; a plate that lies flat in a low bar is as it was.
+*/
+.al-chain[data-upright] .lm-plate {
+  zoom: var(--al-plate-zoom, 1);
 }

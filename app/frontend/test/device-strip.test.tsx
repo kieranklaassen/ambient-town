@@ -1036,7 +1036,7 @@ describe('DeviceStrip before audio starts', () => {
     // and so it is up to twelve rows.
     rerender(<Strip rows={12} />)
     expect(screen.getByTestId('flow-legend').getAttribute('data-inline')).toBeNull()
-    // From thirteen, and so at the bar's default height, the strip's fader stands in the room under it: the legend lies on one row again.
+    // From thirteen, and so wherever the effects stand upright, the strip's fader stands in the room under it: the legend lies on one row again.
     rerender(<Strip rows={DEFAULT_DEVICE_ROWS} />)
     expect(screen.getByTestId('flow-legend').textContent).toBe('notesaudio')
     expect(screen.getByTestId('flow-legend').getAttribute('data-inline')).toBe('true')
@@ -2283,12 +2283,13 @@ describe('DeviceStrip with audio', () => {
   )
 
   it('says on the chain that its effects stand upright where the bar has fifteen rows for them', () => {
-    // The default height is the one an upright plate takes.
+    // Fifteen rows are what an upright plate takes as the kit draws it, and the least a tall view comes down to.
     expect(DEFAULT_DEVICE_ROWS).toBe(UPRIGHT_PLATE_ROWS)
-    const { rerender } = render(<Strip />)
+    const { rerender } = render(<Strip rows={DEFAULT_DEVICE_ROWS} />)
     const upright = () => screen.getByTestId('device-chain').hasAttribute('data-upright')
     expect(upright()).toBe(true)
-    rerender(<Strip rows={DEFAULT_DEVICE_ROWS + 3} />)
+    // The height a chain starts with, the mix's.
+    rerender(<Strip rows={DEFAULT_MIX_ROWS} />)
     expect(upright()).toBe(true)
     // A bar dragged a row lower, and any lower one, lays them flat.
     rerender(<Strip rows={DEFAULT_DEVICE_ROWS - 1} />)
@@ -2302,10 +2303,28 @@ describe('DeviceStrip with audio', () => {
     expect(upright()).toBe(true)
   })
 
-  it('draws an effect upright at the bar’s default height, and flat in a lower bar', async () => {
+  it('says on the chain how much larger its upright effects are drawn, so they are as tall as the bar', () => {
+    const chain = () => screen.getByTestId('device-chain')
+    const zoom = () => chain().style.getPropertyValue('--al-plate-zoom')
+    // In the eighteen rows a chain shares with the mix a plate 300 px high is drawn a fifth larger: 360 px, the bar's.
+    const { rerender } = render(<Strip rows={DEFAULT_MIX_ROWS} />)
+    expect(DEFAULT_MIX_ROWS).toBe(18)
+    expect(chain().hasAttribute('data-upright')).toBe(true)
+    expect(zoom()).toBe('1.2')
+    // In fifteen rows it stands at its own size.
+    rerender(<Strip rows={DEFAULT_DEVICE_ROWS} />)
+    expect(chain().hasAttribute('data-upright')).toBe(true)
+    expect(zoom()).toBe('1')
+    // A row lower the effects lie flat, as the kit draws them.
+    rerender(<Strip rows={DEFAULT_DEVICE_ROWS - 1} />)
+    expect(chain().hasAttribute('data-upright')).toBe(false)
+    expect(zoom()).toBe('1')
+  })
+
+  it('draws an effect upright in a bar of fifteen rows, and flat in a lower bar', async () => {
     const { ctx, live } = await buildEngine()
     registerFake(live, ctx, 'repeat', 'Repeat', 'delay')
-    const { rerender } = render(<Strip live={live} />)
+    const { rerender } = render(<Strip live={live} rows={DEFAULT_DEVICE_ROWS} />)
     await addEffect('instrument', 'Repeat')
     await waitFor(() => expect(live.synth.strip.inserts.map((d) => d.id)).toEqual(['repeat']))
     const plates = () => [...screen.getByTestId('instrument-chain').querySelectorAll('.lm-plate')]

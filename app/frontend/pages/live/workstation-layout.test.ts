@@ -35,6 +35,7 @@ import {
   MIN_BROWSER_PANE_COLS,
   WORKSTATION_CELL,
   agentPaneFits,
+  barHeightOf,
   barIsNarrow,
   isAgentPane,
   isStripView,
@@ -74,37 +75,49 @@ describe('defaults', () => {
     expect(WORKSTATION_CELL).toBe(20)
     expect(HEADER_ROWS).toBe(1)
     expect(DEFAULT_BROWSER_COLS * WORKSTATION_CELL).toBe(240)
-    // The chain: an effect standing upright is 300 px high.
+    // The least a chain's effects stand upright in: one is 300 px high as the kit draws it.
     expect(DEFAULT_DEVICE_ROWS * WORKSTATION_CELL).toBe(300)
   })
 })
 
 describe('the bottom bar\'s view', () => {
-  it('starts on the mix with room for a long fader, and keeps the chain at its height', () => {
+  it('starts on the mix with room for a long fader, and a chain is as tall as the mix', () => {
     expect(DEFAULT_STRIP_VIEW).toBe('mix')
     expect(DEFAULT_VIEW_ROWS).toEqual({
-      chain: DEFAULT_DEVICE_ROWS,
+      chain: DEFAULT_MIX_ROWS,
       mix: DEFAULT_MIX_ROWS,
       perform: DEFAULT_PERFORM_ROWS,
     })
+    // From the mix to a chain and back the bar does not jump, and a chain's effects stand upright in it.
+    expect(DEFAULT_VIEW_ROWS.chain).toBe(DEFAULT_VIEW_ROWS.mix)
+    expect(DEFAULT_VIEW_ROWS.chain).toBeGreaterThanOrEqual(DEFAULT_DEVICE_ROWS)
     // The mix: seven one-row lines of a strip around a fader eleven rows long.
     expect(DEFAULT_MIX_ROWS * WORKSTATION_CELL).toBe(360)
     // The perform deck: a head row, a row of labels, and eighteen rows for larger pads and more of them (`perform-size.ts`).
     expect(DEFAULT_PERFORM_ROWS * WORKSTATION_CELL).toBe(400)
   })
 
-  it('gives a tall view way in a low window, down to a chain\'s height and no further', () => {
-    // 900 px and up: every view has its own height.
-    expect(STRIP_VIEWS.map((view) => defaultViewRows(view, 45))).toEqual([15, 18, 20])
+  it('gives a tall view way in a low window, down to the rows a chain\'s effects stand upright in and no further', () => {
+    // 900 px and up: the chain and the mix have their eighteen, the perform deck its twenty.
+    expect(STRIP_VIEWS.map((view) => defaultViewRows(view, 45))).toEqual([18, 18, 20])
     expect(defaultViewRows('perform', 60)).toBe(DEFAULT_PERFORM_ROWS)
-    // 800 px: the perform deck comes down to the mix's eighteen.
-    expect(STRIP_VIEWS.map((view) => defaultViewRows(view, 40))).toEqual([15, 18, 18])
-    // 768 px: both come down to seventeen.
-    expect(STRIP_VIEWS.map((view) => defaultViewRows(view, 38))).toEqual([15, 17, 17])
-    // A chain's fifteen is the floor, so its effects stand upright wherever the shell has the rows.
+    // 800 px: the perform deck comes down to the eighteen of the other two.
+    expect(STRIP_VIEWS.map((view) => defaultViewRows(view, 40))).toEqual([18, 18, 18])
+    // 768 px: all three come down to seventeen.
+    expect(STRIP_VIEWS.map((view) => defaultViewRows(view, 38))).toEqual([17, 17, 17])
+    // Fifteen is the floor, so a chain's effects stand upright wherever the shell has the rows.
     expect(STRIP_VIEWS.map((view) => defaultViewRows(view, 30))).toEqual([15, 15, 15])
+    expect(DEFAULT_DEVICE_ROWS).toBe(15)
     // Before the shell is measured.
-    expect(STRIP_VIEWS.map((view) => defaultViewRows(view, 0))).toEqual([15, 18, 20])
+    expect(STRIP_VIEWS.map((view) => defaultViewRows(view, 0))).toEqual([18, 18, 20])
+  })
+
+  it('gives the chain and the mix one height in a window of any height, so the bar does not jump between them', () => {
+    for (let rows = 0; rows <= 80; rows++) {
+      expect(defaultViewRows('chain', rows)).toBe(defaultViewRows('mix', rows))
+    }
+    // The height is kept for the two of them between them, and for the perform deck on its own.
+    expect(STRIP_VIEWS.map(barHeightOf)).toEqual(['bar', 'bar', 'perform'])
   })
 
   it('knows a view from anything else', () => {
@@ -361,7 +374,7 @@ describe('layoutWorkstation', () => {
     expect(layout.contentRows).toBe(6)
   })
 
-  it('gives the chain its fifteen rows down to a window 22 rows high, and fewer in a lower one, where its effects lie flat', () => {
+  it('gives a chain dragged down to fifteen rows its rows down to a window 22 rows high, and fewer in a lower one, where its effects lie flat', () => {
     const chain = { browserCols: 12, deviceRows: DEFAULT_DEVICE_ROWS }
     // 28 rows: the least a window has with a status bar. The top bar, the field's six and the status bar leave twenty.
     const desk = layoutWorkstation({ widthPx: 1280, heightPx: 560, cellPx: 20 }, chain)
