@@ -23,7 +23,15 @@ import {
 } from '@kieranklaassen/live-mix'
 import { isKitInstrument } from '@kieranklaassen/live-mix/dsp'
 import { nativeDeviceId } from '@kieranklaassen/live-mix/native'
-import { LiveMixProvider, Meter, infoProps, infoText, themes } from '@kieranklaassen/live-mix/react'
+import {
+  LiveMixProvider,
+  Meter,
+  PlateLookProvider,
+  infoProps,
+  infoText,
+  themes,
+  type PlateLook,
+} from '@kieranklaassen/live-mix/react'
 
 import { findDesktopAgent } from '@/agent/desktop'
 import { generateAndKeep } from '@/agent/tools/generating'
@@ -254,6 +262,7 @@ import { readStoredPreviewMode, storePreviewMode } from './preview-mode'
 import { clampPreviewVolume, previewVolumeGain, readStoredPreviewVolume, storePreviewVolume } from './preview-volume'
 import { useDisplaySize } from './display-size'
 import Grit from './grit'
+import { readStoredPlateLook, storePlateLook } from './plate-look'
 import { readStoredScheme, storeScheme, type Scheme } from './scheme-switch'
 import {
   ZOOM_MIN,
@@ -501,6 +510,9 @@ function OutputMeter({ live }: { live: boolean }) {
     </div>
   )
 }
+
+/** What the top bar's Info text ends on in a piece read by time, which has the tempo on the page nowhere. */
+const NO_TEMPO_CELL = ' The tempo has no cell: Find sets it, typed as "tempo 96", and so does the agent.'
 
 export default function Live({ samples: servedSamples, agent: agentServer, account: servedAccount, desktopApp }: LiveProps) {
   const engineRef = useRef<LiveEngine | null>(null)
@@ -1013,6 +1025,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const [pickedMarkerId, setPickedMarkerId] = useState<string | null>(null)
   const [renamingMarkerId, setRenamingMarkerId] = useState<string | null>(null)
   const [scheme, setScheme] = useState<Scheme>(() => readStoredScheme(browserStorage()))
+  // How the effects and the instruments are drawn: as boxes photographed from above (Studio), or flat.
+  const [plateLook, setPlateLook] = useState<PlateLook>(() => readStoredPlateLook(browserStorage()))
   // How large a touch screen draws the page: a phone starts a quarter larger, for a finger.
   const displaySize = useDisplaySize(browserStorage())
   // How far the timeline is zoomed in, and whether it follows the playhead.
@@ -1186,6 +1200,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     setBrowserShown,
     barOpen,
     setBarOpen,
+    randomizeOpen,
+    setRandomizeOpen,
     focusMixer,
     setFocusMixer,
     menuOpen,
@@ -1237,7 +1253,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     asked: chainAsked,
     showChain,
     showInput,
-  } = useShownChannel({ setStripView, setBarOpen })
+    showSettings,
+  } = useShownChannel({ setStripView, setBarOpen, setRandomizeOpen })
 
   // The sound the strip's Sound channel edits: the selected stroke's, else the brush's. A sound merged into
   // another's channel has that one's strip and chain, so there it is the sound the channel is named after.
@@ -2045,6 +2062,11 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   function changeScheme(next: Scheme) {
     setScheme(next)
     storeScheme(browserStorage(), next)
+  }
+
+  function changePlateLook(next: PlateLook) {
+    setPlateLook(next)
+    storePlateLook(browserStorage(), next)
   }
 
   function changeComputerKeys(on: boolean) {
@@ -4731,6 +4753,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const paletteCommands = usePaletteCommands({
     onShortcut: handleShortcut,
     onScheme: changeScheme,
+    onPlateLook: changePlateLook,
     onVibe: (id) => arrangement.setVibe({ id }),
     onAge: (rows) => arrangement.setAge(rows),
     onRealign: (next) => arrangement.setRealign(next),
@@ -4797,12 +4820,12 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     }
   }, [sampleDrag, layout.browser, setBrowserShown])
 
-  // The open menu of a one-row top bar closes on a press anywhere but in it, or in a panel one of its cells opened.
+  // The open menu of a one-row top bar closes on a press anywhere but in it, or in a panel or a menu one of its cells opened.
   useEffect(() => {
     if (!menuOpen) return
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target instanceof Element ? event.target : null
-      if (target?.closest('[data-menu], [role="dialog"]')) return
+      if (target?.closest('[data-menu], [role="dialog"], [data-of-cell]')) return
       setMenuOpen(false)
     }
     document.addEventListener('pointerdown', onPointerDown, true)
@@ -5354,6 +5377,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const pageState: AgentPageState = {
     audio: { started, status: audioStatus, error: startError },
     scheme,
+    plateLook,
     previewMode,
     previewVolumeDb: previewVolume,
     computerKeys,
@@ -5367,6 +5391,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     infoView,
     browserShown: layout.browser !== 'hidden',
     barOpen,
+    randomizeOpen,
     focus: { on: focus.on, fullScreen: focus.fullScreen, canFullScreen: focus.canFullScreen, bar: focusBar },
     displaySize: { size: displaySize.size, applies: displaySize.applies, restarts: displaySize.restarts },
     shortcutsOpen,
@@ -5731,6 +5756,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     performance: () => performanceMonitor.read(),
     startAudio: retryAudio,
     setScheme: changeScheme,
+    setPlateLook: changePlateLook,
     setPreviewMode: changePreviewMode,
     setPreviewVolume: changePreviewVolume,
     setComputerKeys: changeComputerKeys,
@@ -5742,6 +5768,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     setInfoView,
     setBrowserShown,
     setBarOpen,
+    setRandomizeOpen,
     setFocusBar: changeFocusBar,
     setFocus: async (on) => {
       setFocusMode(on)
@@ -6339,6 +6366,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     sound: inHandSample ? { name: inHandSample.name, varies: factorySample(inHandSample.id) !== undefined } : null,
     stroke: selected ? { name: selected.name, varies: factorySample(selected.sampleId) !== undefined, chance: selected.chance } : null,
     onChance: (chance) => selected && changeClip({ ...selected, chance: clampChance(chance) }),
+    open: randomizeOpen,
+    onOpenChange: setRandomizeOpen,
   }
 
   // A cell with two places: with the piece's seed in the row over the field and,
@@ -6426,7 +6455,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           infoText(
             mapping.mode === 'midi'
               ? 'MIDI Map is on: click a boxed control or a marker, then move a knob or fader or hit a pad on the controller. Press again, or Esc, to leave.'
-              : 'Gives the knobs, faders, pads and pedals of a MIDI controller to buttons, markers and knobs, as in Ableton Live: a click picks a boxed control, and the next thing moved on the controller is its. MIDI has to be connected, in the sheet Set up inputs opens in the Keys chain.',
+              : 'Gives the knobs, faders, pads and pedals of a MIDI controller to buttons, markers and knobs, as in Ableton Live: a click picks a boxed control, and the next thing moved on the controller is its. MIDI has to be connected first: Connect MIDI, in the sheet What plays the Keys, which Set up inputs in the Play block of the Keys opens.',
             keyLine('view.midiMap'),
           ),
         )}
@@ -6520,6 +6549,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     click,
     onClickChange: changeClick,
     onTap: tapTempo,
+    // Focus mode puts both bars away, and the group is not drawn: no text says it is anywhere but the settings.
+    cellsAt: layout.focus ? undefined : layout.statusRows > 0 ? 'foot' : 'menu',
   }
   const settingsCell = (
     <SettingsMenu
@@ -6528,6 +6559,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       openAt={settingsAt}
       scheme={scheme}
       onSchemeChange={changeScheme}
+      plates={{ look: plateLook, onChange: changePlateLook }}
       onShortcuts={() => setShortcutsOpen(true)}
       time={timeControls}
       desktopApp={macApp}
@@ -6610,6 +6642,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     // With the arbiter the kit's faders, mutes and effect chains write to the
     // arrangement's document too, so they are saved and undone with the strokes.
     <LiveMixProvider engine={live?.engine ?? null} arbiter={live?.arbiter ?? null}>
+      {/* How every effect and instrument under it is drawn: Studio, or flat where that is picked or cannot be drawn. */}
+      <PlateLookProvider look={plateLook}>
       {/* The presets saved from single effects, for every place that lists an effect's presets. */}
       <SavedEffectPresetsProvider made={made}>
       {/* Set on a remote: every pane and control that is switched off there says so from it. */}
@@ -6731,8 +6765,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           {...infoProps(
             'Top bar',
             layout.menuBar
-              ? 'Playing, recording, undo and redo, in one row on a screen this small. Menu, at its left, opens the rest under it: saving, Link, the key, the seed, export and publish, the computer keyboard, the mapping modes, the info view, the agent and the settings. Notes about the audio show under the row. The tempo has no cell: Find sets it, typed as "tempo 96", and so does the agent.'
-              : 'From the left: the browser switch, the session and its file, then playing and recording, where the playhead is, Link and the key. On the right: the output level, export with publish and the agent, and at the end, as in Ableton Live, the computer keyboard, the Key and MIDI mapping modes and the load of the audio engine. Notes about the audio, exports and uploads show in between. In a window too narrow for one row the right half goes onto a second row, so nothing is cut off. The tempo has no cell: Find sets it, typed as "tempo 96", and so does the agent.',
+              ? `Playing, recording, undo and redo, in one row on a screen this small. Menu, at its left, opens the rest under it: saving, Link, ${byTempo ? 'the tempo, the time signature and the grid, ' : ''}the key, the seed, export and publish, the computer keyboard, the mapping modes, the info view, the agent and the settings. Notes about the audio show under the row.${byTempo ? '' : NO_TEMPO_CELL}`
+              : `From the left: the browser switch, the session and its file, then playing and recording, where the playhead is, Link and the key. On the right: the output level, export with publish and the agent, and at the end, as in Ableton Live, the computer keyboard, the Key and MIDI mapping modes and the load of the audio engine. Notes about the audio, exports and uploads show in between. In a window too narrow for one row the right half goes onto a second row, so nothing is cut off.${byTempo ? ' The tempo, the time signature and the grid are at the foot of the page, beside undo.' : NO_TEMPO_CELL}`,
           )}
         >
          {/* Under a one-row bar the notes have no cell to stand in: they show below it, over the field's edge. */}
@@ -6839,6 +6873,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             linkMenu={linkMenu}
             room={transportWords}
           />
+          {/* Where there is no status bar to hold them, the tempo and the grid of a piece read by tempo: in the bar's menu, after the transport (which ends on Link and the zoom) and before the key. Not in focus mode, which puts this bar away: a menu the group had open would be left over the field. */}
+          {layout.statusRows === 0 && !layout.focus && byTempo && <TimeCells time={timeControls} />}
           <KeyControl scale={scale} onScaleChange={(next) => arrangement.setKey(next)} />
           {!layout.menuBar && !layout.focus && <div className="al-topbar__notes">{topBarNotes}</div>}
           {audioStatus === 'failed' && (
@@ -6936,7 +6972,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           // Put away it stays as it is, its list and its search kept, and is back at once.
           className={`relative sg-col-1 sg-span-1 sg-row-1 sg-rows-1 ${
             layout.browser === 'hidden' ? 'hidden' : layout.browser === 'drawer' ? `al-drawer ${sampleDrag ? 'al-drawer--away' : ''}` : ''
-          }${layout.browser === 'pane' && layout.browserRows < FOLDED_HEAD_ROWS ? ' al-browser--folds' : ''}${
+          }${layout.browser !== 'hidden' && layout.browserRows < FOLDED_HEAD_ROWS ? ' al-browser--folds' : ''}${
             layout.browser === 'pane' && layout.browserRows < LOW_BROWSER_ROWS ? ' al-browser--low' : ''
           }`}
           style={paneVars({
@@ -7081,7 +7117,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           onPickBrush={pickBrush}
           onOpenChain={(sample) => {
             if (brushSample?.id !== sample.id) pickBrush(sample)
-            showChain('sound')
+            showSettings()
           }}
           onRowMenu={openSampleMenu}
           onLayAcross={layAcross}
@@ -7218,7 +7254,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           onClipRemove={removeClip}
           onClipCopy={copyClip}
           // The stroke is selected by then, so the Strokes channel is its sound's.
-          onOpenChain={() => showChain('sound')}
+          onOpenChain={showSettings}
           onPaintTakeBack={takeBackPaint}
           onFingerTap={fingerTap}
           onErase={eraseClip}
@@ -7260,6 +7296,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
                 sounds={perform.sounds}
                 hand={handSlots.map((slot) => slot.sound)}
                 playing={transport === 'playing'}
+                holding={freeze.held}
                 onPlay={() => handleShortcut('transport.spaceStop')}
                 onGo={(scene) => void goToScene(scene)}
                 onFire={(sound) => void fireSound(sound.id)}
@@ -7367,9 +7404,11 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
               brushKind={
                 brushSample ? (shownInfo.get(brushSample.id)?.analysis?.kind ?? null) : null
               }
+              brushSampleId={brushSample?.id ?? null}
               brushRows={brushRows}
               onBrushRowsChange={changeBrushRows}
               selected={selected}
+              selectedCount={chosen.length}
               onMuteSelected={muteSelected}
               onReverseSelected={reverseSelected}
               onDuplicateSelected={duplicateSelected}
@@ -7488,6 +7527,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             cueLook={cueLook}
             brush={brushSample ? { id: brushSample.id, name: brushSample.name } : null}
             playing={transport === 'playing'}
+            holding={freeze.held}
             onLeave={() => setStripView('mix')}
           >
             <PaneSplitter
@@ -7914,7 +7954,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             onOpenChain={() => {
               // As a double-click on the row, whose first click makes it the brush: with a stroke of another sound selected, the chain would be that sound's.
               pickBrush(sampleMenu.sample)
-              showChain('sound')
+              showSettings()
             }}
             onClose={() => setSampleMenu(null)}
           />
@@ -7923,6 +7963,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       </main>
       </SwitchedOffContext>
       </SavedEffectPresetsProvider>
+      </PlateLookProvider>
     </LiveMixProvider>
   )
 }

@@ -8,7 +8,7 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 
-import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
+import { infoProps, infoText, type PlateLook } from '@kieranklaassen/live-mix/react'
 
 import AccountKeyField, { accountKeyLine, accountKeyLineInfo } from './account-key-field'
 import AccountNameField from './account-name-field'
@@ -20,6 +20,7 @@ import { shortcutLabel } from './keymap'
 import type { LinkAudioState } from '@/audio/link-sync'
 import { HOST_REBUILD_COMMAND } from './live-input-settings'
 import MacAppLink, { type DesktopApp } from './mac-app-link'
+import PlateLookSwitch from './plate-look'
 import SchemeSwitch, { type Scheme } from './scheme-switch'
 import { TimeRows, type PieceTimeControls } from './time-controls'
 import type { AccountKeyKept, KeyPassed, KeySource } from '@/agent/desktop'
@@ -90,6 +91,8 @@ interface SettingsMenuProps {
   openAt?: { section: SettingsSection } | null
   scheme: Scheme
   onSchemeChange: (scheme: Scheme) => void
+  /** How the effects and the instruments are drawn, Studio or Flat; left out where there is nothing to choose. */
+  plates?: { look: PlateLook; onChange: (look: PlateLook) => void }
   /** Opens the keyboard shortcut sheet. */
   onShortcuts: () => void
   /** How the piece is read, by time or by tempo, with its tempo, signature and grid; left out where there is no piece to set it on. */
@@ -830,6 +833,7 @@ export default function SettingsMenu({
   openAt,
   scheme,
   onSchemeChange,
+  plates,
   onShortcuts,
   time,
   desktopApp = null,
@@ -954,6 +958,20 @@ export default function SettingsMenu({
           Colour scheme
         </p>
         <SchemeSwitch scheme={scheme} onSchemeChange={onSchemeChange} className="al-bar" />
+        {plates && (
+          <>
+            <p
+              className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
+              {...infoProps(
+                'Effects and instruments',
+                'The row below picks how the effects and the instruments are drawn: as boxes photographed from above, or flat. Nothing on them changes but the look. The choice is kept in this browser.',
+              )}
+            >
+              Effects and instruments
+            </p>
+            <PlateLookSwitch look={plates.look} onLookChange={plates.onChange} className="al-bar" />
+          </>
+        )}
         {displaySize && (
           <>
             <p

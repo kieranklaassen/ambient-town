@@ -258,6 +258,13 @@ const LOW_INPUT_PX = 480
  */
 const RECORD_TIGHT_UNDER = { tall: 1480, low: 1576 } as const
 
+/**
+ * From this many rows of chain Randomize stands its knobs two by two, with Again and Sounds each on a line under
+ * them, and is about half as wide. Under it the block has its four across: in thirteen rows the square form has
+ * nothing to spare with a stroke selected, and with none the line that says to select one does not fit.
+ */
+export const SQUARE_RANDOMIZE_ROWS = 14
+
 /** A sound in the chain's channel picker: the sound's id behind this. */
 const SOUND_KEY = 'sound:'
 const soundKey = (sampleId: number): string => `${SOUND_KEY}${sampleId}`
@@ -275,6 +282,7 @@ function SoundChain({
   sound,
   onSoundNeeded,
   randomize,
+  squareRandomize,
   channelLabel,
   preview,
   out,
@@ -284,6 +292,8 @@ function SoundChain({
   onSoundNeeded?: (sound: ActiveSound) => void
   /** What is left to chance about the sound's strokes: the block the chain starts with. */
   randomize?: RandomizeTools
+  /** The bar has the rows for that block's square form. */
+  squareRandomize: boolean
   /** The channel as the person knows it. */
   channelLabel: string
   /** Hearing an effect on one of its presets before it is loaded. */
@@ -308,7 +318,7 @@ function SoundChain({
     <>
       {randomize && (
         <>
-          <RandomizeBlock {...randomize} />
+          <RandomizeBlock {...randomize} square={squareRandomize} />
           <Flow kind="audio" />
         </>
       )}
@@ -562,6 +572,7 @@ export default function DeviceStrip({
     scrolledChain.current = here
   }, [view, here])
   const tallInput = bodyRows >= TALL_INPUT_ROWS
+  const squareRandomize = bodyRows >= SQUARE_RANDOMIZE_ROWS
   const out = (id: DeviceChannel) => {
     const { label } = DEVICE_CHANNELS.find((entry) => entry.id === id)!
     return (
@@ -811,7 +822,7 @@ export default function DeviceStrip({
             </>
           )}
           {/* Where no engine runs, as on a remote, a sound has no chain to show: what is left to chance about its strokes still stands here. */}
-          {open === 'sound' && !live && sound && randomize && <RandomizeBlock {...randomize} />}
+          {open === 'sound' && !live && sound && randomize && <RandomizeBlock {...randomize} square={squareRandomize} />}
           {open === 'sound' &&
             (live && sound ? (
               <SoundChain
@@ -819,6 +830,7 @@ export default function DeviceStrip({
                 sound={sound}
                 onSoundNeeded={onSoundNeeded}
                 randomize={randomize}
+                squareRandomize={squareRandomize}
                 channelLabel={CHANNEL_LABELS.sound}
                 preview={effectPreview}
                 out={out('sound')}

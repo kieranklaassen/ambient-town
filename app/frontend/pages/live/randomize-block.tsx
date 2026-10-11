@@ -1,13 +1,18 @@
 // The first block of a painted sound's chain in the bottom bar, left of its
 // effects: what is left to chance about its strokes (`randomize.tsx`). A
 // double-click on a stroke or on a sample in the list opens the chain, so it
-// is where a stroke's settings are looked for, as a clip's are in Live.
+// is where a stroke's settings are looked for, as a clip's are in Live. It is
+// set now and then and stands in front of effects that are worked all the
+// time, so it takes the least room it can: where the bar is high enough its
+// knobs stand two by two, and its head folds it to a spine.
+
+import { useEffect, useRef } from 'react'
 
 import { DeviceFrame, Knob, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { VARY_KINDS, VARY_STEP, clampVaryAmount } from '@/audio/factory-sounds'
 import { CHANCE_CHOICES, chanceChoice } from '@/audio/passes'
-import { Dropdown, Group, Hint, PlainAction } from '@/kit'
+import { Chevron, Dropdown, Group, Hint, PlainAction } from '@/kit'
 
 import { keyLine } from './info-keys'
 import { STRIP_KNOB_SIZE } from './instrument-rack'
@@ -17,30 +22,110 @@ import { DEFAULT_VARY } from './stroke-variants'
 import { useSwitchedOff } from './use-station-notes'
 
 interface RandomizeBlockProps extends RandomizeTools {
+  /**
+   * The bar has the height for the knobs two by two, with Again and Sounds each on a line under them: the block
+   * is about half as wide. Left out, the four stand across it, as they do where the bar lies flat.
+   */
+  square?: boolean
   className?: string
 }
+
+/** What the fold cell and the spine say of where the settings are while the block is folded. */
+const FOLD_KEEPS = 'Its settings stay as they are, and the right-click menu of a stroke and of a sample in the list has them too.'
 
 /**
  * The first block of a painted sound's chain, left of its effects: what is
  * left to chance about its strokes. Four knobs for Vary, then Again and how
  * often the selected stroke sounds.
  */
-export default function RandomizeBlock({ amounts, onChange, onAgain, stroke, onChance, sound, className = '' }: RandomizeBlockProps) {
+export default function RandomizeBlock({
+  amounts,
+  onChange,
+  onAgain,
+  stroke,
+  onChance,
+  sound,
+  open = true,
+  onOpenChange,
+  square = false,
+  className = '',
+}: RandomizeBlockProps) {
   // On a remote Vary is switched off: a stroke laid there takes the plain sound.
   const off = useSwitchedOff('vary')
   const held = off ? off.info : !sound || sound.varies ? null : `${sound.name} plays as it is: ${PLAYS_AS_IT_IS}`
   // Again is about the selected stroke where there is one, whatever sound the chain is of. A remote has it too: the main station answers.
   const againHeld = stroke && !stroke.varies ? `This stroke plays as it is: ${PLAYS_AS_IT_IS}` : null
   const choice = stroke ? chanceChoice(stroke.chance) : null
+  // The fold cell and the spine stand in for each other: the one that was pressed is gone, and the focus goes to the other.
+  const foldCell = useRef<HTMLButtonElement>(null)
+  const spine = useRef<HTMLButtonElement>(null)
+  const pressed = useRef(false)
+  useEffect(() => {
+    if (!pressed.current) return
+    pressed.current = false
+    ;(open ? foldCell : spine).current?.focus()
+  }, [open])
+  const fold = (next: boolean) => {
+    pressed.current = true
+    onOpenChange?.(next)
+  }
+  if (!open && onOpenChange) {
+    return (
+      <section className={`lm-device al-randomize-spine ${className}`} aria-label="Randomize" data-testid="device-randomize" data-folded="">
+        <button
+          ref={spine}
+          type="button"
+          onClick={() => fold(true)}
+          aria-expanded={false}
+          aria-label="Open Randomize"
+          title="Open Randomize"
+          className="al-randomize-spine__open"
+          data-testid="randomize-spine"
+          {...infoProps(
+            'Randomize',
+            infoText(
+              'Randomize, folded to this spine to leave the effects the room. A press opens it again: how far each new stroke is from the sound as listed, Again, and how often the selected stroke sounds.',
+              FOLD_KEEPS,
+            ),
+          )}
+        >
+          <span className="al-randomize-spine__head">
+            <Chevron />
+          </span>
+          <span className="al-randomize-spine__name">Randomize</span>
+        </button>
+      </section>
+    )
+  }
   return (
     <DeviceFrame
       title="Randomize"
       info="What is left to chance about the strokes of this sound: how far each new stroke is from the sound as listed, Again for another variant, and how often the selected stroke sounds. The same settings are in the right-click menu of a stroke and of a sample in the list."
-      className={`w-[212px] shrink-0 ${className}`}
+      className={`${square ? 'w-[114px]' : 'w-[212px]'} shrink-0 ${className}`}
       data-testid="device-randomize"
+      actions={
+        onOpenChange && (
+          <button
+            ref={foldCell}
+            type="button"
+            onClick={() => fold(false)}
+            aria-expanded
+            aria-label="Fold Randomize"
+            title="Fold Randomize to a spine"
+            className="al-randomize__fold"
+            data-testid="randomize-fold"
+            {...infoProps(
+              'Fold Randomize',
+              infoText('Folds Randomize to a spine at the head of the chain and gives its room to the effects. A press on the spine opens it again.', FOLD_KEEPS),
+            )}
+          >
+            <Chevron back />
+          </button>
+        )
+      }
     >
       <div className="al-randomize-room">
-        <div className="al-randomize" data-off={held ? '' : undefined}>
+        <div className="al-randomize" data-off={held ? '' : undefined} data-square={square ? '' : undefined}>
           <Group
             name="New strokes vary"
             className="al-randomize__group"
