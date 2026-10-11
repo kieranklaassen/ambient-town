@@ -26,27 +26,28 @@ import {
 } from '@kieranklaassen/live-mix'
 import { isNativeDeviceDescriptor } from '@kieranklaassen/live-mix/native'
 import {
+  chainDropIndex,
   DEVICE_SKINS,
   DeviceChainView,
-  chainDropIndex,
+  type DeviceChainViewProps,
   deviceSkin,
   groupDevices,
   infoProps,
   infoText,
+  type InsertHost,
   isInsertDevice,
+  NamedChip,
   resolveInsertHost,
+  Star,
   useInserts,
   useMaybeArbiter,
   useMaybeEngine,
-  type DeviceChainViewProps,
-  type InsertHost,
 } from '@kieranklaassen/live-mix/react'
 
 import { MASTER_LIMITER, addedEffectIndex, freshDeviceId } from '@/audio/arrangement-score'
 import type { ChainPatch } from '@/audio/factory'
 import { BRUSH_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import { ownKey } from '@/audio/own-key'
-import { NamedChip, Star } from '@/kit'
 import { AddModes, ChainGlyph, ChainPanel, useRecentChains, type AddMode } from './chain-picker'
 import type { DeviceChannel } from './device-strip'
 import { carriesEffect, readEffectDragData } from './effect-drag'

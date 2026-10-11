@@ -12,10 +12,9 @@
 
 import { useState } from 'react'
 
-import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
+import { BarGroup, Figure, infoProps, infoText, PlainAction } from '@kieranklaassen/live-mix/react'
 
 import { DEFAULT_BPM, MIN_BARS, barsLabel, clampBars, maxBars } from '@/audio/tempo'
-import { BarGroup, Figure, PlainAction } from '@/kit'
 
 import { keyLine } from './info-keys'
 import { shortcutLabel } from './keymap'

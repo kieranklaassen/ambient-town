@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 
-import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
+import { BarGroup, Dropdown, infoProps, infoText, Joined, PlainAction, Tick } from '@kieranklaassen/live-mix/react'
 
-import { BarGroup, Dropdown, Joined, PlainAction, Tick } from '@/kit'
 
 import type { LinkAudioState } from '@/audio/link-sync'
 import { TAPE_MAX_DRIFT, tapeLabel, tapeReach } from '@/audio/tape'

@@ -1,6 +1,5 @@
-import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
+import { Choice, infoProps, infoText, MainAction, Row, Says, Well } from '@kieranklaassen/live-mix/react'
 
-import { Choice, MainAction, Row, Says, Well } from '@/kit'
 
 import { PROMPT_KINDS, PROMPT_KIND_LABELS, PROMPT_SHAPES, staveNote, type Prompt, type PromptKind } from '@/audio/prompts'
 import { BEAT_SEC } from '@/audio/tempo'

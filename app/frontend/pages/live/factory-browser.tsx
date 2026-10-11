@@ -9,7 +9,7 @@ import {
   type FactoryPack,
   type FactorySound,
 } from '@kieranklaassen/live-mix/dsp'
-import { infoProps } from '@kieranklaassen/live-mix/react'
+import { Choice, Dropdown, Hint, infoProps, PlainAction, Row, Tally } from '@kieranklaassen/live-mix/react'
 
 import {
   CHAINS,
@@ -23,7 +23,6 @@ import { FACTORY_SAMPLES, type FactorySample } from '@/audio/factory-sounds'
 import { instrumentIdOfPatch, instrumentPatchId } from '@/audio/instrument-preview'
 import type { MadeInstrument } from '@/audio/made-instruments'
 import { soundTempo } from '@/audio/render-jobs'
-import { Choice, Dropdown, Hint, PlainAction, Row, Tally } from '@/kit'
 import { CHAIN_GROUPS_FOR, chainSteps } from './chain-rows'
 import { DEVICE_CHANNELS, type ActiveSound, type DeviceChannel } from './device-strip'
 import type { PreviewModeProps } from './browser-list'

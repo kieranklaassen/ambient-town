@@ -21,34 +21,37 @@ import {
   type SoundKind,
 } from '@kieranklaassen/live-mix'
 import {
+  ChannelSwitch,
+  deviceSkin,
+  Fader,
   FADER_MAX_DB,
   FADER_MIN_DB,
-  Fader,
-  Knob,
-  Meter,
-  QUIET_SKIN,
-  SOUND_KIND_LABELS,
-  STRIP_INFO,
-  SoundIcon,
-  deviceSkin,
   faderDbToLevel,
   formatControlValue,
+  type InfoProps,
   infoProps,
   infoText,
+  Knob,
   levelToFaderDb,
+  Meter,
+  MeterScale,
+  type MeterSource,
   normalizeValue,
+  PeakReadout,
+  QUIET_SKIN,
+  SOUND_KIND_LABELS,
+  SoundIcon,
+  STRIP_INFO,
+  Tick,
   useInserts,
   useMaybeArbiter,
   useMeter,
   useStrip,
   useStripMeter,
-  type InfoProps,
-  type MeterSource,
   type UseStripResult,
 } from '@kieranklaassen/live-mix/react'
 
 import { MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
-import { ChannelSwitch, MeterScale, PeakReadout, Tick } from '@/kit'
 import { useChannelCarry } from './channel-carry'
 import type { KeptChain } from './channel-merge'
 import { CarriedPanel, MergeAskPanel, type CarriedSound, type MergeAskSide } from './channel-panels'

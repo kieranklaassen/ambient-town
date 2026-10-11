@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 
-import { Fader, infoProps, infoText } from '@kieranklaassen/live-mix/react'
+import { Choice, Dropdown, Fader, infoProps, infoText, MainAction, PlainAction, Row, Says, Tick, Well } from '@kieranklaassen/live-mix/react'
 
-import { Choice, Dropdown, MainAction, PlainAction, Row, Says, Tick, Well } from '@/kit'
 
 import RecordNote from './record-mode-note'
 import { KeepAction, WAY_ICONS, type WayState } from './record-way'

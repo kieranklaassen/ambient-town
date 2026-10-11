@@ -1,9 +1,9 @@
 import type { ComponentProps } from 'react'
 
-import { PlainAction } from '@/kit'
+import { PlainAction } from '@kieranklaassen/live-mix/react'
 
 // What the ways of recording share inside the Record panel. Each is laid out
-// of the kit's parts (`@/kit`): a sentence that says what the way does, one
+// of the kit's parts: a sentence that says what the way does, one
 // large action with Keep beside it, its choices as rows with a name at the
 // left and a hint at the right, and a well that shows what the way hears.
 // How they stand in the panel is in `application.css` (`al-way`), where the

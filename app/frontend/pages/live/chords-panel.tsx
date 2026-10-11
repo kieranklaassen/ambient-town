@@ -1,8 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, type CSSProperties } from 'react'
 
-import { DeviceFrame, infoProps, infoText } from '@kieranklaassen/live-mix/react'
+import { Card, Chevron, Choice, DeviceFrame, Dropdown, Group, Hint, infoProps, infoText, MainAction, PlainAction, Room, Tick } from '@kieranklaassen/live-mix/react'
 
-import { Card, Chevron, Choice, Dropdown, Group, Hint, MainAction, PlainAction, Room, Tick } from '@/kit'
 
 import {
   CHORD_FEELS,

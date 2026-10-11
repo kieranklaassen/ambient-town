@@ -1,8 +1,7 @@
 import { useEffect, useRef } from 'react'
 
-import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
+import { Choice, infoProps, infoText, MainAction, Row, Says, Tick, Well } from '@kieranklaassen/live-mix/react'
 
-import { Choice, MainAction, Row, Says, Tick, Well } from '@/kit'
 
 import { ANSWER_BEATS, type AnswerBeats } from '@/audio/answer'
 import RecordNote from './record-mode-note'

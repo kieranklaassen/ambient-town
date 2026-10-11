@@ -1,9 +1,8 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 
 import type { Patch, PatchCategory } from '@kieranklaassen/live-mix'
-import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
+import { Group, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
-import { Group } from '@/kit'
 
 import {
   FooterNote,

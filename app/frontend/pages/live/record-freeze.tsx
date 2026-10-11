@@ -1,8 +1,7 @@
 import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 
-import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
+import { Hint, infoProps, infoText, Says, Tick, Well } from '@kieranklaassen/live-mix/react'
 
-import { Hint, Says, Tick, Well } from '@/kit'
 
 import { FREEZE_HOLD_ACTION, MAP_TARGET } from './map-targets'
 import RecordNote from './record-mode-note'
