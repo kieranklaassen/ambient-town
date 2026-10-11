@@ -2,8 +2,9 @@
 //
 // What is left to chance about a stroke, where it is met on a wide screen
 // (`pages/live/randomize.tsx`): the block at the head of a painted sound's
-// chain (`randomize-block.tsx`), the menu of a sample in the list, and the
-// right-click on a row of the list that opens it. The same section in the
+// chain (`randomize-block.tsx`) with its two-by-two form and its fold, the
+// menu of a sample in the list, and the right-click on a row of the list
+// that opens it. The same section in the
 // menu of a stroke is in stroke-menu.test.tsx, the block's place in the chain
 // in device-strip.test.tsx, and what a small screen keeps in its bar in
 // paint-toolbar.test.tsx.
@@ -13,6 +14,9 @@
 
 import { resolveInfo } from '@kieranklaassen/live-mix/react'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { useState, type ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -194,6 +198,127 @@ describe('RandomizeBlock, the block at the head of a painted sound\'s chain', ()
     expect(again().disabled).toBe(false)
     fireEvent.click(again())
     expect(spies.onAgain).toHaveBeenCalledTimes(1)
+  })
+})
+
+// The block where it takes less room ----------------------------------------------------------------------------
+
+const here = dirname(fileURLToPath(import.meta.url))
+const css = readFileSync(join(here, '../entrypoints/application.css'), 'utf8')
+const lessRoom = css.slice(css.indexOf('/* --- Randomize at the head of a chain takes less room (round four) --- */'))
+
+/** The declarations of the rule with this selector, in the section at the end of the stylesheet. */
+function rule(selector: string): string {
+  const at = lessRoom.indexOf(`${selector} {`)
+  return at < 0 ? '' : lessRoom.slice(at, lessRoom.indexOf('}', at))
+}
+
+/** The block on a page that keeps whether it is open, as the live page does. */
+function Folding({ starts = true, square = false, onOpenChange = () => {} }: { starts?: boolean; square?: boolean; onOpenChange?: (open: boolean) => void }) {
+  const [open, setOpen] = useState(starts)
+  return (
+    <div data-lm-theme="graphite">
+      <RandomizeBlock
+        amounts={VARY}
+        onChange={() => {}}
+        onAgain={() => {}}
+        sound={FACTORY}
+        stroke={{ name: 'Low drone', varies: true, chance: 1 }}
+        onChance={() => {}}
+        square={square}
+        open={open}
+        onOpenChange={(next) => {
+          onOpenChange(next)
+          setOpen(next)
+        }}
+      />
+    </div>
+  )
+}
+
+const frame = () => screen.getByTestId('device-randomize')
+
+describe('RandomizeBlock where the bar has the rows: its knobs two by two', () => {
+  it('is about half as wide and says so to the stylesheet, and keeps its four across where the strip does not ask', () => {
+    render(<Folding square />)
+    expect(frame().className).toContain('w-[114px]')
+    expect(frame().querySelector('.al-randomize')?.hasAttribute('data-square')).toBe(true)
+    // Every control is there as it was.
+    for (const id of ['randomize-vary', 'randomize-chords', 'randomize-speed', 'randomize-pattern', 'randomize-touch', 'randomize-again', 'randomize-chance']) {
+      expect(within(frame()).getByTestId(id), id).toBeTruthy()
+    }
+    cleanup()
+    render(<Folding />)
+    expect(frame().className).toContain('w-[212px]')
+    expect(frame().querySelector('.al-randomize')?.hasAttribute('data-square')).toBe(false)
+  })
+
+  it('has a rule that stands the knobs in two columns, with Again over Sounds and the word over its choice', () => {
+    expect(rule('.al-randomize[data-square] .al-randomize__knobs')).toContain('grid-template-columns: 1fr 1fr;')
+    expect(rule('.al-randomize[data-square] .al-randomize__line')).toContain('flex-direction: column;')
+    expect(rule('.al-randomize[data-square] .al-randomize__sounds')).toContain('flex-direction: column;')
+    // The flat forms are the bar's own, measured by the block: the square one is not laid out by a height of its own.
+    expect(lessRoom).not.toContain('@container randomize (')
+  })
+})
+
+describe('RandomizeBlock folded to a spine', () => {
+  it('has no fold where the page gives it none, and is open', () => {
+    block()
+    expect(screen.queryByTestId('randomize-fold')).toBeNull()
+    expect(screen.queryByTestId('randomize-spine')).toBeNull()
+    expect(screen.getByTestId('randomize-vary')).toBeTruthy()
+  })
+
+  it('folds on the cell in its head to a spine that names it, and a press on the spine opens it again', () => {
+    const onOpenChange = vi.fn()
+    render(<Folding onOpenChange={onOpenChange} />)
+    const cell = screen.getByTestId('randomize-fold')
+    expect(cell.getAttribute('aria-expanded')).toBe('true')
+    expect(cell.getAttribute('aria-label')).toBe('Fold Randomize')
+    fireEvent.click(cell)
+    expect(onOpenChange).toHaveBeenLastCalledWith(false)
+    // The spine is the block still, by the same name, with nothing of its controls on it.
+    expect(frame().hasAttribute('data-folded')).toBe(true)
+    expect(frame().getAttribute('aria-label')).toBe('Randomize')
+    expect(screen.queryByTestId('randomize-vary')).toBeNull()
+    expect(screen.queryByTestId('randomize-fold')).toBeNull()
+    const spine = screen.getByTestId('randomize-spine')
+    expect(spine.textContent).toBe('Randomize')
+    expect(spine.getAttribute('aria-expanded')).toBe('false')
+    // The cell that was pressed is gone: the keys are on what stands in for it.
+    expect(document.activeElement).toBe(spine)
+    fireEvent.click(spine)
+    expect(onOpenChange).toHaveBeenLastCalledWith(true)
+    expect(frame().hasAttribute('data-folded')).toBe(false)
+    expect(screen.getByTestId('randomize-vary')).toBeTruthy()
+    expect(document.activeElement).toBe(screen.getByTestId('randomize-fold'))
+  })
+
+  it('comes up folded where the page says so, and does not take the focus for it', () => {
+    render(<Folding starts={false} />)
+    expect(screen.getByTestId('randomize-spine')).toBeTruthy()
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it('says in the info view what the cell and the spine do, and where the settings are meanwhile', () => {
+    render(<Folding />)
+    expect(undescribedControls(frame())).toEqual([])
+    const cell = infoOf(screen.getByTestId('randomize-fold'))
+    expect(cell?.title).toBe('Fold Randomize')
+    expect(cell?.text).toContain('gives its room to the effects')
+    fireEvent.click(screen.getByTestId('randomize-fold'))
+    expect(undescribedControls(frame())).toEqual([])
+    const spine = infoOf(screen.getByTestId('randomize-spine'))
+    expect(spine?.title).toBe('Randomize')
+    expect(spine?.text).toContain('A press opens it again')
+    expect(spine?.text).toContain('right-click menu of a stroke')
+  })
+
+  it('is a spine 28 wide with its name upright, which gives way where the bar is too low for it', () => {
+    expect(rule('.al-randomize-spine')).toContain('inline-size: 28px;')
+    expect(rule('.al-randomize-spine__name')).toContain('writing-mode: vertical-rl;')
+    expect(lessRoom).toMatch(/@container randomize-spine \(max-height: 96px\) \{\s*\.al-randomize-spine__name \{\s*display: none;/)
   })
 })
 

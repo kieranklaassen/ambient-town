@@ -13,6 +13,7 @@ import {
   HEADER_ROWS,
   MIN_DEVICE_ROWS,
   NARROW_INFO_STORAGE_KEY,
+  RANDOMIZE_STORAGE_KEY,
   SHORT_BAR_STORAGE_KEY,
   STATUS_ROWS,
   WORKSTATION_CELL,
@@ -88,6 +89,12 @@ export interface WorkstationPanes {
    */
   barOpen: boolean
   setBarOpen: (open: boolean) => void
+  /**
+   * Whether Randomize, the first block of a painted sound's chain, is open; folded, it is a spine at the head of
+   * the chain and the effects have its room. The choice is kept between visits, and is no part of a piece.
+   */
+  randomizeOpen: boolean
+  setRandomizeOpen: (open: boolean) => void
   /**
    * In focus mode: whether the mixer is brought up under the field (M). The
    * bottom bar then has its rows there, on the chain or the mix (`barView`).
@@ -222,6 +229,14 @@ export function useWorkstationPanes(
       storeSwitch(storage, small ? SHORT_BAR_STORAGE_KEY : BAR_STORAGE_KEY, open)
     },
     [storage, small],
+  )
+  const [randomizeOpen, setRandomizeShown] = useState(() => readStoredSwitch(storage, RANDOMIZE_STORAGE_KEY) ?? true)
+  const setRandomizeOpen = useCallback(
+    (open: boolean) => {
+      setRandomizeShown(open)
+      storeSwitch(storage, RANDOMIZE_STORAGE_KEY, open)
+    },
+    [storage],
   )
   const [focusMixer, setFocusMixer] = useState(false)
   // It belongs to the mode: left with the mixer up, focus mode is the field alone the next time.
@@ -410,6 +425,8 @@ export function useWorkstationPanes(
     setBrowserShown,
     barOpen: layout.barOpen,
     setBarOpen,
+    randomizeOpen,
+    setRandomizeOpen,
     focusMixer: focus && focusMixer,
     setFocusMixer,
     menuOpen: layout.menuBar && menuOpen,

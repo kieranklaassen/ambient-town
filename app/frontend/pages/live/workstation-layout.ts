@@ -329,6 +329,8 @@ export const BROWSER_STORAGE_KEY = 'ambient-live.browser'
 /** Whether the bottom bar is open: on a screen with the room for it, and on a small one (narrow or short), where it starts folded and the field has the rows. */
 export const BAR_STORAGE_KEY = 'ambient-live.bottom-bar'
 export const SHORT_BAR_STORAGE_KEY = 'ambient-live.bottom-bar.short'
+/** Whether Randomize, the first block of a painted sound's chain, is open; folded, it is a spine and the effects have its room. */
+export const RANDOMIZE_STORAGE_KEY = 'ambient-live.randomize'
 /** Whether the info view shows as a strip in a narrow shell, where it starts hidden. */
 export const NARROW_INFO_STORAGE_KEY = 'ambient-live.info-view.narrow'
 /**

@@ -26,11 +26,16 @@ export interface ShownChannel {
   showChain: (channel: DeviceChannel) => void
   /** The Input tab, brought up like any chain: where the device is picked and a refusal is spelled out. */
   showInput: () => void
+  /**
+   * The chain of the sound in hand, brought up for what a double-click on a stroke or on a sample looks for
+   * there: the stroke's settings are in Randomize at its head, which opens if it was folded.
+   */
+  showSettings: () => void
 }
 
-type BarPanes = Pick<WorkstationPanes, 'setStripView' | 'setBarOpen'>
+type BarPanes = Pick<WorkstationPanes, 'setStripView' | 'setBarOpen' | 'setRandomizeOpen'>
 
-export function useShownChannel({ setStripView, setBarOpen }: BarPanes): ShownChannel {
+export function useShownChannel({ setStripView, setBarOpen, setRandomizeOpen }: BarPanes): ShownChannel {
   const [channel, setChannel] = useState<DeviceChannel>('instrument')
   const [asked, setAsked] = useState(0)
 
@@ -47,5 +52,10 @@ export function useShownChannel({ setStripView, setBarOpen }: BarPanes): ShownCh
   // As any chain is brought up: on a folded bar, or behind the Plug-ins tab, the Input tab would not be in front of anything.
   const showInput = useCallback(() => showChain('input'), [showChain])
 
-  return { channel, setChannel, asked, showChain, showInput }
+  const showSettings = useCallback(() => {
+    setRandomizeOpen(true)
+    showChain('sound')
+  }, [setRandomizeOpen, showChain])
+
+  return { channel, setChannel, asked, showChain, showInput, showSettings }
 }
