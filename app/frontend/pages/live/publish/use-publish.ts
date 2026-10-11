@@ -514,8 +514,9 @@ export function usePublish({
   signedInRef.current = signedIn
   const textRef = useRef(soundcloud.text)
   textRef.current = soundcloud.text
-  const sceneRef = useRef(soundcloud.scene)
-  sceneRef.current = soundcloud.scene
+  // The cover is built when it is read, so it is read at a press and not at every render.
+  const coverRef = useRef(soundcloud)
+  coverRef.current = soundcloud
   const listRef = useRef(list)
   const stageRef = useRef(stage)
   // The file the next press of Publish carries on with; null once the piece is published.
@@ -598,7 +599,7 @@ export function usePublish({
       const allowClipping = options.allowClipping === true
       // What is published is what the panel shows at this press, whatever it shows by the time the MP3 is written.
       const words: TrackText = { ...textRef.current, tags: [...textRef.current.tags] }
-      const picture = sceneRef.current
+      const picture = coverRef.current.scene
       const source = exportedRef.current
       const playable = pieceRef.current
       // The kind is the one chosen at this press, whatever is chosen by the time the file is ready.
