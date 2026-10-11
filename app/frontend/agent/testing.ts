@@ -13,7 +13,9 @@ import { AGENT_AUTHOR, controlTargetKey, type StorageLike } from '@kieranklaasse
 import { isKitInstrument, type RenderPatchOptions } from '@kieranklaassen/live-mix/dsp'
 
 import { clampTapeSpeed } from '@/audio/tape'
+import { followHeldActions } from '@/pages/live/map-holds'
 import {
+  FREEZE_HOLD_ACTION,
   PERFORM_CUE_ACTION,
   PERFORM_RESET_ACTION,
   PERFORM_SCENE_ACTION,
@@ -22,6 +24,7 @@ import {
   performActionPlace,
   performDialMacro,
   performMapTargets,
+  recordMapTargets,
 } from '@/pages/live/map-targets'
 import { FACTORY_SAMPLES, NO_VARY, clampVaryAmounts, packSamples } from '@/audio/factory-sounds'
 import {
@@ -943,8 +946,18 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   // What a mapped key or pad does when it is an action: a test reads the log.
   // The performance's are done as the page does them: a scene and a cue by
   // their place in the row, and Reset.
+  // Freeze under a key, a pad or a pedal, as its cell is under the pointer: held while it is down, or with
+  // the latch from one press to the next. It does not bring the Record panel up, as the agent's hold does.
+  const pressFreeze = (down: boolean) => {
+    const { latch } = page.freeze
+    if (latch && !down) return
+    const held = latch ? !page.freeze.held : down
+    page.freeze = { held, latch, heldSec: held || page.freeze.held ? 2 : page.freeze.heldSec, note: null }
+    page.record = { ...page.record, running: held ? ['freeze'] : [] }
+  }
   const action = (id: string) => () => {
     log.push(`action ${id}`)
+    if (id === FREEZE_HOLD_ACTION) return pressFreeze(true)
     const set = arrangement.snapshot.perform
     const scene = performActionPlace(id, PERFORM_SCENE_ACTION)
     if (scene !== null) {
@@ -1401,6 +1414,10 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
 
   const surface = createLiveControlSurface(() => engine, { storage, action })
   const keySurface = createLiveControlSurface(() => engine, { storage, key: KEY_MAP_STORAGE_KEY, action })
+  // What is held is let go when its key, pad or pedal comes up, as on the page.
+  followHeldActions([surface, keySurface], (id) =>
+    id === FREEZE_HOLD_ACTION ? { press: () => pressFreeze(true), release: () => pressFreeze(false) } : undefined,
+  )
   // A controller's knob given to a dial turns it, as on the page.
   for (const each of [surface, keySurface]) {
     for (const dial of PERFORM_DIALS) {
@@ -2148,6 +2165,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       ...LIVE_CONTROLS.map((spec) => ({ target: spec.target, label: `${spec.group} ${spec.label}` })),
       ...markerMapTargets(),
       ...performMapTargets(),
+      ...recordMapTargets(),
     ],
     mapLabel: (target) => mapLabels.get(controlTargetKey(target)) ?? fallbackTargetLabel(target),
     mapControl: (kind, source, target) => {

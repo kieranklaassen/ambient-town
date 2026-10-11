@@ -18,6 +18,10 @@
 // not either. What has to work from anywhere (the markers) is an action the
 // page registers under a name of its own (`data-map-target`).
 //
+// A button that works while it is held down (Freeze) is such an action too,
+// and a held one: it is down while its key, pad or pedal is, and let go when
+// that comes up (`map-holds.ts`).
+//
 // Reads the DOM; no React.
 
 import {
@@ -168,7 +172,11 @@ export function mapTargetFor(element: Element, live: LiveEngine | null): MapTarg
   if (element.closest(`[${MAP_SKIP}]`)) return null
 
   const named = element.getAttribute(MAP_TARGET)
-  if (named) return { target: { kind: 'action', id: named }, label: spokenName(element) }
+  if (named) {
+    // A cell that is held reads what it is doing ("Holding"): its row in the list keeps its name.
+    const fixed = recordMapTargets().find((item) => item.target.kind === 'action' && item.target.id === named)
+    return fixed ?? { target: { kind: 'action', id: named }, label: spokenName(element) }
+  }
 
   const macro = element.getAttribute(MAP_MACRO)
   if (macro) {
@@ -274,6 +282,21 @@ export function markerMapTargets(count = 9): MapTarget[] {
   ]
 }
 
+// Record actions ---------------------------------------------------------------
+
+/**
+ * The Freeze cell of the Record panel, which works while it is held down: a
+ * key, a pad or a pedal given to it holds the moment for as long as it is
+ * down, whatever the page shows. A sustain pedal is the plain case: the foot
+ * holds the sound and the hands go on playing.
+ */
+export const FREEZE_HOLD_ACTION = 'freeze.hold'
+
+/** The targets of the Record panel the list of mappings always offers, the panel showing or not. */
+export function recordMapTargets(): MapTarget[] {
+  return [{ target: { kind: 'action', id: FREEZE_HOLD_ACTION }, label: 'Freeze hold' }]
+}
+
 // Perform actions --------------------------------------------------------------
 
 /** How many scenes and cues a key or a pad can be given by their place: `perform.scene.<n>`. */
@@ -349,7 +372,9 @@ export function fallbackTargetLabel(target: ControlTarget): string {
   if (target.kind === 'action') {
     const jump = markerJumpNumber(target.id)
     if (jump !== null) return `Marker ${jump}`
-    const fixed = markerMapTargets(0).find((item) => controlTargetKey(item.target) === controlTargetKey(target))
+    const fixed = [...markerMapTargets(0), ...recordMapTargets()].find(
+      (item) => controlTargetKey(item.target) === controlTargetKey(target),
+    )
     if (fixed) return fixed.label
     if (target.id.startsWith(UI_ACTION)) return target.id.slice(UI_ACTION.length).replace(/[-_]/g, ' ')
   }

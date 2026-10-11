@@ -689,7 +689,7 @@ export default function DeviceStrip({
             </DeviceFrame>
             <DeviceFrame
               title="MIDI"
-              info="A note source of the Keys channel: every MIDI keyboard that is plugged in plays the instrument, louder the harder a key is hit, and its sustain pedal holds notes. Under Map its knobs, faders and pads drive controls of the page."
+              info="A note source of the Keys channel: every MIDI keyboard that is plugged in plays the instrument, louder the harder a key is hit, and its sustain pedal holds notes. Under Map its knobs, faders, pads and pedals drive controls of the page: a sustain pedal given to Freeze holds the moment under the foot."
               // The mapping table is longer than the strip is tall: it scrolls under the title.
               className={`w-40 shrink-0 ${LIST_FRAME} [&>:last-child]:overflow-y-auto`}
               data-testid="device-midi"

@@ -2,6 +2,7 @@ import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'rea
 
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
+import { FREEZE_HOLD_ACTION, MAP_TARGET } from './map-targets'
 import RecordNote from './record-mode-note'
 import { RECORD_BAR, RECORD_GAP } from './record-sing'
 import { FREEZE_BINS, type FreezeView } from './use-freeze'
@@ -122,6 +123,8 @@ export default function FreezeBody({ enabled, freeze }: { enabled: boolean; free
           }}
           className={`al-cell w-[100px] touch-none select-none ${held ? 'al-cell--on' : ''}`}
           data-testid="freeze-hold"
+          // To a key, a pad or a pedal it is a cell that is held, wherever the page is: not a click on it.
+          {...{ [MAP_TARGET]: FREEZE_HOLD_ACTION }}
           {...infoProps(
             'Freeze',
             !enabled
@@ -134,6 +137,7 @@ export default function FreezeBody({ enabled, freeze }: { enabled: boolean; free
                     ? 'Latch is on: a press holds, the next press lets go.'
                     : 'It holds for as long as the cell is held down, by the pointer or by Space or Enter with the cell in focus.',
                   'Pressed in silence, it waits and holds the next sound that comes.',
+                  'A sustain pedal, a pad or a key given to it in MIDI Map or Key Map holds it the same way, under the foot, whatever the page shows.',
                 ),
           )}
         >
