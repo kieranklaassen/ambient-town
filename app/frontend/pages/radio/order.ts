@@ -57,14 +57,6 @@ export function createOrder(pieces: RadioPiece[], random: () => number = Math.ra
       all = pieces
     },
 
-    /**
-     * Takes pieces out of what is left of the round. The radio has them waiting to sound
-     * already (radio.ts), and a piece is not in a round a second time.
-     */
-    omit(pieces: RadioPiece[]) {
-      if (pieces.length > 0) round = round.filter((piece) => !pieces.some((one) => one.slug === piece.slug))
-    },
-
     /** How many pieces there are to play. */
     size: (): number => all.length,
   }
