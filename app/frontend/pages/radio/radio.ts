@@ -153,9 +153,9 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
   /** The piece the idle deck was handed ahead of time. */
   let cued: RadioPiece | null = null
   /**
-   * The line: the pieces that were taken from the order and have not sounded, as they were
-   * drawn. Nothing in it changes place. A piece leaves it when it goes on the air, and the
-   * pieces it went past stay where they stood.
+   * The line: the pieces another piece went past on its way on the air, as they stood. They
+   * come up before what the order has. Nothing in it changes place, a piece stands in it
+   * once, and it leaves when it goes on the air.
    */
   const held: RadioPiece[] = []
   /**
@@ -176,6 +176,7 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
   /**
    * A Skip was pressed for a playable piece that is not ready, with nothing that could go
    * before it: the piece on the air plays on, and gives way as soon as that one is ready.
+   * Until then every look for what follows is a Skip's, for another piece.
    */
   let hurried = false
   /**
@@ -186,6 +187,8 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
    * looks at what comes next.
    */
   const unopened = new Map<string, { at: number; again: boolean; twice: boolean }>()
+  /** The playable piece that is being made ready. */
+  let making: RadioPiece | null = null
 
   let state: OnAir = { now: null, next: order.peek(), status: 'off', failed: false, count: order.size() }
   const listening = new Set<() => void>()
@@ -193,8 +196,33 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
   const other = (deck: number) => 1 - deck
   /** The list is read anew while the radio plays, so a piece is known by its address and not by the object. */
   const is = (piece: RadioPiece | null, one: RadioPiece | null) => piece !== null && piece.slug === one?.slug
-  /** The playable piece that comes up soonest after the one on the air: the one to be made ready. */
-  const coming = () => [...held, order.peek()].find((piece) => piece && playedLive(piece) && !is(piece, state.now) && !lost(piece)) ?? null
+  /** The piece that stands at a place: in the line, or so many places past its end in the order. */
+  const standing = (at: number) => (at < held.length ? held[at] : order.at(at - held.length))
+  /** How far on anything is looked for. Every piece stands once in a round: the line and two rounds hold them all. */
+  const places = () => held.length + 2 * order.size()
+  /**
+   * The playable piece to be made ready: the one that comes up soonest after the piece on
+   * the air, with no file before it, which can sound without it. A piece that is being made
+   * ready is kept to for as long as it still comes up, whatever has come to stand before
+   * it: one that takes long is not begun anew for a piece that could not be opened before.
+   */
+  function coming(): RadioPiece | null {
+    let soonest: RadioPiece | null = null
+    let files = false
+    for (let at = 0; at < places(); at += 1) {
+      const piece = standing(at)
+      if (!piece) break
+      if (is(piece, state.now)) continue
+      if (!playedLive(piece)) {
+        if (!making) break
+        files = true
+      } else if (!lost(piece)) {
+        if (is(piece, making)) return piece
+        if (!files && !soonest) soonest = piece
+      }
+    }
+    return soonest
+  }
 
   const set = (change: Partial<OnAir>) => {
     const after = { ...state, ...change }
@@ -202,6 +230,7 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
     if (!same) state = after
     // Asked for whether or not anything the page draws has changed. Nothing is made ready while the radio is off.
     const wanted = state.now ? coming() : null
+    making = wanted
     opener?.want(wanted)
     const found = wanted && unopened.get(wanted.slug)
     if (found) found.again = true
@@ -311,51 +340,39 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
    * Looks along the line, and on into the order, for what can follow the piece on the air.
    * It says where three things stand, each -1 where there is none: the first piece that can
    * sound at once (`can`), the first that is still being made ready (`waiting`), and the
-   * piece on the air itself where it stands aside (`own`). A place past the end of the
-   * line is the order's next piece. That one is taken into the line only when something is
-   * to be looked for behind it.
+   * piece on the air itself where it stands aside (`own`). Nothing is taken and nothing
+   * changes place for a look: however often the radio looks, it finds the same.
    *
-   * The piece on the air stands aside for a piece ahead of it that is still being made
-   * ready, so it can play on until that one is and need not be begun again. With `apart`,
-   * which is a Skip, it stands aside for any other piece. And a piece played live always
-   * does: it plays on where a file would follow itself.
-   *
-   * Nothing changes place here, and two kinds of place only are given up: that of a
-   * playable piece that could not be opened, twice, and the second of two places a piece
-   * stands in running, where everything between them has sounded. So a round stays whole
-   * whatever goes before what.
+   * The piece on the air stands aside where a piece ahead of it could not sound, one still
+   * being made ready or one that could not be opened: it plays on until that one is ready,
+   * and is not begun again while another piece can sound. With `apart`, which is a Skip, it
+   * stands aside for any other piece. And a piece played live always does: it plays on
+   * where a file would follow itself.
    */
-  function look(apart = false, on: RadioPiece | null = state.now) {
+  function look(apart = hurried, on: RadioPiece | null = state.now) {
     const found = { can: -1, waiting: -1, own: -1 }
     /** The pieces gone past. Once that is every piece there is, nothing further on can sound. */
     const passed = new Set<string>()
-    let at = 0
-    // Every piece stands once in a round: two rounds past the line hold them all.
-    for (let left = held.length + 2 * order.size() + 1; left > 0; left -= 1) {
-      const lined = at < held.length
-      const piece = lined ? held[at] : order.peek()
+    /** A piece was gone past that could not sound. */
+    let over = false
+    for (let at = 0; at < places() && passed.size < order.size(); at += 1) {
+      const piece = standing(at)
       if (!piece) break
-      const twice = at > 0 && is(held[at - 1], piece)
-      const aside = is(piece, on) && (apart || found.waiting >= 0 || playedLive(piece))
-      const how = twice ? null : aside ? 'own' : playedLive(piece) ? (readiness(piece) ?? 'opening') : 'ready'
+      // A piece is looked at where it stands first.
+      if (passed.has(piece.slug)) continue
+      passed.add(piece.slug)
+      const aside = is(piece, on) && (apart || over || playedLive(piece))
+      const how = aside ? 'own' : playedLive(piece) ? (readiness(piece) ?? 'opening') : 'ready'
       if (how === 'ready') {
         found.can = at
         break
       }
-      if (how === null || how === 'gone') {
-        if (lined) held.splice(at, 1)
-        else order.take()
-        if (how === null) continue
-      } else if (how === 'own') {
-        if (found.own < 0) found.own = at
-      } else if (found.waiting < 0) {
-        found.waiting = at
+      if (how === 'own') {
+        found.own = at
+        continue
       }
-      passed.add(piece.slug)
-      if (passed.size >= order.size()) break
-      if (how === 'gone') continue
-      if (!lined) held.push(order.take() ?? piece)
-      at += 1
+      over = true
+      if (how === 'opening' && found.waiting < 0) found.waiting = at
     }
     return found
   }
@@ -365,14 +382,13 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
    * one that is waited for, or the piece on the air again, whichever is named first. With
    * neither, whatever the order has.
    */
-  function spot({ apart = false, ownFirst = false } = {}, on: RadioPiece | null = state.now): number {
+  function spot({ apart = hurried, ownFirst = false } = {}, on: RadioPiece | null = state.now): number {
     const { can, waiting, own } = look(apart, on)
     if (can >= 0) return can
     const [one, other] = ownFirst ? [own, waiting] : [waiting, own]
     return one >= 0 ? one : other >= 0 ? other : held.length
   }
 
-  const standing = (at: number) => (at < held.length ? held[at] : order.peek())
   /** The piece that sounds next as things stand now, left where it stands: what is settled as a piece is about to give way. */
   const follows = () => standing(spot())
   /**
@@ -381,19 +397,33 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
    * it most often is in time.
    */
   function peek(on: RadioPiece | null = state.now) {
-    const { can, waiting, own } = look(false, on)
+    const { can, waiting, own } = look(hurried, on)
     return standing(waiting >= 0 ? waiting : can >= 0 ? can : own >= 0 ? own : held.length)
   }
 
   /**
-   * Takes a piece out of the line, or the order's next where the place is past the line's
-   * end. Where the same piece stands right behind it, that place is given up with it: a
-   * piece that stands twice running is heard once.
+   * Takes the piece at a place, to go on the air. What it goes past stays in line, as it
+   * stood, with two kinds of place given up: that of a playable piece that could not be
+   * opened, twice, and a second place of a piece that stands in line already. So a piece
+   * that is waited for stands in line once, however long that is, and a round stays whole
+   * whatever goes before what. Where the piece itself stands right behind its place, that
+   * one is given up too: a piece that stands twice running is heard once.
    */
   function take(at: number): RadioPiece | null {
-    const piece = (at < held.length ? held.splice(at, 1)[0] : order.take()) ?? null
-    if (piece && order.size() > 1 && is(standing(at), piece)) {
-      if (at < held.length) held.splice(at, 1)
+    const piece = standing(at)
+    if (!piece) return null
+    const before: RadioPiece[] = []
+    for (let place = 0; place < at; place += 1) {
+      const one = standing(place)
+      if (!one || is(one, piece) || before.some((stands) => is(stands, one)) || (playedLive(one) && lost(one))) continue
+      before.push(one)
+    }
+    const ordered = at + 1 - held.length
+    held.splice(0, at + 1)
+    for (let taken = 0; taken < ordered; taken += 1) order.take()
+    held.unshift(...before)
+    if (order.size() > 1 && is(standing(before.length), piece)) {
+      if (before.length < held.length) held.splice(before.length, 1)
       else order.take()
     }
     return piece
@@ -429,7 +459,7 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
       alone = true
       // The piece begun again under itself is on the air already: nothing waits to sound.
       const back = holds[deck]
-      if (back && !is(back, holds[leaving])) held.unshift(back)
+      if (back && !is(back, holds[leaving])) held.splice(0, held.length, back, ...held.filter((one) => !is(one, back)))
       holds[deck] = null
       mix?.fade(deck, 0, 0)
       live = leaving
@@ -452,9 +482,10 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
   function follow(seconds: number, same = alone, at = spot()) {
     // A piece that would not play while the radio is paused has the next put in its place, and that one waits for Play too.
     const paused = state.status === 'paused'
-    hurried = false
     const piece = take(at)
     if (!piece) return quiet(false)
+    // A Skip that waits goes on waiting where the piece on the air is begun again for want of another.
+    hurried = hurried && is(piece, state.now)
     // Read before a deck takes it: from then on nothing says how far it has come.
     const there = sounds(piece)
 
@@ -576,9 +607,9 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
   function watch() {
     if (!state.now || !sounding()) return
     if (hurried) {
-      const { can, waiting } = look(true)
+      const { can, waiting } = look()
       // Said again, and asked to be made ready: the piece that was waited for may not be there after all.
-      set({ next: standing(spot({ apart: true })) })
+      set({ next: standing(spot()) })
       if (can >= 0) return follow(alone ? 0 : SKIP_SECONDS, alone, can)
       if (waiting < 0) hurried = false
     }
@@ -695,17 +726,21 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
     if (decks.length === 0) return
     if (state.status === 'off') return play()
     mix?.wake()
+    // A press tries every piece again.
+    misses = 0
+    const { can, waiting, own } = look(true)
+    // Nothing can sound in its place, and a Skip is not answered with silence: the piece that sounds plays on, and gives
+    // way as soon as one that is being made ready is. A piece that was paused plays on for it too, and so does a file
+    // that has not said yet that it plays. A piece played live that nothing is heard of yet is not waited for.
+    if (can < 0 && waiting >= 0 && state.now && (state.status !== 'loading' || !playedLive(state.now))) {
+      hurried = true
+      set({ next: peek() })
+      return play()
+    }
     if (state.status === 'paused') {
       if (leaving !== null) rest(leaving)
       set({ status: 'loading' })
       return follow(0, true, spot({ apart: true }))
-    }
-    const { can, waiting, own } = look(true)
-    // Nothing can sound in its place, and a Skip is not answered with silence: the piece that sounds plays on, and gives
-    // way as soon as one that is being made ready is. That one is not waited for where nothing sounds yet.
-    if (can < 0 && waiting >= 0 && state.status === 'playing') {
-      hurried = true
-      return set({ next: peek() })
     }
     // A piece played live that is all there is to play plays on, whatever is pressed.
     if (can < 0 && waiting < 0 && own >= 0 && state.now && playedLive(state.now)) return set({ next: peek() })

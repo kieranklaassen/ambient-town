@@ -51,6 +51,20 @@ describe('a round', () => {
     }
   })
 
+  it('shows what comes up as far ahead as is asked, into the rounds after, and takes nothing for it', () => {
+    for (let seed = 1; seed <= 50; seed += 1) {
+      const order = createOrder(five.slice(0, 3), lot(seed))
+      const ahead = Array.from({ length: 9 }, (_, place) => order.at(place))
+
+      for (const from of [0, 3, 6]) expect(names(ahead.slice(from, from + 3)).sort()).toEqual(['a', 'b', 'c'])
+      // A round that was looked into does not begin with the piece the one before it ends on either.
+      ahead.slice(1).forEach((one, place) => expect(one).not.toBe(ahead[place]))
+      expect(Array.from({ length: 9 }, (_, place) => order.at(place))).toEqual(ahead)
+      expect(order.peek()).toBe(ahead[0])
+      expect(Array.from({ length: 9 }, () => order.take())).toEqual(ahead)
+    }
+  })
+
   it('plays one piece again and again when there is only the one, and nothing when there is none', () => {
     const one = createOrder([five[0]], lot(1))
     expect(names([one.take(), one.take(), one.peek()])).toEqual(['a', 'a', 'a'])
@@ -83,6 +97,22 @@ describe('a list that changes while the radio plays', () => {
       order.update([piece('new'), ...five])
 
       expect(names([order.take(), order.take(), order.take(), order.take()])).toContain('new')
+    }
+  })
+
+  it('puts a piece published since into every round that was looked into, and takes one that was taken down out of each', () => {
+    for (let seed = 1; seed <= 50; seed += 1) {
+      const order = createOrder(five.slice(0, 3), lot(seed))
+      const first = order.take()!
+      order.at(4)
+      order.update([five[0], five[2], five[3]])
+
+      // What is left of the round under way: one or two pieces, and the new one among them.
+      const left = first.slug === 'b' ? 3 : 2
+      const ahead = names(Array.from({ length: left + 3 }, (_, place) => order.at(place)))
+      expect(ahead).not.toContain('b')
+      expect(ahead.slice(0, left)).toContain('d')
+      expect(ahead.slice(left).sort()).toEqual(['a', 'c', 'd'])
     }
   })
 
