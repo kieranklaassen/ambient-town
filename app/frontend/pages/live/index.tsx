@@ -127,7 +127,7 @@ import { InvitationNote } from './invitation-note'
 import { LinkOfferNote, useLinkOffers } from './link-offer-note'
 import { type LiveInputState } from './live-input-controls'
 import { linkInputsHere } from './live-input-settings'
-import { revokeLocalSampleUrls } from './local-folder'
+import { isLocalFileOf, revokeLocalSampleUrls } from './local-folder'
 import type { InstrumentFormat } from '@/audio/instrument-files'
 import { instrumentPatchId, instrumentStamp, renderInstrumentPreview } from '@/audio/instrument-preview'
 import { ZONE_INSTRUMENT } from '@/audio/made-instruments'
@@ -267,7 +267,7 @@ import {
   snapSec,
   type SampleRegion,
 } from './timeline-model'
-import Transport, { FollowCell, ZoomCells, type LinkMenu, type TransportState } from './transport'
+import Transport, { FollowCell, ZoomCells, useTransportRoom, type LinkMenu, type TransportState } from './transport'
 import { agentOut, useAgent, type AgentServer } from './use-agent'
 import { railsAccountKeyServer, useAccountKey, type ServedAgent } from './use-account-key'
 import { railsAccountNameServer, useAccountName } from './use-account-name'
@@ -374,7 +374,7 @@ import { useMixerKey } from './use-mixer-key'
 import { useWatchedFolder } from './use-watched-folder'
 import { LONG_RECORDING_BYTES, sameSamples, watchedIds, watchedSamples, type WatchedFile } from './watched-folder'
 import { useWorkstationPanes } from './use-workstation-panes'
-import { barIsNarrow, LOW_BROWSER_ROWS, paneVars, readStoredSwitch, storeSwitch } from './workstation-layout'
+import { barIsNarrow, FOLDED_HEAD_ROWS, LOW_BROWSER_ROWS, paneVars, readStoredSwitch, storeSwitch } from './workstation-layout'
 
 interface LiveProps {
   samples: SampleItem[]
@@ -1107,6 +1107,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     moveAgentDrag,
     endDrag,
   } = useWorkstationPanes(browserStorage(), agent.window.open, focus.on)
+  // The names of the transport's groups and the words on its buttons go before the top bar would take a row more.
+  const transportWords = useTransportRoom(barRef, layout.menuBar, !layout.menuBar && !layout.focus)
 
   const clipFades = useMemo(() => effectiveFades(regions), [regions])
   // A marker an undo took away is no longer the one selected.
@@ -1196,6 +1198,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const failedLoadsRef = useRef(new Set<string>())
   const localSamplesRef = useRef(localSamples)
   localSamplesRef.current = localSamples
+  // The two lists apart: a watched file is a sound of the piece by that folder's own rule, one opened by hand by its name.
+  const localListsRef = useRef({ opened: openedSamples, watched: watchedSounds })
+  localListsRef.current = { opened: openedSamples, watched: watchedSounds }
 
   // The variants the piece's strokes play (stroke-variants.ts), each with where its audio comes from.
   const pieceVariants = useMemo(() => {
@@ -2579,6 +2584,25 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     [arrangement],
   )
 
+  // A piece saved before a pan took one channel as it takes two listens for its sounds
+  // (audio/one-channel.ts). A folder opened by hand before the piece may list another file under
+  // the number of one of its Local sounds, and that file says nothing of the piece's sound.
+  const isPieceAudio = useCallback(
+    (sampleId: number): boolean => {
+      const sound = arrangement.snapshot.sounds.find((entry) => entry.sampleId === sampleId)
+      if (!sound?.local) return true
+      const { opened, watched } = localListsRef.current
+      return isLocalFileOf({ id: sampleId, name: sound.name }, opened, watched)
+    },
+    [arrangement],
+  )
+  // A piece that comes in asks whether the audio of its sounds is here already: what is in the engine is not loaded again.
+  useEffect(() => {
+    arrangement.listenWith((sampleId) =>
+      isPieceAudio(sampleId) ? engineRef.current?.sample(sampleId)?.buffer.numberOfChannels : undefined,
+    )
+    return () => arrangement.listenWith(null)
+  }, [arrangement, isPieceAudio])
   // Sounds get into the engine through here, when asked for and ahead of it (see use-sample-loader.ts).
   const sampleLoading = useSampleLoader({
     engineRef,
@@ -2594,6 +2618,10 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     setSampleFaults,
     // Strokes of a sound were skipped while it had no audio; queue them now.
     onAudio: resetSchedule,
+    // The audio of one of the piece's sounds is here: one still to be heard is carried over now.
+    onHeard: (sampleId, channels) => {
+      if (isPieceAudio(sampleId)) arrangement.heard(sampleId, channels)
+    },
     // Factory sounds are rendered in the key of the piece, and follow it (use-generate.ts).
     factoryShift: generate.shift(),
     factoryShiftOf: generate.renderedShift,
@@ -6347,6 +6375,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             link={linkState}
             onLinkToggle={() => void changeLink({ enabled: linkState.status !== 'on' })}
             linkMenu={linkMenu}
+            room={transportWords}
           />
           <KeyControl scale={scale} onScaleChange={(next) => arrangement.setKey(next)} />
           {!layout.menuBar && !layout.focus && <div className="al-topbar__notes">{topBarNotes}</div>}
@@ -6445,7 +6474,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           // Put away it stays as it is, its list and its search kept, and is back at once.
           className={`relative sg-col-1 sg-span-1 sg-row-1 sg-rows-1 ${
             layout.browser === 'hidden' ? 'hidden' : layout.browser === 'drawer' ? `al-drawer ${sampleDrag ? 'al-drawer--away' : ''}` : ''
-          }${layout.browser === 'pane' && layout.browserRows < LOW_BROWSER_ROWS ? ' al-browser--low' : ''}`}
+          }${layout.browser === 'pane' && layout.browserRows < FOLDED_HEAD_ROWS ? ' al-browser--folds' : ''}${
+            layout.browser === 'pane' && layout.browserRows < LOW_BROWSER_ROWS ? ' al-browser--low' : ''
+          }`}
           style={paneVars({
             col: 1,
             span: layout.browserCols,
@@ -7065,6 +7096,18 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             },
             maxLevel: STRIP_LEVEL_MAX,
           }}
+          // In focus mode there is no browser to show.
+          samples={
+            layout.focus
+              ? undefined
+              : {
+                  beside: layout.browser === 'pane',
+                  onShow: () => {
+                    setBrowserShown(true)
+                    setBrowserView((previous) => ({ ...previous, mode: 'samples' }))
+                  },
+                }
+          }
           settings={settings}
           onChange={changeSetting}
           onNoteOn={noteOn}

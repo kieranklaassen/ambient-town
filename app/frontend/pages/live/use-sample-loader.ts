@@ -39,6 +39,8 @@ interface UseSampleLoaderOptions {
   setSampleFaults: Dispatch<SetStateAction<SampleFaults>>
   /** Strokes of a sound were skipped while it had no audio: queue them now. */
   onAudio: () => void
+  /** A sound's audio is in the engine, with this many channels (audio/one-channel.ts). */
+  onHeard?: (sampleId: number, channels: number) => void
   /** How far the factory sounds are moved to sit in the key of the piece, in semitones (generated-sounds.ts). */
   factoryShift: number
   /** The shift the factory sound now in the engine was rendered at, where that was noted (use-generate.ts). */
@@ -119,14 +121,15 @@ export function useSampleLoader({
   setSampleInfo,
   setSampleFaults,
   onAudio,
+  onHeard,
   factoryShift,
   factoryShiftOf,
   factoryRendered,
   factoryTempo,
   factoryTempoOf,
 }: UseSampleLoaderOptions): SampleLoading {
-  const host = useRef({ made, sampleUrl, takeAudio, inUse, onAudio, factoryShift, factoryShiftOf, factoryRendered, factoryTempo, factoryTempoOf })
-  host.current = { made, sampleUrl, takeAudio, inUse, onAudio, factoryShift, factoryShiftOf, factoryRendered, factoryTempo, factoryTempoOf }
+  const host = useRef({ made, sampleUrl, takeAudio, inUse, onAudio, onHeard, factoryShift, factoryShiftOf, factoryRendered, factoryTempo, factoryTempoOf })
+  host.current = { made, sampleUrl, takeAudio, inUse, onAudio, onHeard, factoryShift, factoryShiftOf, factoryRendered, factoryTempo, factoryTempoOf }
 
   // One set of render workers for the page; the renders around them belong to an engine, since they are at its rate.
   const runnerRef = useRef<RenderRunner | null>(null)
@@ -193,6 +196,8 @@ export function useSampleLoader({
           factoryTempoOf: (sampleId) => host.current.factoryTempoOf(sampleId),
           unreadable: (sampleId, reason) => setSampleFaults((faults) => withFault(faults, sampleId, reason)),
           loaded: (sampleId, sample, asked) => {
+            // Before its strokes are queued: a sound of an older piece may be due its fader's turn down.
+            host.current.onHeard?.(sampleId, sample.buffer.numberOfChannels)
             // It was refused before and reads now: a file put right, or a take brought back.
             setSampleFaults((faults) => withoutFaults(faults, [sampleId]))
             pendingLooks.current.set(sampleId, lookOf(sample))

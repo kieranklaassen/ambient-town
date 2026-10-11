@@ -59,7 +59,7 @@ describe('generate_sound', () => {
       chordNumber: 1,
       followsKey: true,
       url: madeSoundUrl(FIRST),
-      where: 'Browser, Samples, Made tab',
+      where: 'Browser, Samples, From: Made',
       strokes: 0,
     })
     expect(made.name.endsWith(' C')).toBe(true)

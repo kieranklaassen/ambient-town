@@ -264,7 +264,7 @@ describe('the piece page', () => {
     const { push, host, script } = made
     push.tap('sessionDisplay')
     const screen = script.render()
-    expect(labels(screen?.top)).toEqual(['Loop', 'Follow', null, 'Reseed', 'Another', 'Plain', '× 2', 'Marker'])
+    expect(labels(screen?.top)).toEqual(['Loop', 'Follow', null, 'New seed', 'Another', 'Plain', 'Double', 'Marker'])
     expect(labels(screen?.bottom)).toEqual([
       '‹ Marker',
       'Marker ›',
