@@ -89,6 +89,7 @@ import { pieceFacts, textFromFacts } from '@/pages/live/soundcloud/track-text'
 import { EXPORT_MIME, overFullScaleDb, type RenderedFile } from '@/pages/live/export-file'
 import { EXPORT_FIRST, HOSTED_SITE, isRunning, noServerNote } from '@/pages/live/soundcloud/use-soundcloud'
 import type { Invitation, MadeInvitation } from '@/pages/live/use-invitations'
+import { MERGED_LABEL, joinOps, mergeNote, mergedField, planMerge } from '@/pages/live/stroke-merge'
 import { DEFAULT_STROKE_ROWS } from '@/pages/live/timeline-model'
 import { clampZoom } from '@/pages/live/timeline-view'
 import { DEFAULT_AGENT_COLS, DEFAULT_VIEW_ROWS, type StripView } from '@/pages/live/workstation-layout'
@@ -607,6 +608,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   let mixerFrom: { view: StripView; open: boolean } | null = null
   let focusMixer = false
 
+  // The strokes selected beside the one picked last (`select` with `add`), and the stroke they were picked with.
+  let alsoSelected: { with: string | null; ids: string[] } = { with: null, ids: [] }
   const page: AgentPageState = {
     audio: { started: engine !== null, status: engine ? 'live' : 'starting', error: null },
     scheme: 'graphite',
@@ -682,6 +685,14 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     // Scripts lay the sounds as they are listed unless they turn Vary up.
     vary: NO_VARY,
     selectedId: null,
+    // As the page has it: the strokes selected beside the one picked last, then that one. Whatever
+    // selects a stroke by itself lets the others go, so they count only beside the stroke they were picked with.
+    get selectedIds() {
+      const id: string | null = this.selectedId
+      if (id === null) return []
+      const beside = alsoSelected.with === id ? alsoSelected.ids.filter((each) => each !== id) : []
+      return [...beside, id].filter((each) => arrangement.strokes.some((stroke) => stroke.id === each))
+    },
     selectedMarkerId: null,
     map: { mode: null, picked: null, waiting: false },
     deviceChannel: 'instrument',
@@ -1907,9 +1918,48 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     setTool: (tool) => {
       page.tool = tool
     },
-    select: (strokeId) => {
+    select: (strokeId, add) => {
+      alsoSelected = add && strokeId !== null ? { with: strokeId, ids: [...page.selectedIds] } : { with: null, ids: [] }
       page.selectedId = strokeId
       if (strokeId !== null) page.selectedMarkerId = null
+    },
+    // Merge without a render behind it: what a merge comes to is worked out as on the page, and the
+    // take is as long as its parts were.
+    mergeStrokes: async (ids) => {
+      log.push(`merge ${ids.join(' ')}`)
+      const wanted = new Set(ids)
+      const plan = planMerge({
+        selected: arrangement.strokes.filter((stroke) => wanted.has(stroke.id)),
+        strokes: arrangement.strokes,
+        score: arrangement.score,
+        depth: arrangement.snapshot.depth,
+        channelsOf: () => 2,
+      })
+      if (!plan.ok) return { merged: false, reason: plan.why }
+      const soundId = nextTakeSampleId(takes.map((take) => take.id))
+      const name = `${MERGED_LABEL} ${takeNumber(soundId)}`
+      const url = takeUrl(soundId)
+      takes.push({ id: soundId, name, url, durationSec: plan.spanSec })
+      host.ensureSound(soundId, name, url)
+      const field = mergedField(
+        plan,
+        { sampleId: soundId, name, url, durationSec: plan.spanSec },
+        arrangement.strokes,
+        LOOP_LENGTH_SEC,
+      )
+      arrangement.commit(field.strokes, 'Merge strokes', joinOps(arrangement.score, plan, soundId))
+      host.select(field.stroke.id)
+      return {
+        merged: true,
+        stroke: field.stroke,
+        parts: plan.parts.length,
+        left: plan.left.length,
+        place: plan.place,
+        channel: plan.channel,
+        back: field.back,
+        over: field.over,
+        note: mergeNote(plan, name, field),
+      }
     },
     selectMarker: (markerId) => {
       page.selectedMarkerId = markerId

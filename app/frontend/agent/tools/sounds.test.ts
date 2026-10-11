@@ -4,6 +4,7 @@ import type { SoundAnalysis } from '@kieranklaassen/live-mix'
 
 import { PRESETS } from '@/audio/factory'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
+import { SOUND_FAMILIES, soundFamily } from '@/audio/families'
 import type { LiveEngine, LoadedSample } from '@/audio/live-engine'
 import { MADE_SAMPLE_ID_BASE, type MadeSound } from '@/audio/made-sounds'
 
@@ -136,6 +137,22 @@ describe('list_sounds', () => {
       expect(ofKind.total, kind).toBe(FACTORY_SAMPLES.filter((sample) => sample.sound.kind === kind).length)
       expect(ofKind.sounds, kind).toHaveLength(ofKind.total)
     }
+  })
+
+  it('says which factory sounds are basses, drum loops and glitch loops, and lists a family alone', async () => {
+    const host = createTestHost()
+    for (const family of SOUND_FAMILIES) {
+      const own = FACTORY_SAMPLES.filter((sample) => soundFamily(sample.id) === family)
+      expect(own.length, family).toBeGreaterThan(0)
+      const listed = await call(host, 'list_sounds', { family, limit: 200 })
+      expect(ids(listed), family).toEqual(own.map((sample) => sample.id))
+      expect(listed.sounds.every((sound: Row) => sound.family === family), family).toBe(true)
+    }
+    // The drum loops are not every beat: a pulse on a marimba is a beat of no family, and its row has none.
+    const beats = (await call(host, 'list_sounds', { kind: 'beat', limit: 200 })).sounds
+    expect(beats.some((sound: Row) => sound.family === 'drums')).toBe(true)
+    expect(beats.some((sound: Row) => !('family' in sound))).toBe(true)
+    expect(await refusal(host, 'list_sounds', { family: 'strings' })).toContain('family')
   })
 
   it('lists made sounds, library uploads and local files after them, each with where it is from', async () => {
