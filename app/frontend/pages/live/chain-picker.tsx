@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject, type UIEvent } from 'react'
 
 import { FACTORY_CHAIN_CATEGORIES } from '@kieranklaassen/live-mix/dsp'
-import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
+import { Choice, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { MASTER_LIMITER } from '@/audio/arrangement-score'
 import { CHAINS, chainById, type ChainPatch } from '@/audio/factory'
 import { CHAIN_PACKS, PACK_CHAIN_COUNT, loadPackChains, packById } from '@/audio/factory-packs'
-import { Choice } from '@/kit'
 import { PlayCell } from './browser-list'
 import { CHAIN_GROUPS_FOR, chainSteps } from './chain-rows'
 import type { DeviceChannel } from './device-strip'

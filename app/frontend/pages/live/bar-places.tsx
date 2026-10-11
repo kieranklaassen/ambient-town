@@ -1,8 +1,7 @@
 import type { ReactNode } from 'react'
 
-import { infoProps, type MeterSource } from '@kieranklaassen/live-mix/react'
+import { infoProps, type MeterSource, type PlaceItem, Places } from '@kieranklaassen/live-mix/react'
 
-import { Places, type PlaceItem } from '@/kit'
 
 import { RECORD_MODES, type RecordModeId } from './record-modes'
 import { Level } from './signal-flow'

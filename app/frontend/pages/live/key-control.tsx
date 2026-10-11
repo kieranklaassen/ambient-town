@@ -1,6 +1,5 @@
-import { infoProps } from '@kieranklaassen/live-mix/react'
+import { BarGroup, Dropdown, infoProps } from '@kieranklaassen/live-mix/react'
 
-import { BarGroup, Dropdown } from '@/kit'
 
 import { NOTE_NAMES, SCALES, type ScaleId, type ScaleLock } from '@/audio/play-tools'
 

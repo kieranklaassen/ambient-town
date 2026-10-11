@@ -6,9 +6,8 @@
 import { useEffect, useState } from 'react'
 
 import type { FactoryPack } from '@kieranklaassen/live-mix/dsp'
-import { infoProps } from '@kieranklaassen/live-mix/react'
+import { Dropdown, Hint, infoProps, PlainAction, Row, Tally } from '@kieranklaassen/live-mix/react'
 
-import { Dropdown, Hint, PlainAction, Row, Tally } from '@/kit'
 
 /** Which factory sounds the list holds: every one, the bank's own, or one pack's by its id. */
 export type SoundPackChoice = string

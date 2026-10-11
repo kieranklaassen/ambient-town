@@ -1,8 +1,7 @@
 import { useCallback, useSyncExternalStore, type ReactNode } from 'react'
 
-import { DeviceFrame, infoProps, infoText } from '@kieranklaassen/live-mix/react'
+import { BlockHead, DeviceFrame, FINGER, infoProps, infoText, ListRow } from '@kieranklaassen/live-mix/react'
 
-import { BlockHead, FINGER, ListRow } from '@/kit'
 
 import { LIST_FRAME } from './instrument-rack'
 import { RECORD_MODES, recordMode, type RecordModeId } from './record-modes'

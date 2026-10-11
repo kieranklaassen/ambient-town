@@ -8,11 +8,10 @@
 
 import { useEffect, useRef } from 'react'
 
-import { DeviceFrame, Knob, infoProps, infoText } from '@kieranklaassen/live-mix/react'
+import { Chevron, DeviceFrame, Dropdown, Group, Hint, infoProps, infoText, Knob, PlainAction } from '@kieranklaassen/live-mix/react'
 
 import { VARY_KINDS, VARY_STEP, clampVaryAmount } from '@/audio/factory-sounds'
 import { CHANCE_CHOICES, chanceChoice } from '@/audio/passes'
-import { Chevron, Dropdown, Group, Hint, PlainAction } from '@/kit'
 
 import { keyLine } from './info-keys'
 import { STRIP_KNOB_SIZE } from './instrument-rack'

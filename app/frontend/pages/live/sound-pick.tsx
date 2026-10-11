@@ -1,8 +1,22 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 
-import { DeviceFrame, SOUND_KIND_LABELS, SoundIcon, Waveform, infoProps, infoText, useStrip } from '@kieranklaassen/live-mix/react'
+import {
+  Card,
+  Chevron,
+  DeviceFrame,
+  Hint,
+  infoProps,
+  infoText,
+  Room,
+  Says,
+  SOUND_KIND_LABELS,
+  SoundIcon,
+  State,
+  Step,
+  useStrip,
+  Waveform,
+} from '@kieranklaassen/live-mix/react'
 
-import { Card, Chevron, Hint, Room, Says, State, Step } from '@/kit'
 
 import type { LiveEngine } from '@/audio/live-engine'
 import { familyHueClass } from './family-hue'

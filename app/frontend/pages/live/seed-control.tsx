@@ -1,9 +1,8 @@
 import { useState } from 'react'
 
-import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
+import { BarGroup, Figure, infoProps, infoText, PlainAction } from '@kieranklaassen/live-mix/react'
 
 import { SEED_MAX, SEED_MIN, clampSeed } from '@/audio/passes'
-import { BarGroup, Figure, PlainAction } from '@/kit'
 import { keyLine } from './info-keys'
 import { NUMBER_DRAG_INFO } from './number-drag'
 

@@ -10,7 +10,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { resolveInfo } from '@kieranklaassen/live-mix/react'
+import { FINGER, resolveInfo } from '@kieranklaassen/live-mix/react'
 
 import { SingListener } from '@/audio/sing-listener'
 import {
@@ -19,7 +19,6 @@ import {
   readRecordMode,
   storeRecordMode,
 } from '@/pages/live/record-modes'
-import { FINGER } from '@/kit'
 import RecordPanel, { RECORD_PANEL_PX, RECORD_PANEL_TIGHT_PX, RECORD_TIGHT_UNDER_PX, type RecordTools } from '@/pages/live/record-panel'
 import { SING_DRAWN_SEC, rangeSteps, singPaths, type SingTools } from '@/pages/live/record-sing'
 import { undescribedControls } from './info-coverage'

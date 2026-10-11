@@ -1,7 +1,6 @@
 @import 'tailwindcss';
 @import '@kieranklaassen/swiss-grid/css';
 @import '@kieranklaassen/live-mix/react/styles.css';
-@import './kit.css';
 @import '@fontsource-variable/jost';
 @import '@fontsource-variable/jetbrains-mono';
 
