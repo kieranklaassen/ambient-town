@@ -7,6 +7,7 @@
  */
 import {
   useEffect,
+  useRef,
   useId,
   type ButtonHTMLAttributes,
   type CSSProperties,
@@ -139,13 +140,21 @@ export function BlockHead({
       )}
       <span className="lm-block-head__title">{title}</span>
       <span className="lm-block-head__rest">{children}</span>
-      {state !== undefined && (
-        <span className="lm-block-head__state" data-on={on || undefined}>
-          <i aria-hidden="true" />
-          {state}
-        </span>
-      )}
+      {state !== undefined && <State on={on}>{state}</State>}
     </div>
+  )
+}
+
+/**
+ * A block's state in words, with a lamp that is lit while it is at work: the right end of a
+ * `BlockHead`, and by itself where a block's head is a frame's own title bar.
+ */
+export function State({ on = false, children, className, ...rest }: { on?: boolean } & HTMLAttributes<HTMLSpanElement>) {
+  return (
+    <span {...rest} className={join('lm-block-head__state', className)} data-on={on || undefined}>
+      <i aria-hidden="true" />
+      {children}
+    </span>
   )
 }
 
@@ -273,6 +282,26 @@ export function Choice<T extends string | number>({
   )
 }
 
+/**
+ * One of a list too long to lay side by side: the platform's own select in the frame a `Choice`
+ * has, given its options as children and told of a pick the select's own way.
+ */
+export function Picker({
+  label,
+  children,
+  className,
+  ...rest
+}: {
+  /** The accessible name of the picker. */
+  label: string
+} & SelectHTMLAttributes<HTMLSelectElement>) {
+  return (
+    <select {...rest} aria-label={label} className={join('lm-picker', className)}>
+      {children}
+    </select>
+  )
+}
+
 /** A thing that is on or off, as a box with its word: the box fills when on. */
 export function Tick({
   on,
@@ -290,41 +319,6 @@ export function Tick({
       <i aria-hidden="true" />
       {children}
     </button>
-  )
-}
-
-/** One of many, as a list that opens: the platform's own select in the kit's frame. */
-export function Picker<T extends string | number>({
-  options,
-  value,
-  onChange,
-  label,
-  className,
-  ...rest
-}: {
-  options: readonly { value: T; label: string }[]
-  value: T
-  onChange: (value: T) => void
-  /** The accessible name of the list. */
-  label: string
-} & Omit<SelectHTMLAttributes<HTMLSelectElement>, 'value' | 'onChange' | 'children'>) {
-  return (
-    <select
-      {...rest}
-      aria-label={label}
-      value={value}
-      onChange={(event) => {
-        const picked = options.find((option) => String(option.value) === event.target.value)
-        if (picked) onChange(picked.value)
-      }}
-      className={join('lm-picker', className)}
-    >
-      {options.map((option) => (
-        <option key={String(option.value)} value={option.value}>
-          {option.label}
-        </option>
-      ))}
-    </select>
   )
 }
 
@@ -410,10 +404,10 @@ export function Row({
   children: ReactNode
 } & DivRest) {
   return (
-    <div {...rest} className={join('lm-row', className)}>
-      <span className="lm-row__name">{name}</span>
+    <div {...rest} className={join('lm-block-row', className)}>
+      <span className="lm-block-row__name">{name}</span>
       {children}
-      {hint !== undefined && <span className="lm-row__hint">{hint}</span>}
+      {hint !== undefined && <span className="lm-block-row__hint">{hint}</span>}
     </div>
   )
 }
@@ -534,6 +528,16 @@ export function Sheet({
   closeProps?: ButtonRest & DataRest
 } & DivRest) {
   const id = useId()
+  const close = useRef<HTMLButtonElement>(null)
+  // The focus goes into the sheet as it opens, and back to where it was as it closes.
+  useEffect(() => {
+    if (!open) return
+    const before = document.activeElement
+    close.current?.focus()
+    return () => {
+      if (before instanceof HTMLElement && before.isConnected) before.focus()
+    }
+  }, [open])
   useEffect(() => {
     if (!open) return
     const onKey = (event: KeyboardEvent) => {
@@ -558,13 +562,49 @@ export function Sheet({
           <h2 id={id} className="lm-sheet__title">
             {title}
           </h2>
-          <button {...closeProps} type="button" onClick={onClose} className={join('lm-sheet__close', closeProps?.className)}>
+          <button {...closeProps} ref={close} type="button" onClick={onClose} className={join('lm-sheet__close', closeProps?.className)}>
             Close
           </button>
         </div>
         <div className="lm-sheet__body">{children}</div>
         {foot !== undefined && <div className="lm-sheet__foot">{foot}</div>}
       </div>
+    </div>
+  )
+}
+
+/** One part of a sheet: its name, whether it is there, a line of what it is, and under them its controls. */
+export function SheetPart({
+  name,
+  state,
+  on = false,
+  line,
+  children,
+  className,
+  ...rest
+}: {
+  name: ReactNode
+  /** A word or two after the name: whether the thing is there, lit when it is. */
+  state?: ReactNode
+  on?: boolean
+  line?: ReactNode
+  children?: ReactNode
+} & DivRest) {
+  const id = useId()
+  return (
+    <div {...rest} role="group" aria-labelledby={id} className={join('lm-sheet-part', className)}>
+      <div className="lm-sheet-part__head">
+        <h3 id={id} className="lm-sheet-part__name">
+          {name}
+        </h3>
+        {state !== undefined && (
+          <span className="lm-sheet-part__state" data-on={on || undefined}>
+            {state}
+          </span>
+        )}
+      </div>
+      {line !== undefined && <p className="lm-sheet-part__line">{line}</p>}
+      {children}
     </div>
   )
 }

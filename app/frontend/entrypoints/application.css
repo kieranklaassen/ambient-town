@@ -1027,30 +1027,6 @@
     outline-offset: -2px;
   }
 
-  /* The live input's level: a sunken track one cell high, filled from the left. */
-  .al-input-meter {
-    position: relative;
-    flex: 1 1 0;
-    min-inline-size: 0;
-    block-size: 100%;
-    background: var(--lm-sunken);
-    overflow: hidden;
-  }
-
-  .al-input-meter__fill {
-    position: absolute;
-    inset-block: 6px;
-    inset-inline-start: 0;
-    inline-size: 100%;
-    background: var(--lm-accent);
-    transform-origin: left center;
-    transform: scaleX(0);
-  }
-
-  .al-input-meter__fill[data-hot='true'] {
-    background: var(--lm-danger);
-  }
-
   /* A take while it is being recorded: drawn as a stroke, not yet one to take hold of. */
   .al-recording-stroke {
     position: absolute;
@@ -3708,7 +3684,7 @@
 }
 
 /* The level: a well that holds the scale, the fader and the meter. */
-.al-mix .al-strip__level {
+:is(.al-mix, .al-strip--side-up) .al-strip__level {
   gap: 0;
   margin: 4px;
   padding: 10px 4px 8px 2px;
@@ -3737,21 +3713,21 @@
 }
 
 /* Scale, fader and meter each have a column: 26, 24 and what is left, which is the meter's own width and more. */
-.al-mix .al-strip__scale {
+:is(.al-mix, .al-strip--side-up) .al-strip__scale {
   flex: 0 0 26px;
   margin: 0;
   color: var(--lm-muted);
 }
 
-.al-mix .al-strip__scale > span {
+:is(.al-mix, .al-strip--side-up) .al-strip__scale > span {
   inset-inline-end: 9px;
 }
 
-.al-mix .al-strip__scale > span[data-unity] {
+:is(.al-mix, .al-strip--side-up) .al-strip__scale > span[data-unity] {
   color: var(--lm-text);
 }
 
-.al-mix .al-strip__scale > span::after {
+:is(.al-mix, .al-strip--side-up) .al-strip__scale > span::after {
   position: absolute;
   inset-block-start: 50%;
   inset-inline-end: -9px;
@@ -3761,7 +3737,7 @@
   content: '';
 }
 
-.al-mix .al-strip__scale > i {
+:is(.al-mix, .al-strip--side-up) .al-strip__scale > i {
   position: absolute;
   inset-inline-end: 0;
   inline-size: 3px;
@@ -3770,7 +3746,7 @@
   transform: translateY(50%);
 }
 
-.al-mix .al-strip__level > .lm-meter {
+:is(.al-mix, .al-strip--side-up) .al-strip__level > .lm-meter {
   flex: 0 0 auto;
   margin-inline-start: 3px;
 }
@@ -7274,6 +7250,582 @@ html.al-number-dragging * {
   inline-size: auto;
   min-inline-size: 80px;
   max-inline-size: 120px;
+}
+
+/* ---- The Play block and the sheet of what plays the Keys, redrawn ---- */
+
+.al-play {
+  container: play / size;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-sizing: border-box;
+  block-size: 100%;
+  padding: 8px 10px;
+  overflow: hidden;
+}
+
+.al-play__group {
+  flex: none;
+}
+
+.al-play__line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-inline-size: 0;
+}
+
+.al-play__line--wrap {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.al-play__key {
+  flex: 0 0 58px;
+}
+
+.al-play__scale {
+  flex: 1 1 0;
+}
+
+/* Where the bar lies flat the names of the groups go and the groups close up: the controls say what they are. */
+@container play (max-height: 170px) {
+  .al-play {
+    gap: 6px;
+    padding-block: 6px;
+  }
+
+  .al-play .lm-group__name {
+    display: none;
+  }
+}
+
+/* At the bar's least height what plays is named in the sheet alone: its way in stays. */
+@container play (max-height: 110px) {
+  .al-play {
+    gap: 4px;
+    padding-block: 4px;
+  }
+
+  .al-play__from > .al-play__line {
+    display: none;
+  }
+}
+
+.al-inputs__keys {
+  block-size: 96px;
+  max-inline-size: 360px;
+}
+
+.al-inputs__list {
+  display: flex;
+  flex-direction: column;
+  max-block-size: 140px;
+  max-inline-size: 360px;
+  overflow-y: auto;
+  font-size: 11px;
+}
+
+/* ---- The strip at a chain's left with its fader standing, as in the Mix ---- */
+
+.al-strip.al-strip--side-up {
+  flex: 1 1 0;
+  min-block-size: 0;
+}
+
+/* Where a sound's strip has no dB scale to share the well with, the fader and the meter stand in its middle. */
+.al-strip--side-up .al-strip__level {
+  justify-content: center;
+}
+
+.al-strip--side-up > .al-strip__foot {
+  flex: none;
+}
+
+/* ---- Live input and Second input, redrawn ---- */
+
+/*
+  The two blocks of the Mic chain's input, built of the kit's parts: named
+  groups over the block's whole height and, in the first, the timing as one
+  line along its foot. The frame's own title bar is the head: the title keeps
+  its width and the state in words has the rest of the row, at its right end.
+*/
+.al-input-block > .lm-device__header .lm-device__title {
+  flex: 0 0 auto;
+}
+
+.al-input-block > .lm-device__header .lm-device__actions {
+  flex: 1 1 0;
+  justify-content: flex-end;
+  min-inline-size: 0;
+  margin-inline-end: 0;
+}
+
+.al-input__state > span {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.al-input-block > .lm-device__body {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
+.al-input {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-block-size: 0;
+  container: input / size;
+}
+
+/* The groups stand in two columns whose rows line up, with a line between the columns. */
+.al-input__groups {
+  position: relative;
+  display: grid;
+  flex: 1 1 0;
+  grid-template-columns: minmax(0, 1fr) 196px;
+  grid-template-areas:
+    'source keeps'
+    'level layer'
+    'mix monitor';
+  align-content: start;
+  gap: 10px 0;
+  min-block-size: 0;
+  padding-block: 8px;
+  overflow: hidden;
+}
+
+.al-input__groups::before,
+.al-input__groups::after {
+  grid-row: 1 / -1;
+  grid-column: 2;
+  margin-block: -8px;
+  border-inline-start: 1px solid var(--lm-border);
+  pointer-events: none;
+  content: '';
+}
+
+.al-input__groups::after {
+  display: none;
+  grid-column: 3;
+}
+
+.al-input__groups > .lm-group {
+  padding-inline: 10px;
+}
+
+.al-input__source {
+  grid-area: source;
+}
+
+.al-input__level {
+  grid-area: level;
+}
+
+.al-input__mix {
+  grid-area: mix;
+}
+
+.al-input__keeps {
+  grid-area: keeps;
+}
+
+.al-input__layer {
+  grid-area: layer;
+}
+
+.al-input__monitor {
+  grid-area: monitor;
+}
+
+.al-input__goes {
+  grid-area: goes;
+}
+
+/* A choice and a tick are as wide as their words, not as the group. */
+.al-input .lm-group > :is(.lm-choice, .lm-tick) {
+  align-self: flex-start;
+}
+
+.al-input__line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-inline-size: 0;
+}
+
+.al-input__source > .al-input__line {
+  flex-wrap: nowrap;
+}
+
+.al-input__line > .lm-picker {
+  flex: 1 1 0;
+}
+
+/* Where the block is short or narrow, Second input is said as "2nd". */
+.al-input__second > span::after {
+  display: none;
+  font-size: 10.5px;
+  content: attr(data-short);
+}
+
+.al-input .lm-block-row {
+  min-block-size: 20px;
+}
+
+.al-input .lm-block-row > .lm-block-row__name {
+  flex-basis: 34px;
+}
+
+.al-input__mix,
+.al-input__level {
+  row-gap: 3px;
+}
+
+/* An input's level: a sunken track filled from the left, the mark of the held peak on it, that peak as a number, and the scale under the track. */
+.al-input-level {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px;
+  align-items: center;
+  column-gap: 8px;
+}
+
+.al-input-meter {
+  position: relative;
+  box-sizing: border-box;
+  block-size: 16px;
+  overflow: hidden;
+  border: 1px solid var(--lm-border);
+  border-radius: var(--lm-radius);
+  background: var(--lm-sunken);
+}
+
+.al-input-meter__fill {
+  position: absolute;
+  inset: 0;
+  background: var(--lm-accent);
+  transform-origin: left center;
+  transform: scaleX(0);
+}
+
+.al-input-meter__fill[data-hot='true'] {
+  background: var(--lm-danger);
+}
+
+.al-input-meter__mark {
+  position: absolute;
+  inset-block: 0;
+  inline-size: 2px;
+  margin-inline-start: -2px;
+  background: var(--lm-text);
+}
+
+.al-input-meter__mark[hidden] {
+  display: none;
+}
+
+.al-input-level__peak {
+  color: var(--lm-muted);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 14px;
+  text-align: end;
+  white-space: nowrap;
+}
+
+.al-input-level__peak[data-hot] {
+  color: var(--lm-meter-hot);
+}
+
+.al-input-level__scale {
+  position: relative;
+  grid-column: 1;
+  block-size: 11px;
+  color: var(--lm-dim);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  line-height: 11px;
+}
+
+.al-input-level__scale > span {
+  position: absolute;
+  transform: translateX(-50%);
+}
+
+.al-input-level__scale > span:first-child {
+  inset-inline-start: 0;
+  transform: none;
+}
+
+.al-input-level__scale > span:last-child {
+  transform: translateX(-100%);
+}
+
+/* A line that says why something is not as asked: a waiting, a refusal, a device's name. Two lines at most; the rest is in its title. */
+.al-input__alert {
+  display: -webkit-box;
+  min-inline-size: 0;
+  margin: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--lm-muted);
+  font-size: 10.5px;
+  line-height: 13px;
+}
+
+.al-input__alert[data-tone='plain'] {
+  color: var(--lm-dim);
+}
+
+.al-input__alert[data-tone='danger'] {
+  color: var(--lm-danger);
+}
+
+.al-input__route {
+  min-inline-size: 0;
+  color: var(--lm-muted);
+  font-size: 10.5px;
+  line-height: 13px;
+}
+
+/*
+  Timing, along the foot: how far takes are moved in words, then as many of
+  the figures behind it as the line has room for (one that does not fit goes
+  to a second line, which the line's height cuts off whole), and Measure at
+  the end. A waiting or a refusal takes the words' place while there is one.
+*/
+.al-input__timing {
+  flex: none;
+  block-size: 28px;
+  padding-inline: 10px;
+  border-block-start: 1px solid var(--lm-border);
+}
+
+.al-input__timing > .lm-block-row__name {
+  flex: none;
+}
+
+.al-input__takes {
+  flex: none;
+  color: var(--lm-text);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.al-input__takes > b {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.al-input__readings {
+  display: flex;
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  gap: 0 10px;
+  block-size: 13px;
+  min-inline-size: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--lm-muted);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  line-height: 13px;
+}
+
+.al-input__readings > div {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.al-input__readings dt {
+  color: var(--lm-dim);
+}
+
+.al-input__readings dd {
+  margin: 0;
+}
+
+.al-input__timing > .al-input__alert {
+  flex: 1 1 0;
+}
+
+.al-input__timing[data-alert] > :is(.lm-block-row__name, .al-input__takes, .al-input__readings) {
+  display: none;
+}
+
+.al-input__timing > .lm-button {
+  flex: none;
+  margin-inline-start: auto;
+}
+
+/* Switched off, the groups and the timing dim as a device's body does; a refusal stays at full strength. */
+.al-input-block.lm-device--off > .lm-device__body {
+  opacity: 1;
+}
+
+.al-input-block.lm-device--off .al-input__groups,
+.al-input-block.lm-device--off .al-input__timing > :not(.al-input__alert) {
+  opacity: 0.45;
+}
+
+/* The second input has one column: where it comes from, how loud, where it goes. */
+.al-input--second > .al-input__groups {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    'source'
+    'level'
+    'goes';
+}
+
+.al-input--second > .al-input__groups::before {
+  display: none;
+}
+
+/* A narrow block (a phone): the columns share it, and where it is tall the figures of the timing have a line of their own. */
+@container input (max-width: 439px) {
+  .al-input__groups {
+    grid-template-columns: minmax(0, 1fr) 176px;
+  }
+
+  .al-input-level__scale > [data-db='-6'] {
+    display: none;
+  }
+
+  .al-input__second > span {
+    font-size: 0;
+  }
+
+  .al-input__second > span::after {
+    display: inline;
+  }
+}
+
+@container input (max-width: 439px) and (min-height: 240px) {
+  .al-input__groups {
+    gap: 6px 0;
+  }
+
+  .al-input__timing {
+    flex-wrap: wrap;
+    align-content: center;
+    row-gap: 1px;
+    block-size: 42px;
+  }
+
+  .al-input__readings {
+    flex: 0 0 100%;
+    order: 1;
+  }
+}
+
+/*
+  A flat bar (nine rows and under): the groups in three columns, their hints
+  left to the info view, and the timing a lower line.
+*/
+@container input (max-height: 239px) {
+  .al-input__groups {
+    grid-template-columns: 190px minmax(0, 1fr) 152px;
+    grid-template-areas:
+      'source mix keeps'
+      'level monitor layer';
+    gap: 8px 0;
+    padding-block: 6px;
+  }
+
+  .al-input__groups::after {
+    display: block;
+  }
+
+  .al-input__groups > .lm-group {
+    padding-inline: 8px;
+  }
+
+  .al-input .lm-hint {
+    display: none;
+  }
+
+  .al-input-meter {
+    block-size: 14px;
+  }
+
+  /* The marks of the scale thin out with the meter, so two never touch. */
+  .al-input-level__scale > [data-db='-6'],
+  .al-input--second .al-input-level__scale > :is([data-db='-48'], [data-db='-12']) {
+    display: none;
+  }
+
+  .al-input__second > span {
+    font-size: 0;
+  }
+
+  .al-input__second > span::after {
+    display: inline;
+  }
+
+  .al-input .lm-block-row {
+    min-block-size: 18px;
+  }
+
+  .al-input__mix,
+  .al-input__level {
+    row-gap: 2px;
+  }
+
+  .al-input__timing {
+    block-size: 22px;
+    padding-inline: 8px;
+  }
+
+  .al-input--second > .al-input__groups {
+    grid-template-columns: 172px minmax(0, 1fr);
+    grid-template-areas:
+      'source level'
+      'source goes';
+  }
+
+  .al-input--second > .al-input__groups::before {
+    display: block;
+  }
+
+  .al-input--second > .al-input__groups::after {
+    display: none;
+  }
+}
+
+/* The lowest bar (seven rows): the groups closer still, the meter without its scale. */
+@container input (max-height: 139px) {
+  .al-input__groups {
+    gap: 4px 0;
+    padding-block: 3px;
+  }
+
+  .al-input .lm-group {
+    row-gap: 2px;
+  }
+
+  .al-input-level__scale {
+    display: none;
+  }
+
+  .al-input__timing {
+    block-size: 20px;
+  }
+
+  .al-input__timing > .lm-button {
+    block-size: 16px;
+  }
 }
 
 /* ---- Chords, redrawn ---- */

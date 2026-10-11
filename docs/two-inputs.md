@@ -8,9 +8,9 @@ together and both are in whatever is recorded.
 
 ## Where it is
 
-- **2nd**, the cell at the right of the device picker on the **Live input**
-  panel (the Mic tab of the device strip), switches a second device on and
-  off. It is lit while one is on.
+- **Second input**, the tick at the right of the device picker on the
+  **Live input** panel (the Mic tab of the device strip), switches a second
+  device on and off. Its box is filled while one is on.
 - **Second input**, a panel that stands beside the first while a second
   device is on:
   - the **device**: *Any other device* takes the first one the browser
@@ -27,7 +27,7 @@ together and both are in whatever is recorded.
     the first.
   - **Voice over**: sends this device past the effects, for a microphone
     to speak dry over the music (below).
-  - the panel's power switch takes the second device out, as 2nd does.
+  - the panel's power switch takes the second device out, as the tick does.
 - **Settings, Audio, Input 2**: the same choice in one list (Off, Any other
   device, or a device by name).
 - An agent has `set_second_input` (on, deviceId or `"any"`, channels,

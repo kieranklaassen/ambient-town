@@ -40,6 +40,8 @@ interface MidiControlsProps {
    * sound every pad twice from here).
    */
   hidePort?: (name: string) => boolean
+  /** How many keyboards and controllers play now: none until MIDI is connected. What the Play block says of MIDI. */
+  onInputsChange?: (count: number) => void
   /** Rendered under the input picker once MIDI is connected (the mapping table). */
   children?: ReactNode
 }
@@ -160,6 +162,7 @@ export default function MidiControls({
   onKeep,
   storage = null,
   hidePort,
+  onInputsChange,
   children,
 }: MidiControlsProps) {
   const [status, setStatus] = useState<MidiStatus>(() =>
@@ -194,6 +197,11 @@ export default function MidiControls({
     onSustainRef.current = onSustain
     onKeepRef.current = onKeep
   }, [surface, onNoteOn, onNoteOff, onSustain, onKeep])
+
+  const playing = status.kind === 'ready' ? inputs.length : 0
+  useEffect(() => {
+    onInputsChange?.(playing)
+  }, [onInputsChange, playing])
 
   const pedalDown = useCallback(() => [...holdsRef.current.values()].some((held) => held.pedal), [])
 
