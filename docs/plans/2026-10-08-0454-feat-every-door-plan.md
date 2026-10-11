@@ -223,9 +223,9 @@ These are picks the owner has not confirmed.
 None of these blocks the build. Each is for the owner to put to Every's team before the door is switched on.
 
 - The door tells a visitor whether an address has an Every account (R4). Every's own login page does not say this in production. Whether Every accepts that from an outside site is Every's call.
-- A script can make Every accounts for addresses that are not its own: five a minute from one network address (R19), and 500 a day across the site (KTD13). Each such address is then sent Every's newsletters. The decision to make accounts from a typed address accepts this within those bounds. Every's team should know it before issuing the key, and should say how it would find and remove accounts made in a burst under this source.
+- A script can make Every accounts for addresses that are not its own: five tries a minute and, since the code review of the build, 20 accounts a day from one network address (R19), and 500 a day across the site (KTD13). Each such address is then sent Every's newsletters. The decision to make accounts from a typed address accepts this within those bounds. Every's team should know it before issuing the key, and should say how it would find and remove accounts made in a burst under this source.
 - The product key opens more at Every than the two calls the door makes. Read from Every's code at `4b468f5`, any product key also makes Every mail an existing account a login link to an address the caller names (`POST /api/v1/sessions`), and the lookup answers with a member's name, tier and subscription dates. Every's team should know that this key is kept on a server outside Every's own before issuing it.
-- The ceiling of 500 a day is a guess. On a day when more real people than that arrive, the later ones are sent to "Sign in with Every". The owner picks the number.
+- The ceiling of 500 a day is a guess, and so is one network address's share of it, 20 a day (`Every::ACCOUNTS_A_DAY_FROM_ONE_NETWORK_ADDRESS`, added after the code review of the build: without it one address could spend the whole ceiling). On a day when more real people than that arrive, the later ones are sent to "Sign in with Every". The owner picks both numbers.
 
 ### Sources / Research
 
