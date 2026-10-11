@@ -62,11 +62,14 @@ them at the left, and the picked one as a wave, as it was made.
   to what the window was opened from (the Edit sounds cell), unless something
   else has taken it meanwhile.
 
-The window is 960 px wide where there is room. In a narrower one its foot
-wraps into rows, so no figure or cell is past its edge; under 520 px (a
-phone) the title has a row of its own over the zooms and Close, the sounds
-lie over the wave three at a time, and what plays is said in a row of its own
-under the wave (`.al-sounds` in `application.css`, by the window's own width).
+The window is 960 px wide where there is room, and its foot is then one row.
+In a narrower one, under 932 px, the foot is two rows: the five figures
+across the first, what plays and the cells in the second, so what plays is
+said whole and no cell stands in a row alone. Under 522 px (a phone) the
+title has a row of its own over the zooms and Close, the sounds lie over the
+wave three at a time, what plays is said in a row of its own under the wave,
+and the figures and cells wrap under it, so none is past the window's edge
+(`.al-sounds` in `application.css`, by the window's own width).
 
 An edit is a few numbers on the sound in the instrument's recipe (`edit`:
 `start`, `end`, `fadeIn`, `fadeOut` in frames of the take, and `gainDb`).
