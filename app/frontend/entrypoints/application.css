@@ -2843,58 +2843,33 @@
       position: absolute;
       inset-inline: 24px;
       /* Under the plus and its words, which stand in the middle of the place. */
-      inset-block-start: calc(50% + 44px);
+      inset-block-start: calc(50% + 40px);
       display: flex;
-      flex-wrap: wrap;
+      flex-direction: column;
       align-items: center;
-      justify-content: center;
       gap: 4px;
-      max-block-size: 44px;
-      overflow: hidden;
-      color: var(--lm-muted);
-      font-size: 10px;
     }
   }
 
-  .al-add__quick > span {
-    padding-inline-end: 4px;
-  }
-
-  .al-add__pick {
-    display: inline-flex;
+  /* The starred ones, then the recent ones: each a row of its own, cut at the place's edge. */
+  .al-add__row {
+    display: flex;
     align-items: center;
-    gap: 5px;
-    box-sizing: border-box;
-    block-size: 20px;
-    max-inline-size: 140px;
-    padding: 0 7px 0 5px;
-    border: 1px solid var(--lm-edge);
-    border-radius: 0;
-    background: var(--lm-panel);
-    color: var(--lm-text);
-    font: inherit;
-    white-space: nowrap;
-    cursor: pointer;
+    justify-content: center;
+    gap: 4px;
+    max-inline-size: 100%;
+    block-size: 22px;
+    overflow: hidden;
   }
 
-  .al-add__pick:hover:not(:disabled) {
-    border-color: var(--lm-text);
-    background: var(--lm-raised);
-  }
-
-  .al-add__pick:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
-
-  /* The colour of its plate; one with no look of its own is a plain grey, as in a strip's Chain row. */
-  .al-add__pick > i {
-    box-sizing: border-box;
-    flex: 0 0 auto;
-    inline-size: 6px;
-    block-size: 10px;
-    border: 1px solid var(--lm-hairline);
-    background: color-mix(in srgb, var(--lm-text) 34%, var(--lm-panel));
+  .al-add__from {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 3px;
+    padding-inline-end: 4px;
+    color: var(--lm-muted);
+    font-size: 10px;
   }
 
   /* The swap and save cells among an effect's tools; what they look like while open is said beside the plate's tools, outside the layers. */

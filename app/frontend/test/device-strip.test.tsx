@@ -51,7 +51,7 @@ import { chainText } from '@/pages/live/channel-panels'
 import { instrumentChoices } from '@/pages/live/instrument-rack'
 import { mapTargetFor } from '@/pages/live/map-targets'
 import type { MidiMapLink } from '@/pages/live/midi-map-cell'
-import { resetPickPrefs } from '@/pages/live/pick-prefs'
+import { deviceKey, pickPrefs, resetPickPrefs } from '@/pages/live/pick-prefs'
 import {
   effectsText,
   levelText,
@@ -1004,19 +1004,19 @@ describe('DeviceStrip before audio starts', () => {
   })
 
   it('shows the legend of the two arrows once the strip leaves room for it', () => {
-    // In a bar of seven rows the column is full: the way back, the name, the strip.
-    const { rerender } = render(<Strip rows={7} />)
+    // In a bar of six rows the column is full: the name and the strip.
+    const { rerender } = render(<Strip rows={6} />)
     expect(screen.queryByTestId('flow-legend')).toBeNull()
     rerender(<Strip rows={MIN_DEVICE_ROWS} />)
     expect(screen.queryByTestId('flow-legend')).toBeNull()
     // One row more and it lies on it, the two arrows side by side.
-    rerender(<Strip rows={8} />)
+    rerender(<Strip rows={7} />)
     expect(screen.getByTestId('flow-legend').textContent).toBe('notesaudio')
     expect(screen.getByTestId('flow-legend').getAttribute('data-inline')).toBe('true')
     // With two rows free it is one arrow under the other,
-    rerender(<Strip rows={9} />)
+    rerender(<Strip rows={8} />)
     expect(screen.getByTestId('flow-legend').getAttribute('data-inline')).toBeNull()
-    // and so it is at the bar's default height, which leaves it eight.
+    // and so it is at the bar's default height, which leaves it nine.
     rerender(<Strip rows={DEFAULT_DEVICE_ROWS} />)
     expect(screen.getByTestId('flow-legend').textContent).toBe('notesaudio')
     expect(screen.getByTestId('flow-legend').getAttribute('data-inline')).toBeNull()
@@ -1105,7 +1105,8 @@ describe('DeviceStrip before audio starts', () => {
     const side = screen.getByTestId('strip-side')
     expect(side.className).toContain('al-bar')
     expect(side.className).not.toContain('w-[120px]')
-    // Where you are, the way back and the fold are all in that row,
+    // The four places, where you are and the fold are all in that row,
+    expect(within(side).getByTestId('bar-places').getAttribute('data-across')).toBe('true')
     expect(within(side).getByTestId('strip-view-mix')).toBeTruthy()
     expect(within(side).getByTestId('device-channel')).toBeTruthy()
     expect(within(side).getByTestId('bar-fold')).toBeTruthy()
@@ -1121,7 +1122,9 @@ describe('DeviceStrip before audio starts', () => {
   it('lays the Mix\'s counts across that row too', () => {
     const { container } = render(<Strip narrow view="mix" open onOpenChange={() => {}} />)
     const side = screen.getByTestId('strip-side')
-    expect(within(side).getByTestId('strip-view-title').textContent).toBe('Mix')
+    // The Mix is the lit one of the four places: the row has no title besides.
+    expect(within(side).getByTestId('strip-view-mix').getAttribute('aria-pressed')).toBe('true')
+    expect(within(side).queryByTestId('strip-view-title')).toBeNull()
     expect(within(side).getByTestId('bar-fold')).toBeTruthy()
     // Neither count is narrower than its words: in equal halves at 320 wide Clear lay under the fold cell and "none" ran into "Soloed".
     const counts = within(side).getByTestId('mix-side')
@@ -1546,11 +1549,37 @@ describe('DeviceStrip with audio', () => {
     await waitFor(() => expect(track.strip.inserts.map((d) => d.id)).toEqual(['utility', 'repeat']))
     const cell = await screen.findByTestId('sound-chain-add-quick-repeat')
     expect(cell.textContent).toBe('Repeat')
-    expect(screen.getByTestId('sound-chain-add-quick').firstElementChild?.nextElementSibling).toBe(cell)
+    expect(within(screen.getByTestId('sound-chain-add-recent')).getAllByRole('button')[0]).toBe(cell)
+    // Nothing has a star yet: the place names no starred ones.
+    expect(screen.queryByTestId('sound-chain-add-starred')).toBeNull()
     fireEvent.click(cell)
     await waitFor(() => expect(track.strip.inserts.map((d) => d.id)).toEqual(['utility', 'repeat', 'repeat']))
     // The list is not opened for it.
     expect(screen.queryByTestId('pick-search')).toBeNull()
+  })
+
+  it('names the starred effects there too, over the recent ones, and not twice', async () => {
+    const { ctx, live } = await buildEngine()
+    registerFake(live, ctx, 'repeat', 'Repeat', 'delay')
+    registerFake(live, ctx, 'haze', 'Haze', 'reverb')
+    render(<Strip live={live} sound={{ sampleId: 7, name: 'Rain on tin', colour: 2 }} />)
+    openChain('sound')
+    await waitFor(() => expect(screen.getByTestId('sound-chain')).toBeTruthy())
+    const track = live.brushTrack(7)!.track
+    await addEffect('sound', 'Repeat')
+    await addEffect('sound', 'Haze')
+    await waitFor(() => expect(track.strip.inserts.map((d) => d.id)).toEqual(['utility', 'repeat', 'haze']))
+    // A star given in the list puts the effect in a row of its own, over the recent ones, and takes it out of theirs.
+    act(() => pickPrefs().setStarred(deviceKey('repeat'), true))
+    const starred = within(await screen.findByTestId('sound-chain-add-starred')).getAllByRole('button')
+    expect(starred.map((cell) => cell.textContent)).toEqual(['Repeat'])
+    expect(within(screen.getByTestId('sound-chain-add-recent')).getAllByRole('button').map((cell) => cell.textContent)).toEqual(['Haze'])
+    expect(undescribedControls(screen.getByTestId('sound-chain-add-quick'))).toEqual([])
+    fireEvent.click(screen.getByTestId('sound-chain-add-starred-repeat'))
+    await waitFor(() => expect(track.strip.inserts.map((d) => d.id)).toEqual(['utility', 'repeat', 'haze', 'repeat']))
+    expect(screen.queryByTestId('pick-search')).toBeNull()
+    act(() => pickPrefs().setStarred(deviceKey('repeat'), false))
+    expect(screen.queryByTestId('sound-chain-add-starred')).toBeNull()
   })
 
   it('says whose chain a sound\'s is under its strip only where the bar has the rows', async () => {
@@ -2305,7 +2334,9 @@ describe('Mix first', () => {
     const title = screen.getByRole('heading', { name: 'Mix' })
     expect(title.getAttribute('data-testid')).toBe('strip-view-title')
     expect(title.className).toContain('al-here')
-    expect(screen.getByRole('region', { name: 'Mix' })).toBe(screen.getByTestId('mixer'))
+    // Mix is the lit one of the four places at the left edge, and the view is named by it.
+    expect(screen.getByTestId('strip-view-mix').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('region', { name: /^Mix/ })).toBe(screen.getByTestId('mixer'))
     expect(screen.getByTestId('device-chain').hidden).toBe(true)
     expect(screen.queryByTestId('device-channel')).toBeNull()
     expect(screen.queryByTestId('chain-side')).toBeNull()
@@ -2330,12 +2361,50 @@ describe('Mix first', () => {
     expect(shownChain()).toBe('instrument')
     expect(screen.getByTestId('device-keyboard')).toBe(keyboard)
 
-    const back = screen.getByRole('button', { name: 'Mix' })
-    expect(back.getAttribute('data-testid')).toBe('strip-view-mix')
+    // Keys is the lit one of the four places now, and Mix is the way back.
+    expect(screen.getByTestId('bar-place-instrument').getAttribute('aria-pressed')).toBe('true')
+    const back = screen.getByTestId('strip-view-mix')
+    expect(back.getAttribute('aria-pressed')).toBe('false')
     fireEvent.click(back)
     expect(seen).toEqual(['chain', 'mix'])
     expect(screen.getByTestId('mixer')).toBeTruthy()
     expect(screen.getByTestId('device-chain').hidden).toBe(true)
+  })
+
+  it('keeps the four places at the left edge in every view, the one in view lit', () => {
+    const seen: StripView[] = []
+    render(<Strip own onViewChange={(next) => seen.push(next)} />)
+    const places = screen.getByTestId('bar-places')
+    const lit = () =>
+      within(places)
+        .getAllByRole('button')
+        .filter((button) => button.getAttribute('aria-pressed') === 'true')
+        .map((button) => button.getAttribute('data-testid'))
+    expect(within(places).getAllByRole('button').map((button) => button.getAttribute('data-testid'))).toEqual([
+      'strip-view-mix',
+      'bar-place-sound',
+      'bar-place-instrument',
+      'bar-place-input',
+    ])
+    expect(lit()).toEqual(['strip-view-mix'])
+    // Under each word is what the place holds now.
+    expect(screen.getByTestId('bar-place-mix-note').textContent).toBe('No sounds yet')
+    expect(screen.getByTestId('bar-place-sound-note').textContent).toBe('None yet')
+    expect(screen.getByTestId('bar-place-input-note').textContent).toBe('Off')
+
+    fireEvent.click(screen.getByTestId('bar-place-input'))
+    expect(seen).toEqual(['chain'])
+    expect(shownChain()).toBe('input')
+    expect(lit()).toEqual(['bar-place-input'])
+    // From one chain straight into another, with no stop in the Mix.
+    fireEvent.click(screen.getByTestId('bar-place-instrument'))
+    expect(shownChain()).toBe('instrument')
+    expect(lit()).toEqual(['bar-place-instrument'])
+    // The Master is none of the four: nothing is lit while its chain shows.
+    openChain('master')
+    expect(lit()).toEqual([])
+    fireEvent.click(screen.getByTestId('strip-view-mix'))
+    expect(lit()).toEqual(['strip-view-mix'])
   })
 
   it('picks a sound in the chain by its name: the sound is selected and its chain shows', async () => {
@@ -2413,7 +2482,7 @@ describe('Mix first', () => {
     expect(infoOf(screen.getByTestId('strip-view-title'))).toContain('Mix')
     expect(undescribedControls(container)).toEqual([])
     fireEvent.click(screen.getByTestId('mix-open-chain-keys'))
-    expect(infoOf(screen.getByTestId('strip-view-mix'))).toContain('Back to the Mix')
+    expect(findInfo(screen.getByTestId('strip-view-mix'), container)?.entry.text).toContain('four places')
     expect(infoOf(picker())).toContain('Keys chain')
     expect(undescribedControls(container)).toEqual([])
   })
