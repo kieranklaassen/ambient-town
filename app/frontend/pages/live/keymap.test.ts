@@ -832,13 +832,14 @@ describe('shouldPreventDefault', () => {
     expect(shouldPreventDefault('stroke.duplicate')).toBe(true)
   })
 
-  // Mod and a figure is a tab of the browser's, and the keymap says the grid's keys are kept from it. As the
-  // source stands they are listed with the keys that keep their default, so this fails: it is marked as failing
-  // until `shouldPreventDefault` is put right, and is then a plain `it`.
-  it.fails('prevents default for the grid keys, which the browser would take as a tab', () => {
+  it('prevents default for the grid keys, which the browser would take as a tab', () => {
     for (const action of ['grid.narrow', 'grid.widen', 'grid.triplet', 'grid.snap'] as const) {
       expect(shouldPreventDefault(action), action).toBe(true)
     }
+  })
+
+  it('prevents default for Mod+U, which some browsers take as the page’s source', () => {
+    expect(shouldPreventDefault('stroke.quantize')).toBe(true)
   })
 
   it('leaves the tool and stroke keys their default', () => {

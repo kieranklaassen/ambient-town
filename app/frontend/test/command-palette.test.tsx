@@ -647,6 +647,7 @@ describe('usePaletteCommands', () => {
       'BPM based: read the piece in bars and beats, on a grid',
       'Time signature: 4/4',
       'Grid: the piece is read by time, and has none',
+      'Click: for a piece read by BPM',
       'Vibe: clean',
       'Vibe: tape',
       'Vibe: cassette',
@@ -791,6 +792,7 @@ describe('usePaletteCommands', () => {
     expect(off(result.current)).toEqual([
       'Mute or unmute the selected stroke',
       'Reverse the selected stroke',
+      'Quantize the selected stroke to the grid',
       'Copy the selected stroke',
       'Cut the selected stroke',
       'Chords of the selected stroke',
@@ -816,12 +818,14 @@ describe('usePaletteCommands', () => {
       'Triplet grid on or off',
       'Snap to grid on or off',
       'Grid: the piece is read by time, and has none',
+      'Click: for a piece read by BPM',
     ])
     rerender(actions({ time: { by: 'bpm', signature: { beats: 3, unit: 4 }, grid: { step: '1/8', triplet: true, snap: false } } }))
     expect(off(result.current)).toEqual([])
     const titles = result.current.map((entry) => entry.title)
     expect(titles).toContain('Time signature: 3/4')
     expect(titles).toContain('Grid: 1/8T, snap off')
+    expect(titles).toContain('Click on: a tick on every count while it plays')
   })
 })
 

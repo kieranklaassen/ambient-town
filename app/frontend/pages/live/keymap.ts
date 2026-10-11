@@ -1042,15 +1042,17 @@ export function shouldPreventDefault(action: ShortcutAction): boolean {
     case 'chord.nudgeUp':
     // The list it opens has a search field: the letter is not typed into it.
     case 'device.swap':
-      return true
-    case 'view.zoomIn':
-    case 'view.zoomOut':
-    case 'view.zoomAll':
     // Mod with a figure is a tab of the browser's: the grid's keys are kept from it.
     case 'grid.narrow':
     case 'grid.widen':
     case 'grid.triplet':
     case 'grid.snap':
+    // Mod+U is the page's source in some browsers.
+    case 'stroke.quantize':
+      return true
+    case 'view.zoomIn':
+    case 'view.zoomOut':
+    case 'view.zoomAll':
     case 'view.fullScreen':
     case 'view.perform':
     case 'view.info':
@@ -1065,7 +1067,6 @@ export function shouldPreventDefault(action: ShortcutAction): boolean {
     case 'stroke.delete':
     case 'stroke.mute':
     case 'stroke.reverse':
-    case 'stroke.quantize':
     case 'stroke.vary':
     case 'mixer.solo':
     case 'control.reset':

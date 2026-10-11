@@ -84,6 +84,7 @@ function stroke(overrides: Partial<SampleRegion> = {}, sample: Pick<FactorySampl
 interface Spies {
   onAgain: ReturnType<typeof vi.fn>
   onReverse: ReturnType<typeof vi.fn>
+  onQuantize: ReturnType<typeof vi.fn>
   onMute: ReturnType<typeof vi.fn>
   onDelete: ReturnType<typeof vi.fn>
   onChords: ReturnType<typeof vi.fn<(chords: StrokeChords | undefined) => void>>
@@ -101,12 +102,16 @@ function Page({
   laid,
   shift,
   againHeld,
+  quantizeHeld,
+  byTempo,
   takes,
   spies,
 }: {
   laid: SampleRegion
   shift: number
   againHeld?: string
+  quantizeHeld?: string
+  byTempo?: boolean
   takes: boolean
   spies: Spies
 }) {
@@ -122,6 +127,9 @@ function Page({
           againHeld={againHeld}
           onAgain={spies.onAgain}
           onReverse={spies.onReverse}
+          onQuantize={spies.onQuantize}
+          quantizeHeld={quantizeHeld}
+          byTempo={byTempo}
           onMute={spies.onMute}
           onDelete={spies.onDelete}
           onChords={(chords) => {
@@ -147,12 +155,16 @@ function setup({
   of = stroke(),
   shift = 0,
   againHeld,
+  quantizeHeld,
+  byTempo,
   takes = true,
   random = () => undefined,
 }: {
   of?: SampleRegion
   shift?: number
   againHeld?: string
+  quantizeHeld?: string
+  byTempo?: boolean
   takes?: boolean
   /** What Random draws; nothing unless the test says. */
   random?: () => StrokeChords | undefined
@@ -160,13 +172,14 @@ function setup({
   const spies: Spies = {
     onAgain: vi.fn(),
     onReverse: vi.fn(),
+    onQuantize: vi.fn(),
     onMute: vi.fn(),
     onDelete: vi.fn(),
     onChords: vi.fn(),
     onRandom: vi.fn(random),
     onClose: vi.fn(),
   }
-  const view = render(<Page laid={of} shift={shift} againHeld={againHeld} takes={takes} spies={spies} />)
+  const view = render(<Page laid={of} shift={shift} againHeld={againHeld} quantizeHeld={quantizeHeld} byTempo={byTempo} takes={takes} spies={spies} />)
   return { spies, view }
 }
 
@@ -208,15 +221,16 @@ describe('the sound these strokes are of', () => {
   })
 })
 
-describe('StrokeMenu, the four rows', () => {
+describe('StrokeMenu, the five rows', () => {
   const ROWS = [
     ['again', 'onAgain', 'Again', 'stroke.vary'],
     ['reverse', 'onReverse', 'Reverse', 'stroke.reverse'],
+    ['quantize', 'onQuantize', 'Quantize', 'stroke.quantize'],
     ['mute', 'onMute', 'Mute', 'stroke.mute'],
     ['delete', 'onDelete', 'Delete', 'stroke.delete'],
   ] as const
 
-  it('is the menu of that stroke, with again, reverse, mute and delete in that order, each with its key', () => {
+  it('is the menu of that stroke, with again, reverse, quantize, mute and delete in that order, each with its key', () => {
     setup({ of: stroke({ name: 'Low hum' }) })
     expect(screen.getByRole('menu', { name: 'Stroke Low hum' })).toBe(screen.getByTestId('stroke-menu'))
     // The rows, and then the cells of the chords that do a thing: every other cell is a choice.
@@ -250,6 +264,25 @@ describe('StrokeMenu, the four rows', () => {
       expect(spies.onRandom, id).not.toHaveBeenCalled()
       cleanup()
     }
+  })
+
+  it('holds Quantize on a stroke that is on the grid already, and says why', () => {
+    const why = 'This stroke is on the grid already.'
+    const { spies } = setup({ quantizeHeld: why, byTempo: true })
+    expect(cell('quantize').disabled).toBe(true)
+    expect(cell('quantize').title).toBe(why)
+    expect(infoOf('quantize')).toEqual({ title: 'Quantize', text: why })
+    press('quantize')
+    expect(spies.onQuantize).not.toHaveBeenCalled()
+    expect(isOpen()).toBe(true)
+  })
+
+  it('says the grid in a piece read by BPM and the beat in one read by time', () => {
+    setup({ byTempo: true })
+    expect(infoOf('quantize')?.text).toMatch(/^Puts this stroke on the grid as it now stands/)
+    cleanup()
+    setup()
+    expect(infoOf('quantize')?.text).toMatch(/^Puts this stroke on the beat/)
   })
 
   it('holds Again on a stroke whose sound does not vary, and says why', () => {

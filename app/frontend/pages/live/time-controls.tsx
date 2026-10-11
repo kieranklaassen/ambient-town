@@ -113,7 +113,10 @@ function TempoField({ bpm, onChange, testId, className = '' }: { bpm: number; on
           queueMicrotask(() => field.blur())
         } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
           event.preventDefault()
-          const next = clampBpm(Math.round(bpm) + (event.shiftKey ? 10 : 1) * (event.key === 'ArrowUp' ? 1 : -1))
+          // From a tempo between two whole ones, to the whole one that way: 98.5 goes up to 99 and down to 98.
+          const up = event.key === 'ArrowUp'
+          const step = event.shiftKey ? 10 : 1
+          const next = clampBpm(up ? Math.floor(bpm) + step : Math.ceil(bpm) - step)
           setDraft(null)
           if (next !== bpm) onChange(next)
         }
@@ -129,7 +132,7 @@ function TempoField({ bpm, onChange, testId, className = '' }: { bpm: number; on
 
 function signatureInfo(signature: TimeSignature): string {
   return infoText(
-    `The time signature of the piece: ${signature.beats} to the bar, each a ${signature.unit === 2 ? 'half' : signature.unit === 4 ? 'quarter' : signature.unit === 8 ? 'eighth' : 'sixteenth'} note. It says where the bar lines fall: every stroke stays on the beat it is on.`,
+    `The time signature of the piece: ${signature.beats} to the bar, each ${signature.unit === 2 ? 'a half' : signature.unit === 4 ? 'a quarter' : signature.unit === 8 ? 'an eighth' : 'a sixteenth'} note. It says where the bar lines fall: every stroke stays on the beat it is on.`,
     'The piece keeps its count of bars where that cuts nothing off, and takes as many as hold what is painted where it would. One undo step.',
     'Any other signature is set in Find, typed as "signature 11/8".',
   )

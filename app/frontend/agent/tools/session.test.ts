@@ -65,6 +65,7 @@ describe('get_state', () => {
         mostBars: 256,
         bpm: 120,
         grid: { step: '1/4', triplets: false, snap: true, label: '1/4', drawn: false },
+        click: false,
         snapSec: SNAP_SEC,
         landsOn: true,
       },
