@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-400 things a person can do: 387 an agent can do too, through 209 tools, and 13 only a person can.
+408 things a person can do: 395 an agent can do too, through 211 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
@@ -849,7 +849,15 @@ message.
 | Go into a way of recording in the Record panel, see which ways are at work, and go back to the list of them | Device strip, Mic chain, Record: the list of the seven ways, a press on a row; the mark on a row, and beside a way's name at the head of its controls; Record, at the left of that head, back to the list | `set_record_mode` | Going into a way shows its controls and starts nothing. Without arguments set_record_mode lists every way and the ones at work, and says whether the list or a way is up (view). The list is the person's way to a way; the agent names the way outright and reads the marks from running, so it has no tool for the way back. Leaving Play this takes its notes off the field, as going into another way does. The way gone into last is kept in the browser, not in the piece. |
 | Sing, hum or whistle a line in and have it play the instrument as notes | Device strip, Mic chain, Record: Sing, Start listening, with Hears on Voice | `set_sing` | Sing opens the live input, as Record does. What is sung is the person's: the agent switches it and reads what was heard (heard.notes). One voice at a time. |
 | Make mouth percussion: beatbox hits sorted into low, middle and high | Device strip, Mic chain, Record: Sing, Hears, Hits | `set_sing` | heard.hits says each hit and its sound. Kept, each hit is a slice of the voice itself. |
-| Snap sung notes to the key of the piece, or sung hits to the grid | Device strip, Mic chain, Record: Sing, Snap to the key (Snap to the grid in Hits) | `set_sing` | One switch: in Voice it is the key, in Hits a quarter of a beat. Kept in the browser, not in the piece. |
+| Snap sung notes to the key of the piece, or sung hits to the grid | Device strip, Mic chain, Record: Sing, Notes: Key (in Hits, the grid: 1/16) | `set_sing` | snap: in Voice it is the piece's key, in Hits a quarter of a beat. Kept in the browser, not in the piece. |
+| Set how much Sing quantizes: what a sung note is pulled to (the piece's key, the nearest key, or nothing) and how far | Device strip, Mic chain, Record: Sing, Notes (Free, Keys, Key), and Pull on the Feel side | `set_sing` | pitch and pull. Key is the key the piece is in. With pull under 1 a note keeps some of how it was sung; Free plays it where it was sung, between two keys too (a hosted plug-in plays the nearest key). snap is the one switch this once was: true is the piece's key, false the nearest key. Kept in the browser, not in the piece. |
+| Have a sung note wait for its step of the grid, and move kept hits onto a grid, all the way or part of it | Device strip, Mic chain, Record: Sing, Time and Tight on the Feel side (in Hits, the grid on the Notes side) | `set_sing` | grid and tight for Voice: while the piece plays, a note sung a little ahead of a step waits for it, and one sung after it plays at once. hitGrid and tight for Hits, as they are kept. |
+| Choose how readily a turn of the voice is a new note: quick, even or steady | Device strip, Mic chain, Record: Sing, Follows on the Feel side | `set_sing` | feel. Quick finds short ornaments; Steady holds through a wide vibrato and an unsure pitch. |
+| Have how loud the voice is set how loud each sung note plays | Device strip, Mic chain, Record: Sing, Loud on the Feel side | `set_sing` | dynamics, 0 to 1. Loud and soft are measured against the voice's own range, not the microphone's. heard.notes says how loud each was sung. |
+| Give a knob or a fader to the vowel the voice shapes, or to how loud it is, so that singing moves it | Device strip, Mic chain, Record: Sing, Moves: Pick a knob beside Vowel or Loud, then a click on the boxed knob; the two lists beside it for the range, × to take it off | `map_voice`, `unmap_voice`, `set_sing` | The agent gives a knob outright by its id (get_map with controls: true), with the range as from and to; pick: true starts the picking for the person. set_sing lists the knobs under moves, and heard.vowel and heard.loudness say where the voice stands. A knob stays where the voice left it and is saved there with the piece, but its moves are no undo steps; a switch (mute, solo, monitor) is refused. Which knob the voice moves is kept in the browser. |
+| Put a filter on the Keys that opens as the vowel opens | Device strip, Mic chain, Record: Sing, Moves, Add a filter | `map_voice` | filter: true. A low-pass after the Keys' effects with its frequency given to the vowel; one undo step takes the filter out. Refused while the vowel already moves a filter on the Keys. |
+| Choose the two vowels a knob goes between, or learn them from the voice | Device strip, Mic chain, Record: Sing, Moves, Vowels: the two lists, and Learn | `set_sing` | vowelFrom and vowelTo by name (oo, oh, ah, eh, ee), two different ones. learn: true waits for the person to hold one vowel and then another; the agent cannot sing them. |
+| Shape the sound with the voice while the hands play: sung notes off, the knobs still moved | Device strip, Mic chain, Record: Sing, Moves, Play notes | `set_sing` | playNotes false. |
 | Keep the voice itself too when keeping sung notes | Device strip, Mic chain, Record: Sing, Keep my voice too | `set_sing` | keepVoice. The voice lands as a take of the input beside the notes. |
 | Keep what was sung: the notes as the instrument played them, or the hits as slices of the voice | Device strip, Mic chain, Record: Sing, Keep | `keep_sung` | Takes with strokes where they were sung, one undo step. keep_played keeps the voice as it came in instead. |
 | See the pitch and the notes or hits that Sing hears, and read why it did not switch on | Device strip, Mic chain, Record: Sing, the drawing under its choices, and the note that takes the controls' place | `set_sing` | Without arguments set_sing reports what was heard and the note, in the same words. |
@@ -1198,6 +1206,8 @@ message.
 | `keep_played` | Keep what was just played | needs audio |
 | `set_keep_source` | Choose what Keep listens to |  |
 | `set_sing` | Sing it in: notes or hits from the voice |  |
+| `map_voice` | Give a knob to the voice |  |
+| `unmap_voice` | Take a knob off the voice |  |
 | `keep_sung` | Keep what was sung | needs audio |
 | `save_take` | Save a take as a WAV file |  |
 | `delete_take` | Delete a take | cannot be undone |
