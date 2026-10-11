@@ -164,16 +164,17 @@ and the two files are compared; then the merge is undone and a third export
 is compared with the first. The master limiter is off and Vary is at 0 for
 the measurement, so that the two exports can be subtracted.
 
-Twenty-two cases. In twenty the merged stroke is meant to sound as its
+Twenty-four cases. In twenty-two the merged stroke is meant to sound as its
 parts, and does:
 
 | | Level over the strokes' span | Largest difference, under the parts |
 |---|---|---|
 | Place kept (12 cases: one line, gaps, a flat field, two sounds, an EQ and a compressor on the channel, a neighbour on the line, a muted stroke selected, a stroke that wraps the loop) | 0.00 dB in each | 48 to 53 dB under |
 | Place printed (8 cases: two lines, two sizes, two sounds, a fader and a pan, half depth, a compressor on one, a neighbour across the end, the second front row taken) | 0.00 dB in each | 54 to 67 dB under |
+| A level line (2 cases: drawn on a part; drawn on a stroke of the sound that is not merged and lies over a part) | 0.00 and 0.01 dB | 41 dB under |
 
 Undo gives back the first file exactly in every case (no difference at all
-in nineteen, 118 dB down and lower in the others).
+in twenty, 147 dB down and lower in the others).
 
 The difference that is left with a kept place is two things, neither a
 level. The engine plays a stroke through an open low-pass that delays it by
@@ -182,6 +183,11 @@ been through it once more than its parts. And the engine lets a stroke go
 over 5 ms at its end, so the take holds 5 ms more than the stroke shows and
 is let go on it; over those 5 ms the last of a ringing sound is faded twice,
 28 dB or more under what is ringing there.
+
+With a level line the difference is larger, though the level is the same.
+The likely reason, which was not isolated: the line is in the take's audio,
+so it comes before the stroke's place on the field, where the piece has it
+on the sound's fader, after the place and the room.
 
 The other two cases are the ones that say they differ:
 
