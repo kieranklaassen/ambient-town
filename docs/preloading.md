@@ -38,7 +38,7 @@ inside the page from the click to the row's play cell saying it sounds.
 | Play on any of the 100, later visits | | 17 to 29 ms held in memory, 27 to 67 ms read back from the store |
 | All 176 rendered and kept, first visit (the bank with its 76 loops that keep time, 2026-10-10, four cores) | | 31.6 s after audio starts; 0.2 s on the next visit |
 | All 244 rendered and kept, first visit (the bank with its 68 bass sounds, 2026-10-10, four cores, a slower machine that hour) | | 86.5 and 92.9 s after audio starts, about 20 s of that the bass; 0.2 s on the next visit |
-| All 325 rendered and kept, first visit (the bank with the 81 sounds of the house pack, 2026-10-11, four cores, a machine shared with other work) | | 67.7 and 68.0 s after audio starts, about 10 s of that the house pack (the 244 before it took 59.9 and 64.1 s in the build without it, the same hour); 0.4 s on the next visit |
+| All 325 rendered and kept, first visit (the bank with the 81 sounds of the house pack, 2026-10-11, four cores, a machine shared with other work) | | 67.7 and 68.0 s after audio starts, about 10 s of that the house pack (the 244 before it took 59.9 and 64.1 s in the build without it, the same hour), and 60.0 s in a third run later that day, 8 s of it the house pack; 0.3 to 0.4 s on the next visit |
 
 What still waits: a click on a sound in the first seconds of the very first
 visit, before the background reached it. It then takes what the render takes
@@ -397,11 +397,12 @@ and bring the bank to 325 sounds, 2,151 seconds and 724 MB decoded at
 44.1 kHz, which is what the store held after a first visit. They stand at the end of
 the list, so what is held is the same as before: 62 sounds, 237 MB, in the
 runs of the table's last row, with the page's own memory (the heap the
-browser reports) at 299 and 303 MB against 298 and 300 MB without them. On
-the first visit they took about 10 s of the 68, after the 244 before them.
-A click on the first row of the list as soon as audio ran waited one render
-with them and without: 711 and 779 ms against 678 and 715 ms, and on the
-next visit, read back from the store, 69 and 87 ms against 89 and 271 ms.
+browser reports) at 299 to 303 MB against 298 and 300 MB without them. On
+the first visit they took 8 to 10 s of the 60 to 68, after the 244 before
+them. A click on the first row of the list as soon as audio ran waited one
+render with them and without: 476, 711 and 779 ms against 678 and 715 ms,
+and on the next visit, read back from the store, 69, 75 and 87 ms against
+89 and 271 ms.
 
 The store keeps up to 1 GB of rendered audio (`RENDER_STORE_BUDGET_BYTES`)
 and drops what was used longest ago.
