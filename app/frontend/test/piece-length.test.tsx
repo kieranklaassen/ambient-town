@@ -46,8 +46,8 @@ describe('Length, above the ruler', () => {
     const { input, view } = field()
     expect(input.value).toBe('32')
     // The unit stands after the number.
-    expect(input.closest('label')?.textContent).toBe('Lengths')
-    expect(input.closest('label')?.getAttribute('title')).toBe(lengthTitle(16, 120))
+    expect(screen.getByRole('group', { name: 'Length' }).textContent).toBe('LengthsDouble')
+    expect(input.closest('[title]')?.getAttribute('title')).toBe(lengthTitle(16, 120))
     expect(lengthTitle(16, 120)).toContain('32 seconds long, 2 to 512')
     expect(infoOf('length-field')).toMatchObject({ title: 'Length', text: expect.stringContaining('32 seconds now, 2 to 512') })
     expect(infoOf('length-field')?.text).not.toMatch(/\bbars?\b|\bbeats?\b/)
@@ -70,9 +70,10 @@ describe('Length, above the ruler', () => {
     cleanup()
     // The field is as wide as its figures, and makes room for no more than five: the row has none to give.
     const typing = field(16, 120).input
-    expect(typing.style.width).toBe('calc(2ch + 8px)')
+    const figures = () => typing.parentElement?.style.getPropertyValue('--lm-figure-chars')
+    expect(figures()).toBe('2')
     fireEvent.change(typing, { target: { value: '25:36.5' } })
-    expect(typing.style.width).toBe('calc(5ch + 8px)')
+    expect(figures()).toBe('5')
     cleanup()
     expect(field(1, 98).input.value).toBe('2.4')
     cleanup()
@@ -81,7 +82,7 @@ describe('Length, above the ruler', () => {
     // The longest piece at the slowest tempo still fits its field.
     const longest = field(MAX_BARS, 40)
     expect(longest.input.value).toBe('1536')
-    expect(longest.input.style.width).toBe('calc(4ch + 8px)')
+    expect(longest.input.parentElement?.style.getPropertyValue('--lm-figure-chars')).toBe('4')
   })
 
   it('sets a length only when it is finished: on Return, or when the field is left', () => {
@@ -210,9 +211,10 @@ describe('Length, above the ruler', () => {
     expect(input.getAttribute('data-drag-px')).toBe('6')
   })
 
-  it('duplicates the loop on ×2, and holds it where twice the length is past the longest piece', () => {
+  it('duplicates the loop on Double, and holds it where twice the length is past the longest piece', () => {
     const { onDuplicate } = field(16)
     const double = screen.getByTestId('length-double') as HTMLButtonElement
+    expect(double.textContent).toBe('Double')
     expect(double.title).toBe(doubleTitle(16, 120))
     expect(double.title).toContain('64 seconds')
     expect(double.title).not.toMatch(/\bbars?\b/)

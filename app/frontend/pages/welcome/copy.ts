@@ -254,11 +254,11 @@ export const EFFECTS: NameList[] = [
   },
   {
     title: 'Texture',
-    names: ['Cascade', 'Glitch', 'Cloud', 'Low Bitrate', 'Noise Floor', 'Pad Follower', 'Patina', 'Radio', 'Spectral Blur', 'Sustain', 'Tape', 'Vintage Digital', 'Vinyl', 'Falling', 'Generations', 'Glints', 'Melt'],
+    names: ['Cascade', 'Glitch', 'Cloud', 'Low Bitrate', 'Noise Floor', 'Pad Follower', 'Patina', 'Radio', 'Spectral Blur', 'Sustain', 'Tape', 'Vintage Digital', 'Vinyl', 'Falling', 'Generations', 'Glints', 'Melt', 'Seasons', 'Underwater', 'Weather'],
   },
   { title: 'Pitch', names: ['Frequency Shifter', 'Half Speed', 'Lattice', 'Octaves', 'Pitch Shifter'] },
-  { title: 'Modulation', names: ['Chorus', 'Flanger', 'Phaser', 'Rotary', 'Tremolo'] },
-  { title: 'EQ and filters', names: ['Filter', 'EQ Three', 'Parametric EQ', 'Ambient EQ', 'Auto Filter', 'Tamer'] },
+  { title: 'Modulation', names: ['Chorus', 'Flanger', 'Phaser', 'Rotary', 'Tremolo', 'Breath', 'Currents', 'Late Vibrato', 'Murmuration', 'Pulses', 'Ring'] },
+  { title: 'EQ and filters', names: ['Filter', 'EQ Three', 'Parametric EQ', 'Ambient EQ', 'Auto Filter', 'Tamer', 'Overtone Singer'] },
   { title: 'Dynamics', names: ['Compressor', 'FET Limiter', 'Sidechain Ducker', 'Ambient Compressor', 'Ambient Limiter', 'Swell'] },
   { title: 'Drive', names: ['Analog Drive', 'Re-amp', 'Saturator'] },
   { title: 'Spatial and the rest', names: ['Stereo Widener', 'Stereo Detune', 'Utility', 'Bloom Spectral Drifter', 'Distance'] },
@@ -280,11 +280,11 @@ export const COUNTS = {
   /** Presets in the bank: an instrument with its settings and its effects. */
   bankPresets: 1108,
   /** Effect chains in the bank. */
-  bankChains: 243,
+  bankChains: 272,
   /** The presets the effects have between them. */
-  effectPresets: 1025,
+  effectPresets: 1185,
   /** The effects whose display has points to drag. */
-  dragged: 72,
+  dragged: 82,
   /**
    * The page says an agent has "more than" this many tools. A tool comes with nearly every
    * change to the app, so the page counts them in tens: this is the ten under what there are.
@@ -382,8 +382,8 @@ export const SECTIONS: Section[] = [
         features: [
           { name: 'Vibe', text: 'One choice for the sound of the whole piece, faded in from clean: Tape, Cassette, Dust, Radio, Crunch, Grit, Fog or Glass. It sets the room behind the strokes and the medium the mix is put on.' },
           { name: 'Age', text: 'Let strokes drift back a row or more with every pass and fade at the back wall. A piece left alone thins itself out, like a tape loop wearing down.' },
-          { name: 'Seed', text: 'A number from 1 to 9999 decides everything left to chance, so the same seed plays the same way again. Reseed draws another.' },
-          { name: 'Realign', text: 'Give each sound a slightly different loop length and they slide apart, to meet again after ten minutes, an hour, eight hours or never. Each sound gets its own playhead.' },
+          { name: 'Seed', text: 'A number from 1 to 9999 decides everything left to chance, so the same seed plays the same way again. New seed draws another.' },
+          { name: 'Repeats', text: 'Give each sound a slightly different loop length and they slide apart, to meet again after ten minutes, an hour, eight hours or never. Each sound gets its own playhead.' },
           { name: 'Passes', text: 'The transport counts the passes of the loop, and steps back and forward through them to hear what a given pass does.' },
           { name: 'Markers', keys: 'Shift+M', text: 'Up to 64 named places on the ruler. Click to jump, double click to play from there, and give the first nine the digits.' },
           { name: 'Tempo, by asking', text: 'A piece runs at 120 bpm unless you type "tempo 96" into Find. There is no tempo box, on purpose.' },

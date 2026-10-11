@@ -179,7 +179,7 @@ export function soundsText(count: number): string {
 }
 
 /** Names as a sentence lists them: "Rain", "Rain and Wind", "Rain, Wind and Bells". */
-function listed(names: readonly string[]): string {
+export function listed(names: readonly string[]): string {
   if (names.length <= 1) return names[0] ?? ''
   return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
 }
@@ -1343,12 +1343,14 @@ export function MixSide({
   return (
     <div
       // Across a phone's head the two lines share the row, and neither is narrower than its words: at 320 wide equal halves left Clear under the fold cell.
-      className={across ? 'flex min-w-0 flex-1 [&>*]:min-w-max [&>*]:flex-1 [&>*]:border-l' : 'flex min-h-0 flex-1 flex-col'}
+      // Where the row has no room for both, the count of sounds gives way to the solo count and Clear (`al-mix-across`).
+      className={across ? 'al-mix-across flex min-w-0 flex-1 [&>*]:min-w-max [&>*]:flex-1 [&>*]:border-l' : 'flex min-h-0 flex-1 flex-col'}
       data-testid="mix-side"
       {...infoProps('Mix', 'What the mix holds: how many sounds play through it, and how many strips are soloed.')}
     >
       <div
         className={LINE}
+        data-line="sounds"
         {...infoProps(
           'Sounds',
           'How many painted sounds play through the mix. Sounds merged into one channel share a strip, so there can be fewer strips than sounds. The keys, the mic and the Master are always there and are not counted.',

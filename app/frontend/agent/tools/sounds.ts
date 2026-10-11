@@ -240,7 +240,7 @@ export const soundTools: AgentTool[] = [
     name: 'save_sound_to_library',
     title: 'Keep a sound in the library',
     description:
-      'Uploads a sound to the account\'s library as a WAV file, so it is there wherever the person signs in, on the website and in the desktop app: what the Library tab\'s Upload does with a file. Works for any sound, made ones included. Needs the person signed in (get_state says library.state: "ready"); the static build in a browser has no library.',
+      'Uploads a sound to the account\'s library as a WAV file, so it is there wherever the person signs in, on the website and in the desktop app: what Upload under Library does with a file. Works for any sound, made ones included. Needs the person signed in (get_state says library.state: "ready"); the static build in a browser has no library.',
     area: 'sounds',
     input: object(
       {
@@ -286,7 +286,7 @@ export const soundTools: AgentTool[] = [
     name: 'clear_local_sounds',
     title: 'Close the local folder',
     description:
-      'Forgets the files of the folder opened under Local: the Local tab\'s Clear. Their strokes stay and fall silent until the person opens the folder again. Opening a folder is the person\'s to do: the browser only shows its file picker to them. The files of a folder the desktop app watches stay listed; set_watched_folder stops that.',
+      'Forgets the files of the folder opened under Local: what Clear there does. Their strokes stay and fall silent until the person opens the folder again. Opening a folder is the person\'s to do: the browser only shows its file picker to them. The files of a folder the desktop app watches stay listed; set_watched_folder stops that.',
     area: 'sounds',
     input: NO_ARGUMENTS,
     run: async (_args, host) => {

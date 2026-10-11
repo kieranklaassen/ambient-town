@@ -58,7 +58,7 @@ describe('Instrument in the Record panel', () => {
     const idle = instrumentTools()
     panel(idle)
     expect(screen.getByTestId('instrument-record').textContent).toBe('Record notes')
-    expect(screen.getByTestId('instrument-status').textContent).toBe('Nothing caught')
+    expect(screen.getByTestId('instrument-status').textContent).toBe('No keys yet')
     fireEvent.click(screen.getByTestId('instrument-record'))
     expect(idle.onRecord).toHaveBeenCalledTimes(1)
     expect(idle.onStop).not.toHaveBeenCalled()

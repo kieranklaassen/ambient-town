@@ -144,3 +144,7 @@ retuned. It cannot see a meaning that changes without a version, as the
 parametric EQ's and the delay's did. The fix is an entry in `DEVICE_VERSIONS`
 and a branch in `carry` that says how a thing saved before is rewritten, or
 that nothing in it needs to be.
+
+A change that is in no device's numbers is carried another way: the pan that
+came to take one channel as it takes two, by turning a fader down once the
+sound's audio is here ([one-channel.md](one-channel.md)).

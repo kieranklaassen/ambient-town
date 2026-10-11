@@ -1,6 +1,6 @@
 # Your exports and your library, in your account
 
-Two things an account keeps besides its saved pieces, so that the website and the desktop app have the same of each: the **exports** it made, and its **library** of sounds. Both are behind the sign-in; signed out, an export goes to the downloads only and the Library tab says to sign in.
+Two things an account keeps besides its saved pieces, so that the website and the desktop app have the same of each: the **exports** it made, and its **library** of sounds. Both are behind the sign-in; signed out, an export goes to the downloads only and Library, under From in the browser, says to sign in.
 
 ## Exports
 
@@ -20,11 +20,11 @@ What is published from the panel's Publish page is still the export that is in t
 
 ## The library
 
-The Library tab lists the same sounds on the website and in the desktop app: the list is the account's. **Upload** adds a file from this computer in either, and the **×** on a row deletes a sound from both. The list is read again when the window comes back to the front, which is how a sound added on one machine turns up on the other.
+Library, under From in the browser's Samples, lists the same sounds on the website and in the desktop app: the list is the account's. **Upload** adds a file from this computer in either, and the **×** on a row deletes a sound from both. The list is read again when the window comes back to the front, which is how a sound added on one machine turns up on the other.
 
 A sound of the library that a piece uses is fetched from the account in both. A saved piece carries the audio files of the library sounds it uses, as before, so a piece shared with someone else plays there too.
 
-Signed out, the desktop app's Library tab says *Sign in to use your library.* The static site has no account, and its tab says so when a file is uploaded.
+Signed out, Library in the desktop app says *Sign in to use your library.* The static site has no account, and its Library says so when a file is uploaded.
 
 ## For an agent
 

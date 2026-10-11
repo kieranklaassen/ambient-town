@@ -22,10 +22,12 @@ import { nativeDeviceId, registerMissingNativeDevices } from '@kieranklaassen/li
 import { compileFromDisk } from '@/agent/testing'
 
 import {
+  DEPTH_META,
   KEY_META,
   LIMITER_AUTO_GAIN,
   MASTER_LIMITER,
   MASTER_LIMITER_PARAMS,
+  ONE_CHANNEL_META,
   REVERB_META,
   createArrangementScore,
   masterLimiterOf,
@@ -472,6 +474,16 @@ describe('isUntouchedStart', () => {
     // One with a knob turned is still somebody's work.
     const [reverb] = earlier.master.inserts
     expect(isUntouchedStart(apply(earlier, [{ type: 'device.setParams', device: reverb.id, params: { mix: 0.3 } }]))).toBe(false)
+  })
+
+  it('is true for a start a build kept before a piece said which pan its levels are written for', () => {
+    const score = startedScore(start({ space: 'hall' }))
+    const { [ONE_CHANNEL_META]: _said, ...meta } = score.meta ?? {}
+    const earlier = parseScore(serializeScore({ ...score, meta }))
+    expect(earlier.meta?.[ONE_CHANNEL_META]).toBeUndefined()
+    expect(isUntouchedStart(earlier)).toBe(true)
+    // With the Depth turned to 0 it is somebody's work, and the entry is no part of that.
+    expect(isUntouchedStart(apply(earlier, [{ type: 'score.setMeta', patch: { [DEPTH_META]: { amount: 0 } } }]))).toBe(false)
   })
 
   it('does not count what a hosted reverb holds besides its knobs, read in when the app closes', () => {

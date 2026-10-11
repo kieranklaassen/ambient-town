@@ -1,5 +1,7 @@
 import { infoProps } from '@kieranklaassen/live-mix/react'
 
+import { BarGroup, Dropdown } from '@/kit'
+
 import { NOTE_NAMES, SCALES, type ScaleId, type ScaleLock } from '@/audio/play-tools'
 
 interface KeyControlProps {
@@ -18,17 +20,12 @@ const REACH =
 export default function KeyControl({ scale, onScaleChange }: KeyControlProps) {
   const title = `The key of the piece. ${REACH}`
   return (
-    <div
-      className="al-bar al-gap flex shrink-0 items-stretch border-r border-al-border"
-      title={title}
-      data-testid="master-key"
-    >
-      <span className="flex items-center px-1.5 text-al-muted">Key</span>
-      <select
-        aria-label="Key of the piece"
+    <BarGroup low name="Key" className="al-gap" title={title} data-testid="master-key">
+      <Dropdown
+        label="Key of the piece"
         value={scale.root}
         onChange={(event) => onScaleChange({ ...scale, root: Number(event.target.value) })}
-        className="al-field w-10 border-l border-al-border"
+        className="al-key-control__root"
         data-testid="master-key-root"
         {...infoProps('Key', `The note the piece is in. ${REACH}`)}
       >
@@ -37,12 +34,12 @@ export default function KeyControl({ scale, onScaleChange }: KeyControlProps) {
             {name}
           </option>
         ))}
-      </select>
-      <select
-        aria-label="Scale of the piece"
+      </Dropdown>
+      <Dropdown
+        label="Scale of the piece"
         value={scale.scale}
         onChange={(event) => onScaleChange({ ...scale, scale: event.target.value as ScaleId })}
-        className="al-field w-[100px] border-l border-al-border"
+        className="al-key-control__scale"
         data-testid="master-key-scale"
         {...infoProps('Scale', `The scale of the key. ${REACH}`)}
       >
@@ -51,7 +48,7 @@ export default function KeyControl({ scale, onScaleChange }: KeyControlProps) {
             {label}
           </option>
         ))}
-      </select>
-    </div>
+      </Dropdown>
+    </BarGroup>
   )
 }
