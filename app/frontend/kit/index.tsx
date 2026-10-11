@@ -291,7 +291,7 @@ export function Choice<T extends string | number>({
  * One of a list too long to lay side by side: the platform's own select in the frame a `Choice`
  * has, given its options as children and told of a pick the select's own way.
  */
-export function Picker({
+export function Dropdown({
   label,
   children,
   className,
@@ -301,7 +301,7 @@ export function Picker({
   label: string
 } & SelectHTMLAttributes<HTMLSelectElement>) {
   return (
-    <select {...rest} aria-label={label} className={join('lm-picker', className)}>
+    <select {...rest} aria-label={label} className={join('lm-dropdown', className)}>
       {children}
     </select>
   )
@@ -480,7 +480,7 @@ export function Card({
 }
 
 /** A small named thing to press: a swatch of its colour, its name, and a star when it is a starred one. */
-export function Chip({
+export function NamedChip({
   swatch,
   starred = false,
   children,
@@ -493,10 +493,10 @@ export function Chip({
   children: ReactNode
 } & ButtonRest) {
   return (
-    <button {...rest} type="button" className={join('lm-chip', className)}>
-      {swatch !== undefined && <i className="lm-chip__swatch" aria-hidden="true" style={{ background: swatch }} />}
-      <span className="lm-chip__name">{children}</span>
-      {starred && <Star on className="lm-chip__star" />}
+    <button {...rest} type="button" className={join('lm-named-chip', className)}>
+      {swatch !== undefined && <i className="lm-named-chip__swatch" aria-hidden="true" style={{ background: swatch }} />}
+      <span className="lm-named-chip__name">{children}</span>
+      {starred && <Star on className="lm-named-chip__star" />}
     </button>
   )
 }
@@ -510,7 +510,7 @@ export function Star({ on = false, className }: { on?: boolean; className?: stri
   )
 }
 
-/* --- Sheet --------------------------------------------------------------------- */
+/* --- KeptSheet --------------------------------------------------------------------- */
 
 /** What the Tab key can reach inside a sheet. */
 const TABBABLE = 'a[href], button, input, select, textarea, [tabindex]'
@@ -520,7 +520,7 @@ const TABBABLE = 'a[href], button, input, select, textarea, [tabindex]'
  * (`hidden`), so what lives in it goes on working. Escape and a press beside it close it, and the
  * Tab key stays inside it while it is open. Put it where nothing of the page stacks over it.
  */
-export function Sheet({
+export function KeptSheet({
   open,
   onClose,
   title,
@@ -585,24 +585,24 @@ export function Sheet({
   }, [open])
   return (
     <div
-      className="lm-sheet-ground"
+      className="lm-kept-sheet-ground"
       role="presentation"
       hidden={!open}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose()
       }}
     >
-      <div {...rest} ref={sheet} role="dialog" aria-modal="true" aria-labelledby={id} className={join('lm-sheet', className)}>
-        <div className="lm-sheet__head">
-          <h2 id={id} className="lm-sheet__title">
+      <div {...rest} ref={sheet} role="dialog" aria-modal="true" aria-labelledby={id} className={join('lm-kept-sheet', className)}>
+        <div className="lm-kept-sheet__head">
+          <h2 id={id} className="lm-kept-sheet__title">
             {title}
           </h2>
-          <button {...closeProps} ref={close} type="button" onClick={onClose} className={join('lm-sheet__close', closeProps?.className)}>
+          <button {...closeProps} ref={close} type="button" onClick={onClose} className={join('lm-kept-sheet__close', closeProps?.className)}>
             Close
           </button>
         </div>
-        <div className="lm-sheet__body">{children}</div>
-        {foot !== undefined && <div className="lm-sheet__foot">{foot}</div>}
+        <div className="lm-kept-sheet__body">{children}</div>
+        {foot !== undefined && <div className="lm-kept-sheet__foot">{foot}</div>}
       </div>
     </div>
   )

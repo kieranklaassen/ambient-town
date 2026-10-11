@@ -1,7 +1,7 @@
 import { DeviceFrame, Fader, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { INPUT_MODES, type InputMode } from '@/audio/input-format'
-import { Choice, Group, Hint, Picker, Row, State, Tick } from '@/kit'
+import { Choice, Dropdown, Group, Hint, Row, State, Tick } from '@/kit'
 import { INPUT_MODE_LABELS, InputMeter, METER_FLOOR_DB } from './live-input-controls'
 import { SECOND_INPUT_GAIN_MAX, secondInputDevices } from './second-input'
 import type { InputDevice } from './use-live-input'
@@ -102,7 +102,7 @@ export default function SecondInputControls({ enabled, second }: SecondInputCont
       <div className="al-input al-input--second">
         <div className="al-input__groups">
           <Group name="Input" className="al-input__source">
-            <Picker
+            <Dropdown
               label="Second input device"
               title="The second device to play in from"
               value={picked}
@@ -121,7 +121,7 @@ export default function SecondInputControls({ enabled, second }: SecondInputCont
                   {device.label}
                 </option>
               ))}
-            </Picker>
+            </Dropdown>
             <Choice
               label="Second input channels"
               value={second.mode}

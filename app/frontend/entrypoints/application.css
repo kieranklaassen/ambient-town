@@ -7352,7 +7352,7 @@ html.al-number-dragging * {
 }
 
 /* A sheet lies over the whole page: the part of the shell it is opened from comes to the front with it. */
-.workstation-shell.sg-grid > :has(.lm-sheet-ground:not([hidden])) {
+.workstation-shell.sg-grid > :has(.lm-kept-sheet-ground:not([hidden])) {
   z-index: 60;
 }
 
@@ -7552,7 +7552,7 @@ html.al-number-dragging * {
   flex-wrap: nowrap;
 }
 
-.al-input__line > .lm-picker {
+.al-input__line > .lm-dropdown {
   flex: 1 1 0;
 }
 

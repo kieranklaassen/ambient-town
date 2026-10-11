@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef } from 'react'
 
 import { DeviceFrame, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
-import { Card, Chevron, Choice, Group, Hint, MainAction, Picker, PlainAction, Room, Tick } from '@/kit'
+import { Card, Chevron, Choice, Dropdown, Group, Hint, MainAction, PlainAction, Room, Tick } from '@/kit'
 
 import {
   CHORD_FEELS,
@@ -568,7 +568,7 @@ export default function ChordsPanel({
             )}
           >
             <Group beside name="Feel" {...infoProps('Feel', settingInfo.feel)}>
-              <Picker
+              <Dropdown
                 label="Feel"
                 title={feel?.description ?? 'Feel'}
                 value={setup.feel}
@@ -581,10 +581,10 @@ export default function ChordsPanel({
                     {label}
                   </option>
                 ))}
-              </Picker>
+              </Dropdown>
             </Group>
             <Group beside name="Rhythm" {...infoProps('Rhythm', settingInfo.rhythm)}>
-              <Picker
+              <Dropdown
                 label="Rhythm"
                 title="Hold each chord, or pulse it"
                 value={setup.rhythm}
@@ -597,10 +597,10 @@ export default function ChordsPanel({
                     {label}
                   </option>
                 ))}
-              </Picker>
+              </Dropdown>
             </Group>
             <Group beside name="Each chord" {...infoProps('Each chord', settingInfo.length)}>
-              <Picker
+              <Dropdown
                 label="Chord length"
                 title="How long each chord lasts"
                 value={setup.length}
@@ -614,10 +614,10 @@ export default function ChordsPanel({
                     {secondsShort(seconds)}
                   </option>
                 ))}
-              </Picker>
+              </Dropdown>
             </Group>
             <Group beside name="Octave" {...infoProps('Octave', settingInfo.octave)}>
-              <Picker
+              <Dropdown
                 label="Octave"
                 title="The octave the chords are built in"
                 value={setup.octave}
@@ -631,10 +631,10 @@ export default function ChordsPanel({
                     {octave}
                   </option>
                 ))}
-              </Picker>
+              </Dropdown>
             </Group>
             <Group beside name="Notes" {...infoProps('Notes', settingInfo.colour)}>
-              <Picker
+              <Dropdown
                 label="Colour of all four chords"
                 title="How many notes the chords have, and which: all four at once"
                 value={shared ? setup.colours[0] : ''}
@@ -648,11 +648,11 @@ export default function ChordsPanel({
                     {label}
                   </option>
                 ))}
-              </Picker>
+              </Dropdown>
             </Group>
             {/* The same chord the swaps, the step buttons and Any change. */}
             <Group beside name={`Chord ${target + 1} only`} {...infoProps(`Chord ${target + 1} only`, settingInfo.one)}>
-              <Picker
+              <Dropdown
                 label={`Colour of chord ${target + 1}`}
                 title={`How many notes chord ${target + 1} has, and which`}
                 value={setup.colours[target]}
@@ -665,7 +665,7 @@ export default function ChordsPanel({
                     {label}
                   </option>
                 ))}
-              </Picker>
+              </Dropdown>
             </Group>
           </div>
         </div>

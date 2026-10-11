@@ -7,7 +7,7 @@ import { liveControl } from '@/audio/live-controls'
 import { formatMs, type ContextLatency } from '@/audio/latency'
 import type { RoundTripMeasurement } from '@/audio/latency-probe'
 import { linkChannelPhrase, linkInputLabel, parseLinkInputId } from '@/audio/link-receive'
-import { Choice, Group, Hint, Picker, Row, State, Tick } from '@/kit'
+import { Choice, Dropdown, Group, Hint, Row, State, Tick } from '@/kit'
 import { LAYER_FADES_DB, type LayerFadeDb } from './layer-fade'
 import { linkEntryInfo, type TakeLatency } from './live-input-settings'
 import type { SecondInputSource } from './second-input-controls'
@@ -417,7 +417,7 @@ export default function LiveInputControls({
           {source && (
             <Group name="Input" className="al-input__source">
               <div className="al-input__line">
-                <Picker
+                <Dropdown
                   label="Input device"
                   title="The device to play in from: pick the audio interface"
                   value={picked}
@@ -459,7 +459,7 @@ export default function LiveInputControls({
                       {device.label}
                     </option>
                   ))}
-                </Picker>
+                </Dropdown>
                 {second && (
                   <Tick
                     on={second.on}

@@ -8,7 +8,7 @@ import type { PluginBuffer, PluginHostState } from '@/audio/plugin-host'
 import { BRUSH_PINNED_INSERTS, MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import ChordsPanel, { type ChordTools } from './chords-panel'
 import { useRevealAdded } from './chain-reveal'
-import { Sheet, SheetPart } from '@/kit'
+import { KeptSheet, SheetPart } from '@/kit'
 
 import BarPlaces, { type BarPlace } from './bar-places'
 import { useEdgeScroll } from './effect-drag'
@@ -827,7 +827,7 @@ export default function DeviceStrip({
         mounted while it is closed and while another channel shows: the computer keys are bound by the
         keyboard and the MIDI port is held by its picker, and both go on playing the instrument.
       */}
-      <Sheet
+      <KeptSheet
         open={inputsOpen}
         onClose={() => setInputsOpen(false)}
         title="What plays the Keys"
@@ -925,7 +925,7 @@ export default function DeviceStrip({
             </SheetPart>
           )}
         </div>
-      </Sheet>
+      </KeptSheet>
     </section>
   )
 }

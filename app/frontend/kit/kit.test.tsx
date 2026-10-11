@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { Choice, Group, Picker, Pill, Places, Sheet, SheetPart, Tick } from '.'
+import { Choice, Group, Dropdown, Pill, Places, KeptSheet, SheetPart, Tick } from '.'
 
 afterEach(cleanup)
 
@@ -31,7 +31,7 @@ describe('Places', () => {
   })
 })
 
-describe('Choice, Tick and Picker', () => {
+describe('Choice, Tick and Dropdown', () => {
   it('presses one of a few, and leaves a disabled one alone', () => {
     const onChange = vi.fn()
     render(
@@ -69,10 +69,10 @@ describe('Choice, Tick and Picker', () => {
   it('names a picker, lists its children and tells a pick the select\'s own way', () => {
     const onChange = vi.fn()
     render(
-      <Picker label="Key" value="0" onChange={(event) => onChange(event.target.value)}>
+      <Dropdown label="Key" value="0" onChange={(event) => onChange(event.target.value)}>
         <option value="0">C</option>
         <option value="2">D</option>
-      </Picker>,
+      </Dropdown>,
     )
     const list = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Key' })
     expect([...list.options].map((option) => option.textContent)).toEqual(['C', 'D'])
@@ -97,13 +97,13 @@ describe('Group and Pill', () => {
   })
 })
 
-describe('Sheet', () => {
+describe('KeptSheet', () => {
   function Opened({ onClose }: { onClose: () => void }) {
     const [open, setOpen] = useState(false)
     return (
       <>
         <button type="button" onClick={() => setOpen(true)} data-testid="opener" />
-        <Sheet
+        <KeptSheet
           open={open}
           onClose={() => {
             setOpen(false)
@@ -117,7 +117,7 @@ describe('Sheet', () => {
           <SheetPart name="Keyboard" state="On" on line="What it is">
             <button type="button" data-testid="inside" />
           </SheetPart>
-        </Sheet>
+        </KeptSheet>
       </>
     )
   }

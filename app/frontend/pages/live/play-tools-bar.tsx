@@ -1,6 +1,6 @@
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
-import { Group, Picker, Pill, PlainAction, Tick } from '@/kit'
+import { Dropdown, Group, Pill, PlainAction, Tick } from '@/kit'
 
 import { NOTE_NAMES, SCALES, type ScaleId, type ScaleLock } from '@/audio/play-tools'
 
@@ -63,7 +63,7 @@ export default function PlayToolsBar({
     <div className="al-play" data-testid="play-tools">
       <Group name="Key" className="al-play__group">
         <div className="al-play__line">
-          <Picker
+          <Dropdown
             label="Key"
             title="Key of the scale lock and of the chords"
             value={scale.root}
@@ -80,8 +80,8 @@ export default function PlayToolsBar({
                 {name}
               </option>
             ))}
-          </Picker>
-          <Picker
+          </Dropdown>
+          <Dropdown
             label="Scale"
             title="Scale of the scale lock and of the chords"
             value={scale.scale}
@@ -98,7 +98,7 @@ export default function PlayToolsBar({
                 {label}
               </option>
             ))}
-          </Picker>
+          </Dropdown>
         </div>
       </Group>
       <Group name="While you play" className="al-play__group">

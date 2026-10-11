@@ -462,7 +462,7 @@
 }
 
 /* A picker: the frame of a choice, with a mark at its end that it opens. */
-.lm-picker {
+.lm-dropdown {
   box-sizing: border-box;
   block-size: 20px;
   min-inline-size: 0;
@@ -488,12 +488,12 @@
   cursor: pointer;
 }
 
-.lm-picker:focus-visible {
+.lm-dropdown:focus-visible {
   outline: 1px solid var(--lm-focus);
   outline-offset: 1px;
 }
 
-.lm-picker:disabled {
+.lm-dropdown:disabled {
   opacity: 0.5;
   cursor: default;
 }
@@ -760,7 +760,7 @@
   transform-origin: 0 50%;
 }
 
-.lm-chip {
+.lm-named-chip {
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -780,41 +780,41 @@
   cursor: pointer;
 }
 
-.lm-chip:hover {
+.lm-named-chip:hover {
   border-color: var(--lm-accent);
 }
 
-.lm-chip:focus-visible {
+.lm-named-chip:focus-visible {
   outline: 1px solid var(--lm-focus);
   outline-offset: 1px;
 }
 
-.lm-chip:disabled {
+.lm-named-chip:disabled {
   opacity: 0.5;
   cursor: default;
 }
 
-.lm-chip__swatch {
+.lm-named-chip__swatch {
   flex: none;
   inline-size: 4px;
   block-size: 12px;
 }
 
-.lm-chip__name {
+.lm-named-chip__name {
   min-inline-size: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.lm-chip__star,
+.lm-named-chip__star,
 .lm-star[data-on] {
   color: var(--lm-accent);
 }
 
 /* --- Sheet ----------------------------------------------------------------- */
 
-.lm-sheet-ground {
+.lm-kept-sheet-ground {
   position: fixed;
   inset: 0;
   z-index: 50;
@@ -826,11 +826,11 @@
   background: color-mix(in srgb, var(--lm-bg) 70%, transparent);
 }
 
-.lm-sheet-ground[hidden] {
+.lm-kept-sheet-ground[hidden] {
   display: none;
 }
 
-.lm-sheet {
+.lm-kept-sheet {
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
@@ -846,7 +846,7 @@
   font-size: var(--lm-font-size);
 }
 
-.lm-sheet__head {
+.lm-kept-sheet__head {
   display: flex;
   flex: none;
   align-items: center;
@@ -855,7 +855,7 @@
   border-block-end: 1px solid var(--lm-border);
 }
 
-.lm-sheet__title {
+.lm-kept-sheet__title {
   flex: 1 1 0;
   margin: 0;
   font-size: 14px;
@@ -863,7 +863,7 @@
   line-height: 20px;
 }
 
-.lm-sheet__close {
+.lm-kept-sheet__close {
   box-sizing: border-box;
   block-size: 22px;
   margin: 0;
@@ -877,18 +877,18 @@
   cursor: pointer;
 }
 
-.lm-sheet__close:focus-visible {
+.lm-kept-sheet__close:focus-visible {
   outline: 1px solid var(--lm-focus);
   outline-offset: 1px;
 }
 
-.lm-sheet__body {
+.lm-kept-sheet__body {
   flex: 1 1 auto;
   min-block-size: 0;
   overflow-y: auto;
 }
 
-.lm-sheet__foot {
+.lm-kept-sheet__foot {
   flex: none;
   padding: 6px 14px;
   border-block-start: 1px solid var(--lm-border);

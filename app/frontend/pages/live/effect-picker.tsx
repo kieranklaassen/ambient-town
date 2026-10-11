@@ -44,7 +44,7 @@ import {
 import { MASTER_LIMITER, addedEffectIndex, freshDeviceId } from '@/audio/arrangement-score'
 import { BRUSH_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import { ownKey } from '@/audio/own-key'
-import { Chip as NamedChip, Star } from '@/kit'
+import { NamedChip, Star } from '@/kit'
 import type { DeviceChannel } from './device-strip'
 import { carriesEffect, readEffectDragData } from './effect-drag'
 import { PlayCell } from './browser-list'
