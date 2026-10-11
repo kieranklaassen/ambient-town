@@ -17,7 +17,7 @@ The field has a tempo: 40 to 240 beats a minute, 120 until it is changed. It
 has no control on the page. It is set in Find (**Mod+K**): type `tempo 96`,
 `96 bpm` or `bpm 96` and press Enter; `tempo` alone says what it is now and
 how to set it, and a number out of range says the range. The agent sets it
-too (`set_tempo`). The **Link** cell in the transport says what the tempo is,
+too (`set_tempo`). **Link** in the transport, under In time with, says what the tempo is,
 when it is pointed at and in the info view.
 
 Underneath, the field is whole bars of four beats at any tempo, sixteen of
@@ -63,7 +63,7 @@ and the same place in the bar.
 
 **Where it works.** In the desktop app only (`npm run desktop`). Link talks
 over the local network in a way a web page is not allowed to, so a browser
-tab, the hosted page and the try-it page show the **Link** cell greyed out
+tab, the hosted page and the try-it page show **Link** greyed out
 and say why. In the desktop app the plug-in host is the Link peer, built with
 Ableton's own Link library.
 
@@ -113,7 +113,7 @@ Sync" in the same settings page. It is off by default, as in Live.
 tape), Link lets go for as long as the hand is on it: nothing pulls the
 playhead back while the speed is not 1. When the speed is back at 1 the field
 keeps the session's tempo and stays as far ahead of or behind the session's
-bar as the hand left it. The Link cell says by how much. The next **Play**
+bar as the hand left it. Link, under In time with, says by how much. The next **Play**
 starts on the bar again. With Link off, the tape is untouched by any of this.
 
 For the agent: `set_link` with `enabled`, `startStopSync` and `audio`, and
@@ -249,14 +249,14 @@ loopback driver has been tried.
   the bar, a start on the bar, shared start and stop, and Link Audio arriving
   on the beat it was sent on.
 - This app's static build in headless Chromium, against that host and a
-  second peer on the same machine: the Link cell joins, the field takes the
+  second peer on the same machine: Link (under In time with) joins, the field takes the
   session's tempo, a tempo set here reaches the peer and one set there moves
   the field, the master is announced as **Main** from **Ambient Town**,
   strokes painted on four different beats are heard at the peer within 0.7 ms
   of those beats, Play and Stop are shared both ways, and switching Link off
   leaves the session.
 - The desktop app's own test (`npm --prefix desktop test`, the real Electron
-  window and the real host, on Linux): the Link cell joins a session, a tempo
+  window and the real host, on Linux): Link (under In time with) joins a session, a tempo
   typed in the field becomes the session's, and it leaves again; without the
   host the cell is off. Under `xvfb-run` give it a screen the app's 1440 by
   900 window fits on (`-s "-screen 0 1920x1080x24"`): on xvfb's default 1280

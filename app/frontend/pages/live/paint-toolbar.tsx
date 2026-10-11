@@ -31,6 +31,7 @@ import {
   type Vibe,
   type VibeSetting,
 } from "@/audio/vibes";
+import { BarGroup, Choice, Dropdown, Figure, Hint } from "@/kit";
 import { keyLine, keysLine } from "./info-keys";
 import LengthField from "./length-field";
 import { shortcutLabel } from "./keymap";
@@ -122,7 +123,7 @@ interface PaintToolbarProps {
   onAgeChange: (rows: AgeRows) => void;
   /**
    * How long before the piece comes round to the same place, with what its
-   * readout shows; left out, the bar has no realign.
+   * readout shows: the Repeats group; left out, the bar has none.
    */
   realign?: {
     value: Realign;
@@ -463,8 +464,9 @@ function DepthField({ depth, onChange }: DepthFieldProps) {
     (percent) => Math.min(Math.max(percent, 0), 100) / 100,
   );
   return (
-    <label
-      className="flex shrink-0 items-center border-l border-al-border pl-1 text-al-muted"
+    <BarGroup
+      ruled
+      name="Depth"
       title="How much a stroke's height on the field does to its sound, in percent. Lower strokes play quieter, duller, off to a side and further into the room. 0 makes every row sound the same."
       {...infoProps(
         "Depth",
@@ -475,31 +477,33 @@ function DepthField({ depth, onChange }: DepthFieldProps) {
         ),
       )}
     >
-      <span className="pr-1 whitespace-nowrap">Depth</span>
-      <input
-        type="number"
-        min={0}
-        max={100}
-        step={DEPTH_STEP}
-        data-drag-step={1}
-        value={draft ?? String(Math.round(depth * 100))}
-        onChange={(event) => {
-          const percent = event.target.valueAsNumber;
-          const kept = Number.isFinite(percent)
-            ? Math.min(Math.max(percent, 0), 100)
-            : percent;
-          setDraft(
-            kept === percent || !Number.isFinite(percent)
-              ? event.target.value
-              : null,
-          );
-          if (Number.isFinite(kept)) onChange(kept / 100);
-        }}
-        onBlur={() => setDraft(null)}
-        className="al-field w-9 [appearance:textfield] px-1 font-mono text-[10px] [&::-webkit-inner-spin-button]:appearance-none"
-        data-testid="depth-field"
-      />
-    </label>
+      <Figure unit="%">
+        <input
+          type="number"
+          min={0}
+          max={100}
+          step={DEPTH_STEP}
+          data-drag-step={1}
+          value={draft ?? String(Math.round(depth * 100))}
+          onChange={(event) => {
+            const percent = event.target.valueAsNumber;
+            const kept = Number.isFinite(percent)
+              ? Math.min(Math.max(percent, 0), 100)
+              : percent;
+            setDraft(
+              kept === percent || !Number.isFinite(percent)
+                ? event.target.value
+                : null,
+            );
+            if (Number.isFinite(kept)) onChange(kept / 100);
+          }}
+          onBlur={() => setDraft(null)}
+          className="al-field"
+          aria-label="Depth, in percent"
+          data-testid="depth-field"
+        />
+      </Figure>
+    </BarGroup>
   );
 }
 
@@ -700,7 +704,7 @@ function brushSizeInfo(rows: number, resizes: boolean): string {
   }.${resizes ? " The selected stroke takes this size too." : ""}`;
 }
 
-const AGE_INFO = `How fast strokes left alone sink through the room each time the loop comes round, in rows a pass. At the back wall a stroke fades (${AGE_FADE_DB_PER_ROW} dB a row) until it is gone. Keep leaves every stroke where it was put.`;
+const AGE_INFO = `How fast strokes left alone sink through the room each time the loop comes round, in rows a pass. At the back wall a stroke fades (${AGE_FADE_DB_PER_ROW} dB a row) until it is gone. Never leaves every stroke where it was put.`;
 /** What one press of the vibe amount's arrows adds, in percent. */
 const VIBE_STEP = 10;
 
@@ -725,33 +729,24 @@ function VibeField({ vibe, onChange }: VibeFieldProps) {
   const picked = vibeOf(vibe.id);
   const clean = picked.id === CLEAN_VIBE;
   return (
-    <div
-      className="flex shrink-0 items-stretch border-l border-al-border text-al-muted"
-      data-testid="vibe-field"
-      data-vibe={picked.id}
-    >
-      <label
-        className="flex items-center pl-1"
+    <BarGroup ruled name="Vibe" data-testid="vibe-field" data-vibe={picked.id}>
+      <Dropdown
+        label="Vibe"
+        value={picked.id}
+        onChange={(event) => onChange({ id: event.target.value })}
+        className="al-piece__vibe"
         title={`The vibe of the whole piece: the room strokes further back are sent into, and what the mix is put on after the reverb. ${picked.name}: ${picked.text}`}
+        data-testid="vibe-select"
         {...infoProps("Vibe", vibeInfo(picked))}
       >
-        <span className="pr-1 whitespace-nowrap">Vibe</span>
-        <select
-          aria-label="Vibe"
-          value={picked.id}
-          onChange={(event) => onChange({ id: event.target.value })}
-          className="al-field w-[68px] cursor-pointer px-1 text-al-text"
-          data-testid="vibe-select"
-        >
-          {VIBES.map(({ id, name, text }) => (
-            <option key={id} value={id} title={text}>
-              {name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label
-        className="flex items-center"
+        {VIBES.map(({ id, name, text }) => (
+          <option key={id} value={id} title={text}>
+            {name}
+          </option>
+        ))}
+      </Dropdown>
+      <Figure
+        unit="%"
         title={
           clean
             ? "How much of the vibe there is, in percent. Clean has none to turn up: pick a vibe first."
@@ -768,7 +763,6 @@ function VibeField({ vibe, onChange }: VibeFieldProps) {
               ),
         )}
       >
-        <span className="sr-only">Vibe amount</span>
         <input
           type="number"
           min={0}
@@ -791,11 +785,11 @@ function VibeField({ vibe, onChange }: VibeFieldProps) {
             if (Number.isFinite(kept)) onChange({ amount: kept / 100 });
           }}
           onBlur={() => setDraft(null)}
-          className="al-field w-9 [appearance:textfield] px-1 font-mono text-[10px] disabled:text-al-dim [&::-webkit-inner-spin-button]:appearance-none"
+          className="al-field"
           data-testid="vibe-amount"
         />
-      </label>
-    </div>
+      </Figure>
+    </BarGroup>
   );
 }
 
@@ -804,49 +798,44 @@ interface AgeFieldProps {
   onChange: (rows: AgeRows) => void;
 }
 
-/** How fast strokes left alone sink through the room: rows each time the loop comes round, or Keep. */
+/** How fast strokes left alone sink through the room: rows each time the loop comes round, or Never. */
 function AgeField({ age, onChange }: AgeFieldProps) {
   return (
-    <div
-      className="flex shrink-0 items-stretch border-l border-al-border text-al-muted"
-      role="radiogroup"
-      aria-label="Age"
-      title={`Strokes age: each time the loop comes round, a stroke that was not painted or changed since sinks this many rows back through the room, and at the back wall it fades (${AGE_FADE_DB_PER_ROW} dB a row) until it is gone. Keep leaves every stroke where it was put.`}
+    <BarGroup
+      ruled
+      name="Age"
+      title={`Strokes age: each time the loop comes round, a stroke that was not painted or changed since sinks this many rows back through the room, and at the back wall it fades (${AGE_FADE_DB_PER_ROW} dB a row) until it is gone. Never leaves every stroke where it was put.`}
       data-testid="age-field"
       data-age={age}
       {...infoProps("Age", AGE_INFO)}
     >
-      <span className="flex items-center border-r border-al-border px-1 whitespace-nowrap">
-        Age
-      </span>
-      {AGE_ROWS.map((rows, index) => (
-        <button
-          key={rows}
-          type="button"
-          role="radio"
-          aria-checked={age === rows}
-          aria-label={
-            rows === 0
-              ? "Keep"
-              : `${rows} ${rows === 1 ? "row" : "rows"} a pass`
-          }
-          onClick={() => onChange(rows)}
-          className={`al-cell ${rows === 0 ? "w-10" : "w-5 font-mono text-[10px]"} ${age === rows ? "al-cell--on" : ""} ${index === AGE_ROWS.length - 1 ? "border-r-0" : ""}`}
-          data-testid={`age-${rows}`}
-          {...infoProps(
-            rows === 0 ? "Keep" : `Age ${rows}`,
-            infoText(
+      <Choice
+        label="How fast strokes age, in rows a pass"
+        value={age}
+        onChange={onChange}
+        options={AGE_ROWS.map((rows) => ({
+          value: rows,
+          label: rows === 0 ? "Never" : rows,
+          props: {
+            "aria-label":
               rows === 0
-                ? "Strokes do not age: every stroke stays where it was put, however often the loop comes round."
-                : `Each time the loop comes round, a stroke not painted or changed since sinks ${rows} ${rows === 1 ? "row" : "rows"} back through the room: quieter, duller and further off. At the back wall it fades by ${AGE_FADE_DB_PER_ROW} dB a row until it is gone.`,
-              rows > 0 && "The aging is part of the piece and is no undo step.",
+                ? "Never"
+                : `${rows} ${rows === 1 ? "row" : "rows"} a pass`,
+            "data-testid": `age-${rows}`,
+            ...infoProps(
+              rows === 0 ? "Never" : `Age ${rows}`,
+              infoText(
+                rows === 0
+                  ? "Strokes do not age: every stroke stays where it was put, however often the loop comes round."
+                  : `Each time the loop comes round, a stroke not painted or changed since sinks ${rows} ${rows === 1 ? "row" : "rows"} back through the room: quieter, duller and further off. At the back wall it fades by ${AGE_FADE_DB_PER_ROW} dB a row until it is gone.`,
+                rows > 0 && "The aging is part of the piece and is no undo step.",
+              ),
             ),
-          )}
-        >
-          {rows === 0 ? "Keep" : rows}
-        </button>
-      ))}
-    </div>
+          },
+        }))}
+      />
+      <Hint className="al-piece__per">rows a pass</Hint>
+    </BarGroup>
   );
 }
 
@@ -869,7 +858,7 @@ export function inHandOf(
 
 const IN_HAND_INFO: Record<InHand, string> = {
   piece:
-    "The piece is in hand: its length, when its sounds realign, its vibe, the depth of the field, how strokes age and its seed.",
+    "The piece is in hand: its length, how long before it repeats, its vibe, the depth of the field, how strokes age and its seed.",
   brush:
     "The brush is in hand: the sample the Paint tool lays down, how tall it paints, and how far each stroke it lays varies from its sound, in its chords, speed, pattern and touch.",
   stroke:
@@ -1461,13 +1450,13 @@ export default function PaintToolbar({
   if (!compact) {
     const pieceInfo =
       inHand !== "piece"
-        ? `Shows the piece's settings in this row, in place of the ${inHand === "brush" ? "brush" : "picked stroke"}: its length, when its sounds realign, its vibe, the depth of the field, how strokes age and its seed. They stay until another tool or another stroke is picked.`
+        ? `Shows the piece's settings in this row, in place of the ${inHand === "brush" ? "brush" : "picked stroke"}: its length, how long before it repeats, its vibe, the depth of the field, how strokes age and its seed. They stay until another tool or another stroke is picked.`
         : underPiece === "piece"
-          ? "The piece's settings are in this row: its length, when its sounds realign, its vibe, the depth of the field, how strokes age and its seed. They show whenever the Paint tool is not in hand and no stroke is picked."
+          ? "The piece's settings are in this row: its length, how long before it repeats, its vibe, the depth of the field, how strokes age and its seed. They show whenever the Paint tool is not in hand and no stroke is picked."
           : `The piece's settings are in this row. A press gives the row back to the ${underPiece === "brush" ? "brush" : "picked stroke"}.`;
     return (
       <div
-        className="shrink-0 text-[11px]"
+        className="al-toolroom shrink-0 text-[11px]"
         data-testid="paint-toolbar"
         {...infoProps(
           "In hand",
@@ -1496,7 +1485,7 @@ export default function PaintToolbar({
             title={
               inHand === "piece"
                 ? "The piece's settings are in this row"
-                : "Show the piece's settings in this row: length, realign, vibe, depth, age and seed"
+                : "Show the piece's settings in this row: length, repeats, vibe, depth, age and seed"
             }
             className={`al-cell al-gap w-10 ${inHand === "piece" ? "al-cell--on border-r-0" : ""}`}
             data-testid="piece-toggle"
@@ -1524,7 +1513,7 @@ export default function PaintToolbar({
 
   return (
     <div
-      className="shrink-0 text-[11px]"
+      className="al-toolroom shrink-0 text-[11px]"
       data-testid="paint-toolbar"
       {...infoProps(
         "Paint toolbar",
@@ -1548,7 +1537,7 @@ export default function PaintToolbar({
           title={
             pieceOpen
               ? "Fold the piece's settings away"
-              : "The piece's settings: length, vibe, depth, age and realign"
+              : "The piece's settings: length, vibe, depth, age and repeats"
           }
           className={`al-cell w-10 border-r-0 ${pieceOpen ? "al-cell--on" : ""}`}
           data-testid="piece-toggle"
@@ -1556,7 +1545,7 @@ export default function PaintToolbar({
             "Piece",
             pieceOpen
               ? "Folds away what belongs to the whole piece, and the field takes the rows again."
-              : `Opens what belongs to the whole piece, under the tools: its length, its vibe, the depth of the field, how strokes age and when the sounds realign.${vary ? " Vary, how far each new stroke is from its sound in its chords, speed, pattern and touch, is there too." : ""}`,
+              : `Opens what belongs to the whole piece, under the tools: its length, its vibe, the depth of the field, how strokes age and how long before it repeats.${vary ? " Vary, how far each new stroke is from its sound in its chords, speed, pattern and touch, is there too." : ""}`,
           )}
         >
           Piece

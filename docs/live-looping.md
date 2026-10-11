@@ -151,7 +151,7 @@ each layer lands, so it can be changed while recording.
   layers either side of a jump never share a place in the page's list.
 - `takes.ts` and `take-store.ts`: a take's sample id (three billion and up), its
   `take:<n>` url, and its audio in IndexedDB (`ambient-live-takes`). Takes are
-  kept in this browser. If the browser refuses the store, the Takes tab says
+  kept in this browser. If the browser refuses the store, the list under Takes says
   they last until the page closes. A take used by a session saved to the
   account goes there with it: it gets a `uid`, its audio is uploaded on Save
   and fetched on Open in a browser that lacks it, under an id free there
@@ -223,7 +223,7 @@ and `set_input_source` for the device (a Link channel is one), channels,
 `with FX` and Layers;
 `set_recording` for the record button, while the loop plays as well, and
 `keep_played` for what came in with it off; `list_sounds` with `source: "take"`,
-`save_take` and `delete_take` for the Takes tab. A take is a sound like any
+`save_take` and `delete_take` for Takes in the browser. A take is a sound like any
 other to `add_strokes`, `set_brush`, `add_effect` and `create_sound`. An agent
 can start and stop a recording; what is recorded is what the person plays.
 

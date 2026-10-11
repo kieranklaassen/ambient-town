@@ -1102,7 +1102,7 @@ export class PushPages {
       }
     }
     top[3] = {
-      label: 'Reseed',
+      label: 'New seed',
       press: () => {
         const seed = SEED_MIN + Math.floor(Math.random() * (SEED_MAX - SEED_MIN + 1))
         arrangement.setSeed(seed)
@@ -1125,7 +1125,7 @@ export class PushPages {
       does: 'Puts the piece on the plain start: the stock room, nothing on the master',
     }
     top[6] = {
-      label: '× 2',
+      label: 'Double',
       press: () => {
         if (arrangement.duplicateBars()) this.owner.say(`${barsLabel(arrangement.bars)}: the piece twice over`)
         else this.owner.say('The piece is as long as it can be')
