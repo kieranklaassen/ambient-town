@@ -48,6 +48,7 @@ import {
 import { penWatch } from "./pen-input";
 import type { PlayheadStore } from "./playhead-store";
 import { proposedLabel } from "./proposals";
+import { VARY_FIELDS } from "./randomize";
 import RealignField, { type RealignLane } from "./realign-field";
 import { gainTag } from "./timeline-clip";
 import { AGE_FADE_DB_PER_ROW, AGE_ROWS, type AgeRows } from "./stroke-age";
@@ -104,7 +105,10 @@ interface PaintToolbarProps {
   onDepthChange: (depth: number) => void;
   /**
    * How far each new stroke of a factory sound is from the sound as listed,
-   * kind by kind in whole percent; left out, the bar has no Vary.
+   * kind by kind in whole percent; left out, the bar has no Vary. Only a
+   * small screen has it in the bar, under Piece: a wide one has it under
+   * Randomize, in the menu of a stroke or a sample and at the head of a
+   * sound's chain (`randomize.tsx`).
    */
   vary?: {
     amounts: VaryAmounts;
@@ -509,26 +513,6 @@ function DepthField({ depth, onChange }: DepthFieldProps) {
   );
 }
 
-/** The kinds of difference a new stroke may have from its sound, as the row names them, with what the info view says of each. */
-const VARY_FIELDS: Record<VariationKind, { label: string; says: string }> = {
-  chords: {
-    label: "Chords",
-    says: "How often a new stroke plays its sound on another chord of the key, and how far away: a third at the low end, a fourth or a fifth above a third of the way, a step above two thirds. At 100, three strokes in four are on another chord. Now and then a note is played an octave away.",
-  },
-  speed: {
-    label: "Speed",
-    says: "How far a new stroke's speed is from its sound's. At 100 a phrase that ends is played anywhere from half to twice as fast, and one stroke in two of a phrase that comes round plays it at double or at half time. The stroke is as long as ever. A held chord has no speed to vary.",
-  },
-  pattern: {
-    label: "Pattern",
-    says: "How much of its phrase a new stroke leaves out or moves: rests, spread evenly through the phrase, up to two notes in five at 100, and neighbouring notes changing places. The first note and the lowest always sound. A held chord may sound without one of its upper notes.",
-  },
-  touch: {
-    label: "Touch",
-    says: "How far the hand on a new stroke is from the sound's: each note a little harder or softer, early or late, a few cents off, and a held chord taken up at another moment.",
-  },
-};
-
 interface VaryFieldProps {
   kind: VariationKind;
   amount: number;
@@ -650,19 +634,17 @@ interface VaryFieldsProps {
   onChange: (amounts: Partial<VaryAmounts>) => void;
   /** Again for the strokes just laid; left out, the row has no such cell. */
   onAgain?: () => void;
-  /** Which side their line is on: the right beside the brush, the left among the cells folded under Piece. */
-  line: "left" | "right";
 }
 
 /** How far each new stroke of a factory sound is from the sound as listed, kind by kind: at 0 in all it is the sound itself. */
-function VaryFields({ amounts, onChange, onAgain, line }: VaryFieldsProps) {
+function VaryFields({ amounts, onChange, onAgain }: VaryFieldsProps) {
   const off = useSwitchedOff("vary");
   return (
     <div
       role="group"
       aria-label="Vary: how far each new stroke is from its sound"
       // Cells of the bar that belong together: each is a cell high, as the bar's own fields are, and in a bar narrower than the four (a phone at 320) they go onto the next row one by one.
-      className={`al-wrapbar__group ${line === "left" ? "border-l" : "border-r"} border-al-border pl-1 text-al-muted`}
+      className="al-wrapbar__group border-l border-al-border pl-1 text-al-muted"
       title={off?.text}
       data-testid="vary-field"
       data-off={off ? "" : undefined}
@@ -862,9 +844,9 @@ const IN_HAND_INFO: Record<InHand, string> = {
   piece:
     "The piece is in hand: its length, how long before it repeats, its vibe, the depth of the field, how strokes age and its seed.",
   brush:
-    "The brush is in hand: the sample the Paint tool lays down, how tall it paints, and how far each stroke it lays varies from its sound, in its chords, speed, pattern and touch.",
+    "The brush is in hand: the sample the Paint tool lays down and how tall it paints. How far each stroke it lays varies from its sound is under Randomize: a right-click on the sample in the list, or a double-click on it, which opens its effects in the bottom bar with Randomize at their head.",
   stroke:
-    "The picked stroke is in hand: its size, its fades and level, how often it sounds, mute, reverse, duplicate and delete. The Automate tool draws its level.",
+    "The picked stroke is in hand: its size, its fades and level, mute, reverse, chords, duplicate and delete. The Automate tool draws its level. How often it sounds, and Again, are under Randomize: a right-click on the stroke, or a double-click on it, which opens its effects in the bottom bar with Randomize at their head.",
 };
 
 /**
@@ -1091,15 +1073,14 @@ export default function PaintToolbar({
     </div>
   );
 
-  // The brush's own: beside its size, since it is about what the brush lays
-  // next. A small screen has no room for it in the tools' one row: there it
-  // folds out under Piece with the rest.
-  const varyCell = vary && (
+  // What the brush lays next: on a small screen it folds out under Piece with
+  // the rest. A wide one has it under Randomize (`randomize.tsx`), in the menu
+  // of a stroke or a sample and at the head of a sound's chain.
+  const varyCell = compact && vary && (
     <VaryFields
       amounts={vary.amounts}
       onChange={vary.onChange}
       onAgain={vary.onAgain}
-      line={compact ? "left" : "right"}
     />
   );
 
@@ -1293,7 +1274,10 @@ export default function PaintToolbar({
           onChange={onLevelSelected}
           typing={typing}
         />
-        <ChanceField chance={selected.chance} onChange={onChanceSelected} />
+        {/* In the one row how often it sounds is the stroke's menu's and the chain's (`randomize.tsx`): a row of its own keeps it. */}
+        {compact && (
+          <ChanceField chance={selected.chance} onChange={onChanceSelected} />
+        )}
         {/* In the one row the Automate tool is a few cells to the left: only a row of its own repeats it. */}
         {compact && (
           <button
@@ -1353,7 +1337,7 @@ export default function PaintToolbar({
         >
           Reverse
         </button>
-        {vary?.onAgain && (
+        {compact && vary?.onAgain && (
           <AgainCell
             of="selected"
             held={vary.selectedVaries === false ? AGAIN_HELD : undefined}
@@ -1501,7 +1485,6 @@ export default function PaintToolbar({
             <>
               {brushReadout}
               {sizeCells}
-              {varyCell}
             </>
           )}
           {inHand === "stroke" && strokeCells}

@@ -303,8 +303,10 @@ url, a `sound` render job that brings its recipe, a key made from that recipe.
 - **A piece holds a pool, not one for every stroke.** Eight of one sound at
   one setting of Vary and 48 in all; past that a new stroke shares the
   variant fewest strokes play.
-- **Again gives a stroke that is there another one.** The V key, the Again
-  cell beside Vary and on the selected stroke's row, and `vary_strokes`: the
+- **Again gives a stroke that is there another one.** The V key, Again under
+  Randomize (the stroke's right-click menu and the first block of its
+  sound's chain; on a small screen the cell beside Vary and on the selected
+  stroke's row), and `vary_strokes`: the
   selected stroke, or with none selected the strokes the last gesture laid,
   take the next variant of their sound after the one they play
   (`variantAgain`), in one undo step. It looks up to 24 variants on for one

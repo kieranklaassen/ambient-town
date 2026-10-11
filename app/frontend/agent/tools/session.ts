@@ -431,7 +431,7 @@ export function describeState(host: AgentHost) {
       pencil: state.pencil,
       brush: state.brush ? { soundId: state.brush.id, name: state.brush.name } : null,
       brushRows: state.brushRows,
-      // How far a new stroke of a factory sound is from its sound, kind by kind: the Vary fields beside the brush size.
+      // How far a new stroke of a factory sound is from its sound, kind by kind: Vary, under Randomize.
       vary: state.vary,
       selectedStrokeId: state.selectedId,
       // Only where there are several: the strokes selected together (Shift and a click), the one above picked last.

@@ -331,6 +331,8 @@ export function MenuCells({ label, children, testId }: { label?: string; childre
 
 interface MenuCellProps {
   label: string
+  /** What it is called where its label alone does not say (a "+" in each of several rows): read out in place of the label. */
+  name?: string
   /** It is the one that is chosen, or the step that is being set: said for a cell that is a choice, left out for one that does a thing. */
   on?: boolean
   held?: string
@@ -344,13 +346,14 @@ interface MenuCellProps {
 }
 
 /** One cell of a row of cells. */
-export function MenuCell({ label, on, held, shuts = false, info, onPick, width, testId }: MenuCellProps) {
+export function MenuCell({ label, name, on, held, shuts = false, info, onPick, width, testId }: MenuCellProps) {
   const close = useContext(CloseContext)
   return (
     <button
       type="button"
       role={on === undefined ? 'menuitem' : 'menuitemradio'}
       aria-checked={on}
+      aria-label={name}
       disabled={held !== undefined}
       title={held}
       onClick={() => {

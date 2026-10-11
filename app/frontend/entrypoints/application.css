@@ -7257,6 +7257,89 @@ html.al-number-dragging * {
   }
 }
 
+/* ---- Randomize, the first block of a painted sound's chain (randomize-block.tsx) ---- */
+
+/* Measured as the Play block is: what it holds is laid out by the bar's height. */
+.al-randomize-room {
+  container: randomize / size;
+  block-size: 100%;
+}
+
+.al-randomize {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-sizing: border-box;
+  block-size: 100%;
+  padding: 8px 10px;
+  overflow: hidden auto;
+  scrollbar-width: none;
+}
+
+.al-randomize__group {
+  flex: none;
+}
+
+/* Four knobs across the block, their names under them as a device's are. */
+.al-randomize__knobs {
+  display: flex;
+  justify-content: space-between;
+  gap: 2px;
+}
+
+.al-randomize__line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+}
+
+.al-randomize__sounds {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: 6px;
+  min-inline-size: 0;
+}
+
+.al-randomize__sounds > .lm-dropdown {
+  flex: 1 1 0;
+  min-inline-size: 0;
+}
+
+/* Where the bar lies flat the names of the groups go and the groups close up: the controls say what they are. */
+@container randomize (max-height: 170px) {
+  .al-randomize {
+    gap: 4px;
+    padding-block: 4px;
+  }
+
+  .al-randomize .lm-group__name {
+    display: none;
+  }
+}
+
+/* Under a finger a cell of a menu is 32 wide at the least (the context menu's own rule): an amount of Randomize
+   jumps to its ends only, and Sounds has its word on a line of its own, so that no row is wider than the menu. */
+@media (pointer: coarse) {
+  .al-context-menu .al-menu-jump--mid {
+    display: none;
+  }
+
+  .al-context-menu .al-bar > .al-menu-word {
+    flex-basis: 100%;
+    block-size: 24px;
+  }
+}
+
+/* A bar a few cells high: the knobs and the line under them fit it with nothing to spare. */
+@container randomize (max-height: 90px) {
+  .al-randomize {
+    gap: 2px;
+    padding-block: 1px;
+  }
+}
+
 /* Under a finger the keys are a piano of their own width: what does not fit a phone's sheet is past its edge, as it was past the block's. */
 .al-inputs__keys {
   block-size: 96px;

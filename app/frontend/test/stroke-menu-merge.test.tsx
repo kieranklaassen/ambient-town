@@ -15,6 +15,7 @@ import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { shortcutLabel } from '@/pages/live/keymap'
 import { MERGE_NEEDS_TWO } from '@/pages/live/stroke-merge'
 import StrokeMenu from '@/pages/live/stroke-menu'
+import { DEFAULT_VARY } from '@/pages/live/stroke-variants'
 import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 
 import { undescribedControls } from './info-coverage'
@@ -30,6 +31,8 @@ function stroke(overrides: Partial<SampleRegion> = {}): SampleRegion {
 function setup({ several, of = stroke(), merge = true, byTempo = false }: { several?: number; of?: SampleRegion; merge?: boolean; byTempo?: boolean } = {}) {
   const spies = {
     onAgain: vi.fn(),
+    onVary: vi.fn(),
+    onChance: vi.fn(),
     onReverse: vi.fn(),
     onQuantize: vi.fn(),
     onMute: vi.fn(),
@@ -42,7 +45,7 @@ function setup({ several, of = stroke(), merge = true, byTempo = false }: { seve
   const { onMerge, ...rest } = spies
   const view = render(
     <div data-lm-theme="graphite">
-      <StrokeMenu at={{ x: 100, y: 50 }} stroke={of} shift={0} several={several} byTempo={byTempo} {...rest} onMerge={merge ? onMerge : undefined} />
+      <StrokeMenu at={{ x: 100, y: 50 }} stroke={of} shift={0} several={several} byTempo={byTempo} vary={DEFAULT_VARY} {...rest} onMerge={merge ? onMerge : undefined} />
     </div>,
   )
   return { spies, view }
@@ -86,11 +89,13 @@ describe('the menu of a stroke, with several strokes selected', () => {
     expect(info?.text.length).toBeLessThanOrEqual(300)
   })
 
-  it('sits above Delete, the last of the rows that do a thing', () => {
+  it('sits above Delete, the last of the rows before Randomize', () => {
     setup({ several: 2 })
     const rows = [...screen.getByTestId('stroke-menu').querySelectorAll('[role="menuitem"]')].map((row) => row.getAttribute('data-testid'))
     expect(rows.indexOf('stroke-menu-merge')).toBeGreaterThan(rows.indexOf('stroke-menu-mute'))
     expect(rows.indexOf('stroke-menu-merge')).toBe(rows.indexOf('stroke-menu-delete') - 1)
+    // Again is under Randomize, after the rows that are about every selected stroke.
+    expect(rows.indexOf('stroke-menu-again')).toBeGreaterThan(rows.indexOf('stroke-menu-delete'))
   })
 
   it('has no Merge where the page gives it none', () => {

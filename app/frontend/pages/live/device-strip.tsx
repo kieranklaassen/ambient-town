@@ -27,6 +27,8 @@ import { PeakWatch } from './peak-holds'
 import PlayToolsBar, { type PlayTools } from './play-tools-bar'
 import PluginsPanel from './plugins-panel'
 import PushPanel from './push-panel'
+import type { RandomizeTools } from './randomize'
+import RandomizeBlock from './randomize-block'
 import RecordPanel, { type RecordTools } from './record-panel'
 import ReverbControls, { MasterControls, type ReverbSettings } from './reverb-controls'
 import { BarFoldCell } from './shell-cells'
@@ -162,6 +164,11 @@ interface DeviceStripProps {
    */
   onSoundNeeded?: (sound: ActiveSound) => void
   /**
+   * What is left to chance about a stroke: the first block of a painted sound's chain, left of its
+   * effects. Left out, the chain starts at its effects.
+   */
+  randomize?: RandomizeTools
+  /**
    * The channel whose devices show, when the page keeps it (the browser's
    * chains load onto it); left out, the strip keeps its own.
    */
@@ -267,6 +274,7 @@ function SoundChain({
   live,
   sound,
   onSoundNeeded,
+  randomize,
   channelLabel,
   preview,
   out,
@@ -274,6 +282,8 @@ function SoundChain({
   live: LiveEngine
   sound: ActiveSound
   onSoundNeeded?: (sound: ActiveSound) => void
+  /** What is left to chance about the sound's strokes: the block the chain starts with. */
+  randomize?: RandomizeTools
   /** The channel as the person knows it. */
   channelLabel: string
   /** Hearing an effect on one of its presets before it is loaded. */
@@ -296,6 +306,12 @@ function SoundChain({
   }, [track, sound.sampleId])
   return (
     <>
+      {randomize && (
+        <>
+          <RandomizeBlock {...randomize} />
+          <Flow kind="audio" />
+        </>
+      )}
       {track && (
         <>
           <EffectChain
@@ -366,6 +382,7 @@ export default function DeviceStrip({
   effectPreview = null,
   sound,
   onSoundNeeded,
+  randomize,
   channel: shownChannel,
   onChannelChange,
   chainAsked = 0,
@@ -793,12 +810,15 @@ export default function DeviceStrip({
               {out('instrument')}
             </>
           )}
+          {/* Where no engine runs, as on a remote, a sound has no chain to show: what is left to chance about its strokes still stands here. */}
+          {open === 'sound' && !live && sound && randomize && <RandomizeBlock {...randomize} />}
           {open === 'sound' &&
             (live && sound ? (
               <SoundChain
                 live={live}
                 sound={sound}
                 onSoundNeeded={onSoundNeeded}
+                randomize={randomize}
                 channelLabel={CHANNEL_LABELS.sound}
                 preview={effectPreview}
                 out={out('sound')}
