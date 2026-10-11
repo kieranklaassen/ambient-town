@@ -37,6 +37,7 @@ import {
   MAX_BPM,
   MIN_BARS,
   MIN_BPM,
+  TEMPO_TURN_MS,
   barsLabel,
   bpmLabel,
 } from '@/audio/tempo'
@@ -989,7 +990,7 @@ export class PushPages {
         { min: MIN_BPM, max: MAX_BPM },
         () => arrangement.bpm,
         (bpm) => tempoText(bpm),
-        (bpm) => void page.setTempo(bpm),
+        (bpm) => void page.setTempo(bpm, TEMPO_TURN_MS),
       ),
       countParam(
         'piece:bars',

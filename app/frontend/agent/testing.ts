@@ -815,11 +815,39 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     // No station, as in the static build.
     station: null,
   }
+  // As on the page: a change of tempo is carried through what the page holds in seconds, one that is
+  // set and one that an undo or a redo brings back alike.
+  let retiming = false
   // As on the page: in a piece cut shorter than where the playhead stands, the
   // playhead is folded into what is left and the start marker goes to the start.
-  arrangement.onChange(() => {
+  const fold = () => {
     if (page.playheadSec >= LOOP_LENGTH_SEC) page.playheadSec %= LOOP_LENGTH_SEC
     if (page.startSec >= LOOP_LENGTH_SEC) page.startSec = 0
+  }
+  const carryTempo = (change: () => void) => {
+    const before = arrangement.bpm
+    // The loop is another length in seconds once the tempo has moved, and the playhead is still in the
+    // seconds of the tempo before: it is put on its beat first, and folded after.
+    retiming = true
+    try {
+      change()
+    } finally {
+      retiming = false
+    }
+    const after = arrangement.bpm
+    if (after !== before) {
+      // The playhead and where it was put stay on their beats.
+      page.playheadSec = (page.playheadSec * before) / after
+      page.startSec = (page.startSec * before) / after
+      // The ghosts and the sketches stay on theirs too.
+      proposals.tempoChanged(before, after)
+      sketches.tempoChanged(before, after)
+    }
+    fold()
+  }
+  arrangement.onTempoReplayed((_before, _after, change) => carryTempo(change))
+  arrangement.onChange(() => {
+    if (!retiming) fold()
   })
 
   // As on the page: what was proposed for a session goes when the session does.
@@ -1803,16 +1831,9 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       page.follow = follow ? 'on' : 'off'
     },
     tempoFollowed: async () => {},
-    setTempo: (bpm) => {
-      const before = arrangement.bpm
-      const next = arrangement.setTempo(bpm)
-      // The playhead and where it was put stay on their beats.
-      page.playheadSec = (page.playheadSec * before) / next
-      page.startSec = (page.startSec * before) / next
-      // As on the page: the ghosts and the sketches stay on theirs too.
-      proposals.tempoChanged(before, next)
-      sketches.tempoChanged(before, next)
-      return next
+    setTempo: (bpm, runMs) => {
+      carryTempo(() => void arrangement.setTempo(bpm, 'here', runMs))
+      return arrangement.bpm
     },
     // A session of one, as the desktop app's host gives it: the switches take, and nobody else is there.
     setLink: async (change) => {

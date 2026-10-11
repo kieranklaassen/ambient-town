@@ -598,8 +598,86 @@ describe('set_tempo', () => {
     })
     expect(host.arrangement.strokes[0].startSec).toBe(8)
     expect((await call(host, 'get_state')).transport).toMatchObject({ bpm: 60, loopLengthSec: 64, snapSec: 1 })
-    // Not an undo step.
-    expect(host.arrangement.undoSteps).toHaveLength(1)
+    // An undo step of its own, after the stroke's.
+    expect(host.arrangement.undoSteps).toHaveLength(2)
+    expect(host.arrangement.undoLabel).toBe('Change tempo')
+  })
+
+  it('is taken back by undo and brought back by redo: the tempo, the strokes, the playhead and where it was put', async () => {
+    const host = createTestHost()
+    await paint(host, 4)
+    host.page.playheadSec = 8
+    host.page.startSec = 2
+    await call(host, 'set_tempo', { bpm: 60 })
+    expect(host.page.startSec).toBe(4)
+
+    // The step says the tempo it left the piece at, with the loop and the beat there.
+    expect(await call(host, 'undo')).toEqual({
+      undone: 1,
+      strokes: 1,
+      canUndo: true,
+      canRedo: true,
+      bpm: 120,
+      loopLengthSec: 32,
+      beatSec: 0.5,
+    })
+    expect(host.arrangement.strokes[0].startSec).toBe(4)
+    // What the page holds in seconds went with the beats, as when the tempo was set.
+    expect(host.page.playheadSec).toBe(8)
+    expect(host.page.startSec).toBe(2)
+    expect((await call(host, 'get_state')).transport).toMatchObject({ bpm: 120, loopLengthSec: 32, snapSec: 0.5 })
+
+    expect(await call(host, 'redo')).toMatchObject({ redone: 1, bpm: 60, loopLengthSec: 64, beatSec: 1 })
+    expect(host.arrangement.strokes[0].startSec).toBe(8)
+    expect(host.page.playheadSec).toBe(16)
+    // A step with no tempo in it says nothing of one.
+    await call(host, 'undo')
+    expect(await call(host, 'undo')).toEqual({ undone: 1, strokes: 0, canUndo: false, canRedo: true })
+  })
+
+  it('is a step of its own each time: two tempos set one after the other are taken back one at a time', async () => {
+    const host = createTestHost()
+    await paint(host, 4)
+    const steps = host.arrangement.undoSteps.length
+    await call(host, 'set_tempo', { bpm: 100 })
+    await call(host, 'set_tempo', { bpm: 90 })
+    expect(host.arrangement.undoSteps).toHaveLength(steps + 2)
+    expect(await call(host, 'undo')).toMatchObject({ undone: 1, bpm: 100 })
+    expect(await call(host, 'undo')).toMatchObject({ undone: 1, bpm: 120 })
+  })
+
+  it('keeps the playhead on its beat where the loop gets shorter under it: carried first, folded after', async () => {
+    const host = createTestHost()
+    await paint(host, 4)
+    await call(host, 'set_tempo', { bpm: 60 })
+    // Beat 40 and beat 36 of 64, at a second a beat.
+    host.page.playheadSec = 40
+    host.page.startSec = 36
+    await call(host, 'undo')
+    // At 120 those are 20 s and 18 s into a loop of 32.
+    expect(host.page.playheadSec).toBe(20)
+    expect(host.page.startSec).toBe(18)
+    host.page.playheadSec = 30
+    await call(host, 'set_tempo', { bpm: 240 })
+    expect(host.page.playheadSec).toBe(15)
+    // Past the end of the loop as it now is, it is folded into it, as the page folds it.
+    await call(host, 'set_tempo', { bpm: 120 })
+    await call(host, 'set_length', { bars: 8 })
+    expect(host.page.playheadSec).toBe(14)
+  })
+
+  it('keeps a ghost and a sketch on their beats through an undo of the tempo', async () => {
+    const host = createTestHost()
+    await paint(host, 4)
+    await call(host, 'set_tempo', { bpm: 60 })
+    const moved: number[][] = []
+    const proposals = host.proposals.tempoChanged.bind(host.proposals)
+    host.proposals.tempoChanged = (before, after) => {
+      moved.push([before, after])
+      proposals(before, after)
+    }
+    await call(host, 'undo')
+    expect(moved).toEqual([[60, 120]])
   })
 
   it('lets seek reach the end of the loop as long as it now is, and no further', async () => {

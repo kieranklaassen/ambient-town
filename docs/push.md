@@ -178,7 +178,7 @@ seconds does it.
 | **Play** | Play and stop; with Shift, pause and continue |
 | **Record** | Records the live input onto the field from the playhead, and ends the take; with Shift, Keep |
 | **Capture** (Push 3) | Keep: what was just played becomes strokes on the field. Lit while there is something to keep. With Perform on the pads, keeps what sounds now as a scene |
-| **Tap Tempo** | Tapped in time, sets the tempo. Blinks on the beat while the beat light is on |
+| **Tap Tempo** | Tapped in time, sets the tempo: the taps of one tempo are one undo step. Blinks on the beat while the beat light is on |
 | **Metronome** | The beat light, on and off: nothing is heard. With Shift, joins and leaves Link |
 | **Fixed Length** | Tapped, the loop on and off. Held, the upper buttons set the piece to 1, 2, 4 ... 128 bars. A shorter piece says how many strokes past its end went; Undo brings them back |
 | **Double Loop** | Doubles the piece, with everything painted again in the second half |
@@ -201,7 +201,7 @@ seconds does it.
 | Arrows up and down | The stroke before and after on the field, said by name. On a list, eight rows. With Perform on the pads, the scenes before and after |
 | D-pad centre (Push 3) | Sends the playhead to the selected stroke; with none, selects the one under the playhead. On a list, Return |
 | Scene buttons | Markers 1 to 8: a lit one sends the playhead there, the dim one after them sets the next where the playhead is, and Delete held removes one. Beside the chord grid: the four places, then Play, Hold, Drift, New. With Perform on the pads: the scenes, and Reset |
-| Tempo encoder | The tempo, a beat a minute a click |
+| Tempo encoder | The tempo, a beat a minute a click. A turn is one undo step |
 | Swing encoder (Push 2) | The tape: pushed or pulled while it is held, back at its own speed when let go |
 | Tempo encoder press (Push 3) | Switches that encoder between the tempo and the tape |
 | Jog wheel (Push 3) | Moves the playhead a beat a click; on a list, walks it. Its press sets or removes a marker (on a list, Return); its sides go to the marker before and after (on a list, the tab before and after). With Perform on the pads it walks the scenes, its press goes to the one shown, and its sides go to the scene before and after the one in play |

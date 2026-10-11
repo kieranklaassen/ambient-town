@@ -24,6 +24,8 @@ export const DEFAULT_BPM = 120
 /** How slow and how fast the field goes: 96 seconds to 16 seconds of loop. */
 export const MIN_BPM = 40
 export const MAX_BPM = 240
+/** How far apart two clicks of an encoder on the tempo may be and still be the one turn: an undo step for the whole of it. */
+export const TEMPO_TURN_MS = 500
 export const BEATS_PER_BAR = 4
 /** How many bars a new piece is, and every piece saved before it could be made longer. */
 export const DEFAULT_BARS = 16

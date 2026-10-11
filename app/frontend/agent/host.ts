@@ -918,8 +918,13 @@ export interface AgentHost {
   holdTape(speed: number): boolean
   setZoom(zoom: number): void
   setFollow(follow: boolean): void
-  /** The field's tempo: strokes keep their beats. Returns the tempo it now has. */
-  setTempo(bpm: number): number
+  /**
+   * The field's tempo: strokes keep their beats. An undo step of its own. A
+   * control under a hand gives `runMs`, how far apart two tempos of its one
+   * run may be (an encoder's clicks, a tempo's taps): the run is one step.
+   * Returns the tempo it now has.
+   */
+  setTempo(bpm: number, runMs?: number): number
   /**
    * Resolves once the tempo the piece has now has been followed by the sounds
    * that keep time (drum loops, pulses, bass lines): each one in use has been rendered at

@@ -87,7 +87,9 @@ Measured in tests: the same strokes on the same beats from 60 to 200; each
 loop rendered at 96 is its length to the frame, at the bank's level, and
 meets itself at the seam; two loops laid side by side land together (the
 latency of a tape or a look-ahead device is taken out of the start); the
-strokes of a piece keep their beats across a tempo change and an undo.
+strokes of a piece keep their beats across a tempo change and an undo, and
+a tempo that is taken back leaves a stroke and its sound as long as they
+were before it was set.
 
 Not measured: how any of it sounds. No session has heard a drum.
 

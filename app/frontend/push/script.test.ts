@@ -170,13 +170,17 @@ describe('the transport and the field', () => {
 
   it('sets the tempo with the tempo encoder, a beat a minute a click, and leaves the playhead alone', async () => {
     const { push, host, script } = await rig({ model: 2 })
+    const steps = host.arrangement.undoSteps.length
     push.turn('tempo', 4)
     expect(host.arrangement.bpm).toBe(124)
     expect(host.page.playheadSec).toBe(0)
     expect(script.render()?.message).toBe('Tempo 124 bpm')
     push.turn('tempo', -500)
     expect(host.arrangement.bpm).toBe(40)
+    // The whole turn is one undo step, as a knob's is.
+    expect(host.arrangement.undoSteps).toHaveLength(steps + 1)
     host.arrangement.undo()
+    expect(host.arrangement.bpm).toBe(120)
     host.arrangement.undo()
   })
 
