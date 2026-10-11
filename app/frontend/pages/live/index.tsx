@@ -366,6 +366,7 @@ import {
   type StrokeChords,
 } from './stroke-chords'
 import StrokeMenu from './stroke-menu'
+import { SampleMenu, type RandomizeTools } from './randomize'
 import type { MenuAt } from './context-menu'
 import { useStrokeAge } from './use-stroke-age'
 import { takesNamed, useTakes } from './use-takes'
@@ -3269,6 +3270,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const takeBackStrokeMenu = useCallback((id: string) => {
     setStrokeMenu((menu) => (menu?.id === id ? null : menu))
   }, [])
+  // The menu of a sample in the list: a right-click on its row (`SampleMenu` in randomize.tsx).
+  const [sampleMenu, setSampleMenu] = useState<{ sample: SampleItem; at: MenuAt } | null>(null)
+  const openSampleMenu = useCallback((sample: SampleItem, at: MenuAt) => setSampleMenu({ sample, at }), [])
   /** The menu of the selected stroke, opened without a pointer: under the stroke's top left corner, where it is on screen. */
   function openSelectedStrokeMenu(under?: Element | null) {
     if (!selected) {
@@ -5873,6 +5877,18 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           pencil: pencil && penSeen,
         }))
 
+  // What is left to chance about a stroke, for the block at the head of a sound's chain
+  // (randomize.tsx): Vary, Again, and how often the selected stroke sounds.
+  const inHandSample = selected ? { id: selected.sampleId, name: selected.name } : brushSample
+  const randomize: RandomizeTools = {
+    amounts: vary,
+    onChange: changeVary,
+    onAgain: () => void varyAgain(),
+    sound: inHandSample ? { name: inHandSample.name, varies: factorySample(inHandSample.id) !== undefined } : null,
+    stroke: selected ? { name: selected.name, varies: factorySample(selected.sampleId) !== undefined, chance: selected.chance } : null,
+    onChance: (chance) => selected && changeClip({ ...selected, chance: clampChance(chance) }),
+  }
+
   // A cell with two places: with the piece's seed in the row over the field and,
   // on a small screen, in the top bar's menu.
   const seedCell = (
@@ -6590,6 +6606,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             if (brushSample?.id !== sample.id) pickBrush(sample)
             showChain('sound')
           }}
+          onRowMenu={openSampleMenu}
           onLayAcross={layAcross}
           layNote={layNote}
           onGrab={grabSample}
@@ -6996,6 +7013,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           playable={started || remotePresses.remote !== null}
           live={live}
           onSoundNeeded={needSound}
+          randomize={randomize}
           instrumentId={instrumentId}
           instrumentLoadingId={instrumentLoadingId}
           instrumentError={instrumentError}
@@ -7307,12 +7325,30 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             asksEnded={chordAsksEnded.get(menuStroke.id) ?? 0}
             againHeld={factorySample(menuStroke.sampleId) === undefined ? 'This stroke plays as it is: only factory sounds vary.' : undefined}
             onAgain={() => void varyAgain()}
+            vary={vary}
+            onVary={changeVary}
+            onChance={(chance) => changeClip({ ...menuStroke, chance: clampChance(chance) })}
             onReverse={() => changeClip(reverseClip(menuStroke))}
             onMute={() => changeClip({ ...menuStroke, muted: !menuStroke.muted })}
             onDelete={() => removeClip(menuStroke.id)}
             onChords={(chords) => void giveChords([{ id: menuStroke.id, chords }])}
             onRandom={() => giveRandomChords(menuStroke)}
             onClose={() => setStrokeMenu(null)}
+          />
+        )}
+        {sampleMenu && (
+          <SampleMenu
+            key={`${sampleMenu.sample.id} ${sampleMenu.at.x} ${sampleMenu.at.y}`}
+            at={sampleMenu.at}
+            sample={{ name: sampleMenu.sample.name, varies: factorySample(sampleMenu.sample.id) !== undefined }}
+            amounts={vary}
+            onChange={changeVary}
+            onPaint={() => pickBrush(sampleMenu.sample)}
+            onOpenChain={() => {
+              if (brushSample?.id !== sampleMenu.sample.id) pickBrush(sampleMenu.sample)
+              showChain('sound')
+            }}
+            onClose={() => setSampleMenu(null)}
           />
         )}
         <Grit scheme={scheme} />

@@ -125,10 +125,13 @@ function stroke(overrides: Partial<SampleRegion> = {}): SampleRegion {
   }
 }
 
+// On a small screen, where the selected stroke has a row of its own. A wide one has it under Randomize, in the
+// stroke's menu and at the head of its sound's chain (randomize.test.tsx, stroke-menu.test.tsx).
 describe('Sounds in the paint toolbar', () => {
-  function toolbar(selected: SampleRegion | null) {
+  function toolbar(selected: SampleRegion | null, compact = true) {
     const onChanceSelected = vi.fn()
     const props: ComponentProps<typeof PaintToolbar> = {
+      compact,
       tool: 'select',
       onToolChange: vi.fn(),
       brushName: 'pad',
@@ -185,6 +188,11 @@ describe('Sounds in the paint toolbar', () => {
 
   it('is not there without a selected stroke', () => {
     toolbar(null)
+    expect(screen.queryByTestId('stroke-chance')).toBeNull()
+  })
+
+  it('is not in the one row of a wide screen: the stroke\'s menu and its sound\'s chain have it', () => {
+    toolbar(stroke({ chance: 1 / 3 }), false)
     expect(screen.queryByTestId('stroke-chance')).toBeNull()
   })
 })

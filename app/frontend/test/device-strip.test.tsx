@@ -60,6 +60,7 @@ import {
   type MixMerging,
   type MixProps,
 } from '@/pages/live/mixer'
+import type { RandomizeTools } from '@/pages/live/randomize'
 import { DEFAULT_REVERB_SETTINGS } from '@/pages/live/reverb-controls'
 import { TOOL_BAR_DB } from '@/pages/live/strip-tool-cells'
 import { useChords } from '@/pages/live/use-chords'
@@ -232,7 +233,10 @@ function Strip({
   open,
   onOpenChange,
   narrow,
+  randomize,
 }: {
+  /** What is left to chance about a stroke, as the page hands it over; left out, a painted sound's chain starts at its effects. */
+  randomize?: RandomizeTools
   /** Whether the bar is open and what its fold cell calls, as the page hands them over; left out, a bar with no fold. */
   open?: boolean
   onOpenChange?: (open: boolean) => void
@@ -356,6 +360,7 @@ function Strip({
           })
           if (ops.length > 0) live.document.apply({ type: 'batch', ops }, { history: false })
         }}
+        randomize={randomize}
         rows={rows}
         open={open}
         onOpenChange={onOpenChange}
@@ -1580,6 +1585,39 @@ describe('DeviceStrip with audio', () => {
       await live.whenRendered()
     })
     expect(live.synth.strip.inserts.map((d) => d.id)).toEqual(['repeat'])
+  })
+
+  it('starts a painted sound\'s chain with Randomize where the page hands it over, and no other chain', async () => {
+    const { live } = await buildEngine()
+    const randomize: RandomizeTools = {
+      amounts: { chords: 40, speed: 25, pattern: 50, touch: 50 },
+      onChange: vi.fn(),
+      onAgain: vi.fn(),
+      sound: { name: 'Rain on tin', varies: false },
+      stroke: null,
+      onChance: vi.fn(),
+    }
+    render(<Strip live={live} sound={{ sampleId: 7, name: 'Rain on tin', colour: 2 }} rows={12} randomize={randomize} />)
+    openChain('sound')
+    await waitFor(() => expect(screen.getByTestId('sound-chain')).toBeTruthy())
+    // Left of the effects, with the audio going on from it into them.
+    expect(chainOrder()).toEqual([
+      'device-randomize',
+      'flow-audio',
+      'sound-chain',
+      'sound-chain-add-block',
+      'flow-audio',
+      'device-out',
+    ])
+    expect(within(screen.getByTestId('device-randomize')).getByRole('heading').textContent).toBe('Randomize')
+    fireEvent.click(screen.getByTestId('randomize-again'))
+    expect(randomize.onAgain).toHaveBeenCalledTimes(1)
+    expect(undescribedControls(screen.getByTestId('device-randomize'))).toEqual([])
+    // It is about strokes: the chains of the Keys, the live input and the master have none.
+    for (const id of ['instrument', 'input', 'master']) {
+      openChain(id)
+      expect(screen.queryByTestId('device-randomize'), id).toBeNull()
+    }
   })
 
   it('names the effects added lately at the end of a chain, a press each', async () => {

@@ -72,8 +72,9 @@ playing and its turn ("F 2/4").
 
 ## Setting them
 
-- **A right-click on a stroke** opens its menu (`stroke-menu.tsx`): Again,
-  Reverse, Mute, Delete, and Chords. On a touch screen a finger that rests
+- **A right-click on a stroke** opens its menu (`stroke-menu.tsx`):
+  Reverse, Mute, Delete, Randomize (Again, Vary and how often the stroke
+  sounds; `randomize.tsx`), and Chords. On a touch screen a finger that rests
   on the stroke for half a second opens it too, wherever a finger takes hold
   of strokes: with the Select tool, or with any tool once a pen has been seen
   and Pencil is lit (`docs/pencil.md`). The row of turns says the chords in

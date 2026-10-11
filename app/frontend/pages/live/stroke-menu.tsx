@@ -1,7 +1,9 @@
 // The menu of a stroke: a right-click on one, a finger that rests on one
-// (`STROKE_HOLD_MS` in `timeline.tsx`), or Chords on the selected stroke's row. What a stroke can be told in one press (again, backwards,
-// muted, gone), and the chords it takes in turn (`stroke-chords.ts`): which
-// chords, in what order, and how many passes each lasts.
+// (`STROKE_HOLD_MS` in `timeline.tsx`), or Chords on the selected stroke's row. What a stroke can be told in one press (backwards,
+// muted, gone), what is left to chance about it (`randomize.tsx`: again, how far a
+// stroke varies from its sound, how often this one sounds), and the chords it
+// takes in turn (`stroke-chords.ts`): which chords, in what order, and how
+// many passes each lasts.
 //
 // The chords are set a turn at a time: the row of turns says the chords in
 // order, a press on one picks it, and a press on a chord of the key puts that
@@ -16,8 +18,11 @@
 
 import { useState } from 'react'
 
+import type { VaryAmounts } from '@/audio/factory-sounds'
+
 import ContextMenu, { MenuCell, MenuCells, MenuItem, MenuNote, MenuSection, type MenuAt } from './context-menu'
 import { shortcutLabel } from './keymap'
+import { RandomizeSection } from './randomize'
 import {
   CHORD_PASS_CHOICES,
   DEFAULT_CHORD_PASSES,
@@ -43,6 +48,11 @@ interface StrokeMenuProps {
   /** Why Again is held, where it is: the stroke's sound is one that does not vary. */
   againHeld?: string
   onAgain: () => void
+  /** Vary: how far each new stroke is from its sound, kind by kind, which Again gives this stroke another variant at. */
+  vary: VaryAmounts
+  onVary: (amounts: Partial<VaryAmounts>) => void
+  /** How often this stroke sounds, as it is now to be: its chance per pass, 0 to 1. */
+  onChance: (chance: number) => void
   onReverse: () => void
   onMute: () => void
   onDelete: () => void
@@ -67,7 +77,7 @@ export function chordToAdd(steps: readonly number[], choices: readonly number[])
 
 const PASS_NOTE = 'A pass is one time round the loop, or round the sound\'s own lane where Realign gave it one. Passes are counted from Stop.'
 
-export default function StrokeMenu({ at, stroke, shift, asksEnded = 0, againHeld, onAgain, onReverse, onMute, onDelete, onChords, onRandom, onClose }: StrokeMenuProps) {
+export default function StrokeMenu({ at, stroke, shift, asksEnded = 0, againHeld, onAgain, vary, onVary, onChance, onReverse, onMute, onDelete, onChords, onRandom, onClose }: StrokeMenuProps) {
   // What the menu shows is what was last asked for here: the stroke takes it a moment later, once its audio is made.
   const has = chordsShown(stroke)
   const [draft, setDraft] = useState<StrokeChords>(has)
@@ -94,14 +104,6 @@ export default function StrokeMenu({ at, stroke, shift, asksEnded = 0, againHeld
   return (
     <ContextMenu at={at} label={`Stroke ${stroke.name}`} onClose={onClose} testId="stroke-menu">
       <MenuItem
-        label="Again"
-        keys={shortcutLabel('stroke.vary')}
-        held={againHeld}
-        info={{ title: 'Again', text: 'Gives this stroke another variant of its sound: the sound played once more at the amounts Vary is at, with other notes where it has them. Its chords stay as they are set here.' }}
-        onPick={onAgain}
-        testId="stroke-menu-again"
-      />
-      <MenuItem
         label={stroke.reversed ? 'Play forwards' : 'Reverse'}
         keys={shortcutLabel('stroke.reverse')}
         info={{ title: 'Reverse', text: stroke.reversed ? 'Plays this stroke forwards again.' : 'Plays this stroke backwards.' }}
@@ -121,6 +123,14 @@ export default function StrokeMenu({ at, stroke, shift, asksEnded = 0, againHeld
         info={{ title: 'Delete', text: 'Takes this stroke off the field. Undo brings it back.' }}
         onPick={onDelete}
         testId="stroke-menu-delete"
+      />
+      <RandomizeSection
+        amounts={vary}
+        onChange={onVary}
+        held={againHeld}
+        again={{ onPick: onAgain, testId: 'stroke-menu-again' }}
+        chance={{ value: stroke.chance, onChange: onChance }}
+        testId="stroke-menu-randomize"
       />
       <MenuSection title="Chords" aside={refusal ? undefined : aside} testId="stroke-menu-chords">
         {refusal ? (
