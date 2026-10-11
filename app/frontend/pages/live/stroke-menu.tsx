@@ -6,8 +6,8 @@
 // many passes each lasts.
 //
 // A stroke that is one of several selected (Shift and a click, `stroke-selection.ts`)
-// has the menu of them all where a row can be: Reverse, Mute and Delete are
-// about every selected stroke, and Merge makes one stroke of them
+// has the menu of them all where a row can be: Reverse, Quantize, Mute and
+// Delete are about every selected stroke, and Merge makes one stroke of them
 // (`stroke-merge.ts`). Again, how often it sounds and the chords stay the
 // pressed stroke's own.
 //
@@ -54,7 +54,7 @@ interface StrokeMenuProps {
   asksEnded?: number
   /** Why Again is held, where it is: the stroke's sound is one that does not vary. */
   againHeld?: string
-  /** How many strokes are selected with this one, itself among them: with two or more, Reverse, Mute, Delete and Merge are about them all. */
+  /** How many strokes are selected with this one, itself among them: with two or more, Reverse, Quantize, Mute, Delete and Merge are about them all. */
   several?: number
   onAgain: () => void
   /** Vary: how far each new stroke is from its sound, kind by kind, which Again gives this stroke another variant at. */
@@ -65,6 +65,12 @@ interface StrokeMenuProps {
   /** A small screen: Vary and how often the stroke sounds are in its bar, and Randomize here is Again alone. */
   brief?: boolean
   onReverse: () => void
+  /** Puts the stroke on the grid, its start and its end: with several selected, each of them. */
+  onQuantize: () => void
+  /** Why Quantize is held, where it is: the stroke stands on the grid already, or all of the selected ones do. */
+  quantizeHeld?: string
+  /** The piece is read by tempo and has a grid: only then is there a Quantize row. */
+  byTempo?: boolean
   onMute: () => void
   onDelete: () => void
   /** Merge the selected strokes into one. Left out, the menu has no Merge. */
@@ -90,7 +96,7 @@ export function chordToAdd(steps: readonly number[], choices: readonly number[])
 
 const PASS_NOTE = 'A pass is one time round the loop, or round the sound\'s own lane where Repeats gave it one. Passes are counted from Stop.'
 
-export default function StrokeMenu({ at, stroke, shift, asksEnded = 0, againHeld, several = 1, onAgain, vary, onVary, onChance, brief, onReverse, onMute, onDelete, onMerge, onChords, onRandom, onClose }: StrokeMenuProps) {
+export default function StrokeMenu({ at, stroke, shift, asksEnded = 0, againHeld, several = 1, onAgain, vary, onVary, onChance, brief, onReverse, onQuantize, quantizeHeld, byTempo = false, onMute, onDelete, onMerge, onChords, onRandom, onClose }: StrokeMenuProps) {
   // The rows that are about every selected stroke say how many that is.
   const all = several > 1
   const these = all ? `${several} strokes` : ''
@@ -133,6 +139,21 @@ export default function StrokeMenu({ at, stroke, shift, asksEnded = 0, againHeld
         onPick={onReverse}
         testId="stroke-menu-reverse"
       />
+      {byTempo && (
+        <MenuItem
+          label={all ? `Quantize ${these}` : 'Quantize'}
+          keys={shortcutLabel('stroke.quantize')}
+          held={quantizeHeld}
+          info={{
+            title: 'Quantize',
+            text: all
+              ? `Puts each of the ${these} selected on the grid as it now stands: its start on the nearest line, and its end on the nearest after that. A sound that plays once keeps its length, and only its start moves. One undo step.`
+              : 'Puts this stroke on the grid as it now stands: its start on the nearest line, and its end on the nearest after that. A sound that plays once keeps its length, and only its start moves. One undo step.',
+          }}
+          onPick={onQuantize}
+          testId="stroke-menu-quantize"
+        />
+      )}
       <MenuItem
         label={`${stroke.muted ? 'Unmute' : 'Mute'}${all ? ` ${these}` : ''}`}
         keys={shortcutLabel('stroke.mute')}

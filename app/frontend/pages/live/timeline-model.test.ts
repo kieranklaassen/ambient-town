@@ -1,4 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
+
+import * as tempo from '@/audio/tempo'
+import { DEFAULT_BARS, DEFAULT_BPM, DEFAULT_SIGNATURE, defaultGrid, setFieldBars, setFieldGrid, setFieldTempo, setFieldTime } from '@/audio/tempo'
 
 import {
   DEFAULT_STROKE_ROWS,
@@ -16,6 +19,8 @@ import {
   clampRows,
   clampStrokeGainDb,
   createSampleRegion,
+  dragSnapSec,
+  gridSec,
   rowPxFor,
   snapSec,
   timeToX,
@@ -171,6 +176,76 @@ describe('snapSec', () => {
   it('leaves the time free with a step of 0', () => {
     expect(snapSec(1.2345, 0)).toBe(1.2345)
     expect(snapSec(1.2345, -1)).toBe(1.2345)
+  })
+})
+
+describe('the step what is placed lands on', () => {
+  afterEach(() => {
+    // The signature first: the bars are counted in bars of it.
+    setFieldTime('time', DEFAULT_SIGNATURE)
+    setFieldGrid(defaultGrid())
+    setFieldTempo(DEFAULT_BPM)
+    setFieldBars(DEFAULT_BARS)
+  })
+
+  it('is a beat while the piece is read by time, whatever its grid says', () => {
+    expect(gridSec()).toBe(0.5)
+    expect(snapSec(1.3)).toBe(1.5)
+    setFieldGrid({ step: '1/16', triplet: false, snap: false })
+    expect(gridSec()).toBe(0.5)
+    expect(snapSec(1.3)).toBe(1.5)
+    setFieldTempo(60)
+    expect(gridSec()).toBe(1)
+    expect(snapSec(1.3)).toBe(1)
+  })
+
+  it('is the grid’s step while a piece read by tempo has its snap on', () => {
+    setFieldTime('bpm', DEFAULT_SIGNATURE)
+    setFieldGrid({ step: '1/16', triplet: false, snap: true })
+    expect(gridSec()).toBe(0.125)
+    expect(gridSec()).toBe(tempo.SNAP_SEC)
+    expect(snapSec(1.3)).toBe(1.25)
+    expect(snapSec(1.32)).toBe(1.375)
+    // Quarter note triplets: three to the second at 120.
+    setFieldGrid({ step: '1/4', triplet: true, snap: true })
+    expect(snapSec(1.3)).toBeCloseTo(4 / 3, 9)
+    // A bar of three four is 1.5 s.
+    setFieldTime('bpm', { beats: 3, unit: 4 })
+    setFieldGrid({ step: '1 bar', triplet: false, snap: true })
+    expect(gridSec()).toBe(1.5)
+    expect(snapSec(2.2)).toBe(1.5)
+    expect(snapSec(2.3)).toBe(3)
+  })
+
+  it('is none while a piece read by tempo has its snap off: a time is left where it is', () => {
+    setFieldTime('bpm', DEFAULT_SIGNATURE)
+    setFieldGrid({ step: '1/16', triplet: false, snap: false })
+    expect(gridSec()).toBe(0)
+    expect(snapSec(1.3)).toBe(1.3)
+    // The step is still there for whoever moves by one, or names it.
+    expect(tempo.SNAP_SEC).toBe(0.125)
+    expect(SNAP_SEC).toBe(0.125)
+    expect(snapSec(1.3, tempo.SNAP_SEC)).toBe(1.25)
+    // Switched back on, times land again.
+    setFieldGrid({ step: '1/16', triplet: false, snap: true })
+    expect(snapSec(1.3)).toBe(1.25)
+  })
+
+  it('is let go of for a drag with Alt or Cmd held', () => {
+    expect(dragSnapSec({ altKey: true })).toBe(0)
+    expect(dragSnapSec({ altKey: false, metaKey: true })).toBe(0)
+    expect(dragSnapSec({ altKey: false })).toBe(0.5)
+    expect(dragSnapSec({ altKey: false, metaKey: false })).toBe(0.5)
+  })
+
+  it('is the grid’s for a drag of a piece read by tempo, and none with its snap off', () => {
+    setFieldTime('bpm', DEFAULT_SIGNATURE)
+    setFieldGrid({ step: '1/8', triplet: false, snap: true })
+    expect(dragSnapSec({ altKey: false })).toBe(0.25)
+    expect(dragSnapSec({ altKey: true })).toBe(0)
+    setFieldGrid({ step: '1/8', triplet: false, snap: false })
+    expect(dragSnapSec({ altKey: false })).toBe(0)
+    expect(dragSnapSec({ altKey: true })).toBe(0)
   })
 })
 

@@ -28,12 +28,13 @@ function stroke(overrides: Partial<SampleRegion> = {}): SampleRegion {
   return { ...createSampleRegion({ sampleId: pad.id, name: pad.name, url: pad.url, startSec: 0 }), id: 's1', ...overrides }
 }
 
-function setup({ several, of = stroke(), merge = true }: { several?: number; of?: SampleRegion; merge?: boolean } = {}) {
+function setup({ several, of = stroke(), merge = true, byTempo = false }: { several?: number; of?: SampleRegion; merge?: boolean; byTempo?: boolean } = {}) {
   const spies = {
     onAgain: vi.fn(),
     onVary: vi.fn(),
     onChance: vi.fn(),
     onReverse: vi.fn(),
+    onQuantize: vi.fn(),
     onMute: vi.fn(),
     onDelete: vi.fn(),
     onMerge: vi.fn(),
@@ -44,7 +45,7 @@ function setup({ several, of = stroke(), merge = true }: { several?: number; of?
   const { onMerge, ...rest } = spies
   const view = render(
     <div data-lm-theme="graphite">
-      <StrokeMenu at={{ x: 100, y: 50 }} stroke={of} shift={0} several={several} vary={DEFAULT_VARY} {...rest} onMerge={merge ? onMerge : undefined} />
+      <StrokeMenu at={{ x: 100, y: 50 }} stroke={of} shift={0} several={several} byTempo={byTempo} vary={DEFAULT_VARY} {...rest} onMerge={merge ? onMerge : undefined} />
     </div>,
   )
   return { spies, view }
@@ -112,6 +113,24 @@ describe('the menu of a stroke, with several strokes selected', () => {
     expect(infoOf('delete')?.text).toMatch(/4 strokes selected off the field/)
     fireEvent.click(cell('delete'))
     expect(spies.onDelete).toHaveBeenCalledTimes(1)
+  })
+
+  it('names how many strokes Quantize is about, in a piece read by BPM', () => {
+    const { spies } = setup({ several: 3, byTempo: true })
+    expect(cell('quantize').textContent).toContain('Quantize 3 strokes')
+    expect(cell('quantize').textContent).toContain(shortcutLabel('stroke.quantize'))
+    expect(infoOf('quantize')?.text).toMatch(/each of the 3 strokes selected on the grid/)
+    fireEvent.click(cell('quantize'))
+    expect(spies.onQuantize).toHaveBeenCalledTimes(1)
+    cleanup()
+    // One stroke by itself is told what it always was.
+    setup({ byTempo: true })
+    expect(cell('quantize').textContent).not.toContain('strokes')
+    expect(infoOf('quantize')?.text).toMatch(/^Puts this stroke on the grid/)
+    cleanup()
+    // Read by time there is no such row, however many are selected.
+    setup({ several: 3 })
+    expect(screen.queryByTestId('stroke-menu-quantize')).toBeNull()
   })
 
   it('goes by the stroke that was pressed for Mute or Unmute', () => {

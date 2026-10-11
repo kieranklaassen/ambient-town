@@ -38,6 +38,7 @@ import type { LiveEngine } from '@/audio/live-engine'
 import type { MadeSound } from '@/audio/made-sounds'
 import type { PerformanceReading } from '@/audio/performance'
 import type { StartPlugin } from '@/audio/piece-start'
+import type { FieldGrid } from '@/audio/tempo'
 import type { NoteRouter, ScaleLock } from '@/audio/play-tools'
 import type { PluginHost } from '@/audio/plugin-host'
 import type { AgentKeyStatus } from './desktop'
@@ -230,6 +231,10 @@ export interface AgentPageState {
   tapeSpeed: number
   /** How far the timeline is zoomed in: 1 shows the whole loop. */
   zoom: number
+  /** The field's grid, drawn and landed on while the piece is read by tempo: this browser's, like the zoom. */
+  grid: FieldGrid
+  /** Whether the click is on: a tick on every count of the bar while a piece read by tempo plays. This browser's own. */
+  click: boolean
   /** Whether the timeline keeps the playhead in view; `held` is on but waiting after a scroll or an edit. */
   follow: FollowState
   /** Ableton Link: the header's Link cell, and what the settings show under it. */
@@ -945,6 +950,10 @@ export interface AgentHost {
    */
   holdTape(speed: number): boolean
   setZoom(zoom: number): void
+  /** The field's grid: its step, triplets and the snap. No undo step, as the zoom is none. */
+  setGrid(grid: FieldGrid): void
+  /** The click on or off. No undo step. */
+  setClick(on: boolean): void
   setFollow(follow: boolean): void
   /**
    * The field's tempo: strokes keep their beats. An undo step of its own. A

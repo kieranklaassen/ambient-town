@@ -3,7 +3,7 @@
 // a press adds a stroke to the selection or takes it out again, as Shift and
 // a click do in Ableton Live, and then the stroke picked last is that one
 // and the others are selected with it: what works on a selection (Merge,
-// Delete, Mute, Reverse) works on all of them.
+// Delete, Mute, Reverse, Quantize) works on all of them.
 //
 // Pure, so the rules can be read and tested without the page. An id whose
 // stroke has left the field names nothing: `selectedStrokes` passes it over,
