@@ -12,6 +12,7 @@ import {
   type CSSProperties,
   type HTMLAttributes,
   type ReactNode,
+  type SelectHTMLAttributes,
 } from 'react'
 
 type ButtonRest = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'type' | 'children' | 'onChange'>
@@ -274,6 +275,69 @@ export function Tick({
       <i aria-hidden="true" />
       {children}
     </button>
+  )
+}
+
+/** One of many, as a list that opens: the platform's own select in the kit's frame. */
+export function Picker<T extends string | number>({
+  options,
+  value,
+  onChange,
+  label,
+  className,
+  ...rest
+}: {
+  options: readonly { value: T; label: string }[]
+  value: T
+  onChange: (value: T) => void
+  /** The accessible name of the list. */
+  label: string
+} & Omit<SelectHTMLAttributes<HTMLSelectElement>, 'value' | 'onChange' | 'children'>) {
+  return (
+    <select
+      {...rest}
+      aria-label={label}
+      value={value}
+      onChange={(event) => {
+        const picked = options.find((option) => String(option.value) === event.target.value)
+        if (picked) onChange(picked.value)
+      }}
+      className={join('lm-picker', className)}
+    >
+      {options.map((option) => (
+        <option key={String(option.value)} value={option.value}>
+          {option.label}
+        </option>
+      ))}
+    </select>
+  )
+}
+
+/** A small button that does one plain thing: an icon, a word. Beside a main action, never in place of one. */
+export function PlainAction({
+  icon,
+  children,
+  className,
+  ...rest
+}: {
+  icon?: ReactNode
+  children: ReactNode
+} & ButtonRest) {
+  return (
+    <button {...rest} type="button" className={join('lm-plain-action', className)}>
+      {icon}
+      {children}
+    </button>
+  )
+}
+
+/** A word in a ring that says whether a thing is there: lit when it is. Not a control. */
+export function Pill({ on = false, children, className, ...rest }: { on?: boolean } & HTMLAttributes<HTMLSpanElement>) {
+  return (
+    <span {...rest} className={join('lm-pill', className)} data-on={on || undefined}>
+      <i aria-hidden="true" />
+      {children}
+    </span>
   )
 }
 

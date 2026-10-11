@@ -482,6 +482,104 @@
   cursor: default;
 }
 
+.lm-picker {
+  box-sizing: border-box;
+  block-size: 20px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0 20px 0 8px;
+  border: 1px solid var(--lm-edge);
+  border-radius: var(--lm-radius);
+  background-color: var(--lm-raised);
+  color: var(--lm-text);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.lm-picker:focus-visible {
+  outline: 1px solid var(--lm-focus);
+  outline-offset: 1px;
+}
+
+.lm-picker:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.lm-plain-action {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  box-sizing: border-box;
+  block-size: 20px;
+  margin: 0;
+  padding: 0 8px 0 6px;
+  border: 1px solid var(--lm-edge);
+  border-radius: var(--lm-radius);
+  background: var(--lm-raised);
+  color: var(--lm-text);
+  font: inherit;
+  font-size: 10.5px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.lm-plain-action > svg {
+  flex: none;
+}
+
+.lm-plain-action:hover {
+  border-color: var(--lm-text);
+}
+
+.lm-plain-action:focus-visible {
+  outline: 1px solid var(--lm-focus);
+  outline-offset: 1px;
+}
+
+.lm-plain-action:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.lm-pill {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  box-sizing: border-box;
+  block-size: 18px;
+  padding: 0 7px;
+  border: 1px solid var(--lm-border);
+  border-radius: 9px;
+  color: var(--lm-dim);
+  font-size: 10.5px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.lm-pill > i {
+  box-sizing: border-box;
+  inline-size: 5px;
+  block-size: 5px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+}
+
+.lm-pill[data-on] {
+  border-color: var(--lm-accent);
+  color: var(--lm-accent);
+}
+
+.lm-pill[data-on] > i {
+  background: currentColor;
+}
+
 /* --- Layout of a block's body ---------------------------------------------- */
 
 .lm-group {
