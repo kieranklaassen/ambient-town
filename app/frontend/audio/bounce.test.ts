@@ -13,6 +13,7 @@ import {
   DEFAULT_SPACE,
   ScoreDocument,
   clipSourceOnPass,
+  cutQDb,
   decodeWav,
   holdRenderAt,
   readWavInfo,
@@ -523,7 +524,8 @@ describe('bounce', () => {
     const [rendered] = offline
     expect(rendered.filters).toHaveLength(1)
     expect(rendered.filters[0].frequency.value).toBe(400)
-    expect(rendered.filters[0].Q.value).toBe(2)
+    // A low-pass: the node reads its Q in decibels, and the device hands it the knob's ratio as that.
+    expect(rendered.filters[0].Q.value).toBeCloseTo(cutQDb(2), 6)
     // Set outright when the device is made, so nothing glides in at the start.
     expect(rendered.filters[0].frequency.events).toEqual([])
     // The bypassed delay is not rebuilt.
