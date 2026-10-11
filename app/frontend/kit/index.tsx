@@ -7,6 +7,7 @@
  */
 import {
   useEffect,
+  useRef,
   useId,
   type ButtonHTMLAttributes,
   type CSSProperties,
@@ -491,6 +492,16 @@ export function Sheet({
   closeProps?: ButtonRest & DataRest
 } & DivRest) {
   const id = useId()
+  const close = useRef<HTMLButtonElement>(null)
+  // The focus goes into the sheet as it opens, and back to where it was as it closes.
+  useEffect(() => {
+    if (!open) return
+    const before = document.activeElement
+    close.current?.focus()
+    return () => {
+      if (before instanceof HTMLElement && before.isConnected) before.focus()
+    }
+  }, [open])
   useEffect(() => {
     if (!open) return
     const onKey = (event: KeyboardEvent) => {
@@ -515,13 +526,49 @@ export function Sheet({
           <h2 id={id} className="lm-sheet__title">
             {title}
           </h2>
-          <button {...closeProps} type="button" onClick={onClose} className={join('lm-sheet__close', closeProps?.className)}>
+          <button {...closeProps} ref={close} type="button" onClick={onClose} className={join('lm-sheet__close', closeProps?.className)}>
             Close
           </button>
         </div>
         <div className="lm-sheet__body">{children}</div>
         {foot !== undefined && <div className="lm-sheet__foot">{foot}</div>}
       </div>
+    </div>
+  )
+}
+
+/** One part of a sheet: its name, whether it is there, a line of what it is, and under them its controls. */
+export function SheetPart({
+  name,
+  state,
+  on = false,
+  line,
+  children,
+  className,
+  ...rest
+}: {
+  name: ReactNode
+  /** A word or two after the name: whether the thing is there, lit when it is. */
+  state?: ReactNode
+  on?: boolean
+  line?: ReactNode
+  children?: ReactNode
+} & DivRest) {
+  const id = useId()
+  return (
+    <div {...rest} role="group" aria-labelledby={id} className={join('lm-sheet-part', className)}>
+      <div className="lm-sheet-part__head">
+        <h3 id={id} className="lm-sheet-part__name">
+          {name}
+        </h3>
+        {state !== undefined && (
+          <span className="lm-sheet-part__state" data-on={on || undefined}>
+            {state}
+          </span>
+        )}
+      </div>
+      {line !== undefined && <p className="lm-sheet-part__line">{line}</p>}
+      {children}
     </div>
   )
 }

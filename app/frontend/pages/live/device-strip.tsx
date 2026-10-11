@@ -8,13 +8,15 @@ import type { PluginBuffer, PluginHostState } from '@/audio/plugin-host'
 import { BRUSH_PINNED_INSERTS, MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import ChordsPanel, { type ChordTools } from './chords-panel'
 import { useRevealAdded } from './chain-reveal'
+import { Sheet, SheetPart } from '@/kit'
+
 import BarPlaces, { type BarPlace } from './bar-places'
 import { useEdgeScroll } from './effect-drag'
 import EffectChain from './effect-picker'
 import type { EffectPreview } from './effect-presets'
 import { keysLine } from './info-keys'
 import type { PresetPreview } from './instrument-picker'
-import InstrumentRack, { CHAIN_PANEL, LIST_FRAME, instrumentChoices } from './instrument-rack'
+import InstrumentRack, { CHAIN_PANEL, instrumentChoices } from './instrument-rack'
 import Keyboard from './keyboard'
 import LiveInputControls, { type LiveInputPanelProps } from './live-input-controls'
 import SecondInputControls from './second-input-controls'
@@ -360,6 +362,9 @@ export default function DeviceStrip({
   // The Plug-ins tab is the strip's own: the page's channel stays the one a
   // chain from the browser loads onto.
   const [pluginsShown, setPluginsShown] = useState(false)
+  /** The sheet of what plays the Keys is open, and how many MIDI inputs play, as its MIDI part reports. */
+  const [inputsOpen, setInputsOpen] = useState(false)
+  const [midiInputs, setMidiInputs] = useState(0)
   useEffect(() => setPluginsShown(false), [chainAsked])
   const shown = plugins && pluginsShown ? PLUGINS_TAB.id : channel
   const tabs = plugins ? [...DEVICE_CHANNELS, PLUGINS_TAB] : DEVICE_CHANNELS
@@ -675,75 +680,23 @@ export default function DeviceStrip({
           <UprightPlates value={standsUpright(bodyRows)}>
           {/* On a remote: where instruments and effects are chosen. Nothing on a station that plays. */}
           <SwitchedOffLine what="chain" className="w-60 shrink-0" />
-          {/*
-            The note sources are the start of the Keys channel. They stay
-            mounted while another channel shows: the computer keys are bound
-            by the keyboard and the MIDI port is held by its picker, and both
-            go on playing the instrument whatever the strip shows.
-          */}
-          <div className={keys ? 'contents' : 'hidden'} hidden={!keys} data-testid="note-sources">
-            <DeviceFrame
-              title="Keyboard"
-              info={infoText(
-                'A note source of the Keys channel: an octave of keys to press with the pointer or with fingers, several at once, or to play from the computer keyboard by the letter on each key. Two more keys move the row an octave down or up.',
-                keysLine('Z / X'),
-              )}
-              // Under a finger the keys are a piano: nine white keys, and half a black one past the last.
-              className="w-60 shrink-0 pointer-coarse:w-[310px]"
-              data-testid="device-keyboard"
-            >
-              <Keyboard
-                enabled={playable}
-                onNoteOn={onNoteOn}
-                onNoteOff={onNoteOff}
-                compact
-                computerKeys={play.computerKeys}
-                lock={play.scaleOn && !play.unlocked ? play.scale : null}
-                latched={play.latched}
-                shown={play.shown}
-              />
-            </DeviceFrame>
-            <DeviceFrame
-              title="MIDI"
-              info="A note source of the Keys channel: every MIDI keyboard that is plugged in plays the instrument, louder the harder a key is hit, and its sustain pedal holds notes. Under Map its knobs, faders and pads drive controls of the page."
-              // The mapping table is longer than the strip is tall: it scrolls under the title.
-              className={`w-40 shrink-0 ${LIST_FRAME} [&>:last-child]:overflow-y-auto`}
-              data-testid="device-midi"
-            >
-              <MidiControls
-                enabled={playable}
-                surface={surface}
-                onNoteOn={onMidiNoteOn}
-                onNoteOff={onMidiNoteOff}
-                onSustain={onMidiSustain}
-                onKeep={onMidiKeep}
-                storage={storage}
-                hidePort={push?.status.midi === 'on' ? isPushPort : undefined}
-              >
-                {midiMap && <MidiMapCell {...midiMap} />}
-              </MidiControls>
-            </DeviceFrame>
-            {push && (
-              <DeviceFrame
-                title="Push"
-                info="A note source of the Keys channel and a control surface: an Ableton Push 2 or 3 over USB. Its pads play the instrument or pick the chords, and its encoders and buttons work the page as its display shows."
-                className={`w-60 shrink-0 ${LIST_FRAME} [&>:last-child]:overflow-y-auto`}
-                data-testid="device-push"
-              >
-                <PushPanel enabled={enabled} connection={push.connection} status={push.status} />
-              </DeviceFrame>
-            )}
-          </div>
           {keys && (
             <>
-              <Flow kind="notes" />
               <DeviceFrame
                 title="Play"
-                info="Stands between the note sources and the instrument. Latch holds what is played, and the scale lock snaps it to the key and scale chosen here, which is also the key the chords are in."
-                className="w-[120px] shrink-0"
+                info="Where the Keys channel starts: what is played on the computer's keys, MIDI or a Push comes in here. Latch holds it, and the scale lock snaps it to the key and scale chosen here, which is also the key the chords are in. Set up inputs opens the sheet of what plays."
+                className="w-[212px] shrink-0"
                 data-testid="device-play"
               >
-                <PlayToolsBar {...play} />
+                <PlayToolsBar
+                  {...play}
+                  from={{
+                    midi: midiInputs > 0,
+                    push: push ? push.status.midi === 'on' : undefined,
+                    open: inputsOpen,
+                    onSetUp: () => setInputsOpen(true),
+                  }}
+                />
               </DeviceFrame>
               <Flow kind="notes" />
               <ChordsPanel enabled={playable} {...chords} />
@@ -861,6 +814,110 @@ export default function DeviceStrip({
           </UprightPlates>
         </div>
       </div>
+      {/*
+        What plays the Keys, in a sheet of its own and no longer at the head of the chain. It stays
+        mounted while it is closed and while another channel shows: the computer keys are bound by the
+        keyboard and the MIDI port is held by its picker, and both go on playing the instrument.
+      */}
+      <Sheet
+        open={inputsOpen}
+        onClose={() => setInputsOpen(false)}
+        title="What plays the Keys"
+        foot="Opened from Set up inputs in the Play block. All of it goes on playing with this closed."
+        className="al-inputs"
+        data-testid="inputs-sheet"
+        closeProps={{
+          'data-testid': 'inputs-close',
+          ...infoProps('Close', 'Closes the sheet. What is set up here goes on playing the Keys.'),
+        }}
+      >
+        <div className="contents" data-testid="note-sources">
+          <SheetPart
+            name="Keyboard"
+            state={play.computerKeys ? 'Computer keys on' : 'Computer keys off'}
+            on={play.computerKeys}
+            line={
+              play.computerKeys
+                ? 'Press a key with the pointer or a finger, or play the letter on it.'
+                : 'Press a key with the pointer or a finger. The switch that lets the letters play is in the top bar.'
+            }
+            data-testid="device-keyboard"
+            {...infoProps(
+              'Keyboard',
+              infoText(
+                'A note source of the Keys channel: an octave of keys to press with the pointer or with fingers, several at once, or to play from the computer keyboard by the letter on each key. Two more keys move the row an octave down or up.',
+                keysLine('Z / X'),
+              ),
+            )}
+          >
+            <div className="al-inputs__keys">
+              <Keyboard
+                enabled={playable}
+                onNoteOn={onNoteOn}
+                onNoteOff={onNoteOff}
+                compact
+                computerKeys={play.computerKeys}
+                lock={play.scaleOn && !play.unlocked ? play.scale : null}
+                latched={play.latched}
+                shown={play.shown}
+              />
+            </div>
+          </SheetPart>
+          <SheetPart
+            name="MIDI"
+            state={midiInputs > 0 ? (midiInputs === 1 ? '1 connected' : `${midiInputs} connected`) : 'None connected'}
+            on={midiInputs > 0}
+            line="Every MIDI keyboard that is plugged in plays the instrument, and its sustain pedal holds notes. Map gives its knobs, faders and pads to controls of the page."
+            data-testid="device-midi"
+            {...infoProps(
+              'MIDI',
+              'A note source of the Keys channel: every MIDI keyboard that is plugged in plays the instrument, louder the harder a key is hit, and its sustain pedal holds notes. Under Map its knobs, faders and pads drive controls of the page.',
+            )}
+          >
+            <div className="al-inputs__list">
+              <MidiControls
+                enabled={playable}
+                surface={surface}
+                onNoteOn={onMidiNoteOn}
+                onNoteOff={onMidiNoteOff}
+                onSustain={onMidiSustain}
+                onKeep={onMidiKeep}
+                storage={storage}
+                hidePort={push?.status.midi === 'on' ? isPushPort : undefined}
+                onInputsChange={setMidiInputs}
+              >
+                {/* Map mode is worked on the page itself: the sheet gets out of its way. */}
+                {midiMap && (
+                  <MidiMapCell
+                    {...midiMap}
+                    onToggle={() => {
+                      midiMap.onToggle()
+                      setInputsOpen(false)
+                    }}
+                  />
+                )}
+              </MidiControls>
+            </div>
+          </SheetPart>
+          {push && (
+            <SheetPart
+              name="Push"
+              state={push.status.midi === 'on' ? 'Connected' : 'Not connected'}
+              on={push.status.midi === 'on'}
+              line="An Ableton Push 2 or 3 over USB. Its pads play the instrument or pick the chords, and its encoders and buttons work the page as its display shows."
+              data-testid="device-push"
+              {...infoProps(
+                'Push',
+                'A note source of the Keys channel and a control surface: an Ableton Push 2 or 3 over USB. Its pads play the instrument or pick the chords, and its encoders and buttons work the page as its display shows.',
+              )}
+            >
+              <div className="al-inputs__list">
+                <PushPanel enabled={enabled} connection={push.connection} status={push.status} />
+              </div>
+            </SheetPart>
+          )}
+        </div>
+      </Sheet>
     </section>
   )
 }

@@ -7377,3 +7377,78 @@ html.al-number-dragging * {
   min-inline-size: 80px;
   max-inline-size: 120px;
 }
+
+/* ---- The Play block and the sheet of what plays the Keys, redrawn ---- */
+
+.al-play {
+  container: play / size;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-sizing: border-box;
+  block-size: 100%;
+  padding: 8px 10px;
+  overflow: hidden;
+}
+
+.al-play__group {
+  flex: none;
+}
+
+.al-play__line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-inline-size: 0;
+}
+
+.al-play__line--wrap {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.al-play__key {
+  flex: 0 0 58px;
+}
+
+.al-play__scale {
+  flex: 1 1 0;
+}
+
+/* Where the bar lies flat the names of the groups go and the groups close up: the controls say what they are. */
+@container play (max-height: 170px) {
+  .al-play {
+    gap: 6px;
+    padding-block: 6px;
+  }
+
+  .al-play .lm-group__name {
+    display: none;
+  }
+}
+
+/* At the bar's least height what plays is named in the sheet alone: its way in stays. */
+@container play (max-height: 110px) {
+  .al-play {
+    gap: 4px;
+    padding-block: 4px;
+  }
+
+  .al-play__from > .al-play__line {
+    display: none;
+  }
+}
+
+.al-inputs__keys {
+  block-size: 96px;
+  max-inline-size: 360px;
+}
+
+.al-inputs__list {
+  display: flex;
+  flex-direction: column;
+  max-block-size: 140px;
+  max-inline-size: 360px;
+  overflow-y: auto;
+  font-size: 11px;
+}

@@ -924,13 +924,10 @@ describe('DeviceStrip before audio starts', () => {
 
   it('draws the Keys channel left to right: sources, play, chords, instrument, out', () => {
     render(<Strip />)
-    expect(headings()).toEqual(['Keyboard', 'MIDI', 'Play', 'Chords', 'Instrument', 'Out'])
+    expect(headings()).toEqual(['Play', 'Chords', 'Instrument', 'Out'])
     // Notes travel as far as the instrument, audio from there on. The keyboard
     // and MIDI are two sources side by side, with nothing between them.
     expect(chainOrder()).toEqual([
-      'device-keyboard',
-      'device-midi',
-      'flow-notes',
       'device-play',
       'flow-notes',
       'device-chords',
@@ -1035,7 +1032,7 @@ describe('DeviceStrip before audio starts', () => {
     expect(screen.getByTestId('device-chain').getAttribute('data-channel')).toBe('master')
     // The keyboard is the Keys channel's source: no other channel shows it.
     expect(headings()).toEqual(['In', 'Master', 'Reverb', 'Out'])
-    expect(screen.getByTestId('note-sources').hidden).toBe(true)
+    expect(within(screen.getByTestId('device-chain')).queryByTestId('note-sources')).toBeNull()
     expect(screen.queryByTestId('master-chain')).toBeNull()
     openChain('input')
     expect(screen.getByTestId('device-live-input')).toBeTruthy()
@@ -1152,7 +1149,7 @@ describe('DeviceStrip where the instrument is another station\'s', () => {
     fireEvent.keyUp(window, { key: 'k' })
     expect(notes).toEqual(['on 60', 'off 60'])
     // A key on screen is pressed with the pointer too, and the chords can be set playing.
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'k' }).disabled).toBe(false)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'k', hidden: true }).disabled).toBe(false)
     expect(screen.getByTestId<HTMLButtonElement>('chords-play').disabled).toBe(false)
     // The instrument is not this page's to pick: its block stays locked, as before audio starts.
     const block = within(screen.getByTestId('device-instrument'))
@@ -1161,7 +1158,8 @@ describe('DeviceStrip where the instrument is another station\'s', () => {
 })
 
 describe('Playing tools on the keyboard', () => {
-  const key = (letter: string) => screen.getByRole('button', { name: letter })
+  // The keys are in the sheet of what plays the Keys, which is closed: they are there all the same.
+  const key = (letter: string) => screen.getByRole('button', { name: letter, hidden: true })
   const tap = (letter: string) => {
     fireEvent.keyDown(window, { key: letter })
     fireEvent.keyUp(window, { key: letter })
@@ -1321,7 +1319,8 @@ describe('Playing tools on the keyboard', () => {
     render(<Strip enabled notes={notes} plugins={hostProps().plugins} />)
     for (const id of ['sound', 'input', 'master', 'plugins', 'instrument']) {
       openChain(id)
-      expect(screen.getByTestId('note-sources').hidden).toBe(id !== 'instrument')
+      // The keys are in a sheet of their own, closed here: no channel shows them, and every one is played.
+      expect(screen.getByTestId('inputs-sheet').parentElement!.hidden).toBe(true)
       notes.length = 0
       tap('a')
       expect(notes).toEqual(['on 48', 'off 48'])
@@ -1364,7 +1363,7 @@ describe('Playing tools on the keyboard', () => {
       const notes: string[] = []
       render(<Strip enabled notes={notes} />)
       await act(async () => {
-        fireEvent.click(within(screen.getByTestId('device-midi')).getByRole('button', { name: 'Connect MIDI' }))
+        fireEvent.click(within(screen.getByTestId('device-midi')).getByRole('button', { name: 'Connect MIDI', hidden: true }))
       })
       await act(async () => {
         fireEvent.change(screen.getByTestId('midi-input-select'), { target: { value: port.id } })
@@ -1392,6 +1391,45 @@ describe('Playing tools on the keyboard', () => {
     }
   })
 
+  it('keeps what plays the Keys in a sheet that Set up inputs opens, and Close, Escape and a press beside it close', () => {
+    render(<Strip enabled />)
+    const sheet = screen.getByTestId('inputs-sheet')
+    const ground = sheet.parentElement!
+    // Out of the chain, and there all the same while it is closed.
+    expect(within(screen.getByTestId('device-chain')).queryByTestId('device-keyboard')).toBeNull()
+    expect(within(sheet).getByTestId('device-keyboard')).toBeTruthy()
+    expect(within(sheet).getByTestId('device-midi')).toBeTruthy()
+    expect(ground.hidden).toBe(true)
+    const open = screen.getByTestId('inputs-open')
+    expect(open.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(open)
+    expect(ground.hidden).toBe(false)
+    expect(open.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByRole('dialog', { name: 'What plays the Keys' })).toBe(sheet)
+    expect(document.activeElement).toBe(screen.getByTestId('inputs-close'))
+    fireEvent.click(screen.getByTestId('inputs-close'))
+    expect(ground.hidden).toBe(true)
+    fireEvent.click(open)
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(ground.hidden).toBe(true)
+    fireEvent.click(open)
+    // A press inside the sheet leaves it open; one on the ground beside it closes it.
+    fireEvent.mouseDown(sheet)
+    expect(ground.hidden).toBe(false)
+    fireEvent.mouseDown(ground)
+    expect(ground.hidden).toBe(true)
+  })
+
+  it('names in the Play block what plays the Keys now: the computer keys lit while they play', () => {
+    render(<Strip enabled />)
+    expect(screen.getByTestId('played-from-keys').hasAttribute('data-on')).toBe(true)
+    expect(screen.getByTestId('played-from-midi').hasAttribute('data-on')).toBe(false)
+    // No Push on offer here: it is not named.
+    expect(screen.queryByTestId('played-from-push')).toBeNull()
+    fireEvent.click(screen.getByTestId('computer-keys-toggle'))
+    expect(screen.getByTestId('played-from-keys').hasAttribute('data-on')).toBe(false)
+  })
+
   it('says in the info view what the playing tools and the keys do, latched and locked', () => {
     const { container } = render(<Strip enabled />)
     fireEvent.click(screen.getByTestId('scale-toggle'))
@@ -1417,15 +1455,19 @@ describe('Playing tools on the keyboard', () => {
       const { rerender } = render(<Strip enabled midiMap={{ count: 0, on: false, onToggle }} />)
       const midi = screen.getByTestId('device-midi')
       await act(async () => {
-        fireEvent.click(within(midi).getByRole('button', { name: 'Connect MIDI' }))
+        fireEvent.click(within(midi).getByRole('button', { name: 'Connect MIDI', hidden: true }))
       })
       await waitFor(() => expect(screen.getByTestId('midi-map')).toBeTruthy())
       const cell = screen.getByTestId('midi-map')
       expect(cell.textContent).toBe('Map')
       expect(cell.getAttribute('aria-pressed')).toBe('false')
       expect(undescribedControls(midi)).toEqual([])
+      // Map mode is worked on the page: the sheet gets out of its way.
+      fireEvent.click(screen.getByTestId('inputs-open'))
+      expect(screen.getByTestId('inputs-sheet').parentElement!.hidden).toBe(false)
       fireEvent.click(cell)
       expect(onToggle).toHaveBeenCalledTimes(1)
+      expect(screen.getByTestId('inputs-sheet').parentElement!.hidden).toBe(true)
       // With the mode on and two controls mapped, the cell says so.
       rerender(<Strip enabled midiMap={{ count: 2, on: true, onToggle }} />)
       await waitFor(() => expect(screen.getByTestId('midi-map').textContent).toBe('Map · 2'))
@@ -1689,11 +1731,8 @@ describe('DeviceStrip with audio', () => {
     render(<Strip live={live} />)
     await addEffect('instrument', 'Repeat')
     await waitFor(() => expect(live.synth.strip.inserts.map((d) => d.id)).toEqual(['repeat']))
-    expect(headings()).toEqual(['Keyboard', 'MIDI', 'Play', 'Chords', 'Instrument', 'Sine', 'Repeat', 'Out'])
+    expect(headings()).toEqual(['Play', 'Chords', 'Instrument', 'Sine', 'Repeat', 'Out'])
     expect(chainOrder()).toEqual([
-      'device-keyboard',
-      'device-midi',
-      'flow-notes',
       'device-play',
       'flow-notes',
       'device-chords',
@@ -1892,7 +1931,7 @@ describe('Chords in front of the instrument', () => {
 
   it('sits between Play and the instrument on the Keys channel and waits for audio', () => {
     render(<Strip />)
-    expect(headings().slice(2, 5)).toEqual(['Play', 'Chords', 'Instrument'])
+    expect(headings().slice(0, 3)).toEqual(['Play', 'Chords', 'Instrument'])
     expect(labels()).toEqual(['C', 'Em', 'Am', 'F'])
     expect(screen.getByTestId('chords-key').textContent).toBe('in C major')
     expect((screen.getByTestId('chords-play') as HTMLButtonElement).disabled).toBe(true)
