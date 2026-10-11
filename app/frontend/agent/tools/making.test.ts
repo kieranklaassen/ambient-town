@@ -101,6 +101,10 @@ describe('list_devices', () => {
       ['glitch-kit', 'drum'],
     ])
     expect((await ok(host, 'list_devices', { family: 'drum', category: 'delay' })).total).toBe(0)
+    // The family is taken by its group's name as well: "drums" is the same two kits, and their rows still say the id.
+    expect((await ok(host, 'list_devices', { family: 'drums' })).devices).toEqual(kits.devices)
+    expect((await ok(host, 'list_devices', { family: 'pads' })).devices).toEqual((await ok(host, 'list_devices', { family: 'pad' })).devices)
+    expect(await refused(host, 'list_devices', { family: 'beat' })).toContain('family')
 
     const echo = devices.find((device: Result) => device.deviceId === 'tape-echo')
     expect(echo).toMatchObject({ name: 'Tape Echo', category: 'delay', parameters: 10 })

@@ -393,6 +393,11 @@ describe('arrangement score', () => {
     const inside = { effects: [{ deviceId: MASTER_LIMITER, params: { ceiling: -6 } }, { deviceId: 'utility' }] }
     document.apply({ type: 'batch', ops: chainAddOps(document.score, 'master', inside), label: 'Add' })
     expect(document.score.master.inserts.map((device) => device.id)).toEqual(['echo', 'ambient-limiter-2', 'utility-1', LIMITER.id])
+    // A limiter of another kind is one of the chain's effects wherever it stands, its last place too: only the master's kind is left out.
+    document.undo()
+    const squashed = { effects: [{ deviceId: 'utility' }, { deviceId: 'fet-limiter', params: { input: 0.5 } }] }
+    document.apply({ type: 'batch', ops: chainAddOps(document.score, 'master', squashed), label: 'Add' })
+    expect(document.score.master.inserts.map((device) => device.id)).toEqual(['echo', 'utility-1', 'fet-limiter-1', LIMITER.id])
   })
 
   it('adds a whole chain, its limiter too, at the end of a master whose limiter is not last, and of any other strip', () => {
