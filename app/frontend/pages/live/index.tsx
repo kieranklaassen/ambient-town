@@ -6510,7 +6510,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     click,
     onClickChange: changeClick,
     onTap: tapTempo,
-    // Focus mode puts both bars away: the group is on the page nowhere then, and no text says it is.
+    // Focus mode puts both bars away, and the group is not drawn: no text says it is anywhere but the settings.
     cellsAt: layout.focus ? undefined : layout.statusRows > 0 ? 'foot' : 'menu',
   }
   const settingsCell = (
@@ -6830,8 +6830,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             linkMenu={linkMenu}
             room={transportWords}
           />
-          {/* Where there is no status bar to hold them, the tempo and the grid of a piece read by tempo: in the bar's menu, after the transport (which ends on Link and the zoom) and before the key. */}
-          {layout.statusRows === 0 && byTempo && <TimeCells time={timeControls} />}
+          {/* Where there is no status bar to hold them, the tempo and the grid of a piece read by tempo: in the bar's menu, after the transport (which ends on Link and the zoom) and before the key. Not in focus mode, which puts this bar away: a menu the group had open would be left over the field. */}
+          {layout.statusRows === 0 && !layout.focus && byTempo && <TimeCells time={timeControls} />}
           <KeyControl scale={scale} onScaleChange={(next) => arrangement.setKey(next)} />
           {!layout.menuBar && !layout.focus && <div className="al-topbar__notes">{topBarNotes}</div>}
           {audioStatus === 'failed' && (

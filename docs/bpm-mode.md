@@ -27,10 +27,11 @@ BPM based shows them and lets them be something other than four four.
   redo and Settings are in the top bar there for the same reason. A press
   in the grid's menu leaves the top bar's menu open under it. A time based
   piece's menu is as it was. Settings and the top bar's Info text name the
-  place the screen has it in; in focus mode, which puts both bars away,
-  they name none. So the Info text of the **BPM** choice, which a time
-  based piece has too, says "in the menu at the top of the page" on a small
-  screen where it said "at the foot of the page".
+  place the screen has it in. In focus mode, which puts both bars away, the
+  group is not drawn and Settings names its own rows. So the Info text of
+  the **BPM** choice, which a time based piece has too, says "in the menu
+  at the top of the page" on a small screen and "here in the settings" in
+  focus mode, where it said "at the foot of the page" on every screen.
 - **The top bar** keeps its cells. In a BPM based piece the playhead reads
   `bar.beat.sixteenth` (`3.2.1`) instead of seconds, and the loop's length
   is a count of bars.

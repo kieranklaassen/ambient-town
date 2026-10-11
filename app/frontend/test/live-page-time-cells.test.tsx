@@ -6,9 +6,10 @@
 // has no status bar: there the group is in the top bar's menu, after Link
 // and the zoom and before Key, as undo and Settings are in the top bar there.
 // A piece read by time has the group nowhere, on either screen, and its page
-// says what it said before there was one, but for one text that named a place
-// a small screen does not have. Focus mode puts both bars away, the group
-// with them.
+// says what it said before there was one, but for one text, of the BPM
+// choice in the settings, that named the foot of the page where there is
+// none: on a small screen and in focus mode. Focus mode puts both bars away,
+// and the group is not drawn at all.
 //
 // The group itself is in time-controls.test.tsx. What is read here is where
 // it stands, and that the settings name the same place.
@@ -52,7 +53,9 @@ const TOP_BAR_SMALL =
   'Playing, recording, undo and redo, in one row on a screen this small. Menu, at its left, opens the rest under it: saving, Link, the key, the seed, export and publish, the computer keyboard, the mapping modes, the info view, the agent and the settings. Notes about the audio show under the row. The tempo has no cell: Find sets it, typed as "tempo 96", and so does the agent.'
 const TOP_BAR_WIDE =
   'From the left: the browser switch, the session and its file, then playing and recording, where the playhead is, Link and the key. On the right: the output level, export with publish and the agent, and at the end, as in Ableton Live, the computer keyboard, the Key and MIDI mapping modes and the load of the audio engine. Notes about the audio, exports and uploads show in between. In a window too narrow for one row the right half goes onto a second row, so nothing is cut off. The tempo has no cell: Find sets it, typed as "tempo 96", and so does the agent.'
-/** What the BPM choice said of itself in the settings then, on every screen. */
+/** What the Time choice says of itself in the settings, then and now, and what the BPM choice said then, on every screen. */
+const TIME_CHOICE =
+  'The piece is read in seconds: the ruler counts time, lengths are seconds, and the field is open, with no bars or grid drawn. What is placed still lands on the beats of the tempo underneath, which Find sets. It is how every piece starts.'
 const BPM_CHOICE_AT_THE_FOOT =
   'The piece is read in bars and beats: the ruler counts bars, the tempo, the time signature and the grid are at the foot of the page, and the field has a grid that is drawn and that everything placed lands on. Nothing that sounds changes with the choice.'
 
@@ -169,6 +172,7 @@ describe('where the page has the tempo and the grid of a piece read by BPM', () 
     // A press anywhere else on the page still puts the bar's menu away.
     await act(async () => void fireEvent.pointerDown(one('timeline-view')!, { pointerId: 2, pointerType: 'touch', button: 0, buttons: 1 }))
     expect(menu()).toBe('closed')
+    await until(() => expect(one('grid-menu')).toBeNull())
   }, 60_000)
 
   it('on a small screen, a piece read by time has no group, and its top bar says what it said', async () => {
@@ -181,7 +185,7 @@ describe('where the page has the tempo and the grid of a piece read by BPM', () 
     // The one text of a time based piece that is not what it was: the BPM choice named the foot of a page that has none.
     expect(says('time-base-bpm')).toBe(timeBaseInfo('bpm', 'menu'))
     expect(says('time-base-bpm')).not.toContain('foot')
-    expect(says('time-base-time')).toBe(timeBaseInfo('time'))
+    expect(says('time-base-time')).toBe(TIME_CHOICE)
   }, 60_000)
 
   it('on a screen with a status bar, a piece read by time says of the tempo and of BPM what it said, to the letter', async () => {
@@ -191,6 +195,7 @@ describe('where the page has the tempo and the grid of a piece read by BPM', () 
     expect(topBarSays()).toBe(TOP_BAR_WIDE)
     expect(await timeNote()).toContain('The page says seconds and draws no grid.')
     expect(says('time-base-bpm')).toBe(BPM_CHOICE_AT_THE_FOOT)
+    expect(says('time-base-time')).toBe(TIME_CHOICE)
   }, 60_000)
 
   it('on a screen with a status bar: in it, before undo, and not in the top bar', async () => {
@@ -215,13 +220,24 @@ describe('where the page has the tempo and the grid of a piece read by BPM', () 
     expect(says('time-base-bpm')).toBe(BPM_CHOICE_AT_THE_FOOT)
   }, 60_000)
 
-  it('in focus mode both bars are put away, and the group with them: it is shown nowhere', async () => {
+  it('in focus mode both bars are put away and the group is not drawn, and the settings name their own rows', async () => {
     await open(WIDE, 'bpm', true)
     expect(one('status-bar')).toBeNull()
-    // The top bar keeps its cells while it is away, undo and this group among them; none of it is laid out.
+    // The top bar keeps its cells while it is away, undo among them; the group is not one of them.
     expect(one('top-bar')!.classList.contains('hidden')).toBe(true)
-    expect(all('time-cells')).toHaveLength(1)
-    expect(one('top-bar')!.contains(one('time-cells'))).toBe(true)
     expect(one('top-bar')!.contains(one('undo'))).toBe(true)
+    expect(all('time-cells')).toHaveLength(0)
+    expect(one('grid-cell')).toBeNull()
+    // The settings still open, and say of no bar that the tempo is in it.
+    expect(await timeNote()).toBe('Length is typed in bars.')
+    expect(says('time-base-bpm')).toBe(timeBaseInfo('bpm'))
+    expect(says('time-base-bpm')).toContain('are here in the settings,')
+    expect(says('time-base-bpm')).not.toContain('foot')
+  }, 60_000)
+
+  it('in focus mode on a small screen the group is not drawn either, and comes back with the bar', async () => {
+    await open(SMALL, 'bpm', true)
+    expect(one('top-bar')!.classList.contains('hidden')).toBe(true)
+    expect(all('time-cells')).toHaveLength(0)
   }, 60_000)
 })
