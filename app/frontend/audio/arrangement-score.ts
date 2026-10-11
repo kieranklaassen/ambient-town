@@ -517,9 +517,11 @@ export function chainOps(
  * the chain's order, each where an effect added alone would go: at the end,
  * and on the master in front of the limiter while that is the last thing
  * there. Nothing comes off. On such a master a chain that ends in a limiter
- * of its own is added without it: the piece's stays the ceiling, with the
- * Auto gain it has, and a second one behind it would only be in the way. A
- * limiter anywhere else in a chain is one of its effects and goes with them.
+ * of the master's kind (`MASTER_LIMITER`) is added without it: the piece's
+ * stays the ceiling, with the Auto gain it has, and a second one behind it
+ * would only be in the way. That limiter anywhere else in a chain, and a
+ * limiter of another kind wherever it stands, the chain's last place
+ * included, is one of its effects and goes with them, as `chainOps` has it.
  * Apply them as one `batch` and the chain is one undo step. Throws when the
  * score has no such owner.
  */
