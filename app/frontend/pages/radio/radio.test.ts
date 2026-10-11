@@ -1377,6 +1377,8 @@ describe('a playable piece, played live', () => {
     await settle()
     says.delete('town')
     decks[0].stands(30, Infinity)
+    // The piece on the air is taken down, so it is not brought back up for a piece that will not play.
+    radio.update([other, third])
 
     // The piece skipped to will not play, and the one after it is still to be made ready: the page says loading.
     radio.skip()
@@ -1386,7 +1388,7 @@ describe('a playable piece, played live', () => {
 
     // A file is published, that piece will not play either, and a browser that plays only what was pressed refuses the
     // file its second deck. The piece that was going down sounds on the first all along.
-    radio.update([town, other, third, first])
+    radio.update([other, third, first])
     decks[1].refusal = new DOMException('no press', 'NotAllowedError')
     decks[1].says('error')
     expect(decks[1].src).toBe(first.audio)
@@ -1661,6 +1663,89 @@ describe('a playable piece, played live', () => {
       decks[live].says('error')
       expect(radio.onAir()).toMatchObject({ now: town, status: 'loading', failed: false })
     }
+  })
+
+  it('is not waited for by a Skip from a pause either, where nothing has been heard of it yet', () => {
+    const other = playable('other')
+    const { radio, decks } = rig([town, other], wings())
+
+    radio.play()
+    radio.pause()
+    radio.skip()
+    expect(radio.onAir()).toMatchObject({ now: other, status: 'loading' })
+    expect(decks[0].opened).toBe(other)
+  })
+
+  it('is waited for where the recordings before it are not there: the radio does not go off for them', () => {
+    const { radio, decks } = rig([first, second, town], wings())
+
+    radio.play()
+    decks[0].says('error')
+    expect(radio.onAir()).toMatchObject({ now: second, failed: false })
+    decks[0].says('error')
+    expect(radio.onAir()).toMatchObject({ now: town, status: 'loading', failed: false })
+    expect(decks[0].opened).toBe(town)
+  })
+
+  it('is waited for while a recording plays on, where the recording between them is not there: that one is asked for once, and the radio stays on', async () => {
+    const { opener, says } = wings()
+    const { radio, decks } = tuned([first, second, town], { opener, clock: () => 0 })
+    await settle()
+
+    // The deck beside the one that plays says so each time it is handed the file that is not there.
+    let handed = 0
+    const beat = (at: number) => {
+      decks[0].stands(at, 200)
+      if (decks[1].src !== second.audio || decks[1].currentTime !== 0) return
+      handed += 1
+      decks[1].currentTime = 1
+      decks[1].says('error')
+    }
+    for (let more = 0; more < 60; more += 1) beat(cueing + more / 10)
+    for (let more = 0; more < 60; more += 1) beat(crossing + more / 10)
+    expect(handed).toBe(1)
+    expect(radio.onAir()).toMatchObject({ now: first, next: town, status: 'playing', failed: false })
+
+    says.set('town', 'ready')
+    beat(crossing + 7)
+    expect(radio.onAir().now).toBe(town)
+  })
+
+  it('comes back up where the recording that came up over it at a Skip is not there, and gives way once the next piece is ready', async () => {
+    const other = playable('other')
+    const { opener, says } = wings({ town: 'ready' })
+    const { radio, decks, levels } = tuned([town, first, other], { opener })
+    await settle()
+    says.delete('town')
+    decks[0].stands(30, Infinity)
+
+    radio.skip()
+    expect(radio.onAir().now).toBe(first)
+    decks[1].says('error')
+    expect(radio.onAir()).toMatchObject({ now: town, next: other, status: 'playing', failed: false })
+    expect([decks[0].opened, decks[0].letGone]).toEqual([town, 0])
+    expect(levels()[0]).toBe(1)
+
+    says.set('other', 'ready')
+    decks[0].stands(31, Infinity)
+    expect(radio.onAir().now).toBe(other)
+  })
+
+  it('is left alone after its second failure however far apart the looks are, and the piece behind it is made ready', async () => {
+    let now = 0
+    const other = playable('other')
+    const { opener, says, wanted } = wings()
+    const { radio, decks } = tuned([first, town, other], { opener, clock: () => now })
+    await settle()
+
+    // It could not be opened, and is asked for anew. The next look comes more than the minute later, and finds the same.
+    says.set('town', 'gone')
+    decks[0].stands(cueing, 200)
+    now = 100
+    says.set('town', 'gone')
+    decks[0].stands(cueing + 1, 200)
+    expect(wanted.at(-1)).toBe('other')
+    expect(radio.onAir().next).toBe(other)
   })
 
   it('is waited for in silence only where it is all there is to play', () => {

@@ -77,5 +77,8 @@ export function createOrder(pieces: RadioPiece[], random: () => number = Math.ra
 
     /** How many pieces there are to play. */
     size: (): number => all.length,
+
+    /** The piece is on the list as the server has it now. */
+    has: (piece: RadioPiece): boolean => all.some((one) => one.slug === piece.slug),
   }
 }
