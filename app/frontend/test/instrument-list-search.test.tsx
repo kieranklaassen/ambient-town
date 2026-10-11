@@ -148,8 +148,13 @@ describe('The instrument picker’s search, on a name typed in full', () => {
     // What answers the search leads the list: left where it was, the list would show the tail of what did not.
     type('har')
     expect(list.scrollTop).toBe(0)
+    // A chip that leaves the same instruments in the same order is the same list: it stays where it is.
     list.scrollTop = 240
     fireEvent.click(screen.getByRole('button', { name: /^Instruments/ }))
+    expect(instruments().slice(0, 2)).toEqual(['chord-harp', 'harp'])
+    expect(list.scrollTop).toBe(240)
+    // Another search is another order.
+    type('slow')
     expect(list.scrollTop).toBe(0)
   })
 

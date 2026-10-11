@@ -120,13 +120,26 @@ function rowIntoView(id: string | null | undefined) {
  * How many rows Page Up and Page Down move the cursor: what its list shows at
  * once, less the one a pinned group head lies over, and one row at least in a
  * list too short for two. Ten where that cannot be measured: no cursor yet,
- * or nothing laid out.
+ * or nothing laid out. A list under many heads shows fewer rows than its
+ * height holds, a head standing where a row would: the page is short by as
+ * many rows as the heads on the way take the room of, so none is passed
+ * unseen.
  */
-function pageRows(search: HTMLElement | null): number {
+function pageRows(search: HTMLElement | null, down: boolean): number {
   const row = document.getElementById(search?.getAttribute('aria-activedescendant') ?? '')
   const list = row?.closest<HTMLElement>('[role="listbox"]')
   const fit = row && list && row.offsetHeight > 0 ? Math.floor(list.clientHeight / row.offsetHeight) : 0
-  return fit > 0 ? Math.max(fit - 1, 1) : 10
+  if (!row || !list || fit <= 0) return 10
+  const page = Math.max(fit - 1, 1)
+  const rows = [...list.querySelectorAll<HTMLElement>('[role="option"]')]
+  const at = rows.indexOf(row)
+  const from = row.getBoundingClientRect()
+  if (at < 0 || from.height <= 0) return page
+  const to = Math.min(Math.max(at + (down ? page : -page), 0), rows.length - 1)
+  const there = rows[to].getBoundingClientRect()
+  // From the cursor's row to the one a page away, both whole: what is more than their rows is heads.
+  const heads = (down ? there.bottom - from.top : from.bottom - there.top) - (Math.abs(to - at) + 1) * from.height
+  return Math.max(page - Math.max(Math.ceil((heads - 1) / from.height), 0), 1)
 }
 
 /** A tooltip as a paragraph of the info view: with its full stop. */
@@ -349,8 +362,9 @@ export function PickerPanel({
       case 'PageUp': {
         if (held) return
         event.preventDefault()
-        const page = pageRows(searchRef.current)
-        onMove(event.key === 'PageDown' ? page : -page)
+        const down = event.key === 'PageDown'
+        const page = pageRows(searchRef.current, down)
+        onMove(down ? page : -page)
         return
       }
       case 'ArrowLeft':

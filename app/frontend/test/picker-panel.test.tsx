@@ -425,6 +425,26 @@ describe('PickerPanel, the row the cursor is on', () => {
     expect(onMove).toHaveBeenCalledTimes(3)
   })
 
+  it('moves a page short by the rows that group heads on the way take the room of', () => {
+    const onMove = vi.fn()
+    openPicker({ onMove })
+    // A list 60 high with rows of 20 shows three: a page is two. The cursor is on Coil, and a head as tall as a row stands between it and Dust.
+    Object.defineProperty(screen.getByTestId('list'), 'clientHeight', { value: 60 })
+    Object.defineProperty(screen.getByTestId('row-Coil'), 'offsetHeight', { value: 20 })
+    const laid = (name: string, top: number) =>
+      vi.spyOn(screen.getByTestId(`row-${name}`), 'getBoundingClientRect').mockReturnValue(new DOMRect(0, top, 100, 20))
+    laid('Air', 0)
+    laid('Bell', 20)
+    laid('Coil', 40)
+    laid('Dust', 80)
+    // Down, the head is on the way: Dust is the one row seen with Coil.
+    fireEvent.keyDown(screen.getByTestId('search'), { key: 'PageDown' })
+    expect(onMove).toHaveBeenLastCalledWith(1)
+    // Up, no head is: the page is its two rows.
+    fireEvent.keyDown(screen.getByTestId('search'), { key: 'PageUp' })
+    expect(onMove).toHaveBeenLastCalledWith(-2)
+  })
+
   it('moves one row a page in a list too short for two rows, not the ten of a list that cannot be measured', () => {
     const onMove = vi.fn()
     openPicker({ onMove })

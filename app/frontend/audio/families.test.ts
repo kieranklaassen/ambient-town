@@ -101,10 +101,16 @@ describe('soundFamily', () => {
       const on = playedOn(sample.sound.patch)
       if (on?.endsWith('-bass') && on !== 'ladder-bass') expect(families.get(sample), sample.name).toBe('bass')
     }
-    // A cello's low drone is a drone.
-    const cello = FACTORY_SAMPLES.find((sample) => playedOn(sample.sound.patch) === 'bowed-string' && sample.sound.kind === 'drone')
-    expect(cello).toBeDefined()
-    expect(families.get(cello!)).toBeUndefined()
+    // A drone as low as a bass on an instrument that is no bass is a drone.
+    const low = FACTORY_SAMPLES.filter(
+      (sample) =>
+        sample.sound.kind === 'drone' &&
+        sample.sound.phrase.notes.length > 0 &&
+        sample.sound.phrase.notes.every((note) => note.note <= 52) &&
+        instrumentFamily(playedOn(sample.sound.patch) ?? '')?.id !== 'bass',
+    )
+    expect(low.length).toBeGreaterThan(0)
+    for (const sample of low) expect(families.get(sample), sample.name).toBeUndefined()
   })
 
   it('leaves under Beat loop only the pulses: no beat loop of the bank is on a kit or a bass', () => {

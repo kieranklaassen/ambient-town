@@ -2327,7 +2327,13 @@ describe('SampleBrowser with the factory bank', () => {
     // What is left under Beat loop is no drum, glitch or bass: the pulses.
     const pulses = FACTORY_SAMPLE_ITEMS.filter((sample) => sample.kind === 'beat' && soundFamily(sample.id) === undefined)
     expect(cell('beat').textContent).toBe(`Beat loop${pulses.length}`)
-    expect(screen.getAllByRole('heading').map((heading) => heading.textContent)).toEqual(expect.arrayContaining(['Bass', 'Drums', 'Glitch']))
+    // Each cell shows its family alone under one head of its name. (A head is drawn once the rows before it are, so the heads are not looked for in the whole list.)
+    for (const [kind, label, rows] of [['glitch', 'Glitch', glitch], ['bass', 'Bass', bass]] as const) {
+      fireEvent.click(cell(kind))
+      expect(screen.getAllByRole('heading').map((heading) => heading.textContent)).toEqual([label])
+      expect(sampleNames()).toEqual(rows.map((sample) => sample.name))
+      fireEvent.click(cell(kind))
+    }
 
     // The Drums cell shows the drum loops alone, and each row keeps the mark of its kind.
     fireEvent.click(cell('drums'))
