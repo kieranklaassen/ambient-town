@@ -511,6 +511,9 @@ function OutputMeter({ live }: { live: boolean }) {
   )
 }
 
+/** What the top bar's Info text ends on in a piece read by time, which has the tempo on the page nowhere. */
+const NO_TEMPO_CELL = ' The tempo has no cell: Find sets it, typed as "tempo 96", and so does the agent.'
+
 export default function Live({ samples: servedSamples, agent: agentServer, account: servedAccount, desktopApp }: LiveProps) {
   const engineRef = useRef<LiveEngine | null>(null)
   // The Rails app is behind the page: there is somewhere to sign in and save. The static build has none.
@@ -4806,12 +4809,12 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     }
   }, [sampleDrag, layout.browser, setBrowserShown])
 
-  // The open menu of a one-row top bar closes on a press anywhere but in it, or in a panel one of its cells opened.
+  // The open menu of a one-row top bar closes on a press anywhere but in it, or in a panel or a menu one of its cells opened.
   useEffect(() => {
     if (!menuOpen) return
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target instanceof Element ? event.target : null
-      if (target?.closest('[data-menu], [role="dialog"]')) return
+      if (target?.closest('[data-menu], [role="dialog"], [data-of-cell]')) return
       setMenuOpen(false)
     }
     document.addEventListener('pointerdown', onPointerDown, true)
@@ -6533,6 +6536,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     click,
     onClickChange: changeClick,
     onTap: tapTempo,
+    // Focus mode puts both bars away, and the group is not drawn: no text says it is anywhere but the settings.
+    cellsAt: layout.focus ? undefined : layout.statusRows > 0 ? 'foot' : 'menu',
   }
   const settingsCell = (
     <SettingsMenu
@@ -6747,8 +6752,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           {...infoProps(
             'Top bar',
             layout.menuBar
-              ? 'Playing, recording, undo and redo, in one row on a screen this small. Menu, at its left, opens the rest under it: saving, Link, the key, the seed, export and publish, the computer keyboard, the mapping modes, the info view, the agent and the settings. Notes about the audio show under the row. The tempo has no cell: Find sets it, typed as "tempo 96", and so does the agent.'
-              : 'From the left: the browser switch, the session and its file, then playing and recording, where the playhead is, Link and the key. On the right: the output level, export with publish and the agent, and at the end, as in Ableton Live, the computer keyboard, the Key and MIDI mapping modes and the load of the audio engine. Notes about the audio, exports and uploads show in between. In a window too narrow for one row the right half goes onto a second row, so nothing is cut off. The tempo has no cell: Find sets it, typed as "tempo 96", and so does the agent.',
+              ? `Playing, recording, undo and redo, in one row on a screen this small. Menu, at its left, opens the rest under it: saving, Link, ${byTempo ? 'the tempo, the time signature and the grid, ' : ''}the key, the seed, export and publish, the computer keyboard, the mapping modes, the info view, the agent and the settings. Notes about the audio show under the row.${byTempo ? '' : NO_TEMPO_CELL}`
+              : `From the left: the browser switch, the session and its file, then playing and recording, where the playhead is, Link and the key. On the right: the output level, export with publish and the agent, and at the end, as in Ableton Live, the computer keyboard, the Key and MIDI mapping modes and the load of the audio engine. Notes about the audio, exports and uploads show in between. In a window too narrow for one row the right half goes onto a second row, so nothing is cut off.${byTempo ? ' The tempo, the time signature and the grid are at the foot of the page, beside undo.' : NO_TEMPO_CELL}`,
           )}
         >
          {/* Under a one-row bar the notes have no cell to stand in: they show below it, over the field's edge. */}
@@ -6854,6 +6859,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             linkMenu={linkMenu}
             room={transportWords}
           />
+          {/* Where there is no status bar to hold them, the tempo and the grid of a piece read by tempo: in the bar's menu, after the transport (which ends on Link and the zoom) and before the key. Not in focus mode, which puts this bar away: a menu the group had open would be left over the field. */}
+          {layout.statusRows === 0 && !layout.focus && byTempo && <TimeCells time={timeControls} />}
           <KeyControl scale={scale} onScaleChange={(next) => arrangement.setKey(next)} />
           {!layout.menuBar && !layout.focus && <div className="al-topbar__notes">{topBarNotes}</div>}
           {audioStatus === 'failed' && (

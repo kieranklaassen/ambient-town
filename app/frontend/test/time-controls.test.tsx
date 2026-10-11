@@ -18,12 +18,13 @@ import { shortcutLabel } from '@/pages/live/keymap'
 import {
   GridCell,
   GridMenu,
-  TIME_BASE_INFO,
   TIME_BASE_NAME,
   TimeCells,
   TimeRows,
   clickInfo,
   gridInfo,
+  timeBaseInfo,
+  timeNote,
   typedBpm,
   type PieceTimeControls,
 } from '@/pages/live/time-controls'
@@ -551,18 +552,52 @@ describe('The Time rows of the settings', () => {
     expect(screen.getByTestId('settings-grid-triplet').getAttribute('aria-pressed')).toBe('true')
     expect(screen.getByTestId('settings-grid-snap').getAttribute('aria-pressed')).toBe('false')
     const note = screen.getByTestId('time-note').textContent
-    expect(note).toContain('at the foot of the page too')
     expect(note).toContain('Length is typed in bars.')
     expect(note).not.toContain('tempo underneath')
   })
 
-  it('says what each way of reading is', () => {
+  it('says where else the tempo and the grid are on this screen, and of no place where they are nowhere', () => {
+    // A screen with a status bar: the group is at its foot.
+    rows({ by: 'bpm', cellsAt: 'foot' })
+    expect(screen.getByTestId('time-note').textContent).toBe(
+      'The tempo, the signature, the grid and the click are at the foot of the page too, beside undo. Length is typed in bars.',
+    )
+    expect(infoOf('time-base-bpm')?.text).toContain('the tempo, the time signature and the grid are at the foot of the page,')
+    cleanup()
+
+    // A screen too small for one: the group is in the top bar's menu, and nothing is said of a foot.
+    rows({ by: 'bpm', cellsAt: 'menu' })
+    expect(screen.getByTestId('time-note').textContent).toBe(
+      'The tempo, the signature, the grid and the click are in the menu at the top of the page too, before Key. Length is typed in bars.',
+    )
+    expect(infoOf('time-base-bpm')?.text).toContain('the tempo, the time signature and the grid are in the menu at the top of the page,')
+    expect(infoOf('time-base-bpm')?.text).not.toContain('foot')
+    cleanup()
+
+    // Focus mode, where the page has the group nowhere: the rows here are all there is.
+    rows({ by: 'bpm' })
+    expect(screen.getByTestId('time-note').textContent).toBe('Length is typed in bars.')
+    expect(timeNote()).toBe('Length is typed in bars.')
+    expect(infoOf('time-base-bpm')?.text).toContain('the tempo, the time signature and the grid are here in the settings,')
+    cleanup()
+
+    // The BPM choice is on the page of a piece read by time too, with no rows under it yet: it names the same places.
+    rows({ by: 'time', cellsAt: 'menu' })
+    expect(infoOf('time-base-bpm')?.text).toBe(timeBaseInfo('bpm', 'menu'))
+    cleanup()
     rows({ by: 'time' })
-    expect(infoOf('time-base-time')).toEqual({ title: `${TIME_BASE_NAME.time} based`, text: TIME_BASE_INFO.time })
-    expect(infoOf('time-base-bpm')).toEqual({ title: `${TIME_BASE_NAME.bpm} based`, text: TIME_BASE_INFO.bpm })
+    expect(infoOf('time-base-bpm')?.text).toContain('are here in the settings,')
+  })
+
+  it('says what each way of reading is', () => {
+    rows({ by: 'time', cellsAt: 'foot' })
+    expect(infoOf('time-base-time')).toEqual({ title: `${TIME_BASE_NAME.time} based`, text: timeBaseInfo('time') })
+    expect(infoOf('time-base-bpm')).toEqual({ title: `${TIME_BASE_NAME.bpm} based`, text: timeBaseInfo('bpm', 'foot') })
     expect(TIME_BASE_NAME).toEqual({ time: 'Time', bpm: 'BPM' })
-    expect(TIME_BASE_INFO.time).toContain('read in seconds')
-    expect(TIME_BASE_INFO.bpm).toContain('read in bars and beats')
+    expect(timeBaseInfo('time')).toContain('read in seconds')
+    // Read by time the text names no place: it is the same on every screen.
+    expect(timeBaseInfo('time', 'menu')).toBe(timeBaseInfo('time'))
+    for (const at of ['foot', 'menu', undefined] as const) expect(timeBaseInfo('bpm', at)).toContain('read in bars and beats')
   })
 
   it('asks for the way that is pressed', () => {
