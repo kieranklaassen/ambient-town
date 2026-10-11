@@ -34,6 +34,7 @@ one picked before it takes its place. What is about all of them:
 | **Mute** (0) | Mutes them all, or unmutes them all, going by the stroke picked last |
 | **Reverse** (R) | Turns each of them round |
 | **Delete** | Takes them all off the field |
+| **Quantize** (Mod+U), in a piece read by BPM | Puts each of them on the grid (`docs/bpm-mode.md`) |
 | **Merge** (Mod+J) | Makes one stroke of them |
 
 Each is one step of undo. The stroke's menu says how many it is about
@@ -52,6 +53,12 @@ start of the first to the end of the last, and plays a take called
 kept as they are. The whole of it is one undo step, and undo puts the
 strokes back exactly. A muted stroke in the selection is not heard, so it is
 not merged: it stays where it is.
+
+Undo takes the merge off the field and leaves its take in Takes, as it
+leaves a recorded take whose stroke is undone: the list of takes is the
+browser's, not a part of the piece's history, and redo needs the audio to
+put the merged stroke back. A take no stroke plays can be deleted from
+Takes, by hand or with the agent's `delete_take`.
 
 A merge is rendered where the engine is: a station's remote has none, and
 says where a merge is made.

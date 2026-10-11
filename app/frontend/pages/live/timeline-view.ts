@@ -5,7 +5,7 @@
 
 import type { StorageLike } from '@kieranklaassen/live-mix'
 
-import { FIELD_BARS } from '@/audio/tempo'
+import { FIELD_BARS, barBeatsOf, barPlaceOf, gridBeatsOf, unitBeatsOf, type FieldGrid, type TimeSignature } from '@/audio/tempo'
 
 /** 1 fits the whole loop in the pane; 16 shows a sixteenth of it. */
 export const ZOOM_MIN = 1
@@ -170,6 +170,150 @@ export function rulerMarksAround(scale: RulerScale, loopSec: number, page: numbe
   if (toSec < loopSec || !(fromSec > 0)) return marks
   // Up to where the stretch itself starts: no time is marked twice.
   return [...rulerMarks(scale, loopSec, 0, Math.min(fromSec, 2 * pageSec)), ...marks]
+}
+
+/**
+ * How the ruler of a piece read by tempo is marked at a zoom: the beats
+ * (quarter notes) between its labels and between the shorter marks, and what
+ * a label names. The marks stand at bars and beats, whatever they come to in
+ * seconds.
+ */
+export interface BarRulerScale {
+  stepBeats: number
+  minorBeats: number
+  /** What the labels count: bars ("5"), the counts of the signature in them ("5.2"), or sixteenths of a count ("5.2.3"). */
+  names: 'bar' | 'beat' | 'part'
+}
+
+/** Labels of a bar ruler are never nearer each other than this, in px: room for "128.4.3" at the finest, "128" at the widest. */
+const BAR_LABEL_PX = { bar: 28, beat: 40, part: 52 } as const
+/** The shorter marks are never nearer each other than this, in px. */
+const BAR_MINOR_PX = 5
+
+/**
+ * The marks of a bar ruler drawn `pxPerBeat` wide a beat, for bars of
+ * `signature`: the finest of sixteenths, counts, bars and bars in twos, fours
+ * and so on whose labels have room.
+ */
+export function barRulerScale(pxPerBeat: number, signature: TimeSignature): BarRulerScale {
+  const bar = barBeatsOf(signature)
+  const unit = unitBeatsOf(signature)
+  const part = unit / 4
+  // Before the pane is measured: bars.
+  if (!(pxPerBeat > 0)) return { stepBeats: bar, minorBeats: bar, names: 'bar' }
+  const minor = (stepBeats: number, finer: number) => (finer * pxPerBeat >= BAR_MINOR_PX ? finer : stepBeats)
+  if (part * pxPerBeat >= BAR_LABEL_PX.part) return { stepBeats: part, minorBeats: part, names: 'part' }
+  if (unit * pxPerBeat >= BAR_LABEL_PX.beat) return { stepBeats: unit, minorBeats: minor(unit, part), names: 'beat' }
+  let bars = 1
+  while (bars * bar * pxPerBeat < BAR_LABEL_PX.bar) bars *= 2
+  const stepBeats = bars * bar
+  return { stepBeats, minorBeats: bars === 1 ? minor(stepBeats, unit) : minor(stepBeats, stepBeats / 2), names: 'bar' }
+}
+
+/** What a bar ruler writes at `beat`: the bar alone on a bar line, the count after it within a bar, a sixteenth after that. */
+export function barRulerLabel(scale: BarRulerScale, beat: number, signature: TimeSignature): string {
+  const place = barPlaceOf(beat, signature)
+  if (scale.names === 'bar') return String(place.bar)
+  const part = Math.min(3, Math.floor(place.part * 4 + 1e-6)) + 1
+  if (scale.names === 'part' && part > 1) return `${place.bar}.${place.beat}.${part}`
+  return place.beat === 1 ? String(place.bar) : `${place.bar}.${place.beat}`
+}
+
+/**
+ * The beats a ruler or a grid marks in a piece `fieldBeats` long, every
+ * `stepBeats` from the start to before the end. With `fromBeat` and `toBeat`
+ * only those in that stretch.
+ */
+export function beatMarks(stepBeats: number, fieldBeats: number, fromBeat = 0, toBeat = Infinity): number[] {
+  if (!(stepBeats > 0) || !(fieldBeats > 0)) return []
+  const first = Math.max(0, Math.ceil(fromBeat / stepBeats - 1e-9))
+  // The end of the piece is the brace's post, not a mark.
+  const last = Math.ceil(Math.min(fieldBeats, toBeat) / stepBeats - 1e-9) - 1
+  const marks: number[] = []
+  // Counted in steps, with no dust from adding a step up: a third of a beat is a triplet's.
+  for (let index = first; index <= last; index++) marks.push(Math.round(index * stepBeats * 1e6) / 1e6)
+  return marks
+}
+
+/**
+ * Whether the lines of a grid `stepBeats` apart start over at each bar of
+ * `barBeats`: where the step does not go into the bar a whole number of times
+ * (a half note in three four), as what is placed lands (`gridBarSec`).
+ */
+export function gridStartsOver(stepBeats: number, barBeats: number): boolean {
+  if (!(stepBeats > 0) || !(stepBeats < barBeats)) return false
+  const fits = barBeats / stepBeats
+  return Math.abs(fits - Math.round(fits)) >= 1e-6
+}
+
+/**
+ * The beats a grid marks, as `beatMarks` has them, in bars of `barBeats`:
+ * counted from the start of each bar where the step does not fit the bar, so
+ * every bar line has a line and the last step of a bar is the shorter one.
+ */
+export function gridMarks(stepBeats: number, barBeats: number, fieldBeats: number, fromBeat = 0, toBeat = Infinity): number[] {
+  if (!gridStartsOver(stepBeats, barBeats)) return beatMarks(stepBeats, fieldBeats, fromBeat, toBeat)
+  if (!(fieldBeats > 0)) return []
+  const end = Math.min(fieldBeats, toBeat)
+  const inBar = Math.ceil(barBeats / stepBeats - 1e-9)
+  const marks: number[] = []
+  for (let bar = Math.max(0, Math.floor(fromBeat / barBeats + 1e-9)); bar * barBeats < end - 1e-9; bar++) {
+    for (let index = 0; index < inBar; index++) {
+      const beat = Math.round((bar * barBeats + index * stepBeats) * 1e6) / 1e6
+      if (beat >= fromBeat - 1e-9 && beat < end - 1e-9) marks.push(beat)
+    }
+  }
+  return marks
+}
+
+/**
+ * The beats marked for the page of the pane the scroll is on and the page on
+ * either side, as `rulerMarksAround` has them for times. With `barBeats` they
+ * are a grid's, which can start over at each bar (`gridMarks`).
+ */
+export function beatMarksAround(stepBeats: number, fieldBeats: number, page: number, pageBeats: number, barBeats?: number): number[] {
+  const fromBeat = (page - 1) * pageBeats
+  const toBeat = (page + 2) * pageBeats
+  const between = (from: number, to: number) =>
+    barBeats === undefined ? beatMarks(stepBeats, fieldBeats, from, to) : gridMarks(stepBeats, barBeats, fieldBeats, from, to)
+  const marks = between(fromBeat, toBeat)
+  if (toBeat < fieldBeats || !(fromBeat > 0)) return marks
+  return [...between(0, Math.min(fromBeat, 2 * pageBeats)), ...marks]
+}
+
+/** Lines of the grid are never drawn nearer each other than this, in px. */
+export const GRID_LINE_PX = 8
+
+/**
+ * How far apart the field's grid lines are drawn, in beats: the grid's own
+ * step where its lines have room. Where they have none, the lines are those
+ * of the next wider step that has (quarters and halves of a count, counts,
+ * bars, then bars in twos and fours), so a fine grid seen from far off thins
+ * out and never smears. What is placed still lands on the grid's own step,
+ * and a line is only drawn where one of those is: a wider step is taken only
+ * if it is whole steps of the grid's (triplets thin out to counts, not to
+ * halves of them), and the bar always is, since the lines start over at it.
+ */
+export function gridLineBeats(grid: FieldGrid, pxPerBeat: number, signature: TimeSignature): number {
+  const step = gridBeatsOf(grid, barBeatsOf(signature))
+  if (!(pxPerBeat > 0) || step * pxPerBeat >= GRID_LINE_PX) return step
+  const unit = unitBeatsOf(signature)
+  let wider = barBeatsOf(signature)
+  const wholeSteps = (one: number) => Math.abs(one / step - Math.round(one / step)) < 1e-6
+  for (const one of [unit / 4, unit / 2, unit]) {
+    // Inside the bar the wider lines must be the grid's own, and go into the bar as the grid's do.
+    if (one > step && one < wider && one * pxPerBeat >= GRID_LINE_PX && wholeSteps(one) && !gridStartsOver(one, wider)) return one
+  }
+  if (wider > step && wider * pxPerBeat >= GRID_LINE_PX) return wider
+  while (wider <= step || wider * pxPerBeat < GRID_LINE_PX) wider *= 2
+  return wider
+}
+
+/** Whether `beat` is on a bar line of `signature`: those lines are drawn stronger. */
+export function onBarLine(beat: number, signature: TimeSignature): boolean {
+  const bar = barBeatsOf(signature)
+  const within = beat - Math.floor(beat / bar + 1e-9) * bar
+  return Math.abs(within) < 1e-6
 }
 
 export interface ViewExtent {

@@ -24,9 +24,9 @@ import {
   LOOP_LENGTH_SEC,
   ROOM_ROWS,
   ROW_PX,
-  SNAP_SEC,
   createRegionId,
   dragSnapSec,
+  gridSec,
   STROKE_GAIN_MIN_DB,
   snapSec,
   type SampleRegion,
@@ -346,7 +346,7 @@ export function clipDragSnapSec(
   isMac?: boolean,
 ): number {
   if (target !== 'move') return dragSnapSec(event)
-  return dragMovesFree(event, isMac) ? 0 : SNAP_SEC
+  return dragMovesFree(event, isMac) ? 0 : gridSec()
 }
 
 /**

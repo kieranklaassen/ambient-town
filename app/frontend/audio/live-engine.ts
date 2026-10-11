@@ -143,6 +143,8 @@ import {
   instrumentOf,
   channelGroupName,
   isArrangementScore,
+  madeInstrumentEntry,
+  madeInstrumentOf,
   isRenderable,
   repairOps,
   restoreOps,
@@ -191,6 +193,7 @@ import {
 import { INSTRUMENT_KEY_GAIN, SINE_KEY_GAIN } from './key-gain'
 import { REVERB_PARAMS, reverbOf, type ReverbParam, type ReverbValues } from './live-controls'
 import type { InstrumentMessage, InstrumentReply } from './messages'
+import { Metronome } from './metronome'
 import { knownLook, knownSample, type SoundLook, type SoundReader } from './sound-look'
 import { LIMITER_LIFT_METER } from './strip-tools'
 import { StrokeEdits } from './stroke-edits'
@@ -692,6 +695,8 @@ export class LiveEngine {
   private readonly foundLevel: FoundLevel
   private readonly stopFollowingPlugins: () => void
   private readonly stopFollowingTransport: () => void
+  /** The click, made the first time it is switched on. */
+  private metronome: Metronome | null = null
   private readonly stopFollowingMaster: () => void
   // The vibe the graph was last told to be, and the room waiting for it to rest.
   private vibeValue: VibeSetting = NO_VIBE
@@ -1388,6 +1393,19 @@ export class LiveEngine {
     return true
   }
 
+  /**
+   * Writes again what the piece says of the made instrument it plays, as one
+   * undo step: its own edits of the instrument's sounds (`edits`; left out,
+   * it plays the instrument as the library has it), or another instrument
+   * of the library in the Zone Sampler that is there, with its knobs as they
+   * are. False where the piece plays no made instrument, or the arbiter did
+   * not let the edit in. The audio follows through `setZoneInstrument`.
+   */
+  nameMadeInstrument(instrument: MadeInstrumentRef, label: string, author?: Author): boolean {
+    if (!madeInstrumentOf(this.document.score)) return false
+    return this.write({ type: 'score.setMeta', patch: { [INSTRUMENT_META]: madeInstrumentEntry(instrument) } }, label, author)
+  }
+
   /** Call when a sample finishes decoding or the instrument changes: the instrument may be waiting for the sound. */
   private feedInstrument(): void {
     const zones = this.zoneInstrumentValue
@@ -1578,8 +1596,8 @@ export class LiveEngine {
    * in the chain's order: what `addEffect` does with one, for a whole chain.
    * Nothing comes off, where `loadChain` puts the chain in the place of what
    * is there. On the master they go in front of the limiter while that is
-   * the last thing there, and a chain that ends in a limiter of its own is
-   * added without it (`chainAddOps`). One edit of the document: saved with
+   * the last thing there, and a chain that ends in a limiter of the master's
+   * kind is added without it, where one of another kind stays (`chainAddOps`). One edit of the document: saved with
    * it, and one undo takes the whole chain back. Resolves false when the
    * sound has no track yet, the edit had to wait, or it was undone while the
    * effects were being made; throws when the chain names what this build
@@ -2384,6 +2402,30 @@ export class LiveEngine {
     return dry ? [this.synth.strip.fader, dry] : [this.synth.strip.fader]
   }
 
+  /**
+   * The click (`metronome.ts`): a tick on every count of the bar while the
+   * piece plays, straight to the output, so it is in nothing that is kept,
+   * exported or sent on. Off until it is switched on.
+   */
+  setClick(on: boolean): void {
+    if (!on) {
+      this.metronome?.stop()
+      return
+    }
+    // A beat is heard once the mix is through the master: the click waits that long too, as it now is.
+    this.metronome ??= new Metronome(this.context, this.engine.transport, undefined, undefined, () => this.masterLatencySec())
+    this.metronome.start()
+  }
+
+  get click(): boolean {
+    return this.metronome?.running ?? false
+  }
+
+  /** The count the click keeps changed (a tempo, a time signature): its ticks to come are put down again. */
+  clickAgain(): void {
+    this.metronome?.again()
+  }
+
   /** Where the playhead is at a time on the audio clock, and the loop it runs in (null where it does not come round). */
   placeAt(contextTime: number): { positionSec: number; loopSec: number | null } {
     const { transport } = this.engine
@@ -3090,6 +3132,7 @@ export class LiveEngine {
 
   /** Takes the graph down and leaves the context open: all a bounce's engine needs, on a context with no `close`. */
   dispose(): void {
+    this.metronome?.stop()
     this.forgetStrokeEdits()
     this.loopRecorderValue?.dispose()
     this.takeRecorder?.dispose()

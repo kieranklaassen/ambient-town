@@ -21,6 +21,8 @@ export interface LiveShortcutHandlers {
   strokeSelected?: boolean
   /** Whether a stroke was copied or cut, asked at each press: Paste needs one. */
   strokeCopied?: () => boolean
+  /** The piece is read by tempo, so the field has a grid: its keys are then the grid's. */
+  gridShown?: boolean
   /**
    * Asked of every key press before it is a shortcut or a note of the
    * computer keyboard: true when the mapping took it (`use-mapping.ts`).
@@ -156,6 +158,7 @@ export function useLiveShortcuts({
   markerSelected = false,
   strokeSelected = false,
   strokeCopied,
+  gridShown = false,
   takeKey,
   liftKey,
 }: LiveShortcutHandlers): void {
@@ -208,6 +211,7 @@ export function useLiveShortcuts({
         markerSelected,
         strokeSelected,
         strokeCopied: copied(),
+        gridShown,
         textSelected: hasTextSelected(),
       })
       if (!action) return
@@ -217,5 +221,5 @@ export function useLiveShortcuts({
 
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [overlayOpen, computerKeys, markerSelected, strokeSelected, copied, handleAction])
+  }, [overlayOpen, computerKeys, markerSelected, strokeSelected, gridShown, copied, handleAction])
 }

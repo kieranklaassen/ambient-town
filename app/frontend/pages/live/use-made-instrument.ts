@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 
 import type { PlanarAudio } from '@kieranklaassen/live-mix'
 import type { ZonePlan } from '@kieranklaassen/live-mix/dsp'
@@ -12,15 +12,19 @@ import {
   instrumentMap,
   instrumentSamples,
   megabytes,
+  playedInstrument,
+  soundsThatDiffer,
   type MadeInstrument,
   type MadeInstrumentRef,
 } from '@/audio/made-instruments'
 
 // The made instrument under the keys: the piece names one (`INSTRUMENT_META`),
 // this finds it in the library, reads its take and hands its zones and sounds
-// to the engine, which gives them to the Zone Sampler.
+// to the engine, which gives them to the Zone Sampler. Where the piece keeps
+// edits of its own for the instrument's sounds, the sounds are cut and faded
+// by those and not by the library's (`playedInstrument`).
 //
-//   piece: { id, name } ──→ library: recipe ──→ take: audio ──→ engine ──→ Zone Sampler
+//   piece: { id, name, edits? } ──→ library: recipe ──→ take: audio ──→ engine ──→ Zone Sampler
 //
 // Any link of that can be missing: the instrument was made on another
 // machine and the piece came without it, it was deleted here, its take is
@@ -31,8 +35,12 @@ import {
 export interface MadeInstrumentState {
   /** The instrument the piece names; null where it plays none. */
   named: MadeInstrumentRef | null
-  /** It is in the library here (its sounds may still be missing). */
+  /** It is in the library here (its sounds may still be missing): the instrument as this piece plays it. */
   instrument: MadeInstrument | null
+  /** The piece keeps edits of its own for the instrument's sounds, in place of the library's. */
+  own: boolean
+  /** How many of its sounds play otherwise in this piece than the library's instrument has them. */
+  differs: number
   /** Why it does not play here, in a sentence; null while it plays, or none is named. */
   missing: string | null
   /** Sample memory it uses in the device, and the device's budget, in bytes. */
@@ -45,6 +53,8 @@ export interface MadeInstrumentState {
 export const NO_MADE_INSTRUMENT: MadeInstrumentState = {
   named: null,
   instrument: null,
+  own: false,
+  differs: 0,
   missing: null,
   usedBytes: 0,
   budgetBytes: ZONE_BUDGET_BYTES,
@@ -76,6 +86,13 @@ export function thinnedLine(plan: ZonePlan | null): string | null {
   return `To fit ${megabytes(plan.budgetBytes)} of sample memory, ${steps.join(', ')}.`
 }
 
+/** Two readings of an instrument that the device would play alike: all but when it was last edited. */
+function playsTheSame(one: MadeInstrument, other: MadeInstrument): boolean {
+  const { editedAt: _one, ...first } = one
+  const { editedAt: _other, ...second } = other
+  return JSON.stringify(first) === JSON.stringify(second)
+}
+
 interface UseMadeInstrumentOptions {
   engineRef: RefObject<LiveEngine | null>
   /** Audio has started. */
@@ -96,7 +113,18 @@ export function useMadeInstrument({ engineRef, started, rendered, instrumentId, 
   const [state, setState] = useState<MadeInstrumentState>(NO_MADE_INSTRUMENT)
   const takeAudioRef = useRef(takeAudio)
   takeAudioRef.current = takeAudio
-  const instrument = named ? (instruments.find((one) => one.id === named.id) ?? null) : null
+  const kept = named ? (instruments.find((one) => one.id === named.id) ?? null) : null
+  // As the piece plays it. The same object while it plays the same, though the library's instrument was
+  // written again under a piece that keeps its own edits (a save to the instrument is one): a load fades
+  // what is sounding, so the same sounds are not read and handed over again.
+  const played = useRef<MadeInstrument | null>(null)
+  const instrument = useMemo(() => {
+    const next = kept && named ? playedInstrument(kept, named) : null
+    const before = played.current
+    if (next && before && next !== before && playsTheSame(next, before)) return before
+    played.current = next
+    return next
+  }, [kept, named])
   // What was last handed to each engine, so the same instrument is not read and loaded again for nothing.
   const handed = useRef<{ engine: LiveEngine; instrument: MadeInstrument; zones: ZoneInstrument } | null>(null)
 
@@ -109,7 +137,8 @@ export function useMadeInstrument({ engineRef, started, rendered, instrumentId, 
       setState(NO_MADE_INSTRUMENT)
       return
     }
-    const base = { named, instrument, usedBytes: 0, budgetBytes: ZONE_BUDGET_BYTES, thinned: null }
+    const own = named.edits !== undefined
+    const base = { named, instrument, own, differs: kept && instrument ? soundsThatDiffer(instrument, kept) : 0, usedBytes: 0, budgetBytes: ZONE_BUDGET_BYTES, thinned: null }
     if (!instrument) {
       handed.current = null
       engine.setZoneInstrument({ id: named.id, load: null })
@@ -154,7 +183,7 @@ export function useMadeInstrument({ engineRef, started, rendered, instrumentId, 
     return () => {
       stale = true
     }
-  }, [engineRef, started, rendered, instrumentId, named, instrument])
+  }, [engineRef, started, rendered, instrumentId, named, kept, instrument])
 
   return state
 }
@@ -163,5 +192,11 @@ export function useMadeInstrument({ engineRef, started, rendered, instrumentId, 
 export function madeInstrumentLine(state: MadeInstrumentState): string | null {
   if (!state.named) return null
   if (state.missing) return state.missing
-  return `${state.named.name}: ${budgetLine(state.usedBytes, state.budgetBytes)} of sample memory.${state.thinned ? ` ${state.thinned}` : ''}`
+  return `${state.named.name}: ${budgetLine(state.usedBytes, state.budgetBytes)} of sample memory.${state.thinned ? ` ${state.thinned}` : ''}${state.own ? ` ${ownEditsLine(state.differs)}` : ''}`
+}
+
+/** What is said of a piece that keeps its own edits of its instrument's sounds, and how far they are from the library's. */
+export function ownEditsLine(differs: number): string {
+  if (differs === 0) return 'This piece keeps its own edits of its sounds; they are the same as the instrument\'s in your library.'
+  return `This piece keeps its own edits of its sounds: ${differs} ${differs === 1 ? 'plays' : 'play'} otherwise here than in your library.`
 }

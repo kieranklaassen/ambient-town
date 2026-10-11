@@ -113,6 +113,7 @@ import {
   BEATS_META,
   CHORDS_META,
   DEPTH_META,
+  INSTRUMENT_META,
   KEY_META,
   REALIGN_META,
   MARKERS_META,
@@ -121,6 +122,7 @@ import {
   brushTracksOf,
   channelOf,
   createArrangementScore,
+  madeInstrumentEntry,
   madeInstrumentOf,
   mergedInto,
   mixUpgradeOps,
@@ -130,7 +132,11 @@ import {
   soundOps,
   tempoOf,
   barsOf,
+  barBeatsIn,
   lengthOps,
+  timeOf,
+  timeOps,
+  type PieceTime,
   tempoOps,
   type SoundSpec,
 } from '@/audio/arrangement-score'
@@ -167,14 +173,20 @@ import { DEFAULT_REALIGN, isRealign, realignPlan, type Realign, type RealignPlan
 import { isTakeSampleId } from '@/audio/takes'
 import {
   DEFAULT_BPM,
-  MAX_BARS,
+  barBeatsOf,
   beatSecAt,
   clampBars,
   clampBpm,
+  isSignature,
   loopLengthAt,
+  maxBars,
   roundBeat,
+  sameSignature,
   setFieldBars,
   setFieldTempo,
+  setFieldTime,
+  type TimeBase,
+  type TimeSignature,
 } from '@/audio/tempo'
 import {
   VIBE_META,
@@ -543,7 +555,15 @@ function lanePlan(
 
 /** The field's loop as the document has it: its bars at its tempo. */
 function fieldSecOf(score: Score): number {
-  return loopLengthAt(tempoOf(score), barsOf(score))
+  return loopLengthAt(tempoOf(score), barsOf(score), barBeatsIn(score))
+}
+
+/** Has the field read as the document's piece is: by time or by tempo, in bars of its signature, and that many of them. */
+function setFieldTo(score: Score): void {
+  const time = timeOf(score)
+  // The signature first: the bars are counted in bars of it.
+  setFieldTime(time.by, time.signature)
+  setFieldBars(barsOf(score))
 }
 
 /**
@@ -1056,6 +1076,8 @@ export interface ArrangementSnapshot {
   bars: number
   /** The field's tempo, in beats a minute: the loop is `bars` bars of it. */
   bpm: number
+  /** How the piece is read (in seconds, or in bars and beats on a grid) and the time signature its bars are in. */
+  time: PieceTime
   /** The vibe of the piece: which one, and how much of it. */
   vibe: VibeSetting
   /** What the piece started on (its space, key and seed as they were drawn), or null for a plain start. */
@@ -1405,6 +1427,7 @@ export class Arrangement {
   private readonly markersEntry = new MetaEntry(MARKERS_META, markersFromJson)
   private readonly performEntry = new MetaEntry(PERFORM_META_KEY, normalisePerformSet)
   private readonly instrumentEntry = new ScoreEntry(madeInstrumentOf)
+  private readonly timeEntry = new ScoreEntry(timeOf)
   /** How many channels a sound's audio has, where the page has it (`listenWith`). */
   private ear: ((sampleId: number) => number | undefined) | null = null
 
@@ -1435,10 +1458,10 @@ export class Arrangement {
       // One another station made comes with its operation, and whoever else
       // hears of this change reads the field at the new tempo too.
       if (arrived || change.kind === 'load') setFieldTempo(tempoOf(this.document.score))
-      setFieldBars(barsOf(this.document.score))
+      setFieldTo(this.document.score)
       if (!arrived) this.handOver(change)
     })
-    setFieldBars(barsOf(this.document.score))
+    setFieldTo(this.document.score)
     const bpm = tempoOf(this.document.score)
     setFieldTempo(bpm)
     this.amend(tempoOps(this.document.score, bpm), 'Tempo')
@@ -1491,6 +1514,7 @@ export class Arrangement {
       perform: this.performEntry.of(score),
       instrument: this.instrumentEntry.of(score),
       bars: barsOf(score),
+      time: this.timeEntry.of(score) ?? timeOf(score),
       controls: previous && sameControls(previous.controls, controls) ? previous.controls : controls,
       canUndo,
       canRedo,
@@ -1515,6 +1539,7 @@ export class Arrangement {
       previous.perform === next.perform &&
       previous.instrument === next.instrument &&
       previous.bars === next.bars &&
+      previous.time === next.time &&
       previous.controls === next.controls &&
       previous.canUndo === canUndo &&
       previous.canRedo === canRedo
@@ -1765,7 +1790,7 @@ export class Arrangement {
     // drag found it: the next length would write its strokes back as they
     // were before the sound arrived.
     if (this.lengthBase) {
-      const fieldSec = loopLengthAt(this.lengthBase.bpm, this.lengthBase.bars)
+      const fieldSec = loopLengthAt(this.lengthBase.bpm, this.lengthBase.bars, barBeatsIn(this.document.score))
       this.lengthBase = {
         ...this.lengthBase,
         strokes: this.lengthBase.strokes.map((stroke) =>
@@ -1935,7 +1960,7 @@ export class Arrangement {
     if (markers) ops.push({ type: 'score.setMeta', patch: { [MARKERS_META]: markers } })
     // The lanes are lengths of the field: they stretch with it, so sounds that
     // had slid apart stay as far apart, in beats, as they were.
-    ops.push(...laneOps(score, realignOf(score), loopLengthAt(next, barsOf(score))))
+    ops.push(...laneOps(score, realignOf(score), loopLengthAt(next, barsOf(score), barBeatsIn(score))))
     // The piece a length drag cuts from stays on its beats too, so the drag
     // can still give back what it cut off at the other tempo.
     if (this.lengthBase) {
@@ -2010,8 +2035,9 @@ export class Arrangement {
    */
   setBars(bars: number): number {
     const score = this.document.score
+    const barBeats = barBeatsIn(score)
     const from = barsOf(score)
-    const next = clampBars(bars)
+    const next = clampBars(bars, barBeats)
     if (next === from) return from
     const bpm = tempoOf(score)
     // (The base goes with a tempo that changes under an open gesture, as a Link session's can: see `setTempo`.)
@@ -2024,7 +2050,7 @@ export class Arrangement {
       strokes: settledStrokes(score),
       markers: this.markersEntry.of(score),
     }
-    const endSec = loopLengthAt(bpm, next)
+    const endSec = loopLengthAt(bpm, next, barBeats)
     const strokes = cropStrokes(base.strokes, endSec)
     const markers = base.markers.filter((marker) => marker.sec < endSec - MARKER_SAME_SEC)
     const also: Operation[] = [...lengthOps(score, next)]
@@ -2046,25 +2072,98 @@ export class Arrangement {
    * where they are. False when the piece is already too long to double.
    */
   duplicateBars(): boolean {
-    if (barsOf(this.document.score) * 2 > MAX_BARS) return false
+    if (barsOf(this.document.score) * 2 > maxBars(barBeatsIn(this.document.score))) return false
     // A step of its own, whatever was being done before it. Ended first: a
     // pass that came round while the pointer was down ages the strokes as
     // the gesture closes, and it is those strokes that are painted again.
     const held = this.suspendGesture()
     const score = this.document.score
+    const barBeats = barBeatsIn(score)
     const from = barsOf(score)
     const next = from * 2
     const bpm = tempoOf(score)
     const strokes = settledStrokes(score)
-    const doubled = [...strokes, ...repeatStrokes(strokes, loopLengthAt(bpm, from))]
+    const doubled = [...strokes, ...repeatStrokes(strokes, loopLengthAt(bpm, from, barBeats))]
     const also = [
       ...lengthOps(score, next),
-      ...laneOps(score, realignOf(score), loopLengthAt(bpm, next)),
+      ...laneOps(score, realignOf(score), loopLengthAt(bpm, next, barBeats)),
     ]
     this.commit(doubled, 'Duplicate loop', also)
     // What was being done goes on, as one step of its own after this one.
     this.resumeGesture(held)
     return true
+  }
+
+  /** How the piece is read (in seconds, or in bars and beats on a grid) and the time signature its bars are in. */
+  get time(): PieceTime {
+    return this.snapshot.time
+  }
+
+  /**
+   * How the piece is read: by `time`, in seconds, as every piece is until it
+   * is told otherwise, or by `bpm`, in bars and beats on a grid that is
+   * drawn. Nothing that sounds changes: the tempo, the bars and where every
+   * stroke stands are as they were. One undo step. Returns how it is read now.
+   */
+  setTimeBase(by: TimeBase): TimeBase {
+    const score = this.document.score
+    const time = timeOf(score)
+    if (by !== 'time' && by !== 'bpm') return time.by
+    if (by === time.by) return time.by
+    const ops = timeOps(score, { by, signature: time.signature })
+    this.step(ops[0], by === 'bpm' ? 'Read the piece in bars' : 'Read the piece in seconds')
+    return by
+  }
+
+  /**
+   * The piece's time signature. Every stroke and marker stays on the beat it
+   * is on: only where the bar lines fall changes. The piece keeps its count
+   * of bars where that cuts nothing off; where bars of the new signature
+   * would end before what is painted does, it takes as many as hold it. One
+   * undo step with the length, and with how the piece is read where `by`
+   * says that too. Returns the signature the piece now has.
+   */
+  setSignature(signature: TimeSignature, by?: TimeBase): TimeSignature {
+    const score = this.document.score
+    const time = timeOf(score)
+    const base = by === 'time' || by === 'bpm' ? by : time.by
+    if (!isSignature(signature) || sameSignature(signature, time.signature)) {
+      // Nothing of the signature to change: how the piece is read is still set.
+      if (isSignature(signature)) this.setTimeBase(base)
+      return time.signature
+    }
+    const next: TimeSignature = { beats: signature.beats, unit: signature.unit }
+    const barBeats = barBeatsOf(next)
+    const beatSec = beatSecAt(tempoOf(score))
+    const strokes = settledStrokes(score)
+    const markers = this.markersEntry.of(score)
+    // The bars it takes to hold what is on the field: up to the end of the last stroke, and the bar each
+    // marker is in, since a marker stands before the end and never on it.
+    // A stroke may hang over the end as the piece stands (a tempo change leaves it its length): that part asks for no bars.
+    const fieldSec = loopLengthAt(tempoOf(score), barsOf(score), barBeatsIn(score))
+    const strokeBars = Math.max(0, ...strokes.map((stroke) => Math.ceil(Math.min(stroke.startSec + stroke.durationSec, fieldSec) / beatSec / barBeats - 1e-6)))
+    const markerBars = Math.max(0, ...markers.map((marker) => Math.floor(marker.sec / beatSec / barBeats + 1e-6) + 1))
+    const bars = clampBars(Math.max(barsOf(score), strokeBars, markerBars), barBeats)
+    const endSec = loopLengthAt(tempoOf(score), bars, barBeats)
+    const also: Operation[] = [
+      ...timeOps(score, { by: base, signature: next }),
+      ...lengthOps(score, bars, barBeats),
+      ...laneOps(score, realignOf(score), endSec),
+    ]
+    // Only a piece at the most it can be loses a marker, and then as a shorter length loses it.
+    const within = markers.filter((marker) => marker.sec < endSec - MARKER_SAME_SEC)
+    if (within.length !== markers.length) also.push({ type: 'score.setMeta', patch: { [MARKERS_META]: { ...markersToJson(within), bpm: tempoOf(score) } } })
+    // A step of its own, whatever was being done before it; a length being dragged is cut from the piece as this leaves it.
+    const held = this.suspendGesture()
+    this.lengthBase = null
+    // Before the document says it changed: whoever hears that reads the field in bars of the new signature.
+    setFieldTime(base, next)
+    setFieldBars(bars)
+    // Only a piece at the most it can be ends before it did, and is cut as a shorter length cuts it. One that
+    // ends where it did or later keeps every stroke whole, what hangs over its end too.
+    this.commit(endSec < fieldSec - 1e-6 ? cropStrokes(strokes, endSec) : strokes, 'Change time signature', also)
+    this.resumeGesture(held)
+    return next
   }
 
   /**
@@ -2123,6 +2222,20 @@ export class Arrangement {
     if (sameJson(JSON.parse(JSON.stringify(this.performEntry.of(score))) as JsonObject, wanted)) return
     const untouched = sameJson(wanted, JSON.parse(JSON.stringify(emptyPerformSet())) as JsonObject)
     this.step({ type: 'score.setMeta', patch: { [PERFORM_META_KEY]: untouched ? null : wanted } }, label)
+  }
+
+  /**
+   * Writes again what the piece says of the made instrument it plays, as one
+   * undo step: its own edits of the instrument's sounds (`edits`; left out,
+   * it plays the instrument as the library has it), or another instrument of
+   * the library in the Zone Sampler that is there, with its knobs as they
+   * are. False where the piece plays no made instrument. It needs no engine,
+   * so an edit made before the audio has started is kept as any other.
+   */
+  nameMadeInstrument(instrument: MadeInstrumentRef, label: string): boolean {
+    if (!madeInstrumentOf(this.document.score)) return false
+    this.step({ type: 'score.setMeta', patch: { [INSTRUMENT_META]: madeInstrumentEntry(instrument) } }, label)
+    return true
   }
 
   /**
@@ -2442,7 +2555,7 @@ export class Arrangement {
     // The field is read at the new document's tempo and length from here on.
     // Before the document says it changed: whoever hears that reads the field
     // at once, and a marker past the end of the piece before is not one past this end.
-    setFieldBars(barsOf(next))
+    setFieldTo(next)
     const bpm = tempoOf(next)
     setFieldTempo(bpm)
     this.document.load(next)
@@ -2511,7 +2624,7 @@ export class Arrangement {
    */
   adopt(score: Score, again = false): void {
     this.forget()
-    setFieldBars(barsOf(score))
+    setFieldTo(score)
     setFieldTempo(tempoOf(score))
     this.madeAgain = again
     try {

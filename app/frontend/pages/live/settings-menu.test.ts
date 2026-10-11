@@ -91,6 +91,32 @@ describe('settingsSections', () => {
       'general',
     ])
   })
+
+  it('lists Time second, and only where there is a piece to set it on', () => {
+    expect(settingsSections({ time: true, audio: false, link: false, files: false, account: false })).toEqual([
+      'look',
+      'time',
+      'agent',
+      'general',
+    ])
+    expect(settingsSections({ time: true, audio: true, link: true, files: true, account: true })).toEqual([
+      'look',
+      'time',
+      'audio',
+      'link',
+      'files',
+      'agent',
+      'account',
+      'general',
+    ])
+    // Said to be without one, as where it is not said at all.
+    expect(settingsSections({ time: false, audio: true, link: false, files: false, account: false })).toEqual([
+      'look',
+      'audio',
+      'agent',
+      'general',
+    ])
+  })
 })
 
 describe('sectionStep', () => {

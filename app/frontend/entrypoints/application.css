@@ -1877,6 +1877,27 @@
     flex: 1 1 0%;
   }
 
+  /* Where an edit goes, and the cells that save a piece's edits: one row, 19px and its line. */
+  .al-sounds__scope {
+    flex-wrap: wrap;
+  }
+
+  .al-sounds__scope > * {
+    block-size: 19px;
+  }
+
+  .al-sounds__where {
+    flex: 1 1 0%;
+    overflow: hidden;
+    white-space: nowrap;
+    border-inline-end: 1px solid var(--color-al-border);
+  }
+
+  /* The library's line has no cells after it. */
+  .al-sounds__where:last-child {
+    border-inline-end: 0;
+  }
+
   .al-sounds__body {
     block-size: 180px;
   }
@@ -1907,8 +1928,49 @@
     }
   }
 
+  /* Under 640px the line and its three cells do not fit one row: the line has the first row whole, the cells share the second. */
+  @container (width < 640px) {
+    .al-sounds__where {
+      flex-basis: 100%;
+      block-size: 20px;
+      border-inline-end: 0;
+      border-block-end: 1px solid var(--color-al-border);
+    }
+
+    .al-sounds__where ~ .al-cell {
+      flex: 1 1 0;
+    }
+
+    /* The library's line has no cells under it: its own line would double the row's. */
+    .al-sounds__where:last-child {
+      block-size: 19px;
+      border-block-end: 0;
+    }
+  }
+
   /* Under 520px, a width between two whole pixels too (a zoomed page has those). */
   @container (width < 520px) {
+    /*
+      The line is said whole on a phone too, in two lines where one does not hold it. Each line of words is
+      20px, and the line under them is drawn in the last pixel and not added to it, so the row is 20px or 40px.
+    */
+    .al-sounds__where {
+      block-size: auto;
+      min-block-size: 20px;
+      line-height: 20px;
+      white-space: normal;
+      border-block-end: 0;
+      box-shadow: inset 0 -1px 0 var(--color-al-border);
+    }
+
+    /* The library's line: the row's own line is its last pixel. */
+    .al-sounds__where:last-child {
+      block-size: auto;
+      min-block-size: 20px;
+      margin-block-end: -1px;
+      box-shadow: none;
+    }
+
     .al-sounds__head {
       flex-wrap: wrap;
       block-size: auto;
@@ -7096,6 +7158,89 @@ html.al-number-dragging * {
   }
 }
 
+/* ---- Randomize, the first block of a painted sound's chain (randomize-block.tsx) ---- */
+
+/* Measured as the Play block is: what it holds is laid out by the bar's height. */
+.al-randomize-room {
+  container: randomize / size;
+  block-size: 100%;
+}
+
+.al-randomize {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-sizing: border-box;
+  block-size: 100%;
+  padding: 8px 10px;
+  overflow: hidden auto;
+  scrollbar-width: none;
+}
+
+.al-randomize__group {
+  flex: none;
+}
+
+/* Four knobs across the block, their names under them as a device's are. */
+.al-randomize__knobs {
+  display: flex;
+  justify-content: space-between;
+  gap: 2px;
+}
+
+.al-randomize__line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+}
+
+.al-randomize__sounds {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: 6px;
+  min-inline-size: 0;
+}
+
+.al-randomize__sounds > .lm-dropdown {
+  flex: 1 1 0;
+  min-inline-size: 0;
+}
+
+/* Where the bar lies flat the names of the groups go and the groups close up: the controls say what they are. */
+@container randomize (max-height: 170px) {
+  .al-randomize {
+    gap: 4px;
+    padding-block: 4px;
+  }
+
+  .al-randomize .lm-group__name {
+    display: none;
+  }
+}
+
+/* Under a finger a cell of a menu is 32 wide at the least (the context menu's own rule): an amount of Randomize
+   jumps to its ends only, and Sounds has its word on a line of its own, so that no row is wider than the menu. */
+@media (pointer: coarse) {
+  .al-context-menu .al-menu-jump--mid {
+    display: none;
+  }
+
+  .al-context-menu .al-bar > .al-menu-word {
+    flex-basis: 100%;
+    block-size: 24px;
+  }
+}
+
+/* A bar a few cells high: the knobs and the line under them fit it with nothing to spare. */
+@container randomize (max-height: 90px) {
+  .al-randomize {
+    gap: 2px;
+    padding-block: 1px;
+  }
+}
+
 /* Under a finger the keys are a piano of their own width: what does not fit a phone's sheet is past its edge, as it was past the block's. */
 .al-inputs__keys {
   block-size: 96px;
@@ -10843,13 +10988,23 @@ html.al-number-dragging * {
 
 /*
   Where the second row starts (`ROW_TURN`): after Vibe, after the brush's
-  sizes, after how often the stroke sounds. What stands before it fits the
-  first row with room to spare wherever it is there.
+  sizes, after the stroke's level. What stands before it fits the first row
+  with room to spare wherever it is there.
 */
 .al-toolbar .al-toolbar__turn {
   display: var(--al-row-turn, none);
   flex: 0 0 100%;
   block-size: 0;
+}
+
+/*
+  With the brush in hand nothing of it stands after the turn (Vary is under
+  Randomize), so the spare room is next. A pixel of its own puts it on the
+  second row, where it would end the turn's line at no width and give that
+  line a row's height, a third row.
+*/
+.al-toolbar .al-toolbar__turn + .al-toolbar__space {
+  min-inline-size: 1px;
 }
 
 @container toolroom (width < 1200px) {

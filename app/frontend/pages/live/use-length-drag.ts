@@ -7,7 +7,7 @@ import {
   type RefObject,
 } from 'react'
 
-import { BEATS_PER_BAR, MAX_BARS, clampBars } from '@/audio/tempo'
+import { BEATS_PER_BAR, clampBars, maxBars } from '@/audio/tempo'
 
 /** A press on the end of the brace that moves less than this is no drag. */
 const CLICK_SLOP_PX = 3
@@ -90,7 +90,7 @@ export function useLengthDrag(options: UseLengthDragOptions) {
 
   /** The pane may scroll over at least this much. */
   function reach(drag: Drag, neededPx: number) {
-    const most = MAX_BARS * BEATS_PER_BAR * drag.pxPerBeat
+    const most = maxBars() * BEATS_PER_BAR * drag.pxPerBeat
     const next = Math.min(most, Math.max(drag.extentPx, Math.ceil(neededPx)))
     if (next === drag.extentPx) return
     drag.extentPx = next

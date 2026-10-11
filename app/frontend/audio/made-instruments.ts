@@ -24,6 +24,17 @@
 // arrangement-score.ts); the recipe and the take travel with a saved piece
 // as a made sound's recipe and its take do (saved-sessions.ts).
 //
+// The edits of an instrument's sounds are kept in two places, as a set and
+// its preset are in Ableton Live. The library's instrument has its own, in
+// its recipe. A piece that plays the instrument can keep edits of its own
+// beside the instrument's name (`MadeInstrumentRef.edits`): an edit made
+// while the piece plays the instrument goes there and nowhere else, and the
+// piece then plays the library's sounds with its own edits in place of the
+// library's (`playedInstrument`). A piece that keeps none plays the
+// instrument as the library has it. The library's instrument changes only
+// when the piece's edits are saved to it, or when it is edited while no
+// piece plays it.
+//
 // This module is data only, so anything may import it.
 
 import type { PlanarAudio } from '@kieranklaassen/live-mix'
@@ -108,10 +119,24 @@ export interface MadeInstrument {
   editedAt?: number
 }
 
+/** One sound's edit as a piece keeps it: the sound by its name, and how it plays there. */
+export interface PieceSoundEdit extends SoundEdit {
+  sound: string
+}
+
+/** A piece's own edits of an instrument's sounds: a sound left out plays as it was made. */
+export type SoundEdits = readonly PieceSoundEdit[]
+
 /** What a piece says of the instrument it plays: enough to find it, and to name it where it is missing. */
 export interface MadeInstrumentRef {
   id: string
   name: string
+  /**
+   * The piece's own edits of the instrument's sounds, in place of the ones
+   * the library's instrument has. Left out, the piece plays the instrument
+   * as the library has it, and goes on doing so when the library's changes.
+   */
+  edits?: SoundEdits
 }
 
 /** The longest name an instrument takes. */
@@ -276,10 +301,76 @@ export function isMadeInstrument(value: unknown): value is MadeInstrument {
   )
 }
 
-/** What a piece says of its instrument, read from its meta; null where it names none. */
+/**
+ * What a piece says of its instrument, read from its meta; null where it
+ * names none. Its own edits are read leniently, as a recipe's are: an entry
+ * that is no edit is passed over, and the figures are held in range where
+ * they are played (`soundEdit`).
+ */
 export function madeInstrumentRefFrom(value: unknown): MadeInstrumentRef | null {
   if (!isRecord(value) || typeof value.id !== 'string' || value.id === '') return null
-  return { id: value.id, name: typeof value.name === 'string' ? value.name : 'Instrument' }
+  const ref: MadeInstrumentRef = { id: value.id, name: typeof value.name === 'string' ? value.name : 'Instrument' }
+  if (!Array.isArray(value.edits)) return ref
+  const edits: PieceSoundEdit[] = []
+  for (const entry of value.edits as unknown[]) {
+    if (!isRecord(entry) || typeof entry.sound !== 'string' || entry.sound === '') continue
+    const edit: PieceSoundEdit = { sound: entry.sound }
+    for (const field of EDIT_FIELDS) {
+      const figure = entry[field]
+      if (isNumber(figure)) edit[field] = figure
+    }
+    edits.push(edit)
+  }
+  return { ...ref, edits }
+}
+
+const EDIT_FIELDS = ['start', 'end', 'fadeIn', 'fadeOut', 'gainDb'] as const
+
+/** The edits an instrument's sounds have: only the sounds that play otherwise than they were made, each as it plays, in the instrument's order. */
+export function soundEdits(instrument: Pick<MadeInstrument, 'sounds'>): SoundEdits {
+  const edits: PieceSoundEdit[] = []
+  for (const sound of instrument.sounds) {
+    const { edit } = withSoundEdit(sound, {})
+    if (edit) edits.push({ sound: sound.name, ...edit })
+  }
+  return edits
+}
+
+/**
+ * An instrument with `edits` in place of the ones its sounds have: a sound
+ * the edits do not name is as it was made. The same object where every
+ * sound already plays so.
+ */
+export function withSoundEdits(instrument: MadeInstrument, edits: SoundEdits): MadeInstrument {
+  // A sound named twice plays as the later entry says.
+  const named = new Map(edits.map((edit) => [edit.sound, edit]))
+  let changed = false
+  const sounds = instrument.sounds.map((sound) => {
+    const { edit: _before, ...made } = sound
+    const { sound: _name, ...wanted } = named.get(sound.name) ?? { sound: sound.name }
+    const next = withSoundEdit(made, wanted)
+    if (JSON.stringify(next.edit ?? null) === JSON.stringify(sound.edit ?? null)) return sound
+    changed = true
+    return next
+  })
+  return changed ? { ...instrument, sounds } : instrument
+}
+
+/**
+ * The library's instrument as a piece plays it: with the piece's own edits
+ * where it keeps any (`MadeInstrumentRef.edits`), else as the library has it.
+ */
+export function playedInstrument(instrument: MadeInstrument, ref: Pick<MadeInstrumentRef, 'edits'>): MadeInstrument {
+  return ref.edits === undefined ? instrument : withSoundEdits(instrument, ref.edits)
+}
+
+/** How many sounds of the two play otherwise in one than in the other: the same instrument, with one set of edits and with another. */
+export function soundsThatDiffer(one: Pick<MadeInstrument, 'sounds'>, other: Pick<MadeInstrument, 'sounds'>): number {
+  const others = new Map(other.sounds.map((sound) => [sound.name, sound]))
+  return one.sounds.filter((sound) => {
+    const beside = others.get(sound.name)
+    return !beside || JSON.stringify(soundEdit(sound)) !== JSON.stringify(soundEdit(beside))
+  }).length
 }
 
 /** The sample memory an instrument takes in the device, in bytes: four a frame a channel, of what its edits leave of each sound. */

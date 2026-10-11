@@ -59,7 +59,7 @@ import {
 import { asked, shareEnded, sharedWithCount, sharingHint, whoseSession } from './sharing'
 import { describeSoundcloudBriefly, soundcloudHint } from './soundcloud'
 import { describeStation, onRemote, stationHints } from './stations'
-import { realignOf } from './transport'
+import { pieceTimeOf, realignOf } from './transport'
 
 const MEGABYTE = 1024 * 1024
 const megabytes = (bytes: number): number => round(bytes / MEGABYTE, 1)
@@ -360,6 +360,8 @@ export function describeState(host: AgentHost) {
       pass: state.pass + 1,
       seed,
       snapSec: round(SNAP_SEC, 4),
+      // Read by time or by bpm, the time signature and the field's grid (set_time).
+      time: pieceTimeOf(host),
       follow: state.follow,
       zoom: round(state.zoom, 2),
       // Places to send the playhead to, counted from the left (set_marker, go_to_marker).
@@ -429,7 +431,7 @@ export function describeState(host: AgentHost) {
       pencil: state.pencil,
       brush: state.brush ? { soundId: state.brush.id, name: state.brush.name } : null,
       brushRows: state.brushRows,
-      // How far a new stroke of a factory sound is from its sound, kind by kind: the Vary fields beside the brush size.
+      // How far a new stroke of a factory sound is from its sound, kind by kind: Vary, under Randomize.
       vary: state.vary,
       selectedStrokeId: state.selectedId,
       // Only where there are several: the strokes selected together (Shift and a click), the one above picked last.

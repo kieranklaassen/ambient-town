@@ -107,5 +107,7 @@ describe('chainStepsAdded', () => {
     expect(chainStepsAdded(ends, true)).toBe(1)
     expect(chainStepsAdded(inside, true)).toBe(2)
     expect(chainStepsAdded(MADE, true)).toBe(2)
+    // Only the master's kind of limiter is left out: one of another kind the chain ends in is counted.
+    expect(chainStepsAdded({ ...MADE, effects: [{ deviceId: 'chorus' }, { deviceId: 'fet-limiter' }] }, true)).toBe(2)
   })
 })

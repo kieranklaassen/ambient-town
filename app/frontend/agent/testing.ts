@@ -55,10 +55,11 @@ import {
 import { DEFAULT_SING, changedSing, singSnap } from '@/pages/live/use-sing'
 import { BUILT_IN_INSTRUMENT, LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
 import { HITS_FIRST_KEY, hitKeys, keyReach, nextUsefulKey } from '@/audio/instrument-zones'
-import { ZONE_BUDGET_BYTES, ZONE_INSTRUMENT, instrumentBytes, keyName, type MadeInstrument } from '@/audio/made-instruments'
+import { ZONE_BUDGET_BYTES, ZONE_INSTRUMENT, instrumentBytes, keyName, playedInstrument, soundsThatDiffer, type MadeInstrument } from '@/audio/made-instruments'
 import { instrumentPatchId } from '@/audio/instrument-preview'
 import { DEFAULT_PREVIEW_VOLUME_DB, clampPreviewVolume } from '@/pages/live/preview-volume'
 import { EDIT_NO_INSTRUMENT, editFromSeconds } from '@/pages/live/use-instrument-editor'
+import { changeSounds, revertSounds, saveSoundsAsNew, saveSoundsToInstrument, seenSounds, type EditPlace } from '@/pages/live/instrument-edits'
 import { IMPORT_NOTHING_WAITS } from '@/pages/live/use-instrument-files'
 import { WALK_AGENT_MIC, WALK_MAIN_NO_AUDIO, WALK_NOT_RECORDING, WALK_NOT_REMOTE } from '@/pages/live/use-walk'
 import { WalkInbox } from '@/audio/walk-catch'
@@ -70,7 +71,7 @@ import { NoteRouter } from '@/audio/play-tools'
 import { newPieceScore, type StartPlugin } from '@/audio/piece-start'
 import type { PluginHost } from '@/audio/plugin-host'
 import { nextTakeSampleId, takeNumber, takeUrl } from '@/audio/takes'
-import { beatSecAt, loopLengthAt } from '@/audio/tempo'
+import { beatSecAt, defaultGrid, loopLengthAt, setFieldGrid } from '@/audio/tempo'
 import { Arrangement } from '@/pages/live/arrangement'
 import { Hand } from '@/pages/live/focus-hand'
 import { DialMacro, PERFORM_DIALS, PerformRig, followPiece } from '@/pages/live/perform'
@@ -567,6 +568,31 @@ function describeTestPrompt(kind: PromptKind, index: number, shown: boolean): Ag
 export function createTestHost(options: TestHostOptions = {}): TestHost {
   const arrangement = new Arrangement()
   const made = new MadeLibrary(options.storage ?? null)
+  // The library and the piece as an edit of an instrument's sounds reaches them. No document is behind
+  // the instrument here, so what the piece says of it is the page's own word.
+  const soundEdits: EditPlace = {
+    made,
+    playingNow: () => page.madeInstrument.named,
+    namePlaying: (named) => {
+      if (!page.madeInstrument.named) return false
+      page.madeInstrument = { ...page.madeInstrument, named }
+      return true
+    },
+  }
+  /** What the page shows of the instrument the piece plays, once the library's or the piece's own edits have changed. */
+  const showPlayed = () => {
+    const { named } = page.madeInstrument
+    const kept = named ? made.instrument(named.id) : undefined
+    if (!named || !kept) return
+    const instrument = playedInstrument(kept, named)
+    page.madeInstrument = {
+      ...page.madeInstrument,
+      instrument,
+      own: named.edits !== undefined,
+      differs: soundsThatDiffer(instrument, kept),
+      usedBytes: instrumentBytes(instrument.sounds),
+    }
+  }
   const proposals = new Proposals()
   const sketches = new Sketches()
   // Always the same hand: its lots are drawn by this seed.
@@ -635,6 +661,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   let mixerFrom: { view: StripView; open: boolean } | null = null
   let focusMixer = false
 
+  // The grid is the field's own, kept outside any one page: each one made here starts on the grid a browser starts on.
+  setFieldGrid(defaultGrid())
   // The strokes selected beside the one picked last (`select` with `add`), and the stroke they were picked with.
   let alsoSelected: { with: string | null; ids: string[] } = { with: null, ids: [] }
   const page: AgentPageState = {
@@ -666,6 +694,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     pass: 0,
     tapeSpeed: 1,
     zoom: 1,
+    grid: defaultGrid(),
+    click: false,
     follow: 'on',
     link: { ...ABSENT_LINK },
     saveState: 'saved',
@@ -1916,6 +1946,13 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     setZoom: (zoom) => {
       page.zoom = clampZoom(zoom)
     },
+    setGrid: (grid) => {
+      page.grid = grid
+      setFieldGrid(grid)
+    },
+    setClick: (on) => {
+      page.click = on
+    },
     setFollow: (follow) => {
       page.follow = follow ? 'on' : 'off'
     },
@@ -2128,27 +2165,35 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       return null
     },
     // No recording is behind an instrument here: its sounds are read at `STAND_IN_SAMPLE_RATE`.
-    instrumentSounds: async (id) => {
-      const instrument = made.instrument(id)
-      return instrument ? { instrument, sampleRate: STAND_IN_SAMPLE_RATE } : { refused: EDIT_NO_INSTRUMENT }
+    instrumentSounds: async (id, where) => {
+      const seen = seenSounds(soundEdits, id, where)
+      return seen.refused !== undefined ? seen : { ...seen, sampleRate: STAND_IN_SAMPLE_RATE }
     },
-    editInstrumentSounds: async (id, sound, change) => {
-      const instrument = made.instrument(id)
-      if (!instrument) return { refused: EDIT_NO_INSTRUMENT }
-      if (sound !== null && !instrument.sounds.some((one) => one.name === sound)) {
-        return { refused: `“${instrument.name}” has no sound called “${sound}”: it has ${instrument.sounds.map((one) => `“${one.name}”`).join(', ')}.` }
-      }
-      log.push(`edit instrument ${instrument.name} ${sound ?? 'every sound'}${change === null ? ' reset' : ''}`)
-      const next = made.editInstrumentSounds(id, sound, change === null ? null : editFromSeconds(change, STAND_IN_SAMPLE_RATE))
-      if (next && page.madeInstrument.named?.id === id) page.madeInstrument = { ...page.madeInstrument, instrument: next }
-      return next ? { instrument: next, sampleRate: STAND_IN_SAMPLE_RATE } : { refused: EDIT_NO_INSTRUMENT }
+    editInstrumentSounds: async (id, sound, change, where) => {
+      const outcome = changeSounds(soundEdits, id, sound, change === null ? null : editFromSeconds(change, STAND_IN_SAMPLE_RATE), where, AGENT_AUTHOR)
+      if (outcome.refused !== undefined) return outcome
+      log.push(`edit instrument ${outcome.instrument.name} ${sound ?? 'every sound'}${change === null ? ' reset' : ''}${outcome.where === 'piece' ? ' in the piece' : ''}`)
+      showPlayed()
+      return { ...outcome, sampleRate: STAND_IN_SAMPLE_RATE }
     },
-    hearInstrumentSound: async (id, sound) => {
-      const instrument = made.instrument(id)
-      if (!instrument) return EDIT_NO_INSTRUMENT
-      if (!instrument.sounds.some((one) => one.name === sound)) return `“${instrument.name}” has no sound called “${sound}”.`
-      log.push(`hear instrument ${instrument.name} ${sound}`)
+    hearInstrumentSound: async (id, sound, where) => {
+      const seen = seenSounds(soundEdits, id, where)
+      if (seen.refused !== undefined) return seen.refused
+      if (!seen.instrument.sounds.some((one) => one.name === sound)) return `“${seen.instrument.name}” has no sound called “${sound}”.`
+      log.push(`hear instrument ${seen.instrument.name} ${sound}`)
       return null
+    },
+    saveInstrumentSounds: (id, to, name) => {
+      const outcome = to === 'new' ? saveSoundsAsNew(soundEdits, id, name, AGENT_AUTHOR) : saveSoundsToInstrument(soundEdits, id)
+      if (outcome.refused === undefined) log.push(`save sounds of ${id} ${to === 'new' ? `as ${outcome.instrument.name}` : 'to the instrument'}`)
+      showPlayed()
+      return outcome
+    },
+    revertInstrumentSounds: (id) => {
+      const outcome = revertSounds(soundEdits, id, AGENT_AUTHOR)
+      if (outcome.refused === undefined) log.push(`revert sounds of ${outcome.instrument.name}`)
+      showPlayed()
+      return outcome
     },
     // Walk with no microphone: on a station made a remote (`page.walk.remote`) a catch that ends is three seconds, kept by a main station that is not there.
     walkCatch: async (change) => {

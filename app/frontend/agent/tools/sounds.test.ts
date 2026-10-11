@@ -152,6 +152,11 @@ describe('list_sounds', () => {
     const beats = (await call(host, 'list_sounds', { kind: 'beat', limit: 200 })).sounds
     expect(beats.some((sound: Row) => sound.family === 'drums')).toBe(true)
     expect(beats.some((sound: Row) => !('family' in sound))).toBe(true)
+    // "drum", the word list_devices has for the kits' family, lists the drum loops too, and their rows still say drums.
+    const byDrum = await call(host, 'list_sounds', { family: 'drum', limit: 200 })
+    expect(byDrum.sounds).toEqual((await call(host, 'list_sounds', { family: 'drums', limit: 200 })).sounds)
+    expect(byDrum.sounds.length).toBeGreaterThan(0)
+    expect(byDrum.sounds.every((sound: Row) => sound.family === 'drums')).toBe(true)
     expect(await refusal(host, 'list_sounds', { family: 'strings' })).toContain('family')
   })
 

@@ -254,6 +254,8 @@ interface SampleBrowserProps extends PreviewModeProps, PreviewVolumeProps {
   onPickBrush: (sample: SampleItem) => void
   /** A row was double-clicked: the effects of that sound are asked for. It is the brush by then. */
   onOpenChain?: (sample: SampleItem) => void
+  /** A row was right-clicked: its menu is asked for at that place (`SampleMenu` in `randomize.tsx`). Left out, a right-click is the browser's own. */
+  onRowMenu?: (sample: SampleItem, at: { x: number; y: number }) => void
   /** Return on the picked row: that sound is to lie across the whole piece. It is the brush by then. */
   onLayAcross?: (sample: SampleItem) => void
   /** Why the last Return laid nothing (the rows are full); said in the footer in place of the brush's description. */
@@ -341,7 +343,7 @@ export function initialBrowserView(samples: readonly SampleItem[], factorySample
   return { mode: 'samples', tab: samples.length === 0 && factorySamples.length > 0 ? 'factory' : 'library' }
 }
 
-export default function SampleBrowser({ remote = null, samples, library, factorySamples = NO_FACTORY_SAMPLES, soundPacks = SOUND_PACKS, onFetchSoundPacks = loadSoundPacks, madeSamples, generate, make, makeReady = false, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, onClean, onPull, takesPersistent = true, presets, chains, effects, localSamples, localFolderName, watchedFolder, enabled, playingSampleId, readingSampleId = null, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, onOpenChain, onLayAcross, layNote = null, onGrab, onDragChange, brushColours, inPiece, sampleInfo, sampleFaults = NO_FAULTS, previewMode = false, onPreviewModeChange, previewVolume = DEFAULT_PREVIEW_VOLUME_DB, onPreviewVolumeChange, className = '', style, children }: SampleBrowserProps) {
+export default function SampleBrowser({ remote = null, samples, library, factorySamples = NO_FACTORY_SAMPLES, soundPacks = SOUND_PACKS, onFetchSoundPacks = loadSoundPacks, madeSamples, generate, make, makeReady = false, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, onClean, onPull, takesPersistent = true, presets, chains, effects, localSamples, localFolderName, watchedFolder, enabled, playingSampleId, readingSampleId = null, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, onOpenChain, onRowMenu, onLayAcross, layNote = null, onGrab, onDragChange, brushColours, inPiece, sampleInfo, sampleFaults = NO_FAULTS, previewMode = false, onPreviewModeChange, previewVolume = DEFAULT_PREVIEW_VOLUME_DB, onPreviewVolumeChange, className = '', style, children }: SampleBrowserProps) {
   const list = useRef<HTMLDivElement>(null)
   const madeWays = { make: make !== undefined && makeReady, generate: generate !== undefined }
   const fileInput = useRef<HTMLInputElement>(null)
@@ -535,8 +537,31 @@ export default function SampleBrowser({ remote = null, samples, library, factory
   // What a row's presses do, as the pane is now: a row that was not drawn again (SteadyRow) still acts on this.
   // The second press of a double press opens the effects of the row the first was on: that press makes it the brush, and the foot then opens over the last rows in sight.
   const doublePress = useDoublePress<SampleItem>((sample) => String(sample.id), (sample) => onOpenChain?.(sample), sampleRowPressed)
-  const act = useRef({ onGrab, onDragStart, onDragChange, onPickBrush, onPlay, onStop, onOpenChain, prefs, began: doublePress.began })
-  act.current = { onGrab, onDragStart, onDragChange, onPickBrush, onPlay, onStop, onOpenChain, prefs, began: doublePress.began }
+  const act = useRef({ onGrab, onDragStart, onDragChange, onPickBrush, onPlay, onStop, onOpenChain, onRowMenu, prefs, began: doublePress.began })
+  act.current = { onGrab, onDragStart, onDragChange, onPickBrush, onPlay, onStop, onOpenChain, onRowMenu, prefs, began: doublePress.began }
+
+  // The menu key, or Shift+F10, with the keys on the list: the focus is the list's own and not a row's, so the list
+  // is asked for a menu. It is the picked row's, the brush's, at that row where it is drawn. A pointer's right-click
+  // has its row (the handler there); one on the list's empty part is the browser's.
+  const pickedRow = useRef({ walkable, brushSampleId })
+  pickedRow.current = { walkable, brushSampleId }
+  useEffect(() => {
+    const pane = list.current
+    if (!pane) return
+    const onMenuKey = (event: MouseEvent) => {
+      const { onRowMenu } = act.current
+      if (!onRowMenu || event.button === 2 || (event as Partial<PointerEvent>).pointerType === 'touch') return
+      if ((event.target as Element).closest('[data-testid="sample-row"]')) return
+      const picked = pickedRow.current.walkable.find((sample) => sample.id === pickedRow.current.brushSampleId)
+      if (!picked) return
+      event.preventDefault()
+      const box = (pane.querySelector(`[data-row-key="${picked.id}"]`) ?? pane).getBoundingClientRect()
+      onRowMenu(picked, { x: box.left + 24, y: Math.min(box.bottom, box.top + 20) })
+    }
+    pane.addEventListener('contextmenu', onMenuKey)
+    return () => pane.removeEventListener('contextmenu', onMenuKey)
+    // The list is in the page only while the samples show.
+  }, [mode])
 
   /** What is known of a sample now: decoded, or for a factory or made sound from its recipe. */
   function describe(sample: SampleItem) {
@@ -582,6 +607,15 @@ export default function SampleBrowser({ remote = null, samples, library, factory
         onClick={(event) => { act.current.began(sample, event.detail); act.current.prefs.noteRecent(sampleKey(sample.id, sample.name)); act.current.onPickBrush(sample); if (previewMode && enabled) act.current.onPlay(sample) }}
         // On the row itself, not on one of its buttons: the click before it made the sound the brush.
         onDoubleClick={(event) => { if (!(event.target as HTMLElement).closest('button')) act.current.onOpenChain?.(sample) }}
+        // A right-click on the row opens its menu where the pointer is; the menu key, which has no place, opens it at the row.
+        // A finger that rests on a row is carrying it, so its long press is left as it was.
+        onContextMenu={(event) => {
+          const { onRowMenu } = act.current
+          if (!onRowMenu || (event.nativeEvent as Partial<PointerEvent>).pointerType === 'touch') return
+          event.preventDefault()
+          const box = event.currentTarget.getBoundingClientRect()
+          onRowMenu(sample, event.clientX === 0 && event.clientY === 0 ? { x: box.left + 24, y: box.bottom } : { x: event.clientX, y: event.clientY })
+        }}
         aria-current={isBrush ? 'true' : undefined}
         title={fault ?? (factory ? `${factory.description} Click to paint with it, or drag it onto the field.`.trim() : 'Click to paint with this sample, or drag it onto the field')}
         className={`group relative flex h-5 cursor-pointer items-stretch border-b border-al-line text-[11px] text-al-text ${isBrush ? LOADED_ROW : 'hover:bg-al-raised'}`}
@@ -591,7 +625,7 @@ export default function SampleBrowser({ remote = null, samples, library, factory
         data-unreadable={fault ? '' : undefined}
         {...(fault
           ? infoProps('Cannot be read', infoText(fault, 'It stays listed so you can see why it is silent. Its play cell tries to read it again.'))
-          : infoProps(ROW_TITLES[tab], infoText(`${click} Drag it onto the field to lay one stroke there: it shows as that stroke while you carry it. Let go just beside the field, it lands at the nearest place: left of the start is the start.${onLayAcross ? ' Return lays it across the whole piece, on the first rows free the whole way; with none free it lays nothing.' : ''}${onOpenChain ? ' A double-click opens its effects in the bottom bar.' : ''}`, marks && `On the row: ${marks}.`)))}
+          : infoProps(ROW_TITLES[tab], infoText(`${click} Drag it onto the field to lay one stroke there: it shows as that stroke while you carry it. Let go just beside the field, it lands at the nearest place: left of the start is the start.${onLayAcross ? ' Return lays it across the whole piece, on the first rows free the whole way; with none free it lays nothing.' : ''}${onOpenChain ? ' A double-click opens its effects in the bottom bar.' : ''}${onRowMenu ? ' A right-click opens its menu: Randomize, how far the strokes it lays vary.' : ''}`, marks && `On the row: ${marks}.`)))}
       >
         <PlayCell playing={playing} rendering={reading} disabled={!enabled} onClick={() => { if (playing || reading) act.current.onStop(); else { /* What is heard is what is picked: the arrows go on from this row. */ if (!isBrush) act.current.onPickBrush(sample); act.current.onPlay(sample) } }} label={playing || reading ? 'Stop' : 'Play'} testId="sample-play" info={!enabled ? 'Cannot play while sound is off or another sound is loading. Sound turns on with your first click on the page.' : fault && !reading ? 'Tries to read this sound again. It has no audio now, and the row says why.' : reading ? 'The sound is being read and plays as soon as it is there. A press calls it off.' : playing ? 'Stops this sound. The field plays on as it was.' : `Plays this sound once${isBrush ? '' : ' and picks its row, so it is the brush and the arrow keys go on from it'}. Anything else being auditioned stops.${onLayAcross ? ' Return then lays the sound you heard across the piece.' : ''}`} />
         <span className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5">
@@ -647,7 +681,7 @@ export default function SampleBrowser({ remote = null, samples, library, factory
     const { described, kind, bpm, durationSec } = describe(sample)
     const isBrush = brushSampleId === sample.id
     const colour = isBrush || !inPiece || inPiece.has(sample.id) ? brushColours.get(sample.id) : undefined
-    const shows = [sample.name, sample.url, playingSampleId === sample.id, readingSampleId === sample.id, isBrush, colour, kind, bpm, durationSec, described?.description, sampleFaults.get(sample.id), enabled, previewMode, filter, starred.has(sampleKey(sample.id, sample.name)), onLayAcross !== undefined, onOpenChain !== undefined, onClean !== undefined, onPull !== undefined].join('\u0001')
+    const shows = [sample.name, sample.url, playingSampleId === sample.id, readingSampleId === sample.id, isBrush, colour, kind, bpm, durationSec, described?.description, sampleFaults.get(sample.id), enabled, previewMode, filter, starred.has(sampleKey(sample.id, sample.name)), onLayAcross !== undefined, onOpenChain !== undefined, onRowMenu !== undefined, onClean !== undefined, onPull !== undefined].join('\u0001')
     return <SteadyRow key={sample.id} shows={shows} draw={() => row(sample)} />
   }
 
