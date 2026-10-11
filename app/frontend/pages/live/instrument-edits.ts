@@ -176,12 +176,17 @@ export function saveSoundsAsNew(place: EditPlace, id: string, name?: string, aut
   return { ...standing(fresh, named, 'piece'), saved: fresh.sounds.length }
 }
 
-/** Lets go of the open piece's own edits of an instrument's sounds: it plays it as the library has it again. One undo step. */
+/**
+ * Lets go of the open piece's own edits of an instrument's sounds: it plays
+ * it as the library has it again. One undo step. A piece that keeps none is
+ * told so, as a save to the instrument is: nothing was let go of.
+ */
 export function revertSounds(place: EditPlace, id: string, author?: Author): Seen {
   const before = seenSounds(place, id, 'piece')
-  if (before.refused !== undefined || !before.own) return before
+  if (before.refused !== undefined) return before
   const found = place.made.instrument(id)
   if (!found) return { refused: EDIT_NO_INSTRUMENT }
+  if (!before.own) return { refused: followsLibrary(found) }
   const named: MadeInstrumentRef = { id, name: found.name }
   const refused = write(place, named, `Play ${found.name} as the library has it`, author)
   return refused === null ? standing(found, named, 'piece') : { refused }

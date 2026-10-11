@@ -12,7 +12,7 @@ import { useSyncExternalStore } from 'react'
 import type { StorageLike } from '@kieranklaassen/live-mix'
 
 import type { PaintTool } from './paint-tools'
-import type { AutomationPoint } from './timeline-model'
+import { snapDownSec, snapUpSec, type AutomationPoint } from './timeline-model'
 
 export type PointerKind = 'mouse' | 'touch' | 'pen'
 
@@ -346,8 +346,8 @@ export function scratchedSpan(
   const clampRow = (row: number) => Math.min(rows - 1, Math.max(0, row))
   const top = clampRow(Math.floor(scratch.topPx / rowPx))
   const bottom = clampRow(Math.floor(scratch.bottomPx / rowPx))
-  const from = stepSec > 0 ? Math.floor(scratch.fromSec / stepSec) * stepSec : scratch.fromSec
-  const to = stepSec > 0 ? Math.ceil(scratch.toSec / stepSec) * stepSec : scratch.toSec
+  const from = snapDownSec(scratch.fromSec, stepSec)
+  const to = snapUpSec(scratch.toSec, stepSec)
   return {
     fromSec: Math.max(0, from),
     toSec: Math.min(loopLengthSec, to),

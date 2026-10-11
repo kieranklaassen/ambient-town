@@ -4,7 +4,8 @@
 // field adds a stroke, Mod+A selects them all, and the keys that were about
 // the one selected stroke (0 to mute, R to reverse, Delete) are then about
 // every one of them, each as one step of undo. Mod+J with one stroke selected
-// says how a second is selected.
+// says how a second is selected. In a piece read by BPM, Mod+U puts every one
+// of them on the grid.
 //
 // The field's own part of this is in stroke-select-several.test.tsx, the menu
 // in stroke-menu-merge.test.tsx and the merge in use-stroke-merge.test.ts.
@@ -16,6 +17,7 @@
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { DEFAULT_SIGNATURE, setFieldTime } from '@/audio/tempo'
 import { Arrangement } from '@/pages/live/arrangement'
 import { SAVE_DELAY_MS, readStoredArrangement, storeArrangement } from '@/pages/live/arrangement-storage'
 import Live from '@/pages/live/index'
@@ -221,5 +223,58 @@ describe('the page with several strokes selected', () => {
     await key({ key: 'j', code: 'KeyJ', metaKey: true })
     await until(() => expect(document.body.textContent).toContain(MERGE_NEEDS_TWO))
     expect(onField()).toEqual(['a', 'b', 'c'])
+  }, 60_000)
+
+  it('puts every selected stroke on the grid with Mod+U, in a piece read by BPM, as one step of undo', async () => {
+    // The browser kept a piece read by BPM, with its strokes a little off the beat: a beat is half a second.
+    const piece = new Arrangement()
+    piece.ensureSound({ sampleId: 7, name: 'Rain', url: '/rain.wav', colour: 1 })
+    piece.commit([testStroke('a', 2.1), testStroke('b', 10.2), testStroke('c', 20.2)], 'Paint')
+    piece.setTimeBase('bpm')
+    storeArrangement(window.localStorage, piece.serialize())
+    try {
+      await open()
+      await shiftClick('a')
+      await shiftClick('c')
+      expect(lit()).toEqual(['a', 'c'])
+      const places = async () => (await kept()).map((stroke) => [stroke.id, stroke.startSec, stroke.durationSec])
+
+      await key({ key: 'u', code: 'KeyU', metaKey: true })
+      // The two selected are on the beat, start and end; the third stays where it was.
+      expect(await places()).toEqual([
+        ['a', 2, 4],
+        ['b', 10.2, 4],
+        ['c', 20, 4],
+      ])
+      expect(lit()).toEqual(['a', 'c'])
+      // One step: undo has both back off the beat.
+      await key({ key: 'z', code: 'KeyZ', metaKey: true })
+      expect(await places()).toEqual([
+        ['a', 2.1, 4],
+        ['b', 10.2, 4],
+        ['c', 20.2, 4],
+      ])
+
+      // The menu of one of them says it of both, and does it to both.
+      await act(async () => {
+        fireEvent(
+          drawn('a'),
+          new PointerEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, pointerId: 1, pointerType: 'mouse', clientX: 60, clientY: 130 }),
+        )
+      })
+      const row = () => document.querySelector<HTMLButtonElement>('[data-testid="stroke-menu-quantize"]')!
+      await until(() => expect(row()).not.toBeNull())
+      expect(row().textContent).toContain('Quantize 2 strokes')
+      expect(row().disabled).toBe(false)
+      await act(async () => void fireEvent.click(row()))
+      expect((await places()).map(([id, startSec]) => [id, startSec])).toEqual([
+        ['a', 2],
+        ['b', 10.2],
+        ['c', 20],
+      ])
+    } finally {
+      // How a piece is read is the field's own, outside any one page: the next test's piece is read by time.
+      setFieldTime('time', DEFAULT_SIGNATURE)
+    }
   }, 60_000)
 })

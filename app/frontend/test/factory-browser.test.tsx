@@ -428,6 +428,29 @@ describe('PatchBrowser', () => {
   const chipCount = (id: string) => within(chip(id)).getByTestId('chip-count').textContent
   const ids = () => screen.queryAllByTestId('preset-row').map((item) => item.dataset.patchId)
 
+  it('lists every kind at the end of the line of kinds, for the ones the line has no room to show', () => {
+    setup()
+    const menu = screen.getByTestId('preset-jump-menu') as HTMLSelectElement
+    expect([...menu.options].map((option) => option.textContent)).toEqual(['Every kind', 'Pads · 2', 'Keys · 1'])
+    expect(menu.value).toBe('')
+    expect(menu.getAttribute('data-lm-info-title')).toBe('Every kind')
+
+    // A pick there is a press on that kind's chip.
+    fireEvent.change(menu, { target: { value: 'bank-keys' } })
+    expect(screen.getByTestId('preset-jump-bank-keys').getAttribute('aria-pressed')).toBe('true')
+    expect(ids()).toEqual(['felt'])
+    expect(menu.value).toBe('bank-keys')
+
+    fireEvent.change(menu, { target: { value: '' } })
+    expect(kindCells().every((cell) => cell.getAttribute('aria-pressed') === 'false')).toBe(true)
+    expect(ids()).toEqual(['warm', 'glass', 'felt'])
+
+    // The search, the pack, what narrows the list and the kinds are one head, as the Samples list has.
+    const head = screen.getByTestId('preset-head')
+    for (const id of ['patch-filter', 'preset-scope', 'preset-jump']) expect(within(head).getByTestId(id)).toBeTruthy()
+    expect(within(head).getByRole('group', { name: 'Show only' }).textContent).toContain('Press a kind to see it alone')
+  })
+
   it('has a cell per kind with its count: a click shows that kind alone, another click all again', () => {
     setup()
     expect(kindCounts()).toEqual(['Pads 2', 'Keys 1'])
@@ -1725,9 +1748,10 @@ describe('PresetBrowser and ChainBrowser', () => {
 
     const target = screen.getByTestId('chain-target')
     expect(target.textContent).toBe('OntoKeysStrokesMicMaster')
-    const cells = within(target).getAllByRole('radio')
+    // One choice of the kit's, as the source of the samples is: the lit option is the pressed one.
+    const cells = within(within(target).getByRole('group', { name: 'Onto' })).getAllByRole('button')
     expect(cells.map((cell) => cell.textContent)).toEqual(['Keys', 'Strokes', 'Mic', 'Master'])
-    expect(cells.map((cell) => cell.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false', 'false'])
+    expect(cells.map((cell) => cell.getAttribute('aria-pressed'))).toEqual(['true', 'false', 'false', 'false'])
     fireEvent.click(screen.getByTestId('chain-target-master'))
     expect(onChannelChange).toHaveBeenCalledWith('master')
     // Onto Keys, there is no sound to name.
@@ -1865,7 +1889,7 @@ describe('PresetBrowser and ChainBrowser', () => {
 
   it('names the action after the channel lit in Onto, and the sound a chain goes onto', () => {
     chains({ sampleId: 7, name: 'Rain', colour: 2 }, 'sound')
-    expect(screen.getByTestId('chain-target-sound').getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByTestId('chain-target-sound').getAttribute('aria-pressed')).toBe('true')
     expect(screen.getByTestId('chain-onto-sound').textContent).toBe('Rain')
     fireEvent.click(screen.getAllByTestId('chain-pick')[0])
     expect(screen.getByTestId('chain-load').textContent).toBe('Load onto Strokes')

@@ -24,15 +24,29 @@ import { TAPE_MAX_DRIFT, clampTapeSpeed, tapeCents } from '@/audio/tape'
 import { lanePositionSec } from '@/pages/live/lane-playheads'
 import {
   BEAT_SEC,
+  COMMON_SIGNATURES,
   DEFAULT_BARS,
+  DEFAULT_BAR_BEATS,
   DEFAULT_BPM,
+  GRID_STEPS,
   MAX_BARS,
   MAX_BPM,
   MAX_LOOP_LENGTH_SEC,
   MIN_BARS,
   MIN_BPM,
+  SNAP_ON,
+  SNAP_SEC,
+  TIME_BASES,
+  barBeatsOf,
   barsLabel,
+  gridLabel,
   loopLengthAt,
+  maxBars,
+  signatureFrom,
+  signatureLabel,
+  type FieldGrid,
+  type GridStep,
+  type TimeBase,
 } from '@/audio/tempo'
 import { ZOOM_MAX, ZOOM_MIN } from '@/pages/live/timeline-view'
 
@@ -44,6 +58,7 @@ import {
   number,
   object,
   round,
+  string,
   type AgentTool,
 } from '../tool'
 import type { AgentHost } from '../host'
@@ -61,6 +76,33 @@ function transportOf(host: AgentHost) {
     loopLengthSec: round(LOOP_LENGTH_SEC, 4),
     beatSec: round(BEAT_SEC, 4),
     pass: state.pass + 1,
+  }
+}
+
+/**
+ * How the piece is read (by time, in seconds, or by BPM, in bars and beats),
+ * its time signature, and the field's grid: what the Time section of the
+ * settings, the tempo and signature in the status bar and the Grid cell say.
+ */
+export function pieceTimeOf(host: AgentHost) {
+  const { by, signature } = host.arrangement.time
+  const { grid } = host.state()
+  const byTempo = by === 'bpm'
+  return {
+    by,
+    signature: signatureLabel(signature),
+    // A beat is a quarter note, as the tempo counts it: a bar of 6/8 is three of them.
+    barBeats: barBeatsOf(signature),
+    bars: host.arrangement.bars,
+    mostBars: maxBars(barBeatsOf(signature)),
+    bpm: host.arrangement.bpm,
+    // The grid is this browser's own; it is drawn, and landed on, only while the piece is read by BPM.
+    grid: { step: grid.step, triplets: grid.triplet, snap: grid.snap, label: gridLabel(grid), drawn: byTempo },
+    // A tick on every count of the bar while the piece plays; it sounds only while the piece is read by BPM.
+    click: host.state().click,
+    // What a placed stroke lands on now, in seconds; with landsOn false it lands where it is put.
+    snapSec: round(SNAP_SEC, 4),
+    landsOn: SNAP_ON,
   }
 }
 
@@ -118,7 +160,7 @@ export function realignOf(host: AgentHost) {
 }
 
 /** What the times come to at the tempo a new piece has: the field's length is the tempo's, so they move with it. */
-const DEFAULT_LOOP_SEC = loopLengthAt(DEFAULT_BPM, DEFAULT_BARS)
+const DEFAULT_LOOP_SEC = loopLengthAt(DEFAULT_BPM, DEFAULT_BARS, DEFAULT_BAR_BEATS)
 const HORIZONS = (['10m', '1h', '8h'] as const)
   .map((every) => `"${every}" is ${formatSpan(realignHorizonSec(every, DEFAULT_LOOP_SEC) ?? 0)}`)
   .join(', ')
@@ -279,10 +321,11 @@ export const transportTools: AgentTool[] = [
   {
     name: 'set_length',
     title: 'Set the length',
-    description: `How long the piece is, in bars of four beats: ${MIN_BARS} to ${MAX_BARS}, ${barsLabel(DEFAULT_BARS)} until it is changed. The loop, the ruler and every time on the timeline run to that end (loopLengthSec in the result): the brace along the top of the ruler, its end dragged, and the Length field in the row over the field, where a person types the length in seconds and the piece takes the nearest whole bars. bars sets it. A longer piece gets empty bars at the end; a shorter one loses the strokes and markers that start past the new end, and a stroke that runs over it is cut there. duplicate: true doubles the piece instead and paints every stroke again in its second half, as Double and Mod+D with no stroke selected do (Duplicate Time in Ableton Live). Either is one undo step, and the lanes of a realign are planned again over the new length. Call it with neither to read the length.`,
+    description: `How long the piece is, in bars: ${MIN_BARS} to ${MAX_BARS} bars of four beats, ${barsLabel(DEFAULT_BARS)} until it is changed. With another time signature (set_time) the bars are that signature's, and the most there can be is as many as come to ${MAX_BARS * 4} quarter notes (mostBars in set_time's result). The loop, the ruler and every time on the timeline run to that end (loopLengthSec in the result): the brace along the top of the ruler, its end dragged, and the Length field in the row over the field, where a person types the length in seconds (in bars, in a piece read by BPM) and the piece takes the nearest whole bars. bars sets it. A longer piece gets empty bars at the end; a shorter one loses the strokes and markers that start past the new end, and a stroke that runs over it is cut there. duplicate: true doubles the piece instead and paints every stroke again in its second half, as Double and Mod+D with no stroke selected do (Duplicate Time in Ableton Live). Either is one undo step, and the lanes of a realign are planned again over the new length. Call it with neither to read the length.`,
     area: 'transport',
     input: object({
-      bars: integer('How many bars the piece is.', { minimum: MIN_BARS, maximum: MAX_BARS }),
+      // Bars of one beat can be four times as many as bars of four: the piece holds the same beats either way.
+      bars: integer('How many bars the piece is, in bars of its time signature.', { minimum: MIN_BARS, maximum: MAX_BARS * 4 }),
       duplicate: boolean('Double the piece, with its strokes painted again in the second half.'),
     }),
     run: async (args: { bars?: number; duplicate?: boolean }, host) => {
@@ -290,11 +333,53 @@ export const transportTools: AgentTool[] = [
         fail('Give bars or duplicate, not both: duplicate doubles the piece as long as it is.')
       }
       if (args.duplicate && !host.arrangement.duplicateBars()) {
-        fail(`The piece is ${barsLabel(host.arrangement.bars)}: doubled it would be past the ${MAX_BARS} a piece can be.`)
+        fail(`The piece is ${barsLabel(host.arrangement.bars)}: doubled it would be past the ${maxBars(barBeatsOf(host.arrangement.time.signature))} a piece can be.`)
+      }
+      const most = maxBars(barBeatsOf(host.arrangement.time.signature))
+      if (args.bars !== undefined && args.bars > most) {
+        fail(`A piece in ${signatureLabel(host.arrangement.time.signature)} can be ${most} bars at most: bars was ${args.bars}.`)
       }
       if (args.bars !== undefined) host.arrangement.setBars(args.bars)
       await host.settle()
       return { ...transportOf(host), strokes: host.arrangement.strokes.length }
+    },
+  },
+  {
+    name: 'set_time',
+    title: 'Time based or BPM based; signature; grid',
+    description: `How the piece is read, which is the Time section of the settings. by "time" (how every piece starts): the page says seconds, the ruler is a clock, Length is typed in seconds and the field is open; what is placed still lands on the beats of the tempo underneath. by "bpm": the page says bars and beats, the tempo, the time signature and the grid stand in the status bar at the foot, the ruler counts bars, Length is Bars, and the field has a grid that is drawn and that a stroke laid, dropped, moved or trimmed lands on. Switching changes nothing that sounds and is one undo step, saved with the piece. signature is the time signature, as "3/4" or "6/8" (${COMMON_SIGNATURES.map(signatureLabel).join(', ')} are listed on the page; any of 1 to 32 beats of a half, quarter, eighth or sixteenth note whose bar is 1 to 16 quarter notes is taken): a beat stays a quarter note, as the tempo counts it, so only where the bar lines fall changes and every stroke stays on its beat. The piece keeps its count of bars where that cuts nothing off, and takes as many as hold what is painted where it would; one undo step. A signature given while the piece is read by time switches it to bpm, unless by says "time". grid, triplets and snap are the field's grid, the Grid cell beside them: how far apart its lines are (${GRID_STEPS.join(', ')}), whether they are triplets (three in the room of two; a grid of whole bars is left as it is), and whether what is placed lands on them (off, the lines stay and placement is free). The grid is this browser's own, like the zoom: not saved with the piece and no undo step, and there only while the piece is read by bpm. click is the click beside it: a tick on every count of the bar while the piece plays, the first of each bar higher, for playing or recording in time. It is only heard (not in an export, not in what keep_played or the tape reel hold, not in the master sent to Link), it is this browser's own too, and it sounds only while the piece is read by bpm. The chords still count their bars in fours whatever the signature, and set_tempo sets the tempo either way. Call it with nothing to read all of it.`,
+    area: 'transport',
+    input: object({
+      by: choice('How the piece is read: in seconds, or in bars and beats on a grid.', TIME_BASES),
+      signature: string('The time signature, as "3/4" or "6/8".'),
+      grid: choice('How far apart the lines of the grid are.', GRID_STEPS),
+      triplets: boolean('The grid is triplets: three lines in the room of two.'),
+      snap: boolean('What is placed lands on the grid.'),
+      click: boolean('The click: a tick on every count of the bar while the piece plays.'),
+    }),
+    run: async (args: { by?: TimeBase; signature?: string; grid?: GridStep; triplets?: boolean; snap?: boolean; click?: boolean }, host) => {
+      const signature = args.signature === undefined ? undefined : signatureFrom(args.signature)
+      if (signature === null) {
+        fail(`"${args.signature}" is no time signature the piece can take: 1 to 32 beats of a half, quarter, eighth or sixteenth note, with a bar of 1 to 16 quarter notes, written as "3/4".`)
+      }
+      const setsGrid = args.grid !== undefined || args.triplets !== undefined || args.snap !== undefined
+      // Switching the click off is never refused: only what needs the piece read in bars is.
+      const asksGrid = setsGrid || args.click === true
+      // How the piece will be read once this is done: a signature asked for is a piece read in bars.
+      const by = args.by ?? (signature ? 'bpm' : host.arrangement.time.by)
+      if (asksGrid && by !== 'bpm') {
+        fail('The field has a grid and a click only while the piece is read by bpm: give by "bpm" with it.')
+      }
+      if (signature) host.arrangement.setSignature(signature, by)
+      else if (args.by !== undefined) host.arrangement.setTimeBase(args.by)
+      if (setsGrid) {
+        const now = host.state().grid
+        const next: FieldGrid = { step: args.grid ?? now.step, triplet: args.triplets ?? now.triplet, snap: args.snap ?? now.snap }
+        host.setGrid(next)
+      }
+      if (args.click !== undefined) host.setClick(args.click)
+      await host.settle()
+      return { ...pieceTimeOf(host), loopLengthSec: round(LOOP_LENGTH_SEC, 4), strokes: host.arrangement.strokes.length }
     },
   },
   {

@@ -5,11 +5,11 @@ import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 import { BarGroup, Dropdown, Joined, PlainAction, Tick } from '@/kit'
 
 import type { LinkAudioState } from '@/audio/link-sync'
-import { tapeLabel, tapeReach } from '@/audio/tape'
+import { TAPE_MAX_DRIFT, tapeLabel, tapeReach } from '@/audio/tape'
 import HeaderPanel from './header-panel'
 import OpenWindowCell, { type OpenWindowTools } from './open-window'
 import { keyLine } from './info-keys'
-import { DEFAULT_BPM, FIELD_BARS, MAX_BPM, MIN_BPM, bpmLabel, loopLengthAt } from '@/audio/tempo'
+import { DEFAULT_BPM, FIELD_BARS, MAX_BPM, MIN_BPM, barBeatsOf, barPlaceLabel, beatSecAt, bpmLabel, loopLengthAt, type TimeSignature } from '@/audio/tempo'
 import { formatShortcutKeys, isMacPlatform, shortcutKeys, shortcutLabel } from './keymap'
 import { ChevronDown } from './picker'
 import type { PlayheadStore } from './playhead-store'
@@ -120,6 +120,12 @@ interface TransportProps {
   bpm?: number
   /** How many bars the piece is; left out, the field's own. */
   bars?: number
+  /**
+   * The piece's time signature, while it is read by tempo: the playhead is
+   * then said in bars and beats, and the loop's length in bars. Left out, the
+   * piece is read by time and the bar says seconds.
+   */
+  signature?: TimeSignature
   /** Ableton Link; left out, the bar has no Link cell. */
   link?: LinkCell
   onLinkToggle?: () => void
@@ -226,6 +232,9 @@ export function useTransportRoom(bar: RefObject<HTMLElement | null>, menu: boole
   }, [bar, shown])
   return menu ? 'menu' : room
 }
+
+/** The most figures the tape's drift is written with: "+6.0%". */
+const DRIFT_FIGURES = tapeLabel(1 + TAPE_MAX_DRIFT).length
 
 /** What the Link cell says in it: "Link" while it is off, and the count of other programs in the session while it is on. */
 export function linkLabel(link: LinkCell): string {
@@ -477,6 +486,7 @@ export default function Transport({
   markers,
   bpm,
   bars = FIELD_BARS,
+  signature,
   link,
   onLinkToggle,
   linkMenu,
@@ -506,9 +516,12 @@ export default function Transport({
   const linkable = link?.status === 'on' || link?.status === 'off'
   // How long the loop is: the piece's length at this tempo, in seconds.
   const loopSec = loopLengthAt(bpm ?? DEFAULT_BPM, bars)
-  const loopLabel = `${formatSeconds(loopSec)}s`
+  // Read by tempo the length is a count of bars. The count stands by itself: the row over the field says bars
+  // beside it, and a word here would be one more the bar has to find room for.
+  const loopLabel = signature ? String(bars) : `${formatSeconds(loopSec)}s`
   // The room the length has, and the drift in its place: six figures, or as many as a long piece's length takes ("626.94s").
-  const loopRoom = { width: `${Math.max(6, loopLabel.length)}ch` }
+  // A count of bars is short, and has the room the drift itself takes: the readout is then no wider than the one in seconds.
+  const loopRoom = { width: `${Math.max(signature ? DRIFT_FIGURES : 6, loopLabel.length)}ch` }
   const named = room === 'wide'
   const worded = room === 'wide' || room === 'mid'
   return (
@@ -697,10 +710,16 @@ export default function Transport({
           data-testid="playhead-readout"
           {...infoProps(
             'Playhead',
-            'Where the playhead is, in seconds from the start of the loop, and after "of" how long the loop is. A click on the ruler or the open field puts the playhead there.',
+            signature
+              ? 'Where the playhead is, as bar, beat and sixteenth from the start of the loop, and after "of" how many bars the loop is. A click on the ruler or the open field puts the playhead there.'
+              : 'Where the playhead is, in seconds from the start of the loop, and after "of" how long the loop is. A click on the ruler or the open field puts the playhead there.',
           )}
         >
-          <PlayheadSeconds playhead={playhead} figures={readoutOf(loopSec).length} />
+          {signature ? (
+            <PlayheadBars playhead={playhead} bpm={bpm ?? DEFAULT_BPM} bars={bars} signature={signature} />
+          ) : (
+            <PlayheadSeconds playhead={playhead} figures={readoutOf(loopSec).length} />
+          )}
           <span className="al-transport__of">of</span>
           {drifting ? (
             // In the place of the loop's length, and as wide: how far off speed the tape runs.
@@ -1060,6 +1079,45 @@ function PlayheadSeconds({ playhead, figures: width }: { playhead: PlayheadStore
   return (
     <span ref={cellRef} className="al-ticking text-al-control-value">
       <span ref={figuresRef} />
+    </span>
+  )
+}
+
+/** How fine a place the playhead is kept to after it is put somewhere, in seconds (`use-clip-transport.ts`). */
+const PLAYHEAD_GRAIN_SEC = 0.01
+
+/**
+ * The playhead as bar, beat and sixteenth, for a piece read by tempo: written
+ * to the page as the playhead moves, as the seconds are, into a cell as wide
+ * as the last place of the piece is written.
+ */
+function PlayheadBars({ playhead, bpm, bars, signature }: { playhead: PlayheadStore; bpm: number; bars: number; signature: TimeSignature }) {
+  const figuresRef = useRef<HTMLSpanElement>(null)
+  const { beats, unit } = signature
+  // The widest the place is ever written: the last sixteenth of the last bar.
+  const widest = `${bars}.${beats}.4`.replace(/\d/g, '0')
+  useLayoutEffect(() => {
+    const figures = figuresRef.current
+    if (!figures) return
+    const beatSec = beatSecAt(bpm)
+    let shown = ''
+    const move = () => {
+      // The playhead is kept to a hundredth of a second, which at most tempos is no whole part of a beat: half
+      // of that is added, so a playhead put on a line reads as on it and not as a sixteenth before.
+      // Never past the last sixteenth of the piece: there is no bar after its last.
+      const at = Math.min(playhead.get() + PLAYHEAD_GRAIN_SEC / 2, Math.max(0, bars * barBeatsOf({ beats, unit }) * beatSec - 1e-6))
+      const next = barPlaceLabel(at / beatSec, { beats, unit })
+      if (next === shown) return
+      shown = next
+      if (figures.firstChild) figures.firstChild.nodeValue = next
+      else figures.textContent = next
+    }
+    move()
+    return playhead.subscribe(move)
+  }, [playhead, bpm, bars, beats, unit])
+  return (
+    <span className="al-ticking text-right text-al-control-value" data-figures={widest} data-testid="playhead-bars">
+      <span ref={figuresRef} className="text-right" />
     </span>
   )
 }

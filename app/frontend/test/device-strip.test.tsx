@@ -38,6 +38,7 @@ import { STRIP_TOOLS } from '@/audio/strip-tools'
 import type { PluginHostState } from '@/audio/plugin-host'
 import DeviceStrip, {
   DEVICE_CHANNELS,
+  SQUARE_RANDOMIZE_ROWS,
   bringIntoBar,
   knobRows,
   type ActiveSound,
@@ -52,6 +53,7 @@ import { instrumentChoices } from '@/pages/live/instrument-rack'
 import { mapTargetFor } from '@/pages/live/map-targets'
 import type { MidiMapLink } from '@/pages/live/midi-map-cell'
 import { deviceKey, pickPrefs, resetPickPrefs } from '@/pages/live/pick-prefs'
+import { halfCardWidth } from '@/pages/live/sound-pick'
 import {
   effectsText,
   levelText,
@@ -60,6 +62,7 @@ import {
   type MixMerging,
   type MixProps,
 } from '@/pages/live/mixer'
+import type { RandomizeTools } from '@/pages/live/randomize'
 import { DEFAULT_REVERB_SETTINGS } from '@/pages/live/reverb-controls'
 import { TOOL_BAR_DB } from '@/pages/live/strip-tool-cells'
 import { useChords } from '@/pages/live/use-chords'
@@ -229,12 +232,15 @@ function Strip({
   masterGain = DEFAULT_REVERB_SETTINGS.masterGain,
   onMasterGain = () => {},
   frames,
+  randomize,
   midiMap,
   open,
   onOpenChange,
   narrow,
   mixShown,
 }: {
+  /** What is left to chance about a stroke, as the page hands it over; left out, a painted sound's chain starts at its effects. */
+  randomize?: RandomizeTools
   /** Whether the bar is open and what its fold cell calls, as the page hands them over; left out, a bar with no fold. */
   open?: boolean
   onOpenChange?: (open: boolean) => void
@@ -362,6 +368,7 @@ function Strip({
           })
           if (ops.length > 0) live.document.apply({ type: 'batch', ops }, { history: false })
         }}
+        randomize={randomize}
         rows={rows}
         open={open}
         onOpenChange={onOpenChange}
@@ -1112,7 +1119,7 @@ describe('DeviceStrip before audio starts', () => {
     const { container } = render(<Strip narrow open onOpenChange={() => {}} rows={8} />)
     const side = screen.getByTestId('strip-side')
     expect(side.className).toContain('al-bar')
-    expect(side.className).not.toContain('w-[120px]')
+    expect(side.className).not.toContain('w-[114px]')
     // The four places, where you are and the fold are all in that row,
     expect(within(side).getByTestId('bar-places').getAttribute('data-across')).toBe('true')
     expect(within(side).getByTestId('strip-view-mix')).toBeTruthy()
@@ -1590,6 +1597,121 @@ describe('DeviceStrip with audio', () => {
     expect(live.synth.strip.inserts.map((d) => d.id)).toEqual(['repeat'])
   })
 
+  it('starts a painted sound\'s chain with Randomize where the page hands it over, and no other chain', async () => {
+    const { live } = await buildEngine()
+    const randomize: RandomizeTools = {
+      amounts: { chords: 40, speed: 25, pattern: 50, touch: 50 },
+      onChange: vi.fn(),
+      onAgain: vi.fn(),
+      sound: { name: 'Rain on tin', varies: false },
+      stroke: null,
+      onChance: vi.fn(),
+    }
+    render(<Strip live={live} sound={{ sampleId: 7, name: 'Rain on tin', colour: 2 }} rows={12} randomize={randomize} />)
+    openChain('sound')
+    await waitFor(() => expect(screen.getByTestId('sound-chain')).toBeTruthy())
+    // Left of the effects, with the audio going on from it into them.
+    expect(chainOrder()).toEqual([
+      'device-randomize',
+      'flow-audio',
+      'sound-chain',
+      'sound-chain-add-block',
+      'flow-audio',
+      'device-out',
+    ])
+    expect(within(screen.getByTestId('device-randomize')).getByRole('heading').textContent).toBe('Randomize')
+    fireEvent.click(screen.getByTestId('randomize-again'))
+    expect(randomize.onAgain).toHaveBeenCalledTimes(1)
+    expect(undescribedControls(screen.getByTestId('device-randomize'))).toEqual([])
+    // It is about strokes: the chains of the Keys, the live input and the master have none.
+    for (const id of ['instrument', 'input', 'master']) {
+      openChain(id)
+      expect(screen.queryByTestId('device-randomize'), id).toBeNull()
+    }
+  })
+
+  it('keeps Randomize where no engine runs, as on a remote: a sound has no chain there, and its strokes still have Again', () => {
+    const randomize: RandomizeTools = {
+      amounts: { chords: 40, speed: 25, pattern: 50, touch: 50 },
+      onChange: vi.fn(),
+      onAgain: vi.fn(),
+      sound: { name: 'Low drone', varies: true },
+      stroke: null,
+      onChance: vi.fn(),
+    }
+    render(<Strip sound={{ sampleId: 7, name: 'Low drone', colour: 2 }} channel="sound" randomize={randomize} />)
+    expect(screen.queryByTestId('sound-chain')).toBeNull()
+    fireEvent.click(within(screen.getByTestId('device-randomize')).getByTestId('randomize-again'))
+    expect(randomize.onAgain).toHaveBeenCalledTimes(1)
+    // With no sound in hand there is nothing for it to be about.
+    cleanup()
+    render(<Strip channel="sound" randomize={{ ...randomize, sound: null }} />)
+    expect(screen.queryByTestId('device-randomize')).toBeNull()
+  })
+
+  it('stands the knobs of Randomize two by two from the rows that have the height for it, and four across under them', () => {
+    const randomize: RandomizeTools = {
+      amounts: { chords: 40, speed: 25, pattern: 50, touch: 50 },
+      onChange: vi.fn(),
+      onAgain: vi.fn(),
+      sound: { name: 'Low drone', varies: true },
+      stroke: { name: 'Low drone', varies: true, chance: 1 },
+      onChance: vi.fn(),
+    }
+    const sound = { sampleId: 7, name: 'Low drone', colour: 2 }
+    const square = () => screen.getByTestId('device-randomize').querySelector('.al-randomize')!.hasAttribute('data-square')
+    // The bar's usual height is over the turn, so the usual chain has the narrow block.
+    expect(DEFAULT_DEVICE_ROWS).toBeGreaterThanOrEqual(SQUARE_RANDOMIZE_ROWS)
+    for (const [rows, stands] of [
+      [DEFAULT_DEVICE_ROWS, true],
+      [SQUARE_RANDOMIZE_ROWS, true],
+      [SQUARE_RANDOMIZE_ROWS - 1, false],
+      [MIN_DEVICE_ROWS, false],
+    ] as const) {
+      render(<Strip sound={sound} channel="sound" rows={rows} randomize={randomize} />)
+      expect(square(), `${rows} rows`).toBe(stands)
+      expect(screen.getByTestId('device-randomize').className, `${rows} rows`).toContain(stands ? 'w-[114px]' : 'w-[212px]')
+      cleanup()
+    }
+    // Across a narrow shell the bar's side takes a row from the chain.
+    render(<Strip sound={sound} channel="sound" rows={SQUARE_RANDOMIZE_ROWS} narrow randomize={randomize} />)
+    expect(square()).toBe(false)
+    cleanup()
+    render(<Strip sound={sound} channel="sound" rows={SQUARE_RANDOMIZE_ROWS + 1} narrow randomize={randomize} />)
+    expect(square()).toBe(true)
+  })
+
+  it('keeps Randomize at the head of the chain as a spine while it is folded, and opens it from there', async () => {
+    const { live } = await buildEngine()
+    const onOpenChange = vi.fn()
+    const randomize: RandomizeTools = {
+      amounts: { chords: 40, speed: 25, pattern: 50, touch: 50 },
+      onChange: vi.fn(),
+      onAgain: vi.fn(),
+      sound: { name: 'Rain on tin', varies: false },
+      stroke: null,
+      onChance: vi.fn(),
+      open: false,
+      onOpenChange,
+    }
+    render(<Strip live={live} sound={{ sampleId: 7, name: 'Rain on tin', colour: 2 }} rows={DEFAULT_DEVICE_ROWS} randomize={randomize} />)
+    openChain('sound')
+    await waitFor(() => expect(screen.getByTestId('sound-chain')).toBeTruthy())
+    expect(chainOrder()).toEqual([
+      'device-randomize',
+      'flow-audio',
+      'sound-chain',
+      'sound-chain-add-block',
+      'flow-audio',
+      'device-out',
+    ])
+    expect(screen.getByTestId('device-randomize').hasAttribute('data-folded')).toBe(true)
+    expect(screen.queryByTestId('randomize-again')).toBeNull()
+    expect(undescribedControls(screen.getByTestId('device-randomize'))).toEqual([])
+    fireEvent.click(screen.getByTestId('randomize-spine'))
+    expect(onOpenChange).toHaveBeenCalledWith(true)
+  })
+
   it('names the effects added lately at the end of a chain, a press each', async () => {
     const { ctx, live } = await buildEngine()
     registerFake(live, ctx, 'repeat', 'Repeat', 'delay')
@@ -1805,6 +1927,37 @@ describe('DeviceStrip with audio', () => {
       expect(screen.queryByTestId('sound-chain')).toBeNull()
       expect(undescribedControls(container)).toEqual([])
       await ctx.close()
+    })
+
+    it('marks a row of cards at the end it goes on past, as it is scrolled', async () => {
+      const { live, ctx, channels } = await pieceOf(...SOUNDS)
+      render(<Strip live={live} channel="sound" mix={{ channels }} samples={{ beside: true, onShow: () => {} }} />)
+      const row = screen.getByTestId('sound-cards')
+      // Cards that fit: nothing says there is more. (Nothing is laid out here, so every width reads as none.)
+      expect(row.hasAttribute('data-more')).toBe(false)
+      expect(row.hasAttribute('data-half')).toBe(false)
+      Object.defineProperty(row, 'clientWidth', { configurable: true, value: 500 })
+      Object.defineProperty(row, 'scrollWidth', { configurable: true, value: 900 })
+      fireEvent.scroll(row)
+      expect(row.getAttribute('data-more')).toBe('end')
+      row.scrollLeft = 200
+      fireEvent.scroll(row)
+      expect(row.getAttribute('data-more')).toBe('start end')
+      row.scrollLeft = 400
+      fireEvent.scroll(row)
+      expect(row.getAttribute('data-more')).toBe('start')
+      await ctx.close()
+    })
+
+    it('sizes the cards of a row too long for its room so that the last one in view is half in view', () => {
+      // 563 px of room, cards of 176 at the least, 8 between: two whole and half of the third.
+      const wide = halfCardWidth(563, 176, 8)
+      expect(wide).toBeCloseTo(218.8, 1)
+      expect(2 * (wide + 8) + wide / 2).toBeCloseTo(563, 5)
+      // Five whole and a half in 1136.
+      expect(5 * (halfCardWidth(1136, 176, 8) + 8) + halfCardWidth(1136, 176, 8) / 2).toBeCloseTo(1136, 5)
+      // A room narrower than a card and a half: a card keeps its least width.
+      expect(halfCardWidth(200, 176, 8)).toBe(176)
     })
 
     it('counts the effects of a sound on its card, without the strokes’ level trim', async () => {

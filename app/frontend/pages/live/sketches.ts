@@ -14,7 +14,7 @@
 
 import type { GeneratedKind } from '@kieranklaassen/live-mix/dsp'
 
-import { BEATS_PER_BAR, beatSecAt, roundBeat } from '@/audio/tempo'
+import { BEATS_PER_BAR, DEFAULT_BAR_BEATS, beatSecAt, roundBeat } from '@/audio/tempo'
 
 import type { PaintedSpan } from './paint-tools'
 import { thinned } from './pen-input'
@@ -39,8 +39,8 @@ export const SKETCH_LEVEL_POINTS = 16
 export const MAX_SKETCHES = 16
 /** What a sketch may be told in words, in characters. */
 export const SKETCH_WORDS_MAX = 200
-/** How long a sketch is when it is clicked and not dragged, in beats: one bar. */
-export const SKETCH_CLICK_BEATS = BEATS_PER_BAR
+/** How long a sketch is when it is clicked and not dragged, in beats: a bar of four. */
+export const SKETCH_CLICK_BEATS = DEFAULT_BAR_BEATS
 /** Who drew a sketch that came from the pointer. */
 export const SKETCH_BY_PERSON = 'You'
 
@@ -414,7 +414,7 @@ export function sketchKind(words: string, sketch: DrawnSketch, bpm: number): Gen
   const shape = sketchShape(sketch.levels)
   if (shape === 'wavers') return 'melodic'
   if (beats <= 2 && (shape === 'steady' || shape === 'fades')) return 'oneshot'
-  if (beats >= 4 * BEATS_PER_BAR && shape === 'steady') return 'drone'
+  if (beats >= 4 * DEFAULT_BAR_BEATS && shape === 'steady') return 'drone'
   return 'pad'
 }
 

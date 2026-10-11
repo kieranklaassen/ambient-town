@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Transport } from '@kieranklaassen/live-mix'
 
 import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
-import { DEFAULT_BARS, DEFAULT_BPM, setFieldBars, setFieldTempo } from '@/audio/tempo'
+import { DEFAULT_BARS, DEFAULT_BPM, DEFAULT_SIGNATURE, setFieldBars, setFieldTempo, setFieldTime } from '@/audio/tempo'
 import { elapsedAt, type AudioPart, type TransportPart } from '@/station/status'
 import { useClipTransport } from './use-clip-transport'
 import { createValueStore } from './value-store'
@@ -513,6 +513,26 @@ describe('useClipTransport', () => {
       expect(hook.result.current.playhead.get()).toBe(6)
     } finally {
       setFieldBars(DEFAULT_BARS)
+    }
+  })
+
+  it('folds the playhead and the start marker into a piece made shorter by its signature, at the same count of bars', () => {
+    const engineRef = { current: null as LiveEngine | null }
+    const hook = renderHook(
+      ({ barBeats }: { barBeats: number }) => useClipTransport({ engineRef, started: false, loopEnabled: true, bars: DEFAULT_BARS, barBeats }),
+      { initialProps: { barBeats: 4 } },
+    )
+    try {
+      act(() => hook.result.current.locate(28))
+      expect(hook.result.current.startSec).toBe(28)
+      // Sixteen bars of three four are 24 s: the count of bars is the one it was.
+      act(() => setFieldTime('bpm', { beats: 3, unit: 4 }))
+      hook.rerender({ barBeats: 3 })
+      expect(LOOP_LENGTH_SEC).toBe(24)
+      expect(hook.result.current.startSec).toBe(0)
+      expect(hook.result.current.playhead.get()).toBe(4)
+    } finally {
+      setFieldTime('time', DEFAULT_SIGNATURE)
     }
   })
 

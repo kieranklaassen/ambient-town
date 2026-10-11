@@ -18,6 +18,7 @@ import { PREVIEW_VOLUME_MAX_DB, PREVIEW_VOLUME_MIN_DB } from '@/pages/live/previ
 import { SESSION_NAME_LENGTH, type SavedBy, type SavedSummary } from '@/pages/live/saved-sessions'
 import type { AccountKeyStatus } from '@/pages/live/use-account-key'
 import type { NewerSave, SessionFile } from '@/pages/live/use-saved-sessions'
+import { PLATE_LOOKS } from '@/pages/live/plate-look'
 import { SCHEMES } from '@/pages/live/scheme-switch'
 import { ROOM_ROWS, SNAP_SEC } from '@/pages/live/timeline-model'
 import { STRIP_VIEWS, type StripView } from '@/pages/live/workstation-layout'
@@ -59,7 +60,7 @@ import {
 import { asked, shareEnded, sharedWithCount, sharingHint, whoseSession } from './sharing'
 import { describeSoundcloudBriefly, soundcloudHint } from './soundcloud'
 import { describeStation, onRemote, stationHints } from './stations'
-import { realignOf } from './transport'
+import { pieceTimeOf, realignOf } from './transport'
 
 const MEGABYTE = 1024 * 1024
 const megabytes = (bytes: number): number => round(bytes / MEGABYTE, 1)
@@ -360,6 +361,8 @@ export function describeState(host: AgentHost) {
       pass: state.pass + 1,
       seed,
       snapSec: round(SNAP_SEC, 4),
+      // Read by time or by bpm, the time signature and the field's grid (set_time).
+      time: pieceTimeOf(host),
       follow: state.follow,
       zoom: round(state.zoom, 2),
       // Places to send the playhead to, counted from the left (set_marker, go_to_marker).
@@ -429,7 +432,7 @@ export function describeState(host: AgentHost) {
       pencil: state.pencil,
       brush: state.brush ? { soundId: state.brush.id, name: state.brush.name } : null,
       brushRows: state.brushRows,
-      // How far a new stroke of a factory sound is from its sound, kind by kind: the Vary fields beside the brush size.
+      // How far a new stroke of a factory sound is from its sound, kind by kind: Vary, under Randomize.
       vary: state.vary,
       selectedStrokeId: state.selectedId,
       // Only where there are several: the strokes selected together (Shift and a click), the one above picked last.
@@ -517,6 +520,8 @@ export function describeState(host: AgentHost) {
     library: { state: state.library },
     view: {
       theme: state.scheme,
+      // How the effects and the instruments are drawn: studio (boxes photographed from above) or flat.
+      plates: state.plateLook,
       browser: state.browser,
       previewMode: state.previewMode,
       // How loud the browser's previews are, in dB: the fader at the foot of its pane (0 is as they were made, -60 silent).
@@ -530,6 +535,8 @@ export function describeState(host: AgentHost) {
       infoView: state.infoView,
       browserShown: state.browserShown,
       barOpen: state.barOpen,
+      // Randomize at the head of a painted sound's chain: open, or folded to its spine.
+      randomizeOpen: state.randomizeOpen,
       // The field alone, with the hand under it (get_hand); and whether the page has the whole screen.
       focus: state.focus.on,
       // The bar focus mode has under the field: the hand to draw with, or the perform bar.
@@ -680,6 +687,22 @@ export const sessionTools: AgentTool[] = [
     },
   },
   {
+    name: 'set_plate_look',
+    title: 'Change how effects and instruments are drawn',
+    description:
+      'Switches the look of every effect and instrument: studio draws each as a box photographed from above, with real knobs, a screen under glass and a lamp; flat draws each in its own three colours. Only the look changes: every knob, screen and preset is the same in both. Kept in the browser, like the colour scheme. Where the browser cannot draw studio (no WebGL) the plates stay flat whatever is picked.',
+    area: 'session',
+    input: object(
+      { look: choice('The look.', PLATE_LOOKS.map((entry) => entry.look)) },
+      ['look'],
+    ),
+    run: async (args: { look: (typeof PLATE_LOOKS)[number]['look'] }, host) => {
+      host.setPlateLook(args.look)
+      await host.settle()
+      return { look: host.state().plateLook }
+    },
+  },
+  {
     name: 'set_layout',
     title: 'Arrange the panes',
     description:
@@ -699,6 +722,7 @@ export const sessionTools: AgentTool[] = [
       infoView: boolean('Show the info view in the bottom left corner: it names the control under the pointer and says what it does. The person\'s own setting, kept across visits.'),
       browserShown: boolean('Show the browser: a pane at the left of the field, or on a narrow screen a drawer over it, which starts shut. Put away, the field takes its columns.'),
       barOpen: boolean('Open the bottom bar, or fold it down to one row so the field takes its rows. What plays through it goes on playing.'),
+      randomizeOpen: boolean('Open Randomize, the first block of a painted sound\'s chain in the bottom bar, or fold it to a spine so the effects have its room. Its settings stay as they are. The person\'s own setting, kept across visits and not saved with a piece.'),
       focus: boolean('Focus mode: the field alone, with the hand under it. Off, the panes come back as they were. The person\'s own setting, kept across visits.'),
       focusBar: choice('The bar focus mode has under the field: the hand to draw with (Draw), or the perform bar (Perform). Kept for when the mode is next on.', ['hand', 'perform']),
       fullScreen: boolean('The page on the whole screen (true), or back in its window (false). Refused where the page is inside another page or in a phone\'s browser, and where the browser wants a press of the person\'s own for it.'),
@@ -720,6 +744,7 @@ export const sessionTools: AgentTool[] = [
         infoView?: boolean
         browserShown?: boolean
         barOpen?: boolean
+        randomizeOpen?: boolean
         focus?: boolean
         focusBar?: 'hand' | 'perform'
         fullScreen?: boolean
@@ -762,6 +787,7 @@ export const sessionTools: AgentTool[] = [
       if (args.barOpen !== undefined) host.setBarOpen(args.barOpen)
       // As the Perform cell of the status bar does: a folded bar opens on the deck.
       else if (args.stripView === 'perform') host.setBarOpen(true)
+      if (args.randomizeOpen !== undefined) host.setRandomizeOpen(args.randomizeOpen)
       if (args.focusBar !== undefined) host.setFocusBar(args.focusBar)
       if (args.focus !== undefined && args.focus !== host.state().focus.on) {
         // Leaving a mode the key entered gives the window back: what is read and asked below is the screen after that.

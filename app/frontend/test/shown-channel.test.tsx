@@ -3,7 +3,8 @@
 // The channel the device strip shows, as the page wires it over the shell's
 // panes: a chain asked for from anywhere else on the page comes up in the
 // bottom bar, which opens if it was folded, and so does the Input tab that
-// the record note's Show Input asks for.
+// the record note's Show Input asks for. A double-click on a stroke or on a
+// sample asks for the sound's chain with Randomize open at its head.
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
@@ -14,7 +15,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 
 import { useShownChannel, type ShownChannel } from '@/pages/live/use-shown-channel'
 import { useWorkstationPanes, type WorkstationPanes } from '@/pages/live/use-workstation-panes'
-import { BAR_STORAGE_KEY, STRIP_VIEW_STORAGE_KEY } from '@/pages/live/workstation-layout'
+import { BAR_STORAGE_KEY, RANDOMIZE_STORAGE_KEY, STRIP_VIEW_STORAGE_KEY } from '@/pages/live/workstation-layout'
 
 const SHELL = { width: 1440, height: 900 }
 
@@ -102,5 +103,24 @@ describe('the channel the device strip shows', () => {
     expect(shell.shown.asked).toBe(1)
     act(() => shell.shown.showInput())
     expect(shell.shown.asked).toBe(2)
+  })
+
+  it('opens Randomize at the head of the sound’s chain for a double-click on a stroke or a sample, where it was folded', () => {
+    const shell = mount({ [STRIP_VIEW_STORAGE_KEY]: 'mix', [BAR_STORAGE_KEY]: 'off', [RANDOMIZE_STORAGE_KEY]: 'off' })
+    expect(shell.panes.randomizeOpen).toBe(false)
+    act(() => shell.shown.showSettings())
+    // The stroke's settings are in that block: the chain comes up with it open.
+    expect(shell.panes.randomizeOpen).toBe(true)
+    expect(shell.shown.channel).toBe('sound')
+    expect(shell.panes.stripView).toBe('chain')
+    expect(shell.panes.barOpen).toBe(true)
+    expect(shell.shown.asked).toBe(1)
+  })
+
+  it('leaves Randomize folded when a chain is only shown, as a place pressed or an agent’s show_channel does', () => {
+    const shell = mount({ [RANDOMIZE_STORAGE_KEY]: 'off' })
+    act(() => shell.shown.showChain('sound'))
+    expect(shell.shown.channel).toBe('sound')
+    expect(shell.panes.randomizeOpen).toBe(false)
   })
 })
