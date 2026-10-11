@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef } from 'react'
+import { Fragment, useEffect, useMemo, useRef, type CSSProperties } from 'react'
 
 import { DeviceFrame, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
@@ -59,6 +59,21 @@ export interface ChordTools {
 
 interface ChordsPanelProps extends ChordTools {
   enabled: boolean
+}
+
+/** A chord's name as the parts a narrow card may break it into: at its bracket, "C♯m" and "(add♭9)". */
+function nameParts(label: string): string[] {
+  const bracket = label.indexOf('(')
+  return bracket > 0 ? [label.slice(0, bracket), label.slice(bracket)] : [label]
+}
+
+/** What the card's CSS sets a name's size by: its letters, those of its longest part, and those of the degree beside it. */
+function nameFit(label: string, numeral: string): CSSProperties {
+  return {
+    '--al-name-chars': label.length,
+    '--al-name-part': Math.max(...nameParts(label).map((part) => part.length)),
+    '--al-numeral-chars': numeral.length,
+  } as CSSProperties
 }
 
 /** As many dots as a swap has room for; a chord of more notes can share more. */
@@ -227,7 +242,7 @@ export default function ChordsPanel({
   )
   const colours = chordColours(setup.feel)
   const shared = setup.colours.every((colour) => colour === setup.colours[0])
-  // The Pärt feel counts no shared notes: its swaps have no dots to explain.
+  // The Steps feel counts no shared notes: its swaps have no dots to explain.
   const counted = rows[0][0].shared !== null
   // A chord of four or five notes can share more than the three dots show.
   const crowded = rows[target].some((choice) => (choice.shared ?? 0) > PIPS.length)
@@ -462,8 +477,19 @@ export default function ChordsPanel({
                         )}
                       </span>
                       <span className="al-chord-card__chord">
-                        <span className="al-chord-card__name" data-testid={`chord-name-${slot}`}>
-                          {names[slot].label}
+                        <span
+                          className="al-chord-card__name"
+                          // How many letters the name and the degree have: a name too long for its card is set smaller by them, so the degree stays.
+                          style={nameFit(names[slot].label, current?.numeral ?? '')}
+                          data-testid={`chord-name-${slot}`}
+                        >
+                          {/* A narrow card breaks the name at its bracket. */}
+                          {nameParts(names[slot].label).map((part, index) => (
+                            <Fragment key={index}>
+                              {index > 0 && <wbr />}
+                              {part}
+                            </Fragment>
+                          ))}
                         </span>
                         <span className="al-chord-card__numeral" data-testid={`chord-numeral-${slot}`}>
                           {current?.numeral}

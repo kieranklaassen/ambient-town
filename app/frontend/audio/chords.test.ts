@@ -118,7 +118,7 @@ describe('chordParameters', () => {
     expect(CHORD_FEELS.map(({ id, label }) => [id, label])).toEqual([
       [0, 'House'],
       [1, 'Open'],
-      [2, 'Arvo Pärt'],
+      [2, 'Steps'],
     ])
   })
 })
@@ -208,7 +208,7 @@ describe('generateChords', () => {
     }
   })
 
-  it('stays away from the diminished chord outside the Pärt feel', () => {
+  it('stays away from the diminished chord outside the Steps feel', () => {
     const random = seeded(11)
     // The degree whose triad is diminished, per scale row.
     const diminished = [1, 6, 5, 3, 2, 4]
@@ -232,7 +232,7 @@ describe('chordNames', () => {
     for (const { detail } of names) expect(detail).toMatch(/^\S+: (\S+ ){2}\S+$/)
   })
 
-  it('colours the names, and names the Pärt feel by its two notes', () => {
+  it('colours the names, and names the Steps feel by its two notes', () => {
     expect(chordNames(withColour(DEFAULT_CHORDS, null, 2), C_MAJOR).map(({ label }) => label)).toEqual([
       'Cmaj7',
       'Em7',
@@ -268,7 +268,7 @@ describe('withFeel', () => {
       rhythm: 0,
       colours: [2, 2, 2, 2],
     })
-    // Add 9 and sus 2 are not among the Pärt feel's three; the seventh and the ninth are.
+    // Add 9 and sus 2 are not among the Steps feel's three; the seventh and the ninth are.
     expect(withFeel({ ...DEFAULT_CHORDS, colours: [1, 2, 3, 4] }, 2).colours).toEqual([0, 2, 3, 0])
     expect(chordColours(2).map(({ label }) => label)).toEqual(['Spare', 'Full', 'Bells'])
     expect(chordColours(1)).toHaveLength(6)
@@ -356,7 +356,7 @@ describe('swapping a chord by hand', () => {
     expect(nudgeChord(nudgeChord(DEFAULT_CHORDS, 3, -1), 3, 1)).toEqual(DEFAULT_CHORDS)
   })
 
-  it('steps through the scale in the Pärt feel, named by the note that moves', () => {
+  it('steps through the scale in the Steps feel, named by the note that moves', () => {
     const part = withFeel(DEFAULT_CHORDS, 2)
     expect(chordRing(2)).toEqual([0, 1, 2, 3, 4, 5, 6])
     const choices = chordPalette(part, { root: 2, scale: 'minor' }, 0)

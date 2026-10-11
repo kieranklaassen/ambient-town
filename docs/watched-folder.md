@@ -2,7 +2,7 @@
 
 The desktop app can keep watching one folder on the computer. Its audio files are then among the **Local** sounds by themselves: every time the app opens, and a new recording a moment after it is finished. It is made for voice memos, so that what was recorded on the way home is a sample to paint with when the app is next opened; it is any folder recordings land in.
 
-It is in the desktop app only. A page in a browser is handed a folder for one visit and cannot go back to it by itself, so the site and the static build watch nothing, and their **Local** tab is as it was.
+It is in the desktop app only. A page in a browser is handed a folder for one visit and cannot go back to it by itself, so the site and the static build watch nothing, and **Local**, under From in their browser, is as it was.
 
 ## Turning it on
 
@@ -16,7 +16,7 @@ The app looks into no folder until one is picked there, and into no folder but t
 
 ## What is listed
 
-Every audio file in the folder and under it, six folders deep, of the kinds the Local tab reads (`app/frontend/audio/audio-file.ts`: WAV, AIFF, CAF, MP3, M4A, AAC, FLAC, Ogg, Opus, WebM audio), up to 2,000 files; past that the line says how many more there are. Files whose names start with a dot are passed over, and so is everything that is not audio.
+Every audio file in the folder and under it, six folders deep, of the kinds Local reads (`app/frontend/audio/audio-file.ts`: WAV, AIFF, CAF, MP3, M4A, AAC, FLAC, Ogg, Opus, WebM audio), up to 2,000 files; past that the line says how many more there are. Files whose names start with a dot are passed over, and so is everything that is not audio.
 
 - **The newest first**, so the recording just made is the first row. A folder opened by hand under Local is listed after it, by name as before.
 - **Under its title where the file carries one.** An M4A can say what it is called (`©nam` in its tags, or the QuickTime title), and a voice recorder names its files by date and a code, `20261002 193012-0B7D44F1.m4a`, and keeps the name the person gave in the tags. Such a file is listed as `Rain on the roof.m4a`. A file with no title is listed by its file name. Two recordings with one title: the later says which file it is, `Rain on the roof (20261004 221000-77A0C3D2).m4a`, and the earlier keeps its name.
@@ -24,11 +24,11 @@ Every audio file in the folder and under it, six folders deep, of the kinds the 
 - **A file that cannot be decoded stays listed**, marked unreadable with the reason, like any Local sound.
 - **A long recording is read when it is reached for**, not for being on screen: over 2 MB its row loads on the first press, drag or pick, so a folder of long memos is not decoded whole behind the list.
 
-Under the Local tab's own row a line says which folder the rows come from, `Watching Recordings · 12 audio files`, or in red why it cannot be read.
+Under Local's own row a line says which folder the rows come from, `Watching Recordings · 12 audio files`, or in red why it cannot be read.
 
 ## What the app does with the folder
 
-It reads. It never writes to the folder, renames, moves or deletes anything in it; **Clear** on the Local tab closes only the folder opened by hand, and deleting a stroke, a sound or a session deletes no recording.
+It reads. It never writes to the folder, renames, moves or deletes anything in it; **Clear** under Local closes only the folder opened by hand, and deleting a stroke, a sound or a session deletes no recording.
 
 The files are read where they are; nothing is copied. The page asks the app's shell for a file's audio by a key that says nothing of where the file is, and the shell answers only for the files it has listed (`/watched-folder/<key>` on the app's own address, which nothing outside the app can ask).
 

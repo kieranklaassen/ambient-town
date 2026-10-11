@@ -1,5 +1,5 @@
 // Length, on the bar above the ruler ahead of Depth: how long the piece is,
-// in seconds, and ×2 to duplicate the loop. The same length is the brace
+// in seconds, and Double to duplicate the loop. The same length is the brace
 // along the top of the ruler, whose end drags (`timeline.tsx`); this is where
 // it is typed.
 //
@@ -12,6 +12,7 @@ import { useState } from 'react'
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { DEFAULT_BPM, MAX_BARS, clampBars } from '@/audio/tempo'
+import { BarGroup, Figure, PlainAction } from '@/kit'
 
 import { keyLine } from './info-keys'
 import { shortcutLabel } from './keymap'
@@ -38,7 +39,7 @@ export function lengthTitle(bars: number, bpm: number = DEFAULT_BPM): string {
   return `The piece is ${secondsWords(pieceSec(bars, bpm))} long, ${secondsFigure(min)} to ${secondsFigure(max)}. Type a length in seconds and press Return, drag it up or down, or step it with the arrow keys. It takes the nearest length in steps of ${secondsShort(barSecAt(bpm))}. Shorter cuts the piece off at the new end; longer adds empty room`
 }
 
-/** What ×2 says when hovered, with why it is held when it is. */
+/** What Double says when hovered, with why it is held when it is. */
 export function doubleTitle(bars: number, bpm: number = DEFAULT_BPM): string {
   if (bars * 2 > MAX_BARS) {
     return `Duplicate the loop: held, because twice ${secondsWords(pieceSec(bars, bpm))} is past the ${secondsFigure(pieceSecRange(bpm).max)} a piece can be`
@@ -77,13 +78,11 @@ export default function LengthField({ bars, bpm = DEFAULT_BPM, onChange, onDupli
   }
 
   return (
-    <div
-      className="flex shrink-0 items-stretch border-l border-al-border text-al-muted"
-      role="group"
-      aria-label="Length"
-    >
-      <label
-        className="flex items-center pl-1"
+    <BarGroup ruled name="Length" className="al-piece__length">
+      <Figure
+        unit="s"
+        // As wide as what it says, from two figures to the most there is room for.
+        chars={Math.min(LENGTH_SHOWN_MOST, Math.max(2, shown.length))}
         title={lengthTitle(bars, bpm)}
         {...infoProps(
           'Length',
@@ -95,7 +94,6 @@ export default function LengthField({ bars, bpm = DEFAULT_BPM, onChange, onDupli
           ),
         )}
       >
-        <span className="pr-1 whitespace-nowrap">Length</span>
         <input
           type="text"
           inputMode="decimal"
@@ -128,19 +126,14 @@ export default function LengthField({ bars, bpm = DEFAULT_BPM, onChange, onDupli
             }
           }}
           aria-label="Length in seconds"
-          className="al-field px-1 text-right font-mono text-[10px] tabular-nums text-al-control-value"
-          // As wide as what it says, from two figures to the most there is room for.
-          style={{ width: `calc(${Math.min(LENGTH_SHOWN_MOST, Math.max(2, shown.length))}ch + 8px)` }}
+          className="al-field"
           data-testid="length-field"
           data-bars={bars}
         />
-        <span className="font-mono text-[10px] text-al-dim">s</span>
-      </label>
-      <button
-        type="button"
+      </Figure>
+      <PlainAction
         onClick={onDuplicate}
         disabled={full}
-        className="al-cell w-5 border-r-0 font-mono text-[10px] disabled:opacity-45"
         aria-label="Duplicate the loop"
         title={doubleTitle(bars, bpm)}
         data-testid="length-double"
@@ -154,8 +147,8 @@ export default function LengthField({ bars, bpm = DEFAULT_BPM, onChange, onDupli
           ),
         )}
       >
-        ×2
-      </button>
-    </div>
+        Double
+      </PlainAction>
+    </BarGroup>
   )
 }
