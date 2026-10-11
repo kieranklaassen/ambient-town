@@ -11848,3 +11848,156 @@ html.al-number-dragging * {
     white-space: normal;
   }
 }
+
+/*
+  The Play block of the Keys under a finger: a tick is drawn as it was, and
+  its press is laid over what stands round it that is not pressed. With the
+  names of the groups in view that is 40 px for each: Latch and Keep to the
+  scale are pressed 11 px over and under themselves, and Voice from over the
+  lights above it down to Set up inputs. In a flat bar the rows stand 4 px
+  apart, and the ticks share what lies between the key and Set up inputs: 35
+  and 36 px. Where such a bar has 130 px, as a phone on its side has, the
+  lights stand 9 px from the ticks over and under them, and both are 40 again.
+  At the bar's least height there is the key over them and the block's foot
+  under them, and each has 25.
+*/
+@media (pointer: coarse) {
+  .al-play .lm-tick {
+    position: relative;
+  }
+
+  .al-play .lm-tick::after {
+    position: absolute;
+    inset: -12px 0;
+    content: '';
+  }
+
+  .al-play__from .lm-tick::after {
+    inset: -19px 0 -5px;
+  }
+
+  @container play (max-height: 170px) {
+    .al-play .lm-tick::after {
+      inset: -5px 0 -14px;
+    }
+
+    .al-play__from .lm-tick::after {
+      inset: -14px 0 -6px;
+    }
+  }
+
+  @container play (min-height: 130px) and (max-height: 170px) {
+    .al-play__from:has(.lm-tick) {
+      margin-block-start: 5px;
+    }
+
+    .al-play__from:has(.lm-tick) > .al-play__line--wrap {
+      row-gap: 9px;
+    }
+
+    .al-play .lm-tick::after {
+      inset: -5px 0 -19px;
+    }
+
+    .al-play__from .lm-tick::after {
+      inset: -19px 0 -5px;
+    }
+  }
+
+  @container play (max-height: 110px) {
+    .al-play .lm-tick::after {
+      inset: -5px 0 -4px;
+    }
+
+    .al-play__from .lm-tick::after {
+      inset: -3px 0 -6px;
+    }
+  }
+}
+
+/*
+  The sheet of what plays the Keys under a finger: Close, a tick and an
+  action are drawn 28 px tall, as a part of a group is in the opened menu, and
+  pressed 6 px over and under that, 40 in all, and no narrower. An action
+  that follows something in its list stands 6 px from it. A choice and the
+  cells of a row are 40 px themselves. A phone's sheet scrolled already, and
+  has 30 px more to scroll.
+*/
+@media (pointer: coarse) {
+  .al-inputs :is(.lm-kept-sheet__close, .lm-tick, .lm-plain-action),
+  .al-inputs__list .lm-button {
+    position: relative;
+    block-size: 28px;
+  }
+
+  .al-inputs :is(.lm-kept-sheet__close, .lm-tick, .lm-plain-action)::after,
+  .al-inputs__list .lm-button::after {
+    position: absolute;
+    inset: -7px 0;
+    content: '';
+  }
+
+  .al-inputs__list .lm-button {
+    min-inline-size: 40px;
+  }
+
+  .al-inputs__list > div > .lm-button:not(:first-child) {
+    margin-block-start: 6px;
+  }
+
+  /* The switch and the way to where it is set up, where the second goes under the first. */
+  .al-inputs__row {
+    row-gap: 12px;
+  }
+
+  .al-inputs__list .al-field {
+    block-size: 40px;
+  }
+
+  /* The cells stand inside the row's frame, a pixel over and under them. */
+  .al-inputs__list [role='group'] {
+    block-size: 42px;
+  }
+
+  /* A list is as long as what it holds: it scrolls with the sheet, not inside it under the same finger. */
+  .al-inputs__list {
+    max-block-size: none;
+  }
+}
+
+/*
+  The line of kinds where the head is folded, under a finger and a mouse
+  alike: scrolled on from its start, the kinds that have gone past its
+  leading edge fade out there, as those to come fade out under the picker, so
+  each end of the line says whether more lies past it. At the line's start
+  nothing is faded there, and at its end the last kind stands whole before the
+  fade. A kind brought into sight stops short of either (`KIND_LINE_END` in
+  browser-list.tsx). A browser that cannot tie the fade to the scroll has it
+  at the trailing end alone, as before.
+*/
+@property --al-kinds-lead {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes al-kinds-lead {
+  to {
+    --al-kinds-lead: 14px;
+  }
+}
+
+@supports (animation-timeline: scroll()) {
+  .al-browser--folds .al-head__kindline[data-spills] > .al-head__kinds {
+    mask-image: linear-gradient(
+      to right,
+      transparent,
+      black var(--al-kinds-lead),
+      black calc(100% - 14px),
+      transparent
+    );
+    animation: al-kinds-lead linear both;
+    animation-timeline: scroll(self inline);
+    animation-range: 0 14px;
+  }
+}
