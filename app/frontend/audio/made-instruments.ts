@@ -210,8 +210,11 @@ export function withSoundEdit(sound: InstrumentSound, change: SoundEdit | null):
   const asked: SoundEdit = { ...(isRecord(sound.edit) ? sound.edit : {}), ...change }
   if (change.fadeIn !== undefined && change.fadeOut === undefined) {
     const { start, end } = soundEdit({ frames: sound.frames, edit: asked })
-    const fadeOut = Math.min(frameCount(asked.fadeOut), end - start)
+    // The fade out it plays, not the one written: a recipe from elsewhere may
+    // be written with fades that overlap (`soundEdit` reads those apart).
+    const fadeOut = Math.min(soundEdit(sound).fadeOut, end - start)
     asked.fadeIn = Math.min(frameCount(asked.fadeIn), end - start - fadeOut)
+    asked.fadeOut = fadeOut
   }
   const next = soundEdit({ frames: sound.frames, edit: asked })
   const kept: SoundEdit = {}
