@@ -85,9 +85,25 @@ What is different under a finger (`(pointer: coarse)`):
   panel: the choices' cells, the lists, Pick a knob, Learn. Time's four
   steps do not fit as cells that wide, so there a list picks the step.
   **Sing** and **Keep** stand in a row 40 px tall, the kit's finger size
-  (`lm-finger`). With a phone on its side the panel is six rows low: Sing
-  closes up by a few pixels there, so that the drawing of what is heard is
-  whole above the foot of the panel.
+  (`lm-finger`).
+- With the phone upright everything pressed on the three sides is as tall
+  as the panel lets six lines be, 40 px at the most: 32 px in the panel of
+  a 390 by 844 phone, and 27 once the loudness has a knob with its range,
+  which is a seventh line. A fader is still drawn as a line 8 px tall, and
+  a press over or under it on its line is the fader's. The line that says
+  what Sing is doing, the foot that says what it plays and the words in
+  the drawing give their room to this: the head and the info text say them.
+- With the phone on its side the panel is six rows low and nothing in it
+  can be taller than a row (18 to 20 px). The Notes side keeps the drawing
+  of what is heard. Feel and Moves are four lines with no drawing: on Feel
+  three lists (the side, Time, Follows) over Pull, Tight and Loud, each
+  under its name; on Moves the side and Play notes, the vowel's knob with
+  **Filter** (Add a filter by its one word), the loudness's knob, the two
+  vowels with Learn. A knob that has its range takes a second line, and
+  the side scrolls.
+- On any low bar, a desktop's too, a fader and a knob the voice moves keep
+  their name and stay one thing: before, a fader beside the choices was a
+  few px wide and nothing said which was which.
 - The microphone is asked for with **echo cancelling**, and with the rest of
   the browser's voice processing off. A phone's speaker stands beside its
   microphone: without it the instrument that a sung note plays is heard by
