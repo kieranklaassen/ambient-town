@@ -327,18 +327,26 @@ export function Tick({
   )
 }
 
-/** A small button that does one plain thing: an icon, a word. Beside a main action, never in place of one. */
+/**
+ * A small button that does one plain thing: an icon, a word. Beside a main action, never in place of one.
+ * With no word it is its icon alone, and the caller names it (`aria-label`). `on` lights it while
+ * what it starts goes on.
+ */
 export function PlainAction({
   icon,
+  on = false,
   children,
   className,
   ...rest
 }: {
   icon?: ReactNode
-  children: ReactNode
+  on?: boolean
+  children?: ReactNode
+  ref?: Ref<HTMLButtonElement>
 } & ButtonRest) {
+  const alone = children === undefined || children === null
   return (
-    <button {...rest} type="button" className={join('lm-plain-action', className)}>
+    <button {...rest} type="button" className={join('lm-plain-action', className)} data-on={on || undefined} data-alone={alone || undefined}>
       {icon}
       {children}
     </button>
@@ -378,6 +386,55 @@ export function Group({
       <span id={id} className="lm-group__name">
         {name}
       </span>
+      {children}
+    </div>
+  )
+}
+
+/**
+ * A named group of a bar that is one row tall: its name in small capitals beside what belongs to
+ * it, and the parts in it as low as the row, 16 px; `low`, 14 px, in a bar whose row keeps its
+ * edges for a bevel. `bare` leaves the name undrawn where the bar has no room for it: it names
+ * the group all the same.
+ */
+export function BarGroup({
+  name,
+  bare = false,
+  low = false,
+  children,
+  className,
+  ...rest
+}: {
+  name: ReactNode
+  bare?: boolean
+  low?: boolean
+  children: ReactNode
+} & DivRest) {
+  const id = useId()
+  return (
+    <div
+      {...rest}
+      role="group"
+      aria-labelledby={id}
+      className={join('lm-bar-group', className)}
+      data-bare={bare || undefined}
+      data-low={low || undefined}
+    >
+      <span id={id} className="lm-bar-group__name">
+        {name}
+      </span>
+      {children}
+    </div>
+  )
+}
+
+/**
+ * Parts that are one control, in one frame with a rule between them: a thing and the picker of
+ * what it works on, a count between its two steps.
+ */
+export function Joined({ children, className, ...rest }: { children: ReactNode } & DivRest) {
+  return (
+    <div {...rest} className={join('lm-joined', className)}>
       {children}
     </div>
   )

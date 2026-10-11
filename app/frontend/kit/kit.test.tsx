@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { Card, Choice, Group, Dropdown, Pill, Places, KeptSheet, SheetPart, Step, Tick } from '.'
+import { BarGroup, Card, Choice, Dropdown, Group, Joined, KeptSheet, Pill, Places, PlainAction, SheetPart, Step, Tick } from '.'
 
 afterEach(cleanup)
 
@@ -141,6 +141,54 @@ describe('Card and Step', () => {
     expect(step.textContent).toBe('2Lay it downDrag it there.Over the bar')
     expect(within(step).queryAllByRole('button')).toEqual([])
     expect(screen.getByTestId('alone').textContent).toBe('Alone')
+  })
+})
+
+describe('BarGroup, Joined and PlainAction', () => {
+  it('names a group of a bar by the name beside it, drawn or not', () => {
+    const { rerender } = render(
+      <BarGroup name="Pass" data-testid="group">
+        <Joined data-testid="frame">
+          <PlainAction aria-label="Previous pass" icon={<i />} />
+          <PlainAction>1</PlainAction>
+        </Joined>
+      </BarGroup>,
+    )
+    const group = screen.getByRole('group', { name: 'Pass' })
+    expect(group).toBe(screen.getByTestId('group'))
+    expect(group.hasAttribute('data-bare')).toBe(false)
+    // The parts of one control are in one frame, in the group.
+    expect(within(screen.getByTestId('frame')).getAllByRole('button')).toHaveLength(2)
+    expect(group.hasAttribute('data-low')).toBe(false)
+    rerender(
+      <BarGroup name="Pass" bare low data-testid="group">
+        <PlainAction>1</PlainAction>
+      </BarGroup>,
+    )
+    // Bare, the name is not drawn and names the group all the same; low, its parts are lower.
+    expect(screen.getByRole('group', { name: 'Pass' }).hasAttribute('data-bare')).toBe(true)
+    expect(group.hasAttribute('data-low')).toBe(true)
+  })
+
+  it('says of a plain action whether it is its icon alone, and lights one that is on', () => {
+    const onClick = vi.fn()
+    render(
+      <>
+        <PlainAction aria-label="Stop" icon={<i />} onClick={onClick} data-testid="alone" />
+        <PlainAction icon={<i />} on data-testid="lit">
+          Loop
+        </PlainAction>
+      </>,
+    )
+    const alone = screen.getByRole('button', { name: 'Stop' })
+    expect(alone).toBe(screen.getByTestId('alone'))
+    expect(alone.hasAttribute('data-alone')).toBe(true)
+    expect(alone.hasAttribute('data-on')).toBe(false)
+    fireEvent.click(alone)
+    expect(onClick).toHaveBeenCalledTimes(1)
+    const lit = screen.getByTestId('lit')
+    expect(lit.hasAttribute('data-alone')).toBe(false)
+    expect(lit.hasAttribute('data-on')).toBe(true)
   })
 })
 

@@ -10,6 +10,8 @@ import { createPortal } from 'react-dom'
 
 import type { InfoProps } from '@kieranklaassen/live-mix/react'
 
+import { PlainAction } from '@/kit'
+
 import { panelBlock, panelLift } from './settings-menu'
 
 interface HeaderPanelProps {
@@ -20,6 +22,12 @@ interface HeaderPanelProps {
   title?: string
   /** The cell's own classes, after `al-cell`: its width and borders. */
   cellClassName?: string
+  /** In a bar of named groups the cell is a plain action of the kit: the label is its sign, */
+  plain?: boolean
+  /** this the word beside the sign, where it has one, */
+  word?: string
+  /** and it is lit while its panel is open, and while this says so besides. */
+  lit?: boolean
   disabled?: boolean
   /** A press on the cell that does something other than open the panel. */
   onCellPress?: () => void
@@ -70,6 +78,9 @@ export default function HeaderPanel({
   label,
   title,
   cellClassName = '',
+  plain = false,
+  word,
+  lit = false,
   disabled = false,
   onCellPress,
   name,
@@ -175,28 +186,34 @@ export default function HeaderPanel({
     onOpenChange(false)
   }
 
+  const cell = {
+    ref: buttonRef,
+    onClick: () => (onCellPress ? onCellPress() : onOpenChange(!open)),
+    // The other end of the held Return below: on a line that does its work and shuts the panel (Save), the
+    // keys come back to the cell while the key is still down, and the next of them would open the panel again.
+    onKeyDown: (event: ReactKeyboardEvent<HTMLButtonElement>) => {
+      if (event.key === 'Enter' && event.repeat) event.preventDefault()
+    },
+    disabled,
+    'aria-haspopup': 'dialog' as const,
+    'aria-expanded': open,
+    title,
+    'data-testid': testId,
+    ...cellProps,
+    ...info,
+  }
+
   return (
     <>
-      <button
-        ref={buttonRef}
-        type="button"
-        onClick={() => (onCellPress ? onCellPress() : onOpenChange(!open))}
-        // The other end of the held Return below: on a line that does its work and shuts the panel (Save), the
-        // keys come back to the cell while the key is still down, and the next of them would open the panel again.
-        onKeyDown={(event) => {
-          if (event.key === 'Enter' && event.repeat) event.preventDefault()
-        }}
-        disabled={disabled}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        title={title}
-        className={`al-cell ${cellClassName} ${open ? 'al-cell--on' : ''}`}
-        data-testid={testId}
-        {...cellProps}
-        {...info}
-      >
-        {label}
-      </button>
+      {plain ? (
+        <PlainAction {...cell} on={open || lit} className={cellClassName} icon={label}>
+          {word}
+        </PlainAction>
+      ) : (
+        <button {...cell} type="button" className={`al-cell ${cellClassName} ${open ? 'al-cell--on' : ''}`}>
+          {label}
+        </button>
+      )}
       {shown &&
         anchor &&
         createPortal(

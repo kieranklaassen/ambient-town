@@ -574,6 +574,20 @@
   border-color: var(--lm-text);
 }
 
+/* Its icon alone: as wide as a cell of the module. */
+.lm-plain-action[data-alone] {
+  justify-content: center;
+  min-inline-size: 20px;
+  padding: 0 3px;
+}
+
+/* Lit while what it starts goes on. */
+.lm-plain-action[data-on] {
+  border-color: var(--lm-accent);
+  background: var(--lm-accent);
+  color: var(--lm-bg);
+}
+
 .lm-plain-action:focus-visible {
   outline: 1px solid var(--lm-focus);
   outline-offset: 1px;
@@ -1040,6 +1054,80 @@
   color: var(--lm-muted);
   font-size: 11px;
   line-height: 15px;
+}
+
+/* --- A bar of one row ------------------------------------------------------ */
+
+/*
+  A named group of a bar that is one row of the module tall. Its name stands
+  beside its parts, and the parts are as low as the row (`--lm-bar-part`):
+  lower still (`low`) in a bar whose row keeps its edges for a bevel.
+*/
+.lm-bar-group {
+  --lm-bar-part: 16px;
+
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  box-sizing: border-box;
+  block-size: 20px;
+  min-inline-size: 0;
+  padding: 0 6px;
+}
+
+.lm-bar-group__name {
+  flex: none;
+  color: var(--lm-dim);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  line-height: 12px;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.lm-bar-group[data-bare] > .lm-bar-group__name {
+  display: none;
+}
+
+.lm-bar-group[data-low] {
+  --lm-bar-part: 14px;
+}
+
+.lm-bar-group :is(.lm-plain-action, .lm-tick, .lm-dropdown, .lm-main-action, .lm-joined) {
+  block-size: var(--lm-bar-part);
+}
+
+.lm-bar-group .lm-choice__option {
+  block-size: calc(var(--lm-bar-part) - 2px);
+}
+
+/* Parts that are one control: one frame, a rule between them. */
+.lm-joined {
+  display: inline-flex;
+  flex: none;
+  align-items: stretch;
+  box-sizing: border-box;
+  block-size: 20px;
+  overflow: hidden;
+  border: 1px solid var(--lm-edge);
+  border-radius: var(--lm-radius);
+}
+
+.lm-joined > :is(*, .lm-plain-action, .lm-tick, .lm-dropdown) {
+  block-size: auto;
+  border: 0;
+  border-inline-start: 1px solid var(--lm-edge);
+  border-radius: 0;
+}
+
+.lm-joined > :first-child {
+  border-inline-start: 0;
+}
+
+/* The frame cuts off what is outside it: the ring of the part the keyboard is on goes inside. */
+.lm-joined > :focus-visible {
+  outline-offset: -2px;
 }
 
 /* --- Room -------------------------------------------------------------------- */
