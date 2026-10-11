@@ -53,6 +53,7 @@ import {
   createArrangementScore,
 } from './arrangement-score'
 import { withCurrentSettings } from './device-versions'
+import { withPanOfToday } from './one-channel'
 import { SEED_MAX, SEED_MIN, clampSeed, seedOf } from './passes'
 import { startChance } from './start-chance'
 import { NOTE_NAMES, SCALES, scaleLockFrom, type ScaleId, type ScaleLock } from './play-tools'
@@ -571,8 +572,9 @@ export function isUntouchedStart(score: Score): boolean {
   const start = startOf(score)
   if (!start) return false
   const fresh = startedScore(start)
-  // A start kept by a build from before a device changed what its numbers mean does not say so yet: not an edit either.
-  const current = withCurrentSettings(score)
+  // A start kept by a build from before a device changed what its numbers mean, or from before a pan
+  // took one channel as it takes two, does not say so yet: not an edit either.
+  const current = withPanOfToday(withCurrentSettings(score))
   // What a hosted reverb holds besides its knobs is read into the piece when the app closes: not an edit.
   const device = startDeviceOf(current)
   const inserts = current.master.inserts.map((insert) => {
