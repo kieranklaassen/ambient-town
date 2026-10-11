@@ -2,8 +2,9 @@
 
 ## Playing from a keyboard
 
-**Connect MIDI** in the MIDI block of the Keys channel (`midi-controls.tsx`)
-asks the browser once. From then on:
+**Connect MIDI** in the MIDI part of the sheet that **Set up inputs** opens, in
+the Play block of the Keys chain (`midi-controls.tsx`), asks the browser once.
+From then on:
 
 - **Every keyboard plays.** The picker starts on **All inputs**: whatever is
   plugged in is listened to, and one plugged in later is taken up when it
