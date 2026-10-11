@@ -132,8 +132,12 @@ export function readingText(db: number): string {
   return db > READING_FLOOR_DB ? db.toFixed(1).replace(/^-/, '−') : '−∞'
 }
 
-/** The marks beside the meter in Out, top to bottom, in dB on the meter's own scale. */
-const OUT_SCALE_DB = [0, -6, -12, -24, -36, -48] as const
+/**
+ * The marks beside the meter in Out, top to bottom: how far under full scale each is, in dB. They are
+ * the marks beside the meter of the channel's strip (the kit's `MeterScale`), so the one level is read
+ * against the one scale at both ends of a chain.
+ */
+const OUT_SCALE_DOWN_DB = [0, 12, 24, 36, 48, 60] as const
 /** How long the number under Out's meter keeps the highest peak, in ms: as long as a strip's in the Mix. */
 const OUT_PEAK_HOLD_MS = 2000
 /** From this peak up a channel's peak number takes the meter's hot colour: the channel is close to clipping. */
@@ -268,11 +272,14 @@ export function OutBlock({
         <div
           className="al-out__scale"
           aria-hidden="true"
-          {...infoProps('dB scale', 'The marks the meter is read against, in dBFS: 0 at the top is as loud as a signal can be before it clips.')}
+          {...infoProps(
+            'dB scale',
+            'The marks the meter is read against, as beside the meter of the strip: dB under full scale, from 0 at the top, as loud as a signal can be before it clips, down to 60 at the foot.',
+          )}
         >
-          {OUT_SCALE_DB.map((db) => (
-            <span key={db} data-fine={db === -6 || db === -36 || undefined} style={{ bottom: `${dbToMeterPosition(db) * 100}%` }}>
-              {db === 0 ? '0' : `−${-db}`}
+          {OUT_SCALE_DOWN_DB.map((down) => (
+            <span key={down} data-fine={down === 12 || down === 36 || undefined} style={{ bottom: `${dbToMeterPosition(-down) * 100}%` }}>
+              {down}
             </span>
           ))}
         </div>

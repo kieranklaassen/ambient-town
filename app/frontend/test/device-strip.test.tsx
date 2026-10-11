@@ -956,7 +956,7 @@ describe('DeviceStrip before audio starts', () => {
     render(<Strip />)
     const out = screen.getByTestId('device-out')
     // Under the way on: the level that leaves on its scale, and the highest peak as a number.
-    expect(out.textContent).toBe('OutTo Master0−6−12−24−36−48−∞ dB')
+    expect(out.textContent).toBe('OutTo Master01224364860−∞ dB')
     expect(within(out).getByRole('meter', { name: 'Keys output level' })).toBeTruthy()
     expect(within(out).getByTestId('out-peak-instrument').textContent).toBe('−∞ dB')
     fireEvent.click(within(out).getByTestId('flow-to-master'))
@@ -964,7 +964,7 @@ describe('DeviceStrip before audio starts', () => {
     expect(screen.getByTestId('device-chain').getAttribute('data-channel')).toBe('master')
     // The Master goes nowhere else: its Out says where the sound leaves.
     expect(screen.queryByTestId('flow-to-master')).toBeNull()
-    expect(screen.getByTestId('device-out').textContent).toBe('OutSpeakers0−6−12−24−36−48−∞ dB')
+    expect(screen.getByTestId('device-out').textContent).toBe('OutSpeakers01224364860−∞ dB')
   })
 
   it('starts the Master with what arrives there, each a way back to its channel', () => {
@@ -4419,6 +4419,19 @@ describe('A strip of the Mix as a channel of a console', () => {
     )
     // Where it stands is also a number in the column of controls.
     expect(screen.getByTestId('mixer-strip-keys-db').closest('.al-strip__ctl')).not.toBeNull()
+  })
+
+  it('has the same marks beside the meter in Out, at the other end of the chain', () => {
+    render(<Strip view="mix" rows={DEFAULT_MIX_ROWS} />)
+    const marks = [...screen.getByTestId('mixer-strip-keys-scale').querySelectorAll('span')].map((mark) => mark.textContent)
+    cleanup()
+    render(<Strip />)
+    const scale = screen.getByTestId('device-out').querySelector('.al-out__scale')!
+    const out = [...scale.querySelectorAll<HTMLElement>('span')]
+    expect(out.map((mark) => mark.textContent)).toEqual(marks)
+    // At the same heights of the meter: 0 at its top, 60 at its foot, 12 dB a fifth of the way down.
+    expect(out.map((mark) => mark.style.bottom)).toEqual(['100%', '80%', '60%', '40%', '20%', '0%'])
+    expect(findInfo(scale, document.body)?.entry.text).toContain('as beside the meter of the strip')
   })
 
   it('has the peak at its head as a button, with nothing held before any sound', () => {
