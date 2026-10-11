@@ -9,6 +9,7 @@ class Every::ArrivalsController < ApplicationController
   TOO_MANY = "Too many tries. Try again in a minute."
   KNOWN = "That address has an Every account. Sign in with Every to come in."
   FULL = "No more new Every accounts are made here today. Sign in with Every, or a code, still lets you in."
+  FULL_FROM_HERE = "No more new Every accounts are made from your network today. Sign in with Every, or a code, still lets you in."
   REFUSED = "Every did not take that address. A code still lets you in."
   UNREACHABLE = "Every could not be reached. A code still lets you in."
 
@@ -30,8 +31,9 @@ class Every::ArrivalsController < ApplicationController
   end
 
   # Every is asked first whether it holds the address, and an account is made only for one
-  # it does not. Every can still say the address is taken, when someone made the account in
-  # between: that is an address it holds.
+  # it does not, while the day's ceiling and this network address's share of it allow. Every
+  # can still say the address is taken, when someone made the account in between: that is an
+  # address it holds.
   def create
     address = EveryArrival.address_in(params.permit(:email_address)[:email_address])
     every = Every::Client.new
@@ -43,6 +45,9 @@ class Every::ArrivalsController < ApplicationController
     elsif full?
       Rails.logger.error "Every door: the day's ceiling of #{Every::ACCOUNTS_A_DAY} accounts is reached, so none was made."
       turn_away_at_field FULL
+    elsif share_spent?
+      Rails.logger.error "Every door: one network address asked for more than #{Every::ACCOUNTS_A_DAY_FROM_ONE_NETWORK_ADDRESS} accounts in a day, so none was made."
+      turn_away_at_field FULL_FROM_HERE
     elsif every.make_account(address) == :taken
       turn_away_to_sign_in
     else
@@ -58,6 +63,15 @@ class Every::ArrivalsController < ApplicationController
     # The day's ceiling on accounts made (Every::ACCOUNTS_A_DAY), counted from the list.
     def full?
       EveryArrival.made_in_the_last_day >= Every::ACCOUNTS_A_DAY
+    end
+
+    # One network address's share of the day's ceiling (Every::ACCOUNTS_A_DAY_FROM_ONE_NETWORK_ADDRESS).
+    # It is counted as the tries above are, in the same store, and only here: where Every has
+    # said the address is new and an account is about to be made. So asking counts, and a
+    # typing mistake or an address Every holds does not.
+    def share_spent?
+      asked = cache_store.increment("every-door:accounts:#{request.remote_ip}", 1, expires_in: 1.day)
+      asked.present? && asked > Every::ACCOUNTS_A_DAY_FROM_ONE_NETWORK_ADDRESS
     end
 
     def turn_away_at_field(sentence)

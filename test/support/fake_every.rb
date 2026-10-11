@@ -10,6 +10,8 @@
 #   fake.member = "member@example.com"                    # who approves at the authorize address
 #   fake.refuse :create, 403, "Email could not be verified"   # the next POST /api/v1/users, once
 #   fake.hang_up_on :lookup                               # the next lookup, once
+#   fake.say_nothing_on :create                           # takes the next one and never answers
+#   fake.garble :userinfo                                 # a yes that is not JSON; garble :create, 500 a no
 #   fake.decline                                          # the next visit to the authorize address
 #   ...
 #   fake.requests.last.json["user"]
@@ -24,11 +26,12 @@
 #     EVERY_API_BASE=http://127.0.0.1:4030 EVERY_SITE_BASE=http://127.0.0.1:4030 \
 #     EARLY_ACCESS_PASSWORD="let me in" bin/dev
 #
-# and is told what to do over HTTP. Each of the first four applies to the next such request only:
+# and is told what to do over HTTP. Each of the first five applies to the next such request only:
 #
 #   curl "http://127.0.0.1:4030/fake/refuse?on=lookup&status=500"
 #   curl "http://127.0.0.1:4030/fake/hang_up?on=create"
 #   curl "http://127.0.0.1:4030/fake/garble?on=userinfo"
+#   curl "http://127.0.0.1:4030/fake/say_nothing?on=create"
 #   curl "http://127.0.0.1:4030/fake/decline"
 #   curl "http://127.0.0.1:4030/fake/know?email=someone@example.com"
 #   curl "http://127.0.0.1:4030/fake/member?email=someone@example.com"
@@ -63,9 +66,15 @@ class FakeEvery
       [ nil, nil ]
     end
 
-    # A yes whose body is not JSON, as a proxy in front of Every might answer.
-    def garbled
-      [ 200, "<html>Every is having a moment.</html>" ]
+    # An answer whose body is not JSON, as a proxy in front of Every might give: a yes, or
+    # with another status its error page.
+    def garbled(status = 200)
+      [ status, "<html>Every is having a moment.</html>" ]
+    end
+
+    # The request is taken and nothing is said, for as long as the caller waits.
+    def silence
+      [ :silent, nil ]
     end
   end
 
@@ -120,8 +129,13 @@ class FakeEvery
     self
   end
 
-  def garble(endpoint)
-    @failures.fetch(endpoint) << self.class.garbled
+  def garble(endpoint, status = 200)
+    @failures.fetch(endpoint) << self.class.garbled(status)
+    self
+  end
+
+  def say_nothing_on(endpoint)
+    @failures.fetch(endpoint) << self.class.silence
     self
   end
 
@@ -151,7 +165,14 @@ class FakeEvery
       status, reply, headers = answer(request)
 
       @log&.puts "#{request.verb} #{request.path}  ->  #{status || "hung up"}"
-      respond socket, status, reply, headers.to_h if status
+
+      if status == :silent
+        socket.read # until the caller gives up and closes
+      elsif status
+        respond socket, status, reply, headers.to_h
+      end
+    rescue SystemCallError, IOError
+      # The caller went away first.
     ensure
       socket.close
     end
@@ -175,13 +196,14 @@ class FakeEvery
     end
 
     # GET /fake/refuse?on=lookup&status=500&message=..., /fake/hang_up?on=create,
-    # /fake/garble?on=userinfo, /fake/decline, /fake/know?email=... and /fake/member?email=...
+    # /fake/garble?on=userinfo, /fake/say_nothing?on=create, /fake/decline, /fake/know?email=...
+    # and /fake/member?email=...
     def steer(request)
       endpoint = request.query["on"].to_s.to_sym
       email = request.query["email"].to_s
 
       case request.path
-      when "/fake/refuse", "/fake/hang_up", "/fake/garble"
+      when "/fake/refuse", "/fake/hang_up", "/fake/garble", "/fake/say_nothing"
         return self.class.error(404, "Nothing called #{endpoint} can be told to fail") unless ENDPOINTS.include?(endpoint)
       when "/fake/know", "/fake/member"
         return self.class.error(422, "Name an address with email=") if email.empty?
@@ -190,7 +212,8 @@ class FakeEvery
       case request.path
       when "/fake/refuse" then refuse(endpoint, Integer(request.query.fetch("status", 500)), *request.query["message"])
       when "/fake/hang_up" then hang_up_on(endpoint)
-      when "/fake/garble" then garble(endpoint)
+      when "/fake/garble" then garble(endpoint, Integer(request.query.fetch("status", 200)))
+      when "/fake/say_nothing" then say_nothing_on(endpoint)
       when "/fake/decline" then decline
       when "/fake/know" then know(email)
       when "/fake/member" then self.member = email

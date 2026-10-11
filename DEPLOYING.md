@@ -354,6 +354,20 @@ people in as before. The number is the constant `Every::ACCOUNTS_A_DAY` in
 `app/models/every.rb`. It is a guess: changing it is a change to that line
 and a deploy.
 
+**One network address's share of it.** A script at one network address
+could otherwise spend the whole 500 inside two hours, and the field would
+then tell every new person that no accounts are made that day. So one
+network address is made at most 20 accounts in a day
+(`Every::ACCOUNTS_A_DAY_FROM_ONE_NETWORK_ADDRESS`, beside the ceiling). It
+is counted where an account is about to be made, so a typing mistake or an
+address Every knows does not count; the count is kept for a day in the same
+cache the limits count in, and is not on the list. Over it, a new address is
+told "No more new Every accounts are made from your network today. Sign in
+with Every, or a code, still lets you in.", no account is made, and an error
+line goes to the log. An office or a school is one network address: on a day
+when more than 20 new people there come in, the later ones meet this. The
+number is a guess too.
+
 **Every's key opens more at Every than the door uses.** The door makes two
 calls with the product key: it asks whether an address is known, and it makes
 an account. Read from Every's code, any product key also makes Every mail an
@@ -381,8 +395,8 @@ the first deploy with the settings, and the last is yours to decide.
   is told to sign in with Every. Read from Every's code, Every's own login
   page does not say this in production. Whether Every accepts it from an
   outside site is Every's call.
-- **A script can make Every accounts for addresses that are not its own**: 5
-  a minute from one network address, and 500 a day across the site. Each such
+- **A script can make Every accounts for addresses that are not its own**: 20
+  a day from one network address, and 500 a day across the site. Each such
   address is then sent Every's newsletters. Every's team should know this
   before issuing the key, and should say how it would find and remove
   accounts made in a burst under this source.
@@ -391,9 +405,9 @@ the first deploy with the settings, and the last is yours to decide.
   before issuing it.
 - **Whether Every's terms and privacy notice must be linked** where an
   account is made.
-- **The ceiling of 500 a day is a guess.** On a day when more real people
-  than that arrive, the later ones are sent to Sign in with Every. The number
-  is yours to pick.
+- **The ceiling of 500 a day is a guess, and so is 20 a day from one network
+  address.** On a day when more real people than that arrive, the later ones
+  are sent to Sign in with Every. Both numbers are yours to pick.
 
 ### The day the door is switched on
 

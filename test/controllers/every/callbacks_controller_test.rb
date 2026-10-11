@@ -1,7 +1,7 @@
 require "test_helper"
 
 class Every::CallbacksControllerTest < ActionDispatch::IntegrationTest
-  LANDING_PAGE = EveryDoor::LANDING_PAGE
+  LANDING_PAGE = EarlyAccessGate::LANDING_PAGE
 
   setup { @owner = users(:owner) }
 
@@ -9,8 +9,10 @@ class Every::CallbacksControllerTest < ActionDispatch::IntegrationTest
     with_door do |fake|
       fake.member = "member@example.com"
       press
-      come_back
 
+      assert_no_difference [ -> { User.count }, -> { Session.count } ] do
+        come_back
+      end
       assert_redirected_to root_url
       assert cookies[:early_access].present?
       assert_equal [ [ "member@example.com", "member" ] ], EveryArrival.pluck(:email_address, :kind)
@@ -59,7 +61,7 @@ class Every::CallbacksControllerTest < ActionDispatch::IntegrationTest
       fake.member = @owner.email_address
       press
 
-      assert_no_difference -> { Session.count } do
+      assert_no_difference [ -> { User.count }, -> { Session.count } ] do
         come_back
       end
       assert_redirected_to root_url
@@ -210,6 +212,8 @@ class Every::CallbacksControllerTest < ActionDispatch::IntegrationTest
     with_door do |fake|
       with_attempts_counted do
         10.times { get every_callback_path, params: { code: "not-a-code", state: "another" } }
+        follow_redirect!
+        assert_equal Every::CallbacksController::PRESS_AGAIN, inertia_props["props"]["errors"]["every"], "the tenth is still answered"
 
         press
         asked = fake.requests.size

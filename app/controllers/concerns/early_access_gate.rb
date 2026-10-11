@@ -6,6 +6,10 @@ module EarlyAccessGate
 
   LOCKED = "Ambient Town is in early access. Reload the page and enter the password, or sign in at /session/new."
 
+  # What the landing page's forms say with a post, so what the server says of it comes back
+  # to them there and not to the page that asks for the password alone.
+  LANDING_PAGE = "welcome"
+
   included do
     before_action :require_early_access
   end
@@ -68,5 +72,24 @@ module EarlyAccessGate
 
     def grant_early_access
       cookies.signed.permanent[:early_access] = { value: EarlyAccess.pass, httponly: true, same_site: :lax }
+    end
+
+    # Lets the browser in, and sends it to the page it was asked for the password at, or to
+    # the instrument.
+    def let_in_and_send_on
+      grant_early_access
+      redirect_to session.delete(:return_to_after_early_access) || root_url
+    end
+
+    # The forms that let a browser in carry no token: the landing page sends no cookie to
+    # keep one by. So they are taken from this site's own pages. A browser says where a form
+    # was sent from, and one that says nothing is taken at its word, as Rails takes it where
+    # it asks for a token.
+    def require_this_site
+      head :forbidden unless request.origin.nil? || request.origin == request.base_url
+    end
+
+    def from_landing_page?
+      params[:from] == LANDING_PAGE
     end
 end

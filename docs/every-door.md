@@ -80,6 +80,8 @@ The email field takes 5 posts a minute from one network address, and the return 
 
 The site makes at most 500 Every accounts in any 24 hours, counted from the list. Over that, a new address is told "No more new Every accounts are made here today. Sign in with Every, or a code, still lets you in." and an error line is logged; a known address is still told to sign in. The number is a guess, and is the constant `Every::ACCOUNTS_A_DAY` in `app/models/every.rb`.
 
+One network address is made at most 20 of those accounts in a day (`Every::ACCOUNTS_A_DAY_FROM_ONE_NETWORK_ADDRESS`), so that a script at one address cannot spend the whole ceiling and close the field to everyone else. It is counted where an account is about to be made, in the cache the limits count in, and kept there for a day; a typing mistake or a known address does not count. Over it, a new address is told "No more new Every accounts are made from your network today. Sign in with Every, or a code, still lets you in." and an error line is logged. This number is a guess too.
+
 ## Where it does not work
 
 A site that is its owner's alone (`AMBIENT_OWNER_ONLY=true`) has no landing page and no door, and a site with no code has nothing for the door to stand beside. Where the door is off, every address under `/every` answers 404 but the owner's list. The static build and the Mac app carry neither the landing page nor the code page, so neither has a door.

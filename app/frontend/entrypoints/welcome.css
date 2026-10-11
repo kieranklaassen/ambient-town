@@ -468,7 +468,8 @@ img {
   filter: brightness(1.08);
 }
 
-.cell-on:disabled {
+/* A cell that waits: its form, or another at the door, is on its way to the server. */
+.cell:disabled {
   opacity: 0.6;
   cursor: default;
 }

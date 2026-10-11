@@ -2,7 +2,7 @@ require "test_helper"
 
 class Every::SignInsControllerTest < ActionDispatch::IntegrationTest
   PASSWORD = "let me in"
-  LANDING_PAGE = EveryDoor::LANDING_PAGE
+  LANDING_PAGE = EarlyAccessGate::LANDING_PAGE
 
   test "a press sends the browser to Every's sign-in, with a state and a challenge the session keeps the other half of" do
     with_door do |fake|

@@ -45,6 +45,22 @@ class Every::ClientTest < ActiveSupport::TestCase
     end
   end
 
+  test "an Every that takes the request and says nothing is given up on after the wait, and raised as out of reach" do
+    with_fake_every do |fake|
+      stub_const(Every::Client, :ANSWER_TIMEOUT, 0.2) do
+        fake.say_nothing_on :lookup
+        began = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+        assert_raises(Every::Unreachable) { Every::Client.new.known?("new@example.com") }
+        assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - began, :<, 2, "the wait is the client's own, not Net::HTTP's minute"
+
+        fake.say_nothing_on :create
+        assert_raises(Every::Unreachable) { Every::Client.new.make_account("new@example.com") }
+        assert_equal 1, fake.requests.count { |request| request.path == "/api/v1/users" }, "nothing is sent twice"
+      end
+    end
+  end
+
   test "Every's host not answering at all is raised as Every out of reach" do
     with_every(api_key: "test-key", client_id: "test-client", client_secret: "test-secret", api_base: "http://127.0.0.1:1") do
       assert_raises(Every::Unreachable) { Every::Client.new.known?("new@example.com") }
@@ -111,6 +127,16 @@ class Every::ClientTest < ActiveSupport::TestCase
         assert_raises(Every::Refused, sentence) { Every::Client.new.make_account("new@example.com") }
       end
 
+      assert_empty fake.accounts
+    end
+  end
+
+  test "a no to making an account that is not JSON, a proxy's error page, is raised and does not read as taken" do
+    with_fake_every do |fake|
+      fake.garble :create, 500
+
+      refused = assert_raises(Every::Refused) { Every::Client.new.make_account("new@example.com") }
+      assert_equal 500, refused.status
       assert_empty fake.accounts
     end
   end

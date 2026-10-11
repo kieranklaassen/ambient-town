@@ -47,6 +47,19 @@ const DOOR_PLACE = 'door'
 /** Whether the Every door is on, for the parts of the page that say something else when it is. */
 const Door = createContext(false)
 
+/**
+ * Whether one of the forms that let a browser in is on its way to the server, and how a form
+ * says that it is. A second form sent meanwhile makes the browser drop the first one's
+ * answer, while the server still acts on it: an address would get its Every account and the
+ * visitor no way in. So the button of each waits on all of them.
+ */
+const Sending = createContext<[boolean, (sending: boolean) => void]>([false, () => {}])
+
+function useSending() {
+  const [sending, setSending] = useContext(Sending)
+  return { sending, whileSent: { onStart: () => setSending(true), onFinish: () => setSending(false) } }
+}
+
 interface WelcomeProps {
   /** This browser has already been let in: the door is offered open, not a place to give a code. */
   inside: boolean
@@ -66,10 +79,20 @@ interface WelcomeProps {
  * It is rendered on the server (ssr/ssr.tsx) and taken over in the browser (entrypoints/
  * welcome.tsx), and it works before that script arrives: the forms post as plain forms.
  */
-export default function Welcome({ inside, door = false, piece = 0 }: WelcomeProps) {
+export default function Welcome(props: WelcomeProps) {
+  const sending = useState(false)
+
+  return (
+    <Sending.Provider value={sending}>
+      <Page {...props} />
+    </Sending.Provider>
+  )
+}
+
+function Page({ inside, door = false, piece = 0 }: WelcomeProps) {
   const [scheme, setScheme] = useState<Scheme>('graphite')
-  // With the door on nobody plays by invitation, so the two paragraphs that say so give way.
-  const early = door ? [...EARLY.paragraphs.slice(0, -WITH_DOOR.early.length), ...WITH_DOOR.early] : EARLY.paragraphs
+  // With the door on nobody plays by invitation, so the paragraphs that say so give way.
+  const early = [...EARLY.paragraphs, ...(door ? WITH_DOOR.early : EARLY.byInvite)]
 
   // The theme is the document's, as it is in the instrument, so the ground behind the page
   // changes with it. The server sends graphite.
@@ -318,13 +341,14 @@ function DoorForm({ inside, place, children }: { inside: boolean; place?: string
   const field = useId()
   const input = useRef<HTMLInputElement>(null)
   const form = useForm({ email_address: '', from: FROM })
+  const { sending, whileSent } = useSending()
   const { wrong, refused } = doorSaid(page.props.errors)
 
   useTypedBefore(input, (typed) => form.setData('email_address', typed))
 
   function submit(event: FormEvent) {
     event.preventDefault()
-    form.post(DOOR.arrivalsPath, { preserveScroll: true })
+    form.post(DOOR.arrivalsPath, { preserveScroll: true, ...whileSent })
   }
 
   if (inside) {
@@ -360,7 +384,7 @@ function DoorForm({ inside, place, children }: { inside: boolean; place?: string
             // The note is read out with the field, so what the press does is heard before it.
             aria-describedby={wrong ? `${field}-note ${field}-wrong` : `${field}-note`}
           />
-          <button className="cell cell-on" type="submit" disabled={form.processing}>
+          <button className="cell cell-on" type="submit" disabled={sending}>
             {form.processing ? DOOR.sending : DOOR.button}
           </button>
         </div>
@@ -384,7 +408,7 @@ function DoorForm({ inside, place, children }: { inside: boolean; place?: string
       <form className="door-member" method="post" action={DOOR.signInPath}>
         <input type="hidden" name="from" value={FROM} />
         <span>{DOOR.member}</span>
-        <button className="cell" type="submit">
+        <button className="cell" type="submit" disabled={sending}>
           {DOOR.signIn}
         </button>
         {refused && (
@@ -416,13 +440,14 @@ function CodeForm() {
   const field = useId()
   const input = useRef<HTMLInputElement>(null)
   const form = useForm({ password: '', from: FROM })
+  const { sending, whileSent } = useSending()
   const wrong = [page.props.errors?.password ?? []].flat().join(' ')
 
   useTypedBefore(input, (typed) => form.setData('password', typed))
 
   function submit(event: FormEvent) {
     event.preventDefault()
-    form.post(CODE_PATH, { preserveScroll: true })
+    form.post(CODE_PATH, { preserveScroll: true, ...whileSent })
   }
 
   return (
@@ -443,7 +468,7 @@ function CodeForm() {
           aria-invalid={wrong ? true : undefined}
           aria-describedby={wrong ? `${field}-wrong` : undefined}
         />
-        <button className="cell" type="submit" disabled={form.processing}>
+        <button className="cell" type="submit" disabled={sending}>
           {INVITE.open}
         </button>
       </div>

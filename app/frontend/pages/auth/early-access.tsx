@@ -1,5 +1,5 @@
 import { Head, useForm, usePage } from '@inertiajs/react'
-import { type FormEvent, useId } from 'react'
+import { type FormEvent, useId, useState } from 'react'
 
 import { DOOR, doorSaid } from '@/lib/every-door'
 
@@ -12,11 +12,17 @@ interface EarlyAccessProps {
 }
 
 export default function EarlyAccess({ door = false }: EarlyAccessProps) {
-  const { data, setData, post, processing, errors } = useForm({ password: '' })
+  const { data, setData, post, errors } = useForm({ password: '' })
+  // Whether one of the page's forms is on its way to the server. A second form sent
+  // meanwhile makes the browser drop the first one's answer, while the server still acts on
+  // it: an address would get its Every account and the visitor no way in. So the button of
+  // each waits on all of them.
+  const [sending, setSending] = useState(false)
+  const whileSent = { onStart: () => setSending(true), onFinish: () => setSending(false) }
 
   function submit(e: FormEvent) {
     e.preventDefault()
-    post('/early-access')
+    post('/early-access', whileSent)
   }
 
   return (
@@ -50,14 +56,14 @@ export default function EarlyAccess({ door = false }: EarlyAccessProps) {
 
           <button
             type="submit"
-            disabled={processing}
+            disabled={sending}
             className="w-full rounded-md bg-teal-600 px-4 py-2 font-medium text-white transition hover:bg-teal-500 disabled:opacity-50"
           >
             Unlock
           </button>
         </form>
 
-        {door && <DoorForm />}
+        {door && <DoorForm sending={sending} whileSent={whileSent} />}
 
         <p className="text-center text-sm text-zinc-400">
           {door ? DOOR.account : 'Have an account?'}{' '}
@@ -77,7 +83,7 @@ export default function EarlyAccess({ door = false }: EarlyAccessProps) {
  * says of either is read from the page and not from the form: the return from Every arrives
  * on a full page load, where a form has nothing of its own to say.
  */
-function DoorForm() {
+function DoorForm({ sending, whileSent }: { sending: boolean; whileSent: { onStart: () => void; onFinish: () => void } }) {
   const page = usePage()
   const field = useId()
   const form = useForm({ email_address: '', from: DOOR_FROM })
@@ -85,7 +91,7 @@ function DoorForm() {
 
   function submit(event: FormEvent) {
     event.preventDefault()
-    form.post(DOOR.arrivalsPath)
+    form.post(DOOR.arrivalsPath, whileSent)
   }
 
   return (
@@ -132,7 +138,7 @@ function DoorForm() {
 
         <button
           type="submit"
-          disabled={form.processing}
+          disabled={sending}
           className="w-full rounded-md border border-zinc-700 px-4 py-2 font-medium text-zinc-100 transition hover:border-teal-500 disabled:opacity-50"
         >
           {form.processing ? DOOR.sending : DOOR.button}
@@ -152,7 +158,8 @@ function DoorForm() {
 
         <button
           type="submit"
-          className="w-full rounded-md border border-zinc-700 px-4 py-2 font-medium text-zinc-100 transition hover:border-teal-500"
+          disabled={sending}
+          className="w-full rounded-md border border-zinc-700 px-4 py-2 font-medium text-zinc-100 transition hover:border-teal-500 disabled:opacity-50"
         >
           {DOOR.signIn}
         </button>

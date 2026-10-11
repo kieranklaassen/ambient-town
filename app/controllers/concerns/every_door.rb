@@ -6,9 +6,8 @@
 module EveryDoor
   extend ActiveSupport::Concern
 
-  # What the landing page's forms say with a post, as its code's form does, so a sentence
-  # comes back to them there. Anything else is the page that asks for the code.
-  LANDING_PAGE = EarlyAccessesController::LANDING_PAGE
+  # What the code page's forms say with a post, where the landing page's say LANDING_PAGE
+  # (EarlyAccessGate): a sentence comes back to the page it was sent from.
   CODE_PAGE = "code"
 
   # The door's place on the landing page: a full page load would show the top of the page,
@@ -37,26 +36,13 @@ module EveryDoor
       redirect_to root_url if early_access?
     end
 
-    def from_landing_page?
-      params[:from] == LANDING_PAGE
-    end
-
-    # A browser says where a form was sent from. One that says nothing is taken at its word,
-    # as Rails takes it where it asks for a token. The door's forms carry no token: the
-    # landing page sends no cookie to keep one by, and there is no account behind the door
-    # for another site to borrow.
-    def require_this_site
-      head :forbidden unless request.origin.nil? || request.origin == request.base_url
-    end
-
-    # Writes the entry, then lets the browser in as the site's code does, then sends it to the
-    # page the gate remembered or to the instrument. An address the list will not keep lets
-    # nobody in, and answers false.
+    # Writes the entry, then lets the browser in by the gate's own step, the one the site's
+    # code takes (EarlyAccessGate). An address the list will not keep lets nobody in, and
+    # answers false.
     def let_in(email_address, kind)
       return false unless EveryArrival.note(email_address, kind).persisted?
 
-      grant_early_access
-      redirect_to session.delete(:return_to_after_early_access) || root_url
+      let_in_and_send_on
       true
     end
 

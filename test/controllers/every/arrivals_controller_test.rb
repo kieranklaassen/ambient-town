@@ -2,14 +2,16 @@ require "test_helper"
 
 class Every::ArrivalsControllerTest < ActionDispatch::IntegrationTest
   PASSWORD = "let me in"
-  LANDING_PAGE = EveryDoor::LANDING_PAGE
+  LANDING_PAGE = EarlyAccessGate::LANDING_PAGE
   TAGS = { utm_source: "ambient.town", utm_medium: "referral", utm_campaign: "door" }.freeze
 
   setup { @owner = users(:owner) }
 
   test "AE1: a new address typed on the landing page gets an Every account with the door's tags, an entry, and the instrument" do
     with_door do |fake|
-      post every_arrivals_path, params: { email_address: "new@example.com", from: LANDING_PAGE }
+      assert_no_difference [ -> { User.count }, -> { Session.count } ] do
+        post every_arrivals_path, params: { email_address: "new@example.com", from: LANDING_PAGE }
+      end
 
       assert_redirected_to root_url
       assert cookies[:early_access].present?
@@ -45,7 +47,7 @@ class Every::ArrivalsControllerTest < ActionDispatch::IntegrationTest
     piece = @owner.arrangements.create!(name: "Dusk", score: { "id" => "ambient-live", "tracks" => [], "groups" => [ { "id" => "clips" } ] })
 
     with_door do
-      assert_no_difference -> { Session.count } do
+      assert_no_difference [ -> { User.count }, -> { Session.count } ] do
         post every_arrivals_path, params: { email_address: @owner.email_address, from: LANDING_PAGE }
       end
 
@@ -201,8 +203,52 @@ class Every::ArrivalsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "the ceiling is 500 accounts in a day" do
+  test "the ceiling is 500 accounts in a day, and 20 of them for one network address" do
     assert_equal 500, Every::ACCOUNTS_A_DAY
+    assert_equal 20, Every::ACCOUNTS_A_DAY_FROM_ONE_NETWORK_ADDRESS
+  end
+
+  test "one network address is made its share of the day's accounts and no more, and what makes none is not counted" do
+    with_door do |fake|
+      with_attempts_counted do
+        stub_const(Every, :ACCOUNTS_A_DAY_FROM_ONE_NETWORK_ADDRESS, 2) do
+          fake.know "known@example.com"
+          post every_arrivals_path, params: { email_address: "nobody", from: LANDING_PAGE }
+          post every_arrivals_path, params: { email_address: "known@example.com", from: LANDING_PAGE }
+
+          %w[ first@example.com second@example.com ].each do |address|
+            post every_arrivals_path, params: { email_address: address, from: LANDING_PAGE }
+            assert_redirected_to root_url
+            cookies.delete("early_access")
+          end
+
+          # The tries of the minute are over, and the day is not.
+          travel 2.minutes
+
+          lines = logged do
+            post every_arrivals_path, params: { email_address: "third@example.com", from: LANDING_PAGE }
+          end
+          assert_redirected_to root_url(anchor: "door")
+          assert_not cookies[:early_access].present?
+          assert_equal %w[ first@example.com second@example.com ], fake.accounts.select { |_, account| account[:made] }.keys
+          assert_equal [ "/api/v1/users/verify_user" ], fake.requests.last(1).map(&:path)
+          assert_equal 1, lines.count { |line| line.include?("one network address") }, lines.inspect
+          assert lines.none? { |line| line.include?("third@example.com") }
+
+          follow_redirect!
+          assert_equal Every::ArrivalsController::FULL_FROM_HERE, inertia_props["props"]["errors"]["email_address"]
+
+          post every_arrivals_path, params: { email_address: "known@example.com", from: LANDING_PAGE }
+          follow_redirect!
+          assert_equal Every::ArrivalsController::KNOWN, inertia_props["props"]["errors"]["every"]
+
+          elsewhere = open_session
+          elsewhere.remote_addr = "203.0.113.9"
+          elsewhere.post every_arrivals_path, params: { email_address: "fourth@example.com", from: LANDING_PAGE }
+          elsewhere.assert_redirected_to root_url
+        end
+      end
+    end
   end
 
   test "a browser already let in, by the code or by an account's sign-in, is sent to the instrument and Every is asked nothing" do
@@ -269,6 +315,50 @@ class Every::ArrivalsControllerTest < ActionDispatch::IntegrationTest
 
       follow_redirect!
       assert_equal Every::ArrivalsController::KNOWN, inertia_props["props"]["errors"]["every"]
+    end
+  end
+
+  test "a new address sent twice makes one account and one entry, and the second is told to sign in with Every" do
+    with_door do |fake|
+      post every_arrivals_path, params: { email_address: "new@example.com", from: LANDING_PAGE }
+      assert_redirected_to root_url
+
+      # The browser that pressed twice, or lost the first answer, holds nothing from it.
+      cookies.delete("early_access")
+      post every_arrivals_path, params: { email_address: "new@example.com", from: LANDING_PAGE }
+
+      assert_redirected_to root_url(anchor: "door")
+      assert_not cookies[:early_access].present?
+      assert_equal [ "new@example.com" ], fake.accounts.keys
+      assert_equal [ [ "new@example.com", "made" ] ], EveryArrival.pluck(:email_address, :kind)
+
+      follow_redirect!
+      assert_equal Every::ArrivalsController::KNOWN, inertia_props["props"]["errors"]["every"]
+
+      # The way in that is left: the address comes back as a member, to the entry it has.
+      fake.member = "new@example.com"
+      post every_sign_in_path, params: { from: LANDING_PAGE }
+      get answer_at_every(response.location)
+
+      assert_redirected_to root_url
+      assert cookies[:early_access].present?
+      assert_equal [ [ "new@example.com", "made" ] ], EveryArrival.pluck(:email_address, :kind)
+    end
+  end
+
+  test "an Every that takes the post and says nothing lets nobody in, and says a code still works" do
+    with_door do |fake|
+      stub_const(Every::Client, :ANSWER_TIMEOUT, 0.2) do
+        fake.say_nothing_on :lookup
+        post every_arrivals_path, params: { email_address: "new@example.com", from: LANDING_PAGE }
+
+        assert_redirected_to root_url(anchor: "door")
+        assert_not cookies[:early_access].present?
+        assert_empty EveryArrival.all
+
+        follow_redirect!
+        assert_equal Every::ArrivalsController::UNREACHABLE, inertia_props["props"]["errors"]["email_address"]
+      end
     end
   end
 

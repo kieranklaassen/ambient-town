@@ -6,7 +6,7 @@
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page.
 
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // The page's title, its forms and what the server said go through Inertia, which is not
@@ -16,6 +16,8 @@ const inertia = vi.hoisted(() => ({
   processing: false,
   // Told where a form was sent and what it held then.
   post: vi.fn(),
+  // What each post still has to hear: its answer, when a test says it has come.
+  answers: [] as (() => void)[],
 }))
 
 vi.mock('@inertiajs/react', async () => {
@@ -31,7 +33,11 @@ vi.mock('@inertiajs/react', async () => {
         // A page loaded whole has nothing here: a form's own errors come only with its own post.
         errors: {},
         setData: (key: string, value: string) => setAll((before) => ({ ...before, [key]: value })),
-        post: (url: string) => inertia.post(url, data),
+        post: (url: string, options?: { onStart?: () => void; onFinish?: () => void }) => {
+          inertia.post(url, data)
+          options?.onStart?.()
+          inertia.answers.push(() => options?.onFinish?.())
+        },
       }
     },
   }
@@ -52,6 +58,7 @@ beforeEach(() => {
   inertia.page = { props: { errors: {} } }
   inertia.processing = false
   inertia.post.mockClear()
+  inertia.answers = []
 })
 
 afterEach(cleanup)
@@ -168,7 +175,27 @@ describe('with the door on', () => {
 
     const button = within((screen.getByLabelText(DOOR.label) as HTMLInputElement).form!).getByRole('button') as HTMLButtonElement
     expect(button.textContent).toBe(DOOR.sending)
-    expect(button.disabled).toBe(true)
+  })
+
+  it('holds every way in while one is on its way, so a second press cannot drop the first one’s answer', () => {
+    render(<EarlyAccess door />)
+    const waysIn = () => screen.getAllByRole('button') as HTMLButtonElement[]
+    expect(waysIn().map((button) => button.textContent)).toEqual(['Unlock', DOOR.button, DOOR.signIn])
+    expect(waysIn().every((button) => !button.disabled)).toBe(true)
+
+    const field = screen.getByLabelText(DOOR.label) as HTMLInputElement
+    fireEvent.change(field, { target: { value: 'someone@example.com' } })
+    fireEvent.submit(field.form!)
+    expect(waysIn().map((button) => button.disabled)).toEqual([true, true, true])
+
+    act(() => inertia.answers.forEach((answer) => answer()))
+    expect(waysIn().every((button) => !button.disabled)).toBe(true)
+
+    // The code's form holds the others the same way.
+    const code = screen.getByLabelText('Password') as HTMLInputElement
+    fireEvent.change(code, { target: { value: 'a code of the test’s own' } })
+    fireEvent.submit(code.form!)
+    expect(waysIn().map((button) => button.disabled)).toEqual([true, true, true])
   })
 
   it('still sends the code alone, where it was sent', () => {

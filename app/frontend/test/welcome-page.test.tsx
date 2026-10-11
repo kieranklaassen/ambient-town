@@ -15,6 +15,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const inertia = vi.hoisted(() => ({
   page: { props: { errors: {} }, flash: {} } as { props: { errors: Record<string, string> }; flash: { notice?: string } },
   posted: [] as { url: string; data: Record<string, string> }[],
+  // What each post still has to hear: its answer, when a test says it has come.
+  answers: [] as (() => void)[],
 }))
 
 vi.mock('@inertiajs/react', async () => {
@@ -28,7 +30,11 @@ vi.mock('@inertiajs/react', async () => {
         processing: false,
         setData: (key: string, value: string) => setAll((before) => ({ ...before, [key]: value })),
         reset: () => setAll(initial),
-        post: (url: string) => inertia.posted.push({ url, data }),
+        post: (url: string, options?: { onStart?: () => void; onFinish?: () => void }) => {
+          inertia.posted.push({ url, data })
+          options?.onStart?.()
+          inertia.answers.push(() => options?.onFinish?.())
+        },
       }
     },
   }
@@ -83,6 +89,7 @@ import Welcome from '@/pages/welcome/show'
 beforeEach(() => {
   inertia.page = { props: { errors: {} }, flash: {} }
   inertia.posted = []
+  inertia.answers = []
   sound.asked = []
   sound.hushed = 0
   sound.turns = []
@@ -566,7 +573,7 @@ describe('the themes', () => {
 describe('the Every door', () => {
   const places = () => [...document.querySelectorAll('.invite')] as HTMLElement[]
 
-  it('is not there unless the server says so: the page is as it was, invite form and sentences', () => {
+  it('AE7: is not there unless the server says so: the page is as it was, invite form and sentences', () => {
     for (const props of [{ inside: false }, { inside: false, door: false }]) {
       render(<Welcome {...props} />)
 
@@ -578,7 +585,7 @@ describe('the Every door', () => {
       expect(document.body.textContent).toContain(INVITE.note)
       expect(screen.getByRole('heading', { level: 2, name: `${INVITE.button}.` })).toBeTruthy()
       const early = document.getElementById('early')!.textContent
-      for (const paragraph of EARLY.paragraphs) expect(early).toContain(paragraph)
+      for (const paragraph of [...EARLY.paragraphs, ...EARLY.byInvite]) expect(early).toContain(paragraph)
       expect(early).toContain(MARKS.account.means)
       cleanup()
     }
@@ -675,6 +682,28 @@ describe('the Every door', () => {
     expect(inertia.posted).toHaveLength(1)
   })
 
+  it('holds every way in while one is on its way, so a second press cannot drop the first one’s answer', () => {
+    render(<Welcome inside={false} door />)
+    const waysIn = () =>
+      [DOOR.button, DOOR.signIn, INVITE.open].flatMap((name) => screen.getAllByRole('button', { name }) as HTMLButtonElement[])
+    expect(waysIn()).toHaveLength(5)
+    expect(waysIn().every((button) => !button.disabled)).toBe(true)
+
+    const field = screen.getAllByLabelText(DOOR.label)[0] as HTMLInputElement
+    fireEvent.change(field, { target: { value: 'someone@example.com' } })
+    fireEvent.submit(field.form!)
+    expect(waysIn().map((button) => button.disabled)).toEqual([true, true, true, true, true])
+
+    act(() => inertia.answers.forEach((answer) => answer()))
+    expect(waysIn().every((button) => !button.disabled)).toBe(true)
+
+    // The code's form holds the others the same way.
+    const code = document.querySelector('#code input[type="password"]') as HTMLInputElement
+    fireEvent.change(code, { target: { value: 'a code of the test’s own' } })
+    fireEvent.submit(code.form!)
+    expect(waysIn().map((button) => button.disabled)).toEqual([true, true, true, true, true])
+  })
+
   it('says what the server said about an address by both fields, with the notice still read out', () => {
     inertia.page = { props: { errors: { email_address: 'That does not look like an email address.' } }, flash: {} }
     render(<Welcome inside={false} door />)
@@ -704,11 +733,10 @@ describe('the Every door', () => {
     render(<Welcome inside={false} door />)
 
     const early = document.getElementById('early')!.textContent
-    expect(early).toContain(EARLY.paragraphs[0])
-    expect(early).toContain(EARLY.paragraphs[1])
-    for (const paragraph of WITH_DOOR.early) expect(early).toContain(paragraph)
-    expect(early).not.toContain(EARLY.paragraphs[2])
-    expect(early).not.toContain(EARLY.paragraphs[3])
+    expect(EARLY.paragraphs.length).toBeGreaterThan(0)
+    expect(EARLY.byInvite.length).toBeGreaterThan(0)
+    for (const paragraph of [...EARLY.paragraphs, ...WITH_DOOR.early]) expect(early).toContain(paragraph)
+    for (const paragraph of EARLY.byInvite) expect(early).not.toContain(paragraph)
     expect(early).toContain(WITH_DOOR.accountMark)
     expect(early).not.toContain(MARKS.account.means)
     for (const tag of screen.getAllByRole('link', { name: MARKS.account.label })) expect(tag.getAttribute('title')).toBe(WITH_DOOR.accountMark)

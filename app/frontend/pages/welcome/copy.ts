@@ -843,6 +843,9 @@ export const EARLY = {
   paragraphs: [
     'Ambient Town is early, and this page would rather say so. Nearly all of it has been measured by machines more than it has been played by people.',
     'Some of it waits for the real thing: a Push on the desk, a keyboard plugged in, a Pencil in a hand, a model sitting down at the agent pane. Those parts are marked, and so is what needs the Mac app, an account or a key of your own.',
+  ],
+  /** How a stranger gets to play, where it is by invitation. Where the Every door is on, `WITH_DOOR.early` stands here. */
+  byInvite: [
     'Accounts are few, and each is made by hand for one person. With an invite you play without one: your piece stays in your browser and in the files you save.',
     'That is what the invites are for. People who will play it, and say what is wrong.',
   ],
@@ -856,7 +859,7 @@ export const EARLY = {
 export const WITH_DOOR = {
   /** In place of `MARKS.account.means`. */
   accountMark: 'Needs an Ambient Town account, and those are not open yet.',
-  /** In place of the last two paragraphs of `EARLY`. */
+  /** In place of `EARLY.byInvite`, however many paragraphs either has. */
   early: [
     'Ambient Town’s own accounts are few, and each is made by hand for one person. You play without one: an Every account or a code lets you in, and your piece stays in your browser and in the files you save.',
     'That is what the door is for. People who will play it, and say what is wrong.',

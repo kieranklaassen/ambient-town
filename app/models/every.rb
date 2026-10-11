@@ -14,6 +14,12 @@ module Every
   # newsletters. It is a guess: the owner changes it here.
   ACCOUNTS_A_DAY = 500
 
+  # The most of those that one network address is made in a day, so that a script at one
+  # address cannot spend the whole of the day's ceiling and close the field to everyone
+  # else. An office or a school shares an address, so it is more than one household needs.
+  # It is a guess too.
+  ACCOUNTS_A_DAY_FROM_ONE_NETWORK_ADDRESS = 20
+
   # What the door cannot work without: the key of a product in Every's products API, and the
   # id and secret of a client of its sign-in. Each is read from the environment variable of
   # the same name with EVERY_ in front.
