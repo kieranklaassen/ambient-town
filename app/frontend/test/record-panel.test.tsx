@@ -19,6 +19,7 @@ import {
   readRecordMode,
   storeRecordMode,
 } from '@/pages/live/record-modes'
+import { FINGER } from '@/kit'
 import RecordPanel, { RECORD_PANEL_PX, RECORD_PANEL_TIGHT_PX, RECORD_TIGHT_QUERY, type RecordTools } from '@/pages/live/record-panel'
 import { SING_DRAWN_SEC, singPaths, type SingTools } from '@/pages/live/record-sing'
 import { undescribedControls } from './info-coverage'
@@ -262,6 +263,24 @@ describe('the Record panel on a tight page', () => {
     expect(screen.getByTestId('record-body').hasAttribute('data-tight')).toBe(true)
   })
 
+  it('gives way under the width its chain asks for, where the strip names one', () => {
+    window.matchMedia = ((query: string) => ({
+      matches: query === '(max-width: 1575px)',
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })) as unknown as typeof window.matchMedia
+    render(<RecordPanel enabled instrument="Glass Pad" tightUnder={1576} record={recordTools()} />)
+    expect(screen.getByTestId('device-record').style.width).toBe(`${RECORD_PANEL_TIGHT_PX}px`)
+  })
+
+  it('gives its parts a finger\'s size in a narrow bar, and not beside a side column', () => {
+    window.matchMedia = real
+    const { rerender } = render(<RecordPanel enabled narrow instrument="Glass Pad" record={recordTools()} />)
+    expect(screen.getByTestId('record-body').classList.contains(FINGER)).toBe(true)
+    rerender(<RecordPanel enabled instrument="Glass Pad" record={recordTools()} />)
+    expect(screen.getByTestId('record-body').classList.contains(FINGER)).toBe(false)
+  })
+
   it('is at its full width on a wider page', () => {
     page(false)
     expect(screen.getByTestId('device-record').style.width).toBe(`${RECORD_PANEL_PX}px`)
@@ -310,7 +329,7 @@ describe('inside a way', () => {
       answer: 'Off',
       play: 'On the field',
       tape: 'No reel yet',
-      instrument: 'Nothing caught',
+      instrument: 'No keys yet',
     }
     for (const mode of RECORD_MODES) {
       const { unmount } = render(<RecordPanel enabled instrument="Glass Pad" record={recordTools(mode.id)} />)

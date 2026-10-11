@@ -609,6 +609,9 @@ export function BarGroup({
   )
 }
 
+/** The class of a surface worked with a finger: the parts in it take a finger's size (`Room`'s `finger`, or the class by itself). */
+export const FINGER = 'lm-finger'
+
 /**
  * Parts that are one control, in one frame with a rule between them: a thing and the picker of
  * what it works on, a count between its two steps.
@@ -625,10 +628,12 @@ export function Joined({ children, className, ...rest }: { children: ReactNode }
  * The body of a block that tells the parts in it how much room there is: a main action, a card,
  * a tall choice and a group with its name `beside` are drawn lower where the bar is low, and a
  * card closer on a phone. A block lays out what is its own by the same container, `lm-room`.
+ * With `finger` the parts in it are a finger's size: a main action 40 px tall, and nothing that
+ * is pressed narrower than 40 px.
  */
-export function Room({ children, className, ...rest }: { children: ReactNode } & DivRest) {
+export function Room({ finger = false, children, className, ...rest }: { finger?: boolean; children: ReactNode } & DivRest) {
   return (
-    <div {...rest} className={join('lm-room', className)}>
+    <div {...rest} className={join('lm-room', finger && FINGER, className)}>
       {children}
     </div>
   )

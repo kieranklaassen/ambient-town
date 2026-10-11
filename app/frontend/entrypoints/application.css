@@ -2692,14 +2692,14 @@
   }
 
   /*
-    Where the effects stand upright the end of the chain is an empty place on
-    the board: a large plus in a dashed frame, and the words under it. It takes
+    In a chain the end is an empty place on the board, at every height of the
+    bar: a large plus in a dashed frame, and the words under it. It takes
     all the room the chain leaves in front of Out, which so stands at the bar's
     far end as the Master does in the Mix, and never less than seven cells; it
     gives way to five before the chain scrolls, so a chain a cell or two over
     the room still fits.
   */
-  .al-chain[data-upright] .al-add {
+  .al-chain .al-add {
     position: relative;
     flex: 1 1 140px;
     min-inline-size: 100px;
@@ -2709,7 +2709,7 @@
     container: add / inline-size;
   }
 
-  .al-chain[data-upright] .al-add__cell {
+  .al-chain .al-add__cell {
     flex: 1 1 auto;
     flex-direction: column-reverse;
     justify-content: center;
@@ -2718,20 +2718,20 @@
     font-size: var(--lm-font-size);
   }
 
-  .al-chain[data-upright] .al-add__cell:hover:not(:disabled) {
+  .al-chain .al-add__cell:hover:not(:disabled) {
     border-color: var(--lm-text);
   }
 
-  .al-chain[data-upright] .al-add__cell > svg {
+  .al-chain .al-add__cell > svg {
     inline-size: 28px;
     block-size: 28px;
     stroke-width: 0.5;
   }
 
   /* Lit, the place is too large to be filled with the accent: its frame is drawn solid in it, over a tint. */
-  .al-chain[data-upright] .al-add[data-open] .al-add__cell,
-  .al-chain[data-upright] .al-add[data-open] .al-add__cell:hover,
-  .al-chain[data-upright] .al-add[data-receiving] .al-add__cell {
+  .al-chain .al-add[data-open] .al-add__cell,
+  .al-chain .al-add[data-open] .al-add__cell:hover,
+  .al-chain .al-add[data-receiving] .al-add__cell {
     border-style: solid;
     border-color: var(--lm-accent);
     background: color-mix(in srgb, var(--lm-accent) 14%, transparent);
@@ -7193,8 +7193,7 @@ html.al-number-dragging * {
   background: transparent;
 }
 
-.al-chain .lm-device,
-.al-chain:not([data-upright]) .al-add {
+.al-chain .lm-device {
   border-inline-end: 1px solid var(--lm-edge);
   box-shadow:
     -1px 0 0 var(--lm-edge),
@@ -7656,14 +7655,12 @@ html.al-number-dragging * {
   margin-inline-start: auto;
 }
 
-/* Switched off, the groups and the timing dim as a device's body does; a refusal stays at full strength. */
+/*
+  Switched off, the block stays at full strength: the device is picked before the input is switched on. That it
+  is off is said by the head's state and the still meter, and each control it locks is dimmed by itself.
+*/
 .al-input-block.lm-device--off > .lm-device__body {
   opacity: 1;
-}
-
-.al-input-block.lm-device--off .al-input__groups,
-.al-input-block.lm-device--off .al-input__timing > :not(.al-input__alert) {
-  opacity: 0.45;
 }
 
 /* The second input has one column: where it comes from, how loud, where it goes. */
@@ -7698,7 +7695,7 @@ html.al-number-dragging * {
   }
 }
 
-@container input (max-width: 439px) and (min-height: 240px) {
+@container input (max-width: 439px) and (min-height: 270px) {
   .al-input__groups {
     gap: 6px 0;
   }
@@ -7717,10 +7714,11 @@ html.al-number-dragging * {
 }
 
 /*
-  A flat bar (nine rows and under): the groups in three columns, their hints
-  left to the info view, and the timing a lower line.
+  A bar of fourteen rows and under (`TALL_INPUT_ROWS` in `device-strip.tsx`):
+  the groups in three columns, their hints left to the info view, and the
+  timing a lower line. The tall form is not whole in fewer rows than fifteen.
 */
-@container input (max-height: 239px) {
+@container input (max-height: 269px) {
   .al-input__groups {
     grid-template-columns: 190px minmax(0, 1fr) 152px;
     grid-template-areas:
@@ -7965,6 +7963,7 @@ html.al-number-dragging * {
   content: '';
 }
 
+/* The row is a container: a name too long for it at its size is set as large as fits, with the degree beside it. */
 .al-chord-card__chord {
   display: flex;
   min-inline-size: 0;
@@ -7973,10 +7972,21 @@ html.al-number-dragging * {
   gap: 8px;
   overflow: hidden;
   white-space: nowrap;
+  container: chordname / inline-size;
 }
 
+/*
+  `--al-chord-name` is the size a name has where it fits; `--al-name-chars` and `--al-numeral-chars` are how many
+  letters the name and the degree have (`chords-panel.tsx`), a letter of the name taken as 0.57 of its size wide
+  and one of the degree as 6 px. No name is set under 9 px: on the lowest bar of a phone a long one is cut.
+*/
 .al-chord-card__name {
-  font-size: 28px;
+  --al-chord-name: 28px;
+
+  font-size: min(
+    var(--al-chord-name),
+    max(9px, calc((100cqi - 8px - var(--al-numeral-chars, 2) * 6px) / (var(--al-name-chars, 2) * 0.57)))
+  );
   font-weight: 500;
   line-height: 30px;
 }
@@ -8132,7 +8142,7 @@ html.al-number-dragging * {
   }
 
   .al-chord-card__name {
-    font-size: 20px;
+    --al-chord-name: 20px;
     line-height: 22px;
   }
 
@@ -8171,12 +8181,16 @@ html.al-number-dragging * {
     padding-block-start: 0;
   }
 
+  /* On one line the chord is as wide as its words, and the notes beside it give way: no row to measure a name by. */
   .al-chord-card__chord {
     gap: 5px;
+    container-type: normal;
   }
 
   .al-chord-card__name {
-    font-size: 15px;
+    --al-chord-name: 15px;
+
+    font-size: var(--al-chord-name);
     line-height: 18px;
   }
 
@@ -8229,7 +8243,7 @@ html.al-number-dragging * {
   }
 
   .al-chord-card__name {
-    font-size: 18px;
+    --al-chord-name: 18px;
     line-height: 22px;
   }
 
@@ -8304,7 +8318,7 @@ html.al-number-dragging * {
   }
 
   .al-chord-card__name {
-    font-size: 16px;
+    --al-chord-name: 16px;
     line-height: 20px;
   }
 
@@ -8346,8 +8360,18 @@ html.al-number-dragging * {
     display: none;
   }
 
+  /* The chord has what the card leaves between its place and its state: a name is set by that. */
+  .al-chord-card__chord {
+    container-type: inline-size;
+  }
+
   .al-chord-card__name {
-    font-size: 14px;
+    --al-chord-name: 14px;
+
+    font-size: min(
+      var(--al-chord-name),
+      max(9px, calc((100cqi - 5px - var(--al-numeral-chars, 2) * 6px) / (var(--al-name-chars, 2) * 0.57)))
+    );
     line-height: 18px;
   }
 
@@ -9927,4 +9951,154 @@ html.al-number-dragging * {
 
 .lm-place[data-at-work][aria-pressed='true']::after {
   background: currentColor;
+}
+
+/* ---- The bar, mended after the first try-out ---- */
+
+/*
+  The four places are a narrower column (76 px for 112) on a page under 1320 px wide, the
+  word of each alone (the kit leaves the notes out of a narrow column): with
+  it the chain of the live input fits the bar at 1280 wide.
+*/
+@media (max-width: 1319px) {
+  .al-places:not([data-across]) {
+    flex-basis: 76px;
+  }
+}
+
+/*
+  Across a phone's first row the places share it with what the view has there:
+  the name of the chain, or the Mix's counts and Clear. Where the row is under
+  480 px the places are their words, without the pictures, and the room goes
+  to the name and to Clear.
+*/
+.al-bar-side {
+  container: barside / inline-size;
+}
+
+@container barside (max-width: 479px) {
+  .al-places[data-across] > .lm-place > svg {
+    display: none;
+  }
+}
+
+/* The narrowest phones: the words closer, so a sound's name of twenty letters is whole beside them. */
+@container barside (max-width: 339px) {
+  .al-places[data-across] > .lm-place {
+    padding-inline: 4px;
+  }
+}
+
+/* The Mix's two lines in that row: the count of sounds gives way where both do not fit, and the rest scrolls before Clear is lost. */
+.al-mix-across {
+  overflow-x: auto;
+  scrollbar-width: none;
+  container: mixacross / inline-size;
+}
+
+@container mixacross (max-width: 183px) {
+  .al-mix-across > [data-line='sounds'] {
+    display: none;
+  }
+}
+
+/*
+  On a phone a chord's card is a few letters wide and its chord has a row of the card's height, so a name is set
+  by both: on one line as large as the whole of it fits, or broken at its bracket ("C♯m" over "(add♭9)") as large
+  as its longer part fits on two, whichever is the larger, with the degree after it (a letter taken as 0.64 of
+  its size here, where a sharp and an m make up most of a short name). No name is under 9 px: a name that is
+  still too long there keeps that size and the degree goes under it.
+*/
+@container lm-room (max-width: 520px) {
+  .al-chord-card__chord {
+    display: block;
+    align-self: stretch;
+    align-content: center;
+    white-space: normal;
+    container-type: size;
+  }
+
+  .al-chord-card__name {
+    --al-name-room: calc(100cqi - 3px - var(--al-numeral-chars, 2) * 6px);
+
+    font-size: max(
+      9px,
+      min(
+        var(--al-chord-name),
+        max(
+          min(calc(var(--al-name-room) / (var(--al-name-chars, 2) * 0.64)), calc(100cqb / 1.15)),
+          min(calc(var(--al-name-room) / (var(--al-name-part, 2) * 0.64)), calc(100cqb / 2.3))
+        )
+      )
+    );
+    line-height: 1.15;
+  }
+
+  .al-chord-card__numeral {
+    display: inline-block;
+    margin-inline-start: 3px;
+    font-size: 11px;
+    line-height: 1;
+  }
+}
+
+/* Under fifteen rows the cards of a phone are low: the notes keep to one line, and the chord has the other. */
+@container lm-room (max-width: 520px) and (max-height: 280px) {
+  .al-chord-card__notes {
+    white-space: nowrap;
+  }
+}
+
+/*
+  Record on a phone (`lm-finger`): Keep, beside a way's large action, is as tall as it is, the two in a row 40 px
+  tall; the way back and the fields a finger types in are 40 px wide. Tape has no large action: its Rec, Play and
+  Keep stand on rows among its choices and keep their height, or the way would not fit the bar.
+*/
+.al-recway__body.lm-finger .al-way__acts > .lm-plain-action {
+  block-size: 40px;
+}
+
+.al-recway__body.lm-finger :is(.lm-block-head__back, .al-field) {
+  min-inline-size: 40px;
+}
+
+/*
+  Record's list in its narrow form, where each way's line takes two rows: under fourteen rows of bar seven such
+  ways do not fit and lay into each other, so the names stand alone there, as on a low bar.
+*/
+@container record (max-width: 299px) and (max-height: 254px) {
+  .al-ways .lm-list-row__line {
+    display: none;
+  }
+}
+
+/* Tape's speed strip: the hint stands on a band of its own at the strip's foot, clear of the middle line and of the speed mark. */
+.al-way__reel .lm-block-well__caption {
+  inset-inline: 0;
+  inset-block-end: 0;
+  padding: 3px 8px 4px;
+  background: var(--lm-sunken);
+}
+
+/*
+  The timing line of the Live input lying low has room for two of the four figures beside the words and Measure:
+  the first two stand, and the line's title and the info view say all four. Standing tall the four have a line of
+  their own.
+*/
+@container input (max-height: 269px) {
+  .al-input__readings > div:nth-child(n + 3) {
+    display: none;
+  }
+}
+
+/* The lowest bar of all (six rows): the groups of the Live input without their names, which each control's title and the info view still say. */
+@container input (max-height: 109px) {
+  .al-input__groups {
+    gap: 3px 0;
+    padding-block: 3px;
+  }
+
+  .al-input .lm-group__name {
+    display: none;
+  }
 }
