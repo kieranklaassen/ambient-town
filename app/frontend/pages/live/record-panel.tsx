@@ -2,21 +2,30 @@ import { useSyncExternalStore, type ReactNode } from 'react'
 
 import { DeviceFrame, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
-import { LIST_FRAME } from './instrument-rack'
-import { RECORD_MODES, RECORD_ROW_CELLS, recordMode, type RecordModeId } from './record-modes'
-import AnswerBody, { type AnswerTools } from './record-answer'
-import FreezeBody, { type FreezeTools } from './record-freeze'
-import GrainsBody, { type GrainsTools } from './record-grains'
-import InstrumentBody, { type InstrumentTools } from './record-instrument'
-import PlayThisBody, { type PlayThisTools } from './record-play'
-import SingBody, { type SingTools } from './record-sing'
-import TapeBody, { type TapeTools } from './record-tape'
+import { BlockHead, ListRow } from '@/kit'
 
-/** The Record panel, as the page holds it: the mode that is shown, and each mode's own tools. */
+import { LIST_FRAME } from './instrument-rack'
+import { RECORD_MODES, recordMode, type RecordModeId } from './record-modes'
+import AnswerBody, { answerState, type AnswerTools } from './record-answer'
+import FreezeBody, { freezeState, type FreezeTools } from './record-freeze'
+import GrainsBody, { grainsState, type GrainsTools } from './record-grains'
+import InstrumentBody, { instrumentState, type InstrumentTools } from './record-instrument'
+import PlayThisBody, { playState, type PlayThisTools } from './record-play'
+import SingBody, { singState, type SingTools } from './record-sing'
+import TapeBody, { tapeState, type TapeTools } from './record-tape'
+import { WAY_ICONS, type WayState } from './record-way'
+
+/** The Record panel, as the page holds it: the list of the ways or one way's controls, and each mode's own tools. */
 export interface RecordTools {
+  /** The way that was gone into last. */
   mode: RecordModeId
+  /** That way's controls are shown; else the list of the ways is. */
+  inside: boolean
+  /** A way's row was pressed: its controls are shown. */
   onModeChange: (mode: RecordModeId) => void
-  /** The modes that are doing something now, shown or not: each has a mark on its cell. */
+  /** Back to the list of the ways. Nothing starts or stops by it. */
+  onList: () => void
+  /** The modes that are doing something now, shown or not: each has a mark on its row. */
   running: readonly RecordModeId[]
   sing: SingTools
   freeze: FreezeTools
@@ -32,7 +41,7 @@ interface RecordPanelProps {
   enabled: boolean
   /** The instrument under the keys, by name. */
   instrument: string
-  /** A narrow shell: the mode cells are one picker. */
+  /** A narrow shell (a phone). The panel is as narrow as on a tight page there. */
   narrow?: boolean
   record: RecordTools
 }
@@ -44,7 +53,7 @@ export interface RecordBodyProps {
   record: RecordTools
 }
 
-/** The body of each mode in `RECORD_MODES`: its controls, under the mode cells. */
+/** The body of each mode in `RECORD_MODES`: its controls, under the head that names it. */
 const RECORD_BODIES: Record<RecordModeId, (props: RecordBodyProps) => ReactNode> = {
   sing: ({ enabled, instrument, record }) => <SingBody enabled={enabled} instrument={instrument} sing={record.sing} />,
   freeze: ({ enabled, record }) => <FreezeBody enabled={enabled} freeze={record.freeze} />,
@@ -55,9 +64,21 @@ const RECORD_BODIES: Record<RecordModeId, (props: RecordBodyProps) => ReactNode>
   instrument: ({ enabled, record }) => <InstrumentBody enabled={enabled} instrument={record.instrument} />,
 }
 
-/** How wide the panel is: its mode cells side by side, each a whole number of the grid's cells. */
-export const RECORD_PANEL_PX = RECORD_ROW_CELLS * 20
-/** How wide it is where the page is tight: eleven cells of the grid, with the mode cells as one picker. */
+/** What each mode in `RECORD_MODES` is doing now, in words: at the head of its controls, and as the mark on its row. */
+const RECORD_STATES: Record<RecordModeId, (record: RecordTools) => WayState> = {
+  sing: (record) => singState(record.sing),
+  freeze: (record) => freezeState(record.freeze),
+  grains: (record) => grainsState(record.grains),
+  answer: (record) => answerState(record.answer),
+  // Its notes are on the field only while its controls are the ones shown.
+  play: (record) => playState(record.inside && record.mode === 'play'),
+  tape: (record) => tapeState(record.tape),
+  instrument: (record) => instrumentState(record.instrument),
+}
+
+/** How wide the panel is: nineteen cells of the grid. */
+export const RECORD_PANEL_PX = 380
+/** How wide it is where the page is tight: eleven cells of the grid, with less said on each row. */
 export const RECORD_PANEL_TIGHT_PX = 220
 /**
  * A page this wide or narrower is tight: the chain of the live input (Input,
@@ -87,83 +108,111 @@ function bringWhole(body: HTMLElement): void {
 
 /**
  * Record, in the chain of the live input beside Input: ways of recording
- * that give something back. A row of mode cells (one picker on a narrow
- * screen), and under it the controls of the mode that is picked.
- * Picking a mode only shows it: a mode that is doing something goes on, with
- * a mark on its cell.
+ * that give something back. It opens as a list of them, one row each, with a
+ * mark on a way that is at work; a press on a row goes into that way, whose
+ * controls then take the place of the list under a head with the way back.
+ * Going into a way or back only shows it: a way that is doing something
+ * goes on.
  */
 export default function RecordPanel({ enabled, instrument, narrow = false, record }: RecordPanelProps) {
-  const { mode, running, onModeChange } = record
-  // Where the page is tight the panel is narrower and its cells are one picker, as on a narrow shell.
+  const { mode, inside, running, onModeChange, onList } = record
+  // Where the page is tight the panel is narrower, and so is a narrow shell's.
   const tight = useSyncExternalStore(watchTight, isTight, () => false)
-  const picker = narrow || tight
   const shown = recordMode(mode)
-  const said = (id: RecordModeId) =>
-    infoText(
-      recordMode(id).info,
-      id === mode ? 'Its controls are shown below.' : 'A press shows its controls below.',
-      running.includes(id) && 'It is at work now, which the mark on its cell says.',
-    )
+  const now = RECORD_STATES[mode](record)
+  // The ways at work beside the one shown: named in the head, since their marks are on the list.
+  const others = RECORD_MODES.filter((one) => one.id !== mode && running.includes(one.id)).map((one) => one.label)
 
   return (
     <DeviceFrame
       title="Record"
+      actions={<span className="al-ways__says">Seven ways to catch what you play</span>}
       info={infoText(
-        'Ways of recording that give something back, beside the input they listen to. Each cell is one way; its controls stand under the cells.',
+        'Ways of recording that give something back, beside the input they listen to. Each row is one way; a press goes into it, and Record at the head of its controls comes back to the list.',
         'What a way makes is kept with its own Keep, as a take with its stroke on the field.',
       )}
-      className={`shrink-0 ${LIST_FRAME}`}
+      className={`al-recway shrink-0 ${inside ? 'al-recway--inside' : ''} ${LIST_FRAME}`}
       style={{ width: tight ? RECORD_PANEL_TIGHT_PX : RECORD_PANEL_PX }}
       data-testid="device-record"
     >
       <div
-        className="flex h-full min-h-0 flex-col text-[11px]"
+        className="al-recway__body"
         data-testid="record-body"
         data-mode={mode}
+        data-view={inside ? 'way' : 'list'}
         data-tight={tight ? '' : undefined}
+        data-narrow={narrow ? '' : undefined}
         // A panel the bar's edge cuts (a phone, where the chain is wider than the screen) comes whole into the bar on the first press in it.
         onClick={(event) => bringWhole(event.currentTarget)}
       >
-        {picker ? (
-          <div className="al-bar flex h-5 shrink-0 items-stretch border-b border-al-border">
-            <select
-              aria-label="Way of recording"
-              value={mode}
-              onChange={(event) => onModeChange(event.target.value as RecordModeId)}
-              className="al-field min-w-0 flex-1"
-              data-testid="record-mode-picker"
-              title={shown.title}
-              {...infoProps('Way of recording', infoText(`${shown.label} is shown. ${shown.info}`, 'The list has the other ways.'))}
+        {inside ? (
+          <>
+            <BlockHead
+              back={{
+                label: 'Record',
+                onClick: onList,
+                props: {
+                  title: 'Back to the list of the ways of recording',
+                  'data-testid': 'record-back',
+                  ...infoProps(
+                    'Back to Record',
+                    infoText(
+                      `Leaves ${shown.label} and shows the list of the seven ways again. Nothing starts or stops by it: a way that is at work goes on, with a mark on its row.`,
+                      mode === 'play' && 'The notes Play this drew on the field and marked on the keys go with it.',
+                    ),
+                  ),
+                },
+              }}
+              title={shown.label}
+              state={
+                <span className="al-recway__state" title={now.text} data-testid={now.testId ?? 'record-state'} {...infoProps(now.title, now.info)}>
+                  {now.text}
+                </span>
+              }
+              on={now.lit}
+              data-testid="record-head"
             >
-              {RECORD_MODES.map((one) => (
-                <option key={one.id} value={one.id} title={one.title}>
-                  {running.includes(one.id) ? `${one.label} •` : one.label}
-                </option>
-              ))}
-            </select>
-          </div>
+              {others.length > 0 && (
+                <span
+                  className="al-recway__others"
+                  data-testid="record-others"
+                  {...infoProps('Also at work', `${others.join(' and ')} ${others.length === 1 ? 'is' : 'are'} at work too, under this way. Record, at the left, goes back to the list, where each has its mark.`)}
+                >
+                  <i aria-hidden="true" />
+                  {others.join(', ')}
+                </span>
+              )}
+            </BlockHead>
+            {RECORD_BODIES[mode]({ enabled, instrument, record })}
+          </>
         ) : (
-          <div className="al-wrapbar shrink-0 border-b border-al-border" role="group" aria-label="Way of recording" data-testid="record-modes">
-            {RECORD_MODES.map((one) => (
-              <button
-                key={one.id}
-                type="button"
-                aria-pressed={one.id === mode}
-                title={one.title}
-                onClick={() => onModeChange(one.id)}
-                className={`al-cell h-5 ${one.id === mode ? 'al-cell--on' : ''}`}
-                style={{ flex: `0 0 ${(one.cells / RECORD_ROW_CELLS) * 100}%` }}
-                data-testid={`record-mode-${one.id}`}
-                data-running={running.includes(one.id) ? '' : undefined}
-                {...infoProps(one.label, said(one.id))}
-              >
-                {one.label}
-                {running.includes(one.id) && <span aria-hidden="true"> •</span>}
-              </button>
-            ))}
+          <div className="al-ways" role="group" aria-label="Way of recording" data-testid="record-modes">
+            {RECORD_MODES.map((one) => {
+              const state = RECORD_STATES[one.id](record)
+              return (
+                <ListRow
+                  key={one.id}
+                  icon={WAY_ICONS[one.id]}
+                  name={one.label}
+                  line={one.line}
+                  mark={state.lit ? state.text : undefined}
+                  title={one.title}
+                  onClick={() => onModeChange(one.id)}
+                  data-testid={`record-mode-${one.id}`}
+                  data-running={running.includes(one.id) ? '' : undefined}
+                  {...infoProps(
+                    one.label,
+                    infoText(
+                      one.info,
+                      'A press goes into it: its controls take the place of this list.',
+                      running.includes(one.id) ? 'It is at work now, which the mark on its row says.' : state.lit && `${state.text}, which the mark on its row says.`,
+                    ),
+                  )}
+                />
+              )
+            })}
           </div>
         )}
-        <div className="relative flex min-h-0 flex-1 flex-col">{RECORD_BODIES[mode]({ enabled, instrument, record })}</div>
       </div>
     </DeviceFrame>
   )

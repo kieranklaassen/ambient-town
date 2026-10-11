@@ -9,7 +9,7 @@ import type { ValueStore } from './value-store'
 
 // Play this: a chord, a pattern or a phrase to play, made by rule from the
 // piece's key and the chord that sounds (`audio/prompts.ts`). It is shown
-// three ways while its cell is the one picked: as notes on a stave in the
+// three ways while its controls are the ones open: as notes on a stave in the
 // panel, as ghost notes on the field at the playhead, and as marked keys on
 // the keyboard. Nothing listens for it and nothing is scored: what is played
 // is kept by Keep like anything else played.

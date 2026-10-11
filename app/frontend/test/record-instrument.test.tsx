@@ -47,18 +47,17 @@ describe('Instrument in the Record panel', () => {
     expect((screen.getByTestId('instrument-record') as HTMLButtonElement).disabled).toBe(true)
   })
 
-  it('has its cell among the ways of recording', () => {
-    panel(instrumentTools())
-    const cell = screen.getByTestId('record-mode-instrument')
-    expect(cell.textContent).toBe('Instrument')
-    expect(cell.getAttribute('aria-pressed')).toBe('true')
-    expect(resolveInfo(cell)?.text).toContain('one at a time')
+  it('has its row among the ways of recording', () => {
+    render(<RecordPanel enabled instrument="Glass Pad" record={recordTools('instrument', { inside: false })} />)
+    const row = screen.getByTestId('record-mode-instrument')
+    expect(row.textContent).toContain('Instrument')
+    expect(resolveInfo(row)?.text).toContain('one at a time')
   })
 
   it('records with one press and stops with the next', () => {
     const idle = instrumentTools()
     panel(idle)
-    expect(screen.getByTestId('instrument-record').textContent).toBe('● Record')
+    expect(screen.getByTestId('instrument-record').textContent).toBe('Record notes')
     expect(screen.getByTestId('instrument-status').textContent).toBe('Nothing caught')
     fireEvent.click(screen.getByTestId('instrument-record'))
     expect(idle.onRecord).toHaveBeenCalledTimes(1)
@@ -67,7 +66,7 @@ describe('Instrument in the Record panel', () => {
     const running = instrumentTools({ recording: true })
     panel(running)
     const cell = screen.getByTestId('instrument-record')
-    expect(cell.textContent).toBe('■ Stop')
+    expect(cell.textContent).toBe('Stop and make it')
     expect(cell.getAttribute('aria-pressed')).toBe('true')
     expect(screen.getByTestId('instrument-status').textContent).toBe('Play a note')
     expect(text('instrument-record')).toContain('Nothing has been caught yet')

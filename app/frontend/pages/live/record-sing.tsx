@@ -2,8 +2,10 @@ import { useEffect, useRef } from 'react'
 
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
+import { Choice, MainAction, Row, Says, Tick, Well } from '@/kit'
+
 import RecordNote from './record-mode-note'
-import { KeepButton, Tick, WAY_ICONS, WayRow, type WayState } from './record-way'
+import { KeepAction, WAY_ICONS, type WayState } from './record-way'
 import { HIT_BANDS } from '@/audio/sing-hits'
 import type { SingListener, SingMode } from '@/audio/sing-listener'
 import { keyLine } from './info-keys'
@@ -207,20 +209,19 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
   const plays = hits
     ? `Slices of your voice, ${snap ? `on the grid (${secondsShort(gridSec)})` : 'where they fell'}`
     : `${instrument}, ${snap ? `in ${keyName}` : 'any key'}`
+  const now = singState(sing)
 
   return (
-    <div className="al-way" data-on={on ? '' : undefined}>
-      <p className="al-way__says">
-        Hum, whistle or sing into the live input and the line plays the instrument under the keys. Make mouth sounds and they become percussion.
-      </p>
+    <div className="al-way">
+      <Says>Hum, whistle or sing into the live input and the line plays the instrument under the keys. Make mouth sounds and they become percussion.</Says>
       <div className="al-way__acts">
-        <button
-          type="button"
+        <MainAction
+          icon={on ? WAY_ICONS.stop : WAY_ICONS.sing}
+          tone={on ? 'line' : 'fill'}
           aria-pressed={on}
           disabled={!enabled || busy}
           title="Sing it in: listen to the live input for a sung line or for mouth percussion"
           onClick={() => onChange(!on)}
-          className="al-way__go"
           data-testid="sing-on"
           {...infoProps(
             'Sing',
@@ -236,11 +237,10 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
                 ),
           )}
         >
-          {on ? WAY_ICONS.stop : WAY_ICONS.sing}
           {on ? 'Stop' : 'Start listening'}
-        </button>
+        </MainAction>
         {(on || busy) && (
-          <span className="al-way__now" data-testid="sing-status" {...infoProps(singState(sing).title, singState(sing).info)}>
+          <span className="al-way__now" data-testid="sing-status" {...infoProps(now.title, now.info)}>
             {busy
               ? 'Opening the input'
               : second
@@ -252,7 +252,7 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
                   : 'Hum, sing or whistle'}
           </span>
         )}
-        <KeepButton
+        <KeepAction
           keeping={keeping}
           disabled={!enabled || keeping}
           title={hits ? 'Keep the hits as slices of your voice' : 'Keep the sung notes as the instrument played them'}
@@ -271,44 +271,47 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
         />
       </div>
       <div className="al-way__rows">
-        <WayRow name="Hears" hint={hits ? 'Mouth sounds become percussion' : 'What you sing becomes notes'}>
-          <span className="al-way__seg" role="group" aria-label="What Sing hears">
-            <button
-              type="button"
-              aria-pressed={!hits}
-              title="Voice: what you sing becomes notes on the instrument"
-              onClick={() => onModeChange('voice')}
-              data-testid="sing-voice"
-              {...infoProps(
-                'Voice',
-                'What you hum, sing or whistle becomes notes: the pitch is followed as a thin line, and where it settles a note plays the instrument under the keys. A slide between two notes is nobody\'s note, and vibrato is sung through.',
-              )}
-            >
-              Voice
-            </button>
-            <button
-              type="button"
-              aria-pressed={hits}
-              title="Hits: mouth sounds become percussion cut from your own voice"
-              onClick={() => onModeChange('hits')}
-              data-testid="sing-hits-mode"
-              {...infoProps(
-                'Hits',
-                'Mouth sounds become percussion: each hit is found and sorted by its sound into low, middle and high. Kept, each is a short slice of your own voice at that moment, cut hard, with silence between: a thump rings longest, a hiss is a tick.',
-              )}
-            >
-              Hits
-            </button>
-          </span>
-        </WayRow>
-        <WayRow
+        <Row name="Hears" hint={hits ? 'Mouth sounds become percussion' : 'What you sing becomes notes'}>
+          <Choice
+            label="What Sing hears"
+            value={mode}
+            onChange={onModeChange}
+            options={[
+              {
+                value: 'voice',
+                label: 'Voice',
+                props: {
+                  title: 'Voice: what you sing becomes notes on the instrument',
+                  'data-testid': 'sing-voice',
+                  ...infoProps(
+                    'Voice',
+                    'What you hum, sing or whistle becomes notes: the pitch is followed as a thin line, and where it settles a note plays the instrument under the keys. A slide between two notes is nobody\'s note, and vibrato is sung through.',
+                  ),
+                },
+              },
+              {
+                value: 'hits',
+                label: 'Hits',
+                props: {
+                  title: 'Hits: mouth sounds become percussion cut from your own voice',
+                  'data-testid': 'sing-hits-mode',
+                  ...infoProps(
+                    'Hits',
+                    'Mouth sounds become percussion: each hit is found and sorted by its sound into low, middle and high. Kept, each is a short slice of your own voice at that moment, cut hard, with silence between: a thump rings longest, a hiss is a tick.',
+                  ),
+                },
+              },
+            ]}
+          />
+        </Row>
+        <Row
           name={hits ? 'Hits' : 'Notes'}
           hint={hits ? (snap ? `Each hit moves to a step, ${secondsShort(gridSec)} apart` : 'Hits stay where they fell') : snap ? `Every note lands in ${keyName}` : 'The nearest key of the keyboard'}
         >
           <Tick
             on={snap}
+            onChange={onSnapChange}
             title={hits ? 'Snap: move each hit onto the grid' : 'Snap: take each note to the piece\'s key'}
-            onClick={() => onSnapChange(!snap)}
             data-testid="sing-snap"
             {...infoProps(
               'Snap',
@@ -323,13 +326,13 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
           >
             {hits ? 'Snap to the grid' : 'Snap to the key'}
           </Tick>
-        </WayRow>
-        <WayRow name="Kept" hint={hits ? 'The hits are your voice already' : voice ? 'A take of your voice beside the notes' : 'Only what the instrument played'}>
+        </Row>
+        <Row name="Kept" hint={hits ? 'The hits are your voice already' : voice ? 'A take of your voice beside the notes' : 'Only what the instrument played'}>
           <Tick
             on={!hits && voice}
+            onChange={() => onVoiceChange(!voice)}
             disabled={hits}
             title="Keep the voice itself too, as a take beside the notes"
-            onClick={() => onVoiceChange(!voice)}
             data-testid="sing-keep-voice"
             {...infoProps(
               'Keep my voice too',
@@ -342,10 +345,19 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
           >
             Keep my voice too
           </Tick>
-        </WayRow>
+        </Row>
       </div>
-      <div
+      <Well
         className="al-way__well"
+        caption={
+          on
+            ? hits
+              ? 'Each tick is a hit: hisses on top, knocks in the middle, thumps underneath.'
+              : 'The thin line is your voice. Each bar is a note it played.'
+            : hits
+              ? 'What Sing hears shows here: a tick for each hit, in three lanes.'
+              : 'What Sing hears shows here: your pitch as a line, the notes it plays as bars.'
+        }
         data-testid="sing-display"
         {...infoProps(
           'What Sing hears',
@@ -355,16 +367,7 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
         )}
       >
         <Heard view={view} on={on} />
-        <p className="al-way__idle" data-testid="sing-display-says">
-          {on
-            ? hits
-              ? 'Each tick is a hit: hisses on top, knocks in the middle, thumps underneath.'
-              : 'The thin line is your voice. Each bar is a note it played.'
-            : hits
-              ? 'What Sing hears shows here: a tick for each hit, in three lanes.'
-              : 'What Sing hears shows here: your pitch as a line, the notes it plays as bars.'}
-        </p>
-      </div>
+      </Well>
       <p
         className="al-way__foot"
         data-testid="sing-plays"
@@ -375,7 +378,7 @@ export default function SingBody({ enabled, instrument, sing }: SingBodyProps) {
             : 'Voice plays the instrument that is loaded under the keys, through its effects. Another instrument, picked in the chain of the Keys, is played from the next note on.',
         )}
       >
-        <span className="shrink-0 text-al-dim">Plays</span>
+        <span className="al-way__foot-name">Plays</span>
         <span className="min-w-0 truncate">{plays}</span>
       </p>
       <RecordNote note={note} testId="sing-note" closes="Shuts this note and shows the controls it stands over again. The next press on Sing or Keep tries again." onDismiss={onNoteDismiss} />

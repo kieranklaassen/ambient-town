@@ -178,11 +178,13 @@ export function instrumentTools(change: Partial<InstrumentTools> = {}): Instrume
   }
 }
 
-/** The panel showing `mode`, every way at rest unless `change` says otherwise. */
+/** The panel inside `mode`, its controls shown, every way at rest unless `change` says otherwise. */
 export function recordTools(mode: RecordModeId = 'sing', change: Partial<RecordTools> = {}): RecordTools {
   return {
     mode,
+    inside: true,
     onModeChange: vi.fn(),
+    onList: vi.fn(),
     running: [],
     sing: singTools(),
     freeze: freezeTools(),

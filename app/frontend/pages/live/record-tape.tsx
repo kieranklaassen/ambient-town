@@ -1,13 +1,15 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
+
+import { Choice, Hint, MainAction, Says, Tick, Well } from '@/kit'
 
 import type { ModeSource } from '@/audio/live-engine'
 import { REEL_MAX_SEC, REEL_SPEED_MAX, speedSemitones } from '@/audio/reel'
 import { SHADOW_AFTER, SHADOW_KINDS, SHADOW_KIND_LABELS, type ShadowKind } from '@/audio/shadow'
 import { NUMBER_DRAG_INFO } from './number-drag'
 import RecordNote from './record-mode-note'
-import { RECORD_BAR } from './record-sing'
+import { KeepAction, WAY_ICONS, type WayState } from './record-way'
 import { secondsShort } from './time-text'
 import {
   TAPE_KEEPS,
@@ -60,9 +62,7 @@ export interface TapeTools {
   onNoteDismiss: () => void
 }
 
-const NUMBER_FIELD =
-  'al-field min-w-0 flex-1 [appearance:textfield] px-1 text-right font-mono text-[10px] tabular-nums [&::-webkit-inner-spin-button]:appearance-none'
-const PICKER = 'al-field min-w-0 border-r border-al-border px-1 text-[10px]'
+const NUMBER_FIELD = 'al-field al-way__figure'
 
 /** How far an arrow key moves the speed. */
 export const TAPE_KEY_STEP = 0.05
@@ -89,13 +89,91 @@ export function speedWords(speed: number): string {
   return `The reel runs at ${Math.abs(speed).toFixed(2)} times its speed${speed < 0 ? ', backwards' : ''}, ${pitch}.`
 }
 
+/** What each place the reel records from is, said of its choice. */
+const SOURCE_INFO: Record<ModeSource, string> = {
+  input: 'The reel records the live input, and opens it if it is off.',
+  keys: 'The reel records the keys as they are heard, after their effects.',
+  piece: "The reel records the piece's own output, strokes and all.",
+}
+
+/** What Keep keeps under each choice. */
+const KEEPS_INFO: Record<TapeKeeps, string> = {
+  reel: 'Reel: Keep keeps the pass of the reel that was heard, with its speed moves.',
+  line: 'Line: Keep keeps what you played under the shadow, without the shadow.',
+  shadow: 'Shadow: Keep keeps the shadow as it sounded, without your line.',
+  both: 'Both: Keep keeps your line and its shadow as two takes, each with its stroke.',
+}
+
+/** One of Tape's three steps: its number and name, its controls on a line, and under them what to do. */
+function Step({ number, name, hint, children }: { number: number; name: string; hint: string; children: ReactNode }) {
+  return (
+    <div className="al-way__step" role="group" aria-label={name}>
+      <i aria-hidden="true">{number}</i>
+      <span className="al-way__step-name">{name}</span>
+      {children}
+      <Hint className="al-way__step-hint">{hint}</Hint>
+    </div>
+  )
+}
+
 /**
- * The speed of the reel: the three presses and Reverse, and under them the
- * strip the hand drags. The speed moves with every drag, so this alone
- * listens for it.
+ * How fast the reel runs, as presses: Half, Normal, Double and Reverse. The
+ * speed moves with every drag of the strip, so this listens for it itself.
+ */
+function Paces({ tape }: { tape: TapeTools }) {
+  const { onPace, onReverse } = tape
+  const speed = useValue(tape.speed)
+  return (
+    <>
+      <Choice
+        label="Speed of the reel"
+        value={TAPE_PACES.find(({ pace }) => Math.abs(Math.abs(speed) - pace) < 0.005)?.pace ?? null}
+        onChange={onPace}
+        options={TAPE_PACES.map(({ pace, label, id }) => ({
+          value: pace,
+          label,
+          props: {
+            title: `${label}: the reel runs at ${pace === 1 ? 'its own speed' : pace < 1 ? 'half speed, an octave down' : 'double speed, an octave up'}`,
+            'data-testid': `tape-${id}`,
+            ...infoProps(
+              label,
+              infoText(
+                pace === 1
+                  ? 'Sets the reel to its own speed, at its own pitch, in the direction it already runs.'
+                  : pace < 1
+                    ? 'Sets the reel to half speed: everything on it is twice as long and an octave lower, as on a machine.'
+                    : 'Sets the reel to double speed: everything on it is half as long and an octave higher.',
+                'The reel glides to it, as a reel with weight does. Heard at once while it plays.',
+              ),
+            ),
+          },
+        }))}
+      />
+      <Tick
+        on={speed < 0}
+        onChange={onReverse}
+        title="Reverse: the reel runs the other way"
+        data-testid="tape-reverse"
+        {...infoProps(
+          'Reverse',
+          speed < 0
+            ? 'The reel runs backwards, at the speed it has. A press turns it forwards again: it slows, stops and comes up the other way.'
+            : 'Turns the reel the other way at the speed it has: it slows, stops and comes up backwards. A second press turns it forwards again.',
+        )}
+      >
+        Reverse
+      </Tick>
+    </>
+  )
+}
+
+/**
+ * The speed of the reel as a strip the hand drags, with the speed as a
+ * figure over it, and Wobble beside it. The speed moves with every drag, so
+ * this listens for it itself.
  */
 function Speed({ tape, enabled }: { tape: TapeTools; enabled: boolean }) {
-  const { onSpeed, onPace, onReverse, onWobble, wobble } = tape
+  const { onSpeed, onWobble, wobble, reel } = tape
   const speed = useValue(tape.speed)
   const down = useRef(false)
   const [draft, setDraft] = useState<string | null>(null)
@@ -114,50 +192,8 @@ function Speed({ tape, enabled }: { tape: TapeTools; enabled: boolean }) {
   }
   const mark = ((speed / REEL_SPEED_MAX + 1) / 2) * 100
   return (
-    <>
-      <div className={RECORD_BAR} role="group" aria-label="Speed of the reel">
-        {TAPE_PACES.map(({ pace, label, id }) => (
-          <button
-            key={id}
-            type="button"
-            aria-pressed={Math.abs(Math.abs(speed) - pace) < 0.005}
-            title={`${label}: the reel runs at ${pace === 1 ? 'its own speed' : pace < 1 ? 'half speed, an octave down' : 'double speed, an octave up'}`}
-            onClick={() => onPace(pace)}
-            className={`al-cell min-w-0 flex-1 ${Math.abs(Math.abs(speed) - pace) < 0.005 ? 'al-cell--on' : ''}`}
-            data-testid={`tape-${id}`}
-            {...infoProps(
-              label,
-              infoText(
-                pace === 1
-                  ? 'Sets the reel to its own speed, at its own pitch, in the direction it already runs.'
-                  : pace < 1
-                    ? 'Sets the reel to half speed: everything on it is twice as long and an octave lower, as on a machine.'
-                    : 'Sets the reel to double speed: everything on it is half as long and an octave higher.',
-                'The reel glides to it, as a reel with weight does. Heard at once while it plays.',
-              ),
-            )}
-          >
-            {label}
-          </button>
-        ))}
-        <button
-          type="button"
-          aria-pressed={speed < 0}
-          title="Reverse: the reel runs the other way"
-          onClick={onReverse}
-          className={`al-cell min-w-0 flex-1 border-r-0 ${speed < 0 ? 'al-cell--on' : ''}`}
-          data-testid="tape-reverse"
-          {...infoProps(
-            'Reverse',
-            speed < 0
-              ? 'The reel runs backwards, at the speed it has. A press turns it forwards again: it slows, stops and comes up the other way.'
-              : 'Turns the reel the other way at the speed it has: it slows, stops and comes up backwards. A second press turns it forwards again.',
-          )}
-        >
-          Reverse
-        </button>
-      </div>
-      <div className={RECORD_BAR}>
+    <div className="al-way__reel">
+      <Well className="al-way__well" caption={reel ? 'Drag along it to move the speed by hand.' : 'Record a reel, then drag here to move its speed.'}>
         <div
           role="slider"
           tabIndex={enabled ? 0 : -1}
@@ -166,7 +202,7 @@ function Speed({ tape, enabled }: { tape: TapeTools; enabled: boolean }) {
           aria-valuemax={REEL_SPEED_MAX}
           aria-valuenow={Number(speed.toFixed(2))}
           aria-valuetext={speedFigure(speed)}
-          className="relative min-w-0 flex-1 cursor-ew-resize touch-none border-r border-al-border bg-al-sunken select-none"
+          className="absolute inset-0 cursor-ew-resize touch-none select-none"
           onPointerDown={(event) => {
             if (event.button !== 0) return
             // The drag is the strip's until the pointer comes up, wherever it has drifted to.
@@ -199,15 +235,18 @@ function Speed({ tape, enabled }: { tape: TapeTools; enabled: boolean }) {
             <path d={`M${mark.toFixed(2)} 0V100`} stroke="var(--lm-accent)" strokeWidth="3" vectorEffect="non-scaling-stroke" data-testid="tape-speed-mark" />
           </svg>
         </div>
-        <span
-          className="flex w-[50px] shrink-0 items-center justify-center border-r border-al-border font-mono text-[10px] text-al-muted"
-          data-testid="tape-speed-figure"
-          {...infoProps('Speed, now', speedWords(speed))}
-        >
+        <span className="al-way__ends" aria-hidden="true">
+          <span>2× back</span>
+          <span>still</span>
+          <span>2× forward</span>
+        </span>
+      </Well>
+      <div className="al-way__beside">
+        <span className="al-way__speed" data-testid="tape-speed-figure" {...infoProps('Speed, now', speedWords(speed))}>
           {speedFigure(speed)}
         </span>
-        <label className="flex w-[70px] shrink-0 items-center pl-1.5 text-[10px] text-al-muted" title="Wobble: how unsteady the reel runs">
-          <span className="shrink-0 pr-1">Wob</span>
+        <label className="al-way__number" title="Wobble: how unsteady the reel runs">
+          <span>Wobble</span>
           <input
             type="number"
             min={0}
@@ -235,7 +274,7 @@ function Speed({ tape, enabled }: { tape: TapeTools; enabled: boolean }) {
           />
         </label>
       </div>
-    </>
+    </div>
   )
 }
 
@@ -274,10 +313,27 @@ function Readout({ view, running, reel }: { view: TapeView; running: boolean; re
   return <span ref={ref} className="truncate" />
 }
 
+/** What Tape is doing now: at the head of its controls, and on its row in the list. */
+export function tapeState(tape: TapeTools): WayState {
+  const { recording, playing, shadow, reel } = tape
+  return {
+    text: recording ? 'Recording' : playing ? 'Playing' : shadow ? 'Shadow on' : reel ? `Reel ${secondsShort(reel.durationSec)}` : 'No reel yet',
+    lit: recording || playing || shadow || reel !== null,
+    title: 'Tape, now',
+    info: infoText(
+      recording ? 'The reel records.' : playing ? 'The reel plays, round and round, heard with the piece.' : shadow && 'Shadow is on: what is played comes back later.',
+      reel
+        ? `The reel is ${secondsShort(reel.durationSec)} long at normal speed${reel.fast ? ', recorded fast' : ''}. It is the page's, not the piece's: it is gone when the page is, unless it is kept.`
+        : 'No reel yet. Rec records one.',
+    ),
+  }
+}
+
 /**
- * Tape, in the Record panel: Rec and where it records from, Fast and Play;
- * the speed of the reel as presses and as a strip the hand drags, with
- * Wobble; Shadow with After and its kind; and Keep with what it keeps.
+ * Tape, in the Record panel, as three steps: Record, with where it records
+ * from and Fast; Play, with the speed as presses and Reverse; and Shadow
+ * with After and its kind. Under them the strip the hand drags the speed
+ * on, with Wobble, and Keep with what it keeps.
  */
 export default function TapeBody({ enabled, tape }: { enabled: boolean; tape: TapeTools }) {
   const {
@@ -310,15 +366,18 @@ export default function TapeBody({ enabled, tape }: { enabled: boolean; tape: Ta
   const hears = from === 'input' ? 'the live input' : from === 'keys' ? 'the keys, as they are heard' : "the piece's own output"
 
   return (
-    <>
-      <div className={RECORD_BAR}>
-        <button
-          type="button"
+    <div className="al-way al-way--steps">
+      <Says>A reel you record onto, then play at any speed. Pitch follows speed.</Says>
+      <Step number={1} name="Record" hint={fast ? 'Fast is on: the reel records at double speed.' : 'Press Rec, play or sing, then press it again.'}>
+        <MainAction
+          small
+          tone="line"
+          icon={recording ? WAY_ICONS.stop : WAY_ICONS.record}
           aria-pressed={recording}
           disabled={!enabled || (busy && !recording)}
           title={recording ? 'Stop recording: what sounded is the reel' : `Record ${hears} onto the reel`}
           onClick={() => onRecord(!recording)}
-          className={`al-cell w-[50px] ${recording ? 'al-cell--on' : ''}`}
+          className="al-way__rec"
           data-testid="tape-record"
           {...infoProps(
             'Rec',
@@ -334,15 +393,27 @@ export default function TapeBody({ enabled, tape }: { enabled: boolean; tape: Ta
           )}
         >
           {recording ? 'Stop' : 'Rec'}
-        </button>
-        <select
-          aria-label="Record from"
+        </MainAction>
+        <span className="al-way__word">from</span>
+        <Choice
+          label="Record from"
           value={from}
+          onChange={onFromChange}
           disabled={recording}
-          onChange={(event) => onFromChange(event.target.value as ModeSource)}
-          className={`${PICKER} flex-1`}
-          data-testid="tape-from"
+          options={TAPE_SOURCES.map((one) => ({
+            value: one,
+            label: TAPE_SOURCE_LABELS[one],
+            props: {
+              'data-testid': `tape-from-${one}`,
+              ...infoProps(
+                `From ${TAPE_SOURCE_LABELS[one]}`,
+                infoText(SOURCE_INFO[one], one !== 'piece' ? 'Shadow follows the same.' : 'Shadow follows what is played: for it, pick Input or Keys.', recording && 'Held while the reel records.'),
+              ),
+            },
+          }))}
           title="What the reel records, and what Shadow follows"
+          data-testid="tape-from"
+          data-value={from}
           {...infoProps(
             'From',
             infoText(
@@ -351,20 +422,12 @@ export default function TapeBody({ enabled, tape }: { enabled: boolean; tape: Ta
               recording && 'Held while the reel records.',
             ),
           )}
-        >
-          {TAPE_SOURCES.map((one) => (
-            <option key={one} value={one}>
-              {TAPE_SOURCE_LABELS[one]}
-            </option>
-          ))}
-        </select>
-        <button
-          type="button"
-          aria-pressed={fast}
+        />
+        <Tick
+          on={fast}
+          onChange={onFastChange}
           disabled={recording}
           title="Fast: record with the reel running at double speed, so normal playback is slow and low"
-          onClick={() => onFastChange(!fast)}
-          className={`al-cell w-[50px] ${fast ? 'al-cell--on' : ''}`}
           data-testid="tape-fast"
           {...infoProps(
             'Fast',
@@ -377,14 +440,17 @@ export default function TapeBody({ enabled, tape }: { enabled: boolean; tape: Ta
           )}
         >
           Fast
-        </button>
-        <button
-          type="button"
+        </Tick>
+      </Step>
+      <Step number={2} name="Play" hint="Drag the strip below to move the speed by hand. Wobble makes it sway.">
+        <MainAction
+          small
+          tone="line"
+          icon={playing ? WAY_ICONS.stop : WAY_ICONS.start}
           aria-pressed={playing}
           disabled={!enabled || reel === null}
           title={playing ? 'Stop the reel' : 'Play the reel, round and round, with the piece'}
           onClick={() => onPlay(!playing)}
-          className={`al-cell w-[60px] border-r-0 ${playing ? 'al-cell--on' : ''}`}
           data-testid="tape-play"
           {...infoProps(
             'Play',
@@ -399,17 +465,15 @@ export default function TapeBody({ enabled, tape }: { enabled: boolean; tape: Ta
           )}
         >
           {playing ? 'Stop' : 'Play'}
-        </button>
-      </div>
-      <Speed tape={tape} enabled={enabled} />
-      <div className={RECORD_BAR}>
-        <button
-          type="button"
-          aria-pressed={shadow}
+        </MainAction>
+        <Paces tape={tape} />
+      </Step>
+      <Step number={3} name="Shadow" hint={`What you play comes back ${secondsShort(after)} later, made over.`}>
+        <Tick
+          on={shadow}
+          onChange={onShadowChange}
           disabled={!enabled || (busy && !shadow)}
           title="Shadow: what you play comes back a few seconds later, made over"
-          onClick={() => onShadowChange(!shadow)}
-          className={`al-cell w-[60px] ${shadow ? 'al-cell--on' : ''}`}
           data-testid="tape-shadow"
           {...infoProps(
             'Shadow',
@@ -424,10 +488,10 @@ export default function TapeBody({ enabled, tape }: { enabled: boolean; tape: Ta
                 ),
           )}
         >
-          Shadow
-        </button>
-        <label className="flex min-w-0 flex-1 items-center border-r border-al-border pl-1.5 text-[10px] text-al-muted" title="After: how many seconds later the shadow comes back">
-          <span className="shrink-0 pr-1">After</span>
+          On
+        </Tick>
+        <label className="al-way__number" title="After: how many seconds later the shadow comes back">
+          <span>after</span>
           <input
             type="number"
             min={SHADOW_AFTER.min}
@@ -453,12 +517,13 @@ export default function TapeBody({ enabled, tape }: { enabled: boolean; tape: Ta
               ),
             )}
           />
+          <span>s, at</span>
         </label>
         <select
           aria-label="Shadow kind"
           value={kind}
           onChange={(event) => onKindChange(event.target.value as ShadowKind)}
-          className={`${PICKER} w-[90px] shrink-0 border-r-0`}
+          className="al-field al-way__pick"
           data-testid="tape-kind"
           title="How the shadow comes back"
           {...infoProps(
@@ -479,56 +544,26 @@ export default function TapeBody({ enabled, tape }: { enabled: boolean; tape: Ta
             </option>
           ))}
         </select>
-      </div>
-      <div className={RECORD_BAR}>
-        <select
-          aria-label="Keep what"
+      </Step>
+      <Speed tape={tape} enabled={enabled} />
+      <div className="al-way__keeps">
+        <span className="al-way__keeps-name">Keep</span>
+        <Choice
+          label="Keep what"
           value={keeps}
-          onChange={(event) => onKeepsChange(event.target.value as TapeKeeps)}
-          className={`${PICKER} w-[70px] shrink-0`}
-          data-testid="tape-keeps"
+          onChange={onKeepsChange}
+          options={TAPE_KEEPS.map((one) => ({
+            value: one,
+            label: TAPE_KEEPS_LABELS[one],
+            props: { 'data-testid': `tape-keeps-${one}`, ...infoProps(`Keep: ${TAPE_KEEPS_LABELS[one].toLowerCase()}`, KEEPS_INFO[one]) },
+          }))}
           title="What Keep keeps"
-          {...infoProps(
-            'Keep what',
-            infoText(
-              keeps === 'reel'
-                ? 'Reel: Keep keeps the pass of the reel that was heard, with its speed moves.'
-                : keeps === 'line'
-                  ? 'Line: Keep keeps what you played under the shadow, without the shadow.'
-                  : keeps === 'shadow'
-                    ? 'Shadow: Keep keeps the shadow as it sounded, without your line.'
-                    : 'Both: Keep keeps your line and its shadow as two takes, each with its stroke.',
-              'The other choices are in the list.',
-            ),
-          )}
-        >
-          {TAPE_KEEPS.map((one) => (
-            <option key={one} value={one}>
-              {TAPE_KEEPS_LABELS[one]}
-            </option>
-          ))}
-        </select>
-        <button
-          type="button"
-          disabled={!enabled || keeping}
-          title="Keep what was heard as a take with its stroke"
-          onClick={onKeep}
-          className="al-cell min-w-0 flex-1"
-          data-testid="tape-keep"
-          {...infoProps(
-            'Keep what was heard',
-            infoText(
-              keeps === 'reel'
-                ? 'Lays what the reel just played on the field: the sound as it was heard, speed moves, Reverse and Wobble included, as a take with its stroke where Play was pressed. A reel that still plays is stopped first.'
-                : 'Lays what was played under the shadow on the field, as the picker beside it says: your line, the shadow as it sounded, or both as two takes with their strokes. The line then begins afresh.',
-              'At most one pass of the loop long. One undo step.',
-            ),
-          )}
-        >
-          {keeping ? 'Keeping' : 'Keep'}
-        </button>
+          data-testid="tape-keeps"
+          data-value={keeps}
+          {...infoProps('Keep what', infoText(KEEPS_INFO[keeps], 'The other choices stand beside it.'))}
+        />
         <span
-          className="flex w-[90px] shrink-0 items-center justify-center font-mono text-[10px] text-al-muted"
+          className="al-way__read"
           data-testid="tape-readout"
           {...infoProps(
             'The reel',
@@ -542,8 +577,25 @@ export default function TapeBody({ enabled, tape }: { enabled: boolean; tape: Ta
         >
           <Readout view={view} running={recording || playing} reel={reel} />
         </span>
+        <KeepAction
+          small
+          keeping={keeping}
+          disabled={!enabled || keeping}
+          title="Keep what was heard as a take with its stroke"
+          onClick={onKeep}
+          data-testid="tape-keep"
+          {...infoProps(
+            'Keep what was heard',
+            infoText(
+              keeps === 'reel'
+                ? 'Lays what the reel just played on the field: the sound as it was heard, speed moves, Reverse and Wobble included, as a take with its stroke where Play was pressed. A reel that still plays is stopped first.'
+                : 'Lays what was played under the shadow on the field, as the choice beside it says: your line, the shadow as it sounded, or both as two takes with their strokes. The line then begins afresh.',
+              'At most one pass of the loop long. One undo step.',
+            ),
+          )}
+        />
       </div>
       <RecordNote note={note} testId="tape-note" closes="Shuts this note and shows the controls it stands over again. The next press tries again." onDismiss={onNoteDismiss} />
-    </>
+    </div>
   )
 }

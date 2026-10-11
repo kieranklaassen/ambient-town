@@ -30,7 +30,7 @@ export const RECORD_MODES = [
     label: 'Freeze',
     line: 'Hold the sound of this instant for as long as you like.',
     title: 'Freeze a moment: hold, and the sound of this instant goes on',
-    info: 'Hold a cell while the keys or the live input sound, and the sound of that instant is held, still and endless, for as long as you hold it. Keep makes it a take.',
+    info: 'Hold the pad while the keys or the live input sound, and the sound of that instant is held, still and endless, for as long as you hold it. Keep makes it a take.',
   },
   {
     id: 'grains',

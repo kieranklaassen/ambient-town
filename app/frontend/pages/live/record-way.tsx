@@ -1,12 +1,14 @@
-import type { ButtonHTMLAttributes, ReactNode } from 'react'
+import type { ComponentProps } from 'react'
 
-// What the ways of recording are laid out of, inside the Record panel: a
-// sentence that says what the way does, one large action with Keep beside
-// it, its choices as rows with a name at the left and a hint at the right,
-// and a well that shows what the way hears. The classes are in
-// `application.css` (`al-way`), where the panel's height and width decide how
-// much of this stands: on a low bar the sentence, the names and the hints
-// give their room to the well.
+import { MainAction } from '@/kit'
+
+// What the ways of recording share inside the Record panel. Each is laid out
+// of the kit's parts (`@/kit`): a sentence that says what the way does, one
+// large action with Keep beside it, its choices as rows with a name at the
+// left and a hint at the right, and a well that shows what the way hears.
+// How they stand in the panel is in `application.css` (`al-way`), where the
+// panel's height and width decide how much of this stands: on a low bar the
+// sentence, the names and the hints give their room to the well.
 
 /** What a way is doing now, in words: at the head of its controls, and as the mark on its row in the list. */
 export interface WayState {
@@ -81,17 +83,6 @@ export const WAY_ICONS = {
       <path d="M5 3.5v9M8 3.5v9M11 3.5v9" />
     </svg>
   ),
-  /** Into a way, and back out of it. */
-  into: (
-    <svg {...ICON}>
-      <path d="M6 3.5L10.5 8 6 12.5" />
-    </svg>
-  ),
-  back: (
-    <svg {...ICON} width={12} height={12}>
-      <path d="M10 3.5L5.5 8 10 12.5" />
-    </svg>
-  ),
   /** Keep: down onto the field. */
   keep: (
     <svg {...ICON} width={13} height={13}>
@@ -125,32 +116,10 @@ export const WAY_ICONS = {
   ),
 } as const
 
-/** One choice of a way: its name in small capitals at the left, the choice, and a short hint at the right. */
-export function WayRow({ name, hint, children }: { name: string; hint?: ReactNode; children: ReactNode }) {
-  return (
-    <div className="al-way__row">
-      <span className="al-way__name">{name}</span>
-      {children}
-      {hint !== undefined && <span className="al-way__hint">{hint}</span>}
-    </div>
-  )
-}
-
-/** A switch with its name beside a box that is filled while it is on. */
-export function Tick({ on, children, className = '', ...rest }: { on: boolean } & ButtonHTMLAttributes<HTMLButtonElement>) {
-  return (
-    <button type="button" aria-pressed={on} className={`al-way__tick ${className}`} {...rest}>
-      <i aria-hidden="true" />
-      {children}
-    </button>
-  )
-}
-
 /** Keep, beside a way's large action: `more` is the rest of its name, which a narrow panel leaves off. */
-export function KeepButton({ keeping, more, ...rest }: { keeping: boolean; more?: string } & ButtonHTMLAttributes<HTMLButtonElement>) {
+export function KeepAction({ keeping, more, ...rest }: { keeping: boolean; more?: string } & Omit<ComponentProps<typeof MainAction>, 'children' | 'tone' | 'icon'>) {
   return (
-    <button type="button" className="al-way__keep" {...rest}>
-      {WAY_ICONS.keep}
+    <MainAction tone="plain" icon={WAY_ICONS.keep} {...rest}>
       {keeping ? (
         'Keeping'
       ) : (
@@ -159,6 +128,6 @@ export function KeepButton({ keeping, more, ...rest }: { keeping: boolean; more?
           {more && <span className="al-way__more"> {more}</span>}
         </>
       )}
-    </button>
+    </MainAction>
   )
 }

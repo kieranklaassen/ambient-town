@@ -89,13 +89,15 @@ describe('Freeze in the Record panel', () => {
 
   it('says how it stands, and what it listens to', () => {
     const rest = panel(freezeTools())
-    expect(screen.getByTestId('freeze-hold').textContent).toBe('Freeze')
-    expect(screen.getByTestId('freeze-status').textContent).toBe('Hold to freeze')
+    expect(screen.getByTestId('freeze-hold').textContent).toContain('Hold to freeze')
+    expect(screen.getByTestId('freeze-status').textContent).toContain('The whole pad is the button')
+    expect(screen.getByTestId('record-state').textContent).toBe('Nothing held')
     expect(screen.getByTestId('freeze-listens').textContent).toBe('HoldsThe keys')
     rest.unmount()
     panel(freezeTools({ held: true, latch: true, inputOn: true }))
-    expect(screen.getByTestId('freeze-hold').textContent).toBe('Holding')
+    expect(screen.getByTestId('freeze-hold').textContent).toContain('Holding')
     expect(screen.getByTestId('freeze-status').textContent).toBe('Held, press to let go')
+    expect(screen.getByTestId('record-state').textContent).toBe('Holding')
     expect(screen.getByTestId('freeze-listens').textContent).toBe('HoldsThe keys and the live input')
     expect(text('freeze-latch')).toContain('next press')
   })

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 //
-// The Record panel beside Input: Sing's switches, what each says in the info
-// view, and the drawing of what was heard.
+// The Record panel beside Input: the list of its ways and the head inside one,
+// Sing's switches, what each says in the info view, and the drawing of what
+// was heard.
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
@@ -13,7 +14,6 @@ import { resolveInfo } from '@kieranklaassen/live-mix/react'
 
 import { SingListener } from '@/audio/sing-listener'
 import {
-  RECORD_ROW_CELLS,
   RECORD_MODES,
   RECORD_MODE_KEY,
   readRecordMode,
@@ -22,7 +22,7 @@ import {
 import RecordPanel, { RECORD_PANEL_PX, RECORD_PANEL_TIGHT_PX, RECORD_TIGHT_QUERY, type RecordTools } from '@/pages/live/record-panel'
 import { SING_DRAWN_SEC, singPaths, type SingTools } from '@/pages/live/record-sing'
 import { undescribedControls } from './info-coverage'
-import { recordTools, singTools } from './record-tools'
+import { recordTools, singTools, tapeTools } from './record-tools'
 
 afterEach(cleanup)
 
@@ -30,7 +30,7 @@ const RATE = 44100
 
 const tools = singTools
 
-/** The panel with Sing shown, and Sing's tools as given. */
+/** The panel inside Sing, and Sing's tools as given. */
 function recordWith(sing: SingTools, change: Partial<RecordTools> = {}): RecordTools {
   return recordTools('sing', { sing, ...change })
 }
@@ -120,46 +120,67 @@ describe('the Record panel', () => {
   })
 })
 
-describe('the mode cells', () => {
-  it('has a cell for every way of recording, the one shown lit, and a press picks another', () => {
-    const record = recordWith(tools())
+describe('the list of the ways', () => {
+  /** The panel as it opens: the list, with Sing the way gone into last. */
+  const listed = (change: Partial<RecordTools> = {}) => recordWith(tools(), { inside: false, ...change })
+
+  it('has a row for every way of recording, with its name and what it does in one line, and a press goes into it', () => {
+    const record = listed()
     const { container } = render(<RecordPanel enabled instrument="Glass Pad" record={record} />)
+    expect(screen.getByTestId('record-body').getAttribute('data-view')).toBe('list')
     for (const mode of RECORD_MODES) {
-      const cell = screen.getByTestId(`record-mode-${mode.id}`)
-      expect(cell.textContent).toBe(mode.label)
-      expect(cell.getAttribute('aria-pressed')).toBe(String(mode.id === 'sing'))
+      const row = screen.getByTestId(`record-mode-${mode.id}`)
+      expect(row.textContent).toBe(`${mode.label}${mode.line}`)
+      expect(row.hasAttribute('data-marked')).toBe(false)
       expect(text(`record-mode-${mode.id}`)).toContain(mode.info)
-      fireEvent.click(cell)
+      expect(text(`record-mode-${mode.id}`)).toContain('goes into it')
+      fireEvent.click(row)
       expect(record.onModeChange).toHaveBeenLastCalledWith(mode.id)
     }
-    expect(screen.getByTestId('record-body').getAttribute('data-mode')).toBe('sing')
+    // No way's controls stand under the list, and nothing leads back from it.
+    expect(screen.queryByTestId('sing-on')).toBeNull()
+    expect(screen.queryByTestId('record-back')).toBeNull()
     expect(undescribedControls(container)).toEqual([])
   })
 
-  it('marks a way that is at work, and says so', () => {
-    render(<RecordPanel enabled instrument="Glass Pad" record={recordWith(tools({ on: true }), { running: ['sing'] })} />)
-    expect(screen.getByTestId('record-mode-sing').hasAttribute('data-running')).toBe(true)
-    expect(text('record-mode-sing')).toContain('at work now')
-  })
-
-  it('is one picker on a narrow screen', () => {
-    const record = recordWith(tools())
-    const { container } = render(<RecordPanel enabled instrument="Glass Pad" narrow record={record} />)
-    expect(screen.queryByTestId('record-modes')).toBeNull()
-    const picker = screen.getByTestId('record-mode-picker') as HTMLSelectElement
-    expect([...picker.options].map((option) => option.value)).toEqual(RECORD_MODES.map((mode) => mode.id))
-    fireEvent.change(picker, { target: { value: RECORD_MODES.at(-1)!.id } })
-    expect(record.onModeChange).toHaveBeenCalledWith(RECORD_MODES.at(-1)!.id)
-    expect(undescribedControls(container)).toEqual([])
-  })
-
-  it('lays the cells in one row on the 20px grid, in a panel as wide as they are', () => {
-    expect(RECORD_PANEL_PX).toBe(RECORD_ROW_CELLS * 20)
-    expect(RECORD_MODES.reduce((cells, mode) => cells + mode.cells, 0)).toBe(RECORD_ROW_CELLS)
-    render(<RecordPanel enabled instrument="Glass Pad" record={recordWith(tools())} />)
+  it('says what each way does in one line of plain words', () => {
     for (const mode of RECORD_MODES) {
-      expect(screen.getByTestId(`record-mode-${mode.id}`).style.flex).toBe(`0 0 ${(mode.cells / RECORD_ROW_CELLS) * 100}%`)
+      expect(mode.line.length).toBeGreaterThan(20)
+      expect(mode.line.length).toBeLessThanOrEqual(64)
+      expect(mode.line).not.toContain('—')
+      expect(mode.line.endsWith('.')).toBe(true)
     }
+  })
+
+  it('marks a way that is at work with what it is doing, and says so', () => {
+    render(
+      <RecordPanel
+        enabled
+        instrument="Glass Pad"
+        record={listed({ running: ['sing', 'tape'], sing: tools({ on: true }), tape: tapeTools({ playing: true, reel: { durationSec: 12, fast: false } }) })}
+      />,
+    )
+    const sing = screen.getByTestId('record-mode-sing')
+    expect(sing.hasAttribute('data-running')).toBe(true)
+    expect(sing.textContent).toContain('Listening')
+    expect(text('record-mode-sing')).toContain('at work now')
+    expect(screen.getByTestId('record-mode-tape').textContent).toContain('Playing')
+    expect(screen.getByTestId('record-mode-freeze').hasAttribute('data-running')).toBe(false)
+  })
+
+  it('marks the tape while it has a reel, at work or not', () => {
+    render(<RecordPanel enabled instrument="Glass Pad" record={listed({ tape: tapeTools({ reel: { durationSec: 12, fast: false } }) })} />)
+    const tape = screen.getByTestId('record-mode-tape')
+    expect(tape.textContent).toContain('Reel 12 s')
+    expect(tape.hasAttribute('data-running')).toBe(false)
+    expect(text('record-mode-tape')).toContain('Reel 12 s, which the mark on its row says')
+  })
+
+  it('is the same list on a narrow screen', () => {
+    const { container } = render(<RecordPanel enabled instrument="Glass Pad" narrow record={listed()} />)
+    expect(screen.getByTestId('record-body').hasAttribute('data-narrow')).toBe(true)
+    for (const mode of RECORD_MODES) expect(screen.getByTestId(`record-mode-${mode.id}`)).toBeTruthy()
+    expect(undescribedControls(container)).toEqual([])
   })
 
   it('remembers the way that was shown, and falls back to the first for one it does not know', () => {
@@ -235,26 +256,95 @@ describe('the Record panel on a tight page', () => {
     return render(<RecordPanel enabled instrument="Glass Pad" record={recordTools()} />)
   }
 
-  it('gives way where the chain would not fit: narrower, with the mode cells as one picker', () => {
+  it('gives way where the chain would not fit: narrower, and marked as tight', () => {
     page(true)
     expect(screen.getByTestId('device-record').style.width).toBe(`${RECORD_PANEL_TIGHT_PX}px`)
-    expect(screen.queryByTestId('record-modes')).toBeNull()
-    expect(screen.getByTestId('record-mode-picker')).toBeTruthy()
+    expect(screen.getByTestId('record-body').hasAttribute('data-tight')).toBe(true)
   })
 
-  it('is at its full width with its cells on a wider page', () => {
+  it('is at its full width on a wider page', () => {
     page(false)
     expect(screen.getByTestId('device-record').style.width).toBe(`${RECORD_PANEL_PX}px`)
-    expect(screen.getByTestId('record-modes')).toBeTruthy()
+    expect(RECORD_PANEL_PX % 20).toBe(0)
+    expect(screen.getByTestId('record-body').hasAttribute('data-tight')).toBe(false)
   })
 
-  it('shows a note over the whole of the controls under the cells, not in the display alone', () => {
+  it('shows a note over the whole of the way under its head, not in the display alone', () => {
     window.matchMedia = real
     render(<RecordPanel enabled instrument="Glass Pad" record={recordTools('sing', { sing: singTools({ note: 'No microphone was found.' }) })} />)
     const note = screen.getByTestId('sing-note')
     expect(screen.getByTestId('sing-note-text').textContent).toBe('No microphone was found.')
     expect(screen.getByTestId('sing-display').contains(note)).toBe(false)
-    expect(note.parentElement?.className).toContain('relative')
+    expect(note.parentElement?.className).toContain('al-way')
     expect(note.parentElement?.contains(screen.getByTestId('sing-on'))).toBe(true)
+    // The way back stays in reach over it.
+    expect(note.parentElement?.contains(screen.getByTestId('record-back'))).toBe(false)
+  })
+})
+
+describe('inside a way', () => {
+  it('has a head with the way back, the name of the way and its state in words', () => {
+    const record = recordWith(tools())
+    const { container, unmount } = render(<RecordPanel enabled instrument="Glass Pad" record={record} />)
+    expect(screen.getByTestId('record-body').getAttribute('data-view')).toBe('way')
+    expect(screen.getByTestId('record-body').getAttribute('data-mode')).toBe('sing')
+    expect(screen.queryByTestId('record-modes')).toBeNull()
+    expect(screen.getByTestId('record-head').textContent).toBe('RecordSingNot listening')
+    expect(text('record-state')).toContain('nothing is listened to')
+    expect(text('record-back')).toContain('Nothing starts or stops')
+    fireEvent.click(screen.getByTestId('record-back'))
+    expect(record.onList).toHaveBeenCalledTimes(1)
+    expect(record.onModeChange).not.toHaveBeenCalled()
+    expect(undescribedControls(container)).toEqual([])
+    unmount()
+    render(<RecordPanel enabled instrument="Glass Pad" record={recordWith(tools({ on: true }), { running: ['sing'] })} />)
+    expect(screen.getByTestId('record-state').textContent).toBe('Listening')
+    expect(screen.getByTestId('record-state').parentElement?.hasAttribute('data-on')).toBe(true)
+  })
+
+  it('says each way\'s state in words while nothing is at work', () => {
+    const idle: Record<string, string> = {
+      sing: 'Not listening',
+      freeze: 'Nothing held',
+      grains: 'No sound open',
+      answer: 'Off',
+      play: 'On the field',
+      tape: 'No reel yet',
+      instrument: 'Nothing caught',
+    }
+    for (const mode of RECORD_MODES) {
+      const { unmount } = render(<RecordPanel enabled instrument="Glass Pad" record={recordTools(mode.id)} />)
+      expect(screen.getByTestId('record-head').textContent).toBe(`Record${mode.label}${idle[mode.id]}`)
+      unmount()
+    }
+  })
+
+  it('opens every way with one sentence of what it does', () => {
+    for (const mode of RECORD_MODES) {
+      const { container, unmount } = render(<RecordPanel enabled instrument="Glass Pad" record={recordTools(mode.id)} />)
+      const says = container.querySelectorAll('.lm-says')
+      expect(says).toHaveLength(1)
+      expect(says[0].textContent?.length).toBeGreaterThan(40)
+      expect(says[0].textContent).not.toContain('—')
+      unmount()
+    }
+  })
+
+  it('names in its head the ways at work beside the one shown, whose marks are on the list', () => {
+    const { container } = render(<RecordPanel enabled instrument="Glass Pad" record={recordTools('freeze', { running: ['sing', 'tape'] })} />)
+    expect(screen.getByTestId('record-others').textContent).toBe('Sing, Tape')
+    expect(text('record-others')).toContain('Sing and Tape are at work too')
+    expect(undescribedControls(container)).toEqual([])
+    cleanup()
+    render(<RecordPanel enabled instrument="Glass Pad" record={recordTools('sing', { running: ['sing'] })} />)
+    expect(screen.queryByTestId('record-others')).toBeNull()
+  })
+
+  it('says that leaving Play this takes its notes off the field', () => {
+    render(<RecordPanel enabled instrument="Glass Pad" record={recordTools('play')} />)
+    expect(text('record-back')).toContain('The notes Play this drew on the field')
+    cleanup()
+    render(<RecordPanel enabled instrument="Glass Pad" record={recordTools('play', { inside: false })} />)
+    expect(screen.getByTestId('record-mode-play').hasAttribute('data-marked')).toBe(false)
   })
 })
