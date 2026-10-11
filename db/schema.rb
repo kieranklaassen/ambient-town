@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_10_08_213000) do
+ActiveRecord::Schema[8.1].define(version: 2026_10_11_040000) do
   create_table "account_invitations", force: :cascade do |t|
     t.datetime "accepted_at"
     t.datetime "created_at", null: false
@@ -90,6 +90,14 @@ ActiveRecord::Schema[8.1].define(version: 2026_10_08_213000) do
     t.datetime "updated_at", null: false
     t.string "version", null: false
     t.index ["sha256"], name: "index_desktop_builds_on_sha256", unique: true
+  end
+
+  create_table "every_arrivals", force: :cascade do |t|
+    t.datetime "created_at", null: false
+    t.string "email_address", null: false
+    t.string "kind", null: false
+    t.datetime "updated_at", null: false
+    t.index ["email_address"], name: "index_every_arrivals_on_email_address", unique: true
   end
 
   create_table "exports", force: :cascade do |t|
