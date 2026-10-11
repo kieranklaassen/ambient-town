@@ -69,6 +69,12 @@ export interface MappingModel {
    * mapped key doing what it was given).
    */
   takeKey: (event: KeyboardEvent) => boolean
+  /**
+   * Every key coming up goes through here: a mapped key says so to its
+   * surface, which is how a button that is held down by a key (Freeze) hears
+   * that it was let go (`map-holds.ts`).
+   */
+  liftKey: (event: KeyboardEvent) => void
 }
 
 interface UseMappingOptions {
@@ -246,6 +252,15 @@ export function useMapping({ keys, midi, storage, blocked }: UseMappingOptions):
     [keys, midi, leave, map, surface],
   )
 
+  const liftKey = useCallback(
+    (event: KeyboardEvent) => {
+      // Whatever has the keys by now (a field, a sheet that opened meanwhile): a key that went down as the mapping's comes up as the mapping's.
+      const lift = triggerEvent({ kind: 'key', code: event.code }, false)
+      if (isMapped(keys.table, lift)) keys.handle(lift)
+    },
+    [keys],
+  )
+
   return useMemo<MappingModel>(
     () => ({
       mode,
@@ -264,6 +279,7 @@ export function useMapping({ keys, midi, storage, blocked }: UseMappingOptions):
       clear,
       mapDigitsToMarkers,
       takeKey,
+      liftKey,
     }),
     [
       mode,
@@ -281,6 +297,7 @@ export function useMapping({ keys, midi, storage, blocked }: UseMappingOptions):
       clear,
       mapDigitsToMarkers,
       takeKey,
+      liftKey,
     ],
   )
 }
