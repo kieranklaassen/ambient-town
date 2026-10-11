@@ -1803,6 +1803,10 @@ describe('PresetBrowser and ChainBrowser', () => {
 
   const chainHeadings = () => screen.getAllByRole('heading').map((heading) => heading.textContent)
   const labelOf = (id: string) => FACTORY_CHAIN_CATEGORIES.find((category) => category.id === id)!.label
+  /** The bank holds more chains than a list draws at first: press for the rest until every row is drawn. */
+  const drawEveryRow = () => {
+    for (let rest = screen.queryByTestId('chain-rest'); rest; rest = screen.queryByTestId('chain-rest')) fireEvent.click(rest)
+  }
 
   it('leads the chains with the groups that suit the channel lit in Onto, and hides none', () => {
     for (const channel of ['instrument', 'sound', 'input', 'master'] as const) {
@@ -1815,9 +1819,12 @@ describe('PresetBrowser and ChainBrowser', () => {
     expect(chip.textContent).toBe(`For Master${master.length}`)
     expect(chip.getAttribute('aria-pressed')).toBe('true')
     expect(chainHeadings()[0]).toBe('Master')
-    expect(chainHeadings()).toHaveLength(FACTORY_CHAIN_CATEGORIES.length)
     expect(screen.getAllByTestId('chain-row')).toHaveLength(drawnAtFirst(CHAINS.length))
     expect(screen.queryByTestId('chain-more')).toBeNull()
+    // A group that begins past the rows drawn at first has its heading with them, further down.
+    drawEveryRow()
+    expect(screen.getAllByTestId('chain-row')).toHaveLength(CHAINS.length)
+    expect(chainHeadings()).toHaveLength(FACTORY_CHAIN_CATEGORIES.length)
     expect(screen.getByTestId('chain-scope-all').textContent).toBe(`All${CHAINS.length}`)
     expect((screen.getByTestId('patch-filter') as HTMLInputElement).placeholder).toBe(`Search ${CHAINS.length} chains`)
     // The kind cells keep the bank's order and count every group.
@@ -1827,6 +1834,7 @@ describe('PresetBrowser and ChainBrowser', () => {
 
     // All puts the list back in the bank's order.
     fireEvent.click(screen.getByTestId('chain-scope-all'))
+    drawEveryRow()
     expect(chainHeadings()).toEqual(FACTORY_CHAIN_CATEGORIES.map((category) => category.label))
   })
 

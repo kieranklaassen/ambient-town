@@ -1060,6 +1060,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     shellRef,
     barRef,
     layout,
+    footSparePx,
     stripView,
     barView,
     setStripView,
@@ -6065,7 +6066,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       <main
         ref={shellRef}
         className={`workstation-shell lm-dense sg-grid sg-compact antialiased${dragging ? ' sg-guides-rhythm' : ''}`}
-        style={{ '--al-row-count': layout.rowCount } as CSSProperties}
+        style={{ '--al-row-count': layout.rowCount, '--al-shell-spare': `${footSparePx}px` } as CSSProperties}
         data-lm-theme={scheme}
       >
         <Head title="Ambient Town" />
