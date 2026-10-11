@@ -2,17 +2,26 @@ import { describe, expect, it } from 'vitest'
 
 import type { StorageLike } from '@kieranklaassen/live-mix'
 
+import { GRID_STEPS, barBeatsOf, gridBeatsOf, unitBeatsOf, type FieldGrid, type GridStep, type TimeSignature } from '@/audio/tempo'
+
 import {
   DEFAULT_FOLLOW,
   DEFAULT_ZOOM,
   FOLLOW_STORAGE_KEY,
+  GRID_LINE_PX,
   ZOOM_MAX,
   ZOOM_MIN,
   ZOOM_STORAGE_KEY,
+  barRulerLabel,
+  barRulerScale,
+  beatMarks,
+  beatMarksAround,
   centredScroll,
   clampZoom,
   followScroll,
+  gridLineBeats,
   heldInPane,
+  onBarLine,
   readStoredFollow,
   readStoredZoom,
   rulerLabelPx,
@@ -355,5 +364,305 @@ describe('a piece longer or shorter than sixteen bars', () => {
     // One bar at 120 bpm, two seconds, seen whole.
     expect(rulerScale(1000 / 2)).toEqual({ stepSec: 0.2, minorSec: 0.1, decimals: 1 })
     expect(rulerMarks(rulerScale(1000 / 2), 2)).toHaveLength(10)
+  })
+})
+
+describe('the ruler of a piece read by tempo', () => {
+  const FOUR_FOUR: TimeSignature = { beats: 4, unit: 4 }
+  const THREE_FOUR: TimeSignature = { beats: 3, unit: 4 }
+  const SIX_EIGHT: TimeSignature = { beats: 6, unit: 8 }
+  const SEVEN_EIGHT: TimeSignature = { beats: 7, unit: 8 }
+  // The least room a label is given, in px, by what it names: "128", "128.4", "128.4.3".
+  const LABEL_PX = { bar: 28, beat: 40, part: 52 }
+  // From far in to far out.
+  const WIDTHS = [400, 208, 120, 60, 40, 39, 20, 10, 7, 6.9, 5, 3.5, 3.4, 2, 1, 0.5, 0.2, 0.06]
+
+  it('marks bars before the pane is measured', () => {
+    expect(barRulerScale(0, FOUR_FOUR)).toEqual({ stepBeats: 4, minorBeats: 4, names: 'bar' })
+    expect(barRulerScale(Number.NaN, THREE_FOUR)).toEqual({ stepBeats: 3, minorBeats: 3, names: 'bar' })
+  })
+
+  it('labels sixteenths, then counts, then bars, then bars in twos and fours as four four is drawn narrower', () => {
+    // A sixteenth is 52 px wide: room for "128.4.3".
+    expect(barRulerScale(208, FOUR_FOUR)).toEqual({ stepBeats: 0.25, minorBeats: 0.25, names: 'part' })
+    // A px less and the labels are on the counts, with the sixteenths as the shorter marks.
+    expect(barRulerScale(207, FOUR_FOUR)).toEqual({ stepBeats: 1, minorBeats: 0.25, names: 'beat' })
+    expect(barRulerScale(40, FOUR_FOUR)).toEqual({ stepBeats: 1, minorBeats: 0.25, names: 'beat' })
+    // Bars, with a shorter mark on every count.
+    expect(barRulerScale(39, FOUR_FOUR)).toEqual({ stepBeats: 4, minorBeats: 1, names: 'bar' })
+    expect(barRulerScale(7, FOUR_FOUR)).toEqual({ stepBeats: 4, minorBeats: 1, names: 'bar' })
+    // Every other bar, with the bar between as the shorter mark; then every fourth, and so on.
+    expect(barRulerScale(6.9, FOUR_FOUR)).toEqual({ stepBeats: 8, minorBeats: 4, names: 'bar' })
+    expect(barRulerScale(3.5, FOUR_FOUR)).toEqual({ stepBeats: 8, minorBeats: 4, names: 'bar' })
+    expect(barRulerScale(3.4, FOUR_FOUR)).toEqual({ stepBeats: 16, minorBeats: 8, names: 'bar' })
+    expect(barRulerScale(1, FOUR_FOUR)).toEqual({ stepBeats: 32, minorBeats: 16, names: 'bar' })
+    expect(barRulerScale(0.5, FOUR_FOUR)).toEqual({ stepBeats: 64, minorBeats: 32, names: 'bar' })
+  })
+
+  it('counts in bars of three for three four', () => {
+    expect(barRulerScale(40, THREE_FOUR)).toEqual({ stepBeats: 1, minorBeats: 0.25, names: 'beat' })
+    expect(barRulerScale(10, THREE_FOUR)).toEqual({ stepBeats: 3, minorBeats: 1, names: 'bar' })
+    // A bar of three is 27 px here: a px short of a label's room.
+    expect(barRulerScale(9, THREE_FOUR)).toEqual({ stepBeats: 6, minorBeats: 3, names: 'bar' })
+  })
+
+  it('counts in eighths for six eight: a count is half a quarter note', () => {
+    expect(barRulerScale(416, SIX_EIGHT)).toEqual({ stepBeats: 0.125, minorBeats: 0.125, names: 'part' })
+    expect(barRulerScale(80, SIX_EIGHT)).toEqual({ stepBeats: 0.5, minorBeats: 0.125, names: 'beat' })
+    expect(barRulerScale(79, SIX_EIGHT)).toEqual({ stepBeats: 3, minorBeats: 0.5, names: 'bar' })
+    expect(barRulerScale(20, SIX_EIGHT)).toEqual({ stepBeats: 3, minorBeats: 0.5, names: 'bar' })
+    expect(barRulerScale(5, SIX_EIGHT)).toEqual({ stepBeats: 6, minorBeats: 3, names: 'bar' })
+  })
+
+  it('draws no shorter marks where they would be nearer than 5 px', () => {
+    // An eighth is 4.75 px here: bars alone.
+    expect(barRulerScale(9.5, SIX_EIGHT)).toEqual({ stepBeats: 3, minorBeats: 3, names: 'bar' })
+    expect(barRulerScale(10, SIX_EIGHT)).toEqual({ stepBeats: 3, minorBeats: 0.5, names: 'bar' })
+    expect(barRulerScale(8, SEVEN_EIGHT)).toEqual({ stepBeats: 3.5, minorBeats: 3.5, names: 'bar' })
+    expect(barRulerScale(4, SEVEN_EIGHT)).toEqual({ stepBeats: 7, minorBeats: 3.5, names: 'bar' })
+  })
+
+  it('thins its labels out as it is drawn narrower, and never puts two nearer than a label is wide', () => {
+    for (const signature of [FOUR_FOUR, THREE_FOUR, SIX_EIGHT, SEVEN_EIGHT, { beats: 12, unit: 8 }, { beats: 5, unit: 4 }]) {
+      let before = 0
+      for (const pxPerBeat of WIDTHS) {
+        const scale = barRulerScale(pxPerBeat, signature)
+        expect(scale.stepBeats * pxPerBeat).toBeGreaterThanOrEqual(LABEL_PX[scale.names])
+        expect(scale.stepBeats).toBeGreaterThanOrEqual(before)
+        before = scale.stepBeats
+        // The shorter marks divide the room between two labels evenly, and have 5 px each where there are any.
+        expect(Number.isInteger(scale.stepBeats / scale.minorBeats)).toBe(true)
+        if (scale.minorBeats < scale.stepBeats) expect(scale.minorBeats * pxPerBeat).toBeGreaterThanOrEqual(5)
+      }
+    }
+  })
+
+  it('writes the bar alone where it labels bars', () => {
+    const scale = barRulerScale(10, FOUR_FOUR)
+    expect([0, 4, 16, 252].map((beat) => barRulerLabel(scale, beat, FOUR_FOUR))).toEqual(['1', '2', '5', '64'])
+    // The same beats are other bars in three four.
+    const waltz = barRulerScale(10, THREE_FOUR)
+    expect([0, 3, 15, 45].map((beat) => barRulerLabel(waltz, beat, THREE_FOUR))).toEqual(['1', '2', '6', '16'])
+  })
+
+  it('writes the count after the bar within a bar, and the bar alone on its line', () => {
+    const scale = barRulerScale(60, FOUR_FOUR)
+    expect(scale.names).toBe('beat')
+    expect([16, 17, 18, 19, 20].map((beat) => barRulerLabel(scale, beat, FOUR_FOUR))).toEqual(['5', '5.2', '5.3', '5.4', '6'])
+    // Six eighths to the bar, two to the quarter note.
+    const eighths = barRulerScale(100, SIX_EIGHT)
+    expect(eighths.names).toBe('beat')
+    expect([3, 3.5, 4, 4.5, 5, 5.5, 6].map((beat) => barRulerLabel(eighths, beat, SIX_EIGHT))).toEqual([
+      '2',
+      '2.2',
+      '2.3',
+      '2.4',
+      '2.5',
+      '2.6',
+      '3',
+    ])
+  })
+
+  it('writes the sixteenth last where it labels those, and leaves it out on a count', () => {
+    const scale = barRulerScale(240, FOUR_FOUR)
+    expect(scale.names).toBe('part')
+    expect(beatMarks(scale.stepBeats, 2).map((beat) => barRulerLabel(scale, beat, FOUR_FOUR))).toEqual([
+      '1',
+      '1.1.2',
+      '1.1.3',
+      '1.1.4',
+      '1.2',
+      '1.2.2',
+      '1.2.3',
+      '1.2.4',
+    ])
+    expect(barRulerLabel(scale, 17.5, FOUR_FOUR)).toBe('5.2.3')
+    // A sixteenth of an eighth in six eight is an eighth of a quarter note.
+    const eighths = barRulerScale(480, SIX_EIGHT)
+    expect(eighths).toMatchObject({ stepBeats: 0.125, names: 'part' })
+    expect([3, 3.125, 3.25, 3.375, 3.5, 3.625].map((beat) => barRulerLabel(eighths, beat, SIX_EIGHT))).toEqual([
+      '2',
+      '2.1.2',
+      '2.1.3',
+      '2.1.4',
+      '2.2',
+      '2.2.2',
+    ])
+  })
+
+  it('marks every step from the start of the piece to before its end', () => {
+    expect(beatMarks(4, 16)).toEqual([0, 4, 8, 12])
+    expect(beatMarks(1, 3)).toEqual([0, 1, 2])
+    // The last bar of three in ten beats starts at nine.
+    expect(beatMarks(3, 10)).toEqual([0, 3, 6, 9])
+    expect(beatMarks(3.5, 14)).toEqual([0, 3.5, 7, 10.5])
+    expect(beatMarks(0.25, 1)).toEqual([0, 0.25, 0.5, 0.75])
+  })
+
+  it('marks triplets with no dust on them: every third one is a whole beat', () => {
+    expect(beatMarks(1 / 3, 2)).toEqual([0, 0.333333, 0.666667, 1, 1.333333, 1.666667])
+    const marks = beatMarks(2 / 3, 64)
+    expect(marks).toHaveLength(96)
+    expect(marks.filter((_, index) => index % 3 === 0)).toEqual(Array.from({ length: 32 }, (_, index) => index * 2))
+  })
+
+  it('marks nothing with no step or no piece', () => {
+    expect(beatMarks(0, 16)).toEqual([])
+    expect(beatMarks(-1, 16)).toEqual([])
+    expect(beatMarks(Number.NaN, 16)).toEqual([])
+    expect(beatMarks(4, 0)).toEqual([])
+  })
+
+  it('marks only a stretch of a long piece when it is asked for one, from its start to before its end', () => {
+    expect(beatMarks(4, 64, 10, 30)).toEqual([12, 16, 20, 24, 28])
+    expect(beatMarks(4, 64, 8, 16)).toEqual([8, 12])
+    expect(beatMarks(4, 64, 56, 200)).toEqual([56, 60])
+    expect(beatMarks(4, 64, -20, 9)).toEqual([0, 4, 8])
+    expect(beatMarks(4, 64, 64, 80)).toEqual([])
+  })
+
+  it('marks the page in view and the one on either side, and near the end of the piece its start too', () => {
+    const everyBar = (from: number, to: number) => Array.from({ length: (to - from) / 4 }, (_, index) => from + index * 4)
+    // Sixteen bars, four to the page.
+    expect(beatMarksAround(4, 64, 0, 16)).toEqual(everyBar(0, 32))
+    expect(beatMarksAround(4, 64, 1, 16)).toEqual(everyBar(0, 48))
+    // The stretch runs to the end: the start of the piece is drawn after it, so it is marked too.
+    expect(beatMarksAround(4, 64, 2, 16)).toEqual(everyBar(0, 64))
+    // A longer piece: three pages of it, wherever they are.
+    expect(beatMarksAround(4, 256, 5, 16)).toEqual(everyBar(64, 112))
+    // On its last page, the two pages from its start as well.
+    expect(beatMarksAround(4, 256, 15, 16)).toEqual([...everyBar(0, 32), ...everyBar(224, 256)])
+  })
+
+  it('knows a bar line from any other line', () => {
+    expect([0, 4, 8, 252].every((beat) => onBarLine(beat, FOUR_FOUR))).toBe(true)
+    expect([1, 2, 3, 3.75, 4.25, 6].some((beat) => onBarLine(beat, FOUR_FOUR))).toBe(false)
+    // Beat 4 is a bar line in four four and the second count of a bar in three four.
+    expect(onBarLine(4, THREE_FOUR)).toBe(false)
+    expect([0, 3, 6, 45].every((beat) => onBarLine(beat, THREE_FOUR))).toBe(true)
+    // A bar of seven eighths is three and a half quarter notes.
+    expect([0, 3.5, 7, 10.5, 14].every((beat) => onBarLine(beat, SEVEN_EIGHT))).toBe(true)
+    expect([3, 4, 7.5].some((beat) => onBarLine(beat, SEVEN_EIGHT))).toBe(false)
+  })
+
+  it('takes a beat with dust on it as on its bar line, and one a sixteenth off as not', () => {
+    expect(onBarLine(3.9999999999, FOUR_FOUR)).toBe(true)
+    expect(onBarLine(4.0000000001, FOUR_FOUR)).toBe(true)
+    expect(onBarLine(3.75, FOUR_FOUR)).toBe(false)
+    expect(onBarLine(3.999, FOUR_FOUR)).toBe(false)
+  })
+
+  it('finds the bar lines among the marks it draws', () => {
+    expect(beatMarks(0.25, 9).filter((beat) => onBarLine(beat, FOUR_FOUR))).toEqual([0, 4, 8])
+    expect(beatMarks(1, 9).filter((beat) => onBarLine(beat, THREE_FOUR))).toEqual([0, 3, 6])
+    expect(beatMarks(0.5, 10.5).filter((beat) => onBarLine(beat, SEVEN_EIGHT))).toEqual([0, 3.5, 7])
+    // Eighth triplets: a bar of four is twelve of them.
+    expect(beatMarks(1 / 3, 9).filter((beat) => onBarLine(beat, FOUR_FOUR))).toEqual([0, 4, 8])
+  })
+})
+
+describe('the lines of the grid', () => {
+  const FOUR_FOUR: TimeSignature = { beats: 4, unit: 4 }
+  const THREE_FOUR: TimeSignature = { beats: 3, unit: 4 }
+  const SIX_EIGHT: TimeSignature = { beats: 6, unit: 8 }
+  const grid = (step: GridStep, triplet = false): FieldGrid => ({ step, triplet, snap: true })
+
+  it('are never drawn nearer each other than 8 px', () => {
+    expect(GRID_LINE_PX).toBe(8)
+  })
+
+  it('are the grid’s own where they have room', () => {
+    // A sixteenth at 32 px a beat is 8 px.
+    expect(gridLineBeats(grid('1/16'), 32, FOUR_FOUR)).toBe(0.25)
+    expect(gridLineBeats(grid('1/32'), 64, FOUR_FOUR)).toBe(0.125)
+    expect(gridLineBeats(grid('1/4'), 8, FOUR_FOUR)).toBe(1)
+    expect(gridLineBeats(grid('1/2'), 4, FOUR_FOUR)).toBe(2)
+    expect(gridLineBeats(grid('1 bar'), 2, FOUR_FOUR)).toBe(4)
+    expect(gridLineBeats(grid('1 bar'), 3, THREE_FOUR)).toBe(3)
+    expect(gridLineBeats(grid('8 bars'), 0.25, FOUR_FOUR)).toBe(32)
+    expect(gridLineBeats(grid('1/8', true), 30, FOUR_FOUR)).toBeCloseTo(1 / 3, 12)
+  })
+
+  it('are the grid’s own before the pane is measured', () => {
+    expect(gridLineBeats(grid('1/16'), 0, FOUR_FOUR)).toBe(0.25)
+    expect(gridLineBeats(grid('2 bars'), Number.NaN, THREE_FOUR)).toBe(6)
+  })
+
+  it('thin out onto halves of a count, counts, bars and then bars in twos and fours as a sixteenth grid is drawn narrower', () => {
+    const lines = (pxPerBeat: number) => gridLineBeats(grid('1/16'), pxPerBeat, FOUR_FOUR)
+    expect(lines(31)).toBe(0.5)
+    expect(lines(16)).toBe(0.5)
+    expect(lines(15)).toBe(1)
+    expect(lines(8)).toBe(1)
+    expect(lines(7)).toBe(4)
+    expect(lines(2)).toBe(4)
+    expect(lines(1.9)).toBe(8)
+    expect(lines(1)).toBe(8)
+    expect(lines(0.9)).toBe(16)
+    expect(lines(0.5)).toBe(16)
+    expect(lines(0.25)).toBe(32)
+  })
+
+  it('thin out from a grid of notes onto the next wider lines, never narrower ones', () => {
+    expect(gridLineBeats(grid('1/32'), 63, FOUR_FOUR)).toBe(0.25)
+    expect(gridLineBeats(grid('1/4'), 7, FOUR_FOUR)).toBe(4)
+    expect(gridLineBeats(grid('1/2'), 3, FOUR_FOUR)).toBe(4)
+    expect(gridLineBeats(grid('1/2'), 1, FOUR_FOUR)).toBe(8)
+    // Eighth triplets with no room, far out: bars.
+    expect(gridLineBeats(grid('1/8', true), 5, FOUR_FOUR)).toBe(4)
+  })
+
+  it('thin out from a grid of bars onto twice as many bars, and twice again', () => {
+    expect(gridLineBeats(grid('1 bar'), 1.5, FOUR_FOUR)).toBe(8)
+    expect(gridLineBeats(grid('1 bar'), 0.5, FOUR_FOUR)).toBe(16)
+    expect(gridLineBeats(grid('2 bars'), 0.5, FOUR_FOUR)).toBe(16)
+    expect(gridLineBeats(grid('8 bars'), 0.2, FOUR_FOUR)).toBe(64)
+  })
+
+  it('thin out onto the counts and the bars of the piece’s own signature', () => {
+    // Three four: counts, then bars of three, then of six and of twelve.
+    expect(gridLineBeats(grid('1/16'), 10, THREE_FOUR)).toBe(1)
+    expect(gridLineBeats(grid('1/16'), 4, THREE_FOUR)).toBe(3)
+    expect(gridLineBeats(grid('1/16'), 2, THREE_FOUR)).toBe(6)
+    expect(gridLineBeats(grid('1/16'), 1, THREE_FOUR)).toBe(12)
+    // Six eight: its counts are eighths, and after them come the bars.
+    expect(gridLineBeats(grid('1/32'), 40, SIX_EIGHT)).toBe(0.25)
+    expect(gridLineBeats(grid('1/16'), 20, SIX_EIGHT)).toBe(0.5)
+    expect(gridLineBeats(grid('1/16'), 10, SIX_EIGHT)).toBe(3)
+    expect(gridLineBeats(grid('1/16'), 2, SIX_EIGHT)).toBe(6)
+  })
+
+  it('have room at any zoom, for every grid in every signature, and are a kind of line the ruler knows', () => {
+    const signatures: TimeSignature[] = [
+      FOUR_FOUR,
+      THREE_FOUR,
+      SIX_EIGHT,
+      { beats: 7, unit: 8 },
+      { beats: 12, unit: 8 },
+      { beats: 5, unit: 4 },
+      { beats: 2, unit: 2 },
+    ]
+    for (const signature of signatures) {
+      const bar = barBeatsOf(signature)
+      const unit = unitBeatsOf(signature)
+      for (const step of GRID_STEPS) {
+        for (const triplet of [false, true]) {
+          const own = gridBeatsOf(grid(step, triplet), bar)
+          for (const pxPerBeat of [400, 97, 64, 33, 20, 9, 8, 7.9, 4, 2.5, 1, 0.4, 0.11, 0.03]) {
+            const lines = gridLineBeats(grid(step, triplet), pxPerBeat, signature)
+            expect(lines * pxPerBeat).toBeGreaterThanOrEqual(GRID_LINE_PX - 1e-9)
+            // The grid's own lines wherever they have room, and wider ones only where they have none.
+            if (own * pxPerBeat >= GRID_LINE_PX + 1e-9) expect(lines).toBe(own)
+            else if (lines !== own) {
+              expect(lines).toBeGreaterThan(own)
+              // A quarter of a count, a half, a count, or a doubling of bars.
+              const bars = lines / bar
+              const known = [unit / 4, unit / 2, unit].includes(lines) || (Number.isInteger(Math.log2(bars)) && bars >= 1)
+              expect(known).toBe(true)
+            }
+          }
+        }
+      }
+    }
   })
 })

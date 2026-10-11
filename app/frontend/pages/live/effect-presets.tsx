@@ -269,6 +269,8 @@ export default function EffectPresets({ device, registry, channelLabel, preview 
     <>
       <div
         className="al-fxp"
+        // On a plate in the Studio look the cell is a second pane of glass (the kit puts one under it).
+        data-lm-pane=""
         data-open={open || undefined}
         data-testid={testId}
         {...infoProps(

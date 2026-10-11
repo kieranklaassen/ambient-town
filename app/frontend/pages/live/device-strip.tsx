@@ -27,6 +27,8 @@ import { PeakWatch } from './peak-holds'
 import PlayToolsBar, { type PlayTools } from './play-tools-bar'
 import PluginsPanel from './plugins-panel'
 import PushPanel from './push-panel'
+import type { RandomizeTools } from './randomize'
+import RandomizeBlock from './randomize-block'
 import RecordPanel, { type RecordTools } from './record-panel'
 import ReverbControls, { MasterControls, type ReverbSettings } from './reverb-controls'
 import { BarFoldCell } from './shell-cells'
@@ -162,6 +164,11 @@ interface DeviceStripProps {
    */
   onSoundNeeded?: (sound: ActiveSound) => void
   /**
+   * What is left to chance about a stroke: the first block of a painted sound's chain, left of its
+   * effects. Left out, the chain starts at its effects.
+   */
+  randomize?: RandomizeTools
+  /**
    * The channel whose devices show, when the page keeps it (the browser's
    * chains load onto it); left out, the strip keeps its own.
    */
@@ -251,6 +258,13 @@ const LOW_INPUT_PX = 480
  */
 const RECORD_TIGHT_UNDER = { tall: 1480, low: 1576 } as const
 
+/**
+ * From this many rows of chain Randomize stands its knobs two by two, with Again and Sounds each on a line under
+ * them, and is about half as wide. Under it the block has its four across: in thirteen rows the square form has
+ * nothing to spare with a stroke selected, and with none the line that says to select one does not fit.
+ */
+export const SQUARE_RANDOMIZE_ROWS = 14
+
 /** A sound in the chain's channel picker: the sound's id behind this. */
 const SOUND_KEY = 'sound:'
 const soundKey = (sampleId: number): string => `${SOUND_KEY}${sampleId}`
@@ -267,6 +281,8 @@ function SoundChain({
   live,
   sound,
   onSoundNeeded,
+  randomize,
+  squareRandomize,
   channelLabel,
   preview,
   out,
@@ -274,6 +290,10 @@ function SoundChain({
   live: LiveEngine
   sound: ActiveSound
   onSoundNeeded?: (sound: ActiveSound) => void
+  /** What is left to chance about the sound's strokes: the block the chain starts with. */
+  randomize?: RandomizeTools
+  /** The bar has the rows for that block's square form. */
+  squareRandomize: boolean
   /** The channel as the person knows it. */
   channelLabel: string
   /** Hearing an effect on one of its presets before it is loaded. */
@@ -296,6 +316,12 @@ function SoundChain({
   }, [track, sound.sampleId])
   return (
     <>
+      {randomize && (
+        <>
+          <RandomizeBlock {...randomize} square={squareRandomize} />
+          <Flow kind="audio" />
+        </>
+      )}
       {track && (
         <>
           <EffectChain
@@ -366,6 +392,7 @@ export default function DeviceStrip({
   effectPreview = null,
   sound,
   onSoundNeeded,
+  randomize,
   channel: shownChannel,
   onChannelChange,
   chainAsked = 0,
@@ -545,6 +572,7 @@ export default function DeviceStrip({
     scrolledChain.current = here
   }, [view, here])
   const tallInput = bodyRows >= TALL_INPUT_ROWS
+  const squareRandomize = bodyRows >= SQUARE_RANDOMIZE_ROWS
   const out = (id: DeviceChannel) => {
     const { label } = DEVICE_CHANNELS.find((entry) => entry.id === id)!
     return (
@@ -793,12 +821,16 @@ export default function DeviceStrip({
               {out('instrument')}
             </>
           )}
+          {/* Where no engine runs, as on a remote, a sound has no chain to show: what is left to chance about its strokes still stands here. */}
+          {open === 'sound' && !live && sound && randomize && <RandomizeBlock {...randomize} square={squareRandomize} />}
           {open === 'sound' &&
             (live && sound ? (
               <SoundChain
                 live={live}
                 sound={sound}
                 onSoundNeeded={onSoundNeeded}
+                randomize={randomize}
+                squareRandomize={squareRandomize}
                 channelLabel={CHANNEL_LABELS.sound}
                 preview={effectPreview}
                 out={out('sound')}

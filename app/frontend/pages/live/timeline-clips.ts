@@ -2,6 +2,8 @@
 // can never disagree: the timeline renders from these helpers and the clip
 // scheduler plays from them.
 
+import { TIME_BASE } from '@/audio/tempo'
+
 import {
   DEFAULT_STROKE_ROWS,
   LOOP_LENGTH_SEC,
@@ -9,6 +11,10 @@ import {
   clampRows,
   clampStrokeGainDb,
   createRegionId,
+  gridFitsPiece,
+  snapEndSec,
+  snapInsideSec,
+  stepAfterSec,
   type AutomationPoint,
   type SampleRegion,
 } from './timeline-model'
@@ -475,4 +481,33 @@ export function duplicateClip(
   // Room up to the very end of the loop is room: the lengths added up can land a hair past it.
   const startSec = after + clip.durationSec <= loopLengthSec + FIELD_END_SLACK_SEC ? after : 0
   return { ...clip, id: createRegionId(), startSec }
+}
+
+/**
+ * A stroke put on a grid of `gridSec`: its start on the nearest line, and its
+ * end on the nearest one after that, inside a piece `loopLengthSec` long. The
+ * stroke itself when it stands there already, or the grid is none.
+ *
+ * A sound that plays once is not stretched to the line: it would start over
+ * for the sliver past its own end. It keeps its length there, and only its
+ * start moves.
+ */
+export function quantizeClip(stroke: SampleRegion, gridSec: number, loopLengthSec: number): SampleRegion {
+  if (!(gridSec > 0) || !(loopLengthSec > 0)) return stroke
+  // The last line a stroke can start on: a step before the end, or nearer it where the piece is no whole number of steps.
+  const startSec = snapInsideSec(stroke.startSec, gridSec, loopLengthSec)
+  // At least to the next line, which is nearer than a step where the grid starts over at a bar, or to the end of the
+  // piece where that comes first. In a piece of whole steps the sum is the one it always was.
+  const next = startSec + stepAfterSec(startSec, gridSec)
+  const least = gridFitsPiece(gridSec, loopLengthSec) ? next : Math.min(next, loopLengthSec)
+  let endSec = Math.max(least, Math.min(snapEndSec(clipEndSec(stroke), gridSec, loopLengthSec), loopLengthSec))
+  const pass = passLengthSec(stroke)
+  if (pass !== null && !isClipLooping(stroke) && endSec - startSec > pass + 1e-6) {
+    endSec = Math.min(loopLengthSec, startSec + Math.min(stroke.durationSec, pass))
+  }
+  // On its lines already: nothing to move, and no step to undo. On a grid, which may be thirds, a hair off a line is on it.
+  const hair = TIME_BASE === 'bpm' ? 1e-9 : 0
+  return Math.abs(startSec - stroke.startSec) <= hair && Math.abs(endSec - clipEndSec(stroke)) <= hair
+    ? stroke
+    : { ...stroke, startSec, durationSec: endSec - startSec, fixedLength: true }
 }

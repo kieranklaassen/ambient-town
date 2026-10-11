@@ -21,6 +21,7 @@ import {
   DEFAULT_PERFORM_ROWS,
   INFO_VIEW_STORAGE_KEY,
   MIN_AGENT_COLS,
+  RANDOMIZE_STORAGE_KEY,
   STATUS_ROWS,
   STRIP_VIEW_STORAGE_KEY,
 } from '@/pages/live/workstation-layout'
@@ -390,6 +391,32 @@ describe('the agent pane', () => {
     const next = mount(storage, true)
     expect(next.panes.agentPane).toBe('floating')
     expect(next.panes.layout.agentCols).toBe(0)
+  })
+})
+
+describe('Randomize at the head of a sound’s chain', () => {
+  it('starts open, and keeps whether it is folded in storage and comes back to it', () => {
+    const storage = memoryStorage()
+    const first = mount(storage)
+    expect(first.panes.randomizeOpen).toBe(true)
+    expect(storage.items.has(RANDOMIZE_STORAGE_KEY)).toBe(false)
+    act(() => first.panes.setRandomizeOpen(false))
+    expect(first.panes.randomizeOpen).toBe(false)
+    expect(storage.items.get(RANDOMIZE_STORAGE_KEY)).toBe('off')
+    cleanup()
+
+    const next = mount(storage)
+    expect(next.panes.randomizeOpen).toBe(false)
+    act(() => next.panes.setRandomizeOpen(true))
+    expect(storage.items.get(RANDOMIZE_STORAGE_KEY)).toBe('on')
+  })
+
+  it('is the browser’s alone: folding it changes nothing of the bar or the panes', () => {
+    const shell = mount()
+    const before = shell.panes.layout
+    act(() => shell.panes.setRandomizeOpen(false))
+    expect(shell.panes.layout).toEqual(before)
+    expect(shell.panes.barOpen).toBe(true)
   })
 })
 

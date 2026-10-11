@@ -1,13 +1,30 @@
 import { useMemo, useRef } from 'react'
 
+import type { PlateLook } from '@kieranklaassen/live-mix/react'
+
 import { REALIGN_CHOICES, REALIGN_LABELS, type Realign } from '@/audio/realign'
-import { MAX_BPM, MIN_BPM, bpmLabel, clampBpm } from '@/audio/tempo'
+import {
+  GRID_STEPS,
+  MAX_BPM,
+  MIN_BPM,
+  bpmLabel,
+  clampBpm,
+  gridLabel,
+  sameSignature,
+  signatureFrom,
+  signatureLabel,
+  type FieldGrid,
+  type GridStep,
+  type TimeBase,
+  type TimeSignature,
+} from '@/audio/tempo'
 import { VIBES } from '@/audio/vibes'
 import { PLACE } from '@/lib/place'
 import type { StationChoice } from '@/station/station-storage'
 
 import type { ShortcutAction } from './keymap'
 import { shortcutCommands, type PaletteCommand, type TypedAnswer } from './palette'
+import { PLATE_LOOKS } from './plate-look'
 import { SCHEMES, type Scheme } from './scheme-switch'
 import { STATION_COMMANDS } from './station-words'
 import { AGE_ROWS, type AgeRows } from './stroke-age'
@@ -17,6 +34,7 @@ import { MAX_STROKE_ROWS } from './timeline-model'
 export interface PaletteActions {
   onShortcut: (action: ShortcutAction) => void
   onScheme: (scheme: Scheme) => void
+  onPlateLook: (look: PlateLook) => void
   onVibe: (id: string) => void
   onAge: (rows: AgeRows) => void
   onRealign: (realign: Realign) => void
@@ -40,6 +58,19 @@ export interface PaletteActions {
   /** The piece's tempo, in beats a minute, and what sets it: the tempo has no control on the page, so Find is where a person sets it. */
   bpm: number
   onTempo: (bpm: number) => void
+  /**
+   * How the piece is read, its time signature and the field's grid, and what
+   * sets each: the settings and the bars have their controls, and Find is the
+   * keyboard's way to them, and the only way to a signature that is not one
+   * of the common ones.
+   */
+  time: PaletteTime
+  onTimeBase: (by: TimeBase) => void
+  onSignature: (signature: TimeSignature) => void
+  onGrid: (grid: FieldGrid) => void
+  /** The click, and what switches it: a tick on every count while a piece read by BPM plays. */
+  click: boolean
+  onClick: () => void
   /** The loop is on: played through once there is nothing to come round to, and Repeats is locked. */
   loopEnabled: boolean
   /** A stroke is selected: muting, reversing, copying and cutting are about it. */
@@ -67,6 +98,13 @@ export interface PaletteActions {
   onMergeChannels?: (from: number, into: number) => void
   /** Gives a merged sound a strip of its own again. */
   onSplitChannel?: (sampleId: number) => void
+}
+
+/** A piece's time as Find reads it. */
+export interface PaletteTime {
+  by: TimeBase
+  signature: TimeSignature
+  grid: FieldGrid
 }
 
 /** A channel of the mix as Find names it. */
@@ -134,7 +172,7 @@ export function channelCommands(
 }
 
 /** The shortcuts that do nothing without a stroke selected. */
-const NEEDS_STROKE: ReadonlySet<string> = new Set(['stroke.mute', 'stroke.reverse', 'stroke.copy', 'stroke.cut', 'stroke.merge'])
+const NEEDS_STROKE: ReadonlySet<string> = new Set(['stroke.mute', 'stroke.reverse', 'stroke.quantize', 'stroke.copy', 'stroke.cut', 'stroke.merge'])
 
 /** What is typed after the tempo's name for Find to write it there: Enter on its row puts this in the field. */
 export const TEMPO_TYPED = 'tempo '
@@ -182,6 +220,110 @@ export function tempoAnswer(query: string, bpm: number, set: (bpm: number) => vo
   return { title: `Set the tempo to ${bpmLabel(next)} bpm`, run: () => set(next) }
 }
 
+/** What is typed after the signature's name for Find to write it there. */
+export const SIGNATURE_TYPED = 'signature '
+
+/**
+ * The time signature typed into Find: "signature 3/4", "time signature 6/8",
+ * "3/4 time", or the fraction alone. The signature, `bare` for the name
+ * alone, `none` for a fraction that is no signature the piece can take, or
+ * null for anything else.
+ */
+export function typedSignature(query: string): TimeSignature | 'bare' | 'none' | null {
+  const typed = query.trim().toLowerCase().replace(/\s+/g, ' ')
+  if (typed === 'signature' || typed === 'time signature' || typed === 'meter' || typed === 'metre') return 'bare'
+  const fraction = '(\\d{1,3} ?/ ?\\d{1,3})'
+  const found =
+    new RegExp(`^(?:time signature|signature|meter|metre) ?(?:to |= ?)?${fraction}$`).exec(typed) ??
+    new RegExp(`^${fraction}(?: time| signature)?$`).exec(typed)
+  if (!found) return null
+  return signatureFrom(found[1].replace(/ /g, '')) ?? 'none'
+}
+
+/**
+ * What the signature's row says for what is typed: the name alone says the
+ * signature and how to set it, a signature sets it, and a fraction that is
+ * none says what a signature may be.
+ */
+export function signatureAnswer(query: string, time: PaletteTime, set: (signature: TimeSignature) => void): TypedAnswer | null {
+  const typed = typedSignature(query)
+  if (typed === null) return null
+  if (typed === 'bare') {
+    return { title: `Time signature: ${signatureLabel(time.signature)}. Type one after it, as 3/4 or 6/8, to set it`, fill: SIGNATURE_TYPED, run: () => {} }
+  }
+  if (typed === 'none') {
+    return {
+      title: 'A time signature is 1 to 32 beats of a half, quarter, eighth or sixteenth note, and a bar of 1 to 16 quarter notes',
+      disabled: true,
+      run: () => {},
+    }
+  }
+  if (sameSignature(typed, time.signature) && time.by === 'bpm') {
+    return { title: `The time signature is ${signatureLabel(typed)} already`, disabled: true, run: () => {} }
+  }
+  return {
+    title: time.by === 'bpm' ? `Set the time signature to ${signatureLabel(typed)}` : `Set the time signature to ${signatureLabel(typed)}, and read the piece in bars`,
+    run: () => set(typed),
+  }
+}
+
+/** What is typed after the grid's name for Find to write it there. */
+export const GRID_TYPED = 'grid '
+
+/**
+ * The grid typed into Find: "grid 1/16", "grid 2 bars", "grid bar", "grid
+ * 1/8t" or "grid 1/8 triplets", "grid off", "grid on". What it changes of the
+ * grid, `bare` for the name alone, `none` for a step that is no step of the
+ * grid, or null for anything else.
+ */
+export function typedGrid(query: string): Partial<FieldGrid> | 'bare' | 'none' | null {
+  const typed = query.trim().toLowerCase().replace(/\s+/g, ' ')
+  if (typed === 'grid' || typed === 'snap') return 'bare'
+  const found = /^(?:grid|snap)(?: to)? (.+)$/.exec(typed)
+  if (!found) return null
+  const rest = found[1]
+  if (rest === 'off' || rest === 'free') return { snap: false }
+  if (rest === 'on') return { snap: true }
+  if (rest === 'triplets' || rest === 'triplet') return { triplet: true }
+  if (rest === 'straight') return { triplet: false }
+  const step = /^(1\/\d{1,2}|[1248] ?bars?|bar)( ?t| ?triplets?)?$/.exec(rest)
+  if (!step) return 'none'
+  const named = step[1] === 'bar' ? '1 bar' : step[1].replace(/^(\d) ?bars?$/, (_, count: string) => (count === '1' ? '1 bar' : `${count} bars`))
+  const known = GRID_STEPS.find((one) => one === named) as GridStep | undefined
+  if (!known) return 'none'
+  return { step: known, triplet: step[2] !== undefined }
+}
+
+/** What the grid's row says for what is typed: the name alone says the grid, a step or a switch sets it. */
+export function gridAnswer(query: string, time: PaletteTime, set: (grid: FieldGrid) => void): TypedAnswer | null {
+  const typed = typedGrid(query)
+  if (typed === null) return null
+  if (time.by !== 'bpm') {
+    return { title: 'The field has a grid once the piece is read by BPM: "bpm based" switches it', disabled: true, run: () => {} }
+  }
+  if (typed === 'bare') {
+    return {
+      title: `Grid: ${gridLabel(time.grid)}${time.grid.snap ? '' : ', snap off'}. Type a step after it, as 1/16 or 2 bars, or off, to set it`,
+      fill: GRID_TYPED,
+      run: () => {},
+    }
+  }
+  if (typed === 'none') {
+    return { title: `The grid's steps are ${GRID_STEPS.join(', ')}, each with "t" after it for triplets`, disabled: true, run: () => {} }
+  }
+  const next = { ...time.grid, ...typed }
+  const words =
+    typed.step !== undefined
+      ? `Set the grid to ${gridLabel(next)}`
+      : typed.snap !== undefined
+        ? `Switch the snap ${typed.snap ? 'on' : 'off'}`
+        : `Switch the grid's triplets ${typed.triplet ? 'on' : 'off'}`
+  return { title: words, run: () => set(next) }
+}
+
+/** The shortcuts that are about the grid: nothing to do while the piece is read by time. */
+const NEEDS_GRID: ReadonlySet<string> = new Set(['grid.narrow', 'grid.widen', 'grid.triplet', 'grid.snap'])
+
 /**
  * The commands of Find (`command-palette.tsx`): the shortcuts, then the
  * settings that are a choice among a few, each as a row of its own. The list
@@ -192,6 +334,11 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
   const latest = useRef(actions)
   latest.current = actions
   const { loopEnabled, strokeSelected, agentBusy, bpm } = actions
+  const byTempo = actions.time.by === 'bpm'
+  const signature = signatureLabel(actions.time.signature)
+  const grid = gridLabel(actions.time.grid)
+  const snap = actions.time.grid.snap
+  const click = actions.click
   const stations = actions.onStation !== undefined
   const activeChannel = actions.activeChannel ?? null
   const channels = actions.channels === undefined ? null : channelsKey(actions.channels)
@@ -199,7 +346,14 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
   return useMemo(() => {
     const now = () => latest.current
     const shortcuts = shortcutCommands((action) => now().onShortcut(action)).map((command) =>
-      NEEDS_STROKE.has(command.id) ? { ...command, disabled: !strokeSelected } : command,
+      // Quantize needs both: a stroke to put, and a grid to put it on.
+      command.id === 'stroke.quantize'
+        ? { ...command, disabled: !strokeSelected || !byTempo }
+        : NEEDS_STROKE.has(command.id)
+          ? { ...command, disabled: !strokeSelected }
+          : NEEDS_GRID.has(command.id)
+            ? { ...command, disabled: !byTempo }
+            : command,
     )
     const settings: PaletteCommand[] = [
       ...SCHEMES.map(({ scheme, label }) => ({
@@ -209,8 +363,15 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
         words: 'colors',
         run: () => now().onScheme(scheme),
       })),
+      ...PLATE_LOOKS.map(({ look, label }) => ({
+        id: `plates.${look}`,
+        title: `Effects and instruments: ${label.toLowerCase()}`,
+        group: 'Look',
+        words: look === 'studio' ? 'plates pedals stomp boxes 3d photo real knobs' : 'plates pedals stomp boxes minimal plain 2d',
+        run: () => now().onPlateLook(look),
+      })),
       {
-        // The tempo's only place: its row says it, and "tempo 96" typed in the field sets it.
+        // The tempo's place while the piece is read by time: its row says it, and "tempo 96" typed in the field sets it.
         id: 'tempo.set',
         title: `Tempo: ${bpmLabel(bpm)} bpm`,
         group: 'Piece',
@@ -218,6 +379,47 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
         fill: TEMPO_TYPED,
         typed: (query: string) => tempoAnswer(query, bpm, (next) => now().onTempo(next)),
         run: () => {},
+      },
+      {
+        id: 'time.time',
+        title: 'Time based: read the piece in seconds',
+        group: 'Piece',
+        words: 'mode seconds clock free ambient no grid bars off bpm based',
+        run: () => now().onTimeBase('time'),
+      },
+      {
+        id: 'time.bpm',
+        title: 'BPM based: read the piece in bars and beats, on a grid',
+        group: 'Piece',
+        words: 'mode tempo bars beats grid snap signature house rhythm time based',
+        run: () => now().onTimeBase('bpm'),
+      },
+      {
+        id: 'signature.set',
+        title: `Time signature: ${signature}`,
+        group: 'Piece',
+        words: 'meter metre bar beats 3/4 4/4 6/8 waltz bpm',
+        fill: SIGNATURE_TYPED,
+        typed: (query: string) => signatureAnswer(query, now().time, (next) => now().onSignature(next)),
+        run: () => {},
+      },
+      {
+        id: 'grid.set',
+        title: byTempo ? `Grid: ${grid}${snap ? '' : ', snap off'}` : 'Grid: the piece is read by time, and has none',
+        group: 'Piece',
+        words: 'snap lines step quantize triplets bars sixteenth eighth bpm',
+        fill: byTempo ? GRID_TYPED : undefined,
+        disabled: !byTempo,
+        typed: (query: string) => gridAnswer(query, now().time, (next) => now().onGrid(next)),
+        run: () => {},
+      },
+      {
+        id: 'click.toggle',
+        title: byTempo ? `Click ${click ? 'off' : 'on'}: a tick on every count while it plays` : 'Click: for a piece read by BPM',
+        group: 'Piece',
+        words: 'metronome tick count beat in time record bpm',
+        disabled: !byTempo,
+        run: () => now().onClick(),
       },
       ...VIBES.map((vibe) => ({
         id: `vibe.${vibe.id}`,
@@ -372,5 +574,5 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
     }))
     return [...shortcuts, ...own]
     // `channels` stands for the list the rows are made of: the page hands a new one each time it draws.
-  }, [loopEnabled, strokeSelected, agentBusy, bpm, stations, activeChannel, channels])
+  }, [loopEnabled, strokeSelected, agentBusy, bpm, byTempo, signature, grid, snap, click, stations, activeChannel, channels])
 }
