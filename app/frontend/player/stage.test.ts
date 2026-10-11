@@ -275,6 +275,19 @@ describe('opening a piece on its stage', () => {
     expect(open.mock.calls[0]![1]).toMatchObject({ context, most: UNPACKS_TO_MOST })
   })
 
+  it('hands the piece where it is to sound, where a page plays it into a mix of its own', async () => {
+    const played = town()
+    const open = vi.fn(async () => played.piece)
+    const output = {} as AudioNode
+    const { context } = await stageOn(played, { open, output })
+    expect(open.mock.calls[0]![1]).toMatchObject({ context, output })
+
+    // And nothing of the kind where it sounds by itself.
+    const alone = vi.fn(async () => played.piece)
+    await stageOn(town(), { open: alone })
+    expect('output' in alone.mock.calls[0]![1]).toBe(false)
+  })
+
   it('fetches the file with what the visitor is signed in with, as the site’s own address', async () => {
     const asked = vi.fn(async () => new Response(Uint8Array.from([1, 2, 3])))
     vi.stubGlobal('fetch', asked)
@@ -357,6 +370,25 @@ describe('opening a piece on its stage', () => {
       }),
     ).rejects.toThrow('This is not an Ambient piece.')
     expect(context.closed).toBe(1)
+  })
+
+  it('leaves the audio context open when a piece cannot be opened into a page\u2019s own mix: the context is that page\u2019s', async () => {
+    const context = madeContext()
+    const lent = { url: '/square/gone/piece', context: () => context as unknown as AudioContext, output: {} as AudioNode }
+    const gone = async () => {
+      throw new Error('The piece could not be fetched (404).')
+    }
+    await expect(openStage({ ...lent, fetch: gone })).rejects.toThrow('The piece could not be fetched (404).')
+    await expect(
+      openStage({
+        ...lent,
+        fetch: async () => Uint8Array.from([1]).buffer,
+        open: async () => {
+          throw new Error('This is not an Ambient piece.')
+        },
+      }),
+    ).rejects.toThrow('This is not an Ambient piece.')
+    expect(context.closed).toBe(0)
   })
 })
 
@@ -730,6 +762,45 @@ describe('the field', () => {
     stage.dial('tone', 0.2)
     expect(strokes).toHaveLength(0)
     expect(stage.state.sounds.every((sound) => sound.in)).toBe(true)
+  })
+})
+
+describe('the beats of a piece', () => {
+  it('are told as they fall while the piece plays, by the engine\u2019s own clock, and not once the listener has let go', async () => {
+    const { stage, advance } = await playing()
+    let beats = 0
+    const leave = stage.onBeat(() => void (beats += 1))
+
+    // A bar of the piece is two seconds, and four beats.
+    advance(BAR)
+    await settle()
+    expect(beats).toBeGreaterThanOrEqual(3)
+    expect(beats).toBeLessThanOrEqual(5)
+
+    leave()
+    const heard = beats
+    advance(BAR)
+    await settle()
+    expect(beats).toBe(heard)
+  })
+
+  it('are told to nobody once the stage is closed', async () => {
+    const { stage, advance } = await playing()
+    let beats = 0
+    stage.onBeat(() => void (beats += 1))
+    await stage.close()
+    advance(2 * BAR)
+    await settle()
+    expect(beats).toBe(0)
+  })
+
+  it('are not told while the piece is stopped', async () => {
+    const { stage, advance } = await stageOn()
+    let beats = 0
+    stage.onBeat(() => void (beats += 1))
+    advance(2 * BAR)
+    await settle()
+    expect(beats).toBe(0)
   })
 })
 

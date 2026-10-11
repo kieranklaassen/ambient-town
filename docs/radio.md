@@ -1,6 +1,6 @@
 # The Radio: the Square, playing without end
 
-The **Radio** is one page of the site, at `/radio`. It plays every audio piece published on the Square ([publishing.md](publishing.md)), and the recording of every playable piece that was published with one, one into the next, and it does not end. Anyone can open it, with no account and no early access code, as anyone can open the Square. Nothing is made for it and nothing is stored for it: a piece is on the Radio from the moment it is published, and off it from the moment it is taken down.
+The **Radio** is one page of the site, at `/radio`. It plays every piece published on the Square ([publishing.md](publishing.md)), one into the next, and it does not end: an audio piece from its file, and a playable piece live, in the listener's own browser, as its page plays it. Anyone can open it, with no account and no early access code, as anyone can open the Square. Nothing is made for it and nothing is stored for it: a piece is on the Radio from the moment it is published, and off it from the moment it is taken down.
 
 The page is meant to be left open. It shows what plays, what follows, and a field that the sound paints while it plays.
 
@@ -12,6 +12,7 @@ The Radio also has an address of its own, `radio.ambient.town`, where it is the 
 - **Tune in** is the first press. A browser lets sound start in a press and not before, so the page plays nothing, and asks the server for no audio, until then.
 - **The field** is the painted part of the page.
 - **A round** is every piece played once.
+- **Played live** is how a playable piece is on the Radio: the piece itself is opened in the listener's browser and plays itself there, by the instrument's own engine. The strip says so beside the maker's name.
 
 "Station" is taken: it is one account open in several places ([stations.md](stations.md)). Nothing here is called that.
 
@@ -19,10 +20,10 @@ The Radio also has an address of its own, `radio.ambient.town`, where it is the 
 
 Before the first press the page says what the Radio is and how many pieces it has, over the field's empty grid, with **Tune in**.
 
-After the press a strip stands at the foot of the window with the piece's cover, its title, its maker, and two times: how long the piece has been on the air, and how long it is on the air in all ("A turn on the air", below). The title leads to the piece's page on the Square, in a tab of its own, so the Radio goes on. Beside them are two presses, **Play or Pause** and **Skip**, and at widths over 860 pixels the piece that follows. A thin line along the head of the strip fills as the piece's turn runs out.
+After the press a strip stands at the foot of the window with the piece's cover, its title, its maker (and **played live** after the name, where the piece is), and two times: how long the piece has been on the air, and how long it is on the air in all ("A turn on the air", below). The title leads to the piece's page on the Square, in a tab of its own, so the Radio goes on. Beside them are two presses, **Play or Pause** and **Skip**, and at widths over 860 pixels the piece that follows. A thin line along the head of the strip fills as the piece's turn runs out.
 
 - **Skip** goes to the next piece at once: the next comes up as the playing one goes down, over 3 seconds.
-- **Pause** stops the sound where it is, and **Play** goes on from there. A crossfade that was under way is not held: it runs out during the pause, and Play goes on with the new piece.
+- **Pause** stops the sound where it is, and **Play** goes on from there. A crossfade that was under way is not held: it runs out during the pause, and Play goes on with the new piece. A piece played live is stopped, and what would ring on after it (its echoes and reverbs, for seconds) is taken down with it over a fifth of a second, so a pause is quiet as a file's is. Play begins the piece again from its start, with the time it has been on the air counted on.
 - **Space** plays and pauses, and the **right arrow** skips, wherever the keyboard is but on a link or a button of its own.
 - The system's own controls work too: the media keys, the lock screen of a phone and the widget of a desktop show the piece and its cover, and play, pause and next do what the page's presses do.
 
@@ -47,6 +48,22 @@ Each piece is on the air for a turn of three to six minutes, drawn by lot as the
 - **The turn gives by a minute either way**, so that it ends with the piece's own end where that is near. A piece is not cut off within a minute of its end, and is not begun again with less than a minute of its turn to come. A piece shorter than two minutes is begun again for as little as half its own length, so that its turn ends near where it was drawn. So a piece of four minutes drawn a turn of three and a half plays whole, and one of 50 seconds drawn four minutes plays six times, which comes to just under four minutes.
 
 The strip's second time is how long the piece is on the air in all, counted through to the pass it ends in.
+
+## A playable piece, played live
+
+A piece published as **Playable** is the piece itself, and has no audio file. The Radio plays it as its page on the Square does: the file is fetched, opened by the same script, and the piece plays itself, by its own follow rules where it has them and otherwise through its scenes in their order. Nobody has to press anything for it: the Radio's first press is the only one.
+
+- **It takes its turn like any other piece.** It is drawn in the round with the audio pieces, comes up under the piece before it over the same 16 seconds, plays for a turn of three to six minutes, and goes down under the next. It has no end of its own, so its turn is never cut short or stretched to meet one. A piece whose loop is off plays through and is begun again, until its turn is out.
+- **It sounds through the Radio's own mix.** The piece is not given an audio context of its own: it plays on the Radio's, into the level of the deck that plays it. So the crossfade is the same one, the field paints it, and no browser asks for another press.
+- **It is made ready ahead of its turn.** A piece takes a few seconds to open, so the one that comes up soonest is opened from the moment the piece before it goes on the air, and waits, silent, until it is to sound. The script that plays it is asked of the server the first time a playable piece is about to come up, and not before: a listener to a Radio of audio pieces alone never fetches it.
+- **One that is not ready gives its place away.** Where a playable piece is to sound and is still being opened (a Skip straight after another, a slow connection), the piece after it goes first and the playable one follows that. It keeps its turn of the round that is drawn after that too, and where that leaves it standing twice running it is heard once. With nothing that could go first, the piece on the air plays on until it is ready, and where it has become ready by the time the piece on the air would take another turn for it, it sounds next after all. A Skip is answered the same way, and never with silence: the piece on the air plays on, and goes down under the next over the Skip's 3 seconds as soon as that one is ready. A Skip is for another piece, so a file on the air is not begun again for it while another piece is being made ready. Where nothing sounds yet, the first piece still being opened, a Skip goes to the next at once. Where the only piece there is plays live, a Skip leaves it playing.
+- **One that cannot be opened is passed over**, as an audio piece whose file is gone is. The first time it is found not to have opened ahead of its turn it is opened anew at once, and where that fails too it is left alone for a minute (`RETRY_SECONDS`): however often the Radio looks at what comes next, it asks the server for a piece that is not there twice in that time. A deck that is handed a piece nobody made ready, the first piece at Tune in or one that nothing could go before, asks for it once itself. One that fails once and opens the second time takes its turn as if nothing had happened. Where a Skip was waiting for it, the piece after it is made ready and the Skip goes to that one. Where every other piece is gone, the piece on the air plays on while it is on the list. Once it is not, the Radio tries what is left once and goes quiet. Where a piece is found gone while the Radio is paused, the next piece takes its place and waits for Play: a pause is not ended by a piece that failed.
+- **A piece that plays on has its next turn counted from where it stands**, and not from where its turn ran out. While a piece is put under one that is going down and is still being opened, the Radio shows as loading. Where the browser then refuses the deck, and the piece that was going down comes back up, it shows as playing again.
+- **A piece published as Both** has audio beside it, and the Radio plays that audio, as it did. It is not played live there: the recording is what its maker chose to be heard.
+- **Where it stands** is how long it has sounded, by the audio clock. The Radio is told so on each of the piece's beats, which the engine keeps by a clock that goes on in a tab nobody is looking at.
+- **When it has gone down** it is closed, and everything it held is let go. Two playable pieces at most are open at once: the one that sounds, and the one being made ready.
+
+Every listener hears a playable piece their own way: what it plays is made as it plays, and no two turns of it are the same.
 
 ## One piece into the next
 
@@ -75,8 +92,11 @@ The look is the landing page's and the Square's: the graphite theme, the same ba
 | `/radio` | The page. |
 | `/radio/pieces` | The list as JSON, which the page asks for again while it plays. |
 | `/square/<slug>/audio`, `/cover`, `/cover-small` | The Square's own, which the page plays and shows. |
+| `/square/<slug>/piece` | The Square's own too: the file of a playable piece, which the page opens and plays live. |
 
-The list holds, of each piece, its title, its maker's name, its length, and where its page, its audio and its covers are. It holds no email address, no uid and no row number.
+The list is two lists. `pieces` are the pieces there is audio of, each with where that audio is (`audio`): an audio piece, and a piece published as Both. `playable` are the playable pieces with no audio, each with where the piece itself is (`file`). Of each piece either list holds its title, its maker's name, its length, and where its page and its covers are, and no email address, no uid and no row number. The page plays the two as one list. The page is also told where the script that plays a playable piece is (`engine`), as the build named it.
+
+They are two lists for the tabs that were tuned in before the build that plays playable pieces went live, and play on across the deploy. Such a tab asks for the list every few minutes, reads `pieces` alone, and hands a deck whatever `audio` says. So `pieces` is what it always was, and that tab goes on playing the recordings until it is loaded again. The other way round, a tab of this build that plays on across a rollback to the build before is answered with `pieces` alone: the playable pieces leave its round as pieces taken down do. One that is on the air plays its turn out, one that was being made ready is closed, and the rest of the round is the recordings.
 
 The page and its list stand in front of early access and of sign-in, and no cookie is sent with either. With `AMBIENT_OWNER_ONLY=true` both are behind the code and the sign-in, as the Square is. The page is not rendered on the server: it is a canvas and a sound, and its head (title, description, the tags a link's preview reads) is written by the server without waiting for a script.
 
@@ -87,7 +107,7 @@ The Square's top bar has a link to the Radio. The landing page has none: it is l
 `radio.ambient.town` is the Radio's own address. What is built:
 
 - A host is the Radio's when its name begins with `radio.` and the rest of the name is one of the site's own host names (`APP_HOSTS`, which Kamal fills from `KAMAL_PROXY_HOSTS`). No setting of its own names it (`app/models/radio_address.rb`).
-- There the Radio is the front page, `/`. Its list, the audio and the covers of the pieces, and the health check are answered there as they are at the site. The audio has to be: a browser hands sound from another address to the page's mix as silence.
+- There the Radio is the front page, `/`. Its list, the audio and the covers of the pieces, the file of a playable piece, and the health check are answered there as they are at the site. The audio has to be: a browser hands sound from another address to the page's mix as silence.
 - Every other address there is sent to the same address at the site (`radio.ambient.town/square` to `ambient.town/square`), so the site is not found a second time under the Radio's name and nobody signs in there. `/radio` there is sent to `/`.
 - At `ambient.town` nothing is different, and `/radio` stays.
 
@@ -121,13 +141,14 @@ The name comes out of the list as well before a rollback to a build from before 
 
 The Radio needs a browser that can play an MP3 in an audio element, which is all of them. Where the browser has an audio context (all current ones) the crossfade is kept on the audio clock and the field paints.
 
-- **A browser with no audio context** plays the pieces with the crossfade moved by a timer, and the field stays empty.
-- **A browser that will only start sound in a press**, and takes that to mean each audio element: both decks are started in the first press, the second silent and stopped at once, which is what such browsers ask. Where the second deck is refused all the same, the Radio plays through one deck, with no crossfade: each piece for its turn, started over at its end where the turn has more to come and cut for the next where the turn runs out first.
+- **A browser with no audio context** plays the pieces with the crossfade moved by a timer, and the field stays empty. It plays no playable piece: the engine needs an audio context, so those are passed over and the audio pieces play.
+- **A browser that will only start sound in a press**, and takes that to mean each audio element: both decks are started in the first press, the second silent and stopped at once, which is what such browsers ask. Where the second deck is refused all the same, the Radio plays through one deck, with no crossfade: each piece for its turn, started over at its end where the turn has more to come and cut for the next where the turn runs out first. A playable piece asks nothing of the audio elements, so it plays there too, on the one deck. A deck that has no file to play in the first press, since it plays a piece live or waits for one, plays a twentieth of a second of silence in that press in its place, so that its element may play a file later. That happens only where every piece at hand is a playable one: otherwise an audio piece goes first.
 - **A tab in the background** plays on. The Radio is moved by the playing element's own clock, which a browser goes on giving to a tab nobody looks at, and never by frames or timers of the page.
 
 ## What is left as it is
 
-- **A playable piece**, one published as the piece itself for the visitor's browser to play live, is not on the Radio. The Radio plays audio files. One that was published as Both has an audio file beside it, and the Radio plays that as it plays an audio piece, under the piece's title, which leads to its page, where it is played live.
+- **A piece published as Both is not played live.** It has an audio file beside it, and the Radio plays that as it plays an audio piece, under the piece's title, which leads to its page, where it is played live.
+- **A playable piece is not touched.** The Radio does not play it louder or quieter, does not choose its scenes, and shows none of its field: it shows the Radio's own, painted from the sound.
 - **No loudness matching** between pieces, and no silence cut from a piece's head or end.
 - **Nothing is remembered** between visits: not where the round was, nor the piece.
 - **No shared moment.** Two listeners do not hear the same piece at the same time.
@@ -160,6 +181,10 @@ Each is one number in one place.
 | The page's entry and stylesheet | `app/frontend/entrypoints/radio.tsx`, `radio.css` |
 | What is drawn | `app/frontend/pages/radio/show.tsx`, with its words in `copy.ts` |
 | What plays, and when one piece gives way | `app/frontend/pages/radio/radio.ts` |
+| A playable piece opened ahead of its turn, on the mix's audio context | `app/frontend/pages/radio/live.ts` |
+| A deck: an audio element, and the same deck playing a piece live | `app/frontend/pages/radio/deck.ts` |
+| The stage a playable piece plays on, here and on its own page | `app/frontend/player/stage.ts`, `piece.ts`, `app/frontend/entrypoints/playable.ts` |
+| Where the engine's sound is led into a node of another's choosing | `soundInto`, `app/frontend/audio/live-engine.ts` |
 | The order | `app/frontend/pages/radio/order.ts` |
 | The two decks' levels, and the ear on their sum | `app/frontend/pages/radio/mix.ts` |
 | The field | `app/frontend/pages/radio/field.ts` |
@@ -176,10 +201,31 @@ Measured, on one machine, in headless Chromium only, against the development ser
 - **Skip**: the same over 3 seconds, the levels 0.704 and 0.71 halfway. **Pause** stops both decks' clocks and **Play** moves them again. **Space** and the **right arrow** do the same.
 - **A whole turn**, watched for seven and a half minutes: a stand-in of 48 seconds was on the air for 3:48, in six passes. Twelve seconds before the end of each of the first five it came up from its start on the other deck as the pass that played went down, the two levels' squares adding to one on the way; the deck that went down was stopped at its end, and the title stood and the times ran on. Twelve seconds before the end of the sixth, the next piece came up in its place, with its times at 0:00 and a turn of its own, of 3:10, which it began the same way.
 - **A piece whose file answers 404** is passed over and the next plays.
-- **The list** is answered as JSON, and a piece taken down is gone from it. With a playable piece published beside the four, the list held the four.
+- **The list** is answered as JSON, and a piece taken down is gone from it.
 - **At 1280 by 800, at 1440 by 900 at two pixels to a point, and at 390 by 844 with touch at three**: the field paints in rows, the lines and titles stand where the pieces changed, the next piece's line comes in, the strip fits and nothing scrolls.
 - **At its own address**, asked for as `radio.localhost`: the Radio is the front page and plays, and the field paints, which says the audio came from the page's own address; the Square there is sent to the site.
-- **The tests**: the order (9), what plays, for how long, and when one piece gives way, against stand-in audio elements and a stand-in mix (43), the field's reading of a spectrum (13), the page in jsdom with a stand-in audio context (21), the page and its list on the server (20) and the address of its own (11). The whole page suite (9,568 tests) and the whole Rails suite (852 tests) passed, on Ruby 3.3.6, where the repository pins 3.4.2. GitHub Actions ran none of it.
+- **The tests**: the order (11), what plays, for how long, and when one piece gives way, against stand-in audio elements and a stand-in mix (73), the field's reading of a spectrum (13), a playable piece opened ahead of its turn (8), a deck playing one live, against a stand-in stage (24), the page in jsdom with a stand-in audio context (28), the page and its list on the server (30) and the address of its own (12). The whole page suite (10,609 tests, and one of another feature's that skips itself) and the whole Rails suite (989 tests) passed, on Ruby 3.3.6, where the repository pins 3.4.2. GitHub Actions ran none of it.
+
+Measured for the playable pieces, on 2026-10-10, the same way: one machine, headless Chromium, the development server, three stand-in audio pieces and two playable ones. Both playable ones are the demo piece the standalone build ships (`standalone/public/town.ambient`, 8 KB, factory sounds alone). The scripts and their logs are kept outside the repository (`radio/playable/` in the project's files).
+
+- **Nothing more before the press**: with playable pieces on the list the page asked the server for nothing until Tune in. The script that plays a playable piece and the piece's file were asked for once one was the next piece, and not before.
+- **A piece opens in 2.3 seconds** on that machine, alone, and the script arrives in 0.3: so one that became the next piece seven seconds before a Skip was ready for it.
+- **A whole turn into a playable piece, with nothing pressed after Tune in**: an audio piece's turn of 2:36 ran out and "A small town" came up under it over 16 seconds, the two decks' levels crossing as they do for two files, the sound on its way out never falling silent. The strip read "by Rig · played live" and "0:00 / 3:00". It played its turn of three minutes and went down under the next audio piece the same way, and was closed when it had.
+- **A playable piece into a playable piece**: crossed the same way, and the second was opened while the first played.
+- **Skip into and out of one**: the same over 3 seconds.
+- **Pause and Play on one**: Pause stopped it and the sound on its way out was at nothing within the second, where before the hush was built it had rung on for five. Play began it again and the time went on from where it stood (0:08). This one was measured on the engine with the ten new effects.
+- **A piece whose file was held back 15 seconds** was not ready at a Skip: the audio piece after it played instead, with the playable one shown as next, and it played at the Skip after that.
+- **A piece whose file answered 404** was passed over, and the round went on.
+- **A Skip onto a piece whose file was held back 15 seconds, with only playable pieces published**: the piece on the air played on, the sound never fell silent, and twelve seconds after the Skip, once the next was open, the two crossed over 3 seconds.
+- **A Skip from a file, with one other piece published, a playable one whose file was held back 15 seconds**: the file played on from where it stood and was not begun again, and sixteen seconds after the Skip, once the piece was open, the two crossed over 3 seconds. The sound never fell silent. Measured again on 2026-10-11 after the last mends, with the Skip at five seconds: the two crossed twelve seconds after it, and the piece's file was asked for once.
+- **A Skip one second after the press, with only playable pieces published and the first still being opened**: the Radio went to the other piece at once, and showed as loading until it sounded.
+- **A Skip onto a piece whose file answered 404, with only playable pieces published**, measured on 2026-10-11 after the last mends: the piece was the first at Tune in, was passed over, and the other played within three seconds. At the Skip the piece on the air played on and showed itself as the next. In 80 seconds the file was asked of the server three times: at Tune in, ahead of its turn a second later, and at the Skip, and not again in the 70 seconds after that.
+- **Six thousand runs drawn by lot** of presses, list changes, and pieces that open late or not at all, against the Radio's own decks with stand-in audio, in a harness kept outside the repository: they found the faults in a Skip and in a piece that is gone that are mended here. Each round of mends was run again, and the second and third rounds mended what the round before had brought in. After the last they find two things. With the Radio off and every piece gone, each press asks the server for each piece about twice. And a piece that left the list while it was going down is shown once more where the browser refuses the piece after it its deck, which the Radio did before playable pieces too.
+- **Two playable pieces on one audio context**, each into a node of its own: each sounded, each was silent with its node at level 0, closing one left the context running and the other sounding, and a third opened after a close.
+- **Nothing is left behind**: over ten minutes with a Skip every 12 seconds, a playable piece was on the air 20 times and 2,417 audio nodes were made. The browser's own count of audio nodes stayed between 61 and 278 and did not climb, and the only nodes still held at the end were those of the two pieces then open. The page's heap went from 10.5 MB after the first piece to 12.8 MB, with the measuring itself in it.
+- **At 390 by 844 with touch at three pixels to a point**: the strip fits with "played live" on it, and the field paints the piece as it paints a file.
+- **At its own address**, as `radio.localhost`: the piece's file is answered there and the piece plays.
+- **The moment of silence** a deck with no file is started with in the first press plays on an audio element and ends: 0.05 seconds, with no error.
 
 Not checked:
 
@@ -191,6 +237,11 @@ Not checked:
 - **A link's preview in a real app.**
 - **A piece longer than its turn, in a browser.** Every stand-in is under a minute, so a piece cut at its turn is held by the tests alone.
 - **Real pieces.** The stand-ins are tones and noise made in code. How the field looks under a real piece, of many minutes, nobody has seen.
+- **A playable piece was never heard on the Radio.** Whether one sits well beside the recordings, whether it is as loud as they are, and how a crossfade into and out of one sounds, nobody knows. Nothing is done to its level.
+- **A playable piece with recordings of its own.** The stand-in is 8 KB. One of many megabytes is fetched whole ahead of its turn, on whatever connection the listener has. Where it is not there in time it gives its place away, which was measured with a file held back and not with a large one.
+- **A playable piece on a phone.** While one plays, no audio element does. Whether a phone goes on playing it with the screen locked or the tab in the background, and whether the lock screen's controls stay, was not tried on any phone. A file plays on there because an audio element plays it.
+- **What opening a piece costs the one that plays.** Opening the next piece kept the page busy for up to a quarter of a second, two to four times, on that machine. Whether that is heard in a playable piece that is on the air at that moment, nobody knows. A file is not touched by it.
+- **A playable piece in Safari and Firefox.** It plays on the audio context the Radio made at Tune in, which is why no second press should be asked for anywhere, and that was seen in Chromium alone.
 
 ### Look at these once it is live
 
@@ -199,4 +250,6 @@ Not checked:
 - **Leave it playing** in a background tab, and on a phone with the screen locked, through a change of piece.
 - **Open it in Safari on a phone**, tune in, and hear whether the second piece comes in under the first or only after it.
 - **Look at the field** under a real piece: whether the rows are too thick or too thin, and whether the five colours read as the instrument's.
+- **Hear a playable piece come by**: Tune in and Skip until one is the next piece, wait some seconds, Skip again. Hear it come up under the piece before it, play by itself, and go down. Say whether it is as loud as the recordings beside it.
+- **Leave a playable piece playing on a phone**, lock the screen, and hear whether it goes on.
 - **Once the address is set up**, the two `curl` lines above.

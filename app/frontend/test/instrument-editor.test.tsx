@@ -129,6 +129,15 @@ describe('the Edit sounds window', () => {
     expect(screen.getByTestId('instrument-editor-shape').getAttribute('d')).toBe('M10 100L15 0L60 0L80 100')
   })
 
+  it('has five figures in its foot, which share its first row where it is two rows', () => {
+    show(tools())
+    // `.al-sounds__figure` is a fifth of the row in application.css between a phone and the window at its full width: a sixth figure changes that share with it.
+    const figures = [...screen.getByTestId('instrument-editor-foot').querySelectorAll('.al-sounds__figure')]
+    expect(figures.map((one) => one.querySelector('input')?.getAttribute('data-testid'))).toEqual(['instrument-editor-start', 'instrument-editor-end', 'instrument-editor-fade-in-field', 'instrument-editor-fade-out-field', 'instrument-editor-level'])
+    // They head the foot, in that order, so the row that follows them begins with what plays.
+    expect([...screen.getByTestId('instrument-editor-foot').children].slice(0, 6)).toEqual([...figures, screen.getByTestId('instrument-editor-readout')])
+  })
+
   it('keeps a figure at Return and when the field is left, steps with the arrow keys, and Esc leaves it', () => {
     const editor = tools()
     show(editor)

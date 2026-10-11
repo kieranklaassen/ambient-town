@@ -149,6 +149,8 @@ import {
   performActionPlace,
   performMapTargets,
   uiAction,
+  uiChordSwap,
+  uiRecordMode,
 } from './map-targets'
 import {
   addMarker,
@@ -312,7 +314,7 @@ import { useLiveInput } from './use-live-input'
 import { useSecondInput } from './use-second-input'
 import type { SecondInputSource } from './second-input-controls'
 import { useKeep, type KeepChannel } from './use-keep'
-import { readRecordMode, storeRecordMode, type RecordModeId } from './record-modes'
+import { RECORD_MODES, readRecordMode, storeRecordMode, type RecordModeId } from './record-modes'
 import { singGridSec, useSing } from './use-sing'
 import { useFreeze } from './use-freeze'
 import CleanWindow from './clean-window'
@@ -2380,17 +2382,22 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   answerHeard.current = answer.heard
   // The Record panel shows one way of recording at a time; which one is remembered in the browser.
   const [recordModeId, setRecordModeId] = useState<RecordModeId>(() => readRecordMode(browserStorage()))
+  // It opens as the list of its ways. Going into one shows that way's controls until Record, at their head, comes back; this visit only.
+  const [recordInside, setRecordInside] = useState(false)
   const showRecordMode = useCallback((mode: RecordModeId) => {
     setRecordModeId(mode)
+    setRecordInside(true)
     storeRecordMode(browserStorage(), mode)
   }, [])
-  // Play this: a chord, a pattern or a phrase to play, shown while its cell is the one picked.
+  const showRecordList = useCallback(() => setRecordInside(false), [])
+  const promptShown = recordInside && recordModeId === 'play'
+  // Play this: a chord, a pattern or a phrase to play, shown while its controls are the ones open.
   const prompt = usePrompt({
     engineRef,
     storage: browserStorage(),
     scale,
     chord: () => (answerChord === null ? null : (chordSetup.degrees[answerChord] ?? null)),
-    shown: recordModeId === 'play',
+    shown: promptShown,
     marks: promptMarks,
   })
   // Tape: a reel recorded from the input, the keys or the piece, played at a speed the hand moves; and Shadow inside it.
@@ -3984,7 +3991,15 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       case MARKER_NEXT_ACTION:
         return () => stepMarker(1)
     }
-    return uiAction(id)
+    const press = uiAction(id)
+    if (press) return press
+    // Two kinds of button are on the page only some of the time, and a key or pad given to one goes on working
+    // by name while the block it is in shows: a way of recording from inside another, a swap for a chord that is not picked.
+    const way = RECORD_MODES.find((one) => one.id === uiRecordMode(id))
+    if (way && document.querySelector('[data-testid="record-back"]')) return () => showRecordMode(way.id)
+    const swap = uiChordSwap(id)
+    if (swap && document.querySelector('[data-testid="chords-ring"]')) return () => chords.tools.onSwap(swap.degree, swap.slot)
+    return undefined
   }
 
   function handleShortcut(action: ShortcutAction) {
@@ -5049,7 +5064,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         return sing.heard()
       },
     },
-    record: { mode: recordModeId, running: recordRunning },
+    record: { mode: recordModeId, inside: recordInside, running: recordRunning },
     freeze: {
       held: freeze.held,
       latch: freeze.latch,
@@ -5060,7 +5075,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       },
     },
     prompt: {
-      shown: recordModeId === 'play',
+      shown: promptShown,
       kind: prompt.kind,
       name: prompt.prompt.name,
       words: prompt.prompt.words,
@@ -7043,7 +7058,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             onScaleChange: (next) => arrangement.setKey(next),
             latched,
             computerKeys,
-            shown: recordModeId === 'play' ? prompt.keys : undefined,
+            shown: promptShown ? prompt.keys : undefined,
           }}
           chords={chords.tools}
           surface={surface}
@@ -7081,7 +7096,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           }}
           record={{
             mode: recordModeId,
+            inside: recordInside,
             onModeChange: showRecordMode,
+            onList: showRecordList,
             running: recordRunning,
             sing: {
             on: sing.on,

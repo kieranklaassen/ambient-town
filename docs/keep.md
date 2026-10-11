@@ -93,8 +93,8 @@ and the last pass of the loop is there to keep.
 - **In time.** A section is moved earlier by the input's round trip, exactly
   as a recorded take is (`docs/live-input-latency.md`), so it lands where it
   was heard against the loop and not where it reached the app.
-- **With or without effects.** As takes are: `Rec: with FX` or `Rec: dry` on
-  the Input tab.
+- **With or without effects.** As takes are: `With effects` or `Dry` under
+  A take keeps, on the Input tab.
 - **While a take is being recorded** the input is not held here as well: the
   take has it, and the same playing is not offered twice. What Keep held of
   the input is let go once a take is really being recorded (a press that is
@@ -242,7 +242,7 @@ Not checked:
   the five seconds the floor takes to double are choices tested against a
   made-up hiss, not against a preamp's hum or a room with a fan in it. Hum
   that is louder than quiet playing would make one long section; a noise
-  gate on the input's chain, with `Rec: with FX`, is the way round it.
+  gate on the input's chain, with A take keeps on `With effects`, is the way round it.
 - The ghost's look had no round on the design canvas, and an input's ghost
   looks like the keys' without the notes.
 

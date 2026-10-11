@@ -421,10 +421,11 @@ export interface AgentPageState {
     heard: SingHeard
   }
   /**
-   * The Record panel beside Input: the way of recording whose controls it
-   * shows, and the ways that are at work now, shown or not.
+   * The Record panel beside Input: the way of recording that was gone into
+   * last, whether its controls are shown now (else the list of the ways is),
+   * and the ways that are at work now, shown or not.
    */
-  record: { mode: RecordModeId; running: readonly RecordModeId[] }
+  record: { mode: RecordModeId; inside: boolean; running: readonly RecordModeId[] }
   /**
    * Freeze, in the Record panel: whether a moment is held now, whether a
    * press latches, how many seconds of the last moment are in hand for Keep,

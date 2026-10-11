@@ -27,6 +27,8 @@ export const ON_AIR = {
   pause: 'Pause the radio',
   skip: 'Skip to the next piece',
   by: 'by',
+  /** After the maker's name, of a playable piece the radio plays live, in the listener's browser. */
+  live: 'played live',
   next: 'Next',
   cover: 'The cover of',
   /** Between the elapsed time and the whole, as a reader hears where the piece stands. */

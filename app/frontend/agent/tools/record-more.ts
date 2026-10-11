@@ -1,6 +1,6 @@
 // The Record panel's later ways and the tools that came with them: Tape and
 // its Shadow, Scrub inside Grains, Clean on a sound, and the open window
-// beside Keep. The panel's mode cells and its first ways are in `record.ts`.
+// beside Keep. The panel's list of its ways and its first ways are in `record.ts`.
 
 import { WINDOW_MOMENTS_MAX, WINDOW_MOMENT_MAX_SEC, WINDOW_STAND_OUT_DB } from '@/audio/window-listen'
 import { CLEAN_FADE_MS, CLEAN_JOINS, CLEAN_MAX_SEC, type CleanJoin } from '@/audio/clean'
