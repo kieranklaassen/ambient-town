@@ -316,6 +316,28 @@ describe('Find hands what no command does to the agent', () => {
     expect(line()?.dataset.state).toBe('undone')
   })
 
+  // The line notes the piece's edit mark in an effect, which runs a moment after the line is drawn. Undo pressed
+  // in that moment is pressed before the effect has run: the line still stays, and is not let go as if the
+  // person had changed the piece. No hand is that fast; a test on a busy machine is.
+  it('keeps the line when Undo is pressed in the moment the line first says what was done', async () => {
+    const { send } = fakeSend(calls('', through('c1', 'set_tempo', { bpm: 90 })), says('The tempo is 90 now.'))
+    const view = setup({ send })
+    const before = view.page.arrangement.bpm
+    let after: string | null | undefined
+    const drawn = new MutationObserver(() => {
+      if (line()?.dataset.state !== 'done') return
+      drawn.disconnect()
+      fireEvent.click(screen.getByTestId('agent-line-undo'))
+      after = line()?.dataset.state ?? null
+    })
+    drawn.observe(document.body, { subtree: true, childList: true, attributes: true })
+    ask('slow it down to ninety')
+    await waitFor(() => expect(after).not.toBeUndefined(), { timeout: 10_000 })
+    drawn.disconnect()
+    expect(view.page.arrangement.bpm).toBe(before)
+    expect(after).toBe('undone')
+  })
+
   // Not all the agent does is a step in the piece's history: the latch is a
   // switch of the keyboard. The line then has no Undo, and its info spoke of one beside it.
   it('does not speak of an Undo beside the line when what the agent did left none', async () => {

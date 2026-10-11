@@ -83,13 +83,17 @@ import type { AudioStatus } from '@/pages/live/use-audio-start'
 import type { PushControl } from '@/push/connection'
 import type { InputDevice } from '@/pages/live/use-live-input'
 import type { KeepChannel, KeepOutcome, KeepSection, KeepSource, KeepState } from '@/pages/live/use-keep'
+import type { StrokeMergeOutcome } from '@/pages/live/use-stroke-merge'
 import type { RecordModeId } from '@/pages/live/record-modes'
 import type { ModeSource } from '@/audio/live-engine'
 import type { CleanJoin } from '@/audio/clean'
 import type { MadeInstrumentState } from '@/pages/live/use-made-instrument'
 import type { ShadowKind } from '@/audio/shadow'
 import type { TapeKeeps } from '@/pages/live/use-reel'
-import type { SingHeard, SingMode } from '@/pages/live/use-sing'
+import type { SingChange, SingFeel, SingHeard, SingLearning, SingMode, SingPitch } from '@/pages/live/use-sing'
+import type { VoiceMoveShown } from '@/pages/live/use-voice-map'
+import type { VoiceRange, VoiceSource } from '@/audio/voice-map'
+import type { VowelEnd } from '@/audio/vowel'
 import type { RecordingState } from '@/pages/live/use-live-recording'
 import type { ChooseResult, StationRole } from '@/station/roster'
 import type { StationSnapshot } from '@/station/station'
@@ -273,6 +277,11 @@ export interface AgentPageState {
   /** How far a new stroke of a factory sound is from the sound as listed, kind by kind in whole per cent; at 0 in all it is the sound itself (`pages/live/stroke-variants.ts`). */
   vary: VaryAmounts
   selectedId: string | null
+  /**
+   * Every selected stroke that is on the field, in the order picked: Shift and a click adds one
+   * (`pages/live/stroke-selection.ts`). `selectedId` is the last of them, the one the toolbar shows.
+   */
+  selectedIds: readonly string[]
   /** The marker picked in its lane, by id; picking a stroke lets go of it. */
   selectedMarkerId: string | null
   /** Key Map or MIDI Map mode, while one is on, and the control picked in it (its target key). */
@@ -407,15 +416,34 @@ export interface AgentPageState {
   /**
    * Sing, in the Record panel beside Input: whether it listens, to what
    * (`voice`: sung notes that play the instrument; `hits`: mouth percussion),
-   * the snap, whether Keep takes the voice too, the step of the grid a hit
-   * snaps to, why it last did nothing, and what it has heard lately.
+   * what a sung note is pulled to and how far, the step a note waits for and
+   * a kept hit is moved to (steps in a beat, 0 for none) and how far, how
+   * readily a turn of the voice is a new note, how much its loudness counts,
+   * whether notes play at all, whether Keep takes the voice too, the two
+   * vowels the voice is placed between and whether they are being learned,
+   * the knobs the voice moves and the source that is being given one, the
+   * step of the grid a hit snaps to as it comes, why it last did nothing,
+   * and what it has heard lately. `snap` is the one switch the snap once was.
    */
   sing: {
     on: boolean
     busy: boolean
     mode: SingMode
     snap: boolean
+    pitch: SingPitch
+    pull: number
+    grid: number
+    hitGrid: number
+    tight: number
+    feel: SingFeel
+    dynamics: number
+    notes: boolean
     voice: boolean
+    vowelFrom: VowelEnd
+    vowelTo: VowelEnd
+    learning: SingLearning
+    moves: readonly VoiceMoveShown[]
+    picking: VoiceSource | null
     gridSec: number
     note: string | null
     heard: SingHeard
@@ -959,7 +987,13 @@ export interface AgentHost {
   /** Sets how far a new stroke varies from its sound, 0 to 100 for each kind given, the others as they are; kept in the browser, not in the piece. */
   setVary(amounts: Partial<VaryAmounts>): void
   setTool(tool: PaintTool): void
-  select(strokeId: string | null): void
+  /** Selects a stroke by itself, or with null nothing. With `add` it joins what is selected, as Shift and a click does, and is the one picked last. */
+  select(strokeId: string | null, add?: boolean): void
+  /**
+   * Merge: the strokes with these ids become one stroke of one new take, rendered to audio
+   * (`pages/live/stroke-merge.ts`), which is then the one selected. One undo step.
+   */
+  mergeStrokes(strokeIds: readonly string[]): Promise<StrokeMergeOutcome>
   /** Picks a marker in its lane, or none. */
   selectMarker(markerId: string | null): void
   /** Gives a sound its track in the arrangement, so strokes and effects have somewhere to go. */
@@ -1233,8 +1267,26 @@ export interface AgentHost {
   }): Promise<boolean>
   /** Keep in the Clean window: the cleaned copy as a take of its own. The window shuts once it is kept. */
   keepCleaned(): Promise<KeepOutcome>
-  /** Sing: switches it on or off (on opens the live input, as Record does), and sets what it listens for. */
-  setSing(change: { on?: boolean; mode?: SingMode; snap?: boolean; voice?: boolean }): Promise<void>
+  /** Sing: switches it on or off (on opens the live input, as Record does), and sets what it listens for and how. */
+  setSing(change: SingChange & { on?: boolean }): Promise<void>
+  /** Learn in Sing: takes the two vowels from the voice as each is held. False when Sing is not listening for a voice. */
+  learnVowels(): boolean
+  stopLearningVowels(): void
+  /**
+   * Gives a knob or a fader to the voice: how loud it is, or the vowel it
+   * shapes, moves it over `range` of its travel; with none said, from where
+   * it stands to the top. A button is not taken.
+   */
+  mapVoice(source: VoiceSource, target: MapTarget, range?: VoiceRange): void
+  /** The part of its travel a knob the voice moves is moved over. */
+  setVoiceRange(target: ControlTarget, range: VoiceRange): void
+  unmapVoice(target: ControlTarget): void
+  /** Takes every knob off a source of the voice, or off both. */
+  clearVoice(source?: VoiceSource): void
+  /** Pick a knob, in Sing: the next knob or fader the person clicks is the source's. Null leaves the picking. */
+  pickVoiceKnob(source: VoiceSource | null): void
+  /** Add a filter, in Sing: a low-pass on the Keys with its frequency given to the vowel. Answers why it was not added, or null when it was. */
+  addVowelFilter(): Promise<string | null>
   /** Keep in the Record panel: what was sung, as notes the instrument played or as slices of the voice. */
   keepSung(): Promise<KeepOutcome>
   /** Takes a recording out of the Takes tab and out of this browser; one with strokes on the field stays. */

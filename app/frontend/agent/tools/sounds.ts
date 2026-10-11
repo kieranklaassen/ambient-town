@@ -3,6 +3,7 @@
 
 import { encodeWav } from '@kieranklaassen/live-mix'
 
+import { SOUND_FAMILIES, soundFamily } from '@/audio/families'
 import { planarFromSample } from '@/audio/factory'
 import { keepsTime, knownDurationSec, soundPackById, soundPacksArrived } from '@/audio/factory-sounds'
 import { isWatchedUrl } from '@/audio/local-file-url'
@@ -71,6 +72,8 @@ export function describeSound(host: AgentHost, sound: SoundEntry) {
     name: sound.name,
     source: sound.source,
     kind: info?.analysis?.kind ?? sound.kind ?? null,
+    // The group the Samples list has it under ahead of its kind: a bass, a drum loop, a glitch loop.
+    ...(soundFamily(sound.id) ? { family: soundFamily(sound.id) } : {}),
     durationSec:
       round(knownDurationSec(sound.id, info?.durationSec, sound.durationSec) ?? used?.durationSec ?? 0, 2) || null,
     ...(tempo ? { bpm: round(tempo.bpm, 1) } : {}),
@@ -100,11 +103,12 @@ export const soundTools: AgentTool[] = [
     name: 'list_sounds',
     title: 'List sounds',
     description:
-      'The sounds there are to paint with, as the browser lists them: factory sounds that ship with the app, made sounds (yours and earlier ones), the uploaded library, the local folder, and takes recorded from the live input. Each has its id, kind (texture, pad, drone, oneshot, melodic, beat), length, and how many strokes of it are on the timeline; a factory sound of a pack names its pack. One with keepsTime is a loop written on a beat (drums, glitches, a pulse, a bass line): it is played at the tempo of the piece, so its length here is its length at that tempo and a stroke of it stays as many beats long when set_tempo moves. A sound that was tried and could not be read says why under unreadable: a file that is not audio the app decodes, or one that has gone. The factory bank alone is well over a hundred sounds and every pack that has sounds holds a hundred more (list_packs), so filter: total says how many match, and when that is more than came back, narrow by pack, kind or query, raise limit, or read on with offset. When the packs\' sounds could not be fetched (the page is offline) a note says so, and of the factory sounds only the bank\'s are listed.',
+      'The sounds there are to paint with, as the browser lists them: factory sounds that ship with the app, made sounds (yours and earlier ones), the uploaded library, the local folder, and takes recorded from the live input. Each has its id, kind (texture, pad, drone, oneshot, melodic, beat), length, and how many strokes of it are on the timeline; a factory sound of a pack names its pack. A factory sound played on a bass or on a kit has a family too (bass, drums, glitch), which is the group the browser lists it under in place of its kind: the drum loops are family drums, not every sound of kind beat. One with keepsTime is a loop written on a beat (drums, glitches, a pulse, a bass line): it is played at the tempo of the piece, so its length here is its length at that tempo and a stroke of it stays as many beats long when set_tempo moves. A sound that was tried and could not be read says why under unreadable: a file that is not audio the app decodes, or one that has gone. The factory bank alone is well over a hundred sounds and every pack that has sounds holds a hundred more (list_packs), so filter: total says how many match, and when that is more than came back, narrow by pack, kind, family or query, raise limit, or read on with offset. When the packs\' sounds could not be fetched (the page is offline) a note says so, and of the factory sounds only the bank\'s are listed.',
     area: 'sounds',
     input: object({
       source: choice('Only sounds from here; take is what was recorded from the live input.', ['factory', 'made', 'library', 'local', 'take']),
       kind: choice('Only sounds of this kind.', SOUND_KINDS),
+      family: choice('Only the factory sounds of this family: the basses, the drum loops, or the glitch loops.', SOUND_FAMILIES),
       pack: string(`Only the factory sounds of this pack, by its id from list_packs; "${FACTORY_BANK}" for the factory sounds that belong to no pack.`),
       query: string('Only sounds whose name or description has every one of these words.'),
       onTimeline: boolean('Only sounds that have strokes on the timeline.'),
@@ -116,6 +120,7 @@ export const soundTools: AgentTool[] = [
       args: {
         source?: SoundEntry['source']
         kind?: string
+        family?: string
         pack?: string
         query?: string
         onTimeline?: boolean
@@ -140,6 +145,7 @@ export const soundTools: AgentTool[] = [
         .map((sound) => describeSound(host, sound))
         .filter((row) => !args.source || row.source === args.source)
         .filter((row) => !args.kind || row.kind === args.kind)
+        .filter((row) => !args.family || row.family === args.family)
         .filter((row) => !args.onTimeline || row.strokes > 0)
         .filter((row) => {
           const text = `${row.name} ${row.description ?? ''}`.toLowerCase()
@@ -240,7 +246,7 @@ export const soundTools: AgentTool[] = [
     name: 'save_sound_to_library',
     title: 'Keep a sound in the library',
     description:
-      'Uploads a sound to the account\'s library as a WAV file, so it is there wherever the person signs in, on the website and in the desktop app: what the Library tab\'s Upload does with a file. Works for any sound, made ones included. Needs the person signed in (get_state says library.state: "ready"); the static build in a browser has no library.',
+      'Uploads a sound to the account\'s library as a WAV file, so it is there wherever the person signs in, on the website and in the desktop app: what Upload under Library does with a file. Works for any sound, made ones included. Needs the person signed in (get_state says library.state: "ready"); the static build in a browser has no library.',
     area: 'sounds',
     input: object(
       {
@@ -286,7 +292,7 @@ export const soundTools: AgentTool[] = [
     name: 'clear_local_sounds',
     title: 'Close the local folder',
     description:
-      'Forgets the files of the folder opened under Local: the Local tab\'s Clear. Their strokes stay and fall silent until the person opens the folder again. Opening a folder is the person\'s to do: the browser only shows its file picker to them. The files of a folder the desktop app watches stay listed; set_watched_folder stops that.',
+      'Forgets the files of the folder opened under Local: what Clear there does. Their strokes stay and fall silent until the person opens the folder again. Opening a folder is the person\'s to do: the browser only shows its file picker to them. The files of a folder the desktop app watches stay listed; set_watched_folder stops that.',
     area: 'sounds',
     input: NO_ARGUMENTS,
     run: async (_args, host) => {

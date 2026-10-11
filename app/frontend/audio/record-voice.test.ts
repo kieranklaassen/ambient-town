@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
-import type { TakeChunk } from './take-recorder'
+import type { Device } from '@kieranklaassen/live-mix'
+
+import type { TakeChunk, TakeRecorder } from './take-recorder'
 import {
+  RecordVoice,
   VOICE_PAUSE_SEC,
   VoiceCapture,
   voicePhraseKept,
@@ -176,5 +179,54 @@ describe('voicePhraseKept', () => {
 
   it('is one stroke where the timeline does not come round', () => {
     expect(voicePhraseKept(phrase(40), 8, null).layers).toHaveLength(1)
+  })
+})
+
+describe('what a voice has heard', () => {
+  /** A voice on a context whose clock is set by hand, and the sources connected to its device. */
+  function voiceOn() {
+    const clock = { currentTime: 10, sampleRate: RATE }
+    const node = () => ({ connect: () => {}, disconnect: () => {} })
+    const context = { ...clock, createGain: node, createAnalyser: () => ({ ...node(), fftSize: 0, smoothingTimeConstant: 0 }) }
+    Object.defineProperty(context, 'currentTime', { get: () => clock.currentTime })
+    const device = { input: node(), output: node(), dispose: () => {} }
+    const recorder = { ...fakeRecorder().recorder, connect: () => {}, dispose: () => {} }
+    const voice = new RecordVoice(
+      device as unknown as Device,
+      recorder as unknown as TakeRecorder,
+      context as unknown as BaseAudioContext,
+      node() as unknown as AudioNode,
+      () => 60,
+    )
+    const source = () => node() as unknown as AudioNode
+    return { voice, clock, source }
+  }
+
+  it('has heard nothing until it is fed, and from then as long as the clock has run', () => {
+    const { voice, clock, source } = voiceOn()
+    expect(voice.heardSec).toBe(0)
+    const keys = source()
+    voice.feed([keys])
+    expect(voice.heardSec).toBe(0)
+    clock.currentTime += 0.4
+    expect(voice.heardSec).toBeCloseTo(0.4)
+    // Fed the same again, it goes on from where it was.
+    voice.feed([keys])
+    expect(voice.heardSec).toBeCloseTo(0.4)
+  })
+
+  it('has heard a source that is added only since then, and loses nothing when one is taken away', () => {
+    const { voice, clock, source } = voiceOn()
+    const keys = source()
+    const input = source()
+    voice.feed([keys])
+    clock.currentTime += 2
+    voice.feed([keys, input])
+    expect(voice.heardSec).toBe(0)
+    clock.currentTime += 1
+    voice.feed([keys])
+    expect(voice.heardSec).toBeCloseTo(1)
+    voice.feed([])
+    expect(voice.heardSec).toBe(0)
   })
 })

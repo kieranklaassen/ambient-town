@@ -76,14 +76,14 @@ describe('the play button, held as tape', () => {
     expect(play.dataset.tape).toBe('rest')
     expect(play.querySelector('.al-tape')).toBeNull()
     expect(screen.queryByTestId('tape-speed')).toBeNull()
-    expect(play.closest('[role="group"]')!.textContent).toContain(`${LOOP_LENGTH_SEC}s`)
+    expect(play.closest('[aria-label="Transport"]')!.textContent).toContain(`${LOOP_LENGTH_SEC}s`)
   })
 
   it('reads the drift out in its place, with a mark as far along as the hand has pushed', () => {
     const { play } = renderBar({ ...still, held: true, speed: 1 + TAPE_MAX_DRIFT / 2 })
     expect(play.dataset.tape).toBe('held')
     expect(screen.getByTestId('tape-speed').textContent).toBe('+3.0%')
-    expect(play.closest('[role="group"]')!.textContent).not.toContain(`${LOOP_LENGTH_SEC}s`)
+    expect(play.closest('[aria-label="Transport"]')!.textContent).not.toContain(`${LOOP_LENGTH_SEC}s`)
     const mark = play.querySelector<HTMLElement>('.al-tape')!
     expect(Number(mark.style.getPropertyValue('--al-tape-reach'))).toBeCloseTo(0.5, 12)
     expect(mark.getAttribute('aria-hidden')).toBe('true')

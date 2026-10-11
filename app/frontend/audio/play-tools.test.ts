@@ -5,6 +5,7 @@ import {
   DEFAULT_SCALE_LOCK,
   NoteRouter,
   SCALES,
+  TUNED_NOTE_BASE,
   inScale,
   scaleLockFrom,
   snapToScale,
@@ -248,6 +249,62 @@ describe('NoteRouter', () => {
     router.press('keys', 52, null)
     router.stop(52)
     expect(events).toHaveLength(5)
+  })
+
+  it('lets two players of one note each hold it: neither ends the other\'s', () => {
+    const { events, router } = recorder()
+    // A chord holds its C and a voice sings the same C: the sung note ends, the chord's rings on.
+    router.start(60, 0.3)
+    router.start(60, 0.8, 60, 'sing')
+    expect(events).toEqual(['on 60 key*0.3'])
+    router.stop(60, 'sing')
+    expect(events).toEqual(['on 60 key*0.3'])
+    router.stop(60)
+    expect(events).toEqual(['on 60 key*0.3', 'off 60'])
+    // The other way round: the chord moves on under a note the voice still holds.
+    events.length = 0
+    router.start(62, 0.8, 62, 'sing')
+    router.start(62, 0.3)
+    router.stop(62)
+    expect(events).toEqual(['on 62 key*0.8'])
+    // Ended twice by the one who ended it already: the other's is left alone.
+    router.stop(62)
+    expect(events).toEqual(['on 62 key*0.8'])
+    router.stop(62, 'sing')
+    expect(events).toEqual(['on 62 key*0.8', 'off 62'])
+    // Both are handed to a new instrument and both still have to end.
+    events.length = 0
+    router.start(64, 0.3)
+    router.start(64, 0.8, 64, 'sing')
+    events.length = 0
+    router.handOver()
+    expect(events).toEqual(['on 64 key*0.3'])
+    router.stop(64)
+    expect(events).toEqual(['on 64 key*0.3'])
+    router.stop(64, 'sing')
+    expect(events).toEqual(['on 64 key*0.3', 'off 64'])
+  })
+
+  it('plays a note between two keys at its own pitch, under a name no key has', () => {
+    const heard: string[] = []
+    const router = new NoteRouter({
+      noteOn: (noteId, frequency) => heard.push(`on ${noteId} ${frequency.toFixed(1)}`),
+      noteOff: (noteId) => heard.push(`off ${noteId}`),
+    })
+    // A quarter tone over the A of 440: beside the key itself, each on a voice of its own.
+    router.press('keys', 69, null)
+    router.start(TUNED_NOTE_BASE, 1, 69.5)
+    expect(heard).toEqual(['on 69 440.0', `on ${TUNED_NOTE_BASE} ${(440 * 2 ** (0.5 / 12)).toFixed(1)}`])
+    // A new instrument is given it where it was.
+    router.handOver()
+    router.stop(TUNED_NOTE_BASE)
+    expect(heard.at(-1)).toBe(`off ${TUNED_NOTE_BASE}`)
+    // The name is free again, for another pitch.
+    router.start(TUNED_NOTE_BASE, 1, 61.25)
+    expect(heard.at(-1)).toBe(`on ${TUNED_NOTE_BASE} ${(440 * 2 ** ((61.25 - 69) / 12)).toFixed(1)}`)
+    // With no pitch given a note is its own, as it always was.
+    router.start(64, 1)
+    expect(heard.at(-1)).toBe(`on 64 ${(440 * 2 ** ((64 - 69) / 12)).toFixed(1)}`)
   })
 
   it('hands the app\'s own notes to a new instrument, once each, at their share of its level', () => {

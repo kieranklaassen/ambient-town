@@ -136,6 +136,7 @@ import {
   brushLaneId,
   brushTrackName,
   brushTracksOf,
+  chainAddOps,
   chainOps,
   createArrangementScore,
   freshDeviceId,
@@ -1557,16 +1558,7 @@ export class LiveEngine {
     sampleId: number | null = null,
     author?: Author,
   ): Promise<boolean> {
-    const owner =
-      channel === 'master'
-        ? MASTER_OWNER
-        : channel === 'instrument'
-          ? SYNTH_TRACK
-          : channel === 'input'
-            ? INPUT_TRACK
-            : sampleId === null || !findTrack(this.document.score, brushTrackName(sampleId))
-              ? null
-              : soundStrip(this.document.score, sampleId).owner
+    const owner = this.effectOwner(channel, sampleId)
     if (owner === null) return false
     const index = addedEffectIndex(this.document.score, owner)
     const device = scoreDeviceFromPatch(freshDeviceId(this.document.score, effect.deviceId), effect)
@@ -1585,6 +1577,73 @@ export class LiveEngine {
       throw new Error(`${name} could not be loaded here, so it makes no sound. Undo takes it out of the piece.`)
     }
     return applied
+  }
+
+  /** What the document calls the strip a channel's effects are on; null for a sound that has no track yet. */
+  private effectOwner(channel: EffectChannel, sampleId: number | null): string | null {
+    if (channel === 'master') return MASTER_OWNER
+    if (channel === 'instrument') return SYNTH_TRACK
+    if (channel === 'input') return INPUT_TRACK
+    if (sampleId === null || !findTrack(this.document.score, brushTrackName(sampleId))) return null
+    return soundStrip(this.document.score, sampleId).owner
+  }
+
+  /**
+   * Add a chain's effects to a channel's chain, after the effects it has and
+   * in the chain's order: what `addEffect` does with one, for a whole chain.
+   * Nothing comes off, where `loadChain` puts the chain in the place of what
+   * is there. On the master they go in front of the limiter while that is
+   * the last thing there, and a chain that ends in a limiter of its own is
+   * added without it (`chainAddOps`). One edit of the document: saved with
+   * it, and one undo takes the whole chain back. Resolves false when the
+   * sound has no track yet, the edit had to wait, or it was undone while the
+   * effects were being made; throws when the chain names what this build
+   * cannot make, when there is nothing of it to add, or when an effect is
+   * written and could not be made.
+   */
+  async addChain(
+    channel: EffectChannel,
+    chain: Patch,
+    sampleId: number | null = null,
+    author?: Author,
+  ): Promise<boolean> {
+    const owner = this.effectOwner(channel, sampleId)
+    return owner === null ? false : this.addChainTo(owner, chain, author)
+  }
+
+  /** The same for a strip the document knows as `owner`: the chain the bottom bar shows knows its strip, not its sound. */
+  async addChainTo(owner: string, chain: Patch, author?: Author): Promise<boolean> {
+    // The renderer refuses a document that names a device it cannot make.
+    const [issue] = validatePatch(chain, this.engine.devices)
+    if (issue) throw new Error(`"${chain.name}" cannot be added: ${issue.path} ${issue.message}`)
+    const lacking = unknownInPatch(chain, this.engine.devices)
+    if (lacking) throw new Error(`"${chain.name}" cannot be added: ${lacking}`)
+    const ops = chainAddOps(this.document.score, owner, chain)
+    if (ops.length === 0) {
+      throw new Error(
+        // A chain has an effect at least (`validatePatch`); a preset given here may be an instrument alone.
+        chain.effects.length === 0
+          ? `"${chain.name}" has no effects to add.`
+          : `"${chain.name}" is a limiter alone, and the Master keeps its own as the last thing the mix passes: nothing was added.`,
+      )
+    }
+    const label = `Add ${chain.name}`
+    const applied = this.write({ type: 'batch', ops, label }, label, author)
+    await this.whenRendered()
+    if (!applied) return false
+    const added = ops.flatMap((op) => (op.type === 'device.add' ? [op.device] : []))
+    // Undone while they were being made: they are in no piece to be missing from. One batch, so all or none.
+    const kept = added.filter((device) => findDevice(this.document.score, device.id))
+    if (kept.length === 0) return false
+    // The engine only logs a device it could not make: one the graph does not have says so.
+    const missing = kept.filter((device) => !this.deviceInGraph(device.id))
+    if (missing.length > 0) {
+      const names = [...new Set(missing.map((device) => this.engine.devices.get(device.deviceId)?.name ?? device.deviceId))]
+      throw new Error(
+        `${names.join(', ')} of "${chain.name}" could not be loaded here, so ${names.length === 1 ? 'it makes' : 'they make'} no sound. Undo takes the chain out of the piece.`,
+      )
+    }
+    return true
   }
 
   /**

@@ -1,9 +1,11 @@
 # Loops that keep time
 
-Some sounds of the factory bank are written on a beat: the drum loops, the
-glitch loops and the pulses, listed under **Beat loop** (two sparse ones read
-as phrases and are under **Melodic**), and the bass lines, 26 of them under
-**Beat loop** and 9 under **Melodic**. Such a sound is played at
+Some sounds of the factory bank are written on a beat: the drum loops,
+listed under **Drums**, the glitch loops under **Glitch**, the bass lines
+under **Bass** and the pulses under **Beat loop**. (A sound's kind, which its
+row's mark shows and the agent's `list_sounds` gives, is still beat for most
+of them and melodic for the sparse ones; the group is where the Samples list
+has it, `audio/families.ts`.) Such a sound is played at
 the tempo of the piece. Change the tempo and it follows, and a stroke of it
 is as many beats long as it was.
 

@@ -327,7 +327,7 @@ export function ToolReductionMeter({
   )
 }
 
-/** The same reading as a number at the foot of the strip, holding the most taken off for a moment. */
+/** The same reading as a number over the fader's, a caption and its figure, holding the most taken off for a moment. */
 export function ToolReductionReadout({
   target,
   tool,
@@ -350,7 +350,7 @@ function ReductionRow({ tool, testId, state, db }: Reduction & { tool: StripTool
   const working = state === 'on' && held >= TOOL_AT_REST_DB
   return (
     <output
-      className="al-strip__peak al-strip__reduction"
+      className="al-strip__reading al-strip__reduction"
       title={`${name}: dB taken off`}
       data-working={working || undefined}
       data-testid={testId}
@@ -359,7 +359,8 @@ function ReductionRow({ tool, testId, state, db }: Reduction & { tool: StripTool
         `GR, gain reduction: how many dB the ${name} is taking off the mix, held for two seconds so it can be read. At 0.0 it is leaving the mix alone; a number that stays up means the mix is pushing into it.`,
       )}
     >
-      {`GR ${state === 'on' ? (working ? `−${held.toFixed(1)}` : '0.0') : 'off'}`}
+      <span>GR </span>
+      {state === 'on' ? (working ? `−${held.toFixed(1)}` : '0.0') : 'off'}
     </output>
   )
 }

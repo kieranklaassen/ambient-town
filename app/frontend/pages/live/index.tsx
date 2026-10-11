@@ -67,6 +67,15 @@ import {
   type VaryAmounts,
 } from '@/audio/factory-sounds'
 import { soundJob } from '@/audio/render-jobs'
+import { VOICE_MAP_STORAGE_KEY, markGone, voiceCanMove, voiceShare, withVoiceSemantics, type VoiceSource } from '@/audio/voice-map'
+import {
+  VOWEL_FILTER_CLOSED,
+  VOWEL_FILTER_LABEL,
+  VOWEL_FILTER_OPEN,
+  VOWEL_FILTER_REFUSALS,
+  addVowelFilter,
+  vowelFilterAmong,
+} from '@/audio/vowel-filter'
 import { AUDITION_MAX_FRAMES, auditionSeconds } from '@/audio/instrument'
 import {
   KEY_MAP_STORAGE_KEY,
@@ -90,7 +99,7 @@ import {
   desktopMetricsSource,
   watchBrowserPressure,
 } from '@/audio/performance'
-import { NoteRouter } from '@/audio/play-tools'
+import { NoteRouter, TUNED_NOTE_BASE } from '@/audio/play-tools'
 import { isLinkInputId, linkInputId } from '@/audio/link-receive'
 import { NO_LINK_CHANNELS } from '@/audio/link-sync'
 import { onDesktopClose } from '@/audio/plugin-host'
@@ -117,6 +126,7 @@ import {
   chordPickDegree,
   isChordPick,
   isMixerMute,
+  isTextEntryTarget,
   isTypingTarget,
   mixerMuteIndex,
   shortcutLabel,
@@ -127,7 +137,7 @@ import { InvitationNote } from './invitation-note'
 import { LinkOfferNote, useLinkOffers } from './link-offer-note'
 import { type LiveInputState } from './live-input-controls'
 import { linkInputsHere } from './live-input-settings'
-import { revokeLocalSampleUrls } from './local-folder'
+import { isLocalFileOf, revokeLocalSampleUrls } from './local-folder'
 import type { InstrumentFormat } from '@/audio/instrument-files'
 import { instrumentPatchId, instrumentStamp, renderInstrumentPreview } from '@/audio/instrument-preview'
 import { ZONE_INSTRUMENT } from '@/audio/made-instruments'
@@ -224,6 +234,7 @@ import { afterPluginState, channelChoice, type KeptChain } from './channel-merge
 import { readStoredComputerKeys, storeComputerKeys } from './computer-keys'
 import { readStoredPencil, storePencil, usePenSeen } from './pen-input'
 import { toggleStrip } from './mix-keys'
+import { usePeaksOfPiece } from './peak-holds'
 import { readStoredPreviewMode, storePreviewMode } from './preview-mode'
 import { clampPreviewVolume, previewVolumeGain, readStoredPreviewVolume, storePreviewVolume } from './preview-volume'
 import { useDisplaySize } from './display-size'
@@ -267,7 +278,7 @@ import {
   snapSec,
   type SampleRegion,
 } from './timeline-model'
-import Transport, { FollowCell, ZoomCells, type LinkMenu, type TransportState } from './transport'
+import Transport, { FollowCell, ZoomCells, useTransportRoom, type LinkMenu, type TransportState } from './transport'
 import { agentOut, useAgent, type AgentServer } from './use-agent'
 import { railsAccountKeyServer, useAccountKey, type ServedAgent } from './use-account-key'
 import { railsAccountNameServer, useAccountName } from './use-account-name'
@@ -349,6 +360,7 @@ import { useValue } from './value-store'
 import { resetFocusedControl, useLiveShortcuts } from './use-live-shortcuts'
 import { macAppDownload, type DesktopApp } from './mac-app-link'
 import { useMapping } from './use-mapping'
+import { useVoiceMap } from './use-voice-map'
 import { useOutsideAgent } from './use-outside-agent'
 import { useRenderCount } from './use-render-count'
 import { againLine, keepVary, nextVariant, soundsAhead, storedVary, strokesVariedAgain, variantToLay } from './stroke-variants'
@@ -366,6 +378,19 @@ import {
   type StrokeChords,
 } from './stroke-chords'
 import StrokeMenu from './stroke-menu'
+import { MERGE_NEEDS_TWO } from './stroke-merge'
+import {
+  NO_SELECTION,
+  isSelected,
+  leadId,
+  pickLast,
+  selectAll,
+  selectOnly,
+  selectedStrokes,
+  toggleSelected,
+  type StrokeSelection,
+} from './stroke-selection'
+import { useStrokeMerge, type StrokeMergeOutcome } from './use-stroke-merge'
 import type { MenuAt } from './context-menu'
 import { useStrokeAge } from './use-stroke-age'
 import { takesNamed, useTakes } from './use-takes'
@@ -374,7 +399,7 @@ import { useMixerKey } from './use-mixer-key'
 import { useWatchedFolder } from './use-watched-folder'
 import { LONG_RECORDING_BYTES, sameSamples, watchedIds, watchedSamples, type WatchedFile } from './watched-folder'
 import { useWorkstationPanes } from './use-workstation-panes'
-import { barIsNarrow, LOW_BROWSER_ROWS, paneVars, readStoredSwitch, storeSwitch } from './workstation-layout'
+import { barIsNarrow, FOLDED_HEAD_ROWS, LOW_BROWSER_ROWS, paneVars, readStoredSwitch, storeSwitch } from './workstation-layout'
 
 interface LiveProps {
   samples: SampleItem[]
@@ -526,11 +551,31 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       action: (id) => mapActionRef.current(id),
     }),
   )
-  // Another tab of the app keeps the same two tables: what is mapped there is taken up here as it happens.
+  // The voice has a third: the knobs that how loud it is and the vowel it shapes move, as Sing hears them
+  // (`audio/voice-map.ts`). It moves knobs and faders only, so it has no actions; and where it puts a knob
+  // is no step for undo, or a sung line would fill the history and push the edits made by hand out of it.
+  const [voiceSurface] = useState(() =>
+    createLiveControlSurface(() => engineRef.current, {
+      storage: browserStorage(),
+      key: VOICE_MAP_STORAGE_KEY,
+      semantics: withVoiceSemantics,
+      history: false,
+    }),
+  )
+  // Another tab of the app keeps the same tables: what is mapped there is taken up here as it happens.
   useEffect(() => followMapOfOtherTabs(surface, window, { storage: browserStorage() }), [surface])
   useEffect(
     () => followMapOfOtherTabs(keySurface, window, { storage: browserStorage(), key: KEY_MAP_STORAGE_KEY }),
     [keySurface],
+  )
+  useEffect(
+    () =>
+      followMapOfOtherTabs(voiceSurface, window, {
+        storage: browserStorage(),
+        key: VOICE_MAP_STORAGE_KEY,
+        semantics: withVoiceSemantics,
+      }),
+    [voiceSurface],
   )
   // Set when the saved arrangement could not be played and the engine started on an empty one.
   const [unplayableNote, setUnplayableNote] = useState<string | null>(null)
@@ -895,7 +940,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     (sampleId: number) => shownInfo.get(sampleId)?.analysis?.kind ?? null,
     [shownInfo],
   )
-  const mapSurfaces = useMemo(() => [surface, keySurface], [surface, keySurface])
+  const mapSurfaces = useMemo(() => [surface, keySurface, voiceSurface], [surface, keySurface, voiceSurface])
   // A merge or a split of two channels gives the effects that change strip ids of their own: what a key or a
   // controller was mapped to on one of them follows it there, and back on an undo.
   useEffect(() => followMovedDevices(arrangement.document, mapSurfaces), [arrangement, mapSurfaces])
@@ -926,7 +971,20 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     () => new Set(perform.silent.split(' ').map(trackSound).filter((id) => id !== null)),
     [perform.silent],
   )
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  // What is selected on the field: one stroke, or with Shift several (`stroke-selection.ts`). The one picked last
+  // is the stroke the toolbar, the handles and the Strokes channel are about.
+  const [selection, setSelection] = useState<StrokeSelection>(NO_SELECTION)
+  // Every stroke of the selection that is on the field, in the order picked: what Merge, Delete, Mute and Reverse work on.
+  const chosen = useMemo(() => selectedStrokes(selection, regions), [selection, regions])
+  // The last of them: where the stroke picked last has left the field and others have not, the one picked before it.
+  const selectedId = leadId(selection, chosen)
+  /** One stroke selected by itself, or none: a plain press, a paste, a stroke just laid. The others selected with it are let go. */
+  const setSelectedId = useCallback((next: string | null | ((previous: string | null) => string | null)) => {
+    setSelection((previous) => {
+      const id = typeof next === 'function' ? next(previous.id) : next
+      return id === previous.id && previous.also.length === 0 ? previous : selectOnly(id)
+    })
+  }, [])
   // The marker picked in its lane: the arrows, Delete and Rename are about it while it is.
   const [pickedMarkerId, setPickedMarkerId] = useState<string | null>(null)
   const [renamingMarkerId, setRenamingMarkerId] = useState<string | null>(null)
@@ -1010,7 +1068,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           answerHeard.current?.(played, true)
           keysDown.current.set(noteId, played)
           // On a remote the key goes down on the main station, at that instrument's own level unless it came with one.
-          if (remotePresses.noteOn(noteId, gain)) return
+          // A sung note has a name no key has: there it is the key nearest to where it was sung.
+          if (remotePresses.noteOn(noteId >= TUNED_NOTE_BASE ? played : noteId, gain)) return
           const engine = engineRef.current
           engine?.noteOn(noteId, frequency, gain ?? engine.keyGain * share)
         },
@@ -1023,7 +1082,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             answerHeard.current?.(played, false)
           }
           // A key that went down on the main station comes up there.
-          if (!remotePresses.noteOff(noteId)) engineRef.current?.noteOff(noteId)
+          const there = noteId >= TUNED_NOTE_BASE && played !== undefined ? played : noteId
+          if (!remotePresses.noteOff(there)) engineRef.current?.noteOff(noteId)
         },
         instrument: () => engineRef.current?.synth.device ?? null,
       }),
@@ -1107,6 +1167,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     moveAgentDrag,
     endDrag,
   } = useWorkstationPanes(browserStorage(), agent.window.open, focus.on)
+  // The names of the transport's groups and the words on its buttons go before the top bar would take a row more.
+  const transportWords = useTransportRoom(barRef, layout.menuBar, !layout.menuBar && !layout.focus)
 
   const clipFades = useMemo(() => effectiveFades(regions), [regions])
   // A marker an undo took away is no longer the one selected.
@@ -1121,6 +1183,11 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const selected = useMemo(
     () => regions.find((region) => region.id === selectedId) ?? null,
     [regions, selectedId],
+  )
+  // The ones selected beside the stroke picked last: the field draws them selected too.
+  const alsoSelected = useMemo(
+    () => new Set(chosen.filter((stroke) => stroke.id !== selectedId).map((stroke) => stroke.id)),
+    [chosen, selectedId],
   )
   const brush: Brush | null = useMemo(
     () =>
@@ -1196,6 +1263,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const failedLoadsRef = useRef(new Set<string>())
   const localSamplesRef = useRef(localSamples)
   localSamplesRef.current = localSamples
+  // The two lists apart: a watched file is a sound of the piece by that folder's own rule, one opened by hand by its name.
+  const localListsRef = useRef({ opened: openedSamples, watched: watchedSounds })
+  localListsRef.current = { opened: openedSamples, watched: watchedSounds }
 
   // The variants the piece's strokes play (stroke-variants.ts), each with where its audio comes from.
   const pieceVariants = useMemo(() => {
@@ -1817,6 +1887,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     takeAudio: takes.audio,
   })
 
+  // The highest peak each channel has reached is this piece's: another piece on the field starts from nothing.
+  usePeaksOfPiece(arrangement.piece)
   // The mix has a strip for each sound with strokes on the field. Their tracks
   // are made from the document, so a strip shows once the engine has caught up.
   // A sound merged into another's channel has no strip: it is listed on that one's.
@@ -2311,6 +2383,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     // Notes a sung line played were struck a moment after they were sung: they land where they were sung.
     earlierSec: (from) => singEarlier.current(from),
   })
+  // The voice's knobs are set up further down, with the maps: what Sing hears reaches them through a ref.
+  const voiceSend = useRef<(source: VoiceSource, value: number) => void>(() => {})
   // Sing: what is hummed into the live input plays the instrument, or becomes percussion cut from the voice.
   const sing = useSing({
     engineRef,
@@ -2324,9 +2398,13 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     },
     inputRefusal: () => singRefusal(input.refusal()),
     inputLatencySec: () => input.compensationRef.current.sec,
-    // As written: Sing has snapped them to the key itself, and the latch is for hands.
-    noteOn: (note) => noteRouter.start(note, 1),
-    noteOff: (note) => noteRouter.stop(note),
+    // As written: Sing has pulled them to the key itself, and the latch is for hands. A note on a key is
+    // played under the key's own name and shares its voice with a key or a chord holding it; one between
+    // two keys has a name of its own. They are Sing's: a chord that moves on does not end a sung note.
+    noteOn: (id, share, pitch) => noteRouter.start(id, share, pitch, 'sing'),
+    noteOff: (id) => noteRouter.stop(id, 'sing'),
+    // How loud the voice is and the vowel it shapes move the knobs they were given.
+    onExpression: (source, value) => voiceSend.current(source, value),
     keep,
   })
   singEarlier.current = sing.earlierSec
@@ -2587,6 +2665,25 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     [arrangement],
   )
 
+  // A piece saved before a pan took one channel as it takes two listens for its sounds
+  // (audio/one-channel.ts). A folder opened by hand before the piece may list another file under
+  // the number of one of its Local sounds, and that file says nothing of the piece's sound.
+  const isPieceAudio = useCallback(
+    (sampleId: number): boolean => {
+      const sound = arrangement.snapshot.sounds.find((entry) => entry.sampleId === sampleId)
+      if (!sound?.local) return true
+      const { opened, watched } = localListsRef.current
+      return isLocalFileOf({ id: sampleId, name: sound.name }, opened, watched)
+    },
+    [arrangement],
+  )
+  // A piece that comes in asks whether the audio of its sounds is here already: what is in the engine is not loaded again.
+  useEffect(() => {
+    arrangement.listenWith((sampleId) =>
+      isPieceAudio(sampleId) ? engineRef.current?.sample(sampleId)?.buffer.numberOfChannels : undefined,
+    )
+    return () => arrangement.listenWith(null)
+  }, [arrangement, isPieceAudio])
   // Sounds get into the engine through here, when asked for and ahead of it (see use-sample-loader.ts).
   const sampleLoading = useSampleLoader({
     engineRef,
@@ -2602,6 +2699,10 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     setSampleFaults,
     // Strokes of a sound were skipped while it had no audio; queue them now.
     onAudio: resetSchedule,
+    // The audio of one of the piece's sounds is here: one still to be heard is carried over now.
+    onHeard: (sampleId, channels) => {
+      if (isPieceAudio(sampleId)) arrangement.heard(sampleId, channels)
+    },
     // Factory sounds are rendered in the key of the piece, and follow it (use-generate.ts).
     factoryShift: generate.shift(),
     factoryShiftOf: generate.renderedShift,
@@ -3041,9 +3142,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // away. And Again: the stroke it varied stands where it stood. Again's line is a sentence, so it stands where
   // the status bar has its hint, and among the top bar's notes only where there is no status bar.
   // So is what a stroke's chords were set to (stroke-chords.ts): the stroke shows one chord of them at a time.
-  const [tapNote, setTapNote] = useState<{ says: string; of: 'tap' | 'again' | 'chords' } | null>(null)
+  const [tapNote, setTapNote] = useState<{ says: string; of: 'tap' | 'again' | 'chords' | 'merge' } | null>(null)
   const tapNoteTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  function sayInPassing(says: string, of: 'tap' | 'again' | 'chords') {
+  function sayInPassing(says: string, of: 'tap' | 'again' | 'chords' | 'merge') {
     if (tapNoteTimer.current !== null) clearTimeout(tapNoteTimer.current)
     setTapNote({ says, of })
     tapNoteTimer.current = setTimeout(
@@ -3269,8 +3370,12 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // The stroke's menu: a right-click on it, Chords on its row, or the command (stroke-menu.tsx).
   const [strokeMenu, setStrokeMenu] = useState<{ id: string; at: MenuAt } | null>(null)
   const menuStroke = strokeMenu ? (regions.find((stroke) => stroke.id === strokeMenu.id) ?? null) : null
+  // The menu of a stroke that is one of several selected is about all of them, where a row can be.
+  const menuSeveral = menuStroke !== null && chosen.length > 1 && chosen.some((stroke) => stroke.id === menuStroke.id)
   const openStrokeMenu = useCallback((id: string, at: MenuAt) => {
-    setSelectedId(id)
+    // A stroke that is one of several selected keeps them, and is then the one picked last: its menu has Merge for
+    // them all, and Again, Mute and the rest of the page go by the stroke that was pressed.
+    setSelection((previous) => (isSelected(previous, id) ? pickLast(previous, id) : selectOnly(id)))
     setStrokeMenu({ id, at })
   }, [])
   // The rest that asked for it was a palm's (timeline.tsx): that stroke's menu is shut, if it is the one open.
@@ -3342,7 +3447,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         arrangement.strokes.filter((item) => item.id !== clipId),
         'Delete stroke',
       )
-      setSelectedId((previous) => (previous === clipId ? null : previous))
+      // One of several selected leaves the others selected.
+      setSelection((previous) => (isSelected(previous, clipId) ? toggleSelected(previous, clipId) : previous))
     },
     [arrangement],
   )
@@ -3420,6 +3526,93 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     const copy = duplicateClip(selected)
     arrangement.commit([...arrangement.strokes, copy], 'Duplicate stroke')
     setSelectedId(copy.id)
+  }
+
+  /** A change to every selected stroke, as one undo step: one stroke is edited as ever, several under `label`. */
+  function changeChosen(change: (stroke: SampleRegion) => SampleRegion, label: string) {
+    if (chosen.length === 0) return
+    if (chosen.length === 1) {
+      changeClip(change(chosen[0]))
+      return
+    }
+    const ids = new Set(chosen.map((stroke) => stroke.id))
+    arrangement.commit(
+      arrangement.strokes.map((item) => (ids.has(item.id) ? change(item) : item)),
+      label,
+    )
+  }
+
+  /** Mute: the stroke picked last is muted or unmuted, and the others selected with it go the same way. */
+  function muteSelected() {
+    const lead = chosen[chosen.length - 1]
+    if (!lead) return
+    const muted = !lead.muted
+    changeChosen((stroke) => ({ ...stroke, muted }), muted ? 'Mute strokes' : 'Unmute strokes')
+  }
+
+  /** Reverse: every selected stroke is turned round. */
+  function reverseSelected() {
+    changeChosen(reverseClip, 'Reverse strokes')
+  }
+
+  /** Delete: every selected stroke goes, as one undo step. */
+  function deleteSelected() {
+    if (chosen.length === 0) return
+    if (chosen.length === 1) {
+      removeClip(chosen[0].id)
+      return
+    }
+    const gone = new Set(chosen.map((stroke) => stroke.id))
+    arrangement.commit(
+      arrangement.strokes.filter((item) => !gone.has(item.id)),
+      'Delete strokes',
+    )
+    setSelection(NO_SELECTION)
+  }
+
+  /** Shift and a press on a stroke: it joins the selection or leaves it. The field takes the keys, as on any press there. */
+  const toggleOnField = useCallback((clipId: string) => {
+    setSelection((previous) => toggleSelected(previous, clipId))
+    setPickedMarkerId(null)
+    const focused = document.activeElement
+    if (focused instanceof HTMLElement && focused !== document.body) focused.blur()
+  }, [])
+
+  /** Select All: every stroke on the field, the last to start picked last. */
+  function selectEveryStroke() {
+    setSelection(selectAll([...arrangement.strokes].sort((a, b) => a.startSec - b.startSec).map((stroke) => stroke.id)))
+    setPickedMarkerId(null)
+  }
+
+  // Merge: the selected strokes rendered to one take, and one stroke of it where they were (`stroke-merge.ts`).
+  const strokeMerge = useStrokeMerge({
+    engineRef,
+    arrangement,
+    takeIds: takes.ids,
+    takesReady: takes.ready,
+    ensureSound,
+    onTake: keepTake,
+  })
+  const mergeNow = strokeMerge.merge
+  /** Merges the strokes with these ids into one, which is then the one selected. */
+  async function mergeStrokes(ids: readonly string[]): Promise<StrokeMergeOutcome> {
+    const outcome = await mergeNow(ids)
+    if (outcome.merged) setSelection(selectOnly(outcome.stroke.id))
+    return outcome
+  }
+  /** Merge, as its key, its row of the stroke's menu and Find ask for it: the selection, and a line that says what came of it. */
+  function mergeSelected() {
+    // A remote has no engine to render on: it says where a merge is made.
+    if (stationNotes.refused(keymapRoute('stroke.merge'))) return
+    if (chosen.length < 2) {
+      sayInPassing(MERGE_NEEDS_TWO, 'merge')
+      return
+    }
+    // The render is a wait: the line says it is under way, and then what came of it.
+    sayInPassing(`Merging ${chosen.length} strokes…`, 'merge')
+    void mergeStrokes(chosen.map((stroke) => stroke.id)).then((outcome) =>
+      sayInPassing(outcome.merged ? outcome.note : outcome.reason, 'merge'),
+    )
   }
 
   // The stroke Copy or Cut took: the app's own clipboard, kept while the page is open.
@@ -3990,6 +4183,70 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     storage: browserStorage(),
     blocked: overlayOpen,
   })
+  const addingFilter = useRef(false)
+  // The knobs the voice moves: picked as a control is in a map mode, one knob at a time.
+  const voiceMap = useVoiceMap({ surface: voiceSurface, labelFor: mapping.labelFor, remember: mapping.remember })
+  voiceSend.current = voiceMap.send
+  // One thing is picked at a time: a map mode puts the voice's picking away, and the voice's picking a map mode.
+  const mapMode = mapping.mode
+  const pickVoiceKnob = voiceMap.pick
+  useEffect(() => {
+    if (mapMode !== null) pickVoiceKnob(null)
+  }, [mapMode, pickVoiceKnob])
+  const leaveMapMode = mapping.leave
+  const pickForVoice = useCallback(
+    (source: VoiceSource | null) => {
+      if (source !== null) leaveMapMode()
+      pickVoiceKnob(source)
+    },
+    [leaveMapMode, pickVoiceKnob],
+  )
+  // Pick a knob pressed by hand: a field that had the keys lets go of them, so that Esc leaves the picking
+  // (a press on a button does not take the keys from a field in every browser). An agent that starts the
+  // picking leaves a field alone: someone may be typing in it.
+  const pickForVoiceByHand = useCallback(
+    (source: VoiceSource | null) => {
+      const focused = document.activeElement
+      if (source !== null && focused instanceof HTMLElement && isTextEntryTarget(focused)) focused.blur()
+      pickForVoice(source)
+    },
+    [pickForVoice],
+  )
+  // A sheet opened over the page ends the picking: its clicks are its own.
+  useEffect(() => {
+    if (overlayOpen) pickVoiceKnob(null)
+  }, [overlayOpen, pickVoiceKnob])
+  /**
+   * A filter on the Keys with its frequency given to the vowel: closed to a
+   * dark sound at the first vowel, open at the second. The quick way to what
+   * Sing's Moves are for; the filter is an effect like any other after it.
+   */
+  async function addFilterForVowel(): Promise<string | null> {
+    const engine = engineRef.current
+    if (!engine) return VOWEL_FILTER_REFUSALS.silent
+    // Pressed twice, or asked for by an agent while it is added: one filter.
+    if (addingFilter.current) return VOWEL_FILTER_REFUSALS.busy
+    const vowels = voiceMap.moves.filter((move) => move.source === 'vowel')
+    if (vowelFilterAmong(engine, vowels.map((move) => move.target))) return VOWEL_FILTER_REFUSALS.there
+    addingFilter.current = true
+    try {
+      const target = await addVowelFilter(engine, (effect) => factory.addEffect(effect, { channel: 'instrument', sound: null }))
+      if (!target) return VOWEL_FILTER_REFUSALS.failed
+      const standing = voiceSurface.read(target)
+      voiceMap.map(
+        'vowel',
+        { target, label: VOWEL_FILTER_LABEL },
+        { from: standing === null ? VOWEL_FILTER_CLOSED : voiceShare(target, standing), to: VOWEL_FILTER_OPEN },
+      )
+      return null
+    } finally {
+      addingFilter.current = false
+    }
+  }
+  // The knobs the voice moves, as they are listed: one whose knob is gone (its effect was removed) waits
+  // for it to come back and is listed as gone, to be taken off. Before audio has started nothing can be
+  // asked, and none is said to be gone.
+  const voiceMovesShown = engineRef.current ? markGone(voiceMap.moves, voiceSurface) : voiceMap.moves
   // Freeze under a key, a pad or a sustain pedal is the cell under the pointer: down and up, Latch as it is set.
   heldActionRef.current = (id) =>
     id === FREEZE_HOLD_ACTION ? { press: () => freeze.press(true), release: () => freeze.press(false) } : undefined
@@ -4035,7 +4292,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
 
   function handleShortcut(action: ShortcutAction) {
     // On a remote a key that is switched off there says its line and does nothing.
-    if (stationNotes.refused(keymapRoute(action, selected !== null || selectedMarker !== null))) return
+    if (stationNotes.refused(keymapRoute(action, chosen.length > 0 || selectedMarker !== null))) return
     if (isChordPick(action)) {
       chords.tools.onSwap(chordPickDegree(action))
       return
@@ -4187,7 +4444,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       case 'stroke.delete':
         // What is selected goes: a marker, or a stroke.
         if (selectedMarker) removeMarkerById(selectedMarker.id)
-        else if (selected) removeClip(selected.id)
+        else deleteSelected()
         return
       case 'marker.set':
         toggleMarkerAtPlayhead()
@@ -4202,10 +4459,16 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         if (selectedMarker) setRenamingMarkerId(selectedMarker.id)
         return
       case 'stroke.mute':
-        if (selected) changeClip({ ...selected, muted: !selected.muted })
+        muteSelected()
         return
       case 'stroke.reverse':
-        if (selected) changeClip(reverseClip(selected))
+        reverseSelected()
+        return
+      case 'stroke.merge':
+        mergeSelected()
+        return
+      case 'stroke.selectAll':
+        selectEveryStroke()
         return
       case 'stroke.vary':
         void varyAgain()
@@ -4320,7 +4583,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     overlayOpen,
     computerKeys,
     markerSelected: selectedMarker !== null,
-    strokeSelected: selected !== null,
+    strokeSelected: chosen.length > 0,
     strokeCopied: () => copiedStroke.current !== null,
     takeKey: mapping.takeKey,
     liftKey: mapping.liftKey,
@@ -4352,7 +4615,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     bpm,
     onTempo: (next) => void changeTempo(next, 'here'),
     loopEnabled,
-    strokeSelected: selected !== null,
+    strokeSelected: chosen.length > 0,
     agentBusy: agent.window.busy,
     // Control mode and Play here, where the page has a station; and what Find's own commands do on a remote.
     onStation: pageStation.station ? stationNotes.choose : undefined,
@@ -5002,6 +5265,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     vary,
     // (The stroke that is selected and on the field: an id whose stroke is gone names nothing.)
     selectedId: selected?.id ?? null,
+    // Every selected stroke that is on the field, in the order picked: the one above is the last of them.
+    selectedIds: chosen.map((stroke) => stroke.id),
     selectedMarkerId: selectedMarker?.id ?? null,
     map: { mode: mapping.mode, picked: mapping.selected?.key ?? null, waiting: mapping.waiting },
     deviceChannel,
@@ -5088,7 +5353,20 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       busy: sing.busy,
       mode: sing.mode,
       snap: sing.snap,
+      pitch: sing.pitch,
+      pull: sing.pull,
+      grid: sing.grid,
+      hitGrid: sing.hitGrid,
+      tight: sing.tight,
+      feel: sing.feel,
+      dynamics: sing.dynamics,
+      notes: sing.notes,
       voice: sing.voice,
+      vowelFrom: sing.vowelFrom,
+      vowelTo: sing.vowelTo,
+      learning: sing.learning,
+      moves: voiceMovesShown,
+      picking: voiceMap.picking,
       gridSec: singGridSec(),
       note: sing.note,
       // Read as it is asked for: the listener counts on without the page being rendered again.
@@ -5368,7 +5646,11 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     setBrushRows: (rows) => setBrushRows(clampRows(rows)),
     setVary: changeVary,
     setTool,
-    select: setSelectedId,
+    select: (strokeId, add) => {
+      if (add && strokeId !== null) setSelection((previous) => pickLast(previous, strokeId))
+      else setSelectedId(strokeId)
+    },
+    mergeStrokes,
     selectMarker,
     ensureSound,
     keepProposals,
@@ -5453,17 +5735,23 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     stopRecording: recording.stop,
     keepPlayed: keep.keepAt,
     setKeepSource: keep.setSource,
-    setSing: async (change) => {
-      if (change.mode !== undefined) sing.setMode(change.mode)
-      if (change.snap !== undefined) sing.setSnap(change.snap)
-      if (change.voice !== undefined) sing.setVoice(change.voice)
-      if (change.on !== undefined) {
+    setSing: async ({ on, ...change }) => {
+      sing.change(change)
+      if (on !== undefined) {
         // On opens the input: its chain is brought up, so its level and what Sing hears are in reach.
-        if (change.on) showChain('input')
-        await sing.setOn(change.on)
+        if (on) showChain('input')
+        await sing.setOn(on)
       }
     },
     keepSung: sing.keepSung,
+    learnVowels: sing.learn,
+    stopLearningVowels: sing.cancelLearn,
+    mapVoice: voiceMap.map,
+    setVoiceRange: voiceMap.setRange,
+    unmapVoice: voiceMap.unmap,
+    clearVoice: voiceMap.clear,
+    pickVoiceKnob: pickForVoice,
+    addVowelFilter: addFilterForVowel,
     setRecordMode: (mode) => {
       showChain('input')
       showRecordMode(mode)
@@ -5716,8 +6004,16 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           className="truncate px-1.5 text-[10px] text-al-muted"
           role="status"
           title={tapNote.says}
-          data-testid={tapNote.of === 'again' ? 'again-note' : tapNote.of === 'chords' ? 'chords-note' : 'tap-note'}
-          {...(tapNote.of === 'chords'
+          data-testid={tapNote.of === 'again' ? 'again-note' : tapNote.of === 'chords' ? 'chords-note' : tapNote.of === 'merge' ? 'merge-note' : 'tap-note'}
+          {...(tapNote.of === 'merge'
+            ? infoProps(
+                'Merge',
+                infoText(
+                  'Merge made one stroke of the selected ones. This line says how many, what the new sound is called and what of them is in its audio, or why nothing was merged, and goes after a moment.',
+                  keyLine('stroke.merge'),
+                ),
+              )
+            : tapNote.of === 'chords'
             ? infoProps(
                 'Chords',
                 'The chords of a stroke were set. This line says which chords it now takes in turn and how many passes each lasts, or why it took none, and goes after a moment.',
@@ -5968,7 +6264,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           infoText(
             mapping.mode === 'midi'
               ? 'MIDI Map is on: click a boxed control or a marker, then move a knob or fader or hit a pad on the controller. Press again, or Esc, to leave.'
-              : 'Gives the knobs, faders, pads and pedals of a MIDI controller to buttons, markers and knobs, as in Ableton Live: a click picks a boxed control, and the next thing moved on the controller is its. MIDI has to be connected, in the Keys chain.',
+              : 'Gives the knobs, faders, pads and pedals of a MIDI controller to buttons, markers and knobs, as in Ableton Live: a click picks a boxed control, and the next thing moved on the controller is its. MIDI has to be connected, in the sheet Set up inputs opens in the Keys chain.',
             keyLine('view.midiMap'),
           ),
         )}
@@ -6362,6 +6658,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             link={linkState}
             onLinkToggle={() => void changeLink({ enabled: linkState.status !== 'on' })}
             linkMenu={linkMenu}
+            room={transportWords}
           />
           <KeyControl scale={scale} onScaleChange={(next) => arrangement.setKey(next)} />
           {!layout.menuBar && !layout.focus && <div className="al-topbar__notes">{topBarNotes}</div>}
@@ -6460,7 +6757,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           // Put away it stays as it is, its list and its search kept, and is back at once.
           className={`relative sg-col-1 sg-span-1 sg-row-1 sg-rows-1 ${
             layout.browser === 'hidden' ? 'hidden' : layout.browser === 'drawer' ? `al-drawer ${sampleDrag ? 'al-drawer--away' : ''}` : ''
-          }${layout.browser === 'pane' && layout.browserRows < LOW_BROWSER_ROWS ? ' al-browser--low' : ''}`}
+          }${layout.browser === 'pane' && layout.browserRows < FOLDED_HEAD_ROWS ? ' al-browser--folds' : ''}${
+            layout.browser === 'pane' && layout.browserRows < LOW_BROWSER_ROWS ? ' al-browser--low' : ''
+          }`}
           style={paneVars({
             col: 1,
             span: layout.browserCols,
@@ -6661,6 +6960,36 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             />
           </>
         )}
+        {mapping.mode === null && voiceMap.picking !== null && (
+          <>
+            {/* The voice is being given a knob: every knob and fader it could move is boxed, and the next one clicked is its. */}
+            <MapOverlay
+              kind="voice"
+              only={voiceCanMove}
+              table={voiceMap.table}
+              selectedKey={null}
+              waiting={false}
+              live={live}
+              onSelect={voiceMap.choose}
+            />
+            <p className="al-map-says" role="status" data-testid="voice-pick-says" {...{ [MAP_SKIP]: '' }}>
+              <span>
+                Click a knob or a fader for {voiceMap.picking === 'vowel' ? 'your vowel' : 'how loud you sing'} to move.
+              </span>
+              <button
+                type="button"
+                onClick={() => pickForVoice(null)}
+                data-testid="voice-pick-leave"
+                {...infoProps(
+                  'Leave',
+                  'Stops picking a knob for your voice: the boxes go and every knob works under the pointer again. Esc does the same.',
+                )}
+              >
+                Leave <kbd>Esc</kbd>
+              </button>
+            </p>
+          </>
+        )}
         <Timeline
           // In focus mode the mark on its corner is placed against the pane.
           className={`sg-col-1 ${layout.agentCols > 0 ? 'sg-span-1' : 'sg-span-edge'} sg-row-1 sg-rows-1${layout.focus ? ' relative' : ''}`}
@@ -6683,6 +7012,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           pencil={pencil}
           brush={brush}
           selectedId={selectedId}
+          alsoSelected={alsoSelected}
+          onSelectToggle={toggleOnField}
           depth={depth}
           playhead={playhead}
           startSec={startSec}
@@ -6857,11 +7188,11 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
               brushRows={brushRows}
               onBrushRowsChange={changeBrushRows}
               selected={selected}
-              onMuteSelected={() => selected && changeClip({ ...selected, muted: !selected.muted })}
-              onReverseSelected={() => selected && changeClip(reverseClip(selected))}
+              onMuteSelected={muteSelected}
+              onReverseSelected={reverseSelected}
               onDuplicateSelected={duplicateSelected}
               onCleanSelected={remoteSounds ? undefined : () => selected && void clean.open(selected.sampleId, selected.name)}
-              onDeleteSelected={() => selected && removeClip(selected.id)}
+              onDeleteSelected={deleteSelected}
               onClearAutomation={() => selected && changeClip({ ...selected, automation: [] })}
               onFadeInSelected={(sec) => selected && changeClip(setFadeIn(selected, sec))}
               onFadeOutSelected={(sec) => selected && changeClip(setFadeOut(selected, sec))}
@@ -7005,6 +7336,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           // In focus mode there is no folded row to leave: the bar goes away whole.
           onOpenChange={layout.focus ? (open) => setFocusMixer(open) : setBarOpen}
           foldsAway={layout.focus}
+          mixShown={mixerShown}
           narrow={layout.narrow}
           enabled={started}
           // On a remote the keys, a MIDI keyboard and the chords play the main station's instrument.
@@ -7080,6 +7412,18 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             },
             maxLevel: STRIP_LEVEL_MAX,
           }}
+          // In focus mode there is no browser to show.
+          samples={
+            layout.focus
+              ? undefined
+              : {
+                  beside: layout.browser === 'pane',
+                  onShow: () => {
+                    setBrowserShown(true)
+                    setBrowserView((previous) => ({ ...previous, mode: 'samples' }))
+                  },
+                }
+          }
           settings={settings}
           onChange={changeSetting}
           onNoteOn={noteOn}
@@ -7146,19 +7490,38 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             busy: sing.busy,
             second: secondInput.capture.enabled,
             mode: sing.mode,
-            snap: sing.snap,
+            pitch: sing.pitch,
+            pull: sing.pull,
+            grid: sing.grid,
+            hitGrid: sing.hitGrid,
+            tight: sing.tight,
+            feel: sing.feel,
+            dynamics: sing.dynamics,
+            notes: sing.notes,
             voice: sing.voice,
+            vowelFrom: sing.vowelFrom,
+            vowelTo: sing.vowelTo,
+            learning: sing.learning,
+            moves: voiceMovesShown,
+            picking: voiceMap.picking,
             note: sing.note,
             keeping: keep.state === 'keeping',
             keyName: chordKeyName(scale),
-            gridSec: singGridSec(),
             view: sing.view,
             onChange: (on) => void sing.setOn(on),
-            onModeChange: sing.setMode,
-            onSnapChange: sing.setSnap,
-            onVoiceChange: sing.setVoice,
+            onSet: sing.change,
             onKeep: () => void sing.keepSung(),
             onNoteDismiss: sing.clearNote,
+            onLearn: () => void sing.learn(),
+            onLearnCancel: sing.cancelLearn,
+            onPick: pickForVoiceByHand,
+            onRange: (move, range) => voiceMap.setRange(move.target, range),
+            onUnmove: voiceMap.clear,
+            // Pressed again while the filter is added: that press does nothing, and says nothing.
+            onFilter: () =>
+              void addFilterForVowel().then((why) => {
+                if (why !== null && why !== VOWEL_FILTER_REFUSALS.busy) sing.say(why)
+              }),
             },
             freeze: {
               held: freeze.held,
@@ -7321,10 +7684,12 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             shift={keyShift}
             asksEnded={chordAsksEnded.get(menuStroke.id) ?? 0}
             againHeld={factorySample(menuStroke.sampleId) === undefined ? 'This stroke plays as it is: only factory sounds vary.' : undefined}
+            several={menuSeveral ? chosen.length : 1}
             onAgain={() => void varyAgain()}
-            onReverse={() => changeClip(reverseClip(menuStroke))}
-            onMute={() => changeClip({ ...menuStroke, muted: !menuStroke.muted })}
-            onDelete={() => removeClip(menuStroke.id)}
+            onReverse={() => (menuSeveral ? reverseSelected() : changeClip(reverseClip(menuStroke)))}
+            onMute={() => (menuSeveral ? muteSelected() : changeClip({ ...menuStroke, muted: !menuStroke.muted }))}
+            onDelete={() => (menuSeveral ? deleteSelected() : removeClip(menuStroke.id))}
+            onMerge={mergeSelected}
             onChords={(chords) => void giveChords([{ id: menuStroke.id, chords }])}
             onRandom={() => giveRandomChords(menuStroke)}
             onClose={() => setStrokeMenu(null)}

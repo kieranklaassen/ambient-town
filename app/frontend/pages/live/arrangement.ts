@@ -141,6 +141,7 @@ import type { MadeInstrumentRef } from '@/audio/made-instruments'
 import { isFactorySampleId, keepsTime, variantOf, variantSoundSampleId, variantUrl, variantWithoutChord } from '@/audio/factory-sounds'
 import { withCurrentIds } from '@/audio/device-ids'
 import { withCurrentSettings } from '@/audio/device-versions'
+import { heardOps, unheardSounds, withPanOfToday } from '@/audio/one-channel'
 import {
   LIVE_CONTROLS,
   liveControl,
@@ -1406,13 +1407,16 @@ export class Arrangement {
   private readonly markersEntry = new MetaEntry(MARKERS_META, markersFromJson)
   private readonly performEntry = new MetaEntry(PERFORM_META_KEY, normalisePerformSet)
   private readonly instrumentEntry = new ScoreEntry(madeInstrumentOf)
+  /** How many channels a sound's audio has, where the page has it (`listenWith`). */
+  private ear: ((sampleId: number) => number | undefined) | null = null
 
   constructor(score: Score = createArrangementScore()) {
     // A piece saved while a device went by another id opens on the id of today (`audio/device-ids.ts`),
     // one saved while a device's numbers meant something else with the numbers that sound as they did
-    // (`audio/device-versions.ts`), and one saved with strokes on variants with each on the audio it
-    // plays (`saved-variants.ts`).
-    this.document = new ScoreDocument(withVariantsHeld(withCurrentSettings(withCurrentIds(score))))
+    // (`audio/device-versions.ts`), one saved while a pan took a sound in one channel down with the
+    // sounds to listen for named (`audio/one-channel.ts`), and one saved with strokes on variants with
+    // each on the audio it plays (`saved-variants.ts`).
+    this.document = new ScoreDocument(withVariantsHeld(withPanOfToday(withCurrentSettings(withCurrentIds(score)))))
     // The field is read at this document's tempo and length from here on
     // (`audio/tempo.ts`). The length can come back with an undo, so it is kept
     // up with every change, ahead of whoever else listens to the document.
@@ -1646,6 +1650,19 @@ export class Arrangement {
     this.document.apply(op, { label })
     // Two quick edits stay two undo steps.
     this.document.endGesture()
+  }
+
+  /**
+   * A commit as one undo step of its own, whatever was being done: what was in
+   * hand goes on after it (`ownStep`). For an edit that lands when it is ready
+   * and not when the pointer is up, as a merge of strokes does once its render
+   * is back: made under a drag of another stroke it would otherwise be one step
+   * with the drag, and one undo would take back both.
+   */
+  commitApart(next: readonly SampleRegion[], label: string, also: readonly Operation[] = []): void {
+    const held = this.suspendGesture()
+    this.commit(next, label, also)
+    this.resumeGesture(held)
   }
 
   /** Everything committed until `endGesture` undoes in one go: a drag, a painted stroke, an erase. */
@@ -2437,7 +2454,7 @@ export class Arrangement {
    */
   replace(score: Score = createArrangementScore()): void {
     this.forget()
-    const next = withVariantsHeld(withCurrentSettings(withCurrentIds(score)))
+    const next = withVariantsHeld(withPanOfToday(withCurrentSettings(withCurrentIds(score))))
     // The field is read at the new document's tempo and length from here on.
     // Before the document says it changed: whoever hears that reads the field
     // at once, and a marker past the end of the piece before is not one past this end.
@@ -2450,6 +2467,42 @@ export class Arrangement {
     this.amend(mixUpgradeOps(this.document.score), 'Mix')
     this.tidy()
     this.settle()
+    // A sound of it whose audio the page has already is not loaded again, and is heard here.
+    this.hearAll()
+  }
+
+  // One channel -----------------------------------------------------------------
+
+  /**
+   * Says how many channels a sound's audio has, where the page has the audio,
+   * so a piece that comes in with sounds still to be heard
+   * (`audio/one-channel.ts`) is carried over at once for those. Audio that
+   * arrives later is told with `heard`.
+   */
+  listenWith(ear: ((sampleId: number) => number | undefined) | null): void {
+    this.ear = ear
+    this.hearAll()
+  }
+
+  /**
+   * A sound's audio is here, with this many channels. A sound of a piece
+   * saved with its Depth at 0, before a pan took one channel as it takes two,
+   * has its fader turned down when it has one channel, so that it plays as it
+   * did. Outside the history: there is nothing to undo. Nothing for any
+   * other sound, and nothing the second time.
+   */
+  heard(sampleId: number, channels: number): void {
+    // The main station carries its piece over; this one holds it as given.
+    if (this.main) return
+    this.amend(heardOps(this.document.score, sampleId, channels), 'One channel')
+  }
+
+  private hearAll(): void {
+    if (!this.ear) return
+    for (const sampleId of unheardSounds(this.document.score)) {
+      const channels = this.ear(sampleId)
+      if (channels !== undefined) this.heard(sampleId, channels)
+    }
   }
 
   // Stations --------------------------------------------------------------------

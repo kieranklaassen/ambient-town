@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useSyncExternalS
 
 import type { DeviceDescriptor, PatchDevice, PresetSource } from '@kieranklaassen/live-mix'
 
-import { describeFactoryDevice } from '@/audio/factory'
+import { describeFactoryDevice, type ChainPatch } from '@/audio/factory'
 import { ownKey } from '@/audio/own-key'
 
 import {
@@ -68,6 +68,11 @@ export function fittedEffectPreset(
 
 const Context = createContext<SavedEffectPresets | null>(null)
 
+const NO_CHAINS: readonly ChainPatch[] = []
+
+/** The chains made in the app, for the Add effect place's list of chains: none where nothing provides them. */
+const MadeChains = createContext<readonly ChainPatch[]>(NO_CHAINS)
+
 export function SavedEffectPresetsProvider({
   made,
   describe = describeFactoryDevice,
@@ -114,7 +119,16 @@ export function SavedEffectPresetsProvider({
     // The snapshot too: `kept` and `last` are read from the library as each change is told.
     [made, snapshot, all],
   )
-  return <Context.Provider value={value}>{children}</Context.Provider>
+  return (
+    <Context.Provider value={value}>
+      <MadeChains.Provider value={snapshot.chains}>{children}</MadeChains.Provider>
+    </Context.Provider>
+  )
+}
+
+/** The chains made in the app and kept with the saved presets, in the order they were made. */
+export function useMadeChains(): readonly ChainPatch[] {
+  return useContext(MadeChains)
 }
 
 /** The saved presets and the way to save one; `canSave` is false where the page does not provide them. */

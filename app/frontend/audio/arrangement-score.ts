@@ -86,10 +86,12 @@ import {
   clampParam,
   createScore,
   defaultStrip,
+  findStripHost,
   findTrack,
   groupDestination,
   masterDestination,
   patchEffectOps,
+  scoreDeviceFromPatch,
   validateScore,
   type DeviceRegistry,
   type JsonObject,
@@ -203,6 +205,15 @@ export const MASTER_LIMITER_META = 'masterLimiter'
 export const REVERB_META = 'reverb'
 /** The entry that says the document's master level is the Master fader's: `{ held: true }`. */
 export const MIX_META = 'mix'
+/**
+ * The entry that says which pan a piece's levels are written for: `{ pan: 2 }`,
+ * with `unheard`, the ids of its sounds still to be heard, while it is being
+ * carried over. A piece without it is from before a pan took two channels
+ * whatever it was handed. `audio/one-channel.ts` says what follows from it.
+ */
+export const ONE_CHANNEL_META = 'oneChannel'
+/** The pan a new piece's levels are written for: the one that plays a sound in one channel as loud as the same sound in two. */
+export const ONE_CHANNEL_PAN = 2
 /** Where the Master fader stands in a new piece. */
 export const DEFAULT_MASTER_GAIN = 0.8
 
@@ -369,6 +380,7 @@ export function createArrangementScore(): Score {
     [MASTER_LIMITER_META]: { given: true },
     [MIX_META]: { held: true },
     [DEVICE_VERSIONS_META]: currentDeviceVersions(),
+    [ONE_CHANNEL_META]: { pan: ONE_CHANNEL_PAN },
   }
   return score
 }
@@ -497,6 +509,40 @@ export function chainOps(
     if (op.type === 'device.remove') return op.id === limiter.id ? [] : [op]
     if (op.type === 'device.add') return [{ ...op, index: pinned + added++ }]
     return [op]
+  })
+}
+
+/**
+ * The edits that add a chain's effects to `owner` after the effects it has, in
+ * the chain's order, each where an effect added alone would go: at the end,
+ * and on the master in front of the limiter while that is the last thing
+ * there. Nothing comes off. On such a master a chain that ends in a limiter
+ * of its own is added without it: the piece's stays the ceiling, with the
+ * Auto gain it has, and a second one behind it would only be in the way. A
+ * limiter anywhere else in a chain is one of its effects and goes with them.
+ * Apply them as one `batch` and the chain is one undo step. Throws when the
+ * score has no such owner.
+ */
+export function chainAddOps(score: Score, owner: string, chain: Pick<Patch, 'effects'>): Operation[] {
+  if (owner !== MASTER_OWNER && !findStripHost(score, owner)) {
+    throw new Error(`The piece has no "${owner}" to add effects to`)
+  }
+  const at = addedEffectIndex(score, owner)
+  const last = chain.effects[chain.effects.length - 1]
+  const effects = at !== undefined && last?.deviceId === MASTER_LIMITER ? chain.effects.slice(0, -1) : chain.effects
+  // Two of one effect in a chain are two devices: each takes an id nothing has, the one before it included.
+  const taken = takenDeviceIds(score)
+  return effects.map((effect, index): Operation => {
+    let n = 1
+    while (taken.has(`${effect.deviceId}-${n}`)) n += 1
+    const id = `${effect.deviceId}-${n}`
+    taken.add(id)
+    return {
+      type: 'device.add',
+      owner,
+      device: scoreDeviceFromPatch(id, effect),
+      ...(at !== undefined ? { index: at + index } : {}),
+    }
   })
 }
 

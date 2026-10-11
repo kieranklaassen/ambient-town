@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { ScaleLock } from './play-tools'
-import { NoteSettler, SING_RELEASE_WINDOWS, SING_SETTLE_WINDOWS, sungNote, type SingEvent } from './sing-notes'
+import { NoteSettler, SING_RELEASE_WINDOWS, SING_SETTLE_WINDOWS, pulledNote, stepWait, sungNote, type SingEvent } from './sing-notes'
 
 const C_MAJOR: ScaleLock = { root: 0, scale: 'major' }
 
@@ -92,5 +92,72 @@ describe('NoteSettler', () => {
     expect(settler.end(6)).toEqual([{ type: 'off', window: 6 }])
     expect(settler.sounding).toBe(false)
     expect(settler.end(7)).toEqual([])
+  })
+})
+
+describe('pulledNote', () => {
+  it('goes all the way to its note, part of the way, or stays where it was sung', () => {
+    expect(pulledNote(60.4, 60, 1)).toBe(60)
+    expect(pulledNote(60.4, 60, 0.5)).toBe(60.2)
+    expect(pulledNote(60.4, 60, 0)).toBe(60.4)
+    expect(pulledNote(63.2, 62, 0.25)).toBe(62.9)
+  })
+
+  it('is a pitch to the cent, on the keyboard, whatever the amount', () => {
+    expect(pulledNote(60.123456, 60, 0)).toBe(60.12)
+    expect(pulledNote(3, 24, 0)).toBe(24)
+    expect(pulledNote(60.4, 60, 7)).toBe(60)
+    expect(pulledNote(60.4, 60, -1)).toBe(60.4)
+  })
+})
+
+describe('stepWait', () => {
+  const grid = 0.125
+  const base = { gridSec: grid, amount: 1, earlierSec: 0.08 }
+
+  it('holds a note sung ahead of its step until it lands on it', () => {
+    // Sung 30 ms before the step at 1 s, found 80 ms after it was sung: it sounds 30 ms later, and lands 80 ms earlier than that.
+    expect(stepWait({ ...base, sungSec: 0.97, nowSec: 1.05 })).toBeCloseTo(0.03, 6)
+  })
+
+  it('plays a note sung after its step at once', () => {
+    expect(stepWait({ ...base, sungSec: 1.03, nowSec: 1.11 })).toBe(0)
+    expect(stepWait({ ...base, sungSec: 1, nowSec: 1.08 })).toBe(0)
+  })
+
+  it('goes part of the way with less of it, and nowhere with none', () => {
+    expect(stepWait({ ...base, amount: 0.5, sungSec: 0.97, nowSec: 1.05 })).toBeCloseTo(0.015, 6)
+    expect(stepWait({ ...base, amount: 0, sungSec: 0.97, nowSec: 1.05 })).toBe(0)
+    expect(stepWait({ ...base, gridSec: 0, sungSec: 0.97, nowSec: 1.05 })).toBe(0)
+  })
+
+  it('takes up what this note took longer or shorter to be found than notes do', () => {
+    // Found 20 ms sooner than the 80 ms a note takes: it waits those 20 ms more, to land where the rest do.
+    expect(stepWait({ ...base, sungSec: 0.97, nowSec: 1.03 })).toBeCloseTo(0.05, 6)
+    // Found so late that its step has gone by: at once.
+    expect(stepWait({ ...base, sungSec: 0.97, nowSec: 1.2 })).toBe(0)
+  })
+
+  it('never waits longer than a step, and not at all on a clock it cannot read', () => {
+    expect(stepWait({ ...base, sungSec: 0.94, nowSec: 0.2 })).toBe(grid)
+    expect(stepWait({ ...base, sungSec: Number.NaN, nowSec: 1 })).toBe(0)
+  })
+})
+
+describe('NoteSettler, with a feel', () => {
+  it('holds a note through a wider wobble when it is told to', () => {
+    const wobble = [...held(62, 6), 62.95, 62.95, 62.95, 61.05, 61.05, 61.05, ...held(62, 6)]
+    const plain = new NoteSettler({ snap: (midi) => sungNote(midi, null), settleWindows: 3 })
+    const wide = new NoteSettler({ snap: (midi) => sungNote(midi, null), settleWindows: 3, holdSemitones: 1.3 })
+    expect(wobble.flatMap((midi, window) => plain.push(midi, window)).filter((event) => event.type === 'on').length).toBeGreaterThan(1)
+    expect(wobble.flatMap((midi, window) => wide.push(midi, window)).filter((event) => event.type === 'on').length).toBe(1)
+  })
+
+  it('settles on a pitch that wobbles more when it is given more spread', () => {
+    const wobbly = [62.4, 61.7, 62.5, 61.6, 62.3, 61.8, 62.4, 61.7]
+    const narrow = new NoteSettler({ snap: (midi) => sungNote(midi, null) })
+    const broad = new NoteSettler({ snap: (midi) => sungNote(midi, null), spreadSemitones: 1 })
+    expect(wobbly.flatMap((midi, window) => narrow.push(midi, window))).toEqual([])
+    expect(brief(wobbly.flatMap((midi, window) => broad.push(midi, window)))).toEqual(['on 62 @0'])
   })
 })

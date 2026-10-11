@@ -4,17 +4,19 @@ import { matchRanges } from './pick-search'
 
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
+import { SearchField, Tally, Tick } from '@/kit'
+
 import { keyLine, keysLine } from './info-keys'
 
 // What the browser's three lists share: the play cell that leads a row, the
 // line that runs along a row while it sounds, the header a group folds under,
-// the search row with the Preview cell, the chips and kind cells under it, the
+// the search row with the Play on click switch, the chips and kind cells under it, the
 // star that ends a row, and the footer the picked row opens in.
 
-/** Preview mode as a list is given it: whether a click on a row also plays it, and the cell that turns that on and off. */
+/** Play on click as a list is given it: whether a click on a row also plays it, and the switch that turns that on and off. */
 export interface PreviewModeProps {
   previewMode?: boolean
-  /** Left out, the list has no Preview cell. */
+  /** Left out, the list has no Play on click switch. */
   onPreviewModeChange?: (on: boolean) => void
 }
 
@@ -177,23 +179,16 @@ interface SearchRowProps extends PreviewModeProps {
 
 /**
  * The search field that heads a list: a magnifier, the field, then once
- * something is typed how many rows it found and the cell that clears it, and
- * the Preview cell last. Escape in the field clears it too, and Return or
- * Down hands the keys to the list.
+ * something is typed how many rows it found and the cross that clears it,
+ * and beside the field the Play on click switch. Escape in the field clears
+ * it too, and Return or Down hands the keys to the list.
  */
 export function SearchRow({ value, onChange, placeholder, shown, total, label, testId, countTestId, info, onInto, previewMode = false, onPreviewModeChange }: SearchRowProps) {
   const typed = value !== ''
   return (
-    <div className="al-search flex h-5 shrink-0 border-b border-al-border bg-al-sunken" role="search">
-      <span aria-hidden="true" className={`al-search__glass w-5 shrink-0 items-center justify-center ${typed ? 'text-al-accent' : 'text-al-muted'}`}>
-        <svg viewBox="0 0 10 10" width="9" height="9" fill="none" stroke="currentColor" strokeWidth="1.2">
-          <circle cx="4.2" cy="4.2" r="2.9" />
-          <path d="M6.4 6.4L9 9" />
-        </svg>
-      </span>
-      <input
-        type="text"
-        role="searchbox"
+    <div className="al-search shrink-0" role="search">
+      <SearchField
+        label={label}
         value={value}
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={(event) => {
@@ -209,41 +204,32 @@ export function SearchRow({ value, onChange, placeholder, shown, total, label, t
         }}
         placeholder={placeholder}
         title={`${label}: a word finds it by name, kind or what it is made of. Escape clears.`}
-        className="al-field al-search__field min-w-0 flex-1"
-        aria-label={label}
         autoComplete="off"
         spellCheck={false}
         data-testid={testId}
         {...infoProps('Search', infoText(info, [onInto && 'Return or Down goes on into the list, where Return puts the picked row to use.', typed && 'Escape empties it.'].filter(Boolean).join(' '), keyLine('browser.focusFilter')))}
+        found={
+          typed && (
+            <Tally title="How many rows the search found, of all there are" data-testid={countTestId} {...infoProps('Found', 'How many rows the search found, of all the list holds. The chips under the search say how many of them each one shows.')}>
+              {shown} of {total}
+            </Tally>
+          )
+        }
+        onClear={typed ? () => onChange('') : undefined}
+        clearProps={{
+          title: 'Clear the search (Escape)',
+          'data-testid': `${testId}-clear`,
+          ...infoProps('Clear search', infoText('Empties the search, so the list shows everything again.', keysLine('Escape'))),
+        }}
       />
-      {typed && (
-        <>
-          <span className="al-search__count shrink-0 items-center whitespace-nowrap px-1.5 font-mono text-[9px] text-al-muted" title="How many rows the search found, of all there are" data-testid={countTestId} {...infoProps('Found', 'How many rows the search found, of all the list holds. The chips under the search say how many of them each one shows.')}>
-            {shown} of {total}
-          </span>
-          <button
-            type="button"
-            onClick={() => onChange('')}
-            aria-label="Clear the search"
-            title="Clear the search (Escape)"
-            className="al-cell w-5 border-l border-r-0 border-al-border px-0"
-            data-testid={`${testId}-clear`}
-            {...infoProps('Clear search', infoText('Empties the search, so the list shows everything again.', keysLine('Escape')))}
-          >
-            ×
-          </button>
-        </>
-      )}
       {onPreviewModeChange && (
-        <button
-          type="button"
-          aria-pressed={previewMode}
-          onClick={() => onPreviewModeChange(!previewMode)}
-          title={previewMode ? 'Preview is on: a click on a row plays it as well as picking it. Click to turn it off.' : 'Preview is off: a click on a row only picks it, and its play cell still plays it. Click to turn it on.'}
-          className={`al-cell al-search__preview border-l border-r-0 border-al-border text-[10px] ${previewMode ? 'al-cell--on' : ''}`}
+        <Tick
+          on={previewMode}
+          onChange={onPreviewModeChange}
+          title={previewMode ? 'Play on click is on: a click on a row plays it as well as picking it. Click to turn it off.' : 'Play on click is off: a click on a row only picks it, and its play cell still plays it. Click to turn it on.'}
           data-testid="preview-mode"
           {...infoProps(
-            'Preview',
+            'Play on click',
             infoText(
               previewMode
                 ? 'Makes a click on a row play it as well as pick it. It is on now: turn it off to pick rows in silence. The play cell at the start of a row plays it either way.'
@@ -252,8 +238,8 @@ export function SearchRow({ value, onChange, placeholder, shown, total, label, t
             ),
           )}
         >
-          Preview
-        </button>
+          Play on click
+        </Tick>
       )}
     </div>
   )
@@ -342,7 +328,7 @@ interface ScopeChipsProps {
 }
 
 /** What a chip's state adds to what it is, for the info view. */
-function scopeStateInfo(on: boolean, count: number, dead: boolean): string {
+export function scopeStateInfo(on: boolean, count: number, dead: boolean): string {
   if (on) return `It is on: the list shows its ${countOf(count, 'row')}. One chip is on at a time.`
   if (dead) return 'Nothing is behind it now, so it cannot be picked.'
   return 'The number is how many rows it holds for what is typed. One chip is on at a time.'
@@ -395,6 +381,20 @@ interface KindCellsProps {
   cellTestId: (key: string) => string
 }
 
+/** What a kind cell's tooltip says, by whether it is on and whether anything is behind it. */
+export function kindTitle(name: string, on: boolean, count: number): string {
+  return on ? `Showing ${name} alone. Click to show every kind again.` : count === 0 ? `No ${name} here now` : `Show ${name} alone`
+}
+
+/** The same for the info view. */
+export function kindInfo(name: string, on: boolean, count: number): string {
+  return on
+    ? `The list shows ${name} alone. Another press shows every kind again. The number is how many rows of this kind the search and the chips leave.`
+    : count === 0
+      ? `Nothing of this kind is left by the search and the chip that is on, so there is nothing to show.`
+      : `Narrows the list to ${name} alone; another press shows every kind again. The number is how many rows of this kind the search and the chips leave.`
+}
+
 /** One cell per kind with how many rows it holds now: a click shows that kind alone, another click all again. */
 export function KindCells({ kinds, value, onChange, label, testId, cellTestId }: KindCellsProps) {
   return (
@@ -409,17 +409,10 @@ export function KindCells({ kinds, value, onChange, label, testId, cellTestId }:
               disabled={!on && count === 0}
               onClick={() => onChange(on ? null : key)}
               aria-pressed={on}
-              title={on ? `Showing ${name} alone. Click to show every kind again.` : count === 0 ? `No ${name} here now` : `Show ${name} alone`}
+              title={kindTitle(name, on, count)}
               className={`al-cell al-kind ${on ? 'al-cell--on' : ''}`}
               data-testid={cellTestId(key)}
-              {...infoProps(
-                name,
-                on
-                  ? `The list shows ${name} alone. Another press shows every kind again. The number is how many rows of this kind the search and the chips leave.`
-                  : count === 0
-                    ? `Nothing of this kind is left by the search and the chip that is on, so there is nothing to show.`
-                    : `Narrows the list to ${name} alone; another press shows every kind again. The number is how many rows of this kind the search and the chips leave.`,
-              )}
+              {...infoProps(name, kindInfo(name, on, count))}
             >
               <span className="truncate">{name}</span>
               <span className="al-kind__count font-mono text-[9px] opacity-70" data-testid="kind-count">{count}</span>
@@ -652,7 +645,7 @@ const ROWS_A_PAGE = 10
 
 /**
  * A list's own keys while it has the focus: up and down walk the rows, each
- * picked as it is landed on (so with Preview on it is heard), Page Up and
+ * picked as it is landed on (so with Play on click on it is heard), Page Up and
  * Page Down do the same a page of rows at a time, Home and End go to the
  * first row and the last, Space starts and stops the picked row's preview
  * (and so does Shift+Return, Live's key for hearing a row), Return puts the

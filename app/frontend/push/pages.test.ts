@@ -10,7 +10,7 @@ import { CHAINS, PRESETS } from '@/audio/factory'
 import { CHAIN_PACKS, loadPackChains, loadPacks, packChains, packPresets } from '@/audio/factory-packs'
 import { keepsTime } from '@/audio/factory-sounds'
 import { instrumentChoices } from '@/pages/live/instrument-rack'
-import { groupByKind } from '@/pages/live/sample-browser'
+import { groupByKind, sampleGroupOf } from '@/pages/live/sample-browser'
 import { createSampleRegion } from '@/pages/live/timeline-model'
 
 import { PUSH_LED_COLORS } from './colors'
@@ -264,7 +264,7 @@ describe('the piece page', () => {
     const { push, host, script } = made
     push.tap('sessionDisplay')
     const screen = script.render()
-    expect(labels(screen?.top)).toEqual(['Loop', 'Follow', null, 'Reseed', 'Another', 'Plain', '× 2', 'Marker'])
+    expect(labels(screen?.top)).toEqual(['Loop', 'Follow', null, 'New seed', 'Another', 'Plain', 'Double', 'Marker'])
     expect(labels(screen?.bottom)).toEqual([
       '‹ Marker',
       'Marker ›',
@@ -830,7 +830,10 @@ describe('the browser', () => {
     push.tap('mix')
     push.tap('add')
     const factory = host.state().sounds.filter((sound) => sound.source === 'factory')
-    const onScreen = groupByKind(factory, (sound) => sound.kind).flatMap((group) => group.rows)
+    // The basses, the drums and the glitches are each a group ahead of their kind, there and here.
+    const groupOf = (sound: (typeof factory)[number]) => sampleGroupOf(sound, sound.kind ?? undefined)
+    const onScreen = groupByKind(factory, groupOf).flatMap((group) => group.rows)
+    expect(new Set(factory.map(groupOf))).toEqual(new Set([...new Set(factory.map((sound) => sound.kind)), 'bass', 'drums', 'glitch']))
     // The library names some kinds twice over, apart: the screen gathers them, and so does the list here.
     expect(onScreen.map((sound) => sound.id)).not.toEqual(factory.map((sound) => sound.id))
     const listed: (string | null)[] = []
@@ -846,17 +849,17 @@ describe('the browser', () => {
     push.press('shift')
     push.tap('pageRight')
     push.release('shift')
-    const next = onScreen.find((sound) => sound.kind !== onScreen[0].kind)!
+    const next = onScreen.find((sound) => groupOf(sound) !== groupOf(onScreen[0]))!
     expect(host.page.brush?.id).toBe(next.id)
   })
 
   it('hears a sound before it is used, and each one the list is walked to while it plays', async () => {
     const made = await rig({ model: 3 })
     const { push, host, script } = made
-    // By kind, as the list comes.
+    // By group, as the list comes: the kinds, and the basses, the drums and the glitches apart.
     const factory = groupByKind(
       host.state().sounds.filter((sound) => sound.source === 'factory'),
-      (sound) => sound.kind,
+      (sound) => sampleGroupOf(sound, sound.kind ?? undefined),
     ).flatMap((group) => group.rows)
     push.tap('mix')
     push.tap('add')

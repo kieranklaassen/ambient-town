@@ -21,14 +21,48 @@ all of that way's controls under the cells until its Close cell shuts it, so it 
 (`record-mode-note.tsx`; `layout-check.mjs` with the project's files
 measures both).
 
-- **Sing** switches listening on and off. On, it asks for the live input if
-  it is not on yet. Nothing else opens the microphone: Keep never does.
-- **Voice** and **Hits** choose what is listened for.
-- **Snap** takes each note to the piece's key (the Key in the header), and
-  each hit to the nearest quarter of a beat. Off, a note is the nearest key
-  of the keyboard and a hit stays where it fell.
-- **+ Voice** keeps the voice itself beside the notes, as an Input take.
+- **Start listening** switches listening on and off. On, it asks for the
+  live input if it is not on yet. Nothing else opens the microphone: Keep
+  never does.
 - **Keep** keeps what was sung in the last pass of the loop.
+- **Set** picks which of Sing's settings show: **Notes**, **Feel** or
+  **Moves**. On a low bar it is a list.
+
+Notes:
+
+- **Hears**: **Voice** or **Hits**, what is listened for.
+- **Notes** (Voice): what a sung note is pulled to. **Free** is where it was
+  sung, between two keys too; **Keys** the nearest key of the keyboard;
+  **Key** the nearest note of the piece's key (the Key in the Play block of
+  the Keys). In Hits the row is the grid a kept hit moves to: Free, 1/8, 1/16.
+- **Kept**: **Keep my voice too** keeps the voice itself beside the notes, as
+  an Input take.
+
+Feel:
+
+- **Pull**: how far a note goes to what Notes says, 0 to 100%. At 50% a note
+  sung a fifth of a semitone flat of its key plays a tenth flat.
+- **Time**: Free, 1/4, 1/8 or 1/16. With a step picked and the piece
+  playing, a note sung ahead of its nearest step waits for it; one sung
+  after its step plays at once. In the narrow panel it is a list.
+- **Tight**: how far a note goes to its step, or a kept hit to its grid.
+- **Follows**: **Quick**, **Even** or **Steady**: how readily a turn of the
+  voice is a new note.
+- **Loud**: how much how loud you sing sets how loud each note plays. At 0
+  every note plays at one level; at 100% the softest is 24 dB down.
+
+Moves:
+
+- **Vowel** and **Loud** each have a bar that shows where the voice stands
+  and **Pick a knob**: every knob and fader that has a position is boxed,
+  and the one that is clicked is moved by that source from then on, from
+  where it stands to the top of its travel. Two lists beside it set another
+  range; × takes it off. **Add a filter** puts a low-pass on the Keys and
+  gives its frequency to the vowel in one press.
+- **Vowels**: the two vowels a knob goes between, O and A at first.
+  **Learn** takes them from the voice: hold the one, then the other.
+- **Plays**: with **Play notes** off the voice plays nothing and only moves
+  its knobs, for shaping a sound the hands play.
 
 The display shows the last six seconds: the pitch as a thin line, each note
 as a bar once it has settled, each hit as a tick at one of three heights.
@@ -47,9 +81,13 @@ panel that the edge of the bar cuts brings the whole panel into the bar.
 
 What is different under a finger (`(pointer: coarse)`):
 
-- **Sing** and **Keep** share the first row, which is two cells tall (40 px),
-  with what Sing is doing between them. Voice, Hits, Snap and + Voice share
-  the row under it, a cell tall, each a quarter of the panel wide.
+- Nothing of Sing that is pressed is narrower than 40 px in the narrow
+  panel: the choices' cells, the lists, Pick a knob, Learn. Time's four
+  steps do not fit as cells that wide, so there a list picks the step.
+  **Sing** and **Keep** stand in a row 40 px tall, the kit's finger size
+  (`lm-finger`). With a phone on its side the panel is six rows low: Sing
+  closes up by a few pixels there, so that the drawing of what is heard is
+  whole above the foot of the panel.
 - The microphone is asked for with **echo cancelling**, and with the rest of
   the browser's voice processing off. A phone's speaker stands beside its
   microphone: without it the instrument that a sung note plays is heard by
@@ -105,6 +143,73 @@ the panel makes it a `Keys N` take. The instrument comes in a moment after
 the voice, because the pitch has to settle first; the kept stroke is moved
 earlier by that much, so it lands where the line was sung.
 
+A sung note that stands on a key plays under that key's name, so it shares
+its voice with the same key held down or latched, and with a chord that
+holds it: each of them holds the note for itself, and it sounds until the
+last has let go (a chord that moves on does not end a note still sung, and a
+sung note that ends leaves the chord its own). One between two keys has no
+key to share with: it plays under
+a name no key has, with its pitch to the cent (`TUNED_NOTE_BASE` in
+`audio/play-tools.ts`), which is what lets Free and a Pull under 100% sound
+between the keys. The pitch is taken when the note begins and held: the
+engine has no way to move a note that sounds, so a slide is a new note once
+it has gone more than half a semitone. A hosted plug-in under the keys plays
+the nearest key.
+
+A note that waits for its step sounds that same moment after the step
+(64 to 84 ms over the headless runs), as every sung note sounds that much after
+the voice; Keep takes the moment off again, which puts the kept note on the
+step. A note sung after its step cannot be moved back. The steps are the
+timeline's, so the wait follows the tape's speed. A voice sings one note at
+a time: of two notes sung into one step the later one sounds, and a note
+that still rings out its wait ends as the next begins. A change of the mode
+or of Follows drops a note that still waits.
+
+## The voice as a controller
+
+Beside its notes a voice has a loudness and a vowel
+(`app/frontend/audio/sing-expression.ts`, `vowel.ts`), each a value from 0
+to 1 read with every window of the pitch.
+
+- **Loudness** is measured against the voice itself: the loudest it has been
+  lately is the top, and what is sung is placed in the 30 dB under it, so a
+  microphone on a desk and one at the lips both reach from soft to loud.
+- **Vowel**: the two lowest resonances of the mouth are read from the
+  spectrum's envelope between the harmonics, and the sound is placed between
+  the two vowels that are set, by where it stands between them on the Bark
+  scale. The middle of the last five readings is taken and smoothed over
+  70 ms. Above about 480 Hz the harmonics are too far apart to tell a vowel,
+  and the last one read is held.
+
+What they move is a control surface of its own (`audio/voice-map.ts`,
+`use-voice-map.ts`), kept in the browser beside the keys' and the
+controllers' maps (`ambient-live:voice-map`): each source is a fader whose
+position a knob follows over the range it was given, as a knob of a MIDI
+controller would. A move is said at most every 25 ms and a 127th of the
+travel at a time; the knob stays where the voice left it and is saved there
+with the piece. Where the voice puts a knob is no step for undo, and does not
+take redo away: a sung line would otherwise fill the history (500 steps) and
+push every edit made by hand out of it. Undo goes to the last thing done by
+hand, the filter that Add a filter added among them.
+
+A button has no position and a switch (mute, solo, the microphone's monitor)
+only two: neither can be picked. A knob that is no longer in the piece (its
+effect was removed) moves nothing: its row reads as one with no knob and
+says that the knob is gone, Add a filter is offered again, and a × forgets
+it (`gone: true` under `moves` for an agent, which `unmap_voice` takes off).
+Left alone the mapping waits in the browser, as a controller's does, and is
+the voice's again when an undo brings the knob back; an effect added later
+that is given the same id is moved too, which is why it stays in sight. Add
+a filter adds one filter: while the vowel moves a filter on the Keys it is
+not offered, and an agent that asks is told so. Learn takes a vowel only
+while it is being sung, not from the tail of a note: a reading counts as
+sung for about 140 ms, so a held vowel that loses its pitch for a moment is
+still held, and a silence ends it at once. On a remote station Sing is
+refused, and so is this.
+
+By hand, the two lists beside a source set the range of its first knob, and
+× takes every knob off the source; an agent sets and takes each one by name.
+
 ## Hits
 
 Each mouth sound is found as an onset and sorted by how bright it is: low
@@ -118,11 +223,17 @@ it was sung.
 ## What is and is not saved
 
 A kept phrase is a take and a stroke like any other, so it is saved, undone
-and exported as they are. The piece carries nothing new. Mode, Snap and
-+ Voice are remembered in the browser (`ambient-live.sing`); Sing itself is
-off whenever the app opens.
+and exported as they are. The piece carries nothing new. Sing's settings are
+remembered in the browser (`ambient-live.sing`; what was stored as Snap is
+read as Key or Keys, and as the hits' grid), and so are the knobs the voice
+moves (`ambient-live:voice-map`). Sing itself is off whenever the app opens.
+A filter that Add a filter put on the Keys is an effect like any other and
+is saved with the piece.
 
-An agent has `set_sing` and `keep_sung`, and `set_record_mode` for the cells.
+An agent has `set_sing` (every setting, Learn, and what is heard: the notes
+with how loud each was, the loudness and the vowel now, the two resonances),
+`map_voice` and `unmap_voice` for the knobs, `keep_sung`, and
+`set_record_mode` for the cells.
 
 ## What was checked
 
@@ -130,5 +241,34 @@ Unit tests beside each module, and a headless run with a stand-in microphone
 (a hummed line with one flat note; thumps, hisses and clicks): the notes
 heard, where the kept stroke lands, what it plays, six slices on the grid.
 
+For the settings and the voice as a controller, `check-sing-voice.mjs` with
+the project's files, in headless Chromium on the built app. The microphone
+is a made voice: a buzz at a pitch through the resonances of a mouth.
+
+- O held, opened to A over two seconds, A held: the vowel reads 0.05, rises
+  without a step back, and reads 0.98; the filter Add a filter put on goes
+  from 454 Hz to 4.7 kHz with it, and the instrument is three times as
+  bright above 1.5 kHz at A as at O. With Play notes off the output is
+  silent and the filter still opens.
+- A note sung at 65.80 (a fifth of a semitone under F sharp) in C major
+  plays at 65.80 Free, 66.00 on Keys, 65.90 on Keys at 50%, 65.00 on Key,
+  65.40 at 50%, 65.60 at 25% and 65.80 at 0%, each to the cent.
+- A swell of 30 dB takes the loudness from under 0.1 to 1 without a step
+  back, and the Keys' fader over the range it was given.
+- Notes sung 20 and 10 dB softer than the loudest play about 14 and 5 dB
+  softer with Loud at 100%, about 8 and 3 dB at 50%, and at one level at 0.
+- With Time on 1/4, the notes sung ahead of a step sound together, 64 to
+  84 ms after it from run to run, and none in the quarter before a step; kept and played back,
+  they are within about 10 ms of their steps.
+- After six seconds of a voice moving a filter and a fader in turn, the
+  first undo takes away the filter that Add a filter added and the second
+  an edit made by hand before it; redo brings both back, and the filter is
+  the vowel's again. Asked for a second filter, it adds none and says why.
+- Learn takes two vowels that are on no list to within a quarter of a Bark,
+  and after it the one stands at 0 and the other at 1.
+
 Not checked: nobody has listened to it or sung into it. The thresholds were
-set against synthetic tones and noise, not a voice in a room.
+set against synthetic tones and noise, not a voice in a room. A made vowel
+has clean, steady resonances; a real voice has breath, a room and a
+microphone in it, and vowels that differ from one singer to the next, which
+is what Learn is for and what only a voice can show.
