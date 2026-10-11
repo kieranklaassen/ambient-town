@@ -12,9 +12,11 @@ import { Knob, findInfo } from '@kieranklaassen/live-mix/react'
 
 import { memoryStorage } from '@/agent/testing'
 import { KEY_MAP_STORAGE_KEY, createLiveControlSurface } from '@/audio/live-controls'
+import { followHeldActions } from '@/pages/live/map-holds'
 import MapOverlay from '@/pages/live/map-overlay'
 import MapPanel, { mapHint } from '@/pages/live/map-panel'
 import {
+  FREEZE_HOLD_ACTION,
   MAP_LABELS_STORAGE_KEY,
   fallbackTargetLabel,
   findMapSpots,
@@ -25,6 +27,7 @@ import {
   markerJumpNumber,
   markerMapTargets,
   readMapLabels,
+  recordMapTargets,
   shortSourceLabel,
   uiAction,
   uiChordSwap,
@@ -166,6 +169,21 @@ describe('what can be mapped', () => {
     expect(uiAction('marker.set')).toBeUndefined()
     unmount()
     expect(uiAction('ui:transport-loop')).toBeUndefined()
+  })
+
+  it('is a pad that is held by the name it carries, and keeps its name while it reads what it is doing', () => {
+    render(
+      <button type="button" data-testid="freeze-hold" data-map-target={FREEZE_HOLD_ACTION}>
+        Holding
+      </button>,
+    )
+    expect(mapTargetFor(screen.getByTestId('freeze-hold'), null)).toEqual({
+      target: action('freeze.hold'),
+      label: 'Freeze hold',
+    })
+    // It is offered whatever the Record panel shows, and named so in a list that never saw the pad.
+    expect(recordMapTargets()).toEqual([{ target: action('freeze.hold'), label: 'Freeze hold' }])
+    expect(fallbackTargetLabel(action('freeze.hold'))).toBe('Freeze hold')
   })
 
   it('flips between the two of a choice of two: a press given to the picked one goes to the other', () => {
@@ -439,6 +457,38 @@ describe('a mapped key, out of the mode', () => {
     })
     expect(taken).toBe(true)
     expect(model().mode).toBeNull()
+  })
+
+  it('says to its surface that it came up, which is how a button it holds down is let go', () => {
+    const { model, keys } = mapped()
+    const heard: ControlEvent[] = []
+    keys.onChange((change) => {
+      if (change.type === 'event') heard.push(change.event)
+    })
+    const lift = (code: string, init: KeyboardEventInit = {}) =>
+      act(() => model().liftKey(new KeyboardEvent('keyup', { code, bubbles: true, ...init })))
+    act(() => void model().takeKey(press('Digit2')))
+    lift('Digit2')
+    expect(heard.map((event) => event.kind === 'trigger' && event.on)).toEqual([true, false])
+    // With Shift gone down meanwhile it is the same key coming up; a key nobody mapped says nothing.
+    lift('Digit2', { shiftKey: true })
+    lift('Digit3')
+    expect(heard).toHaveLength(3)
+  })
+
+  it('holds a held button down for as long as it is down, and lets it go as it comes up', () => {
+    const made = setup()
+    const freeze: string[] = []
+    followHeldActions([made.midi, made.keys], (id) =>
+      id === FREEZE_HOLD_ACTION ? { press: () => {}, release: () => void freeze.push('up') } : undefined,
+    )
+    act(() => made.model().map('key', { kind: 'key', code: 'KeyF' }, { target: action(FREEZE_HOLD_ACTION), label: 'Freeze hold' }))
+    act(() => void made.model().takeKey(press('KeyF')))
+    act(() => void made.model().takeKey(press('KeyF', { repeat: true })))
+    expect(made.done).toEqual(['freeze.hold'])
+    expect(freeze).toEqual([])
+    act(() => made.model().liftKey(new KeyboardEvent('keyup', { code: 'KeyF', bubbles: true })))
+    expect(freeze).toEqual(['up'])
   })
 
   it('is its shortcut again once the mapping is removed', () => {

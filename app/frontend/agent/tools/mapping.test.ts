@@ -141,6 +141,64 @@ describe('map_control', () => {
   })
 })
 
+describe('Freeze, held', () => {
+  const FREEZE = 'action:freeze.hold'
+
+  it('is listed whatever the Record panel shows', async () => {
+    const { controls } = await call(createTestHost(), 'get_map', { controls: true })
+    expect(controls.find((entry: Row) => entry.control === FREEZE)).toEqual({ control: FREEZE, name: 'Freeze hold' })
+  })
+
+  it('is held by a sustain pedal for as long as the pedal is down', async () => {
+    const host = createTestHost()
+    const mapped = await call(host, 'map_control', { control: FREEZE, kind: 'cc', number: 64 })
+    expect(mapped.midi).toEqual([{ control: FREEZE, name: 'Freeze hold', source: expect.stringContaining('64') }])
+    host.surface.handle(cc(64, 127))
+    expect(await call(host, 'freeze_moment')).toMatchObject({ held: true })
+    // A pedal that sends its travel is one hold, and half way up it is still down.
+    host.surface.handle(cc(64, 90))
+    expect(await call(host, 'freeze_moment')).toMatchObject({ held: true })
+    host.surface.handle(cc(64, 0))
+    expect(await call(host, 'freeze_moment')).toMatchObject({ held: false })
+    // The foot does not bring the panel up: the hands are playing.
+    expect(host.page.record.mode).not.toBe('freeze')
+  })
+
+  it('is held by a pad and by a key while each is down', async () => {
+    const host = createTestHost()
+    await call(host, 'map_control', { control: FREEZE, kind: 'note', number: 40 })
+    await call(host, 'map_control', { control: FREEZE, key: 'f' })
+    host.surface.handle(pad(40))
+    expect(await call(host, 'freeze_moment')).toMatchObject({ held: true })
+    host.surface.handle(decoder.decode(Uint8Array.from([0x80, 40, 0]))[0])
+    expect(await call(host, 'freeze_moment')).toMatchObject({ held: false })
+    host.keySurface.handle(key('KeyF'))
+    expect(await call(host, 'freeze_moment')).toMatchObject({ held: true })
+    host.keySurface.handle(triggerEvent({ kind: 'key', code: 'KeyF' }, false))
+    expect(await call(host, 'freeze_moment')).toMatchObject({ held: false })
+  })
+
+  it('with the latch, holds from one press of the pedal to the next', async () => {
+    const host = createTestHost()
+    await call(host, 'freeze_moment', { latch: true })
+    await call(host, 'map_control', { control: FREEZE, kind: 'cc', number: 64 })
+    host.surface.handle(cc(64, 127))
+    host.surface.handle(cc(64, 0))
+    expect(await call(host, 'freeze_moment')).toMatchObject({ held: true, latch: true })
+    host.surface.handle(cc(64, 127))
+    host.surface.handle(cc(64, 0))
+    expect(await call(host, 'freeze_moment')).toMatchObject({ held: false })
+  })
+
+  it('is let go when the pedal is taken off it while it is down', async () => {
+    const host = createTestHost()
+    await call(host, 'map_control', { control: FREEZE, kind: 'cc', number: 64 })
+    host.surface.handle(cc(64, 127))
+    await call(host, 'unmap_control', { map: 'midi', control: FREEZE })
+    expect(await call(host, 'freeze_moment')).toMatchObject({ held: false })
+  })
+})
+
 describe('the controls of the performance', () => {
   it('are listed whatever the bottom bar shows: scenes and cues by place, Reset, and the three dials', async () => {
     const { controls } = await call(createTestHost(), 'get_map', { controls: true })

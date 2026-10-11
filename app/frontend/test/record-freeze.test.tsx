@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { resolveInfo } from '@kieranklaassen/live-mix/react'
 
+import { FREEZE_HOLD_ACTION, mapTargetFor } from '@/pages/live/map-targets'
 import { FREEZE_DRAWN_BINS, freezePath, type FreezeTools } from '@/pages/live/record-freeze'
 import RecordPanel from '@/pages/live/record-panel'
 import { DEFAULT_FREEZE, FREEZE_BINS, FREEZE_KEY, FREEZE_PARAMS, readFreeze } from '@/pages/live/use-freeze'
@@ -66,16 +67,41 @@ describe('Freeze in the Record panel', () => {
     expect(freeze.onPress).toHaveBeenCalledTimes(3)
   })
 
-  it('lets go of a hold when the cell loses the focus, unless it is latched', () => {
+  it('is a held action to a key, a pad or a pedal, by a name of its own and not as a click', () => {
+    panel(freezeTools())
+    const cell = screen.getByTestId('freeze-hold')
+    expect(mapTargetFor(cell, null)).toEqual({ target: { kind: 'action', id: FREEZE_HOLD_ACTION }, label: 'Freeze hold' })
+    expect(text('freeze-hold')).toContain('sustain pedal')
+    // Latch and Keep are pressed: a click on each.
+    expect(mapTargetFor(screen.getByTestId('freeze-latch'), null)?.target).toEqual({ kind: 'action', id: 'ui:freeze-latch' })
+    expect(mapTargetFor(screen.getByTestId('freeze-keep'), null)?.target).toEqual({ kind: 'action', id: 'ui:freeze-keep' })
+  })
+
+  it('lets go of a hold of its own when the cell loses the focus, unless it is latched', () => {
     const held = freezeTools({ held: true })
     const first = panel(held)
+    fireEvent.keyDown(screen.getByTestId('freeze-hold'), { key: ' ' })
     fireEvent.blur(screen.getByTestId('freeze-hold'))
-    expect(held.onPress).toHaveBeenCalledWith(false)
+    expect(held.onPress).toHaveBeenLastCalledWith(false)
     first.unmount()
     const latched = freezeTools({ held: true, latch: true })
     panel(latched)
+    fireEvent.keyDown(screen.getByTestId('freeze-hold'), { key: ' ' })
     fireEvent.blur(screen.getByTestId('freeze-hold'))
-    expect(latched.onPress).not.toHaveBeenCalled()
+    expect(latched.onPress).toHaveBeenCalledTimes(1)
+    expect(latched.onPress).toHaveBeenLastCalledWith(true)
+  })
+
+  it('keeps a hold that is a pedal’s when the cell loses the focus: the foot holds while the hands work the page', () => {
+    const held = freezeTools({ held: true })
+    panel(held)
+    fireEvent.blur(screen.getByTestId('freeze-hold'))
+    expect(held.onPress).not.toHaveBeenCalled()
+    // Its own pointer having come up, it holds nothing of its own either.
+    fireEvent.pointerDown(screen.getByTestId('freeze-hold'), { button: 0 })
+    fireEvent.pointerUp(screen.getByTestId('freeze-hold'))
+    fireEvent.blur(screen.getByTestId('freeze-hold'))
+    expect(held.onPress.mock.calls).toEqual([[true], [false]])
   })
 
   it('switches the latch and keeps', () => {

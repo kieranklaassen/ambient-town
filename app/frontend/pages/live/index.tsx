@@ -133,9 +133,11 @@ import { instrumentPatchId, instrumentStamp, renderInstrumentPreview } from '@/a
 import { ZONE_INSTRUMENT } from '@/audio/made-instruments'
 import { MadeLibrary, followOtherTabs, madeSampleItem } from './made-library'
 import { madeInstrumentLine, useMadeInstrument } from './use-made-instrument'
+import { followHeldActions, type HeldAction } from './map-holds'
 import MapOverlay from './map-overlay'
 import MapPanel from './map-panel'
 import {
+  FREEZE_HOLD_ACTION,
   MAP_SKIP,
   MARKER_NEXT_ACTION,
   MARKER_PREVIOUS_ACTION,
@@ -148,6 +150,7 @@ import {
   PERFORM_SCENE_ACTION,
   performActionPlace,
   performMapTargets,
+  recordMapTargets,
   uiAction,
   uiChordSwap,
   uiRecordMode,
@@ -505,6 +508,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // to jump to, a button to press): set on every render, so it acts on the
   // page as it is now.
   const mapActionRef = useRef<(id: string) => (() => void) | undefined>(() => undefined)
+  // The actions among them that are held down, not pressed: what each does as its key, pad or pedal goes
+  // down and as it comes up. Set on every render too.
+  const heldActionRef = useRef<(id: string) => HeldAction | undefined>(() => undefined)
   const [surface] = useState(() =>
     createLiveControlSurface(() => engineRef.current, {
       storage: browserStorage(),
@@ -893,6 +899,18 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // A merge or a split of two channels gives the effects that change strip ids of their own: what a key or a
   // controller was mapped to on one of them follows it there, and back on an undo.
   useEffect(() => followMovedDevices(arrangement.document, mapSurfaces), [arrangement, mapSurfaces])
+  // A button that works while it is held (Freeze) is let go when the key, the pad or the pedal it was given
+  // comes up: the surfaces only tell of the press.
+  useEffect(() => {
+    const holds = followHeldActions(mapSurfaces, (id) => heldActionRef.current(id))
+    // A key that is down when the window stops hearing the keys never says that it came up.
+    const blurred = () => holds.liftAll(keySurface)
+    window.addEventListener('blur', blurred)
+    return () => {
+      window.removeEventListener('blur', blurred)
+      holds.stop()
+    }
+  }, [mapSurfaces, keySurface])
   const perform = usePerform({
     arrangement,
     engineRef,
@@ -3964,7 +3982,12 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     storage: browserStorage(),
     blocked: overlayOpen,
   })
+  // Freeze under a key, a pad or a sustain pedal is the cell under the pointer: down and up, Latch as it is set.
+  heldActionRef.current = (id) =>
+    id === FREEZE_HOLD_ACTION ? { press: () => freeze.press(true), release: () => freeze.press(false) } : undefined
   mapActionRef.current = (id) => {
+    const held = heldActionRef.current(id)
+    if (held) return held.press
     const marker = markerJumpNumber(id)
     if (marker !== null) return () => jumpToMarkerNumber(marker)
     // A scene or a cue by its place in the set: it works whatever the bottom bar shows.
@@ -4292,6 +4315,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     strokeSelected: selected !== null,
     strokeCopied: () => copiedStroke.current !== null,
     takeKey: mapping.takeKey,
+    liftKey: mapping.liftKey,
   })
 
   // What Find can do with one press: every shortcut, and the settings that are a choice among a few.
@@ -5383,6 +5407,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         ...markerMapTargets().filter((item) => !there.has(controlTargetKey(item.target))),
         // A scene, a cue, Reset and the dials can be given a key or a knob while the deck is put away.
         ...performMapTargets().filter((item) => !there.has(controlTargetKey(item.target))),
+        // Freeze can be given a pedal while the Record panel shows another way of recording, or is not showing.
+        ...recordMapTargets().filter((item) => !there.has(controlTargetKey(item.target))),
       ]
     },
     mapLabel: mapping.labelFor,
@@ -5932,7 +5958,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           infoText(
             mapping.mode === 'midi'
               ? 'MIDI Map is on: click a boxed control or a marker, then move a knob or fader or hit a pad on the controller. Press again, or Esc, to leave.'
-              : 'Gives the knobs, faders and pads of a MIDI controller to buttons, markers and knobs, as in Ableton Live: a click picks a boxed control, and the next thing moved on the controller is its. MIDI has to be connected, in the Keys chain.',
+              : 'Gives the knobs, faders, pads and pedals of a MIDI controller to buttons, markers and knobs, as in Ableton Live: a click picks a boxed control, and the next thing moved on the controller is its. MIDI has to be connected, in the Keys chain.',
             keyLine('view.midiMap'),
           ),
         )}

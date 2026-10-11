@@ -879,7 +879,7 @@ export default function DeviceStrip({
             data-testid="device-midi"
             {...infoProps(
               'MIDI',
-              'A note source of the Keys channel: every MIDI keyboard that is plugged in plays the instrument, louder the harder a key is hit, and its sustain pedal holds notes. Under Map its knobs, faders and pads drive controls of the page.',
+              'A note source of the Keys channel: every MIDI keyboard that is plugged in plays the instrument, louder the harder a key is hit, and its sustain pedal holds notes. Under Map its knobs, faders, pads and pedals drive controls of the page: a sustain pedal given to Freeze holds the moment under the foot.',
             )}
           >
             <div className="al-inputs__list">
