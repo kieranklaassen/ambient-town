@@ -113,6 +113,7 @@ import {
   BEATS_META,
   CHORDS_META,
   DEPTH_META,
+  INSTRUMENT_META,
   KEY_META,
   REALIGN_META,
   MARKERS_META,
@@ -121,6 +122,7 @@ import {
   brushTracksOf,
   channelOf,
   createArrangementScore,
+  madeInstrumentEntry,
   madeInstrumentOf,
   mergedInto,
   mixUpgradeOps,
@@ -2123,6 +2125,20 @@ export class Arrangement {
     if (sameJson(JSON.parse(JSON.stringify(this.performEntry.of(score))) as JsonObject, wanted)) return
     const untouched = sameJson(wanted, JSON.parse(JSON.stringify(emptyPerformSet())) as JsonObject)
     this.step({ type: 'score.setMeta', patch: { [PERFORM_META_KEY]: untouched ? null : wanted } }, label)
+  }
+
+  /**
+   * Writes again what the piece says of the made instrument it plays, as one
+   * undo step: its own edits of the instrument's sounds (`edits`; left out,
+   * it plays the instrument as the library has it), or another instrument of
+   * the library in the Zone Sampler that is there, with its knobs as they
+   * are. False where the piece plays no made instrument. It needs no engine,
+   * so an edit made before the audio has started is kept as any other.
+   */
+  nameMadeInstrument(instrument: MadeInstrumentRef, label: string): boolean {
+    if (!madeInstrumentOf(this.document.score)) return false
+    this.step({ type: 'score.setMeta', patch: { [INSTRUMENT_META]: madeInstrumentEntry(instrument) } }, label)
+    return true
   }
 
   /**

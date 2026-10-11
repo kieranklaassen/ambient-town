@@ -122,9 +122,10 @@ export interface ChopOptions {
   /**
    * Hits are moved to the nearest step of a grid: `gridSec` apart, counted
    * from the timeline's start, with the phrase's own start at `originSec` on
-   * the timeline. Left out, each stays where it was.
+   * the timeline. With `amount` under 1 each goes that share of the way to
+   * its step and no further. Left out, each stays where it was.
    */
-  snap?: { gridSec: number; originSec: number } | null
+  snap?: { gridSec: number; originSec: number; amount?: number } | null
   /** Silence put ahead of the phrase, so a first hit that snaps earlier has somewhere to go. */
   leadSec?: number
 }
@@ -143,14 +144,16 @@ export function chopHits(
   const frames = audio.channels[0]?.length ?? 0
   const lead = Math.max(0, options.leadSec ?? 0)
   const snap = options.snap && options.snap.gridSec > 0 ? options.snap : null
+  const amount = Math.max(0, Math.min(1, snap?.amount ?? 1))
   const slices: Slice[] = hits.map((hit, index) => {
     const fromSec = Math.max(0, hit.atSec - SLICE_LEAD_SEC)
     const next = hits[index + 1]
     const room = Math.min(next ? next.atSec - SLICE_LEAD_SEC - fromSec : Infinity, frames / rate - fromSec)
     const durationSec = Math.max(Math.min(SLICE_MIN_SEC, frames / rate - fromSec), Math.min(SLICE_SEC[hit.band], room))
-    const target = snap
+    const step = snap
       ? Math.round((snap.originSec + hit.atSec) / snap.gridSec) * snap.gridSec - snap.originSec
       : hit.atSec
+    const target = hit.atSec + (step - hit.atSec) * amount
     return { band: hit.band, fromSec, atSec: Math.max(0, target - (hit.atSec - fromSec) + lead), durationSec }
   })
   const end = slices.reduce((most, slice) => Math.max(most, slice.atSec + slice.durationSec), 0)
@@ -175,18 +178,23 @@ export function chopHits(
 
 /**
  * A kept phrase of the live input, chopped to its hits. `gridSec` snaps each
- * hit to the nearest step of the timeline's grid; null leaves them where
- * they were. Null when there is no hit in it: a hum, a word, a breath.
+ * hit to the nearest step of the timeline's grid, all the way or `amount` of
+ * it; null leaves them where they were. Null when there is no hit in it: a
+ * hum, a word, a breath.
  */
-export function chopPhrase(phrase: KeptPhrase, gridSec: number | null): { phrase: KeptPhrase; slices: Slice[] } | null {
+export function chopPhrase(
+  phrase: KeptPhrase,
+  gridSec: number | null,
+  amount = 1,
+): { phrase: KeptPhrase; slices: Slice[] } | null {
   const hits = findHits(phrase.audio.channels, phrase.audio.sampleRate)
   const first = phrase.layers[0]
   if (hits.length === 0 || !first) return null
-  const snap = gridSec !== null && gridSec > 0
+  const snap = gridSec !== null && gridSec > 0 && amount > 0
   // Half a step is as far as a hit can move; the field has no room before its start.
   const leadSec = snap ? Math.min(gridSec / 2, first.startSec) : 0
   const { audio, slices } = chopHits(phrase.audio, hits, {
-    snap: snap ? { gridSec, originSec: first.startSec - first.offsetSec } : null,
+    snap: snap ? { gridSec, originSec: first.startSec - first.offsetSec, amount } : null,
     leadSec,
   })
   const durationSec = (audio.channels[0]?.length ?? 0) / audio.sampleRate

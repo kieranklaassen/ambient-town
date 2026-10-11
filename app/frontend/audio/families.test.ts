@@ -10,7 +10,7 @@ import { FACTORY_PRESET_CATEGORIES, KIT_INSTRUMENTS, STOCK_WASM_DEVICES } from '
 import { BUILT_IN_INSTRUMENT } from './arrangement-score'
 import { PRESETS } from './factory'
 import { FACTORY_SAMPLES, variantSampleId } from './factory-sounds'
-import { INSTRUMENT_FAMILIES, SOUND_FAMILIES, familyAnswers, familyOfSound, instrumentFamily, soundFamily } from './families'
+import { INSTRUMENT_FAMILIES, INSTRUMENT_FAMILY_NAMES, SOUND_FAMILIES, SOUND_FAMILY_NAMES, familyAnswers, familyOfSound, instrumentFamily, instrumentFamilyNamed, soundFamily, soundFamilyNamed } from './families'
 
 const STOCK_INSTRUMENTS = STOCK_WASM_DEVICES.filter((device) => device.category === 'instrument').map((device) => device.id)
 const presetsById = new Map(PRESETS.map((preset) => [preset.id, preset]))
@@ -50,6 +50,37 @@ describe('instrumentFamily', () => {
   it('has none for an instrument the bank has no preset of', () => {
     expect(instrumentFamily('native:some-plug-in')).toBeUndefined()
     expect(instrumentFamily('tape-echo')).toBeUndefined()
+  })
+})
+
+describe('a family by any name it is asked for', () => {
+  it('takes an instrument family by its id and by what its group is called', () => {
+    for (const family of INSTRUMENT_FAMILIES) {
+      expect(instrumentFamilyNamed(family.id), family.id).toBe(family)
+      expect(instrumentFamilyNamed(family.label), family.label).toBe(family)
+      expect(instrumentFamilyNamed(family.label.toLowerCase()), family.label).toBe(family)
+    }
+    // The kits' family is "drum" by its id and "Drums" on its group: both are asked for.
+    expect(instrumentFamilyNamed('drum')?.id).toBe('drum')
+    expect(instrumentFamilyNamed('drums')?.id).toBe('drum')
+    expect(instrumentFamilyNamed(' Drums ')?.id).toBe('drum')
+    expect(instrumentFamilyNamed('beat')).toBeUndefined()
+    expect(instrumentFamilyNamed('')).toBeUndefined()
+    // Each name once, every id among them, and each finds a family.
+    expect(new Set(INSTRUMENT_FAMILY_NAMES).size).toBe(INSTRUMENT_FAMILY_NAMES.length)
+    for (const family of INSTRUMENT_FAMILIES) expect(INSTRUMENT_FAMILY_NAMES).toContain(family.id)
+    expect(INSTRUMENT_FAMILY_NAMES).toContain('drums')
+    for (const name of INSTRUMENT_FAMILY_NAMES) expect(instrumentFamilyNamed(name), name).toBeDefined()
+  })
+
+  it('takes the drum loops by drum as well as by drums, and no other family by another name', () => {
+    expect(SOUND_FAMILY_NAMES).toEqual(['bass', 'drums', 'drum', 'glitch'])
+    for (const family of SOUND_FAMILIES) expect(soundFamilyNamed(family), family).toBe(family)
+    expect(soundFamilyNamed('drum')).toBe('drums')
+    expect(soundFamilyNamed('Drums')).toBe('drums')
+    expect(soundFamilyNamed('strings')).toBeUndefined()
+    expect(soundFamilyNamed('kit')).toBeUndefined()
+    for (const name of SOUND_FAMILY_NAMES) expect(soundFamilyNamed(name), name).toBeDefined()
   })
 })
 

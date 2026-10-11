@@ -4,7 +4,9 @@
 // person's own. The list of its sounds, the wave with its ends and its top
 // corners, the fields under it, Hear, Fades to all, Reset, and what each
 // says in the info view. And the hook behind it: an edit kept in the
-// library, read back in seconds, heard as it is edited.
+// library, read back in seconds, heard as it is edited. While the open
+// piece plays the instrument an edit stays in the piece, and reaches the
+// library's instrument only by Save to instrument or Save as new.
 
 import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -13,9 +15,9 @@ import type { PlanarAudio } from '@kieranklaassen/live-mix'
 import { resolveInfo } from '@kieranklaassen/live-mix/react'
 
 import type { LiveEngine } from '@/audio/live-engine'
-import { soundEdit, withEditedSounds, type MadeInstrument } from '@/audio/made-instruments'
+import { soundEdit, withEditedSounds, type MadeInstrument, type MadeInstrumentRef } from '@/audio/made-instruments'
 import { takeSampleId } from '@/audio/takes'
-import InstrumentEditorWindow, { secondsField, type InstrumentEditorTools } from '@/pages/live/instrument-editor'
+import InstrumentEditorWindow, { scopeLine, secondsField, type InstrumentEditorTools } from '@/pages/live/instrument-editor'
 import { MadeLibrary } from '@/pages/live/made-library'
 import { editFromSeconds, soundTimes, useInstrumentEditor } from '@/pages/live/use-instrument-editor'
 
@@ -52,9 +54,14 @@ function tools(change: Partial<InstrumentEditorTools> = {}, instrument: MadeInst
     sound: instrument.sounds[0]!,
     hearing: null,
     note: null,
-    playing: false,
+    where: 'library',
+    own: false,
+    differs: 0,
     onPick: vi.fn(),
     onEdit: vi.fn(),
+    onSave: vi.fn(),
+    onSaveAs: vi.fn(),
+    onRevert: vi.fn(),
     onHear: vi.fn(),
     onClose: vi.fn(),
     ...change,
@@ -82,13 +89,103 @@ function drag(testId: string, toX: number) {
 describe('the Edit sounds window', () => {
   it('says what every control does, in each of its states', () => {
     const edited = withEditedSounds(FELT, 'C3', { start: 100, end: 800, fadeIn: 50, fadeOut: 200, gainDb: -3 })
-    for (const editor of [tools(), tools({ hearing: 'C3', playing: true }), tools({ note: '“C3” is not whole in the recording that holds it.' }), tools({}, edited), tools({}, { ...FELT, sounds: [FELT.sounds[0]!], zones: [FELT.zones[0]!] })]) {
+    for (const editor of [
+      tools(),
+      tools({ hearing: 'C3', where: 'piece' }),
+      tools({ where: 'piece', own: true, differs: 1 }, edited),
+      tools({ where: 'piece', own: true, differs: 0 }, edited),
+      tools({ note: '“C3” is not whole in the recording that holds it.' }),
+      tools({}, edited),
+      tools({}, { ...FELT, sounds: [FELT.sounds[0]!], zones: [FELT.zones[0]!] }),
+    ]) {
       const { container, unmount } = show(editor)
       expect(undescribedControls(container)).toEqual([])
       unmount()
     }
-    const { container } = show(tools(), false)
+    const { container, unmount } = show(tools(), false)
     expect(undescribedControls(container)).toEqual([])
+    unmount()
+    // And while a name is typed for Save as new.
+    const naming = show(tools({ where: 'piece', own: true, differs: 1 }, edited))
+    fireEvent.click(screen.getByTestId('instrument-editor-save-new'))
+    expect(undescribedControls(naming.container)).toEqual([])
+  })
+
+  it('says where an edit goes: to this piece while it plays the instrument, else to the library', () => {
+    expect(scopeLine('library', false, 0, 2)).toBe('Edits go to your library · this piece does not play it')
+    expect(scopeLine('piece', false, 0, 2)).toBe('Edits stay in this piece · it plays as your library has it')
+    expect(scopeLine('piece', true, 0, 2)).toBe('Edits stay in this piece · the same as your library now')
+    expect(scopeLine('piece', true, 1, 2)).toBe('Edits stay in this piece · 1 of 2 sounds differ from your library')
+    expect(scopeLine('piece', true, 1, 1)).toBe('Edits stay in this piece · 1 of 1 sound differs from your library')
+
+    const library = show(tools())
+    expect(screen.getByTestId('instrument-editor-scope').dataset.where).toBe('library')
+    expect(screen.getByTestId('instrument-editor-where').textContent).toBe('Edits go to your library · this piece does not play it')
+    expect(text('instrument-editor-where')).toMatch(/goes to the instrument in your library/)
+    // The library's instrument has nothing to save to, and nothing to go back to.
+    expect(screen.queryByTestId('instrument-editor-save')).toBeNull()
+    expect(screen.queryByTestId('instrument-editor-save-new')).toBeNull()
+    expect(screen.queryByTestId('instrument-editor-revert')).toBeNull()
+    library.unmount()
+
+    const follows = show(tools({ where: 'piece' }))
+    expect(screen.getByTestId('instrument-editor-where').textContent).toBe('Edits stay in this piece · it plays as your library has it')
+    expect(text('instrument-editor-where')).toMatch(/stays in this piece, as a device's settings stay in a set/)
+    expect(text('instrument-editor-where')).toMatch(/No edit has been made in this piece yet/)
+    expect((screen.getByTestId('instrument-editor-save') as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByTestId('instrument-editor-revert') as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByTestId('instrument-editor-save-new') as HTMLButtonElement).disabled).toBe(false)
+    expect(text('instrument-editor')).toMatch(/an edit stays in this piece/)
+    follows.unmount()
+
+    const same = show(tools({ where: 'piece', own: true, differs: 0 }))
+    expect(screen.getByTestId('instrument-editor-where').textContent).toBe('Edits stay in this piece · the same as your library now')
+    expect((screen.getByTestId('instrument-editor-save') as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByTestId('instrument-editor-revert') as HTMLButtonElement).disabled).toBe(false)
+    same.unmount()
+  })
+
+  it('saves the piece\'s edits to the instrument, or lets go of them, at a press', () => {
+    const editor = tools({ where: 'piece', own: true, differs: 1 }, withEditedSounds(FELT, 'C3', { end: 500 }))
+    show(editor)
+    const scope = screen.getByTestId('instrument-editor-scope')
+    expect(scope.dataset).toMatchObject({ where: 'piece', own: 'true', differs: '1' })
+    expect(screen.getByTestId('instrument-editor-where').textContent).toBe('Edits stay in this piece · 1 of 2 sounds differ from your library')
+    expect(text('instrument-editor-save')).toMatch(/Writes this piece's edits over the ones “Felt” has in your library: 1 sound changes there/)
+    expect(text('instrument-editor-revert')).toMatch(/plays “Felt” as your library has it again/)
+    fireEvent.click(screen.getByTestId('instrument-editor-save'))
+    expect(editor.onSave).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByTestId('instrument-editor-revert'))
+    expect(editor.onRevert).toHaveBeenCalledTimes(1)
+    expect(editor.onEdit).not.toHaveBeenCalled()
+  })
+
+  it('asks for a name before Save as new: Return or Save keeps it, Esc or Cancel lets go and the window stays', () => {
+    const editor = tools({ where: 'piece', own: true, differs: 1 })
+    show(editor)
+    fireEvent.click(screen.getByTestId('instrument-editor-save-new'))
+    const name = field('instrument-editor-new-name')
+    expect(name.value).toBe('Felt')
+    expect(document.activeElement).toBe(name)
+    expect(screen.queryByTestId('instrument-editor-save')).toBeNull()
+    fireEvent.keyDown(name, { key: 'Escape' })
+    expect(screen.queryByTestId('instrument-editor-new-name')).toBeNull()
+    expect(editor.onSaveAs).not.toHaveBeenCalled()
+    expect(editor.onClose).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByTestId('instrument-editor-save-new'))
+    fireEvent.change(field('instrument-editor-new-name'), { target: { value: 'Felt, short' } })
+    fireEvent.keyDown(field('instrument-editor-new-name'), { key: 'Enter' })
+    expect(editor.onSaveAs).toHaveBeenLastCalledWith('Felt, short')
+    expect(screen.queryByTestId('instrument-editor-new-name')).toBeNull()
+
+    fireEvent.click(screen.getByTestId('instrument-editor-save-new'))
+    fireEvent.click(screen.getByTestId('instrument-editor-new-cancel'))
+    expect(editor.onSaveAs).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByTestId('instrument-editor-save-new'))
+    fireEvent.change(field('instrument-editor-new-name'), { target: { value: 'Glass' } })
+    fireEvent.click(screen.getByTestId('instrument-editor-new-save'))
+    expect(editor.onSaveAs).toHaveBeenLastCalledWith('Glass')
   })
 
   it('draws nothing with no instrument open', () => {
@@ -114,7 +211,7 @@ describe('the Edit sounds window', () => {
 
   it('shows the picked sound in figures, and says what plays', () => {
     const edited = withEditedSounds(FELT, 'C3', { start: 100, end: 800, fadeIn: 50, fadeOut: 200, gainDb: -3 })
-    show(tools({ playing: true }, edited))
+    show(tools({ where: 'piece' }, edited))
     expect(field('instrument-editor-start').value).toBe('0.1')
     expect(field('instrument-editor-end').value).toBe('0.8')
     expect(field('instrument-editor-fade-in-field').value).toBe('0.05')
@@ -368,15 +465,32 @@ describe('the hook behind the window', () => {
     return { live, played, end: () => ended?.() }
   }
 
-  function editor(takeAudio: (sampleId: number) => Promise<PlanarAudio | null> = async () => TAKE) {
+  /** The library with Felt in it, and a piece that plays `playing` (nothing, unless it is given). */
+  function editor(takeAudio: (sampleId: number) => Promise<PlanarAudio | null> = async () => TAKE, playing: MadeInstrumentRef | null = null) {
     const made = new MadeLibrary(null)
     made.saveInstrument(FELT)
     const { live, played, end } = engine()
     const onHear = vi.fn()
-    const hook = renderHook(({ instruments }) => useInstrumentEditor({ engineRef: { current: live }, made, instruments, takeAudio, onHear }), { initialProps: { instruments: made.snapshot.instruments } })
-    const again = () => hook.rerender({ instruments: made.snapshot.instruments })
-    return { made, hook, again, played, end, onHear, live }
+    // What the piece says of its instrument, and every write of it: the undo steps a real piece would have.
+    const piece = { playing, written: [] as { instrument: MadeInstrumentRef; label: string; author?: unknown }[], held: false }
+    const namePlaying = (instrument: MadeInstrumentRef, label: string, author?: unknown) => {
+      if (piece.playing === null) return false
+      if (piece.held && author) throw new Error('The person is working that control.')
+      piece.playing = instrument
+      piece.written.push({ instrument, label, ...(author ? { author } : {}) })
+      return true
+    }
+    const props = () => ({ instruments: made.snapshot.instruments, playing: piece.playing })
+    const hook = renderHook(
+      ({ instruments, playing }) => useInstrumentEditor({ engineRef: { current: live }, made, instruments, playing, playingNow: () => piece.playing, namePlaying, takeAudio, onHear }),
+      { initialProps: props() },
+    )
+    const again = () => hook.rerender(props())
+    return { made, hook, again, played, end, onHear, live, piece }
   }
+
+  /** A piece that plays Felt as the library has it. */
+  const playingFelt = () => editor(undefined, { id: 'felt', name: 'Felt' })
 
   it('opens an instrument on its first sound, or on the one named, and shuts', async () => {
     const { hook } = editor()
@@ -451,6 +565,148 @@ describe('the hook behind the window', () => {
     expect((await hook.result.current.editInSeconds('nothing', null, null)).refused).toBe('That instrument is not in the library.')
     await hook.result.current.editInSeconds('felt', null, null)
     expect(made.instrument('felt')!.sounds.some((sound) => sound.edit)).toBe(false)
+  })
+
+  it('keeps an edit in the piece that plays the instrument: the library\'s is left as it is', async () => {
+    const { made, hook, again, piece } = playingFelt()
+    await act(async () => void (await hook.result.current.open('felt')))
+    expect(hook.result.current).toMatchObject({ where: 'piece', own: false, differs: 0 })
+    act(() => expect(hook.result.current.edit('C3', { start: 100, fadeOut: 200 })).toBe(true))
+    again()
+    // One write of the piece, which is one undo step, and nothing in the library.
+    expect(piece.written).toEqual([{ instrument: { id: 'felt', name: 'Felt', edits: [{ sound: 'C3', start: 100, fadeOut: 200 }] }, label: 'Edit “C3” of Felt' }])
+    expect(made.instrument('felt')).toEqual(FELT)
+    expect(hook.result.current).toMatchObject({ where: 'piece', own: true, differs: 1 })
+    expect(hook.result.current.sound?.edit).toEqual({ start: 100, fadeOut: 200 })
+    // A later edit is laid over the piece's own, every sound at once too.
+    act(() => void hook.result.current.edit(null, { fadeIn: 10 }))
+    again()
+    expect(piece.playing?.edits).toEqual([
+      { sound: 'C3', start: 100, fadeIn: 10, fadeOut: 200 },
+      { sound: 'C4', fadeIn: 10 },
+    ])
+    expect(hook.result.current.differs).toBe(2)
+    // An edit that changes nothing writes nothing.
+    act(() => void hook.result.current.edit('C4', { fadeIn: 10 }))
+    expect(piece.written).toHaveLength(2)
+    // Reset all puts the piece's sounds back as made: it still keeps its own, and they are the library's again.
+    act(() => void hook.result.current.edit(null, null))
+    again()
+    expect(piece.playing).toEqual({ id: 'felt', name: 'Felt', edits: [] })
+    expect(piece.written[2]!.label).toBe('Reset the sounds of Felt')
+    expect(hook.result.current).toMatchObject({ where: 'piece', own: true, differs: 0 })
+    expect(made.instrument('felt')).toEqual(FELT)
+  })
+
+  it('hears a sound as the piece has it', async () => {
+    const { hook, again, played } = playingFelt()
+    await act(async () => void (await hook.result.current.open('felt')))
+    act(() => void hook.result.current.edit('C3', { start: 500 }))
+    again()
+    act(() => expect(hook.result.current.hear('C3')).toBeNull())
+    expect(played[0]!.channels[0]!.length).toBe(500)
+    // The library's is whole, and is heard so when it is asked for.
+    await act(async () => expect(await hook.result.current.hearSound('felt', 'C3', 'library')).toBeNull())
+    expect(played[1]!.channels[0]!.length).toBe(1000)
+  })
+
+  it('saves the piece\'s edits to the instrument when asked: the library\'s then plays so, and the piece keeps its own', async () => {
+    const { made, hook, again, piece } = playingFelt()
+    await act(async () => void (await hook.result.current.open('felt')))
+    // With no edits of its own there is nothing to save, and it is said.
+    act(() => expect(hook.result.current.save()).toBe(false))
+    expect(hook.result.current.note).toBe('This piece keeps no edits of its own for “Felt”: it plays it as the library has it.')
+    act(() => void hook.result.current.edit('C4', { end: 1500, gainDb: -3 }))
+    again()
+    expect(hook.result.current.note).toBeNull()
+    act(() => expect(hook.result.current.save()).toBe(true))
+    again()
+    expect(made.instrument('felt')!.sounds[1]!.edit).toEqual({ end: 1500, gainDb: -3 })
+    expect(made.instrument('felt')!.editedAt).toBeGreaterThan(0)
+    // Nothing of the piece was written for the save: no undo step, and its edits stay its own.
+    expect(piece.written).toHaveLength(1)
+    expect(piece.playing?.edits).toEqual([{ sound: 'C4', end: 1500, gainDb: -3 }])
+    expect(hook.result.current).toMatchObject({ where: 'piece', own: true, differs: 0 })
+  })
+
+  it('saves the piece\'s edits as a new instrument: the piece plays that one, and the window goes with it', async () => {
+    const { made, hook, again, piece } = playingFelt()
+    await act(async () => void (await hook.result.current.open('felt', 'C4')))
+    act(() => void hook.result.current.edit('C4', { start: 250 }))
+    again()
+    act(() => expect(hook.result.current.saveNew('  Felt, short ')).toBe(true))
+    again()
+    const fresh = made.snapshot.instruments.find((one) => one.name === 'Felt, short')!
+    expect(fresh).toMatchObject({ take: FELT.take, zones: FELT.zones, from: 'played' })
+    expect(fresh.id).not.toBe('felt')
+    expect(fresh.sounds[1]!.edit).toEqual({ start: 250 })
+    expect(fresh.editedAt).toBe(fresh.createdAt)
+    expect(made.instrument('felt')).toEqual(FELT)
+    expect(piece.playing).toEqual({ id: fresh.id, name: 'Felt, short' })
+    expect(piece.written[1]!.label).toBe('Play Felt, short')
+    expect(hook.result.current.instrument?.id).toBe(fresh.id)
+    expect(hook.result.current.sound?.name).toBe('C4')
+    expect(hook.result.current).toMatchObject({ where: 'piece', own: false, differs: 0 })
+    // A name that is taken is given a number.
+    act(() => void hook.result.current.saveNew('Felt'))
+    expect(made.snapshot.instruments.map((one) => one.name)).toEqual(['Felt', 'Felt, short', 'Felt 2'])
+  })
+
+  it('reverts the piece to the instrument as the library has it', async () => {
+    const { made, hook, again, piece } = playingFelt()
+    await act(async () => void (await hook.result.current.open('felt')))
+    act(() => void hook.result.current.edit('C3', { fadeIn: 50 }))
+    again()
+    act(() => expect(hook.result.current.revert()).toBe(true))
+    again()
+    expect(piece.playing).toEqual({ id: 'felt', name: 'Felt' })
+    expect(piece.written[1]!.label).toBe('Play Felt as the library has it')
+    expect(hook.result.current).toMatchObject({ where: 'piece', own: false, differs: 0 })
+    expect(hook.result.current.sound?.edit).toBeUndefined()
+    expect(made.instrument('felt')).toEqual(FELT)
+    // With none of its own there is nothing to write.
+    act(() => void hook.result.current.revert())
+    expect(piece.written).toHaveLength(2)
+  })
+
+  it('edits the piece\'s or the library\'s as a tool asks, in the tool\'s name, and says when it is held off', async () => {
+    const { made, hook, piece } = playingFelt()
+    const agent = { kind: 'agent' } as never
+    // Left to itself it is the piece's, since the piece plays it.
+    let outcome = await hook.result.current.editInSeconds('felt', 'C4', { startSec: 0.5 }, undefined, agent)
+    expect(outcome).toMatchObject({ where: 'piece', playing: true, own: true, differs: 1, sampleRate: RATE })
+    expect(piece.written[0]).toMatchObject({ label: 'Edit “C4” of Felt', author: agent })
+    expect(made.instrument('felt')).toEqual(FELT)
+    // Two edits one after the other, before the page has drawn: the second is laid over the first.
+    await hook.result.current.editInSeconds('felt', 'C4', { fadeOutSec: 0.1 }, undefined, agent)
+    expect(piece.playing?.edits).toEqual([{ sound: 'C4', start: 500, fadeOut: 100 }])
+    // The library's when it is asked for; the piece's own stay.
+    outcome = await hook.result.current.editInSeconds('felt', 'C3', { gainDb: 6 }, 'library', agent)
+    expect(outcome).toMatchObject({ where: 'library', playing: true, own: true, differs: 2 })
+    expect(made.instrument('felt')!.sounds[0]!.edit).toEqual({ gainDb: 6 })
+    expect(piece.written).toHaveLength(2)
+    expect((await hook.result.current.sounds('felt')).refused).toBeUndefined()
+    expect(await hook.result.current.sounds('felt', 'library')).toMatchObject({ where: 'library' })
+    // Held off by a person at the control: nothing is written, nothing is left in the library, and why is said.
+    piece.held = true
+    expect((await hook.result.current.editInSeconds('felt', 'C3', { startSec: 0.1 }, 'piece', agent)).refused).toBe('The person is working that control.')
+    expect(hook.result.current.saveAsNew('felt', 'Glass', agent).refused).toBe('The person is working that control.')
+    expect(hook.result.current.revertSounds('felt', agent).refused).toBe('The person is working that control.')
+    expect(made.snapshot.instruments).toHaveLength(1)
+    expect(piece.written).toHaveLength(2)
+  })
+
+  it('refuses the piece\'s for an instrument the piece does not play', async () => {
+    const { made, hook } = editor()
+    const refused = 'This piece does not play “Felt”, so it keeps no edits of its own for it. Load it onto the keys first, or edit the instrument in the library.'
+    expect((await hook.result.current.editInSeconds('felt', 'C3', { startSec: 0.1 }, 'piece')).refused).toBe(refused)
+    expect((await hook.result.current.sounds('felt', 'piece')).refused).toBe(refused)
+    expect(hook.result.current.saveToInstrument('felt').refused).toBe(refused)
+    expect(hook.result.current.saveAsNew('felt').refused).toBe(refused)
+    expect(hook.result.current.revertSounds('felt').refused).toBe(refused)
+    expect(made.snapshot.instruments).toEqual([FELT])
+    // And an instrument it does not play is edited in the library, as it always was.
+    expect(await hook.result.current.editInSeconds('felt', 'C3', { startSec: 0.1 })).toMatchObject({ where: 'library', playing: false, own: false, differs: 0 })
   })
 
   it('hears a sound by name with the window shut', async () => {

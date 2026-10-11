@@ -11,7 +11,7 @@ import type { PlayedAgain } from '@/audio/instrument-zones'
 import type { PullMoment } from '@/pages/live/use-pull-instrument'
 import type { LastNote, MadeOutcome, SampledKey } from '@/pages/live/use-sample-instrument'
 import type { InstrumentFormat } from '@/audio/instrument-files'
-import type { SoundEditSec, SoundsOutcome } from '@/pages/live/use-instrument-editor'
+import type { EditScope, SaveOutcome, Seen, SoundEditSec, SoundsOutcome } from '@/pages/live/use-instrument-editor'
 import type { ExportOutcome, ImportOutcome } from '@/pages/live/use-instrument-files'
 import type { WalkPart } from '@/audio/walk-catch'
 import type { WalkKept, WalkOutcome, WalkPhase, WalkTakeOutcome } from '@/pages/live/use-walk'
@@ -90,7 +90,10 @@ import type { CleanJoin } from '@/audio/clean'
 import type { MadeInstrumentState } from '@/pages/live/use-made-instrument'
 import type { ShadowKind } from '@/audio/shadow'
 import type { TapeKeeps } from '@/pages/live/use-reel'
-import type { SingHeard, SingMode } from '@/pages/live/use-sing'
+import type { SingChange, SingFeel, SingHeard, SingLearning, SingMode, SingPitch } from '@/pages/live/use-sing'
+import type { VoiceMoveShown } from '@/pages/live/use-voice-map'
+import type { VoiceRange, VoiceSource } from '@/audio/voice-map'
+import type { VowelEnd } from '@/audio/vowel'
 import type { RecordingState } from '@/pages/live/use-live-recording'
 import type { ChooseResult, StationRole } from '@/station/roster'
 import type { StationSnapshot } from '@/station/station'
@@ -413,15 +416,34 @@ export interface AgentPageState {
   /**
    * Sing, in the Record panel beside Input: whether it listens, to what
    * (`voice`: sung notes that play the instrument; `hits`: mouth percussion),
-   * the snap, whether Keep takes the voice too, the step of the grid a hit
-   * snaps to, why it last did nothing, and what it has heard lately.
+   * what a sung note is pulled to and how far, the step a note waits for and
+   * a kept hit is moved to (steps in a beat, 0 for none) and how far, how
+   * readily a turn of the voice is a new note, how much its loudness counts,
+   * whether notes play at all, whether Keep takes the voice too, the two
+   * vowels the voice is placed between and whether they are being learned,
+   * the knobs the voice moves and the source that is being given one, the
+   * step of the grid a hit snaps to as it comes, why it last did nothing,
+   * and what it has heard lately. `snap` is the one switch the snap once was.
    */
   sing: {
     on: boolean
     busy: boolean
     mode: SingMode
     snap: boolean
+    pitch: SingPitch
+    pull: number
+    grid: number
+    hitGrid: number
+    tight: number
+    feel: SingFeel
+    dynamics: number
+    notes: boolean
     voice: boolean
+    vowelFrom: VowelEnd
+    vowelTo: VowelEnd
+    learning: SingLearning
+    moves: readonly VoiceMoveShown[]
+    picking: VoiceSource | null
     gridSec: number
     note: string | null
     heard: SingHeard
@@ -1026,15 +1048,28 @@ export interface AgentHost {
   deleteMadeInstrument(id: string): string | null
   /** Plays a made instrument's sampled keys beside the piece without loading it: the play cell on its row. Answers why it could not be heard, or null. */
   previewMadeInstrument(id: string): Promise<string | null>
-  /** A made instrument's sounds as they are edited now, with the rate of the recording that holds them. */
-  instrumentSounds(id: string): Promise<SoundsOutcome>
+  /**
+   * A made instrument's sounds as they are edited now, with the rate of the recording that holds them: as
+   * the open piece plays them where it plays the instrument, else as the library has them. `where` asks for
+   * one of the two.
+   */
+  instrumentSounds(id: string, where?: EditScope): Promise<SoundsOutcome>
   /**
    * Edit sounds: where a sound of a made instrument starts and stops, its fades and its level, in seconds
    * from the start of the sound as it was made. `sound` null is every sound; `change` null puts back as made.
+   * The edit stays in the open piece where it plays the instrument (in the agent's name, one undo step), and
+   * goes to the library's instrument otherwise; `where` asks for one of the two.
    */
-  editInstrumentSounds(id: string, sound: string | null, change: SoundEditSec | null): Promise<SoundsOutcome>
+  editInstrumentSounds(id: string, sound: string | null, change: SoundEditSec | null, where?: EditScope): Promise<SoundsOutcome>
   /** Plays one sound of a made instrument as it is edited now, beside the piece. Answers why it could not be heard, or null. */
-  hearInstrumentSound(id: string, sound: string): Promise<string | null>
+  hearInstrumentSound(id: string, sound: string, where?: EditScope): Promise<string | null>
+  /**
+   * Saves the open piece's own edits of an instrument's sounds: to the instrument in the library, or as a
+   * new instrument of the library under `name`, which the piece then plays.
+   */
+  saveInstrumentSounds(id: string, to: 'instrument' | 'new', name?: string): SaveOutcome
+  /** Lets go of the open piece's own edits of an instrument's sounds: it plays it as the library has it again. */
+  revertInstrumentSounds(id: string): Seen
   loadPreset(preset: PresetPatch): Promise<void>
   /** False when the load did not start: the page loads one chain at a time, and another is still loading. */
   loadChain(chain: ChainPatch, channel: DeviceChannel, sound: ActiveSound | null): Promise<boolean>
@@ -1232,8 +1267,26 @@ export interface AgentHost {
   }): Promise<boolean>
   /** Keep in the Clean window: the cleaned copy as a take of its own. The window shuts once it is kept. */
   keepCleaned(): Promise<KeepOutcome>
-  /** Sing: switches it on or off (on opens the live input, as Record does), and sets what it listens for. */
-  setSing(change: { on?: boolean; mode?: SingMode; snap?: boolean; voice?: boolean }): Promise<void>
+  /** Sing: switches it on or off (on opens the live input, as Record does), and sets what it listens for and how. */
+  setSing(change: SingChange & { on?: boolean }): Promise<void>
+  /** Learn in Sing: takes the two vowels from the voice as each is held. False when Sing is not listening for a voice. */
+  learnVowels(): boolean
+  stopLearningVowels(): void
+  /**
+   * Gives a knob or a fader to the voice: how loud it is, or the vowel it
+   * shapes, moves it over `range` of its travel; with none said, from where
+   * it stands to the top. A button is not taken.
+   */
+  mapVoice(source: VoiceSource, target: MapTarget, range?: VoiceRange): void
+  /** The part of its travel a knob the voice moves is moved over. */
+  setVoiceRange(target: ControlTarget, range: VoiceRange): void
+  unmapVoice(target: ControlTarget): void
+  /** Takes every knob off a source of the voice, or off both. */
+  clearVoice(source?: VoiceSource): void
+  /** Pick a knob, in Sing: the next knob or fader the person clicks is the source's. Null leaves the picking. */
+  pickVoiceKnob(source: VoiceSource | null): void
+  /** Add a filter, in Sing: a low-pass on the Keys with its frequency given to the vowel. Answers why it was not added, or null when it was. */
+  addVowelFilter(): Promise<string | null>
   /** Keep in the Record panel: what was sung, as notes the instrument played or as slices of the voice. */
   keepSung(): Promise<KeepOutcome>
   /** Takes a recording out of the Takes tab and out of this browser; one with strokes on the field stays. */

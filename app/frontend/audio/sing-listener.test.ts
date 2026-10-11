@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
+import { MADE_VOWELS, madeVowel } from '@/test/made-voice'
+
 import { sungNote } from './sing-notes'
-import { SingListener, type HeardHit, type SungNote } from './sing-listener'
+import { SingListener, type HeardHit, type SingExpression, type SungNote } from './sing-listener'
+import { VOWELS } from './vowel'
 
 const RATE = 44100
 const CHUNK = 512
@@ -196,5 +199,122 @@ describe('SingListener, Hits', () => {
     listener.clear()
     expect(listener.hits.length).toBe(0)
     expect(listener.track.length).toBe(0)
+  })
+})
+
+describe('SingListener, how loud and which vowel', () => {
+  /** Hears a made voice and says what the listener made of it, window by window. */
+  function express(samples: Float32Array, feel?: 'quick' | 'even' | 'steady') {
+    const said: (SingExpression & { sec: number })[] = []
+    const on: SungNote[] = []
+    let sec = 0
+    const listener = new SingListener({
+      sampleRate: RATE,
+      snap: (midi) => sungNote(midi, null),
+      onNoteOn: (note) => on.push({ ...note }),
+      onNoteOff: () => {},
+      vowelEnds: () => [VOWELS.oh, VOWELS.ah],
+      onExpression: (now) => said.push({ ...now, sec }),
+    })
+    if (feel) listener.setFeel(feel)
+    for (let from = 0; from < samples.length; from += CHUNK) {
+      sec = from / RATE
+      listener.heard({ startFrame: 100000 + from, channels: [samples.subarray(from, from + CHUNK)] })
+    }
+    /** What was last said by a time: it is said when it changes. */
+    const at = (bySec: number) => said.filter((one) => one.sec <= bySec).at(-1)!
+    return { listener, said, on, at }
+  }
+  const between = (open: number) => MADE_VOWELS.oh.map((hz, index) => hz + (MADE_VOWELS.ah[index]! - hz) * open)
+
+  it('places a mouth that opens from O to A from 0 to 1, and holds it there when the voice stops', () => {
+    // A second of O, a second opening, a second of A, then nothing.
+    const voice = madeVowel({
+      pitchHz: 147,
+      formants: (sec) => between(Math.max(0, Math.min(1, sec - 1))),
+      durationSec: 3,
+      sampleRate: RATE,
+    })
+    const samples = new Float32Array(4 * RATE)
+    samples.set(voice)
+    const { at, listener } = express(samples)
+    expect(at(0.8).vowel!).toBeLessThan(0.15)
+    expect(at(1.5).vowel!).toBeGreaterThan(0.3)
+    expect(at(1.5).vowel!).toBeLessThan(0.7)
+    expect(at(2.8).vowel!).toBeGreaterThan(0.85)
+    // Silence: the vowel is where it was left, the loudness has fallen away.
+    expect(listener.expression.vowel!).toBeGreaterThan(0.85)
+    expect(listener.expression.loudness).toBe(0)
+    expect(listener.vowelNow).toBeNull()
+  })
+
+  it('reads the sound of the mouth itself while a vowel is held: what Learn takes for an end', () => {
+    const { listener } = express(madeVowel({ pitchHz: 131, formants: MADE_VOWELS.ee, durationSec: 1, sampleRate: RATE }))
+    expect(Math.abs(listener.vowelNow!.f1 - 290)).toBeLessThan(60)
+    expect(Math.abs(listener.vowelNow!.f2 - 2300)).toBeLessThan(200)
+  })
+
+  it('follows a voice that swells: the loudness rises with it and each note knows how loud it began', () => {
+    // Three notes with a breath between, each 10 dB louder than the one before.
+    const samples = new Float32Array(4 * RATE)
+    ;[0.03, 0.1, 0.3].forEach((level, index) => {
+      samples.set(madeVowel({ pitchHz: 131 + index * 33, formants: MADE_VOWELS.ah, level, durationSec: 0.8, sampleRate: RATE }), Math.round((0.2 + index * 1.2) * RATE))
+    })
+    const { on, said } = express(samples)
+    expect(on.length).toBe(3)
+    // The first is the loudest yet when it comes; after the third the range is known.
+    expect(on[2]!.loud).toBeGreaterThan(0.6)
+    const loudest = Math.max(...said.map((one) => one.loudness))
+    expect(loudest).toBeGreaterThan(0.95)
+    expect(said[said.length - 1]!.loudness).toBe(0)
+  })
+
+  it('leaves the vowel where it was for a note too high to show the mouth', () => {
+    const samples = new Float32Array(2 * RATE)
+    samples.set(madeVowel({ pitchHz: 147, formants: MADE_VOWELS.ah, durationSec: 0.8, sampleRate: RATE }))
+    // A whistle: one high tone, no formants to read.
+    for (let index = Math.round(1 * RATE); index < 1.8 * RATE; index += 1) samples[index] = 0.2 * Math.sin((2 * Math.PI * 1400 * index) / RATE)
+    const { said, on, at } = express(samples)
+    // Where the vowel stood when the sung note had died away, before the whistle.
+    const held = at(0.95).vowel!
+    expect(held).toBeGreaterThan(0.85)
+    expect(on.length).toBe(2)
+    expect(said[said.length - 1]!.vowel).toBe(held)
+  })
+
+  it('takes a steady voice with a wide vibrato for one note, and a quick one follows a short turn', () => {
+    // A D with a vibrato that comes in over a moment and is a semitone wide each way: its ends are the keys beside it.
+    const wide = new Float32Array(3 * RATE)
+    let phase = 0
+    for (let index = Math.round(0.2 * RATE); index < 2.8 * RATE; index += 1) {
+      const t = index / RATE
+      phase += (2 * Math.PI * hz(62 + Math.min(1, (t - 0.2) / 0.3) * Math.sin(2 * Math.PI * 5.5 * t))) / RATE
+      wide[index] = 0.25 * (Math.sin(phase) + 0.5 * Math.sin(2 * phase))
+    }
+    expect(express(wide, 'steady').on.map((note) => note.pitch)).toEqual([62])
+    expect(express(wide, 'even').on.length).toBeGreaterThan(1)
+    // An ornament: a tone up for a moment in the middle of a held note.
+    const turn = (ms: number) => {
+      const samples = new Float32Array(2 * RATE)
+      let phase = 0
+      for (let index = Math.round(0.2 * RATE); index < 1.6 * RATE; index += 1) {
+        const t = index / RATE
+        phase += (2 * Math.PI * hz(t >= 0.8 && t < 0.8 + ms / 1000 ? 62 : 60)) / RATE
+        samples[index] = 0.25 * (Math.sin(phase) + 0.5 * Math.sin(2 * phase))
+      }
+      return samples
+    }
+    const pitches = (ms: number, feel: 'quick' | 'even' | 'steady') => express(turn(ms), feel).on.map((note) => note.pitch)
+    expect(pitches(50, 'quick')).toEqual([60, 62, 60])
+    expect(pitches(50, 'even')).toEqual([60])
+    expect(pitches(80, 'even')).toEqual([60, 62, 60])
+    expect(pitches(80, 'steady')).toEqual([60])
+  })
+
+  it('ends the note that sounds when the feel is changed', () => {
+    const { listener, off } = listen(hum([{ midi: 62, fromSec: 0.1, toSec: 2 }], 1))
+    listener.setFeel('steady')
+    expect(off.length).toBe(1)
+    expect(listener.feel).toBe('steady')
   })
 })

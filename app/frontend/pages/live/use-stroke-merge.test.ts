@@ -125,7 +125,7 @@ const ids = (arrangement: Arrangement) => arrangement.strokes.map((each) => each
 
 describe('useStrokeMerge', () => {
   it('renders the strokes, keeps the render as a take, and puts one stroke of it where they were, as one undo step', async () => {
-    const { arrangement, hook, held, takeIds, onTake, ensureSound, adopted, ask, done } = setup(TWO)
+    const { arrangement, hook, held, takeIds, onTake, ensureSound, adopted, forgotten, ask, done } = setup(TWO)
     const before = arrangement.undoSteps
     const outcome = ask(['a', 'b'])
     expect(hook.result.current.merging).toBe(true)
@@ -162,8 +162,13 @@ describe('useStrokeMerge', () => {
     expect(arrangement.undoSteps).toHaveLength(before.length + 1)
     expect(arrangement.undo()).toBe(true)
     expect(arrangement.strokes).toEqual(TWO)
+    // Undo leaves the take, as it leaves a recorded one: its number stays taken and its audio is not let go,
+    // since redo puts back a stroke that plays it.
+    expect([...takeIds.current]).toEqual([sampleId])
+    expect(forgotten).toEqual([])
     expect(arrangement.redo()).toBe(true)
     expect(ids(arrangement)).toEqual([came.stroke.id])
+    expect(arrangement.strokes[0].sampleId).toBe(sampleId)
   })
 
   it('takes the next number that is free for its take', async () => {

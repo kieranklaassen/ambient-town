@@ -29,6 +29,7 @@ import { DEFAULT_BARS, DEFAULT_BPM, setFieldBars, setFieldTempo } from '@/audio/
 import { Arrangement } from '@/pages/live/arrangement'
 import { storeArrangement } from '@/pages/live/arrangement-storage'
 import Live from '@/pages/live/index'
+import { heldPeakDb, notePeak, resetPeaks } from '@/pages/live/peak-holds'
 import { storeSessionLink } from '@/pages/live/saved-sessions'
 import { emptyRemoteTab, switchedOffLine, takeBackRefusedLine } from '@/pages/live/station-words'
 import { createValueStore } from '@/pages/live/value-store'
@@ -375,5 +376,23 @@ describe('the page and what is shared with the account', () => {
     await until(() => expect(shown('share-ended-note')).not.toBeNull())
     expect(shown('share-ended-note')!.textContent).toContain('Evening')
     expect(shown('shared-note')).toBeNull()
+  }, 60_000)
+
+  it('lets go of the peaks the strips hold when another piece takes the field, and not for an edit of the one there', async () => {
+    render(<Live samples={[]} />)
+    await until(() => expect(window.ambientLive).toBeDefined(), 8000)
+    try {
+      // As the page's watch would have read them off the meters.
+      act(() => {
+        notePeak('master', -3)
+        notePeak('instrument', -9)
+      })
+      await act(async () => void (await window.ambientLive!.call('set_tempo', { bpm: 96 })))
+      expect([heldPeakDb('master'), heldPeakDb('instrument')]).toEqual([-3, -9])
+      await act(async () => void (await window.ambientLive!.call('new_session')))
+      await until(() => expect([heldPeakDb('master'), heldPeakDb('instrument')]).toEqual([-Infinity, -Infinity]))
+    } finally {
+      resetPeaks()
+    }
   }, 60_000)
 })

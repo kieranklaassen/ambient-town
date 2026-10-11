@@ -65,11 +65,17 @@ beforeEach(() => {
   window.localStorage.setItem(CHAIN_PACK_STORAGE_KEY, FACTORY_ONLY)
 })
 
-afterEach(() => {
+afterEach(async () => {
   cleanup()
   // Stars and recent picks are the page's own: each test starts with none.
   window.localStorage.clear()
   resetPickPrefs()
+  // Most tests here draw and read with no wait, so the file ran as one turn
+  // of the event loop: about a minute on a busy machine, in which the test
+  // runner's own messages went unread, and its call back to the runner then
+  // timed out ("Timeout calling onTaskUpdate") with every test passed. A turn
+  // of the loop after each test lets them through.
+  await new Promise((resolve) => setTimeout(resolve, 0))
 })
 
 const patch = (id: string, category: string, name = id, description = `${name} described.`): Patch => ({

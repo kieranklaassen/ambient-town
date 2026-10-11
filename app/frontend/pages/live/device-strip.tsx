@@ -23,6 +23,7 @@ import SecondInputControls from './second-input-controls'
 import MidiControls from './midi-controls'
 import MidiMapCell, { type MidiMapLink } from './midi-map-cell'
 import MixView, { MixSide, type MixProps } from './mixer'
+import { PeakWatch } from './peak-holds'
 import PlayToolsBar, { type PlayTools } from './play-tools-bar'
 import PluginsPanel from './plugins-panel'
 import PushPanel from './push-panel'
@@ -609,6 +610,8 @@ export default function DeviceStrip({
           {onOpenChange && <BarFoldCell open={false} onOpenChange={onOpenChange} className="border-l border-r-0" />}
         </div>
       )}
+      {/* The peak each channel has reached is kept whether the Mix shows or not. */}
+      <PeakWatch sounds={mix.channels} keys={levels.instrument} mic={levels.input} master={levels.master} />
       {/* Folded, the body stays mounted under the row: the note sources and the chain go on playing. */}
       <div
         id="device-body"

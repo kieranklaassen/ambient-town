@@ -17,6 +17,7 @@ import {
   ambientLiveMidiMapMigration,
   arbitratedControlWriter,
   controlTargetKey,
+  controlWriteToOperation,
   findStripHost,
   isActionTarget,
   isBooleanTarget,
@@ -25,6 +26,7 @@ import {
   saveMappingTable,
   type ControlSource,
   type ControlTarget,
+  type ControlWrite,
   type ControlWriteHook,
   type Device,
   type JsonObject,
@@ -399,6 +401,20 @@ export interface LiveControlSurfaceOptions {
   key?: string
   /** What the page does for an action id (a marker to jump to, a button to press); read at every press. */
   action?: (id: string) => (() => void) | undefined
+  /**
+   * What every table of this surface is made to be before it is held and
+   * saved: the workstation's own reading of a key or a controller unless
+   * said otherwise (the voice's map has its own, `voice-map.ts`).
+   */
+  semantics?: (table: MappingTable) => MappingTable
+  /**
+   * False when what this surface writes is no step for undo to take and
+   * leaves redo alone: a source that never rests (a voice says where it is
+   * forty times a second) would fill the history and push every edit made by
+   * hand out of it. The value is still an edit of the arrangement: saved with
+   * it and shown by the knob. Default true.
+   */
+  history?: boolean
 }
 
 /** The device behind a surface id: the plate, one the arrangement holds, or one named by its place on a strip. */
@@ -427,8 +443,9 @@ function deviceFor(engine: LiveEngine | null, id: string): Device | undefined {
  * workstation's own controls too: its levels are strips of the document, and
  * the master reverb's knobs an entry of its `meta`, which the engine follows.
  */
-function arrangementWriter(live: () => LiveEngine | null): ControlWriteHook {
+function arrangementWriter(live: () => LiveEngine | null, history = true): ControlWriteHook {
   const writers = new WeakMap<LiveEngine, ControlWriteHook>()
+  const unkept = history ? {} : { history: false }
   return (write) => {
     const engine = live()
     if (!engine) return false
@@ -442,8 +459,18 @@ function arrangementWriter(live: () => LiveEngine | null): ControlWriteHook {
           author: CONTROLLER_AUTHOR,
           gesture: write.gesture,
           label: liveControlLabel(spec.id),
+          ...unkept,
         })
       }
+      return true
+    }
+    const { target } = write
+    const mapped: ControlWrite =
+      target.kind === 'strip' ? { ...write, target: { ...target, track: mappedStrip(engine, target.track) } } : write
+    if (!history) {
+      const op = controlWriteToOperation(engine.arbiter.score, mapped)
+      if (!op) return false
+      engine.arbiter.apply(op, { author: CONTROLLER_AUTHOR, ...unkept })
       return true
     }
     let writer = writers.get(engine)
@@ -451,10 +478,7 @@ function arrangementWriter(live: () => LiveEngine | null): ControlWriteHook {
       writer = arbitratedControlWriter(engine.arbiter)
       writers.set(engine, writer)
     }
-    const { target } = write
-    return writer(
-      target.kind === 'strip' ? { ...write, target: { ...target, track: mappedStrip(engine, target.track) } } : write,
-    )
+    return writer(mapped)
   }
 }
 
@@ -483,7 +507,7 @@ function mappedStrip(engine: LiveEngine, track: string): string {
  */
 export function createLiveControlSurface(
   live: () => LiveEngine | null,
-  { storage = null, key = MIDI_MAP_STORAGE_KEY, action }: LiveControlSurfaceOptions = {},
+  { storage = null, key = MIDI_MAP_STORAGE_KEY, action, semantics = withLiveControlSemantics, history = true }: LiveControlSurfaceOptions = {},
 ): ControlSurface {
   const migrations = [liveMidiMapMigration]
   const surface = new ControlSurface({
@@ -496,15 +520,15 @@ export function createLiveControlSurface(
       device: (id) => deviceFor(live(), id),
       ...(action ? { action } : {}),
     },
-    write: arrangementWriter(live),
+    write: arrangementWriter(live, history),
     now: () => live()?.currentTime ?? 0,
     migrations,
   })
   const loaded = loadMappingTable(storage, { key, migrations })
-  if (loaded.length > 0) surface.replace(withLiveControlSemantics(loaded))
+  if (loaded.length > 0) surface.replace(semantics(loaded))
   surface.onChange((change) => {
     if (change.type !== 'table') return
-    const normalized = withLiveControlSemantics(change.table)
+    const normalized = semantics(change.table)
     if (normalized !== change.table) {
       // Re-emits with the normalised table; that emission is the one saved.
       surface.replace(normalized)
@@ -633,13 +657,17 @@ interface StorageEvents {
 export function followMapOfOtherTabs(
   surface: ControlSurface,
   events: StorageEvents,
-  { storage = null, key = MIDI_MAP_STORAGE_KEY }: Pick<LiveControlSurfaceOptions, 'storage' | 'key'> = {},
+  {
+    storage = null,
+    key = MIDI_MAP_STORAGE_KEY,
+    semantics = withLiveControlSemantics,
+  }: Pick<LiveControlSurfaceOptions, 'storage' | 'key' | 'semantics'> = {},
 ): () => void {
   const heard = (event: { key: string | null }) => {
     // A table that is kept nowhere has no other tab to follow.
     if (!storage || (event.key !== key && event.key !== null)) return
     const loaded = loadMappingTable(storage, { key, migrations: [liveMidiMapMigration] })
-    surface.replace(withLiveControlSemantics(loaded))
+    surface.replace(semantics(loaded))
   }
   events.addEventListener('storage', heard)
   return () => events.removeEventListener('storage', heard)
