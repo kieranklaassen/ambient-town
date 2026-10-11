@@ -79,6 +79,8 @@ export function createDeck(element: HTMLAudioElement, at: number, pieces: LivePi
   let starting: LivePiece | null = null
   /** How many times it was paused. */
   let pauses = 0
+  /** Where the piece's own level was last sent, from where, and when: a browser does not always say where a level stands on its way. */
+  let sent = { from: 1, to: 1, at: 0 }
   let leave: (() => void)[] = []
   const hearing = new Map<string, Map<() => void, () => void>>()
 
@@ -105,9 +107,12 @@ export function createDeck(element: HTMLAudioElement, at: number, pieces: LivePi
     const gain = held?.output.gain
     if (!gain) return
     const at = now()
+    const part = Math.min(Math.max((at - sent.at) / HUSH_SECONDS, 0), 1)
+    const from = sent.from + (sent.to - sent.from) * part
     gain.cancelScheduledValues(at)
-    gain.setValueAtTime(gain.value, at)
+    gain.setValueAtTime(from, at)
     gain.linearRampToValueAtTime(to, at + HUSH_SECONDS)
+    sent = { from, to, at }
   }
 
   /** Stops counting, stops the piece where it plays, and takes what rings on after it down. */
@@ -220,6 +225,8 @@ export function createDeck(element: HTMLAudioElement, at: number, pieces: LivePi
       element.load()
       before = 0
       over = false
+      // A piece is opened with its level up.
+      sent = { from: 1, to: 1, at: 0 }
       const live = pieces.claim(piece)
       held = live
       if (!live) return

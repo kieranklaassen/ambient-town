@@ -105,13 +105,18 @@ function rig(at = 1) {
     into: [] as unknown[],
     connect: (node: unknown) => void output.into.push(node),
     sent: [] as [to: number, by: number][],
+    /** Where each move began: the deck says so itself, and does not ask the level where it stands. */
+    from: [] as number[],
     gain: {
-      value: 1,
+      get value(): number {
+        throw new Error('a level on its way is not asked where it stands')
+      },
       cancelScheduledValues() {},
-      setValueAtTime() {},
+      setValueAtTime(from: number) {
+        output.from.push(from)
+      },
       linearRampToValueAtTime(to: number, by: number) {
         output.sent.push([to, by])
-        output.gain.value = to
       },
     },
   }
@@ -283,6 +288,22 @@ describe('a deck handed a playable piece', () => {
     clock.currentTime = 131
     await deck.play()
     expect(output.sent.at(-1)).toEqual([1, 131 + HUSH_SECONDS])
+    // Each move began where the one before it had ended.
+    expect(output.from).toEqual([1, 1, 0])
+  })
+
+  it('brings the level back from where it stood when a play comes before the pause has gone all the way down', async () => {
+    const { deck, clock, output, opens } = rig()
+    deck.open?.(town)
+    opens()
+    await deck.play()
+
+    clock.currentTime = 130
+    deck.pause()
+    clock.currentTime = 130 + HUSH_SECONDS / 4
+    await deck.play()
+    expect(output.from.at(-1)).toBeCloseTo(0.75)
+    expect(output.sent.at(-1)).toEqual([1, 130 + HUSH_SECONDS / 4 + HUSH_SECONDS])
   })
 
   it('is heard when it is played again before the play that a pause cut short has started it', async () => {

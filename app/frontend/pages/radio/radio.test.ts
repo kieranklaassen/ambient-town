@@ -1068,6 +1068,85 @@ describe('a playable piece, played live', () => {
     expect(fades).toContainEqual([0, 0, CROSSFADE_SECONDS])
   })
 
+  it('is waited for at a Skip too where nothing can go before it: the piece on the air plays on, and gives way quickly once it is ready', async () => {
+    const other = playable('other')
+    const { opener, says } = wings({ town: 'ready' })
+    const { radio, decks, fades } = tuned([town, other], { opener })
+    await settle()
+    says.delete('town')
+    fades.length = 0
+
+    radio.skip()
+    expect(radio.onAir()).toMatchObject({ now: town, next: other, status: 'playing' })
+    expect([decks[0].opened, decks[0].paused, decks[0].letGone]).toEqual([town, false, 0])
+    expect(decks[1].opened).toBeNull()
+    expect(fades).toEqual([])
+
+    // Still not ready on the piece's next beat.
+    decks[0].stands(12, Infinity)
+    expect(radio.onAir().now).toBe(town)
+    expect(fades).toEqual([])
+
+    says.set('other', 'ready')
+    decks[0].stands(13, Infinity)
+    expect(radio.onAir()).toMatchObject({ now: other, next: town })
+    expect(decks[1].opened).toBe(other)
+    expect(fades).toContainEqual([1, 1, SKIP_SECONDS])
+    expect(fades).toContainEqual([0, 0, SKIP_SECONDS])
+
+    // The Skip is spent: the piece that came up plays its turn.
+    says.delete('other')
+    fades.length = 0
+    decks[1].stands(5, Infinity)
+    expect(radio.onAir().now).toBe(other)
+    expect(fades).toEqual([])
+  })
+
+  it('is not skipped to itself where it is the only piece: it plays on', async () => {
+    const { opener, says } = wings({ town: 'ready' })
+    const { radio, decks, fades } = tuned([town], { opener })
+    await settle()
+    // A piece a deck took is no longer spoken for.
+    says.delete('town')
+    fades.length = 0
+
+    radio.skip()
+    decks[0].stands(12, Infinity)
+    expect(radio.onAir()).toMatchObject({ now: town, status: 'playing' })
+    expect([decks[0].opened, decks[0].letGone, decks[1].opened]).toEqual([town, 0, null])
+    expect(fades).toEqual([])
+  })
+
+  it('leaves the radio paused when it could not be opened during a pause: the next piece waits for Play in its place', async () => {
+    const { radio, decks } = tuned([first, town, second], wings({ town: 'ready' }))
+    await settle()
+    radio.skip()
+    decks[1].says('playing')
+    expect(radio.onAir()).toMatchObject({ now: town, status: 'playing' })
+
+    radio.pause()
+    const plays = decks[1].plays
+    decks[1].says('error')
+    expect(radio.onAir()).toMatchObject({ now: second, status: 'paused' })
+    expect([decks[1].src, decks[1].plays]).toEqual([second.audio, plays])
+
+    radio.play()
+    expect(radio.onAir()).toMatchObject({ now: second, status: 'loading' })
+    expect(decks[1].plays).toBe(plays + 1)
+  })
+
+  it('is opened anew the next time it comes up after it could not be opened, on the one deck too', async () => {
+    const { opener, wanted } = wings({ town: 'gone' })
+    const { radio, decks } = tuned([first, town], { opener, exact: false })
+    await settle()
+    expect(wanted).toEqual(['town'])
+
+    decks[0].ends()
+    // Passed over and let go of, and wanted again as the piece that comes up after this one.
+    expect(radio.onAir()).toMatchObject({ now: first, next: town })
+    expect(wanted).toEqual(['town', null, 'town'])
+  })
+
   it('is waited for in silence only where it is all there is to play', () => {
     const { radio, decks } = rig([town, playable('other')], wings())
 

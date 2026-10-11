@@ -162,6 +162,11 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
   let last = false
   /** Takes back the call that puts the leaving deck to rest. */
   let unrest: (() => void) | null = null
+  /**
+   * A Skip was pressed for a playable piece that is not ready, with nothing that could go
+   * before it: the piece on the air plays on, and gives way as soon as that one is ready.
+   */
+  let hurried = false
 
   let state: OnAir = { now: null, next: order.peek(), status: 'off', failed: false, count: order.size() }
   const listening = new Set<() => void>()
@@ -274,6 +279,8 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
       if (readiness === 'ready') break
       take()
       if (readiness === 'opening') behind.push(piece)
+      // One that could not be opened is let go of, so it is opened anew the next time it comes up.
+      else opener?.want(null)
     }
     if (behind.length === 0) return
     const first = peek()
@@ -329,6 +336,9 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
    * place of a piece that would not.
    */
   function follow(seconds: number, same = alone) {
+    // A piece that would not play while the radio is paused has the next put in its place, and that one waits for Play too.
+    const paused = state.status === 'paused'
+    hurried = false
     settle()
     const piece = take()
     if (!piece) return quiet(false)
@@ -342,8 +352,8 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
     }
     takesTurn(live)
     cued = null
-    set({ now: piece, next: peek(), status: leaving === null ? 'loading' : state.status, failed: false })
-    start(live)
+    set({ now: piece, next: peek(), status: paused || leaving !== null ? state.status : 'loading', failed: false })
+    if (!paused) start(live)
   }
 
   /** Puts a piece on the other deck, which comes up over so many seconds as the playing one goes down. */
@@ -412,6 +422,7 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
     for (const deck of [0, 1]) rest(deck)
     cued = null
     misses = 0
+    hurried = false
     set({ now: null, next: peek(), status: 'off', failed })
   }
 
@@ -442,6 +453,12 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
    */
   function watch() {
     if (!state.now || !sounding()) return
+    if (hurried) {
+      settle()
+      const piece = peek()
+      if (!piece || is(piece, state.now)) hurried = false
+      else if (!waits(piece)) return follow(alone ? 0 : SKIP_SECONDS)
+    }
     const whole = length()
     const at = decks[live].currentTime
     const stop = closes(began[live], whole)
@@ -563,6 +580,13 @@ export function createRadio(pieces: RadioPiece[], options: Options = {}) {
       if (leaving !== null) rest(leaving)
       set({ status: 'loading' })
       return follow(0, true)
+    }
+    settle()
+    const piece = peek()
+    if (piece && waits(piece)) {
+      // Nothing can sound in its place, and a Skip is not answered with silence. Where it is the piece on the air itself, the only one there is, that one plays on.
+      hurried = !is(piece, state.now)
+      return set({ next: piece })
     }
     follow(alone ? 0 : SKIP_SECONDS)
   }
