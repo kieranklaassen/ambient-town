@@ -1112,7 +1112,7 @@ describe('DeviceStrip before audio starts', () => {
     expect(within(side).getByTestId('bar-fold')).toBeTruthy()
     // the strip on its side is left to the Mix, and the label no longer speaks of it,
     expect(screen.queryByTestId('chain-side')).toBeNull()
-    const here = screen.getByTestId('device-channel').closest('[role="group"]')!
+    const here = screen.getByTestId('device-channel').closest('label')!
     expect(findInfo(here, container)?.entry.text).not.toContain('on its side')
     // and the row is taken from the knobs: eight rows hold what seven do beside a side column.
     expect(screen.getByTestId('device-chain').style.getPropertyValue('--lm-rack-rows')).toBe('2')
