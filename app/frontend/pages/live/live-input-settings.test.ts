@@ -328,10 +328,17 @@ describe('microphoneRefusal', () => {
     expect(microphoneRefusal(new DOMException('Could not start audio source', 'NotReadableError'))).toBe(
       'The microphone is in use elsewhere or could not be started.',
     )
-    expect(microphoneRefusal(new DOMException('Something new', 'UnknownError'))).toBe(
-      'The microphone could not be opened.',
-    )
     expect(microphoneRefusal('nope')).toBe('The microphone could not be opened.')
+    expect(microphoneRefusal(new Error(''))).toBe('The microphone could not be opened.')
+  })
+
+  it('keeps the browser\'s name for a refusal it has no words for', () => {
+    expect(microphoneRefusal(new DOMException('Something new', 'UnknownError'))).toBe(
+      'The microphone could not be opened (UnknownError).',
+    )
+    expect(
+      microphoneRefusal(new DOMException('AudioSession category is not compatible with audio capture.', 'InvalidStateError')),
+    ).toBe('The microphone could not be opened (InvalidStateError).')
   })
 
   it('passes on a reason the app wrote itself', () => {
