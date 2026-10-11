@@ -31,6 +31,9 @@ development and is never used in production.
 - The email address and password you will sign in with.
 - For early access: the one password you hand to the people you let in.
 - Optional: an Anthropic API key for the agent, and a SoundCloud app for uploading there.
+- Optional, for the Every door: a product key and an OAuth client for this
+  site, both issued by Every's team ("The Every door, and the way back",
+  below).
 
 ## New credentials, once
 
@@ -81,6 +84,7 @@ answers to. `OWNER_EMAIL` is what you sign in with.
 | `ANTHROPIC_API_KEY` | Optional. The server's key for the agent's chat, used for anyone signed in whose account keeps none of its own. Unset, each person pastes their own API key in the agent window (it is kept encrypted with their account, under keys derived from the Rails secret, so it needs nothing else set here). |
 | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Optional. The key to the object store an account's audio is kept in, asked for only where `R2_BUCKET` is set in `.kamal/deploy.env` ("An object store for an account's audio", below). Unset, audio is kept on the volume. |
 | `SOUNDCLOUD_CLIENT_ID`, `SOUNDCLOUD_CLIENT_SECRET` | Optional. The SoundCloud app that an upload to SoundCloud goes through; unset, the Export panel's Publish page says which to add. Register the app with the redirect address `https://ambient.town/soundcloud/callback` (`docs/soundcloud.md`). |
+| `EVERY_API_KEY`, `EVERY_CLIENT_SECRET` | Optional. Every's product key and the secret of its OAuth client, for the door on the landing page, asked for only where `EVERY_CLIENT_ID` is set in `.kamal/deploy.env` ("The Every door, and the way back", below). Unset, there is no door and the landing page takes addresses for an invite. |
 
 Both local files are ignored by Git. Never commit registry tokens, the Rails
 master key, SSH private keys, or production environment files.
@@ -114,7 +118,8 @@ a missing `OWNER_PASSWORD`, a missing master key and the published
 `secret_key_base` each say so there.
 
 The agent's key and the SoundCloud app can come later: export them and run
-`bin/kamal deploy`.
+`bin/kamal deploy`. So can the Every door ("The Every door, and the way
+back", below).
 
 ## Subsequent deployments
 
@@ -181,6 +186,11 @@ The addresses are kept in the `invite_requests` table and nothing is sent to
 them. Signed in as the owner, `/invites` lists them as plain text, oldest
 first. The form takes five addresses a minute from one address on the network.
 
+Where the Every door is switched on ("The Every door, and the way back",
+below), the landing page has the door in the invite form's place. The people
+who come in by it are on a list of their own, read the same way at
+`/every/arrivals`, and the invite list stays readable at `/invites`.
+
 ### The landing page is rendered on the server
 
 The page goes out as finished HTML, so it is read before its script arrives.
@@ -213,6 +223,249 @@ with the email address and password (File, Sign in to ambient.town…), and a
 request that carries its token passes. A token that has ended is answered 401,
 so the app shows its person signed out, where a browser would be asked for the
 password.
+
+## The Every door, and the way back
+
+The door is a way past early access for a stranger who has no code. Where it
+is switched on, the landing page and the page that asks for the site's code
+(`EARLY_ACCESS_PASSWORD`, "Early access" above) offer two ways in beside the
+code (`docs/every-door.md`):
+
+- **An email field.** The server asks Every whether the address has an
+  account. For an address Every does not know, it makes a free Every account
+  through Every's products API and lets that browser in. An address Every
+  knows is told to sign in with Every, and is let in on nothing else.
+- **Sign in with Every.** Every's OAuth sign-in, there and back. Any Every
+  account is let in on its return.
+
+A browser the door lets in holds the cookie the site's code gives, and has
+what that gives: the instrument, with its pieces in the browser and in files.
+The door never makes an Ambient Town account and never signs in to one. The
+site sends no mail of its own for it, and keeps nothing Every gives it beyond
+the list below.
+
+It ships switched off. The door is there only where all three of its settings
+are present, the site has a code and is not its owner's alone
+(`AMBIENT_OWNER_ONLY=true`). Anywhere else the landing page and the code page
+are as they were, the invite form included, and every address under `/every`
+answers 404 but your list.
+
+Nothing in this work was ever sent to the real Every. It was built and
+checked against a stand-in (`test/support/fake_every.rb`), every claim here
+about what Every does is read from Every's code, and the first real call is
+made in production on the day the door is switched on. "The day the door is
+switched on", below, has what to look at then.
+
+**What Every's team issues.** The door waits on these, and they are yours to
+ask for; no value of them belongs in a chat, a commit or a note.
+
+- A product entry for Ambient Town in Every's products API, with its API key.
+- An OAuth client for Ambient Town: confidential, with the scope
+  `basic_profile` and the return address below. It has an id and a secret.
+- Their answers to "Before the door is switched on", below.
+
+**The return address** to register with Every for the client is the site's
+own address followed by `/every/callback`:
+`https://ambient.town/every/callback`. Register it once for each name the
+site answers at, since the browser is sent back to the name the press came
+from: a site that answers `www.ambient.town` as well needs
+`https://www.ambient.town/every/callback` too. The Radio's own name needs
+none: what is asked for under `/every` there is sent to the site's own host.
+
+| Setting | Where | What it is |
+|---|---|---|
+| `EVERY_CLIENT_ID` | `.kamal/deploy.env` | The OAuth client's id. |
+| `EVERY_API_KEY` | `.kamal/secrets` | The product entry's API key. |
+| `EVERY_CLIENT_SECRET` | `.kamal/secrets` | The OAuth client's secret. |
+
+The key and the secret stay on the server and never reach a page. Two more
+settings, `EVERY_API_BASE` and `EVERY_SITE_BASE`, point the server at another
+host that speaks as Every does, which is how the stand-in is used
+(`docs/every-door.md`). `config/deploy.yml` does not hand them on, so
+production asks `https://api.every.to` and `https://every.to`.
+
+**Switch it on.**
+
+1. On the machine that deploys, in `.kamal/deploy.env`:
+
+   ```bash
+   EVERY_CLIENT_ID=the-client-id
+   ```
+
+2. In `.kamal/secrets` on the same machine, add the two lines that
+   `.kamal/secrets.example` has for them, and give the shell the values
+   before a deploy, as the other secrets are given:
+
+   ```bash
+   export EVERY_API_KEY='the product key'
+   export EVERY_CLIENT_SECRET='the client secret'
+   ```
+
+   `config/deploy.yml` asks for those two only where `EVERY_CLIENT_ID` is
+   set, so a deployment without the door needs neither line.
+3. See that the site has a code and is not its owner's alone:
+   `EARLY_ACCESS_PASSWORD` is set, and `AMBIENT_OWNER_ONLY` is not `true`.
+4. Deploy, and go through "The day the door is switched on", below.
+
+**Switch it off.** Empty `EVERY_CLIENT_ID` in `.kamal/deploy.env`, then
+deploy. The server is then given none of the three, and the landing page and
+the code page are as they were before the door. Nobody who is inside is put
+out: a browser the door let in keeps its cookie. The list stays, and you
+still read it. Nothing is said to Every, and the accounts the site made there
+stay Every's. This is also the way back from a door that misbehaves, and it
+needs no older build.
+
+**When something is wrong with the settings, the server still starts.** With
+only some of the three set, it names the missing ones in its log at boot, in
+an error line that begins `Every door:`, and the door stays off. With all
+three set and no `EARLY_ACCESS_PASSWORD`, the door is off and the log says so
+at boot. The likely way into the first is a deploy from a shell the two
+secrets were not given to: `.kamal/secrets` hands them on empty, and the
+server starts with the client's id alone. With `EVERY_CLIENT_ID` set and no
+line for the two in `.kamal/secrets`, Kamal stops the deploy and names the
+secret it did not find.
+
+**The list.** Each address that came in through the door is kept once, in the
+table `every_arrivals`: the address, when it first came, and its kind, `made`
+where the site made its Every account and `member` where the person came with
+one. An address that comes again keeps its first entry. Signed in as the
+owner, `/every/arrivals` lists them as plain text, as `/invites` lists the
+addresses left for an invite: it opens with the counts by kind and the number
+of accounts made in the last 24 hours, then has one line an entry, oldest
+first. It answers you whatever the door's state, and a signed-in account that
+is not the owner's gets 404. Nothing is sent to the addresses on it. A
+plus-address (`name+tag@example.com`) counts as another address, to Every and
+to the list.
+
+**The two limits.** The email field takes 5 posts a minute from one network
+address, and the return from Every 10 in 3 minutes from one network address.
+Over either, the visitor is told to try again later and nothing is asked of
+Every. One network address is shared by everyone behind it, an office or a
+school, so several people there coming in at the same moment can meet the
+first.
+
+**The day's ceiling.** Those limits are for one network address, and a
+script can come from many. So the site also makes at most 500 Every accounts
+in any 24 hours, counted from the list. Over that, a new address is told "No
+more new Every accounts are made here today. Sign in with Every, or a code,
+still lets you in.", no account is made, and an error line goes to the log.
+An address Every knows is still told to sign in, and Sign in with Every lets
+people in as before. The number is the constant `Every::ACCOUNTS_A_DAY` in
+`app/models/every.rb`. It is a guess: changing it is a change to that line
+and a deploy.
+
+**Every's key opens more at Every than the door uses.** The door makes two
+calls with the product key: it asks whether an address is known, and it makes
+an account. Read from Every's code, any product key also makes Every mail an
+existing account a login link to an address the caller names, and the lookup
+answers with a member's name, tier and subscription dates. The site asks for
+no such mail and keeps none of what the lookup says beyond whether the
+address is known. If the server or `.kamal/secrets` is ever exposed, ask
+Every's team for a new key and a new client secret, and deploy with them.
+
+**A new site code.** The cookie the door gives is the one the site's code
+gives, so a new code ("Early access", above) asks everyone again, the people
+the door let in among them. Their addresses are by then known to Every: the
+email field tells each to sign in, and they come back in through Sign in with
+Every. The list is unchanged.
+
+### Before the door is switched on
+
+None of these held up the build. Each is yours to put to Every's team before
+the first deploy with the settings, and the last is yours to decide.
+
+- **Their agreement** that a site outside Every's own products makes accounts
+  through the products API, and asks its lookup about the addresses of people
+  who are not yet members.
+- **The door says whether an address has an Every account**: a known address
+  is told to sign in with Every. Read from Every's code, Every's own login
+  page does not say this in production. Whether Every accepts it from an
+  outside site is Every's call.
+- **A script can make Every accounts for addresses that are not its own**: 5
+  a minute from one network address, and 500 a day across the site. Each such
+  address is then sent Every's newsletters. Every's team should know this
+  before issuing the key, and should say how it would find and remove
+  accounts made in a burst under this source.
+- **The key is kept on a server outside Every's own**, and opens more there
+  than the two calls the door makes (above). Every's team should know that
+  before issuing it.
+- **Whether Every's terms and privacy notice must be linked** where an
+  account is made.
+- **The ceiling of 500 a day is a guess.** On a day when more real people
+  than that arrive, the later ones are sent to Sign in with Every. The number
+  is yours to pick.
+
+### The day the door is switched on
+
+The first real call to Every is made in production, on this day, so the
+checks that could not be run before are run now. After the deploy, read the
+log (`bin/kamal logs`): it says at boot that the door is on, and has no line
+that begins `Every door:`. Then:
+
+1. **Come in with a fresh address**, one Every has never seen, in a browser
+   that was never let in. A plus-address of your own will do, since it counts
+   as another address. The instrument opens. `/every/arrivals` has one entry
+   for the address, marked `made`. Every's admin has the sign-up under the
+   source `ambient.town` with the campaign `door`. Every's admin filters by
+   the source alone, and the landing page's own link to Every carries the
+   same source with the campaign `landing_page`, so the campaign column is
+   the one to read.
+2. **Sign in with Every from a second browser**, as the same address. Typed
+   into the field there, it is told to sign in with Every. Press Sign in with
+   Every, sign in at Every and allow Ambient Town. The instrument opens in
+   that browser too, and the list still has one entry for the address, still
+   marked `made`.
+3. **Once on a phone whose mail app opens Every's login link in its own
+   browser.** Every signs a member in by a mailed link. Opened in the mail
+   app's browser, the return arrives where nobody pressed and is refused
+   with "The sign-in with Every did not finish in this browser. Press Sign in
+   with Every again." The member is by then signed in at Every in that
+   browser, which is why the sentence says to press there. See what it asks
+   of a member, and which browser they end up playing in.
+
+When a step ends with a sentence that Every did not take the address, could
+not be reached or could not complete the sign-in, the log has an error line
+for each call that failed, beginning `Every door:` as every line the door
+writes of a fault does, with Every's status and never its body. A wrong or
+withdrawn key shows there. The site's code lets people in all the while, and
+"Switch it off", above, takes the door away again.
+
+### The way back
+
+**Take the settings away** ("Switch it off", above): the door is gone and
+nothing else moves. This is the way back for anything the door itself does.
+
+**By code alone: `bin/kamal rollback <VERSION>`** to a build from before the
+door. That build has none: the landing page takes addresses for an invite
+whatever is set, and Every's three settings sit in its environment unread.
+It ignores the table `every_arrivals`, so nothing is undone in the database
+and the list is there again under the newer build. A browser the door let in
+stays in, since its cookie is the one the site's code gives. Removing an
+account is not refused there, as it is for the Square and the kept exports:
+this table names no account.
+
+**By code and schema: a last resort.** Only when the table `every_arrivals`
+itself is the trouble. It loses the list: who came in through the door, when,
+and which of their Every accounts the site made. Nothing else: the accounts
+stay Every's, and the browsers that were let in stay in.
+
+1. Copy the database off the volume first (`storage/production.sqlite3`, with
+   its `-wal` and `-shm` files if they are there): the list is nowhere else.
+2. `bin/kamal app exec 'bin/rails db:version'` reads `20261011040000` for
+   `storage/production.sqlite3` while this is the newest migration. Step it
+   back once, `bin/kamal app exec 'bin/rails db:rollback:primary STEP=1'`,
+   and it reads `20261008213000`.
+3. Straight after, `bin/kamal rollback <VERSION>`.
+
+Between steps 2 and 3 the newer build runs without its table. This was not
+tried: the door's two ways in and the list read the table and are expected to
+answer with an error meanwhile, so switch the door off first, or pick a quiet
+moment. The day's ceiling is counted from the list, so a newer build that
+comes back to an empty list counts from nothing.
+
+This migration is the newest: newer than the kept exports' one, the Square's
+three and sharing's four. So their last resorts begin with steps 1 and 2
+here: a schema is stepped back from its newest migration.
 
 ## Change the owner's password
 
@@ -428,7 +681,8 @@ the database there, since the table's foreign key names the account. Remove
 such an account under the newer build.
 
 **By code and schema: a last resort.** Only when the table `exports` itself
-is the trouble. It loses every kept export; nothing else.
+is the trouble. It loses every kept export, and the Every door's list where
+that migration is there, since it is newer and goes first; nothing else.
 
 1. From the newer build's console, remove them, which removes each one's
    file from the volume or the bucket with its row:
@@ -438,14 +692,18 @@ is the trouble. It loses every kept export; nothing else.
    ```
 
 2. `bin/kamal app exec 'bin/rails db:version'` reads `20261008213000` for
-   `storage/production.sqlite3` while this is the newest migration. Step it
-   back once, `bin/kamal app exec 'bin/rails db:rollback:primary STEP=1'`,
-   and it reads `20261008210000`.
+   `storage/production.sqlite3` when this is the newest migration. Where it
+   reads `20261011040000`, the Every door's migration is there and is newer:
+   step that one back first, as steps 1 and 2 of its last resort say ("The
+   Every door, and the way back", above), or `STEP=1` would drop the door's
+   list and leave the exports' table where it is. Then step this one back
+   once, `bin/kamal app exec 'bin/rails db:rollback:primary STEP=1'`, and it
+   reads `20261008210000`.
 3. Straight after, `bin/kamal rollback <VERSION>`.
 
 This migration is newer than the Square's three and sharing's four, so their
-last resorts begin with these steps: a schema is stepped back from its
-newest migration.
+last resorts begin with these steps, as this one begins with the Every
+door's: a schema is stepped back from its newest migration.
 
 ## Stations: one account open in several places
 
@@ -566,24 +824,30 @@ loses every published piece: the Square's three migrations, its table,
 then the column that says which pieces are playable and then the two for
 the audio beside a playable piece, came after these four,
 and a schema is stepped back from its newest migration, so the Square's
-have to go first. In this order:
+have to go first. The kept exports' migration and the Every door's came
+later still and go before the Square's, so every kept export and the door's
+list are lost as well. In this order:
 
 1. Copy the database off the volume first (`storage/production.sqlite3`,
    with its `-wal` and `-shm` files if they are there).
-2. Pick a quiet moment: from step 3 the newer build runs without the
-   Square's table, and between steps 4 and 5 on a schema it does not know,
-   where it can neither list nor save a piece.
+2. Pick a quiet moment: from step 3 the newer build runs without the door's
+   list, the kept exports' table and the Square's table, and between steps 4
+   and 5 on a schema it does not know, where it can neither list nor save a
+   piece.
 3. Step back past every migration that came after these four. Today those
-   are the kept exports' one and the Square's three. First the exports':
-   steps 1 and 2 of its last resort ("An object store for an account's
-   audio", above), which remove every kept export and step the schema back
-   once. Then steps 2 and 3 of the Square's own way back ("The Square:
-   published pieces, and the way back", below), which take every piece down
-   and then step the schema back three times. `STEP=4` straight away would
-   instead drop the exports' table and the Square's with their rows still in
-   them, leave every kept export's file and every piece's files and covers
-   behind, and stop four migrations short, with all four of sharing's still
-   there.
+   are the Every door's one, the kept exports' one and the Square's three,
+   and the newest goes first. First the door's: step 2 of its last resort
+   ("The Every door, and the way back", above), which steps the schema back
+   once and loses the door's list. Then the exports': steps 1 and 2 of its
+   last resort ("An object store for an account's audio", above), which
+   remove every kept export and step the schema back once. Then steps 2 and
+   3 of the Square's own way back ("The Square: published pieces, and the
+   way back", below), which take every piece down and then step the schema
+   back three times. `STEP=4` straight away would instead drop the door's
+   list and the exports' table with their rows still in them, leave every
+   kept export's file behind, take the Square's three columns out from
+   under the pieces that are still published, and stop five migrations
+   short, with the Square's table and all four of sharing's still there.
 4. `bin/kamal app exec 'bin/rails db:version'` lists the four databases, the
    first of them `storage/production.sqlite3`. It reads `20261005090300`
    when the four are the newest. Then, from the image that has the
@@ -701,7 +965,9 @@ end
 ```
 
 **By code and schema: a last resort.** Only when the table itself is the
-trouble. It loses every published piece. In this order:
+trouble. It loses every published piece, and with the migrations that are
+newer and go first (step 3), every kept export and the Every door's list. In
+this order:
 
 1. Copy the database off the volume first, as for sharing above, and with it
    the folder `storage/published` and the Active Storage files beside it
@@ -730,7 +996,11 @@ trouble. It loses every published piece. In this order:
    there and is newer: step that one back first, as steps 1 and 2 of its
    last resort say ("An object store for an account's audio", above), or
    `STEP=3` would drop the exports' table with its rows and stop one
-   migration short.
+   migration short. Where it reads `20261011040000`, the Every door's
+   migration is there too and is the newest: step that one back before the
+   exports', as step 2 of its last resort says ("The Every door, and the way
+   back", above), or `STEP=3` would drop the door's list and the exports'
+   table with their rows and stop two migrations short.
 4. Straight after, `bin/kamal rollback <VERSION>` to the earlier build.
 
 Pick a quiet moment for it: a piece published between steps 2 and 3 is left
@@ -749,9 +1019,10 @@ PublishedPiece.where(kind: "playable").destroy_all
 
 Then `bin/kamal app exec 'bin/rails db:rollback:primary STEP=2'` from the
 newer image, past the two columns for the audio beside a playable piece and
-then past `kind` (once `db:version` reads `20261008210000`: the kept
-exports' migration is newer and is stepped back first, as its own last
-resort says), and `bin/kamal rollback <VERSION>` straight after: between the
+then past `kind` (once `db:version` reads `20261008210000`: the Every door's
+migration and the kept exports' are newer and are stepped back first, the
+door's and then the exports', as their own last resorts say), and
+`bin/kamal rollback <VERSION>` straight after: between the
 two the newer build runs without its columns, and the Square and the Radio
 answer 500 (`/square`, `/radio` and `/radio/pieces`) while the front page
 and `/up` still answer (rehearsals on 2026-10-08 measured it: the Square for
@@ -776,8 +1047,9 @@ PublishedPiece.where.not(audio_byte_size: nil).destroy_all
 ```
 
 Then `bin/kamal app exec 'bin/rails db:rollback:primary STEP=1'` from the
-newer image (once `db:version` reads `20261008210000`: the kept exports'
-migration is newer and is stepped back first, as its own last resort says),
+newer image (once `db:version` reads `20261008210000`: the Every door's
+migration and the kept exports' are newer and are stepped back first, the
+door's and then the exports', as their own last resorts say),
 and `bin/kamal rollback <VERSION>` straight after: between the
 two the newer build runs without its two columns, and `/square`, `/radio`
 and `/radio/pieces` answer 500 while the front page and `/up` still answer
@@ -885,3 +1157,8 @@ Back to a build from before an account's audio could be kept in an object
 store, or before exports were kept: read "The way back" under "An object
 store for an account's audio". That build cannot read a file that is in the
 bucket, and loses none; the newer build has them again.
+
+Back to a build from before the Every door: read "The way back" under "The
+Every door, and the way back". That build has no door and ignores the list,
+and loses none of it; a browser the door let in stays in. To take the door
+away and keep the build, empty `EVERY_CLIENT_ID` and deploy.

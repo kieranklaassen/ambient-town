@@ -62,6 +62,16 @@ env:
     # without a store needs no line for them in .kamal/secrets.
     - R2_ACCESS_KEY_ID
     - R2_SECRET_ACCESS_KEY
+<% end %><% unless ENV["EVERY_CLIENT_ID"].to_s.strip.empty? %>
+
+    # Every's product key and the secret of its OAuth client, for the door on
+    # the landing page, where one is set up (EVERY_CLIENT_ID in
+    # .kamal/deploy.env). Asked for only then, so a deployment without the door
+    # needs no line for them in .kamal/secrets. (This block opens on the line
+    # the one above closes on, so that without the door the file renders to
+    # exactly what it did before there was one. The same below.)
+    - EVERY_API_KEY
+    - EVERY_CLIENT_SECRET
 <% end %>
   clear:
     APP_HOSTS: <%= ENV.fetch("KAMAL_PROXY_HOSTS") %>
@@ -74,6 +84,14 @@ env:
     # the volume below, as it always was. DEPLOYING.md has the steps.
     R2_ENDPOINT: <%= ENV.fetch("R2_ENDPOINT") %>
     R2_BUCKET: <%= ENV.fetch("R2_BUCKET") %>
+<% end %><% unless ENV["EVERY_CLIENT_ID"].to_s.strip.empty? %>
+
+    # The Every door: on the landing page a stranger comes in with an Every
+    # account, and one who has none is made a free one. This is the id of the
+    # OAuth client Every's team issued. Without it there is no door, and the
+    # landing page takes an address for an invite as it always did.
+    # DEPLOYING.md has the steps.
+    EVERY_CLIENT_ID: <%= ENV.fetch("EVERY_CLIENT_ID") %>
 <% end %>
 
     # Run the Solid Queue Supervisor inside the web server's Puma process to do jobs.
