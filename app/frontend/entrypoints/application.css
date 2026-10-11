@@ -11691,3 +11691,160 @@ html.al-number-dragging * {
 .al-chain[data-upright] .lm-plate {
   zoom: var(--al-plate-zoom, 1);
 }
+
+/* --- Finger sizes for the phone's opened menu and Settings (round five) --- */
+
+/*
+  The menu a small screen's top bar opens, under a finger: the row that always
+  shows stays as it is, and the rows that hang under it are 40 px tall, twice
+  the module. A cell fills its row and is 40 px wide at the least. A part of a
+  group is drawn twice as tall as in a row of the module, 28 px, and takes a
+  press over the whole height of its row. A mouse on a small window has the
+  rows of the module as before.
+*/
+@media (pointer: coarse) {
+  /* The cells that lead keep the first row to themselves: what follows starts the rows of 40. */
+  .al-top[data-menu='open'] > .al-topbar::before {
+    flex: 0 0 100%;
+    block-size: 0;
+    content: '';
+  }
+
+  .al-top[data-menu='open'] > .al-topbar > :not([data-lead]),
+  .al-top[data-menu='open'] > .al-topbar > .al-topbar__cells > *,
+  .al-top[data-menu='open'] > .al-topbar > .al-topbar__end > * {
+    block-size: 40px;
+  }
+
+  /* The lines between the rows: one row of the module, then rows of 40. */
+  .al-top[data-menu='open'] > .al-topbar::after {
+    background:
+      linear-gradient(to bottom, var(--lm-bar) 0 2px, transparent 2px 18px, var(--lm-bar) 18px 20px) 0 0 / 100% 20px
+        no-repeat,
+      repeating-linear-gradient(to bottom, var(--lm-bar) 0 2px, transparent 2px 38px, var(--lm-bar) 38px 40px) 0 20px /
+        100% 100% no-repeat;
+  }
+
+  .al-top[data-menu='open'] .al-topbar .al-cell:not([data-lead]) {
+    min-inline-size: 40px;
+  }
+
+  .al-top[data-menu='open'] .al-topbar .lm-bar-group {
+    gap: 6px;
+  }
+
+  .al-top[data-menu='open']
+    .al-topbar
+    .lm-bar-group
+    > :is(.lm-plain-action, .lm-joined, .lm-figure, .al-transport__readout):not([data-lead]) {
+    block-size: 28px;
+  }
+
+  /* An icon alone is 34 px wide with 6 px to the next, and its press reaches 3 px into that on each side. */
+  .al-top[data-menu='open'] .al-topbar .lm-bar-group > .lm-plain-action[data-alone]:not([data-lead]) {
+    inline-size: 34px;
+  }
+
+  .al-top[data-menu='open'] .al-topbar .lm-bar-group > .lm-plain-action:not([data-lead]) {
+    position: relative;
+  }
+
+  .al-top[data-menu='open'] .al-topbar .lm-bar-group > .lm-plain-action:not([data-lead])::after {
+    position: absolute;
+    inset: -7px 0;
+    content: '';
+  }
+
+  .al-top[data-menu='open'] .al-topbar .lm-bar-group > .lm-plain-action[data-alone]:not([data-lead])::after {
+    inset: -7px -4px;
+  }
+
+  /* The parts of one frame are each 40 px wide, and pressed past the frame, over and under it. */
+  .al-top[data-menu='open'] .al-topbar .lm-joined {
+    overflow: visible;
+  }
+
+  .al-top[data-menu='open'] .al-topbar .lm-joined > * {
+    position: relative;
+    min-inline-size: 40px;
+  }
+
+  .al-top[data-menu='open'] .al-topbar .lm-joined > ::after {
+    position: absolute;
+    inset: -7px 0;
+    content: '';
+  }
+
+  /*
+    A choice has no such area to lay around it: it is the row's own height,
+    with its frame drawn 6 px inside that, over and under, by a shade in the
+    place of its border.
+  */
+  .al-top[data-menu='open'] .al-topbar .lm-bar-group > .lm-dropdown {
+    block-size: 40px;
+    padding-inline: 8px 19px;
+    border-color: transparent;
+    border-width: 6px 0;
+    background-clip: padding-box;
+    box-shadow: inset 0 0 0 1px var(--lm-edge);
+  }
+
+  /* The keyboard's ring is that frame, where an outline would stand round the row's height. */
+  .al-top[data-menu='open'] .al-topbar .lm-bar-group > .lm-dropdown:focus-visible {
+    outline: 0;
+    box-shadow: inset 0 0 0 1px var(--lm-focus);
+  }
+
+  /* A figure that is typed: its field is pressed over the figure's whole frame and the row's height. */
+  .al-top[data-menu='open'] .al-topbar .lm-figure > input {
+    min-inline-size: 30px;
+    margin: -7px -5px;
+    padding: 7px 5px;
+  }
+}
+
+/*
+  The settings under a finger: a section's name, a row with something to
+  press in it, and Close are 40 px tall, and Close as wide. A heading and a
+  line that is only read keep their height. The window is taller on a screen
+  that has the room, so a section's rows fit it as they did.
+*/
+@media (pointer: coarse) {
+  [data-testid='settings-panel'] {
+    min-block-size: min(100%, 480px);
+  }
+
+  [data-testid='settings-panel'] > div:last-child {
+    block-size: 40px;
+  }
+
+  [data-testid='settings-panel'] :is(.al-tab, .al-cell, .al-field) {
+    block-size: 40px;
+  }
+
+  [data-testid='settings-panel'] > div:last-child > .al-cell {
+    inline-size: 40px;
+  }
+
+  [data-testid='settings-panel'] [role='tabpanel'] .al-bar {
+    block-size: auto;
+    min-block-size: 40px;
+  }
+}
+
+/*
+  Sing in a narrow panel under a finger, switched on: what it listens for is
+  said between Stop and Keep, on the lines the row they are on has room for,
+  and not on a line of its own under them. Sing is then no taller on than
+  off, and Keep my voice too stays where it stood, whole over the panel's
+  foot. While the input is being opened the action is still as wide as its
+  name, and the line under it stays.
+*/
+@container record (max-width: 299px) {
+  .al-recway__body.lm-finger .al-sing .al-way__acts:has(> [aria-pressed='true']) > .al-way__now {
+    flex: 1 1 0;
+    order: 0;
+    line-height: 13px;
+    white-space: normal;
+  }
+}
