@@ -341,8 +341,14 @@ columns out and the rows of any archive that was left, whose files then stay
 on the volume as `storage/desktop_builds/<id>.zip` until they are removed by
 hand. Between that command and the rollback the newer build is still the one
 running, without the column it asks for: the instrument's page, `/download`
-and `/desktop_update` answer 500 until the rollback has gone through, so the
-two are run one straight after the other. That migration is the newest, so the last resorts further down, which
+and `/desktop_update` answer 500 until the rollback has gone through, and so
+does `/welcome` for a visitor who is past the early access code, since the
+page then asks where the app is. A stranger's landing page and `/up` still
+answer 200 (the deploy rehearsal of 2026-10-12); with
+`MAC_APP_FOR_ANYONE=true` a stranger's landing page asks where the app is
+too, and would answer 500 with the rest, as would a build's own file at
+`/desktop_builds/<id>`, which is named by its kind (both read from the code,
+neither rehearsed). So the two are run one straight after the other. That migration is the newest, so the last resorts further down, which
 step a schema back from its newest migration, begin with this step. None of
 this has been run against a deployed site.
 

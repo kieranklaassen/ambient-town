@@ -12,6 +12,12 @@ export interface DesktopBuild {
   chips: string
   /** Apple has checked it, so a Mac opens it without asking its owner to allow it. */
   notarized: boolean
+  /**
+   * How a copy of it is kept up to date, as DownloadsController works it out: `always` is a
+   * copy that puts a newer build in by itself, `signed_in` one that does so while it is signed
+   * in to an account, and null a build the page says nothing of.
+   */
+  updates: 'always' | 'signed_in' | null
   published_at: string
 }
 
@@ -71,9 +77,15 @@ export default function Download({ build, owner }: DownloadProps) {
             <section className="space-y-2 text-sm text-zinc-300">
               <h2 className="font-medium text-zinc-100">To install it</h2>
               <p>Open the disk image and drag Ambient Town to Applications.</p>
-              {build.notarized && (
+              {build.updates === 'always' && (
                 <p data-testid="download-updates">
                   From then on the app looks for a newer version by itself, and puts it in when you next quit.
+                </p>
+              )}
+              {build.updates === 'signed_in' && (
+                <p data-testid="download-updates">
+                  From then on the app looks for a newer version by itself. Signed in to your account, it puts
+                  it in when you next quit. Signed out, it says where the newer one is.
                 </p>
               )}
             </section>

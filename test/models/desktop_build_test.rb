@@ -257,6 +257,24 @@ class DesktopBuildTest < ActiveSupport::TestCase
     assert_equal archive, DesktopBuild.latest_update
   end
 
+  test "a disk image updates itself when Apple has checked it and an update archive is published" do
+    image = publish_build(notarized: true)
+    assert_not image.updates_itself?
+
+    announce_update
+    assert_not image.updates_itself?, "an archive that is still arriving is nothing to update from"
+
+    publish_update
+    assert image.updates_itself?
+  end
+
+  test "a disk image Apple has not checked does not update itself, whatever archive there is" do
+    image = publish_build
+    publish_update
+
+    assert_not image.updates_itself?
+  end
+
   test "a new disk image takes the place of the disk image, and leaves the update archive where it is" do
     earlier = publish_build(OTHER_IMAGE)
     archive = publish_update

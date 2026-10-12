@@ -23,6 +23,7 @@ const BUILD: DesktopBuild = {
   commit: '1739dd4',
   chips: 'Apple and Intel chips',
   notarized: false,
+  updates: null,
   published_at: '2026-10-03T02:00:00Z',
 }
 
@@ -49,16 +50,37 @@ describe('the download page', () => {
     expect(screen.queryByTestId('download-first-launch')).toBeNull()
   })
 
-  // A notarized build is signed with a Developer ID, which is what the app's own updater installs.
-  it('says of a build Apple has checked, and of no other, that it keeps itself up to date', () => {
-    render(<Download build={{ ...BUILD, notarized: true }} owner={false} />)
+  // The server says which build that is (DownloadsController#updates): one Apple has checked,
+  // on a site that holds an update archive and hands it to any copy.
+  it('says of a build that keeps itself up to date, and of no other, that it does', () => {
+    render(<Download build={{ ...BUILD, notarized: true, updates: 'always' }} owner={false} />)
     const said = screen.getByTestId('download-updates').textContent
-    expect(said).toContain('looks for a newer version by itself')
-    expect(said).toContain('when you next quit')
+    expect(said).toContain('looks for a newer version by itself, and puts it in when you next quit')
 
     cleanup()
     render(<Download build={BUILD} owner={false} />)
     expect(screen.queryByTestId('download-updates')).toBeNull()
+  })
+
+  // Where the early access code stands in front of the app, the archive is handed to a copy
+  // that is signed in, and a copy that is not is only told where the newer build is.
+  it('says that a copy puts a newer build in while it is signed in, where that is so', () => {
+    render(<Download build={{ ...BUILD, notarized: true, updates: 'signed_in' }} owner={false} />)
+
+    const said = screen.getByTestId('download-updates').textContent
+    expect(said).toContain('looks for a newer version by itself.')
+    expect(said).toContain('Signed in to your account, it puts it in when you next quit.')
+    expect(said).toContain('Signed out, it says where the newer one is.')
+    expect(screen.getAllByTestId('download-updates')).toHaveLength(1)
+  })
+
+  // A build Apple has checked on a site with no update archive opens without a word from
+  // the Mac, and has nothing to update from.
+  it('says nothing of updates for a build Apple has checked that has nothing to update from', () => {
+    render(<Download build={{ ...BUILD, notarized: true }} owner={false} />)
+
+    expect(screen.queryByTestId('download-updates')).toBeNull()
+    expect(screen.queryByTestId('download-first-launch')).toBeNull()
   })
 
   it('leaves the commit out for a build made outside a checkout', () => {
