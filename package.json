@@ -28,7 +28,8 @@
     "desktop:test": "npm --prefix desktop test",
     "bridge": "node bridge/cli.mjs",
     "desktop:package": "npm run standalone && npm --prefix desktop run package --",
-    "desktop:publish": "node desktop/publish.mjs"
+    "desktop:publish": "node desktop/publish.mjs",
+    "desktop:signing": "node desktop/signing.mjs"
   },
   "dependencies": {
     "@fontsource-variable/jetbrains-mono": "^5.3.0",

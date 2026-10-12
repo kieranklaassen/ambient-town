@@ -5,12 +5,14 @@
 //   node desktop/publish.mjs path/to/file.dmg    another disk image
 //   node desktop/publish.mjs --account <dir>     with the sign-in kept in that folder
 //
-// The site keeps one Mac build, and only its owner may replace it. The file
-// goes up in slices, each read from the disk as it is sent, so a build of a
-// few hundred megabytes is never in memory whole, and a run that was cut off
-// carries on from the bytes the server holds. The server works out the
-// SHA-256 of what arrived itself and publishes only the file that was
-// announced.
+// The site keeps one Mac build as two files, and only its owner may replace
+// them: the disk image a person downloads, and, for a build signed with a
+// Developer ID, the zip of the app that the app updates itself from. The
+// image goes first, the archive after it. A file goes up in slices, each read
+// from the disk as it is sent, so a build of a few hundred megabytes is never
+// in memory whole, and a run that was cut off carries on from the bytes the
+// server holds. The server works out the SHA-256 of what arrived itself and
+// publishes only the file that was announced.
 //
 // Who is publishing: the desktop app's own sign-in, when the app on this
 // machine is signed in to the same server (`account.json`, account.mjs).
@@ -20,8 +22,10 @@
 // token is ever printed.
 //
 // The build's manifest (`build.json`, beside the app in desktop/build/dist) is
-// written and read here too. package.mjs writes it, but package.mjs runs when
-// it is imported, so what a test has to reach is kept in this file.
+// written and read here too, and so are the stamp the app carries inside it
+// and the few other things package.mjs works out about a build. package.mjs
+// uses them, but package.mjs runs when it is imported, so what a test has to
+// reach is kept in this file.
 //
 // `publishBuild` knows nothing of the terminal: `fetch` is handed in, so it
 // runs in a test against a server of the test's own.
@@ -52,6 +56,13 @@ const BACKOFF_MS = 500
 /** What this program calls itself to the server: it is kept with a sign-in made here. */
 const DEVICE = 'Ambient Town publish'
 const CHIPS = ['universal', 'arm64', 'x64']
+/** A time as `build.json` writes it, which is the only way the site reads one. */
+const ISO_TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)$/
+/**
+ * The two files the site keeps of a build: the disk image a person downloads
+ * (`.dmg`), and the archive the app updates itself from (`.zip`).
+ */
+export const KINDS = ['image', 'update']
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -92,8 +103,11 @@ async function readSlice(handle, buffer, length, offset) {
  * `PublishError` with the server's own sentence when it refuses.
  *
  * @param {object} options
- * @param {string} options.file  The disk image.
- * @param {{ version: string, commit?: string, arch: string, notarized?: boolean }} options.manifest
+ * @param {string} options.file  The disk image, or the update archive.
+ * @param {'image' | 'update'} [options.kind]  Which of the two it is: the disk image unless said.
+ * @param {{ version: string, commit?: string, arch: string, notarized?: boolean, built_at?: string, compat?: number, signed?: string }} options.manifest
+ *   What `build.json` says of the build. When it was built, its `STATION_COMPAT` and how it is signed are
+ *   sent only where the manifest says them: a file with no `build.json` beside it is announced without.
  * @param {string} options.server  The site's address.
  * @param {string} options.token  A device token of the owner's account.
  * @param {typeof fetch} [options.fetch]
@@ -105,6 +119,7 @@ async function readSlice(handle, buffer, length, offset) {
  */
 export async function publishBuild({
   file,
+  kind = 'image',
   manifest,
   server,
   token,
@@ -116,6 +131,7 @@ export async function publishBuild({
 }) {
   const origin = serverOrigin(server)
   if (!origin) throw new PublishError(`${server} is not the address of a server.`)
+  if (!KINDS.includes(kind)) throw new PublishError(`A file is published as ${KINDS.join(' or ')}, not as ${kind}.`)
   const name = serverName(origin)
   const slice = Math.max(1, Math.min(MAX_SLICE_BYTES, Math.floor(sliceBytes)))
 
@@ -177,18 +193,24 @@ export async function publishBuild({
     return bytes
   }
 
-  const announced = await ask('POST', '/desktop_builds', {
-    type: 'application/json',
-    body: JSON.stringify({
-      filename: basename(file),
-      byte_size: size,
-      sha256,
-      version: String(manifest.version ?? ''),
-      commit: String(manifest.commit ?? ''),
-      arch: manifest.arch,
-      notarized: manifest.notarized === true,
-    }),
-  })
+  const facts = {
+    filename: basename(file),
+    byte_size: size,
+    sha256,
+    version: String(manifest.version ?? ''),
+    commit: String(manifest.commit ?? ''),
+    arch: manifest.arch,
+    notarized: manifest.notarized === true,
+    kind,
+  }
+  if (typeof manifest.built_at === 'string' && ISO_TIME.test(manifest.built_at) && !Number.isNaN(Date.parse(manifest.built_at))) {
+    facts.built_at = manifest.built_at
+  }
+  if (Number.isInteger(manifest.compat)) facts.compat = manifest.compat
+  // `none` is a build that is no Mac app: the site has no word for it.
+  if (['developer-id', 'ad-hoc'].includes(manifest.signed)) facts.signed = manifest.signed
+
+  const announced = await ask('POST', '/desktop_builds', { type: 'application/json', body: JSON.stringify(facts) })
   if (announced.status !== 200 && announced.status !== 201) throw refused(announced.status, announced.answer)
   let build = summary(announced.answer)
   // The site has exactly this file already.
@@ -343,20 +365,88 @@ export function archOf(name) {
 }
 
 /**
- * Writes `build.json` into the folder the build is in and answers its path.
- * `file` is the archive to hand on (null when only the app in a folder was
- * made), `signed` is `developer-id`, `ad-hoc` or `none`, and `notarized` is
- * true only when the notary's ticket was found on the app.
+ * `STATION_COMPAT`, the number two stations pair on, read out of the page's
+ * source as text: the file is TypeScript, which Node does not import, and a
+ * build has to say the number of the page it carries. Null when it cannot be
+ * read, and then nobody is told a number.
  */
-export function writeBuildManifest(dir, { file = null, version, commit = '', arch, notarized = false, signed = 'none', builtAt = new Date() }) {
+export function stationCompat(file = join(here, '..', 'app', 'frontend', 'station', 'compat.ts')) {
+  try {
+    const found = /^export const STATION_COMPAT\s*(?::\s*number\s*)?=\s*(\d+)\s*;?\s*$/m.exec(readFileSync(file, 'utf8'))
+    return found ? Number(found[1]) : null
+  } catch {
+    // No such file: this is not a checkout of the whole repository.
+    return null
+  }
+}
+
+/**
+ * Writes the stamp the app carries inside it, `build.json` beside `main.mjs`
+ * in the folder that is packed, and answers its path. It is how a running
+ * copy knows what it is when it asks the site for a newer one (updater.mjs).
+ * `signed` is how the build is being signed, said before it is: package.mjs
+ * throws the build away when the signature does not come out that way.
+ */
+export function writeBuildStamp(dir, { version, commit = '', arch, platform = process.platform, signed = 'none', compat = null, builtAt = new Date() }) {
   const path = join(dir, BUILD_MANIFEST)
-  const manifest = {
-    file: file ? basename(file) : null,
+  const stamp = {
     version,
     commit,
     arch,
+    platform,
+    signed,
+    compat: Number.isInteger(compat) ? compat : null,
+    built_at: builtAt.toISOString(),
+  }
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(path, `${JSON.stringify(stamp, null, 2)}\n`)
+  return path
+}
+
+/**
+ * What the packager says it made, told apart by ending. On a Mac `file` is
+ * the disk image and `updateFile` the zip of the app, which only a build
+ * signed with a Developer ID has; elsewhere `file` is the one archive.
+ * `unwanted` is what came with them and is no part of a build: beside a zip
+ * on a Mac electron-builder (26.15) always writes `<name>.zip.blockmap`, for
+ * an updater of its own that fetches parts of a file and that this app does
+ * not use, and with a place to publish to it would write `latest-mac.yml`
+ * (package.mjs gives it none, so it should not).
+ */
+export function packagedFiles(made, { platform = process.platform, developerId = false } = {}) {
+  const unwanted = made.filter((path) => /\.(blockmap|ya?ml)$/.test(path))
+  const kept = made.filter((path) => !unwanted.includes(path))
+  const ending = (...ends) => kept.find((path) => ends.some((end) => path.endsWith(end))) ?? null
+  return {
+    file: platform === 'darwin' ? ending('.dmg') : ending('.zip', '.tar.gz'),
+    updateFile: platform === 'darwin' && developerId ? ending('.zip') : null,
+    unwanted,
+  }
+}
+
+/**
+ * Writes `build.json` into the folder the build is in and answers its path.
+ * `file` is the archive to hand on (null when only the app in a folder was
+ * made) and `updateFile` the zip the app updates itself from (null when the
+ * build has none), `signed` is `developer-id`, `ad-hoc` or `none`,
+ * `notarized` is true only when the notary's ticket was found on the app, and
+ * `builtAt` is the instant the stamp inside the app says too.
+ */
+export function writeBuildManifest(
+  dir,
+  { file = null, updateFile = null, version, commit = '', arch, notarized = false, signed = 'none', compat = null, platform = process.platform, builtAt = new Date() },
+) {
+  const path = join(dir, BUILD_MANIFEST)
+  const manifest = {
+    file: file ? basename(file) : null,
+    update_file: updateFile ? basename(updateFile) : null,
+    version,
+    commit,
+    arch,
+    platform,
     notarized: notarized === true,
     signed,
+    compat: Number.isInteger(compat) ? compat : null,
     built_at: builtAt.toISOString(),
   }
   mkdirSync(dir, { recursive: true })
@@ -395,14 +485,35 @@ export function builtFile(dist) {
 }
 
 /**
+ * The update archive that goes with a disk image: the one the `build.json`
+ * beside the image names, when that is about this image and says the build is
+ * signed with a Developer ID. Only such a build can put a newer one in, so no
+ * other has an archive worth sending. Answers `{ file }`, `{ missing }` with
+ * the name of an archive that is named and not there, or null.
+ */
+export function updateArchiveFor(image) {
+  const built = readBuildManifest(dirname(image))
+  if (built?.file !== basename(image) || built.signed !== 'developer-id') return null
+  if (typeof built.update_file !== 'string' || built.update_file === '') return null
+  const file = join(dirname(image), basename(built.update_file))
+  return existsSync(file) ? { file } : { missing: basename(built.update_file) }
+}
+
+/**
  * What is said of a file when it is announced: from the `build.json` beside
- * it when that names this file, and otherwise from what can be told without
- * one, which never includes that it was notarized.
+ * it when that names this file, as the disk image or as the update archive,
+ * and otherwise from what can be told without one, which never includes that
+ * it was notarized, when it was built or how it is signed.
  */
 export function manifestFor(file, { repo = resolve(here, '..'), packageFile = join(here, 'package.json') } = {}) {
   const built = readBuildManifest(dirname(file))
-  if (built?.file === basename(file)) {
-    return { version: built.version, commit: built.commit ?? '', arch: built.arch, notarized: built.notarized === true }
+  if (built !== null && [built.file, built.update_file].includes(basename(file))) {
+    const manifest = { version: built.version, commit: built.commit ?? '', arch: built.arch, notarized: built.notarized === true }
+    // A `build.json` from before these were written says none of them, and then nothing is said.
+    for (const fact of ['built_at', 'compat', 'signed']) {
+      if (built[fact] !== undefined && built[fact] !== null) manifest[fact] = built[fact]
+    }
+    return manifest
   }
   return {
     version: JSON.parse(readFileSync(packageFile, 'utf8')).version,
@@ -477,10 +588,13 @@ function askInTerminal(question, { hidden = false } = {}) {
 
 const HELP = `Usage: npm run desktop:publish -- [file.dmg] [options]
 
-Sends the packaged Mac app to the site, where it becomes the download.
+Sends the packaged Mac app to the site: the disk image, which becomes the
+download, and after it the update archive (the zip of the app), which the app
+updates itself from. Only a build signed with a Developer ID has an archive.
 
   file.dmg         the disk image to publish (default: the one npm run
-                   desktop:package made, in desktop/build/dist)
+                   desktop:package made, in desktop/build/dist). The update
+                   archive is the one the build.json beside it names
   --account <dir>  the folder with the desktop app's account.json, when it is
                    not where the app keeps it
   --help           this
@@ -505,7 +619,7 @@ async function main(argv) {
     return 0
   }
   if (args.positionals.length > 1) {
-    console.error(`One file at a time: the site keeps one build.\n\n${HELP}`)
+    console.error(`One disk image at a time: the site keeps one build, and its update archive goes with it.\n\n${HELP}`)
     return 1
   }
 
@@ -519,6 +633,11 @@ async function main(argv) {
     // The packager leaves the app in a folder beside the disk image, and that folder's name says the chips too.
     if (statSync(file, { throwIfNoEntry: false })?.isDirectory()) {
       console.error(`${file} is a folder, not a disk image.`)
+      return 1
+    }
+    // The archive is never sent by itself: it goes after the image it was built with.
+    if (file.toLowerCase().endsWith('.zip')) {
+      console.error(`${file} is an update archive, not a disk image. Name the disk image: the archive its build.json names goes with it.`)
       return 1
     }
   } else {
@@ -566,22 +685,25 @@ async function main(argv) {
     }
   }
 
-  const { size } = await stat(file)
-  console.log(
-    `Publishing ${basename(file)} (${manifest.version}, ${manifest.arch}, ${megabytes(size)} MB) to ${name}` +
-      `${signedIn.email ? ` as ${signedIn.email}` : ''}.`,
-  )
+  // The archive the app updates itself from goes after the image, when the build has one.
+  const archive = updateArchiveFor(file)
 
-  const progress = progressPrinter(process.stdout)
-  let first = true
+  let progress = progressPrinter(process.stdout)
   // Ctrl+C lets go of the request on its way and stops the run here, not the
   // process, so a sign-in made for the run is still ended below.
   const stop = new AbortController()
   const interrupt = () => stop.abort()
   process.once('SIGINT', interrupt)
-  try {
+  // Whether the server took the announcement of the file now being sent: what it refuses before that, it refuses unseen.
+  let underWay = false
+  /** Sends one of the two files, saying how much has gone, and answers whether any of it had to be sent. */
+  const send = async (kind, path) => {
+    progress = progressPrinter(process.stdout)
+    underWay = false
+    let first = true
     const build = await publishBuild({
-      file,
+      file: path,
+      kind,
       manifest,
       server,
       token: signedIn.token,
@@ -589,19 +711,61 @@ async function main(argv) {
       onProgress: (now) => {
         if (first && now.sent > 0) console.log(`An earlier run got ${megabytes(now.sent)} MB there. Carrying on from that.`)
         first = false
+        underWay = true
         progress.show(now)
       },
     })
     progress.end()
-    console.log(first ? `${name} has exactly this file already: nothing was sent.` : `Published ${build.filename ?? basename(file)}.`)
+    console.log(first ? `${name} has exactly this file already: nothing was sent.` : `Published ${build.filename ?? basename(path)}.`)
+    return !first
+  }
+
+  // From here on the download is there, whatever becomes of the archive.
+  let imagePublished = false
+  try {
+    console.log(
+      `Publishing ${basename(file)} (${manifest.version}, ${manifest.arch}, ${megabytes((await stat(file)).size)} MB) to ${name}` +
+        `${signedIn.email ? ` as ${signedIn.email}` : ''}.`,
+    )
+    const imageSent = await send('image', file)
+    imagePublished = true
+
+    let refused = false
+    if (archive?.file) {
+      console.log(`Publishing ${basename(archive.file)} (${megabytes((await stat(archive.file)).size)} MB), the archive the app updates itself from.`)
+      try {
+        const archiveSent = await send('update', archive.file)
+        console.log(
+          imageSent || archiveSent
+            ? 'Both files are published: the disk image for the download, and the archive the app updates itself from.'
+            : 'Both files were there already: there was nothing to send.',
+        )
+      } catch (error) {
+        // 422 to the announcement is the server looking at what the archive is and saying no, which is what
+        // a site from before it kept one does. Anything else is said below.
+        if (!(error instanceof PublishError) || error.status !== 422 || underWay) throw error
+        refused = true
+        console.error(`The disk image is published. ${name} refused the update archive: ${error.message}`)
+        console.error(
+          'If the site does not take update archives yet, that is why. Until one is published the app says where this build is and cannot fetch it by itself. ' +
+            'Run this again once the site takes them: only the archive is sent then.',
+        )
+      }
+    } else if (archive?.missing) {
+      console.log(`build.json names the update archive ${archive.missing}, and it is not beside the disk image: only the disk image was sent. Build again to have both.`)
+    } else {
+      console.log('No update archive was sent: only a build signed with a Developer ID has one.')
+    }
+
     console.log(`It can be downloaded at ${server}/download`)
     if (!manifest.notarized) {
       console.log('This build is not notarized: a Mac asks its owner to allow it once. docs/desktop-download.md says how.')
     }
-    return 0
+    return refused ? 1 : 0
   } catch (error) {
     progress.end()
     if (!(error instanceof PublishError)) throw error
+    if (imagePublished) console.error('The disk image is published. The update archive is not:')
     if (error.stopped) {
       console.error(error.message)
       return 130

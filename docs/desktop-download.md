@@ -1,8 +1,8 @@
 # The Mac app as a download
 
-The Mac app is built on a Mac and sent to the site from there. The site keeps one build and offers it at `https://ambient.town/download`. This page is for whoever builds and publishes it: the commands, what each one needs, and what has to be done once with an Apple Developer account so that a Mac opens the download without objecting.
+The Mac app is built on a Mac and sent to the site from there. The site keeps one build as two files: the disk image it offers at `https://ambient.town/download`, and, for a build signed with a Developer ID, a zip of the app that the copies already in use fetch to update themselves. This page is for whoever builds and publishes it: the commands, what each one needs, what has to be done once with an Apple Developer account so that a Mac opens the download without objecting, and how a copy finds a newer build.
 
-Two things about what has been run. The ad-hoc build (the first two sections) is the one the **Desktop app** workflow has built and tested on a Mac runner. Signing with a Developer ID and notarizing (the third section) have never been run: the code was written from the packager's own sources on a machine that is not a Mac, and nobody has had a certificate to try it with. Expect the first run to need a correction.
+Two things about what has been run. The ad-hoc build (the first two sections, without the zip) is the one the **Desktop app** workflow has built and tested on a Mac runner. Of what happens on a Mac, nothing else here has been run on one: signing with a Developer ID and notarizing, the command that sets them up, the zip a signed build comes with, and a copy putting a newer build in by itself. That code was written on a machine that is not a Mac, from the sources of the packager and from what Apple's tools are documented to do, and tested there against stand-ins. Nobody has had a certificate to try it with. Expect the first run to need a correction.
 
 ## Build
 
@@ -32,17 +32,32 @@ CMake reads them only when it first sets up a build folder. If `desktop/build/ho
 
 **Without the flag** (`npm run desktop:package`) the app is for this Mac's chip only, the plain `npm run desktop:host` is enough, and the disk image is named for the chip: `Ambient-Town-mac-arm64.dmg` or `Ambient-Town-mac-x64.dmg`.
 
-Every build starts by emptying `desktop/build/dist`, and ends by writing `desktop/build/dist/build.json` and printing its path:
+**How it is signed** comes from `desktop/signing.json`, which `npm run desktop:signing` writes once (Sign and notarize, below). With that file in place every build is signed with the Developer ID and notarized, which takes minutes and the network, and the build says which certificate and which profile before it packs. Without it the build is ad-hoc. `--adhoc` builds ad-hoc whatever is set up, for a quick build to try on the Mac it is made on:
+
+```bash
+npm run desktop:package -- --universal --adhoc
+```
+
+**A build signed with a Developer ID comes as two files**: the disk image, and beside it a zip of the same app, `Ambient-Town-mac-universal.zip`. The zip is what a copy in use fetches to update itself (Updates, below); nobody downloads it by hand. It is made from the app after the app was signed, notarized and stapled, so what is inside it is what is inside the disk image. A signed build whose zip did not come out stops with an error and leaves no disk image behind, like a build that failed its check. An ad-hoc build is the disk image alone: a copy of it cannot update itself, and the zip would only cost time.
+
+**The stamp.** The app carries a small file inside it, `build.json` beside its own code, which says what the copy is: the version, the commit, the chips, the system it was built on, how it is signed, the number two stations pair on (`STATION_COMPAT`, read out of `app/frontend/station/compat.ts`; null when it cannot be read), and when it was built. A running copy reads it to tell the site what it is when it asks for a newer one. It is written before the app is signed, so its `signed` says how the build is being signed; the check after the build throws the build away when the signature did not come out that way.
+
+Every build starts by emptying `desktop/build/dist`, and ends by writing `desktop/build/dist/build.json` and printing its path. This one is beside the build, for `desktop:publish` and for whoever finds the folder later:
 
 | Field | What it holds |
 | --- | --- |
 | `file` | The disk image's file name |
+| `update_file` | The zip's file name; null for a build that has none |
 | `version` | From `desktop/package.json` |
 | `commit` | What `git rev-parse HEAD` says, whether or not the checkout has changes on top of it; empty when it is not a checkout |
 | `arch` | `universal`, `arm64` or `x64` |
+| `platform` | The system it was built on: `darwin` for a Mac |
 | `signed` | `developer-id`, `ad-hoc`, or `none` for a build that is not a Mac app |
 | `notarized` | True only when Apple's ticket was found on the app after the build |
-| `built_at` | When, as an ISO time |
+| `compat` | `STATION_COMPAT` of the page inside the app; null when it could not be read |
+| `built_at` | When, as an ISO time: the same instant the stamp inside the app says |
+
+The stamp inside the app has `version`, `commit`, `arch`, `platform`, `signed`, `compat` and `built_at`, and none of the rest.
 
 ## Publish
 
@@ -50,12 +65,13 @@ Every build starts by emptying `desktop/build/dist`, and ends by writing `deskto
 npm run desktop:publish
 ```
 
-It sends the disk image `build.json` names to the site, and the site offers it at `/download` from the moment the last byte is in.
+It sends the disk image `build.json` names to the site, and the site offers it at `/download` from the moment the last byte is in. Then, when the build is signed with a Developer ID, it sends the zip `build.json` names as `update_file` the same way, and from the moment that is in, the copies in use are told of the build and fetch it. An ad-hoc build has no zip, and only its disk image goes.
 
-- **What it sends.** First a small form: the file's name, its size, the SHA-256 of its bytes, and from `build.json` the version, the commit, the chips and whether it is notarized. Then the file itself in slices of 8 MB, each read from the disk as it goes, with a line that says how much has gone.
-- **It resumes.** A file is known to the server by its SHA-256. If a run is cut off, by the network or by Ctrl+C, run the command again: the server says how many bytes it holds and the run carries on from there. A slice that got lost is sent again by itself a few times before the run gives up. If the site already has exactly this file, nothing is sent.
-- **The server checks it.** When the last slice is in, the server works out the SHA-256 of what it holds. If that is the file that was announced, the build is published. If it is not, the server throws the bytes away and says so, and the next run sends the file from the start.
-- **It replaces the build the site had.** The site keeps one Mac build. The one before it is gone once the new one is published, and is still the download until then.
+- **What it sends.** For each of the two files, first a small form: which of the two it is (`kind`: `image` or `update`), the file's name, its size, the SHA-256 of its bytes, and from `build.json` the version, the commit, the chips, whether it is notarized, how it is signed, its `STATION_COMPAT` and when it was built. Then the file itself in slices of 8 MB, each read from the disk as it goes, with a line that says how much has gone.
+- **It resumes.** A file is known to the server by its SHA-256. If a run is cut off, by the network or by Ctrl+C, run the command again: the server says how many bytes it holds and the run carries on from there. A slice that got lost is sent again by itself a few times before the run gives up. If the site already has exactly this file, nothing is sent, so a run that got the disk image there and not the zip sends the zip alone the next time.
+- **The server checks it.** When the last slice is in, the server works out the SHA-256 of what it holds. If that is the file that was announced, the file is published. If it is not, the server throws the bytes away and says so, and the next run sends the file from the start.
+- **It replaces what the site had, kind by kind.** The site keeps one disk image and one update archive. A new disk image takes the place of the disk image and a new archive the place of the archive; the one before is gone once the new one is published, and is still what is handed out until then.
+- **A site that does not take update archives yet**, because it was deployed before it learned to, takes the disk image and refuses the zip. The command then says the disk image is published and the archive was refused, with the server's reason, and ends with status 1. Deploy the site and run the command again: only the zip is sent.
 - **Who is publishing.** Only the owner's account may publish. The command uses the desktop app's own sign-in when the app on this Mac is signed in to the same site (**File**, **Sign in to ambient.town…**): it reads the token from the app's `account.json` and leaves the file as it is. When the app is not signed in, or its sign-in has ended, it asks in the terminal for the account's email address and password, signs in for the length of the run, and signs that one sign-in out again whether or not the file got there. The password is sent once and kept nowhere, and neither it nor a token is printed. Run from something that is no terminal, with the app not signed in, it stops and says so.
 
 ```bash
@@ -64,7 +80,17 @@ npm run desktop:publish -- --account ~/somewhere                    # the folder
 AMBIENT_LIVE_SERVER=http://localhost:3000 npm run desktop:publish   # another site: a local Rails server
 ```
 
-A file named on the command line is announced with what the `build.json` beside it says, when that names the same file. Without one, the version is `desktop/package.json`'s, the commit is the checkout's, the chips are read from the file's name, and it is announced as not notarized.
+A file named on the command line is the disk image. It is announced with what the `build.json` beside it says, when that names the same file, and the zip that goes with it is the one that `build.json` names, beside it. Without a `build.json`, the version is `desktop/package.json`'s, the commit is the checkout's, the chips are read from the file's name, it is announced as not notarized, nothing is said of when it was built or how it is signed, and no zip goes with it.
+
+What it says at the end:
+
+| It says | What happened |
+| --- | --- |
+| Both files are published | The disk image and the zip are on the site, and at least one of them was sent now |
+| Both files were there already: there was nothing to send | The site has exactly these two files |
+| No update archive was sent: only a build signed with a Developer ID has one | The disk image went, or was there already. The build is ad-hoc, or has no `build.json` |
+| The disk image is published. … refused the update archive | The server took the disk image and said no to the zip, for the reason that follows. Status 1 |
+| `build.json` names the update archive …, and it is not beside the disk image | Only the disk image went. Build again to have both |
 
 The app keeps `account.json` under `~/Library/Application Support`, in `Ambient Live` for the packaged app and in `ambient-live-desktop` for a run from a checkout (`npm run desktop`). Both are looked in, the packaged app's first.
 
@@ -75,48 +101,87 @@ What it says when the server refuses:
 | The sign-in has ended | Sign in again in the app, or run the command in a terminal and give the password |
 | Only the owner's account can publish the app | Sign in as the owner |
 | The bytes that arrived are not the file that was announced | Run it again. If the file was rebuilt while it was being sent, that is why |
+| Filename must be the name of a .dmg file, for the zip | The site does not take update archives yet. Deploy it, then run the command again |
 
 ## Sign and notarize
 
 A Mac decides what to do with a downloaded app from two things. The signature says who made it: a **Developer ID** certificate is the kind Apple issues for apps handed out outside its store. **Notarizing** is sending the signed app to Apple, which scans it and answers with a ticket; the ticket is then stapled to the app so that a Mac can check it without the network. An app with both opens after the one ordinary question about a download from the internet. An app with neither, which is what the ad-hoc build is, is stopped until its owner allows it in System Settings.
 
-None of this section has been run. What follows is what the packager does according to its sources (electron-builder 26.15, `@electron/osx-sign` 1.3, `@electron/notarize` 2.5), and what Apple asks for.
+None of this section has been run. What follows is what the setup command does as it was written, what the packager does according to its sources (electron-builder 26.15, `@electron/osx-sign` 1.3, `@electron/notarize` 2.5), and what Apple asks for.
 
-### Once, with your own Apple Developer account
+### Once, on the Mac that builds
+
+Two things only you can do, with your own Apple Developer account, and they come first:
 
 1. **Join the Apple Developer Program** at developer.apple.com. It is a paid membership, by the year. A free Apple ID cannot make a Developer ID certificate.
 2. **Make a "Developer ID Application" certificate**, so that it is in your login keychain. In Xcode: **Settings**, **Accounts**, pick your Apple ID, **Manage Certificates**, the plus button, **Developer ID Application**. Or on developer.apple.com under **Certificates, IDs & Profiles**: it asks for a signing request, which Keychain Access makes (**Certificate Assistant**, **Request a Certificate From a Certificate Authority**, saved to disk); download the certificate it gives and double click it. The certificate has to be made on, or brought to, the Mac that builds: its private key is in that Mac's keychain.
-3. **Find its exact name:**
+
+Then, in Terminal, from the repository root:
+
+```bash
+npm run desktop:signing
+```
+
+It does the rest and writes `desktop/signing.json`, and from then on every `npm run desktop:package` on this Mac signs and notarizes with nothing else set. What it does, which is also how to do it by hand:
+
+3. **Finds the certificate's exact name.** It runs
 
    ```bash
    security find-identity -v -p codesigning
    ```
 
-   The line to look for reads `1) 0123ABCD… "Developer ID Application: Your Name (AB12CDE345)"`. The name is what is between the quotes, and the ten characters in brackets are your team id.
-4. **Make an app-specific password** at account.apple.com, under **Sign-In and Security**, **App-Specific Passwords**. This is the password Apple's notary takes in place of your own.
-5. **Store it in the keychain** under a name of its own:
+   and reads the names in quotes. The line it looks for reads `1) 0123ABCD… "Developer ID Application: Your Name (AB12CDE345)"`: the name is what is between the quotes, and the ten characters in brackets are your team id. One such certificate is taken. Of several it asks which, by number. With none it says what steps 1 and 2 above say, and stops; certificates of another kind (**Apple Development**, say) are left out, because a Mac refuses a downloaded app that is signed with one.
+4. **Makes sure of the notary's profile.** Apple's notary takes an Apple ID with an **app-specific password**, which you make at account.apple.com, under **Sign-In and Security**, **App-Specific Passwords**. `notarytool` keeps the Apple ID, the team and that password in the keychain under a name, a profile; the name here is `ambient-town` unless `--profile <name>` gives another. The command asks whether that profile works (`xcrun notarytool history --keychain-profile ambient-town` ends well when it does, and asks Apple, so it needs the network). When it does not, it starts Apple's own tool,
 
    ```bash
-   xcrun notarytool store-credentials "ambient-town" --apple-id <your Apple ID> --team-id <team id>
+   xcrun notarytool store-credentials "ambient-town"
    ```
 
-   Paste the app-specific password at the prompt. The profile `ambient-town` is now in your login keychain, and the password is in no file of this repository and in no environment variable.
+   with the terminal handed straight to it. Apple's tool asks for the Apple ID, the team id (the command has told you which it is for your certificate) and the app-specific password, and puts them in the keychain. If it first asks for the path of an App Store Connect API key, press Return with nothing typed. The command itself never reads, asks for, prints or stores a password, and says so on the screen before it starts the tool. The password is in no file of this repository and in no environment variable.
+5. **Writes `desktop/signing.json`**, which holds two names and nothing else:
+
+   ```json
+   {
+     "identity": "Developer ID Application: Your Name (AB12CDE345)",
+     "keychainProfile": "ambient-town"
+   }
+   ```
+
+   Both are labels: the certificate and the password stay in the keychain. The file is not in the repository (`.gitignore`), since it is about this Mac.
+
+```bash
+npm run desktop:signing -- --check              # change nothing: say what is set up and whether it answers
+npm run desktop:signing -- --profile another    # a profile of another name
+```
+
+`--check` says which certificate and which profile a build would use and where each is named, asks the keychain whether the certificate is still there and the notary's profile still works, and ends with a status other than 0 when a build would not sign and notarize. Run it when a build that used to sign stops doing so: a certificate lasts five years, and an app-specific password ends when the Apple ID's password is changed.
+
+The command is for the Mac that builds. Anywhere else it says so and stops.
 
 ### Then, for each build
 
 ```bash
-AMBIENT_LIVE_SIGN_IDENTITY="Developer ID Application: Your Name (AB12CDE345)" APPLE_KEYCHAIN_PROFILE=ambient-town npm run desktop:package -- --universal
+npm run desktop:package -- --universal
 npm run desktop:publish
 ```
 
-With the two variables set, `desktop/package.mjs` does this, in order:
+With `desktop/signing.json` in place, `desktop/package.mjs` does this, in order:
 
-1. **Signs** the app and everything inside it with the certificate, under the hardened runtime, which the notary requires. The plug-in host is an app of its own inside the app (`Contents/Resources/host/…/live-mix-plugin-host.app`); it is signed in the same pass, no separate step. The first time, the keychain asks whether `codesign` may use the key: **Always Allow**. Signing asks Apple's timestamp server about every file it signs, so it needs the network and takes longer than the ad-hoc build.
-2. **Notarizes**: the app is zipped, sent to Apple with `notarytool`, and the build waits for the answer. That is usually a few minutes and can be much longer the first time. `notarytool` and `stapler` come with Xcode 13 and newer.
-3. **Staples** the ticket to the app.
-4. **Makes the disk image** from the stapled app.
-5. **Checks** the result and stops with an error, removing the disk image, if a check fails: `codesign --verify --deep --strict` on the app, that the signature is a Developer ID one, that the host inside carries its entitlements, and `xcrun stapler validate` on the app.
-6. **Writes `build.json`** with `"signed": "developer-id"` and `"notarized": true`, which `desktop:publish` passes on to the site.
+1. **Writes the stamp** into the app, saying it is signed with a Developer ID.
+2. **Signs** the app and everything inside it with the certificate, under the hardened runtime, which the notary requires. The plug-in host is an app of its own inside the app (`Contents/Resources/host/…/live-mix-plugin-host.app`); it is signed in the same pass, no separate step. The first time, the keychain asks whether `codesign` may use the key: **Always Allow**. Signing asks Apple's timestamp server about every file it signs, so it needs the network and takes longer than the ad-hoc build.
+3. **Notarizes**: the app is zipped, sent to Apple with `notarytool`, and the build waits for the answer. That is usually a few minutes and can be much longer the first time. `notarytool` and `stapler` come with Xcode 13 and newer.
+4. **Staples** the ticket to the app.
+5. **Makes the zip and the disk image** from the stapled app. The zip is the update archive: `Ambient Town.app` at its top, put in with the system's `zip`, its links kept as links. Beside it the packager writes a `.zip.blockmap`, for an updater of its own that this app does not use; the script removes it. The packager is given nowhere to publish to, so it writes no `latest-mac.yml` and puts no `app-update.yml` into the app.
+6. **Checks** the result and stops with an error, removing the disk image and the zip, if a check fails: `codesign --verify --deep --strict` on the app, that the signature is a Developer ID one, that the host inside carries its entitlements, `xcrun stapler validate` on the app, and that the zip came out.
+7. **Writes `build.json`** with `"signed": "developer-id"`, `"notarized": true` and the zip's name as `update_file`, which `desktop:publish` reads.
+
+**The variables still work, and win.** For one build with another certificate or another profile than the file's, without touching the file:
+
+```bash
+AMBIENT_LIVE_SIGN_IDENTITY="Developer ID Application: Your Name (AB12CDE345)" APPLE_KEYCHAIN_PROFILE=ambient-town npm run desktop:package -- --universal
+```
+
+`AMBIENT_LIVE_SIGN_IDENTITY` names the certificate, and then the profile is `APPLE_KEYCHAIN_PROFILE` or none: the file's profile belongs with the file's certificate and is not used with another. `APPLE_KEYCHAIN_PROFILE` by itself names another profile for the file's certificate. `--adhoc` sets all of it aside for one build.
 
 To see what a Mac will make of it, on the Mac that built it:
 
@@ -137,16 +202,53 @@ It should answer `accepted` with `source=Notarized Developer ID`.
 
 The file has no comments in it on purpose: the system reads a signature's entitlements with a parser that takes less than XML allows.
 
-**The disk image itself is not signed, notarized or stapled.** electron-builder does not notarize a disk image, and signs one only when told to. The app inside carries the signature and the ticket, and the app is what a Mac checks, when it is first opened after being dragged out of the image.
+**The disk image itself is not signed, notarized or stapled**, and neither is the zip. electron-builder does not notarize a disk image, and signs one only when told to. The app inside carries the signature and the ticket, and the app is what a Mac checks, when it is first opened after being dragged out of the image, and what the app's updater checks before it puts a newer one in.
 
 Other things to know:
 
 - **The identity may be given with or without `Developer ID Application:` in front.** The packager wants it without and the script takes it off. A name that matches no certificate stops the build. A shortened name that matches only a certificate of another kind (an **Apple Development** one, say) signs with that one, and the check afterwards stops the build, because a Mac that downloads such an app refuses it.
-- **With the identity and no profile** the app is signed and not notarized. `build.json` says so, and a Mac still stops that download. It is only good for trying the signing step by itself.
+- **With the identity and no profile** (`AMBIENT_LIVE_SIGN_IDENTITY` alone, or a `signing.json` with no `keychainProfile`) the app is signed and not notarized. `build.json` says so, and a Mac still stops that download. It is only good for trying the signing step by itself.
 - **Only the profile is used for notarizing.** electron-builder would also take an Apple ID with a password, or an API key, from the environment (`APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_API_KEY` and its companions), and looks for those before the profile. The script hides them from it, so that a variable left over in a shell does not change what happens. `APPLE_KEYCHAIN` is passed on, for a profile kept in another keychain than the login one.
 - **When the notary says no**, the packager prints Apple's answer and its log. The log names the file and the reason. `xcrun notarytool log <id> --keychain-profile ambient-town` shows it again.
-- **The microphone question.** A Mac remembers its permissions for an app by its signature. Each ad-hoc build counts as a new app, so the Mac asks again after every download. Builds signed with the same Developer ID should count as the same app.
-- **The workflow** (`.github/workflows/desktop-app.yml`) still builds ad-hoc. Signing there would need the certificate and the notary's credentials as repository secrets, and is not set up.
+- **The microphone question.** A Mac remembers its permissions for an app by its signature. Each ad-hoc build counts as a new app, so the Mac asks again after every download. Builds signed with the same Developer ID should count as the same app, through an update too.
+- **The workflow** (`.github/workflows/desktop-app.yml`) still builds ad-hoc: a runner has no `desktop/signing.json`. Signing there would need the certificate and the notary's credentials as repository secrets, and is not set up.
+
+## Updates
+
+A packaged copy of the app looks for a newer build by itself. What it does with one depends on how the copy is signed.
+
+**What it asks, and when.** The app's shell (`desktop/updater.mjs`) asks the site's feed a little after the app has started and then every few hours, and at once when the person asks: **Check for Updates…** in the app's menu, or **Check for updates** in **Settings**, under **Updates**. The request says what the copy is, from its stamp:
+
+```
+GET /desktop_update?platform=darwin&arch=arm64&built_at=2026-10-12T19:30:00.000Z&compat=4&commit=975fef5…
+```
+
+`arch` is the Mac's own chip, the rest is the stamp's. When the app is signed in to the account it sends its sign-in with the request, as it does with every other. A copy run from a checkout has no stamp and asks nothing, and neither does an app with no server (`AMBIENT_LIVE_SERVER` set to nothing).
+
+**What the site answers.** A build on the site is newer than the copy when it was built later (`built_at`) and runs on the copy's chip.
+
+| Answer | What it means |
+| --- | --- |
+| 204, nothing | Nothing newer for this copy |
+| 200 with the newer build's version, commit, when it was built and published, and `page` | There is a newer build. `page` is where a person downloads it |
+| The same with `feed` and `url` as well | The newer build's zip is on the site and this copy may download it: `feed` is what Electron's updater is handed, `url` the zip's address |
+| `needed: true` in either | The copy's `STATION_COMPAT` is lower than the site's: it no longer pairs with the site's stations until it is updated |
+
+Two things on the server decide what a copy is offered. A build whose `STATION_COMPAT` is higher than the site's own is held back and offered to nobody: the site it would pair with is not deployed yet. So when the number was raised, deploy the site and publish the build, in either order; the build is offered once both are done. And `feed` and `url` are handed out only to a copy that may download: one that is signed in, one on a site that is not in early access, or any copy when the site's download is open to anyone (`MAC_APP_FOR_ANYONE=true` on the server). They carry a pass that is good for an hour, so that Electron's updater, which sends no sign-in, is let in with it.
+
+**What a copy signed with a Developer ID does.** It hands `feed` to Electron's own updater, which fetches the zip in the background, checks it, and keeps it ready. The newer build goes in when the app is next quit. **Restart now** in Settings (the app's menu reads **Restart to Update** then) quits, puts it in and starts it, for someone who does not want to wait.
+
+**It never restarts by itself**, never quits and never shows a dialog of its own: the person is playing. A top-bar note and the row in Settings say that a newer build is there or has come down, and that is all.
+
+**Why only a build signed with a Developer ID can put a newer one in.** Electron's updater on a Mac takes an update only when its signature is from the same developer as the running app's. That is also what keeps a tampered download out: a zip that someone changed on the way, or that came from somewhere else, is not signed by this Developer ID and is refused. An ad-hoc signature names no developer, so there is nothing for an update to match, and the updater is never asked. This is why an ad-hoc build is made without a zip and published without one.
+
+**What an ad-hoc copy does instead.** It asks the feed the same way and says where the newer build is: the note and the Settings row name it, and **Get it** opens the download page in the browser. The person downloads the disk image and drags the app to Applications over the old one, as the first time. The same happens to a copy signed with a Developer ID when it may not download (it is signed out on a site in early access), when the newer build has no zip on the site, or when the download fails, and then Settings says that it did.
+
+**The switch.** **Look for updates by itself**, in Settings under **Updates**, is on until it is switched off. Off, the app asks only when the person presses **Check for updates**. It is kept in `updates.json` in the app's own folder, beside `account.json`.
+
+**The first signed build is installed by hand.** A copy from before this change has no stamp and no updater, and an ad-hoc copy cannot put a build in. Whoever has one of those downloads the first build signed with the Developer ID from `/download` once. From that copy on, updates come by themselves.
+
+**What has been run.** The shell's part is tested on Linux against answers of the test's own and a stand-in for Electron's updater (`desktop/test/updater.test.mjs`). `AMBIENT_LIVE_BUILD` names a stamp to read instead of the app's own, so that a test can start the app from a checkout as a copy that has one. None of the installing has been run on a Mac: no build signed with a Developer ID has been made, so Electron's updater has never been handed a feed, fetched a zip, checked its signature or put a build in, and whether the zip the packager makes is one it takes is known only from the packager's sources.
 
 ## Until it is notarized
 
@@ -165,6 +267,8 @@ xattr -dr com.apple.quarantine "/Applications/Ambient Town.app"
 That takes off the mark the browser put on the download, which is what makes the Mac ask. From then on the app opens like any other. A newer download is a new app to the Mac: the same steps again, and the question about the microphone again.
 
 ## On the server
+
+The feed the app asks, and what a copy is offered from it, are in Updates, above.
 
 Nothing is set up for it. The table (`desktop_builds`) comes with the migrations a deploy runs, and until a build is published the page says there is none and the instrument offers no link to it.
 

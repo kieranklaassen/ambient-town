@@ -37,6 +37,17 @@ there: `npm run desktop:package -- --universal`, then `npm run
 desktop:publish`. `docs/desktop-download.md` has the commands, what the
 universal build needs, and who may publish.
 
+The app looks for a newer build by itself, a little after it starts and then
+every few hours, and **Check for Updates…** in its menu looks at once. A copy
+signed with an Apple Developer ID fetches the newer build in the background
+and puts it in when the app is next quit; any other copy says where the newer
+one is, to download as the first time. It never restarts by itself.
+**Settings**, **Updates** has which copy this is, how the update stands, and
+**Look for updates by itself**, which switches the looking off. A copy from
+before this, and any copy run from a checkout, looks for nothing.
+`docs/desktop-download.md` has the rest under Updates, and that none of the
+installing has been run on a Mac.
+
 The **Desktop app** workflow (**Actions → Desktop app → Run workflow** on
 main) still builds the app on a Mac runner, opens it there and runs the
 desktop test on it. What it makes goes to the repository's Releases page
@@ -45,13 +56,17 @@ because a Mac runner costs several times a Linux one on a private
 repository.
 
 Signing it properly, so that the Mac does not ask, takes an Apple Developer
-ID certificate and a notarized build. `package.mjs` signs with the
-certificate `AMBIENT_LIVE_SIGN_IDENTITY` names, under the hardened runtime
-and with the entitlement that lets the host load other makers' plug-ins
-(`entitlements.mac.plist`), and notarizes when `APPLE_KEYCHAIN_PROFILE` names
-a keychain profile as well. `docs/desktop-download.md` says what to do once
-with an Apple Developer account. That path has never been run, and the
-workflow has no certificate: it builds ad-hoc. The plug-in host
+ID certificate and a notarized build. `npm run desktop:signing`, run once in
+Terminal on the Mac that builds, finds the certificate in the keychain, has
+Apple's own tool keep the notary's credentials there, and writes the two
+names to `desktop/signing.json` (`signing.mjs`; no password passes through
+it). From then on `package.mjs` signs with that certificate, under the
+hardened runtime and with the entitlement that lets the host load other
+makers' plug-ins (`entitlements.mac.plist`), notarizes, and makes a zip of
+the app beside the disk image for the copies in use to update themselves
+from. `docs/desktop-download.md` says what to do once with an Apple Developer
+account. That path has never been run, and the workflow has no certificate:
+it builds ad-hoc. The plug-in host
 inside the app is built with JUCE, so a copy handed to someone else falls
 under JUCE's terms (the AGPLv3, or the JUCE licence you hold); see live-mix's
 `docs/native.md`.
@@ -79,11 +94,15 @@ build it again.
 
 `npm run desktop:package` makes the app to hand on from the same two builds:
 a disk image on a Mac, an archive elsewhere, in `desktop/build/dist`, with a
-`build.json` beside it that says what the build is. Add `-- --universal` on a
-Mac for both chips (build the host with
-`CMAKE_OSX_ARCHITECTURES="arm64;x86_64"` first) and `-- --dir` for just the
-app in a folder. `npm run desktop:publish` sends the disk image to the site;
-`docs/desktop-download.md` has the rest.
+`build.json` beside it that says what the build is. The app carries a
+`build.json` of its own inside it, the stamp it tells the site when it asks
+for a newer build. Add `-- --universal` on a Mac for both chips (build the
+host with `CMAKE_OSX_ARCHITECTURES="arm64;x86_64"` first), `-- --dir` for
+just the app in a folder, and `-- --adhoc` for an ad-hoc build on a Mac where
+signing is set up, which signs and notarizes every build otherwise and takes
+minutes over it. A build signed with a Developer ID comes with a zip of the
+app as well. `npm run desktop:publish` sends the disk image to the site, and
+the zip after it when there is one; `docs/desktop-download.md` has the rest.
 
 ## Using plug-ins
 
@@ -425,10 +444,20 @@ Linux from the checkout. The **Desktop app** workflow runs it on a Mac runner
 against the packaged app, taken out of the disk image as a person would
 (`AMBIENT_LIVE_APP` points the test at an app).
 
+Building, signing and updating are checked without a Mac, in tests of their
+own that the same command runs: publishing the disk image and the update
+archive against a stand-in for the site (`test/publish.test.mjs`), the
+signing setup against stand-ins for the keychain and for Apple's tools, with
+what `security` prints written out from its documented shape
+(`test/signing.test.mjs`), and looking for a newer build against a feed that
+answers what the test says and an installer that fetches nothing
+(`test/updater.test.mjs`). `package.mjs` itself has no test: it builds when
+it is run.
+
 A Mac runner is a machine without a screen anyone looks at, a sound card or
 anything plugged in. Not checked anywhere yet: the app on a real Mac, the folder Voice Memos records into (where it is, whether its files carry their titles, what the Mac asks before letting the app read it), the Mac's own Save and Open
 dialogs and a double click on a session file in the Finder, the account against the deployed server, a piece published or uploaded from the app on a Mac (on Linux its shell did both against the Rails app run locally and a stand-in SoundCloud: `docs/publishing.md`), a shared piece against that server or with a second person, a station's socket held to that server through its proxy, the
-Mac's question about an unsigned download, sound out of a real audio device,
+Mac's question about an unsigned download, a build signed with a Developer ID or notarized (the setup command against a real keychain, the packager signing, Apple's notary, the zip it makes), a copy fetching a newer build and putting it in, sound out of a real audio device,
 the instruments of your own (sampling one, pulling one out of a recording, an instrument file opened from a folder or exported) and Walk with a real phone,
 plug-in editor windows on a real desktop, commercial plug-ins such as
 ValhallaVintageVerb, the microphone prompt, a MIDI keyboard, Link with Ableton Live or across two
@@ -453,8 +482,9 @@ opened from the Finder with a key in `~/.zshrc`.
 | `AMBIENT_LIVE_START` | `plain`: a new piece is the plain one (the limiter alone on the master, C major, seed 1) and is not drawn a start of its own; the test sets it |
 | `LIVE_MIX_SCAN_WINDOWS`    | `1` lets the windows show that plug-ins open while they are scanned (Mac); they are kept off the screen otherwise |
 | `AMBIENT_LIVE_APP`         | For the test: a packaged app to drive instead of the checkout   |
-| `AMBIENT_LIVE_SIGN_IDENTITY` | For `desktop:package` on a Mac: the Developer ID certificate to sign with; ad-hoc without it |
-| `APPLE_KEYCHAIN_PROFILE`   | For `desktop:package` with the identity: the `notarytool` keychain profile to notarize with |
+| `AMBIENT_LIVE_BUILD`       | For the test: a stamp (`build.json`) to read instead of the app's own, so an app run from a checkout has one and looks for a newer build |
+| `AMBIENT_LIVE_SIGN_IDENTITY` | For `desktop:package` on a Mac: another Developer ID certificate to sign with than `desktop/signing.json` names; with neither, ad-hoc |
+| `APPLE_KEYCHAIN_PROFILE`   | For `desktop:package`: another `notarytool` keychain profile to notarize with than `desktop/signing.json` names; with the variable above, the only one |
 
 In the packaged app the page and the host come from inside it and the first
 two variables still override them.
