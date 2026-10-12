@@ -171,15 +171,23 @@ class DesktopBuild < ApplicationRecord
     built_at || published_at
   end
 
-  # Whether this is the newer build for a copy of the app that was made at that time and
-  # runs on that chip: it was made later, and it runs there too.
-  def newer_than?(time, arch:)
-    made_at > time && runs_on?(arch)
+  # Whether this is the newer build for a copy of the app that was made at that time, from
+  # that commit, and runs on that chip: it was made later, it runs there too, and it is not
+  # the copy's own build.
+  def newer_than?(time, arch:, commit: nil)
+    made_at > time && runs_on?(arch) && !same_build?(commit)
   end
 
   # Whether such a copy is told of it: the newer build, unless it is held back.
-  def offered_to?(time, arch:)
-    newer_than?(time, arch: arch) && !held_back?
+  def offered_to?(time, arch:, commit: nil)
+    newer_than?(time, arch: arch, commit: commit) && !held_back?
+  end
+
+  # A build that did not say when it was made is placed by when it was published, which is
+  # after it was made: a copy of that very build would be told of itself. Such a build is
+  # known by its commit, the short form of one standing for the long.
+  def same_build?(other)
+    built_at.nil? && commit.present? && other.present? && (commit.start_with?(other) || other.start_with?(commit))
   end
 
   # A universal build runs on either chip, and one made for a chip on that chip alone.

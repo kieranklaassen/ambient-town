@@ -48,6 +48,7 @@ const FETCHABLE = {
 const UPDATE = { version: '0.2.0', commit: 'c0ffee5', publishedAt: '2026-10-14T08:00:00Z', page: `${SERVER}/download`, needed: false }
 const NOW = '2026-10-15T09:00:00.000Z'
 const NOT_PUT_IN = 'The newer build could not be put in by itself. It is on the download page.'
+const RESTART_HELD = 'The app did not restart: something is still being sent. The newer build goes in when you quit.'
 
 /** Electron's updater, as far as it is asked anything: it keeps what it was asked, and says what the test has it say. */
 class Installer extends EventEmitter {
@@ -295,6 +296,22 @@ describe('a copy that looks for a newer build', () => {
     assert.deepEqual([updater.status().state, updater.status().error], ['available', NOT_PUT_IN])
   })
 
+  it('has a later build fetched by itself though the installer gave up on the one before', async () => {
+    make()
+    answer = { status: 200, answer: FETCHABLE }
+    await updater.check()
+    installer.emit('error', new Error('The network connection was lost'))
+    await updater.check()
+    assert.deepEqual([updater.status().state, installer.asked.length], ['available', 2])
+
+    // Another build is another try: what stopped the first one says nothing of this one.
+    const later = { ...FETCHABLE, version: '0.3.0', commit: 'decade54f0165015c1358705dab446e733e3f907', published_at: '2026-10-16T08:00:00Z' }
+    answer = { status: 200, answer: later }
+    await updater.check()
+    assert.deepEqual([updater.status().state, updater.status().update.version, updater.status().error], ['downloading', '0.3.0', null])
+    assert.equal(installer.asked.length, 4)
+  })
+
   it('says the same when the installer cannot be asked at all, or fails once the build was here', async () => {
     installer.setFeedURL = () => {
       throw new Error('Update feed URL is not set')
@@ -498,6 +515,23 @@ describe('restarting into a newer build', () => {
     assert.equal(updater.restart().state, 'ready')
     assert.deepEqual(installer.asked.at(-1), ['quitAndInstall'])
     assert.equal(installer.asked.filter(([what]) => what === 'quitAndInstall').length, 1)
+  })
+
+  it('says why nothing happened when the page would not let its window go, and restarts when asked again', async () => {
+    make()
+    // Nothing to hold while no build has come down.
+    updater.restartHeld()
+    assert.equal(updater.status().error, null)
+
+    answer = { status: 200, answer: FETCHABLE }
+    await updater.check()
+    installer.emit('update-downloaded')
+    updater.restart()
+    updater.restartHeld()
+    assert.deepEqual([updater.status().state, updater.status().error], ['ready', RESTART_HELD])
+    // The build is still here: the next press asks the installer again, and what the last one came to is gone.
+    assert.deepEqual([updater.restart().state, updater.status().error], ['ready', null])
+    assert.equal(installer.asked.filter(([what]) => what === 'quitAndInstall').length, 2)
   })
 
   it('says the build is on the download page when the installer will not', async () => {

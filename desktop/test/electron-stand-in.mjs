@@ -110,6 +110,8 @@ class WebContents extends EventEmitter {
   getURL = () => PAGE
   setWindowOpenHandler = () => {}
   reload = () => {}
+  /** The page's `beforeunload` says no to a close: it is still sending something. A test says so. */
+  preventsUnload = false
 }
 
 const windows = new Set()
@@ -140,6 +142,15 @@ export class BrowserWindow extends EventEmitter {
     if (event.defaultPrevented) {
       app.closeCancelled()
       return
+    }
+    // The page is asked last, and may keep its window: Electron says so, and the close is off.
+    if (this.webContents.preventsUnload) {
+      const unload = new Event()
+      this.webContents.emit('will-prevent-unload', unload)
+      if (!unload.defaultPrevented) {
+        app.closeCancelled()
+        return
+      }
     }
     this.#destroyed = true
     windows.delete(this)

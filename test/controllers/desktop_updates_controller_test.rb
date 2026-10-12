@@ -210,6 +210,24 @@ class DesktopUpdatesControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "a pass does not last longer for being shown: whoever is here on one is handed the same one back" do
+    publish_image
+    archive = publish_archive
+
+    with_early_access do
+      pass = archive.pass
+
+      travel 50.minutes
+      ask pass: pass
+      assert_told_where_to_fetch archive
+      assert_equal [ pass ], %w[ feed url ].map { |address| Rack::Utils.parse_query(URI(response.parsed_body[address]).query)["pass"] }.uniq
+
+      travel 11.minutes
+      ask pass: pass
+      assert_told_of_no_file
+    end
+  end
+
   test "a pass that is for another build, that has ended, or that is none hands over no file" do
     image = publish_image
     earlier = travel_to(PUBLISHED) { publish_update(OTHER_ARCHIVE, built_at: "2026-10-11T19:30:00.000Z") }
@@ -371,6 +389,31 @@ class DesktopUpdatesControllerTest < ActionDispatch::IntegrationTest
 
     ask built_at: "2026-10-12T19:41:07Z"
     assert_response :no_content
+  end
+
+  test "a build that did not say when it was made is nothing new to a copy made from its commit" do
+    image = travel_to(PUBLISHED) { publish_build }
+
+    # The copy was made before the build was published, as every copy of a build is.
+    ask commit: image.commit
+    assert_response :no_content
+    ask commit: image.commit.first(7)
+    assert_response :no_content
+
+    # A copy from another commit, and one that says none, are told of it.
+    ask commit: "0123abc"
+    assert_response :success
+    ask commit: nil
+    assert_response :success
+    ask commit: "not a commit"
+    assert_response :success
+  end
+
+  test "a build that said when it was made is newer than an earlier copy from the same commit" do
+    image = publish_image
+
+    ask commit: image.commit
+    assert_response :success
   end
 
   test "a build still arriving is not told of" do

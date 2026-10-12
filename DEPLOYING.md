@@ -339,7 +339,10 @@ it looks again later. To step the schema back as well,
 the rollback, while `db:version` reads `20261012200000`: it takes the four
 columns out and the rows of any archive that was left, whose files then stay
 on the volume as `storage/desktop_builds/<id>.zip` until they are removed by
-hand. That migration is the newest, so the last resorts further down, which
+hand. Between that command and the rollback the newer build is still the one
+running, without the column it asks for: the instrument's page, `/download`
+and `/desktop_update` answer 500 until the rollback has gone through, so the
+two are run one straight after the other. That migration is the newest, so the last resorts further down, which
 step a schema back from its newest migration, begin with this step. None of
 this has been run against a deployed site.
 

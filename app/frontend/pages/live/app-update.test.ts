@@ -141,6 +141,7 @@ describe('the line that says where the update stands', () => {
     expect(appUpdateErrorInfo(at('idle', { error: 'The site could not be reached.' }))).toContain('Check for updates asks again.')
     // With a newer build known, the press is Get it.
     expect(appUpdateErrorInfo(at('available', { error: 'The download broke off.' }))).toContain('Get it opens the page')
+    expect(appUpdateErrorInfo(at('ready', { error: 'The app did not restart.' }))).toContain('Restart now can be pressed again')
   })
 
   it('says on the heading how a newer version comes in for this copy', () => {

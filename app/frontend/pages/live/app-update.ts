@@ -178,8 +178,12 @@ export function appUpdateInfo(status: AppUpdateStatus | null): string {
   }
 }
 
-/** What the info view says of the line that gives the reason a look or a download did not go through. */
+/** What the info view says of the line that gives the reason a look, a download or a restart did not go through. */
 export function appUpdateErrorInfo(status: AppUpdateStatus | null): string {
+  // With a newer version downloaded, the only press there was is Restart now: that is what did not happen.
+  if (status?.state === 'ready') {
+    return 'Why the app did not restart when Restart now was pressed. The newer version is still downloaded: it goes in the next time you quit the app, and Restart now can be pressed again.'
+  }
   return `Why the last look for a newer version, or its download, did not go through. This copy runs on as it is.${
     status?.state === 'available' ? ' Get it opens the page the newer version is downloaded from.' : ' Check for updates asks again.'
   }`

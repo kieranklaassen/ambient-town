@@ -31,7 +31,7 @@ class DesktopUpdatesController < ApplicationController
     return head :no_content unless params[:platform] == PLATFORM && built_at
 
     archive, image = [ DesktopBuild.latest_update, DesktopBuild.latest ].map do |build|
-      build if build&.offered_to?(built_at, arch: params[:arch])
+      build if build&.offered_to?(built_at, arch: params[:arch], commit: commit)
     end
 
     if archive && may_download?(archive)
@@ -57,6 +57,11 @@ class DesktopUpdatesController < ApplicationController
       nil
     end
 
+    # The commit the copy was built from, or nil for one that does not say, or says none.
+    def commit
+      params[:commit].to_s[DesktopBuild::COMMIT]
+    end
+
     # The copy's STATION_COMPAT, or nil for one that does not say.
     def compat
       params[:compat].to_s[/\A\d+\z/]&.to_i
@@ -71,6 +76,13 @@ class DesktopUpdatesController < ApplicationController
       !owner_only? && (may_have_mac_app? || archive.passed_by?(params[:pass]))
     end
 
+    # A caller the app is handed to gets a new pass. One who is here on a pass alone is handed
+    # that same pass back: it ends an hour after it was made, and asking again with it does not
+    # make it last.
+    def pass_for(archive)
+      may_have_mac_app? ? archive.pass : params[:pass]
+    end
+
     # `needed` says that the copy no longer pairs with this site until it is updated.
     def told_of(build)
       build.facts.merge(page: download_url, needed: StationCompat.later_than?(compat))
@@ -80,7 +92,7 @@ class DesktopUpdatesController < ApplicationController
     # pass, so that it is answered as the app was, and the archive's own address with that
     # pass. Of the question, what the answer was made from is carried over and nothing else.
     def where_to_fetch(archive)
-      pass = archive.pass
+      pass = pass_for(archive)
 
       { feed: desktop_update_url(params.permit(:platform, :arch, :built_at, :compat).to_h.merge(pass: pass)),
         url: desktop_build_url(archive, pass: pass), name: archive.title, pub_date: archive.published_at.iso8601 }

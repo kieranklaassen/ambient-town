@@ -779,6 +779,11 @@ function holdCloseForPage(window) {
     ipcMain.on('ambient-live:flushed', onFlushed)
     contents.send('ambient-live:flush')
   })
+  // The page kept its window after all (its `beforeunload`, while it is sending something): the
+  // next close is a new one, and waits for the page's save again.
+  contents.on('will-prevent-unload', () => {
+    flushed = false
+  })
   window.on('closed', () => ipcMain.removeListener('ambient-live:flushes', onListening))
 }
 
@@ -1000,11 +1005,29 @@ if (!app.requestSingleInstanceLock()) {
   // An installer that fails once the windows are closed, or says nothing more at all, would
   // leave the app running with nothing to show, and a second launch would find it there and do
   // nothing. So its `error` ends the app then, and so does RESTART_TIMEOUT_MS without a word.
+  //
+  // A page that is sending something (a publish, an export being kept) keeps its window when it
+  // is closed: its `beforeunload` says no, and Electron says `will-prevent-unload`. Then the
+  // restart is off: the window stays, the app is not restarting any more, and the person is told
+  // why nothing happened. The newer build is still here. Electron's updater may go on waiting for
+  // the windows, and put the build in and start the app when they are next closed; when the app
+  // is quit, the build goes in either way.
   let restarting = false
   let restartTimer = null
   if (updater) {
     autoUpdater.on('before-quit-for-update', () => {
       restarting = true
+      for (const window of BrowserWindow.getAllWindows()) {
+        const contents = window.webContents
+        const held = () => {
+          if (!restarting) return
+          restarting = false
+          updater.restartHeld()
+        }
+        contents.once('will-prevent-unload', held)
+        // A window that went, or a restart that ended otherwise, leaves nothing listening.
+        window.once('closed', () => contents.removeListener('will-prevent-unload', held))
+      }
     })
     autoUpdater.on('error', (error) => {
       console.error(`[update] ${error instanceof Error ? error.message : String(error)}`)

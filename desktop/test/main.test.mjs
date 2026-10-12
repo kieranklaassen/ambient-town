@@ -608,6 +608,32 @@ const RESTARTS = {
       assert.deepEqual(said, ENDING)
     },
   },
+  held: {
+    name: 'stays as it was when the page will not let its window go, says why, and ends at once when it is quit',
+    run: async () => {
+      const window = await untilReady()
+      // The page is sending something: its `beforeunload` keeps the window.
+      window.webContents.preventsUnload = true
+      // An installer that is never heard of again: an app still taken to be restarting would wait for it.
+      electron.autoUpdater.onceClosed = 'nothing'
+      const said = ending()
+      const status = await electron.invoke('ambient-live:update', 'restart')
+      assert.deepEqual(electron.autoUpdater.asked.at(-1), ['quitAndInstall'])
+      assert.equal(electron.BrowserWindow.getAllWindows().length, 1)
+      assert.deepEqual(said, [])
+      assert.deepEqual(
+        [status.state, status.error],
+        ['ready', 'The app did not restart: something is still being sent. The newer build goes in when you quit.'],
+      )
+
+      // What was being sent is through, and the person quits: the app ends as it does on any quit.
+      window.webContents.preventsUnload = false
+      window.close()
+      await untilGone(2000)
+      // The shell quit by itself as its last window closed, which it does not do while it is restarting.
+      assert.deepEqual(said, ['before-quit', 'will-quit', 'window-all-closed', 'before-quit', 'will-quit', 'quit'])
+    },
+  },
   silent: {
     name: 'ends the app by itself when the installer is not heard of again',
     run: async () => {

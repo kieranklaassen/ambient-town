@@ -42,6 +42,10 @@ const SIGNED = ['developer-id', 'ad-hoc', 'none']
 const COMMIT = /^[0-9a-f]{40}$/
 
 const NOT_PUT_IN = 'The newer build could not be put in by itself. It is on the download page.'
+const RESTART_HELD = 'The app did not restart: something is still being sent. The newer build goes in when you quit.'
+
+/** One build told from another, by what the feed said of it. */
+const buildKey = (update) => JSON.stringify([update.version, update.commit, update.publishedAt])
 
 /**
  * A stamp, from what a file says: its fields taken by their names and types,
@@ -103,8 +107,8 @@ export class Updater {
   /** The look under way, which another joins, and whether the person asked for it. */
   #looking = null
   #asked = false
-  /** The installer gave up on a build: it is handed one again when the person asks, not by itself. */
-  #gaveUp = false
+  /** The build the installer gave up on (`buildKey`): it is handed that one again when the person asks, not by itself. Another build is another try. */
+  #gaveUpOn = null
   /** The app is up: the looks it makes by itself are timed from then. */
   #started = false
   #first = null
@@ -343,7 +347,7 @@ export class Updater {
     }
     // A download that failed is not started again every few hours by itself: the build is large,
     // and what stopped it may stop it every time. The person asking has it tried again.
-    if (this.#gaveUp && !this.#asked) {
+    if (this.#gaveUpOn === buildKey(update) && !this.#asked) {
       this.#set({ state: 'available', update, error: NOT_PUT_IN, checkedAt })
       return this.status()
     }
@@ -370,7 +374,7 @@ export class Updater {
    */
   #onNotPutIn = () => {
     if (this.#state !== 'downloading' && this.#state !== 'ready') return
-    this.#gaveUp = true
+    this.#gaveUpOn = this.#update === null ? null : buildKey(this.#update)
     this.#set({ state: 'available', error: NOT_PUT_IN })
   }
 
@@ -418,12 +422,25 @@ export class Updater {
    */
   restart() {
     if (this.#state !== 'ready') return this.status()
+    // What an earlier press came to is no longer what stands.
+    this.#set({ error: null })
     try {
       this.#installer.quitAndInstall()
     } catch {
       this.#onNotPutIn()
     }
     return this.status()
+  }
+
+  /**
+   * A restart was called off because the page would not let its window go: it
+   * is still sending something, and closing would cut that off. The build is
+   * still here and goes in when the app is quit, and the person is told why
+   * nothing happened.
+   */
+  restartHeld() {
+    if (this.#state !== 'ready') return
+    this.#set({ error: RESTART_HELD })
   }
 
   /** Opens the page the newer build is downloaded from in the browser, or the download page when no newer build is known. */
