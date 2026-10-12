@@ -1,5 +1,5 @@
 import { useForm, usePage } from '@inertiajs/react'
-import { type FormEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react'
+import { type FormEvent, type ReactNode, type RefObject, createContext, useContext, useEffect, useId, useRef, useState } from 'react'
 
 import { PLACE } from '@/lib/place'
 
@@ -9,6 +9,7 @@ import {
   HERO,
   IDEA,
   INVITE,
+  MAC_APP,
   MAKER,
   MARKS,
   MARKS_IN_USE,
@@ -16,6 +17,7 @@ import {
   SECTIONS,
   SMALL_PRINT,
   THEMES,
+  meaning,
   type Feature,
   type Highlight,
   type Mark,
@@ -40,12 +42,22 @@ const CODE_FROM = 'welcome'
 const SIGN_IN_PATH = '/session/new'
 const INVITES_PATH = '/invites'
 
+/** Where the Mac app is downloaded, when the site has one and this visitor can have it. */
+interface MacApp {
+  url: string
+}
+
 interface WelcomeProps {
   /** This browser has already been let in: the door is offered open, not a place to give a code. */
   inside: boolean
   /** The piece on the field of the first picture, drawn by the server for this visit: any whole number. */
   piece?: number
+  /** Null when there is no Mac app to download, or none for this visitor: the page then says so. */
+  macApp?: MacApp | null
 }
+
+/** What the server said of the Mac app, for the marks, which stand deep in every part of the page. */
+const MacAppContext = createContext<MacApp | null>(null)
 
 /**
  * The landing page: what the instrument is, a piece of it to hear, every part of it in a few
@@ -53,7 +65,7 @@ interface WelcomeProps {
  * It is rendered on the server (ssr/ssr.tsx) and taken over in the browser (entrypoints/
  * welcome.tsx), and it works before that script arrives: the form posts as a plain form.
  */
-export default function Welcome({ inside, piece = 0 }: WelcomeProps) {
+export default function Welcome({ inside, piece = 0, macApp = null }: WelcomeProps) {
   const [scheme, setScheme] = useState<Scheme>('graphite')
 
   // The theme is the document's, as it is in the instrument, so the ground behind the page
@@ -63,7 +75,7 @@ export default function Welcome({ inside, piece = 0 }: WelcomeProps) {
   }, [scheme])
 
   return (
-    <>
+    <MacAppContext.Provider value={macApp}>
       <Bar inside={inside} />
       <main>
         <div className="wrap">
@@ -133,7 +145,15 @@ export default function Welcome({ inside, piece = 0 }: WelcomeProps) {
                     <dt>
                       <span className={`mark mark-${mark}`}>{MARKS[mark].label}</span>
                     </dt>
-                    <dd>{MARKS[mark].means}</dd>
+                    <dd>
+                      {meaning(mark, macApp !== null)}
+                      {mark === 'mac' && macApp && (
+                        <>
+                          {' '}
+                          <a href={macApp.url}>{MAC_APP.download}</a>.
+                        </>
+                      )}
+                    </dd>
                   </div>
                 ))}
               </dl>
@@ -165,7 +185,7 @@ export default function Welcome({ inside, piece = 0 }: WelcomeProps) {
           <p className="small-print">{SMALL_PRINT}</p>
         </div>
       </footer>
-    </>
+    </MacAppContext.Provider>
   )
 }
 
@@ -531,8 +551,9 @@ function FeatureRow({ feature }: { feature: Feature }) {
 }
 
 function MarkTag({ mark }: { mark: Mark }) {
+  const macApp = useContext(MacAppContext)
   return (
-    <a className={`mark mark-${mark}`} href="#early" title={MARKS[mark].means}>
+    <a className={`mark mark-${mark}`} href="#early" title={meaning(mark, macApp !== null)}>
       {MARKS[mark].label}
     </a>
   )

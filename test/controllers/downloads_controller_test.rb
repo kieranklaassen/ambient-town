@@ -27,6 +27,25 @@ class DownloadsControllerTest < ActionDispatch::IntegrationTest
     assert_nil inertia_props["props"]["build"]
   end
 
+  test "the page offers the disk image, and never the update archive that was published after it" do
+    image = publish_build
+    publish_update
+
+    get download_path
+
+    assert_equal "/desktop_builds/#{image.id}", inertia_props["props"]["build"]["url"]
+    assert_equal "Ambient-Town-mac-universal.dmg", inertia_props["props"]["build"]["filename"]
+  end
+
+  test "with an update archive alone there is nothing for the page to offer" do
+    publish_update
+
+    get download_path
+
+    assert_response :success
+    assert_nil inertia_props["props"]["build"]
+  end
+
   test "the page knows the owner, to say how a build gets here" do
     sign_in_as(User.owner)
     get download_path
@@ -51,10 +70,45 @@ class DownloadsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
+  test "where the Mac app is for anyone, the page opens without the code, and the rest of the site does not" do
+    build = publish_build
+
+    with_early_access do
+      with_mac_app_for_anyone do
+        get download_path
+
+        assert_response :success
+        assert_equal "download/show", inertia_props["component"]
+        assert_equal "/desktop_builds/#{build.id}", inertia_props["props"]["build"]["url"]
+        assert_equal false, inertia_props["props"]["owner"]
+
+        get invite_requests_path
+        assert_redirected_to new_early_access_path
+      end
+
+      get download_path
+      assert_redirected_to new_early_access_path
+    end
+  end
+
   test "with the login page in front of everything, the page is behind it too" do
     with_owner_only do
       get download_path
       assert_redirected_to new_session_path
+    end
+  end
+
+  test "the Mac app is for nobody else on a site that is its owner's alone, whatever the switch says" do
+    with_owner_only do
+      with_mac_app_for_anyone do
+        get download_path
+        assert_redirected_to new_session_path
+
+        with_early_access do
+          get download_path
+          assert_redirected_to new_early_access_path
+        end
+      end
     end
   end
 end

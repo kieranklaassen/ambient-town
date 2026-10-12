@@ -71,6 +71,11 @@ export default function Download({ build, owner }: DownloadProps) {
             <section className="space-y-2 text-sm text-zinc-300">
               <h2 className="font-medium text-zinc-100">To install it</h2>
               <p>Open the disk image and drag Ambient Town to Applications.</p>
+              {build.notarized && (
+                <p data-testid="download-updates">
+                  From then on the app looks for a newer version by itself, and puts it in when you next quit.
+                </p>
+              )}
             </section>
 
             {!build.notarized && (

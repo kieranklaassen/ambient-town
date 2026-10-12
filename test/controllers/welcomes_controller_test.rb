@@ -1,9 +1,14 @@
 require "test_helper"
+require "test_helpers/desktop_build_test_helper"
 
 class WelcomesControllerTest < ActionDispatch::IntegrationTest
+  include DesktopBuildTestHelper
+
   PASSWORD = "let me in"
   # What the process that renders on the server hands back, as the test's stand-in says it.
   RENDERED = %(<div id="app" data-server-rendered="true">rendered on the server</div>)
+  # What it adds for a page that was handed the way to the Mac app, as the page itself does.
+  WAY_TO_THE_MAC_APP = %(<a href="/download">Download it</a>)
 
   test "a stranger at the front door is shown the landing page, not asked for the password" do
     with_early_access do
@@ -13,6 +18,116 @@ class WelcomesControllerTest < ActionDispatch::IntegrationTest
       assert_equal "welcome/show", inertia_props["component"]
       assert_equal false, inertia_props["props"]["inside"]
     end
+  end
+
+  test "a stranger is not told where the Mac app is while it is behind the code" do
+    publish_build
+
+    with_early_access do
+      get root_path
+
+      assert_equal false, inertia_props["props"]["inside"]
+      assert inertia_props["props"].key?("macApp")
+      assert_nil inertia_props["props"]["macApp"]
+    end
+  end
+
+  test "a stranger is told where the Mac app is where it is for anyone" do
+    publish_build
+
+    with_early_access do
+      with_mac_app_for_anyone do
+        get root_path
+
+        assert_equal "welcome/show", inertia_props["component"]
+        assert_equal false, inertia_props["props"]["inside"]
+        assert_equal({ "url" => "/download" }, inertia_props["props"]["macApp"])
+
+        get download_path
+        assert_response :success
+      end
+    end
+  end
+
+  test "nobody is told where the Mac app is until there is a disk image to download" do
+    with_early_access do
+      with_mac_app_for_anyone do
+        get root_path
+        assert_nil inertia_props["props"]["macApp"]
+
+        announce_build
+        publish_update
+        get root_path
+        assert_nil inertia_props["props"]["macApp"]
+
+        publish_build
+        get root_path
+        assert_equal({ "url" => "/download" }, inertia_props["props"]["macApp"])
+      end
+    end
+  end
+
+  test "a visitor who has been let in is told where the Mac app is, switch or no switch" do
+    publish_build
+
+    get welcome_path
+    assert_equal({ "url" => "/download" }, inertia_props["props"]["macApp"])
+
+    with_early_access do
+      post early_access_path, params: { password: PASSWORD }
+      get welcome_path
+      assert_equal true, inertia_props["props"]["inside"]
+      assert_equal({ "url" => "/download" }, inertia_props["props"]["macApp"])
+
+      reset!
+      sign_in_as users(:other)
+      get welcome_path
+      assert_equal({ "url" => "/download" }, inertia_props["props"]["macApp"])
+    end
+  end
+
+  # A rendering is kept under everything the page was handed, where the Mac app is among it
+  # (InertiaRails::SSRRenderer). So the page with the way to the download and the page without
+  # it are two renderings, each made once, and neither is handed out for the other.
+  test "a rendering with the way to the Mac app is kept apart from one without it" do
+    publish_build
+
+    # One piece, so that every visit is the same page but for the Mac app.
+    asked = stub_const(WelcomesController, :PIECES, 1) do
+      with_early_access do
+        keeping_renderings do
+          rendering do
+            2.times do
+              get root_path
+              assert_includes response.body, RENDERED
+              assert_not_includes response.body, WAY_TO_THE_MAC_APP
+            end
+
+            with_mac_app_for_anyone do
+              2.times do
+                get root_path
+                assert_includes response.body, RENDERED + WAY_TO_THE_MAC_APP
+              end
+            end
+
+            # The switch is off again, and then the build is gone with the switch on: either
+            # way the visitor is handed the page that was kept without the way to it.
+            get root_path
+            assert_not_includes response.body, WAY_TO_THE_MAC_APP
+
+            DesktopBuild.destroy_all
+            with_mac_app_for_anyone do
+              get root_path
+              assert_includes response.body, RENDERED
+              assert_not_includes response.body, WAY_TO_THE_MAC_APP
+            end
+          end
+        end
+      end
+    end
+
+    assert_equal [ nil, { "url" => "/download" } ], asked.map { |page| page["props"]["macApp"] }
+    assert_equal [ false, false ], asked.map { |page| page["props"]["inside"] }
   end
 
   test "each visit is drawn one of the pieces the page has" do
@@ -258,7 +373,8 @@ class WelcomesControllerTest < ActionDispatch::IntegrationTest
 
   private
     # Stands in for the Node process: answers each page it is asked to render with RENDERED,
-    # and returns the pages it was asked for.
+    # and with WAY_TO_THE_MAC_APP after it for a page that was handed one, and returns the
+    # pages it was asked for.
     def rendering
       asked = []
       server = TCPServer.new("127.0.0.1", 0)
@@ -271,7 +387,7 @@ class WelcomesControllerTest < ActionDispatch::IntegrationTest
           length = header[/content-length: (\d+)/i, 1].to_i
           body << client.readpartial(65_536) while body.bytesize < length
           asked << JSON.parse(body)
-          answer = { head: [], body: RENDERED }.to_json
+          answer = { head: [], body: RENDERED + (asked.last.dig("props", "macApp") ? WAY_TO_THE_MAC_APP : "") }.to_json
           client.write "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: #{answer.bytesize}\r\nConnection: close\r\n\r\n#{answer}"
           client.close
         end
@@ -303,6 +419,14 @@ class WelcomesControllerTest < ActionDispatch::IntegrationTest
       server.addr[1]
     ensure
       server.close
+    end
+
+    # As production is set: there is a cache to keep a rendering in. The test environment has none.
+    def keeping_renderings
+      held, Rails.cache = Rails.cache, ActiveSupport::Cache::MemoryStore.new
+      yield
+    ensure
+      Rails.cache = held
     end
 
     # As production is set: the test environment turns the check for forged requests off.

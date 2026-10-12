@@ -17,7 +17,9 @@ Set `AMBIENT_OWNER_ONLY=true` in `.kamal/deploy.env` to put the login page in
 front of the instrument as well. While the site is in early access,
 `EARLY_ACCESS_PASSWORD` puts one password in front of all of it, the login
 page included: a browser that has given it once is not asked again, and it is
-not an account. The image refuses to start without
+not an account. `MAC_APP_FOR_ANYONE=true` in `.kamal/deploy.env` hands the Mac
+app to anyone meanwhile: its download page and its files then ask for no
+password ("Early access", below). The image refuses to start without
 `OWNER_PASSWORD`: the fallback password in `app/models/user.rb` is for
 development and is never used in production.
 
@@ -165,6 +167,23 @@ its covers, all sent with no cookie (`docs/publishing.md`). With
 `AMBIENT_OWNER_ONLY=true` it is behind the password and the sign-in with
 everything else.
 
+The Mac app is behind that password with the rest, until
+`MAC_APP_FOR_ANYONE=true` is set in `.kamal/deploy.env` and deployed. Then
+`/download`, the disk image and the archive the app updates itself from
+answer without it, and the landing page says where the app is, to a stranger
+too: where its marks are explained, "In the Mac app" is followed by a link to
+`/download`, once a disk image is published. Everything else stays behind the
+password. Any other value, or none, is off, which is how it was before there
+was a switch. With `AMBIENT_OWNER_ONLY=true` it opens nothing.
+
+What a copy of the Mac app asks to find out whether there is a newer build,
+`/desktop_update`, answers without the password in either case, and with no
+sign-in: it says that there is a newer build and where the page is that
+offers it. Where the file is, it says only to a copy that could download it:
+one that is signed in, or any copy where the app is for anyone
+(`docs/desktop-download.md`). With `AMBIENT_OWNER_ONLY=true` it is behind the
+password and the sign-in with everything else.
+
 The landing page and its form answer any browser, and whatever reads a link to
 make a preview of it, and so do the Square's pages and files. Every other page
 still answers a browser too old for the instrument with `406` (Safari before
@@ -273,12 +292,16 @@ and the column that counts saves and the table of audio files are added by the
 migrations a deploy runs (`docs/cloud-sync.md`).
 
 The Mac app that `/download` offers is on the volume as well, under
-`storage/desktop_builds/`: one disk image of a few hundred megabytes, and a
-second one for as long as a new build is arriving. Nothing is set up for it:
+`storage/desktop_builds/`: one disk image of a few hundred megabytes
+(`<id>.dmg`), beside it the same app as an archive that a copy of the app
+fetches to update itself (`<id>.zip`), once a build signed with a Developer ID
+is published, and a second file of either kind for as long as a new one is
+arriving. Nothing is set up for it:
 the table comes with the migrations, the page says there is nothing to
 download until a build is published from the Mac it was made on
 (`npm run desktop:publish`, `docs/desktop-download.md`), and it is behind
-early access with the rest. A build the disk has no room for, with 500 MB to
+early access with the rest unless `MAC_APP_FOR_ANYONE=true` ("Early access",
+above). A build the disk has no room for, with 500 MB to
 spare, is refused before a byte of it is sent. kamal-proxy keeps a copy of
 what comes in while it passes: 8 MB at a time for a build, a whole recording
 for an upload of one. It keeps none of what goes out (`buffering` in
@@ -295,6 +318,30 @@ rest of `storage/`. An account holds 20 pieces and 250 MB of them at most,
 and a publish the disk has no room for, with 500 MB to spare, is refused
 before a byte of its file is sent. "The Square: published pieces, and the
 way back", below, has the rest.
+
+**The way back from the update archive.** The table gained four columns
+with it (`20261012200000`): the kind of each file, when the build was made,
+its `STATION_COMPAT` and how it is signed. A build of the site from before
+that knows one file, the disk image, and offers whichever was published last.
+The archive is published after the disk image, so that build would offer the
+archive on `/download`, under the name of a `.dmg` that is not there. So
+before `bin/kamal rollback <VERSION>` to such a build, remove the archive
+from the newer build's console, which removes its file with its row:
+
+```ruby
+DesktopBuild.update_archives.destroy_all
+```
+
+The disk image stays, and the older build offers it as it did. A copy of the
+Mac app that asks `/desktop_update` is answered 404 there and says nothing:
+it looks again later. To step the schema back as well,
+`bin/kamal app exec 'bin/rails db:rollback:primary STEP=1'` straight before
+the rollback, while `db:version` reads `20261012200000`: it takes the four
+columns out and the rows of any archive that was left, whose files then stay
+on the volume as `storage/desktop_builds/<id>.zip` until they are removed by
+hand. That migration is the newest, so the last resorts further down, which
+step a schema back from its newest migration, begin with this step. None of
+this has been run against a deployed site.
 
 ## An object store for an account's audio (Cloudflare R2)
 

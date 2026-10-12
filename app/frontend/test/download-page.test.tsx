@@ -49,6 +49,18 @@ describe('the download page', () => {
     expect(screen.queryByTestId('download-first-launch')).toBeNull()
   })
 
+  // A notarized build is signed with a Developer ID, which is what the app's own updater installs.
+  it('says of a build Apple has checked, and of no other, that it keeps itself up to date', () => {
+    render(<Download build={{ ...BUILD, notarized: true }} owner={false} />)
+    const said = screen.getByTestId('download-updates').textContent
+    expect(said).toContain('looks for a newer version by itself')
+    expect(said).toContain('when you next quit')
+
+    cleanup()
+    render(<Download build={BUILD} owner={false} />)
+    expect(screen.queryByTestId('download-updates')).toBeNull()
+  })
+
   it('leaves the commit out for a build made outside a checkout', () => {
     render(<Download build={{ ...BUILD, commit: null }} owner={false} />)
     expect(screen.getByTestId('download-facts').textContent).toContain('Version 0.1.0, ')

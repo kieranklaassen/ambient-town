@@ -26,12 +26,14 @@ import {
   FIGURES,
   HOW,
   INSTRUMENTS,
+  MAC_APP,
   MARKS,
   PACKS,
   SCALES,
   SECTIONS,
   THEMES,
   VIBES,
+  meaning,
   type Mark,
 } from '@/pages/welcome/copy'
 import { DRY, HEARD, plate } from '@/pages/welcome/effects'
@@ -158,6 +160,18 @@ describe('the sections of the landing page', () => {
     const explained = Object.keys(MARKS) as Mark[]
     for (const feature of features) {
       for (const mark of feature.marks ?? []) expect(explained).toContain(mark)
+    }
+  })
+
+  // Whether there is a Mac app to download is the server's to say (WelcomesController). The
+  // page says there is none until it is told otherwise, and of no other mark does that change a word.
+  it('says the Mac app has no public download only to a visitor who cannot have it', () => {
+    expect(meaning('mac', false)).toBe('In the Mac app, which has no public download yet.')
+    expect(meaning('mac', true)).toBe(MAC_APP.means)
+    expect(MAC_APP.means).not.toContain('download')
+    for (const mark of Object.keys(MARKS) as Mark[]) {
+      expect(meaning(mark, false), mark).toBe(MARKS[mark].means)
+      if (mark !== 'mac') expect(meaning(mark, true), mark).toBe(MARKS[mark].means)
     }
   })
 

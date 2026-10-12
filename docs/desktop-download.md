@@ -268,20 +268,24 @@ That takes off the mark the browser put on the download, which is what makes the
 
 ## On the server
 
-The feed the app asks, and what a copy is offered from it, are in Updates, above.
+What the feed answers, and what a copy does with it, are in Updates, above. This is where each address is and who it answers.
 
 Nothing is set up for it. The table (`desktop_builds`) comes with the migrations a deploy runs, and until a build is published the page says there is none and the instrument offers no link to it.
 
 | Address | Who | What |
 | --- | --- | --- |
 | `GET /download` | Anyone past early access | The page: the Download button, what the build is, how to install it, and the first-launch steps for a build Apple has not checked |
-| `GET /desktop_builds/:id` | Anyone past early access | The file. A link to a build that was replaced leads back to `/download` |
-| `POST /desktop_builds` | The owner, by sign-in or by the desktop app's token | Announces a file: name, size, SHA-256, version, commit, chips, notarized |
+| `GET /desktop_builds/:id` | Anyone past early access, or whoever shows a pass for that file | The file, a disk image or an update archive. A link to a build that was replaced leads back to `/download` |
+| `GET /desktop_update` | Anyone, 60 times a minute | Whether there is a newer build for the copy that asks: 204, or its facts in JSON (`DesktopUpdatesController`) |
+| `POST /desktop_builds` | The owner, by sign-in or by the desktop app's token | Announces a file: kind (`image` or `update`), name, size, SHA-256, version, commit, chips, notarized, and when it was built, its `STATION_COMPAT` and how it is signed |
 | `PUT /desktop_builds/:id/file?offset=n` | The owner | One slice of it, as raw bytes, 16 MB at most |
 
-- **Early access is in front of it** with the rest of the site: the page and the file both ask for the password first, and the password leads back to `/download`. The machine that publishes is not asked for it, since it signs in as the owner. With `AMBIENT_OWNER_ONLY=true` the page and the file need the owner's sign-in as well.
-- **Where it is kept.** `storage/desktop_builds/<id>.dmg`, on the volume with the databases (`DesktopBuild`). One published build, and a second file only while a newer one is arriving. A file of up to 1 GB is taken, and one that would leave the disk less than 500 MB free is refused when it is announced, before a byte is sent: the databases are on that disk too.
-- **Where the link shows.** In a browser tab, **Settings** has **Get the Mac app** while the site has a build, and the agent reads the same address as `desktopApp.url` in `get_state`. The desktop app shows neither: it is that app. The static build has no site behind it and shows neither.
+- **Early access is in front of it** with the rest of the site: the page and the files ask for the password first, and the password leads back to `/download`. The machine that publishes is not asked for it, since it signs in as the owner. With `AMBIENT_OWNER_ONLY=true` the page, the files and the feed need the owner's sign-in as well.
+- **The switch that opens it.** `MAC_APP_FOR_ANYONE=true` in `.kamal/deploy.env`, deployed, hands the app to anyone while the rest of the site stays in early access: `/download` and both files then ask for no password, and the landing page links to `/download` where it explains the Mac app's mark. Any other value, or none, keeps the app behind the password, and it opens nothing with `AMBIENT_OWNER_ONLY=true` (`MacAppForAnyone`, `DEPLOYING.md`).
+- **The feed asks for nothing** (unless the site is its owner's alone): Electron's updater sends no sign-in and has no password to give. To a stranger it says only that there is a newer build and where the page is. `feed` and `url` are in the answer only for a caller who may download, and carry a pass: a signed name for that one update archive, good for an hour (`DesktopBuild#pass`). The pass opens `GET /desktop_builds/:id` for that archive and nothing else, and it is kept out of the server's log.
+- **Where it is kept.** `storage/desktop_builds/<id>.dmg`, and beside it `<id>.zip` once a build signed with a Developer ID is published, on the volume with the databases (`DesktopBuild`). One published file of each kind, and a second only while a newer one is arriving: a new disk image takes the old one's place and leaves the archive, and the other way round. A file of up to 1 GB is taken, and one that would leave the disk less than 500 MB free is refused when it is announced, before a byte is sent: the databases are on that disk too.
+- **What the site holds back.** It reads its own `STATION_COMPAT` from `app/frontend/station/compat.ts`, which is in the image (`StationCompat`), and offers no copy a build made for a later one.
+- **Where the link shows.** In a browser tab, **Settings** has **Get the Mac app** while the site has a disk image, and the agent reads the same address as `desktopApp.url` in `get_state`. The desktop app shows neither: it is that app. The static build has no site behind it and shows neither.
 - **How the file goes out.** In production Thruster sends it, not Ruby: `DesktopBuildsController#show` hands it the path when the request came through it. Thruster compresses whatever it does not know to be compressed, a disk image included, which would cost the shared machine its processor and the browser the length it shows progress with, so the answer says `Content-Encoding: identity`. With both, a download has its length, and one that was cut off carries on from where it stopped (`Range`).
 
 **What was rehearsed**, 2026-10-03, on the production build behind the real Thruster and a stand-in for kamal-proxy, with early access on (`check-download.mjs` in the deploy rehearsal, 37 checks): `desktop/publish.mjs` itself sent a 250 MB file in 5 seconds (one machine, no network between), a run that was cut off carried on, the same file again sent nothing, a wrong file was thrown away, and headless Chromium saved the download from the page byte for byte in 4 seconds. The server's memory peaked 14 MB higher during the publish and did not move for the download.
