@@ -3568,3 +3568,206 @@ describe(
     })
   },
 )
+
+/**
+ * A stand-in for the site as a copy of the app that looks for a newer build
+ * meets it: it is there (`/up`), nobody is signed in, and the feed answers
+ * what the test says (`answer`: nothing for 204). `asked` holds each look's
+ * query.
+ */
+async function standInUpdates() {
+  const site = { answer: null, asked: [] }
+  const server = createServer((request, response) => {
+    const url = new URL(request.url, 'http://stand-in')
+    if (url.pathname === '/up') return response.writeHead(200).end()
+    if (request.method === 'GET' && url.pathname === '/desktop_update') {
+      site.asked.push({ ...Object.fromEntries(url.searchParams), signedIn: request.headers.authorization !== undefined })
+      if (site.answer === null) return response.writeHead(204).end()
+      return response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(site.answer))
+    }
+    response.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify({ error: 'Sign in.' }))
+  })
+  await new Promise((listening) => server.listen(0, '127.0.0.1', listening))
+  site.host = `127.0.0.1:${server.address().port}`
+  site.url = `http://${site.host}`
+  site.close = () => server.close()
+  return site
+}
+
+describe(
+  'Ambient Town desktop and a newer build of itself',
+  { skip: packaged ? 'the packaged app reads its own stamp' : existsSync(site) ? false : `not built: ${site}` },
+  () => {
+    // What package.mjs stamps a build with (publish.mjs, writeBuildStamp). Ad-hoc, and this is
+    // no Mac's packaged app: the copy can say where a newer build is and cannot put one in.
+    const STAMP = {
+      version: '0.1.0',
+      commit: '975fef54f0165015c1358705dab446e733e3f907',
+      arch: 'universal',
+      platform: 'darwin',
+      signed: 'ad-hoc',
+      compat: 4,
+      built_at: '2026-10-12T19:30:00.000Z',
+    }
+    let home
+    let updates
+    let app
+    let page
+    let problems
+
+    const call = async (tool, args = {}) => {
+      const outcome = await page.evaluate(([name, given]) => globalThis.ambientLive.call(name, given), [tool, args])
+      assert.equal(outcome.ok, true, `${tool}: ${outcome.error}`)
+      return outcome.result
+    }
+    /** The update's rows: Settings, under General. */
+    const rows = async () => {
+      if ((await page.getByTestId('settings-panel').count()) === 0) await page.getByTestId('settings-toggle').click()
+      await page.getByTestId('settings-section-general').click()
+      await page.getByTestId('app-update-deed').waitFor()
+    }
+    const stands = (state) => page.locator(`[data-testid=app-update-status][data-state=${state}]`).waitFor()
+    /** The item about a newer build, wherever the menu bar has it on this system, pressed as a person does. */
+    const updateItem = (press = false) =>
+      app.evaluate(({ Menu, BrowserWindow }, pressed) => {
+        const items = Menu.getApplicationMenu().items.flatMap((menu) => menu.submenu?.items ?? [])
+        const item = items.find((entry) => /Update/.test(entry.label))
+        if (item && pressed) item.click(undefined, BrowserWindow.getAllWindows()[0])
+        return item?.label ?? null
+      }, press)
+
+    before(async () => {
+      home = mkdtempSync(join(tmpdir(), 'ambient-live-desktop-'))
+      writeFileSync(join(home, 'build.json'), JSON.stringify(STAMP))
+      updates = await standInUpdates()
+      ;({ app, page, problems } = await launch(home, {
+        AMBIENT_LIVE_PLUGIN_HOST: join(home, 'no-such-build'),
+        AMBIENT_LIVE_SERVER: updates.url,
+        AMBIENT_LIVE_BUILD: join(home, 'build.json'),
+      }))
+      // What Get it opens is the system's browser: the test hears of it instead.
+      await app.evaluate(({ shell }) => {
+        globalThis.openedOutside = []
+        shell.openExternal = (address) => {
+          globalThis.openedOutside.push(address)
+          return Promise.resolve()
+        }
+      })
+      await page.getByTestId('save-state').waitFor()
+    })
+
+    after(async () => {
+      await app?.close()
+      updates?.close()
+      if (home) rmSync(home, { recursive: true, force: true })
+    })
+
+    it('says which copy it is under Updates in the settings, and has the look in the menu bar', async () => {
+      await rows()
+      assert.equal(await page.getByTestId('app-update-copy').textContent(), 'Ambient Town 0.1.0 (975fef5)')
+      assert.equal(await page.getByTestId('app-update-deed').textContent(), 'Check for updates')
+      assert.equal(await page.getByTestId('app-update-automatic').getAttribute('aria-pressed'), 'true')
+      assert.equal(await updateItem(), 'Check for Updates…')
+      // The app is its own way to itself: the browser's link to the Mac app is not here.
+      assert.equal(await page.getByTestId('settings-mac-app').count(), 0)
+    })
+
+    it('asks the site what its stamp says when Check for updates is pressed, and says it is the newest', async () => {
+      await page.getByTestId('app-update-deed').click()
+      await stands('current')
+      assert.equal(await page.getByTestId('app-update-status').textContent(), 'This is the newest version.')
+      const [look] = updates.asked
+      assert.deepEqual(look, {
+        platform: process.platform,
+        arch: process.arch,
+        built_at: STAMP.built_at,
+        compat: '4',
+        commit: STAMP.commit,
+        signedIn: false,
+      })
+      assert.equal(await page.getByTestId('app-update-note').count(), 0)
+    })
+
+    it('opens the settings and looks again from the menu bar, and says where a newer build is', async () => {
+      await page.keyboard.press('Escape')
+      await page.getByTestId('settings-panel').waitFor({ state: 'detached' })
+      updates.answer = {
+        version: '0.1.0',
+        commit: 'c9efffd4f0165015c1358705dab446e733e3f907',
+        built_at: '2026-10-13T08:00:00.000Z',
+        published_at: '2026-10-13T08:05:00Z',
+        notarized: false,
+        compat: 4,
+        page: `${updates.url}/download`,
+        needed: false,
+        // A file this copy could fetch: it is not one that puts a build in, so it is told of the page alone.
+        feed: `${updates.url}/desktop_update?pass=a-pass`,
+        url: `${updates.url}/desktop_builds/2?pass=a-pass`,
+      }
+      const before = updates.asked.length
+      assert.equal(await updateItem(true), 'Check for Updates…')
+      await page.getByTestId('settings-panel').waitFor()
+      await stands('available')
+      assert.equal(await page.getByTestId('settings-section-general').getAttribute('aria-selected'), 'true')
+      assert.equal(await page.getByTestId('app-update-status').textContent(), `A newer version is on ${updates.host}.`)
+      assert.equal(await page.getByTestId('app-update-deed').textContent(), 'Get it')
+      assert.ok(updates.asked.length > before)
+      // Nothing was fetched but the answer: the file is the installer's to fetch, and this copy has none.
+      assert.equal(await updateItem(), 'Check for Updates…')
+    })
+
+    it('says the newer build once in the top bar, and opens its page in the browser with Get it', async () => {
+      await page.getByTestId('app-update-note').waitFor()
+      assert.equal(await page.getByTestId('app-update-note-show').textContent(), 'Update')
+      await page.getByTestId('app-update-note-dismiss').click()
+      await page.getByTestId('app-update-note').waitFor({ state: 'detached' })
+
+      // A press in the bar shut the settings, as a press outside them does.
+      await rows()
+      await page.getByTestId('app-update-deed').click()
+      const opened = async () => app.evaluate(() => globalThis.openedOutside)
+      for (let tries = 0; tries < 100 && (await opened()).length === 0; tries += 1) await page.waitForTimeout(50)
+      assert.deepEqual(await opened(), [`${updates.url}/download`])
+      // The app is where it was: nothing quit, and the page went nowhere.
+      assert.equal(await page.getByTestId('app-update-deed').textContent(), 'Get it')
+    })
+
+    it('tells the agent how the update stands, and keeps the switch it sets', async () => {
+      const state = await call('get_state')
+      assert.equal(state.appUpdate.state, 'available')
+      assert.equal(state.appUpdate.canInstall, false)
+      assert.equal(state.appUpdate.thisCopy.name, 'Ambient Town 0.1.0 (975fef5)')
+      assert.equal(state.appUpdate.newer.page, `${updates.url}/download`)
+
+      const set = await call('set_app_update', { automatic: false })
+      assert.equal(set.automatic, false)
+      await page.locator('[data-testid=app-update-automatic][aria-pressed=false]').waitFor()
+      const kept = join(await app.evaluate(({ app: shell }) => shell.getPath('userData')), 'updates.json')
+      assert.equal(JSON.parse(readFileSync(kept, 'utf8')).automatic, false)
+    })
+
+    it('has no updater, no rows and no menu item in a copy with no stamp', async () => {
+      const other = mkdtempSync(join(tmpdir(), 'ambient-live-desktop-'))
+      const plain = await launch(other, { AMBIENT_LIVE_PLUGIN_HOST: join(other, 'no-such-build'), AMBIENT_LIVE_SERVER: updates.url })
+      try {
+        await plain.page.getByTestId('save-state').waitFor()
+        assert.equal(await plain.page.evaluate(() => globalThis.ambientLiveDesktop.update === undefined), true)
+        await plain.page.getByTestId('settings-toggle').click()
+        await plain.page.getByTestId('settings-section-general').click()
+        assert.equal(await plain.page.getByTestId('app-update-deed').count(), 0)
+        const labels = await plain.app.evaluate(({ Menu }) =>
+          Menu.getApplicationMenu().items.flatMap((menu) => (menu.submenu?.items ?? []).map((item) => item.label)),
+        )
+        assert.equal(labels.some((label) => /Update/.test(label)), false)
+        assert.deepEqual(plain.problems, [])
+      } finally {
+        await plain.app.close()
+        rmSync(other, { recursive: true, force: true })
+      }
+    })
+
+    it('raised no errors in the page', () => {
+      assert.deepEqual(problems, [])
+    })
+  },
+)
