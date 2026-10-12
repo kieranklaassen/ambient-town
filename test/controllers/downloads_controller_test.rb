@@ -14,8 +14,27 @@ class DownloadsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "download/show", props["component"]
     assert_equal({ "url" => "/desktop_builds/#{build.id}", "filename" => "Ambient-Town-mac-universal.dmg", "byte_size" => IMAGE.bytesize,
       "version" => "0.1.0", "commit" => "1739dd4", "chips" => "Apple and Intel chips", "notarized" => true,
-      "published_at" => build.published_at.iso8601 }, props["props"]["build"])
+      "updates" => false, "published_at" => build.published_at.iso8601 }, props["props"]["build"])
     assert_equal false, props["props"]["owner"]
+  end
+
+  test "the page says a build keeps itself up to date only when Apple has checked it and its archive is here" do
+    publish_build(notarized: true)
+    get download_path
+    assert_equal false, inertia_props["props"]["build"]["updates"]
+
+    publish_update
+    get download_path
+    assert_equal true, inertia_props["props"]["build"]["updates"]
+  end
+
+  test "a build Apple has not checked is not said to keep itself up to date, archive or not" do
+    publish_build
+    publish_update
+
+    get download_path
+
+    assert_equal false, inertia_props["props"]["build"]["updates"]
   end
 
   test "with nothing published the page says so, and a build still arriving is not offered" do

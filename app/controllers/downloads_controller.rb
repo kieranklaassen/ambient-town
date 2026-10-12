@@ -19,7 +19,7 @@ class DownloadsController < InertiaController
 
       { url: desktop_build_path(build), filename: build.filename, byte_size: build.byte_size, version: build.version,
         commit: build.commit.to_s.first(7).presence, chips: build.chips, notarized: build.notarized,
-        published_at: build.published_at.iso8601 }
+        updates: build.updates_itself?, published_at: build.published_at.iso8601 }
     end
 
     # Someone sent a link to this page is brought back to it by the password.

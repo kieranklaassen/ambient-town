@@ -150,6 +150,14 @@ class DesktopBuild < ApplicationRecord
       notarized: notarized, compat: compat }
   end
 
+  # Whether the page may say of this disk image that a copy of it keeps itself up to date.
+  # Apple has checked it, so it is signed with a Developer ID, which is what the app's own
+  # updater puts in, and the site holds an update archive for a copy to fetch: an image
+  # whose archive never arrived has nothing to update from.
+  def updates_itself?
+    notarized && self.class.latest_update.present?
+  end
+
   # What the app's updater calls it: the app, its version and the commit it was built from.
   def title
     [ APP, version, ("(#{commit.first(7)})" if commit.present?) ].compact.join(" ")

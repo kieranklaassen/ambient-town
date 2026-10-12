@@ -12,6 +12,8 @@ export interface DesktopBuild {
   chips: string
   /** Apple has checked it, so a Mac opens it without asking its owner to allow it. */
   notarized: boolean
+  /** A copy of it keeps itself up to date: Apple has checked it, and the site holds the archive a copy updates from. */
+  updates: boolean
   published_at: string
 }
 
@@ -71,7 +73,7 @@ export default function Download({ build, owner }: DownloadProps) {
             <section className="space-y-2 text-sm text-zinc-300">
               <h2 className="font-medium text-zinc-100">To install it</h2>
               <p>Open the disk image and drag Ambient Town to Applications.</p>
-              {build.notarized && (
+              {build.updates && (
                 <p data-testid="download-updates">
                   From then on the app looks for a newer version by itself, and puts it in when you next quit.
                 </p>
