@@ -5,6 +5,9 @@
 //   npm run desktop:package             for this machine
 //   node package.mjs --universal        a Mac app for Apple and Intel chips
 //                                       (the host must have been built for both)
+//   node package.mjs --adhoc            ad-hoc signed whatever is set up: a
+//                                       quick build for the Mac it is made on
+//   node package.mjs --dir              just the app in a folder
 //
 // Needs what `npm run desktop` needs, already built: the page in
 // standalone/dist and the plug-in host in desktop/build/host (or the build
@@ -12,18 +15,35 @@
 // and prints what it made on its last lines, the last of them `build.json`,
 // which says what the build is (publish.mjs reads it).
 //
-// With nothing else set, a Mac app gets an ad-hoc signature, which a Mac asks
-// its owner to allow once. Two variables change that, on a Mac:
+// The app carries a stamp of its own, a `build.json` beside `main.mjs` inside
+// it: the version, the commit, the chips, how it is signed, the number
+// stations pair on, and when it was built, the same instant as in the
+// `build.json` beside the build. A running copy tells the site that instant
+// when it asks whether there is a newer one (updater.mjs).
 //
-//   AMBIENT_LIVE_SIGN_IDENTITY   the name of a "Developer ID Application: …"
-//                                certificate in the keychain: the app is
-//                                signed with it, under the hardened runtime
-//   APPLE_KEYCHAIN_PROFILE       with the identity: a profile that `xcrun
-//                                notarytool store-credentials` kept, and the
-//                                app is notarized and its ticket stapled to it
+// With nothing set up, a Mac app gets an ad-hoc signature, which a Mac asks
+// its owner to allow once, and comes as a disk image. Signed with a Developer
+// ID it comes as a disk image and as a zip of the app, which is what a
+// running copy fetches to update itself; only a copy signed with a Developer
+// ID can put a newer one in, so an ad-hoc build has no zip. Where signing
+// comes from, on a Mac:
+//
+//   desktop/signing.json         what `npm run desktop:signing` wrote once:
+//                                the name of the "Developer ID Application: …"
+//                                certificate in the keychain, and the name of
+//                                the profile `xcrun notarytool
+//                                store-credentials` kept. The app is signed
+//                                with the first, under the hardened runtime,
+//                                and notarized with the second, and the
+//                                notary's ticket is stapled to it
+//   AMBIENT_LIVE_SIGN_IDENTITY   another certificate than the file's. Then the
+//                                profile is the variable below or none
+//   APPLE_KEYCHAIN_PROFILE       another profile than the file's
 //
 // docs/desktop-download.md has the steps. The ad-hoc build is the one that has
-// been run; signing with a Developer ID and notarizing never have been.
+// been run. Signing with a Developer ID, notarizing, and the zip that goes
+// with them never have been: they are written from the packager's sources on
+// a machine that is not a Mac.
 
 import { execFileSync, spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -36,17 +56,24 @@ import { Arch, Platform, build } from 'electron-builder'
 
 import { pluginHostBinaryPath } from '@kieranklaassen/live-mix/native/shell'
 
-import { gitCommit, writeBuildManifest } from './publish.mjs'
+import { gitCommit, packagedFiles, stationCompat, writeBuildManifest, writeBuildStamp } from './publish.mjs'
 import { SESSION_EXTENSION, SESSION_KIND } from './session-files.mjs'
+import { SIGNING_FILE, readSigningFile, signingFor } from './signing.mjs'
 
 const desktop = dirname(fileURLToPath(import.meta.url))
 const repo = resolve(desktop, '..')
+
+// One instant for the whole run: the stamp inside the app and `build.json`
+// beside it say the same, and it is what a copy is newer or older by.
+const builtAt = new Date()
 
 const { values } = parseArgs({
   options: {
     universal: { type: 'boolean', default: false },
     // Just the app in a folder, without the disk image around it.
     dir: { type: 'boolean', default: false },
+    // Ad-hoc signed, whatever signing.json and the environment say: notarizing takes minutes.
+    adhoc: { type: 'boolean', default: false },
   },
 })
 
@@ -138,11 +165,6 @@ if (values.universal && process.platform !== 'darwin') {
   throw new Error('--universal is for a Mac')
 }
 
-const targets = {
-  darwin: () => Platform.MAC.createTarget(values.dir ? 'dir' : 'dmg', arch),
-  win32: () => Platform.WINDOWS.createTarget(values.dir ? 'dir' : 'zip', arch),
-}[process.platform] ?? (() => Platform.LINUX.createTarget(values.dir ? 'dir' : 'tar.gz', arch))
-
 // electron-builder leaves an app unsigned when it is built for a pull request,
 // to keep a certificate away from code nobody has reviewed. The ad-hoc
 // signature below involves no certificate, and without one the app does not
@@ -151,11 +173,36 @@ process.env.CSC_FOR_PULL_REQUEST ??= 'true'
 
 // How a Mac app is signed: ad-hoc unless a Developer ID certificate is named,
 // and notarized only when it is signed with one and a keychain profile is
-// named too. The profile is made once with `xcrun notarytool
+// named too. Both are names: `npm run desktop:signing` writes them to
+// signing.json once, and the two variables say otherwise for one run
+// (signingFor has the order). The profile is made with `xcrun notarytool
 // store-credentials`, so no password is in the environment or in a file here.
-const signIdentity = (process.env.AMBIENT_LIVE_SIGN_IDENTITY ?? '').trim()
+const chosen = values.adhoc
+  ? { identity: null, keychainProfile: null }
+  : signingFor({ env: process.env, file: readSigningFile(join(desktop, SIGNING_FILE)) })
+const signIdentity = chosen.identity ?? ''
 const developerId = process.platform === 'darwin' && signIdentity !== ''
-const notarizing = developerId && (process.env.APPLE_KEYCHAIN_PROFILE ?? '').trim() !== ''
+const notarizing = developerId && chosen.keychainProfile !== null
+// Signing with a certificate and waiting for the notary take minutes and the
+// network: said before it starts, since no variable has to be set for it now.
+if (developerId) {
+  const notary = notarizing ? ` and notarizing with the keychain profile ${chosen.keychainProfile}` : ', not notarizing: no keychain profile is named'
+  console.log(`Signing with ${signIdentity}${notary}. --adhoc builds without either.`)
+}
+
+// A build signed with a Developer ID is made twice over: the disk image a
+// person downloads, and a zip of the app, which is what a running copy
+// fetches to put a newer one in (Electron's updater on a Mac takes a zip, not
+// a disk image). Both are made from the app as it stands once it is signed,
+// notarized and stapled: electron-builder (26.15) does all of that inside its
+// packing step and only then starts on the two. The zip is the app folder
+// itself (`Ambient Town.app` at its top), put in with the system's
+// `zip -r -y`, so its links stay links. An ad-hoc build cannot update itself
+// and gets no zip, which would only cost time.
+const targets = {
+  darwin: () => Platform.MAC.createTarget(values.dir ? 'dir' : developerId ? ['dmg', 'zip'] : 'dmg', arch),
+  win32: () => Platform.WINDOWS.createTarget(values.dir ? 'dir' : 'zip', arch),
+}[process.platform] ?? (() => Platform.LINUX.createTarget(values.dir ? 'dir' : 'tar.gz', arch))
 
 // electron-builder (26.15) notarizes right after it signs, with
 // @electron/notarize: it sends the app to Apple with `notarytool`, waits, and
@@ -166,8 +213,10 @@ const notarizing = developerId && (process.env.APPLE_KEYCHAIN_PROFILE ?? '').tri
 // APPLE_API_ISSUER, then APPLE_KEYCHAIN_PROFILE (with APPLE_KEYCHAIN when the
 // profile is in another keychain than the login one). It takes the first it
 // finds any part of, and half of one stops the build. The profile is the one
-// way this script notarizes, so the others are kept out of its sight.
+// way this script notarizes, so the others are kept out of its sight, and the
+// profile is put where it looks, for when signing.json is what names it.
 if (notarizing) {
+  process.env.APPLE_KEYCHAIN_PROFILE = chosen.keychainProfile
   for (const other of ['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_API_KEY', 'APPLE_API_KEY_ID', 'APPLE_API_ISSUER']) {
     delete process.env[other]
   }
@@ -226,6 +275,19 @@ const signing = developerId
       notarize: false,
     }
 
+// The stamp the app carries, written into the folder that is packed. It says
+// how the build is being signed before it is: the check after the build
+// throws the build away when the signature did not come out that way.
+const facts = {
+  version,
+  commit: gitCommit(repo),
+  arch: values.universal ? 'universal' : process.arch,
+  platform: process.platform,
+  compat: stationCompat(),
+  builtAt,
+}
+writeBuildStamp(stage, { ...facts, signed: developerId ? 'developer-id' : process.platform === 'darwin' ? 'ad-hoc' : 'none' })
+
 const made = await build({
   targets: targets(),
   projectDir: desktop,
@@ -249,6 +311,8 @@ const made = await build({
         filter: hostFiles,
       },
     ],
+    // The disk image and the zip are named alike and told apart by their
+    // endings: `Ambient-Town-mac-universal.dmg` and `….zip`.
     artifactName: `${PRODUCT.replaceAll(' ', '-')}-\${os}-\${arch}.\${ext}`,
     // A session file (`.ambient`, session-files.mjs) opens with the app: a
     // double click on one, or a drop on the app's icon.
@@ -323,27 +387,36 @@ function checkMacApp() {
   return { signed, notarized: true }
 }
 
+// What came out, each named by its own ending: the packager lists the zip,
+// the disk image and whatever it wrote beside them in no order to rely on.
+// With `publish: null` it has nowhere to publish to and writes no
+// `latest-mac.yml`, but beside a zip on a Mac it always writes a
+// `.zip.blockmap`, for an updater of its own that this app does not use. That
+// is no part of the build and goes.
+const { file, updateFile, unwanted } = packagedFiles(made, { developerId })
+for (const stray of unwanted) rmSync(stray, { force: true })
+const handedOn = made.filter((path) => !unwanted.includes(path))
+
 let signature = { signed: 'none', notarized: false }
 if (process.platform === 'darwin' && existsSync(app)) {
   try {
     signature = checkMacApp()
+    // A build signed with a Developer ID without its zip would be published
+    // as one the copies in use can never fetch.
+    if (developerId && !values.dir && (updateFile === null || !existsSync(updateFile))) {
+      throw new Error('The app is signed with a Developer ID and the zip it updates itself from did not come out of the build.')
+    }
   } catch (error) {
     // An archive of an app that failed its check is not one to hand on, and
     // publish.mjs would take a disk image left here for a build to publish.
-    for (const file of made) rmSync(file, { force: true })
+    for (const path of handedOn) rmSync(path, { force: true })
     throw error
   }
 }
 
 // What the build is, for publish.mjs and for anyone who finds the file later.
-const manifest = writeBuildManifest(out, {
-  file: made.find((file) => /\.(dmg|zip|tar\.gz)$/.test(file)) ?? null,
-  version,
-  commit: gitCommit(repo),
-  arch: values.universal ? 'universal' : process.arch,
-  ...signature,
-})
+const manifest = writeBuildManifest(out, { ...facts, file, updateFile, ...signature })
 
-for (const file of made) console.log(file)
+for (const path of handedOn) console.log(path)
 if (existsSync(app)) console.log(app)
 console.log(manifest)

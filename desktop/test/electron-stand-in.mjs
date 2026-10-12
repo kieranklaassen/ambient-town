@@ -1,8 +1,9 @@
 // Electron, as far as main.mjs needs it to be there: the shell's handlers are
 // registered as the file is read, so what the page asks of them, what a second
-// launch tells the first and how the app quits can be tried in plain Node
-// (test/main.test.mjs). The app is not ready until the test says so (`ready`),
-// and its window loads nothing: there is no page, only what a page would send.
+// launch tells the first, how the app quits and how it restarts into a newer
+// build can be tried in plain Node (test/main.test.mjs). The app is not ready
+// until the test says so (`ready`), and its window loads nothing: there is no
+// page, only what a page would send.
 
 import { EventEmitter } from 'node:events'
 import { mkdtempSync } from 'node:fs'
@@ -24,6 +25,7 @@ class Event {
 }
 
 class App extends EventEmitter {
+  name = 'Ambient Town'
   isPackaged = false
   /** The app has ended. */
   gone = false
@@ -108,6 +110,8 @@ class WebContents extends EventEmitter {
   getURL = () => PAGE
   setWindowOpenHandler = () => {}
   reload = () => {}
+  /** The page's `beforeunload` says no to a close: it is still sending something. A test says so. */
+  preventsUnload = false
 }
 
 const windows = new Set()
@@ -139,12 +143,69 @@ export class BrowserWindow extends EventEmitter {
       app.closeCancelled()
       return
     }
+    // The page is asked last, and may keep its window: Electron says so, and the close is off.
+    if (this.webContents.preventsUnload) {
+      const unload = new Event()
+      this.webContents.emit('will-prevent-unload', unload)
+      if (!unload.defaultPrevented) {
+        app.closeCancelled()
+        return
+      }
+    }
     this.#destroyed = true
     windows.delete(this)
     this.emit('closed')
-    if (windows.size === 0) app.allClosed()
+    if (windows.size > 0) return
+    app.allClosed()
+    // The updater hears of the last window too, after the app has.
+    autoUpdater.allClosed()
   }
 }
+
+/**
+ * Electron's updater, as far as the shell asks anything of it. It fetches
+ * nothing: a test says what it has to say (`emit`). `quitAndInstall` goes as
+ * Electron says its own does: `before-quit-for-update`, then every window is
+ * closed, and once the last one is gone the app is ended as `app.quit()` ends
+ * it, a moment later, since writing down that the app is to start again takes
+ * one. No `before-quit` comes before the windows close.
+ */
+class AutoUpdater extends EventEmitter {
+  /** What was asked of it, in order. */
+  asked = []
+  /**
+   * What it does once the windows of a restart are closed: `quit` as it should, `fail` (it says
+   * `error` and leaves the app be) or `nothing` (it is never heard of again).
+   */
+  onceClosed = 'quit'
+  #installing = false
+
+  setFeedURL = (options) => {
+    this.asked.push(['setFeedURL', options])
+  }
+  checkForUpdates = () => {
+    this.asked.push(['checkForUpdates'])
+  }
+  quitAndInstall = () => {
+    this.asked.push(['quitAndInstall'])
+    this.emit('before-quit-for-update')
+    this.#installing = true
+    const open = BrowserWindow.getAllWindows()
+    if (open.length === 0) this.allClosed()
+    else for (const window of open) window.close()
+  }
+
+  /** The last window has closed: during a restart, that is the updater's word to go on. */
+  allClosed() {
+    if (!this.#installing) return
+    this.#installing = false
+    setTimeout(() => {
+      if (this.onceClosed === 'quit') app.quit()
+      else if (this.onceClosed === 'fail') this.emit('error', new Error('The update could not be installed'))
+    }, 20)
+  }
+}
+export const autoUpdater = new AutoUpdater()
 
 class Session extends EventEmitter {
   /** What the shell answers a page's ask with, once it has said: a test asks as Electron would. */
@@ -174,23 +235,36 @@ export const Menu = {
 }
 export const clipboard = { readText: () => '' }
 export const dialog = { showErrorBox: () => {} }
-// No network here: a request the shell makes fails as one does when a server cannot be reached.
+// No network here: a request the shell makes fails as one does when a server cannot be reached,
+// unless a test answers in the server's place (`answer`: the request's address and what it was
+// sent with, to a `Response`).
 export const net = {
-  fetch: async () => {
+  answer: null,
+  fetch: async (input, init) => {
+    if (net.answer) return net.answer(String(input), init)
     throw new TypeError('fetch failed')
   },
 }
 export const protocol = { registerSchemesAsPrivileged: () => {}, handle: () => {} }
 export const session = { defaultSession: new Session() }
-export const shell = {}
+/** The browser: the addresses the shell had it open, which it never does here. */
+export const shell = {
+  opened: [],
+  openExternal: async (url) => {
+    shell.opened.push(url)
+  },
+}
 export const systemPreferences = {}
 
-/** `ipcRenderer.invoke` from the app's page: what the handler answers. */
-export function invoke(channel, ...args) {
+/** `ipcRenderer.invoke` from a frame at `url`: what the handler answers. */
+export function invokeFrom(url, channel, ...args) {
   const handler = ipcMain.handlers.get(channel)
   if (!handler) throw new Error(`The shell has no handler for ${channel}`)
-  return Promise.resolve(handler({ senderFrame: { url: PAGE } }, ...args))
+  return Promise.resolve(handler({ senderFrame: { url } }, ...args))
 }
+
+/** `ipcRenderer.invoke` from the app's page: what the handler answers. */
+export const invoke = (channel, ...args) => invokeFrom(PAGE, channel, ...args)
 
 /** `ipcRenderer.send` from the app's page. */
 export function send(channel, ...args) {

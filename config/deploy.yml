@@ -68,6 +68,8 @@ env:
     OWNER_EMAIL: <%= ENV.fetch("OWNER_EMAIL") %>
     # "true" puts the login page in front of the instrument too.
     AMBIENT_OWNER_ONLY: <%= ENV.fetch("AMBIENT_OWNER_ONLY", "false") %>
+    # "true" hands the Mac app to anyone while the rest of the site is in early access.
+    MAC_APP_FOR_ANYONE: <%= ENV.fetch("MAC_APP_FOR_ANYONE", "false") %>
 <% unless ENV["R2_BUCKET"].to_s.strip.empty? %>
     # The object store an account's audio is kept in: a bucket spoken to in the
     # S3 API, such as one of Cloudflare R2. Without these the audio is kept on

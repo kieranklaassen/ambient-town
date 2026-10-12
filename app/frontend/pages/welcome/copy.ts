@@ -25,6 +25,17 @@ export const MARKS: Record<Mark, { label: string; means: string }> = {
 
 export const MARK_ORDER: Mark[] = ['mac', 'account', 'key', 'untried', 'soon', 'next']
 
+/**
+ * What the Mac app's mark means to a visitor who can have the app: the server says where it
+ * is downloaded (`macApp`), and where the marks are explained the words lead there.
+ */
+export const MAC_APP = { means: 'In the Mac app.', download: 'Download it' }
+
+/** What a mark means, as plain words: for the Mac app's, by whether this visitor can download it. */
+export function meaning(mark: Mark, macApp: boolean): string {
+  return mark === 'mac' && macApp ? MAC_APP.means : MARKS[mark].means
+}
+
 export interface Feature {
   name: string
   text: string

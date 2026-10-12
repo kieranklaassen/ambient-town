@@ -73,7 +73,7 @@ vi.mock('@/pages/welcome/sound', () => {
 })
 
 import { PLACE } from '@/lib/place'
-import { FIGURES, HEAR, HERO, INVITE, MAKER, MARKS, MARKS_IN_USE, MARK_ORDER, PLAYER, SECTIONS, THEMES, TOWN } from '@/pages/welcome/copy'
+import { FIGURES, HEAR, HERO, INVITE, MAC_APP, MAKER, MARKS, MARKS_IN_USE, MARK_ORDER, PLAYER, SECTIONS, THEMES, TOWN } from '@/pages/welcome/copy'
 import { DRY, HEARD } from '@/pages/welcome/effects'
 import { waveform } from '@/pages/welcome/loop'
 import { LOOP, PIECES, pieceLine, shot } from '@/pages/welcome/pieces'
@@ -218,6 +218,58 @@ describe('the landing page', () => {
       expect(screen.queryAllByRole('link', { name: MARKS[mark].label })).toEqual([])
       expect(explained.queryByText(MARKS[mark].means)).toBeNull()
     }
+  })
+
+  it('says the Mac app has no public download to a visitor who cannot have it, and links to none', () => {
+    for (const props of [{}, { macApp: null }]) {
+      render(<Welcome inside={false} {...props} />)
+
+      const explained = within(document.getElementById('early')!)
+      expect(explained.getByText(MARKS.mac.means)).toBeTruthy()
+      expect(explained.queryByRole('link', { name: MAC_APP.download })).toBeNull()
+      expect(document.querySelector('a[href="/download"]')).toBeNull()
+      const tags = screen.getAllByRole('link', { name: MARKS.mac.label })
+      expect(tags.length).toBeGreaterThan(0)
+      for (const tag of tags) expect(tag.getAttribute('title')).toBe(MARKS.mac.means)
+      cleanup()
+    }
+  })
+
+  it('says where the Mac app is downloaded to a visitor who can have it, where the mark is explained', () => {
+    render(<Welcome inside={false} macApp={{ url: '/download' }} />)
+
+    const link = within(document.getElementById('early')!).getByRole('link', { name: MAC_APP.download })
+    expect(link.getAttribute('href')).toBe('/download')
+    expect(link.parentElement!.textContent).toBe('In the Mac app. Download it.')
+    expect(link.parentElement!.tagName).toBe('DD')
+    // It is the page's one way to the download, and nothing on the page still says there is none.
+    expect(document.querySelectorAll('a[href="/download"]')).toHaveLength(1)
+    expect(document.body.innerHTML).not.toContain('no public download')
+    // A mark on a feature still leads to where it is explained, and says what it means in plain words.
+    const tags = screen.getAllByRole('link', { name: MARKS.mac.label })
+    expect(tags.length).toBeGreaterThan(0)
+    for (const tag of tags) {
+      expect(tag.getAttribute('href')).toBe('#early')
+      expect(tag.getAttribute('title')).toBe(MAC_APP.means)
+    }
+    // Every other mark means what it meant.
+    for (const mark of MARKS_IN_USE) {
+      if (mark !== 'mac') expect(within(document.getElementById('early')!).getByText(MARKS[mark].means)).toBeTruthy()
+    }
+  })
+
+  // The server keeps a rendering for each thing it hands the page, the Mac app among them
+  // (WelcomesController): the two are not the same page, and each comes out the same every time.
+  it('is rendered on the server with the way to the Mac app, or without it, by what the server said', () => {
+    const offered = renderToString(<Welcome inside={false} piece={1} macApp={{ url: '/download' }} />)
+    const withheld = renderToString(<Welcome inside={false} piece={1} macApp={null} />)
+
+    expect(offered).toContain('href="/download"')
+    expect(offered).not.toContain('no public download')
+    expect(withheld).not.toContain('href="/download"')
+    expect(withheld).toContain(MARKS.mac.means)
+    expect(renderToString(<Welcome inside={false} piece={1} macApp={{ url: '/download' }} />)).toBe(offered)
+    expect(renderToString(<Welcome inside={false} piece={1} />)).toBe(withheld)
   })
 })
 

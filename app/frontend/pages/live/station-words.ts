@@ -222,8 +222,13 @@ function doesOf(station: ListedStation, roster: Pick<RosterSnapshot, 'role' | 'm
 /**
  * The words of one station's row. `roster` is the snapshot the row is drawn
  * from: this station's role and facts, and the main station as it has it.
+ * `updater`: this station is a copy of the app that updates itself.
  */
-export function stationRow(station: ListedStation, roster: Pick<RosterSnapshot, 'role' | 'self' | 'main'>): StationRowWords {
+export function stationRow(
+  station: ListedStation,
+  roster: Pick<RosterSnapshot, 'role' | 'self' | 'main'>,
+  updater = false,
+): StationRowWords {
   const does = doesOf(station, roster)
   const mark = station.self ? 'this one' : station.here ? null : 'gone'
   const other = !station.self
@@ -231,7 +236,10 @@ export function stationRow(station: ListedStation, roster: Pick<RosterSnapshot, 
     name: nameOf(station.name) ?? 'A station',
     says: mark ? `${does}, ${mark}` : does,
     build: other && station.build && station.build !== roster.self.build ? `build ${station.build}` : null,
-    older: other && !station.pairs && station.older ? olderBuildNote({ older: station.older, self: roster.self, other: station }) : null,
+    older:
+      other && !station.pairs && station.older
+        ? olderBuildNote({ older: station.older, self: roster.self, other: station, updater })
+        : null,
   }
 }
 
@@ -370,14 +378,17 @@ export interface OlderBuild {
   older: NonNullable<RosterStation['older']>
   self: Pick<RosterStation, 'kind' | 'build'>
   other: Pick<RosterStation, 'name' | 'kind' | 'build'>
+  /** This station is a copy of the app that updates itself: Updates, under General in the settings, is where its newer build is looked for and got. */
+  updater?: boolean
 }
 
 /**
  * The line that names the older of two stations that do not pair, and says
  * what to do with it: a page is reloaded, and the app is updated, since a
- * reload of the app brings the same build back.
+ * reload of the app brings the same build back. An app that updates itself
+ * is told where: the rows of its settings (`app-update.ts`).
  */
-export function olderBuildNote({ older, self, other }: OlderBuild): StationNote {
+export function olderBuildNote({ older, self, other, updater = false }: OlderBuild): StationNote {
   const name = nameOf(other.name)
   const builds =
     self.build && other.build ? ` This station is build ${self.build}, and ${name ?? 'the other'} is build ${other.build}.` : ''
@@ -385,10 +396,16 @@ export function olderBuildNote({ older, self, other }: OlderBuild): StationNote 
   const until = 'Until then each plays on its own, and neither is offered the other to control.'
   if (older === 'this') {
     const app = isApp(self.kind)
+    const how = !app ? 'Reload this page.' : updater ? 'Update it in Settings, General.' : 'Update the app.'
+    const howAtLength = !app
+      ? 'Reload this page to get the newer one.'
+      : updater
+        ? 'Updates, under General in the settings, looks for the newest one and gets it.'
+        : 'Update the app on this station to the newest one.'
     return {
-      text: `This ${app ? 'app' : 'page'} is older than ${name ?? 'the other station'}. ${app ? 'Update the app.' : 'Reload this page.'}`,
+      text: `This ${app ? 'app' : 'page'} is older than ${name ?? 'the other station'}. ${how}`,
       heading: 'An older build',
-      info: `${why} This station is the older of the two.${builds} ${app ? 'Update the app on this station to the newest one.' : 'Reload this page to get the newer one.'} ${until}`,
+      info: `${why} This station is the older of the two.${builds} ${howAtLength} ${until}`,
     }
   }
   const app = isApp(other.kind)

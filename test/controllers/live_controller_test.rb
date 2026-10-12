@@ -115,6 +115,16 @@ class LiveControllerTest < ActionDispatch::IntegrationTest
     assert_equal({ "url" => "/download" }, inertia_props["props"]["desktopApp"])
   end
 
+  test "index offers no download for the archive a copy of the app updates from" do
+    publish_update
+    get root_path
+    assert_nil inertia_props["props"]["desktopApp"]
+
+    publish_build
+    get root_path
+    assert_equal({ "url" => "/download" }, inertia_props["props"]["desktopApp"])
+  end
+
   private
     def create_sample(name, user: @user)
       sample = user.samples.new(name: name)

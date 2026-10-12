@@ -17,9 +17,10 @@ class LiveController < InertiaController
   end
 
   private
-    # Where the desktop app is downloaded, when the site has one to offer.
+    # Where the desktop app is downloaded, when the site has one to offer: a disk image, which
+    # is what the page hands a person. The archive a copy of the app updates from is no download.
     def desktop_app
-      { url: download_path } if DesktopBuild.published.exists?
+      { url: download_path } if DesktopBuild.latest
     end
 
     # Each sound's audio is asked for at the account's own library (LibrarySoundsController),

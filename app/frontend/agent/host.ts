@@ -68,6 +68,7 @@ import type { AccountName } from '@/pages/live/use-account-name'
 import type { Invitations } from '@/pages/live/use-invitations'
 import type { NewerSave, OpenedSession, SessionFile } from '@/pages/live/use-saved-sessions'
 import type { WatchedFolderStatus } from '@/pages/live/watched-folder'
+import type { AppUpdateStatus } from '@/pages/live/app-update'
 import type { DisplaySize } from '@/pages/live/display-size'
 import type { LibraryState } from '@/pages/live/account-library'
 import type { KeptExports } from '@/pages/live/kept-exports/use-kept-exports'
@@ -696,6 +697,12 @@ export interface AgentPageState {
    * way. `asking` until the app has answered; null anywhere but the desktop app.
    */
   watchedFolder: WatchedFolderStatus | 'asking' | null
+  /**
+   * How the desktop app's update stands: which copy this is, whether the site
+   * has a newer build and where that is in being put in. `asking` until the
+   * app has answered; null in a browser, and in an app that has no updater.
+   */
+  appUpdate: AppUpdateStatus | 'asking' | null
   /** Kind, tempo and length of the samples decoded so far. */
   sampleInfo: ReadonlyMap<number, SampleInfo>
   /** Why each sound that could not be read has no audio, as its row in the browser says. */
@@ -1004,6 +1011,13 @@ export interface AgentHost {
   lookAtWatchedFolder(): Promise<void>
   /** Has the desktop app stop watching its folder. Nothing in the folder is touched; nothing happens outside the desktop app. */
   stopWatchingFolder(): Promise<void>
+  /**
+   * Has the desktop app ask the site now whether it has a newer build. Resolves once the site has answered; nothing
+   * happens where there is no updater. Restarting with a newer build is not here: that press is the person's alone.
+   */
+  checkForAppUpdate(): Promise<void>
+  /** Whether the desktop app looks for a newer build by itself. Nothing happens where there is no updater. */
+  setAppUpdateAutomatic(on: boolean): Promise<void>
   /** Sends audio to the account's library; rejects with the server's sentence when it is refused (nobody is signed in), and where there is no server. */
   uploadSample(name: string, wav: ArrayBuffer): Promise<void>
   deleteLibrarySample(sampleId: number): Promise<void>

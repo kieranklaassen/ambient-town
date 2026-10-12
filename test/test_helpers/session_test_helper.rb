@@ -47,6 +47,15 @@ module SessionTestHelper
     Rails.configuration.x.early_access_password = previous
   end
 
+  # The Mac app handed to anyone while the site is in early access, as MAC_APP_FOR_ANYONE=true sets it.
+  def with_mac_app_for_anyone
+    previous = Rails.configuration.x.mac_app_for_anyone
+    Rails.configuration.x.mac_app_for_anyone = true
+    yield
+  ensure
+    Rails.configuration.x.mac_app_for_anyone = previous
+  end
+
   # What the instrument turns away as too old for it, by what each calls itself. The last is
   # no browser: it is what Messages reads a link with to make its preview, and it is taken
   # for a Safari of 2015.

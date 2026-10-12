@@ -890,6 +890,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     library: 'no-server',
     localFolderName: null,
     watchedFolder: null,
+    // A browser tab: there is no app to update.
+    appUpdate: null,
     sampleInfo: new Map(),
     sampleFaults: new Map(),
     brushColours: new Map(),
@@ -2014,6 +2016,19 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       log.push('stop watching')
       const watched = page.watchedFolder
       if (watched && watched !== 'asking') page.watchedFolder = { folder: null, files: [], error: null, more: 0 }
+    },
+    // As the desktop app with a site that has nothing newer: the look is answered, and the switch is kept.
+    checkForAppUpdate: async () => {
+      log.push('check for app update')
+      const update = page.appUpdate
+      if (update && update !== 'asking' && (update.state === 'idle' || update.state === 'current')) {
+        page.appUpdate = { ...update, state: 'current', error: null, checkedAt: '2026-10-12T19:45:00.000Z' }
+      }
+    },
+    setAppUpdateAutomatic: async (on) => {
+      log.push(`app update automatic ${on}`)
+      const update = page.appUpdate
+      if (update && update !== 'asking') page.appUpdate = { ...update, automatic: on }
     },
     uploadSample: async (name) => {
       log.push(`upload ${name}`)

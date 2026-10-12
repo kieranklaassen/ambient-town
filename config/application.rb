@@ -32,5 +32,11 @@ module AmbientLive
     # While the site is in early access, EARLY_ACCESS_PASSWORD is one password in
     # front of all of it, the login page included. Left unset, nothing is asked.
     config.x.early_access_password = ENV["EARLY_ACCESS_PASSWORD"].presence
+
+    # The Mac app's download is in early access with the rest of the site. Set
+    # MAC_APP_FOR_ANYONE=true to hand the app to anyone meanwhile: the download
+    # page and the app's files then ask for no password, and the landing page
+    # says where it is. It opens nothing where AMBIENT_OWNER_ONLY is set.
+    config.x.mac_app_for_anyone = ENV["MAC_APP_FOR_ANYONE"] == "true"
   end
 end

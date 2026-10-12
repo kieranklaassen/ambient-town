@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-422 things a person can do: 409 an agent can do too, through 213 tools, and 13 only a person can.
+428 things a person can do: 415 an agent can do too, through 214 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
@@ -576,6 +576,12 @@ message.
 | Read on a remote what is done on the main station, what is done here, and what is switched off until Play here | A station in control mode: the panes and cells that are switched off, and the line each says when pressed | `get_state` | On a remote every tool is sent to the main station, run on this station against the piece it follows, or refused in a sentence that names the main station. A hint of get_state says so, and its sound, transport, history and unsaved changes are the main station's. |
 | See how much of the processor the audio engine takes, whether the output dropped out, and how much memory the app holds | Top bar, the CPU cell at its right end (the CPU and RAM cell in the menu on a small screen); a click opens the detail | `get_performance` | The tool returns everything the panel shows. A figure the page cannot measure is null in both, with the reason. |
 | Find where the Mac app is downloaded | Settings, General, Get the Mac app (in a browser, where the site has one to download) | `get_state` | get_state gives the address under desktopApp when the site has an app to download. The agent tells the person where it is; downloading and installing are the person's. |
+| See which version of the app this is, and whether there is a newer one | Settings, General, Updates (a desktop app that updates itself) | `get_state`, `set_app_update` | get_state has it under appUpdate: this copy, how the update stands, the newer version and the page it is downloaded from, and whether it can be put in from here. Left out in a browser and in an app with no updater. |
+| Check for a newer version of the app now: look for an update | Settings, General, Updates, Check for updates; the app's own menu, Check for Updates… | `set_app_update` | With check. The answer comes once the site has answered; a download that starts with it goes on in the background. |
+| Have the app look for updates by itself, or only when asked | Settings, General, Updates, Look for updates by itself | `set_app_update` | With automatic. By itself is a little after the app starts, then every few hours. The app never restarts by itself. |
+| Be told that there is a newer version of the app, and go to its rows | Top bar, the note that says a newer version once: Update, and × for not now | `get_state`, `set_app_update` | The note is the person's view, said once for each newer version. How the update stands is in get_state under appUpdate whenever it is read. |
+| Update the app: get the newer version from the page it is downloaded from | Settings, General, Updates, Get it (a copy that cannot put a newer version in by itself, or could not this time) | `set_app_update` | The answer gives the page under newer.page. The agent tells the person where it is; downloading and installing are the person's, as with the Mac app in a browser. |
+| Restart to update: quit the app, put the downloaded version in and start it again | Settings, General, Updates, Restart now, once a newer version is downloaded | `set_app_update` | Restarting is the person's alone: it quits the app and stops what is playing, so no tool does it and none is handed the press. The answer says when a version is ready; the agent tells the person, and to save the session first. Left alone it goes in when the app next quits. |
 | Let an agent outside the app in over the local bridge, or shut it out; copy the line that connects Claude Code or Codex | Settings, Agent, Outside agent | `set_outside_agent` | The desktop app runs the bridge; in a browser the person starts it with npm run bridge. The agent reads the lines in the tool's answer where the person copies them. |
 | Have the desktop app look on this computer for the API key its agent window runs on, or stop it looking; have it look again; see where the key came from | Settings, Agent, Agent key (desktop app) | `set_agent_key` | The answer says where the key was found and how it ends, never the key. A Claude Code login is passed over: it is for Claude Code only. |
 | Pick the model the desktop app's agent window and Make ask | Settings, Agent, Agent key, Model (desktop app) | `set_agent_model` | The next message goes to the model picked; the choice is kept on the computer, beside the key. |
@@ -1013,6 +1019,7 @@ message.
 | `set_starred` | Star something, or take its star off |  |
 | `set_outside_agent` | Let an outside agent in |  |
 | `set_agent_key` | Find the agent window's key |  |
+| `set_app_update` | Look for a newer version of the app |  |
 | `set_agent_model` | Pick the agent's model |  |
 | `save_now` | Save now |  |
 | `get_performance` | Processor and memory | reads only |

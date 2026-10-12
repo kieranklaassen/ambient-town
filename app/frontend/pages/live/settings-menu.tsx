@@ -12,6 +12,22 @@ import { infoProps, infoText, type PlateLook } from '@kieranklaassen/live-mix/re
 
 import AccountKeyField, { accountKeyLine, accountKeyLineInfo } from './account-key-field'
 import AccountNameField from './account-name-field'
+import {
+  APP_UPDATE_AUTOMATIC,
+  APP_UPDATE_DEED_LABEL,
+  APP_UPDATE_DEED_TITLE,
+  GENERAL_SECTION_INFO_WITH_UPDATES,
+  appCopyInfo,
+  appCopyName,
+  appUpdateAutomaticInfo,
+  appUpdateDeed,
+  appUpdateDeedInfo,
+  appUpdateErrorInfo,
+  appUpdateGroupInfo,
+  appUpdateInfo,
+  appUpdateLine,
+  appUpdateUnderWay,
+} from './app-update'
 import AudioRows, { type AudioSettings } from './audio-settings'
 import { DISPLAY_SIZES, type DisplaySize } from './display-size'
 import { keyLine } from './info-keys'
@@ -27,6 +43,7 @@ import type { AccountKeyKept, KeyPassed, KeySource } from '@/agent/desktop'
 import type { AccountKey } from './use-account-key'
 import type { AccountName } from './use-account-name'
 import type { AgentKey } from './use-agent-key'
+import type { AppUpdate } from './use-app-update'
 import type { Invitations } from './use-invitations'
 import type { OutsideAgent } from './use-outside-agent'
 import type { WatchedFolder } from './use-watched-folder'
@@ -126,6 +143,8 @@ interface SettingsMenuProps {
   audio?: AudioSettings
   /** The folder whose recordings are listed under Local by themselves; left out anywhere but the desktop app. */
   watchedFolder?: WatchedFolder
+  /** Which copy of the app this is and whether there is a newer one; left out in a browser, and in an app with no updater. */
+  appUpdate?: AppUpdate
 }
 
 /** What the info view says of each size. */
@@ -463,6 +482,91 @@ function WatchedFolderRows({ watched }: { watched: WatchedFolder }) {
           Stop watching
         </button>
       )}
+    </>
+  )
+}
+
+/**
+ * The update's rows, in a desktop app that has an updater: which copy this
+ * is, how the update stands, the one press that fits (look now, open the
+ * page the newer build is downloaded from, restart with the one that is
+ * ready) and whether the app looks by itself. They are the app's counterpart
+ * of the browser's way to the Mac app. The shell asks the site and puts the
+ * newer build in; the page is told how it stands.
+ */
+function AppUpdateRows({ update }: { update: AppUpdate }) {
+  const { status } = update
+  const line = appUpdateLine(status)
+  const trouble = update.note ?? status?.error ?? null
+  const deed = appUpdateDeed(status)
+  // Until the app has answered, the switch reads as the app starts: looking by itself.
+  const automatic = status?.automatic ?? true
+  return (
+    <>
+      <p
+        className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
+        {...infoProps('Updates', appUpdateGroupInfo(status))}
+      >
+        Updates
+      </p>
+      {status && (
+        <p
+          className="flex min-h-5 items-center border-b border-al-border px-1.5 py-0.5 text-[10px] text-al-muted"
+          data-testid="app-update-copy"
+          {...infoProps('This copy', appCopyInfo(status.current))}
+        >
+          {appCopyName(status.current)}
+        </p>
+      )}
+      {line && (
+        <p
+          className="flex min-h-5 items-center border-b border-al-border px-1.5 py-0.5 text-[10px] text-al-muted"
+          role="status"
+          data-testid="app-update-status"
+          data-state={status?.state ?? ''}
+          {...infoProps('Updates', appUpdateInfo(status))}
+        >
+          {line}
+        </p>
+      )}
+      {trouble && (
+        <p
+          className="flex min-h-5 items-center border-b border-al-border px-1.5 py-0.5 text-[10px] text-al-danger"
+          role="status"
+          data-testid="app-update-error"
+          {...infoProps(
+            'Updates',
+            update.note ? 'The app did not answer the last press, so nothing was changed.' : appUpdateErrorInfo(status),
+          )}
+        >
+          {trouble}
+        </p>
+      )}
+      <button
+        type="button"
+        onClick={() => void update[deed]()}
+        disabled={update.busy || !status || appUpdateUnderWay(status)}
+        className="al-tab w-full"
+        title={APP_UPDATE_DEED_TITLE[deed]}
+        data-testid="app-update-deed"
+        data-deed={deed}
+        {...infoProps(APP_UPDATE_DEED_LABEL[deed], appUpdateDeedInfo(status))}
+      >
+        {APP_UPDATE_DEED_LABEL[deed]}
+      </button>
+      <button
+        type="button"
+        onClick={() => void update.setAutomatic(!automatic)}
+        aria-pressed={automatic}
+        disabled={!status}
+        className="al-tab w-full justify-between"
+        title="Whether the app asks the site for a newer version by itself"
+        data-testid="app-update-automatic"
+        {...infoProps(APP_UPDATE_AUTOMATIC, appUpdateAutomaticInfo(automatic))}
+      >
+        {APP_UPDATE_AUTOMATIC}
+        <span className={automatic ? 'text-al-control-value' : 'text-al-dim'}>{automatic ? 'On' : 'Off'}</span>
+      </button>
     </>
   )
 }
@@ -820,7 +924,8 @@ function AgentKeyRows({ agentKey, signedIn }: { agentKey: AgentKey; signedIn: bo
  * the desktop app, what is shared with a Link session; Files, there too, the
  * watched folder; Agent the outside agent and the agent's key; Account,
  * signed in, the name, the invitations and signing out; General the shortcut
- * sheet, the way to the Mac app and clearing the field. Every section is in
+ * sheet, the way to the Mac app, clearing the field and, in the desktop app,
+ * which copy it is and whether there is a newer one. Every section is in
  * the window from the moment it opens and only the picked one is shown, so
  * what is typed in a field stays there while another section is looked at.
  * The bar the cell sits in clips what hangs out of it, so the window is
@@ -850,6 +955,7 @@ export default function SettingsMenu({
   displaySize,
   audio,
   watchedFolder,
+  appUpdate,
 }: SettingsMenuProps) {
   const buttonRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
@@ -1138,6 +1244,7 @@ export default function SettingsMenu({
         >
           Clear field
         </button>
+        {appUpdate && <AppUpdateRows update={appUpdate} />}
       </>
     ),
   }
@@ -1200,7 +1307,14 @@ export default function SettingsMenu({
                     className={`al-tab w-full ${id === section ? 'al-tab--on' : ''}`}
                     data-section={id}
                     data-testid={`settings-section-${id}`}
-                    {...infoProps(SECTION_NAME[id], infoText(SECTION_INFO[id], id === section && 'It is the section that shows.'))}
+                    {...infoProps(
+                      SECTION_NAME[id],
+                      infoText(
+                        // In an app with an updater General has no way to the Mac app, and has the update's rows.
+                        id === 'general' && appUpdate ? GENERAL_SECTION_INFO_WITH_UPDATES : SECTION_INFO[id],
+                        id === section && 'It is the section that shows.',
+                      ),
+                    )}
                   >
                     {SECTION_NAME[id]}
                   </button>

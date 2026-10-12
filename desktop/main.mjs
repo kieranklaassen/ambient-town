@@ -36,6 +36,11 @@
 // And a folder of recordings is watched from here (`watched-folder.mjs`): one
 // the person picks in the system's folder panel, whose audio files are then
 // among the page's Local sounds by themselves, read where they are.
+//
+// A packaged app also looks for a newer build of itself (`updater.mjs`): it
+// asks the account's server, and a copy signed with a Developer ID on a Mac
+// fetches the newer build with Electron's own updater. It restarts into it
+// only when the person says so.
 
 import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -46,6 +51,7 @@ import {
   BrowserWindow,
   Menu,
   app,
+  autoUpdater,
   clipboard,
   dialog,
   ipcMain,
@@ -66,6 +72,7 @@ import { chooseModel, modelNow } from './agent-model.mjs'
 import { TurnFailed, answerTurn } from './agent-turn.mjs'
 import { permits, restrictedPick } from './permissions.mjs'
 import { SESSION_EXTENSION, SESSION_KIND, SessionFiles, sessionFileAmong } from './session-files.mjs'
+import { Updater, readBuild } from './updater.mjs'
 import { UsageMeter } from './usage.mjs'
 import { WATCHED_ROUTE, WatchedFolder } from './watched-folder.mjs'
 
@@ -228,6 +235,7 @@ const desktop = {
   bridge: null,
   account: false,
   watchedFolder: true,
+  update: false,
 }
 let pluginHost = null
 let bridge = null
@@ -462,6 +470,69 @@ const account =
       })
 desktop.account = account !== null
 
+/**
+ * What this copy is: the stamp a packaged app carries beside this file, which
+ * `package.mjs` writes there. `AMBIENT_LIVE_BUILD` names another file, for
+ * the test. An app run from a checkout has none, and looks for nothing newer
+ * than itself.
+ */
+function build() {
+  const named = process.env.AMBIENT_LIVE_BUILD
+  if (named) return readBuild(resolve(named))
+  return PACKAGED ? readBuild(join(here, 'build.json')) : null
+}
+const stamp = build()
+
+/** The menu bar's item for a newer build reads "Restart to Update": one has come down. */
+let menuOffersRestart = false
+
+/**
+ * Newer builds of the app (`updater.mjs`): none without a stamp to compare
+ * one with, and none without a server to ask. The feed is asked as the
+ * account's server is asked anything, with the sign-in when there is one, and
+ * what fetches a newer build and puts it in is Electron's own updater, which
+ * is asked something only by a copy that can install.
+ */
+const updater =
+  stamp && account
+    ? new Updater({
+        build: stamp,
+        packaged: PACKAGED,
+        ask: (query) => account.desktopUpdate(query),
+        installer: autoUpdater,
+        open: (url) => shell.openExternal(url),
+        dir: app.getPath('userData'),
+        server: account.status().address,
+        onChange: (status) => {
+          tellPages('ambient-live:update', status)
+          // The menu bar's item is another one once a newer build has come down, and only then.
+          const offersRestart = status.state === 'ready'
+          if (offersRestart === menuOffersRestart) return
+          menuOffersRestart = offersRestart
+          if (app.isReady()) setMenu()
+        },
+      })
+    : null
+desktop.update = updater !== null
+
+/**
+ * What the page asks about a newer build: how things stand, looking now,
+ * restarting into one that has come down, the page it is downloaded from,
+ * and whether the app looks by itself (`value`, on or off).
+ */
+function updateAnswer(action, value) {
+  if (!updater) return null
+  const answers = {
+    status: () => updater.status(),
+    // The person asked: a look that fails says so.
+    check: () => updater.check({ asked: true }),
+    restart: () => updater.restart(),
+    page: () => updater.page(),
+    automatic: () => (typeof value === 'boolean' ? updater.setAutomatic(value) : null),
+  }
+  return Object.hasOwn(answers, action) ? answers[action]() : null
+}
+
 function accountAnswer(action) {
   if (!account) return null
   if (action === 'look') return account.look()
@@ -519,12 +590,25 @@ function handOver(path) {
  * the page for the same thing. The account's items are the lines the page's
  * File cell has, under the same conditions: none until the server has
  * answered, then the sign-in, or what someone signed in can do.
+ *
+ * A Mac's own menu for the app is made by hand, with what a Mac app has there
+ * (Electron's ready-made one takes no item of the app's): "Check for
+ * Updates…" belongs under About. It has no key, and asks the page, which
+ * opens Settings where the newer build is told of and looks now. Once a newer
+ * build has come down the item reads "Restart to Update" and does that. Off
+ * a Mac it is in the Window menu, above Quit, where what is the app's own
+ * is. There only for a copy that looks for newer builds at all.
  */
 function setMenu() {
   const mac = process.platform === 'darwin'
   const recent = sessionFiles.recent()
   const signIn = account?.status()
   const ask = (action) => (_item, window) => askPage({ action }, window)
+  const updateItems = !updater
+    ? []
+    : updater.status().state === 'ready'
+      ? [{ label: 'Restart to Update', click: () => void updater.restart() }]
+      : [{ label: 'Check for Updates…', click: ask('updates') }]
   const accountItems = !signIn?.available
     ? []
     : signIn.account
@@ -537,7 +621,25 @@ function setMenu() {
       : [{ type: 'separator' }, { label: `Sign In to ${signIn.server}…`, click: ask('sign-in') }]
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
-      ...(mac ? [{ role: 'appMenu' }] : []),
+      ...(mac
+        ? [
+            {
+              label: app.name,
+              submenu: [
+                { role: 'about' },
+                ...updateItems,
+                { type: 'separator' },
+                { role: 'services' },
+                { type: 'separator' },
+                { role: 'hide' },
+                { role: 'hideOthers' },
+                { role: 'unhide' },
+                { type: 'separator' },
+                { role: 'quit' },
+              ],
+            },
+          ]
+        : []),
       {
         label: 'File',
         submenu: [
@@ -587,6 +689,7 @@ function setMenu() {
           { label: 'Minimize', click: (_item, window) => window?.minimize() },
           { role: 'zoom' },
           ...(mac ? [{ type: 'separator' }, { role: 'front' }] : []),
+          ...(!mac && updateItems.length > 0 ? [{ type: 'separator' }, ...updateItems] : []),
           { type: 'separator' },
           { role: mac ? 'close' : 'quit' },
         ],
@@ -676,8 +779,16 @@ function holdCloseForPage(window) {
     ipcMain.on('ambient-live:flushed', onFlushed)
     contents.send('ambient-live:flush')
   })
+  // The page kept its window after all (its `beforeunload`, while it is sending something): the
+  // next close is a new one, and waits for the page's save again.
+  contents.on('will-prevent-unload', () => {
+    flushed = false
+  })
   window.on('closed', () => ipcMain.removeListener('ambient-live:flushes', onListening))
 }
+
+/** How long the installer gets to end the app once a restart has closed its windows, before the app ends by itself. */
+const RESTART_TIMEOUT_MS = 10_000
 
 const usage = new UsageMeter()
 
@@ -861,6 +972,11 @@ if (!app.requestSingleInstanceLock()) {
   ipcMain.handle('ambient-live:watched-folder', (event, action) =>
     fromApp(event.senderFrame?.url) ? watchedFolderAnswer(action) : null,
   )
+  // A newer build of the app: how things stand, looking now, restarting into one that has come down,
+  // the page it is downloaded from, and whether the app looks by itself. The page is told of every change.
+  ipcMain.handle('ambient-live:update', (event, action, value) =>
+    fromApp(event.senderFrame?.url) ? updateAnswer(action, value) : null,
+  )
   // The file the app was opened with, once: the page asks when it is there to open it.
   ipcMain.handle('ambient-live:session-pending', (event) => {
     if (!fromApp(event.senderFrame?.url)) return null
@@ -870,11 +986,71 @@ if (!app.requestSingleInstanceLock()) {
     return file
   })
 
-  app.on('window-all-closed', () => app.quit())
+  // Restarting into a newer build, which `updater.restart` does for a person who asked. None of
+  // this has been run on a Mac, which is the only place it happens; it is written from what
+  // Electron says of its updater, and goes in this order:
+  //
+  //   1. `autoUpdater.quitAndInstall()` says `before-quit-for-update` and closes every window.
+  //      It says no `before-quit`: as far as Electron knows the app is not quitting yet.
+  //   2. A window whose page listens for its close holds it (`holdCloseForPage`): the page
+  //      reads its plug-ins and saves, and the window closes then, FLUSH_TIMEOUT_MS later at most.
+  //   3. With the last window gone Electron says `window-all-closed`, on which the app
+  //      otherwise quits. Not during a restart: the installer hears of the same and then
+  //      writes down that the app is to be started again, and a quit of the shell's own could
+  //      end the app before it has. The newer build would still go in; nothing would start it.
+  //   4. The installer ends the app as `app.quit()` does. `will-quit` is called off once, as
+  //      in any quit, to stop the plug-in host and the bridge, and the app quits again and is
+  //      gone. What swaps the builds waits for that, and then starts the newer one.
+  //
+  // An installer that fails once the windows are closed, or says nothing more at all, would
+  // leave the app running with nothing to show, and a second launch would find it there and do
+  // nothing. So its `error` ends the app then, and so does RESTART_TIMEOUT_MS without a word.
+  //
+  // A page that is sending something (a publish, an export being kept) keeps its window when it
+  // is closed: its `beforeunload` says no, and Electron says `will-prevent-unload`. Then the
+  // restart is off: the window stays, the app is not restarting any more, and the person is told
+  // why nothing happened. The newer build is still here. Electron's updater may go on waiting for
+  // the windows, and put the build in and start the app when they are next closed; when the app
+  // is quit, the build goes in either way.
+  let restarting = false
+  let restartTimer = null
+  if (updater) {
+    autoUpdater.on('before-quit-for-update', () => {
+      restarting = true
+      for (const window of BrowserWindow.getAllWindows()) {
+        const contents = window.webContents
+        const held = () => {
+          if (!restarting) return
+          restarting = false
+          updater.restartHeld()
+        }
+        contents.once('will-prevent-unload', held)
+        // A window that went, or a restart that ended otherwise, leaves nothing listening.
+        window.once('closed', () => contents.removeListener('will-prevent-unload', held))
+      }
+    })
+    autoUpdater.on('error', (error) => {
+      console.error(`[update] ${error instanceof Error ? error.message : String(error)}`)
+      if (!restarting) return
+      // The restart is off. Windows that are still closing end the app as they always do.
+      restarting = false
+      if (BrowserWindow.getAllWindows().length === 0) app.quit()
+    })
+  }
+
+  app.on('window-all-closed', () => {
+    if (!restarting) {
+      app.quit()
+      return
+    }
+    restartTimer = setTimeout(() => app.quit(), RESTART_TIMEOUT_MS)
+  })
 
   let stopping = false
   app.on('will-quit', (event) => {
+    clearTimeout(restartTimer)
     watchedFolder.close()
+    updater?.close()
     if ((!pluginHost && !bridge) || stopping) return
     // Let the host close its plug-ins, and the bridge tell a waiting agent, before the app goes.
     stopping = true
@@ -909,5 +1085,7 @@ if (!app.requestSingleInstanceLock()) {
     if (startedWith) handOver(startedWith)
     await Promise.all([startHost(), startOutsideBridge()])
     createWindow()
+    // A newer build is looked for a little later: the window and the audio come first.
+    updater?.start()
   })
 }

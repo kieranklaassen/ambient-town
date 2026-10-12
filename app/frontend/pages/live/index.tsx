@@ -129,6 +129,7 @@ import { NO_LINK_CHANNELS } from '@/audio/link-sync'
 import { onDesktopClose } from '@/audio/plugin-host'
 import AgentLine from './agent-line'
 import AgentWindow from './agent-window'
+import { AppUpdateNote, useAppUpdateNote } from './app-update-note'
 import MakeRow from './make-row'
 import type { TakeSummary } from '@/audio/take-store'
 import { isTakeSampleId } from '@/audio/takes'
@@ -312,6 +313,7 @@ import { railsAccountKeyServer, useAccountKey, type ServedAgent } from './use-ac
 import { railsAccountNameServer, useAccountName } from './use-account-name'
 import { railsInvitationServer, useInvitations } from './use-invitations'
 import { useAgentKey } from './use-agent-key'
+import { useAppUpdate } from './use-app-update'
 import { useArrangement } from './use-arrangement'
 import { readStoredClick, readStoredGrid, storeClick, storeGrid } from './field-grid'
 import { TimeCells, type PieceTimeControls } from './time-controls'
@@ -885,6 +887,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const watchedIdsRef = useRef<ReadonlyMap<string, number>>(new Map())
   const longRecordingsRef = useRef<ReadonlySet<number>>(new Set())
   const localSamples = useMemo(() => [...watchedSounds, ...openedSamples], [watchedSounds, openedSamples])
+  // In a desktop app that has an updater: which copy this is and whether the site has a newer one (app-update.ts).
+  const appUpdate = useAppUpdate()
   const [sampleInfo, setSampleInfo] = useState<ReadonlyMap<number, SampleInfo>>(new Map())
   // What is drawn of each sound. On a remote nothing is decoded here: it is what the main station says its sounds look like.
   const shownInfo = remoteSounds ? remoteSounds.looks : sampleInfo
@@ -2459,7 +2463,16 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   useSeenStation(remotePresses, pageStation)
 
   // What the page shows of its station: the note that holds, the cell, and what is switched off on a remote.
-  const stationNotes = useStationNotes({ station: pageStation, passing: stationSay })
+  const stationNotes = useStationNotes({ station: pageStation, passing: stationSay, updater: appUpdate !== null })
+  // A newer build of the app is said once, among the top bar's notes, after any of them that asks something.
+  const appUpdateNote = useAppUpdateNote(
+    appUpdate?.status ?? null,
+    browserStorage(),
+    linkOffers.showing.length > 0 ||
+      (invitations?.made ?? null) !== null ||
+      sharedNote.showing.length > 0 ||
+      stationNotes.role === 'offered',
+  )
   /** What the status square says: of this page's engine, or on a station with none, where what is pressed is heard. */
   const audioDot =
     audioStatus === 'remote'
@@ -3981,6 +3994,14 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // The desktop app's File menu, and a file handed to the app, do what the cells and keys do.
   const fileRequestRef = useRef<(request: DesktopFileRequest) => void>(() => {})
   fileRequestRef.current = (request) => {
+    // Check for Updates…, in the app's menu: the settings open where the update's rows are, and the site is asked now.
+    // The app's own on any station, so a remote does it too.
+    if (request.action === 'updates') {
+      if (!appUpdate) return
+      setSettingsAt({ section: 'general' })
+      setSettingsOpen(true)
+      return void appUpdate.check()
+    }
     // On a remote the session's items say the session controls' line, as their keys do, and do nothing.
     const account = request.action === 'sign-in' || request.action === 'sign-out'
     if (!account && stationNotes.refused(keymapRoute('session.save'))) return
@@ -5696,6 +5717,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     sounds: soundEntries,
     localFolderName,
     watchedFolder: watchedFolder ? (watchedFolder.status ?? 'asking') : null,
+    appUpdate: appUpdate ? (appUpdate.status ?? 'asking') : null,
     sampleInfo,
     sampleFaults,
     brushColours,
@@ -5822,6 +5844,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     clearLocalSamples,
     lookAtWatchedFolder: async () => watchedFolder?.look(),
     stopWatchingFolder: async () => watchedFolder?.forget(),
+    // Restarting with a newer build is not handed over: no tool quits the app under someone who is playing.
+    checkForAppUpdate: async () => appUpdate?.check(),
+    setAppUpdateAutomatic: async (on) => appUpdate?.setAutomatic(on),
     uploadSample,
     deleteLibrarySample,
     pickBrush,
@@ -6169,6 +6194,14 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         onDismiss={linkOffers.dismiss}
       />
       <InvitationNote invitations={invitations} />
+      <AppUpdateNote
+        showing={appUpdateNote.showing}
+        onShow={() => {
+          setSettingsAt({ section: 'general' })
+          setSettingsOpen(true)
+        }}
+        onDismiss={appUpdateNote.dismiss}
+      />
       {/* Sessions are opened on the main station: a remote has no list to show. */}
       {!stationNotes.session && (
         <SharedNote
@@ -6574,6 +6607,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       accountName={accountName ?? undefined}
       invitations={invitations ?? undefined}
       watchedFolder={watchedFolder ?? undefined}
+      appUpdate={appUpdate ?? undefined}
       canClear={regions.length > 0}
       onClear={clearField}
       account={saved.account?.email ?? null}

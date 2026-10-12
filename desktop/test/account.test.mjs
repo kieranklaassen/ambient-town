@@ -44,6 +44,10 @@ function standIn() {
     agentKey: null,
     anthropic: true,
     moved: null,
+    // What the feed of newer builds says: a newer build, or null for nothing newer. And whether the
+    // site is its owner's alone, where the feed is behind the sign-in like everything else.
+    newer: null,
+    ownerOnly: false,
   }
   let issued = 0
   const server = createServer(async (request, response) => {
@@ -67,6 +71,12 @@ function standIn() {
       return answer(201, { account: state.account, token })
     }
     const token = /^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1]
+    // The feed of newer builds answers anyone, signed in or not, unless the site is its owner's alone.
+    if (request.url.startsWith('/desktop_update') && request.method === 'GET' && (!state.ownerOnly || state.tokens.has(token))) {
+      if (state.newer) return answer(200, state.newer)
+      response.writeHead(204)
+      return response.end()
+    }
     if (!token || !state.tokens.has(token)) return answer(401, { error: 'Sign in to save sessions and open them again.' })
     if (request.url === '/device' && request.method === 'GET') return answer(200, { account: state.account })
     if (request.url === '/device' && request.method === 'DELETE') {
@@ -196,6 +206,8 @@ beforeEach(() => {
   rails.state.agentKey = null
   rails.state.anthropic = true
   rails.state.moved = null
+  rails.state.newer = null
+  rails.state.ownerOnly = false
 })
 afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
@@ -743,6 +755,9 @@ describe('signed in', () => {
       ['GET', '/agent/key'],
       ['POST', '/agent/key'],
       ['DELETE', '/agent/key'],
+      // Whether there is a newer build of the app is the shell's to ask too.
+      ['GET', '/desktop_update'],
+      ['GET', '/desktop_update?platform=darwin&arch=arm64'],
       // One invitation by itself, the page an invitation is accepted on, the sign-in of a page,
       // a share changed, and a share ended under another word than the one for the person's own.
       ['GET', '/invitations/1'],
@@ -934,6 +949,86 @@ describe('the API key the account keeps', () => {
     })
     const answer = await failing.keepAgentKey(KEY)
     assert.deepEqual(answer, { error: `${new URL(url).host} could not be reached.`, status: 0 })
+  })
+})
+
+describe('the feed of newer builds', () => {
+  /** What a copy says of itself, as `updater.mjs` gives it. */
+  const COPY = { platform: 'darwin', arch: 'arm64', built_at: '2026-10-12T19:30:00.000Z', compat: '4', commit: '975fef54f0165015c1358705dab446e733e3f907' }
+  const ASKED = '/desktop_update?platform=darwin&arch=arm64&built_at=2026-10-12T19%3A30%3A00.000Z&compat=4&commit=975fef54f0165015c1358705dab446e733e3f907'
+  const NEWER = { version: '0.2.0', page: 'https://ambient.town/download', needed: false }
+
+  it('is asked without a sign-in while nobody is signed in, and says nothing when there is nothing newer', async () => {
+    const account = make()
+    assert.deepEqual(await account.desktopUpdate(COPY), { status: 204, answer: null })
+    const [asked] = rails.state.asked
+    assert.equal(`${asked.method} ${asked.path}`, `GET ${ASKED}`)
+    assert.equal(asked.headers.authorization, undefined)
+    assert.equal(asked.headers.accept, 'application/json')
+    assert.equal(asked.body.length, 0)
+
+    rails.state.newer = NEWER
+    assert.deepEqual(await account.desktopUpdate(COPY), { status: 200, answer: NEWER })
+    // Asking it signed nobody in and kept nothing.
+    assert.equal(account.status().account, null)
+    assert.equal(existsSync(join(dir, ACCOUNT_FILE)), false)
+  })
+
+  it('is asked with the sign-in while someone is signed in', async () => {
+    const account = make()
+    await account.signIn(EMAIL, PASSWORD)
+    rails.state.asked.length = 0
+    rails.state.newer = NEWER
+    assert.deepEqual(await account.desktopUpdate(COPY), { status: 200, answer: NEWER })
+    const [token] = rails.state.tokens
+    assert.equal(rails.state.asked[0].path, ASKED)
+    assert.equal(rails.state.asked[0].headers.authorization, `Bearer ${token}`)
+    // The token is in the request and not in what is answered.
+    assert.equal(JSON.stringify(await account.desktopUpdate(COPY)).includes(token), false)
+  })
+
+  it('says what a site that is its owner’s alone answers, and leaves the sign-in as it is', async () => {
+    rails.state.ownerOnly = true
+    const account = make()
+    assert.equal((await account.desktopUpdate(COPY)).status, 401)
+    await account.signIn(EMAIL, PASSWORD)
+    assert.deepEqual(await account.desktopUpdate(COPY), { status: 204, answer: null })
+    // A token the server no longer takes: the feed's answer is no word about who is signed in.
+    rails.state.tokens.clear()
+    assert.equal((await account.desktopUpdate(COPY)).status, 401)
+    assert.deepEqual(account.status().account, ACCOUNT)
+  })
+
+  it('says so when the server cannot be reached, signed in or not', async () => {
+    assert.deepEqual(await new Account({ dir, server: 'http://127.0.0.1:9' }).desktopUpdate(COPY), { status: 0, answer: null })
+    await make().signIn(EMAIL, PASSWORD)
+    writeFileSync(
+      join(dir, ACCOUNT_FILE),
+      JSON.stringify({ ...JSON.parse(readFileSync(join(dir, ACCOUNT_FILE), 'utf8')), server: 'http://127.0.0.1:9' }),
+    )
+    const offline = new Account({ dir, server: 'http://127.0.0.1:9' })
+    assert.deepEqual(await offline.desktopUpdate(COPY), { status: 0, answer: null })
+    assert.deepEqual(offline.status().account, ACCOUNT)
+  })
+
+  it('is asked as every question of the shell’s is: followed nowhere, and not waited on for ever', async () => {
+    const asked = []
+    // What a network's own sign-in page puts where the answer should be.
+    const behindAPage = make({
+      fetch: async (input, init) => {
+        asked.push({ input, init })
+        return new Response('<html></html>', { status: 200, headers: { 'Content-Type': 'text/html' } })
+      },
+    })
+    assert.deepEqual(await behindAPage.desktopUpdate({ platform: 'darwin' }), { status: 200, answer: null })
+    assert.equal(asked[0].input, `${url}/desktop_update?platform=darwin`)
+    assert.equal(asked[0].init.method, 'GET')
+    assert.equal(asked[0].init.redirect, 'error')
+    assert.ok(asked[0].init.signal instanceof AbortSignal)
+    // With nothing to say of the copy, the feed is asked bare; what is said is said as a query says it.
+    await behindAPage.desktopUpdate()
+    await behindAPage.desktopUpdate({ commit: 'a b&c=d' })
+    assert.deepEqual(asked.slice(1).map(({ input }) => input), [`${url}/desktop_update`, `${url}/desktop_update?commit=a+b%26c%3Dd`])
   })
 })
 

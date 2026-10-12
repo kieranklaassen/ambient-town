@@ -1,6 +1,10 @@
 # The page the desktop app is downloaded from. It is behind early access with the rest of the
-# site and asks for no sign-in: the app is for whoever the instrument is for.
+# site, unless the app is handed to anyone meanwhile (MacAppForAnyone), and asks for no
+# sign-in: the app is for whoever the instrument is for.
 class DownloadsController < InertiaController
+  include MacAppForAnyone
+
+  allow_without_early_access if: :mac_app_for_anyone?
   allow_unauthenticated_access unless: :owner_only?
   before_action :resume_session
 

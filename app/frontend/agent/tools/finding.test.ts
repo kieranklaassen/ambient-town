@@ -81,6 +81,17 @@ describe('searchTools', () => {
     expect(found('stations').slice(0, 2)).toEqual(['get_stations', 'set_station'])
   })
 
+  it('finds the app\'s update by the words a person has for it', () => {
+    expect(found('update the app')[0]).toBe('set_app_update')
+    expect(found('check for a newer version')[0]).toBe('set_app_update')
+    expect(found('check for updates')[0]).toBe('set_app_update')
+    expect(found('restart to update')[0]).toBe('set_app_update')
+    expect(found('which version is this')[0]).toBe('set_app_update')
+    // And what was found before is found still: a sound is updated by its own tool, the Mac app is found in the state.
+    expect(found('update the sound')[0]).toBe('update_sound')
+    expect(found('get the mac app')[0]).toBe('get_state')
+  })
+
   it('puts a tool named whole first', () => {
     expect(found('set_vibe')[0]).toBe('set_vibe')
     expect(found('  Undo ')[0]).toBe('undo')
