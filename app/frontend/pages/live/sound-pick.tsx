@@ -9,7 +9,6 @@ import {
   infoText,
   Room,
   Says,
-  SOUND_KIND_LABELS,
   SoundIcon,
   State,
   Step,
@@ -19,7 +18,7 @@ import {
 
 
 import type { LiveEngine } from '@/audio/live-engine'
-import { familyHueClass } from './family-hue'
+import { familyHueClass, soundKindLabel } from './family-hue'
 import { LIST_FRAME } from './instrument-rack'
 import { effectsText, listed, soundsText, strokesText, type MixChannel } from './mixer'
 import { Level, useStripLevel } from './signal-flow'
@@ -92,7 +91,7 @@ function SoundCard({ live, channel, onOpen }: { live: LiveEngine; channel: MixCh
           'A sound of the piece. A press opens its chain, the effects every stroke of it runs through, and makes this sound the brush.',
           merged.length > 0
             ? `This channel carries ${names.length} sounds merged into one: ${listed(names)}, ${strokesText(channel.strokes)} in all.`
-            : channel.kind && `Under its name is the kind of sound it is: ${SOUND_KIND_LABELS[channel.kind]}.`,
+            : channel.kind && `Under its name is the kind of sound it is: ${soundKindLabel(channel.kind, channel.sampleId)}.`,
           'At the foot are how many strokes on the field play through it and how many effects its chain holds. The bar at its right edge is its level: what it sends to the Master.',
         ),
       )}
@@ -109,7 +108,7 @@ function SoundCard({ live, channel, onOpen }: { live: LiveEngine; channel: MixCh
             {merged.length > 0
               ? `${soundsText(names.length)} on one channel`
               : channel.kind
-                ? SOUND_KIND_LABELS[channel.kind]
+                ? soundKindLabel(channel.kind, channel.sampleId)
                 : 'Sound'}
           </span>
         </span>

@@ -111,7 +111,7 @@ export type SoundFilter = 'instruments' | 'presets' | 'recent' | 'starred' | 'pl
 /** An instrument in the left column. */
 export interface InstrumentRow {
   instrument: PickInstrument
-  /** The search found the instrument itself: by its own name, or by its family's ("drums" finds both kits). */
+  /** The search found the instrument itself: by its own name, or by its family's ("drums" finds every kit). */
   byName: boolean
   /** It was found by its family and not by its own name: its name does not have every word typed. */
   byFamily?: boolean

@@ -39,7 +39,6 @@ import {
   normalizeValue,
   PeakReadout,
   QUIET_SKIN,
-  SOUND_KIND_LABELS,
   SoundIcon,
   STRIP_INFO,
   Tick,
@@ -56,7 +55,7 @@ import { useChannelCarry } from './channel-carry'
 import type { KeptChain } from './channel-merge'
 import { CarriedPanel, MergeAskPanel, type CarriedSound, type MergeAskSide } from './channel-panels'
 import type { DeviceChannel } from './device-strip'
-import { familyHueClass } from './family-hue'
+import { familyHueClass, soundKindLabel } from './family-hue'
 import { keyLine } from './info-keys'
 import type { MixerMuteAction } from './keymap'
 import { resetPeaks, soundPeakKey, useHeldPeak, usePeakResets, type PeakKey } from './peak-holds'
@@ -942,14 +941,14 @@ function SoundStrip({
                 'Merged sounds',
                 infoText(
                   `This channel carries ${names.length} sounds merged into one: ${listed(names)}, ${strokesText(channel.strokes)} in all. A click lists them, each with the way to split it off onto a strip of its own again.`,
-                  channel.kind && `The icon ahead of the count is the kind of sound ${channel.name} is: ${SOUND_KIND_LABELS[channel.kind]}.`,
+                  channel.kind && `The icon ahead of the count is the kind of sound ${channel.name} is: ${soundKindLabel(channel.kind, channel.sampleId)}.`,
                 ),
               )
             : infoProps(
                 'Strokes',
                 infoText(
                   'How many strokes on the field are painted with this sound. The strip goes when the last of them is removed.',
-                  channel.kind && `The icon ahead of the count is the kind of sound: ${SOUND_KIND_LABELS[channel.kind]}.`,
+                  channel.kind && `The icon ahead of the count is the kind of sound: ${soundKindLabel(channel.kind, channel.sampleId)}.`,
                 ),
               ),
         level:

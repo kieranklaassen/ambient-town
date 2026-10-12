@@ -4163,6 +4163,144 @@ describe('a stroke that plays a variant of its sound', () => {
   })
 })
 
+describe('strokes of a sound that keeps time and ends', () => {
+  afterEach(() => {
+    setFieldTempo(DEFAULT_BPM)
+    setFieldBars(DEFAULT_BARS)
+  })
+
+  const banked = (number: number) => FACTORY_SAMPLES.find((sample) => sample.sound.number === number)!
+  /** A stroke of a sound of the bank from the start of the piece, on rows of its own, with the sound as long as it is at 120. */
+  const of = (number: number, id: string, row: number, overrides: Partial<SampleRegion> = {}): SampleRegion => {
+    const sample = banked(number)
+    return stroke({ sampleId: sample.id, name: sample.name, url: sample.url, id, row, startSec: 0, offsetSec: 0, sourceDurationSec: sample.sound.durationSec, durationSec: sample.sound.durationSec, fadeInSec: 0, fadeOutSec: 0, ...overrides })
+  }
+  const byId = (arrangement: Arrangement, id: string) => arrangement.strokes.find((each) => each.id === id)!
+  const clipOf = (arrangement: Arrangement, number: number, id: string) => track(arrangement.score, banked(number).id).clips.find((clip) => clip.id === id)!
+  /** A fill of one bar, a rise of eight, a groove of two that comes round, and a single hit. */
+  const [FILL, RISE, GROOVE, HIT] = [437, 474, 401, 451]
+
+  it('end with the sound however long they were laid: a rise painted for sixteen bars plays once and stops', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([of(FILL, 'f', 0, { durationSec: 16 }), of(RISE, 'r', 4, { durationSec: 32 }), of(GROOVE, 'g', 8, { durationSec: 16 }), of(HIT, 'h', 12, { durationSec: 16 })], 'Paint')
+    // The fill is one bar and the rise eight, as the sounds are: neither starts again.
+    expect(byId(arrangement, 'f')).toMatchObject({ startSec: 0, durationSec: 2, sourceDurationSec: 2 })
+    expect(byId(arrangement, 'r')).toMatchObject({ startSec: 0, durationSec: 16, sourceDurationSec: 16 })
+    expect(clipOf(arrangement, FILL, 'f')).toMatchObject({ startSec: 0, durationSec: 2, offsetSec: 0 })
+    expect(clipOf(arrangement, FILL, 'f').loop ?? false).toBe(false)
+    expect(clipOf(arrangement, RISE, 'r').loop ?? false).toBe(false)
+    // The groove comes round under them for as long as it was painted, and a single hit is still repeated as any sound is.
+    expect(byId(arrangement, 'g').durationSec).toBe(16)
+    expect(clipOf(arrangement, GROOVE, 'g')).toMatchObject({ loop: true, loopStartSec: 0, loopEndSec: 4 })
+    expect(byId(arrangement, 'h').durationSec).toBe(16)
+    expect(clipOf(arrangement, HIT, 'h')).toMatchObject({ loop: true })
+  })
+
+  it('stay as many beats long at any tempo, and still end with the sound there', () => {
+    const arrangement = new Arrangement()
+    arrangement.commit([of(FILL, 'f', 0, { startSec: 6 }), of(RISE, 'r', 4), of(GROOVE, 'g', 8, { durationSec: 16 })], 'Paint')
+    const before = arrangement.strokes
+    for (const bpm of [96, 126, 60, 174]) {
+      arrangement.setTempo(bpm)
+      const beat = 60 / bpm
+      const fill = byId(arrangement, 'f')
+      const rise = byId(arrangement, 'r')
+      // A bar and eight bars, from beat twelve and from the start, with the sound as long as the stroke.
+      expect(fill.startSec / beat, String(bpm)).toBeCloseTo(12, 9)
+      expect(fill.durationSec / beat, String(bpm)).toBeCloseTo(4, 9)
+      expect(rise.durationSec / beat, String(bpm)).toBeCloseTo(32, 9)
+      expect(fill.sourceDurationSec, String(bpm)).toBeCloseTo(fill.durationSec, 9)
+      expect(rise.sourceDurationSec, String(bpm)).toBeCloseTo(rise.durationSec, 9)
+      expect(clipOf(arrangement, FILL, 'f').loop ?? false, String(bpm)).toBe(false)
+      expect(clipOf(arrangement, RISE, 'r').loop ?? false, String(bpm)).toBe(false)
+      // The groove is still eight bars of a loop of two.
+      expect(byId(arrangement, 'g').durationSec / beat, String(bpm)).toBeCloseTo(32, 9)
+      expect(clipOf(arrangement, GROOVE, 'g').loop, String(bpm)).toBe(true)
+      // Another stroke painted at this tempo is a step that writes every stroke: the fill is not cut by the float dust of its beats.
+      arrangement.commit([...arrangement.strokes, stroke({ id: `n${bpm}`, row: 16 })], 'Paint')
+      expect(byId(arrangement, 'f'), String(bpm)).toEqual(fill)
+      expect(byId(arrangement, 'r'), String(bpm)).toEqual(rise)
+      arrangement.undo()
+    }
+    // Made longer at 96, the fill ends with the sound as it is there: a bar of 2.5 seconds.
+    arrangement.setTempo(96)
+    arrangement.commit(arrangement.strokes.map((each) => (each.id === 'f' ? { ...each, durationSec: 10 } : each)), 'Trim')
+    expect(byId(arrangement, 'f').durationSec).toBeCloseTo(2.5, 9)
+    arrangement.undo()
+    arrangement.setTempo(120)
+    expect(arrangement.strokes).toEqual(before)
+  })
+
+  it('laid before the sound was rendered end with it once it is', () => {
+    const arrangement = new Arrangement()
+    const sample = banked(FILL)
+    arrangement.ensureSound({ sampleId: sample.id, name: sample.name, url: sample.url })
+    arrangement.commit([of(FILL, 'f', 0, { sourceDurationSec: null, durationSec: 16, fixedLength: true })], 'Paint')
+    // Nothing to hold it to yet: it lies as it was painted.
+    expect(byId(arrangement, 'f').durationSec).toBe(16)
+    arrangement.sourceLoaded(sample.id, 2)
+    expect(byId(arrangement, 'f')).toMatchObject({ durationSec: 2, sourceDurationSec: 2 })
+    expect(clipOf(arrangement, FILL, 'f').loop ?? false).toBe(false)
+  })
+
+  /** A piece as another hand wrote it: the fill's clip seven bars long and repeating its one bar, as the groove's clip does its two. */
+  const writtenLong = (): Score => {
+    const arrangement = new Arrangement()
+    arrangement.commit([of(FILL, 'f', 0, { startSec: 2 }), of(GROOVE, 'g', 8, { durationSec: 16 })], 'Paint')
+    const score = structuredClone(arrangement.score)
+    const clip = track(score, banked(FILL).id).clips.find((each) => each.id === 'f')!
+    Object.assign(clip, { durationSec: 14, loop: true, loopStartSec: 0, loopEndSec: 2 })
+    return score
+  }
+
+  it('end with the sound in a piece that is opened, which no step here wrote: the clip is not left repeating', () => {
+    // As the page finds it when it loads, and as a session file, a town piece or a saved one comes in.
+    const loaded = new Arrangement(writtenLong())
+    const opened = new Arrangement()
+    opened.replace(writtenLong())
+    for (const arrangement of [loaded, opened]) {
+      expect(byId(arrangement, 'f')).toMatchObject({ startSec: 2, durationSec: 2, sourceDurationSec: 2 })
+      expect(clipOf(arrangement, FILL, 'f')).toMatchObject({ startSec: 2, durationSec: 2, offsetSec: 0 })
+      expect(clipOf(arrangement, FILL, 'f').loop ?? false).toBe(false)
+      // The groove beside it comes round as it was written to.
+      expect(byId(arrangement, 'g').durationSec).toBe(16)
+      expect(clipOf(arrangement, GROOVE, 'g')).toMatchObject({ loop: true, loopStartSec: 0, loopEndSec: 4 })
+      // Opening is no step: there is nothing to undo, and the piece opened whole is the same piece again.
+      expect(arrangement.snapshot.canUndo).toBe(false)
+      const again = new Arrangement(structuredClone(arrangement.score))
+      expect(again.strokes).toEqual(arrangement.strokes)
+    }
+  })
+
+  it('are held again by an undo that brings back a step where one was longer', () => {
+    const arrangement = new Arrangement(writtenLong())
+    arrangement.commit([...arrangement.strokes, stroke({ id: 'n', row: 16 })], 'Paint')
+    arrangement.undo()
+    expect(byId(arrangement, 'f').durationSec).toBe(2)
+    expect(clipOf(arrangement, FILL, 'f').loop ?? false).toBe(false)
+    arrangement.redo()
+    expect(byId(arrangement, 'f').durationSec).toBe(2)
+    expect(clipOf(arrangement, FILL, 'f').loop ?? false).toBe(false)
+  })
+
+  it('leave every other sound as it was laid: an upload, a made sound, a take and a pack\u2019s sound repeat under a longer stroke', () => {
+    // A file of the library, a made sound, a take, and a number in a pack's range (no pack is fetched here).
+    const others = [41, 2_000_000_003, 3_000_000_001, 1_000_001_001]
+    const long = others.map((sampleId, index) =>
+      stroke({ sampleId, name: `Other ${sampleId}`, url: `/other-${sampleId}.wav`, id: `o${index}`, row: index * 2, startSec: 0, offsetSec: 0, sourceDurationSec: 2, durationSec: 16, fadeInSec: 0, fadeOutSec: 0 }),
+    )
+    const arrangement = new Arrangement()
+    arrangement.commit(long, 'Paint')
+    const reopened = new Arrangement(structuredClone(arrangement.score))
+    for (const each of [arrangement, reopened]) {
+      for (const [index, sampleId] of others.entries()) {
+        expect(byId(each, `o${index}`), String(sampleId)).toMatchObject({ durationSec: 16, sourceDurationSec: 2 })
+        expect(track(each.score, sampleId).clips[0], String(sampleId)).toMatchObject({ durationSec: 16, loop: true, loopStartSec: 0, loopEndSec: 2 })
+      }
+    }
+  })
+})
+
 describe('strokes of a sound that keeps time', () => {
   afterEach(() => {
     setFieldTempo(DEFAULT_BPM)

@@ -109,6 +109,7 @@ import {
   addAutomationPoint,
   crossfadedEdges,
   isClipTrimmable,
+  mostLengthSec,
   moveAutomationPoint,
   removeAutomationPoint,
   setClipGain,
@@ -2388,7 +2389,8 @@ export default function Timeline({
       if (!gesture.moved) return
       const clip = regionsRef.current.find((region) => region.id === gesture.id)
       if (!clip) return
-      const span = paintedSpan(gesture.anchorSec, at.sec, dragSnapSec(event))
+      // A sound that keeps time and ends is painted no longer than it is: the stroke stops growing at its end.
+      const span = paintedSpan(gesture.anchorSec, at.sec, dragSnapSec(event), LOOP_LENGTH_SEC, mostLengthSec(clip))
       const grown = span.startSec !== clip.startSec || span.durationSec !== clip.durationSec
       // The level the pen's pressure draws comes with every new length, and a few times a second between them.
       const drawn = pen !== null && (grown || now - pen.drawnAt >= PRESSURE_REDRAW_MS)

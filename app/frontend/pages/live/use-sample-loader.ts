@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject
 import type { LoadedSample, PlanarAudio } from '@kieranklaassen/live-mix'
 
 import { UnreadableAudio } from '@/audio/audio-file'
-import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
+import { FACTORY_SAMPLES, lookAsListed } from '@/audio/factory-sounds'
 import type { LiveEngine } from '@/audio/live-engine'
 import { isLocalFileUrl } from '@/audio/local-file-url'
 import type { MadeSound } from '@/audio/made-sounds'
@@ -200,7 +200,8 @@ export function useSampleLoader({
             host.current.onHeard?.(sampleId, sample.buffer.numberOfChannels)
             // It was refused before and reads now: a file put right, or a take brought back.
             setSampleFaults((faults) => withoutFaults(faults, [sampleId]))
-            pendingLooks.current.set(sampleId, lookOf(sample))
+            // A factory sound that keeps time is shown as the kind its recipe names, whatever was read from this render.
+            pendingLooks.current.set(sampleId, lookAsListed(sampleId, lookOf(sample)))
             if (asked || host.current.inUse(sampleId)) {
               // Somebody waits for it, or its strokes do: they are queued and it is shown now.
               host.current.onAudio()
@@ -240,7 +241,7 @@ export function useSampleLoader({
       const known = new Map<number, SampleInfo>()
       for (const sample of FACTORY_SAMPLES) {
         const look = renders.look(soundJob(sample.sound, host.current.factoryShift, host.current.factoryTempo))
-        if (look) known.set(sample.id, look)
+        if (look) known.set(sample.id, lookAsListed(sample.id, look))
       }
       if (known.size > 0) {
         // What is loaded says more than what was kept: it is not overwritten.

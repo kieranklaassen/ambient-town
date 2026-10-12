@@ -10,7 +10,7 @@ import { FACTORY_PRESET_CATEGORIES, KIT_INSTRUMENTS, STOCK_WASM_DEVICES } from '
 import { BUILT_IN_INSTRUMENT } from './arrangement-score'
 import { PRESETS } from './factory'
 import { FACTORY_SAMPLES, variantSampleId } from './factory-sounds'
-import { INSTRUMENT_FAMILIES, INSTRUMENT_FAMILY_NAMES, SOUND_FAMILIES, SOUND_FAMILY_NAMES, familyAnswers, familyOfSound, instrumentFamily, instrumentFamilyNamed, soundFamily, soundFamilyNamed } from './families'
+import { INSTRUMENT_FAMILIES, INSTRUMENT_FAMILY_NAMES, SOUND_FAMILIES, SOUND_FAMILY_INFO, SOUND_FAMILY_NAMES, familyAnswers, familyOfSound, instrumentFamily, instrumentFamilyNamed, soundFamily, soundFamilyNamed } from './families'
 
 const STOCK_INSTRUMENTS = STOCK_WASM_DEVICES.filter((device) => device.category === 'instrument').map((device) => device.id)
 const presetsById = new Map(PRESETS.map((preset) => [preset.id, preset]))
@@ -116,8 +116,28 @@ describe('soundFamily', () => {
     expect([...of('drums'), ...of('glitch')].sort((a, b) => a.id - b.id)).toEqual(onKit)
     expect(of('drums').length).toBeGreaterThan(0)
     expect(of('glitch').length).toBeGreaterThan(0)
-    for (const sample of of('drums')) expect(playedOn(sample.sound.patch), sample.name).toBe('drum-kit')
+    // Drums is every kit but the one whose keys are faults: the Drum Kit and the Club Kit, each with sounds there.
+    const drumKits = KIT_INSTRUMENTS.filter((id) => id !== 'glitch-kit')
+    expect([...drumKits].sort()).toEqual(['club-kit', 'drum-kit'])
+    for (const sample of of('drums')) expect(drumKits, sample.name).toContain(playedOn(sample.sound.patch))
+    for (const kit of drumKits) expect(of('drums').some((sample) => playedOn(sample.sound.patch) === kit), kit).toBe(true)
     for (const sample of of('glitch')) expect(playedOn(sample.sound.patch), sample.name).toBe('glitch-kit')
+  })
+
+  it('files under Drums what a kit plays once as it files its loops: a fill, which keeps time and ends, and a single hit', () => {
+    const drums = of('drums')
+    const fills = drums.filter((sample) => sample.sound.bpm !== undefined && sample.sound.loopCrossfadeSec === undefined)
+    const hits = drums.filter((sample) => sample.sound.bpm === undefined)
+    expect(fills.length).toBeGreaterThan(0)
+    expect(hits.length).toBeGreaterThan(0)
+    for (const sample of fills) expect(sample.sound.kind, sample.name).toBe('beat')
+    for (const sample of hits) expect(sample.sound.kind, sample.name).toBe('oneshot')
+    // What the group's header says of itself names both kits, and that not everything in it is a loop.
+    expect(SOUND_FAMILY_INFO.drums).toContain('Drum Kit')
+    expect(SOUND_FAMILY_INFO.drums).toContain('Club Kit')
+    expect(SOUND_FAMILY_INFO.drums).toContain('fills')
+    expect(SOUND_FAMILY_INFO.drums).not.toContain('Each keeps time')
+    for (const text of Object.values(SOUND_FAMILY_INFO)) expect(text.length, text).toBeLessThanOrEqual(300)
   })
 
   it('files under Bass what a bass plays in the bass, and not a low sound of another instrument', () => {

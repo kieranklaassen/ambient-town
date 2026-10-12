@@ -131,11 +131,14 @@ describe('list_sounds', () => {
     expect(FACTORY_SAMPLES.length).toBeGreaterThan(60)
     expect(result.total).toBe(FACTORY_SAMPLES.length)
     expect(ids(result)).toEqual(FACTORY_SAMPLES.slice(0, 60).map((sample) => sample.id))
-    // A kind is short enough to come back whole.
+    // A kind of sixty or fewer comes back whole. A longer one (the one-shots, since the single hits of the Club Kit)
+    // gives its first sixty, says how many there are, and comes back whole with a limit that holds it.
     for (const kind of ['drone', 'pad', 'texture', 'oneshot', 'melodic']) {
+      const own = FACTORY_SAMPLES.filter((sample) => sample.sound.kind === kind).length
       const ofKind = await call(createTestHost(), 'list_sounds', { kind })
-      expect(ofKind.total, kind).toBe(FACTORY_SAMPLES.filter((sample) => sample.sound.kind === kind).length)
-      expect(ofKind.sounds, kind).toHaveLength(ofKind.total)
+      expect(ofKind.total, kind).toBe(own)
+      expect(ofKind.sounds, kind).toHaveLength(Math.min(own, 60))
+      expect((await call(createTestHost(), 'list_sounds', { kind, limit: 200 })).sounds, kind).toHaveLength(own)
     }
   })
 
@@ -290,6 +293,31 @@ describe('list_sounds', () => {
       const host = createTestHost()
       expect((await call(host, 'get_sound', { soundId: TIMED[0].id })).keepsTime).toBe(true)
       expect('keepsTime' in (await call(host, 'get_sound', { soundId: PLAIN.id }))).toBe(false)
+    })
+
+    it('says which of them end: a fill or a rise, and never a loop or a sound with no beat to it', async () => {
+      const ENDING = TIMED.filter((sample) => sample.sound.loopCrossfadeSec === undefined)
+      expect(ENDING.length).toBeGreaterThan(0)
+      expect(ENDING.length).toBeLessThan(TIMED.length)
+      const rows = await listed(createTestHost())
+      const ending = rows.filter((sound) => 'ends' in sound)
+      expect(ending.map((sound) => sound.soundId)).toEqual(ENDING.map((sample) => sample.id))
+      // Each says both: it keeps time, and it ends.
+      expect(ending.every((sound) => sound.ends === true && sound.keepsTime === true)).toBe(true)
+      // A fill is a drum sound that ends; a rise is a texture of no family. A single hit of the kit keeps no time, and says neither.
+      const fill = ending.find((sound) => sound.name === 'Snare roll fill')
+      const rise = ending.find((sound) => sound.name === 'Noise riser, one bar')
+      expect(fill).toMatchObject({ kind: 'beat', family: 'drums', durationSec: 2 })
+      expect(rise).toMatchObject({ kind: 'texture', durationSec: 2 })
+      expect('family' in rise!).toBe(false)
+      const hit = rows.find((sound) => sound.name === 'Club kick')!
+      expect(hit).toMatchObject({ kind: 'oneshot', family: 'drums' })
+      expect('keepsTime' in hit || 'ends' in hit).toBe(false)
+      // Read one at a time it says the same.
+      const host = createTestHost()
+      expect(await call(host, 'get_sound', { soundId: ENDING[0].id })).toMatchObject({ keepsTime: true, ends: true })
+      expect('ends' in (await call(host, 'get_sound', { soundId: TIMED.find((sample) => sample.sound.loopCrossfadeSec !== undefined)!.id }))).toBe(false)
+      expect('ends' in (await call(host, 'get_sound', { soundId: PLAIN.id }))).toBe(false)
     })
 
     it('gives the length it is listed with, where the audio that is loaded is still the tempo before’s', async () => {

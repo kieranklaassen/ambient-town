@@ -1,4 +1,4 @@
-import { factorySoundFromUrl, isFactoryUrl, soundPacksArrived } from '@/audio/factory-sounds'
+import { endsInTime, factorySoundFromUrl, isFactoryUrl, soundPacksArrived } from '@/audio/factory-sounds'
 import { isMadeUrl, madeSampleIdFromUrl } from '@/audio/made-sounds'
 import { isTakeUrl, takeSampleIdFromUrl } from '@/audio/takes'
 import { TIME_BASE } from '@/audio/tempo'
@@ -231,6 +231,8 @@ export function droppedStroke(
  * lies on over that stretch, so it does not land on a stroke that is there,
  * and it keeps that length whatever its sound's own turns out to be: a
  * shorter sound comes round again inside it, a longer one is cut at the end.
+ * A sound that keeps time and ends (a fill, a rise) is not played again: it
+ * is laid once, from the start, on the first rows free for as long as it is.
  * Null when no rows of that height are free the whole way: it is not put on
  * top of a stroke that is there.
  */
@@ -242,14 +244,15 @@ export function strokeAcross(
   id?: string,
 ): SampleRegion | null {
   const tall = clampRows(rows)
-  const row = openRow(strokes, 0, LOOP_LENGTH_SEC, tall, rowLimit(tall))
+  const durationSec = decodedSec != null && endsInTime(sample.sampleId) ? Math.min(decodedSec, LOOP_LENGTH_SEC) : LOOP_LENGTH_SEC
+  const row = openRow(strokes, 0, durationSec, tall, rowLimit(tall))
   if (row === null) return null
   return createSampleRegion({
     sampleId: sample.sampleId,
     name: sample.name,
     url: sample.url,
     startSec: 0,
-    durationSec: LOOP_LENGTH_SEC,
+    durationSec,
     ...(decodedSec == null ? {} : { sourceDurationSec: decodedSec }),
     row,
     rows: tall,

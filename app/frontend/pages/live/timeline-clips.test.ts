@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
+import { FACTORY_SAMPLES, variantSampleId } from '@/audio/factory-sounds'
+
 import {
   MIN_CLIP_SEC,
   addAutomationPoint,
@@ -12,8 +14,10 @@ import {
   pasteClip,
   effectiveFades,
   eraseSpan,
+  heldToSound,
   isClipLooping,
   levelWaveScale,
+  mostLengthSec,
   moveAutomationPoint,
   moveClip,
   moveClipRows,
@@ -247,7 +251,117 @@ describe('trimClipStart', () => {
   })
 })
 
+/** A sound of the bank by its number: 437 a fill and 471 a rise, which keep time and end; 401 a groove that comes round; 451 a single hit. */
+const banked = (number: number) => FACTORY_SAMPLES.find((sample) => sample.sound.number === number)!
+
+/** A stroke of that sound from the start of the piece, two seconds long as the fill and the one bar rise are at 120. */
+function strokeOf(number: number, overrides: Partial<SampleRegion> = {}): SampleRegion {
+  const sample = banked(number)
+  return clip({ sampleId: sample.id, name: sample.name, startSec: 0, durationSec: 2, sourceDurationSec: 2, ...overrides })
+}
+
+describe('mostLengthSec / heldToSound', () => {
+  it('lets a stroke of a sound that keeps time and ends be as long as what is left of the sound, and no longer', () => {
+    for (const number of [437, 471]) {
+      expect(mostLengthSec(strokeOf(number)), String(number)).toBe(2)
+      expect(mostLengthSec(strokeOf(number, { offsetSec: 0.5 })), String(number)).toBe(1.5)
+      // At 96 the sound is a quarter longer, and so is the longest stroke of it.
+      expect(mostLengthSec(strokeOf(number, { sourceDurationSec: 2.5 })), String(number)).toBe(2.5)
+      // Not decoded yet, there is nothing to hold it to.
+      expect(mostLengthSec(strokeOf(number, { sourceDurationSec: null })), String(number)).toBe(Infinity)
+    }
+    // A variant of the fill ends as the fill does.
+    const variant = variantSampleId(banked(437).sound, 7, { touch: 25 })
+    expect(mostLengthSec(strokeOf(437, { sampleId: variant }))).toBe(2)
+  })
+
+  it('sets no limit for a loop, a single hit, or a sound that is no factory sound: a longer stroke repeats those', () => {
+    for (const stroke of [strokeOf(401, { sourceDurationSec: 4 }), strokeOf(451), clip()]) {
+      expect(mostLengthSec(stroke), stroke.name).toBe(Infinity)
+      const long = { ...stroke, durationSec: 16 }
+      expect(heldToSound(long), stroke.name).toBe(long)
+      expect(isClipLooping(long), stroke.name).toBe(true)
+    }
+  })
+
+  it('touches no sound but those: an upload, a made sound, a take and a number no sound of the bank has', () => {
+    // A file of the library, a made sound, a take, and a number in a pack's range with no pack fetched.
+    for (const sampleId of [41, 2_000_000_003, 3_000_000_001, 1_000_001_001]) {
+      const long = clip({ sampleId, startSec: 0, offsetSec: 0, sourceDurationSec: 2, durationSec: 16 })
+      expect(mostLengthSec(long), String(sampleId)).toBe(Infinity)
+      expect(heldToSound(long), String(sampleId)).toBe(long)
+      expect(isClipLooping(long), String(sampleId)).toBe(true)
+      expect(clipEndSec(trimClipEnd({ ...long, durationSec: 2 }, 100)), String(sampleId)).toBeCloseTo(LOOP_LENGTH_SEC, 5)
+    }
+  })
+
+  it('ends a stroke of a fill or a rise with the sound, where it was made longer', () => {
+    for (const number of [437, 471]) {
+      const long = strokeOf(number, { durationSec: 16 })
+      expect(isClipLooping(long)).toBe(true)
+      const held = heldToSound(long)
+      expect(held, String(number)).toMatchObject({ startSec: 0, durationSec: 2, offsetSec: 0, sourceDurationSec: 2 })
+      expect(isClipLooping(held), String(number)).toBe(false)
+      expect(clipRepeats(held), String(number)).toBe(1)
+      // From partway into the sound it ends where the sound does.
+      expect(heldToSound(strokeOf(number, { offsetSec: 0.5, durationSec: 16 })).durationSec, String(number)).toBe(1.5)
+    }
+  })
+
+  it('gives back the same stroke when it is no longer than the sound, to the float dust beats in seconds leave', () => {
+    for (const stroke of [strokeOf(437), strokeOf(437, { durationSec: 1 }), strokeOf(437, { durationSec: 2 + 1e-9 }), strokeOf(471, { sourceDurationSec: null, durationSec: 16 })]) {
+      expect(heldToSound(stroke)).toBe(stroke)
+    }
+  })
+
+  it('keeps the part of the level line that lay over the sound, and the fades inside what is left', () => {
+    const long = strokeOf(437, {
+      durationSec: 8,
+      fadeInSec: 1,
+      fadeOutSec: 4,
+      automation: [
+        [0, 1],
+        [1, 0],
+      ],
+    })
+    const held = heldToSound(long)
+    expect(held.durationSec).toBe(2)
+    // The first quarter of a line from 1 to 0, stretched back over the stroke.
+    expect(held.automation).toEqual([
+      [0, 1],
+      [1, 0.75],
+    ])
+    expect(held.fadeInSec + held.fadeOutSec).toBeLessThanOrEqual(2)
+  })
+
+  it('holds a reversed stroke as it holds a forward one: read back to the start of the sound, and not round again', () => {
+    const turned = reverseClip(strokeOf(471, { durationSec: 1.5 }))
+    expect(turned).toMatchObject({ reversed: true, offsetSec: 0.5 })
+    expect(mostLengthSec(turned)).toBe(1.5)
+    expect(heldToSound({ ...turned, durationSec: 8 }).durationSec).toBe(1.5)
+  })
+})
+
 describe('trimClipEnd', () => {
+  it('stops at the end of a sound that keeps time and ends, where any other sound is repeated', () => {
+    // A fill trimmed to its first second, then its end dragged out past the end of the sound.
+    const fill = strokeOf(437, { durationSec: 1 })
+    expect(trimClipEnd(fill, 0.5).durationSec).toBe(1.5)
+    const out = trimClipEnd(fill, 100)
+    expect(out.durationSec).toBe(2)
+    expect(isClipLooping(out)).toBe(false)
+    // At its end already, a drag further is no change, and so no step to undo.
+    expect(trimClipEnd(out, 3)).toBe(out)
+    // From partway in, the end is still the end of the sound.
+    expect(trimClipEnd(strokeOf(471, { offsetSec: 0.5, durationSec: 1 }), 100).durationSec).toBe(1.5)
+    // The groove beside it goes on round, to the end of the piece.
+    const groove = trimClipEnd(strokeOf(401, { sourceDurationSec: 4, durationSec: 4 }), 100)
+    expect(clipEndSec(groove)).toBeCloseTo(LOOP_LENGTH_SEC, 5)
+    expect(isClipLooping(groove)).toBe(true)
+    // And so does a single hit, as it did before there were fills.
+    expect(isClipLooping(trimClipEnd(strokeOf(451), 6))).toBe(true)
+  })
+
   it('repeats the source when dragged past its end', () => {
     const origin = clip({ durationSec: 4, offsetSec: 1, sourceDurationSec: 6 })
     const trimmed = trimClipEnd(origin, 3)
@@ -446,6 +560,20 @@ describe('applySourceDuration', () => {
     const resolved = applySourceDuration(painted, 4)
     expect(resolved.durationSec).toBe(10)
     expect(clipRepeats(resolved)).toBeCloseTo(2.5, 5)
+  })
+
+  it('ends a stroke painted longer than a fill or a rise with the sound, once the sound is decoded', () => {
+    for (const number of [437, 471]) {
+      const painted = strokeOf(number, { sourceDurationSec: null, durationSec: 10, fixedLength: true })
+      const resolved = applySourceDuration(painted, 2)
+      expect(resolved, String(number)).toMatchObject({ startSec: 0, durationSec: 2, sourceDurationSec: 2, fixedLength: true })
+      expect(isClipLooping(resolved), String(number)).toBe(false)
+      // One painted shorter keeps the length it was painted at.
+      expect(applySourceDuration({ ...painted, durationSec: 0.5 }, 2).durationSec, String(number)).toBe(0.5)
+      // Turned round while it was decoding, it is held the same and then turned.
+      const turned = applySourceDuration(reverseClip(painted), 2)
+      expect(turned, String(number)).toMatchObject({ reversed: true, durationSec: 2, offsetSec: 0 })
+    }
   })
 
   it('a painted stroke reversed before its sample decoded keeps the part it was painted over', () => {

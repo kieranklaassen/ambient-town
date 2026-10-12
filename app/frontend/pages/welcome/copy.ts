@@ -197,6 +197,7 @@ export const INSTRUMENTS = [
   'Choir',
   'Chord Harp',
   'Clarinet',
+  'Club Kit',
   'Drone',
   'Droplets',
   'Drum Kit',
@@ -274,11 +275,11 @@ export const VIBES = ['Clean', 'Tape', 'Cassette', 'Dust', 'Radio', 'Crunch', 'G
  */
 export const COUNTS = {
   /** Sounds in the bank, before any pack. */
-  bankSounds: 244,
+  bankSounds: 325,
   /** What a pack holds of each kind: sounds, presets and effect chains. */
   inAPack: 100,
   /** Presets in the bank: an instrument with its settings and its effects. */
-  bankPresets: 1108,
+  bankPresets: 1128,
   /** Effect chains in the bank. */
   bankChains: 334,
   /** The presets the effects have between them. */
@@ -421,7 +422,7 @@ export const SECTIONS: Section[] = [
         features: [
           { name: `${n(sounds)} sounds`, text: `A bank of ${COUNTS.bankSounds} and ${COUNTS.inAPack} more in each of ${packs} packs, listed by kind: Drone, Pad, Texture, One-shot, Melodic, Beat loop, with the basses, the drums and the glitches in groups of their own.` },
           { name: 'Loops that come round', text: 'Drones, pads, textures and phrases are written to loop without a seam. The rest ring out.' },
-          { name: 'Loops that keep time', text: 'Drum loops, glitches, pulses and bass lines are played at the tempo of the piece. Change the tempo and they follow it, and what you painted with them still fits.' },
+          { name: 'Sounds that keep time', text: 'Drum loops, glitches, pulses, chord riffs and bass lines are played at the tempo of the piece, and so are the fills and rises that end on a bar line. Change the tempo and they follow it, and what you painted with them still fits.' },
           { name: 'Sounds follow the key', text: 'Change the key of the piece and the factory sounds move to it, names and all: Low drone D becomes Low drone A.' },
           { name: 'Packs', text: `A pack is one idea of sound carried through three lists: ${COUNTS.inAPack} sounds to paint with, ${COUNTS.inAPack} presets to play and ${COUNTS.inAPack} effect chains.` },
         ],
@@ -470,7 +471,7 @@ export const SECTIONS: Section[] = [
       {
         title: 'Instruments',
         features: [
-          { name: `${instruments} instruments`, text: 'Pads and synths, pianos, bells and mallets, strings, plucked strings, winds and brass, voices, organs, drones, five basses, two that are weather and the outdoors, two kits where each key is a drum or a small digital fault, and thirteen that are no instrument you know: a flock of voices that gathers on a note, rain on a held chord, the chirps of a frozen lake, a far station in static.' },
+          { name: `${instruments} instruments`, text: 'Pads and synths, pianos, bells and mallets, strings, plucked strings, winds and brass, voices, organs, drones, five basses, two that are weather and the outdoors, three kits where each key is a drum or a small digital fault, and thirteen that are no instrument you know: a flock of voices that gathers on a note, rain on a held chord, the chirps of a frozen lake, a far station in static.' },
           { name: 'Presets', text: `A preset is an instrument with its settings and its effects, loaded with one press. Hear eight seconds of it first. ${n(presets)} of them, in twelve groups.` },
           { name: 'One search', text: 'The instrument picker searches instruments and their presets together, with chips for recent and starred.' },
           { name: 'Sampler and Grain', text: 'Two instruments play a sound of yours across the keys: as a sampler, or as a cloud of grains.' },

@@ -206,6 +206,7 @@ import { cleanChords, sameChords, strokeAudioIds, strokeChordsToJson } from './s
 import { DEFAULT_AGE_ROWS, ageStrokesBy, clampAgeRows, type AgeRows } from './stroke-age'
 import {
   applySourceDuration,
+  heldToSound,
   cropStrokes,
   effectiveFades,
   repeatStrokes,
@@ -917,11 +918,13 @@ function timedSourceOps(score: Score, by: number): Operation[] {
 /**
  * The strokes with everything that can be worked out, worked out: one laid
  * down before its sound was decoded takes the sound's length now that the
- * document knows it.
+ * document knows it, and one of a sound that ends in time is no longer than
+ * its sound, wherever the piece was written (`heldToSound`): a piece that is
+ * opened never went through `commit`.
  */
 export function settledStrokes(score: Score): SampleRegion[] {
   return strokesOf(score).map((stroke) => {
-    if (stroke.sourceDurationSec != null) return stroke
+    if (stroke.sourceDurationSec != null) return heldToSound(stroke)
     const durationSec = sourceOf(score, stroke.sampleId)?.durationSec
     return durationSec == null ? stroke : applySourceDuration(stroke, durationSec)
   })
@@ -967,7 +970,7 @@ export type StationEditHow = Omit<StationEdit, 'op'> & {
 export interface StationEditResult {
   /** The entry of the edit as it was applied; null when nothing of it was left to apply. */
   entry: LogEntry | null
-  /** The entries written after it to bring the derived parts back in line, in order: none unless the edit was behind. */
+  /** The entries written after it to bring the derived parts back in line, in order: none unless the edit was behind, or left a stroke to be held to its sound. */
   settled: readonly LogEntry[]
 }
 
@@ -1650,8 +1653,12 @@ export class Arrangement {
   /**
    * Makes the document hold exactly `next`. Outside a gesture this is one
    * undo step; inside one, every commit until `endGesture` is the same step.
+   * One thing is not taken as given: a stroke of a sound that keeps time and
+   * ends, laid longer than what is left of the sound, ends with the sound
+   * (`heldToSound`), whoever laid it and how.
    */
-  commit(next: readonly SampleRegion[], label: string, also: readonly Operation[] = []): void {
+  commit(given: readonly SampleRegion[], label: string, also: readonly Operation[] = []): void {
+    const next = given.map(heldToSound)
     this.touch(this.strokes, next)
     this.prepare(next)
     // `also` rides in the same step: what an edit changes besides the strokes.
@@ -2696,6 +2703,12 @@ export class Arrangement {
    * the remote worked out without the strokes it had not seen, are derived
    * again afterwards (`settle`).
    *
+   * An edit that leaves a stroke of a sound that keeps time and ends longer
+   * than the sound is put right the same way, behind or not: a remote of this
+   * build holds such a stroke before it sends it (`commit`), one of another
+   * build may not, and here it would repeat until the next step that writes
+   * the strokes. `settle` holds it, and the remotes are told as of any entry.
+   *
    * An edit that still does not fit throws what the document throws, and
    * nothing has changed.
    */
@@ -2719,7 +2732,7 @@ export class Arrangement {
         entry = this.arrive(fitted, { author, history: false, label })
       }
     }
-    if (how.behind) this.settle()
+    if (how.behind || (entry && this.strokes !== before && this.strokes.some((stroke) => heldToSound(stroke) !== stroke))) this.settle()
     if (entry && step !== null && this.strokes !== before) {
       const sweep = sweepOps(this.document.score)
       if (sweep.length > 0) {

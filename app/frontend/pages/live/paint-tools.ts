@@ -174,12 +174,15 @@ export interface PaintedSpan {
 /**
  * The span a paint drag covers, from the cell the press landed in to the
  * pointer, in either direction, at least one grid step long and inside the loop.
+ * `mostSec` is the longest the brush's sound lets a stroke be (`mostLengthSec`):
+ * past it the span stops growing, and stays against the cell of the press.
  */
 export function paintedSpan(
   anchorSec: number,
   pointerSec: number,
   stepSec: number = gridSec(),
   loopLengthSec: number = LOOP_LENGTH_SEC,
+  mostSec = Infinity,
 ): PaintedSpan {
   const min = stepSec > 0 ? stepSec : 0.05
   const floor = (sec: number) => snapDownSec(sec, stepSec)
@@ -192,7 +195,9 @@ export function paintedSpan(
   const forward = pointerSec >= anchor
   const from = forward ? anchor : Math.max(0, floor(pointerSec))
   const to = forward ? Math.min(loopLengthSec, Math.max(anchor + cell, ceil(pointerSec))) : anchor + cell
-  return { startSec: from, durationSec: to - from }
+  if (to - from <= mostSec + TOUCH_SLACK_SEC) return { startSec: from, durationSec: to - from }
+  // A sound that ends is not painted past its end: forward the span stops there, backward it starts that far before the press.
+  return forward ? { startSec: from, durationSec: mostSec } : { startSec: to - mostSec, durationSec: mostSec }
 }
 
 /** The automation value a point inside a stroke stands for; the inverse of how the stroke draws it. */

@@ -266,6 +266,31 @@ describe('strokeAcross', () => {
     expect(strokeAcross(sample, [], 2, LOOP_LENGTH_SEC * 3)!.durationSec).toBe(LOOP_LENGTH_SEC)
   })
 
+  it('lays a sound that keeps time and ends once, from the start: a fill or a rise does not come round inside it', () => {
+    const banked = (number: number) => FACTORY_SAMPLES.find((entry) => entry.sound.number === number)!
+    const of = (number: number) => ({ sampleId: banked(number).id, name: banked(number).name, url: banked(number).url })
+    for (const number of [437, 471]) {
+      const once = strokeAcross(of(number), [], 2, 2)!
+      expect(once, String(number)).toMatchObject({ startSec: 0, durationSec: 2, sourceDurationSec: 2, offsetSec: 0, row: 0 })
+      expect(clipRepeats(once), String(number)).toBe(1)
+      // It needs rows free only for as long as it is: a stroke further on in the top rows is not in its way.
+      expect(strokeAcross(of(number), [lying(0, 2, 8)], 2, 2)!.row, String(number)).toBe(0)
+      expect(strokeAcross(of(number), [lying(0, 2, 1)], 2, 2)!.row, String(number)).toBe(2)
+      // Longer than the piece, it is cut at the end like any sound.
+      expect(strokeAcross(of(number), [], 2, LOOP_LENGTH_SEC * 3)!.durationSec, String(number)).toBe(LOOP_LENGTH_SEC)
+      // Not read yet, it is laid across and ends with its sound once that is read.
+      const unread = strokeAcross(of(number), [], 2, null)!
+      expect(unread.durationSec, String(number)).toBe(LOOP_LENGTH_SEC)
+      expect(applySourceDuration(unread, 2).durationSec, String(number)).toBe(2)
+    }
+    // The groove beside them comes round across the whole piece, and so does a single hit.
+    for (const number of [401, 451]) {
+      const across = strokeAcross(of(number), [], 2, 2)!
+      expect(across.durationSec, String(number)).toBe(LOOP_LENGTH_SEC)
+      expect(clipRepeats(across), String(number)).toBe(LOOP_LENGTH_SEC / 2)
+    }
+  })
+
   it('lands on the first rows nothing lies on anywhere along the piece', () => {
     // One short stroke near the end of the top rows is in the way of the whole stretch.
     expect(strokeAcross(sample, [lying(0, 2, LOOP_LENGTH_SEC - 4)], 2, null)!.row).toBe(2)

@@ -141,6 +141,27 @@ describe('regionToClip', () => {
     )
   })
 
+  it('never loops a sound that keeps time and ends, however long the stroke: a fill or a rise plays once', () => {
+    const banked = (number: number) => FACTORY_SAMPLES.find((sample) => sample.sound.number === number)!
+    const of = (number: number, overrides: Partial<SampleRegion> = {}) =>
+      region({ sampleId: banked(number).id, offsetSec: 0, sourceDurationSec: 2, durationSec: 14, ...overrides })
+    // A fill and a rise of one bar, seven bars long as a piece written elsewhere may hold them.
+    for (const number of [437, 471]) {
+      const clip = regionToClip(of(number))
+      expect(clip, String(number)).not.toHaveProperty('loop')
+      expect(clip, String(number)).not.toHaveProperty('loopStartSec')
+      expect(clip, String(number)).not.toHaveProperty('loopEndSec')
+      expect(regionToClip(of(number, { reversed: true })), String(number)).not.toHaveProperty('loop')
+      // A variant of one ends as it does.
+      const variant = variantSampleId(banked(number).sound, 7, { touch: 25 })
+      expect(regionToClip(of(number, { sampleId: variant })), String(number)).not.toHaveProperty('loop')
+    }
+    // A groove, a single hit, an upload, a made sound and a take come round as before.
+    for (const sampleId of [banked(401).id, banked(451).id, 41, 2_000_000_003, 3_000_000_001]) {
+      expect(regionToClip(of(401, { sampleId })), String(sampleId)).toMatchObject({ loop: true, loopStartSec: 0, loopEndSec: 2 })
+    }
+  })
+
   it('spells out the part a looping stroke repeats: its offset to the end of the source', () => {
     expect(regionToClip(region({ durationSec: 20 }))).toMatchObject({
       offsetSec: 1.5,
