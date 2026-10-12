@@ -7,7 +7,8 @@
 // save a session to a file on disk and open one, in a place the person picks,
 // and sign in to the account, ask it for saved sessions, and learn where its
 // cable is, for the page's line to the account's other stations, and have a
-// folder of recordings watched, whose files are then among its Local sounds.
+// folder of recordings watched, whose files are then among its Local sounds,
+// and learn of a newer build of the app, and restart into one.
 // CommonJS because a sandboxed preload script cannot be a module.
 
 const { contextBridge, ipcRenderer } = require('electron')
@@ -123,9 +124,48 @@ if (desktop) {
           },
         }
       : {}),
+    // A newer build of the app, where this copy looks for one: a packaged
+    // app with a server to ask. Each of these answers with what this copy is
+    // (`current`: its `version`, the first seven characters of its `commit`
+    // or null, and `builtAt`), whether a newer build can be put in from here
+    // (`canInstall`: a copy signed with a Developer ID, on a Mac), whether
+    // the app looks by itself (`automatic`), how things stand (`state`:
+    // `idle` before the first look, `checking`, `current` when there is
+    // nothing newer, `available` when there is and the person is to get it
+    // themselves, `downloading`, and `ready` once it has come down and goes
+    // in when the app next quits), the newer build (`update`: its `version`,
+    // `commit`, `publishedAt`, the `page` it is downloaded from, and whether
+    // it is `needed`, which says this copy no longer pairs with the site),
+    // `error` in words for the person when a look they asked for or the
+    // download did not go through, and when the site last answered
+    // (`checkedAt`). `check` asks the site now and answers once it has, not
+    // when a download ends. `restart` quits, puts the newer build in and
+    // starts it, when the state is `ready`, and does nothing otherwise.
+    // `page` opens the page the newer build is downloaded from, in the
+    // browser. `automatic` has the app look by itself, or not (`on`), from
+    // then on and at the next launch. `onChange` hears of every change, and
+    // returns the function that stops listening.
+    ...(desktop.update
+      ? {
+          update: {
+            status: () => ipcRenderer.invoke('ambient-live:update', 'status'),
+            check: () => ipcRenderer.invoke('ambient-live:update', 'check'),
+            restart: () => ipcRenderer.invoke('ambient-live:update', 'restart'),
+            page: () => ipcRenderer.invoke('ambient-live:update', 'page'),
+            automatic: (on) => ipcRenderer.invoke('ambient-live:update', 'automatic', on === true),
+            onChange: (listener) => {
+              const hear = (_event, status) => listener(status)
+              ipcRenderer.on('ambient-live:update', hear)
+              return () => ipcRenderer.removeListener('ambient-live:update', hear)
+            },
+          },
+        }
+      : {}),
     // What the File menu asks of the page (`{ action }`: new, open, save,
     // save-as, and for the account sign-in, open-account, save-account,
-    // sign-out) and a file to open (`{ action: 'open-file', path }`): one
+    // sign-out), what the app's own menu asks of it (`{ action: 'updates' }`,
+    // "Check for Updates…": open Settings where the newer build is told of,
+    // and look now) and a file to open (`{ action: 'open-file', path }`): one
     // picked under Open Recent, or one the app was opened with. Returns the
     // function that stops listening.
     onFileRequest: (listener) => {

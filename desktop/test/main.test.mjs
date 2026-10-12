@@ -1,17 +1,24 @@
 // The shell itself (main.mjs), with a stand-in for Electron (electron-stand-in.mjs)
 // and for Anthropic's API on this machine: what the page's requests to the model
 // and a second launch do to it while it is still starting, what it adds to the
-// page's socket to the account's cable, and how it quits. The bridge it starts
-// is the real one, on a port of its own. No key or token here is real and
-// nothing leaves the machine.
+// page's socket to the account's cable, what it does about a newer build of
+// the app, and how it quits. The bridge it starts is the real one, on a port
+// of its own. No key, token or pass here is real and nothing leaves the
+// machine.
+//
+// An app ends once, and so does the one this file starts. How it restarts
+// into a newer build is therefore tried in launches of their own: this file
+// run again (`launch`, at the end), as a copy that can put a newer build in.
 
 import assert from 'node:assert/strict'
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { execFile } from 'node:child_process'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { register } from 'node:module'
 import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { setTimeout as wait } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
 
 // main.mjs imports `electron`, which outside Electron is only the path of its program.
 const standIn = new URL('./electron-stand-in.mjs', import.meta.url).href
@@ -26,6 +33,32 @@ const KEY = 'sk-ant-api03-made-up-for-the-tests-0001'
 /** The account's server, which nothing here reaches, and the sign-in an earlier launch left for it. */
 const SERVER = 'https://account.example'
 const TOKEN = 'made-up-token-of-an-earlier-launch'
+/** What this copy says it is: the stamp a packaged app carries. */
+const STAMP = {
+  version: '0.1.0',
+  commit: '975fef54f0165015c1358705dab446e733e3f907',
+  arch: 'universal',
+  platform: 'darwin',
+  signed: 'developer-id',
+  compat: 4,
+  built_at: '2026-10-12T19:30:00.000Z',
+}
+/** What the site's feed says of a newer build this copy may fetch. The pass is made up. */
+const NEWER = {
+  version: '0.2.0',
+  commit: 'c0ffee54f0165015c1358705dab446e733e3f907',
+  built_at: '2026-10-14T07:45:00.000Z',
+  published_at: '2026-10-14T08:00:00Z',
+  compat: 4,
+  page: `${SERVER}/download`,
+  needed: false,
+  feed: `${SERVER}/desktop_update?platform=darwin&pass=made-up-pass`,
+  url: `${SERVER}/desktop_builds/13?pass=made-up-pass`,
+  name: 'Ambient Town 0.2.0 (c0ffee5)',
+  pub_date: '2026-10-14T08:00:00Z',
+}
+/** The part of a restart this launch is to try, when it is a launch of its own (`RESTARTS`, below). */
+const LAUNCH = process.env.AMBIENT_LIVE_TEST_LAUNCH ?? null
 
 let electron
 /** The requests the stand-in model holds, oldest first: each is answered when the test says. */
@@ -78,6 +111,17 @@ before(async () => {
   process.env.AMBIENT_LIVE_SITE = site
   process.env.AMBIENT_LIVE_PLUGIN_HOST = join(electron.userDir, 'no-host')
   process.env.AMBIENT_LIVE_BRIDGE_PORT = '0'
+  // What this copy is, as the stamp of a packaged app says it.
+  const stamp = join(electron.userDir, 'build.json')
+  writeFileSync(stamp, JSON.stringify(STAMP))
+  process.env.AMBIENT_LIVE_BUILD = stamp
+  if (LAUNCH) {
+    // A launch that restarts is a copy that can put a newer build in: packaged and on a Mac, as
+    // well as signed with a Developer ID. Its resources are wherever; nothing here looks in them.
+    electron.app.isPackaged = true
+    process.resourcesPath = electron.userDir
+    Object.defineProperty(process, 'platform', { value: 'darwin' })
+  }
 
   await import('../main.mjs')
 })
@@ -267,6 +311,137 @@ describe('who is signed in', () => {
   })
 })
 
+describe('a newer build of the app', () => {
+  const UPDATE = { version: '0.2.0', commit: 'c0ffee5', publishedAt: '2026-10-14T08:00:00Z', page: `${SERVER}/download`, needed: false }
+  const ask = (...args) => electron.invoke('ambient-live:update', ...args)
+  let window
+  /** What the window's page was sent, and what the site was asked. */
+  let sent
+  let asked
+
+  before(async () => {
+    await untilWindow()
+    ;[window] = electron.BrowserWindow.getAllWindows()
+    sent = []
+    window.webContents.send = (channel, said) => sent.push([channel, said])
+    asked = []
+  })
+  after(() => {
+    electron.net.answer = null
+  })
+
+  /** The site answers its feed with `said` from here on, and what it is asked is kept. */
+  function feedSays(said) {
+    electron.net.answer = (input, init) => {
+      asked.push({ input, init })
+      return new Response(JSON.stringify(said), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }
+  }
+
+  it('is looked for by a copy that carries a stamp and has a server to ask: the page is told so, and how things stand', async () => {
+    const event = { senderFrame: { url: 'app://ambient-live/' } }
+    electron.ipcMain.emit('ambient-live:desktop', event)
+    assert.equal(event.returnValue.update, true)
+    assert.deepEqual(await ask('status'), {
+      current: { version: '0.1.0', commit: '975fef5', builtAt: STAMP.built_at },
+      // Signed with a Developer ID, says the stamp, and not a packaged app: nothing is put in from here.
+      canInstall: false,
+      automatic: true,
+      state: 'idle',
+      update: null,
+      error: null,
+      checkedAt: null,
+    })
+  })
+
+  it('answers only the app’s own page', async () => {
+    feedSays(NEWER)
+    for (const frame of ['https://elsewhere.example/', 'app://elsewhere/', 'app://ambient-live.example/', 'about:blank', undefined]) {
+      for (const [action, value] of [['status'], ['check'], ['restart'], ['page'], ['automatic', false]]) {
+        assert.equal(await electron.invokeFrom(frame, 'ambient-live:update', action, value), null, `${action} from ${frame}`)
+      }
+    }
+    // And nothing was done for any of them.
+    assert.deepEqual([asked, sent, electron.shell.opened, electron.autoUpdater.asked], [[], [], [], []])
+    assert.equal((await ask('status')).automatic, true)
+  })
+
+  it('asks the account’s server when the page says to look, with the sign-in, and tells the page of each change', async () => {
+    feedSays(NEWER)
+    const status = await ask('check')
+    assert.deepEqual([status.state, status.update, status.error], ['available', UPDATE, null])
+
+    const [{ input, init }] = asked
+    const address = new URL(input)
+    assert.equal(`${address.origin}${address.pathname}`, `${SERVER}/desktop_update`)
+    assert.deepEqual(Object.fromEntries(address.searchParams), {
+      platform: process.platform,
+      arch: process.arch,
+      built_at: STAMP.built_at,
+      compat: '4',
+      commit: STAMP.commit,
+    })
+    assert.equal(init.headers.Authorization, `Bearer ${TOKEN}`)
+    // The token is in the request and in nothing the page hears.
+    assert.equal(JSON.stringify([status, sent]).includes(TOKEN), false)
+
+    assert.deepEqual(sent.map(([channel, said]) => [channel, said.state]), [
+      ['ambient-live:update', 'checking'],
+      ['ambient-live:update', 'available'],
+    ])
+    assert.deepEqual(sent.at(-1)[1], status)
+    // The feed offered a build to fetch, and this copy cannot put one in: Electron's updater is asked nothing.
+    assert.deepEqual(electron.autoUpdater.asked, [])
+  })
+
+  it('says so when the site cannot be reached, since it was the page that asked', async () => {
+    electron.net.answer = null
+    const status = await ask('check')
+    assert.deepEqual([status.state, status.update, status.error], ['available', UPDATE, 'account.example could not be reached.'])
+  })
+
+  it('opens the page the newer build is downloaded from, in the browser', async () => {
+    assert.equal((await ask('page')).state, 'available')
+    assert.deepEqual(electron.shell.opened, [`${SERVER}/download`])
+  })
+
+  it('keeps whether the app looks by itself, in the app’s own folder', async () => {
+    const kept = () => JSON.parse(readFileSync(join(electron.app.getPath('userData'), 'updates.json'), 'utf8'))
+    assert.equal((await ask('automatic', false)).automatic, false)
+    assert.deepEqual(kept(), { version: 1, automatic: false })
+    assert.deepEqual(sent.at(-1), ['ambient-live:update', await ask('status')])
+    // On or off and nothing else: anything else is no choice.
+    for (const value of ['on', 1, null, undefined]) assert.equal(await ask('automatic', value), null, String(value))
+    assert.equal((await ask('status')).automatic, false)
+    assert.equal((await ask('automatic', true)).automatic, true)
+    assert.deepEqual(kept(), { version: 1, automatic: true })
+  })
+
+  it('restarts into nothing while no newer build has come down, and does nothing it was not made to', async () => {
+    assert.equal((await ask('restart')).state, 'available')
+    for (const action of ['install', 'quit', 'constructor', '', undefined]) assert.equal(await ask(action), null, String(action))
+    assert.deepEqual(electron.autoUpdater.asked, [])
+    assert.equal(electron.app.gone, false)
+  })
+
+  it('has an item in the menu bar, with no key, that has the page show it and look', () => {
+    const menu = electron.Menu.getApplicationMenu().find(({ submenu }) => submenu.some((item) => item.label === 'Check for Updates…'))
+    // A Mac has it in the app's own menu, under About; elsewhere it is above Quit, in the Window menu.
+    assert.equal(menu?.label, process.platform === 'darwin' ? 'Ambient Town' : 'Window')
+    const at = menu.submenu.findIndex((item) => item.label === 'Check for Updates…')
+    if (process.platform === 'darwin') assert.equal(menu.submenu[at - 1].role, 'about')
+    else assert.deepEqual(menu.submenu.slice(at + 1).map((item) => item.role ?? item.type), ['separator', 'quit'])
+    const item = menu.submenu[at]
+    assert.deepEqual(Object.keys(item).sort(), ['click', 'label'])
+
+    sent.length = 0
+    item.click(item, window)
+    assert.deepEqual(sent, [['ambient-live:file-request', { action: 'updates' }]])
+    // Asking the page asked nothing of the site: the page does the looking.
+    assert.equal(asked.length, 1)
+  })
+})
+
 describe('the page’s socket to the account’s cable', () => {
   const CABLE = 'wss://account.example/cable'
   const PAGE = { url: 'app://ambient-live/' }
@@ -337,4 +512,142 @@ describe('quitting', () => {
     }
     assert.deepEqual(electron.BrowserWindow.getAllWindows(), [])
   })
+})
+
+// Restarting into a newer build -------------------------------------------------------
+
+/** Resolves once the app has ended, which it is given `ms` to do. */
+async function untilGone(ms = 3000) {
+  for (let waited = 0; !electron.app.gone; waited += 10) {
+    assert.ok(waited < ms, 'the windows are closed and the app is still running')
+    await wait(10)
+  }
+  assert.deepEqual(electron.BrowserWindow.getAllWindows(), [])
+}
+
+/**
+ * This copy has fetched a newer build: the page had it look, the feed offered
+ * one, Electron's updater was handed the feed's address, and has now said the
+ * build is here. Answers the app's window.
+ */
+async function untilReady() {
+  await untilWindow()
+  electron.net.answer = () => new Response(JSON.stringify(NEWER), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  const status = await electron.invoke('ambient-live:update', 'check')
+  assert.deepEqual([status.canInstall, status.state], [true, 'downloading'])
+  assert.deepEqual(electron.autoUpdater.asked, [['setFeedURL', { url: NEWER.feed }], ['checkForUpdates']])
+  assert.equal(electron.Menu.getApplicationMenu()[0].submenu[1].label, 'Check for Updates…')
+
+  electron.autoUpdater.emit('update-downloaded')
+  assert.equal((await electron.invoke('ambient-live:update', 'status')).state, 'ready')
+  // Here, and nothing has been asked to quit: that is the person's to say.
+  assert.equal(electron.autoUpdater.asked.length, 2)
+  return electron.BrowserWindow.getAllWindows()[0]
+}
+
+/** What the app says of its own ending from here on, in order. */
+function ending() {
+  const said = []
+  for (const event of ['window-all-closed', 'before-quit', 'will-quit', 'quit']) electron.app.on(event, () => said.push(event))
+  return said
+}
+
+/**
+ * The last window closes and nothing has begun to quit; then one quit, whose
+ * `will-quit` is called off while the bridge is told, and the quit that ends
+ * the app. A shell that quit by itself as its last window closed would have
+ * said `before-quit` before anyone else heard of that window.
+ */
+const ENDING = ['window-all-closed', 'before-quit', 'will-quit', 'before-quit', 'will-quit', 'quit']
+
+/** The parts of a restart, each tried in a launch of its own. */
+const RESTARTS = {
+  asked: {
+    name: 'waits for the page’s last save, leaves the quit to the installer, and ends',
+    run: async () => {
+      const window = await untilReady()
+      // A Mac's own menu for the app, made by hand, with the item under About now reading otherwise.
+      const [menu] = electron.Menu.getApplicationMenu()
+      assert.equal(menu.label, 'Ambient Town')
+      assert.deepEqual(
+        menu.submenu.map((item) => item.role ?? item.label ?? item.type),
+        ['about', 'Restart to Update', 'separator', 'services', 'separator', 'hide', 'hideOthers', 'unhide', 'separator', 'quit'],
+      )
+      const item = menu.submenu[1]
+      assert.deepEqual(Object.keys(item).sort(), ['click', 'label'])
+
+      // The page has plug-ins to read and a save to make on its way out.
+      electron.ipcMain.emit('ambient-live:flushes', { sender: window.webContents }, true)
+      const said = ending()
+      window.webContents.send = (channel) => {
+        if (channel === 'ambient-live:flush') said.push('the page is told')
+      }
+
+      item.click(item, window)
+      assert.deepEqual(electron.autoUpdater.asked.at(-1), ['quitAndInstall'])
+      // The window waits for the page, and nothing quits meanwhile.
+      await wait(100)
+      assert.deepEqual(said, ['the page is told'])
+      assert.equal(electron.BrowserWindow.getAllWindows().length, 1)
+
+      electron.ipcMain.emit('ambient-live:flushed', { sender: window.webContents })
+      await untilGone()
+      assert.deepEqual(said, ['the page is told', ...ENDING])
+    },
+  },
+  failed: {
+    name: 'ends the app when the installer fails once the windows are closed',
+    run: async () => {
+      await untilReady()
+      electron.autoUpdater.onceClosed = 'fail'
+      const said = ending()
+      // From the page this time, as its button does.
+      assert.equal((await electron.invoke('ambient-live:update', 'restart')).state, 'ready')
+      assert.deepEqual(electron.autoUpdater.asked.at(-1), ['quitAndInstall'])
+      await untilGone()
+      assert.deepEqual(said, ENDING)
+    },
+  },
+  silent: {
+    name: 'ends the app by itself when the installer is not heard of again',
+    run: async () => {
+      await untilReady()
+      electron.autoUpdater.onceClosed = 'nothing'
+      const said = ending()
+      await electron.invoke('ambient-live:update', 'restart')
+      // The installer may be a moment: the app does not end under it.
+      await wait(1500)
+      assert.deepEqual([said, electron.app.gone], [['window-all-closed'], false])
+      await untilGone(15_000)
+      assert.deepEqual(said, ENDING)
+    },
+  },
+}
+
+// In a launch of its own, which is one that restarts. The shell is the one a packaged, signed
+// copy on a Mac runs; what stands in for Electron's updater closes the windows and quits as
+// Electron says its own does, which has not been seen on a Mac.
+if (LAUNCH) {
+  describe('launched again to restart', () => {
+    it(RESTARTS[LAUNCH].name, RESTARTS[LAUNCH].run)
+  })
+}
+
+/** This file run again for one part of `RESTARTS`. Answers null when that part passed, and what the launch said when it did not. */
+function launch(part) {
+  const env = { ...process.env, AMBIENT_LIVE_TEST_LAUNCH: part }
+  // The runner's word to a file it started itself, which this launch is not.
+  delete env.NODE_TEST_CONTEXT
+  const args = ['--test-reporter=tap', '--test-name-pattern=^launched again to restart$', fileURLToPath(import.meta.url)]
+  return new Promise((resolve) => {
+    execFile(process.execPath, args, { env, timeout: 60_000 }, (error, stdout, stderr) => {
+      resolve(!error && /^# pass 1$/m.test(stdout) && /^# fail 0$/m.test(stdout) ? null : `${stdout}\n${stderr}`)
+    })
+  })
+}
+
+describe('restarting into a newer build', { concurrency: true }, () => {
+  for (const [part, { name }] of Object.entries(RESTARTS)) {
+    it(name, async () => assert.equal(await launch(part), null))
+  }
 })
