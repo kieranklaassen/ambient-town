@@ -150,10 +150,11 @@ class DesktopBuild < ApplicationRecord
       notarized: notarized, compat: compat }
   end
 
-  # Whether the page may say of this disk image that a copy of it keeps itself up to date.
-  # Apple has checked it, so it is signed with a Developer ID, which is what the app's own
-  # updater puts in, and the site holds an update archive for a copy to fetch: an image
-  # whose archive never arrived has nothing to update from.
+  # Whether a copy of this disk image can keep itself up to date. Apple has checked it, so
+  # it is signed with a Developer ID, which is what the app's own updater puts in, and the
+  # site holds a published update archive, which says that builds come here with one. It
+  # need not be this image's own: a copy updates from the archive of a later build. Who is
+  # handed that archive is the controllers' to say (DesktopUpdatesController).
   def updates_itself?
     notarized && self.class.latest_update.present?
   end

@@ -346,8 +346,9 @@ does `/welcome` for a visitor who is past the early access code, since the
 page then asks where the app is. A stranger's landing page and `/up` still
 answer 200 (the deploy rehearsal of 2026-10-12); with
 `MAC_APP_FOR_ANYONE=true` a stranger's landing page asks where the app is
-too, and would answer 500 with the rest. So the two are run one straight
-after the other. That migration is the newest, so the last resorts further down, which
+too, and would answer 500 with the rest, as would a build's own file at
+`/desktop_builds/<id>`, which is named by its kind (both read from the code,
+neither rehearsed). So the two are run one straight after the other. That migration is the newest, so the last resorts further down, which
 step a schema back from its newest migration, begin with this step. None of
 this has been run against a deployed site.
 
