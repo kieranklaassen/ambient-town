@@ -420,6 +420,25 @@ describe('a tool on a remote', () => {
     expect(stations.line.relayed.filter(({ message }) => message.body.kind === 'call')).toHaveLength(0)
   })
 
+  it('answers for this copy of the app, its own on a remote as anywhere, and has its site asked from here', async () => {
+    const { remote } = await pair()
+    remote.host.page.appUpdate = {
+      current: { version: '0.1.0', commit: '975fef5', builtAt: null },
+      canInstall: true,
+      automatic: true,
+      state: 'idle',
+      update: null,
+      error: null,
+      checkedAt: null,
+    }
+    const said = result(await call(remote, 'set_app_update', { check: true }))
+    expect(said).toMatchObject({ updater: true, state: 'current', thisCopy: { name: 'Ambient Town 0.1.0 (975fef5)' } })
+    expect(remote.host.log).toContain('check for app update')
+    // A remote's state says it too: the update is this copy's, not the main station's.
+    expect(result(await call(remote, 'get_state')).appUpdate).toMatchObject({ updater: true, state: 'current' })
+    expect(stations.line.relayed.filter(({ message }) => message.body.kind === 'call')).toHaveLength(0)
+  })
+
   it('says so when the main station did not take the edit a tool made here', async () => {
     const { main, remote } = await pair()
     await call(main, 'add_strokes', { strokes: [{ soundId: DRONE.id, startSec: 0 }] })

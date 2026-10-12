@@ -5,8 +5,9 @@
 // the outside agent, in the desktop app the agent window's key, on the site
 // the key the signed-in account keeps, the account's name, for the site's
 // owner the invitations accounts are made by, clearing the field and, signed
-// in, signing out; and in the desktop app the folder it watches. With them,
-// the page's note that shows the address of an invitation just made.
+// in, signing out; and in the desktop app the folder it watches, and which
+// copy of the app it is with whether there is a newer one. With them, the
+// page's note that shows the address of an invitation just made.
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
@@ -25,11 +26,13 @@ import { SCHEMES, type Scheme } from '@/pages/live/scheme-switch'
 import type { PieceTimeControls } from '@/pages/live/time-controls'
 import type { AgentKeyStatus } from '@/agent/desktop'
 import { accountKeyLine } from '@/pages/live/account-key-field'
+import type { AppUpdateStatus } from '@/pages/live/app-update'
 import SettingsMenu, { accountKeptLine, agentKeyLine, outsideAgentStatus } from '@/pages/live/settings-menu'
 import type { AccountKey, AccountKeyStatus } from '@/pages/live/use-account-key'
 import { railsAccountNameServer, useAccountName, type AccountName } from '@/pages/live/use-account-name'
 import { railsInvitationServer, useInvitations, type Invitation, type Invitations } from '@/pages/live/use-invitations'
 import type { AgentKey } from '@/pages/live/use-agent-key'
+import type { AppUpdate } from '@/pages/live/use-app-update'
 import type { OutsideAgent } from '@/pages/live/use-outside-agent'
 import type { WatchedFolder } from '@/pages/live/use-watched-folder'
 import type { WatchedFolderStatus } from '@/pages/live/watched-folder'
@@ -84,6 +87,30 @@ const RECORDINGS: WatchedFolderStatus = {
 const SHUT_OUT =
   'The Mac does not let the app read this folder. Allow the app under System Settings, Privacy & Security, Full Disk Access, then open the app again.'
 
+/** The desktop app's update: a copy that has not looked yet, on a Mac that can put a newer build in; then each place it can stand. */
+const NOT_LOOKED: AppUpdateStatus = {
+  current: { version: '0.1.0', commit: '975fef5', builtAt: '2026-10-12T12:00:00.000Z' },
+  canInstall: true,
+  automatic: true,
+  state: 'idle',
+  update: null,
+  error: null,
+  checkedAt: null,
+}
+const NEWER_BUILD = {
+  version: '0.1.0',
+  commit: 'a1b2c3d',
+  publishedAt: '2026-10-14T12:00:00.000Z',
+  page: 'https://ambient.town/download',
+  needed: false,
+}
+const LOOKING: AppUpdateStatus = { ...NOT_LOOKED, state: 'checking' }
+const NEWEST: AppUpdateStatus = { ...NOT_LOOKED, state: 'current', checkedAt: '2026-10-14T12:30:00.000Z' }
+const TO_GET: AppUpdateStatus = { ...NEWEST, canInstall: false, state: 'available', update: NEWER_BUILD }
+const ON_ITS_WAY: AppUpdateStatus = { ...NEWEST, state: 'downloading', update: NEWER_BUILD }
+const READY: AppUpdateStatus = { ...NEWEST, state: 'ready', update: NEWER_BUILD }
+const UNREACHED = 'The site could not be reached. Check the network and try again.'
+
 /** The site's invitations as its owner is shown them: one that waits, one that made an account, one that ran out. */
 const INVITED: Invitation[] = [
   { id: 3, email: 'robin@example.com', state: 'waiting', expiresAt: '2026-10-12T09:00:00.000Z', name: null },
@@ -113,6 +140,7 @@ function setup({
   kept = true,
   desktopApp,
   watchedFolder,
+  appUpdate,
   time,
 }: {
   /** The page has a piece: the panel has the Time section, with how it is read. Left out, a page with none. */
@@ -123,6 +151,8 @@ function setup({
   accountName?: Partial<Pick<AccountName, 'name' | 'busy' | 'note'>>
   /** The desktop app: the panel has the watched folder's rows. Left out, a browser. */
   watchedFolder?: Partial<Pick<WatchedFolder, 'status' | 'busy' | 'note'>>
+  /** A desktop app that has an updater: General has the update's rows. Left out, a browser, or an app with none. */
+  appUpdate?: Partial<Pick<AppUpdate, 'status' | 'busy' | 'note'>>
   /** The site, signed in: the panel has the rows for the key the account keeps. Left out, anywhere else. */
   accountKey?: Partial<Pick<AccountKey, 'status' | 'busy' | 'note'>>
   /** Whether the server keeps what is pasted. */
@@ -170,6 +200,12 @@ function setup({
     forget: vi.fn(() => Promise.resolve()),
     look: vi.fn(() => Promise.resolve()),
   }
+  const update = {
+    check: vi.fn(() => Promise.resolve()),
+    restart: vi.fn(() => Promise.resolve()),
+    page: vi.fn(() => Promise.resolve()),
+    setAutomatic: vi.fn((_on: boolean) => Promise.resolve()),
+  }
 
   function Shell() {
     const [size, setSize] = useState<DisplaySize>(125)
@@ -207,6 +243,7 @@ function setup({
             accountName={accountName && { name: null, busy: false, note: null, save: () => Promise.resolve(null), ...accountName }}
             invitations={invitations && { rows: null, busy: false, note: null, made: null, ...invitations, ...invite }}
             watchedFolder={watchedFolder && { status: NOT_WATCHING, busy: false, note: null, ...watchedFolder, ...watched }}
+            appUpdate={appUpdate && { status: NOT_LOOKED, busy: false, note: null, ...appUpdate, ...update }}
             canClear={canClear}
             onClear={onClear}
             account={account}
@@ -234,7 +271,7 @@ function setup({
 
   render(<Shell />)
   const toggle = screen.getByTestId('settings-toggle')
-  return { toggle, onShortcuts, onClear, onSignOut, onSchemeChange, onOutsideAgent, onSizeChange, key, own, watched }
+  return { toggle, onShortcuts, onClear, onSignOut, onSchemeChange, onOutsideAgent, onSizeChange, key, own, watched, update }
 }
 
 describe('SettingsMenu', () => {
@@ -568,6 +605,18 @@ describe('SettingsMenu', () => {
       { initiallyOpen: true, watchedFolder: { status: { ...RECORDINGS, more: 12 } } },
       { initiallyOpen: true, watchedFolder: { status: { ...RECORDINGS, files: [], error: SHUT_OUT } } },
       { initiallyOpen: true, watchedFolder: { status: NOT_WATCHING, note: 'The app did not answer. Try again.' } },
+      // The update's rows in each place the desktop app's update can stand.
+      { initiallyOpen: true, appUpdate: { status: null } },
+      { initiallyOpen: true, appUpdate: { status: NOT_LOOKED } },
+      { initiallyOpen: true, appUpdate: { status: { ...NOT_LOOKED, automatic: false, error: UNREACHED } } },
+      { initiallyOpen: true, appUpdate: { status: LOOKING, busy: true } },
+      { initiallyOpen: true, appUpdate: { status: NEWEST } },
+      { initiallyOpen: true, appUpdate: { status: TO_GET } },
+      { initiallyOpen: true, appUpdate: { status: { ...TO_GET, canInstall: true, error: 'The download broke off.' } } },
+      { initiallyOpen: true, appUpdate: { status: { ...TO_GET, update: { ...NEWER_BUILD, needed: true } } } },
+      { initiallyOpen: true, appUpdate: { status: ON_ITS_WAY } },
+      { initiallyOpen: true, appUpdate: { status: READY } },
+      { initiallyOpen: true, appUpdate: { status: NEWEST, note: 'The app did not answer. Try again.' } },
       // The row for the account's name in each state the name can be in.
       { initiallyOpen: true, accountName: { name: null } },
       { initiallyOpen: true, accountName: { name: 'Sam' } },
@@ -594,6 +643,20 @@ describe('SettingsMenu', () => {
       }
       if ('watchedFolder' in state) {
         expect(screen.getByTestId('watched-folder-status').getAttribute('data-lm-info'), JSON.stringify(state)).toBeTruthy()
+      }
+      if ('appUpdate' in state) {
+        // The lines are no controls, and each says at more length what it reports.
+        for (const id of ['app-update-copy', 'app-update-status', 'app-update-error']) {
+          for (const line of screen.queryAllByTestId(id)) {
+            expect(line.getAttribute('data-lm-info'), `${id} ${JSON.stringify(state)}`).toBeTruthy()
+            expect(line.getAttribute('data-lm-info')!.length, `${id} ${JSON.stringify(state)}`).toBeLessThanOrEqual(300)
+          }
+        }
+        for (const id of ['app-update-deed', 'app-update-automatic']) {
+          const info = screen.getByTestId(id).getAttribute('data-lm-info') ?? ''
+          expect(info.length, `${id} ${JSON.stringify(state)}`).toBeGreaterThan(0)
+          expect(info.length, `${id} ${JSON.stringify(state)}`).toBeLessThanOrEqual(300)
+        }
       }
       if ('accountName' in state) {
         expect(screen.getByTestId('account-name').getAttribute('data-lm-info'), JSON.stringify(state)).toBeTruthy()
@@ -832,6 +895,216 @@ describe('SettingsMenu, the watched folder', () => {
     const line = screen.getByTestId('watched-folder-status')
     expect(line.textContent).toBe('The app did not answer. Try again.')
     expect(line.className).toContain('text-al-danger')
+  })
+})
+
+describe('SettingsMenu, the app’s update', () => {
+  const copy = () => screen.queryByTestId('app-update-copy')
+  const line = () => screen.queryByTestId('app-update-status')
+  const trouble = () => screen.queryByTestId('app-update-error')
+  const deed = () => screen.getByTestId('app-update-deed') as HTMLButtonElement
+  const automatic = () => screen.getByTestId('app-update-automatic') as HTMLButtonElement
+  /** The window open on General, where the update's rows are. */
+  function open(appUpdate?: Partial<Pick<AppUpdate, 'status' | 'busy' | 'note'>>) {
+    const made = setup({ initiallyOpen: true, appUpdate })
+    fireEvent.click(screen.getByTestId('settings-section-general'))
+    return made
+  }
+
+  it('has no rows for it in a browser, nor in an app with no updater', () => {
+    open()
+    for (const id of ['app-update-copy', 'app-update-status', 'app-update-error', 'app-update-deed', 'app-update-automatic']) {
+      expect(screen.queryByTestId(id), id).toBeNull()
+    }
+    // General says what it holds there as it always did.
+    expect(screen.getByTestId('settings-section-general').getAttribute('data-lm-info')).toContain('where the Mac app is downloaded')
+  })
+
+  it('is one group at the foot of General, under a heading, in the rows the others are made of', () => {
+    open({ status: NEWEST })
+    const pane = screen.getByTestId('settings-pane-general')
+    const rows = [copy()!, line()!, deed(), automatic()]
+    for (const row of rows) expect(pane.contains(row)).toBe(true)
+    // Under Clear field, in the order they are read: the copy, how it stands, the press, the switch.
+    const heading = screen.getByTestId('clear-field').nextElementSibling!
+    expect(heading.textContent).toBe('Updates')
+    expect(heading.className).toContain('al-heading')
+    expect([...pane.children].slice(-4)).toEqual(rows)
+    expect(deed().className).toContain('al-tab w-full')
+    expect(automatic().className).toContain('al-tab w-full justify-between')
+    expect(screen.getByTestId('settings-section-general').getAttribute('data-lm-info')).toContain('which copy of the app this is')
+    expect(undescribedControls(screen.getByTestId('settings-panel'))).toEqual([])
+  })
+
+  it('waits for the app before it says which copy this is, and offers nothing to press', () => {
+    open({ status: null })
+    expect(copy()).toBeNull()
+    expect(line()!.textContent).toBe('Asking the app…')
+    expect(deed().textContent).toBe('Check for updates')
+    expect(deed().disabled).toBe(true)
+    expect(automatic().disabled).toBe(true)
+    expect(undescribedControls(screen.getByTestId('settings-panel'))).toEqual([])
+  })
+
+  it('says which copy this is, and nothing more before the app has looked', () => {
+    const { update } = open({ status: NOT_LOOKED })
+    expect(copy()!.textContent).toBe('Ambient Town 0.1.0 (975fef5)')
+    expect(copy()!.getAttribute('data-lm-info')).toContain('It was built on 12 Oct 2026.')
+    expect(line()).toBeNull()
+    expect(trouble()).toBeNull()
+
+    expect(deed().textContent).toBe('Check for updates')
+    expect(deed().dataset.deed).toBe('check')
+    expect(deed().disabled).toBe(false)
+    fireEvent.click(deed())
+    expect(update.check).toHaveBeenCalledTimes(1)
+    expect(update.page).not.toHaveBeenCalled()
+    expect(update.restart).not.toHaveBeenCalled()
+    // The panel stays, so the answer is read where it was asked for.
+    expect(screen.queryByTestId('settings-panel')).not.toBeNull()
+    expect(undescribedControls(screen.getByTestId('settings-panel'))).toEqual([])
+  })
+
+  it('says it is looking, and takes no press until the site has answered', () => {
+    const { update } = open({ status: LOOKING })
+    expect(line()!.textContent).toBe('Looking for a newer version.')
+    expect(line()!.dataset.state).toBe('checking')
+    expect(deed().textContent).toBe('Check for updates')
+    expect(deed().disabled).toBe(true)
+    expect(deed().getAttribute('data-lm-info')).toContain('nothing to press')
+    fireEvent.click(deed())
+    expect(update.check).not.toHaveBeenCalled()
+    // Whether it looks by itself can still be said meanwhile.
+    expect(automatic().disabled).toBe(false)
+    expect(undescribedControls(screen.getByTestId('settings-panel'))).toEqual([])
+  })
+
+  it('says this is the newest version, and looks again when asked', () => {
+    const { update } = open({ status: NEWEST })
+    expect(line()!.textContent).toBe('This is the newest version.')
+    expect(line()!.className).not.toContain('text-al-danger')
+    expect(deed().textContent).toBe('Check for updates')
+    fireEvent.click(deed())
+    expect(update.check).toHaveBeenCalledTimes(1)
+  })
+
+  it('says where a newer version is, by the site’s own name, and Get it opens its page', () => {
+    const { update } = open({ status: TO_GET })
+    expect(line()!.textContent).toBe('A newer version is on ambient.town.')
+    expect(line()!.getAttribute('data-lm-info')).toContain('Ambient Town 0.1.0 (a1b2c3d)')
+    expect(deed().textContent).toBe('Get it')
+    expect(deed().dataset.deed).toBe('page')
+    expect(deed().getAttribute('data-lm-info-title')).toBe('Get it')
+    expect(deed().getAttribute('data-lm-info')).toContain('Opens ambient.town/download in your browser')
+    fireEvent.click(deed())
+    expect(update.page).toHaveBeenCalledTimes(1)
+    expect(update.check).not.toHaveBeenCalled()
+    expect(update.restart).not.toHaveBeenCalled()
+    expect(undescribedControls(screen.getByTestId('settings-panel'))).toEqual([])
+    cleanup()
+
+    // Another server says its own name.
+    open({ status: { ...TO_GET, update: { ...NEWER_BUILD, page: 'https://studio.example/download' } } })
+    expect(line()!.textContent).toBe('A newer version is on studio.example.')
+  })
+
+  it('says of a copy the site has left behind that it is too old for the stations there', () => {
+    open({ status: { ...TO_GET, update: { ...NEWER_BUILD, needed: true } } })
+    expect(line()!.textContent).toBe('A newer version is on ambient.town. This copy is too old to work with stations on the site.')
+    expect(deed().textContent).toBe('Get it')
+  })
+
+  it('says a newer version is being downloaded, and takes no press until it is here', () => {
+    const { update } = open({ status: ON_ITS_WAY })
+    expect(line()!.textContent).toBe('A newer version is being downloaded.')
+    expect(deed().textContent).toBe('Check for updates')
+    expect(deed().disabled).toBe(true)
+    expect(deed().getAttribute('data-lm-info')).toContain('this row is Restart now')
+    fireEvent.click(deed())
+    expect(update.check).not.toHaveBeenCalled()
+    expect(undescribedControls(screen.getByTestId('settings-panel'))).toEqual([])
+  })
+
+  it('says a newer version is ready, and Restart now says what it costs before it is pressed', () => {
+    const { update } = open({ status: READY })
+    expect(line()!.textContent).toBe('A newer version is ready. It goes in when you quit.')
+    expect(deed().textContent).toBe('Restart now')
+    expect(deed().dataset.deed).toBe('restart')
+    expect(deed().disabled).toBe(false)
+    const info = deed().getAttribute('data-lm-info')!
+    expect(info).toContain('What is playing stops, so save the session first.')
+    expect(info.length).toBeLessThanOrEqual(300)
+    expect(update.restart).not.toHaveBeenCalled()
+    fireEvent.click(deed())
+    expect(update.restart).toHaveBeenCalledTimes(1)
+    expect(update.check).not.toHaveBeenCalled()
+    expect(undescribedControls(screen.getByTestId('settings-panel'))).toEqual([])
+  })
+
+  it('gives the reason a look or a download did not go through on a line of its own, as the settings show a refusal', () => {
+    open({ status: { ...NOT_LOOKED, error: UNREACHED } })
+    expect(trouble()!.textContent).toBe(UNREACHED)
+    expect(trouble()!.className).toContain('text-al-danger')
+    expect(trouble()!.getAttribute('data-lm-info')).toContain('Check for updates asks again.')
+    // The look left the update where it stood: before any, there is still nothing more to say of it.
+    expect(line()).toBeNull()
+    expect(deed().disabled).toBe(false)
+    cleanup()
+
+    // A download that broke off: the newer version is still said, and where to get it.
+    open({ status: { ...TO_GET, canInstall: true, error: 'The download broke off.' } })
+    expect(line()!.textContent).toBe('A newer version is on ambient.town.')
+    expect(line()!.className).not.toContain('text-al-danger')
+    expect(trouble()!.textContent).toBe('The download broke off.')
+    expect(trouble()!.getAttribute('data-lm-info')).toContain('Get it opens the page')
+    expect(deed().textContent).toBe('Get it')
+  })
+
+  it('says when the app did not answer, ahead of a reason of the update’s own', () => {
+    open({ status: { ...NEWEST, error: UNREACHED }, note: 'The app did not answer. Try again.' })
+    expect(trouble()!.textContent).toBe('The app did not answer. Try again.')
+    expect(trouble()!.getAttribute('data-lm-info')).toContain('nothing was changed')
+  })
+
+  it('takes no second press of the same kind while the app is busy with one', () => {
+    const { update } = open({ status: READY, busy: true })
+    expect(deed().disabled).toBe(true)
+    fireEvent.click(deed())
+    expect(update.restart).not.toHaveBeenCalled()
+  })
+
+  it('switches looking by itself off and on, built as the Link switches are', () => {
+    const { update } = open({ status: NEWEST })
+    expect(automatic().textContent).toBe('Look for updates by itselfOn')
+    expect(automatic().getAttribute('aria-pressed')).toBe('true')
+    expect(automatic().getAttribute('data-lm-info-title')).toBe('Look for updates by itself')
+    expect(automatic().getAttribute('data-lm-info')).toContain('A press switches this off')
+    fireEvent.click(automatic())
+    expect(update.setAutomatic).toHaveBeenLastCalledWith(false)
+    expect(screen.queryByTestId('settings-panel')).not.toBeNull()
+    cleanup()
+
+    const off = open({ status: { ...NEWEST, automatic: false } })
+    expect(automatic().textContent).toBe('Look for updates by itselfOff')
+    expect(automatic().getAttribute('aria-pressed')).toBe('false')
+    expect(automatic().getAttribute('data-lm-info')).toContain('A press switches this on')
+    fireEvent.click(automatic())
+    expect(off.update.setAutomatic).toHaveBeenLastCalledWith(true)
+  })
+
+  it('is rows Tab and the arrows stop on, the press skipped while it takes none', () => {
+    open({ status: NEWEST })
+    screen.getByTestId('clear-field').focus()
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Tab' })
+    expect(document.activeElement).toBe(deed())
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(automatic())
+    cleanup()
+
+    open({ status: ON_ITS_WAY })
+    screen.getByTestId('clear-field').focus()
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Tab' })
+    expect(document.activeElement).toBe(automatic())
   })
 })
 

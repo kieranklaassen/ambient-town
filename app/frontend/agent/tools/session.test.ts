@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CHAINS, PRESETS } from '@/audio/factory'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
+import type { AppUpdateStatus } from '@/pages/live/app-update'
 import { presetKey } from '@/pages/live/pick-prefs'
 import { ServerError } from '@/pages/live/saved-sessions'
 import { readSessionFile } from '@/pages/live/session-file'
@@ -254,6 +255,35 @@ describe('get_state', () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+
+  it('says how the app’s update stands only in a desktop app that updates itself', async () => {
+    const host = createTestHost()
+    // A browser, and an app with no updater: the key is not there at all.
+    expect(await call(host, 'get_state')).not.toHaveProperty('appUpdate')
+
+    host.page.appUpdate = 'asking'
+    expect((await call(host, 'get_state')).appUpdate).toEqual({ updater: true, asking: true })
+
+    host.page.appUpdate = {
+      current: { version: '0.1.0', commit: '975fef5', builtAt: '2026-10-12T12:00:00.000Z' },
+      canInstall: false,
+      automatic: true,
+      state: 'available',
+      update: { version: '0.1.0', commit: 'a1b2c3d', publishedAt: '2026-10-14T12:00:00.000Z', page: 'https://ambient.town/download', needed: false },
+      error: null,
+      checkedAt: '2026-10-14T12:30:00.000Z',
+    }
+    const { appUpdate } = await call(host, 'get_state')
+    // The state, this copy, the newer build and its page, and whether it can be put in from here.
+    expect(appUpdate).toMatchObject({
+      updater: true,
+      state: 'available',
+      thisCopy: { name: 'Ambient Town 0.1.0 (975fef5)' },
+      newer: { name: 'Ambient Town 0.1.0 (a1b2c3d)', page: 'https://ambient.town/download' },
+      canInstall: false,
+    })
+    expect(agentTool('get_state')!.description).toContain('restarting to put one in is the person\'s')
   })
 
   it('changes nothing', async () => {
@@ -863,6 +893,133 @@ describe('get_picks and set_starred', () => {
     expect(await refusal(host, 'set_starred', { key: presetKey(plugin, 'Small'), on: true })).toMatch(
       /names no preset of a device/,
     )
+  })
+})
+
+describe('set_app_update', () => {
+  // A copy that has not looked yet, on a Mac that can put a newer build in; then the places the update can stand.
+  const idle: AppUpdateStatus = {
+    current: { version: '0.1.0', commit: '975fef5', builtAt: '2026-10-12T12:00:00.000Z' },
+    canInstall: true,
+    automatic: true,
+    state: 'idle',
+    update: null,
+    error: null,
+    checkedAt: null,
+  }
+  const newer = { version: '0.1.0', commit: 'a1b2c3d', publishedAt: '2026-10-14T12:00:00.000Z', page: 'https://ambient.town/download', needed: false }
+  const at = (state: AppUpdateStatus['state'], extra: Partial<AppUpdateStatus> = {}): AppUpdateStatus => ({
+    ...idle,
+    state,
+    update: state === 'available' || state === 'downloading' || state === 'ready' ? newer : null,
+    ...extra,
+  })
+
+  it('says in a browser, and in an app with no updater, that nothing updates itself there, and changes nothing', async () => {
+    const host = createTestHost()
+    const report = await call(host, 'set_app_update')
+    expect(report.updater).toBe(false)
+    expect(report.note).toMatch(/^Only the desktop app updates itself/)
+    expect(await refusal(host, 'set_app_update', { check: true })).toMatch(/^Only the desktop app updates itself.* Nothing was changed\.$/)
+    expect(await refusal(host, 'set_app_update', { automatic: false })).toMatch(/Nothing was changed\.$/)
+    expect(host.page.appUpdate).toBeNull()
+    expect(host.log).toEqual([])
+  })
+
+  it('says so while the app has not answered yet', async () => {
+    const host = createTestHost()
+    host.page.appUpdate = 'asking'
+    expect(await call(host, 'set_app_update')).toEqual({ updater: true, asking: true })
+  })
+
+  it('reports this copy and that it has not looked, with nothing given', async () => {
+    const host = createTestHost()
+    host.page.appUpdate = idle
+    expect(await call(host, 'set_app_update')).toEqual({
+      updater: true,
+      state: 'idle',
+      thisCopy: { name: 'Ambient Town 0.1.0 (975fef5)', version: '0.1.0', commit: '975fef5', builtAt: '2026-10-12T12:00:00.000Z' },
+      canInstall: true,
+      automatic: true,
+      note: 'The app has not asked the site for a newer version yet. check asks now.',
+    })
+    // Reporting alone asks the app for nothing.
+    expect(host.log).toEqual([])
+  })
+
+  it('asks the site now, and answers with what it said', async () => {
+    const host = createTestHost()
+    host.page.appUpdate = idle
+    const looked = await call(host, 'set_app_update', { check: true })
+    expect(host.log).toEqual(['check for app update'])
+    expect(looked).toMatchObject({ state: 'current', checkedAt: '2026-10-12T19:45:00.000Z' })
+    expect(looked.note).toBe('The site has no newer version than this copy.')
+    expect(looked.newer).toBeUndefined()
+  })
+
+  it('asks nothing more while the site is being asked or a newer version is on its way', async () => {
+    const host = createTestHost()
+    for (const state of ['checking', 'downloading'] as const) {
+      host.page.appUpdate = at(state)
+      expect((await call(host, 'set_app_update', { check: true })).state, state).toBe(state)
+    }
+    expect(host.log).toEqual([])
+    // With one ready there is something to ask again: the site may have a newer one still.
+    host.page.appUpdate = at('ready')
+    await call(host, 'set_app_update', { check: true })
+    expect(host.log).toEqual(['check for app update'])
+  })
+
+  it('switches looking by itself off and on', async () => {
+    const host = createTestHost()
+    host.page.appUpdate = at('current')
+    expect((await call(host, 'set_app_update', { automatic: false })).automatic).toBe(false)
+    expect((await call(host, 'set_app_update', { automatic: true })).automatic).toBe(true)
+    expect(host.log).toEqual(['app update automatic false', 'app update automatic true'])
+  })
+
+  it('names a newer version to get and its page, and leaves getting it to the person', async () => {
+    const host = createTestHost()
+    host.page.appUpdate = at('available', { canInstall: false, error: 'The download broke off.' })
+    const report = await call(host, 'set_app_update')
+    expect(report).toMatchObject({
+      state: 'available',
+      canInstall: false,
+      newer: {
+        name: 'Ambient Town 0.1.0 (a1b2c3d)',
+        version: '0.1.0',
+        commit: 'a1b2c3d',
+        publishedAt: '2026-10-14T12:00:00.000Z',
+        page: 'https://ambient.town/download',
+      },
+      error: 'The download broke off.',
+    })
+    expect(report.newer.needed).toBeUndefined()
+    expect(report.note).toContain('Downloading and installing it are theirs.')
+
+    host.page.appUpdate = at('available', { update: { ...newer, needed: true } })
+    expect((await call(host, 'set_app_update')).newer.needed).toBe(true)
+  })
+
+  it('says a version is ready and that restarting is the person’s, and restarts nothing', async () => {
+    const host = createTestHost()
+    host.page.appUpdate = at('ready')
+    const report = await call(host, 'set_app_update', { check: true, automatic: true })
+    expect(report.state).toBe('ready')
+    expect(report.note).toContain('Restarting is the person\'s alone')
+    expect(report.note).toContain('save the session first')
+    // Looked and switched, as asked; nothing else was done to the app.
+    expect(host.log).toEqual(['app update automatic true', 'check for app update'])
+  })
+
+  it('takes nothing that restarts the app, and no host hands it the press', () => {
+    const tool = agentTool('set_app_update')!
+    expect(Object.keys((tool.input as { properties: Record<string, unknown> }).properties).sort()).toEqual(['automatic', 'check'])
+    expect(tool.description).toContain('Restarting to put a downloaded version in is the person\'s alone')
+    expect(tool.title.length).toBeLessThanOrEqual(50)
+    // The host has the look and the switch, and nothing that quits the app.
+    const host = createTestHost()
+    expect(Object.keys(host).filter((name) => /restart|quit|install/i.test(name))).toEqual([])
   })
 })
 

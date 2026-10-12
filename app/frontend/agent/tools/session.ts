@@ -12,6 +12,7 @@ import { maxExportPasses } from '@/audio/passes'
 import { performanceNotes, shownMemoryBytes, type PerformanceReading } from '@/audio/performance'
 import { PLUGIN_SPACE, START_SPACES, keyName } from '@/audio/piece-start'
 import { NOTE_NAMES } from '@/audio/play-tools'
+import { appCopyName, appUpdateUnderWay, type AppUpdateStatus } from '@/pages/live/app-update'
 import { DISPLAY_SIZES, type DisplaySize } from '@/pages/live/display-size'
 import { presetKey } from '@/pages/live/pick-prefs'
 import { PREVIEW_VOLUME_MAX_DB, PREVIEW_VOLUME_MIN_DB } from '@/pages/live/preview-volume'
@@ -214,6 +215,57 @@ export function describeAgentModel(host: AgentHost) {
   if (key === null) return { desktop: false, note: NO_MODEL_HERE }
   if (key === 'looking') return { desktop: true, looking: true }
   return { desktop: true, model: key.model, modelFrom: key.modelFrom, from: MODEL_FROM[key.modelFrom], models: key.models }
+}
+
+const NO_UPDATER_HERE =
+  'Only the desktop app updates itself, and this is not one that does: a page in a browser is the newest there is each time it is loaded, and a copy of the app that carries no build stamp, or has no site to ask, has no updater.'
+
+/** What an agent is to make of how the update stands, and what of it is the person's to do. */
+const APP_UPDATE_NOTE: Record<AppUpdateStatus['state'], string> = {
+  idle: 'The app has not asked the site for a newer version yet. check asks now.',
+  checking: 'The site is being asked now. Read again in a moment for its answer.',
+  current: 'The site has no newer version than this copy.',
+  available:
+    'The site has a newer version, and it is not put in from here. Tell the person: Get it, under Updates in Settings, General, opens the page it is downloaded from (newer.page). Downloading and installing it are theirs.',
+  downloading: 'The newer version is being downloaded in the background, and nothing is interrupted. Read again in a moment: it is ready once it is here.',
+  ready:
+    'The newer version is downloaded and goes in when the person quits the app. Restart now, under Updates in Settings, General, does that at once. Restarting is the person\'s alone: it stops what is playing, so no tool does it. Tell them it is ready, and to save the session first.',
+}
+
+/**
+ * The desktop app's update as the settings show it: which copy this is, how
+ * the update stands, the newer build and the page it is downloaded from, and
+ * whether it can be put in from here.
+ */
+export function describeAppUpdate(host: AgentHost) {
+  const update = host.state().appUpdate
+  if (update === null) return { updater: false, note: NO_UPDATER_HERE }
+  if (update === 'asking') return { updater: true, asking: true }
+  const { current, update: newer } = update
+  return {
+    updater: true,
+    state: update.state,
+    thisCopy: { name: appCopyName(current), version: current.version, commit: current.commit, builtAt: current.builtAt },
+    ...(newer
+      ? {
+          newer: {
+            name: appCopyName(newer),
+            version: newer.version,
+            commit: newer.commit,
+            publishedAt: newer.publishedAt,
+            page: newer.page,
+            // This copy is too old to work together with stations on the site until it is updated.
+            ...(newer.needed ? { needed: true } : {}),
+          },
+        }
+      : {}),
+    // A newer version is downloaded and put in from here; false, the person gets it from its page.
+    canInstall: update.canInstall,
+    automatic: update.automatic,
+    ...(update.checkedAt ? { checkedAt: update.checkedAt } : {}),
+    ...(update.error ? { error: update.error } : {}),
+    note: APP_UPDATE_NOTE[update.state],
+  }
 }
 
 function describeSaved(saved: SavedSummary) {
@@ -552,6 +604,8 @@ export function describeState(host: AgentHost) {
     outsideAgent: describeOutsideAgent(host),
     // Only where the site has a Mac app to download: the page it is downloaded from. Getting it is the person's.
     ...(state.desktopApp ? { desktopApp: { url: absoluteUrl(state.desktopApp.url) } } : {}),
+    // Only in a desktop app that updates itself: which copy this is and whether the site has a newer one. Restarting is the person's.
+    ...(state.appUpdate ? { appUpdate: describeAppUpdate(host) } : {}),
     server: host.server,
     // What the piece holds that this build does not have, each where it is; left out for a piece this build has all of.
     ...(unknown.length > 0
@@ -616,7 +670,7 @@ export const sessionTools: AgentTool[] = [
     name: 'get_state',
     title: 'Read the session',
     description:
-      'The whole session at a glance: whether audio runs, the transport, when the piece comes round and where each sound\'s lane is (realign), how much is on the timeline and how many proposed strokes wait on it, the tool and brush with its size and Vary, the instrument and effects, scale lock and chords, the live input, what an export is set to and what the last one wrote, what has been made, how many scenes and cues there are to perform the piece with and whether it is being performed (perform; get_perform has the rest), the layout, which station of the account this is and where what is done on it is heard (station; get_stations has the rest), whose piece is on the field where it is someone else\'s, shared with the account (session.whose), who saved it since (session.newerInAccount.savedBy) and that a share of it ended (session.ended), what the piece holds that this build does not have (notInThisBuild: an instrument, effect, preset or setting a newer build saved, kept in the piece as it came), and, where the site has a Mac app to download, the page it is downloaded from (desktopApp: tell the person the address; downloading and installing are theirs). Call it first, and again whenever you are unsure what the person sees. Lists are elsewhere: list_strokes, list_sounds, list_patches, get_mix, get_channel.',
+      'The whole session at a glance: whether audio runs, the transport, when the piece comes round and where each sound\'s lane is (realign), how much is on the timeline and how many proposed strokes wait on it, the tool and brush with its size and Vary, the instrument and effects, scale lock and chords, the live input, what an export is set to and what the last one wrote, what has been made, how many scenes and cues there are to perform the piece with and whether it is being performed (perform; get_perform has the rest), the layout, which station of the account this is and where what is done on it is heard (station; get_stations has the rest), whose piece is on the field where it is someone else\'s, shared with the account (session.whose), who saved it since (session.newerInAccount.savedBy) and that a share of it ended (session.ended), what the piece holds that this build does not have (notInThisBuild: an instrument, effect, preset or setting a newer build saved, kept in the piece as it came), and, where the site has a Mac app to download, the page it is downloaded from (desktopApp: tell the person the address; downloading and installing are theirs), and, in a desktop app that updates itself, how its update stands (appUpdate: this copy, the newer version and its page, whether it can be put in from here; set_app_update looks now, and restarting to put one in is the person\'s). Call it first, and again whenever you are unsure what the person sees. Lists are elsewhere: list_strokes, list_sounds, list_patches, get_mix, get_channel.',
     area: 'session',
     input: NO_ARGUMENTS,
     readOnly: true,
@@ -888,6 +942,28 @@ export const sessionTools: AgentTool[] = [
       }
       await host.settle()
       return describeAgentKey(host)
+    },
+  },
+  {
+    name: 'set_app_update',
+    title: 'Look for a newer version of the app',
+    description:
+      'How the desktop app\'s update stands: Updates in the settings, under General. The app asks its site for a newer version by itself, a little after it starts and then every few hours, and a copy that can (canInstall: signed for it, on a Mac) downloads one in the background. With nothing given the answer only reports: this copy (thisCopy), where the update stands (state: "idle" not looked yet, "checking", "current" nothing newer, "available" a newer version the person gets from its page, "downloading", "ready" downloaded and waiting for the app to quit), the newer version and the page it is downloaded from (newer, with needed where this copy is too old to work with stations on the site), why the last look or download did not go through (error), and whether the app looks by itself (automatic). check asks the site now, as Check for updates does, and answers once the site has; a download that starts with it goes on in the background, so read again. automatic switches looking by itself on or off, as Look for updates by itself does. Restarting to put a downloaded version in is the person\'s alone: Restart now quits the app and stops what is playing, so no tool does it. Tell the person that it is ready and to save the session first; left alone it goes in the next time they quit. Getting a version that is only available is theirs too: give them the page. In a browser, and in an app with no updater, nothing is changed and the answer says so.',
+    area: 'session',
+    input: object({
+      check: boolean('Ask the site now whether it has a newer version.'),
+      automatic: boolean('Have the app look for a newer version by itself (true), or only when asked (false).'),
+    }),
+    run: async (args: { check?: boolean; automatic?: boolean }, host) => {
+      if (args.check || args.automatic !== undefined) {
+        const update = host.state().appUpdate
+        if (update === null) fail(`${NO_UPDATER_HERE} Nothing was changed.`)
+        if (args.automatic !== undefined) await host.setAppUpdateAutomatic(args.automatic)
+        // While the site is being asked, or a newer version is on its way, there is nothing more to ask.
+        if (args.check && (update === 'asking' || !appUpdateUnderWay(update))) await host.checkForAppUpdate()
+      }
+      await host.settle()
+      return describeAppUpdate(host)
     },
   },
   {
