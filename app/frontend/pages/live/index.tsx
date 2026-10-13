@@ -392,7 +392,7 @@ import { useStationAgent } from './use-station-agent'
 import { SwitchedOffContext, useStationNotes, useSwitchedOff } from './use-station-notes'
 import { useValue } from './value-store'
 import { resetFocusedControl, useLiveShortcuts } from './use-live-shortcuts'
-import { macAppDownload, type DesktopApp } from './mac-app-link'
+import MacAppLink, { macAppDownload, type DesktopApp } from './mac-app-link'
 import { useMapping } from './use-mapping'
 import { useVoiceMap } from './use-voice-map'
 import { useOutsideAgent } from './use-outside-agent'
@@ -7035,6 +7035,18 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     // Focus mode puts both bars away, and the group is not drawn: no text says it is anywhere but the settings.
     cellsAt: layout.focus ? undefined : layout.statusRows > 0 ? 'foot' : 'menu',
   }
+  // The way to the Mac app in plain sight, beside the settings, which have it as a row: in the status
+  // bar, where the hint gives it the room, since the top bar would take a row more for it in a window
+  // 1366 to 1512 wide; on a small screen in the top bar's menu, after the settings.
+  const macAppCell = macApp && (
+    <MacAppLink
+      url={macApp.url}
+      className="al-cell min-w-0 shrink border-l border-r-0 px-2"
+      title="Download Ambient Town for the Mac (opens in a new tab)"
+      onClick={() => setMenuOpen(false)}
+      testId="mac-app-cell"
+    />
+  )
   const settingsCell = (
     <SettingsMenu
       open={settingsOpen}
@@ -7435,6 +7447,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           {hosted && <SignInCell sessions={saved} panel={sessionPanel} onPanelChange={setSessionPanel} />}
           {/* Where there is no status bar to hold it: a small screen, and focus mode, where its key still opens the panel. */}
           {layout.statusRows === 0 && settingsCell}
+          {layout.statusRows === 0 && macAppCell}
           {/* As at the right end of Ableton Live's control bar: the computer keyboard, Key, MIDI, then the load. */}
           {!layout.menuBar && mapCells}
           {!layout.menuBar && perfCell}
@@ -8404,6 +8417,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           >
             {byTempo && <TimeCells time={timeControls} />}
             {historyCells}
+            {macAppCell}
             {settingsCell}
           </StatusBar>
         )}
