@@ -113,6 +113,7 @@ describe('toggleStrip', () => {
     expect(engine.input.strip.solo).toBe(true)
 
     await ok(host, 'undo')
+    await engine.whenRendered()
     expect(engine.input.strip.solo).toBe(false)
     expect(engine.synth.strip.mute).toBe(true)
     await ok(host, 'undo')

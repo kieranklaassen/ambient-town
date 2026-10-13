@@ -66,10 +66,6 @@ export const UI_ACTION = 'ui:'
 
 /** The workstation's fixed knobs, by the test id each is drawn with. */
 const CONTROL_TEST_IDS: Readonly<Record<string, LiveControlId>> = {
-  'reverb-mix': 'reverb.mix',
-  'reverb-decay': 'reverb.decay',
-  'reverb-damping': 'reverb.damping',
-  'reverb-predelayMs': 'reverb.predelayMs',
   'master-gain': 'master.gain',
 }
 
@@ -144,7 +140,8 @@ function paramTarget(knob: Element, live: LiveEngine | null): MapTarget | null {
   if (slot && chain) {
     const strip = chain.getAttribute('data-lm-strip') ?? ''
     const index = Number(slot.getAttribute('data-lm-insert'))
-    const device = live.engine.master.name === strip ? live.engine.master.inserts[index] : stripDevice(live, strip, index)
+    // The master's chain is drawn from its effects alone, and counts its places among them.
+    const device = live.engine.master.name === strip ? live.masterEffects.inserts[index] : stripDevice(live, strip, index)
     if (!device) return null
     const id = live.renderer.deviceIdFor(device) ?? placedDeviceId(strip, index)
     return { target: { kind: 'device', device: id, param }, label }

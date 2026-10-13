@@ -1,11 +1,11 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 
 import { parsePushPortName, type ControlSurface, type StorageLike } from '@kieranklaassen/live-mix'
-import { DeviceFrame, infoProps, infoText, KeptSheet, type MeterSource, PlainAction, SheetPart, Tick } from '@kieranklaassen/live-mix/react'
+import { DeviceFrame, infoProps, infoText, KeptSheet, LiveMixProvider, type MeterSource, PlainAction, SheetPart, Tick } from '@kieranklaassen/live-mix/react'
 
 import { soundStripOwner } from '@/audio/arrangement-score'
 import type { PluginBuffer, PluginHostState } from '@/audio/plugin-host'
-import { BRUSH_PINNED_INSERTS, MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
+import { BRUSH_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import ChordsPanel, { type ChordTools } from './chords-panel'
 import { useRevealAdded } from './chain-reveal'
 
@@ -29,7 +29,7 @@ import PushPanel from './push-panel'
 import type { RandomizeTools } from './randomize'
 import RandomizeBlock from './randomize-block'
 import RecordPanel, { type RecordTools } from './record-panel'
-import ReverbControls, { MasterControls, type ReverbSettings } from './reverb-controls'
+import MasterControls, { type MasterSettings } from './master-controls'
 import { BarFoldCell } from './shell-cells'
 import { Flow, FlowLegend, Hint, InBlock, OutBlock, useStripLevel } from './signal-flow'
 import SoundPick, { type SoundPickSamples } from './sound-pick'
@@ -120,8 +120,8 @@ interface DeviceStripProps {
   playable?: boolean
   /** Null until audio has started. */
   live: LiveEngine | null
-  settings: ReverbSettings
-  onChange: (field: keyof ReverbSettings, value: number) => void
+  settings: MasterSettings
+  onChange: (field: keyof MasterSettings, value: number) => void
   onNoteOn: (noteId: number, frequency: number) => void
   onMidiNoteOn: (noteId: number, frequency: number, gain: number) => void
   onNoteOff: (noteId: number) => void
@@ -904,24 +904,23 @@ export default function DeviceStrip({
                 <MasterControls enabled={enabled} settings={settings} onChange={onChange} />
               </div>
               <Flow kind="audio" />
-              <div className="w-40 shrink-0 [&>*]:h-full">
-                <ReverbControls enabled={enabled} settings={settings} onChange={onChange} />
-              </div>
-              <Flow kind="audio" />
               {live && (
                 <>
-                  <EffectChain
-                    strip={live.engine.master}
-                    live={live}
-                    preview={effectPreview}
-                    channel="master"
-                    channelLabel={CHANNEL_LABELS.master}
-                    // The plate has a panel of its own in front of the chain.
-                    after="Reverb"
-                    pinned={MASTER_PINNED_INSERTS}
-                    panelProps={CHAIN_PANEL}
-                    data-testid="master-chain"
-                  />
+                  {/*
+                    The master as its effects alone (`master-stages.ts`), its plate one of them: the kit
+                    tells the master's chain by the engine's own master, so it is handed that one here.
+                  */}
+                  <LiveMixProvider engine={live.effectsEngine} arbiter={live.arbiter}>
+                    <EffectChain
+                      strip={live.masterEffects}
+                      live={live}
+                      preview={effectPreview}
+                      channel="master"
+                      channelLabel={CHANNEL_LABELS.master}
+                      panelProps={CHAIN_PANEL}
+                      data-testid="master-chain"
+                    />
+                  </LiveMixProvider>
                   <Flow kind="audio" />
                 </>
               )}

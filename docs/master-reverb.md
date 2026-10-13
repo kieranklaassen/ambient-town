@@ -1,0 +1,86 @@
+# The master's reverb is an effect of its chain
+
+Every piece ran into a plate reverb on the Master. The engine built that
+plate itself, in front of everything else there, and its four knobs were an
+entry of the piece's `meta`. So it was drawn by a block of its own in the
+bottom bar, a plain frame beside the boxes every other effect has, and it
+could not be moved, swapped or taken off: with another reverb on the Master
+the piece had two, one of them switched off and still on screen.
+
+Now the plate is one of the Master's effects: a `plate-reverb` device with
+the id `reverb`, the first of the chain. It is drawn as the other effects
+are, and it is turned, switched off, moved, swapped, given an LFO and removed
+as they are. A piece need not have one.
+
+## What a piece plays
+
+| The piece | Its master |
+| --- | --- |
+| New, plain | Plate at its starting settings, then the limiter: as before |
+| New, on a start | The start's space first (the plate with its knobs set, or another reverb in the plate's place), the EQ, the compressor, the limiter ([piece-start.md](piece-start.md)) |
+| Saved before, plate in the mix | The plate on the knobs it had, first in the chain, then what was on the Master |
+| Saved before, plate's Mix at 0 (the Reverb block switched off, or a start on another space) | What was on the Master, and no plate |
+
+The medium of a vibe (the tape, the record, the radio: `vibe-stage.ts`) and
+the Tone filter of a performance are still the engine's own, and nobody sees
+them among the effects. They stand where they stood: right behind the plate,
+so the mix with its reverb is what goes onto the tape, and at the head of a
+master that has no plate (`audio/master-stages.ts`).
+
+```
+fader ─► plate ─► vibe's medium ─► Tone ─► the other effects ─► limiter
+fader ─► vibe's medium ─► Tone ─► effects ─► limiter              (no plate)
+```
+
+The plate can be dragged: the medium and Tone follow it, and what is in front
+of the plate is then in front of them too.
+
+## How a saved piece is carried
+
+`mixUpgradeOps` (`audio/arrangement-score.ts`) carries a piece over as it
+comes in, where the page takes a piece and where the engine does, the
+player's included, and it is no undo step:
+
+- `meta.reverb` with a Mix above 0, or no entry at all (such a piece played
+  the plate at its starting settings): a `plate-reverb` with those knobs is
+  added at the head of the Master's chain, and the entry's Mix is set to 0.
+  Decay and Damping are held to 0.99, as the Reverb block held them.
+- Mix at 0: nothing. The plate was not in the sound, and no box is put on
+  the chain for it.
+
+`meta.reverb` stays in the piece with its Mix at 0. That is how a piece says
+it has been carried, and it is what a build from before reads: its own plate
+turned all the way down, with the carried one playing among the effects. A
+new piece is born with `{ "mix": 0 }`.
+
+## The controls that named it
+
+`reverb.mix`, `reverb.decay`, `reverb.damping` and `reverb.predelayMs`
+(`audio/live-controls.ts`) are still controls, for a MIDI mapping, the Push
+(the Reverb encoder of the Channels page and the touch strip), the agent's
+`set_control` and the Space dial of a performance. Each is the plate's knob:
+its target was always `{ device: 'reverb', param }`, and a mapping made on
+the plate's box has the same one, so a saved map lands where it did.
+
+In a piece without the plate, Mix turned above 0 puts the plate back at the
+head of the chain on its starting settings, and the other three do nothing.
+The Space dial has nothing to turn there.
+
+## Exports
+
+A bounce reads the Master's effects off the running engine, the plate among
+them, and where the medium stands among them (`MixState.masterStagesAt`,
+`audio/bounce.ts`), and builds them again in that order.
+
+## Two stations
+
+`STATION_COMPAT` (`app/frontend/station/compat.ts`) is raised to 5 with
+this: a build from before plays `meta.reverb` and this one plays the device,
+so the two would not play the same piece the same way. A copy of the desktop
+app from before no longer pairs with the site until it is updated; opened by
+itself it plays a carried piece with the plate behind the medium of the vibe
+instead of in front of it.
+
+## What was measured
+
+MEASURED

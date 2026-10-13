@@ -30,9 +30,9 @@ import {
 import { DEFAULT_CHORDS, chordParameters, withChord, withColour, type ChordSetup } from '@/audio/chords'
 import { noteName, voiceChords } from '@/audio/lilt/music'
 import { standIn, standInFor } from '@/agent/testing-engine'
-import { MASTER_LIMITER, soundOps } from '@/audio/arrangement-score'
-import { STRIP_LEVEL_MAX, createLiveControlSurface } from '@/audio/live-controls'
-import { BRUSH_PINNED_INSERTS, BUILT_IN_INSTRUMENT, MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
+import { MASTER_LIMITER, MASTER_REVERB, MASTER_REVERB_DEVICE, PLATE_DEFAULTS, soundOps } from '@/audio/arrangement-score'
+import { REVERB_PARAMS, STRIP_LEVEL_MAX, createLiveControlSurface } from '@/audio/live-controls'
+import { BRUSH_PINNED_INSERTS, BUILT_IN_INSTRUMENT, type LiveEngine } from '@/audio/live-engine'
 import { DEFAULT_SCALE_LOCK, NoteRouter, type ScaleLock } from '@/audio/play-tools'
 import { STRIP_TOOLS } from '@/audio/strip-tools'
 import type { PluginHostState } from '@/audio/plugin-host'
@@ -51,6 +51,7 @@ import { mergeOps } from '@/pages/live/channel-merge'
 import { chainText } from '@/pages/live/channel-panels'
 import { instrumentChoices } from '@/pages/live/instrument-rack'
 import { mapTargetFor } from '@/pages/live/map-targets'
+import { DEFAULT_MASTER_SETTINGS } from '@/pages/live/master-controls'
 import type { MidiMapLink } from '@/pages/live/midi-map-cell'
 import { deviceKey, pickPrefs, resetPickPrefs } from '@/pages/live/pick-prefs'
 import { VOICE_TAKES, type PlayVoice } from '@/pages/live/play-tools-bar'
@@ -64,7 +65,6 @@ import {
   type MixProps,
 } from '@/pages/live/mixer'
 import type { RandomizeTools } from '@/pages/live/randomize'
-import { DEFAULT_REVERB_SETTINGS } from '@/pages/live/reverb-controls'
 import { TOOL_BAR_DB } from '@/pages/live/strip-tool-cells'
 import { useChords } from '@/pages/live/use-chords'
 import { UPRIGHT_PLATE_ROWS } from '@/pages/live/upright-plates'
@@ -230,7 +230,7 @@ function Strip({
   mix = {},
   samples,
   input = liveInput,
-  masterGain = DEFAULT_REVERB_SETTINGS.masterGain,
+  masterGain = DEFAULT_MASTER_SETTINGS.masterGain,
   onMasterGain = () => {},
   frames,
   randomize,
@@ -378,7 +378,7 @@ function Strip({
         onOpenChange={onOpenChange}
         mixShown={mixShown}
         narrow={narrow}
-        settings={{ ...DEFAULT_REVERB_SETTINGS, masterGain }}
+        settings={{ ...DEFAULT_MASTER_SETTINGS, masterGain }}
         onChange={(field, value) => {
           if (field === 'masterGain') onMasterGain(value)
         }}
@@ -989,8 +989,6 @@ describe('DeviceStrip before audio starts', () => {
       'flow-audio',
       'device-master',
       'flow-audio',
-      'device-reverb',
-      'flow-audio',
       'device-out',
     ])
     fireEvent.click(screen.getByTestId('flow-in-input'))
@@ -1054,7 +1052,7 @@ describe('DeviceStrip before audio starts', () => {
     expect(shownChain()).toBe('master')
     expect(screen.getByTestId('device-chain').getAttribute('data-channel')).toBe('master')
     // The keyboard is the Keys channel's source: no other channel shows it.
-    expect(headings()).toEqual(['In', 'Master', 'Reverb', 'Out'])
+    expect(headings()).toEqual(['In', 'Master', 'Out'])
     expect(within(screen.getByTestId('device-chain')).queryByTestId('note-sources')).toBeNull()
     expect(screen.queryByTestId('master-chain')).toBeNull()
     openChain('input')
@@ -2155,25 +2153,39 @@ describe('DeviceStrip with audio', () => {
     await waitFor(() => expect(live.input.strip.inserts.map((d) => d.id)).toEqual(['repeat']))
 
     openChain('master')
-    expect(headings().slice(0, 3)).toEqual(['In', 'Master', 'Reverb'])
-    // The master's own chain starts with its limiter, and an effect goes in front of that.
+    expect(headings().slice(0, 3)).toEqual(['In', 'Master', 'Plate Reverb'])
+    // The master's own chain starts with its plate and ends in its limiter, and an effect goes in front of that.
     const chained = () =>
       within(screen.getByTestId('master-chain'))
         .getAllByRole('heading')
         .map((heading) => heading.textContent)
-    expect(chained()).toEqual(['Ambient Limiter'])
+    expect(chained()).toEqual(['Plate Reverb', 'Ambient Limiter'])
     await addEffect('master', 'Repeat')
-    await waitFor(() => expect(live.effectIds('master')).toEqual(['repeat', MASTER_LIMITER]))
-    expect(live.engine.master.inserts[0]).toBe(live.plate)
-    expect(chained()).toEqual(['Repeat', 'Ambient Limiter'])
-    expect((screen.getByRole('button', { name: 'Move repeat earlier' }) as HTMLButtonElement).disabled).toBe(true)
-    // In, the gain, the plate, then the chain, the Add effect cell and out to the speakers.
+    await waitFor(() => expect(live.effectIds('master')).toEqual(['plate-reverb', 'repeat', MASTER_LIMITER]))
+    // In the arrangement it stands between the two: `repeat-1` is the one on the live input.
+    expect(live.document.score.master.inserts.map((device) => device.id)).toEqual([
+      MASTER_REVERB,
+      'repeat-2',
+      'ambient-limiter-1',
+    ])
+    // On the bus the plate is first, with the two stages the engine keeps there right behind it.
+    expect(live.engine.master.inserts[0]).toBe(live.masterPlate())
+    expect(live.engine.master.inserts.map((d) => d.id)).toEqual([
+      'plate-reverb',
+      'vibe-stage',
+      'tone-stage',
+      'repeat',
+      MASTER_LIMITER,
+    ])
+    expect(chained()).toEqual(['Plate Reverb', 'Repeat', 'Ambient Limiter'])
+    // The plate is an effect like the others: nothing is held in front of the chain, so only the first one has no earlier place.
+    expect((screen.getByRole('button', { name: 'Move plate-reverb earlier' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Move repeat earlier' }) as HTMLButtonElement).disabled).toBe(false)
+    // In, the gain, then the chain with the plate at its head, the Add effect cell and out to the speakers.
     expect(chainOrder()).toEqual([
       'device-in',
       'flow-audio',
       'device-master',
-      'flow-audio',
-      'device-reverb',
       'flow-audio',
       'master-chain',
       'flow-audio',
@@ -2192,6 +2204,90 @@ describe('DeviceStrip with audio', () => {
       'flow-audio',
       'device-out',
     ])
+  })
+
+  it('draws the master’s plate as the first effect of its chain, in the frame and with the tools of the limiter after it', async () => {
+    const { ctx, live } = await buildEngine()
+    render(<Strip live={live} />)
+    openChain('master')
+    // The block the plate had to itself in front of the chain is gone, and its knobs and its switch with it.
+    expect(screen.queryByTestId('device-reverb')).toBeNull()
+    expect(screen.queryByTestId('device-reverb-power')).toBeNull()
+    for (const knob of REVERB_PARAMS) expect(screen.queryByTestId(`reverb-${knob}`)).toBeNull()
+    expect(headings()).toEqual(['In', 'Master', 'Plate Reverb', 'Ambient Limiter', 'Out'])
+    const devices = [...screen.getByTestId('master-chain').querySelectorAll<HTMLElement>('[data-lm-device]')]
+    expect(devices.map((device) => device.getAttribute('data-lm-device'))).toEqual([MASTER_REVERB_DEVICE, MASTER_LIMITER])
+    const [plate, limiter] = devices
+    expect(plate).toBe(screen.getByTestId('master-chain-device-0'))
+    // One frame for both: the kit's plate, as every effect of a chain is drawn.
+    expect(plate.matches('section.lm-plate')).toBe(true)
+    expect(plate.className).toBe(limiter.className)
+    // And the same tools on each: the two move cells, the swap cell, the cross, the presets and the lamp.
+    const tools = (device: HTMLElement, index: number) =>
+      [
+        `master-chain-earlier-${index}`,
+        `master-chain-later-${index}`,
+        `master-chain-swap-${index}`,
+        `master-chain-device-${index}-remove`,
+        `master-chain-device-${index}-presets`,
+        `master-chain-device-${index}-power`,
+      ].map((id) => within(device).getByTestId(id).getAttribute('aria-label'))
+    expect(tools(plate, 0)).toEqual([
+      'Move plate-reverb earlier',
+      'Move plate-reverb later',
+      'Swap Plate Reverb for another effect',
+      'Remove Plate Reverb',
+      null,
+      'Plate Reverb power',
+    ])
+    expect(tools(limiter, 1)).toEqual(tools(plate, 0).map((label) => label && label.replace('plate-reverb', MASTER_LIMITER).replace('Plate Reverb', 'Ambient Limiter')))
+    expect(within(plate).getByTestId('master-chain-device-0-power').getAttribute('aria-checked')).toBe('true')
+    // Its four knobs are on its box, where the piece has them.
+    for (const knob of REVERB_PARAMS) {
+      const slider = within(plate).getByTestId(`master-chain-device-0-${knob}`).querySelector('[role="slider"]')!
+      expect(Number(slider.getAttribute('aria-valuenow'))).toBe(PLATE_DEFAULTS[knob])
+    }
+    expect(undescribedControls(screen.getByTestId('device-chain'))).toEqual([])
+    await ctx.close()
+  })
+
+  it('takes the master’s plate out of the piece at its own cross, and one undo brings it back', async () => {
+    const { ctx, live } = await buildEngine()
+    render(<Strip live={live} />)
+    openChain('master')
+    const scored = () => live.document.score.master.inserts.map((device) => device.id)
+    const onBus = () => live.engine.master.inserts.map((device) => device.id)
+    const chained = () =>
+      within(screen.getByTestId('master-chain'))
+        .getAllByRole('heading')
+        .map((heading) => heading.textContent)
+    expect(scored()).toEqual([MASTER_REVERB, 'ambient-limiter-1'])
+    expect(onBus()).toEqual([MASTER_REVERB_DEVICE, 'vibe-stage', 'tone-stage', MASTER_LIMITER])
+    const plate = live.document.score.master.inserts[0]
+    expect(live.document.canUndo).toBe(false)
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Remove Plate Reverb' }))
+    })
+    await waitFor(() => expect(live.effectIds('master')).toEqual([MASTER_LIMITER]))
+    // It is out of the arrangement, not only out of the sound: nothing of the piece has its id.
+    expect(scored()).toEqual(['ambient-limiter-1'])
+    expect(live.masterPlate()).toBeNull()
+    // With no plate the two stages the engine keeps on the master come first.
+    await waitFor(() => expect(onBus()).toEqual(['vibe-stage', 'tone-stage', MASTER_LIMITER]))
+    expect(chained()).toEqual(['Ambient Limiter'])
+    // And one undo puts it back: first in the chain, as it was, with the stages behind it again.
+    await act(async () => {
+      live.document.undo()
+      await live.whenRendered()
+    })
+    expect(scored()).toEqual([MASTER_REVERB, 'ambient-limiter-1'])
+    expect(live.document.score.master.inserts[0]).toEqual(plate)
+    await waitFor(() => expect(onBus()).toEqual([MASTER_REVERB_DEVICE, 'vibe-stage', 'tone-stage', MASTER_LIMITER]))
+    expect(live.engine.master.inserts[0]).toBe(live.masterPlate())
+    expect(chained()).toEqual(['Plate Reverb', 'Ambient Limiter'])
+    // The cross was one step: there is nothing more to undo.
+    expect(live.document.canUndo).toBe(false)
+    await ctx.close()
   })
 
   it('draws the Keys channel with audio: the instrument, its effects, the Add effect cell, out', async () => {
@@ -3196,7 +3292,7 @@ describe('The mix', () => {
       expect(part(id, 'meter').getAttribute('role')).toBe('meter')
     }
     expect(['7', '9', 'keys', 'mic'].map((id) => text(id, 'db'))).toEqual(Array(4).fill('0.0 dB'))
-    expect(text('master', 'db')).toBe(levelText(DEFAULT_REVERB_SETTINGS.masterGain))
+    expect(text('master', 'db')).toBe(levelText(DEFAULT_MASTER_SETTINGS.masterGain))
     // Every meter has two bars, the peak and the average level; nothing reaches the Master yet.
     for (const id of ['7', 'keys', 'master']) {
       expect([...part(id, 'meter').querySelectorAll('.lm-meter__bar')].map((bar) => bar.getAttribute('data-kind'))).toEqual(['peak', 'rms'])
@@ -4146,14 +4242,14 @@ describe('The mix', () => {
       await waitFor(() => expect(state('master', 'eq')).toBe('on'))
       expect(live.effectIds('instrument')).toEqual(['ambient-comp'])
       expect(live.effectIds('input')).toEqual(['ambient-eq'])
-      expect(live.effectIds('master')).toEqual(['ambient-eq', 'ambient-limiter'])
+      expect(live.effectIds('master')).toEqual(['plate-reverb', 'ambient-eq', 'ambient-limiter'])
 
       // A click switches the limiter off and keeps it; one more, or an undo, has it on again.
-      const limiter = live.engine.master.inserts[MASTER_PINNED_INSERTS + 1]
+      const limiter = live.masterEffects.inserts[2]
       fireEvent.click(part('master', 'limit'))
       await waitFor(() => expect(state('master', 'limit')).toBe('off'))
       expect(limiter.bypass).toBe(true)
-      expect(live.effectIds('master')).toEqual(['ambient-eq', 'ambient-limiter'])
+      expect(live.effectIds('master')).toEqual(['plate-reverb', 'ambient-eq', 'ambient-limiter'])
       live.document.undo()
       await waitFor(() => expect(state('master', 'limit')).toBe('on'))
       expect(limiter.bypass).toBe(false)
@@ -4566,7 +4662,7 @@ describe('The mix', () => {
     expect(screen.getByTestId('device-live-input')).toBeTruthy()
     open('master')
     expect(chain().getAttribute('data-channel')).toBe('master')
-    expect(screen.getByTestId('device-reverb')).toBeTruthy()
+    expect(screen.getByTestId('device-master')).toBeTruthy()
 
     expect(picked).toEqual([9])
     expect(shown).toEqual(['sound', 'instrument', 'input', 'master'])

@@ -33,7 +33,11 @@ import {
   MASTER_LIMITER,
   MASTER_LIMITER_META,
   MASTER_LIMITER_PARAMS,
+  MASTER_REVERB,
+  MASTER_REVERB_DEVICE,
   MIX_META,
+  PLATE_DEFAULTS,
+  REVERB_META,
   SYNTH_TRACK,
   TIME_META,
   addedEffectIndex,
@@ -47,6 +51,7 @@ import {
   chainAddOps,
   chainOps,
   createArrangementScore,
+  earlierReverbOf,
   freshDeviceId,
   instrumentOf,
   isArrangementScore,
@@ -55,7 +60,10 @@ import {
   keptParamsOf,
   keptRenameOps,
   lengthOps,
+  masterChainPinned,
   masterLimiterOf,
+  masterReverbOf,
+  mixUpgradeOps,
   repairOps,
   restoreOps,
   soundMeta,
@@ -84,13 +92,23 @@ function instrument(id: string): DeviceDescriptor {
 }
 
 const limiterDescriptor = STOCK_WASM_DEVICES.find((device) => device.id === MASTER_LIMITER)!
+const plateDescriptor = STOCK_WASM_DEVICES.find((device) => device.id === MASTER_REVERB_DEVICE)!
 
-// What the engine's registry holds: the library's devices, the master's limiter among its WASM ones, and the app's sine core.
+// What the engine's registry holds: the library's devices, the master's plate and limiter among its WASM ones, and the app's sine core.
 const devices = new DeviceRegistry([
   ...libraryDevices.list(),
+  plateDescriptor,
   limiterDescriptor,
   instrument(BUILT_IN_INSTRUMENT),
 ])
+
+/** The plate as a piece starts with it: first on the master, every knob where the device has it by default. */
+const PLATE = {
+  id: 'reverb',
+  deviceId: 'plate-reverb',
+  params: { mix: 0.35, decay: 0.7, damping: 0.3, predelayMs: 20 },
+  bypass: false,
+}
 
 /** The limiter as a piece starts with it. */
 const LIMITER = {
@@ -103,11 +121,24 @@ const LIMITER = {
 /** The limiter as a piece from before it is given one: as it was then, without auto gain. */
 const EARLIER_LIMITER = { ...LIMITER, params: { ceiling: -1, gain: 0, release: 1.5, ride: 1 } }
 
-/** A piece as a build before the master's limiter saved it. */
+/** A piece as a build before the master's limiter saved it: nothing on its master, the plate neither, and no word on either. */
 function savedBeforeTheLimiter(sampleId = 7) {
   const old = parseScore(serializeScore(withSound(sampleId).score))
   old.master.inserts = []
   delete old.meta
+  return new ScoreDocument(old)
+}
+
+/**
+ * A piece as a build from before the master's plate was an effect of its
+ * chain saved it: no plate on the master, and the plate's knobs in
+ * `meta.reverb`, or no entry at all for one from before they were kept.
+ */
+function savedBeforeThePlate(reverb?: JsonValue, sampleId = 7) {
+  const old = parseScore(serializeScore(withSound(sampleId).score))
+  old.master.inserts = old.master.inserts.filter((device) => device.id !== MASTER_REVERB)
+  const { [REVERB_META]: _carried, ...meta } = old.meta ?? {}
+  old.meta = reverb === undefined ? meta : { ...meta, [REVERB_META]: reverb }
   return new ScoreDocument(old)
 }
 
@@ -152,13 +183,16 @@ describe('arrangement score', () => {
 
   it('starts with a limiter on the master that turns a quiet mix up to a ceiling at -0.3 dB', () => {
     const score = createArrangementScore()
-    expect(score.master.inserts).toEqual([LIMITER])
+    // Last, behind the plate.
+    expect(score.master.inserts).toEqual([PLATE, LIMITER])
     expect(masterLimiterOf(score)).toEqual(LIMITER)
     // And which version of a device its numbers are written for: today's (`device-versions.ts`),
     // as the pan its levels are written for is (`one-channel.ts`).
     expect(score.meta).toEqual({
       [MASTER_LIMITER_META]: { given: true },
       [MIX_META]: { held: true },
+      // The plate is on the chain: there is none for an earlier build's entry to carry.
+      [REVERB_META]: { mix: 0 },
       deviceVersions: { compressor: 2, filter: 2 },
       oneChannel: { pan: 2 },
     })
@@ -198,7 +232,9 @@ describe('arrangement score', () => {
     })
     expect(masterLimiterOf(document.score)).toBeNull()
     for (const op of upgradeOps(document.score)) document.apply(op)
-    expect(document.score.master.inserts.map((device) => device.id)).toEqual(['echo', 'ambient-limiter-1'])
+    // Such a piece played the plate the engine kept, which is carried onto the chain in front of all of it.
+    expect(document.score.master.inserts.map((device) => device.id)).toEqual(['reverb', 'echo', 'ambient-limiter-1'])
+    expect(masterReverbOf(document.score)).toEqual(PLATE)
     // The soft one it would have been given before: the piece is not turned up when it is opened.
     expect(masterLimiterOf(document.score)).toEqual(EARLIER_LIMITER)
     expect(validateScore(document.score, { devices })).toEqual([])
@@ -210,7 +246,7 @@ describe('arrangement score', () => {
     const own = { ...LIMITER, id: 'ambient-limiter-4', params: { ...LIMITER.params, gain: 6 }, bypass: true }
     document.apply({ type: 'device.add', owner: 'master', device: own })
     for (const op of upgradeOps(document.score)) document.apply(op)
-    expect(document.score.master.inserts).toEqual([own])
+    expect(document.score.master.inserts).toEqual([PLATE, own])
     expect(upgradeOps(document.score)).toEqual([])
   })
 
@@ -218,18 +254,19 @@ describe('arrangement score', () => {
     const document = new ScoreDocument(createArrangementScore())
     document.apply({ type: 'device.remove', id: LIMITER.id })
     const opened = parseScore(serializeScore(document.score))
-    expect(opened.master.inserts).toEqual([])
+    expect(opened.master.inserts).toEqual([PLATE])
     expect(upgradeOps(opened)).toEqual([])
     // So does one that was switched off.
     const off = new ScoreDocument(createArrangementScore())
     off.apply({ type: 'device.bypass', device: LIMITER.id, bypass: true })
     expect(upgradeOps(parseScore(serializeScore(off.score)))).toEqual([])
-    expect(off.score.master.inserts).toEqual([{ ...LIMITER, bypass: true }])
+    expect(off.score.master.inserts).toEqual([PLATE, { ...LIMITER, bypass: true }])
   })
 
   it('adds an effect to the master in front of the limiter while that is last, and anywhere else at the end', () => {
     const document = withSound(7)
-    expect(addedEffectIndex(document.score, 'master')).toBe(0)
+    // Behind the plate, which is first.
+    expect(addedEffectIndex(document.score, 'master')).toBe(1)
     expect(addedEffectIndex(document.score, SYNTH_TRACK)).toBeUndefined()
     expect(addedEffectIndex(document.score, 'brush-7')).toBeUndefined()
     document.apply({
@@ -238,8 +275,8 @@ describe('arrangement score', () => {
       device: { id: 'echo', deviceId: 'utility', params: {}, bypass: false },
       index: addedEffectIndex(document.score, 'master'),
     })
-    expect(document.score.master.inserts.map((device) => device.id)).toEqual(['echo', LIMITER.id])
-    expect(addedEffectIndex(document.score, 'master')).toBe(1)
+    expect(document.score.master.inserts.map((device) => device.id)).toEqual(['reverb', 'echo', LIMITER.id])
+    expect(addedEffectIndex(document.score, 'master')).toBe(2)
     // Moved in front by hand, or taken off: an effect goes at the end like anywhere else.
     document.apply({ type: 'device.move', id: LIMITER.id, index: 0 })
     expect(addedEffectIndex(document.score, 'master')).toBeUndefined()
@@ -247,25 +284,29 @@ describe('arrangement score', () => {
     expect(addedEffectIndex(document.score, 'master')).toBeUndefined()
   })
 
-  it('loads a chain on the master in front of the limiter, which stays as it is', () => {
+  it('loads a chain on the master behind the plate and in front of the limiter, which stay as they are', () => {
     const document = withSound(7)
     document.apply({ type: 'device.bypass', device: LIMITER.id, bypass: true })
     document.apply({
       type: 'device.add',
       owner: 'master',
       device: { id: 'echo', deviceId: 'utility', params: {}, bypass: false },
-      index: 0,
+      index: 1,
     })
     const chain = { effects: [{ deviceId: 'utility', params: { pan: 0.5 } }, { deviceId: 'utility' }] }
-    document.apply({ type: 'batch', ops: chainOps(document.score, 'master', chain), label: 'Load' })
+    // As the engine loads one: the plate is the piece's own room while it is first, and a chain is what comes after it.
+    const pinned = masterChainPinned(document.score)
+    expect(pinned).toBe(1)
+    document.apply({ type: 'batch', ops: chainOps(document.score, 'master', chain, pinned), label: 'Load' })
     expect(document.score.master.inserts).toEqual([
+      PLATE,
       { id: 'utility-1', deviceId: 'utility', params: { pan: 0.5 }, bypass: false },
       { id: 'utility-2', deviceId: 'utility', params: {}, bypass: false },
       { ...LIMITER, bypass: true },
     ])
     // One undo puts back what was there.
     document.undo()
-    expect(document.score.master.inserts.map((device) => device.id)).toEqual(['echo', LIMITER.id])
+    expect(document.score.master.inserts.map((device) => device.id)).toEqual(['reverb', 'echo', LIMITER.id])
   })
 
   it('lets a chain with a limiter of its own take the place of the master\'s, and replaces any other chain whole', () => {
@@ -356,7 +397,7 @@ describe('arrangement score', () => {
       { id: 'utility-3', deviceId: 'utility', params: {}, bypass: true },
     ])
     // The master has none of it, and one undo takes the whole chain back.
-    expect(document.score.master.inserts).toEqual([LIMITER])
+    expect(document.score.master.inserts).toEqual([PLATE, LIMITER])
     document.undo()
     expect(findTrack(document.score, 'brush-7')?.strip.inserts.map((device) => device.id)).toEqual(['brush-7-trim', 'utility-1'])
     // The instrument's strip and the input's take one the same way; a strip the piece does not have is said.
@@ -371,13 +412,14 @@ describe('arrangement score', () => {
       type: 'device.add',
       owner: 'master',
       device: { id: 'echo', deviceId: 'utility', params: {}, bypass: false },
-      index: 0,
+      index: 1,
     })
     const chain = {
       effects: [{ deviceId: 'utility', params: { pan: 0.5 } }, { deviceId: 'utility' }, { deviceId: MASTER_LIMITER, params: { ceiling: -2 } }],
     }
     document.apply({ type: 'batch', ops: chainAddOps(document.score, 'master', chain), label: 'Add' })
     expect(document.score.master.inserts).toEqual([
+      PLATE,
       { id: 'echo', deviceId: 'utility', params: {}, bypass: false },
       { id: 'utility-1', deviceId: 'utility', params: { pan: 0.5 }, bypass: false },
       { id: 'utility-2', deviceId: 'utility', params: {}, bypass: false },
@@ -385,19 +427,19 @@ describe('arrangement score', () => {
       LIMITER,
     ])
     document.undo()
-    expect(document.score.master.inserts.map((device) => device.id)).toEqual(['echo', LIMITER.id])
+    expect(document.score.master.inserts.map((device) => device.id)).toEqual(['reverb', 'echo', LIMITER.id])
 
     // A limiter alone leaves nothing to add there.
     expect(chainAddOps(document.score, 'master', { effects: [{ deviceId: MASTER_LIMITER }] })).toEqual([])
     // One that is not the chain's last effect is one of its effects, and goes with them.
     const inside = { effects: [{ deviceId: MASTER_LIMITER, params: { ceiling: -6 } }, { deviceId: 'utility' }] }
     document.apply({ type: 'batch', ops: chainAddOps(document.score, 'master', inside), label: 'Add' })
-    expect(document.score.master.inserts.map((device) => device.id)).toEqual(['echo', 'ambient-limiter-2', 'utility-1', LIMITER.id])
+    expect(document.score.master.inserts.map((device) => device.id)).toEqual(['reverb', 'echo', 'ambient-limiter-2', 'utility-1', LIMITER.id])
     // A limiter of another kind is one of the chain's effects wherever it stands, its last place too: only the master's kind is left out.
     document.undo()
     const squashed = { effects: [{ deviceId: 'utility' }, { deviceId: 'fet-limiter', params: { input: 0.5 } }] }
     document.apply({ type: 'batch', ops: chainAddOps(document.score, 'master', squashed), label: 'Add' })
-    expect(document.score.master.inserts.map((device) => device.id)).toEqual(['echo', 'utility-1', 'fet-limiter-1', LIMITER.id])
+    expect(document.score.master.inserts.map((device) => device.id)).toEqual(['reverb', 'echo', 'utility-1', 'fet-limiter-1', LIMITER.id])
   })
 
   it('adds a whole chain, its limiter too, at the end of a master whose limiter is not last, and of any other strip', () => {
@@ -406,12 +448,12 @@ describe('arrangement score', () => {
     const bare = withSound(7)
     bare.apply({ type: 'device.remove', id: LIMITER.id })
     bare.apply({ type: 'batch', ops: chainAddOps(bare.score, 'master', chain), label: 'Add' })
-    expect(bare.score.master.inserts.map((device) => device.id)).toEqual(['utility-1', 'ambient-limiter-1'])
+    expect(bare.score.master.inserts.map((device) => device.id)).toEqual(['reverb', 'utility-1', 'ambient-limiter-1'])
     // Moved in front of another effect by hand: what is added goes last, as one effect does.
     const moved = withSound(7)
     moved.apply({ type: 'device.add', owner: 'master', device: { id: 'echo', deviceId: 'utility', params: {}, bypass: false } })
     moved.apply({ type: 'batch', ops: chainAddOps(moved.score, 'master', chain), label: 'Add' })
-    expect(moved.score.master.inserts.map((device) => device.id)).toEqual([LIMITER.id, 'echo', 'utility-1', 'ambient-limiter-2'])
+    expect(moved.score.master.inserts.map((device) => device.id)).toEqual(['reverb', LIMITER.id, 'echo', 'utility-1', 'ambient-limiter-2'])
     // A sound's strip has no limiter of the piece's to keep last.
     const sound = withSound(7)
     sound.apply({ type: 'batch', ops: chainAddOps(sound.score, 'brush-7', chain), label: 'Add' })
@@ -572,6 +614,7 @@ describe('arrangement score', () => {
     for (const op of repairOps(document.score, devices)) document.apply(op)
     expect(isRenderable(document.score, devices)).toBe(true)
     expect(document.score.master.inserts).toEqual([
+      PLATE,
       LIMITER,
       { id: 'trim', deviceId: 'utility', params: { pan: 0.5 }, bypass: false },
     ])
@@ -603,7 +646,7 @@ describe('arrangement score', () => {
       { ...utility, params: { ...utility.params, later: { id: 900, name: 'Later', min: 0, max: 2, default: 1, taper: 'linear', unit: '' } } },
     ])
     for (const op of restoreOps(document.score, later)) document.apply(op)
-    expect(document.score.master.inserts[1]).toEqual({
+    expect(document.score.master.inserts[2]).toEqual({
       id: 'trim',
       deviceId: 'utility',
       // A value from when the knob reached further stops where its range does now.
@@ -638,7 +681,7 @@ describe('arrangement score', () => {
     document.apply({ type: 'device.setParam', device: 'trim', param: 'later', value: 0.25 })
     document.apply({ type: 'device.remove', id: 'trim-2' })
     for (const op of restoreOps(document.score, later)) document.apply(op, { history: false })
-    expect(document.score.master.inserts[1].params).toEqual({ later: 0.25 })
+    expect(document.score.master.inserts[2].params).toEqual({ later: 0.25 })
     // The one whose device was taken off stays kept: the undo that brings the device back finds it.
     expect(keptParamsOf(document.score)).toEqual({ 'trim-2': { deviceId: 'utility', params: { later: 3 } } })
     document.undo()
@@ -678,7 +721,7 @@ describe('arrangement score', () => {
     for (const op of repairOps(document.score, presets)) document.apply(op, { history: false })
     const kept = keptParamsOf(document.score)
     expect(kept).toEqual({ trim: { deviceId: 'utility', preset: 'Init', params: { later: 3 } } })
-    const trim = document.score.master.inserts[1]
+    const trim = document.score.master.inserts[2]
     expect(keptFor(kept, trim)).toEqual(kept.trim)
     // Another preset loaded since: the setting was the other sound's, and waits for it.
     expect(keptFor(kept, { ...trim, preset: 'Other' })).toBeNull()
@@ -702,8 +745,8 @@ describe('arrangement score', () => {
     const kept = keptParamsOf(document.score)
     expect(kept).toEqual({ verb: { deviceId: 'plate-reverb', params: { later: 3 } } })
     // As the piece comes in it still names the former id; the arrangement moves it on to the id of today.
-    expect(keptFor(kept, document.score.master.inserts[1])).toEqual(kept.verb)
-    expect(keptFor(kept, { ...document.score.master.inserts[1], deviceId: 'plate-reverb' })).toEqual(kept.verb)
+    expect(keptFor(kept, document.score.master.inserts[2])).toEqual(kept.verb)
+    expect(keptFor(kept, { ...document.score.master.inserts[2], deviceId: 'plate-reverb' })).toEqual(kept.verb)
   })
 
   it('leaves what another build wrote under the entry as it is, and moves kept settings with a device given a new id', () => {
@@ -789,12 +832,12 @@ describe('arrangement score', () => {
   })
 
   it('keeps the limiter in a piece for a build that has none, as a stand-in, and plays the rest', () => {
-    const without = new DeviceRegistry([...libraryDevices.list(), instrument(BUILT_IN_INSTRUMENT)])
+    const without = new DeviceRegistry([...libraryDevices.list(), plateDescriptor, instrument(BUILT_IN_INSTRUMENT)])
     const document = withSound(7)
     expect(isRenderable(document.score, without)).toBe(false)
     standInForUnknown(document.score, without)
     expect(repairOps(document.score, without)).toEqual([])
-    expect(document.score.master.inserts).toEqual([LIMITER])
+    expect(document.score.master.inserts).toEqual([PLATE, LIMITER])
     expect(isRenderable(document.score, without)).toBe(true)
     expect(without.describe(MASTER_LIMITER)).toMatchObject({ unavailable: true, name: 'Ambient Limiter' })
   })
@@ -828,6 +871,7 @@ describe('arrangement score', () => {
     // A hosted plug-in: its descriptor has no parameter table to check against.
     const registry = new DeviceRegistry()
     registry.register(devices.describe('utility'))
+    registry.register(devices.describe(MASTER_REVERB_DEVICE))
     registry.register(devices.describe(MASTER_LIMITER))
     registry.register(devices.describe(BUILT_IN_INSTRUMENT))
     registry.register({

@@ -3,7 +3,7 @@
 // The library renders an engine on an offline context from a virtual clock,
 // so a bounce is a function of the arrangement alone. This module reads what
 // the running engine is playing (strokes as clips, level lanes, the mixer, the
-// effect chains, the plate) and builds the same graph a second time with
+// effect chains, the master's plate among them) and builds the same graph a second time with
 // `LiveEngine.build`, the code that built the first: the strokes and lanes go
 // into the second engine's own score document, as they do in the first. The
 // timeline is rendered without the loop, the reverb rings out after the last
@@ -117,7 +117,6 @@ import {
   CLIPS_GROUP,
   LIMITER_AUTO_GAIN,
   MASTER_LIMITER,
-  REVERB_META,
   SYNTH_TRACK,
   brushLaneId,
   brushTrackName,
@@ -127,7 +126,6 @@ import {
   sampleSourceId,
   soundOps,
 } from './arrangement-score'
-import { REVERB_PARAMS } from './live-controls'
 import { isUnknownDevice, nameFromId } from './unknown-devices'
 import { VIBE_META, type VibeSetting } from './vibes'
 import {
@@ -135,7 +133,6 @@ import {
   LIVE_ENGINE_OPTIONS,
   LOOP_LENGTH_SEC,
   LiveEngine,
-  MASTER_PINNED_INSERTS,
   PERFORM_SPACE_REST,
   SCHEDULE_TICK_MS,
   type BrushTrack,
@@ -290,10 +287,14 @@ export interface InstrumentState {
 export interface MixState {
   sampleRate: number
   masterLevel: number
-  plate: DeviceState
-  /** A bypassed plate is left in, bypassed: it is the master's pinned insert. */
-  plateBypass: boolean
+  /** The master's effects in order, its plate among them while that is on. */
   masterEffects: DeviceState[]
+  /**
+   * How many of `masterEffects` come before the vibe's medium: those up to
+   * the master's plate, and the plate (`master-stages.ts`). Left out or 0,
+   * the medium comes first, as on a master without a plate.
+   */
+  masterStagesAt?: number
   /** The vibe of the piece: its room and its medium (`vibes.ts`). */
   vibe: VibeSetting
   /** The bus all painted sound runs through. */
@@ -420,18 +421,23 @@ function instrumentState(live: LiveEngine, states: PluginStates, moved: Moved): 
  * it; `states` is what `capturePluginStates` read just before.
  */
 export function captureMix(live: LiveEngine, states: PluginStates = NO_STATES): MixState {
-  const master = live.engine.master
+  // The master's effects alone: the stages the engine keeps among them are built again by the render's own engine.
+  const master = live.masterEffects
   const moved = movedIn(live)
-  const plate = deviceState(live.plate)
+  const masterEffects = effectsOf(master.inserts, 0, states, moved)
+  const plate = live.masterPlate()
+  // The vibe's medium stands right behind the plate: behind as many of the effects that go across.
+  const masterStagesAt = plate ? effectsOf(master.inserts.slice(0, master.inserts.indexOf(plate) + 1), 0).length : 0
   // A performance is not the piece: with the Space dial turned, the mix goes in as composed. By where the
   // graph has the dial: on its way back to rest the dial reads at rest and the plate is not there yet.
-  if (live.performSpaceOnGraph !== PERFORM_SPACE_REST) plate.params.mix = live.composedReverbMix
+  if (plate && !plate.bypass && live.performSpaceOnGraph !== PERFORM_SPACE_REST) {
+    masterEffects[masterStagesAt - 1].params.mix = live.composedReverbMix
+  }
   return {
     sampleRate: live.context.sampleRate,
     masterLevel: master.targetLevel,
-    plate,
-    plateBypass: live.plate.bypass,
-    masterEffects: effectsOf(master.inserts, MASTER_PINNED_INSERTS, states, moved),
+    masterEffects,
+    masterStagesAt,
     vibe: { ...live.vibe },
     clips: {
       strip: stripState(live.clips.strip),
@@ -947,7 +953,7 @@ async function applyInstrument(
 
 /**
  * Makes `offline`, a freshly built engine, the mix that was captured; the
- * plate's values and the Master fader go in when it is built, from its document. The instrument is set up only when
+ * Master fader goes in when it is built, from its document. The instrument is set up only when
  * `withInstrument` says something will play it.
  *
  * The effects are put on the strips by hand, and a strip does not dispose its
@@ -966,12 +972,14 @@ export async function applyMix(
     made.push(...devices)
     return devices
   }
-  offline.plate.bypass = mix.plateBypass
   // The document first: nothing changes it after this, so what is added to
   // the strips by hand below is not something a later render would take off.
   const channels = mix.channels ?? []
   await arrange(offline, mix.brushes, channels, withInstrument ? mix.instrument.fadeIn : undefined)
-  for (const device of await make(mix.masterEffects)) engine.master.addInsert(device)
+  const masterEffects = await make(mix.masterEffects)
+  for (const device of masterEffects) engine.master.addInsert(device)
+  // The vibe's medium and the Tone filter go where they stood among them: behind the plate.
+  offline.standStagesBehind(masterEffects[(mix.masterStagesAt ?? 0) - 1] ?? null)
   for (const device of await make(mix.clips.effects)) offline.clips.strip.addInsert(device)
   for (const brush of mix.brushes) {
     const { track } = brushOf(offline, brush.sampleId)
@@ -1266,25 +1274,25 @@ export interface Bounce extends Rendered {
 /**
  * The document a render starts from. The engine takes its loop from the
  * score, so the one pass is declared there: no wrap, and no end for a stroke
- * that overhangs the loop to be cut at. Its master has no effects, and the
- * Master fader, the reverb's knobs and the vibe are declared there too, since
- * the engine takes all three from its document. With `instrument`, the keys
+ * that overhangs the loop to be cut at. Its master has no effects (the
+ * captured ones are put on by hand, the plate among them), and the Master
+ * fader and the vibe are declared there too, since the engine takes both
+ * from its document. With `instrument`, the keys
  * play the captured one from the first frame: it is made on its settings and
  * its state instead of gliding there from its defaults.
  */
 export function onePassScore(mix: MixState, instrument?: InstrumentState): Score {
   const score = createArrangementScore()
   score.transport.loop = { enabled: false, lengthSec: null }
-  // The master's effects are the captured ones, the limiter among them when
-  // it is on: the one a new piece starts with would be a second.
+  // The master's effects are the captured ones, the plate and the limiter
+  // among them when they are on: the ones a new piece starts with would be seconds.
   score.master.inserts = []
   // Where the engine's own master is made, so the document asks for no move.
   score.master.level = mix.masterLevel
-  // The engine takes the reverb and the vibe from the document as it is
-  // built: the plate, the room and the medium are there before the first stroke.
+  // The engine takes the vibe from the document as it is built: the room
+  // and the medium are there before the first stroke.
   score.meta = {
     ...score.meta,
-    [REVERB_META]: Object.fromEntries(REVERB_PARAMS.map((param) => [param, mix.plate.params[param]])),
     [VIBE_META]: { id: mix.vibe.id, amount: mix.vibe.amount },
   }
   const device = instrumentOf(score)
@@ -1478,7 +1486,6 @@ export async function renderBounce(
       },
       build: async (engine: Engine): Promise<void> => {
         if (playing) checkInstrument(engine.devices, mix.instrument)
-        // The plate starts on the captured values, which the document carries, instead of gliding from its defaults.
         const offline = await LiveEngine.build(
           engine,
           devices,

@@ -1343,13 +1343,15 @@ describe('Arrangement', () => {
     arrangement.setDepth(0.5)
     expect(arrangement.snapshot.depth).toBe(0.5)
     // Beside the marks every piece carries: that it was given its master limiter, that it holds the Master fader,
-    // and which version of a device, and which pan, its numbers are written for.
+    // which version of a device, and which pan, its numbers are written for, and that its reverb is on the
+    // master's chain (the mix an earlier build would read is 0).
     expect(arrangement.score.meta).toEqual({
       depth: { amount: 0.5 },
       masterLimiter: { given: true },
       mix: { held: true },
       deviceVersions: { compressor: 2, filter: 2 },
       oneChannel: { pan: 2 },
+      reverb: { mix: 0 },
       beats: { a: 6 },
     })
     const half = strokePlace({ row: 12, rows: 2 }, 0.5)
@@ -1500,12 +1502,14 @@ describe('Arrangement', () => {
     expect(arrangement.snapshot.key).toEqual(DEFAULT_SCALE_LOCK)
     expect(arrangement.snapshot.chords).toEqual(DEFAULT_CHORDS)
     // Neither is written until it is set: a new piece's meta says only that it has its master limiter, that it
-    // holds the Master fader, and which version of a device, and which pan, its numbers are written for.
+    // holds the Master fader, which version of a device, and which pan, its numbers are written for, and that
+    // its reverb is on the master's chain.
     expect(arrangement.score.meta).toEqual({
       masterLimiter: { given: true },
       mix: { held: true },
       deviceVersions: { compressor: 2, filter: 2 },
       oneChannel: { pan: 2 },
+      reverb: { mix: 0 },
     })
 
     arrangement.setKey({ root: 2, scale: 'dorian' })
