@@ -79,9 +79,11 @@ the plate's box has the same one, so a saved map lands where it did.
 In a piece without the plate, Mix turned above 0 puts the plate back at the
 head of the chain on its starting settings, and the other three do nothing.
 That goes for a controller too: the surface is answered for the plate while
-it is away (`absentPlate` in `audio/live-controls.ts`), Mix reading 0. The
-plate comes back under its own id, `reverb`, unless another device of the
-piece has that id; then nothing is added.
+it is away (`absentPlate` in `audio/live-controls.ts`), Mix reading 0, and
+goes on being answered from the piece while the plate is being made, so a
+knob swept up from nothing lands where the sweep ends. The plate comes back
+under its own id, `reverb`, unless another device of the piece has that id;
+then nothing is added, and that device is written as any effect is.
 
 ## The Space dial
 

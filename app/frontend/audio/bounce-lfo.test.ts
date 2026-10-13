@@ -214,7 +214,7 @@ describe('an export of a piece with an LFO on a knob', () => {
     const livePlate = live.masterPlate()!
     const mixId = live.engine.devices.describe(MASTER_REVERB_DEVICE).params.mix.id
     const told = (livePlate.output as unknown as MockAudioWorkletNode).port.posted.calls.map(([message]) => message)
-    expect(told.at(-1)).toEqual({ type: 'set-param', paramId: mixId, value: performedMix(PLATE_DEFAULTS.mix, 1) })
+    expect(told[told.length - 1]).toEqual({ type: 'set-param', paramId: mixId, value: performedMix(PLATE_DEFAULTS.mix, 1) })
     expect(livePlate.getParam('mix')).toBe(PLATE_DEFAULTS.mix)
 
     const mix = captureMix(live)

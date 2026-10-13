@@ -475,15 +475,17 @@ function deviceFor(engine: LiveEngine | null, id: string): Device | undefined {
 }
 
 /**
- * What answers for the master's plate in a piece that has none: its knobs
- * where `reverbOf` reads them (Mix at 0), and nothing to write to. A turn of
- * one is the arrangement's to make (`reverbOps` in `arrangementWriter`), and
- * the surface asks for a device before it hands a turn over. Nothing for a
- * plate that is in the piece and not made yet, and nothing where the plate
- * has no place to come back to.
+ * What answers for the master's plate while the graph has none: its knobs
+ * where `reverbOf` reads them (Mix at 0 in a piece without it), and nothing
+ * to write to. A turn of one is the arrangement's to make (`reverbOps` in
+ * `arrangementWriter`), and the surface asks for a device before it hands a
+ * turn over. That goes for a plate the piece has and the graph is still
+ * making too: a knob swept up from nothing brings the plate back with its
+ * first step, and the rest of the sweep is not to be lost while it is made.
+ * Nothing where the plate has no place to come back to.
  */
 function absentPlate(score: Score): Device | undefined {
-  if (masterReverbOf(score) || masterReverbIdHeld(score)) return undefined
+  if (!masterReverbOf(score) && masterReverbIdHeld(score)) return undefined
   const absent: Pick<Device, 'params' | 'getParam' | 'setParam'> = {
     params: PLATE_REVERB_PARAMS,
     getParam: (param) => reverbOf(score)[param as ReverbParam],
@@ -506,7 +508,9 @@ function arrangementWriter(live: () => LiveEngine | null, history = true): Contr
     const engine = live()
     if (!engine) return false
     const spec = liveControlFor(write.target)
-    if (spec && spec.target.kind === 'device') {
+    // Another effect going by the plate's id is written as any effect is: its knob of that name is its own.
+    const plated = masterReverbOf(engine.arbiter.score) !== null || !masterReverbIdHeld(engine.arbiter.score)
+    if (spec && spec.target.kind === 'device' && plated) {
       // The workstation's own range (Decay stops short of an endless tail), and Mix brings back a plate that was taken off.
       const param = spec.target.param as ReverbParam
       const ops = reverbOps(engine.arbiter.score, param, write.value)
