@@ -7,6 +7,7 @@ import { addFolderInfo, folderInfo, folderLabel, folderLine, keepFolds, localTab
 import { NO_FAULTS, type SampleFaults } from './sample-faults'
 import { sampleKey } from './pick-prefs'
 import { queryWords, searchRows } from './pick-search'
+import PreviewScrub from './preview-scrub'
 import PreviewVolumeFader, { type PreviewVolumeProps } from './preview-volume-fader'
 import { DEFAULT_PREVIEW_VOLUME_DB } from './preview-volume'
 import { hideDragImage, setSampleDragData } from './sample-drag'
@@ -260,6 +261,19 @@ interface SampleBrowserProps extends PreviewModeProps, PreviewVolumeProps {
   readingSampleId?: number | null
   onPlay: (sample: SampleItem) => void
   onStop: () => void
+  /**
+   * Where in its sound the row that sounds was started, in seconds, and a count that goes up at each start:
+   * the line along the row runs from there. `here` is a row this station plays and can say the play of:
+   * without it (a remote, the brush heard while painting) the preview position stays at rest.
+   */
+  playingFrom?: { sec: number; turn: number; here: boolean }
+  /**
+   * Plays a sound from that many seconds into it: the preview position at the foot of the pane, over
+   * the preview volume, where the play is put anywhere in the sound being heard. Left out, the pane has none.
+   */
+  onPlayFrom?: (sample: SampleItem, fromSec: number) => void
+  /** How far into its sound the row being heard is, in seconds, asked each frame while it sounds; null where that is not known. */
+  previewPosition?: () => number | null
   /** The sample the paint tool lays down; clicking a row picks it and, with Play on click on, plays it. */
   brushSampleId: number | null
   onPickBrush: (sample: SampleItem) => void
@@ -337,6 +351,8 @@ const TREE_STEP_PX = 12
 const ROW_INSET_PX = 6
 
 const NO_FACTORY_SAMPLES: readonly FactorySampleItem[] = []
+const STARTED_AT_ITS_START = { sec: 0, turn: 0, here: true }
+const NO_POSITION = () => null
 const NO_TAKES_IN_USE: ReadonlySet<number> = new Set()
 const NO_TAKES: readonly TakeSampleItem[] = []
 
@@ -359,7 +375,7 @@ export function initialBrowserView(samples: readonly SampleItem[], factorySample
   return { mode: 'samples', tab: samples.length === 0 && factorySamples.length > 0 ? 'factory' : 'library' }
 }
 
-export default function SampleBrowser({ remote = null, samples, library, factorySamples = NO_FACTORY_SAMPLES, soundPacks = SOUND_PACKS, onFetchSoundPacks = loadSoundPacks, madeSamples, generate, make, makeReady = false, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, onClean, onPull, takesPersistent = true, presets, chains, effects, localSamples, localFolders, enabled, playingSampleId, readingSampleId = null, onPlay, onStop, brushSampleId, onPickBrush, onOpenChain, onRowMenu, onLayAcross, layNote = null, onGrab, onDragChange, brushColours, inPiece, sampleInfo, sampleFaults = NO_FAULTS, previewMode = false, onPreviewModeChange, previewVolume = DEFAULT_PREVIEW_VOLUME_DB, onPreviewVolumeChange, className = '', style, children }: SampleBrowserProps) {
+export default function SampleBrowser({ remote = null, samples, library, factorySamples = NO_FACTORY_SAMPLES, soundPacks = SOUND_PACKS, onFetchSoundPacks = loadSoundPacks, madeSamples, generate, make, makeReady = false, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, onClean, onPull, takesPersistent = true, presets, chains, effects, localSamples, localFolders, enabled, playingSampleId, readingSampleId = null, onPlay, onStop, playingFrom = STARTED_AT_ITS_START, onPlayFrom, previewPosition = NO_POSITION, brushSampleId, onPickBrush, onOpenChain, onRowMenu, onLayAcross, layNote = null, onGrab, onDragChange, brushColours, inPiece, sampleInfo, sampleFaults = NO_FAULTS, previewMode = false, onPreviewModeChange, previewVolume = DEFAULT_PREVIEW_VOLUME_DB, onPreviewVolumeChange, className = '', style, children }: SampleBrowserProps) {
   const list = useRef<HTMLDivElement>(null)
   const madeWays = { make: make !== undefined && makeReady, generate: generate !== undefined }
   const fileInput = useRef<HTMLInputElement>(null)
@@ -514,6 +530,16 @@ export default function SampleBrowser({ remote = null, samples, library, factory
   }
   // The row painting is done with, when this list has it: the footer says what it is.
   const brush = brushSampleId === null ? undefined : activeList.find((sample) => sample.id === brushSampleId)
+  // The sound the preview position is of: the one that sounds or is being read, else the brush, whichever source lists it.
+  const heardId = playingSampleId ?? readingSampleId ?? brushSampleId
+  const heard = useMemo(() => {
+    if (heardId === null) return undefined
+    for (const listed of [activeList, factorySamples, madeSamples ?? NO_FACTORY_SAMPLES, samples, takes ?? NO_TAKES, localSamples]) {
+      const found = listed.find((sample) => sample.id === heardId)
+      if (found) return found
+    }
+    return undefined
+  }, [heardId, activeList, factorySamples, madeSamples, samples, takes, localSamples])
 
   function upload(e: FormEvent) {
     e.preventDefault()
@@ -675,7 +701,7 @@ export default function SampleBrowser({ remote = null, samples, library, factory
             <button type="button" disabled={takeInUse} onClick={(event) => { event.stopPropagation(); twoPresses.press(`take:${sample.id}`, () => onDeleteTake(sample)) }} aria-label={twoPresses.armed === `take:${sample.id}` ? `Delete ${sample.name}: press again` : `Delete ${sample.name}`} title={takeInUse ? 'In use: remove its strokes, and any sound made from it, first' : 'Delete this take'} className={`al-cell w-5 border-l border-r-0 al-on-hover hover:text-al-danger ${twoPresses.armed === `take:${sample.id}` ? 'al-cell--armed' : ''}`} data-testid="take-delete" {...infoProps('Delete take', takeInUse ? 'Held while this take is in use. Remove its strokes from the field, and delete any sound made from it, and it can go.' : infoText('Deletes this take from this browser for good. Save it as a WAV file first to keep a copy.', TWO_PRESSES_INFO))}>×</button>
           )}
         </span>
-        {playing && <ProgressLine durationSec={durationSec} />}
+        {playing && <ProgressLine key={playingFrom.turn} durationSec={durationSec} fromSec={playingFrom.sec} />}
       </li>
     )
   }
@@ -759,7 +785,8 @@ export default function SampleBrowser({ remote = null, samples, library, factory
     const { described, kind, bpm, durationSec } = describe(sample)
     const isBrush = brushSampleId === sample.id
     const colour = isBrush || !inPiece || inPiece.has(sample.id) ? brushColours.get(sample.id) : undefined
-    const shows = [sample.name, sample.url, playingSampleId === sample.id, readingSampleId === sample.id, isBrush, colour, kind, bpm, durationSec, described?.description, sampleFaults.get(sample.id), enabled, previewMode, filter, starred.has(sampleKey(sample.id, sample.name)), onLayAcross !== undefined, onOpenChain !== undefined, onRowMenu !== undefined, onClean !== undefined, onPull !== undefined].join('\u0001')
+    // Where it was started is the row's to show only while it sounds: a jump in one sound draws no other row again.
+    const shows = [sample.name, sample.url, playingSampleId === sample.id && `${playingFrom.turn} ${playingFrom.sec}`, readingSampleId === sample.id, isBrush, colour, kind, bpm, durationSec, described?.description, sampleFaults.get(sample.id), enabled, previewMode, filter, starred.has(sampleKey(sample.id, sample.name)), onLayAcross !== undefined, onOpenChain !== undefined, onRowMenu !== undefined, onClean !== undefined, onPull !== undefined].join('\u0001')
     return <SteadyRow key={sample.id} shows={shows} draw={() => row(sample)} />
   }
 
@@ -946,6 +973,19 @@ export default function SampleBrowser({ remote = null, samples, library, factory
           </ListFooter>
         )
       })()}
+      {onPlayFrom && (
+        <PreviewScrub
+          sound={heard ? { id: heard.id, name: heard.name, durationSec: sampleInfo.get(heard.id)?.durationSec ?? describedById.get(heard.id)?.durationSec ?? takeById.get(heard.id)?.durationSec ?? null, peaks: sampleInfo.get(heard.id)?.peaks ?? null } : null}
+          playing={heard !== undefined && playingSampleId === heard.id && playingFrom.here}
+          reading={heard !== undefined && readingSampleId === heard.id && !remote}
+          enabled={enabled}
+          position={previewPosition}
+          onPlay={(fromSec) => { if (heard) onPlayFrom(heard, fromSec) }}
+          onStop={onStop}
+          // A remote has no sound of its own: a row played from it is heard on the main station, where its play cannot be moved from here.
+          held={remote ? `Held on a remote: a row played from here is heard on ${remote.main?.trim() || 'the main station'}, from its start. Its play is moved there.` : null}
+        />
+      )}
       </>)}
       {onPreviewVolumeChange && (
         <PreviewVolumeFader

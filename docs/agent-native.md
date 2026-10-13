@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-436 things a person can do: 423 an agent can do too, through 220 tools, and 13 only a person can.
+437 things a person can do: 424 an agent can do too, through 220 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
@@ -638,6 +638,7 @@ message.
 | Star a sample, and take the star off | Sample row, the star at its end | `set_starred` | The key is sample:<id>, or sample:local:<file name> for a local file. |
 | Walk the list with the keys: the row above or below becomes the brush, Space plays or stops it | Browser, Samples, with the list focused: Up, Down, Space or Shift+Return | `set_brush`, `audition_sound`, `stop_audition` | The keys are the person's way through the list; the agent names the sound it means. |
 | Play and stop a sound | Sample row, its play cell (a click on the row with Play on click on) | `audition_sound`, `stop_audition` | The play cell also picks its row as the brush; audition_sound leaves the brush alone, and set_brush picks. The agent cannot hear; get_sound with analyze measures instead. |
+| Put the play anywhere in a sound that is heard, or start it from there: skip and scrub through a long sample | Browser, Samples, the preview position at its foot, over the preview volume: a click or a drag on the waveform; Left, Right and Home with the focus on it; the play cell beside it | `audition_sound`, `stop_audition`, `get_state` | fromSec, in seconds into the sound; again with another fromSec moves the play while it sounds. Where the play stands is auditioning.atSec in get_state, of lengthSec. The play cell beside the waveform plays the sound from its start and stops it. A row plays to its end however long it is. |
 | Upload a sound to the library | Browser, Library, Upload | `save_sound_to_library` | The agent uploads any sound already in the app. Choosing a file from disk is the person's: the browser shows its file picker only to them. The library is the account's, so this needs the person signed in, on the website or in the desktop app. |
 | Delete a library sound | Library row, × | `delete_library_sound` | Cannot be undone; the agent is told to ask first. It goes from the library on the website and in the desktop app alike. |
 | See the same library on the website and in the desktop app, and whether a sound can be added to it here | Browser, Library: the list, and the line that says to sign in where nobody is | `list_sounds`, `get_state` | The library is kept in the account. get_state says under library.state whether it can be added to here (ready), nobody is signed in (signed-out) or the page has no server (no-server). The list is read again when the window comes back to the front; signing in is the person's. |
