@@ -3772,6 +3772,7 @@ describe(
       assert.equal(await updateItem(), 'Check for Updates…')
       // The app is its own way to itself: the browser's link to the Mac app is not here.
       assert.equal(await page.getByTestId('settings-mac-app').count(), 0)
+      assert.equal(await page.getByTestId('mac-app-cell').count(), 0)
     })
 
     it('asks the site what its stamp says when Check for updates is pressed, and says it is the newest', async () => {
