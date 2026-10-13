@@ -1,7 +1,7 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 
 import { parsePushPortName, type ControlSurface, type StorageLike } from '@kieranklaassen/live-mix'
-import { DeviceFrame, infoProps, infoText, KeptSheet, LiveMixProvider, type MeterSource, PlainAction, SheetPart, Tick } from '@kieranklaassen/live-mix/react'
+import { DeviceFrame, infoProps, infoText, KeptSheet, LiveMixContext, LiveMixProvider, type MeterSource, PlainAction, SheetPart, Tick } from '@kieranklaassen/live-mix/react'
 
 import { soundStripOwner } from '@/audio/arrangement-score'
 import type { PluginBuffer, PluginHostState } from '@/audio/plugin-host'
@@ -360,6 +360,20 @@ export function bringIntoBar(bar: HTMLElement, control: HTMLElement): void {
   const box = control.getBoundingClientRect()
   if (box.width === 0 || (box.left >= edge.left && box.right <= edge.right)) return
   control.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+}
+
+/**
+ * The kit's context with the master as its effects alone (`master-stages.ts`), its plate one of them:
+ * the kit tells the master's chain by the engine's own master, so the chain is handed that one. The
+ * rest of the context around it (its frames, its versions) goes on as it was.
+ */
+function MasterEffectsContext({ live, children }: { live: LiveEngine; children: ReactNode }) {
+  const around = useContext(LiveMixContext)
+  return (
+    <LiveMixProvider engine={live.effectsEngine} arbiter={live.arbiter} frame={around?.frame} versions={around?.versions}>
+      {children}
+    </LiveMixProvider>
+  )
 }
 
 export default function DeviceStrip({
@@ -906,11 +920,7 @@ export default function DeviceStrip({
               <Flow kind="audio" />
               {live && (
                 <>
-                  {/*
-                    The master as its effects alone (`master-stages.ts`), its plate one of them: the kit
-                    tells the master's chain by the engine's own master, so it is handed that one here.
-                  */}
-                  <LiveMixProvider engine={live.effectsEngine} arbiter={live.arbiter}>
+                  <MasterEffectsContext live={live}>
                     <EffectChain
                       strip={live.masterEffects}
                       live={live}
@@ -920,7 +930,7 @@ export default function DeviceStrip({
                       panelProps={CHAIN_PANEL}
                       data-testid="master-chain"
                     />
-                  </LiveMixProvider>
+                  </MasterEffectsContext>
                   <Flow kind="audio" />
                 </>
               )}

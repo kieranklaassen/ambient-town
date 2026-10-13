@@ -33,7 +33,17 @@ fader ─► vibe's medium ─► Tone ─► effects ─► limiter            
 ```
 
 The plate can be dragged: the medium and Tone follow it, and what is in front
-of the plate is then in front of them too.
+of the plate is then in front of them too. They do not follow it past the
+limiter: with the plate behind the limiter they stand in front of the
+limiter, so the medium never leaves the page unlimited.
+
+```
+fader ─► effects ─► vibe's medium ─► Tone ─► limiter ─► plate   (the plate behind the limiter)
+```
+
+Swapped for another reverb in its swap cell, the plate is gone from the
+piece like one that was removed: the new reverb is an effect with an id of
+its own, and the medium stands at the head of the chain.
 
 ## How a saved piece is carried
 
@@ -64,13 +74,28 @@ the plate's box has the same one, so a saved map lands where it did.
 
 In a piece without the plate, Mix turned above 0 puts the plate back at the
 head of the chain on its starting settings, and the other three do nothing.
-The Space dial has nothing to turn there.
+That goes for a controller too: the surface is answered for the plate while
+it is away (`absentPlate` in `audio/live-controls.ts`), Mix reading 0. The
+plate comes back under its own id, `reverb`, unless another device of the
+piece has that id; then nothing is added.
+
+## The Space dial
+
+The Space dial of a performance gives the mix more or less of the plate than
+the piece has, and the piece keeps its own mix. The plate is made with the
+dial under its Mix (`withSpace` in `audio/space-dial.ts`): what its knob
+shows, what a turn of that knob starts from and what is saved is the mix the
+piece has, and what is heard is that mix with the dial on it. An edit of the
+piece's mix in the middle of a performance lands as the performed mix, and
+an export reads the piece's. A piece without the plate has nothing for the
+dial to turn.
 
 ## Exports
 
 A bounce reads the Master's effects off the running engine, the plate among
-them, and where the medium stands among them (`MixState.masterStagesAt`,
-`audio/bounce.ts`), and builds them again in that order.
+them, and how many of them the medium stands behind on the graph
+(`MixState.masterStagesAt`, `audio/bounce.ts`), and builds them again in
+that order.
 
 ## Two stations
 
@@ -79,7 +104,10 @@ this: a build from before plays `meta.reverb` and this one plays the device,
 so the two would not play the same piece the same way. A copy of the desktop
 app from before no longer pairs with the site until it is updated; opened by
 itself it plays a carried piece with the plate behind the medium of the vibe
-instead of in front of it.
+instead of in front of it, and shows its own Reverb block at Mix 0 beside
+the plate's box. A Mix turned up on that block there is a second plate in
+the sound, and this build carries it as one: a second Plate Reverb box in
+front of the first.
 
 ## What was measured
 

@@ -11,6 +11,7 @@ import {
   FACTORY_PRESET_CATEGORIES,
 } from '@kieranklaassen/live-mix/dsp'
 
+import { masterChainPinned } from '@/audio/arrangement-score'
 import { withCurrentPatchIds } from '@/audio/device-ids'
 import { CHAINS, PRESETS, describeFactoryDevice, planarFromSample, presetPhrase, type PresetPatch } from '@/audio/factory'
 import { PACKS, packById, packChainsArrived, packPresets } from '@/audio/factory-packs'
@@ -622,7 +623,7 @@ export const patchTools: AgentTool[] = [
     name: 'save_chain',
     title: 'Save an effect chain',
     description:
-      `Makes an effect chain (an effect preset) and keeps it in the Chains list under "Made". Either list its effects, or leave effects out and name a channel to capture the effects on it right now. Give id to replace a made chain. ${MEASURED}`,
+      `Makes an effect chain (an effect preset) and keeps it in the Chains list under "Made". Either list its effects, or leave effects out and name a channel to capture the effects on it right now (on the master without the plate reverb while that is its first effect: the plate stays with the piece, and load_chain leaves it standing in front of the chain). Give id to replace a made chain. ${MEASURED}`,
     area: 'patches',
     input: object(
       {
@@ -653,8 +654,17 @@ export const patchTools: AgentTool[] = [
       if (!effects) {
         if (!args.channel) fail('Give effects, or a channel to capture the effects from.')
         const { target } = await resolveChannel(host, { channel: args.channel, soundId: args.soundId })
-        effects = target.host.inserts.slice(target.pinned).map(capturePatchDevice)
-        if (effects.length === 0) fail(`The ${args.channel} channel has no effects to capture.`)
+        // On the master a chain is what comes behind the plate while that is the first thing there, as
+        // load_chain leaves it standing: captured with it, a chain loaded back would put a second plate behind the first.
+        const kept = args.channel === 'master' ? masterChainPinned(needEngine(host).arbiter.score) : 0
+        effects = target.host.inserts.slice(target.pinned + kept).map(capturePatchDevice)
+        if (effects.length === 0) {
+          fail(
+            kept > 0
+              ? 'The master channel has no effects behind its plate reverb to capture: the plate stays with the piece, and a chain is what comes after it.'
+              : `The ${args.channel} channel has no effects to capture.`,
+          )
+        }
       }
       const tried = checkedPatch(host, {
         id: saveId(host, 'chain', args.id, args.name),

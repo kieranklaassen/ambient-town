@@ -203,6 +203,7 @@ import {
 import { INSTRUMENT_KEY_GAIN, SINE_KEY_GAIN } from './key-gain'
 import { reverbOf, type ReverbParam } from './live-controls'
 import { placeInserts, stagedOrder, withMaster, withoutStages } from './master-stages'
+import { PERFORM_SPACE_REST, PERFORM_SPACE_WET, isSpaced, performedMix, withSpace } from './space-dial'
 import type { InstrumentMessage, InstrumentReply } from './messages'
 import { Metronome } from './metronome'
 import { knownLook, knownSample, type SoundLook, type SoundReader } from './sound-look'
@@ -289,10 +290,7 @@ export const INSTRUMENT_TAIL_MS = 10_000
  */
 export const HELD_NOTICE = `The person is working that control, or let go of it in the last ${DEFAULT_HOLD_MS / 1000} seconds, so the change was not made. Try again in a few seconds.`
 export { BRUSH_PINNED_INSERTS }
-/** How wet the Space dial of a performance makes the master reverb when it is turned all the way up. */
-export const PERFORM_SPACE_WET = 0.9
-/** Where the Space dial rests: the reverb as the arrangement has it. */
-export const PERFORM_SPACE_REST = 0.5
+export { PERFORM_SPACE_REST, PERFORM_SPACE_WET, performedMix }
 /**
  * How often the mix is written while the Space dial travels over a morph, in
  * ms. The plate's mix is no `AudioParam` to ramp: the travel is stepped from
@@ -305,20 +303,6 @@ const PERFORM_SPACE_STEP_MS = 25
  * being given back are not worth stepping, and nothing is heard of it.
  */
 const PERFORM_SPACE_GLIDE_MIN_SEC = 0.1
-/**
- * The master reverb's mix with the Space dial of a performance at `space`
- * (0 … 1): at rest it is `mix`, the arrangement's; down from there it dries
- * out to nothing, up from there it goes to `PERFORM_SPACE_WET` (or stays, for
- * a mix that is wetter than that already). A reverb that is switched off, or
- * turned all the way down, stays out: the dial has nothing to turn up.
- */
-export function performedMix(mix: number, space: number): number {
-  if (mix <= 0) return 0
-  const value = Math.min(1, Math.max(0, Number.isFinite(space) ? space : PERFORM_SPACE_REST))
-  if (value <= PERFORM_SPACE_REST) return mix * (value / PERFORM_SPACE_REST)
-  const wet = Math.max(mix, PERFORM_SPACE_WET)
-  return mix + (wet - mix) * ((value - PERFORM_SPACE_REST) / (1 - PERFORM_SPACE_REST))
-}
 /**
  * How long the vibe has to rest before the room is made again for it. Each
  * room is a new impulse and a convolver on every track that sounds, so an
@@ -876,18 +860,17 @@ export class LiveEngine {
     loadInstrumentsWith(context, devices.instrument)
     const audition = await createInstrument(context, devices.instrument)
     registerStockWasmDevices(engine.devices)
-    // The plate as this caller makes it, wherever a piece has one.
+    // The plate as this caller makes it, wherever a piece has one, and with the Space dial of a
+    // performance under its Mix (`space-dial.ts`): the master's is the one the dial turns.
     const { plate } = devices
-    if (plate) {
-      engine.devices.register(
-        {
-          ...PLATE_REVERB_DESCRIPTOR,
-          create: (context, options) =>
-            createPlateReverb(context, { ...plate, ...(options as Parameters<typeof createPlateReverb>[1]) }),
-        },
-        { replace: true },
-      )
-    }
+    engine.devices.register(
+      {
+        ...PLATE_REVERB_DESCRIPTOR,
+        create: async (context, options) =>
+          withSpace(await createPlateReverb(context, { ...plate, ...(options as Parameters<typeof createPlateReverb>[1]) })),
+      },
+      { replace: true },
+    )
     // The sine core is an instrument like the library's: an arrangement names it.
     if (!engine.devices.has(BUILT_IN_INSTRUMENT)) engine.devices.register(SINE_DESCRIPTOR)
     devices.register?.(engine.devices)
@@ -1020,8 +1003,8 @@ export class LiveEngine {
     if (this.renderer.isDisposed) return
     // Ahead of whoever taps the master's chain below: a plate that came or went leaves the stages out of place.
     this.placeStages()
-    // The renderer writes the plate's mix as the arrangement has it; a performance has it elsewhere.
-    if (this.spaceOnGraph !== PERFORM_SPACE_REST) this.writeSpace(this.spaceOnGraph)
+    // A plate that was made anew has the Space dial at rest: it is put where the performance has it.
+    this.writeSpace(this.spaceOnGraph)
     this.settleStandIns()
     // A track that was rebuilt has a strip the keep buffer is not listening to yet.
     this.tapKeep()
@@ -1878,14 +1861,17 @@ export class LiveEngine {
 
   /**
    * Puts the vibe's stage and the Tone filter where they belong among the
-   * master's inserts: right behind its plate, or first where it has none
-   * (`master-stages.ts`). Asked again after every render, since a bus only
+   * master's inserts: right behind its plate, or first where it has none,
+   * and never behind its limiter (`master-stages.ts`). Asked again after every render, since a bus only
    * adds at its end and a plate that came after them stands behind them.
    */
   private placeStages(): void {
     const master = this.engine.master
     const plate = this.stagesBehind ?? this.masterPlate()
-    placeInserts(master, stagedOrder(master.inserts, [this.vibeStage, this.toneStage], plate))
+    placeInserts(
+      master,
+      stagedOrder(master.inserts, [this.vibeStage, this.toneStage], plate, (device) => device.id === MASTER_LIMITER),
+    )
   }
 
   /**
@@ -1951,10 +1937,11 @@ export class LiveEngine {
     }, PERFORM_SPACE_STEP_MS)
   }
 
-  /** The mix the plate is given for a Space of `space`, over the one the arrangement has. */
+  /** The Space dial on the graph at `space`: the master's plate sounds at that, over the mix the arrangement has. */
   private writeSpace(space: number): void {
     this.spaceOnGraph = space
-    this.masterPlate()?.setParam('mix', performedMix(this.composedReverbMix, space))
+    const plate = this.masterPlate()
+    if (plate && isSpaced(plate)) plate.performSpace(space)
   }
 
   /** A travel in flight is let go of: the mix stays where it has got to. */

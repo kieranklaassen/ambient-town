@@ -1004,6 +1004,32 @@ describe('the master’s plate in the document', () => {
     expect(again.master.inserts).toEqual([LIMITER])
   })
 
+  it('carries nothing for a piece that has its plate on the chain and no entry: only this build puts it there', () => {
+    const score = parseScore(serializeScore(withSound(7).score))
+    const { [REVERB_META]: _said, ...meta } = score.meta ?? {}
+    score.meta = meta
+    expect(masterReverbOf(score)).toEqual(PLATE)
+    expect(mixUpgradeOps(score)).toEqual([])
+    expect(upgradeOps(score)).toEqual([])
+  })
+
+  it('carries a second plate where a build from before turned its own up beside the carried one: both were heard there', () => {
+    const document = savedBeforeThePlate({ mix: 0.6 })
+    for (const op of mixUpgradeOps(document.score)) document.apply(op)
+    // That build opens the piece, shows its own plate at 0 beside the carried one, and its Mix is turned up there.
+    document.apply({ type: 'score.setMeta', patch: { [REVERB_META]: { mix: 0.25 } } })
+    for (const op of mixUpgradeOps(document.score)) document.apply(op)
+    expect(document.score.master.inserts).toEqual([
+      { ...PLATE, id: 'plate-reverb-1', params: { ...PLATE.params, mix: 0.25 } },
+      { ...PLATE, params: { ...PLATE.params, mix: 0.6 } },
+      LIMITER,
+    ])
+    expect(document.score.meta?.[REVERB_META]).toEqual({ mix: 0 })
+    // The master's own is still the one this build carried.
+    expect(masterReverbOf(document.score)).toBe(document.score.master.inserts[1])
+    expect(mixUpgradeOps(document.score)).toEqual([])
+  })
+
   it('puts the carried plate in front of what the master has: its effects and its limiter keep their order behind it', () => {
     const document = savedBeforeThePlate({ mix: 0.4 })
     const trim = { id: 'trim', deviceId: 'utility', params: { pan: 0.5 }, bypass: true }

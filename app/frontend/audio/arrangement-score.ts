@@ -500,12 +500,17 @@ export function earlierReverbOf(score: Score): ReverbValues {
  * chain: the plate as it stood, first in the chain, where it always sounded,
  * and the entry's mix left at 0. Nothing for a plate that was turned all the
  * way down or switched off (it was not in the sound, and no box is put on the
- * chain for it), and nothing for a piece that has been carried over.
+ * chain for it), and nothing for a piece that has been carried over. Nor
+ * for a piece that has its plate on the chain and no entry: only this build
+ * puts it there, so there is none left to carry. With an entry above 0 beside
+ * the plate (a build from before turned its own plate up on a piece this one
+ * had carried), both were heard there, and both are on the chain here.
  */
 function carriedReverbOps(score: Score): Operation[] {
   const earlier = earlierReverbOf(score)
   if (earlier.mix <= 0) return []
   const entry = score.meta?.[REVERB_META]
+  if (entry === undefined && masterReverbOf(score)) return []
   const kept: JsonObject = typeof entry === 'object' && entry !== null && !Array.isArray(entry) ? entry : {}
   return [
     { type: 'device.add', owner: MASTER_OWNER, device: masterReverb(score, earlier), index: 0 },

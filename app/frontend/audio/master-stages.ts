@@ -9,10 +9,13 @@
 // whole mix with its reverb is what goes onto the tape, the record or the
 // radio. The plate used to be built into the engine in that place; now it is
 // an effect of the chain, and the stages stand right behind it wherever it
-// is, and at the head of a master that has no plate.
+// is, and at the head of a master that has no plate. They do not follow it
+// past the master's limiter: a plate moved behind that leaves them in front
+// of it, so the medium is never what leaves the page unlimited.
 //
 //   fader ─► effects up to the plate ─► plate ─► vibe's medium ─► Tone ─► the other effects
 //   fader ─► vibe's medium ─► Tone ─► effects                  (no plate on the master)
+//   fader ─► effects ─► vibe's medium ─► Tone ─► limiter ─► plate   (the plate behind the limiter)
 //
 // A bus only adds an insert at its end, and the renderer rebuilds a chain
 // from the first place that changed, so after a render the stages can be
@@ -37,18 +40,23 @@ export interface StagedHost {
 
 /**
  * The order `inserts` belong in: the effects as they stand among themselves,
- * and `stages` right behind `plate`, or first when the chain has no plate.
- * The same devices as `inserts`: a stage that is not among them is not put in.
+ * and `stages` right behind `plate`, or first when the chain has no plate;
+ * in front of the first effect `limits` names where that one comes before
+ * the plate. The same devices as `inserts`: a stage that is not among them
+ * is not put in.
  */
 export function stagedOrder(
   inserts: readonly Device[],
   stages: readonly Device[],
   plate: Device | null,
+  limits: (device: Device) => boolean = () => false,
 ): Device[] {
   const effects = inserts.filter((device) => !stages.includes(device))
   const standing = stages.filter((stage) => inserts.includes(stage))
-  const at = plate ? effects.indexOf(plate) : -1
-  return [...effects.slice(0, at + 1), ...standing, ...effects.slice(at + 1)]
+  const behind = plate ? effects.indexOf(plate) + 1 : 0
+  const limiter = effects.findIndex(limits)
+  const at = limiter >= 0 && limiter < behind ? limiter : behind
+  return [...effects.slice(0, at), ...standing, ...effects.slice(at)]
 }
 
 /**
@@ -67,7 +75,7 @@ export function placeInserts(host: StagedHost, order: readonly Device[]): boolea
 }
 
 /** What a stand-in hands out for a property of the one it stands for: a method stays the same function from one read to the next. */
-function handing<Target extends object>(target: Target): (property: string | symbol) => unknown {
+export function handing<Target extends object>(target: Target): (property: string | symbol) => unknown {
   const bound = new Map<string | symbol, { from: unknown; as: unknown }>()
   return (property) => {
     const value: unknown = Reflect.get(target, property, target)

@@ -133,7 +133,6 @@ import {
   LIVE_ENGINE_OPTIONS,
   LOOP_LENGTH_SEC,
   LiveEngine,
-  PERFORM_SPACE_REST,
   SCHEDULE_TICK_MS,
   type BrushTrack,
   type LiveEngineDeviceOptions,
@@ -290,9 +289,9 @@ export interface MixState {
   /** The master's effects in order, its plate among them while that is on. */
   masterEffects: DeviceState[]
   /**
-   * How many of `masterEffects` come before the vibe's medium: those up to
-   * the master's plate, and the plate (`master-stages.ts`). Left out or 0,
-   * the medium comes first, as on a master without a plate.
+   * How many of `masterEffects` come before the vibe's medium, which stands
+   * right behind the master's plate (`master-stages.ts`). Left out or 0, the
+   * medium comes first, as on a master without a plate.
    */
   masterStagesAt?: number
   /** The vibe of the piece: its room and its medium (`vibes.ts`). */
@@ -424,15 +423,12 @@ export function captureMix(live: LiveEngine, states: PluginStates = NO_STATES): 
   // The master's effects alone: the stages the engine keeps among them are built again by the render's own engine.
   const master = live.masterEffects
   const moved = movedIn(live)
+  // A performance is not the piece: with the Space dial turned, the plate still reads as the mix it was composed at.
   const masterEffects = effectsOf(master.inserts, 0, states, moved)
-  const plate = live.masterPlate()
-  // The vibe's medium stands right behind the plate: behind as many of the effects that go across.
-  const masterStagesAt = plate ? effectsOf(master.inserts.slice(0, master.inserts.indexOf(plate) + 1), 0).length : 0
-  // A performance is not the piece: with the Space dial turned, the mix goes in as composed. By where the
-  // graph has the dial: on its way back to rest the dial reads at rest and the plate is not there yet.
-  if (plate && !plate.bypass && live.performSpaceOnGraph !== PERFORM_SPACE_REST) {
-    masterEffects[masterStagesAt - 1].params.mix = live.composedReverbMix
-  }
+  // Where the vibe's medium stands among them: behind as many of the effects that go across as it is behind on the graph.
+  const all = live.engine.master.inserts
+  const ahead = all.slice(0, all.indexOf(live.vibeStage)).filter((device) => device !== live.toneStage)
+  const masterStagesAt = effectsOf(ahead, 0).length
   return {
     sampleRate: live.context.sampleRate,
     masterLevel: master.targetLevel,

@@ -531,12 +531,15 @@ export const mixTools: AgentTool[] = [
     ),
     needsAudio: true,
     run: async (args: { controlId: LiveControlId; value: number }, host) => {
-      needEngine(host)
+      const engine = needEngine(host)
       const spec = liveControl(args.controlId)
       if (args.value < spec.min || args.value > spec.max) {
         fail(`${args.controlId} goes from ${spec.min} to ${spec.max}; ${args.value} is outside it.`)
       }
       host.setControl(args.controlId, args.value)
+      // Reverb mix turned up in a piece without its plate puts the plate back: the answer waits until the graph
+      // has it, and the master's other effects behind it again.
+      await engine.whenRendered()
       await host.settle()
       return describeControls(host).find((control) => control.controlId === args.controlId)
     },

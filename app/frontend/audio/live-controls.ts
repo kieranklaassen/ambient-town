@@ -467,9 +467,29 @@ function deviceFor(engine: LiveEngine | null, id: string): Device | undefined {
   try {
     return engine.renderer.device(id)
   } catch {
+    // The master's plate, taken off: its controls answer all the same, so that Mix turned up brings it back.
+    if (id === REVERB_DEVICE_ID) return absentPlate(engine.arbiter.score)
     // The arrangement has no such device (any more): the mapping waits for it.
     return undefined
   }
+}
+
+/**
+ * What answers for the master's plate in a piece that has none: its knobs
+ * where `reverbOf` reads them (Mix at 0), and nothing to write to. A turn of
+ * one is the arrangement's to make (`reverbOps` in `arrangementWriter`), and
+ * the surface asks for a device before it hands a turn over. Nothing for a
+ * plate that is in the piece and not made yet, and nothing where the plate
+ * has no place to come back to.
+ */
+function absentPlate(score: Score): Device | undefined {
+  if (masterReverbOf(score) || masterReverbIdHeld(score)) return undefined
+  const absent: Pick<Device, 'params' | 'getParam' | 'setParam'> = {
+    params: PLATE_REVERB_PARAMS,
+    getParam: (param) => reverbOf(score)[param as ReverbParam],
+    setParam: () => {},
+  }
+  return absent as Device
 }
 
 /**
