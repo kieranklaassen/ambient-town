@@ -550,7 +550,12 @@ export function describeState(host: AgentHost) {
       // Channels that have appeared on Link and are said in the top bar: set_input_source takes one.
       ...(state.input.linkOffers.length > 0 ? { appearedOnLink: state.input.linkOffers.map(linkOffer) } : {}),
     },
-    auditioning: { soundId: state.playingSampleId, patchId: state.previewingId },
+    auditioning: {
+      soundId: state.playingSampleId,
+      patchId: state.previewingId,
+      // Where the play stands in the sound, and how long the sound is: audition_sound with fromSec moves it.
+      ...(state.auditionAt ? { atSec: round(state.auditionAt.sec, 2), lengthSec: round(state.auditionAt.lengthSec, 2) } : {}),
+    },
     // What export_audio is set to, whether one is rendering, and what the last one wrote and measured.
     export: {
       format: state.exportFormat,
