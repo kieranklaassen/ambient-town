@@ -17,6 +17,7 @@ import {
   choice,
   fail,
   integer,
+  number,
   object,
   round,
   string,
@@ -230,17 +231,40 @@ export const soundTools: AgentTool[] = [
     name: 'audition_sound',
     title: 'Play a sound',
     description:
-      "Plays a sound once through the speakers without touching the timeline: the browser's Play button. One thing is auditioned at a time. The person hears it; you do not, so use get_sound with analyze to check it yourself.",
+      "Plays a sound once through the speakers without touching the timeline: the browser's Play button. It plays to its end however long it is. fromSec starts it that many seconds into the sound and not at its start, which is what a press on the preview position at the foot of the browser does; called again with another fromSec while the sound plays, it moves the play there, so a long sound can be gone through part by part. One thing is auditioned at a time. get_state says where the play stands (auditioning.atSec, of lengthSec). The person hears it; you do not, so use get_sound with analyze to check it yourself.",
     area: 'sounds',
-    input: object({ soundId: SOUND_ID }, ['soundId']),
+    input: object(
+      {
+        soundId: SOUND_ID,
+        fromSec: number('How many seconds into the sound the play starts. Left out, its start. It has to be inside the sound: get_sound gives its length.', { minimum: 0 }),
+      },
+      ['soundId'],
+    ),
     needsAudio: true,
-    run: async (args: { soundId: number }, host) => {
+    run: async (args: { soundId: number; fromSec?: number }, host) => {
       needEngine(host)
       const sound = findSound(host, args.soundId)
-      await host.playSample(sound)
+      const fromSec = args.fromSec ?? 0
+      if (fromSec > 0) {
+        // Past its end there is nothing to play, and the sound would be over as it began.
+        const loaded = await host.loadSample(sound.id, sound.url).catch(() => null)
+        if (loaded && fromSec >= loaded.durationSec) {
+          fail(`"${sound.name}" is ${round(loaded.durationSec, 2)} seconds long: fromSec has to be less than that.`)
+        }
+      }
+      await host.playSample(sound, fromSec)
       await host.settle()
-      if (host.state().playingSampleId !== sound.id) fail(`"${sound.name}" could not be loaded to play.`)
-      return { playing: sound.name, soundId: sound.id }
+      const state = host.state()
+      if (state.playingSampleId !== sound.id) fail(`"${sound.name}" could not be loaded to play.`)
+      // Where the play was put, as the page has it, when a place was asked for.
+      const at = args.fromSec === undefined ? null : state.auditionAt
+      return {
+        playing: sound.name,
+        soundId: sound.id,
+        ...(at ? { fromSec: round(Math.min(fromSec, at.lengthSec), 2), lengthSec: round(at.lengthSec, 2) } : {}),
+        // A remote's sounds are heard on the main station, which plays a row from its start.
+        ...(fromSec > 0 && !at ? { note: 'It plays from its start: where this sound is heard, its play cannot be put somewhere from here.' } : {}),
+      }
     },
   },
   {

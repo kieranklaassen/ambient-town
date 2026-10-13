@@ -100,7 +100,7 @@ import {
   addVowelFilter,
   vowelFilterAmong,
 } from '@/audio/vowel-filter'
-import { AUDITION_MAX_FRAMES, auditionSeconds } from '@/audio/instrument'
+import { auditionSeconds } from '@/audio/instrument'
 import {
   KEY_MAP_STORAGE_KEY,
   clampLiveControl,
@@ -161,7 +161,7 @@ import { lanePlayheads } from './lane-playheads'
 import { InvitationNote } from './invitation-note'
 import { LinkOfferNote, useLinkOffers } from './link-offer-note'
 import { LoopOffers, answerLoopOffer } from './loop-offer'
-import { LoopOfferNote } from './loop-offer-note'
+import { LoopOfferWindow } from './loop-offer-window'
 import { type LiveInputState } from './live-input-controls'
 import { linkInputsHere } from './live-input-settings'
 import { isLocalFileOf, revokeLocalSampleUrls } from './local-folder'
@@ -726,7 +726,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   ).waiting
   // The ghost under the pointer: the toolbar's hint line is about it.
   const [proposalHover, setProposalHover] = useState<Proposal | null>(null)
-  // A sound dropped on a loop it is longer than: a note on the field's foot asks whether to make the loop as long (`loop-offer.ts`).
+  // A sound dropped on a loop it is longer than: a window in the middle of the page asks whether to make the loop as long (`loop-offer.ts`).
   // The offer is up for one stroke, held beside the arrangement like the ghosts, and worked out from the stroke as
   // it stands now, so it goes by itself when the stroke is moved, trimmed or erased, or the piece is made longer.
   const [loopOffers] = useState(() => new LoopOffers())
@@ -744,7 +744,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   )
   // A stroke given its length by hand is not asked about again, should it come to end at the loop's end later.
   useEffect(() => loopOffers.settle(regions, pieceSpan), [loopOffers, loopOfferId, regions, pieceSpan])
-  /** Extend the loop, or Keep the loop: the note's two presses, Find's two rows, and what an agent's answer calls. */
+  /** A click of the brush laid a whole sound: asked about as a drop is. A stroke the brush was dragged over is as long as it was drawn. */
+  const askLoopOffer = useCallback((id: string) => loopOffers.ask(id), [loopOffers])
+  /** Extend the loop, or Keep the loop: the window's two presses, and what an agent's answer calls. */
   const answerLoop = useCallback(
     (extend: boolean) => void answerLoopOffer(loopOffers, arrangement, extend),
     [arrangement, loopOffers],
@@ -2547,8 +2549,6 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     appUpdate?.status ?? null,
     browserStorage(),
     linkOffers.showing.length > 0 ||
-      // In focus mode the offer to extend the loop is among these notes; out of it, it is on the field's foot.
-      (layout.focus && loopOffer !== null) ||
       (invitations?.made ?? null) !== null ||
       sharedNote.showing.length > 0 ||
       stationNotes.role === 'offered',
@@ -3074,6 +3074,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const auditionAskRef = useRef(0)
   // The sample asked for and not yet heard: its row shows stop, without the line that runs with the sound.
   const [readingSampleId, setReadingSampleId] = useState<number | null>(null)
+  // Where in its sound the sample that sounds was started, in seconds, a count that goes up at each start,
+  // and whether it is a row this station's engine plays, which says where its play stands.
+  const [playingFrom, setPlayingFrom] = useState({ sec: 0, turn: 0, here: false })
 
   /**
    * On a remote a sound is heard on the main station. Its row shows it as asked for until that station
@@ -3091,16 +3094,29 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       setReadingSampleId(null)
       if (!took) return
       const knownSec = shownInfo.get(sampleId)?.durationSec ?? soundEntries.find((entry) => entry.id === sampleId)?.durationSec
-      markSamplePlaying(sampleId, knownSec)
+      // The main station plays a row whole, however long it is.
+      markSamplePlaying(sampleId)
+      if (knownSec) endSampleMarkIn(sampleId, knownSec)
     })
     return true
   }
 
-  async function playSample(sample: SampleItem) {
+  /**
+   * Plays a sound as its row in the browser does: once, at the preview volume, from `fromSec` into
+   * it. The start of the sound unless the preview position at the foot of the browser put it elsewhere.
+   */
+  async function playSample(sample: SampleItem, fromSec = 0) {
     if (auditionOnMain(sample.id)) return
     const engine = engineRef.current
     if (!engine) return
     const ask = ++auditionAskRef.current
+    // It is the sound that sounds, put somewhere else in itself: it goes on from there at once. A drag
+    // along the preview position asks many times a second, and none of them waits to be read.
+    if (engine.heardPosition()?.sampleId === sample.id) {
+      setReadingSampleId(null)
+      hearSample(engine, sample.id, fromSec)
+      return
+    }
     // One thing is auditioned at a time: what sounded stops now, and the row
     // asked for is marked as being read, so Space stops it even before it is heard.
     factory.preview.stop()
@@ -3115,13 +3131,22 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       // A sound whose audio is not here (a pack's sound while the packs cannot be fetched) plays nothing,
       // and has no length to end the mark on: its row is not marked as playing.
       if (!engine.sample(sample.id)) return
-      engine.playSample(sample.id, { atPreviewVolume: true })
-      markSamplePlaying(sample.id)
+      hearSample(engine, sample.id, fromSec)
     } catch {
       if (ask === auditionAskRef.current) setPlayingSampleId(null)
     } finally {
       if (ask === auditionAskRef.current) setReadingSampleId(null)
     }
+  }
+
+  /** Has the engine play a row whose audio is here, and marks it for as long as it sounds: the engine says when it has played out. */
+  function hearSample(engine: LiveEngine, sampleId: number, fromSec: number) {
+    engine.playSample(sampleId, {
+      atPreviewVolume: true,
+      fromSec,
+      onEnded: () => setPlayingSampleId((current) => (current === sampleId ? null : current)),
+    })
+    markSamplePlaying(sampleId, engine.heardPosition()?.atSec ?? fromSec, true)
   }
 
   function stopSample() {
@@ -3141,24 +3166,28 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   }
 
   /**
-   * Marks the sample the audition voice just started. The voice plays it once
-   * and does not say when it is done, so the mark is cleared here when the
-   * voice has played what it holds of the sound: the row's play cell is play
-   * again. `knownSec` is the sound's length where it plays on another station.
+   * Marks the sample that just started to sound, `fromSec` into it: its row shows stop, and the
+   * line along the row runs from there. A row the engine plays (`here`) says where its play stands
+   * and when it has played out; what does not say so (the main station of a remote, the brush heard
+   * while painting) has its mark ended by `endSampleMarkIn`, and the preview position stays at rest.
    */
-  function markSamplePlaying(sampleId: number, knownSec?: number) {
+  function markSamplePlaying(sampleId: number, fromSec = 0, here = false) {
     clearAuditionEnd()
     setPlayingSampleId(sampleId)
-    const buffer = engineRef.current?.sample(sampleId)?.buffer
-    // The main station's voice holds no more of a long sound than this one's does; its rate is not known here, so the lowest in use is taken.
-    const durationSec =
-      knownSec !== undefined ? Math.min(knownSec, AUDITION_MAX_FRAMES / 44100) : buffer && auditionSeconds(buffer)
-    if (!durationSec) return
+    setPlayingFrom((before) => ({ sec: fromSec, turn: before.turn + 1, here }))
+  }
+
+  /** Ends a sample's mark when it has sounded for `sec` seconds: for what plays it and does not say when it is done. */
+  function endSampleMarkIn(sampleId: number, sec: number) {
+    clearAuditionEnd()
     auditionEndRef.current = setTimeout(() => {
       auditionEndRef.current = null
       setPlayingSampleId((current) => (current === sampleId ? null : current))
-    }, durationSec * 1000)
+    }, sec * 1000)
   }
+
+  /** How far into its sound the row being heard is, in seconds: read each frame by the preview position. Null where this station does not play it. */
+  const previewPosition = useCallback(() => engineRef.current?.heardPosition()?.atSec ?? null, [])
 
   /** Whatever the browser is auditioning stops: a sample, a preset or a chain. The loop and a stroke being painted are heard on their own. */
   function stopAuditions() {
@@ -3339,9 +3368,12 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       return
     }
     const engine = engineRef.current
-    if (!engine || transportRef.current === 'playing' || !engine.sample(sampleId)) return
+    const buffer = engine?.sample(sampleId)?.buffer
+    if (!engine || transportRef.current === 'playing' || !buffer) return
     engine.playSample(sampleId)
     markSamplePlaying(sampleId)
+    // The audition voice plays as much of the sound as it holds, and does not say when it is done.
+    endSampleMarkIn(sampleId, auditionSeconds(buffer))
   }
 
   // A line that says what a press with little to show for it did, and goes after a moment. Fingers tapped the
@@ -4676,7 +4708,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   }
 
   // A sheet, a menu or a header panel is open over the page: keys and map clicks are for it.
-  const overlayOpen = shortcutsOpen || paletteOpen || settingsOpen || sessionPanel !== null || publishShown || clean.sound !== null || pull.sound !== null || instrumentEditor.instrument !== null
+  const overlayOpen = shortcutsOpen || paletteOpen || settingsOpen || sessionPanel !== null || publishShown || clean.sound !== null || pull.sound !== null || instrumentEditor.instrument !== null || loopOffer !== null
 
   // Key Map and MIDI Map: in either mode a click picks a control, and the
   // next key or controller move is given to it.
@@ -5052,6 +5084,11 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           setPaletteOpen(false)
           return
         }
+        // The window that asks about the loop: Esc is Keep the loop.
+        if (loopOffer !== null) {
+          answerLoop(false)
+          return
+        }
         if (clean.sound !== null) {
           clean.close()
           return
@@ -5152,8 +5189,6 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     onScatter: () => void scatterTheHand(),
     onNewInHand: () => void newHandSound(),
     onStrokeChords: () => openSelectedStrokeMenu(),
-    loopOffer,
-    onLoopOffer: answerLoop,
     bpm,
     onTempo: (next) => void changeTempo(next, 'here'),
     time: { by: pieceTime.by, signature: pieceTime.signature, grid },
@@ -5276,7 +5311,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     )
     ensureSound(sample.sampleId, sample.name, sample.url)
     arrangement.commit([...arrangement.strokes, varied(region)], 'Drop sample')
-    // A sound longer than the loop lands cut at its end: the note on the field's foot asks whether to make the loop as long.
+    // A sound longer than the loop lands cut at its end: the window in the middle of the page asks whether to make the loop as long.
     loopOffers.ask(region.id)
     prepareVariant(sample.sampleId)
     lastLaidRef.current = [region.id]
@@ -6061,6 +6096,11 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     measurement: input.measurement,
     measureError: input.measureError,
     playingSampleId,
+    // Read as it is asked for: the play moves on between two draws of the page.
+    get auditionAt() {
+      const heard = engineRef.current?.heardPosition()
+      return heard ? { sec: heard.atSec, lengthSec: heard.durationSec } : null
+    },
     previewingId: factory.preview.previewingId ?? factory.preview.renderingId,
     // Read as it is asked for: the rest is the page as last drawn, and an export begins between two
     // draws. A second one asked for in the same tick is told that one is rendering.
@@ -6529,12 +6569,6 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // offer stands on the field's foot, as it does in focus mode.
   const stationOffer = <StationOffer station={stationNotes} overField={layout.focus || layout.menuBar} />
   const offerOnField = layout.menuBar && !layout.focus && stationNotes.role === 'offered'
-  // The offer to extend the loop stands on the field's foot on every screen, where the sound was dropped and under
-  // the end its stroke is cut at: between its cells a top bar has room for the two presses and none for what they
-  // are about. In focus mode it is among the notes of the bar under the field.
-  const loopOfferNote = <LoopOfferNote offer={loopOffer} byTempo={byTempo} bpm={bpm} onAnswer={answerLoop} />
-  const loopOfferOnField = !layout.focus && loopOffer !== null
-
   // What the piece holds that this build lacks is said for as long as it holds it. Under a one-row bar the
   // notes lie over the tool row, where a line that stays would hide the tools for good: there it stands on
   // the field's foot, with the offer.
@@ -6556,7 +6590,6 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const topBarNotes = (
     <>
       {layout.statusRows === 0 && agentLine}
-      {!loopOfferOnField && loopOfferNote}
       <LinkOfferNote
         showing={linkOffers.showing}
         onUse={(deviceId) => {
@@ -7147,6 +7180,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             onClose: clean.close,
           }}
         />
+        {/* After the windows a sound is worked on in: it asks about a sound that was just laid, over whatever is open. */}
+        <LoopOfferWindow offer={loopOffer} byTempo={byTempo} bpm={bpm} onAnswer={answerLoop} />
         <ShortcutOverlay
           open={shortcutsOpen}
           onClose={() => setShortcutsOpen(false)}
@@ -7539,7 +7574,10 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           enabled={started || remoteSounds !== null}
           playingSampleId={playingSampleId}
           readingSampleId={readingSampleId}
+          playingFrom={playingFrom}
           onPlay={(sample) => void playSample(sample)}
+          onPlayFrom={(sample, fromSec) => void playSample(sample, fromSec)}
+          previewPosition={previewPosition}
           onStop={stopSample}
           brushSampleId={brushSample?.id ?? null}
           onPickBrush={pickBrush}
@@ -7696,6 +7734,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           onHoverChange={setStrokeHover}
           onPaintStart={startPaintAudition}
           onPaintEnd={endPaint}
+          onLaidWhole={askLoopOffer}
           recording={recording.strokes}
           played={keep.ghosts}
           marks={fieldMarks}
@@ -7821,9 +7860,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             // here then is the mark on the field's corner, which opens the station list while the top bar is away.
             layout.focus ? <StationMark station={stationNotes} walk={walk} /> : (
             <>
-            {(offerOnField || loopOfferOnField || noteOnField) && (
+            {(offerOnField || noteOnField) && (
               <div className="al-field-offer">
-                {loopOfferOnField && loopOfferNote}
                 {offerOnField && stationOffer}
                 {noteOnField && unknownNoteLine}
               </div>

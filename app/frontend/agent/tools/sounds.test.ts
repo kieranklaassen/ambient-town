@@ -536,6 +536,58 @@ describe('audition_sound', () => {
     expect(host.page.playingSampleId).toBe(second.id)
   })
 
+  it('plays it from a place in the sound, moves the play when asked again, and says where it stands', async () => {
+    const [first] = FACTORY_SAMPLES
+    const host = createTestHost({ engine: engineWith(first.id) })
+    const lengthSec = host.engine()!.sample(first.id)!.durationSec
+    expect(await call(host, 'audition_sound', { soundId: first.id, fromSec: 0.25 })).toEqual({ playing: first.name, soundId: first.id, fromSec: 0.25, lengthSec })
+    expect(host.state().auditionAt).toEqual({ sec: 0.25, lengthSec })
+    // Again while it sounds: the play is put there.
+    expect(await call(host, 'audition_sound', { soundId: first.id, fromSec: 0.4 })).toMatchObject({ fromSec: 0.4 })
+    expect(host.page.auditionAt).toEqual({ sec: 0.4, lengthSec })
+    // Its start, said outright, is answered as a place too.
+    expect(await call(host, 'audition_sound', { soundId: first.id, fromSec: 0 })).toEqual({ playing: first.name, soundId: first.id, fromSec: 0, lengthSec })
+    // Stopped, there is no place any more.
+    await call(host, 'stop_audition')
+    expect(host.state().auditionAt).toBeNull()
+  })
+
+  it('says in get_state where the play stands and how long the sound is, while one sounds here', async () => {
+    const host = createTestHost()
+    host.page.playingSampleId = FACTORY_SAMPLES[0].id
+    host.page.auditionAt = { sec: 62.504, lengthSec: 200.25 }
+    expect((await call(host, 'get_state')).auditioning).toEqual({ soundId: FACTORY_SAMPLES[0].id, patchId: null, atSec: 62.5, lengthSec: 200.25 })
+    // A sound heard on another station, or the brush heard while painting, has no place to say.
+    host.page.auditionAt = null
+    expect((await call(host, 'get_state')).auditioning).toEqual({ soundId: FACTORY_SAMPLES[0].id, patchId: null })
+  })
+
+  it('says so when the sound is heard where its play cannot be put: the main station of a remote plays a row from its start', async () => {
+    const [first] = FACTORY_SAMPLES
+    const host = createTestHost({ engine: engineWith(first.id) })
+    host.playSample = async (sample) => {
+      host.page.playingSampleId = sample.id
+    }
+    expect(await call(host, 'audition_sound', { soundId: first.id, fromSec: 0.25 })).toEqual({
+      playing: first.name,
+      soundId: first.id,
+      note: 'It plays from its start: where this sound is heard, its play cannot be put somewhere from here.',
+    })
+    // Asked for from its start, there is nothing to say.
+    expect(await call(host, 'audition_sound', { soundId: first.id })).toEqual({ playing: first.name, soundId: first.id })
+  })
+
+  it('refuses a place at or past the end of the sound, and one before its start', async () => {
+    const [first] = FACTORY_SAMPLES
+    const host = createTestHost({ engine: engineWith(first.id) })
+    const lengthSec = host.engine()!.sample(first.id)!.durationSec
+    expect(await refusal(host, 'audition_sound', { soundId: first.id, fromSec: lengthSec })).toBe(`"${first.name}" is ${lengthSec} seconds long: fromSec has to be less than that.`)
+    expect(await refusal(host, 'audition_sound', { soundId: first.id, fromSec: lengthSec + 30 })).toContain('fromSec has to be less than that')
+    expect(host.page.playingSampleId).toBeNull()
+    expect(await refusal(host, 'audition_sound', { soundId: first.id, fromSec: -1 })).toContain('fromSec')
+    expect(host.page.playingSampleId).toBeNull()
+  })
+
   it('refuses a sound that is not there', async () => {
     const host = createTestHost({ engine: engineWith() })
     expect(await refusal(host, 'audition_sound', { soundId: 12345 })).toContain('There is no sound 12345')

@@ -153,90 +153,23 @@
 }
 
 /*
-  The device strip reads left to right as one signal chain. Between every two
-  blocks sits a connector (`al-flow`): one cell wide, as tall as the strip,
-  with an arrow in the title row that says what travels there. Notes are a
-  dotted arrow in the muted colour, audio a solid one in the accent. The
-  arrows are masks, so their colour is the theme's.
-
-  The kit draws a channel's effects as one element (`lm-chain`); inside the
-  strip (`al-chain`) each of its devices after the first is set one cell off
-  its neighbour and the same audio connector is drawn in the gap. Unlayered,
-  like the palette: the kit's own rules are.
+  The arrow that says what leads to what: on the cell of a strip that opens
+  its chain, and between the effects a chain is listed by. It is a mask, so
+  its colour is the theme's. The blocks of a chain in the bottom bar stand
+  side by side with no arrow between them.
 */
 .workstation-shell {
   --al-arrow-audio: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 19 19' fill='none' stroke='black' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 9.5H14'/%3E%3Cpath d='M11 6.5L14.5 9.5L11 12.5'/%3E%3C/svg%3E");
-  --al-arrow-notes: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 19 19' fill='none' stroke='black' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 9.5H14' stroke-dasharray='1.5 3'/%3E%3Cpath d='M11 6.5L14.5 9.5L11 12.5'/%3E%3C/svg%3E");
-}
-
-.al-flow,
-.al-chain .lm-chain > .lm-chain__item + .lm-chain__item::before {
-  box-sizing: border-box;
-  inline-size: 20px;
-  border-inline-end: 1px solid var(--lm-grid-line-strong);
-  /* The title row's hairline carries on through the connector. */
-  background:
-    linear-gradient(var(--lm-grid-line-strong), var(--lm-grid-line-strong)) 0 19px / 100% 1px no-repeat,
-    var(--lm-sunken);
-}
-
-.al-flow {
-  position: relative;
-  flex: 0 0 20px;
-  color: var(--lm-accent);
-}
-
-.al-flow--notes {
-  color: var(--lm-muted);
-}
-
-.al-arrow,
-.al-flow::after,
-.al-chain .lm-chain > .lm-chain__item + .lm-chain__item::after {
-  inline-size: 19px;
-  block-size: 19px;
-  background: currentColor;
-  -webkit-mask: var(--al-arrow-audio) center / 19px 19px no-repeat;
-  mask: var(--al-arrow-audio) center / 19px 19px no-repeat;
 }
 
 .al-arrow {
   display: block;
   flex: 0 0 auto;
-}
-
-.al-flow::after {
-  content: '';
-  position: absolute;
-  inset-block-start: 0;
-  inset-inline-start: 0;
-}
-
-.al-arrow--notes,
-.al-flow--notes::after {
-  -webkit-mask-image: var(--al-arrow-notes);
-  mask-image: var(--al-arrow-notes);
-}
-
-.al-chain .lm-chain > .lm-chain__item + .lm-chain__item {
-  position: relative;
-  margin-inline-start: 20px;
-}
-
-.al-chain .lm-chain > .lm-chain__item + .lm-chain__item::before,
-.al-chain .lm-chain > .lm-chain__item + .lm-chain__item::after {
-  content: '';
-  position: absolute;
-  inset-block-start: 0;
-  inset-inline-start: -20px;
-}
-
-.al-chain .lm-chain > .lm-chain__item + .lm-chain__item::before {
-  inset-block-end: 0;
-}
-
-.al-chain .lm-chain > .lm-chain__item + .lm-chain__item::after {
-  background: var(--lm-accent);
+  inline-size: 19px;
+  block-size: 19px;
+  background: currentColor;
+  -webkit-mask: var(--al-arrow-audio) center / 19px 19px no-repeat;
+  mask: var(--al-arrow-audio) center / 19px 19px no-repeat;
 }
 
 /* A channel's level in its row of the list. On the lit row the bar would be
@@ -937,6 +870,58 @@
     transform: scaleX(0);
     transform-origin: left;
     animation: al-progress linear 1;
+  }
+
+  /*
+    The preview position, over the preview volume at the foot of the browser's
+    pane: the waveform of the sound being heard, the part of it that has
+    played tinted, and a line where the play stands. The tint and the line are
+    moved by their transform alone, every frame the sound plays. A finger that
+    slides along it carries the play and does not scroll the page.
+  */
+  .al-preview-scrub__track {
+    color: var(--color-al-dim);
+    cursor: pointer;
+    touch-action: none;
+  }
+
+  .al-preview-scrub__track:disabled {
+    cursor: default;
+  }
+
+  .al-preview-scrub__track:disabled .al-preview-scrub__wave {
+    opacity: 0.5;
+  }
+
+  .al-preview-scrub__wave {
+    position: absolute;
+    inset: 2px 0;
+    width: 100%;
+    height: calc(100% - 4px);
+    pointer-events: none;
+  }
+
+  .al-preview-scrub__played,
+  .al-preview-scrub__head {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    transform-origin: left;
+  }
+
+  .al-preview-scrub__played {
+    background: var(--color-al-accent-soft);
+    transform: scaleX(0);
+  }
+
+  .al-preview-scrub__head {
+    border-left: 2px solid var(--color-al-accent);
+    margin-left: -1px;
+  }
+
+  /* Silent, the play is at the start and the line would only mark the edge. */
+  .al-preview-scrub[data-state='idle'] .al-preview-scrub__head {
+    visibility: hidden;
   }
 
   @keyframes al-reading {
@@ -7050,18 +7035,11 @@ html.al-number-dragging * {
 
 /*
   The chain, like the Mix: every block is a panel on the bar's ground with an
-  edge all round and a head of its own, and the connector between two blocks
-  is the bar's ground with the arrow on it. Before, the blocks were told apart
-  by a hairline and the connectors were slabs lighter than the blocks, so in a
-  light theme a chain read as one pale sheet. The edge on a block's near side
-  is drawn outside it, so no block has a pixel less inside than it had.
+  edge all round and a head of its own. Before, the blocks were told apart
+  by a hairline, so in a light theme a chain read as one pale sheet. The edge
+  on a block's near side is drawn outside it, so no block has a pixel less
+  inside than it had.
 */
-.al-chain .al-flow,
-.al-chain .lm-chain > .lm-chain__item + .lm-chain__item::before {
-  border-inline-end: 0;
-  background: transparent;
-}
-
 .al-chain .lm-device {
   border-inline-end: 1px solid var(--lm-edge);
   box-shadow:
@@ -12000,4 +11978,33 @@ html.al-number-dragging * {
     animation-timeline: scroll(self inline);
     animation-range: 0 14px;
   }
+}
+
+/* --- A chain stands in its bar: no arrows, no scroll bars (round seven) --- */
+
+/*
+  The blocks of a chain stand side by side, a small gap between two of them, where a connector a cell wide with
+  an arrow on it was. Its upright plates are drawn as tall as the bar and then no wider than lets the whole chain
+  stand in it (`--al-plate-fit`, written by `useChainFit`), so there is nothing to scroll to. A chain too long
+  to fit even at the least size a plate reads at keeps its plates large and scrolls, by the wheel, a swipe or
+  the keys, and in a low bar the effects lie flat and scroll as they did: no scroll bar is drawn in either. A
+  plate drawn smaller than the bar is tall stands in the middle of its height.
+*/
+.al-chain {
+  gap: 4px;
+  scrollbar-width: none;
+}
+
+.al-chain .lm-chain {
+  scrollbar-width: none;
+}
+
+.al-chain::-webkit-scrollbar,
+.al-chain .lm-chain::-webkit-scrollbar {
+  display: none;
+}
+
+.al-chain[data-upright] .lm-plate {
+  zoom: calc(var(--al-plate-zoom, 1) * var(--al-plate-fit, 1));
+  align-self: center;
 }

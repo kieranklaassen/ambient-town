@@ -81,7 +81,6 @@ import {
   focusCell,
   useRowInView,
 } from './picker'
-import { Flow } from './signal-flow'
 import { effectOnPreset, savedPresetNamed, useSavedEffectPresets } from './saved-effect-presets'
 import { useUprightPlates } from './upright-plates'
 import { usePickPrefs } from './use-pick-prefs'
@@ -1902,8 +1901,6 @@ export default function EffectChain({
         className="shrink-0"
         data-testid={testId}
       />
-      {/* The kit joins its devices; the cell after the last of them gets the same connector. */}
-      {inserts.length > skip && <Flow kind="audio" />}
       <AddEffect
         handle={picker}
         onSwapping={setSwapping}
