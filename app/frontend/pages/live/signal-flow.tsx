@@ -13,9 +13,6 @@ import {
   type MeterSource,
 } from '@kieranklaassen/live-mix/react'
 
-/** What travels between two blocks of the strip: notes into the instrument, audio out of it. */
-export type FlowKind = 'notes' | 'audio'
-
 /** A meter with nothing to read: an empty bar. */
 export const SILENT_READING: MeterSnapshot = {
   peak: 0,
@@ -26,71 +23,6 @@ export const SILENT_READING: MeterSnapshot = {
   truePeakDb: -Infinity,
   hasMeter: false,
   hasLufs: false,
-}
-
-/** What the info view says about a connector, by what travels in it. */
-const FLOW_INFO: Record<FlowKind, { title: string; text: string }> = {
-  notes: {
-    title: 'Notes',
-    text: 'Carries notes from the block on the left to the one on the right: which keys are down and how hard, before any sound is made.',
-  },
-  audio: {
-    title: 'Audio',
-    text: 'Carries audio from the block on the left into the one on the right: the sound itself, as it is at this point of the chain.',
-  },
-}
-
-/**
- * The connector between two blocks: one cell wide, with an arrow in the title
- * row (`al-flow` in the stylesheet). It only points; the legend under the
- * channel list says which arrow is which.
- */
-export function Flow({ kind }: { kind: FlowKind }) {
-  return (
-    <span
-      aria-hidden="true"
-      className={`al-flow ${kind === 'notes' ? 'al-flow--notes' : ''}`}
-      data-testid={`flow-${kind}`}
-      {...infoProps(FLOW_INFO[kind].title, FLOW_INFO[kind].text)}
-    />
-  )
-}
-
-/**
- * The two arrows by name, under the channel list: one under the other in two
- * rows of the module, or side by side (`inline`) where only one row is free.
- */
-export function FlowLegend({ inline = false }: { inline?: boolean }) {
-  return (
-    <div
-      aria-hidden="true"
-      className={`shrink-0 px-1.5 text-[10px] leading-4 text-al-muted ${inline ? 'flex h-5 items-center gap-1.5' : 'py-0.5'}`}
-      data-testid="flow-legend"
-      data-inline={inline || undefined}
-      {...infoProps('Arrows', 'What the two kinds of arrow between the blocks of a chain carry: notes or audio.')}
-    >
-      <div
-        className="flex h-4 items-center gap-1 overflow-hidden"
-        {...infoProps(
-          'Notes arrow',
-          'An arrow like this one carries notes: which keys are down and how hard. Notes run from the keyboard, MIDI, a Push and the chords as far as the instrument.',
-        )}
-      >
-        <span className="al-arrow al-arrow--notes" />
-        notes
-      </div>
-      <div
-        className="flex h-4 items-center gap-1 overflow-hidden"
-        {...infoProps(
-          'Audio arrow',
-          'An arrow like this one carries audio: the sound itself, from the instrument or the source of a channel through each effect to Out.',
-        )}
-      >
-        <span className="al-arrow text-al-accent" />
-        audio
-      </div>
-    </div>
-  )
 }
 
 /**

@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from 'react'
+import { useMemo } from 'react'
 
 import type { DeviceDescriptor } from '@kieranklaassen/live-mix'
 import { STOCK_WASM_DEVICES } from '@kieranklaassen/live-mix/dsp'
@@ -84,8 +84,6 @@ interface InstrumentRackProps {
   onInstrumentChange: (id: string, params?: Readonly<Record<string, number>>) => void
   /** How many plug-ins the host has found: when it changes, the list is read again. */
   pluginCount?: number
-  /** Drawn between the instrument and its effects: the strip's audio connector. */
-  between?: ReactNode
   /** The channel as the person knows it, for the pickers' words. */
   channelLabel?: string
   /** Hearing a preset before it is loaded; left out, the picker's preset rows have no play cell. */
@@ -106,7 +104,6 @@ export default function InstrumentRack({
   made = null,
   onInstrumentChange,
   pluginCount = 0,
-  between = null,
   channelLabel = 'Keys',
   preview = null,
   effectPreview = null,
@@ -178,7 +175,6 @@ export default function InstrumentRack({
               data-testid="instrument-panel"
             />
           )}
-          {between}
           <EffectChain
             strip={live.synth}
             live={live}

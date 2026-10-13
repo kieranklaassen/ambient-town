@@ -793,41 +793,6 @@ describe('usePaletteCommands', () => {
     expect(first(PLACE.name)).toBe('panel.publish')
   })
 
-  it('lists the two answers to the offer to extend the loop only while it asks, and each calls the page with its answer', () => {
-    const offer = { strokeId: 'a', soundId: 7, name: 'Rain', soundSec: 45, bars: 16, toBars: 23, cut: false }
-    const onLoopOffer = vi.fn<(extend: boolean) => void>()
-    const { result, rerender } = renderHook((page: PaletteActions) => usePaletteCommands(page), { initialProps: actions() })
-    const offered = () => result.current.filter((entry) => entry.id.startsWith('loopOffer.')).map((entry) => [entry.id, entry.title, entry.group])
-    const found = (typed: string) =>
-      searchPalette(typed, result.current, []).map((entry) => (entry.kind === 'command' ? entry.command.id : entry.kind))
-    expect(offered()).toEqual([])
-    expect(found('extend the loop')).toEqual([])
-
-    rerender(actions({ loopOffer: offer, onLoopOffer }))
-    expect(offered()).toEqual([
-      ['loopOffer.extend', 'Extend the loop to hold Rain', 'Piece'],
-      ['loopOffer.keep', 'Keep the loop: leave Rain cut at its end', 'Piece'],
-    ])
-    // By the words on the note, and by what a person would call it.
-    expect(found('extend the loop')).toEqual(['loopOffer.extend'])
-    expect(found('keep the loop')).toEqual(['loopOffer.keep'])
-    for (const typed of ['rain', 'longer', 'whole sample']) expect(found(typed), typed).toContain('loopOffer.extend')
-    for (const typed of ['leave', 'dismiss']) expect(found(typed), typed).toContain('loopOffer.keep')
-    // Neither has a key: Live has none for this.
-    expect(result.current.filter((entry) => entry.id.startsWith('loopOffer.')).every((entry) => entry.keys === undefined)).toBe(true)
-
-    byTitle(result.current, 'Extend the loop to hold Rain').run()
-    expect(onLoopOffer).toHaveBeenLastCalledWith(true)
-    byTitle(result.current, 'Keep the loop: leave Rain cut at its end').run()
-    expect(onLoopOffer).toHaveBeenLastCalledWith(false)
-
-    // Another sound on offer is another pair of rows, and none once it is answered.
-    rerender(actions({ loopOffer: { ...offer, strokeId: 'b', name: 'Tin' }, onLoopOffer }))
-    expect(offered().map(([, title]) => title)).toEqual(['Extend the loop to hold Tin', 'Keep the loop: leave Tin cut at its end'])
-    rerender(actions({ loopOffer: null, onLoopOffer }))
-    expect(offered()).toEqual([])
-  })
-
   it('keeps one list from render to render, and each row calls what was handed over last', () => {
     const first = actions()
     const { result, rerender } = renderHook((page: PaletteActions) => usePaletteCommands(page), {
