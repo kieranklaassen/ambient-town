@@ -20,7 +20,7 @@ import { HEARING_BANDS, HEARING_SILENCE_DB, Hearing, type Heard, type HearingBan
 import type { ChannelEars, EffectChannel, LiveEngine } from '@/audio/live-engine'
 import { inScale, type ScaleLock } from '@/audio/play-tools'
 import type { TakeChunk, TakeRecorder } from '@/audio/take-recorder'
-import { LOOP_LENGTH_SEC, MAX_LOOP_LENGTH_SEC } from '@/audio/tempo'
+import { LOOP_LENGTH_SEC, MAX_LOOP_LENGTH_SEC, TEMPO_BPM } from '@/audio/tempo'
 
 import type { AgentHost } from '../host'
 import { boolean, choice, fail, number, object, round, type AgentTool } from '../tool'
@@ -40,8 +40,14 @@ const START_WAIT_SEC = 2
 const LINK_WAIT_SEC = 12
 /** How long the other ears are given for the same last chunk, once the ear at the output has its stretch. */
 const LAST_CHUNK_MS = 100
-/** How much either side of where a stretch begins says whether a sound was already there. */
+/** How much right before a stretch says what was sounding there. */
 const EDGE_FRAMES = 64
+/** How far into a stretch a sound that begins is looked for: what only a reading that begins counts in full. */
+const ONSET_SEC = 0.15
+/** How far under what the stretch begins with the sound before it may be, and still be that sound going on: 12 dB. */
+const GOING_WITHIN = 4
+/** How long the ears are given before a phrase is played, to know what was ringing before it. */
+const BEFORE_PHRASE_MS = 30
 /** A difference from the last listen smaller than this is the same reading. */
 const SAME_DB = 0.3
 const SAME_HZ_RATIO = 0.03
@@ -261,24 +267,45 @@ function changeSince(last: Remembered, now: Remembered) {
  * is known only once the timeline runs, and what came in before is held
  * until then. Nothing of the sound is kept after it is read.
  */
-function stretchOf(frames: number) {
+function stretchOf(frames: number, rate: number) {
   let from: number | null = null
   const held: (() => void)[] = []
+  const onset = Math.min(frames, Math.round(ONSET_SEC * rate))
   return {
     /** Hands what an ear captures of the stretch to a reading; `heard` is called after each chunk of it. */
     feed(ear: TakeRecorder, hearing: Hearing, heard?: () => void): void {
-      // The level right before the stretch, when the ear caught that: what was sounding there does not begin.
+      // The level right before the stretch, when the ear caught that.
       let before: number | null = null
+      // The first of the stretch, kept until there is enough of it to say whether a sound begins there.
+      let first: [Float32Array, Float32Array][] | null = []
+      let taken = 0
       const read = (chunk: TakeChunk) => {
         const left = chunk.channels[0]
         const right = chunk.channels[1] ?? left
         const skip = Math.max(0, Math.min(left.length, (from ?? 0) - chunk.startFrame))
-        const count = Math.min(left.length - skip, frames - hearing.heardFrames)
+        const count = Math.min(left.length - skip, frames - taken)
         if (skip > 0) before = peakOf(left, right, skip - EDGE_FRAMES, skip)
         if (count > 0) {
-          // Nothing was caught before it: then its own first samples say whether it was going already.
-          if (hearing.heardFrames === 0 && (before ?? peakOf(left, right, skip, skip + EDGE_FRAMES)) > SILENCE) hearing.continues()
-          hearing.add(left.subarray(skip, skip + count), right.subarray(skip, skip + count))
+          const part: [Float32Array, Float32Array] = [left.subarray(skip, skip + count), right.subarray(skip, skip + count)]
+          taken += count
+          if (!first) hearing.add(...part)
+          else {
+            first.push(part)
+            if (taken >= onset) {
+              // What sounded right before the stretch about as loud as the stretch begins was going already:
+              // it does not begin there. A faint tail before a hit is not that, and where the ear caught
+              // nothing before the stretch it stays as it was asked for.
+              let begun = 0
+              let looked = 0
+              for (const [l, r] of first) {
+                begun = Math.max(begun, peakOf(l, r, 0, onset - looked))
+                looked += l.length
+              }
+              if (before !== null && before > SILENCE && before * GOING_WITHIN >= begun) hearing.continues()
+              for (const [l, r] of first) hearing.add(l, r)
+              first = null
+            }
+          }
         }
         heard?.()
       }
@@ -412,6 +439,8 @@ export const listeningTools: AgentTool[] = [
       let started = false
       /** Where a Stop came back to once this had started the timeline: someone who moves the playhead moves that. */
       let startedAt = before.startSec
+      const tempoThen = TEMPO_BPM
+      const lengthThen = LOOP_LENGTH_SEC
       let after: 'back' | 'ended' | 'moved' | 'stopped' | 'paused' | 'take' | null = null
       const putBack = async () => {
         if (!started || after !== null || host.arrangement.piece !== piece) return
@@ -423,17 +452,25 @@ export const listeningTools: AgentTool[] = [
         if (now.transport !== 'playing' && !ended) after = now.transport
         else if (now.recording.state !== 'idle') after = 'take'
         if (after !== null) return
+        // A tempo that changed meanwhile moved every time on the timeline with it, and a piece made
+        // shorter than the place Stop comes back to took that to its start: neither is a hand on the playhead.
+        const scale = tempoThen / TEMPO_BPM
+        const placed = (sec: number) => (sec * scale >= LOOP_LENGTH_SEC ? 0 : sec * scale)
         // Someone who put the playhead elsewhere while it played keeps it there.
-        const elsewhere = !ended && Math.abs(now.startSec - startedAt) > 1e-6
-        after = ended ? 'ended' : elsewhere ? 'moved' : 'back'
+        const elsewhere = Math.abs(now.startSec - placed(startedAt)) > 1e-6
+        after = elsewhere ? 'moved' : ended ? 'ended' : 'back'
         host.setTransport(stood)
         await host.settle()
-        if (elsewhere) return
         // A Stop begins the piece again at its first pass: it stood in the one it is put back in.
         if (host.state().pass !== before.pass) host.setPass(before.pass)
-        // Stopped, the playhead is back where it was last put: that is `fromSec` when this put it there.
-        // Paused, it is put where it was paused, and the Stop after it comes back to there.
-        if (stood === 'paused' || args.fromSec !== undefined) host.seek(stood === 'paused' ? before.playheadSec : before.startSec)
+        if (elsewhere) {
+          // Run into its end after that, a piece that was paused stands at the end: it goes where they put it.
+          if (ended && stood === 'paused') host.seek(now.startSec)
+        } else if (stood === 'paused' || args.fromSec !== undefined) {
+          // Stopped, the playhead is back where it was last put: that is `fromSec` when this put it there.
+          // Paused, it is put where it was paused, and the Stop after it comes back to there.
+          host.seek(placed(stood === 'paused' ? before.playheadSec : before.startSec))
+        }
         await host.settle()
       }
 
@@ -469,7 +506,7 @@ export const listeningTools: AgentTool[] = [
         const afterEach = ears.after.map(() => new Hearing(rate, brief))
         for (const { device } of ears.after) if (isMeteredDevice(device) && !device.bypass) watched.push(watch(device))
 
-        const stretch = stretchOf(frames)
+        const stretch = stretchOf(frames, rate)
         let enough: (came: boolean) => void = () => {}
         const came = new Promise<boolean>((resolve) => {
           enough = resolve
@@ -503,6 +540,11 @@ export const listeningTools: AgentTool[] = [
           await host.settle()
           if (!(await waitUntil(() => host.state().transport === 'playing', START_WAIT_SEC))) {
             const atEnd = !host.arrangement.snapshot.loopEnabled && host.state().playheadSec >= LOOP_LENGTH_SEC - 0.05
+            // It never ran, so there is nothing to put back but the playhead this moved.
+            started = false
+            if (host.state().transport !== stood) host.setTransport(stood)
+            if (args.fromSec !== undefined) host.seek(stood === 'paused' ? before.playheadSec : before.startSec)
+            await host.settle()
             fail(
               atEnd
                 ? 'The piece stands at its end and the loop is off, so there is nothing after it to play: give fromSec to say where to listen from.'
@@ -522,9 +564,13 @@ export const listeningTools: AgentTool[] = [
         const playing = host.state().transport === 'playing'
         // Where the timeline was pinned to the audio clock when this started or moved it: the stretch begins there, to the frame.
         const anchor = playing && (starts || moved) ? engine.engine.transport.anchor : null
+        // A phrase begins where it is played. The ears are given a moment before it, so that what was
+        // ringing there already is known and is not taken for the phrase beginning.
+        const fromNow = !anchor && args.notes !== undefined
+        if (fromNow) await new Promise((resolve) => setTimeout(resolve, BEFORE_PHRASE_MS))
         const place = engine.placeAt(engine.currentTime)
         const fromSec = anchor?.positionSec ?? place.positionSec
-        stretch.begin(anchor ? Math.round(anchor.contextTime * rate) : 0)
+        stretch.begin(anchor ? Math.round(anchor.contextTime * rate) : fromNow ? Math.round(engine.currentTime * rate) : 0)
         // A start that is pinned ahead of now, as one on a Link session's bar is, is waited for as well.
         const aheadMs = anchor ? Math.max(0, anchor.contextTime - engine.currentTime) * 1000 : 0
         late = setTimeout(() => enough(false), aheadMs + seconds * 1000 + LISTEN_GRACE_MS)
@@ -571,16 +617,16 @@ export const listeningTools: AgentTool[] = [
         if (Math.min(apart, loopSec ? Math.abs(loopSec - apart) : apart) > 0.05) {
           notes.push(`fromSec ${args.fromSec} is outside the loop the timeline holds, so this was played from ${round(fromSec, 2)} s.`)
         }
-        if (after === 'back') {
-          // Paused again, the piece stands where it was paused, and that is where its Stop now comes back to.
-          const stopMoved = stood === 'paused' && Math.abs(before.startSec - before.playheadSec) > 1e-6
-          notes.push(
-            `The timeline was played for this and is ${stood} again where it stood.${stopMoved ? ` Stop now comes back to there, not to ${round(before.startSec, 2)} s where it began.` : ''}`,
-          )
+        if (playing && (TEMPO_BPM !== tempoThen || LOOP_LENGTH_SEC !== lengthThen)) {
+          notes.push('The tempo or the length of the piece was changed while this listened, so the stretch is not one stretch of it: listen again.')
         }
+        // Paused again, the piece stands where it was paused, and that is where its Stop now comes back to.
+        const stopMoved = stood === 'paused' && Math.abs(before.startSec - before.playheadSec) > 1e-6
+        const stopNow = stopMoved ? ` Stop now comes back to there, not to ${round(before.startSec, 2)} s where it began.` : ''
+        if (after === 'back') notes.push(`The timeline was played for this and is ${stood} again where it stood.${stopNow}`)
         if (after === 'ended') {
           notes.push(
-            `The loop is off and the piece ended ${round(Math.max(0, LOOP_LENGTH_SEC - fromSec), 2)} s into the listen: the rest of the stretch is of the timeline standing still. It is ${stood} again where it stood.`,
+            `The loop is off and the piece ended ${round(Math.max(0, lengthThen - fromSec), 2)} s into the listen: the rest of the stretch is of the timeline standing still. It is ${stood} again where it stood.${stopNow}`,
           )
         }
         if (after === 'moved') {

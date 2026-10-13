@@ -304,12 +304,17 @@ describe('listen', () => {
     const { host } = made
     await ok(host, 'set_loop', { enabled: false })
     vi.spyOn(made.engine.engine.transport, 'anchor', 'get').mockReturnValue({ contextTime: 0, positionSec: LOOP_LENGTH_SEC - 0.4, iteration: 0 })
+    const state = host.state.bind(host)
     const { outcome } = await listen(made, { seconds: 1, fromSec: LOOP_LENGTH_SEC - 0.4 }, ([master]) => {
       // The timeline reaches its end and pauses there by itself.
-      host.seek(LOOP_LENGTH_SEC)
       host.setTransport('paused')
+      vi.spyOn(host, 'state').mockImplementation(() => {
+        const now = state()
+        return now.transport === 'paused' ? { ...now, playheadSec: LOOP_LENGTH_SEC } : now
+      })
       hand(master.ears.out, tone(440, -12), 1)
     })
+    vi.mocked(host.state).mockRestore()
     const heard = answer(outcome)
     expect(host.state()).toMatchObject({ transport: 'stopped', playheadSec: 0, startSec: 0 })
     expect(heard.timeline).toMatchObject({ played: true, toSec: round(LOOP_LENGTH_SEC, 2) })
@@ -335,6 +340,13 @@ describe('listen', () => {
     expect(answer(outcome).notes).toEqual([
       'Someone moved the playhead while this listened, so the stretch is not one stretch of the timeline: listen again. The timeline is stopped again, where they put it.',
     ])
+    // It stood in a later pass, and is in that pass again where they put it.
+    await ok(host, 'set_pass', { pass: 4 })
+    await listen(made, { seconds: 1 }, ([master]) => {
+      host.seek(5)
+      hand(master.ears.out, tone(440, -12), 1)
+    })
+    expect(host.state()).toMatchObject({ transport: 'stopped', pass: 3, playheadSec: 5, startSec: 5 })
   })
 
   it('waits for the other ears\' last chunk once the output has its stretch', async () => {
@@ -367,6 +379,83 @@ describe('listen', () => {
     const begun = answer(second).spectrum
     expect(going.high).toBe(-100)
     expect(begun.high).toBeGreaterThan(-90)
+    // A faint tail before it does not make a hit a sound that was going: it reads as it does out of silence.
+    const afterTail: Signal = (frame) => (frame < from ? tone(100, -66)(frame) : tone(100, -12)(frame - from + RATE / 400))
+    const { outcome: third } = await listen(made, { seconds: 1 }, ([master]) => hand(master.ears.out, afterTail, 1.2))
+    const hit = answer(third)
+    expect(Math.abs(hit.spectrum.high - begun.high)).toBeLessThan(1)
+    expect(hit.change).toMatchObject({ same: true })
+  })
+
+  it('reads a phrase as beginning where it is played, wherever in the first chunk it sounds', async () => {
+    const made = await audioHost()
+    const { engine } = made
+    const reads: number[] = []
+    vi.useFakeTimers()
+    // The ears have run for a tenth of a second when the phrase is played: the stretch begins there.
+    ;(engine.context as unknown as { currentTime: number }).currentTime = 0.1
+    const from = Math.round(0.1 * RATE)
+    for (const late of [0, 63, 64, 500]) {
+      // Silence, then a tone that begins at its peak `late` frames into the stretch.
+      const begins: Signal = (frame) => (frame < from + late ? [0, 0] : tone(100, -12)(frame - from - late + RATE / 400))
+      const { outcome } = await listen(made, { notes: [{ note: 43, durSec: 0.5 }], seconds: 1 }, async ([keys]) => {
+        hand(keys.ears.out, begins, 1.2)
+        await vi.advanceTimersByTimeAsync(400)
+      })
+      await vi.runOnlyPendingTimersAsync()
+      reads.push(answer(outcome).spectrum.high)
+    }
+    for (const high of reads) {
+      expect(high).toBeGreaterThan(-90)
+      expect(Math.abs(high - reads[0])).toBeLessThan(1)
+    }
+    // And one that was ringing before the phrase is not read as beginning with it.
+    const { outcome } = await listen(made, { notes: [{ note: 43, durSec: 0.5 }], seconds: 1 }, async ([keys]) => {
+      hand(keys.ears.out, tone(100, -12), 1.2)
+      await vi.advanceTimersByTimeAsync(400)
+    })
+    await vi.runOnlyPendingTimersAsync()
+    expect(answer(outcome).spectrum.high).toBe(-100)
+  })
+
+  it('touches nothing when a piece that stands at its end cannot be played', async () => {
+    const made = await audioHost()
+    const { host } = made
+    await ok(host, 'set_loop', { enabled: false })
+    host.seek(3)
+    host.setTransport('paused')
+    const state = host.state.bind(host)
+    // It played through from 3 and paused at its end by itself.
+    vi.spyOn(host, 'state').mockImplementation(() => ({ ...state(), playheadSec: LOOP_LENGTH_SEC }))
+    const play = vi.spyOn(host, 'setTransport').mockImplementation(() => {})
+    const seek = vi.spyOn(host, 'seek')
+    expect(await refused(host, 'listen', { seconds: 1 })).toMatch(/^The piece stands at its end and the loop is off/)
+    expect(play.mock.calls).toEqual([['playing']])
+    expect(seek).not.toHaveBeenCalled()
+    vi.mocked(host.state).mockRestore()
+    play.mockRestore()
+    expect(host.state()).toMatchObject({ transport: 'paused', startSec: 3 })
+    // And the next listen is not held up by it.
+    expect((await hear(made, { fromSec: 1 }, tone(440, -12))).heard).toBe('master')
+  })
+
+  it('does not take a tempo that changed meanwhile for a hand on the playhead', async () => {
+    const made = await audioHost()
+    const { host } = made
+    host.seek(3)
+    const { outcome } = await listen(made, { seconds: 1, fromSec: 6 }, ([master]) => {
+      // Twice as fast: every time on the timeline is half what it was, with the transport playing on.
+      const playing = vi.spyOn(host, 'setTransport').mockImplementation(() => {})
+      host.setTempo(240)
+      playing.mockRestore()
+      hand(master.ears.out, tone(440, -12), 1)
+    })
+    const heard = answer(outcome)
+    expect(host.state()).toMatchObject({ transport: 'stopped', playheadSec: 1.5, startSec: 1.5 })
+    expect(heard.notes).toEqual([
+      'The tempo or the length of the piece was changed while this listened, so the stretch is not one stretch of it: listen again.',
+      'The timeline was played for this and is stopped again where it stood.',
+    ])
   })
 
   it('runs one listen at a time', async () => {
@@ -501,9 +590,9 @@ describe('listen', () => {
     // 6 dB louder and two octaves up.
     const louder = await hear(made, {}, tone(1760, -12))
     expect(louder.change).toMatchObject({ averageDb: 6, peakDb: 6, bands: { lowMid: expect.any(Number), mid: expect.any(Number) } })
-    // Each tone is going from the first sample the ears have of it, so none is read as beginning with a click.
-    expect(louder.change.bands.mid).toBeGreaterThan(40)
-    expect(louder.change.bands.lowMid).toBeLessThan(-40)
+    // Each tone begins at once out of a timeline that stood still, and that click is in every band, far under the tone.
+    expect(louder.change.bands.mid).toBeGreaterThan(30)
+    expect(louder.change.bands.lowMid).toBeLessThan(-30)
     expect(louder.change.brightnessHz).toBeGreaterThan(1200)
     expect(louder.change.same).toBeUndefined()
     // Another stretch of the piece is other music, and it says so.
@@ -568,8 +657,8 @@ describe('listen', () => {
     vi.useFakeTimers()
     const { outcome, opened } = await listen(made, { notes }, async ([keys]) => {
       hand(keys.ears.out, tone(261.63, -12), 3)
-      // The moment the other ears are given for their last chunk.
-      await vi.advanceTimersByTimeAsync(150)
+      // The moment the ears are given before the phrase, and the one the other ears are given for their last chunk.
+      await vi.advanceTimersByTimeAsync(400)
     })
     await vi.runOnlyPendingTimersAsync()
     const heard = answer(outcome)
