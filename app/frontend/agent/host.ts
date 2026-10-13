@@ -57,6 +57,7 @@ import type { MadeLibrary } from '@/pages/live/made-library'
 import type { MapKind, MapTarget } from '@/pages/live/map-targets'
 import type { PaintTool } from '@/pages/live/paint-tools'
 import type { PickPrefs } from '@/pages/live/pick-prefs'
+import type { LoopOffers } from '@/pages/live/loop-offer'
 import type { ProposalAnswerer, Proposals } from '@/pages/live/proposals'
 import type { Sketches } from '@/pages/live/sketches'
 import type { SampleRegion } from '@/pages/live/timeline-model'
@@ -799,6 +800,8 @@ export interface AgentHost {
   readonly made: MadeLibrary
   /** Strokes an agent has proposed and nobody has answered: the ghosts on the field. */
   readonly proposals: Proposals
+  /** The stroke the page offers to extend the loop for: a sound dropped on a loop it is longer than (`pages/live/loop-offer.ts`). */
+  readonly loopOffers: LoopOffers
   /** Sounds drawn on the field before they exist: each waits for a sound to fill it. */
   readonly sketches: Sketches
   /** The hand: the five sounds focus mode draws with. Read after `settle()`, it knows the sounds as the page lists them. */
