@@ -87,7 +87,8 @@ export class LocalFolders {
 
   /** One folder of the list: the place, and the watch that lists its files under keys no other folder hands out. */
   #entry(id, folder) {
-    const watcher = new WatchedFolder({
+    const entry = { id, folder, watcher: null, read: false }
+    entry.watcher = new WatchedFolder({
       maxFiles: MAX_FOLDER_FILES,
       maxDepth: MAX_FOLDER_DEPTH,
       ...this.watching,
@@ -98,9 +99,14 @@ export class LocalFolders {
       salt: `${id}/`,
       // A file of a folder of sounds goes by its own name: its tags may name the pack it came from.
       titles: false,
-      onChange: () => this.#tell(),
+      holds: 'files',
+      // Its first word is its first reading done: until then the folder is listed as being read, not as empty.
+      onChange: () => {
+        entry.read = true
+        this.#tell()
+      },
     })
-    return { id, folder, watcher }
+    return entry
   }
 
   #tell() {
@@ -114,9 +120,9 @@ export class LocalFolders {
   /** What the page may know: each folder with what it is called, where it is, its audio files, and what stands in the way. */
   status() {
     return {
-      folders: this.#folders.map(({ id, watcher }) => {
+      folders: this.#folders.map(({ id, watcher, read }) => {
         const { folder, files, error, more } = watcher.status()
-        return { id, name: folder.name, path: folder.path, files, error, more }
+        return { id, name: folder.name, path: folder.path, files, error, more, ...(read ? {} : { reading: true }) }
       }),
     }
   }

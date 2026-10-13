@@ -6241,7 +6241,12 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     stopSample,
     clearLocalSamples: () => localFolders.removeAll(),
     removeLocalFolder: (id) => localFolders.remove(id),
-    lookAtLocalFolders: (id) => localFolders.look(id),
+    lookAtLocalFolders: async (id) => {
+      await localFolders.look(id)
+      // A folder's files are its sounds one render after the folder is read: the ids are given once it is listed.
+      // This waits for the first, and the tool that asked waits for the next, so it counts what was just read.
+      await agent.settle()
+    },
     lookAtWatchedFolder: async () => watchedFolder?.look(),
     stopWatchingFolder: async () => watchedFolder?.forget(),
     // Restarting with a newer build is not handed over: no tool quits the app under someone who is playing.

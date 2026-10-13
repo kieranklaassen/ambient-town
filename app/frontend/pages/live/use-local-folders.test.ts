@@ -367,6 +367,39 @@ describe('the folders added in a browser with a folder picker', () => {
     expect(result.current.kept).toBe(false)
   })
 
+  it('says so when the browser will not keep a folder, and no longer says that it keeps them', async () => {
+    const store = new MemoryFolderStore(true)
+    store.put = async () => {
+      throw new Error('The folder store refused a request')
+    }
+    const { result, pick } = mount(store)
+    await waitFor(() => expect(result.current.kept).toBe(true))
+    pick.mockResolvedValue(asHandle(directory('Sounds', [{ name: 'Pad.wav' }])))
+    await act(() => result.current.add().then(() => {}))
+    // Listed all the same, and read.
+    expect(names(result)).toEqual([['Sounds', ['Pad.wav']]])
+    expect(result.current).toMatchObject({ kept: false, busy: false, note: 'This browser would not keep Sounds: it is listed until the page closes.' })
+  })
+
+  it('keeps what a reading found when another folder is taken off the list in the same moment', async () => {
+    const { result, pick } = mount()
+    const sounds = directory('Sounds', [{ name: 'Pad.wav' }])
+    pick.mockResolvedValueOnce(asHandle(sounds)).mockResolvedValueOnce(asHandle(directory('Field', [{ name: 'Creek.wav' }])))
+    await act(() => result.current.add().then(() => {}))
+    await act(() => result.current.add().then(() => {}))
+    const [first, second] = result.current.folders.map((folder) => folder.id)
+
+    // The reading ends and the other folder goes before the page has drawn either.
+    sounds.entries.push({ name: 'Bell.wav' })
+    await act(async () => {
+      const reading = result.current.look(first)
+      const removing = reading.then(() => result.current.remove(second))
+      await Promise.all([reading, removing])
+    })
+    expect(names(result)).toEqual([['Sounds', ['Pad.wav', 'Bell.wav']]])
+    expect(result.current.folders[0].reading).toBe(false)
+  })
+
   it('lets every address go when the page goes', async () => {
     const { result, pick, unmount } = mount()
     pick.mockResolvedValue(asHandle(directory('Sounds', [{ name: 'Pad.wav' }, { name: 'Bell.wav' }])))
@@ -412,6 +445,36 @@ describe('the folders added in a browser that hands over files and no folder', (
     // The file that is still there is at the address it had: a stroke that plays it goes on playing.
     expect(result.current.folders[0].files[0].url).toBe(first)
     expect(revoked).toHaveLength(1)
+  })
+
+  it('lists another folder of a name that is listed beside the first, and neither in place of the other', async () => {
+    const { result } = mount()
+    // Two packs that each have a folder called Drums: nothing in the second is a file of the first.
+    act(() => result.current.addFiles([picked('Drums/Kick.wav'), picked('Drums/Snare.wav')]))
+    const other = new File([new Uint8Array(9)], 'Kick.wav', { type: 'audio/wav', lastModified: 2 })
+    Object.defineProperty(other, 'webkitRelativePath', { value: 'Drums/Kick.wav' })
+    act(() => result.current.addFiles([other, picked('Drums/Tom.wav')]))
+    expect(result.current.folders.map((folder) => [folder.id, folder.name, folder.files.map((file) => file.name)])).toEqual([
+      ['input:Drums', 'Drums', ['Kick.wav', 'Snare.wav']],
+      ['input-2:Drums', 'Drums', ['Kick.wav', 'Tom.wav']],
+    ])
+    // Each file has an address of its own, and none was let go for the other folder.
+    expect(new Set(result.current.folders.flatMap((folder) => folder.files.map((file) => file.url))).size).toBe(4)
+    expect(revoked).toEqual([])
+
+    // The second picked again is the second as it is by now; the first is as it was.
+    act(() => result.current.addFiles([other]))
+    expect(result.current.folders.map((folder) => [folder.id, folder.files.map((file) => file.name)])).toEqual([
+      ['input:Drums', ['Kick.wav', 'Snare.wav']],
+      ['input-2:Drums', ['Kick.wav']],
+    ])
+
+    // Taking the first off leaves the second its files and their addresses.
+    const kept = result.current.folders[1].files.map((file) => file.url)
+    await act(() => result.current.remove('input:Drums'))
+    expect(result.current.folders.map((folder) => folder.id)).toEqual(['input-2:Drums'])
+    expect(result.current.folders[0].files.map((file) => file.url)).toEqual(kept)
+    expect(revoked.some((url) => kept.includes(url))).toBe(false)
   })
 
   it('gathers files picked one by one in a folder of their own, which grows with each pick', () => {

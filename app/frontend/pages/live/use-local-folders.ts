@@ -89,6 +89,12 @@ function inputName(file: File): { name: string; former: string[] } {
 
 const ownName = (file: File) => ({ name: file.name, former: [] })
 
+/** True when a folder lists this file of a file input as it is now: under its name, as large, last written then. */
+function holds(folder: Pick<AddedFolder, 'files'>, file: File): boolean {
+  const { name } = inputName(file)
+  return folder.files.some((held) => held.name === name && held.size === file.size && held.modified === file.lastModified)
+}
+
 /**
  * The folders added under Local. In the desktop app they are the shell's:
  * kept there, watched, and told of here. In a browser the page reads them
@@ -112,16 +118,23 @@ export function useLocalFolders(surroundings: LocalFoldersSurroundings = {}): Lo
   const [note, setNote] = useState<string | null>(null)
   // Counts what the shell has said: an answer to something asked before a later word of its is stale.
   const said = useRef(0)
+  // The folders as they stand, ahead of the render that shows them: every change is made to these and then shown,
+  // so one made before the last is on the page is made to it, not to what the page shows.
   const ownRef = useRef(own)
-  ownRef.current = own
   const live = useRef(true)
   const store = useRef<Promise<FolderStore> | null>(null)
   // The address made for each file the page reads, by its key, with when and how large the file was: a file left as it was keeps its address.
   const urls = useRef(new Map<string, { stamp: string; url: string }>())
 
-  const change = useCallback((id: string, to: Partial<OwnFolder>) => {
-    setOwn((folders) => folders.map((folder) => (folder.id === id ? { ...folder, ...to } : folder)))
+  const update = useCallback((to: (folders: readonly OwnFolder[]) => readonly OwnFolder[]) => {
+    ownRef.current = to(ownRef.current)
+    setOwn(ownRef.current)
   }, [])
+
+  const change = useCallback(
+    (id: string, to: Partial<OwnFolder>) => update((folders) => folders.map((folder) => (folder.id === id ? { ...folder, ...to } : folder))),
+    [update],
+  )
 
   /** Files as the folder of this id lists them. `beside` are files it keeps that were not picked again. */
   const listed = useCallback(
@@ -213,15 +226,14 @@ export function useLocalFolders(surroundings: LocalFoldersSurroundings = {}): Lo
         if (!live.current || kept.length === 0) return
         const folders = kept.map(({ id, name, handle, addedAt }): OwnFolder => ({ id, name, handle, addedAt, path: null, files: [], error: null, more: 0, asks: false, reading: true }))
         // One added while the store was read stands after the ones kept.
-        setOwn((now) => [...folders, ...now.filter((folder) => !folders.some((other) => other.id === folder.id))])
-        ownRef.current = [...folders, ...ownRef.current]
+        update((now) => [...folders, ...now.filter((folder) => !folders.some((other) => other.id === folder.id))])
         for (const folder of folders) {
           if (await allowed(folder.handle!)) void read(folder.id, folder.handle!)
           else if (live.current) change(folder.id, { asks: true, reading: false })
         }
       })
       .catch(() => {})
-  }, [shell, mode, openStore, read, change])
+  }, [shell, mode, openStore, read, change, update])
 
   useEffect(
     () => () => {
@@ -275,25 +287,34 @@ export function useLocalFolders(surroundings: LocalFoldersSurroundings = {}): Lo
         throw error
       }
       const kept = store.current ? await store.current.catch(() => null) : null
+      /** Has the browser keep the folder; when it will not, nothing here says any longer that it does. */
+      const keep = async (folder: Pick<OwnFolder, 'id' | 'name' | 'addedAt'>) => {
+        try {
+          await kept?.put({ id: folder.id, name: folder.name, handle, addedAt: folder.addedAt })
+        } catch {
+          if (!live.current) return
+          setPersistent(false)
+          setNote(`This browser would not keep ${folder.name}: it is listed until the page closes.`)
+        }
+      }
       // A folder that is listed already is read again, with the handle just given: nothing is listed twice.
       for (const folder of ownRef.current) {
         if (!folder.handle || !(await same(folder.handle, handle))) continue
         change(folder.id, { handle, name: handle.name })
-        await kept?.put({ id: folder.id, name: handle.name, handle, addedAt: folder.addedAt }).catch(() => {})
+        await keep({ ...folder, name: handle.name })
         await read(folder.id, handle)
         return
       }
       const folder: OwnFolder = { id: newId(), name: handle.name, handle, addedAt: Date.now(), path: null, files: [], error: null, more: 0, asks: false, reading: true }
-      setOwn((folders) => [...folders, folder])
-      ownRef.current = [...ownRef.current, folder]
-      await kept?.put({ id: folder.id, name: folder.name, handle, addedAt: folder.addedAt }).catch(() => {})
+      update((folders) => [...folders, folder])
+      await keep(folder)
       await read(folder.id, handle)
     } catch (error) {
       setNote(error instanceof Error ? error.message : String(error))
     } finally {
       setBusy(false)
     }
-  }, [shell, mode, ask, pick, change, read])
+  }, [shell, mode, ask, pick, change, read, update])
 
   const addFiles = useCallback(
     (files: readonly File[]) => {
@@ -306,15 +327,17 @@ export function useLocalFolders(surroundings: LocalFoldersSurroundings = {}): Lo
       // A folder's files say which folder they are from; files picked one by one are a folder of their own, which grows with each pick.
       const root = files[0].webkitRelativePath ? files[0].webkitRelativePath.split('/')[0] : ''
       const name = root || LOOSE_FILES
-      const id = `input:${name}`
-      const before = ownRef.current.find((folder) => folder.id === id)
+      // A file input says what a folder is called and not where it is. One of a name that is listed is that folder
+      // picked again when it holds a file the listed one has, as it was; else it is another folder of that name.
+      const namesakes = ownRef.current.filter((folder) => folder.handle === null && folder.name === name)
+      const before = root === '' ? namesakes[0] : namesakes.find((folder) => folder.files.length === 0 || files.some((file) => holds(folder, file)))
+      let id = before?.id ?? `input:${name}`
+      for (let count = 2; !before && ownRef.current.some((folder) => folder.id === id); count += 1) id = `input-${count}:${name}`
       const list = listed(id, files, inputName, root === '' ? before?.files : [])
       const folder: OwnFolder = { id, name, handle: null, addedAt: before?.addedAt ?? Date.now(), path: null, files: list, error: null, more: 0, asks: false, reading: false }
-      const next = before ? ownRef.current.map((other) => (other.id === id ? folder : other)) : [...ownRef.current, folder]
-      ownRef.current = next
-      setOwn(next)
+      update((folders) => (before ? folders.map((other) => (other.id === id ? folder : other)) : [...folders, folder]))
     },
-    [listed],
+    [listed, update],
   )
 
   const remove = useCallback(
@@ -325,13 +348,12 @@ export function useLocalFolders(surroundings: LocalFoldersSurroundings = {}): Lo
         return
       }
       if (!ownRef.current.some((folder) => folder.id === id)) return
-      ownRef.current = ownRef.current.filter((folder) => folder.id !== id)
-      setOwn(ownRef.current)
+      update((folders) => folders.filter((folder) => folder.id !== id))
       forget(id)
       const kept = store.current ? await store.current.catch(() => null) : null
       await kept?.delete(id).catch(() => {})
     },
-    [shell, ask, forget],
+    [shell, ask, forget, update],
   )
 
   const removeAll = useCallback(async (): Promise<void> => {

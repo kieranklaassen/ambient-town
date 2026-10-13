@@ -249,6 +249,47 @@ describe('the sample id of a file of a folder added under Local', () => {
     expect(ids.get(twin.key)).not.toBe(-5)
   })
 
+  it('has a recording give up an id that is a file’s sound, by its name, in the piece opened next', () => {
+    // Listed while another piece was open: the recordings -1 and -2, Kick -4. The piece opened next knows Kick as -2.
+    const held = new Map([[HUM.key, -1], [RAIN.key, -2], [KICK.key, -4]])
+    const ids = watchedIds([HUM, RAIN, KICK], held, [], [{ id: -2, name: 'Drums/Kick.wav' }])
+    expect(ids.get(KICK.key)).toBe(-2)
+    expect(ids.get(HUM.key)).toBe(-1)
+    // The recording is no sound of this piece: it has an id of its own, and nothing plays it for the Kick.
+    expect(ids.get(RAIN.key)).toBeLessThan(-4)
+    expect(new Set(ids.values()).size).toBe(3)
+  })
+
+  it('leaves a recording the id the piece knows it by under an older title when no file goes by that title', () => {
+    const held = new Map([[RAIN.key, -2], [KICK.key, -4]])
+    const ids = watchedIds([RAIN, KICK], held, [], [{ id: -2, name: 'A title from long ago.m4a' }])
+    expect(ids.get(RAIN.key)).toBe(-2)
+    expect(ids.get(KICK.key)).toBe(-4)
+  })
+
+  it('gives two sounds of one name to the two files of that name, in the order they are listed', () => {
+    // Two folders that each hold a Kick.wav, both painted with: the piece has two sounds called Kick.wav.
+    const one = named('a', 'Kick.wav')
+    const two = named('b', 'Kick.wav')
+    const known = [{ id: -1, name: 'Kick.wav' }, { id: -2, name: 'Kick.wav' }]
+    const ids = watchedIds([one, two], NONE, [], known)
+    expect(ids.get(one.key)).toBe(-1)
+    expect(ids.get(two.key)).toBe(-2)
+    // And each keeps its own from then on, whichever is listed first.
+    expect(watchedIds([two, one], ids, [], known)).toEqual(ids)
+  })
+
+  it('gives a sound to the file that has its name before one that only went by it once', () => {
+    // A file input lists the folder's Kick before the one beside the folder; the piece knows `Kick.wav`.
+    const nested = named('n', 'Drums/Kick.wav', ['Kick.wav'])
+    const bare = named('b', 'Kick.wav')
+    const ids = watchedIds([nested, bare], NONE, [], [{ id: -30, name: 'Kick.wav' }])
+    expect(ids.get(bare.key)).toBe(-30)
+    expect(ids.get(nested.key)).not.toBe(-30)
+    // With no file of that very name, the one that went by it is the sound.
+    expect(watchedIds([nested], NONE, [], [{ id: -30, name: 'Kick.wav' }]).get(nested.key)).toBe(-30)
+  })
+
   it('never hands out the same id twice, whatever it is given', () => {
     const files = Array.from({ length: 30 }, (_, index) => named(String.fromCharCode(65 + index), `Folder ${index % 3}/Take ${index % 7}.wav`))
     const known = [{ id: -3, name: 'Folder 1/Take 1.wav' }, { id: -4, name: 'Folder 2/Take 2.wav' }, { id: -11, name: 'Nowhere.wav' }]

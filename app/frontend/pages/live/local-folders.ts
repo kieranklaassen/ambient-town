@@ -51,6 +51,8 @@ export interface ShellFolder {
   files: readonly WatchedFile[]
   error: string | null
   more: number
+  /** Set until the shell has read the folder once: at launch it knows where a folder is before what is in it. */
+  reading?: boolean
 }
 
 /** What the shell says of the folders added. `added` is the folder a press just added; `error` why it added none. */
@@ -95,7 +97,7 @@ export function shellFolder(folder: ShellFolder): AddedFolder {
     error: folder.error,
     more: folder.more,
     asks: false,
-    reading: false,
+    reading: folder.reading === true,
     again: false,
   }
 }

@@ -20,9 +20,9 @@
 
 What is kept is kept on that device: in the desktop app a file of the app's own (`local-folders.json`, where each folder is, for the person alone to read), in a browser its own storage for this site. Neither a saved piece nor the account knows which folders are listed.
 
-A browser never hands a page some folders at all (a home folder whole, system folders, on a Mac anything under `~/Library`); the desktop app's panel is its own and adds any folder the person can pick. A phone's file picker hands over files, not a folder: they are listed under **Local files**.
+A browser never hands a page some folders at all (a home folder whole, system folders, on a Mac anything under `~/Library`); the desktop app's panel is its own and adds any folder the person can pick. A phone's file picker hands over files, not a folder: they are listed under **Local files**. A private window keeps a folder only until the window closes, though the page there cannot tell and says it is kept. Where the browser refuses to keep a folder, a line under the button says so and the folder is listed until the page closes. Through **Add files**, a folder is known by its name alone: one of a name that is listed is taken for that folder picked again when it holds a file the listed one has, unchanged, and is listed beside it as another folder when it holds none.
 
-The desktop app lists up to 10,000 audio files of a folder, twelve folders deep, and says under the head how many more there are; up to 32 folders are kept. Files and folders whose names start with a dot are passed over.
+The desktop app lists up to 10,000 audio files of a folder, twelve folders deep, and says under the head how many more there are; up to 32 folders are kept. Files and folders whose names start with a dot are passed over. A folder that takes long to read, a whole drive or a home folder, is left alone after each reading for twenty times as long as the reading took, so the app does not walk it without end; a new file in it is then listed a minute or two late. An agent has it read at once with `list_local_folders` and `lookAgain`.
 
 ## What a piece keeps
 
@@ -30,7 +30,7 @@ What it kept before: a Local sound's name and that it is local, and no place on 
 
 A browser that hands over files used to list them by their bare names, `Kick.wav`. They go by their place beneath the folder now, as everywhere else, and a piece that knows a sound by the bare name still finds its file. A star given there to a file inside a folder was kept under the bare name and does not show on the same file now.
 
-Two folders that each hold `Kick.wav` list two sounds of that name, and a piece's sound of that name goes to the first of them.
+Two folders that each hold `Kick.wav` list two sounds of that name. A piece painted with both has two sounds of that name, and they go to the two files in the order the folders are listed; a piece painted with one of them finds the first folder's. A file whose name is a sound's comes before a file that only went by that name once. A recording of the voice memos folder that had a sound's number while another piece was open gives it up when a file listed is that sound by its name.
 
 ## For an agent
 

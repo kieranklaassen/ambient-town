@@ -66,6 +66,13 @@ const SETTLE_MS = 2000
 const QUIET_MS = 400
 /** And it is read this often whatever the system says: not every disk tells of its changes. */
 const POLL_MS = 10_000
+/**
+ * How many times as long as a reading took the folder is left alone before
+ * it is read again by itself. A folder of a few hundred files is read in
+ * a few milliseconds and is not held back by it; a whole drive that takes
+ * seconds to walk is walked once in a minute or two and not without end.
+ */
+const REST = 20
 
 const extensionOf = (name) => extname(name).slice(1).toLowerCase()
 const isAudioName = (name) => AUDIO_EXTENSIONS.includes(extensionOf(name))
@@ -236,11 +243,11 @@ export async function titleOf(path) {
 // The folder -----------------------------------------------------------------------
 
 /** Why the folder could not be read, in words for the person. */
-function whyUnread(error, platform) {
+function whyUnread(error, platform, holds) {
   switch (error?.code) {
     case 'ENOENT':
     case 'ENOTDIR':
-      return 'The folder is not there now. Its recordings are listed again when it is back.'
+      return `The folder is not there now. Its ${holds} are listed again when it is back.`
     case 'EPERM':
     case 'EACCES':
       return platform === 'darwin'
@@ -264,6 +271,9 @@ export class WatchedFolder {
   #listed = new Map()
   /** The title read from each file, kept while the file stays as it was. */
   #titles = new Map()
+  /** How long the last reading of the folder took, and when it was done. */
+  #took = 0
+  #ended = 0
 
   /**
    * @param {object} options
@@ -282,6 +292,7 @@ export class WatchedFolder {
    * @param {boolean} [options.titles]  False lists every file under its own name and reads no title from it.
    * @param {number} [options.maxFiles]  How many files are listed; a folder with more says how many were left out.
    * @param {number} [options.maxDepth]  How far under the folder a file is looked for.
+   * @param {string} [options.holds]  What its audio files are called when a line speaks of them.
    */
   constructor({
     dir,
@@ -301,6 +312,7 @@ export class WatchedFolder {
     titles = true,
     maxFiles = MAX_FILES,
     maxDepth = MAX_DEPTH,
+    holds = 'recordings',
   }) {
     this.keptIn = kept ? null : join(dir, WATCHED_FILE)
     this.kept = kept
@@ -308,6 +320,7 @@ export class WatchedFolder {
     this.titles = titles
     this.maxFiles = maxFiles
     this.maxDepth = maxDepth
+    this.holds = holds
     this.home = home
     this.suggestions = suggestions
     this.dialogs = dialogs
@@ -441,7 +454,9 @@ export class WatchedFolder {
     this.#unwatch()
     if (this.folder === null) return
     this.#hear()
-    this.#poll = setInterval(() => void this.look(), this.pollMs)
+    this.#poll = setInterval(() => {
+      if (this.#rest() === 0) void this.look()
+    }, this.pollMs)
     this.#poll.unref?.()
   }
 
@@ -474,9 +489,15 @@ export class WatchedFolder {
     this.#soon = null
   }
 
+  /** How long the folder is still left alone after its last reading: nothing, unless that reading took long. */
+  #rest() {
+    return Math.max(0, this.#ended + this.#took * REST - this.now())
+  }
+
+  /** Reads the folder in `ms`, or once it has been left alone long enough after the last reading. */
   #lookIn(ms) {
     clearTimeout(this.#soon)
-    this.#soon = setTimeout(() => void this.look(), ms)
+    this.#soon = setTimeout(() => void this.look(), Math.max(ms, this.#rest()))
     this.#soon.unref?.()
   }
 
@@ -526,11 +547,14 @@ export class WatchedFolder {
     let more = 0
     let error = null
     if (folder !== null) {
+      const began = this.now()
       try {
         ;({ found, more } = await this.#walk(folder))
       } catch (failure) {
-        error = whyUnread(failure, this.platform)
+        error = whyUnread(failure, this.platform, this.holds)
       }
+      this.#ended = this.now()
+      this.#took = this.#ended - began
     }
     // Another folder was picked, or this one let go, while it was read.
     if (folder !== this.folder) return

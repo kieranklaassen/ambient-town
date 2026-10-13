@@ -104,7 +104,15 @@ export const LONG_RECORDING_BYTES = 2 * 1024 * 1024
  * the piece knows that sound by a name of the file's. Its folder is listed on
  * every visit, whatever piece is open, so the id it was given under one piece
  * may be another sound's in the piece opened next: it then takes an id of its
- * own, and that sound waits for the file it names.
+ * own, and that sound waits for the file it names. A recording, which may be
+ * given a title any day, keeps such an id whatever it is called, unless
+ * another file listed is that sound by its name: the sound is then that
+ * file's, and the recording takes an id of its own.
+ *
+ * A name the piece has more than one sound under (two folders that each hold
+ * a `Kick.wav`, both painted with) goes to as many files, in the order they
+ * are listed. A file whose name is a sound's comes before a file that only
+ * went by that name once.
  *
  * The answer also keeps the id of each file `held` has that is not listed
  * now (one deleted, or written again and left out while it settles), unless
@@ -119,47 +127,58 @@ export function watchedIds(
 ): Map<string, number> {
   const used = new Set(taken.map((sample) => sample.id))
   const pieceIds = new Set(known.map((sound) => sound.id))
-  const byName = new Map<string, number>()
-  for (const sound of known) if (!byName.has(sound.name)) byName.set(sound.name, sound.id)
+  /** The piece's sounds of each name, in the piece's order. */
+  const byName = new Map<string, number[]>()
+  for (const sound of known) byName.set(sound.name, [...(byName.get(sound.name) ?? []), sound.id])
+  const goesBy = (file: WatchedFile, name: string) => file.name === name || file.former.includes(name)
   /** True when the piece knows the sound of this id by a name the file has or had. */
-  const answers = (file: WatchedFile, id: number) =>
-    known.some((sound) => sound.id === id && (sound.name === file.name || file.former.includes(sound.name)))
-  /** The id a file has had, unless it goes by its name alone and that id is a sound of the piece under another name. */
+  const answers = (file: WatchedFile, id: number) => known.some((sound) => sound.id === id && goesBy(file, sound.name))
+  /** True when a file listed beside this one has or had the name the piece knows the sound of this id by. */
+  const isAnothers = (file: WatchedFile, id: number) =>
+    known.some((sound) => sound.id === id && files.some((other) => other !== file && goesBy(other, sound.name)))
+  /**
+   * The id a file has had, unless that id is a sound of the piece under a
+   * name that is not the file's and the file goes by its name alone, or
+   * another file listed goes by that name.
+   */
   const ownId = (file: WatchedFile) => {
     const own = held.get(file.key)
-    return own !== undefined && file.byName && pieceIds.has(own) && !answers(file, own) ? undefined : own
+    if (own === undefined || !pieceIds.has(own) || answers(file, own)) return own
+    return file.byName || isAnothers(file, own) ? undefined : own
   }
 
   const ids = new Map<string, number>()
+  const give = (file: WatchedFile, id: number) => {
+    ids.set(file.key, id)
+    used.add(id)
+  }
   // First the files that already are a sound of the piece: each stays it, whatever else answers to its name by now.
   for (const file of files) {
     const own = ownId(file)
-    if (own === undefined || !pieceIds.has(own) || used.has(own)) continue
-    ids.set(file.key, own)
-    used.add(own)
+    if (own !== undefined && pieceIds.has(own) && !used.has(own)) give(file, own)
   }
+  // Then the piece's sounds by name: to the file that has a sound's name, and after those to one that went by it.
+  const pieces = (names: readonly string[]) => names.flatMap((name) => byName.get(name) ?? []).find((id) => !used.has(id))
+  for (const names of [(file: WatchedFile) => [file.name], (file: WatchedFile) => file.former]) {
+    for (const file of files) {
+      if (ids.has(file.key)) continue
+      const id = pieces(names(file))
+      if (id !== undefined) give(file, id)
+    }
+  }
+  // Any other keeps the id it has, which is no sound of the piece, or is new.
   const fresh: WatchedFile[] = []
   for (const file of files) {
     if (ids.has(file.key)) continue
     const own = ownId(file)
-    const pieces = [file.name, ...file.former]
-      .map((name) => byName.get(name))
-      .find((id): id is number => id !== undefined && !used.has(id))
-    // The piece's sound of this name, unless the file already is a sound the piece uses.
-    const id = pieces !== undefined && (own === undefined || !pieceIds.has(own)) ? pieces : own
-    if (id === undefined || used.has(id)) {
-      fresh.push(file)
-      continue
-    }
-    ids.set(file.key, id)
-    used.add(id)
+    if (own === undefined || used.has(own)) fresh.push(file)
+    else give(file, own)
   }
   // Below every id in use, the ones this folder's files have had included: an id is never another file's later.
   let next = -1
   for (const id of [...used, ...pieceIds, ...held.values()]) if (id <= next) next = id - 1
   for (const file of fresh) {
-    ids.set(file.key, next)
-    used.add(next)
+    give(file, next)
     next -= 1
   }
   for (const [key, id] of held) if (!ids.has(key) && !used.has(id)) ids.set(key, id)

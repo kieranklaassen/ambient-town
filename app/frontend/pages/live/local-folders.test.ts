@@ -84,6 +84,14 @@ describe('a folder’s files as Local sounds', () => {
     expect(folder).toMatchObject({ id: 'abc', name: 'Sounds', path: '/Users/someone/Sounds', error: null, more: 3, asks: false, reading: false, again: false })
     expect(folder.files).toEqual([{ key: 'a'.repeat(32), name: 'Kick.wav', former: [], size: 5, modified: 9, byName: true, url: `/watched-folder/${'a'.repeat(32)}?v=9-5` }])
   })
+
+  it('takes a folder the shell has not read yet as one being read, which its head says in place of calling it empty', () => {
+    const folder = shellFolder({ id: 'abc', name: 'Sounds', path: '/Users/someone/Sounds', files: [], error: null, more: 0, reading: true })
+    expect(folder.reading).toBe(true)
+    const view: LocalFolderView = { id: folder.id, kind: 'added', name: folder.name, path: folder.path, samples: [], error: folder.error, more: folder.more, asks: folder.asks, reading: folder.reading, again: folder.again }
+    expect(folderLine(view)).toEqual({ text: 'Reading…', alarm: false })
+    expect(folderLine({ ...view, reading: false })).toEqual({ text: 'No audio files in it.', alarm: false })
+  })
 })
 
 describe('the folders as a tree', () => {

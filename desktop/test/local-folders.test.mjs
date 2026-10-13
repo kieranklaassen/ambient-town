@@ -241,6 +241,22 @@ describe('remembering the folders', () => {
     assert.deepEqual(again.status().folders, before)
   })
 
+  it('says of a folder that it is being read until it has been read once, so that it is not taken for an empty one', async () => {
+    make()
+    await add('Sounds')
+    mkdirSync(join(home, 'Empty'))
+    const added = (await add('Empty')).folders
+    // Read as it was added: neither is still being read, the empty one included.
+    assert.deepEqual(added.map((folder) => 'reading' in folder), [false, false])
+    folders.close()
+
+    const again = make()
+    assert.deepEqual(again.status().folders.map((folder) => folder.reading), [true, true])
+    await again.start()
+    assert.deepEqual(again.status().folders.map((folder) => 'reading' in folder), [false, false])
+    assert.deepEqual(changes.at(-1).folders.map((folder) => 'reading' in folder), [false, false])
+  })
+
   it('starts with none when what is kept cannot be read, and takes nothing that is not a folder of its own', async () => {
     mkdirSync(dir, { recursive: true })
     writeFileSync(join(dir, LOCAL_FOLDERS_FILE), 'not json')
@@ -272,7 +288,7 @@ describe('remembering the folders', () => {
     const [gone] = (await folders.look()).folders
     assert.equal(gone.name, 'Card')
     assert.deepEqual(gone.files, [])
-    assert.match(gone.error, /not there now/)
+    assert.equal(gone.error, 'The folder is not there now. Its files are listed again when it is back.')
     assert.equal(kept().folders.length, 1)
     put('Card/Take.wav')
     const [back] = (await folders.look()).folders
