@@ -11,10 +11,20 @@ cut is what you press.
 
 ## Where it is
 
-- **A sound's row** in the browser (Factory, Made, Library, Local, Takes):
-  the scissors cell, shown with the row's other cells.
+- **A sound's menu**, **Clean audio**: a right-click on its row in the
+  browser (Factory, Made, Library, Local, Takes), or the menu key with the
+  row picked. A finger has no right-click, so on a touch screen the row has a
+  **⋯** cell that opens the same menu.
+- **A stroke's menu**, **Clean audio** under Sound: a right-click on the
+  stroke, or a finger that rests on it. It opens the stroke's whole sound.
 - **A selected stroke**: **Clean** in the paint bar, with the select tool,
   beside Duplicate. It opens the stroke's whole sound.
+- **Find**, "Clean audio": the sound in hand, which is the selected stroke's
+  or else the brush's.
+
+The rows of a sound in the browser had a scissors cell for this until it
+moved into the menu. A key or pad that was mapped to that cell opens Clean
+for the sound in hand.
 
 Either opens the sound in a window over the page. Sounds of up to 600
 seconds open.

@@ -191,6 +191,7 @@ import {
   uiAction,
   uiChordSwap,
   uiRecordMode,
+  uiSoundWindow,
 } from './map-targets'
 import {
   addMarker,
@@ -442,6 +443,7 @@ import {
 } from './stroke-range'
 import { selectionAfterSplit, splitNote, splitPlaceSec, splitRefusal, splitStrokesAt, type SplitPlace, type StrokeMenuPlace } from './stroke-split'
 import { SampleMenu, type RandomizeTools } from './randomize'
+import { SOUND_UNREADABLE, SOUND_WAITS, type SoundTools } from './sound-rows'
 import { MERGE_NEEDS_TWO } from './stroke-merge'
 import {
   NO_SELECTION,
@@ -3626,9 +3628,24 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const takeBackStrokeMenu = useCallback((id: string) => {
     setStrokeMenu((menu) => (menu?.id === id ? null : menu))
   }, [])
-  // The menu of a sample in the list: a right-click on its row (`SampleMenu` in randomize.tsx).
+  // The menu of a sample in the list: a right-click on its row, or under a finger the ⋯ cell on it (`SampleMenu` in randomize.tsx).
   const [sampleMenu, setSampleMenu] = useState<{ sample: SampleItem; at: MenuAt } | null>(null)
   const openSampleMenu = useCallback((sample: SampleItem, at: MenuAt) => setSampleMenu({ sample, at }), [])
+  // Clean audio and Pull instrument, as the menu of a sample and of a stroke have them (`sound-rows.tsx`): neither on a
+  // remote, where both are the main station's to work, and both held until audio runs and at a sound that cannot be read.
+  const soundTools = (soundId: number, name: string): SoundTools | undefined =>
+    remoteSounds
+      ? undefined
+      : {
+          onClean: () => void clean.open(soundId, name),
+          onPull: () => void pull.open(soundId, name),
+          held: !started ? SOUND_WAITS : sampleFaults.has(soundId) ? SOUND_UNREADABLE : undefined,
+        }
+  // Either window for the sound in hand, the selected stroke's or else the brush's: what Find's two commands do.
+  function openSoundInHand(which: 'clean' | 'pull') {
+    if (!grainsOpenable) return
+    void (which === 'clean' ? clean : pull).open(grainsOpenable.soundId, grainsOpenable.name)
+  }
   /** The menu of the selected stroke, opened without a pointer: under the stroke's top left corner, where it is on screen. */
   function openSelectedStrokeMenu(under?: Element | null) {
     if (!selected) {
@@ -4822,6 +4839,10 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     if (way && document.querySelector('[data-testid="record-back"]')) return () => showRecordMode(way.id)
     const swap = uiChordSwap(id)
     if (swap && document.querySelector('[data-testid="chords-ring"]')) return () => chords.tools.onSwap(swap.degree, swap.slot)
+    // Clean and Pull instrument were cells on a sound's row and are rows of its menu now: given a key or a pad
+    // while they were cells, they open their window for the sound in hand. A remote had no such cells.
+    const soundWindow = uiSoundWindow(id)
+    if (soundWindow && grainsOpenable && !remoteSounds) return () => openSoundInHand(soundWindow)
     return undefined
   }
 
@@ -5189,6 +5210,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     onScatter: () => void scatterTheHand(),
     onNewInHand: () => void newHandSound(),
     onStrokeChords: () => openSelectedStrokeMenu(),
+    soundInHand: grainsOpenable?.name ?? null,
+    onSoundWindow: openSoundInHand,
     bpm,
     onTempo: (next) => void changeTempo(next, 'here'),
     time: { by: pieceTime.by, signature: pieceTime.signature, grid },
@@ -7467,8 +7490,6 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           takesPersistent={takes.persistent}
           onDeleteTake={remoteSounds ? undefined : deleteTake}
           onSaveTake={remoteSounds ? undefined : (take) => void saveTake(take)}
-          onClean={remoteSounds ? undefined : (sample) => void clean.open(sample.id, sample.name)}
-          onPull={remoteSounds ? undefined : (sample) => void pull.open(sample.id, sample.name)}
           presets={
             <PresetBrowser
               enabled={started}
@@ -8435,6 +8456,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             }}
             onChords={(chords) => void giveChords([{ id: menuStroke.id, chords }])}
             onRandom={() => giveRandomChords(menuStroke)}
+            sound={soundTools(menuStroke.sampleId, menuStroke.name)}
             onClose={() => setStrokeMenu(null)}
           />
         )}
@@ -8451,6 +8473,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
               pickBrush(sampleMenu.sample)
               showSettings()
             }}
+            sound={soundTools(sampleMenu.sample.id, sampleMenu.sample.name)}
             onClose={() => setSampleMenu(null)}
           />
         )}

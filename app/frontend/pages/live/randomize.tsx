@@ -6,7 +6,8 @@
 // sample in the list, `SampleMenu`), and in the block at the head of a
 // sound's chain in the bottom bar (`randomize-block.tsx`), which a double-click on
 // a stroke or a sample opens. A small screen keeps Vary under Piece as well
-// (`paint-toolbar.tsx`): a finger has no right-click on the list.
+// (`paint-toolbar.tsx`); a finger has no right-click on the list, and opens
+// a sample's menu with the ⋯ cell on its row.
 //
 // The amounts of Vary are one setting for every sound, kept in the browser
 // and not in the piece (`stroke-variants.ts`); how often a stroke sounds is
@@ -20,6 +21,7 @@ import { CHANCE_CHOICES, chanceChoice } from '@/audio/passes'
 
 import ContextMenu, { MenuCell, MenuCells, MenuItem, MenuNote, MenuSection, type MenuAt } from './context-menu'
 import { shortcutLabel } from './keymap'
+import { SoundRows, type SoundTools } from './sound-rows'
 import { useSwitchedOff } from './use-station-notes'
 
 /** The kinds of difference a new stroke may have from its sound, as they are named, with what the info view says of each. */
@@ -220,11 +222,13 @@ interface SampleMenuProps {
   onPaint: () => void
   /** Opens its effects in the bottom bar, where the Randomize block stands at their head. */
   onOpenChain: () => void
+  /** Clean audio and Pull instrument, which open it in a window. Left out, the menu has neither: on a remote both are the main station's to work. */
+  sound?: SoundTools
   onClose: () => void
 }
 
-/** The menu of a sample in the list: what a click and a double-click on its row do, and Randomize for the strokes it lays. */
-export function SampleMenu({ at, sample, amounts, onChange, onPaint, onOpenChain, onClose }: SampleMenuProps) {
+/** The menu of a sample in the list: what a click and a double-click on its row do, Clean audio and Pull instrument, and Randomize for the strokes it lays. */
+export function SampleMenu({ at, sample, amounts, onChange, onPaint, onOpenChain, sound, onClose }: SampleMenuProps) {
   return (
     <ContextMenu at={at} label={`Sample ${sample.name}`} onClose={onClose} testId="sample-menu">
       <MenuItem
@@ -239,6 +243,7 @@ export function SampleMenu({ at, sample, amounts, onChange, onPaint, onOpenChain
         onPick={onOpenChain}
         testId="sample-menu-chain"
       />
+      {sound && <SoundRows tools={sound} of="sample" testId="sample-menu" />}
       <RandomizeSection
         amounts={amounts}
         onChange={onChange}
