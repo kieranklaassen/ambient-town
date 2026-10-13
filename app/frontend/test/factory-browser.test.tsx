@@ -2112,12 +2112,10 @@ describe('PresetBrowser and ChainBrowser', () => {
 describe('SampleBrowser with the factory bank', () => {
   const base = {
     localSamples: [],
-    localFolderName: null,
     enabled: true,
     playingSampleId: null,
     onPlay: () => {},
     onStop: () => {},
-    onLocalSamplesChange: () => {},
     brushSampleId: null,
     brushColours: new Map<number, number>(),
     sampleInfo: new Map(),
@@ -2385,7 +2383,7 @@ describe('SampleBrowser with the factory bank', () => {
 
   it('stars a local file under its name, since its id is new on every visit', () => {
     const local = [{ id: -1, name: 'rain.wav', url: 'blob:rain' }]
-    const view = render(<SampleBrowser {...base} samples={[]} localSamples={local} localFolderName="Field" onPickBrush={() => {}} />)
+    const view = render(<SampleBrowser {...base} samples={[]} localSamples={local} onPickBrush={() => {}} />)
     fireEvent.click(screen.getByTestId('browser-tab-local'))
     fireEvent.click(within(sampleRows()[0]).getByTestId('sample-star'))
     expect(JSON.parse(window.localStorage.getItem(STARRED_STORAGE_KEY)!)).toEqual(['sample:local:rain.wav'])
@@ -2393,7 +2391,7 @@ describe('SampleBrowser with the factory bank', () => {
 
     // The folder opened again: the same file under another id still has its star.
     resetPickPrefs()
-    render(<SampleBrowser {...base} samples={[]} localSamples={[{ id: -7, name: 'other.wav', url: 'blob:o' }, { id: -8, name: 'rain.wav', url: 'blob:r' }]} localFolderName="Field" onPickBrush={() => {}} />)
+    render(<SampleBrowser {...base} samples={[]} localSamples={[{ id: -7, name: 'other.wav', url: 'blob:o' }, { id: -8, name: 'rain.wav', url: 'blob:r' }]} onPickBrush={() => {}} />)
     fireEvent.click(screen.getByTestId('browser-tab-local'))
     expect(sampleRows().map((row) => within(row).getByTestId('sample-star').getAttribute('aria-pressed'))).toEqual(['false', 'true'])
   })

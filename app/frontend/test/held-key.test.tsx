@@ -41,13 +41,11 @@ function Held({ picks }: { picks: number[] }) {
   const props = {
     samples: [],
     localSamples: SOUNDS,
-    localFolderName: 'Sounds',
     view: LOCAL_VIEW,
     enabled: true,
     playingSampleId: null,
     onPlay: () => {},
     onStop: () => {},
-    onLocalSamplesChange: () => {},
     brushSampleId: brush,
     onPickBrush: (sample) => {
       picks.push(sample.id)

@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-435 things a person can do: 422 an agent can do too, through 218 tools, and 13 only a person can.
+437 things a person can do: 424 an agent can do too, through 220 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
@@ -575,7 +575,7 @@ message.
 | Leave control mode and play here again, on this station's own piece | Top bar, the station cell, Play here; Find | `set_station` | With mode "alone". The piece comes back as it was put aside. |
 | Read on a remote what is done on the main station, what is done here, and what is switched off until Play here | A station in control mode: the panes and cells that are switched off, and the line each says when pressed | `get_state` | On a remote every tool is sent to the main station, run on this station against the piece it follows, or refused in a sentence that names the main station. A hint of get_state says so, and its sound, transport, history and unsaved changes are the main station's. |
 | See how much of the processor the audio engine takes, whether the output dropped out, and how much memory the app holds | Top bar, the CPU cell at its right end (the CPU and RAM cell in the menu on a small screen); a click opens the detail | `get_performance` | The tool returns everything the panel shows. A figure the page cannot measure is null in both, with the reason. |
-| Find where the Mac app is downloaded | Settings, General, Get the Mac app (in a browser, where the site has one to download) | `get_state` | get_state gives the address under desktopApp when the site has an app to download. The agent tells the person where it is; downloading and installing are the person's. |
+| Find where the Mac app is downloaded | Status bar (the top bar's menu on a small screen), Download the Mac app, beside Settings; Settings, General (in a browser, where the site has one to download) | `get_state` | get_state gives the address under desktopApp when the site has an app to download. The agent tells the person where it is; downloading and installing are the person's. |
 | See which version of the app this is, and whether there is a newer one | Settings, General, Updates (a desktop app that updates itself) | `get_state`, `set_app_update` | get_state has it under appUpdate: this copy, how the update stands, the newer version and the page it is downloaded from, and whether it can be put in from here. Left out in a browser and in an app with no updater. |
 | Check for a newer version of the app now: look for an update | Settings, General, Updates, Check for updates; the app's own menu, Check for Updates… | `set_app_update` | With check. The answer comes once the site has answered; a download that starts with it goes on in the background. |
 | Have the app look for updates by itself, or only when asked | Settings, General, Updates, Look for updates by itself | `set_app_update` | With automatic. By itself is a little after the app starts, then every few hours. The app never restarts by itself. |
@@ -642,10 +642,12 @@ message.
 | Upload a sound to the library | Browser, Library, Upload | `save_sound_to_library` | The agent uploads any sound already in the app. Choosing a file from disk is the person's: the browser shows its file picker only to them. The library is the account's, so this needs the person signed in, on the website or in the desktop app. |
 | Delete a library sound | Library row, × | `delete_library_sound` | Cannot be undone; the agent is told to ask first. It goes from the library on the website and in the desktop app alike. |
 | See the same library on the website and in the desktop app, and whether a sound can be added to it here | Browser, Library: the list, and the line that says to sign in where nobody is | `list_sounds`, `get_state` | The library is kept in the account. get_state says under library.state whether it can be added to here (ready), nobody is signed in (signed-out) or the page has no server (no-server). The list is read again when the window comes back to the front; signing in is the person's. |
-| Open a folder or files from disk | Browser, Local, Open folder | Person only | The browser shows its file picker only to a person. |
-| Close the local folder | Browser, Local, Clear | `clear_local_sounds` | The files of a watched folder stay listed. |
-| Pick a folder for the app to keep watching, such as the one voice memos are recorded into | Settings, Files, Watched folder, Choose folder | Person only | The system shows its folder panel only to a person. Desktop app only. |
-| See which folder is watched for new recordings and voice memos, read it again, or stop watching it | Settings, Files, Watched folder; Browser, Local, the line under Open folder | `set_watched_folder` | Its audio files are among the local sounds by themselves: list_sounds with source local. Desktop app only. |
+| Add a folder or files from disk, and let the browser read a remembered folder again | Browser, Local, Add folder; Allow on the head of a folder that waits | Person only | The system shows its folder picker, and the browser its question, only to a person. The desktop app keeps a folder listed and watches it; a browser with a folder picker keeps it and may ask again on a later visit; any other lists it until the page closes. |
+| See the folders listed under Local as a tree, and read a folder again | Browser, Local: the head of each folder; the arrow on a head reads it again | `list_local_folders`, `list_sounds` | The voice memos folder is first in the desktop app, then the folders added. Which folders are folded is the person's view; a file is named by its path under its folder. |
+| Remove a folder from the Local list, forgetting it | Browser, Local, the × on a folder's head | `remove_local_folder` | Only forgets the folder: no file is deleted. The voice memos folder stays. |
+| Remove every local folder that was added, at once | Browser, Local, the × on each folder's head | `clear_local_sounds` | There is no one press for it by hand. The voice memos folder stays listed. |
+| Pick a folder for the app to keep watching, such as the one voice memos are recorded into | Browser, Local, Voice memos, Choose; Settings, Files, Voice memos folder, Choose folder | Person only | The system shows its folder panel only to a person. Desktop app only. |
+| See which folder is watched for new recordings and voice memos, read it again, or stop watching it | Settings, Files, Voice memos folder; Browser, Local, Voice memos | `set_watched_folder` | Its audio files are among the local sounds by themselves: list_sounds with source local. Desktop app only. |
 
 ### Making sounds, presets and chains
 
@@ -1081,8 +1083,10 @@ message.
 | `stop_audition` | Stop the audition |  |
 | `save_sound_to_library` | Keep a sound in the library | needs audio |
 | `delete_library_sound` | Delete from the library | cannot be undone |
-| `clear_local_sounds` | Close the local folder |  |
-| `set_watched_folder` | See or stop the watched folder |  |
+| `list_local_folders` | See the local folders, or read them again |  |
+| `remove_local_folder` | Remove a folder from Local |  |
+| `clear_local_sounds` | Remove every folder added under Local |  |
+| `set_watched_folder` | See or stop the voice memos folder |  |
 
 ### Making sounds
 

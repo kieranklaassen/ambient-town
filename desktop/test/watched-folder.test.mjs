@@ -310,6 +310,90 @@ describe('a watched folder', () => {
     assert.equal(changes.length, 2)
   })
 
+  it('leaves a folder that took long to read alone for a while, whatever the system says changed in it', async () => {
+    let heard
+    let readings = 0
+    put(HUM, HUM)
+    make({
+      quietMs: 5,
+      watch: (place, options, listener) => {
+        heard = listener
+        return new EventEmitter()
+      },
+      fs: {
+        // A whole drive: a reading of it takes three seconds by the folder's clock.
+        readdir: async (...args) => {
+          readings += 1
+          now += 3000
+          return readdir(...args)
+        },
+        stat,
+      },
+    })
+    answer = folder
+    await watched.choose()
+    assert.equal(readings, 1)
+
+    // Something changes in it every moment, as in a home folder: it is not read again for each.
+    put(RAIN, RAIN)
+    heard('rename', RAIN)
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    assert.equal(readings, 1)
+    assert.deepEqual(names(watched.status()), ['Kitchen hum.m4a'])
+
+    // A minute on, the next word from the system has it read.
+    now += 60_000
+    heard('change', RAIN)
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    await watched.look()
+    assert.deepEqual(names(watched.status()), ['Kitchen hum.m4a', 'Rain on the roof.m4a'])
+  })
+
+  it('does not read a folder that took long to read every few seconds either', async () => {
+    let readings = 0
+    put(HUM, HUM)
+    make({
+      pollMs: 10,
+      fs: {
+        readdir: async (...args) => {
+          readings += 1
+          now += 3000
+          return readdir(...args)
+        },
+        stat,
+      },
+    })
+    answer = folder
+    await watched.choose()
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    assert.equal(readings, 1)
+    // A minute on it is read once, and left alone again after that reading.
+    now += 60_000
+    await new Promise((resolve) => setTimeout(resolve, 120))
+    assert.equal(readings, 2)
+  })
+
+  it('reads a folder that took long to read at once when it is asked to', async () => {
+    let readings = 0
+    put(HUM, HUM)
+    make({
+      fs: {
+        readdir: async (...args) => {
+          readings += 1
+          now += 3000
+          return readdir(...args)
+        },
+        stat,
+      },
+    })
+    answer = folder
+    await watched.choose()
+    put(BARE, BARE)
+    await watched.look()
+    assert.equal(readings, 2)
+    assert.equal(names(watched.status()).length, 2)
+  })
+
   it('holds a file back while it is still being written', async () => {
     put(HUM, HUM)
     const recording = put(RAIN, RAIN, new Date(now - 500))
