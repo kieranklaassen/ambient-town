@@ -673,6 +673,16 @@ describe('useClipTransport under a loop brace', () => {
     expect(Math.max(...heard)).toBeGreaterThan(11.9)
   })
 
+  it('starts at the brace\'s start in a piece that opens with a brace, and plays from there', () => {
+    const { hook, run, at } = onTheWallClock(BRACE)
+    expect(at()).toBe(8)
+    expect(hook.result.current.playhead.elapsed()).toBe(0)
+    act(() => hook.result.current.changeTransport('playing'))
+    run(1)
+    expect(at()).toBeGreaterThan(8.9)
+    expect(at()).toBeLessThan(9.1)
+  })
+
   it('counts how long the timeline has run from the brace\'s start, every pass of the brace counted in', () => {
     const { hook, brace, run } = onTheWallClock()
     brace(BRACE)

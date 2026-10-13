@@ -730,8 +730,8 @@ export default function Transport({
           {...infoProps(
             'Playhead',
             signature
-              ? 'Where the playhead is, as bar, beat and sixteenth from the start of the loop, and after "of" how many bars the loop is. A click on the ruler or the open field puts the playhead there.'
-              : 'Where the playhead is, in seconds from the start of the loop, and after "of" how long the loop is. A click on the ruler or the open field puts the playhead there.',
+              ? 'Where the playhead is, as bar, beat and sixteenth from the start of the piece, and after "of" how many bars the piece is. A click on the ruler or the open field puts the playhead there.'
+              : 'Where the playhead is, in seconds from the start of the piece, and after "of" how long the piece is. A click on the ruler or the open field puts the playhead there.',
           )}
         >
           {signature ? (

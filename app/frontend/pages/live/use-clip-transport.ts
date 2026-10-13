@@ -143,7 +143,8 @@ export function useClipTransport({
   const remoteScaleRef = useRef(1)
   const [transport, setTransport] = useState<TransportState>('stopped')
   // Where the playhead is, and how far the timeline had run when the pass it is in began: one store for the life of the hook.
-  const [playhead] = useState(() => createPlayheadStore())
+  // (A piece that opens with a loop brace around a part of it starts where the brace does, as its transport does.)
+  const [playhead] = useState(() => createPlayheadStore(loopFromSec()))
   const [pass, setPassState] = useState(0)
   // The pass last shown. Each frame reads the pass, and React is only told when
   // it is another: told the same one again, it may still render the page once more.
