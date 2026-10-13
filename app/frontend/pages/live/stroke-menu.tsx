@@ -15,6 +15,11 @@
 // the finger (`stroke-split.ts`). A menu opened from its cell, with no place
 // on the stroke, has Split at the playhead, which is what the key does.
 //
+// A stroke with a part of it selected (`stroke-range.ts`) has the menu of the
+// part: Reverse, Mute, Split and Delete are about the part alone, and Crop,
+// Duplicate, Copy and Cut are rows of their own. Again, how often the stroke
+// sounds and the chords stay the whole stroke's.
+//
 // The chords are set a turn at a time: the row of turns says the chords in
 // order, a press on one picks it, and a press on a chord of the key puts that
 // turn there. The menu stays open while they are set, since each press is
@@ -62,6 +67,11 @@ interface StrokeMenuProps {
   againHeld?: string
   /** How many strokes are selected with this one, itself among them: with two or more, Reverse, Quantize, Mute, Delete and Merge are about them all. */
   several?: number
+  /**
+   * A part of the stroke is selected, of this length as it is said ("2 s"): Reverse, Mute, Split and Delete are
+   * then about the part, and the menu has Crop, Duplicate, Copy and Cut for it.
+   */
+  part?: { length: string; onCrop: () => void; onDuplicate: () => void; onCopy: () => void; onCut: () => void }
   onAgain: () => void
   /** Vary: how far each new stroke is from its sound, kind by kind, which Again gives this stroke another variant at. */
   vary: VaryAmounts
@@ -106,10 +116,11 @@ export function chordToAdd(steps: readonly number[], choices: readonly number[])
 
 const PASS_NOTE = 'A pass is one time round the loop, or round the sound\'s own lane where Repeats gave it one. Passes are counted from Stop.'
 
-export default function StrokeMenu({ at, stroke, shift, asksEnded = 0, againHeld, several = 1, onAgain, vary, onVary, onChance, brief, onReverse, onQuantize, quantizeHeld, byTempo = false, onMute, onDelete, onMerge, onSplit, splitHere = false, onChords, onRandom, onClose }: StrokeMenuProps) {
-  // The rows that are about every selected stroke say how many that is.
-  const all = several > 1
+export default function StrokeMenu({ at, stroke, shift, asksEnded = 0, againHeld, several = 1, part, onAgain, vary, onVary, onChance, brief, onReverse, onQuantize, quantizeHeld, byTempo = false, onMute, onDelete, onMerge, onSplit, splitHere = false, onChords, onRandom, onClose }: StrokeMenuProps) {
+  // The rows that are about every selected stroke say how many that is. With a part selected they are about the part.
+  const all = several > 1 && !part
   const these = all ? `${several} strokes` : ''
+  const ofPart = part ? `the selected part, ${part.length}${several > 1 ? ` of each of ${several} strokes` : ' of this stroke'}` : ''
   // What the menu shows is what was last asked for here: the stroke takes it a moment later, once its audio is made.
   const has = chordsShown(stroke)
   const [draft, setDraft] = useState<StrokeChords>(has)
@@ -135,12 +146,58 @@ export default function StrokeMenu({ at, stroke, shift, asksEnded = 0, againHeld
 
   return (
     <ContextMenu at={at} label={`Stroke ${stroke.name}`} onClose={onClose} testId="stroke-menu">
+      {part && (
+        <>
+          <MenuItem
+            label="Crop to the part"
+            keys={shortcutLabel('stroke.crop')}
+            info={{
+              title: 'Crop',
+              text: `Keeps ${ofPart}, and takes the rest away: what lies before it and after it goes. The stroke keeps its place, its row and its level, and plays the part of its sound it played there. One undo step.`,
+            }}
+            onPick={part.onCrop}
+            testId="stroke-menu-crop"
+          />
+          <MenuItem
+            label="Duplicate the part"
+            keys={shortcutLabel('stroke.duplicate')}
+            info={{
+              title: 'Duplicate',
+              text: `Lays ${ofPart}, down again right after itself, in place of what the stroke had there; the copy is then the part selected, so picked again it goes on. One undo step.`,
+            }}
+            onPick={part.onDuplicate}
+            testId="stroke-menu-duplicate-part"
+          />
+          <MenuItem
+            label="Copy the part"
+            keys={shortcutLabel('stroke.copy')}
+            info={{
+              title: 'Copy',
+              text: `Takes ${ofPart}, to paste at the playhead (${shortcutLabel('stroke.paste')}), on the rows it came from. The stroke stays whole.`,
+            }}
+            onPick={part.onCopy}
+            testId="stroke-menu-copy-part"
+          />
+          <MenuItem
+            label="Cut the part"
+            keys={shortcutLabel('stroke.cut')}
+            info={{
+              title: 'Cut',
+              text: `Copies ${ofPart}, and takes it off the field: the stroke is left with a gap where it was. One undo step.`,
+            }}
+            onPick={part.onCut}
+            testId="stroke-menu-cut-part"
+          />
+        </>
+      )}
       <MenuItem
-        label={all ? `Reverse ${these}` : stroke.reversed ? 'Play forwards' : 'Reverse'}
+        label={part ? 'Reverse the part' : all ? `Reverse ${these}` : stroke.reversed ? 'Play forwards' : 'Reverse'}
         keys={shortcutLabel('stroke.reverse')}
         info={{
           title: 'Reverse',
-          text: all
+          text: part
+            ? `Turns ${ofPart}, round: it plays the same part of the sound the other way, and the rest of the stroke plays as it did. One undo step.`
+            : all
             ? `Turns each of the ${these} selected round: one that plays forwards plays backwards, and one that plays backwards plays forwards again. One undo step.`
             : stroke.reversed
               ? 'Plays this stroke forwards again.'
@@ -165,11 +222,13 @@ export default function StrokeMenu({ at, stroke, shift, asksEnded = 0, againHeld
         />
       )}
       <MenuItem
-        label={`${stroke.muted ? 'Unmute' : 'Mute'}${all ? ` ${these}` : ''}`}
+        label={part ? 'Mute the part' : `${stroke.muted ? 'Unmute' : 'Mute'}${all ? ` ${these}` : ''}`}
         keys={shortcutLabel('stroke.mute')}
         info={{
-          title: stroke.muted ? 'Unmute' : 'Mute',
-          text: all
+          title: part ? 'Mute' : stroke.muted ? 'Unmute' : 'Mute',
+          text: part
+            ? `Leaves ${ofPart}, out of playback, or lets it sound again where it is muted: the rest of the stroke plays as it did. One undo step.`
+            : all
             ? stroke.muted
               ? `Lets the ${these} selected sound again. One undo step.`
               : `Leaves the ${these} selected out of playback. They stay on the field. One undo step.`
@@ -182,12 +241,14 @@ export default function StrokeMenu({ at, stroke, shift, asksEnded = 0, againHeld
       />
       {onSplit && (
         <MenuItem
-          label={splitHere ? 'Split here' : 'Split at the playhead'}
+          label={part ? 'Split at the ends of the part' : splitHere ? 'Split here' : 'Split at the playhead'}
           // The key cuts at the playhead: it is not said beside a row that cuts somewhere else.
-          keys={splitHere ? undefined : shortcutLabel('stroke.split')}
+          keys={splitHere && !part ? undefined : shortcutLabel('stroke.split')}
           info={{
             title: 'Split',
-            text: infoText(
+            text: part
+              ? `Cuts at the two ends of ${ofPart}. Nothing is taken off: the pieces lie end to end and each plays the part of the sound it had, to be moved, faded, muted or deleted by itself. One undo step.`
+              : infoText(
               `${all ? `Cuts each of the ${these} selected that lies` : 'Cuts this stroke in two'} ${
                 splitHere
                   ? `${all ? 'under' : 'at'} the place the menu was asked for${byTempo ? `, on the nearest grid line (right under the pointer with ${dragFreeLabel()} held or the snap off)` : ''}.`
@@ -214,9 +275,16 @@ export default function StrokeMenu({ at, stroke, shift, asksEnded = 0, againHeld
         />
       )}
       <MenuItem
-        label={all ? `Delete ${these}` : 'Delete'}
+        label={part ? 'Delete the part' : all ? `Delete ${these}` : 'Delete'}
         keys={shortcutLabel('stroke.delete')}
-        info={{ title: 'Delete', text: all ? `Takes the ${these} selected off the field. Undo brings them back.` : 'Takes this stroke off the field. Undo brings it back.' }}
+        info={{
+          title: 'Delete',
+          text: part
+            ? `Takes ${ofPart}, off the field, and leaves a gap where it was. Undo brings it back.`
+            : all
+              ? `Takes the ${these} selected off the field. Undo brings them back.`
+              : 'Takes this stroke off the field. Undo brings it back.',
+        }}
         onPick={onDelete}
         testId="stroke-menu-delete"
       />

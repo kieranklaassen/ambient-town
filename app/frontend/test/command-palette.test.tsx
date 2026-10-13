@@ -620,6 +620,7 @@ describe('usePaletteCommands', () => {
       onGrid: vi.fn(),
       loopEnabled: true,
       strokeSelected: true,
+      partSelected: true,
       agentBusy: true,
       ...over,
     }
@@ -830,11 +831,14 @@ describe('usePaletteCommands', () => {
       'Mute or unmute the selected stroke',
       'Reverse the selected stroke',
       'Quantize the selected stroke to the grid',
-      'Copy the selected stroke',
-      'Cut the selected stroke',
+      'Copy the selected strokes, or the selected part',
+      'Cut the selected strokes, or the selected part',
       'Merge the selected strokes into one',
       'Chords of the selected stroke',
     ])
+    // Crop is about a part of strokes: with strokes selected and no part there is nothing for it.
+    rerender(actions({ time, partSelected: false }))
+    expect(off(result.current)).toEqual(['Crop to the selected part'])
     rerender(actions({ time, loopEnabled: false }))
     expect(off(result.current)).toEqual([
       'Repeats: every pass',
@@ -897,6 +901,7 @@ describe('the tempo, set in Find', () => {
       onGrid: vi.fn(),
       loopEnabled: true,
       strokeSelected: false,
+      partSelected: false,
       ...over,
     }
   }

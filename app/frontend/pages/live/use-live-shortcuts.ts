@@ -21,6 +21,8 @@ export interface LiveShortcutHandlers {
   strokeSelected?: boolean
   /** Whether a stroke was copied or cut, asked at each press: Paste needs one. */
   strokeCopied?: () => boolean
+  /** A part of strokes is selected: Crop and Shift with an arrow are about it. */
+  rangeSelected?: boolean
   /** The piece is read by tempo, so the field has a grid: its keys are then the grid's. */
   gridShown?: boolean
   /**
@@ -158,6 +160,7 @@ export function useLiveShortcuts({
   markerSelected = false,
   strokeSelected = false,
   strokeCopied,
+  rangeSelected = false,
   gridShown = false,
   takeKey,
   liftKey,
@@ -211,6 +214,7 @@ export function useLiveShortcuts({
         markerSelected,
         strokeSelected,
         strokeCopied: copied(),
+        rangeSelected,
         gridShown,
         textSelected: hasTextSelected(),
       })
@@ -221,5 +225,5 @@ export function useLiveShortcuts({
 
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [overlayOpen, computerKeys, markerSelected, strokeSelected, gridShown, copied, handleAction])
+  }, [overlayOpen, computerKeys, markerSelected, strokeSelected, rangeSelected, gridShown, copied, handleAction])
 }

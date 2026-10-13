@@ -1269,7 +1269,7 @@ export default function PaintToolbar({
           alsoSelected > 0
             ? infoText(
                 `${alsoSelected + 1} strokes are selected: this is the sample of the one picked last, and +${alsoSelected} counts the others.`,
-                "Mute, Reverse and Delete work on all of them. The size, the fades, the level, how often it sounds and the rest of this row are the one picked last's.",
+                "Mute, Reverse and Delete work on all of them, and so do Copy, Cut, Duplicate, the arrow keys and a drag on one of them. The size, the fades, the level, how often it sounds and the rest of this row are the one picked last's.",
               )
             : "The sample the selected stroke plays. Everything to its right in this row works on that stroke.",
         )}

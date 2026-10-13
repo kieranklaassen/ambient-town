@@ -81,6 +81,7 @@ import { createPickPrefs } from '@/pages/live/pick-prefs'
 import { LoopOffers } from '@/pages/live/loop-offer'
 import { Proposals } from '@/pages/live/proposals'
 import { Sketches } from '@/pages/live/sketches'
+import { cutsInto, rangeOf, rangeOfSelection, rangeStamp, type StrokeRange } from '@/pages/live/stroke-range'
 import type { SampleItem } from '@/pages/live/sample-library'
 import {
   SESSION_NAME_LENGTH,
@@ -670,6 +671,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   setFieldGrid(defaultGrid())
   // The strokes selected beside the one picked last (`select` with `add`), and the stroke they were picked with.
   let alsoSelected: { with: string | null; ids: string[] } = { with: null, ids: [] }
+  // The part of strokes that is selected, until anything else is: as the page holds it (`stroke-range.ts`).
+  let partHeld: { range: StrokeRange; stamp: string } | null = null
   const page: AgentPageState = {
     audio: { started: engine !== null, status: engine ? 'live' : 'starting', error: null },
     scheme: 'graphite',
@@ -757,6 +760,21 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       if (id === null) return []
       const beside = alsoSelected.with === id ? alsoSelected.ids.filter((each) => each !== id) : []
       return [...beside, id].filter((each) => arrangement.strokes.some((stroke) => stroke.id === each))
+    },
+    // As the page has it: the part while its strokes are what is selected, and while they lie where they lay when
+    // it was made. Once it is no part any more it is let go of for good: a redo does not bring it back.
+    get selectedPart() {
+      const ids: readonly string[] = this.selectedIds
+      const part =
+        partHeld && rangeStamp(partHeld.range, arrangement.strokes) === partHeld.stamp
+          ? rangeOfSelection(
+              partHeld.range,
+              ids.map((id) => ({ id })),
+              arrangement.strokes,
+            )
+          : null
+      if (!part) partHeld = null
+      return part
     },
     selectedMarkerId: null,
     map: { mode: null, picked: null, waiting: false },
@@ -2057,9 +2075,21 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       page.tool = tool
     },
     select: (strokeId, add) => {
+      partHeld = null
       alsoSelected = add && strokeId !== null ? { with: strokeId, ids: [...page.selectedIds] } : { with: null, ids: [] }
       page.selectedId = strokeId
       if (strokeId !== null) page.selectedMarkerId = null
+    },
+    // As the page selects a part: its strokes are the selection, and over whole strokes only there is no part.
+    selectPart: (fromSec, toSec, strokeIds) => {
+      const next = rangeOf(arrangement.strokes, fromSec, toSec, strokeIds)
+      if (!next) return null
+      const last = next.ids[next.ids.length - 1]
+      alsoSelected = { with: last, ids: [...next.ids] }
+      page.selectedId = last
+      page.selectedMarkerId = null
+      partHeld = cutsInto(next, arrangement.strokes) ? { range: next, stamp: rangeStamp(next, arrangement.strokes) } : null
+      return next
     },
     // Merge without a render behind it: what a merge comes to is worked out as on the page, and the
     // take is as long as its parts were.

@@ -675,6 +675,53 @@ describe('resolveShortcutAction', () => {
     expect(shortcutKeys('stroke.split')).toBe('Mod+E')
   })
 
+  it('maps Mod+Shift+J to Crop only while a part is selected, as Live crops a clip to its selection', () => {
+    const crop = { key: 'J', code: 'KeyJ', metaKey: true, shiftKey: true }
+    expect(resolveShortcutAction(event({ ...crop, strokeSelected: true, rangeSelected: true }))).toBe('stroke.crop')
+    expect(resolveShortcutAction(event({ key: 'J', code: 'KeyJ', ctrlKey: true, shiftKey: true, rangeSelected: true }))).toBe('stroke.crop')
+    // With no part selected the key is the browser's: its downloads, or its console.
+    expect(resolveShortcutAction(event({ ...crop, strokeSelected: true }))).toBeNull()
+    expect(resolveShortcutAction(event(crop))).toBeNull()
+    // Without Shift it is Merge, part or no part.
+    expect(resolveShortcutAction(event({ key: 'j', code: 'KeyJ', metaKey: true, strokeSelected: true, rangeSelected: true }))).toBe('stroke.merge')
+    for (const held of [{ typing: true }, { overlayOpen: true }, { repeat: true }]) {
+      expect(resolveShortcutAction(event({ ...crop, rangeSelected: true, ...held })), Object.keys(held)[0]).toBeNull()
+    }
+    expect(shouldPreventDefault('stroke.crop')).toBe(true)
+    expect(shortcutKeys('stroke.crop')).toBe('Mod+Shift+J')
+  })
+
+  it('maps Shift and an arrow to the end of the selected part, and to nothing without one', () => {
+    const left = { key: 'ArrowLeft', code: 'ArrowLeft', shiftKey: true }
+    const right = { key: 'ArrowRight', code: 'ArrowRight', shiftKey: true }
+    expect(resolveShortcutAction(event({ ...left, strokeSelected: true, rangeSelected: true }))).toBe('range.shorter')
+    expect(resolveShortcutAction(event({ ...right, strokeSelected: true, rangeSelected: true }))).toBe('range.longer')
+    // Held, the end walks on.
+    expect(resolveShortcutAction(event({ ...right, rangeSelected: true, repeat: true }))).toBe('range.longer')
+    // With no part selected they are nobody's: a stroke is not nudged by them.
+    expect(resolveShortcutAction(event({ ...left, strokeSelected: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ ...right, strokeSelected: true }))).toBeNull()
+    // A text field keeps them for its own selection, and so does a control that takes the arrows.
+    expect(resolveShortcutAction(event({ ...left, rangeSelected: true, typing: true }))).toBeNull()
+    expect(resolveShortcutAction(event({ ...left, rangeSelected: true, arrowsTaken: true }))).toBeNull()
+    // With the platform key as well they are not the part's.
+    expect(resolveShortcutAction(event({ ...left, rangeSelected: true, metaKey: true }))).not.toBe('range.shorter')
+    // Without Shift the arrows nudge, part or no part.
+    expect(resolveShortcutAction(event({ key: 'ArrowLeft', code: 'ArrowLeft', strokeSelected: true, rangeSelected: true }))).toBe('nudge.left')
+    for (const action of ['range.shorter', 'range.longer'] as const) expect(shouldPreventDefault(action)).toBe(true)
+    expect(shortcutKeys('range.longer')).toBe('Shift+→')
+  })
+
+  it('lists the part with the editing keys: how it is selected, stretched, cropped and carried', () => {
+    const editing = SHORTCUT_SECTIONS.find((section) => section.entries.some((entry) => entry.keys === 'Mod+J'))
+    const keys = editing?.entries.map((each) => each.keys) ?? []
+    for (const each of ['Drag from the open field', 'Shift+drag along a stroke', 'Shift+← / Shift+→', 'Mod+Shift+J', 'Drag a selected part']) {
+      expect(keys, each).toContain(each)
+    }
+    expect(editing?.entries.find((each) => each.keys === 'Mod+Shift+J')?.description).toMatch(/^With a part selected: Crop\./)
+    expect(editing?.entries.find((each) => each.keys === 'Mod+C')?.description).toBe('Copy the selected strokes, or the selected part')
+  })
+
   it('lists Split with the editing keys, beside Merge', () => {
     const editing = SHORTCUT_SECTIONS.find((section) => section.entries.some((entry) => entry.keys === 'Mod+J'))
     const entry = editing?.entries.find((each) => each.keys === 'Mod+E')
@@ -1022,14 +1069,18 @@ describe('SHORTCUT_HELP', () => {
   })
 
   it('lists the stroke keys as active bindings', () => {
-    expect(entry('Delete')?.description).toBe('Remove the selected stroke or marker')
-    expect(entry('0')?.description).toBe('Mute or unmute the selected stroke, on the top row or the number pad')
+    expect(entry('Delete')?.description).toBe('Remove the selected strokes or marker; with a part selected, the part, which leaves a gap')
+    expect(entry('0')?.description).toBe(
+      'Mute or unmute the selected stroke, on the top row or the number pad; with a part selected, the part alone',
+    )
     // 0 is Live's own key, and so is Home for the start of the piece.
     expect(entry('0')?.own).toBeUndefined()
     expect(entry('Shift+0')).toBeUndefined()
     expect(entry('Home')?.description).toMatch(/^Put the playhead at the start of the piece/)
     expect(entry('Home')?.own).toBeUndefined()
-    expect(entry('Mod+D')?.description).toBe('Duplicate the selected stroke; with none selected, the whole loop')
+    expect(entry('Mod+D')?.description).toBe(
+      'Duplicate the selected stroke, or the selected strokes together after the last of them; with a part selected, the part again right after itself; with none selected, the whole loop',
+    )
     expect(entry('Mod+Shift+D')?.description).toMatch(/^Duplicate the loop: the piece is twice as long/)
     expect(shortcutKeys('loop.duplicate')).toBe('Mod+Shift+D')
     expect(entry('Alt+drag')?.description).toBe('Move or trim a stroke freely, off the snap')

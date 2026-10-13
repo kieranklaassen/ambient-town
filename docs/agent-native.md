@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-430 things a person can do: 417 an agent can do too, through 216 tools, and 13 only a person can.
+434 things a person can do: 421 an agent can do too, through 218 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
@@ -696,6 +696,10 @@ message.
 | Select several strokes together | Timeline, with the Select tool: Shift and a click on a stroke adds it to the selection, or takes it out again; Mod+A selects every stroke | `select_stroke` | With add, a stroke at a time. The person's Mute, Reverse, Delete, Split and Merge, and Quantize in a piece read by BPM, then work on every selected stroke; the agent's own edits take stroke ids and need no selection. list_strokes and get_state name the strokes selected together (selectedStrokeIds). |
 | Merge the selected strokes into one stroke of one new sound | The menu of a stroke that is one of several selected, Merge; Mod+J; Find | `merge_strokes` | By stroke ids, not by what is selected. The strokes are rendered to one take and one stroke of it stands where they were, as one undo step; the answer says what of them is in the audio (place, channel). |
 | Split a stroke in two at a place, or every stroke that lies there | Mod+E, at the playhead: the selected strokes it lies on, or with none selected every stroke it lies on; a right-click on a stroke, Split here, under the pointer; Find | `split_strokes` | atSec, a second of the loop, as given: the snap is not applied. By stroke ids, or by a sound, or with neither every stroke that lies there; never by what is selected. The pieces lie end to end and each plays the part of the sound it had: move, fade, mute, reverse or remove a piece after (update_strokes, remove_strokes). The answer says under heard where a cut changes the sound past the join (docs/split.md). The first piece keeps the stroke's id and the answer names the others. A stroke that repeats its sound and is cut inside a repeat comes out in three pieces. One undo step. |
+| Select a part of strokes: the time between two places, on the strokes it was dragged across | Timeline, with the Select tool and a mouse or a pen: a drag from the open field across strokes, which takes the part of each inside its box; Shift and a drag along one stroke; then Shift and a click moves its nearer end, Shift with the left or right arrow its end by a step, and a click or Escape lets go of it | `select_span` | fromSec and toSec, as given: the snap is not applied. By stroke ids, or by a sound, or with neither every stroke that lies there. The strokes are the selection and the part is tinted on them; get_state names it (selectedPart). Over whole strokes only it is those strokes that are selected, as a box drawn round them selects them. Selection points things out to the person: the agent's own edit of a part is edit_span (docs/select-part.md). |
+| Copy, cut, paste, delete, duplicate, split, crop, mute or reverse a part of strokes | With a part selected: Mod+C, Mod+X, Mod+V, Delete, Mod+D, Mod+E, Mod+Shift+J, 0 and R; the rows of the stroke's menu, which are then about the part; Find | `edit_span` | action, with the two times of the part: never by what is selected. A stroke is cut at the two ends of the part as split_strokes cuts, and the answer says under heard what of that changes the sound. The agent has no clipboard and needs none: copy with shiftSec and shiftRows puts a copy of the part where it is wanted, and delete takes it off for a cut. One undo step. |
+| Carry a part of strokes somewhere else, or a copy of it; nudge it a step | With a part selected: a drag from inside it, which lands where it is let go, with Option held on a Mac and Ctrl elsewhere a copy; the left and right arrows, a step of the snap | `edit_span` | move and copy, with shiftSec and shiftRows. The part takes the place of what its own sound had where it lands, on the rows it shares; the answer says how far it went (wentSec, wentRows), which is less than asked where the piece or the field ends sooner. |
+| Move, copy, cut, paste, duplicate or nudge several selected strokes together | With several strokes selected: a drag on one of them moves them all, and with Option held on a Mac and Ctrl elsewhere copies of them; the left and right arrows; Mod+C, Mod+X, Mod+V and Mod+D | `update_strokes`, `duplicate_strokes`, `remove_strokes` | By stroke ids: update_strokes moves each, duplicate_strokes with shiftSec and shiftRows lays copies as far from each other as the strokes are, and remove_strokes takes the originals off for a cut. Mod+D lays the copies after the last of the strokes: shiftSec is then from the start of the first to the end of the last. |
 | Move, resize, repeat, trim a stroke; on or off the grid | Stroke body and edges; Cmd+drag on a Mac and Alt+drag elsewhere let go of the snap; left and right arrows | `update_strokes` | Up and down is also nearer and further away: the row sets a stroke's place in the depth. |
 | Set how much a stroke's height on the field changes its sound | The row over the field, Piece, Depth | `set_depth` |  |
 | Pick the vibe of the piece and how much of it there is | The row over the field, Piece, Vibe | `set_vibe` | get_state reports the vibe. |
@@ -708,7 +712,7 @@ message.
 | Draw, move and clear level automation | Automate tool; with a stroke picked, Clear auto in the row over the field; a pen draws it as it paints, by how hard it presses | `update_strokes`, `add_strokes` |  |
 | Duplicate | Toolbar; Mod+D | `duplicate_strokes` |  |
 | Drag a copy of a stroke somewhere else, and leave the stroke where it is | A stroke dragged with the select tool and Option held on a Mac, Ctrl elsewhere | `duplicate_strokes` | With shiftSec and shiftRows: how far along the loop and how many rows away the copy lands. |
-| Cut, copy and paste a stroke | Mod+X, Mod+C and Mod+V with a stroke selected; it is pasted at the playhead, on the rows it came from | `duplicate_strokes`, `remove_strokes` | The agent has no clipboard and needs none: duplicate_strokes with shiftSec puts a copy where it is wanted, and remove_strokes takes the original off for a cut. |
+| Cut, copy and paste a stroke | Mod+X, Mod+C and Mod+V with a stroke selected; it is pasted at the playhead, on the rows it came from. With several selected, all of them; with a part selected, the part | `duplicate_strokes`, `remove_strokes` | The agent has no clipboard and needs none: duplicate_strokes with shiftSec puts a copy where it is wanted, and remove_strokes takes the original off for a cut. |
 | Delete | Toolbar; Delete | `remove_strokes` |  |
 | Erase part of a stroke | Erase tool; a pen scratched back and forth over the paint; the eraser end of a pen that has one | `erase_span` |  |
 | Clear the field | Settings, General, Clear field | `clear_strokes` |  |
@@ -1119,6 +1123,8 @@ message.
 | `duplicate_strokes` | Duplicate strokes |  |
 | `erase_span` | Erase part of the field |  |
 | `split_strokes` | Split strokes |  |
+| `select_span` | Select a part of strokes |  |
+| `edit_span` | Edit a part of strokes |  |
 | `clear_strokes` | Clear the field |  |
 | `set_depth` | Set the depth of the field |  |
 | `set_age` | Set how fast strokes age |  |

@@ -54,7 +54,7 @@ const SAME_FADE_SEC = 1e-6
  * cross-fade the cut is inside is then as long as the piece, and a stroke
  * that lay inside a longer one, with no cross-fade, fades into its pieces.
  */
-function crossfadesChange(before: readonly SampleRegion[], after: readonly SampleRegion[], cut: readonly SplitStroke[]): boolean {
+export function crossfadesChange(before: readonly SampleRegion[], after: readonly SampleRegion[], cut: readonly SplitStroke[]): boolean {
   const was = effectiveFades(before)
   const now = effectiveFades(after)
   const same = (a: number | undefined, b: number | undefined) => a !== undefined && b !== undefined && Math.abs(a - b) < SAME_FADE_SEC

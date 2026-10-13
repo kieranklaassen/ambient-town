@@ -56,6 +56,7 @@ import type { TakeLatency } from '@/pages/live/live-input-settings'
 import type { MadeLibrary } from '@/pages/live/made-library'
 import type { MapKind, MapTarget } from '@/pages/live/map-targets'
 import type { PaintTool } from '@/pages/live/paint-tools'
+import type { StrokeRange } from '@/pages/live/stroke-range'
 import type { PickPrefs } from '@/pages/live/pick-prefs'
 import type { LoopOffers } from '@/pages/live/loop-offer'
 import type { ProposalAnswerer, Proposals } from '@/pages/live/proposals'
@@ -296,6 +297,11 @@ export interface AgentPageState {
    * (`pages/live/stroke-selection.ts`). `selectedId` is the last of them, the one the toolbar shows.
    */
   selectedIds: readonly string[]
+  /**
+   * The part of strokes that is selected (`pages/live/stroke-range.ts`): from one second to another, on these
+   * strokes, which are the selection. Null with no part selected, which is nearly always.
+   */
+  selectedPart: StrokeRange | null
   /** The marker picked in its lane, by id; picking a stroke lets go of it. */
   selectedMarkerId: string | null
   /** Key Map or MIDI Map mode, while one is on, and the control picked in it (its target key). */
@@ -1033,6 +1039,12 @@ export interface AgentHost {
   setTool(tool: PaintTool): void
   /** Selects a stroke by itself, or with null nothing. With `add` it joins what is selected, as Shift and a click does, and is the one picked last. */
   select(strokeId: string | null, add?: boolean): void
+  /**
+   * Selects the part of these strokes between two seconds, as a drag from the open field across them does: the
+   * strokes are then the selection. Over whole strokes only it is those strokes that are selected, and no part.
+   * What was asked for, as the field has it, or null when none of the strokes lies there.
+   */
+  selectPart(fromSec: number, toSec: number, strokeIds: readonly string[]): StrokeRange | null
   /**
    * Merge: the strokes with these ids become one stroke of one new take, rendered to audio
    * (`pages/live/stroke-merge.ts`), which is then the one selected. One undo step.
