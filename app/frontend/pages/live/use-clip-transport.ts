@@ -194,7 +194,7 @@ export function useClipTransport({
       let sec = playhead.get()
       if (change.reason === 'stop' || change.reason === 'seek' || change.reason === 'end') {
         sec = Math.round(pieceSecOf(change.position.positionSec) * 100) / 100
-      } else if (change.reason === 'loop' && change.state !== 'playing') {
+      } else if (change.reason === 'loop' && change.state !== 'playing' && !engineRef.current?.betweenLoops) {
         // A loop made shorter than where the playhead stood folds it back in.
         // (Playing, the next frame reads it; a tempo change says the same place again.)
         const folded = Math.round(pieceSecOf(change.position.positionSec) * 1000) / 1000
@@ -514,6 +514,13 @@ export function useClipTransport({
     (timeSec: number) => {
       if (remoteRef.current) return
       const target = activeTransport()
+      // The wall-clock transport is told the loop that plays before it is put in it, where a brace came or went
+      // in this same turn (another piece opened): the place is one in that loop, and there is nowhere to carry
+      // the transport back to when the page is drawn. (The engine's takes its loop from the piece.)
+      if (!engineRef.current) {
+        target.setLoop({ lengthSec: loopSpanSec() })
+        wallLoopRef.current = wallLoop()
+      }
       target.seek(loopSecOf(timeSec))
       // Where the transport took it: wrapped into the loop, or held to the timeline's ends.
       const sec = pieceSecOf(target.state === 'playing' ? (target.anchor?.positionSec ?? 0) : target.position().positionSec)

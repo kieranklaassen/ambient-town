@@ -480,6 +480,8 @@ describe('set_loop_brace', () => {
 
   const BRACE = { fromSec: 8, toSec: 12, lengthSec: 4 }
   const WHOLE = 'The loop is the whole piece.'
+  // With the loop off nothing comes round: the answer says there is no brace, and what the loop will be.
+  const WHOLE_OFF = 'There is no brace: with the loop on (set_loop) it is the whole piece that comes round.'
 
   it('has a title short enough for the guide, and says that nothing is taken off the field', () => {
     const tool = AGENT_TOOLS.find((each) => each.name === 'set_loop_brace')!
@@ -629,7 +631,7 @@ describe('set_loop_brace', () => {
     // Off stays off.
     await call(host, 'set_loop_brace', { fromSec: 8, toSec: 12 })
     await call(host, 'set_loop', { enabled: false })
-    expect(await call(host, 'set_loop_brace', { whole: true })).toMatchObject({ loop: false, loopBrace: null, hint: WHOLE })
+    expect(await call(host, 'set_loop_brace', { whole: true })).toMatchObject({ loop: false, loopBrace: null, hint: WHOLE_OFF })
   })
 
   it('is taken back by one undo: the brace and the loop\'s switch are as they were, and redo brings both back', async () => {
@@ -645,7 +647,7 @@ describe('set_loop_brace', () => {
     expect(host.arrangement.brace).toBeNull()
     expect(host.arrangement.snapshot.loopEnabled).toBe(false)
     expect((await call(host, 'get_state')).transport).toMatchObject({ loop: false, loopBrace: null })
-    expect(await call(host, 'set_loop_brace')).toMatchObject({ loop: false, loopBrace: null, hint: WHOLE })
+    expect(await call(host, 'set_loop_brace')).toMatchObject({ loop: false, loopBrace: null, hint: WHOLE_OFF })
 
     await call(host, 'redo')
     expect((await call(host, 'get_state')).transport).toMatchObject({ loop: true, loopBrace: BRACE })

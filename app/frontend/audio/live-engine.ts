@@ -818,7 +818,7 @@ export class LiveEngine {
         // And the level the master limiter found was the level of the one that left.
         this.foundLevel.anotherPiece()
       }
-      this.followPlayedLoop()
+      this.followPlayedLoop(change.kind === 'load')
       this.noteStrokeEdits()
       this.followVibe()
       this.followReverb()
@@ -832,9 +832,6 @@ export class LiveEngine {
       if (change.kind === 'inserts') this.placeVoiceOver()
     })
     this.stopFollowingTransport = engine.transport.onChange((change) => {
-      // The renderer has just told the transport the length of another loop (a brace come, gone or moved):
-      // it is put where the playhead was on the timeline at once, ahead of the strokes taking their places.
-      if (change.reason === 'loop') this.placeInPlayedLoop(true)
       if (change.reason === 'start' || change.reason === 'seek') this.forgetStrokeEdits()
       if (change.reason === 'start') this.foundLevel.played()
       else if (change.reason === 'stop' || change.reason === 'pause' || change.reason === 'end') {
@@ -1075,8 +1072,17 @@ export class LiveEngine {
    * at the same place if that is inside the loop, and at the loop's start if
    * not. A change of tempo moves the brace's seconds and not its beats, and
    * is none of this: the renderer stretches the transport with the strokes.
+   * Another piece taking the field (`loaded`) has no place to keep: it starts
+   * at the start of its own loop.
+   *
+   * The transport is moved only once the graph has the strokes where the new
+   * loop has them, and not when the renderer tells the transport the loop's
+   * new length just before: a seek then would enter what is under the
+   * playhead from the strokes as they were, and forget the ones about to be
+   * moved, so a stroke under the playhead would fall silent until the loop
+   * next came round.
    */
-  private followPlayedLoop(): void {
+  private followPlayedLoop(loaded: boolean): void {
     // An engine handed the arrangement itself plays the piece whole, whatever its brace.
     if (this.played === this.document) return
     const score = this.document.score
@@ -1087,10 +1093,11 @@ export class LiveEngine {
       return
     }
     // A second change before the graph took the first: the transport still counts in the loop it had.
-    this.loopMove ??= { pieceSec: this.loopFromSec + this.engine.transport.position().positionSec }
+    if (loaded) this.loopMove = { pieceSec: fromSec }
+    else this.loopMove ??= { pieceSec: this.loopFromSec + this.engine.transport.position().positionSec }
     this.loopKey = key
     this.loopFromSec = fromSec
-    void this.whenRendered().then(() => this.placeInPlayedLoop(false))
+    void this.whenRendered().then(() => this.placeInPlayedLoop())
   }
 
   /**
@@ -1105,19 +1112,15 @@ export class LiveEngine {
 
   /**
    * Puts the transport where the playhead was on the timeline before the loop
-   * that plays became another (`followPlayedLoop`). `told` is the renderer's
-   * word that the transport has a new loop: it is the moment to move only if
-   * that loop is the one the piece now plays on, which a loop switched off
-   * from the page ahead of the render is not.
+   * that plays became another (`followPlayedLoop`), once the graph has the
+   * piece as that loop has it: the seek enters what is under the playhead
+   * there, from the strokes as they now lie.
    */
-  private placeInPlayedLoop(told: boolean): void {
+  private placeInPlayedLoop(): void {
     const move = this.loopMove
     if (!move || this.renderer.isDisposed) return
-    const { transport } = this.engine
-    const wanted = this.played.score.transport.loop
-    if (told && (transport.loop.enabled !== wanted.enabled || transport.loop.lengthSec !== (wanted.lengthSec ?? Infinity))) return
     this.loopMove = null
-    transport.seek(secInLoop(playedBraceOf(this.document.score), move.pieceSec))
+    this.engine.transport.seek(secInLoop(playedBraceOf(this.document.score), move.pieceSec))
     // What Keep holds was played against the loop that was: it cannot be laid where it sounded on this one.
     this.keepBufferValue?.anotherLoop()
     this.keepInputBufferValue?.anotherLoop()

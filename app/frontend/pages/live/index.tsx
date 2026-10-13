@@ -4291,6 +4291,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     if (arrangement.bpm !== tempoBefore) retime(tempoBefore / arrangement.bpm)
     // Another piece is no change of tempo: nothing more moves when the page is drawn with it.
     tempoSeen(arrangement.bpm)
+    // The piece that left may have had a loop brace, and its start was then the start of that: this one starts
+    // at the start of its own loop.
+    placePlayhead(0)
     // In a Link session with others in it, the session's tempo is the one that stays. A main
     // station's piece keeps the tempo it has there: a remote does not set it.
     if (own) linkRef.current?.fieldReplaced()

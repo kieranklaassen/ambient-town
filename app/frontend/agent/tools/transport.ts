@@ -369,7 +369,7 @@ export const transportTools: AgentTool[] = [
                 ? `The loop comes round on ${round(brace.startSec, 2)} to ${round(brace.endSec, 2)} s. ${outside.length === 0 ? 'Every stroke has a part in it.' : `${outside.length} ${outside.length === 1 ? 'stroke lies' : 'strokes lie'} outside it and ${outside.length === 1 ? 'is' : 'are'} not heard meanwhile.`} whole: true loops the whole piece again.`
                 : 'The loop is off, so the whole piece plays through once: set_loop on brings the brace into play.',
             }
-          : { hint: 'The loop is the whole piece.' }),
+          : { hint: on ? 'The loop is the whole piece.' : 'There is no brace: with the loop on (set_loop) it is the whole piece that comes round.' }),
       }
     },
   },
