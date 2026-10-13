@@ -973,7 +973,7 @@ describe('The playhead readout of a piece read by BPM', () => {
     expect(readout.textContent).toBe('00.00of32s')
     playhead.set(2.25)
     expect(readout.textContent).toBe('02.25of32s')
-    expect(infoOf('playhead-readout')?.text).toContain('in seconds from the start of the loop')
+    expect(infoOf('playhead-readout')?.text).toContain('in seconds from the start of the piece')
   })
 })
 
