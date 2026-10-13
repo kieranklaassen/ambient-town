@@ -1278,6 +1278,13 @@ describe('LiveEngine follows the arrangement', () => {
     }
   })
 
+  it('makes an engine that joins strokes of one sound that lie end to end, so a stroke cut in two plays as it did whole', async () => {
+    // What the join does is the engine's, and measured on a build (docs/split.md): here only that it is asked for,
+    // by the engine that plays, the one a bounce and a merge render with, and the player's.
+    const { LIVE_ENGINE_OPTIONS } = await import('./live-engine')
+    expect(LIVE_ENGINE_OPTIONS.joinClips).toBe(true)
+  })
+
   it('has nothing to enter for an edit made before Play, or before the playhead was put elsewhere', async () => {
     const { ctx, live } = await build()
     await live.loadSample(7, new ArrayBuffer(2))

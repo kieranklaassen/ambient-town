@@ -73,15 +73,28 @@ says so when there are three.
 
 ## What is heard
 
-- **The join, for 5 ms.** The engine lets every stroke in and out by itself.
-  One that stops partway through its sound runs on for 5 ms past its end,
-  fading, so it does not click; one that enters partway starts at full
-  level. Where a cut falls partway through a sound the piece before it so
-  runs on under the piece after it, and for those 5 ms the two are up to
-  twice as loud as the stroke was. Measured, below. An engine that joins two
-  such pieces is in live-mix #181 (`joinClips`) and is not what the app has
-  yet. A cut on a repeat of a sound made to loop has no such join, and none
-  is measured there.
+- **The join: nothing.** The engine lets a stroke out over 5 ms where it
+  stops partway through its sound: it runs on past its end, fading, so it
+  does not click. By itself a stroke that enters partway starts at full
+  level, and two pieces of one stroke would so be up to twice as loud for
+  those 5 ms. The app asks the engine to join strokes of one sound that lie
+  end to end, the second playing on from where the first stops
+  (`joinClips` in `LIVE_ENGINE_OPTIONS`, `audio/live-engine.ts`): the piece
+  after the cut comes up over the same 5 ms, on the frames the piece before
+  it runs on over, and the two sum to the stroke. Measured, below. The
+  pieces are joined while they lie end to end, play the same way round and
+  neither is muted or sat out by chance; moved apart, each is let in and
+  out by itself again. Pieces at different levels or in different rows
+  cross over those 5 ms from the one to the other. While the piece plays,
+  the piece after a cut is handed to the engine a moment
+  before it starts, and goes by what the piece before it is doing then: a
+  piece before it that is stopped, or play started, in that last moment
+  leaves it to enter as it does by itself, or to come up from silence over
+  its 5 ms.
+- **A cut between two frames of the audio, by a hair.** A source starts on
+  a whole frame of the audio. A piece that starts between two frames is so
+  a part of a frame from where the stroke had it, as a stroke moved there
+  is: under 12 millionths of a second at 44,100 frames a second.
 - **A fade the cut falls inside.** A fade is a stroke's own, counted from
   its end: the piece keeps as much of it as fits, which is a shorter fade
   that reaches the full level at the cut, and the piece after it starts
@@ -113,35 +126,31 @@ says so when there are three.
 `/mnt/project-files/ambient-live/split/check.mjs` (the project's shared
 folder) exports a piece as a 24 bit wav with strokes whole, again with them
 cut, and again with the cuts undone, in headless Chromium, and takes one
-file from the other. Nothing was listened to. On the engine the app has
-(live-mix d42d3f0), 13 October 2026:
+file from the other: 22 kinds of cut. Nothing was listened to. On
+13 October 2026, with the engine joining the pieces:
 
 - With the cuts undone the file is the first file, to the sample. Where two
   strokes cross-fade on a row it can be a step of the file's 24 bits off in
   places, 158 dB under full scale, which is the rounding of the file.
-- The level of the whole file moves by 0.02 dB at the most, in every case
-  but the two the line that passes speaks of.
-- What is left when one file is taken from the other is the 5 ms at each
-  join. Its largest sample is between −15 and −31 dBFS across a drone, a
-  bell, a piano, a pad played backwards, a stroke entered partway, strokes
-  at the front and the back of the field, with an EQ and a compressor on
-  the channel, and a sound that repeats cut inside a repeat, forwards and
-  backwards. Over the whole file it is 28 to 49 dB under the sound.
-- A sound that repeats, cut on a repeat: 136 dB under the sound, which is
-  the rounding of the file. So is a loop that keeps time, cut inside a
-  repeat, in the one case measured: 131 dB under.
-- A cut inside a cross-fade of two strokes on a row: 0.46 dB louder and 11 dB
-  under the sound. A cut inside a 4 s fade in: 0.46 dB louder and 16 dB
-  under. Both are said by the line that passes.
-- With the engine of live-mix #181 and its `joinClips` on, the same cuts
-  leave 117 to 163 dB under full scale, the rounding of the file, but for
-  two. The level line, above: 58 dB under the sound. And a cut that falls
-  between two frames of the audio (the file has 44,100 a second): the piece
-  after it then starts a part of a frame from where the stroke had it, as a
-  stroke moved there would, which left 45 dB under the sound at 0.3 of a
-  frame and 58 dB under at 0.06 of one. A cut on a frame leaves the
-  rounding. The cuts inside a fade and inside a cross-fade stay as they are
-  above: those change what is played, and are said.
+- 17 of the 22 leave the rounding of the file, 117 to 163 dB under full
+  scale: a drone cut once and four times, a bell, a piano, a pad played
+  backwards, a stroke entered partway, a sound that repeats cut inside a
+  repeat, on one and inside its first time round, forwards and backwards, a
+  loop that keeps time, two sounds on two rows, a stroke beside a
+  cross-fade, flat and at the back of the field, with an EQ and a compressor
+  on the channel. The level of the file does not move.
+- A level line: 58 dB under the sound (the hair above).
+- A cut between two frames of the audio: 45 dB under the sound at 0.3 of a
+  frame and 58 dB under at 0.06 of one, even over everything after the cut.
+  On a frame it is the rounding.
+- A cut inside a cross-fade of two strokes on a row: 0.45 dB louder and 11 dB
+  under the sound. A cut inside a 4 s fade in: 0.45 dB louder and 16 dB
+  under. Both change what is played, and are said by the line that passes.
+
+Before the engine joined them (live-mix d42d3f0), the same cuts left the
+5 ms at each join: its largest sample between −15 and −31 dBFS, and over
+the whole file 28 to 49 dB under the sound. Only a sound that repeats cut on
+a repeat, and the loop that keeps time, left the rounding then.
 
 ## In the code
 
@@ -154,6 +163,9 @@ file from the other. Nothing was listened to. On the engine the app has
   a menu was asked for.
 - A cut adds no word to a saved piece: the pieces are strokes like any
   other.
+- The join is the engine's (`joinClips`, live-mix `AudioTrack.ts`). It is
+  for any strokes of one sound that touch, however they came to: an older
+  piece with two such strokes plays them joined too.
 - `automationHeardAt` in `timeline-clips.ts` is the level a line plays at
   between two points; only Split reads a line by it. Trim and Erase cut a
   line at the level it is drawn at, as they did.
