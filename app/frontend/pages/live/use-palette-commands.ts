@@ -23,7 +23,6 @@ import { PLACE } from '@/lib/place'
 import type { StationChoice } from '@/station/station-storage'
 
 import type { ShortcutAction } from './keymap'
-import { EXTEND_LOOP, KEEP_LOOP, LOOP_OFFER_COMMANDS, type LoopOffer } from './loop-offer'
 import { shortcutCommands, type PaletteCommand, type TypedAnswer } from './palette'
 import { PLATE_LOOKS } from './plate-look'
 import { SCHEMES, type Scheme } from './scheme-switch'
@@ -56,14 +55,6 @@ export interface PaletteActions {
   onNewInHand: () => void
   /** Opens the selected stroke's menu, where its chords are set (`stroke-menu.tsx`): the keyboard's way to a right-click on it. */
   onStrokeChords: () => void
-  /**
-   * The offer to extend the loop for a sound dropped on it that is longer,
-   * while the note on the field's foot is up (`loop-offer.ts`), and what answers it:
-   * Find lists the note's two presses for as long as it asks. Left out or
-   * null: no note, and no rows.
-   */
-  loopOffer?: LoopOffer | null
-  onLoopOffer?: (extend: boolean) => void
   /** The piece's tempo, in beats a minute, and what sets it: the tempo has no control on the page, so Find is where a person sets it. */
   bpm: number
   onTempo: (bpm: number) => void
@@ -351,8 +342,6 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
   const snap = actions.time.grid.snap
   const click = actions.click
   const stations = actions.onStation !== undefined
-  // The rows name the sound, so another sound on offer is another pair of rows.
-  const loopOffer = actions.loopOffer?.name ?? null
   const activeChannel = actions.activeChannel ?? null
   const channels = actions.channels === undefined ? null : channelsKey(actions.channels)
 
@@ -571,26 +560,6 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
           run: () => now().onStation?.(choice),
         }))
       : []
-    // The note's two presses, for as long as it asks. No key for either: Live has none for this.
-    const offer: PaletteCommand[] =
-      loopOffer === null
-        ? []
-        : [
-            {
-              id: 'loopOffer.extend',
-              title: `${EXTEND_LOOP} to hold ${loopOffer}`,
-              group: LOOP_OFFER_COMMANDS.group,
-              words: LOOP_OFFER_COMMANDS.extend.words,
-              run: () => now().onLoopOffer?.(true),
-            },
-            {
-              id: 'loopOffer.keep',
-              title: `${KEEP_LOOP}: leave ${loopOffer} cut at its end`,
-              group: LOOP_OFFER_COMMANDS.group,
-              words: LOOP_OFFER_COMMANDS.keep.words,
-              run: () => now().onLoopOffer?.(false),
-            },
-          ]
     // A page that hands over no channels has no mix to merge in: no rows, not a row that says why not.
     const mix =
       latest.current.channels === undefined
@@ -601,7 +570,7 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
             (from, into) => now().onMergeChannels?.(from, into),
             (sampleId) => now().onSplitChannel?.(sampleId),
           )
-    const own = [...settings, ...offer, ...station, ...mix].map((command) => ({
+    const own = [...settings, ...station, ...mix].map((command) => ({
       ...command,
       run: () => {
         if (!now().refused?.(command.id)) command.run()
@@ -609,5 +578,5 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
     }))
     return [...shortcuts, ...own]
     // `channels` stands for the list the rows are made of: the page hands a new one each time it draws.
-  }, [loopEnabled, strokeSelected, partSelected, agentBusy, bpm, byTempo, signature, grid, snap, click, stations, loopOffer, activeChannel, channels])
+  }, [loopEnabled, strokeSelected, partSelected, agentBusy, bpm, byTempo, signature, grid, snap, click, stations, activeChannel, channels])
 }
