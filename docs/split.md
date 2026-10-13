@@ -146,22 +146,30 @@ was made on the repeat.
 `/mnt/project-files/ambient-live/split/check.mjs` (the project's shared
 folder) exports a piece as a 24 bit wav with strokes whole, again with them
 cut, and again with the cuts undone, in headless Chromium, and takes one
-file from the other: 26 kinds of cut. Nothing was listened to. On
+file from the other: 28 kinds of cut. Nothing was listened to. On
 13 October 2026, with the engine joining the pieces and one cut for a stroke
 that repeats:
 
 - With the cuts undone the file is the first file, to the sample. Where two
   strokes cross-fade on a row it can be a step of the file's 24 bits off in
   places, 158 dB under full scale, which is the rounding of the file.
-- 21 of the 26 leave the rounding of the file, 117 to 165 dB under full
+- 22 of the 28 leave the rounding of the file, 117 to 169 dB under full
   scale: a drone cut once and four times, a bell, a piano, a pad played
   backwards, a stroke entered partway, a sound that repeats cut inside a
   repeat, on one, inside its first time round, inside two repeats, twice
-  inside one repeat and a hair before a repeat, forwards and backwards, a
-  loop that keeps time, two sounds on two rows, a stroke beside a
-  cross-fade, flat and at the back of the field, with an EQ and a compressor
-  on the channel. The level of the file does not move. Each cut of a stroke
-  that repeats made two pieces.
+  inside one repeat, a hair before a repeat and inside the last repeat of a
+  stroke that ends on one, forwards and backwards, a loop that keeps time,
+  two sounds on two rows, a stroke beside a cross-fade, flat and at the back
+  of the field, with an EQ and a compressor on the channel. The level of
+  the file does not move. Each cut of a stroke that repeats made two pieces.
+- A stroke that repeats backwards and ends on a repeat (any stroke turned
+  round does), cut inside its last repeat: the cut is to the sample, and
+  what follows the stroke's end is not, 67 dB under the sound over the
+  whole file, its largest sample at -50 dBFS. The piece after the cut no
+  longer comes round, and the engine ends a reversed clip that is played
+  once otherwise than one that repeats (`mirrorSlice`, `releaseOf` in
+  live-mix: read there, not proven). Forwards the same cut is the rounding.
+  Not said by the line that passes.
 - A level line: 58 dB under the sound (the hair above).
 - A cut between two frames of the audio: 45 dB under the sound at 0.3 of a
   frame and 58 dB under at 0.06 of one, even over everything after the cut.
@@ -169,6 +177,14 @@ that repeats:
 - A cut inside a cross-fade of two strokes on a row: 0.45 dB louder and 11 dB
   under the sound. A cut inside a 4 s fade in: 0.45 dB louder and 16 dB
   under. Both change what is played, and are said by the line that passes.
+
+`check-reverse.mjs` beside it measures Reverse the same way, with the plate
+reverb out of the mix (a room rings after a sound whichever way it is read,
+so with it in no file is another one backwards): a stroke of two and a half
+repeats turned round, the piece after a cut inside a repeat turned round,
+and a part across a repeat turned round are each the first file read
+backwards over those seconds, to the sample, with the strokes beside them
+as they were; turned back, the stroke is the first file.
 
 Before the engine joined them (live-mix d42d3f0), the same cuts left the
 5 ms at each join: its largest sample between −15 and −31 dBFS, and over
