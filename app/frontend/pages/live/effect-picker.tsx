@@ -81,7 +81,6 @@ import {
   focusCell,
   useRowInView,
 } from './picker'
-import { Flow } from './signal-flow'
 import { effectOnPreset, savedPresetNamed, useSavedEffectPresets } from './saved-effect-presets'
 import { useUprightPlates } from './upright-plates'
 import { usePickPrefs } from './use-pick-prefs'
@@ -612,7 +611,7 @@ interface AddEffectProps {
   /** The channel as the person knows it: Keys, Strokes, Mic, Master. */
   channelLabel: string
   pinned: number
-  /** What stands in front of an empty chain, by name: the instrument, the master's reverb. */
+  /** What stands in front of an empty chain, by name: the instrument. */
   after?: string
   filter: (descriptor: DeviceDescriptor) => boolean
   onAdd?: DeviceChainViewProps['onAdd']
@@ -1902,8 +1901,6 @@ export default function EffectChain({
         className="shrink-0"
         data-testid={testId}
       />
-      {/* The kit joins its devices; the cell after the last of them gets the same connector. */}
-      {inserts.length > skip && <Flow kind="audio" />}
       <AddEffect
         handle={picker}
         onSwapping={setSwapping}

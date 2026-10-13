@@ -71,15 +71,17 @@ export function PlayCell({ playing, rendering = false, disabled, onClick, label,
  * The line along the foot of a row that sounds, from the play cell to the
  * row's end over the length of what plays (`al-progress` in the stylesheet),
  * gone once that has run out. The row is `relative`; without a length there
- * is no line.
+ * is no line. `fromSec` is how far into the sound the play began: the line
+ * begins that far along. A sound started again somewhere else is another
+ * line, so whoever draws it gives it a `key` that changes with each start.
  */
-export function ProgressLine({ durationSec }: { durationSec: number | null | undefined }) {
+export function ProgressLine({ durationSec, fromSec = 0 }: { durationSec: number | null | undefined; fromSec?: number }) {
   if (!durationSec || durationSec <= 0) return null
   return (
     <span
       aria-hidden="true"
       className="al-progress pointer-events-none absolute bottom-0 left-5 right-0 h-px bg-al-accent"
-      style={{ animationDuration: `${durationSec}s` }}
+      style={{ animationDuration: `${durationSec}s`, animationDelay: fromSec > 0 ? `-${Math.min(fromSec, durationSec)}s` : undefined }}
       data-testid="row-progress"
     />
   )

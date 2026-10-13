@@ -630,11 +630,11 @@ const FIND: Readonly<Record<string, PressRow>> = {
   'hand.new': stands('generate_sound'),
   // The menu is this page's; what is set in it goes to the main station as set_stroke_chords.
   'stroke.chords': 'here',
+  // The two rows of a sound's menu, for the sound in hand: each opens a window the main station works.
+  'sound.clean': stands('clean_sound'),
+  'sound.pull': stands('pull_instrument'),
   'strip.mix': stands('set_layout'),
   'strip.chain': stands('set_layout'),
-  // The two presses of the note that offers to extend the loop.
-  'loopOffer.extend': stands('answer_loop_offer'),
-  'loopOffer.keep': stands('answer_loop_offer'),
   // The station cell's own switch: a remote presses Play here to leave, and Control mode there changes nothing.
   'station.control': stands('set_station'),
   'station.play': stands('set_station'),

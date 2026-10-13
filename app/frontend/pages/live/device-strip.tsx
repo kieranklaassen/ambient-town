@@ -7,6 +7,7 @@ import { soundStripOwner } from '@/audio/arrangement-score'
 import type { PluginBuffer, PluginHostState } from '@/audio/plugin-host'
 import { BRUSH_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import ChordsPanel, { type ChordTools } from './chords-panel'
+import { useChainFit } from './chain-fit'
 import { useRevealAdded } from './chain-reveal'
 
 import BarPlaces, { inputPlaceNote, type BarPlace } from './bar-places'
@@ -31,7 +32,7 @@ import RandomizeBlock from './randomize-block'
 import RecordPanel, { type RecordTools } from './record-panel'
 import MasterControls, { type MasterSettings } from './master-controls'
 import { BarFoldCell } from './shell-cells'
-import { Flow, FlowLegend, Hint, InBlock, OutBlock, useStripLevel } from './signal-flow'
+import { Hint, InBlock, OutBlock, useStripLevel } from './signal-flow'
 import SoundPick, { type SoundPickSamples } from './sound-pick'
 import { UprightPlates, plateZoom, standsUpright } from './upright-plates'
 import type { PushHandle } from './use-push'
@@ -231,8 +232,6 @@ interface DeviceStripProps {
 /** A connected Push plays through its own script: its ports leave the MIDI picker. */
 const isPushPort = (name: string): boolean => parsePushPortName(name) !== null
 
-/** Rows of the module the legend under the channel list wants free; with one, it lies on a single row. */
-const LEGEND_ROWS = 2
 /** The first row of the left column: the bar's title in the Mix, the channel the chain belongs to in a chain. */
 const SWITCH_ROWS = 1
 /** A strip on its side: pan, mute and solo, its tools, the level and the meter (the Master: two readings). */
@@ -315,28 +314,20 @@ function SoundChain({
   }, [track, sound.sampleId])
   return (
     <>
-      {randomize && (
-        <>
-          <RandomizeBlock {...randomize} square={squareRandomize} />
-          <Flow kind="audio" />
-        </>
-      )}
+      {randomize && <RandomizeBlock {...randomize} square={squareRandomize} />}
       {track && (
-        <>
-          <EffectChain
-            key={`${sound.sampleId}:${bus ? 'bus' : 'track'}`}
-            strip={bus ?? track}
-            live={live}
-            preview={preview}
-            channel="sound"
-            channelLabel={channelLabel}
-            pinned={bus ? 0 : BRUSH_PINNED_INSERTS}
-            panelProps={CHAIN_PANEL}
-            inert={behind}
-            data-testid="sound-chain"
-          />
-          <Flow kind="audio" />
-        </>
+        <EffectChain
+          key={`${sound.sampleId}:${bus ? 'bus' : 'track'}`}
+          strip={bus ?? track}
+          live={live}
+          preview={preview}
+          channel="sound"
+          channelLabel={channelLabel}
+          pinned={bus ? 0 : BRUSH_PINNED_INSERTS}
+          panelProps={CHAIN_PANEL}
+          inert={behind}
+          data-testid="sound-chain"
+        />
       )}
       {out}
     </>
@@ -459,11 +450,13 @@ export default function DeviceStrip({
   }
   // Across the top the side takes a row from what is under it.
   const bodyRows = narrow ? rows - SWITCH_ROWS : rows
+  // Upright plates are drawn no wider than lets the whole chain stand in the bar.
+  useChainFit(chainBar, view === 'chain' && standsUpright(bodyRows))
   const foldClass = `border-b border-l border-r-0 border-al-border ${narrow ? 'order-last' : ''}`
-  // The rows left under the channel's name and its strip, for the legend.
-  // Where the strip's fader stands the room under the strip is the fader's: the legend takes one row and the sound's note none.
+  // The rows left under the channel's name and its strip, for the sound's note.
+  // Where the strip's fader stands the room under the strip is the fader's: the note has none.
   const sideUpright = !narrow && rows >= UPRIGHT_SIDE_ROWS && shown !== PLUGINS_TAB.id
-  const legendRows = sideUpright ? 1 : rows - SWITCH_ROWS - (shown === PLUGINS_TAB.id ? 0 : SIDE_ROWS)
+  const spareRows = sideUpright ? 0 : rows - SWITCH_ROWS - (shown === PLUGINS_TAB.id ? 0 : SIDE_ROWS)
   // What the chain draws; nothing while the mix shows in its place.
   const open = view === 'chain' ? shown : null
   const keys = open === 'instrument'
@@ -745,7 +738,7 @@ export default function DeviceStrip({
                   {shown !== PLUGINS_TAB.id && (
                     <MixView {...mixView} side={{ channel: shown, sampleId: sound?.sampleId ?? null, upright: sideUpright }} />
                   )}
-                  {shown === 'sound' && sound && legendRows >= LEGEND_ROWS + SOUND_NOTE_ROWS && (
+                  {shown === 'sound' && sound && spareRows >= SOUND_NOTE_ROWS && (
                     // The chain starts at the strip's own edge: what it is the chain of is said here, in room nothing else had.
                     <p
                       className="al-side-note"
@@ -758,7 +751,6 @@ export default function DeviceStrip({
                       Effects on every stroke of <b>{sound.name}</b>.
                     </p>
                   )}
-                  {legendRows >= 1 && <FlowLegend inline={legendRows < LEGEND_ROWS} />}
                 </div>
               )}
             </>
@@ -790,7 +782,7 @@ export default function DeviceStrip({
             shown === PLUGINS_TAB.id ? PLUGINS_TAB.label : `${shownLabel} chain`,
             shown === PLUGINS_TAB.id
               ? 'What the plug-in host of the desktop app found: the plug-ins the instrument list and every Add effect list offer.'
-              : `The ${shownLabel} channel as a signal chain: it starts on the left, passes each block in turn and ends in Out. The arrows between the blocks say whether notes or audio travel there.`,
+              : `The ${shownLabel} channel as a signal chain: it starts on the left, passes each block in turn and ends in Out. Notes run as far as the instrument, audio from there on.`,
           )}
         >
           <UprightPlates value={standsUpright(bodyRows)}>
@@ -814,9 +806,7 @@ export default function DeviceStrip({
                   }}
                 />
               </DeviceFrame>
-              <Flow kind="notes" />
               <ChordsPanel enabled={playable} {...chords} />
-              <Flow kind="notes" />
               <InstrumentRack
                 live={live}
                 instrumentId={instrumentId}
@@ -826,12 +816,10 @@ export default function DeviceStrip({
                 onInstrumentChange={onInstrumentChange}
                 // A scan changes what the registry offers; the list is read again.
                 pluginCount={pluginCount}
-                between={<Flow kind="audio" />}
                 channelLabel={CHANNEL_LABELS.instrument}
                 preview={presetPreview}
                 effectPreview={effectPreview}
               />
-              <Flow kind="audio" />
               {out('instrument')}
             </>
           )}
@@ -875,37 +863,30 @@ export default function DeviceStrip({
                 <LiveInputControls enabled={enabled} {...liveInput} />
               </div>
               {liveInput.second?.on && (
-                // Beside the first, with no arrow between them: the two play in side by side and meet before the effects.
+                // Beside the first: the two play in side by side and meet before the effects.
                 <div className="w-[300px] max-w-full shrink-0 [&>*]:h-full">
                   <SecondInputControls enabled={enabled} second={liveInput.second} />
                 </div>
               )}
-              <Flow kind="audio" />
               {record && (
-                <>
-                  <RecordPanel
-                    enabled={enabled}
-                    instrument={instrumentName}
-                    narrow={narrow}
-                    tightUnder={tallInput ? RECORD_TIGHT_UNDER.tall : RECORD_TIGHT_UNDER.low}
-                    record={record}
-                  />
-                  <Flow kind="audio" />
-                </>
+                <RecordPanel
+                  enabled={enabled}
+                  instrument={instrumentName}
+                  narrow={narrow}
+                  tightUnder={tallInput ? RECORD_TIGHT_UNDER.tall : RECORD_TIGHT_UNDER.low}
+                  record={record}
+                />
               )}
               {live && (
-                <>
-                  <EffectChain
-                    strip={live.input}
-                    live={live}
-                    preview={effectPreview}
-                    channel="input"
-                    channelLabel={CHANNEL_LABELS.input}
-                    panelProps={CHAIN_PANEL}
-                    data-testid="input-chain"
-                  />
-                  <Flow kind="audio" />
-                </>
+                <EffectChain
+                  strip={live.input}
+                  live={live}
+                  preview={effectPreview}
+                  channel="input"
+                  channelLabel={CHANNEL_LABELS.input}
+                  panelProps={CHAIN_PANEL}
+                  data-testid="input-chain"
+                />
               )}
               {out('input')}
             </>
@@ -913,26 +894,21 @@ export default function DeviceStrip({
           {open === 'master' && (
             <>
               <InBlock sources={MASTER_SOURCES} onShow={show} />
-              <Flow kind="audio" />
               <div className="w-40 shrink-0 [&>*]:h-full">
                 <MasterControls enabled={enabled} settings={settings} onChange={onChange} />
               </div>
-              <Flow kind="audio" />
               {live && (
-                <>
-                  <MasterEffectsContext live={live}>
-                    <EffectChain
-                      strip={live.masterEffects}
-                      live={live}
-                      preview={effectPreview}
-                      channel="master"
-                      channelLabel={CHANNEL_LABELS.master}
-                      panelProps={CHAIN_PANEL}
-                      data-testid="master-chain"
-                    />
-                  </MasterEffectsContext>
-                  <Flow kind="audio" />
-                </>
+                <MasterEffectsContext live={live}>
+                  <EffectChain
+                    strip={live.masterEffects}
+                    live={live}
+                    preview={effectPreview}
+                    channel="master"
+                    channelLabel={CHANNEL_LABELS.master}
+                    panelProps={CHAIN_PANEL}
+                    data-testid="master-chain"
+                  />
+                </MasterEffectsContext>
               )}
               {out('master')}
             </>

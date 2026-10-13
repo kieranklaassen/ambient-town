@@ -408,54 +408,143 @@ describe('LiveEngine graph', () => {
     expect(keysNode.port.posted.count).toBe(0)
   })
 
-  it('plays a row of the browser at the preview level from its first frame, and the brush while painting as it is', async () => {
+  it('plays a row of the browser from a source of its own at the preview level, and the brush while painting on the voice as it is', async () => {
     const { ctx, live } = await build()
     const [auditionNode] = ctx.workletNodes
     const last = () => auditionNode.port.posted.calls.at(-1)?.[0]
-    await live.loadSample(7, new ArrayBuffer(2))
-    const gains = ctx.gains.length
+    const loaded = await live.loadSample(7, new ArrayBuffer(2))
     expect(live.previewLevel).toBe(1)
-    // Nothing is sounding: the voice is told nothing.
     live.setPreviewLevel(0.25)
+    expect(live.heardPosition()).toBeNull()
+
+    // A row: the sound's own buffer, whole, through a gain made at the level before it sounds.
+    ctx.currentTime = 1
+    live.playSample(7, { atPreviewVolume: true })
+    const source = ctx.sources.at(-1)!
+    const gain = ctx.gains.at(-1)!
+    expect(source.buffer).toBe(loaded.buffer)
+    expect(source.startCalls.calls[0]).toEqual([0, 0])
+    expect(gain.gain.value).toBe(0.25)
+    // From its first frame it is at the level at once: its attack is as it was made.
+    expect(gain.gain.lastEvent('setTargetAtTime')).toBeUndefined()
+    expect(source.reaches(asNode(live.engine.master.input))).toBe(true)
+    // The voice is told nothing: it is the brush's.
     expect(auditionNode.port.posted.count).toBe(0)
 
-    // The level goes with the word to play, so no frame of the sound is at another.
-    live.playSample(7, { atPreviewVolume: true })
-    expect(last()).toEqual({ type: 'play-sample', level: 0.25 })
     // What is sounding follows the level.
+    ctx.currentTime = 1.5
     live.setPreviewLevel(0.5)
-    expect(last()).toEqual({ type: 'sample-level', level: 0.5 })
+    expect(gain.gain.lastEvent('setTargetAtTime')?.args).toEqual([0.5, 1.5, PREVIEW_LEVEL_GLIDE_SEC])
+    // Stopped, it fades from the level it came to and is followed no longer.
+    ctx.currentTime = 2
     live.stopSample()
+    expect(gain.gain.lastEvent('setValueAtTime')?.args[0]).toBeCloseTo(0.5, 9)
+    expect(gain.gain.lastEvent('linearRampToValueAtTime')?.args).toEqual([0, 2 + PREVIEW_STOP_FADE_SEC])
+    expect(source.stopCalls.calls[0]).toEqual([2 + PREVIEW_STOP_FADE_SEC])
+    expect(live.heardPosition()).toBeNull()
     live.setPreviewLevel(0.1)
-    expect(last()).toEqual({ type: 'stop-sample' })
+    expect(gain.gain.lastEvent('setTargetAtTime')?.args[0]).toBe(0.5)
 
-    // The brush heard while a stroke is painted is as loud as the stroke, wherever the level stands.
+    // The brush heard while a stroke is painted is the voice's, as loud as the stroke, wherever the level stands.
+    const sources = ctx.sources.length
     live.playSample(7)
     expect(last()).toEqual({ type: 'play-sample' })
     live.setPreviewLevel(0.3)
     expect(last()).toEqual({ type: 'play-sample' })
+    expect(ctx.sources).toHaveLength(sources)
+    expect(live.heardPosition()).toBeNull()
 
-    // A preview that played out is followed no longer.
-    vi.useFakeTimers()
+    // One sample is auditioned at a time: a row stops the voice, and the brush stops a row.
     live.playSample(7, { atPreviewVolume: true })
-    expect(last()).toEqual({ type: 'play-sample', level: 0.3 })
-    vi.advanceTimersByTime(2000)
-    live.setPreviewLevel(0.6)
-    expect(last()).toEqual({ type: 'play-sample', level: 0.3 })
-    vi.useRealTimers()
+    expect(last()).toEqual({ type: 'stop-sample' })
+    const row = ctx.sources.at(-1)!
+    expect(ctx.gains.at(-1)!.gain.value).toBe(0.3)
+    live.playSample(7)
+    expect(row.stopCalls.count).toBe(1)
+    expect(last()).toEqual({ type: 'play-sample' })
+    live.stopSample()
 
-    // At the foot of the fader a row starts at nothing; where the fader rests it is told no level at all.
+    // At the foot of the fader a row starts at nothing.
     live.setPreviewLevel(0)
     live.playSample(7, { atPreviewVolume: true })
-    expect(last()).toEqual({ type: 'play-sample', level: 0 })
-    live.setPreviewLevel(1)
-    live.playSample(7, { atPreviewVolume: true })
-    expect(last()).toEqual({ type: 'play-sample' })
-    // The voice still goes straight into the master: no node stands between them to be set late.
-    expect(ctx.gains.length).toBe(gains)
-    expect(auditionNode.isConnectedTo(asNode(live.engine.master.input))).toBe(true)
+    expect(ctx.gains.at(-1)!.gain.value).toBe(0)
+    // A sound that is not loaded plays nothing.
+    const before = ctx.sources.length
+    live.playSample(8, { atPreviewVolume: true })
+    expect(ctx.sources).toHaveLength(before)
     await live.close()
   })
+
+  it('plays a row from anywhere in its sound, says where the play stands, and says when it has played out', async () => {
+    const { ctx, live } = await build()
+    await live.loadSample(7, new ArrayBuffer(2))
+    live.setPreviewLevel(0.5)
+    const ended = vi.fn()
+
+    ctx.currentTime = 10
+    live.playSample(7, { atPreviewVolume: true, fromSec: 0.5, onEnded: ended })
+    const first = ctx.sources.at(-1)!
+    const firstGain = ctx.gains.at(-1)!
+    expect(first.startCalls.calls[0]).toEqual([0, 0.5])
+    // Cut into where it may be loud, the sound comes up from nothing in a few milliseconds.
+    expect(firstGain.gain.value).toBe(0)
+    expect(firstGain.gain.lastEvent('setTargetAtTime')?.args).toEqual([0.5, 10, PREVIEW_LEVEL_GLIDE_SEC])
+    expect(live.heardPosition()).toEqual({ sampleId: 7, atSec: 0.5, durationSec: 2 })
+    ctx.currentTime = 10.75
+    expect(live.heardPosition()).toEqual({ sampleId: 7, atSec: 1.25, durationSec: 2 })
+    // Never past its end, however late it is asked.
+    ctx.currentTime = 40
+    expect(live.heardPosition()?.atSec).toBe(2)
+
+    // Put somewhere else while it sounds: the one before fades from the level it had come to, and is not one that played out.
+    ctx.currentTime = 10 + PREVIEW_LEVEL_GLIDE_SEC
+    live.playSample(7, { atPreviewVolume: true, fromSec: 1.5, onEnded: ended })
+    const second = ctx.sources.at(-1)!
+    expect(second).not.toBe(first)
+    expect(second.startCalls.calls[0]).toEqual([0, 1.5])
+    expect(firstGain.gain.lastEvent('setValueAtTime')?.args[0]).toBeCloseTo(0.5 * (1 - Math.exp(-1)), 9)
+    expect(first.stopCalls.calls[0]).toEqual([10 + PREVIEW_LEVEL_GLIDE_SEC + PREVIEW_STOP_FADE_SEC])
+    first.finish()
+    expect(ended).not.toHaveBeenCalled()
+    expect(live.heardPosition()?.atSec).toBe(1.5)
+
+    // Played to its end, it says so once and nothing is heard any more.
+    second.finish()
+    expect(ended).toHaveBeenCalledTimes(1)
+    expect(live.heardPosition()).toBeNull()
+    expect(second.reaches(asNode(live.engine.master.input))).toBe(false)
+
+    // Where it starts is held inside the sound; what is no number is its start.
+    live.playSample(7, { atPreviewVolume: true, fromSec: 99 })
+    expect(ctx.sources.at(-1)!.startCalls.calls[0]).toEqual([0, 2])
+    live.playSample(7, { atPreviewVolume: true, fromSec: -4 })
+    expect(ctx.sources.at(-1)!.startCalls.calls[0]).toEqual([0, 0])
+    live.playSample(7, { atPreviewVolume: true, fromSec: Number.NaN })
+    expect(ctx.sources.at(-1)!.startCalls.calls[0]).toEqual([0, 0])
+    // A stopped row is not one that played out.
+    const stopped = vi.fn()
+    live.playSample(7, { atPreviewVolume: true, onEnded: stopped })
+    const last = ctx.sources.at(-1)!
+    live.stopSample()
+    last.finish()
+    expect(stopped).not.toHaveBeenCalled()
+    await live.close()
+  })
+
+  it('plays the whole of a row longer than the audition voice holds', async () => {
+    const { ctx, live } = await build()
+    const frames = (1 << 21) + 10 * 48000
+    await live.adoptSample(8, { sampleRate: 48000, channels: [new Float32Array(frames)] })
+    const [auditionNode] = ctx.workletNodes
+    live.playSample(8, { atPreviewVolume: true, fromSec: 50 })
+    // Nothing of it is cut to what the voice holds: the source has the sound itself.
+    expect(ctx.sources.at(-1)!.buffer?.length).toBe(frames)
+    expect(ctx.sources.at(-1)!.startCalls.calls[0]).toEqual([0, 50])
+    expect(live.heardPosition()).toEqual({ sampleId: 8, atSec: 50, durationSec: frames / 48000 })
+    expect(auditionNode.port.posted.count).toBe(0)
+    await live.close()
+  })
+
 
   it('outputLevel reads the master meter and close disposes the engine', async () => {
     const { ctx, live } = await build()
@@ -2608,7 +2697,7 @@ describe('LiveEngine and the level the master limiter found', () => {
 
   it('has it listen again after an audition that brought the gain down while the piece stood still', async () => {
     const { state, register } = limiterThatReports()
-    const { live } = await build(undefined, undefined, register)
+    const { ctx, live } = await build(undefined, undefined, register)
     await live.loadSample(7, new ArrayBuffer(2))
     state.told.length = 0
     live.playSample(7)
@@ -2633,6 +2722,22 @@ describe('LiveEngine and the level the master limiter found', () => {
     live.playPreview({ sampleRate: 48000, channels: [new Float32Array(480), new Float32Array(480)] })
     state.lift = 11
     live.stopPreview()
+    expect(state.told).toEqual(AGAIN)
+
+    // So is a row of the browser, stopped or played out, and one put elsewhere in its sound is still the same audition.
+    state.told.length = 0
+    state.lift = 12
+    live.playSample(7, { atPreviewVolume: true })
+    live.playSample(7, { atPreviewVolume: true, fromSec: 1 })
+    state.lift = 10
+    expect(state.told).toEqual([])
+    live.stopSample()
+    expect(state.told).toEqual(AGAIN)
+    state.told.length = 0
+    state.lift = 12
+    live.playSample(7, { atPreviewVolume: true })
+    state.lift = 8
+    ctx.sources.at(-1)!.finish()
     expect(state.told).toEqual(AGAIN)
     await live.close()
   })
