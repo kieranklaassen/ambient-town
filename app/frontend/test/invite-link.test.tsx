@@ -36,6 +36,7 @@ function page(errors: Record<string, string> = {}) {
     url: PAGE,
     version: 'tested',
     flash: {},
+    // Left readable, so a test can see that the code is not in what Inertia keeps there.
     encryptHistory: false,
     clearHistory: false,
   }
@@ -144,6 +145,13 @@ async function open(address: string) {
   })
 }
 
+/** A link pasted into the address bar of the page that is open: only what follows the # changes, and the browser loads nothing. */
+async function pasted(fragment: string) {
+  await act(async () => {
+    window.location.hash = fragment
+  })
+}
+
 /** Long enough for Inertia to have written what it meant to into the browser's history. */
 async function settled() {
   await act(async () => {
@@ -176,9 +184,14 @@ describe('the code in an address', () => {
     expect(codeIn('#code=one+one')).toBe('one+one')
   })
 
-  it('is taken as written where a % begins no escape', () => {
+  it('keeps a % that begins no escape, and still reads the escapes around it', () => {
     expect(codeIn('#code=100%')).toBe('100%')
     expect(codeIn('#code=%zz')).toBe('%zz')
+    // A link written by hand, `#code=100% sure`, as a browser hands it over: it escapes the space and leaves the %.
+    expect(codeIn('#code=100%%20sure')).toBe('100% sure')
+    expect(codeIn('#code=caf%C3%A9%20100%')).toBe('café 100%')
+    // Bytes that are no character are left as they were written.
+    expect(codeIn('#code=a%FFb%20c')).toBe('a%FFb c')
   })
 
   it('is not there in any other address: the landing page’s own #code, an empty one, another part of a page', () => {
@@ -195,6 +208,13 @@ describe('an address read before the page starts', () => {
 
     expect(window.location.href).toBe(`${SITE}/a/page?with=a-query`)
     expect(window.history.state).toEqual({ held: 'by the page before' })
+  })
+
+  it('has the code taken out where its path begins with two slashes, which read alone would be another site’s', () => {
+    window.history.replaceState(null, '', `${SITE}//a/page?with=a-query#code=the-code`)
+    takeCodeFromAddress()
+
+    expect(window.location.href).toBe(`${SITE}//a/page?with=a-query`)
   })
 
   it('is left as it was written where it carries no code', () => {
@@ -215,6 +235,15 @@ describe('a page that asks for no code, opened by an invite link', () => {
     expect(screen.getByText('Inside')).toBeTruthy()
     expect(window.location.href).toBe(`${SITE}/`)
     expect(JSON.stringify(window.history.state)).not.toContain('already')
+    expect(Sent.all).toEqual([])
+
+    // A link pasted over the page while it is open: the browser loads nothing, and the code leaves the address all the same.
+    await pasted('#code=pasted%20over%20the%20instrument')
+    await waitFor(() => expect(window.location.href).toBe(`${SITE}/`))
+    await settled()
+    expect(window.location.href).toBe(`${SITE}/`)
+    expect(JSON.stringify(window.history.state)).not.toContain('pasted')
+    expect(screen.getByText('Inside')).toBeTruthy()
     expect(Sent.all).toEqual([])
 
     // The browser goes on to the page that asks for the code, as it would after the code was changed.
@@ -284,6 +313,56 @@ describe('the page that asks for the code alone, opened by an invite link', () =
 
     await waitFor(() => expect(Sent.all).toHaveLength(2))
     expect(Sent.all[1].body).toEqual({ password: 'the code as it is now' })
+  })
+
+  it('takes a link pasted over it while it is open: the code is sent, and leaves the address', async () => {
+    await open(PAGE)
+    await settled()
+    expect(Sent.all).toEqual([])
+
+    await pasted('#code=pasted%20later')
+
+    await waitFor(() => expect(Sent.all).toHaveLength(1))
+    expect(Sent.all[0].method).toBe('POST')
+    expect(Sent.all[0].body).toEqual({ password: 'pasted later', link: true })
+    expect(field().value).toBe('pasted later')
+
+    await act(async () => {
+      Sent.all[0].refuse({ password: WRONG })
+    })
+    await waitFor(() => expect(screen.getByText(WRONG)).toBeTruthy())
+    await settled()
+    expect(window.location.href).toBe(`${SITE}${PAGE}`)
+    expect(JSON.stringify(window.history.state)).not.toContain('pasted')
+    expect(field().value).toBe('pasted later')
+    expect(Sent.all).toHaveLength(1)
+  })
+
+  it('is still given the code after Inertia has fetched beside the page that was drawn, which is no going on to another', async () => {
+    window.history.replaceState(window.history.state, '', `${PAGE}#code=kept%20through%20a%20fetch`)
+    takeCodeFromAddress()
+
+    // The page that is drawn is fetched again, as it is for a prop the server promised for later.
+    act(() => {
+      router.reload()
+    })
+    await waitFor(() => expect(Sent.all).toHaveLength(1))
+    expect(Sent.all[0].method).toBe('GET')
+    await act(async () => {
+      Sent.all[0].answer(page())
+    })
+    await settled()
+
+    // Then the page that asks for the code is drawn, as it is when the address is opened.
+    await act(async () => {
+      await new Promise<void>((resolve) => {
+        router.replace({ ...page(), preserveState: false, onFinish: () => resolve() })
+      })
+    })
+
+    await waitFor(() => expect(Sent.all).toHaveLength(2))
+    expect(Sent.all[1].body).toEqual({ password: 'kept through a fetch', link: true })
+    expect(field().value).toBe('kept through a fetch')
   })
 
   it('sends nothing where the address carries no code, and leaves the field empty', async () => {

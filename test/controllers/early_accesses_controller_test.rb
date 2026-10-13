@@ -288,7 +288,7 @@ class EarlyAccessesControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "an invite link that names a page behind the door opens that page" do
+  test "an invite link to the download page opens that page, as the typed password does for someone sent there" do
     with_early_access do
       get download_path
       assert_redirected_to new_early_access_path

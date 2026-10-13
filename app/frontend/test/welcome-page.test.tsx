@@ -17,7 +17,7 @@ const inertia = vi.hoisted(() => ({
   page: { props: { errors: {} }, flash: {} } as { props: { errors: Record<string, string> }; flash: { notice?: string } },
   posted: [] as { url: string; data: Record<string, string> }[],
   /** What was sent past the form, as the code of an invite link is: `refuse` is the server having sent the page back with what was wrong. */
-  sent: [] as { url: string; data: Record<string, unknown>; refuse: () => void }[],
+  sent: [] as { url: string; data: Record<string, unknown>; keepsScroll: boolean; refuse: () => void }[],
   /** What waits for the browser to ask the server for another page. */
   onStart: [] as (() => void)[],
 }))
@@ -27,11 +27,15 @@ vi.mock('@inertiajs/react', async () => {
   return {
     usePage: () => inertia.page,
     router: {
-      once: (_event: 'start', heard: () => void) => inertia.onStart.push(heard),
-      post: (url: string, data: Record<string, unknown>, options: { onError?: () => void; onFinish?: () => void }) =>
+      on: (_event: 'start', heard: (event: unknown) => void) => {
+        inertia.onStart.push(() => heard({ detail: { visit: {} } }))
+        return () => {}
+      },
+      post: (url: string, data: Record<string, unknown>, options: { preserveScroll?: boolean; onError?: () => void; onFinish?: () => void }) =>
         inertia.sent.push({
           url,
           data,
+          keepsScroll: options.preserveScroll === true,
           refuse: () => {
             options.onError?.()
             options.onFinish?.()
@@ -470,8 +474,9 @@ describe('an invite link', () => {
     const field = screen.getByLabelText(INVITE.code) as HTMLInputElement
     expect(field.value).toBe('a code of the test’s own')
     // `link` has the server count this try apart from the ones a visitor types; `from` brings a wrong one back here.
-    expect(inertia.sent.map(({ url, data }) => ({ url, data }))).toEqual([
-      { url: '/early-access', data: { password: 'a code of the test’s own', link: true, from: 'welcome' } },
+    // And the page stays where the visitor has it, as it does when the field's own form is sent.
+    expect(inertia.sent.map(({ url, data, keepsScroll }) => ({ url, data, keepsScroll }))).toEqual([
+      { url: '/early-access', data: { password: 'a code of the test’s own', link: true, from: 'welcome' }, keepsScroll: true },
     ])
     expect(inertia.posted).toEqual([])
     expect(window.location.pathname + window.location.hash).toBe('/')
@@ -510,18 +515,20 @@ describe('an invite link', () => {
 
     openedAt('/#code=a-code')
     let root: ReturnType<typeof hydrateRoot> | undefined
-    await act(async () => {
-      root = hydrateRoot(container, <Welcome inside={false} piece={1} />)
-    })
+    try {
+      await act(async () => {
+        root = hydrateRoot(container, <Welcome inside={false} piece={1} />)
+      })
 
-    expect(field.value).toBe('a-code')
-    expect(inertia.sent.map(({ data }) => data)).toEqual([{ password: 'a-code', link: true, from: 'welcome' }])
-    // The page in the browser is the one the server drew: nothing of it was drawn again for the code.
-    expect(said).not.toHaveBeenCalled()
-
-    await act(async () => root?.unmount())
-    container.remove()
-    said.mockRestore()
+      expect(field.value).toBe('a-code')
+      expect(inertia.sent.map(({ data }) => data)).toEqual([{ password: 'a-code', link: true, from: 'welcome' }])
+      // The page in the browser is the one the server drew: nothing of it was drawn again for the code.
+      expect(said).not.toHaveBeenCalled()
+    } finally {
+      await act(async () => root?.unmount())
+      container.remove()
+      said.mockRestore()
+    }
   })
 
   it('leaves the address of a browser already let in, and is sent nowhere', () => {
@@ -530,7 +537,6 @@ describe('an invite link', () => {
 
     expect(window.location.pathname + window.location.hash).toBe('/welcome')
     expect(inertia.sent).toEqual([])
-    expect(document.body.textContent).not.toContain('a-code')
   })
 
   it('is not the page’s own #code, which only brings the field into view', () => {

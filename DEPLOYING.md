@@ -159,21 +159,41 @@ instrument and the landing page stays at `/welcome`. With
 **An invite link** saves a visitor the typing: the site's address with the
 password after a `#`, as `https://ambient.town/#code=the-password`. The page
 reads it in the browser, takes it out of the address bar and gives it for
-the visitor, who lands in the instrument without pressing anything. What
-follows a `#` is sent to no server, so the password is in no log on the way
-(kamal-proxy and Thruster write a query whole, which is why it is not one).
-Write the password as `encodeURIComponent` does, a space as `%20`: in a
-browser's console, `'https://ambient.town/#code=' + encodeURIComponent('the
-password')` makes the link. The same ending works on any page behind the
-door (`/download#code=…`), which then opens that page. The link is the
-password: whoever has it is let in, and a change of the password ends every
-link made with the old one, whose visitor is shown the field and told the
-password is wrong. A try made by a link is counted apart from the ten in
-three minutes a visitor may type, and has ten of its own, so a link from
-somewhere else cannot use those up. Ten are still all that one network
-address gets in three minutes, right or wrong: a room of people on one
-connection who all open the link at once will see some of them told to try
-again later. The code is in `app/frontend/lib/invite-link.ts`.
+the visitor, who lands in the instrument without pressing anything. It works
+the same pasted over a page of the site that is already open. What follows a
+`#` is sent to no server, so the password is in none of the site's logs on
+the way (kamal-proxy and Thruster write a query whole, which is why it is
+not one).
+
+**The link to the Mac app** is the same ending on the download page,
+`https://ambient.town/download#code=the-password`: the visitor is let in and
+lands on that page, with its Download button. On any other page behind the
+door the ending lets the visitor in and opens the instrument. With
+`MAC_APP_FOR_ANYONE=true` the download page asks for no password, so
+`https://ambient.town/download` is the whole link, and a password after it
+is dropped and lets nobody in.
+
+To make a link, write the password as `encodeURIComponent` does, a space as
+`%20`: in a browser's console, `'https://ambient.town/#code=' +
+encodeURIComponent('the password')`. A password of letters, digits, `-` and
+`_` goes in as it is. Where the password ends in a mark such as `!`, `.` or
+`)`, write that last mark as its escape (`%21`, `%2E`, `%29`): chat and mail
+programs often leave a closing mark out of a link, and the visitor would be
+told the password is wrong.
+
+The link is the password: whoever has it is let in. The page takes it out of
+its own address, but a visitor's browser may keep the link as it was opened
+in its history, and a mail program that rewrites links is handed all of it.
+A change of the password ends every link made with the old one: its visitor
+is shown the field with the old password in it and told it is wrong.
+
+A try made by a link is counted apart from the ten in three minutes a
+visitor may type, and has ten of its own for each network address, so a link
+on some other site cannot use a visitor's own tries up. That is twenty in
+three minutes in all, right or wrong. Where a room of people on one
+connection open the link together, the eleventh is told to try again later:
+the password is in their field, and the button under it is a try of their
+own. The code is in `app/frontend/lib/invite-link.ts`.
 
 A person with an account never needs that password. The page that accepts an
 invitation (`/join`) and the sign-in page answer without it, a signed-in
