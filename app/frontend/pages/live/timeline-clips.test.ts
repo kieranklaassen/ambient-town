@@ -1177,10 +1177,15 @@ describe('a stroke that begins partway into a repeat of its sound', () => {
     expect(once.durationSec).toBe(0.5)
     expect(once.offsetSec).toBeCloseTo(1.5, 12)
     expect('phaseSec' in once).toBe(false)
-    // In and out again in two drags gives the stroke back.
+    // In and out again in two drags, inside one repeat, gives the stroke back.
     const back = trimClipStart(trimClipStart(partway, 1), -1)
     expect(back).toMatchObject({ startSec: 11, durationSec: 9, offsetSec: 1 })
     expect(back.phaseSec).toBeCloseTo(2, 12)
+    // In past a repeat and out again in a second drag does not: out past the top of the repeat it begins in now,
+    // it enters the sound before the part it repeated, and goes no further than the start of the sound.
+    const crossed = trimClipStart(trimClipStart(partway, 4), -4)
+    expect(crossed).toMatchObject({ startSec: 13, durationSec: 7, offsetSec: 0 })
+    expect('phaseSec' in crossed).toBe(false)
     // A stroke with no phase is trimmed as it always was.
     const plain = clip({ offsetSec: 1, durationSec: 16 })
     expect(trimClipStart(plain, 6)).toMatchObject({ startSec: 10, durationSec: 10, offsetSec: 2 })
@@ -1233,6 +1238,33 @@ describe('a stroke that begins partway into a repeat of its sound', () => {
     const [once] = eraseSpan(partway, 13, 20)
     expect(once).toMatchObject({ startSec: 11, durationSec: 2, offsetSec: 3 })
     expect('phaseSec' in once).toBe(false)
+  })
+
+  it('turned round twice plays what it played, however close to a repeat it begins', () => {
+    // Phases a hair short of the end of the pass, either side of how close counts as on the repeat, on sounds of
+    // several lengths. Whichever way each is settled, turned round and back it plays the seconds it played, to
+    // within that closeness: the sound's own length round, since it is the whole sound that repeats.
+    for (const sourceDurationSec of [2, 6, 7.3, 45]) {
+      const hair = sourceDurationSec * 1e-6
+      for (const short of [0.5, 0.999, 1, 1.0005, 1.001, 1.0011, 1.5, 3, 40]) {
+        for (const durationSec of [0.3, 1, sourceDurationSec + 0.4]) {
+          const stroke = settledPhase(clip({ sourceDurationSec, durationSec, phaseSec: sourceDurationSec - short * hair }))
+          const twice = reverseClip(reverseClip(stroke))
+          expect(twice.reversed).toBe(false)
+          for (let sec = 0.011; sec < durationSec; sec += 0.0937) {
+            const apart = Math.abs(soundSecAt(twice, sec) - soundSecAt(stroke, sec))
+            expect(Math.min(apart, sourceDurationSec - apart), `${sourceDurationSec} s, ${short} hairs short, ${durationSec} s long, at ${sec}`).toBeLessThan(5 * hair)
+          }
+        }
+      }
+    }
+    // The one a float step outside a bare millionth: 2 s of sound, 2 millionths of a second short of its end.
+    const edge = settledPhase(clip({ sourceDurationSec: 2, durationSec: 0.3, phaseSec: 1.999998 }))
+    expect('phaseSec' in edge).toBe(false)
+    const back = reverseClip(reverseClip(edge))
+    expect('phaseSec' in back).toBe(false)
+    expect(back.offsetSec).toBeCloseTo(edge.offsetSec, 12)
+    expect(back).toMatchObject({ reversed: false, durationSec: 0.3 })
   })
 
   it('takes a phase within a millionth of a repeat for the repeat, so a stroke that comes round still does when turned round', () => {

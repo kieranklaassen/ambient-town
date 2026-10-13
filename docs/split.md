@@ -82,7 +82,21 @@ begins that much later in it and comes round where it did, so what it plays
 after is as it was. (A stroke with no phase that repeats is, as before,
 entered anew by a trim of its start or an erase: it repeats from where it
 enters. A piece that began near the end of a repeat would then repeat a hair
-of its sound over and over, which is why a piece of a repeat is not.)
+of its sound over and over, which is why a piece of a repeat is not.) Its
+start dragged out takes back what lay before it in its repeat, as far as the
+top of that repeat. Past the top it enters the sound before the part it
+repeated, as any stroke does, and from then on repeats from there, so what
+it plays after is no longer as it was; with nothing before that part (an
+offset of 0) the edge stops at the top of the repeat. It does not go on back
+through the repeat before.
+
+A cut that falls within a millionth of a pass of a repeat is on the repeat,
+and so is a phase that close (a pass is the length of what the stroke
+repeats; the closeness is never under a millionth of a second). That is how
+close a second repeat is told from float dust. Under about 20 s of sound it
+is less than one frame of the audio; on a sound of five minutes it is
+0.3 ms, and the piece after such a cut plays that much sooner or later than
+the stroke did.
 
 Reverse turns a stroke that repeats round so that it plays what it played,
 the other way: it begins as far short of the top of its sound as it ended

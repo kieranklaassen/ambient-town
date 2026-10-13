@@ -70,11 +70,17 @@ export function passLengthSec(clip: SampleRegion): number | null {
 
 /**
  * How close to a repeat is on it, in seconds: float dust (`TOUCH_SLACK_SEC`),
- * and no closer than `isClipLooping` tells a second pass by. So a stroke kept
- * as one that comes round still comes round when it is turned round.
+ * and no closer than `isClipLooping` tells a second pass by, a millionth of
+ * the pass. So a stroke kept as one that comes round still comes round when
+ * it is turned round: its first hair before a repeat is then its last hair
+ * after one. The thousandth more keeps the two from disagreeing on the last
+ * bit of a float. On a sound of five minutes that is 0.3 ms: a cut that
+ * close to a repeat is on it, and the piece after it plays that much sooner
+ * or later than the stroke did. Under about 20 s it is less than one frame
+ * of the audio.
  */
 function repeatSlackSec(pass: number): number {
-  return Math.max(TOUCH_SLACK_SEC, pass * 1e-6)
+  return Math.max(TOUCH_SLACK_SEC, pass * 1.001e-6)
 }
 
 /** How far into its first repeat the stroke begins, in seconds: 0 at the top. */
@@ -295,7 +301,10 @@ export function moveClip(
  * later, while the right edge stays where it is. Dragged in past a repeat, a
  * stroke that repeats enters where the repeat had got to, as a piece an erase
  * leaves does. One that begins partway into a repeat keeps the part it
- * repeats either way the edge goes (`enteredAt`).
+ * repeats while the edge moves in (`enteredAt`), or out as far as the top of
+ * that repeat. Dragged out past the top, it enters the sound sooner than the
+ * part it repeated, as any stroke does, and repeats from there: with nothing
+ * before that part (an offset of 0) the edge stops at the top of the repeat.
  */
 export function trimClipStart(clip: SampleRegion, deltaSec: number): SampleRegion {
   if (!isClipTrimmable(clip)) return clip
