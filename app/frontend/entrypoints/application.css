@@ -6631,6 +6631,60 @@ html.al-number-dragging * {
 [data-testid^='sample-kind-']:is([data-testid$='-melodic'], [data-testid$='-phrase']) { --al-kind: var(--al-kind-melodic); }
 [data-testid^='sample-kind-'][data-testid$='-beat'] { --al-kind: var(--al-kind-beat); }
 
+/*
+  The colour tags a Mac keeps on a file, shown on the file's row under Local
+  and on the chips that narrow the list to one colour. These seven are the
+  only colours here that no theme derives: a tag is red because the person
+  called the file red in the Mac's own file window, and it has to read as
+  that red in every theme. Each is brought a little toward the theme's text,
+  so none glares on a dark pane or fades on a light one.
+*/
+.workstation-shell {
+  --al-filetag-red: color-mix(in srgb, #ff5a52 88%, var(--lm-text));
+  --al-filetag-orange: color-mix(in srgb, #ff9a1f 88%, var(--lm-text));
+  --al-filetag-yellow: color-mix(in srgb, #f5c400 88%, var(--lm-text));
+  --al-filetag-green: color-mix(in srgb, #34c759 88%, var(--lm-text));
+  --al-filetag-blue: color-mix(in srgb, #2f8cff 88%, var(--lm-text));
+  --al-filetag-purple: color-mix(in srgb, #b25ff0 88%, var(--lm-text));
+  --al-filetag-gray: color-mix(in srgb, #8e8e93 88%, var(--lm-text));
+}
+
+/* The dots stand right after the file's name, lapping over each other, the tag given last on top. */
+.al-filetags {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  padding-inline-start: 2px;
+}
+
+.al-filetag {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--al-filetag, var(--lm-dim));
+  /* A ring of the list's own ground keeps two dots apart where they lap. */
+  box-shadow: 0 0 0 1px var(--lm-sunken);
+}
+
+.al-filetag + .al-filetag {
+  margin-inline-start: -2px;
+}
+
+/* A file whose tags have no colour: one hollow dot, as the Mac draws a tag with none. */
+.al-filetag[data-colour='none'] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--lm-muted);
+}
+
+.al-filetag[data-colour='red'], [data-testid='local-tag-red'] { --al-filetag: var(--al-filetag-red); }
+.al-filetag[data-colour='orange'], [data-testid='local-tag-orange'] { --al-filetag: var(--al-filetag-orange); }
+.al-filetag[data-colour='yellow'], [data-testid='local-tag-yellow'] { --al-filetag: var(--al-filetag-yellow); }
+.al-filetag[data-colour='green'], [data-testid='local-tag-green'] { --al-filetag: var(--al-filetag-green); }
+.al-filetag[data-colour='blue'], [data-testid='local-tag-blue'] { --al-filetag: var(--al-filetag-blue); }
+.al-filetag[data-colour='purple'], [data-testid='local-tag-purple'] { --al-filetag: var(--al-filetag-purple); }
+.al-filetag[data-colour='gray'], [data-testid='local-tag-gray'] { --al-filetag: var(--al-filetag-gray); }
+
 /* ---- Channels: Keys, Mic and Master have a colour, as a sound has ---- */
 
 /* The head of a strip: a band of its colour, and a breath of it down the head. */

@@ -72,6 +72,7 @@ import { Account, isAccountAudio } from './account.mjs'
 import { AgentKey } from './agent-key.mjs'
 import { chooseModel, modelNow } from './agent-model.mjs'
 import { TurnFailed, answerTurn } from './agent-turn.mjs'
+import { fileTagsOf, readsFileTags } from './file-tags.mjs'
 import { LocalFolders } from './local-folders.mjs'
 import { permits, restrictedPick } from './permissions.mjs'
 import { SESSION_EXTENSION, SESSION_KIND, SessionFiles, sessionFileAmong } from './session-files.mjs'
@@ -416,8 +417,20 @@ function tellPages(channel, said) {
   }
 }
 
+/**
+ * What reads the colour tags a Mac keeps on a file; null on anything but a
+ * Mac, where there are none. `AMBIENT_LIVE_FILE_TAGS` names what stands in
+ * for the Mac's `xattr`, for the test, which runs where there is none.
+ */
+function fileTags() {
+  const named = process.env.AMBIENT_LIVE_FILE_TAGS
+  if (named) return (paths) => fileTagsOf(paths, { xattr: named })
+  return readsFileTags() ? (paths) => fileTagsOf(paths) : null
+}
+
 /** The folder whose recordings are among the page's Local sounds by themselves, and the panel it is picked in. */
 const watchedFolder = new WatchedFolder({
+  tags: fileTags(),
   dir: app.getPath('userData'),
   home: () => app.getPath('home'),
   suggestions: () =>
@@ -455,6 +468,7 @@ function watchedFolderAnswer(action) {
 
 /** The folders added under Local: each stays listed from launch to launch until it is taken off the list. */
 const localFolders = new LocalFolders({
+  watching: { tags: fileTags() },
   dir: app.getPath('userData'),
   home: () => app.getPath('home'),
   dialogs: {

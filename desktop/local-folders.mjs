@@ -186,6 +186,11 @@ export class LocalFolders {
     return this.status()
   }
 
+  /** Done once no folder's files are still having their tags read: for a test, which must have them before going on. */
+  tagged() {
+    return Promise.all(this.#folders.map(({ watcher }) => watcher.tagged()))
+  }
+
   /** The app is closing. */
   close() {
     for (const { watcher } of this.#folders) watcher.close()

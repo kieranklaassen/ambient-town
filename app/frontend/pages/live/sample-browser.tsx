@@ -3,6 +3,7 @@ import { FooterNote, FooterTitle, GroupHeader, KindChips, ListFooter, LOADED_ROW
 import { LIBRARY_UNAVAILABLE, type AccountLibrary } from './account-library'
 import { holdDrawerFoot } from './drawer-foot'
 import { familyHueClass, soundKindLabel } from './family-hue'
+import { TAG_COLOUR_LABELS, coloursAmong, hasColour, tagDots, tagsInShort, tagsLine, type TagColour } from './file-tags'
 import { addFolderInfo, folderInfo, folderLabel, folderLine, keepFolds, localTabInfo, localTree, storedFolds, type LocalFolderView, type LocalFoldersPane, type TreeRow } from './local-folders'
 import { NO_FAULTS, type SampleFaults } from './sample-faults'
 import { sampleKey } from './pick-prefs'
@@ -346,6 +347,12 @@ export function groupByKind<T extends SampleItem>(samples: readonly T[], kindOf:
 }
 
 /** How far a row of the Local tree stands in for each folder it is under. */
+/** What the chips of the tag colours are called, where the chips of the kinds say "kind". */
+const TAG_NOUN = {
+  one: 'colour',
+  every: 'Every colour',
+  about: 'The colours are the tags given to the files on this Mac, in its own file window; the app reads them and changes none.',
+}
 const TREE_STEP_PX = 12
 /** Where a row's icon and name begin after its play cell (`px-1.5`): a row of the tree stands in from there. */
 const ROW_INSET_PX = 6
@@ -434,6 +441,9 @@ export default function SampleBrowser({ remote = null, samples, library, factory
   // The chip clicked last. Until one is, All is on: "In this piece" would close the list round the brush at the first stroke.
   const [chosen, setChosen] = useState<ListScope | null>(null)
   const [kind, setKind] = useState<SoundGroup | null>(null)
+  // The colour the Local list is narrowed to: one of the tags the Mac keeps on the files, where the desktop app reads them.
+  const [tagColour, setTagColour] = useState<TagColour | null>(null)
+  const tags = tab === 'local' ? localFolders?.tags : undefined
   const { starred, recent, prefs } = usePickPrefs()
   // With a finger, a × that takes something away for good asks twice.
   const twoPresses = useTwoPresses()
@@ -461,9 +471,18 @@ export default function SampleBrowser({ remote = null, samples, library, factory
   const kindOf = (sample: SampleItem) => sampleGroupOf(sample, describedById.get(sample.id)?.kind)
   const kinds = useMemo(() => (tab === 'factory' ? groupByKind(activeList, kindOf) : null), [tab, activeList, describedById])
   const narrowed = kinds && kind !== null && kinds.some((group) => group.kind === kind) ? kind : null
-  const visible = narrowed ? scoped.filter((sample) => kindOf(sample) === narrowed) : scoped
+  // The colours any local file is tagged with, each with how many rows of it the search and the chips leave.
+  const colours = useMemo(() => {
+    if (!tags || tags.size === 0) return []
+    const left = coloursAmong(tags, scoped.map((sample) => sample.id))
+    return coloursAmong(tags, activeList.map((sample) => sample.id)).map(({ colour }) => ({ colour, count: left.find((entry) => entry.colour === colour)?.count ?? 0 }))
+  }, [tags, activeList, scoped])
+  // A colour no file has any more is no longer narrowed to.
+  const coloured = tags && tagColour !== null && colours.some((entry) => entry.colour === tagColour) ? tagColour : null
+  const passes = (sample: SampleItem) => (!narrowed || kindOf(sample) === narrowed) && (!coloured || hasColour(tags?.get(sample.id), coloured))
+  const visible = narrowed || coloured ? scoped.filter(passes) : scoped
   // What "In this piece" leaves out of what was found: the last row offers it.
-  const hidden = scope === 'context' ? found.filter((sample) => !inPiece?.has(sample.id) && (!narrowed || kindOf(sample) === narrowed)).length : 0
+  const hidden = scope === 'context' ? found.filter((sample) => !inPiece?.has(sample.id) && passes(sample)).length : 0
   // A search is one list, best match first, and so is Recent, newest first.
   const groups = useMemo(() => (kinds && !searching && scope !== 'recent' ? groupByKind(visible, kindOf) : null), [kinds, searching, scope, visible, describedById])
   const chips: ScopeChip[] = [
@@ -472,10 +491,10 @@ export default function SampleBrowser({ remote = null, samples, library, factory
     { id: 'recent', label: 'Recent', count: counts.recent, title: 'The samples picked to paint with lately, newest first' },
     { id: 'starred', label: 'Starred', count: counts.starred, title: 'The samples you gave a star' },
   ]
-  // Under Local the folders are a tree. A search is one list, best match first, and so is what a chip narrows to: a starred file is not to be looked for behind a folded folder.
-  const tree = useMemo(() => (tab === 'local' && localFolders && localFolders.folders.length > 0 && !searching && scope === 'all' ? localTree(localFolders.folders, turned) : null), [tab, localFolders, searching, scope, turned])
+  // Under Local the folders are a tree. A search is one list, best match first, and so is what a chip or a colour narrows to: a starred file is not to be looked for behind a folded folder.
+  const tree = useMemo(() => (tab === 'local' && localFolders && localFolders.folders.length > 0 && !searching && scope === 'all' && !coloured ? localTree(localFolders.folders, turned) : null), [tab, localFolders, searching, scope, coloured, turned])
   // A list of thousands is searched and counted whole, but only what is being looked at is in the page: its first rows, and the rest as the view nears them.
-  const { drawn, drawMore } = useDrawnRows([activeList, filter, scope, narrowed])
+  const { drawn, drawMore } = useDrawnRows([activeList, filter, scope, narrowed, coloured])
   let room = drawn
   // What the kinds above hold back. A kind's header shows as soon as nothing before it waits, folded or open; one still out of reach keeps all it holds waiting.
   let held = 0
@@ -635,7 +654,10 @@ export default function SampleBrowser({ remote = null, samples, library, factory
     // Why it has no audio, when it was tried and could not be read.
     const fault = sampleFaults.get(sample.id)
     // What the row shows beside the name, in the order it shows it.
-    const marks = [kind && `its kind (${soundKindLabel(kind, sample.id)})`, bpm != null && 'its tempo in BPM', durationSec != null && 'its length', colour && 'a dot in its colour on the field'].filter(Boolean).join(', ')
+    // The colours its file is tagged with on the Mac, where the desktop app reads them.
+    const tagged = tags?.get(sample.id)
+    const dots = tagDots(tagged)
+    const marks = [kind && `its kind (${soundKindLabel(kind, sample.id)})`, dots.length > 0 && `the tags its file has on this Mac (${tagsInShort(tagged)})`, bpm != null && 'its tempo in BPM', durationSec != null && 'its length', colour && 'a dot in its colour on the field'].filter(Boolean).join(', ')
     const heard = previewMode && enabled
     const click = isBrush
       ? `The brush now, marked by the bar at its left: the strokes you paint play it, and so does a granular synth or sampler on Keys.${heard ? ' Play on click is on, so a click plays it.' : ''}`
@@ -675,6 +697,11 @@ export default function SampleBrowser({ remote = null, samples, library, factory
         <span className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5" style={inTree && inTree.depth > 0 ? { paddingInlineStart: ROW_INSET_PX + inTree.depth * TREE_STEP_PX } : undefined}>
           {kind && <SoundIcon kind={kind} label={soundKindLabel(kind, sample.id)} className={`shrink-0 text-al-muted ${familyHueClass(sample.id)}`} />}
           <span className={`min-w-0 flex-1 truncate ${fault ? 'text-al-dim' : ''}`} data-depth={inTree?.depth}><Matched text={inTree?.label ?? sample.name} query={filter} /></span>
+          {dots.length > 0 && (
+            <span className="al-filetags" role="img" aria-label={`Tagged ${tagsLine(tagged)}`} title={`Tagged on this Mac: ${tagsLine(tagged)}`} data-testid="sample-tags">
+              {dots.map((dot) => <span key={dot} className="al-filetag" data-colour={dot} />)}
+            </span>
+          )}
           {fault && <span className="shrink-0 font-mono text-[9px] text-al-danger" data-testid="sample-unreadable">unreadable</span>}
           {bpm != null && <span className="al-list__aside al-list__aside--yields shrink-0 font-mono text-[9px] text-al-muted">{bpm}</span>}
           {durationSec != null && <span className={`al-list__aside shrink-0 font-mono text-[9px] ${isBrush ? 'text-al-muted' : 'text-al-dim'}`}>{formatLength(durationSec)}</span>}
@@ -876,7 +903,7 @@ export default function SampleBrowser({ remote = null, samples, library, factory
             </div>
           ) : null}
         </Group>
-        <Group name="Show only" note={kinds && kinds.length > 1 ? 'Press a kind to see it alone' : undefined}>
+        <Group name="Show only" note={kinds && kinds.length > 1 ? 'Press a kind to see it alone' : colours.length > 0 ? 'Press a colour to see it alone' : undefined}>
           <Choice
             wrap
             label="Which samples show"
@@ -899,6 +926,18 @@ export default function SampleBrowser({ remote = null, samples, library, factory
               testId="sample-kinds"
               chipTestId={(key) => `sample-kind-${key}`}
               swatch="var(--al-kind)"
+            />
+          )}
+          {colours.length > 0 && (
+            <KindChips
+              kinds={colours.map(({ colour, count }) => ({ key: colour, label: TAG_COLOUR_LABELS[colour], count }))}
+              value={coloured}
+              onChange={(key) => setTagColour(key as TagColour | null)}
+              label="Tag colours"
+              testId="local-tags"
+              chipTestId={(key) => `local-tag-${key}`}
+              swatch="var(--al-filetag)"
+              noun={TAG_NOUN}
             />
           )}
         </Group>

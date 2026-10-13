@@ -152,6 +152,15 @@ the README of the app the kinds of file that are read. The page's own folder
 picker, which the shell still lets read what was picked and nothing else
 (`permissions.mjs`), is what the instrument rows use.
 
+On a Mac the files under Local show the colour tags given to them in the
+system's file window: a dot for each colour after a file's name, and colour
+chips that show the files of one colour alone. The shell reads them with the
+system's own `xattr`, behind the list, once per file until the file changes
+(`file-tags.mjs`); it only ever reads them, and gives no file a tag, changes
+none and takes none off. On Windows and Linux there are none to read.
+`docs/local-folders.md` has how they are read, and that this has not yet
+been run on a real Mac.
+
 **Voice memos folder** in Settings, and **Voice memos** as the first folder
 under Local, keeps one folder for recordings: pick it once in the
 system's folder panel and its audio files are under Local every time the app
@@ -489,6 +498,7 @@ opened from the Finder with a key in `~/.zshrc`.
 | `AMBIENT_LIVE_START` | `plain`: a new piece is the plain one (the limiter alone on the master, C major, seed 1) and is not drawn a start of its own; the test sets it |
 | `LIVE_MIX_SCAN_WINDOWS`    | `1` lets the windows show that plug-ins open while they are scanned (Mac); they are kept off the screen otherwise |
 | `AMBIENT_LIVE_APP`         | For the test: a packaged app to drive instead of the checkout   |
+| `AMBIENT_LIVE_FILE_TAGS`   | For the test: a program to ask for a file's colour tags instead of the Mac's `/usr/bin/xattr`, so a system with no tags has some |
 | `AMBIENT_LIVE_BUILD`       | For the test: a stamp (`build.json`) to read instead of the app's own, so an app run from a checkout has one and looks for a newer build |
 | `AMBIENT_LIVE_SIGN_IDENTITY` | For `desktop:package` on a Mac: another Developer ID certificate to sign with than `desktop/signing.json` names; with neither, ad-hoc |
 | `APPLE_KEYCHAIN_PROFILE`   | For `desktop:package`: another `notarytool` keychain profile to notarize with than `desktop/signing.json` names; with the variable above, the only one |

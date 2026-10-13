@@ -7,6 +7,7 @@ import { SOUND_FAMILY_NAMES, soundFamily, soundFamilyNamed } from '@/audio/famil
 import { planarFromSample } from '@/audio/factory'
 import { endsInTime, keepsTime, knownDurationSec, soundPackById, soundPacksArrived } from '@/audio/factory-sounds'
 import { measureLevel } from '@/audio/made-render'
+import { TAG_COLOURS, hasTag } from '@/pages/live/file-tags'
 
 import type { AgentHost, SoundEntry } from '../host'
 import {
@@ -118,6 +119,8 @@ export function describeSound(host: AgentHost, sound: SoundEntry) {
     ...(state.brush?.id === sound.id ? { brush: true } : {}),
     // It was tried and has no audio: the same sentence its row in the browser gives.
     ...(state.sampleFaults.has(sound.id) ? { unreadable: state.sampleFaults.get(sound.id) } : {}),
+    // The colour tags the Mac keeps on its file, where the desktop app reads them: the dots on its row under Local.
+    ...(sound.source === 'local' && state.localFolders.tags?.has(sound.id) ? { tags: state.localFolders.tags.get(sound.id)?.map(({ name, colour }) => ({ name, colour })) } : {}),
   }
 }
 
@@ -149,7 +152,7 @@ export const soundTools: AgentTool[] = [
     name: 'list_sounds',
     title: 'List sounds',
     description:
-      'The sounds there are to paint with, as the browser lists them: factory sounds that ship with the app, made sounds (yours and earlier ones), the uploaded library, the local folder, and takes recorded from the live input. Each has its id, kind (texture, pad, drone, oneshot, melodic, beat), length, and how many strokes of it are on the timeline; a factory sound of a pack names its pack. A factory sound played on a bass or on a kit has a family too (bass, drums, glitch), which is the group the browser lists it under in place of its kind: what is played on a drum kit is family drums (its loops, fills and single hits), not every sound of kind beat. One with keepsTime is written on a beat: a loop (drums, glitches, a pulse, a bass line, a chord riff), or with ends beside it a fill, a rise or a sweep that is whole bars long and ends. It is played at the tempo of the piece, so its length here is its length at that tempo and a stroke of it stays as many beats long when set_tempo moves. A stroke longer than its sound repeats it; one of a sound with ends is never longer than the sound, so a fill or a rise is played once and stops: laid from a bar line, it ends on one. A sound that was tried and could not be read says why under unreadable: a file that is not audio the app decodes, or one that has gone. The factory bank alone is well over a hundred sounds and every pack that has sounds holds a hundred more (list_packs), so filter: total says how many match, and when that is more than came back, narrow by pack, kind, family or query, raise limit, or read on with offset. When the packs\' sounds could not be fetched (the page is offline) a note says so, and of the factory sounds only the bank\'s are listed.',
+      'The sounds there are to paint with, as the browser lists them: factory sounds that ship with the app, made sounds (yours and earlier ones), the uploaded library, the local folder, and takes recorded from the live input. Each has its id, kind (texture, pad, drone, oneshot, melodic, beat), length, and how many strokes of it are on the timeline; a factory sound of a pack names its pack. A factory sound played on a bass or on a kit has a family too (bass, drums, glitch), which is the group the browser lists it under in place of its kind: what is played on a drum kit is family drums (its loops, fills and single hits), not every sound of kind beat. One with keepsTime is written on a beat: a loop (drums, glitches, a pulse, a bass line, a chord riff), or with ends beside it a fill, a rise or a sweep that is whole bars long and ends. It is played at the tempo of the piece, so its length here is its length at that tempo and a stroke of it stays as many beats long when set_tempo moves. A stroke longer than its sound repeats it; one of a sound with ends is never longer than the sound, so a fill or a rise is played once and stops: laid from a bar line, it ends on one. A sound that was tried and could not be read says why under unreadable: a file that is not audio the app decodes, or one that has gone. The factory bank alone is well over a hundred sounds and every pack that has sounds holds a hundred more (list_packs), so filter: total says how many match, and when that is more than came back, narrow by pack, kind, family or query, raise limit, or read on with offset. When the packs\' sounds could not be fetched (the page is offline) a note says so, and of the factory sounds only the bank\'s are listed. In the desktop app on a Mac a local sound carries the colour tags the person gave its file in the Mac\'s file window (tags: each with its name and its colour, null for a tag with none); tag narrows the list to the local sounds with one, by its colour or by its name. They are read only: no tool gives a file a tag or takes one off.',
     area: 'sounds',
     input: object({
       source: choice('Only sounds from here; take is what was recorded from the live input.', ['factory', 'made', 'library', 'local', 'take']),
@@ -157,6 +160,7 @@ export const soundTools: AgentTool[] = [
       family: choice('Only the factory sounds of this family: the basses, what is played on a drum kit (loops, fills and single hits), or the glitch loops. "drum" is taken for drums, as list_devices names the kits\' family.', SOUND_FAMILY_NAMES),
       pack: string(`Only the factory sounds of this pack, by its id from list_packs; "${FACTORY_BANK}" for the factory sounds that belong to no pack.`),
       query: string('Only sounds whose name or description has every one of these words.'),
+      tag: string(`Only the local sounds whose file has this tag on the Mac: a colour (${TAG_COLOURS.join(', ')}) or a tag\'s own name. Desktop app on a Mac only: anywhere else no sound has one.`),
       onTimeline: boolean('Only sounds that have strokes on the timeline.'),
       limit: integer('At most this many (default 60).', { minimum: 1, maximum: 200 }),
       offset: integer('Leave out this many from the start, to read on where the last call stopped (default 0).', { minimum: 0 }),
@@ -169,6 +173,7 @@ export const soundTools: AgentTool[] = [
         family?: string
         pack?: string
         query?: string
+        tag?: string
         onTimeline?: boolean
         limit?: number
         offset?: number
@@ -194,6 +199,7 @@ export const soundTools: AgentTool[] = [
         .filter((row) => !args.kind || row.kind === args.kind)
         .filter((row) => !family || row.family === family)
         .filter((row) => !args.onTimeline || row.strokes > 0)
+        .filter((row) => args.tag === undefined || args.tag.trim() === '' || hasTag(row.tags, args.tag))
         .filter((row) => {
           const text = `${row.name} ${row.description ?? ''}`.toLowerCase()
           return words.every((word) => text.includes(word))

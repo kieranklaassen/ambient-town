@@ -69,6 +69,7 @@ import type { RecentFile } from '@/pages/live/session-files'
 import type { AccountName } from '@/pages/live/use-account-name'
 import type { Invitations } from '@/pages/live/use-invitations'
 import type { NewerSave, OpenedSession, SessionFile } from '@/pages/live/use-saved-sessions'
+import type { TagsById } from '@/pages/live/file-tags'
 import type { LocalFolderView, LocalFoldersWay } from '@/pages/live/local-folders'
 import type { WatchedFolderStatus } from '@/pages/live/watched-folder'
 import type { AppUpdateStatus } from '@/pages/live/app-update'
@@ -706,8 +707,10 @@ export interface AgentPageState {
    * The folders under Local, as its tree has them: in the desktop app the one
    * for voice memos first, then the ones the person added. `way` is how one is
    * added here, and `kept` whether one added is listed again on the next visit.
+   * `tags` are the colour tags the Mac keeps on their files, by sound: none
+   * anywhere but in the desktop app on a Mac.
    */
-  localFolders: { folders: readonly LocalFolderView[]; way: LocalFoldersWay; kept: boolean }
+  localFolders: { folders: readonly LocalFolderView[]; way: LocalFoldersWay; kept: boolean; tags?: TagsById }
   /**
    * The folder the desktop app watches, whose audio files are among the local
    * sounds by themselves: which it is, what it lists and what stands in the

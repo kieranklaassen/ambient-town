@@ -394,3 +394,63 @@ describe('what the page is told', () => {
     assert.equal(names((await folders.look(added)).folders[0]).includes('Fresh.wav'), true)
   })
 })
+
+describe('the tags on the files of folders added', () => {
+  const RED = [{ name: 'Red', colour: 'red' }]
+  const watching = (tags) => ({ now: () => now, watch: () => new EventEmitter(), pollMs: 3_600_000, tags })
+  const tagsOf = (folder) => Object.fromEntries(folder.files.map((file) => [file.name, file.tags]))
+
+  it('are read for each folder, and the page is told again with them', async () => {
+    put('Tagged/Kick.wav')
+    put('Tagged/Snare.wav')
+    put('Plain/Kick.wav')
+    const asked = []
+    make({
+      watching: watching(async (paths) => {
+        asked.push(...paths)
+        return paths.map((path) => (path === join(home, 'Tagged/Kick.wav') ? RED : []))
+      }),
+    })
+    await add('Tagged')
+    await add('Plain')
+    await folders.tagged()
+
+    const [tagged, plain] = folders.status().folders
+    assert.deepEqual(tagsOf(tagged), { 'Kick.wav': RED, 'Snare.wav': [] })
+    assert.deepEqual(tagsOf(plain), { 'Kick.wav': [] })
+    assert.deepEqual(asked.sort(), [join(home, 'Plain/Kick.wav'), join(home, 'Tagged/Kick.wav'), join(home, 'Tagged/Snare.wav')])
+    assert.deepEqual(tagsOf(changes.at(-1).folders[0]), { 'Kick.wav': RED, 'Snare.wav': [] })
+  })
+
+  it('are no part of a file where the system keeps none', async () => {
+    put('Tagged/Kick.wav')
+    make()
+    await add('Tagged')
+    assert.equal('tags' in folders.status().folders[0].files[0], false)
+  })
+
+  it('stop being read of a folder taken off the list', async () => {
+    for (let i = 0; i < 900; i += 1) put(`Many/s${i}.wav`)
+    let letGo
+    const held = new Promise((resolve) => (letGo = resolve))
+    let asked = 0
+    make({
+      watching: watching(async (paths) => {
+        asked += 1
+        await held
+        return paths.map(() => RED)
+      }),
+    })
+    const added = await add('Many')
+    const { id } = added.folders[0]
+    const reading = folders.tagged()
+    await folders.remove(id)
+    changes.length = 0
+    letGo()
+    await reading
+
+    assert.equal(asked, 1)
+    assert.deepEqual(folders.status().folders, [])
+    assert.deepEqual(changes, [])
+  })
+})
