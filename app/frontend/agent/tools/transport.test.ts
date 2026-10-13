@@ -1211,3 +1211,148 @@ describe('redo', () => {
     expect(starts(host)).toEqual([0, 12])
   })
 })
+
+describe('answer_loop_offer', () => {
+  afterEach(() => {
+    setFieldTime('time', DEFAULT_SIGNATURE)
+    setFieldBars(DEFAULT_BARS)
+    setFieldTempo(DEFAULT_BPM)
+  })
+
+  /** A host whose library has Rain, 45 seconds long, and Rain laid whole at `startSec` by add_strokes. */
+  async function dropped(startSec = 0, soundSec = 45) {
+    const host = createTestHost({ library: [{ id: 7, name: 'Rain', url: '/samples/rain.wav' }] })
+    host.page.sampleInfo = new Map([[7, { peaks: null, analysis: null, durationSec: soundSec }]])
+    const laid = await call(host, 'add_strokes', { strokes: [{ soundId: 7, startSec }] })
+    return { host, laid, strokeId: laid.painted[0].strokeId as string }
+  }
+  const span = (host: TestHost, strokeId: string) => {
+    const stroke = host.arrangement.strokes.find((each) => each.id === strokeId)
+    return stroke && [stroke.startSec, stroke.durationSec]
+  }
+
+  it('has a title short enough for the guide and says whose the answer is', () => {
+    const tool = AGENT_TOOLS.find((each) => each.name === 'answer_loop_offer')!
+    expect(tool.title.length).toBeLessThanOrEqual(50)
+    expect(tool.description).toContain('The answer is the person\'s')
+    expect(tool.description).toContain('Extend the loop, or Keep the loop')
+  })
+
+  it('is raised by a stroke laid whole that is longer than the loop, and told with the stroke', async () => {
+    const { host, laid, strokeId } = await dropped()
+    // The stroke is cut at the end of the loop, as a drop leaves it.
+    expect(span(host, strokeId)).toEqual([0, 32])
+    expect(laid.loopOffer).toEqual({
+      strokeId,
+      soundId: 7,
+      name: 'Rain',
+      soundSec: 45,
+      bars: 16,
+      loopLengthSec: 32,
+      extendedBars: 23,
+      extendedLoopLengthSec: 46,
+    })
+    expect(laid.ask).toContain('answer_loop_offer')
+    // The person sees the same offer in the top bar, and get_state has it.
+    expect(host.loopOffers.strokeId).toBe(strokeId)
+    const state = await call(host, 'get_state')
+    expect(state.timeline.loopOffer).toEqual(laid.loopOffer)
+    expect(state.hints.join(' ')).toContain('answer_loop_offer')
+  })
+
+  it('is not raised by a stroke painted to a length, nor by a sound that fits the loop', async () => {
+    const host = createTestHost({ library: [{ id: 7, name: 'Rain', url: '/samples/rain.wav' }] })
+    host.page.sampleInfo = new Map([[7, { peaks: null, analysis: null, durationSec: 45 }]])
+    const painted = await call(host, 'add_strokes', { strokes: [{ soundId: 7, startSec: 0, durationSec: 32 }] })
+    expect(painted.loopOffer).toBeUndefined()
+    expect(host.loopOffers.strokeId).toBeNull()
+    const { host: short, laid } = await dropped(0, 8)
+    expect(laid.loopOffer).toBeUndefined()
+    expect(short.loopOffers.strokeId).toBeNull()
+    const state = await call(short, 'get_state')
+    expect(state.timeline.loopOffer).toBeUndefined()
+    expect(state.hints.join(' ')).not.toContain('answer_loop_offer')
+  })
+
+  it('extends the loop: the piece holds the whole sound, the stroke is as long as it, and one undo takes both back', async () => {
+    const { host, strokeId } = await dropped(8)
+    const steps = host.arrangement.undoSteps.length
+    const result = await call(host, 'answer_loop_offer', { extend: true })
+    // 45 seconds from 8 end at 53: twenty seven bars.
+    expect(result).toMatchObject({
+      answered: 'extended',
+      bars: 27,
+      loopLengthSec: 54,
+      offer: { strokeId, bars: 16, loopLengthSec: 32, extendedBars: 27, extendedLoopLengthSec: 54 },
+      stroke: { strokeId, startSec: 8, durationSec: 45 },
+      strokes: 1,
+    })
+    expect(host.arrangement.bars).toBe(27)
+    expect(span(host, strokeId)).toEqual([8, 45])
+    expect(host.arrangement.undoSteps).toHaveLength(steps + 1)
+    // The note is gone, for the person and for get_state alike.
+    expect(host.loopOffers.strokeId).toBeNull()
+    expect((await call(host, 'get_state')).timeline.loopOffer).toBeUndefined()
+    await call(host, 'undo')
+    expect(host.arrangement.bars).toBe(16)
+    expect(span(host, strokeId)).toEqual([8, 24])
+    expect((await call(host, 'get_state')).timeline.loopOffer).toBeUndefined()
+  })
+
+  it('keeps the loop: nothing changes, and the note goes', async () => {
+    const { host, strokeId } = await dropped()
+    const steps = host.arrangement.undoSteps.length
+    expect(await call(host, 'answer_loop_offer', { extend: false })).toMatchObject({
+      answered: 'kept',
+      bars: 16,
+      loopLengthSec: 32,
+      stroke: { strokeId, startSec: 0, durationSec: 32 },
+    })
+    expect(host.arrangement.undoSteps).toHaveLength(steps)
+    expect(host.loopOffers.strokeId).toBeNull()
+  })
+
+  it('says a sound longer than the longest piece is still cut at its end', async () => {
+    const { host, laid, strokeId } = await dropped(0, 600)
+    expect(laid.loopOffer).toMatchObject({ extendedBars: 256, extendedLoopLengthSec: 512, stillCutAtEnd: true })
+    expect(await call(host, 'answer_loop_offer', { extend: true })).toMatchObject({ bars: 256, stroke: { durationSec: 512 } })
+    expect(span(host, strokeId)).toEqual([0, 512])
+  })
+
+  it('is refused in a sentence when no offer is up, and once the stroke was given its length by hand', async () => {
+    const fresh = createTestHost()
+    expect(await refusal(fresh, 'answer_loop_offer', { extend: true })).toContain('No offer to extend the loop is up')
+    const { host, strokeId } = await dropped()
+    await call(host, 'update_strokes', { updates: [{ strokeId, durationSec: 16 }] })
+    expect((await call(host, 'get_state')).timeline.loopOffer).toBeUndefined()
+    expect(await refusal(host, 'answer_loop_offer', { extend: true })).toContain('set_length makes the piece longer')
+    expect(host.arrangement.bars).toBe(16)
+  })
+
+  it('needs an answer: extend is not left out', async () => {
+    const { host } = await dropped()
+    expect(await refusal(host, 'answer_loop_offer')).toContain('extend')
+    expect(host.loopOffers.strokeId).not.toBeNull()
+  })
+
+  it('asks about the last of several strokes laid whole in one call', async () => {
+    const host = createTestHost({
+      library: [
+        { id: 7, name: 'Rain', url: '/samples/rain.wav' },
+        { id: 8, name: 'Sea', url: '/samples/sea.wav' },
+      ],
+    })
+    host.page.sampleInfo = new Map([
+      [7, { peaks: null, analysis: null, durationSec: 45 }],
+      [8, { peaks: null, analysis: null, durationSec: 70 }],
+    ])
+    const laid = await call(host, 'add_strokes', {
+      strokes: [
+        { soundId: 8, startSec: 0 },
+        { soundId: 7, startSec: 0 },
+        { soundId: 7, startSec: 4, durationSec: 2 },
+      ],
+    })
+    expect(laid.loopOffer).toMatchObject({ soundId: 7, strokeId: laid.painted[1].strokeId, extendedBars: 23 })
+  })
+})

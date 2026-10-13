@@ -47,6 +47,7 @@ import { describePublishedBriefly, publishHint } from './publish'
 import {
   AUDIO_HELD,
   AUDIO_OFF,
+  LOOP_OFFER_HINT,
   absoluteUrl,
   describeDevice,
   describePieceStart,
@@ -55,6 +56,7 @@ import {
   findPatch,
   findSound,
   listDevices,
+  loopOfferOf,
   remoteOf,
   requireAccount,
 } from './shared'
@@ -386,6 +388,9 @@ export function describeState(host: AgentHost) {
       'The piece is being performed: a scene, sounds brought in or taken out, or a dial ride on top of it, so what is heard is not the mix alone. get_perform says where it stands; reset_performance gives the piece back as it was composed.',
     )
   }
+  // A sound dropped on a loop it is longer than: a note on the field's foot asks the person whether to extend the loop.
+  const loopOffer = loopOfferOf(host)
+  if (loopOffer) hints.push(LOOP_OFFER_HINT)
   const uploading = soundcloudHint(host)
   if (uploading) hints.push(uploading)
   const publishing = publishHint(host)
@@ -426,6 +431,8 @@ export function describeState(host: AgentHost) {
       strokesLeftToChance: strokes.filter((stroke) => stroke.chance < 1).length,
       proposals: proposed,
       sketches: sketched,
+      // The stroke the page offers to extend the loop for, while it asks (answer_loop_offer).
+      ...(loopOffer ? { loopOffer } : {}),
       fieldRows: ROOM_ROWS,
       depth,
       ageRows: age,

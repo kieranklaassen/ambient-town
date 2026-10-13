@@ -197,6 +197,7 @@ import {
   type VibeSetting,
 } from '@/audio/vibes'
 import type { PressedBy } from '@/station/wire'
+import { loopOfferFor, strokeToSound } from './loop-offer'
 import { MARKER_SAME_SEC, markersFromJson, markersToJson, type Marker } from './markers'
 import { DEFAULT_DEPTH_AMOUNT, clampDepthAmount } from './paint-depth'
 import { channelChoice, mergeOps, splitOps, type KeptChain } from './channel-merge'
@@ -2099,6 +2100,38 @@ export class Arrangement {
     // What was being done goes on, as one step of its own after this one.
     this.resumeGesture(held)
     return true
+  }
+
+  /**
+   * Makes the piece long enough to hold the whole of a stroke's sound from
+   * where the stroke starts, and the stroke as long as its sound: the answer
+   * to a sound dropped on a loop it is longer than (`loop-offer.ts`). The
+   * piece takes the first whole bar that holds the sound, and no more than a
+   * piece can be; the new bars are empty but for that stroke, and nothing
+   * else moves. One undo step, with the length. Returns the bars the piece
+   * now has; null, with nothing changed, when the stroke is up for no such
+   * offer.
+   */
+  extendToHold(strokeId: string): number | null {
+    const offerIn = (score: Score) => {
+      const stroke = settledStrokes(score).find((each) => each.id === strokeId)
+      return stroke ? loopOfferFor(stroke, { bars: barsOf(score), bpm: tempoOf(score), barBeats: barBeatsIn(score) }) : null
+    }
+    if (!offerIn(this.document.score)) return null
+    // A step of its own, whatever was being done before it, as a duplicate of the loop is.
+    const held = this.suspendGesture()
+    const score = this.document.score
+    const offer = offerIn(score)
+    if (!offer) {
+      this.resumeGesture(held)
+      return null
+    }
+    const endSec = loopLengthAt(tempoOf(score), offer.toBars, barBeatsIn(score))
+    const strokes = settledStrokes(score).map((stroke) => (stroke.id === strokeId ? strokeToSound(stroke, endSec) : stroke))
+    const also = [...lengthOps(score, offer.toBars), ...laneOps(score, realignOf(score), endSec)]
+    this.commit(strokes, 'Extend loop', also)
+    this.resumeGesture(held)
+    return offer.toBars
   }
 
   /** How the piece is read (in seconds, or in bars and beats on a grid) and the time signature its bars are in. */
