@@ -492,7 +492,12 @@ describe('captureMix', () => {
     await edit(
       live,
       { type: 'device.setParams', device: MASTER_REVERB, params: { mix: 0.2 } },
-      { type: 'device.add', owner: 'master', device: { id: 'before', deviceId: 'delay', params: { mix: 0.6 }, bypass: false }, index: 0 },
+      {
+        type: 'device.add',
+        owner: 'master',
+        device: { id: 'before', deviceId: 'delay', params: { mix: 0.6 }, bypass: false },
+        index: 0,
+      },
     )
     expect(live.composedReverbMix).toBe(0.2)
     expect(live.masterPlate()?.getParam('mix')).toBe(0.2)

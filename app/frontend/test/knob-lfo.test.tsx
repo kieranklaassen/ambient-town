@@ -17,9 +17,9 @@ import { Knob, LiveMixProvider, findInfo } from '@kieranklaassen/live-mix/react'
 import { asAudioContext, createMockContext, type MockAudioContext } from '@kieranklaassen/live-mix/testing'
 
 import { registerStandIn, standIn, standInFor } from '@/agent/testing-engine'
-import { MASTER_LIMITER } from '@/audio/arrangement-score'
+import { MASTER_LIMITER, MASTER_REVERB } from '@/audio/arrangement-score'
 import { knobLfoOf, knobLfos } from '@/audio/knob-lfo'
-import { MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
+import type { LiveEngine } from '@/audio/live-engine'
 import EffectChain from '@/pages/live/effect-picker'
 import { OtherKnobMenu } from '@/pages/live/knob-lfo-menu'
 import { resetPickPrefs } from '@/pages/live/pick-prefs'
@@ -49,7 +49,7 @@ beforeAll(async () => {
   )
 })
 
-/** The engine with a tape echo on the master, and after it an effect a plug-in host found. */
+/** The engine with a tape echo on the master after its plate, and after the echo an effect a plug-in host found. */
 async function build() {
   const { LiveEngine } = await import('@/audio/live-engine')
   const ctx = createMockContext({ sampleRate: 48000 })
@@ -76,26 +76,28 @@ async function build() {
   return { live, echo: echoes[0], id }
 }
 
+/** The master's chain as the device strip draws it: the master as its effects alone, on the engine whose master that is. */
 function Chain({ live }: { live: LiveEngine }) {
   return (
-    <LiveMixProvider engine={live.engine} arbiter={live.arbiter}>
+    <LiveMixProvider engine={live.effectsEngine} arbiter={live.arbiter}>
       <EffectChain
-        strip={live.engine.master}
+        strip={live.masterEffects}
         live={live}
         channel="master"
         channelLabel="Master"
-        after="Reverb"
-        pinned={MASTER_PINNED_INSERTS}
         data-testid="master-chain"
       />
     </LiveMixProvider>
   )
 }
 
-/** The knob of an effect of the master's chain, counted among the effects that are shown. */
+/** The master's plate is the first effect of its chain: the two added here come after it. */
+const ADDED_AT = 1
+
+/** The knob of an effect added to the master's chain, counted among the ones added here. */
 function knob(index: number, param: string): HTMLElement {
   const found = document.querySelector<HTMLElement>(
-    `[data-lm-insert="${MASTER_PINNED_INSERTS + index}"] [data-lm-param="${param}"]`,
+    `[data-lm-insert="${ADDED_AT + index}"] [data-lm-param="${param}"]`,
   )
   if (!found) throw new Error(`no knob "${param}" on effect ${index}`)
   return found
@@ -205,6 +207,29 @@ describe('The right-click menu of a knob', () => {
     expect(knobLfoOf(live.arbiter.score, id, 'time')).toMatchObject({ shape: 'sine' })
   })
 
+  it('offers one on a knob of the master’s plate, which is an effect of the chain like the others', async () => {
+    const { live } = await build()
+    render(<Chain live={live} />)
+    const decay = document.querySelector<HTMLElement>('[data-lm-insert="0"] [data-lm-device="plate-reverb"] [data-lm-param="decay"]')!
+    expect(infoOf(decay)!.text).toContain('Right-click to put an LFO on it.')
+    rightClick(decay)
+    expect(menu().getAttribute('aria-label')).toBe('Plate Reverb Decay menu')
+    const row = screen.getByTestId('knob-menu-add-lfo') as HTMLButtonElement
+    expect(row.disabled).toBe(false)
+    fireEvent.click(row)
+    // Kept with the piece under the plate's own id, the one the Reverb controls turn.
+    expect(knobLfoOf(live.arbiter.score, MASTER_REVERB, 'decay')).toMatchObject({ shape: 'sine', rateHz: 0.25, depth: 0.15 })
+    expect(panel().getAttribute('aria-label')).toBe('LFO on Plate Reverb Decay')
+    await act(async () => {
+      await live.whenRendered()
+    })
+    console.log('PLATE', live.masterPlate(), Object.keys(live.masterPlate() ?? {}))
+    act(() => {
+      live.arbiter.undo()
+    })
+    expect(knobLfoOf(live.arbiter.score, MASTER_REVERB, 'decay')).toBeNull()
+  })
+
   it('says why a plug-in\'s knob cannot take one, on a row that cannot be pressed', async () => {
     const { live } = await build()
     render(<Chain live={live} />)
@@ -226,7 +251,7 @@ describe('The right-click menu of a knob', () => {
   it('leaves a right-click that is not on a knob alone', async () => {
     const { live } = await build()
     render(<Chain live={live} />)
-    const item = document.querySelector<HTMLElement>(`[data-lm-insert="${MASTER_PINNED_INSERTS}"]`)!
+    const item = document.querySelector<HTMLElement>(`[data-lm-insert="${ADDED_AT}"]`)!
     const event = fireEvent.contextMenu(item, { clientX: 10, clientY: 10 })
     // Not prevented: the browser's own menu, as before.
     expect(event).toBe(true)
@@ -246,7 +271,7 @@ describe('The right-click menu of a knob', () => {
 })
 
 describe('The right-click menu of a knob that is not an effect\'s', () => {
-  /** A knob outside every chain, as an instrument or the reverb draws one, on a page with the master's chain. */
+  /** A knob outside every chain, as an instrument draws one, on a page with the master's chain. */
   function Page({ live }: { live: LiveEngine }) {
     return (
       <>
@@ -322,7 +347,7 @@ describe('The right-click menu of a knob that is not an effect\'s', () => {
   it('leaves a right-click that is on no knob alone', async () => {
     const { live } = await build()
     render(<Page live={live} />)
-    const item = document.querySelector<HTMLElement>(`[data-lm-insert="${MASTER_PINNED_INSERTS}"]`)!
+    const item = document.querySelector<HTMLElement>(`[data-lm-insert="${ADDED_AT}"]`)!
     expect(fireEvent.contextMenu(item, { clientX: 10, clientY: 10 })).toBe(true)
     expect(fireEvent.contextMenu(document.body, { clientX: 10, clientY: 10 })).toBe(true)
     expect(screen.queryByTestId('knob-menu')).toBeNull()

@@ -1793,12 +1793,13 @@ describe('LiveEngine follows the arrangement', () => {
     const { LiveEngine } = await import('./live-engine')
     const said = vi.spyOn(console, 'error').mockImplementation(() => {})
     // The piece has an effect on its master that does not load here: nothing of it renders.
+    // It comes after the plate, which is made by then.
     const document = new ScoreDocument(createArrangementScore())
     document.apply({
       type: 'device.add',
       owner: 'master',
       device: { id: 'echo-1', deviceId: 'echo', params: {}, bypass: false },
-      index: 0,
+      index: 1,
     })
     let tried = 0
     const ctx = createMockContext({ sampleRate: 48000 })
@@ -1836,10 +1837,13 @@ describe('LiveEngine follows the arrangement', () => {
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(tried).toBe(1)
     expect(said.mock.calls.length).toBe(logged)
-    // The audition core and the plate went with it.
-    const [auditionNode, plateNode] = ctx.workletNodes
+    // The audition core and the plate went with it: the plate was made for the master, and is ended.
+    const [auditionNode] = ctx.workletNodes
+    const plateNode = ctx.workletNodes.find((node) => node.name === 'live-mix-wasm-device')!
+    expect(ctx.workletNodes).toHaveLength(2)
     expect(auditionNode.disconnectCalls.count).toBeGreaterThanOrEqual(1)
     expect(plateNode.disconnectCalls.count).toBeGreaterThanOrEqual(1)
+    expect(plateNode.port.posted.calls.at(-1)?.[0]).toEqual({ type: 'dispose' })
     said.mockRestore()
   })
 
@@ -2802,7 +2806,8 @@ describe('LiveEngine keeping what was played', () => {
     await Promise.resolve()
     expect(live.effectIds('master')).toEqual([MASTER_REVERB_DEVICE, MASTER_LIMITER, 'hall', MASTER_LIMITER])
     // The engine's stages stand between the plate and it: the take is what leaves the Tone stage.
-    expect(inserts()[3]).toBe(live.toneStage)
+    expect(inserts().slice(0, 3)).toEqual([plateOf(live), live.vibeStage, live.toneStage])
+    expect(inserts()[3].id).toBe(MASTER_LIMITER)
     const intoFirst = asNode(live.toneStage.output)
     expect(intoFirst.isConnectedTo(mix!)).toBe(true)
     expect(before().isConnectedTo(mix!)).toBe(false)
