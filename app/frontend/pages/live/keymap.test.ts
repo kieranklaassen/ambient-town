@@ -653,6 +653,35 @@ describe('resolveShortcutAction', () => {
     expect(shortcutKeys('stroke.merge')).toBe('Mod+J')
   })
 
+  it('maps Mod+E to Split at the playhead, with a stroke selected or with none, as Live splits a clip', () => {
+    const split = { key: 'e', code: 'KeyE', metaKey: true }
+    // With none selected it is every stroke under the playhead: the key is the app's either way.
+    expect(resolveShortcutAction(event(split))).toBe('stroke.split')
+    expect(resolveShortcutAction(event({ ...split, strokeSelected: true }))).toBe('stroke.split')
+    expect(resolveShortcutAction(event({ key: 'e', code: 'KeyE', ctrlKey: true }))).toBe('stroke.split')
+    // Text selected on the page is what a Mac's Cmd+E takes to its search.
+    expect(resolveShortcutAction(event({ ...split, textSelected: true }))).toBeNull()
+    // A text field keeps it, an open overlay too, and a held key cuts once.
+    for (const held of [{ typing: true }, { overlayOpen: true }, { repeat: true }]) {
+      expect(resolveShortcutAction(event({ ...split, strokeSelected: true, ...held })), Object.keys(held)[0]).toBeNull()
+    }
+    // With Shift or Alt it is not Split.
+    expect(resolveShortcutAction(event({ ...split, shiftKey: true }))).not.toBe('stroke.split')
+    expect(resolveShortcutAction(event({ ...split, altKey: true }))).not.toBe('stroke.split')
+    // A bare E is a note of the computer keyboard.
+    expect(resolveShortcutAction(event({ key: 'e', code: 'KeyE', strokeSelected: true }))).not.toBe('stroke.split')
+    // The browser would put its address bar's search there.
+    expect(shouldPreventDefault('stroke.split')).toBe(true)
+    expect(shortcutKeys('stroke.split')).toBe('Mod+E')
+  })
+
+  it('lists Split with the editing keys, beside Merge', () => {
+    const editing = SHORTCUT_SECTIONS.find((section) => section.entries.some((entry) => entry.keys === 'Mod+J'))
+    const entry = editing?.entries.find((each) => each.keys === 'Mod+E')
+    expect(entry?.description).toMatch(/split/i)
+    expect(entry?.description).toMatch(/playhead/)
+  })
+
   it('lists Shift and a click, Select All and Merge with the editing keys', () => {
     const editing = SHORTCUT_SECTIONS.find((section) => section.entries.some((entry) => entry.keys === 'Mod+J'))
     expect(editing?.entries.find((entry) => entry.keys === 'Shift+click a stroke')?.description).toMatch(/add the stroke to the selection/)

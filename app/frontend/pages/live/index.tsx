@@ -412,6 +412,7 @@ import {
   type StrokeChords,
 } from './stroke-chords'
 import StrokeMenu from './stroke-menu'
+import { selectionAfterSplit, splitNote, splitPlaceSec, splitRefusal, splitStrokesAt, type SplitPlace, type StrokeMenuPlace } from './stroke-split'
 import { SampleMenu, type RandomizeTools } from './randomize'
 import { MERGE_NEEDS_TWO } from './stroke-merge'
 import {
@@ -3296,9 +3297,10 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // away. And Again: the stroke it varied stands where it stood. Again's line is a sentence, so it stands where
   // the status bar has its hint, and among the top bar's notes only where there is no status bar.
   // So is what a stroke's chords were set to (stroke-chords.ts): the stroke shows one chord of them at a time.
-  const [tapNote, setTapNote] = useState<{ says: string; of: 'tap' | 'again' | 'chords' | 'merge' } | null>(null)
+  // And what a split cut (stroke-split.ts): the pieces lie where the stroke lay, with only a seam to show for it.
+  const [tapNote, setTapNote] = useState<{ says: string; of: 'tap' | 'again' | 'chords' | 'merge' | 'split' } | null>(null)
   const tapNoteTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  function sayInPassing(says: string, of: 'tap' | 'again' | 'chords' | 'merge') {
+  function sayInPassing(says: string, of: 'tap' | 'again' | 'chords' | 'merge' | 'split') {
     if (tapNoteTimer.current !== null) clearTimeout(tapNoteTimer.current)
     setTapNote({ says, of })
     tapNoteTimer.current = setTimeout(
@@ -3522,15 +3524,16 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   }
 
   // The stroke's menu: a right-click on it, Chords on its row, or the command (stroke-menu.tsx).
-  const [strokeMenu, setStrokeMenu] = useState<{ id: string; at: MenuAt } | null>(null)
+  // `on` is the place on the timeline it was asked for at, where a pointer asked: Split here cuts there.
+  const [strokeMenu, setStrokeMenu] = useState<{ id: string; at: MenuAt; on?: StrokeMenuPlace } | null>(null)
   const menuStroke = strokeMenu ? (regions.find((stroke) => stroke.id === strokeMenu.id) ?? null) : null
   // The menu of a stroke that is one of several selected is about all of them, where a row can be.
   const menuSeveral = menuStroke !== null && chosen.length > 1 && chosen.some((stroke) => stroke.id === menuStroke.id)
-  const openStrokeMenu = useCallback((id: string, at: MenuAt) => {
+  const openStrokeMenu = useCallback((id: string, at: MenuAt, on?: StrokeMenuPlace) => {
     // A stroke that is one of several selected keeps them, and is then the one picked last: its menu has Merge for
     // them all, and Again, Mute and the rest of the page go by the stroke that was pressed.
     setSelection((previous) => (isSelected(previous, id) ? pickLast(previous, id) : selectOnly(id)))
-    setStrokeMenu({ id, at })
+    setStrokeMenu({ id, at, on })
   }, [])
   // The rest that asked for it was a palm's (timeline.tsx): that stroke's menu is shut, if it is the one open.
   const takeBackStrokeMenu = useCallback((id: string) => {
@@ -3800,6 +3803,29 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     void mergeStrokes(chosen.map((stroke) => stroke.id)).then((outcome) =>
       sayInPassing(outcome.merged ? outcome.note : outcome.reason, 'merge'),
     )
+  }
+
+  /**
+   * Split (`stroke-split.ts`): the strokes at `atSec` are cut there, each into pieces that play what it
+   * played. `only` names the strokes it is about, null for every stroke on the field. One undo step. A
+   * selected stroke that was cut gives its place in the selection to the part after the cut, and a line
+   * that passes says what was cut, or why nothing was.
+   */
+  function splitStrokes(atSec: number, only: ReadonlySet<string> | null, place: SplitPlace) {
+    const outcome = splitStrokesAt(arrangement.strokes, atSec, only)
+    const { strokes, cut } = outcome
+    if (cut.length === 0) {
+      sayInPassing(splitRefusal(arrangement.strokes, atSec, only, place), 'split')
+      return
+    }
+    arrangement.commit(strokes, cut.length === 1 ? 'Split stroke' : 'Split strokes')
+    setSelection((previous) => selectionAfterSplit(previous, cut))
+    sayInPassing(splitNote(outcome, place), 'split')
+  }
+
+  /** Split, as its key and Find ask for it, as Live's Mod+E: at the playhead, the strokes selected, or with none every stroke it lies on. */
+  function splitAtPlayhead() {
+    splitStrokes(playhead.get(), chosen.length > 0 ? new Set(chosen.map((stroke) => stroke.id)) : null, 'the playhead')
   }
 
   // The stroke Copy or Cut took: the app's own clipboard, kept while the page is open.
@@ -4673,6 +4699,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         return
       case 'stroke.merge':
         mergeSelected()
+        return
+      case 'stroke.split':
+        splitAtPlayhead()
         return
       case 'stroke.selectAll':
         selectEveryStroke()
@@ -6259,8 +6288,16 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           className="truncate px-1.5 text-[10px] text-al-muted"
           role="status"
           title={tapNote.says}
-          data-testid={tapNote.of === 'again' ? 'again-note' : tapNote.of === 'chords' ? 'chords-note' : tapNote.of === 'merge' ? 'merge-note' : 'tap-note'}
-          {...(tapNote.of === 'merge'
+          data-testid={tapNote.of === 'again' ? 'again-note' : tapNote.of === 'chords' ? 'chords-note' : tapNote.of === 'merge' ? 'merge-note' : tapNote.of === 'split' ? 'split-note' : 'tap-note'}
+          {...(tapNote.of === 'split'
+            ? infoProps(
+                'Split',
+                infoText(
+                  'Split cut strokes in pieces that lie end to end, each with the part of the sound it had. This line says which were cut and what of it changes the sound, or why none was, and goes after a moment.',
+                  keyLine('stroke.split'),
+                ),
+              )
+            : tapNote.of === 'merge'
             ? infoProps(
                 'Merge',
                 infoText(
@@ -8018,6 +8055,14 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             onMute={() => (menuSeveral ? muteSelected() : changeClip({ ...menuStroke, muted: !menuStroke.muted }))}
             onDelete={() => (menuSeveral ? deleteSelected() : removeClip(menuStroke.id))}
             onMerge={mergeSelected}
+            splitHere={strokeMenu.on !== undefined}
+            onSplit={() => {
+              // The stroke that was pressed, and where it is one of several selected, each of them the place lies on.
+              const only = new Set(menuSeveral ? chosen.map((stroke) => stroke.id) : [menuStroke.id])
+              const on = strokeMenu.on
+              if (on) splitStrokes(splitPlaceSec(menuStroke, on.sec, on.stepSec), only, 'that place')
+              else splitStrokes(playhead.get(), only, 'the playhead')
+            }}
             onChords={(chords) => void giveChords([{ id: menuStroke.id, chords }])}
             onRandom={() => giveRandomChords(menuStroke)}
             onClose={() => setStrokeMenu(null)}

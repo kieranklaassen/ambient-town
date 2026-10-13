@@ -28,6 +28,8 @@ import { ROW_PX, createSampleRegion, type SampleRegion } from '@/pages/live/time
 // second, and 24 rows of 20 px.
 const FIELD = { width: 800, height: 24 * ROW_PX }
 const PX_PER_SEC = 25
+/** Where on the timeline a menu was asked for (`StrokeMenuPlace`): what Split here goes by, pinned in stroke-copy-and-chain.test.tsx. */
+const SOMEWHERE = expect.objectContaining({ sec: expect.any(Number), stepSec: expect.any(Number) })
 
 /** The strokes on the field, for the rectangles jsdom does not lay out. */
 let onField: readonly SampleRegion[] = []
@@ -81,7 +83,7 @@ const THREE = [stroke('a', 2, 2), stroke('b', 10, 6), stroke('c', 20, 10)]
 interface Spies {
   onSeek: ReturnType<typeof vi.fn>
   onOpenChain: ReturnType<typeof vi.fn>
-  onStrokeMenu: ReturnType<typeof vi.fn<(clipId: string, at: { x: number; y: number }) => void>>
+  onStrokeMenu: ReturnType<typeof vi.fn<(clipId: string, at: { x: number; y: number }, on?: { sec: number; stepSec: number }) => void>>
 }
 
 /** The field on an arrangement, holding the strokes selected as the page holds them. */
@@ -283,11 +285,11 @@ describe('Several strokes selected on the field', () => {
     click('c', SHIFT)
     // One of the others, not the one picked last.
     expect(rightClick('a')).toBe(false)
-    expect(spies.onStrokeMenu).toHaveBeenLastCalledWith('a', { x: bodyOf('a').clientX, y: bodyOf('a').clientY })
+    expect(spies.onStrokeMenu).toHaveBeenLastCalledWith('a', { x: bodyOf('a').clientX, y: bodyOf('a').clientY }, SOMEWHERE)
     expect(picked()).toBe('a b c')
     // And the one picked last.
     rightClick('c')
-    expect(spies.onStrokeMenu).toHaveBeenLastCalledWith('c', { x: bodyOf('c').clientX, y: bodyOf('c').clientY })
+    expect(spies.onStrokeMenu).toHaveBeenLastCalledWith('c', { x: bodyOf('c').clientX, y: bodyOf('c').clientY }, SOMEWHERE)
     expect(picked()).toBe('a b c')
     expect(lit()).toEqual(['a', 'b', 'c'])
   })
@@ -297,7 +299,7 @@ describe('Several strokes selected on the field', () => {
     click('a')
     click('b', SHIFT)
     rightClick('c')
-    expect(spies.onStrokeMenu).toHaveBeenLastCalledWith('c', { x: bodyOf('c').clientX, y: bodyOf('c').clientY })
+    expect(spies.onStrokeMenu).toHaveBeenLastCalledWith('c', { x: bodyOf('c').clientX, y: bodyOf('c').clientY }, SOMEWHERE)
     expect(picked()).toBe('c')
     expect(lit()).toEqual(['c'])
   })

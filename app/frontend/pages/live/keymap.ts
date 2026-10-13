@@ -77,6 +77,7 @@ export type ShortcutAction =
   | 'stroke.cut'
   | 'stroke.paste'
   | 'stroke.merge'
+  | 'stroke.split'
   | 'stroke.selectAll'
   | 'nudge.left'
   | 'nudge.right'
@@ -280,6 +281,7 @@ const ACTION_KEYS: Partial<Record<ShortcutAction, string>> = {
   'stroke.cut': 'Mod+X',
   'stroke.paste': 'Mod+V',
   'stroke.merge': 'Mod+J',
+  'stroke.split': 'Mod+E',
   'stroke.selectAll': 'Mod+A',
   'nudge.left': '←',
   'nudge.right': '→',
@@ -394,6 +396,11 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
         keys: 'Mod+J',
         description:
           'Merge the selected strokes into one stroke of one new sound, rendered to audio (Live\'s Consolidate); a right-click on one of them has Merge too',
+      },
+      {
+        keys: 'Mod+E',
+        description:
+          'Split at the playhead: the selected strokes it lies on are cut there, or with none selected every stroke it lies on. Each piece plays the part of the sound it had, and the part after the cut is selected. A right-click on a stroke has Split here, at the pointer',
       },
       { keys: 'Mod+U', description: 'In a piece read by BPM: Quantize, which puts the selected stroke on the grid, its start and its end; with several selected, each of them' },
       { keys: 'Delete', description: 'Remove the selected stroke or marker' },
@@ -928,6 +935,10 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
       // Consolidate: the selected strokes become one. With none selected the key stays the browser's.
       case 'j':
         return event.strokeSelected ? 'stroke.merge' : null
+      // Split, at the playhead: the strokes selected, or with none every stroke it lies on. With text selected on
+      // the page the key stays the browser's, which on a Mac takes that text to its search.
+      case 'e':
+        return event.textSelected ? null : 'stroke.split'
       case 'u':
         // Live's Quantize, onto the grid: with no stroke selected, or in a piece read by time, the key stays the browser's own.
         return event.strokeSelected && event.gridShown ? 'stroke.quantize' : null
@@ -1051,6 +1062,8 @@ export function shouldPreventDefault(action: ShortcutAction): boolean {
     case 'stroke.cut':
     case 'stroke.paste':
     case 'stroke.merge':
+    // Mod+E is the address bar's search in some browsers.
+    case 'stroke.split':
     case 'stroke.selectAll':
     case 'nudge.left':
     case 'nudge.right':

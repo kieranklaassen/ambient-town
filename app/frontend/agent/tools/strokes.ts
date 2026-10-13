@@ -41,6 +41,7 @@ import {
   type StrokeChords,
   MAX_CHORD_SOUNDS,
 } from '@/pages/live/stroke-chords'
+import { SPLIT_SHORTEST, splitAsides, splitHeld, splitStrokesAt } from '@/pages/live/stroke-split'
 import { strokesVariedAgain } from '@/pages/live/stroke-variants'
 import {
   MIN_CLIP_SEC,
@@ -832,6 +833,73 @@ export const strokeTools: AgentTool[] = [
           .map(describeIn(host)),
         split: after.filter((stroke) => !beforeIds.has(stroke.id)).map(describeIn(host)),
         total: after.length,
+      }
+    },
+  },
+  {
+    name: 'split_strokes',
+    title: 'Split strokes',
+    description:
+      `Cuts strokes at a time on the timeline: Split (Mod+E, at the playhead; Split here in a stroke's menu, at the pointer; Split in Ableton Live). Nothing is taken off a stroke: its pieces lie end to end and each plays the part of the sound it played, at the level it played. It is what comes before moving, deleting, muting, reversing, fading or levelling a part of a stroke by itself (update_strokes, remove_strokes with the piece's id). The first piece keeps the stroke's id and its fade in, the last has its fade out, and level automation is cut where the stroke is, with the level that played at the cut. A stroke that repeats its sound and is cut inside a repeat comes out as three pieces (up to the cut, the rest of that repeat, the repeats after it), since a piece repeats its sound from where it enters it; a cut within ${SPLIT_SHORTEST} before a repeat is made on the repeat, and splitAtSec says where. Limit it to some strokes or one sound, else every stroke that sounds across atSec is cut. A stroke atSec does not lie on, or lies within ${SPLIT_SHORTEST} of an end of, is left as it is and listed under unchanged with why. What a cut changes in the sound by itself: for 5 ms at a cut made partway through a sound the piece before it runs on, fading, under the piece after it, which can be up to twice as loud for those 5 ms. What else changes, and the answer says so under heard: a fade a cut falls inside ends at the cut, strokes that share a row cross-fade with the pieces otherwise than they did with the stroke, and each piece of a stroke left to chance is drawn on its own from then on. And where the tempo is changed later, the pieces of a sound that does not keep time stay on their beats and no longer lie end to end. One undo step.`,
+    area: 'strokes',
+    input: object(
+      {
+        atSec: number('Where to cut, in seconds on the timeline. It is taken as given: it does not snap.', { minimum: 0, maximum: MAX_LOOP_LENGTH_SEC }),
+        strokeIds: list('Only these strokes.', STROKE_ID, { maxItems: 256 }),
+        soundId: { ...SOUND_ID, description: 'Only strokes of this sound.' },
+      },
+      ['atSec'],
+    ),
+    run: async (args: { atSec: number; strokeIds?: string[]; soundId?: number }, host) => {
+      withinLoop('atSec', args.atSec)
+      const named = args.strokeIds ? args.strokeIds.map((id) => findStroke(host, id)) : null
+      const before = host.arrangement.strokes
+      const asked = (named ?? before).filter((stroke) => args.soundId === undefined || stroke.sampleId === args.soundId)
+      const only = new Set(asked.map((stroke) => stroke.id))
+      const outcome = splitStrokesAt(before, args.atSec, only)
+      const { strokes, cut } = outcome
+      const why = (stroke: SampleRegion): string => {
+        const held = splitHeld(stroke, args.atSec)
+        if (held === 'away') return `It does not sound across ${args.atSec} s: it runs from ${round(stroke.startSec)} to ${round(clipEndSec(stroke))} s.`
+        if (held === 'loading') return 'Its sound is still loading: it can be split once it is decoded (soundNotDecodedYet in list_strokes).'
+        return `${args.atSec} s is within ${SPLIT_SHORTEST} of one of its ends (${round(stroke.startSec)} to ${round(clipEndSec(stroke))} s): a piece is ${SPLIT_SHORTEST} long at the least.`
+      }
+      // Nothing to cut is a refusal, with why: a call that changed nothing should not read as one that did.
+      if (cut.length === 0) {
+        const near = asked.find((stroke) => splitHeld(stroke, args.atSec) !== 'away')
+        fail(
+          near
+            ? `Nothing was split. "${near.name}": ${why(near)}`
+            : `Nothing was split: none of ${named || args.soundId !== undefined ? 'those strokes' : 'the strokes on the field'} sounds across ${args.atSec} s. Call list_strokes for where each starts and ends.`,
+        )
+      }
+      host.arrangement.commit(strokes, cut.length === 1 ? 'Split stroke' : 'Split strokes')
+      await host.settle()
+      const now = new Map(host.arrangement.strokes.map((stroke) => [stroke.id, stroke]))
+      const describe = describeIn(host)
+      const wasCut = new Set(cut.map(({ of }) => of.id))
+      const heard = splitAsides(outcome)
+      return {
+        split: cut.map(({ of, pieces }) => ({
+          strokeId: of.id,
+          // Where the cut was made: atSec, or the repeat just after it.
+          splitAtSec: round(pieces[1].startSec),
+          pieces: pieces.flatMap((piece) => {
+            const held = now.get(piece.id)
+            return held ? [describe(held)] : []
+          }),
+        })),
+        // What of the cut changes the sound past the join: a fade or a cross-fade it fell inside, a stroke left to chance.
+        ...(heard.length > 0 ? { heard } : {}),
+        // Only the strokes that were named: with none named, a stroke the place does not lie on was not asked about.
+        ...(named
+          ? {
+              unchanged: asked
+                .filter((stroke) => !wasCut.has(stroke.id))
+                .map((stroke) => ({ strokeId: stroke.id, name: stroke.name, why: why(stroke) })),
+            }
+          : {}),
+        total: host.arrangement.strokes.length,
       }
     },
   },

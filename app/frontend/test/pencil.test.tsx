@@ -38,6 +38,8 @@ import { undescribedControls } from './info-coverage'
 // second, a beat every 12.5 px, and 24 rows of 20 px.
 const FIELD = { width: 800, height: 24 * ROW_PX }
 const PX_PER_SEC = 25
+/** Where on the timeline a menu was asked for (`StrokeMenuPlace`): what Split here goes by, pinned in stroke-copy-and-chain.test.tsx. */
+const SOMEWHERE = expect.objectContaining({ sec: expect.any(Number), stepSec: expect.any(Number) })
 
 /** The clock the field reads: taps, palms and scratches are all a matter of when. */
 let clock = 0
@@ -814,7 +816,7 @@ describe('A hand that rested on a stroke until its menu was asked for', () => {
   it('is asked for the menu like any finger, with the stroke selected, whatever tool the pen has', () => {
     for (const tool of ['select', 'paint'] as const) {
       const { spies, clip, view } = rested(tool)
-      expect(spies.onStrokeMenu, tool).toHaveBeenCalledExactlyOnceWith(clip.id, { x: 200, y: 70 })
+      expect(spies.onStrokeMenu, tool).toHaveBeenCalledExactlyOnceWith(clip.id, { x: 200, y: 70 }, SOMEWHERE)
       expect(selected(), tool).toBe(clip.id)
       expect(spies.onStrokeMenuTakeBack, tool).not.toHaveBeenCalled()
       view.unmount()
