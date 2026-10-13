@@ -228,22 +228,24 @@ A new version of the app is a build that copies in use update themselves to: sig
 
 | Step | What it does | What stops it |
 | --- | --- | --- |
-| Before anything is built | Reads what signing is set up, the checkout, and the two `node_modules` | Signing that is not set up, or names no notary's profile: the build would be ad-hoc or not notarized. Changes that are not committed: the build would name a commit it is not. A `node_modules` that is not what its `package-lock.json` names, the page's or `desktop/`'s: the build would carry an older engine or an older Electron than the commit. The last two are let through with `-- --as-is` |
-| `npm run desktop:host` | Builds the plug-in host again. With nothing to do it is over in seconds; after the engine moved it is what keeps the host of an older engine out of the app | The host not building |
-| `npm run desktop:package` | Builds the page and the app, signs, notarizes, makes the disk image and the zip. For Apple and Intel chips when the host is built for both (`lipo -archs` says), for this Mac's chip otherwise | The build not coming out; and a build that came out ad-hoc, not notarized, or with no zip beside it, which is not sent |
+| Before anything is built | Reads what signing is set up, the checkout, and the two `node_modules` | Signing that is not set up, or names no notary's profile: the build would be ad-hoc or not notarized. Changes that are not committed, or a checkout `git status` cannot read: the build would name a commit it is not. A `node_modules` that is not what its `package-lock.json` names, the page's or `desktop/`'s: the build would carry an older engine or an older Electron than the commit. The last two are let through with `-- --as-is` |
+| `npm run desktop:host` | Builds the plug-in host again. With nothing to do it is over in seconds; after the engine moved it is what keeps the host of an older engine out of the app. A host that was never built is built for both chips, with the two variables above | The host not building. And a host that `lipo -archs` says is built for one chip, or cannot read: a release is for Apple and Intel chips |
+| `npm run desktop:package -- --universal` | Builds the page and the app, signs, notarizes, makes the disk image and the zip | The build not coming out; and a build that came out ad-hoc, not notarized, or with no zip beside it, which is not sent |
 | `npm run desktop:publish` | Sends the disk image, then the zip | What stops a publish (Publish, above). The build stays where it is, and `npm run desktop:publish` sends it without building again |
+
+**A release is for both chips unless it is told otherwise.** The site offers a build only to copies on a chip it runs on, so a release for one chip leaves the copies on the other without it, and nothing tells them. A host built for one chip therefore stops the release, and it says the command that builds the host for both. `-- --this-chip` is for when one chip is meant.
 
 It says which commit it releases, and when `origin/main` as it was last fetched has commits the checkout does not, it says so and goes on: only a `git pull` before it makes the release the newest main.
 
 ```bash
-npm run desktop:release -- --this-chip          # for this Mac's chip only
-npm run desktop:release -- --universal          # for both, without asking the host
+npm run desktop:release -- --this-chip          # for this Mac's chip only: copies on the other chip are not offered it
+npm run desktop:release -- --universal          # for both, without first asking what the host is built for
 npm run desktop:release -- --skip-host          # with the plug-in host as it stands
 npm run desktop:release -- --as-is              # with changes in the checkout, or node_modules behind the lockfile
 npm run desktop:release -- --account ~/somewhere   # passed on to the publish step
 ```
 
-A host kept in another folder (`AMBIENT_LIVE_PLUGIN_HOST`) is not built by it. The keychain may ask for `codesign`, and the publish step asks for the owner's email address and password when the app on the Mac is not signed in, so it is run by a person in Terminal.
+A host kept in another folder (`AMBIENT_LIVE_PLUGIN_HOST`) is not built by it, and is asked for its chips like the other. Ctrl+C ends the step that is running, and the release with it. The keychain may ask for `codesign`, and the publish step asks for the owner's email address and password when the app on the Mac is not signed in, so it is run by a person in Terminal.
 
 **Every release is signed with the same Developer ID.** Electron's updater takes an update only from the developer who signed the running copy. A release signed with another team's certificate is refused by every copy in use, each of which then has to be replaced by hand once.
 

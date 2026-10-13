@@ -39,10 +39,13 @@ afterEach(() => rmSync(repo, { recursive: true, force: true }))
 
 /**
  * A Mac with a checkout to release from. `signing` is what signing.json
- * names, `changed` what `git status` prints, `chips` what `lipo` says of the
- * host, `built` the build.json the packaging leaves (with the files it names
- * beside it), and `host`, `packs` and `publishes` are what the three steps
- * end with. Everything that was run, handed the terminal and said is kept.
+ * names, `changed` what `git status` prints (null: git fails), `chips` what
+ * `lipo` says of the host, `hostSetUp` whether the host's build folder was
+ * set up before, `built` the build.json the packaging leaves (with the files
+ * it names beside it), and `host`, `packs` and `publishes` are what the three
+ * steps end with. Everything that was run and handed the terminal is kept in
+ * the order it happened (`did`), and by kind, with what was said and the
+ * environment each step was handed.
  */
 function mac({
   signing = { identity: OURS, keychainProfile: PROFILE },
@@ -51,6 +54,7 @@ function mac({
   ahead = '0',
   chips = 'x86_64 arm64',
   lipo = 0,
+  hostSetUp = true,
   built = { file: IMAGE, update_file: ZIP, signed: 'developer-id', notarized: true },
   zipMade = true,
   host = 0,
@@ -61,8 +65,9 @@ function mac({
   platform = 'darwin',
 } = {}) {
   if (signing !== null) write(join(repo, 'desktop', SIGNING_FILE), signing)
+  if (hostSetUp) write(join(repo, 'desktop', 'build', 'host', 'CMakeCache.txt'), 'CMAKE_GENERATOR:INTERNAL=Ninja\n')
   const dist = join(repo, 'desktop', 'build', 'dist')
-  const there = { ran: [], handed: [], said: [] }
+  const there = { did: [], ran: [], handed: [], envs: [], said: [] }
   const step = (command, args) => [command === 'a-node' ? 'node' : command, ...args.map((arg) => arg.replace(`${repo}/`, ''))].join(' ')
   return {
     there,
@@ -76,16 +81,19 @@ function mac({
         run: (command, args, { cwd }) => {
           assert.equal(cwd, repo)
           there.ran.push(step(command, args))
-          if (command === 'git' && args[0] === 'status') return { status: 0, stdout: changed }
+          there.did.push(step(command, args))
+          if (command === 'git' && args[0] === 'status') return changed === null ? { status: 128, stdout: '' } : { status: 0, stdout: changed }
           if (command === 'git' && args[0] === 'log') return head === null ? { status: 128, stdout: '' } : { status: 0, stdout: `${head}\n` }
           if (command === 'git' && args[0] === 'rev-list') return ahead === null ? { status: 128, stdout: '' } : { status: 0, stdout: `${ahead}\n` }
           if (command === 'lipo') return lipo === 0 ? { status: 0, stdout: `${chips}\n` } : { status: lipo, stdout: '' }
           throw new Error(`nothing stands in for ${command}`)
         },
-        hand: (command, args, { cwd }) => {
+        hand: (command, args, { cwd, env: added }) => {
           assert.equal(cwd, repo)
           const line = step(command, args)
           there.handed.push(line)
+          there.did.push(line)
+          there.envs.push(added ?? null)
           if (line === 'npm run desktop:host') return host
           if (line.startsWith('npm run desktop:package')) {
             if (packs === 0 && built !== null) {
@@ -119,36 +127,65 @@ describe('a release', () => {
     assert.equal(there.said.some((line) => /origin\/main/.test(line)), false)
   })
 
-  it('builds for this chip when the host is built for one', async () => {
-    const { there, run } = mac({ chips: 'arm64', built: { file: IMAGE, update_file: ZIP, signed: 'developer-id', notarized: true } })
-    assert.equal(await run(), 0)
-    assert.deepEqual(there.handed, [HOST, PACKAGE, PUBLISH])
-    assert.match(there.said.join('\n'), /The plug-in host is built for arm64 only, so the app is for this Mac's chip\./)
-  })
-
-  it('builds for this chip when the host cannot be read', async () => {
-    const { there, run } = mac({ lipo: null })
-    assert.equal(await run(), 0)
-    assert.deepEqual(there.handed, [HOST, PACKAGE, PUBLISH])
-    assert.match(there.said.join('\n'), /not one whose chips could be read/)
-  })
-
-  it('reads the chips of the host in desktop/build/host, after it was built', async () => {
+  it('asks the host for its chips once it is built, and before the app is', async () => {
     const { there, run } = mac()
     await run()
-    assert.deepEqual(there.ran.at(-1), 'lipo -archs desktop/build/host/LiveMixPluginHost_artefacts/Release/live-mix-plugin-host.app/Contents/MacOS/live-mix-plugin-host')
+    const lipo = 'lipo -archs desktop/build/host/LiveMixPluginHost_artefacts/Release/live-mix-plugin-host.app/Contents/MacOS/live-mix-plugin-host'
+    assert.deepEqual(there.did.slice(there.did.indexOf(HOST)), [HOST, lipo, `${PACKAGE} --universal`, PUBLISH])
   })
 
-  it('takes the word of --this-chip and of --universal and asks no host', async () => {
-    const one = mac({ options: { thisChip: true } })
-    assert.equal(await one.run(), 0)
-    assert.deepEqual(one.there.handed, [HOST, PACKAGE, PUBLISH])
-    assert.equal(one.there.ran.some((line) => line.startsWith('lipo')), false)
+  it('builds the host as its folder is set up, and says no chips to it', async () => {
+    const { there, run } = mac()
+    await run()
+    assert.deepEqual(there.envs, [null, null, null])
+  })
 
-    const both = mac({ options: { universal: true }, chips: 'arm64' })
-    assert.equal(await both.run(), 0)
-    assert.deepEqual(both.there.handed, [HOST, `${PACKAGE} --universal`, PUBLISH])
-    assert.equal(both.there.ran.some((line) => line.startsWith('lipo')), false)
+  it('builds a host that was never built for both chips', async () => {
+    const fresh = mac({ hostSetUp: false })
+    assert.equal(await fresh.run(), 0)
+    assert.deepEqual(fresh.there.envs[0], { CMAKE_OSX_ARCHITECTURES: 'arm64;x86_64', MACOSX_DEPLOYMENT_TARGET: '11.0' })
+    assert.match(fresh.there.said.join('\n'), /The plug-in host, for Apple and Intel chips\. The first build takes about ten minutes:/)
+  })
+
+  it('leaves the chips of a first host build to the environment where it names them, and to the Mac with --this-chip', async () => {
+    const named = mac({ hostSetUp: false, env: { MACOSX_DEPLOYMENT_TARGET: '12.0' } })
+    assert.equal(await named.run(), 0)
+    assert.deepEqual(named.there.envs[0], { CMAKE_OSX_ARCHITECTURES: 'arm64;x86_64', MACOSX_DEPLOYMENT_TARGET: '12.0' })
+
+    const one = mac({ hostSetUp: false, options: { thisChip: true } })
+    assert.equal(await one.run(), 0)
+    assert.equal(one.there.envs[0], null)
+  })
+
+  it('stops over a host built for one chip, before the app is built, and says how it is built for both', async () => {
+    const { there, run } = mac({ chips: 'arm64' })
+    assert.equal(await run(), 1)
+    assert.deepEqual(there.handed, [HOST])
+    assert.match(there.said.at(-3), /The plug-in host is built for arm64 only, and a release is for Apple and Intel chips/)
+    assert.match(there.said.at(-2), /rm -rf desktop\/build\/host && CMAKE_OSX_ARCHITECTURES="arm64;x86_64" MACOSX_DEPLOYMENT_TARGET=11\.0 npm run desktop:host$/)
+    assert.match(there.said.at(-1), /--this-chip releases for this Mac's chip alone/)
+  })
+
+  it('stops over a host whose chips cannot be read', async () => {
+    const { there, run } = mac({ lipo: null })
+    assert.equal(await run(), 1)
+    assert.deepEqual(there.handed, [HOST])
+    assert.match(there.said.at(-3), /lipo could not say which chips the plug-in host is built for/)
+  })
+
+  it('releases for this chip with --this-chip, asks no host, and says who is not offered it', async () => {
+    const { there, run } = mac({ options: { thisChip: true }, chips: 'arm64' })
+    assert.equal(await run(), 0)
+    assert.deepEqual(there.handed, [HOST, PACKAGE, PUBLISH])
+    assert.equal(there.ran.some((line) => line.startsWith('lipo')), false)
+    assert.match(there.said.at(-2), /^That is the new version, for this Mac's chip: a copy on the other chip is not offered it\./)
+  })
+
+  it('goes on for both chips with --universal without asking the host', async () => {
+    const { there, run } = mac({ options: { universal: true }, chips: 'arm64' })
+    assert.equal(await run(), 0)
+    assert.deepEqual(there.handed, [HOST, `${PACKAGE} --universal`, PUBLISH])
+    assert.equal(there.ran.some((line) => line.startsWith('lipo')), false)
   })
 
   it('refuses both flags at once', async () => {
@@ -157,15 +194,36 @@ describe('a release', () => {
     assert.deepEqual(there.handed, [])
   })
 
-  it('leaves the host as it stands with --skip-host, and one that is kept in another folder', async () => {
-    const skipped = mac({ options: { skipHost: true } })
-    assert.equal(await skipped.run(), 0)
-    assert.deepEqual(skipped.there.handed, [`${PACKAGE} --universal`, PUBLISH])
+  it('leaves the host as it stands with --skip-host', async () => {
+    const { there, run } = mac({ options: { skipHost: true } })
+    assert.equal(await run(), 0)
+    assert.deepEqual(there.handed, [`${PACKAGE} --universal`, PUBLISH])
+  })
 
+  it('does not build a host kept in another folder, and reads it where the packaging does', async () => {
+    const tail = 'LiveMixPluginHost_artefacts/Release/live-mix-plugin-host.app/Contents/MacOS/live-mix-plugin-host'
     const elsewhere = mac({ env: { AMBIENT_LIVE_PLUGIN_HOST: '/somewhere/host' } })
     assert.equal(await elsewhere.run(), 0)
     assert.deepEqual(elsewhere.there.handed, [`${PACKAGE} --universal`, PUBLISH])
-    assert.equal(elsewhere.there.ran.at(-1), 'lipo -archs /somewhere/host/LiveMixPluginHost_artefacts/Release/live-mix-plugin-host.app/Contents/MacOS/live-mix-plugin-host')
+    assert.equal(elsewhere.there.ran.at(-1), `lipo -archs /somewhere/host/${tail}`)
+
+    // The packaging runs in desktop/, so that is where a folder named from somewhere is.
+    const beside = mac({ env: { AMBIENT_LIVE_PLUGIN_HOST: '../a-host' } })
+    assert.equal(await beside.run(), 0)
+    assert.equal(beside.there.ran.at(-1), `lipo -archs a-host/${tail}`)
+
+    // Set to nothing it is desktop/ itself to package.mjs, which then finds no host there.
+    const nothing = mac({ env: { AMBIENT_LIVE_PLUGIN_HOST: '' } })
+    assert.equal(await nothing.run(), 0)
+    assert.deepEqual(nothing.there.handed, [`${PACKAGE} --universal`, PUBLISH])
+    assert.equal(nothing.there.ran.at(-1), `lipo -archs desktop/${tail}`)
+  })
+
+  it('says what a host kept in another folder is to be built for, when it is built for one chip', async () => {
+    const { there, run } = mac({ env: { AMBIENT_LIVE_PLUGIN_HOST: '/somewhere/host' }, chips: 'x86_64' })
+    assert.equal(await run(), 1)
+    assert.deepEqual(there.handed, [])
+    assert.match(there.said.at(-1), /^Build that host for both, or release for this Mac's chip alone with -- --this-chip/)
   })
 
   it('passes the folder of the sign-in on to the publish step', async () => {
@@ -229,6 +287,17 @@ describe('what stops a release before anything is built', () => {
     assert.match(there.said[1], /--as-is/)
   })
 
+  it('a checkout git cannot read, which --as-is lets through', async () => {
+    const { there, run } = mac({ changed: null })
+    assert.equal(await run(), 1)
+    assert.deepEqual(there.handed, [])
+    assert.match(there.said[0], /^git could not say whether the checkout has changes/)
+
+    const anyway = mac({ changed: null, head: null, ahead: null, options: { asIs: true } })
+    assert.equal(await anyway.run(), 0)
+    assert.match(anyway.there.said.join('\n'), /Releasing what is in this folder, which git names no commit for\./)
+  })
+
   it('names the first changes and counts the rest', async () => {
     const changed = Array.from({ length: 11 }, (_, index) => ` M file-${index}.ts`).join('\n')
     const { there, run } = mac({ changed })
@@ -256,9 +325,11 @@ describe('what stops a release before anything is built', () => {
     assert.match(there.said[1], /npm run desktop:install brings it level/)
   })
 
-  it('and --as-is releases over changes and over a node_modules that is behind', async () => {
+  it('and --as-is releases over changes and over a node_modules that is behind, the page\'s or the shell\'s', async () => {
     write(join(repo, 'package-lock.json'), lockfile({ [`node_modules/${ENGINE}`]: engineAt('b'.repeat(40)) }))
     write(join(repo, 'node_modules', '.package-lock.json'), lockfile({ [`node_modules/${ENGINE}`]: engineAt('a'.repeat(40)) }))
+    write(join(repo, 'desktop', 'package-lock.json'), lockfile({ 'node_modules/electron': { version: '44.5.1' } }))
+    write(join(repo, 'desktop', 'node_modules', '.package-lock.json'), lockfile({ 'node_modules/electron': { version: '44.0.0' } }))
     const { there, run } = mac({ changed: ' M desktop/main.mjs\n', options: { asIs: true } })
     assert.equal(await run(), 0)
     assert.deepEqual(there.handed, [HOST, `${PACKAGE} --universal`, PUBLISH])
