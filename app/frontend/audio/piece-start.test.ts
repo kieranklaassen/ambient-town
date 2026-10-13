@@ -400,6 +400,142 @@ describe('another start', () => {
   })
 })
 
+describe('the master’s plate on a start', () => {
+  const types = (ops: Operation[]) => ops.map((op) => op.type)
+
+  it('sets the plate’s knobs for a start on the Plate, and switches on a plate that was off', () => {
+    const plain = createArrangementScore()
+    const knobs = spaceParams(startSpace(PLATE_SPACE)!, 0.37)
+    const ops = startOps(plain, start({ space: PLATE_SPACE, size: 0.37 }))
+    expect(ops[0]).toEqual({ type: 'device.setParams', device: 'reverb', params: knobs })
+    // Then the tools, the key, the seed and the start itself: nothing of the plate's comes off or is added.
+    expect(types(ops)).toEqual([
+      'device.setParams',
+      'device.add',
+      'device.add',
+      'score.setMeta',
+      'transport.seed',
+      'score.setMeta',
+    ])
+
+    const off = apply(plain, [{ type: 'device.bypass', device: 'reverb', bypass: true }])
+    const switched = startOps(off, start({ space: PLATE_SPACE, size: 0.37 }))
+    expect(switched.slice(0, 2)).toEqual([
+      { type: 'device.setParams', device: 'reverb', params: knobs },
+      { type: 'device.bypass', device: 'reverb', bypass: false },
+    ])
+    const started = apply(off, switched)
+    expect(started.master.inserts[0]).toEqual({ ...PLATE, params: knobs })
+    expect(started).toEqual(startedScore(start({ space: PLATE_SPACE, size: 0.37 })))
+
+    // On those knobs and switched on, a plate has nothing written to it.
+    const again = startOps(started, start({ space: PLATE_SPACE, size: 0.37, seed: 5 }))
+    expect(types(again)).toEqual(['score.setMeta', 'transport.seed', 'score.setMeta'])
+  })
+
+  it('puts the plate first on the master for a start on the Plate where the piece has none', () => {
+    const bare = apply(createArrangementScore(), [
+      { type: 'device.remove', id: 'reverb' },
+      { type: 'device.add', owner: MASTER_OWNER, device: { id: 'tape-1', deviceId: 'tape', params: {}, bypass: false }, index: 0 },
+    ])
+    expect(chainOf(bare)).toEqual(['tape', MASTER_LIMITER])
+    const ops = startOps(bare, start({ space: PLATE_SPACE, size: 1 }))
+    expect(ops[0]).toEqual({
+      type: 'device.add',
+      owner: MASTER_OWNER,
+      device: { ...PLATE, params: startSpace(PLATE_SPACE)!.large },
+      index: 0,
+    })
+    const started = apply(bare, ops)
+    // The tools still go in front of the limiter, behind what the master had.
+    expect(chainOf(started)).toEqual([MASTER_REVERB_DEVICE, 'tape', 'ambient-eq', 'ambient-comp', MASTER_LIMITER])
+    expect(masterReverbOf(started)).toBe(started.master.inserts[0])
+    expect(startDeviceOf(started)).toBeNull()
+  })
+
+  it('takes the plate off for a start on another space, and puts that reverb in front of the tools', () => {
+    const plain = createArrangementScore()
+    const ops = startOps(plain, start({ space: 'hall', size: 1 }))
+    expect(ops.slice(0, 2)).toEqual([
+      { type: 'device.remove', id: 'reverb' },
+      {
+        type: 'device.add',
+        owner: MASTER_OWNER,
+        device: { id: 'hall-reverb-1', deviceId: 'hall-reverb', params: startSpace('hall')!.large, bypass: false },
+        index: 0,
+      },
+    ])
+
+    // From a start on the Plate, with an effect of somebody's own in front of the plate: the plate
+    // comes off wherever it stands, and the reverb goes in front of the tools.
+    let score = startedScore(start({ space: PLATE_SPACE }))
+    score = apply(score, [
+      { type: 'device.add', owner: MASTER_OWNER, device: { id: 'tape-1', deviceId: 'tape', params: {}, bypass: false }, index: 0 },
+    ])
+    expect(chainOf(score)).toEqual(['tape', MASTER_REVERB_DEVICE, 'ambient-eq', 'ambient-comp', MASTER_LIMITER])
+    const next = apply(score, startOps(score, start({ space: 'wash' })))
+    expect(chainOf(next)).toEqual(['tape', 'ether-reverb', 'ambient-eq', 'ambient-comp', MASTER_LIMITER])
+    expect(masterReverbOf(next)).toBeNull()
+    expect(startDeviceOf(next)?.deviceId).toBe('ether-reverb')
+  })
+
+  it('takes the start’s reverb off and puts the plate first when a start goes from another space back to the Plate', () => {
+    let score = startedScore(start({ space: 'hall' }))
+    score = apply(score, [
+      { type: 'device.add', owner: MASTER_OWNER, device: { id: 'tape-1', deviceId: 'tape', params: {}, bypass: false }, index: 0 },
+    ])
+    expect(chainOf(score)).toEqual(['tape', 'hall-reverb', 'ambient-eq', 'ambient-comp', MASTER_LIMITER])
+    const ops = startOps(score, start({ space: PLATE_SPACE, size: 0 }))
+    expect(ops.slice(0, 2)).toEqual([
+      { type: 'device.remove', id: 'hall-reverb-1' },
+      { type: 'device.add', owner: MASTER_OWNER, device: { ...PLATE, params: startSpace(PLATE_SPACE)!.small }, index: 0 },
+    ])
+    const back = apply(score, ops)
+    expect(chainOf(back)).toEqual([MASTER_REVERB_DEVICE, 'tape', 'ambient-eq', 'ambient-comp', MASTER_LIMITER])
+    expect(startDeviceOf(back)).toBeNull()
+  })
+
+  it('puts the plate back at its defaults for a plain start: turned back, switched on, or added where the piece has none', () => {
+    // After a start on the Plate, its knobs go back.
+    const plated = startedScore(start({ space: PLATE_SPACE, size: 1 }))
+    expect(plainOps(plated)[0]).toEqual({ type: 'device.setParams', device: 'reverb', params: PLATE_DEFAULTS })
+    expect(apply(plated, plainOps(plated)).master.inserts[0]).toEqual(PLATE)
+    // Switched off since, it comes on as well.
+    const off = apply(plated, [{ type: 'device.bypass', device: 'reverb', bypass: true }])
+    expect(plainOps(off).slice(0, 2)).toEqual([
+      { type: 'device.setParams', device: 'reverb', params: PLATE_DEFAULTS },
+      { type: 'device.bypass', device: 'reverb', bypass: false },
+    ])
+    // After a start on another space the plate is put back, first, in the place of that space's reverb.
+    const hall = startedScore(start({ space: 'hall' }))
+    expect(plainOps(hall).slice(0, 2)).toEqual([
+      { type: 'device.remove', id: 'hall-reverb-1' },
+      { type: 'device.add', owner: MASTER_OWNER, device: PLATE, index: 0 },
+    ])
+    expect(apply(hall, plainOps(hall)).master.inserts[0]).toEqual(PLATE)
+  })
+
+  it('never writes the entry an earlier build kept the plate’s knobs in', () => {
+    const writes = (ops: Operation[]) =>
+      ops.filter((op) => op.type === 'score.setMeta' && Object.keys(op.patch).includes(REVERB_META))
+    const plain = createArrangementScore()
+    for (const space of START_SPACES.map((entry) => entry.id)) {
+      const first = startOps(plain, start({ space, size: 0.37 }))
+      expect(writes(first), space).toEqual([])
+      const started = apply(plain, first)
+      // What a new piece says there, that its plate is on the chain, stands through all of it.
+      expect(started.meta?.[REVERB_META], space).toEqual({ mix: 0 })
+      for (const next of [PLATE_SPACE, 'hall', 'cavern']) {
+        expect(writes(startOps(started, start({ space: next, size: 1 }))), `${space} to ${next}`).toEqual([])
+      }
+      expect(writes(plainOps(started)), space).toEqual([])
+      expect(apply(started, plainOps(started)).meta?.[REVERB_META], space).toEqual({ mix: 0 })
+    }
+    const hosted = startOps(plain, start({ space: PLUGIN_SPACE, plugin: VALHALLA }))
+    expect(writes(hosted)).toEqual([])
+  })
+})
+
 describe('a plain start', () => {
   it('puts the plate back, takes the start’s reverb off and switches the tools off, keeping key and seed', () => {
     const score = startedScore(start({ space: 'expanse' }))
@@ -468,6 +604,9 @@ describe('isUntouchedStart', () => {
       [{ type: 'score.setMeta', patch: { [KEY_META]: { root: 0, scale: 'major' } } }],
       [{ type: 'device.setParams', device: reverb.id, params: { mix: 0.3 } }],
       [{ type: 'device.bypass', device: eq.id, bypass: true }],
+      // The Reverb's Mix turned up, which brings the plate back in front of the start's reverb.
+      reverbOps(score, 'mix', 0.2),
+      // The same turn as a build from before the plate was an effect wrote it.
       [{ type: 'score.setMeta', patch: { [REVERB_META]: { mix: 0.2 } } }],
       [{ type: 'strip.set', owner: MASTER_OWNER, param: 'level', value: 0.5 }],
       [{ type: 'tempo.set', segments: [{ atSec: 0, bpm: 90 }] }],
@@ -476,6 +615,65 @@ describe('isUntouchedStart', () => {
     for (const ops of edits) expect(isUntouchedStart(apply(score, ops)), ops[0].type).toBe(false)
     expect(isUntouchedStart(createArrangementScore())).toBe(false)
     expect(isUntouchedStart(apply(score, plainOps(score)))).toBe(false)
+    // On the Plate: a knob of the plate turned, the plate switched off, the plate taken away.
+    const plate = startedScore(start({ space: PLATE_SPACE }))
+    expect(isUntouchedStart(apply(plate, reverbOps(plate, 'decay', 0.2)))).toBe(false)
+    expect(isUntouchedStart(apply(plate, [{ type: 'device.bypass', device: MASTER_REVERB, bypass: true }]))).toBe(false)
+    expect(isUntouchedStart(apply(plate, [{ type: 'device.remove', id: MASTER_REVERB }]))).toBe(false)
+  })
+
+  /**
+   * An untouched start as a build from before the master's plate was an
+   * effect kept it: no plate on the master, and in `meta.reverb` the Plate's
+   * knobs for a start on the Plate, or for any other space the plate at its
+   * defaults and all the way down, beside that space's reverb.
+   */
+  function keptBefore(started: PieceStart): Score {
+    const score = parseScore(serializeScore(startedScore(started)))
+    score.master.inserts = score.master.inserts.filter((device) => device.id !== MASTER_REVERB)
+    const space = startSpace(started.space)
+    const knobs =
+      space && space.deviceId === null
+        ? { ...PLATE_DEFAULTS, ...spaceParams(space, started.size) }
+        : { ...PLATE_DEFAULTS, mix: 0 }
+    score.meta = { ...score.meta, [REVERB_META]: knobs }
+    return score
+  }
+
+  it('is true for a start a build kept before the master’s plate was an effect of its chain', () => {
+    for (const space of START_SPACES.map((entry) => entry.id)) {
+      const kept = keptBefore(start({ space, size: 0.37 }))
+      // Taken in by the page, the plate is on the chain where a new piece on that start has it.
+      const carried = apply(kept, mixUpgradeOps(kept))
+      expect(carried.master.inserts, space).toEqual(startedScore(start({ space, size: 0.37 })).master.inserts)
+      expect(isUntouchedStart(carried), space).toBe(true)
+      expect(isUntouchedStart(parseScore(serializeScore(carried))), space).toBe(true)
+      // And as the browser kept it, which is how the page asks before it opens on it.
+      expect(isUntouchedStart(kept), space).toBe(true)
+    }
+    const hosted = keptBefore(start({ space: PLUGIN_SPACE, plugin: VALHALLA }))
+    expect(mixUpgradeOps(hosted)).toEqual([])
+    expect(isUntouchedStart(hosted)).toBe(true)
+  })
+
+  it('is false for a start whose plate was turned in a build from before the plate was an effect', () => {
+    // On another space, the Reverb panel's Mix turned up: that build played its plate beside the start's reverb.
+    const hall = keptBefore(start({ space: 'hall' }))
+    const turnedUp = apply(hall, [{ type: 'score.setMeta', patch: { [REVERB_META]: { ...PLATE_DEFAULTS, mix: 0.2 } } }])
+    expect(isUntouchedStart(turnedUp)).toBe(false)
+    expect(isUntouchedStart(apply(turnedUp, mixUpgradeOps(turnedUp)))).toBe(false)
+    // On the Plate, a knob of it turned, or its Mix turned all the way down.
+    const plate = keptBefore(start({ space: PLATE_SPACE, size: 0.37 }))
+    const knobs = spaceParams(startSpace(PLATE_SPACE)!, 0.37)
+    const turns: Record<string, number>[] = [{ decay: 0.2 }, { mix: 0 }]
+    for (const turn of turns) {
+      const turned = apply(plate, [{ type: 'score.setMeta', patch: { [REVERB_META]: { ...knobs, ...turn } } }])
+      expect(isUntouchedStart(turned), JSON.stringify(turn)).toBe(false)
+      expect(isUntouchedStart(apply(turned, mixUpgradeOps(turned))), JSON.stringify(turn)).toBe(false)
+    }
+    // A knob turned there while the Mix was all the way down was never in the sound, and is no setting of this build.
+    const unheard = apply(hall, [{ type: 'score.setMeta', patch: { [REVERB_META]: { ...PLATE_DEFAULTS, mix: 0, decay: 0.2 } } }])
+    expect(isUntouchedStart(unheard)).toBe(true)
   })
 
   it('is true for a start a build kept before a piece said which versions of its devices it is written for', () => {

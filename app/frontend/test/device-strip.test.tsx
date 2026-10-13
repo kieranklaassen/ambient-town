@@ -30,8 +30,15 @@ import {
 import { DEFAULT_CHORDS, chordParameters, withChord, withColour, type ChordSetup } from '@/audio/chords'
 import { noteName, voiceChords } from '@/audio/lilt/music'
 import { standIn, standInFor } from '@/agent/testing-engine'
-import { MASTER_LIMITER, MASTER_REVERB, MASTER_REVERB_DEVICE, PLATE_DEFAULTS, soundOps } from '@/audio/arrangement-score'
-import { REVERB_PARAMS, STRIP_LEVEL_MAX, createLiveControlSurface } from '@/audio/live-controls'
+import {
+  MASTER_LIMITER,
+  MASTER_REVERB,
+  MASTER_REVERB_DEVICE,
+  PLATE_DEFAULTS,
+  masterReverbOf,
+  soundOps,
+} from '@/audio/arrangement-score'
+import { REVERB_PARAMS, STRIP_LEVEL_MAX, createLiveControlSurface, reverbOf } from '@/audio/live-controls'
 import { BRUSH_PINNED_INSERTS, BUILT_IN_INSTRUMENT, type LiveEngine } from '@/audio/live-engine'
 import { DEFAULT_SCALE_LOCK, NoteRouter, type ScaleLock } from '@/audio/play-tools'
 import { STRIP_TOOLS } from '@/audio/strip-tools'
@@ -2287,6 +2294,119 @@ describe('DeviceStrip with audio', () => {
     expect(chained()).toEqual(['Plate Reverb', 'Ambient Limiter'])
     // The cross was one step: there is nothing more to undo.
     expect(live.document.canUndo).toBe(false)
+    await ctx.close()
+  })
+
+  it('turns and switches the master’s plate on its own box: the piece keeps the knob and the lamp, a step of undo each', async () => {
+    const { ctx, live } = await buildEngine()
+    render(<Strip live={live} />)
+    openChain('master')
+    const scored = () => masterReverbOf(live.document.score)!
+    const mix = within(screen.getByTestId('master-chain-device-0-mix')).getByRole('slider')
+    expect(Number(mix.getAttribute('aria-valuenow'))).toBe(PLATE_DEFAULTS.mix)
+    await act(async () => {
+      fireEvent.keyDown(mix, { key: 'End' })
+      fireEvent.keyUp(mix, { key: 'End' })
+      await live.whenRendered()
+    })
+    // The knob is the piece's: the arrangement has it, the Reverb controls read it, and the plate in the graph follows.
+    expect(scored().params).toEqual({ ...PLATE_DEFAULTS, mix: 1 })
+    expect(reverbOf(live.document.score).mix).toBe(1)
+    expect(live.masterPlate()!.getParam('mix')).toBe(1)
+    expect(Number(mix.getAttribute('aria-valuenow'))).toBe(1)
+
+    // The lamp switches the plate off as it does any effect: Mix stays where it is, and nothing is locked.
+    const lamp = screen.getByTestId('master-chain-device-0-power')
+    await act(async () => {
+      fireEvent.click(lamp)
+      await live.whenRendered()
+    })
+    expect(scored()).toMatchObject({ bypass: true, params: { mix: 1 } })
+    expect(live.masterPlate()!.bypass).toBe(true)
+    expect(lamp.getAttribute('aria-checked')).toBe('false')
+    expect(screen.getByTestId('master-chain-device-0').getAttribute('data-powered')).toBe('false')
+    expect((mix as HTMLButtonElement).disabled).toBe(false)
+    // Off, it is still one of the master's effects, first in the chain.
+    expect(live.effectIds('master')).toEqual([MASTER_REVERB_DEVICE, MASTER_LIMITER])
+
+    // Two steps: the lamp, then the knob.
+    await act(async () => {
+      live.document.undo()
+      await live.whenRendered()
+    })
+    expect(scored()).toMatchObject({ bypass: false, params: { mix: 1 } })
+    expect(live.masterPlate()!.bypass).toBe(false)
+    await act(async () => {
+      live.document.undo()
+      await live.whenRendered()
+    })
+    expect(scored().params).toEqual(PLATE_DEFAULTS)
+    expect(live.masterPlate()!.getParam('mix')).toBe(PLATE_DEFAULTS.mix)
+    expect(live.document.canUndo).toBe(false)
+    await ctx.close()
+  })
+
+  it.only('SCRATCH probes', async () => {
+    const { ctx, live } = await buildEngine()
+    registerFake(live, ctx, 'repeat', 'Repeat', 'delay')
+    registerFake(live, ctx, 'haze', 'Haze', 'reverb')
+    render(<Strip live={live} />)
+    openChain('master')
+    const scored = () => live.document.score.master.inserts.map((device) => device.id)
+    const onBus = () => live.engine.master.inserts.map((device) => device.id)
+    const chained = () => within(screen.getByTestId('master-chain')).getAllByRole('heading').map((heading) => heading.textContent)
+    const log = (what: string) => console.log('PROBE', what, JSON.stringify({ scored: scored(), bus: onBus(), chained: chained(), fx: live.effectIds('master'), plate: live.masterPlate()?.id ?? null }))
+    await addEffect('master', 'Repeat')
+    await act(async () => { await live.whenRendered() })
+    log('added repeat')
+    // (a) move plate later
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Move plate-reverb later' }))
+      await live.whenRendered()
+    })
+    await act(async () => { await live.whenRendered() })
+    log('plate later')
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Move plate-reverb later' }))
+      await live.whenRendered()
+    })
+    await act(async () => { await live.whenRendered() })
+    log('plate later again (past limiter?)')
+    await act(async () => { live.document.undo(); await live.whenRendered() })
+    await act(async () => { live.document.undo(); await live.whenRendered() })
+    await act(async () => { await live.whenRendered() })
+    log('undone twice')
+    // (b) swap the plate
+    fireEvent.click(screen.getByTestId('master-chain-swap-0'))
+    console.log('PROBE dialog', screen.getByRole('dialog').getAttribute('aria-label'))
+    fireEvent.change(screen.getByTestId('pick-search'), { target: { value: 'Haze' } })
+    console.log('PROBE action', screen.getByTestId('pick-action').textContent)
+    await press('pick-search', 'Enter')
+    await act(async () => { await live.whenRendered() })
+    await act(async () => { await live.whenRendered() })
+    log('swapped plate for haze')
+    console.log('PROBE reverbOf', JSON.stringify(reverbOf(live.document.score)), live.composedReverbMix)
+    await act(async () => { live.document.undo(); await live.whenRendered() })
+    await act(async () => { await live.whenRendered() })
+    log('swap undone')
+    // (d) add cell wording
+    fireEvent.click(screen.getByTestId('master-chain-add'))
+    fireEvent.change(screen.getByTestId('pick-search'), { target: { value: 'Haze' } })
+    console.log('PROBE add action', screen.getByTestId('pick-action').textContent)
+    await press('pick-search', 'Escape')
+    // remove everything
+    for (const name of ['Remove Plate Reverb', 'Remove Repeat', 'Remove Ambient Limiter']) {
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name }))
+        await live.whenRendered()
+      })
+    }
+    await act(async () => { await live.whenRendered() })
+    console.log('PROBE empty', JSON.stringify({ scored: scored(), bus: onBus(), order: chainOrder() }))
+    fireEvent.click(screen.getByTestId('master-chain-add'))
+    fireEvent.change(screen.getByTestId('pick-search'), { target: { value: 'Haze' } })
+    console.log('PROBE empty add action', screen.getByTestId('pick-action').textContent, '|', findInfo(screen.getByTestId('pick-action'), document.body)?.entry.text)
+    console.log('PROBE add cell info', findInfo(screen.getByTestId('master-chain-add'), document.body)?.entry.text)
     await ctx.close()
   })
 

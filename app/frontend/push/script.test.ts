@@ -317,36 +317,79 @@ describe('the device page', () => {
   })
 
   it('follows the strip to another channel, and takes it there', async () => {
-    const { push, host, script } = await rig()
+    const { push, host, engine, script } = await rig()
     push.tap('lower4')
     expect(host.page.deviceChannel).toBe('master')
     const screen = script.render()
     expect(screen?.title).toBe('Master · Master')
-    // The master's own page, its reverb, and the limiter every piece starts with.
+    // The master's own page, then its effects: the plate and the limiter every piece starts with.
     expect(screen?.top.slice(0, 4).map((button) => button?.label ?? null)).toEqual([
       'Master',
-      'Reverb',
+      'Plate Reverb',
       'Ambient Limiter',
       null,
     ])
     expect(screen?.cells[0]).toMatchObject({ label: 'Gain', value: '-1.9 dB' })
     push.tap('upper2')
     const reverb = script.render()
-    expect(reverb?.title).toBe('Master · Reverb')
+    // The plate is an effect of the chain: its page says the device's own name and the preset its knobs are on.
+    expect(reverb?.title).toBe('Master · Plate Reverb · Medium plate')
     expect(reverb?.cells.slice(0, 4).map((cell) => cell?.label)).toEqual([
       'Mix',
       'Decay',
       'Damping',
-      'Predelay',
+      'Pre delay',
     ])
     push.turn('track1', 140)
-    expect(host.page.controls['reverb.mix']).toBeGreaterThan(0.5)
+    // Its Mix is the one the Reverb control reads, and the plate in the graph follows the arrangement.
+    const mix = host.page.controls['reverb.mix']
+    expect(mix).toBeGreaterThan(0.5)
+    await engine.whenRendered()
+    expect(engine.masterPlate()?.getParam('mix')).toBeCloseTo(mix, 5)
     // The Master button goes there from anywhere, and back.
     push.tap('lower1')
     push.tap('master')
     expect(host.page.deviceChannel).toBe('master')
     push.tap('master')
     expect(host.page.deviceChannel).toBe('instrument')
+  })
+
+  it('has the plate as one of the master\'s effects: switched off and taken out like any, and the touch strip brings it back', async () => {
+    const { push, host, engine, script } = await rig()
+    const pages = () => script.render()?.top.slice(0, 4).map((button) => button?.label ?? null)
+    push.tap('master')
+    push.tap('upper2')
+    expect(script.render()?.bottom[7]).toMatchObject({ label: 'On', on: true })
+    push.tap('lower8')
+    await engine.whenRendered()
+    expect(script.render()?.bottom[7]).toMatchObject({ label: 'Off', on: false })
+    expect(engine.masterPlate()?.bypass).toBe(true)
+    // Switched off it is still the piece's plate, and the Reverb control reads its knob.
+    expect(host.page.controls['reverb.mix']).toBe(0.35)
+    // Delete held, and its button over the display: the plate comes off the chain, and there is no reverb to read.
+    push.press('delete')
+    push.tap('upper2')
+    push.release('delete')
+    await engine.whenRendered()
+    expect(pages()).toEqual(['Master', 'Ambient Limiter', null, null])
+    expect(engine.masterPlate()).toBeNull()
+    expect(host.page.controls['reverb.mix']).toBe(0)
+    // The touch strip is the reverb's mix still: slid up, it puts the plate back, first on the master and switched on.
+    push.touch('strip', true)
+    push.slide(1)
+    await engine.whenRendered()
+    expect(pages()).toEqual(['Master', 'Plate Reverb', 'Ambient Limiter', null])
+    expect(host.page.controls['reverb.mix']).toBe(1)
+    expect(engine.masterPlate()?.bypass).toBe(false)
+    expect(engine.masterPlate()?.getParam('mix')).toBe(1)
+    // Each was an edit of the arrangement: undo takes the plate off again, then puts back the one that was switched off.
+    host.arrangement.undo()
+    await engine.whenRendered()
+    expect(pages()).toEqual(['Master', 'Ambient Limiter', null, null])
+    host.arrangement.undo()
+    await engine.whenRendered()
+    expect(pages()).toEqual(['Master', 'Plate Reverb', 'Ambient Limiter', null])
+    expect(engine.masterPlate()?.bypass).toBe(true)
   })
 
   it('turns an effect on the master through the arrangement: one touch, one undo', async () => {

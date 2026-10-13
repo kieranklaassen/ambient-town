@@ -2,16 +2,27 @@
 //
 // Key Map and MIDI Map as a person meets them: what on the page can be given
 // a key or a controller, how a key is given in the mode and what it does out
-// of it, and the list that names every mapping.
+// of it, and the list that names every mapping. The last of them is on the
+// real engine over the library's recording mocks: a knob of an effect is
+// named by the device the arrangement holds, and the master's plate is one.
 
+import { readFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { MidiDecoder, controlTargetKey, type ControlEvent, type ControlTarget } from '@kieranklaassen/live-mix'
-import { Knob, findInfo } from '@kieranklaassen/live-mix/react'
+import type { WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
+import { Knob, LiveMixProvider, findInfo } from '@kieranklaassen/live-mix/react'
+import { asAudioContext, createMockContext, type MockAudioContext } from '@kieranklaassen/live-mix/testing'
 
 import { memoryStorage } from '@/agent/testing'
-import { KEY_MAP_STORAGE_KEY, createLiveControlSurface } from '@/audio/live-controls'
+import { standInFor } from '@/agent/testing-engine'
+import { MASTER_LIMITER, MASTER_REVERB, masterReverbOf } from '@/audio/arrangement-score'
+import { KEY_MAP_STORAGE_KEY, createLiveControlSurface, liveControl } from '@/audio/live-controls'
+import type { LiveEngine } from '@/audio/live-engine'
+import EffectChain from '@/pages/live/effect-picker'
 import { followHeldActions } from '@/pages/live/map-holds'
 import MapOverlay from '@/pages/live/map-overlay'
 import MapPanel, { mapHint } from '@/pages/live/map-panel'
@@ -33,8 +44,11 @@ import {
   uiChordSwap,
   uiRecordMode,
 } from '@/pages/live/map-targets'
-import { useMapping } from '@/pages/live/use-mapping'
+import { useMapping, type MappingModel } from '@/pages/live/use-mapping'
 import { undescribedControls } from './info-coverage'
+
+vi.mock('@/audio/instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
+vi.mock('@/audio/engine.wasm?url', () => ({ default: '/engine.wasm' }))
 
 afterEach(cleanup)
 
@@ -80,7 +94,7 @@ function Page({ onLoop = () => {} }: { onLoop?: () => void }) {
           M
         </button>
       </section>
-      <div data-testid="reverb-decay" />
+      <div data-testid="master-gain" />
       <p data-testid="playhead-readout">0:04</p>
       <aside data-map-skip="">
         <button type="button" data-testid="map-done">
@@ -112,7 +126,8 @@ describe('what can be mapped', () => {
     })
     expect(target('mixer-strip-keys-fader')?.target).toEqual({ kind: 'strip', track: 'synth', control: 'level' })
     expect(target('mixer-strip-master-fader')?.target).toEqual({ kind: 'master', control: 'level' })
-    expect(target('reverb-decay')).toMatchObject({ target: { kind: 'device', device: 'reverb', param: 'decay' } })
+    // The workstation's one fixed fader, by the test id it is drawn with: the Master strip's own level.
+    expect(target('master-gain')).toEqual({ target: { kind: 'master', control: 'level' }, label: 'Master Gain' })
   })
 
   it('is the strip of a file of a local folder too, whose id is below zero', () => {
@@ -884,5 +899,109 @@ describe('the boxes over the page', () => {
     rerender(<Page onLoop={onLoop} />)
     fireEvent.click(screen.getByTestId('transport-loop'))
     expect(onLoop).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('a knob of the master’s plate, in map mode', () => {
+  const here = dirname(fileURLToPath(import.meta.url))
+  const mockNodeFactory: WorkletNodeFactory = (context, name, options) =>
+    (context as unknown as MockAudioContext).createWorkletNode(name, options) as unknown as AudioWorkletNode
+  const cc = (controller: number, value: number): ControlEvent =>
+    decoder.decode(Uint8Array.from([0xb0, controller, value]))[0]
+
+  async function buildEngine() {
+    const { LiveEngine } = await import('@/audio/live-engine')
+    const wasm = async (path: string) => WebAssembly.compile(await readFile(join(here, path)))
+    const ctx = createMockContext({ sampleRate: 48000 })
+    return LiveEngine.create(asAudioContext(ctx) as AudioContext, {
+      instrument: { wasm: await wasm('../audio/engine.wasm'), createNode: mockNodeFactory },
+      plate: {
+        wasm: await wasm('../../../node_modules/@kieranklaassen/live-mix/dist/wasm/plate-reverb.wasm'),
+        createNode: mockNodeFactory,
+        processorUrl: '/wasm-device.js',
+      },
+      // Every arrangement has the master's limiter, and node cannot load its module.
+      register: (devices) => standInFor(devices, MASTER_LIMITER),
+    })
+  }
+
+  /** The master's chain as the device strip draws it, on a page with its two maps and the boxes of the mode that is on. */
+  function setupPage(live: LiveEngine) {
+    const storage = memoryStorage()
+    const keys = createLiveControlSurface(() => live, { storage, key: KEY_MAP_STORAGE_KEY })
+    const midi = createLiveControlSurface(() => live, { storage })
+    const held: { model: MappingModel | null } = { model: null }
+    function Mapped() {
+      const model = useMapping({ keys, midi, storage, blocked: false })
+      held.model = model
+      return (
+        <div className="workstation-shell">
+          <LiveMixProvider engine={live.effectsEngine} arbiter={live.arbiter}>
+            <EffectChain strip={live.masterEffects} live={live} channel="master" channelLabel="Master" data-testid="master-chain" />
+          </LiveMixProvider>
+          {model.mode && (
+            <MapOverlay
+              kind={model.mode}
+              table={model.table(model.mode)}
+              selectedKey={model.selected?.key ?? null}
+              waiting={model.waiting}
+              live={live}
+              onSelect={model.select}
+            />
+          )}
+        </div>
+      )
+    }
+    render(<Mapped />)
+    return { midi, model: () => held.model! }
+  }
+
+  it('is the plate’s own knob in the arrangement, the target the Reverb controls always had, and a controller given to it turns it', async () => {
+    const live = await buildEngine()
+    const { midi, model } = setupPage(live)
+    const mix = screen.getByTestId('master-chain-device-0-mix')
+    const PLATE_MIX = { kind: 'device', device: MASTER_REVERB, param: 'mix' } as const
+    expect(mapTargetFor(mix, live)).toEqual({ target: PLATE_MIX, label: 'Plate Reverb Mix' })
+    // A map saved while the plate had a block of its own named the same thing: it lands where it did.
+    expect(liveControl('reverb.mix').target).toEqual(PLATE_MIX)
+    // Every knob of the box, each by its own name, and the limiter's after it by the id the piece has for that.
+    for (const param of ['decay', 'damping', 'predelayMs']) {
+      expect(mapTargetFor(screen.getByTestId(`master-chain-device-0-${param}`), live)?.target).toEqual({ ...PLATE_MIX, param })
+    }
+    expect(mapTargetFor(screen.getByTestId('master-chain-device-1-ceiling'), live)?.target).toEqual({
+      kind: 'device',
+      device: 'ambient-limiter-1',
+      param: 'ceiling',
+    })
+
+    act(() => model().toggle('midi'))
+    // The press picks the knob and does not turn it.
+    fireEvent.click(mix)
+    expect(model().selected).toMatchObject({ target: PLATE_MIX, label: 'Plate Reverb Mix', key: controlTargetKey(PLATE_MIX) })
+    expect(masterReverbOf(live.document.score)!.params.mix).toBe(0.35)
+    expect(model().waiting).toBe(true)
+    act(() => void midi.handle(cc(21, 64)))
+    expect(model().waiting).toBe(false)
+    expect(model().midiTable).toHaveLength(1)
+    expect(model().midiTable[0]).toMatchObject({ source: { kind: 'cc', controller: 21 }, target: PLATE_MIX })
+    // The move that was learned from turned nothing.
+    expect(masterReverbOf(live.document.score)!.params.mix).toBe(0.35)
+
+    // Out of the mode the controller turns the plate: in the arrangement, and so in the sound.
+    act(() => model().toggle('midi'))
+    act(() => void midi.handle(cc(21, 127)))
+    expect(masterReverbOf(live.document.score)!.params.mix).toBe(1)
+    await act(async () => {
+      await live.whenRendered()
+    })
+    expect(live.masterPlate()!.getParam('mix')).toBe(1)
+    act(() => void midi.handle(cc(21, 0)))
+    expect(masterReverbOf(live.document.score)!.params.mix).toBe(0)
+    await act(async () => {
+      await live.whenRendered()
+    })
+    expect(live.masterPlate()!.getParam('mix')).toBe(0)
+    // The plate stays on the chain at a mix of nothing: only its cross takes it off.
+    expect(live.effectIds('master')).toEqual(['plate-reverb', MASTER_LIMITER])
   })
 })

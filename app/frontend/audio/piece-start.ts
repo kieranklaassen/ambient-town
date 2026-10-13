@@ -588,10 +588,11 @@ export function isUntouchedStart(score: Score): boolean {
   if (!start) return false
   const fresh = startedScore(start)
   // A start kept by a build from before a device changed what its numbers mean, or from before a pan
-  // took one channel as it takes two, does not say so yet: not an edit either. One kept by a build
-  // from before the plate was an effect is asked about as it comes from the browser, ahead of the
-  // page taking it in: its plate is read where that build kept it, a knob of it turned there too.
-  const current = withPanOfToday(withCurrentSettings(takenIn(score)))
+  // took one channel as it takes two, does not say so yet: not an edit either. Nor is the plate of one
+  // kept by a build from before it was an effect, which is in `meta.reverb` still: this is asked of a
+  // piece as the browser kept it, ahead of the page taking it in, so the plate is carried over here as
+  // it is there, and a knob of it turned in that build is the edit it was.
+  const current = takenIn(withPanOfToday(withCurrentSettings(score)))
   // What a hosted reverb holds besides its knobs is read into the piece when the app closes: not an edit.
   const device = startDeviceOf(current)
   const inserts = current.master.inserts.map((insert) => {

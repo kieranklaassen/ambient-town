@@ -47,6 +47,7 @@ import {
   createMockOfflineContext,
   scheduleSnapshotOf,
   type MockAudioContext,
+  type MockAudioNode,
   type MockOfflineAudioContext,
 } from '@kieranklaassen/live-mix/testing'
 import { type WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
@@ -1488,7 +1489,7 @@ describe('a bounce of a stroke that takes chords in turn', () => {
 })
 
 describe('bounce with a vibe', () => {
-  const made: { context: BaseAudioContext; params: Readonly<Record<string, number>> }[] = []
+  const made: { context: BaseAudioContext; params: Readonly<Record<string, number>>; node: AudioNode }[] = []
   /** The engine's own devices plus a medium that records where and how it was made. */
   const withMedium = (): LiveEngineDeviceOptions => ({
     ...devices,
@@ -1502,8 +1503,8 @@ describe('bounce with a vibe', () => {
           version: 1,
           params: { drive: { id: 1, name: 'Drive', min: 0, max: 1, default: 0, taper: 'linear', unit: '' } },
           create: async (context, { params = {} }) => {
-            made.push({ context, params })
             const node = context.createGain()
+            made.push({ context, params, node })
             const values: Record<string, number> = { ...params }
             return {
               id: MEDIUM_DEVICE,
@@ -1554,6 +1555,27 @@ describe('bounce with a vibe', () => {
     expect(made).toHaveLength(2)
     expect(made[1].context).toBe(rendered)
     expect(made[1].params).toEqual(vibeMedium(vibe))
+  })
+
+  it('puts the medium of the file behind its plate, as the piece has it: the mix goes onto the tape with its reverb', async () => {
+    const { live } = await buildIn({ id: 'tape', amount: 0.5 })
+    const asNode = (node: unknown) => node as MockAudioNode
+    // In the piece the plate runs into the medium, and nothing comes back.
+    const playing = asNode(made[0].node)
+    expect(asNode(live.masterPlate()?.output).reaches(playing)).toBe(true)
+    expect(playing.reaches(asNode(live.masterPlate()?.input))).toBe(false)
+
+    // Read as rendering starts: afterwards the bounce disposes its engine, which takes the graph apart.
+    let wired: boolean[] = []
+    render = (ctx) => {
+      const [plate] = ctx.workletNodes.filter((node) => node.name === 'live-mix-wasm-device')
+      const medium = asNode(made[1].node)
+      wired = [plate.reaches(medium), medium.reaches(plate), medium.reaches(asNode(ctx.destination))]
+      return blip(ctx)
+    }
+    await bounce(live, { devices: withMedium(), createContext })
+    expect(made[1].context).toBe(offline[0])
+    expect(wired).toEqual([true, false, true])
   })
 
   it('sends the strokes of the file into the vibe’s room', async () => {
