@@ -108,6 +108,7 @@ async function listen(
   made: AudioTestHost,
   args: Result,
   sounds: (opened: Opened[]) => void | Promise<void>,
+  { early = false }: { early?: boolean } = {},
 ): Promise<{ outcome: ToolOutcome; opened: Opened[] }> {
   const opened: Opened[] = []
   const open = made.engine.openEars.bind(made.engine)
@@ -121,7 +122,9 @@ async function listen(
   // Where it reads the timeline's place, its stretch begins: the ears have run a moment by then.
   const begun = vi.spyOn(made.engine, 'placeAt')
   const running = runTool(made.host, 'listen', args, 'script')
-  await vi.waitFor(() => expect(begun).toHaveBeenCalled())
+  // `early` hands the sound as soon as the ears run, before the stretch is begun.
+  await vi.waitFor(() => (early ? expect(opened[0]?.ears.out.recording).toBe(true) : expect(begun).toHaveBeenCalled()))
+  if (early) expect(begun).not.toHaveBeenCalled()
   begun.mockRestore()
   expect(opened[0]?.ears.out.recording).toBe(true)
   await sounds(opened)
@@ -241,6 +244,37 @@ describe('listen', () => {
     expect(answer(outcome).notes).toEqual(['The timeline was played for this, and a take began while it listened: it plays on for the take.'])
   })
 
+  it('leaves the timeline to a take that began while the ears were opened', async () => {
+    const made = await audioHost()
+    const { host } = made
+    // With no place asked for it listens to what sounds, and does not answer the take's Record.
+    const heard = await listen(
+      made,
+      { seconds: 1 },
+      ([master]) => {
+        host.page.recording = { state: 'armed', error: null }
+        hand(master.ears.out, tone(440, -12), 1)
+      },
+      { early: true },
+    )
+    expect(answer(heard.outcome).timeline).toEqual({ played: false })
+    expect(host.state().transport).toBe('stopped')
+    // With a place asked for, the playhead stays under the take and the answer says so.
+    host.page.recording = { state: 'idle', error: null }
+    const seek = vi.spyOn(host, 'seek')
+    const { outcome } = await listen(
+      made,
+      { seconds: 1, fromSec: 2 },
+      () => {
+        host.page.recording = { state: 'recording', error: null }
+      },
+      { early: true },
+    )
+    expect(outcome).toMatchObject({ ok: false, error: expect.stringMatching(/^A take is being recorded/) })
+    expect(seek).not.toHaveBeenCalled()
+    expect(host.state().transport).toBe('stopped')
+  })
+
   it('moves the playhead of a piece that plays, and says so', async () => {
     const made = await audioHost()
     const { host } = made
@@ -248,6 +282,33 @@ describe('listen', () => {
     const heard = await hear(made, { fromSec: 6 }, tone(440, -12))
     expect(host.state()).toMatchObject({ transport: 'playing', playheadSec: 6 })
     expect(heard.notes).toEqual([expect.stringMatching(/^The piece was playing, so the playhead was moved to .* s for this and plays on from there\.$/)])
+    // What sounded before the jump is another place of the piece: none of it is read with the stretch.
+    vi.spyOn(made.engine.engine.transport, 'anchor', 'get').mockReturnValue({ contextTime: 0.1, positionSec: 6, iteration: 0 })
+    const from = Math.round(0.1 * RATE)
+    const jump: Signal = (frame) => (frame < from ? tone(1000, -6)(frame) : tone(220, -12)(frame))
+    const { outcome } = await listen(made, { seconds: 1, fromSec: 6 }, ([master]) => hand(master.ears.out, jump, 1.2))
+    expect(answer(outcome).spectrum.tones.map((each: { note: string }) => each.note)).toEqual(['A3'])
+  })
+
+  it('reads what the ears caught before the stretch was begun', async () => {
+    const made = await audioHost()
+    const heard = await listen(made, { seconds: 1 }, ([master]) => hand(master.ears.out, tone(440, -12), 1), { early: true })
+    expect(answer(heard.outcome)).toMatchObject({ seconds: 1, level: { peakDb: -12, averageDb: -15 } })
+  })
+
+  it('reads a hit on the first frame in full when it listens to what sounds now, as when it plays the timeline', async () => {
+    const made = await audioHost()
+    const { engine } = made
+    // The ears have run for a tenth of a second when the stretch begins, and a tone begins there at its peak.
+    ;(engine.context as unknown as { currentTime: number }).currentTime = 0.1
+    const from = Math.round(0.1 * RATE)
+    const begins: Signal = (frame) => (frame < from ? [0, 0] : tone(100, -12)(frame - from + RATE / 400))
+    const now = await listen(made, { seconds: 1, play: false }, ([master]) => hand(master.ears.out, begins, 1.2))
+    vi.spyOn(engine.engine.transport, 'anchor', 'get').mockReturnValue({ contextTime: 0.1, positionSec: 0, iteration: 0 })
+    const played = await listen(made, { seconds: 1 }, ([master]) => hand(master.ears.out, begins, 1.2))
+    const high = answer(now.outcome).spectrum.high
+    expect(high).toBeGreaterThan(-90)
+    expect(Math.abs(high - answer(played.outcome).spectrum.high)).toBeLessThan(0.5)
   })
 
   it('begins the stretch where the timeline was pinned to the audio clock, to the frame', async () => {

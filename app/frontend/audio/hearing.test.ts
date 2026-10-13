@@ -180,11 +180,14 @@ describe('hear', () => {
       for (const preceded of [before, 4800, 512]) expect(Math.abs(reading(hit(under), preceded).bands.high - later)).toBeLessThan(0.5)
     }
 
-    // Once it has heard something, it is too late to say what came before.
+    // Once it has heard something, it is too late to say what came before: nothing of it gets in.
     const late = new Hearing(RATE, { begins: true })
-    late.add(going.subarray(before))
-    late.precede(going.subarray(0, before))
-    expect(late.read().bands.high).toBeCloseTo(reading(going, null).bands.high, 6)
+    const plain = new Hearing(RATE, { begins: true })
+    const partWay = before + 20_000
+    for (const hearing of [late, plain]) hearing.add(going.subarray(before, partWay))
+    late.precede(sine(0.2, 3000, 0.9))
+    for (const hearing of [late, plain]) hearing.add(going.subarray(partWay))
+    expect(late.read()).toEqual(plain.read())
     // And a reading that does not begin takes none of it.
     const middle = new Hearing(RATE)
     expect(middle.leadFrames).toBe(0)

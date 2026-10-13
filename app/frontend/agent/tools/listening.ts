@@ -41,7 +41,8 @@ const LINK_WAIT_SEC = 12
 /** How long the other ears are given for the same last chunk, once the ear at the output has its stretch. */
 const LAST_CHUNK_MS = 100
 /** How long the ears run before the stretch: what sounds right before it is read with it, so that nothing is cut where it begins. */
-const EARS_FIRST_MS = 60
+const EARS_FIRST_MS = 100
+const TAKE_HOLDS = 'A take is being recorded, so the playhead stays where it is: listen without fromSec.'
 /** A difference from the last listen smaller than this is the same reading. */
 const SAME_DB = 0.3
 const SAME_HZ_RATIO = 0.03
@@ -266,6 +267,7 @@ function changeSince(last: Remembered, now: Remembered) {
  */
 function stretchOf(frames: number) {
   let from: number | null = null
+  let jumped = false
   const held: (() => void)[] = []
   return {
     /** Hands what an ear captures of the stretch to a reading; `heard` is called after each chunk of it. */
@@ -278,7 +280,7 @@ function stretchOf(frames: number) {
         const right = chunk.channels[1] ?? left
         const skip = Math.max(0, Math.min(left.length, (from ?? 0) - chunk.startFrame))
         const count = Math.min(left.length - skip, frames - hearing.heardFrames)
-        if (skip > 0 && hearing.heardFrames === 0) {
+        if (skip > 0 && hearing.heardFrames === 0 && !jumped) {
           before.push([left.subarray(0, skip), right.subarray(0, skip)])
           kept += skip
           while (before.length > 1 && kept - before[0][0].length >= hearing.leadFrames) kept -= before.shift()![0].length
@@ -297,9 +299,13 @@ function stretchOf(frames: number) {
         else read(chunk)
       })
     },
-    /** The stretch begins at this frame of the audio clock. */
-    begin(frame: number): void {
+    /**
+     * The stretch begins at this frame of the audio clock. `afterJump`: the playhead was put there while
+     * the piece played, so what sounded before it is another place of the piece and is not read with it.
+     */
+    begin(frame: number, afterJump = false): void {
       from = frame
+      jumped = afterJump
       for (const read of held.splice(0)) read()
     },
   }
@@ -393,7 +399,7 @@ export const listeningTools: AgentTool[] = [
       withinLoop('fromSec', args.fromSec)
       // A take runs with the loop: the playhead is not moved from under it, and its Record is not answered by this.
       const taking = host.state().recording.state !== 'idle'
-      if (taking && args.fromSec !== undefined) fail('A take is being recorded, so the playhead stays where it is: listen without fromSec.')
+      if (taking && args.fromSec !== undefined) fail(TAKE_HOLDS)
       const play = (args.play ?? !args.notes) && !taking
       if (!play && args.fromSec !== undefined) fail('fromSec is where the timeline is played from: give play true with it, or leave it out.')
       if (args.fromSec !== undefined && !host.arrangement.snapshot.loopEnabled && args.fromSec >= LOOP_LENGTH_SEC - 0.05) {
@@ -422,8 +428,8 @@ export const listeningTools: AgentTool[] = [
         for (const each of under) each.ears.close()
       }
       const piece = host.arrangement.piece
-      const before = host.state()
-      const stood = before.transport
+      let before = host.state()
+      let stood = before.transport
       // Whether this started the timeline, and what became of it after: put back, or left to whoever took it over.
       let started = false
       /** Where a Stop came back to once this had started the timeline, at the tempo it had then: someone who moves the playhead moves that. */
@@ -475,7 +481,6 @@ export const listeningTools: AgentTool[] = [
           )
         const rate = engine.context.sampleRate
         const frames = Math.round(seconds * rate)
-        const starts = play && stood !== 'playing'
         // Every reading begins on the stretch's first frame, with what the ear caught before it for what
         // sounded there: a hit on that frame counts in full, and a sound that was going is not cut.
         const brief: HearingOptions = { ...BRIEF, begins: true }
@@ -522,6 +527,16 @@ export const listeningTools: AgentTool[] = [
         }
         await new Promise((resolve) => setTimeout(resolve, EARS_FIRST_MS))
 
+        // How the timeline stands is read here, right before it is started or moved: what the person did
+        // with it while the ears were opened is theirs, and a take that began then runs with the loop.
+        before = host.state()
+        stood = before.transport
+        startedAt = before.startSec
+        tempoThen = TEMPO_BPM
+        lengthThen = LOOP_LENGTH_SEC
+        const free = before.recording.state === 'idle'
+        if (!free && args.fromSec !== undefined) fail(TAKE_HOLDS)
+        const starts = play && free && stood !== 'playing'
         let moved = false
         if (starts) {
           if (args.fromSec !== undefined) host.seek(args.fromSec)
@@ -552,7 +567,7 @@ export const listeningTools: AgentTool[] = [
           if (host.state().link.status === 'on' && !(await waitUntil(() => engine.engine.transport.anchor !== null, LINK_WAIT_SEC))) {
             fail('The timeline is waiting for its place in the Link session\'s bar and has not started: listen again, or with play false for what sounds now.')
           }
-        } else if (play && args.fromSec !== undefined) {
+        } else if (play && free && args.fromSec !== undefined) {
           host.seek(args.fromSec)
           moved = true
           await host.settle()
@@ -563,7 +578,7 @@ export const listeningTools: AgentTool[] = [
         const place = engine.placeAt(engine.currentTime)
         const fromSec = anchor?.positionSec ?? place.positionSec
         // Where nothing pinned it, the stretch begins now.
-        stretch.begin(Math.round((anchor?.contextTime ?? engine.currentTime) * rate))
+        stretch.begin(Math.round((anchor?.contextTime ?? engine.currentTime) * rate), moved)
         // A start that is pinned ahead of now, as one on a Link session's bar is, is waited for as well,
         // and a phrase is played when the stretch begins, not before it.
         const aheadMs = anchor ? Math.max(0, anchor.contextTime - engine.currentTime) * 1000 : 0

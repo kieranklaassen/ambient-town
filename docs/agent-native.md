@@ -126,7 +126,8 @@ began a take on meanwhile, which the answer says. With the loop off a listen
 that runs into the end says where the piece ended. The ears run a moment
 before the stretch and what sounded right before it is read with it, so a
 sound that was going is not cut where the stretch begins, and a hit on its
-first frame counts in full.
+first frame counts in full. A playhead moved there while the piece played is
+read from the jump on: what sounded before it is another place of the piece.
 The ears run before the timeline starts and the stretch begins on the frame
 the timeline was pinned to the audio clock, so two listens from the same
 second read the same stretch. One listen runs at a time. Nothing of the sound
