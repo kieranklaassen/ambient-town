@@ -314,26 +314,20 @@ function SoundChain({
   }, [track, sound.sampleId])
   return (
     <>
-      {randomize && (
-        <>
-          <RandomizeBlock {...randomize} square={squareRandomize} />
-        </>
-      )}
+      {randomize && <RandomizeBlock {...randomize} square={squareRandomize} />}
       {track && (
-        <>
-          <EffectChain
-            key={`${sound.sampleId}:${bus ? 'bus' : 'track'}`}
-            strip={bus ?? track}
-            live={live}
-            preview={preview}
-            channel="sound"
-            channelLabel={channelLabel}
-            pinned={bus ? 0 : BRUSH_PINNED_INSERTS}
-            panelProps={CHAIN_PANEL}
-            inert={behind}
-            data-testid="sound-chain"
-          />
-        </>
+        <EffectChain
+          key={`${sound.sampleId}:${bus ? 'bus' : 'track'}`}
+          strip={bus ?? track}
+          live={live}
+          preview={preview}
+          channel="sound"
+          channelLabel={channelLabel}
+          pinned={bus ? 0 : BRUSH_PINNED_INSERTS}
+          panelProps={CHAIN_PANEL}
+          inert={behind}
+          data-testid="sound-chain"
+        />
       )}
       {out}
     </>
@@ -861,28 +855,24 @@ export default function DeviceStrip({
                 </div>
               )}
               {record && (
-                <>
-                  <RecordPanel
-                    enabled={enabled}
-                    instrument={instrumentName}
-                    narrow={narrow}
-                    tightUnder={tallInput ? RECORD_TIGHT_UNDER.tall : RECORD_TIGHT_UNDER.low}
-                    record={record}
-                  />
-                </>
+                <RecordPanel
+                  enabled={enabled}
+                  instrument={instrumentName}
+                  narrow={narrow}
+                  tightUnder={tallInput ? RECORD_TIGHT_UNDER.tall : RECORD_TIGHT_UNDER.low}
+                  record={record}
+                />
               )}
               {live && (
-                <>
-                  <EffectChain
-                    strip={live.input}
-                    live={live}
-                    preview={effectPreview}
-                    channel="input"
-                    channelLabel={CHANNEL_LABELS.input}
-                    panelProps={CHAIN_PANEL}
-                    data-testid="input-chain"
-                  />
-                </>
+                <EffectChain
+                  strip={live.input}
+                  live={live}
+                  preview={effectPreview}
+                  channel="input"
+                  channelLabel={CHANNEL_LABELS.input}
+                  panelProps={CHAIN_PANEL}
+                  data-testid="input-chain"
+                />
               )}
               {out('input')}
             </>
@@ -897,20 +887,18 @@ export default function DeviceStrip({
                 <ReverbControls enabled={enabled} settings={settings} onChange={onChange} />
               </div>
               {live && (
-                <>
-                  <EffectChain
-                    strip={live.engine.master}
-                    live={live}
-                    preview={effectPreview}
-                    channel="master"
-                    channelLabel={CHANNEL_LABELS.master}
-                    // The plate has a panel of its own in front of the chain.
-                    after="Reverb"
-                    pinned={MASTER_PINNED_INSERTS}
-                    panelProps={CHAIN_PANEL}
-                    data-testid="master-chain"
-                  />
-                </>
+                <EffectChain
+                  strip={live.engine.master}
+                  live={live}
+                  preview={effectPreview}
+                  channel="master"
+                  channelLabel={CHANNEL_LABELS.master}
+                  // The plate has a panel of its own in front of the chain.
+                  after="Reverb"
+                  pinned={MASTER_PINNED_INSERTS}
+                  panelProps={CHAIN_PANEL}
+                  data-testid="master-chain"
+                />
               )}
               {out('master')}
             </>

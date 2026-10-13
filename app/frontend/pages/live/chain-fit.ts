@@ -11,7 +11,7 @@ import { useLayoutEffect, type RefObject } from 'react'
 /** The least an upright plate is drawn at, against the kit's own size: under it its words cannot be read. */
 export const LEAST_PLATE_ZOOM = 0.75
 
-/** A fit is written only when it moved by more than this: a measure off by a part of a pixel writes nothing. */
+/** A larger fit is written only when it grew by more than this: a measure off by a part of a pixel writes nothing. */
 const FIT_STEP = 0.004
 
 /** What a chain measures as it stands, in the bar's pixels. */
@@ -40,7 +40,10 @@ export function plateFit({ room, needs, plates, spare, fit, zoom }: ChainMeasure
   // All that is not a plate, at its least: it keeps its width whatever the plates do.
   const rest = needs - plates - spare
   const whole = Math.floor((((room - rest) * fit) / plates) * 1000) / 1000
-  return whole >= 1 || whole * zoom < LEAST_PLATE_ZOOM ? 1 : whole
+  if (whole >= 1) return 1
+  // It stands in the bar as it is: a measure a part of a pixel short neither shrinks it further nor lets go of it.
+  if (needs <= room && whole <= fit) return fit
+  return whole * zoom < LEAST_PLATE_ZOOM ? 1 : whole
 }
 
 function measure(bar: HTMLElement): ChainMeasure {
@@ -77,7 +80,8 @@ export function useChainFit(bar: RefObject<HTMLElement | null>, on: boolean): vo
     const fit = () => {
       const now = measure(element)
       const next = plateFit(now)
-      if (Math.abs(next - now.fit) > FIT_STEP || (next === 1 && now.fit !== 1)) {
+      // A smaller one is always written: it is asked for only by a chain wider than its bar.
+      if (next < now.fit || next - now.fit > FIT_STEP || (next === 1 && now.fit !== 1)) {
         element.style.setProperty('--al-plate-fit', String(next))
       }
     }

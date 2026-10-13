@@ -1842,6 +1842,9 @@ describe('DeviceStrip with audio', () => {
     expect(screen.queryByTestId('device-sound')).toBeNull()
     rerender(<Strip live={live} sound={{ sampleId: 7, name: 'Rain on tin', colour: 2 }} rows={8} />)
     expect(screen.queryByTestId('device-sound')).toBeNull()
+    // Three rows under the strip are the note's three lines.
+    rerender(<Strip live={live} sound={{ sampleId: 7, name: 'Rain on tin', colour: 2 }} rows={9} />)
+    expect(screen.getByTestId('device-sound')).toBeTruthy()
     // The picker over the strip still names it.
     expect(picker().selectedOptions[0].textContent).toBe('Rain on tin')
     // A long name is cut by the cell and by the Sound place: both say it whole in their title, and the info view first.

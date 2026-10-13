@@ -25,7 +25,17 @@ describe('plateFit', () => {
   it('gives the same fit from the fitted chain as from the whole one', () => {
     const fit = plateFit({ ...chain, room: 960, needs: 1092 })
     const again = plateFit({ ...chain, room: 960, needs: 960, plates: 792 * fit, spare: 960 - 300 - 792 * fit, fit })
-    expect(Math.abs(again - fit)).toBeLessThan(0.002)
+    expect(again).toBe(fit)
+    // Measured a part of a pixel short, a chain that stands in its bar keeps its fit, at the least size too.
+    expect(plateFit({ ...chain, room: 960, needs: 960, plates: 792 * fit - 0.6, spare: 0, fit })).toBe(fit)
+    expect(plateFit({ ...chain, room: 796, needs: 796, plates: 792 * 0.626 - 0.6, spare: 0, fit: 0.626 })).toBe(0.626)
+  })
+
+  it('draws them smaller by as little as a pixel asks for', () => {
+    // The fitted chain in a bar two pixels narrower: wider than its bar by two.
+    const fit = plateFit({ ...chain, room: 958, needs: 960, plates: 792 * 0.833, fit: 0.833 })
+    expect(fit).toBeLessThan(0.833)
+    expect(fit).toBeGreaterThan(0.825)
   })
 
   it('draws them larger again as the bar gets wider, up to their height-given size', () => {
