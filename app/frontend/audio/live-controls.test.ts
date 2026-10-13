@@ -667,6 +667,26 @@ describe('where the arrangement keeps the controls', () => {
     expect(reverbOps(document.score, 'decay', 0.9)).toEqual([])
   })
 
+  it('puts the plate back under its own id where only settings kept for it are under that id', () => {
+    const document = new ScoreDocument(createArrangementScore())
+    // A knob this build's plate does not have, kept beside the piece under the plate's id; then the plate is taken off.
+    const kept = { params: { reverb: { deviceId: 'plate-reverb', params: { bloom: 0.4 } } } }
+    document.apply({ type: 'score.setMeta', patch: { kept } })
+    document.apply({ type: 'device.remove', id: 'reverb' })
+    const ops = reverbOps(document.score, 'mix', 0.5)
+    expect(ops).toEqual([
+      {
+        type: 'device.add',
+        owner: 'master',
+        device: { id: 'reverb', deviceId: 'plate-reverb', params: { mix: 0.5, decay: 0.7, damping: 0.3, predelayMs: 20 }, bypass: false },
+        index: 0,
+      },
+    ])
+    for (const op of ops) document.apply(op)
+    expect(masterReverbOf(document.score)).toBe(document.score.master.inserts[0])
+    expect(document.score.meta?.kept).toEqual(kept)
+  })
+
   it('reads a strip the document does not have as the default, and writes nothing to it', () => {
     const bare = createScore({ id: 'bare', name: 'Bare' })
     expect(liveControlOf(bare, liveControl('input.level'))).toBe(1)

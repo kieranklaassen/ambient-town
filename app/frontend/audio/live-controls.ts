@@ -55,9 +55,9 @@ import {
   brushTrimId,
   channelSampleId,
   masterReverb,
+  masterReverbIdHeld,
   masterReverbOf,
   soundStripOwner,
-  takenDeviceIds,
   type ReverbParam,
   type ReverbValues,
 } from './arrangement-score'
@@ -282,8 +282,8 @@ export function reverbOps(score: Score, param: ReverbParam, value: number): Oper
   const next = clampLiveControl(REVERB_CONTROL[param], value)
   const device = masterReverbOf(score)
   if (!device) {
-    // Its id on something else (another effect, kept settings): there is no place for the plate to come back to.
-    if (param !== 'mix' || next <= 0 || takenDeviceIds(score).has(MASTER_REVERB)) return []
+    // Its id on another device: there is no place for the plate to come back to.
+    if (param !== 'mix' || next <= 0 || masterReverbIdHeld(score)) return []
     return [
       {
         type: 'device.add',

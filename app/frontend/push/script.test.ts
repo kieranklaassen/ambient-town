@@ -340,12 +340,15 @@ describe('the device page', () => {
       'Damping',
       'Pre delay',
     ])
-    push.turn('track1', 140)
-    // Its Mix is the one the Reverb control reads, and the plate in the graph follows the arrangement.
-    const mix = host.page.controls['reverb.mix']
-    expect(mix).toBeGreaterThan(0.5)
+    // An effect's knob is turned from where its device stands, and the device follows the arrangement:
+    // one message of the encoder, then the graph catches up, as between two messages of a real turn.
+    push.turn('track1', PUSH_STEPS_PER_RANGE / 5)
+    // Its Mix is the one the Reverb control reads.
+    expect(host.page.controls['reverb.mix']).toBeCloseTo(0.55, 5)
     await engine.whenRendered()
-    expect(engine.masterPlate()?.getParam('mix')).toBeCloseTo(mix, 5)
+    expect(engine.masterPlate()?.getParam('mix')).toBeCloseTo(0.55, 5)
+    push.turn('track1', PUSH_STEPS_PER_RANGE / 5)
+    expect(host.page.controls['reverb.mix']).toBeCloseTo(0.75, 5)
     // The Master button goes there from anywhere, and back.
     push.tap('lower1')
     push.tap('master')

@@ -30,7 +30,7 @@ import type { WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
 import { standInFor } from '@/agent/testing-engine'
 
 import { MASTER_LIMITER, createArrangementScore } from './arrangement-score'
-import { MASTER_PINNED_INSERTS, VIBE_ROOM_SETTLE_MS, type LiveEngine } from './live-engine'
+import { VIBE_ROOM_SETTLE_MS, type LiveEngine } from './live-engine'
 import {
   MEDIA,
   MEDIUM_DEVICE,
@@ -173,9 +173,10 @@ describe('LiveEngine vibe', () => {
     expect(live.engine.space).toEqual(DEFAULT_SPACE)
     expect(media).toEqual([])
     expect(live.vibeStage.medium).toBeNull()
-    // After the plate; the Tone stage of a performance follows it.
-    expect(live.engine.master.inserts[1]).toBe(live.vibeStage)
-    expect(live.engine.master.inserts[MASTER_PINNED_INSERTS - 1]).toBe(live.toneStage)
+    // After the master's plate; the Tone stage of a performance follows it.
+    const plate = live.masterPlate()
+    expect(plate).not.toBeNull()
+    expect(live.engine.master.inserts.slice(0, 3)).toEqual([plate, live.vibeStage, live.toneStage])
     await live.close()
   })
 
@@ -188,6 +189,44 @@ describe('LiveEngine vibe', () => {
     expect(media[0].values).toEqual(vibeMedium(saved))
     expect(live.vibeStage.medium).not.toBeNull()
     expect(asNode(live.vibeStage.input).isConnectedTo(media[0].node)).toBe(true)
+    await live.close()
+  })
+
+  it('keeps the medium right behind the master’s plate, and first on a master whose plate is taken off', async () => {
+    const { live, media } = await build(documentWith(TAPE))
+    const plate = live.masterPlate()!
+    const limiter = live.masterEffects.inserts[1]
+    const fader = asNode(live.engine.master.input)
+    const stage = asNode(live.vibeStage.input)
+    const medium = media[0].node
+    // The whole mix with its reverb is what goes onto the tape.
+    expect(live.engine.master.inserts).toEqual([plate, live.vibeStage, live.toneStage, limiter])
+    expect(fader.isConnectedTo(asNode(plate.input))).toBe(true)
+    expect(asNode(plate.output).isConnectedTo(stage)).toBe(true)
+    expect(medium.reaches(asNode(limiter.input))).toBe(true)
+
+    live.document.apply({ type: 'device.remove', id: 'reverb' })
+    await live.whenRendered()
+    expect(live.masterPlate()).toBeNull()
+    expect(live.engine.master.inserts).toEqual([live.vibeStage, live.toneStage, limiter])
+    // The fader feeds the stage, and the medium in it is the one that was there.
+    expect(fader.isConnectedTo(stage)).toBe(true)
+    expect(stage.isConnectedTo(medium)).toBe(true)
+    expect(medium.reaches(asNode(limiter.input))).toBe(true)
+    expect(media).toHaveLength(1)
+    expect(media[0].dispose).not.toHaveBeenCalled()
+
+    // Undone, the plate is another device, in front of the stage again.
+    live.document.undo()
+    await live.whenRendered()
+    const back = live.masterPlate()!
+    expect(back).not.toBe(plate)
+    expect(live.engine.master.inserts).toEqual([back, live.vibeStage, live.toneStage, limiter])
+    expect(fader.isConnectedTo(asNode(back.input))).toBe(true)
+    expect(fader.isConnectedTo(stage)).toBe(false)
+    expect(asNode(back.output).isConnectedTo(stage)).toBe(true)
+    expect(stage.isConnectedTo(medium)).toBe(true)
+    expect(media).toHaveLength(1)
     await live.close()
   })
 
@@ -205,8 +244,13 @@ describe('LiveEngine vibe', () => {
     const { live } = await build(document, { made: () => queueMicrotask(() => document.load(old)) })
     expect(live.unplayable).toBeNull()
     // The device this build lacks is kept where it was saved, and stood in for on the graph.
-    expect(live.document.score.master.inserts.map((device) => device.id)).toEqual(['ambient-limiter-1', 'gone-1'])
-    expect(live.engine.master.inserts).toHaveLength(MASTER_PINNED_INSERTS + 2)
+    expect(live.document.score.master.inserts.map((device) => device.id)).toEqual(['reverb', 'ambient-limiter-1', 'gone-1'])
+    // The stage is behind the plate of the piece that came, with the limiter and the stand-in after the Tone stage.
+    const [plate, limiter, standIn] = live.masterEffects.inserts
+    expect(live.masterEffects.inserts).toHaveLength(3)
+    expect(plate).toBe(live.masterPlate())
+    expect(standIn.id).toBe('a-device-that-left')
+    expect(live.engine.master.inserts).toEqual([plate, live.vibeStage, live.toneStage, limiter, standIn])
     // As it came it could not be made, which was said, before it was brought up.
     expect(errors).toHaveBeenCalled()
     await live.close()

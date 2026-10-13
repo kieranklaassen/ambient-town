@@ -435,13 +435,24 @@ export function masterReverbOf(score: Score): ScoreDevice | null {
 }
 
 /**
+ * True when a device of the piece goes by the plate's id: the master's plate
+ * where it has one, and otherwise something that stands where the plate would
+ * come back to. Settings kept under that id with no device (`KEPT_META`) do
+ * not count: the id is only ever the plate's, so they are the plate's own
+ * from before it left, and follow it back.
+ */
+export function masterReverbIdHeld(score: Score): boolean {
+  return allDevices(score).some(({ device }) => device.id === MASTER_REVERB)
+}
+
+/**
  * A plate for the master on these knobs, every one written out. It takes the
- * id `MASTER_REVERB` while nothing in the piece has it: with that id it is
+ * id `MASTER_REVERB` while no device of the piece has it: with that id it is
  * the master's own plate.
  */
 export function masterReverb(score: Score, params: ReverbValues = PLATE_DEFAULTS): ScoreDevice {
   return {
-    id: takenDeviceIds(score).has(MASTER_REVERB) ? freshDeviceId(score, MASTER_REVERB_DEVICE) : MASTER_REVERB,
+    id: masterReverbIdHeld(score) ? freshDeviceId(score, MASTER_REVERB_DEVICE) : MASTER_REVERB,
     deviceId: MASTER_REVERB_DEVICE,
     params: { ...params },
     bypass: false,

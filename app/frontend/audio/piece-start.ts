@@ -55,6 +55,7 @@ import {
   REVERB_PARAMS,
   createArrangementScore,
   masterReverb,
+  masterReverbIdHeld,
   masterReverbOf,
   mixUpgradeOps,
   type ReverbValues,
@@ -372,11 +373,16 @@ export function startDeviceOf(score: Score): ScoreDevice | null {
 /**
  * The edits that leave the master with its plate on these knobs: turned
  * where the piece has one (and switched on), put first in the chain where it
- * has none. Nothing for a plate that stands so already.
+ * has none. Nothing for a plate that stands so already, and nothing where
+ * another device has the plate's id: a plate under any other id would not be
+ * the master's own, and the next start would add one more.
  */
 function plateOps(score: Score, knobs: ReverbValues): Operation[] {
   const plate = masterReverbOf(score)
-  if (!plate) return [{ type: 'device.add', owner: MASTER_OWNER, device: masterReverb(score, knobs), index: 0 }]
+  if (!plate) {
+    if (masterReverbIdHeld(score)) return []
+    return [{ type: 'device.add', owner: MASTER_OWNER, device: masterReverb(score, knobs), index: 0 }]
+  }
   const ops: Operation[] = []
   const stands = reverbOf(score)
   if (REVERB_PARAMS.some((param) => stands[param] !== knobs[param])) {

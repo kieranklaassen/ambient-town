@@ -16,7 +16,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { AGENT_AUTHOR, findStripHost, type DeviceDescriptor } from '@kieranklaassen/live-mix'
 import { missingNativeDescriptor } from '@kieranklaassen/live-mix/native'
 import { KIT_INSTRUMENTS, STOCK_WASM_DEVICES, isKitInstrument, type WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
-import { findInfo, infoProps, LiveMixProvider, type FrameScheduler } from '@kieranklaassen/live-mix/react'
+import { DEVICE_SKINS, findInfo, infoProps, LiveMixProvider, type FrameScheduler } from '@kieranklaassen/live-mix/react'
 import {
   FAKE_REVERB,
   FAKE_SYNTH,
@@ -2236,18 +2236,25 @@ describe('DeviceStrip with audio', () => {
         `master-chain-later-${index}`,
         `master-chain-swap-${index}`,
         `master-chain-device-${index}-remove`,
-        `master-chain-device-${index}-presets`,
+        `master-chain-device-${index}-presets-name`,
         `master-chain-device-${index}-power`,
-      ].map((id) => within(device).getByTestId(id).getAttribute('aria-label'))
+      ].map((id) => within(device).getByTestId(id).getAttribute('aria-label')!.replace(/ preset: .*$/, ' preset'))
     expect(tools(plate, 0)).toEqual([
       'Move plate-reverb earlier',
       'Move plate-reverb later',
       'Swap Plate Reverb for another effect',
       'Remove Plate Reverb',
-      null,
+      'Plate Reverb preset',
       'Plate Reverb power',
     ])
-    expect(tools(limiter, 1)).toEqual(tools(plate, 0).map((label) => label && label.replace('plate-reverb', MASTER_LIMITER).replace('Plate Reverb', 'Ambient Limiter')))
+    expect(tools(limiter, 1)).toEqual([
+      'Move ambient-limiter earlier',
+      'Move ambient-limiter later',
+      'Swap Ambient Limiter for another effect',
+      'Remove Ambient Limiter',
+      'Ambient Limiter preset',
+      'Ambient Limiter power',
+    ])
     expect(within(plate).getByTestId('master-chain-device-0-power').getAttribute('aria-checked')).toBe('true')
     // Its four knobs are on its box, where the piece has them.
     for (const knob of REVERB_PARAMS) {
@@ -2343,70 +2350,6 @@ describe('DeviceStrip with audio', () => {
     expect(scored().params).toEqual(PLATE_DEFAULTS)
     expect(live.masterPlate()!.getParam('mix')).toBe(PLATE_DEFAULTS.mix)
     expect(live.document.canUndo).toBe(false)
-    await ctx.close()
-  })
-
-  it.only('SCRATCH probes', async () => {
-    const { ctx, live } = await buildEngine()
-    registerFake(live, ctx, 'repeat', 'Repeat', 'delay')
-    registerFake(live, ctx, 'haze', 'Haze', 'reverb')
-    render(<Strip live={live} />)
-    openChain('master')
-    const scored = () => live.document.score.master.inserts.map((device) => device.id)
-    const onBus = () => live.engine.master.inserts.map((device) => device.id)
-    const chained = () => within(screen.getByTestId('master-chain')).getAllByRole('heading').map((heading) => heading.textContent)
-    const log = (what: string) => console.log('PROBE', what, JSON.stringify({ scored: scored(), bus: onBus(), chained: chained(), fx: live.effectIds('master'), plate: live.masterPlate()?.id ?? null }))
-    await addEffect('master', 'Repeat')
-    await act(async () => { await live.whenRendered() })
-    log('added repeat')
-    // (a) move plate later
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Move plate-reverb later' }))
-      await live.whenRendered()
-    })
-    await act(async () => { await live.whenRendered() })
-    log('plate later')
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Move plate-reverb later' }))
-      await live.whenRendered()
-    })
-    await act(async () => { await live.whenRendered() })
-    log('plate later again (past limiter?)')
-    await act(async () => { live.document.undo(); await live.whenRendered() })
-    await act(async () => { live.document.undo(); await live.whenRendered() })
-    await act(async () => { await live.whenRendered() })
-    log('undone twice')
-    // (b) swap the plate
-    fireEvent.click(screen.getByTestId('master-chain-swap-0'))
-    console.log('PROBE dialog', screen.getByRole('dialog').getAttribute('aria-label'))
-    fireEvent.change(screen.getByTestId('pick-search'), { target: { value: 'Haze' } })
-    console.log('PROBE action', screen.getByTestId('pick-action').textContent)
-    await press('pick-search', 'Enter')
-    await act(async () => { await live.whenRendered() })
-    await act(async () => { await live.whenRendered() })
-    log('swapped plate for haze')
-    console.log('PROBE reverbOf', JSON.stringify(reverbOf(live.document.score)), live.composedReverbMix)
-    await act(async () => { live.document.undo(); await live.whenRendered() })
-    await act(async () => { await live.whenRendered() })
-    log('swap undone')
-    // (d) add cell wording
-    fireEvent.click(screen.getByTestId('master-chain-add'))
-    fireEvent.change(screen.getByTestId('pick-search'), { target: { value: 'Haze' } })
-    console.log('PROBE add action', screen.getByTestId('pick-action').textContent)
-    await press('pick-search', 'Escape')
-    // remove everything
-    for (const name of ['Remove Plate Reverb', 'Remove Repeat', 'Remove Ambient Limiter']) {
-      await act(async () => {
-        fireEvent.click(screen.getByRole('button', { name }))
-        await live.whenRendered()
-      })
-    }
-    await act(async () => { await live.whenRendered() })
-    console.log('PROBE empty', JSON.stringify({ scored: scored(), bus: onBus(), order: chainOrder() }))
-    fireEvent.click(screen.getByTestId('master-chain-add'))
-    fireEvent.change(screen.getByTestId('pick-search'), { target: { value: 'Haze' } })
-    console.log('PROBE empty add action', screen.getByTestId('pick-action').textContent, '|', findInfo(screen.getByTestId('pick-action'), document.body)?.entry.text)
-    console.log('PROBE add cell info', findInfo(screen.getByTestId('master-chain-add'), document.body)?.entry.text)
     await ctx.close()
   })
 
@@ -4737,6 +4680,17 @@ describe('The mix', () => {
     ])
     expect(row('master').getAttribute('aria-label')).toBe('Open the chain of Master: 2 effects')
     expect(row(7).getAttribute('aria-label')).toBe('Open the chain of Rain on tin: no effects')
+    // The plate has a colour of its own on the row, as the limiter after it has: neither square is a plain one.
+    const painted = (colour: string) => {
+      const square = document.createElement('i')
+      square.style.background = colour
+      return square.style.background
+    }
+    const squares = [...screen.getByTestId('mixer-strip-master-plates').children] as HTMLElement[]
+    expect(squares.map((square) => square.style.background)).toEqual([
+      painted(DEVICE_SKINS[MASTER_REVERB_DEVICE].plate),
+      painted(DEVICE_SKINS[MASTER_LIMITER].plate),
+    ])
     await act(async () => {
       live.synth.strip.addInsert(await live.engine.devices.create('tape-echo', live.context))
     })

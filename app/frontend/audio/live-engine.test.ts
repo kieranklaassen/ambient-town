@@ -78,7 +78,6 @@ import {
   instrumentOf,
   madeInstrumentOf,
   masterLimiterOf,
-  masterReverb,
   masterReverbOf,
   soundOps,
 } from './arrangement-score'
@@ -444,11 +443,14 @@ describe('LiveEngine graph', () => {
 
   it('outputLevel reads the master meter and close disposes the engine', async () => {
     const { ctx, live } = await build()
+    const plateNode = plateNodeOf(live)
     ctx.analysers[0].level = 0.3
     expect(live.outputLevel()).toBeCloseTo(0.3)
     await live.close()
     expect(ctx.state).toBe('closed')
     expect(ctx.workletNodes[0].disconnectCalls.count).toBeGreaterThanOrEqual(1)
+    // The plate is the arrangement's device, and is ended with the engine all the same.
+    expect(plateNode.port.posted.calls.at(-1)?.[0]).toEqual({ type: 'dispose' })
   })
 })
 

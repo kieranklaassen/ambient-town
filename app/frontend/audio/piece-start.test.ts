@@ -534,6 +534,35 @@ describe('the master’s plate on a start', () => {
     const hosted = startOps(plain, start({ space: PLUGIN_SPACE, plugin: VALHALLA }))
     expect(writes(hosted)).toEqual([])
   })
+
+  it('gives the plate its own id back where only settings kept for it are under that id, start after start', () => {
+    // The plate of a build that knows one more knob of it: this build keeps that knob beside the piece, under the plate's id.
+    const kept = { params: { reverb: { deviceId: MASTER_REVERB_DEVICE, params: { bloom: 0.4 } } } }
+    let score = apply(createArrangementScore(), [{ type: 'score.setMeta', patch: { kept } }])
+    for (const space of [PLATE_SPACE, 'hall', PLATE_SPACE, PLATE_SPACE, 'cavern']) {
+      score = apply(score, startOps(score, start({ space, size: 0.5 })))
+      const plates = score.master.inserts.filter((insert) => insert.deviceId === MASTER_REVERB_DEVICE)
+      // One plate on the Plate and none on another space: it is the master's own each time, so a start finds it to take off.
+      expect(plates.map((insert) => insert.id), space).toEqual(space === PLATE_SPACE ? ['reverb'] : [])
+    }
+    score = apply(score, plainOps(score))
+    expect(chainOf(score).filter((id) => id === MASTER_REVERB_DEVICE)).toEqual([MASTER_REVERB_DEVICE])
+    expect(masterReverbOf(score)).toBe(score.master.inserts[0])
+    // What was kept for it is still there for the build that can read it.
+    expect(score.meta?.kept).toEqual(kept)
+  })
+
+  it('adds no plate where another device goes by the plate’s id, however often a start is drawn', () => {
+    const held = apply(createArrangementScore(), [
+      { type: 'device.replace', id: 'reverb', device: { id: 'reverb', deviceId: 'utility', params: {}, bypass: false } },
+    ])
+    expect(masterReverbOf(held)).toBeNull()
+    let score = held
+    for (const space of [PLATE_SPACE, PLATE_SPACE, 'hall']) score = apply(score, startOps(score, start({ space, size: 0.5 })))
+    score = apply(score, plainOps(score))
+    expect(chainOf(score).filter((id) => id === MASTER_REVERB_DEVICE)).toEqual([])
+    expect(score.master.inserts[0]).toEqual(held.master.inserts[0])
+  })
 })
 
 describe('a plain start', () => {

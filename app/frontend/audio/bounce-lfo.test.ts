@@ -30,7 +30,14 @@ import { type WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
 
 import { registerStandIn, standInFor, type StandIn } from '@/agent/testing-engine'
 
-import { MASTER_LIMITER, MASTER_REVERB, MASTER_REVERB_DEVICE, PLATE_DEFAULTS, brushTrackName, soundOps } from './arrangement-score'
+import {
+  MASTER_LIMITER,
+  MASTER_REVERB,
+  MASTER_REVERB_DEVICE,
+  PLATE_DEFAULTS,
+  brushTrackName,
+  soundOps,
+} from './arrangement-score'
 import { bounce, captureMix } from './bounce'
 import { removeKnobLfoOp, setKnobLfoOp } from './knob-lfo'
 import { performedMix, type LiveEngine, type LiveEngineDeviceOptions } from './live-engine'
@@ -211,9 +218,11 @@ describe('an export of a piece with an LFO on a knob', () => {
     await bounce(live, { devices, createContext })
     const made = offline[0].workletNodes.filter((node) => node.name === 'live-mix-wasm-device')
     expect(made).toHaveLength(1)
-    const options = made[0].options?.processorOptions as {
-      params: [number, number][]
-      modulations?: { paramId: number; base: number; modulation: unknown }[]
+    const { processorOptions: options } = made[0].options as {
+      processorOptions: {
+        params: [number, number][]
+        modulations?: { paramId: number; base: number; modulation: unknown }[]
+      }
     }
     const mixId = live.engine.devices.describe(MASTER_REVERB_DEVICE).params.mix.id
     expect(options.params).toContainEqual([mixId, PLATE_DEFAULTS.mix])
