@@ -42,7 +42,8 @@ describe('hear', () => {
     expect(heard.loudestDb).toBeCloseTo(-15.01, 1)
     expect(heard.quietestDb).toBeCloseTo(-15.01, 1)
     expect(heard.bands.bass).toBeCloseTo(-15.01, 1)
-    for (const band of ['sub', 'lowMid', 'mid', 'highMid', 'high', 'air'] as const) expect(heard.bands[band]).toBeLessThan(-80)
+    // The other bands hold only the click of its starting and stopping at once, far under it.
+    for (const band of ['sub', 'lowMid', 'mid', 'highMid', 'high', 'air'] as const) expect(heard.bands[band]).toBeLessThan(-50)
     expect(heard.brightnessHz).toBeCloseTo(220, 0)
     expect(heard.tones).toHaveLength(1)
     expect(heard.tones[0]).toMatchObject({ note: 'A3', cents: 0 })
@@ -100,8 +101,38 @@ describe('hear', () => {
     const leaning = hear(stereo(tone, tone.map((value) => value * 2)))
     expect(leaning.balanceDb).toBeCloseTo(6.02, 1)
     expect(leaning.correlation).toBeCloseTo(1, 6)
-    // One side alone has no likeness to speak of.
-    expect(hear(stereo(tone, new Float32Array(tone.length))).correlation).toBeNull()
+    // One side alone has no likeness to speak of, and nothing to be wide between: it leans all the way.
+    expect(hear(stereo(tone, new Float32Array(tone.length)))).toMatchObject({ correlation: null, widthDb: null, balanceDb: -60 })
+    expect(hear(stereo(new Float32Array(tone.length), tone))).toMatchObject({ correlation: null, widthDb: null, balanceDb: 60 })
+  })
+
+  it('hears the first instant of a sound: the click a hit begins with', () => {
+    // Ten milliseconds of bright noise, then a low body that rings for half a second.
+    const hit = (leadSec: number) => {
+      const lead = Math.round(leadSec * RATE)
+      const click = noise(0.01, 0.8)
+      const body = sine(0.5, 100, 0.2)
+      const out = new Float32Array(lead + body.length)
+      out.set(body, lead)
+      for (let i = 0; i < click.length; i += 1) out[lead + i] += click[i]
+      return out
+    }
+    const atOnce = hear(stereo(hit(0)))
+    const later = hear(stereo(hit(0.2)))
+    // The click is there, a fifth of the hit's energy, well above a body alone at 100 Hz.
+    expect(atOnce.brightnessHz).toBeGreaterThan(2000)
+    // A silence before it changes little of where its weight lies: where in a window the click falls.
+    expect(Math.abs(atOnce.brightnessHz - later.brightnessHz) / later.brightnessHz).toBeLessThan(0.4)
+    expect(Math.abs(atOnce.bands.high - atOnce.bands.bass - (later.bands.high - later.bands.bass))).toBeLessThan(3)
+  })
+
+  it('does not take a stretch cut out of a sound that was going for a click', () => {
+    // As listen hears it: a tone that was sounding before and sounds on after.
+    const stretch = new Hearing(RATE)
+    stretch.add(sine(4, 220, fromDb(-12)))
+    const heard = stretch.read()
+    expect(heard.bands.bass).toBeCloseTo(-15.01, 1)
+    for (const band of ['sub', 'lowMid', 'mid', 'highMid', 'high', 'air'] as const) expect(heard.bands[band]).toBeLessThan(-80)
   })
 
   it('follows a level that moves', () => {
@@ -130,6 +161,31 @@ describe('hear', () => {
     const clipped = sine(1, 100, 1.5).map((value) => Math.max(-1, Math.min(1, value)))
     expect(hear(stereo(clipped)).overs).toBeGreaterThan(1000)
     expect(hear(stereo(sine(1, 100, 0.1).map((value) => value + 0.2))).dc).toBeCloseTo(0.2, 2)
+  })
+
+  it('leaves an offset out of the spectrum: it is no sound', () => {
+    const tone = sine(4, 1000, fromDb(-20))
+    const plain = new Hearing(RATE)
+    plain.add(tone)
+    const offset = new Hearing(RATE)
+    offset.add(tone.map((value) => value + 0.2))
+    const heard = offset.read()
+    expect(heard.dc).toBeCloseTo(0.2, 3)
+    expect(heard.brightnessHz).toBeCloseTo(1000, -1)
+    expect(heard.bands.mid).toBeCloseTo(plain.read().bands.mid, 1)
+    expect(heard.bands.sub).toBeLessThan(-80)
+  })
+
+  it('counts samples that are no numbers, and reads them as silence', () => {
+    const tone = sine(1, 440, 0.3)
+    const broken = tone.slice()
+    broken[100] = NaN
+    broken[200] = Infinity
+    const heard = hear(stereo(broken, tone), { loudness: false })
+    expect(heard.broken).toBe(2)
+    expect(heard.averageDb).toBeCloseTo(hear(stereo(tone)).averageDb, 2)
+    expect(Number.isFinite(heard.brightnessHz)).toBe(true)
+    expect(hear(stereo(tone)).broken).toBe(0)
   })
 
   it('calls nothing silence, without a number that is not one', () => {
@@ -174,7 +230,7 @@ describe('Hearing', () => {
     const right = mix(sine(3, 331, 0.1), noise(3, 0.05, 7))
     const whole = hear(stereo(left, right))
     for (const chunk of [128, 2048, 5000]) {
-      const hearing = new Hearing(RATE)
+      const hearing = new Hearing(RATE, { begins: true, ends: true })
       for (let at = 0; at < left.length; at += chunk) hearing.add(left.subarray(at, at + chunk), right.subarray(at, at + chunk))
       const heard = hearing.read()
       expect(hearing.heardFrames).toBe(left.length)

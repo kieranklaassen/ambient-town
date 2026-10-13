@@ -207,7 +207,9 @@ export const soundTools: AgentTool[] = [
           fail(`"${sound.name}" could not be loaded${sound.url ? '' : ': its file is not open (a local file needs its folder opened again)'}.`)
         const audio = planarFromSample(loaded.buffer)
         const level = measureLevel(audio)
-        const heard = hear(audio, { maxSeconds: HEARD_MAX_SEC, loudness: false })
+        // A sound that loops cleanly has no first instant and no last: its two ends are not read as a hit's are.
+        const whole = !loaded.analysis?.loop
+        const heard = hear(audio, { maxSeconds: HEARD_MAX_SEC, loudness: false, ...(whole ? {} : { begins: false, ends: false }) })
         out.durationSec = round(loaded.durationSec, 2)
         out.analysis = loaded.analysis
           ? {

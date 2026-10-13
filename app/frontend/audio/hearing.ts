@@ -65,18 +65,24 @@ export interface Heard {
   /** The tones that stand out, the loudest first; none in a sound that is all noise or all wash. */
   tones: HeardTone[]
   /**
-   * Side energy over mid energy, dB: null is mono, 0 is as much apart as
-   * together, above 0 the sides work against each other.
+   * Side energy over mid energy, dB: null is mono, or a sound on one side
+   * only; 0 is as much apart as together, above 0 the sides work against
+   * each other.
    */
   widthDb: number | null
   /** How alike the two sides are, 1 the same and -1 each other's opposite; null where one side is silent. */
   correlation: number | null
-  /** The right side's level over the left's, dB: above 0 the sound leans right. */
+  /**
+   * The right side's level over the left's, dB: above 0 the sound leans
+   * right. Held to 60 either way, which is one side alone.
+   */
   balanceDb: number
   /** The mean of the wave: a DC offset when far from zero. */
   dc: number
   /** How many samples stood at full scale or over it. */
   overs: number
+  /** How many samples were no number at all (NaN, or without end): a broken effect. They are read as silence. */
+  broken: number
   /** The level of each `stepSec` in turn, dBFS: how the sound moves. */
   overTime: { stepSec: number; db: number[] }
 }
@@ -93,6 +99,16 @@ export interface HearingOptions {
   loudness?: boolean
   /** Look for the tones that stand out. Default true. */
   tones?: boolean
+  /**
+   * The sound begins with what is added first, out of silence: its first
+   * instant then counts in full, as the click of a hit must. Without it what
+   * is added is a stretch cut out of a sound that was already going, and its
+   * first tenth of a second is faded in, so that the cut itself is not read
+   * as a click. Default false.
+   */
+  begins?: boolean
+  /** The sound ends with what was added last, in the same way. Default false. */
+  ends?: boolean
 }
 
 const toDb = (level: number): number => (level > 0 ? 20 * Math.log10(level) : -Infinity)
@@ -120,6 +136,10 @@ const LOBE_BINS = 3
 const AROUND_RATIO = 2 ** (3 / 12)
 /** Side energy this far under the mid is none: the sound is mono. As far over it is all side, and read as that. */
 const MONO_DB = -60
+/** One side this far under the other is not there: the sound is on one side only. */
+const ONE_SIDE_DB = 60
+/** The spectrum is read from here up: under it lies nothing that is heard, and a DC offset. */
+const SPECTRUM_FROM_HZ = 20
 
 /** A transform of one size, with its tables made once. */
 class Fft {
@@ -215,6 +235,9 @@ export class Hearing {
   private readonly fft: Fft
   private readonly window: Float64Array
   private readonly wantTones: boolean
+  private readonly ends: boolean
+  /** How much of the first window is the silence before a sound that begins. */
+  private readonly lead: number
   private readonly loudness: LoudnessAnalyzer | null
 
   private frames = 0
@@ -225,7 +248,9 @@ export class Hearing {
   private sumBoth = 0
   private sumMid = 0
   private sumSide = 0
-  private sumWave = 0
+  private sumWaveLeft = 0
+  private sumWaveRight = 0
+  private broken = 0
 
   // The level of each hop, as a mean square of both sides.
   private readonly hops: number[] = []
@@ -234,9 +259,11 @@ export class Hearing {
   private hopFilled = 0
 
   // The last `fftSize` frames of each side, and the spectrum summed over every window read from them.
+  // For a sound that begins, the first window is half empty: its first instant is then in the middle
+  // of a window, where it counts in full, and not at the faded edge of one.
   private readonly left: Float64Array
   private readonly right: Float64Array
-  private filled = 0
+  private filled: number
   private readonly power: Float64Array
   private windows = 0
   private readonly re: Float64Array
@@ -253,6 +280,9 @@ export class Hearing {
     this.hopFrames = Math.max(1, Math.round(HOP_SEC * sampleRate))
     this.left = new Float64Array(this.fftSize)
     this.right = new Float64Array(this.fftSize)
+    this.ends = options.ends ?? false
+    this.lead = options.begins ? this.fftSize / 2 : 0
+    this.filled = this.lead
     this.power = new Float64Array(this.fftSize / 2)
     this.re = new Float64Array(this.fftSize)
     this.im = new Float64Array(this.fftSize)
@@ -268,8 +298,13 @@ export class Hearing {
     const frames = Math.min(left.length, right.length)
     const half = this.fftSize / 2
     for (let i = 0; i < frames; i += 1) {
-      const l = left[i]
-      const r = right[i]
+      let l = left[i]
+      let r = right[i]
+      if (!Number.isFinite(l) || !Number.isFinite(r)) {
+        this.broken += 1
+        if (!Number.isFinite(l)) l = 0
+        if (!Number.isFinite(r)) r = 0
+      }
       const high = Math.max(Math.abs(l), Math.abs(r))
       if (high > this.peak) this.peak = high
       if (high >= 1) this.overs += 1
@@ -280,7 +315,8 @@ export class Hearing {
       const side = (l - r) / 2
       this.sumMid += mid * mid
       this.sumSide += side * side
-      this.sumWave += mid
+      this.sumWaveLeft += l
+      this.sumWaveRight += r
 
       this.hopSum += (l * l + r * r) / 2
       this.hopFilled += 1
@@ -296,7 +332,7 @@ export class Hearing {
       if (this.filled === this.fftSize) {
         this.readWindow(this.fftSize, this.power)
         this.windows += 1
-        // Windows overlap by half, so nothing between two of them is at the faded edge of both.
+        // Windows overlap by half, so nothing is at the faded edge of every window it is in.
         this.left.copyWithin(0, half)
         this.right.copyWithin(0, half)
         this.filled = half
@@ -325,28 +361,37 @@ export class Hearing {
     const meanSquare = frames > 0 ? (this.sumLeft + this.sumRight) / 2 / frames : 0
     const peakDb = toDb(this.peak)
 
-    // A sound shorter than one window still has a spectrum: what there is of it, the rest of the window empty.
+    // A sound shorter than one window still has a spectrum: what there is of it, the rest of the
+    // window empty. So has the end of a sound that ends. Into a copy, so that listening can go on.
     let power = this.power
     let windows = this.windows
-    if (windows === 0 && this.filled > 0) {
-      power = new Float64Array(this.fftSize / 2)
+    if (windows === 0 ? this.filled > this.lead : this.ends && this.filled > this.fftSize / 2) {
+      power = this.power.slice()
       this.readWindow(this.filled, power)
-      windows = 1
+      windows += 1
     }
 
+    // A steady offset is no sound: it is the lowest bin and the one beside it, and is left out of the
+    // spectrum and of the level the spectrum is a share of.
+    const dcLeft = frames > 0 ? this.sumWaveLeft / frames : 0
+    const dcRight = frames > 0 ? this.sumWaveRight / frames : 0
+    const moving = Math.max(0, meanSquare - (dcLeft * dcLeft + dcRight * dcRight) / 2)
     const binHz = sampleRate / this.fftSize
+    const lowest = Math.max(2, Math.ceil(SPECTRUM_FROM_HZ / binHz))
+    let all = 0
+    for (let bin = 2; bin < power.length; bin += 1) all += power[bin]
     let total = 0
     let weighted = 0
-    for (let bin = 1; bin < power.length; bin += 1) {
+    for (let bin = lowest; bin < power.length; bin += 1) {
       total += power[bin]
       weighted += power[bin] * bin * binHz
     }
     // What a bin's share of the spectrum is of the sound's own level: the bands then add up to `averageDb`.
-    const scale = total > 0 ? meanSquare / total : 0
+    const scale = all > 0 ? moving / all : 0
     const bands = Object.fromEntries(
       HEARING_BANDS.map(({ id, fromHz, toHz }) => {
         let sum = 0
-        const from = Math.max(1, Math.ceil(fromHz / binHz))
+        const from = Math.max(lowest, Math.ceil(fromHz / binHz))
         const to = Math.min(power.length, Math.ceil(toHz / binHz))
         for (let bin = from; bin < to; bin += 1) sum += power[bin]
         return [id, powerDb(sum * scale)]
@@ -373,6 +418,12 @@ export class Hearing {
 
     const width = powerDb(this.sumSide) - powerDb(this.sumMid)
     const bothSound = this.sumLeft > 0 && this.sumRight > 0
+    const eitherSounds = this.sumLeft > 0 || this.sumRight > 0
+    const balance = eitherSounds
+      ? Math.max(-ONE_SIDE_DB, Math.min(ONE_SIDE_DB, powerDb(this.sumRight) - powerDb(this.sumLeft)))
+      : 0
+    // On one side only there is nothing to be wide between.
+    const oneSide = Math.abs(balance) >= ONE_SIDE_DB
     const measured = this.loudness?.read()
 
     return {
@@ -387,11 +438,12 @@ export class Hearing {
       bands,
       brightnessHz: total > 0 ? weighted / total : 0,
       tones: this.wantTones && scale > 0 ? tonesOf(power, windows, binHz, scale) : [],
-      widthDb: this.sumSide > 0 && width > MONO_DB ? Math.min(width, -MONO_DB) : null,
-      correlation: bothSound ? this.sumBoth / Math.sqrt(this.sumLeft * this.sumRight) : null,
-      balanceDb: bothSound ? powerDb(this.sumRight) - powerDb(this.sumLeft) : 0,
-      dc: frames > 0 ? this.sumWave / frames : 0,
+      widthDb: this.sumSide > 0 && width > MONO_DB && !oneSide ? Math.min(width, -MONO_DB) : null,
+      correlation: bothSound && !oneSide ? this.sumBoth / Math.sqrt(this.sumLeft * this.sumRight) : null,
+      balanceDb: balance,
+      dc: (dcLeft + dcRight) / 2,
       overs: this.overs,
+      broken: this.broken,
       overTime: { stepSec: perStep * HOP_SEC, db: overTime },
     }
   }
@@ -453,13 +505,14 @@ const CHUNK_FRAMES = 16_384
 
 /**
  * Reads a whole sound, or its first `maxSeconds`: its first two channels, or
- * the one it has on both sides.
+ * the one it has on both sides. It begins and ends as the sound does, unless
+ * told that it is a loop, which does neither.
  */
 export function hear(audio: PlanarAudio, options: HearingOptions & { maxSeconds?: number } = {}): Heard {
   const left = audio.channels[0] ?? new Float32Array(0)
   const right = audio.channels[1] ?? left
   const frames = Math.min(left.length, Math.round((options.maxSeconds ?? Infinity) * audio.sampleRate))
-  const hearing = new Hearing(audio.sampleRate, options)
+  const hearing = new Hearing(audio.sampleRate, { begins: true, ends: frames === left.length, ...options })
   for (let at = 0; at < frames; at += CHUNK_FRAMES) {
     const end = Math.min(frames, at + CHUNK_FRAMES)
     hearing.add(left.subarray(at, end), right.subarray(at, end))

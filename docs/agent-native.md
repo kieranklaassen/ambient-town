@@ -110,7 +110,8 @@ are taps and never in the path that is heard.
   going into the effects and coming out of each, so what each effect did is a
   number, and what each effect's own display read over the stretch (a
   compressor's gain reduction, where an LFO stands), lowest, highest and
-  average. A reading that is one of the points of a picture is left out.
+  average. Readings that are one row of a display (band 1 to 8) come back
+  as one list of their averages; one that is a point of a picture is left out.
 - **The master's channels.** On the master, one line for every channel that
   plays under it, the loudest first: which sound is the loud one, and where
   in the spectrum it sits.
@@ -119,7 +120,11 @@ are taps and never in the path that is heard.
   change one thing, listen to the same stretch, keep it or undo.
 
 The timeline is played for it as the person's Play would, and put back where
-it stood; a take that is being recorded is left alone. Nothing of the sound
+it stood; a take that is being recorded is left alone, and so is a timeline
+someone stopped, paused or began a take on meanwhile, which the answer says.
+The ears run before the timeline starts and the stretch begins on the frame
+the timeline was pinned to the audio clock, so two listens from the same
+second read the same stretch. One listen runs at a time. Nothing of the sound
 is kept. `get_sound` with `analyze` reads the same spectrum of a sound by
 itself: what a sample is tuned to, before it is painted.
 

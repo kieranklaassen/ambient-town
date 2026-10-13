@@ -1590,7 +1590,14 @@ export class LiveEngine {
       const target = this.effectHost(channel, sampleId)
       if (!target) return null
       const effects = chain ? target.host.inserts.slice(target.pinned) : []
-      const [out, into, ...after] = await Promise.all([make(), ...(chain ? [make(), ...effects.map(make)] : [])])
+      const made = await Promise.allSettled([make(), ...(chain ? [make(), ...effects.map(make)] : [])])
+      const failed = made.find((one) => one.status === 'rejected')
+      if (failed) {
+        // One that could not be made leaves none behind.
+        for (const one of made) if (one.status === 'fulfilled') one.value.dispose()
+        throw failed.reason
+      }
+      const [out, into, ...after] = made.map((one) => (one as PromiseFulfilledResult<TakeRecorder>).value) as [TakeRecorder, ...TakeRecorder[]]
       const ears = [out, ...(into ? [into] : []), ...after]
       // The worklets loaded meanwhile: the chain is listened to as it stands now, or the ears are made again.
       const now = this.effectHost(channel, sampleId)
