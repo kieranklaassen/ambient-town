@@ -388,7 +388,7 @@ export function describeState(host: AgentHost) {
       'The piece is being performed: a scene, sounds brought in or taken out, or a dial ride on top of it, so what is heard is not the mix alone. get_perform says where it stands; reset_performance gives the piece back as it was composed.',
     )
   }
-  // A sound dropped on a loop it is longer than: a note on the field's foot asks the person whether to extend the loop.
+  // A sound dropped on a loop it is longer than: a window in the middle of the page asks the person whether to extend the loop.
   const loopOffer = loopOfferOf(host)
   if (loopOffer) hints.push(LOOP_OFFER_HINT)
   const uploading = soundcloudHint(host)

@@ -1253,7 +1253,7 @@ describe('answer_loop_offer', () => {
       extendedLoopLengthSec: 46,
     })
     expect(laid.ask).toContain('answer_loop_offer')
-    // The person sees the same offer in the top bar, and get_state has it.
+    // The person sees the same offer in the window in the middle of the page, and get_state has it.
     expect(host.loopOffers.strokeId).toBe(strokeId)
     const state = await call(host, 'get_state')
     expect(state.timeline.loopOffer).toEqual(laid.loopOffer)
