@@ -12014,6 +12014,11 @@ html.al-number-dragging * {
   (`data-cut`, written by `useChainReach`), so a plate cut there reads as more to come, and a wheel turned up
   and down moves the chain.
 */
+/* A control the keys bring into the bar stops short of the fade, so its focus ring is drawn whole. */
+.al-chain[data-cut] {
+  scroll-padding-inline: 32px;
+}
+
 .al-chain[data-cut='end'] {
   mask-image: linear-gradient(to right, black calc(100% - 28px), transparent);
 }

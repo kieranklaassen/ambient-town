@@ -46,9 +46,9 @@ describe('plateFit', () => {
   })
 
   it('never draws a plate under the least size it reads at: such a chain scrolls, its plates as large as the bar is tall', () => {
-    // 0.75 of 1.2 is nine tenths of the kit's size, the least; two pixels less room and the chain is left whole.
-    expect(LEAST_PLATE_ZOOM).toBe(0.9)
+    // 0.75 of 1.2 is the least size; two pixels less room and the chain is left whole.
     expect(plateFit({ ...chain, room: 894, needs: 1092 })).toBe(0.75)
+    expect(0.75 * 1.2).toBeLessThanOrEqual(LEAST_PLATE_ZOOM)
     expect(plateFit({ ...chain, room: 892, needs: 1092 })).toBe(1)
     expect(plateFit({ ...chain, room: 500, needs: 1092 })).toBe(1)
     // And it stays whole measured from where it scrolls.

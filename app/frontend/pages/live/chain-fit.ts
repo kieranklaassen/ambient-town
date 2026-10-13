@@ -88,6 +88,8 @@ export function useChainFit(bar: RefObject<HTMLElement | null>, on: boolean): vo
       // A smaller one is always written: it is asked for only by a chain wider than its bar.
       if (next < now.fit || next - now.fit > FIT_STEP || (next === 1 && now.fit !== 1)) {
         element.style.setProperty('--al-plate-fit', String(next))
+        // The chain has another width now, which nothing else reports: which ends are cut is read again.
+        markCut(element)
       }
     }
     fit()
@@ -114,35 +116,47 @@ export function chainCut(at: number, room: number, needs: number): ChainCut {
   return start && end ? 'both' : start ? 'start' : end ? 'end' : null
 }
 
-/** Whether something between `from` and the bar scrolls up and down itself: the wheel is its own then. */
-function scrollsItself(from: EventTarget | null, bar: HTMLElement): boolean {
+/** Writes which ends of its chain a bar cuts onto it (`data-cut`), where the stylesheet fades them. */
+function markCut(bar: HTMLElement): void {
+  const cut = chainCut(bar.scrollLeft, bar.clientWidth, bar.scrollWidth)
+  if (cut === (bar.dataset.cut ?? null)) return
+  if (cut) bar.dataset.cut = cut
+  else delete bar.dataset.cut
+}
+
+/**
+ * Whether the wheel is something else's under the pointer: a list between `from` and the bar that scrolls up
+ * and down itself, or a number field with the focus, which a wheel steps.
+ */
+function takesWheel(from: EventTarget | null, bar: HTMLElement): boolean {
+  if (from instanceof HTMLInputElement && from.type === 'number' && from === document.activeElement) return true
   for (let element = from instanceof Element ? from : null; element && element !== bar; element = element.parentElement) {
-    if (element.scrollHeight > element.clientHeight && /auto|scroll/.test(getComputedStyle(element).overflowY)) return true
+    if (element.scrollHeight > element.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(element).overflowY)) return true
   }
   return false
 }
 
+/** How far a wheel's turn moves a bar: its own pixels, a cell of the module for a line, the bar's width for a page. */
+function wheelPixels(event: WheelEvent, bar: HTMLElement): number {
+  if (event.deltaMode === WheelEvent.DOM_DELTA_PIXEL) return event.deltaY
+  return event.deltaY * (event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 20 : bar.clientWidth)
+}
+
 /**
  * What stands in for the scroll bar a chain no longer draws. A wheel turned up and down moves a chain wider
- * than its bar sideways, unless a knob or a screen under the pointer took the turn or a list there scrolls
- * itself; and the bar says which of its ends cut the chain (`data-cut`), where the stylesheet fades it.
+ * than its bar sideways, unless a knob or a screen under the pointer took the turn, a list there scrolls
+ * itself or a number field has the focus; and the bar says which of its ends cut the chain (`data-cut`), where the stylesheet fades it.
  */
 export function useChainReach(bar: RefObject<HTMLElement | null>): void {
   useLayoutEffect(() => {
     const element = bar.current
     if (!element) return
-    const mark = () => {
-      const cut = chainCut(element.scrollLeft, element.clientWidth, element.scrollWidth)
-      if (cut === (element.dataset.cut ?? null)) return
-      if (cut) element.dataset.cut = cut
-      else delete element.dataset.cut
-    }
+    const mark = () => markCut(element)
     const wheel = (event: WheelEvent) => {
       if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey) return
       if (element.scrollWidth <= element.clientWidth || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return
-      if (scrollsItself(event.target, element)) return
-      // A wheel that counts in lines or pages: a line is a cell of the module.
-      element.scrollLeft += event.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? event.deltaY : event.deltaY * 20
+      if (takesWheel(event.target, element)) return
+      element.scrollLeft += wheelPixels(event, element)
     }
     mark()
     element.addEventListener('scroll', mark, { passive: true })
