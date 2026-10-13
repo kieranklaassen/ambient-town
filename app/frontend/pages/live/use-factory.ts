@@ -3,7 +3,7 @@ import { useCallback, useRef, useState, useSyncExternalStore, type RefObject } f
 import type { Author, PatchDevice, PlanarAudio } from '@kieranklaassen/live-mix'
 import { CHAIN_PREVIEW_INPUT_SECONDS, SAMPLE_DEVICE_IDS } from '@kieranklaassen/live-mix/dsp'
 
-import { MASTER_LIMITER } from '@/audio/arrangement-score'
+import { MASTER_LIMITER, MASTER_REVERB_DEVICE } from '@/audio/arrangement-score'
 import { patchStamp, planarFromSample, type ChainPatch, type PresetPatch } from '@/audio/factory'
 import type { EffectChannel, LiveEngine } from '@/audio/live-engine'
 import { renderJobKey, runRenderJob, type JobAudio, type RenderJob } from '@/audio/render-jobs'
@@ -143,14 +143,20 @@ function effectIdsOf(patch: { effects: readonly { deviceId: string }[] }): strin
 
 /**
  * Whether a channel's effects are the ones a chain put there. On the Master
- * the piece's limiter stays, last, after a chain that brings none of its own
- * (`chainOps`): there the chain is what comes before it.
+ * the piece's plate stays in front of a chain while it is the first effect
+ * there (`masterChainPinned`), and its limiter stays, last, after a chain
+ * that brings none of its own (`chainOps`): there the chain is what stands
+ * between them. Which devices those are is told apart by their own ids
+ * (`Loaded.devices`).
  */
 function chainIsOn(channel: DeviceChannel, chain: Loaded, effects: string): boolean {
   if (chain.effects === effects) return true
   if (channel !== 'master') return false
   const own = idsOf(chain.effects)
-  return !own.includes(MASTER_LIMITER) && effects === [...own, MASTER_LIMITER].join(BETWEEN_IDS)
+  const after = own.includes(MASTER_LIMITER) ? own : [...own, MASTER_LIMITER]
+  return [after, [MASTER_REVERB_DEVICE, ...own], [MASTER_REVERB_DEVICE, ...after]].some(
+    (stands) => effects === stands.join(BETWEEN_IDS),
+  )
 }
 
 /**
