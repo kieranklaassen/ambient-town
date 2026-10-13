@@ -896,6 +896,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     measurement: null,
     measureError: null,
     playingSampleId: null,
+    auditionAt: null,
     previewingId: null,
     exporting: false,
     exportNote: null,
@@ -2024,11 +2025,15 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       made.removeSound(sampleId)
       if (page.brush?.id === sampleId) page.brush = null
     },
-    playSample: async (sample) => {
+    playSample: async (sample, fromSec = 0) => {
       page.playingSampleId = sample.id
+      // A stand-in for the engine may have no samples at all.
+      const lengthSec = engine?.sample?.(sample.id)?.durationSec
+      page.auditionAt = lengthSec === undefined ? null : { sec: Math.min(fromSec, lengthSec), lengthSec }
     },
     stopSample: () => {
       page.playingSampleId = null
+      page.auditionAt = null
     },
     clearLocalSamples: () => void log.push('clear local'),
     // As the desktop app does: the folder is read again as it is, or let go with its files.

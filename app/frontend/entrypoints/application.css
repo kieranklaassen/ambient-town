@@ -872,6 +872,58 @@
     animation: al-progress linear 1;
   }
 
+  /*
+    The preview position, over the preview volume at the foot of the browser's
+    pane: the waveform of the sound being heard, the part of it that has
+    played tinted, and a line where the play stands. The tint and the line are
+    moved by their transform alone, every frame the sound plays. A finger that
+    slides along it carries the play and does not scroll the page.
+  */
+  .al-preview-scrub__track {
+    color: var(--color-al-dim);
+    cursor: pointer;
+    touch-action: none;
+  }
+
+  .al-preview-scrub__track:disabled {
+    cursor: default;
+  }
+
+  .al-preview-scrub__track:disabled .al-preview-scrub__wave {
+    opacity: 0.5;
+  }
+
+  .al-preview-scrub__wave {
+    position: absolute;
+    inset: 2px 0;
+    width: 100%;
+    height: calc(100% - 4px);
+    pointer-events: none;
+  }
+
+  .al-preview-scrub__played,
+  .al-preview-scrub__head {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    transform-origin: left;
+  }
+
+  .al-preview-scrub__played {
+    background: var(--color-al-accent-soft);
+    transform: scaleX(0);
+  }
+
+  .al-preview-scrub__head {
+    border-left: 2px solid var(--color-al-accent);
+    margin-left: -1px;
+  }
+
+  /* Silent, the play is at the start and the line would only mark the edge. */
+  .al-preview-scrub[data-state='idle'] .al-preview-scrub__head {
+    visibility: hidden;
+  }
+
   @keyframes al-reading {
     from {
       background-position: 100% 0;
