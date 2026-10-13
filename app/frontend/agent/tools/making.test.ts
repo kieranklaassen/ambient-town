@@ -658,8 +658,10 @@ describe('create_sound with audio running', () => {
     const { host } = await audioHost()
     const rain = await ok(host, 'get_sound', { soundId: RAIN.id, analyze: true })
     expect(rain.level).toEqual({ peakDb: -6, averageDb: -9 })
-    expect(rain.spectrum).toMatchObject({ mostIn: 'lowMid', lowMid: -9, tones: [{ note: 'A4', cents: 0, db: -9, inKey: true }] })
+    expect(rain.spectrum).toMatchObject({ mostIn: 'lowMid', lowMid: -9, tones: [{ note: 'A4', cents: 0, inKey: true }] })
     expect(rain.spectrum.tones).toHaveLength(1)
+    // Nearly all of it is in the tone: the rest is where it begins and ends at once.
+    expect(rain.spectrum.tones[0].db).toBeCloseTo(-9, 0)
     expect(rain.spectrum.tones[0].hz).toBeCloseTo(440, 0)
     expect(rain.stereo).toEqual({ widthDb: null, correlation: 1, balanceDb: 0 })
     expect(rain.spectrumOfSec).toBeUndefined()
