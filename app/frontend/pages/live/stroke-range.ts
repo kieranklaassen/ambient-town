@@ -468,7 +468,13 @@ function clearedUnder(strokes: readonly SampleRegion[], pieces: readonly SampleR
     if (carved.inside.length === 0) continue
     field = cleared
     for (const gone of carved.inside) {
-      gaveWay.push({ sampleId: gone.sampleId, name: gone.name, row: gone.row, fromSec: gone.startSec, toSec: clipEndSec(gone) })
+      const before = gaveWay[gaveWay.length - 1]
+      // Two pieces of the part that lie end to end take one stretch of the stroke under them: it is said once.
+      if (before && before.sampleId === gone.sampleId && before.row === gone.row && Math.abs(before.toSec - gone.startSec) < FIELD_END_SLACK_SEC) {
+        before.toSec = clipEndSec(gone)
+      } else {
+        gaveWay.push({ sampleId: gone.sampleId, name: gone.name, row: gone.row, fromSec: gone.startSec, toSec: clipEndSec(gone) })
+      }
     }
     for (const aside of splitAsides(carved)) if (!asides.includes(aside)) asides.push(aside)
   }

@@ -761,16 +761,20 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       const beside = alsoSelected.with === id ? alsoSelected.ids.filter((each) => each !== id) : []
       return [...beside, id].filter((each) => arrangement.strokes.some((stroke) => stroke.id === each))
     },
-    // As the page has it: the part while its strokes are what is selected.
+    // As the page has it: the part while its strokes are what is selected, and while they lie where they lay when
+    // it was made. Once it is no part any more it is let go of for good: a redo does not bring it back.
     get selectedPart() {
       const ids: readonly string[] = this.selectedIds
-      // And while its strokes lie where they lay when it was made: an undo that moves one lets go of it.
-      if (!partHeld || rangeStamp(partHeld.range, arrangement.strokes) !== partHeld.stamp) return null
-      return rangeOfSelection(
-        partHeld.range,
-        ids.map((id) => ({ id })),
-        arrangement.strokes,
-      )
+      const part =
+        partHeld && rangeStamp(partHeld.range, arrangement.strokes) === partHeld.stamp
+          ? rangeOfSelection(
+              partHeld.range,
+              ids.map((id) => ({ id })),
+              arrangement.strokes,
+            )
+          : null
+      if (!part) partHeld = null
+      return part
     },
     selectedMarkerId: null,
     map: { mode: null, picked: null, waiting: false },

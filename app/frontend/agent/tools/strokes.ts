@@ -985,7 +985,7 @@ export const strokeTools: AgentTool[] = [
     name: 'edit_span',
     title: 'Edit a part of strokes',
     description:
-      `Edits the part of strokes that lies between two times and leaves the rest of each stroke as it was: what the person's keys and drags do with a part selected (select_span). By stroke ids, or by a sound, or with neither every stroke that lies there; never by what is selected. action is one of: "delete", the part goes and leaves a gap (Delete, and Cut); "duplicate", the part again right after itself, up to the end of the piece (Mod+D); "crop", the part stays and the rest of those strokes goes (Mod+Shift+J, Crop Clip in Ableton Live); "split", cuts at both ends and takes nothing off (Mod+E with a part selected); "mute" and "unmute", the part alone; "reverse", the part alone is turned round and plays the same part of its sound the other way (R); "move", the part comes out of its strokes and lands shiftSec later and shiftRows further down the field (a drag of the part, or the arrow keys by a step); "copy", a copy of it lands there and the strokes stay whole (the same drag with Option held, Ctrl off a Mac; Copy and Paste). Each stroke is cut at the two ends of the part as split_strokes cuts, so what holds there holds here: the pieces each play the part of the sound they played at the level that played, an end within ${PART_SHORTEST} of an end of a stroke is that end, a stroke that repeats its sound and is cut inside a repeat gets the rest of that repeat as a piece of its own, for 5 ms at a cut made partway through a sound the piece before it runs on under the next, and the answer says under heard what else of the cuts changes the sound. A part that is laid somewhere (duplicate, move, copy) takes the place of what its own sound had there on the rows it shares: strokes of other sounds, and on other rows, are left as they are, and lie over it; the answer names what gave way (tookThePlaceOf), and a stroke that lost its middle is then two strokes, the second under a new id (list_strokes). move and copy go no further than keeps all of the part inside the piece and the field, and the answer says how far it went. A stroke whose sound is still loading cannot be cut and is left out (leftOut). One undo step.`,
+      `Edits the part of strokes that lies between two times and leaves the rest of each stroke as it was: what the person's keys and drags do with a part selected (select_span). By stroke ids, or by a sound, or with neither every stroke that lies there; never by what is selected. action is one of: "delete", the part goes and leaves a gap (Delete, and Cut); "duplicate", the part again right after itself, up to the end of the piece (Mod+D); "crop", the part stays and the rest of those strokes goes (Mod+Shift+J, Crop Clip in Ableton Live); "split", cuts at both ends and takes nothing off (Mod+E with a part selected); "mute" and "unmute", the part alone; "reverse", the part alone is turned round and plays the same part of its sound the other way (R); "move", the part comes out of its strokes and lands shiftSec later and shiftRows further down the field (a drag of the part, or the arrow keys by a step); "copy", a copy of it lands there and the strokes stay whole (the same drag with Option held, Ctrl off a Mac; Copy and Paste). Each stroke is cut at the two ends of the part as split_strokes cuts, so what holds there holds here: the pieces each play the part of the sound they played at the level that played, an end within ${PART_SHORTEST} of an end of a stroke is that end, a stroke that repeats its sound and is cut inside a repeat gets the rest of that repeat as a piece of its own, for 5 ms at a cut made partway through a sound the piece before it runs on under the next, and the answer says under heard what else of the cuts changes the sound. A part that is laid somewhere (duplicate, move, copy) takes the place of what its own sound had there on the rows it shares: strokes of other sounds, and on other rows, are left as they are, and lie over it; the answer names what gave way (tookThePlaceOf), and a stroke that lost its middle is then two strokes, the second under a new id (list_strokes). move and copy go no further than keeps all of the part inside the piece and the field, and the answer says how far it went. A stroke whose sound is still loading cannot be cut and is left out, and so is one of which a part under about 100 ms across a repeat of its sound comes to no piece (leftOut, with why). One undo step.`,
     area: 'strokes',
     input: object(
       {
@@ -1006,11 +1006,22 @@ export const strokeTools: AgentTool[] = [
       const range = spanOf(host, args)
       const before = host.arrangement.strokes
       const carved = carveRange(before, range)
-      const leftOut = carved.loading.map((stroke) => ({
-        strokeId: stroke.id,
-        name: stroke.name,
-        why: 'Its sound is still loading: a part of it can be taken once it is decoded (soundNotDecodedYet in list_strokes).',
-      }))
+      const taken = new Set([...carved.of, ...carved.loading].map((stroke) => stroke.id))
+      const leftOut = [
+        ...carved.loading.map((stroke) => ({
+          strokeId: stroke.id,
+          name: stroke.name,
+          why: 'Its sound is still loading: a part of it can be taken once it is decoded (soundNotDecodedYet in list_strokes).',
+        })),
+        // A stroke the part lies on, of which no piece came to lie between the two times: it is as it stood.
+        ...before
+          .filter((stroke) => range.ids.includes(stroke.id) && !taken.has(stroke.id))
+          .map((stroke) => ({
+            strokeId: stroke.id,
+            name: stroke.name,
+            why: `No part of it can be cut out there: a cut within ${PART_SHORTEST} before a repeat of its sound is made on the repeat, which leaves a part that short with nothing in it. It is as it was.`,
+          })),
+      ]
       if (carved.inside.length === 0) {
         fail(
           carved.loading.length > 0

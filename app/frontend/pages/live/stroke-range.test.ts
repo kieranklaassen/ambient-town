@@ -413,6 +413,11 @@ describe('copying and pasting', () => {
     // Where it lands on nothing of its sound, and where whole strokes are laid, nothing gives way.
     expect(pasteCopied(FIELD, part, 12, LOOP)).toMatchObject({ gaveWay: [], asides: [] })
     expect(pasteCopied(FIELD, copyStrokes([A])!, 22, LOOP)).toMatchObject({ gaveWay: [], asides: [] })
+    // A part that is two pieces (it crosses a repeat of its sound) takes one stretch of `c`: it is said once.
+    const looped = stroke('l', 10, { durationSec: 6, sourceDurationSec: 3 })
+    const two = copyRange([looped, C], { fromSec: 11.5, toSec: 14.5, ids: ['l'] })!
+    expect(two.strokes).toHaveLength(2)
+    expect(pasteCopied([looped, C], two, 21, LOOP).gaveWay).toEqual([{ sampleId: 1, name: 'C', row: 0, fromSec: 21, toSec: 24 }])
     // `c` fades out over its last 4 s: the cut at 23 s falls inside the fade.
     const faded = [A, B, { ...C, fadeOutSec: 4 }]
     const laid = pasteCopied(faded, copyRange(faded, { fromSec: 3, toSec: 4, ids: ['a'] })!, 22, LOOP)

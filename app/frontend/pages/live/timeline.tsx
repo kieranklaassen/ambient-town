@@ -117,6 +117,7 @@ import {
   heldInRoom,
   partBoxes,
   rangeCovers,
+  rangeOf,
   strokesInBox,
   wholeRange,
   type PartBox,
@@ -2841,12 +2842,13 @@ export default function Timeline({
     if (gesture.kind === 'range') {
       setRangeDraft(null)
       const draft = gesture.moved ? rangeDraftAt(gesture, event) : null
-      if (draft && draft.toSec > draft.fromSec) {
+      if (draft && rangeOf(regionsRef.current, draft.fromSec, draft.toSec, draft.ids)) {
         onRangeSelect?.(draft.fromSec, draft.toSec, draft.ids)
         return
       }
-      // A click, or a drag that came to no time at all. With Shift while a part is selected the part reaches to
-      // there; with Shift on a stroke otherwise, the stroke joins the selection or leaves it.
+      // A click, or a drag that came to no part of any stroke (no time at all, or less than a stroke can be).
+      // With Shift while a part is selected the part reaches to there; with Shift on a stroke otherwise, the
+      // stroke joins the selection or leaves it.
       const at = locate(event)
       if (gesture.reaches) {
         if (at) onRangeReach?.(snapSec(at.sec, dragSnapSec(event)), gesture.clipId)
@@ -2899,6 +2901,9 @@ export default function Timeline({
   ) {
     // Paint, erase and automate work on the stroke through the field's handler, and so does a performance.
     if (event.button !== 0 || toolOf(event) !== 'select' || onPerformPress) return
+    // Ctrl and a click on a Mac is the right-click: it takes hold of nothing and selects nothing, so the menu
+    // that follows is about what was selected, the part among it.
+    if (asksForMenu(event)) return
     if (unheard(event)) return
     letGoOfRangeGesture()
     const byHand = pointerKind(event) === 'touch'
@@ -2910,14 +2915,14 @@ export default function Timeline({
       // stroke selects a part of it: so which of them this press is, is heard when it lifts, and a click then
       // puts the stroke in the selection or takes it out. Where no part can be selected it is a click at once.
       const reaches = rangeRef.current !== null && onRangeReach !== undefined
-      if (!onRangeSelect || asksForMenu(event) || !beginRange(event, clip.id, reaches, !reaches)) {
+      if (!onRangeSelect || !beginRange(event, clip.id, reaches, !reaches)) {
         if (!reaches) onSelectToggle?.(clip.id)
       }
       return
     }
     // The selected part pressed inside it, or one of several selected strokes: a drag carries all of it, and the
     // selection stays as it is until the pointer lifts. (A finger takes hold of the one stroke.)
-    const boxes = !byHand && onRangeCarry && !asksForMenu(event) ? carriedBy(event, clip, fades) : null
+    const boxes = !byHand && onRangeCarry ? carriedBy(event, clip, fades) : null
     const held = boxes && locate(event)
     if (boxes && held) {
       onFollowHold('edit')

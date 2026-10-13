@@ -39,7 +39,8 @@ what works on several selected strokes (below).
 A press that is let go within 6 px of where it came down is a click and
 makes no part: with Shift on a stroke it adds the stroke to the selection or
 lets it go, when the pointer lifts. On a Mac, Ctrl and a click is the
-right-click and starts no drag.
+right-click: it starts no drag and changes no selection, so the menu is the
+menu of the part where it was pressed on a stroke of the part.
 
 A press on the open field moves the playhead there as it always did, while
 the loop plays too: a box dragged from the open field while it plays makes
@@ -50,8 +51,8 @@ is that end; a stroke with less than 50 ms inside the part has no part in
 it. A click, Escape, or selecting anything else lets go of the part. Escape
 leaves its strokes selected. So does an undo, or an edit by the agent or
 anyone else, that moves, trims or turns round one of its strokes: the part
-would lie over other audio than it was made on. A redo that puts them back
-brings the part back.
+would lie over other audio than it was made on. It is let go of for good:
+a redo does not bring it back.
 
 A finger selects no part: it has no Shift, and its drag on the open field
 moves the view while zoomed in. On a touch screen the agent is the way.
@@ -133,9 +134,12 @@ where the part was taken out. A copy cuts nothing where it came from.
 A cut within 50 ms before a repeat of a stroke's sound is made on the
 repeat (`docs/split.md`), and a piece is never under 50 ms. So a part under
 about 100 ms that lies across a repeat can come to nothing: no piece lies
-between its two ends. Such a stroke is left as it stood, whatever the edit,
-and the line that passes, or the agent's answer, says no part could be cut
-out there.
+between its two ends. Such a stroke is left as it stood, whatever the edit.
+Where it was the only stroke of the part nothing is done, and the line that
+passes, or the agent's refusal, says no part could be cut out there; beside
+other strokes that were edited, the agent's answer names it under `leftOut`.
+The same holds for a drag: one that comes to less than 50 ms of any stroke
+selects no part, and with Shift on a stroke it is a click.
 
 ## Several selected strokes
 

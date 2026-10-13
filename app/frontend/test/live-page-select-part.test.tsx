@@ -368,6 +368,12 @@ describe('the page and a part of a stroke', () => {
     expect(tinted()).toEqual([])
     expect(lit()).toEqual(['c'])
     expect(await places()).toEqual(WHOLE)
+    // It is let go of for good: done again, the piece is carried and no part is selected.
+    await redo()
+    await until(() => expect(onField()).toHaveLength(4))
+    expect(tinted()).toEqual([])
+    await undo()
+    await until(() => expect(onField()).toHaveLength(3))
     // Delete is then about the stroke, as with no part.
     await key({ key: 'Delete', code: 'Delete' })
     await until(() => expect([...onField()].sort()).toEqual(['a', 'b']))
@@ -386,6 +392,10 @@ describe('the page and a part of a stroke', () => {
     expect(lit()).toEqual(['a', 'b'])
     await act(async () => void fireEvent.pointerUp(surface(), { ...at(5, LOW, { shiftKey: true }), buttons: 0 }))
     await until(() => expect(lit()).toEqual(['a']))
+    // A drag that comes to less of the stroke than a stroke can be (40 ms along it, 8 px down) is a click too.
+    await drag(() => drawn('b'), [5, LOW], [5.04, LOW + 8], { shiftKey: true, altKey: true })
+    await until(() => expect(lit()).toEqual(['a', 'b']))
+    expect(tinted()).toEqual([])
     expect(await places()).toEqual(WHOLE)
   }, 60_000)
 
@@ -406,6 +416,18 @@ describe('the page and a part of a stroke', () => {
     })
     expect(drafts).toBe(0)
     expect(await places()).toEqual(WHOLE)
+
+    // On a stroke of the part the press changes no selection: the menu that follows is the menu of the part.
+    await partOfC()
+    await act(async () => {
+      fireEvent.pointerDown(drawn('c'), at(22, TOP, { ctrlKey: true }))
+      fireEvent(
+        drawn('c'),
+        new PointerEvent('contextmenu', { bubbles: true, cancelable: true, button: 0, ctrlKey: true, pointerId: 1, pointerType: 'mouse', clientX: 22 * PX, clientY: TOP }),
+      )
+    })
+    await until(() => expect(document.querySelector('[data-testid="stroke-menu-crop"]')?.textContent).toContain('Crop to the part'))
+    expect(tinted()).toEqual(['c'])
   }, 60_000)
 
   it('carries the part out of its stroke by a drag from inside it, and a copy with the copy key held', async () => {

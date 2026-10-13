@@ -1667,9 +1667,12 @@ describe('select_span and edit_span', () => {
     await update(host, a, { startSec: 5 })
     expect(host.state().selectedPart).toBeNull()
     expect((await call(host, 'get_state')).painting).not.toHaveProperty('selectedPart')
+    // For good, as on the page: undone, the stroke is where it was and no part is selected.
     await call(host, 'undo')
+    expect(host.state().selectedPart).toBeNull()
+    // Selecting anything else lets go of a part.
+    await call(host, 'select_span', { fromSec: 6, toSec: 10 })
     expect(host.state().selectedPart).toMatchObject({ fromSec: 6, toSec: 10 })
-    // Selecting anything else lets go of the part.
     await call(host, 'select_stroke', { strokeId: a })
     expect(host.state().selectedPart).toBeNull()
     expect((await call(host, 'get_state')).painting).not.toHaveProperty('selectedPart')
@@ -1843,7 +1846,7 @@ describe('select_span and edit_span', () => {
   })
 
   it('refuses a part across a repeat of the sound that comes to nothing, and leaves the stroke as it stood', async () => {
-    const { host, short } = await setup()
+    const { host, short, long } = await setup()
     // A short sound three times over: its first repeat starts where the sound is once through.
     const [{ strokeId: id }] = await paint(host, [{ soundId: short.soundId, startSec: 4, durationSec: short.durationSec * 3, row: 2 }])
     const seam = 4 + short.durationSec
@@ -1854,6 +1857,15 @@ describe('select_span and edit_span', () => {
       )
     }
     expect(host.arrangement.snapshot.strokes).toHaveLength(1)
+    expect(stored(host, id)).toEqual(before)
+    // Beside a stroke that does have a part there, that one is edited and this one is named as left out.
+    const [{ strokeId: beside }] = await paint(host, [{ soundId: long.soundId, startSec: 4, durationSec: 12, row: 8 }])
+    const muted = await call(host, 'edit_span', { action: 'mute', fromSec: seam - 0.04, toSec: seam + 0.04, strokeIds: [id, beside] })
+    expect(muted.of).toEqual([beside])
+    expect(muted.strokes).toHaveLength(1)
+    expect(muted.leftOut).toHaveLength(1)
+    expect(muted.leftOut[0]).toMatchObject({ strokeId: id })
+    expect(muted.leftOut[0].why).toMatch(/No part of it can be cut out there/)
     expect(stored(host, id)).toEqual(before)
   })
 
