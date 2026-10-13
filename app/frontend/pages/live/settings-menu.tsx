@@ -414,10 +414,10 @@ function OutsideAgentRows({ agent }: { agent: OutsideAgent }) {
 }
 
 /**
- * The watched folder's rows, in the desktop app: which folder the app keeps
- * listing under Local by itself, picking one in the system's own folder
- * panel, and letting it go. The page is told the folder and what is in it;
- * the app's shell reads the files.
+ * The voice memos folder's rows, in the desktop app: which folder the app
+ * watches and keeps listing first under Local by itself, picking one in the
+ * system's own folder panel, and letting it go. The page is told the folder
+ * and what is in it; the app's shell reads the files.
  */
 function WatchedFolderRows({ watched }: { watched: WatchedFolder }) {
   const { status } = watched
@@ -428,11 +428,11 @@ function WatchedFolderRows({ watched }: { watched: WatchedFolder }) {
       <p
         className="al-heading flex h-5 items-center border-b border-al-border px-1.5 text-al-dim"
         {...infoProps(
-          'Watched folder',
-          'A folder on this computer whose audio files are listed under Local by themselves: each time the app opens, and a new recording a moment after it is finished. Made for the folder the Mac’s Voice Memos records into. The files are read where they are and never changed.',
+          'Voice memos folder',
+          'The folder on this computer your voice memos are recorded into, such as the one the Mac’s Voice Memos uses. The app watches it and lists its recordings first under Local: each time the app opens, and a new one a moment after it is finished. The files are read where they are and never changed. Any other folder is added under Local, with Add folder.',
         )}
       >
-        Watched folder
+        Voice memos folder
       </p>
       <p
         className={`flex min-h-5 items-center border-b border-al-border px-1.5 py-0.5 text-[10px] ${trouble ? 'text-al-danger' : 'text-al-muted'}`}
@@ -441,7 +441,7 @@ function WatchedFolderRows({ watched }: { watched: WatchedFolder }) {
         data-testid="watched-folder-status"
         data-watching={folder ? 'true' : 'false'}
         {...infoProps(
-          'Watched folder',
+          'Voice memos folder',
           watched.note ? 'The app did not answer the last press, so nothing was changed.' : watchedFolderInfo(status),
         )}
       >

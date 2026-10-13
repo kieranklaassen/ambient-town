@@ -108,6 +108,18 @@ them, and how many of them the medium stands behind on the graph
 (`MixState.masterStagesAt`, `audio/bounce.ts`), and builds them again in
 that order.
 
+## The agent's ears
+
+`listen` on the Master reads its chain as the effects stand, the plate among
+them: what goes in is what the fader sends, and each effect has a row for
+what it puts out and what it changed. The vibe's medium and the Tone filter
+stand right behind the plate and are no rows of the chain, so the effect
+behind them is told what they handed it (`before` in `LiveEngine.openEars`):
+its row gives that as `afterVibe`, and its change is counted from there and
+not from what the plate put out. Where they stand first (a piece without
+the plate, or with the plate behind the limiter) the way in is taken from
+behind them.
+
 ## Two stations
 
 `STATION_COMPAT` (`app/frontend/station/compat.ts`) is raised to 5 with

@@ -4,6 +4,8 @@ class EarlyAccessesController < ApplicationController
 
   # What the landing page's own field says with a password, so a wrong one comes back to it.
   LANDING_PAGE = "welcome"
+  # What the tries made with an invite link's password are counted under.
+  LINK = "link"
 
   allow_without_early_access
   allow_unauthenticated_access
@@ -14,7 +16,13 @@ class EarlyAccessesController < ApplicationController
   # that is asked before a try is counted.
   skip_forgery_protection only: :create
   before_action :require_this_site, only: :create
-  rate_limit to: 10, within: 3.minutes, only: :create, with: -> { refuse TOO_MANY }
+  # An invite link carries the password after its #, and the page it opens sends it with no
+  # press (app/frontend/lib/invite-link.ts). So another site can have a try made after all:
+  # its link opens this site's own page. Those tries say what they are and are counted apart,
+  # so that a link spends none of the tries a visitor types. Saying so buys ten more and no
+  # way round the count.
+  rate_limit to: 10, within: 3.minutes, only: :create, with: -> { refuse TOO_MANY },
+    by: -> { from_link? ? "#{request.remote_ip}:#{LINK}" : request.remote_ip }
 
   def new
     return redirect_to root_url if early_access?
@@ -47,5 +55,9 @@ class EarlyAccessesController < ApplicationController
 
     def asked_on_landing_page?
       params[:from] == LANDING_PAGE
+    end
+
+    def from_link?
+      params[:link].present?
     end
 end

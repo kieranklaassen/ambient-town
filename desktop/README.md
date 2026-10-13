@@ -137,16 +137,23 @@ plug-ins added afterwards.
 
 ## Folders of sounds
 
-**Open folder** on the Local tab of the browser pane shows the system's folder
-panel, and the page is let read the folder that was picked and what is under
-it, nothing else, and never write to it (`permissions.mjs`). Chromium holds
-some folders back from a web page (the home folder, Downloads, Documents, the
-Desktop) and asks before handing one over; here the person picking it in the
-panel is the answer, so those open like any other. A single file from such a
-place is not handed over that way. The README of the app has the kinds of
-file that are read.
+**Add folder** on the Local tab of the browser pane shows the system's folder
+panel. The folder picked there is added under the ones already listed and
+stays listed from launch to launch, as a tree: its own folders as rows that
+open, its audio files under them. The shell keeps where each folder is
+(`local-folders.json` in the app's own folder, for the person alone to read),
+watches it, and serves each file to the page by a key (`local-folders.mjs`,
+built on `watched-folder.mjs`); it never writes there. The × on a folder's
+head takes it off the list and touches nothing in it. Any folder the person
+can pick is listed: the panel is the shell's own, so the folders Chromium
+holds back from a web page (the home folder, Downloads, Documents, the
+Desktop) are added like any other. `docs/local-folders.md` has the rest, and
+the README of the app the kinds of file that are read. The page's own folder
+picker, which the shell still lets read what was picked and nothing else
+(`permissions.mjs`), is what the instrument rows use.
 
-**Watched folder** in Settings keeps one folder for good: pick it once in the
+**Voice memos folder** in Settings, and **Voice memos** as the first folder
+under Local, keeps one folder for recordings: pick it once in the
 system's folder panel and its audio files are under Local every time the app
 opens, the newest first and under their titles, and a new recording a moment
 after it is finished. It is made for the folder the Mac's Voice Memos records
@@ -166,7 +173,7 @@ The record modes that make an instrument work in the Mac app as in a browser
 - **Folders.** **Folder**, on the row Instrument file at the head of Presets, shows the
   system's folder panel and is handed the folder whole, so an `.sfz` or a
   `.dspreset` file that lives in a folder with its samples opens in one
-  pick. It is the page's own file input, not the Local tab's Open folder:
+  pick. It is the page's own file input, not the Local tab's Add folder:
   Local lists audio files only and would leave the instrument file out.
   Pull instrument works on a sound of the Local tab or of the watched
   folder like any other. An export is one zip, saved where the system's

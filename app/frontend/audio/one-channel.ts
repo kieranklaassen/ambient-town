@@ -37,8 +37,9 @@
 // A sound is listed by its track's name: its number is another where the piece
 // is opened in another browser, from a file or by the player, and a sound is
 // renamed there by its names. And the page says a Local sound's audio is here
-// only for a file that is that sound (`isLocalFileOf`): a folder opened by
-// hand before the piece may list another file under the sound's number.
+// only for a file that is that sound (`isLocalFileOf`): a folder added under
+// Local is listed whatever piece is open, and may list another file under the
+// sound's number.
 //
 // Not carried: a stroke turned past 12 dB names the middle whatever the Depth
 // and never was under, so on a sound whose fader is turned down here it is
