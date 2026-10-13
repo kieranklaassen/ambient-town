@@ -68,6 +68,15 @@ export function passLengthSec(clip: SampleRegion): number | null {
   return Math.max(MIN_CLIP_SEC, clip.sourceDurationSec - clip.offsetSec)
 }
 
+/**
+ * How close to a repeat is on it, in seconds: float dust (`TOUCH_SLACK_SEC`),
+ * and no closer than `isClipLooping` tells a second pass by. So a stroke kept
+ * as one that comes round still comes round when it is turned round.
+ */
+function repeatSlackSec(pass: number): number {
+  return Math.max(TOUCH_SLACK_SEC, pass * 1e-6)
+}
+
 /** How far into its first repeat the stroke begins, in seconds: 0 at the top. */
 export function clipPhaseSec(clip: SampleRegion): number {
   return clip.phaseSec !== undefined && clip.phaseSec > 0 ? clip.phaseSec : 0
@@ -115,7 +124,7 @@ export function settledPhase(clip: SampleRegion): SampleRegion {
   // Not decoded yet: there is no telling what it repeats.
   if (pass == null) return clip
   const phase = phaseSec % pass
-  if (phase <= TOUCH_SLACK_SEC || pass - phase <= TOUCH_SLACK_SEC) return top
+  if (phase <= repeatSlackSec(pass) || pass - phase <= repeatSlackSec(pass)) return top
   const comesRound = !endsInTime(clip.sampleId) && isClipLooping({ ...clip, phaseSec: phase })
   if (comesRound) return phase === phaseSec ? clip : { ...top, phaseSec: phase }
   return { ...top, offsetSec: clip.offsetSec + phase }
@@ -162,6 +171,12 @@ export function passSourceStartSec(clip: SampleRegion): number | null {
  * trim, so it repeats as many times as before, and begins where it ended in
  * its repeat (`phaseSec`): a stroke that ended partway through a repeat
  * begins partway into one now, and one that began partway ends there.
+ *
+ * That is the same seconds of the sound for a stroke that repeats all of it.
+ * One that repeats from an offset repeats, backwards, the sound's start up
+ * to that offset short of its end (`passSourceStartSec`): as long a part,
+ * that much earlier in the sound. A stroke has no word for where the part it
+ * repeats ends, only for where it begins.
  */
 export function reverseClip(clip: SampleRegion): SampleRegion {
   const reversed = !clip.reversed
@@ -248,9 +263,19 @@ function sourceEntrySec(clip: SampleRegion, intoSec: number): number {
  * The stroke as it enters its sound once `intoSec` is cut off its start: from
  * there on it repeats from where it enters (`sourceEntrySec`), so it begins
  * at the top of what it repeats. With nothing cut off it is as it was.
+ *
+ * One that begins partway into a repeat and comes round is a piece of what
+ * it repeats, and stays one: it enters that much later in its repeat and
+ * comes round to the same top, so what it plays after is as it was. Entered
+ * anew it would repeat only what is left of the repeat: a hair of the sound,
+ * over and over, where it began near the end of one. The caller settles it
+ * (`settledPhase`).
  */
 function enteredAt(clip: SampleRegion, intoSec: number): SampleRegion {
   if (!(intoSec > 0)) return clip
+  const pass = passLengthSec(clip)
+  const phase = clipPhaseSec(clip)
+  if (pass != null && phase > 0 && isClipLooping(clip)) return { ...clip, phaseSec: (phase + intoSec) % pass }
   return { ...fromTheTop(clip), offsetSec: sourceEntrySec(clip, intoSec) }
 }
 
@@ -269,7 +294,8 @@ export function moveClip(
  * Drags the left edge: the clip's start moves and playback enters the source
  * later, while the right edge stays where it is. Dragged in past a repeat, a
  * stroke that repeats enters where the repeat had got to, as a piece an erase
- * leaves does.
+ * leaves does. One that begins partway into a repeat keeps the part it
+ * repeats either way the edge goes (`enteredAt`).
  */
 export function trimClipStart(clip: SampleRegion, deltaSec: number): SampleRegion {
   if (!isClipTrimmable(clip)) return clip
@@ -291,11 +317,13 @@ export function trimClipStart(clip: SampleRegion, deltaSec: number): SampleRegio
       withClampedFades({ ...sooner, startSec: clip.startSec + applied, durationSec: clip.durationSec - applied }),
     )
   }
-  return withClampedFades({
-    ...(applied > 0 ? enteredAt(clip, applied) : { ...clip, offsetSec: clip.offsetSec + applied }),
-    startSec: clip.startSec + applied,
-    durationSec: clip.durationSec - applied,
-  })
+  return settledPhase(
+    withClampedFades({
+      ...(applied > 0 ? enteredAt(clip, applied) : { ...clip, offsetSec: clip.offsetSec + applied }),
+      startSec: clip.startSec + applied,
+      durationSec: clip.durationSec - applied,
+    }),
+  )
 }
 
 /**
@@ -369,6 +397,8 @@ export function applySourceDuration(
   const held = heldToSound(forwards)
   // A stroke turned round while its sound was still decoding could only take
   // the flag. It turns round now, so it keeps the part it was painted over.
+  // What it was told meanwhile of where it enters and begins (`offsetSec`,
+  // `phaseSec`) is read as the forward stroke's, and turns round with it.
   return withClampedFades(clip.reversed ? reverseClip(held) : held)
 }
 
@@ -547,7 +577,9 @@ function sliceAutomation(
  * Takes the paint between two timeline seconds off a stroke. What is left is
  * nothing, the stroke shortened from one end, or two strokes either side of
  * the gap; each keeps playing the part of the sound it played before. A piece
- * of a repeating stroke restarts its repeats from its own first second.
+ * of a repeating stroke restarts its repeats from its own first second; of
+ * one that begins partway into a repeat, it comes round where the stroke did
+ * (`enteredAt`).
  */
 export function eraseSpan(clip: SampleRegion, fromSec: number, toSec: number): SampleRegion[] {
   const start = clip.startSec
@@ -628,7 +660,7 @@ export function splitClip(clip: SampleRegion, atSec: number): SampleRegion[] {
   if (repeats) {
     along %= pass
     // On the repeat, or a hair either side of it: beats in seconds leave float dust.
-    if (along <= TOUCH_SLACK_SEC || pass - along <= TOUCH_SLACK_SEC) along = 0
+    if (along <= repeatSlackSec(pass) || pass - along <= repeatSlackSec(pass)) along = 0
   }
 
   const piece = (from: SampleRegion, fromSec: number, toSec: number, id: string): SampleRegion => {

@@ -53,6 +53,17 @@ import {
   type SampleRegion,
 } from './timeline-model'
 
+/**
+ * The second of its sound a stroke that repeats plays `sec` seconds after it starts, as the engine reads it
+ * (`regionToClip`, live-mix `mirrorSlice`): forwards from its offset, backwards down from that offset short of
+ * the sound's end, each `phaseSec` into the part it repeats.
+ */
+function soundSecAt(stroke: SampleRegion, sec: number): number {
+  const pass = passLengthSec(stroke)!
+  const along = (clipPhaseSec(stroke) + sec) % pass
+  return stroke.reversed ? stroke.sourceDurationSec! - stroke.offsetSec - along : stroke.offsetSec + along
+}
+
 function clip(overrides: Partial<SampleRegion> = {}): SampleRegion {
   return {
     ...createSampleRegion({ sampleId: 1, name: 'pad', url: '/u', startSec: 4 }),
@@ -95,19 +106,12 @@ describe('reverseClip', () => {
   })
 
   it('turns a stroke that repeats round so it plays what it played, the other way', () => {
-    // How far into the part it repeats a stroke is at a second of its own length. A reversed one counts down
-    // from the end of that part, so two strokes play the same there when the one's count is the other's from the end.
-    const into = (stroke: SampleRegion, sec: number) => {
-      const pass = passLengthSec(stroke)!
-      const along = (clipPhaseSec(stroke) + sec) % pass
-      return stroke.reversed ? pass - along : along
-    }
     const mirrored = (forwards: SampleRegion) => {
       const backwards = reverseClip(forwards)
       expect(backwards.reversed).toBe(!forwards.reversed)
       expect(isClipLooping(backwards)).toBe(true)
       for (let sec = 0.013; sec < forwards.durationSec; sec += 0.171) {
-        expect(into(backwards, sec), `at ${sec}`).toBeCloseTo(into(forwards, forwards.durationSec - sec), 9)
+        expect(soundSecAt(backwards, sec), `at ${sec}`).toBeCloseTo(soundSecAt(forwards, forwards.durationSec - sec), 9)
       }
       expect(reverseClip(backwards)).toEqual(forwards)
       return backwards
@@ -126,6 +130,18 @@ describe('reverseClip', () => {
     // And one that is reversed already turns back the same way.
     mirrored(clip({ durationSec: 15, reversed: true }))
     mirrored(clip({ durationSec: 9, phaseSec: 2, reversed: true }))
+  })
+
+  it('turns one that repeats from an offset round onto a part as long, that much earlier in its sound', () => {
+    // 1 s into a 6 s sound it repeats seconds 1..6. Backwards a stroke repeats the sound's start up to its
+    // offset short of the end (`passSourceStartSec`), seconds 0..5: every second it plays is the offset earlier.
+    for (const forwards of [clip({ offsetSec: 1, durationSec: 12.5 }), clip({ offsetSec: 1, durationSec: 9, phaseSec: 2 })]) {
+      const backwards = reverseClip(forwards)
+      for (let sec = 0.013; sec < forwards.durationSec; sec += 0.171) {
+        expect(soundSecAt(backwards, sec), `at ${sec}`).toBeCloseTo(soundSecAt(forwards, forwards.durationSec - sec) - 1, 9)
+      }
+      expect(reverseClip(backwards)).toEqual(forwards)
+    }
   })
 
   it('only flips the flag while the sample is not decoded', () => {
@@ -1146,17 +1162,44 @@ describe('a stroke that begins partway into a repeat of its sound', () => {
     expect('phaseSec' in short).toBe(false)
   })
 
-  it('enters where the sound had got to when its start is dragged in, and repeats from there, as any stroke does', () => {
-    // 1 s in: 3 s into the repeat, 4 s into the sound, and from there on it repeats those last 2 s.
-    const inward = trimClipStart(partway, 1)
-    expect(inward).toMatchObject({ startSec: 12, durationSec: 8, offsetSec: 4 })
-    expect('phaseSec' in inward).toBe(false)
+  it('stays a piece of its repeat when its start is dragged in: it begins later in it, and comes round where it did', () => {
+    // 1 s in: 3 s into the repeat, and it still comes round at 14 and 19 s to 1 s into the sound.
+    expect(trimClipStart(partway, 1)).toMatchObject({ startSec: 12, durationSec: 8, offsetSec: 1, phaseSec: 3 })
     // Past where it comes round: 4 s in is 1 s into the next repeat.
-    expect(trimClipStart(partway, 4)).toMatchObject({ startSec: 15, durationSec: 5, offsetSec: 2 })
+    expect(trimClipStart(partway, 4)).toMatchObject({ startSec: 15, durationSec: 5, offsetSec: 1, phaseSec: 1 })
+    // Onto where it comes round: it begins at the top.
+    const top = trimClipStart(partway, 3)
+    expect(top).toMatchObject({ startSec: 14, durationSec: 6, offsetSec: 1 })
+    expect('phaseSec' in top).toBe(false)
+    // In so far that what is left ends before the sound comes round again: it plays once from where it begins.
+    const once = trimClipStart(partway, 8.5)
+    expect(once.startSec).toBe(19.5)
+    expect(once.durationSec).toBe(0.5)
+    expect(once.offsetSec).toBeCloseTo(1.5, 12)
+    expect('phaseSec' in once).toBe(false)
+    // In and out again in two drags gives the stroke back.
+    const back = trimClipStart(trimClipStart(partway, 1), -1)
+    expect(back).toMatchObject({ startSec: 11, durationSec: 9, offsetSec: 1 })
+    expect(back.phaseSec).toBeCloseTo(2, 12)
     // A stroke with no phase is trimmed as it always was.
     const plain = clip({ offsetSec: 1, durationSec: 16 })
     expect(trimClipStart(plain, 6)).toMatchObject({ startSec: 10, durationSec: 10, offsetSec: 2 })
     expect(trimClipStart(plain, -0.5)).toMatchObject({ startSec: 3.5, durationSec: 16.5, offsetSec: 0.5 })
+  })
+
+  it('does not become a hair of its sound over and over when it began near the end of a repeat and its start is nudged', () => {
+    // A stroke of two repeats and a little, turned round, begins a little short of the top (`reverseClip`).
+    const turned = reverseClip(clip({ id: 'r', durationSec: 12.1 }))
+    expect(turned.phaseSec).toBeCloseTo(5.9, 9)
+    const nudged = trimClipStart(turned, 0.04)
+    expect(nudged).toMatchObject({ reversed: true, offsetSec: 0, durationSec: 12.06 })
+    expect(nudged.phaseSec).toBeCloseTo(5.94, 9)
+    expect(passLengthSec(nudged)).toBe(6)
+    // The piece after a cut late in a repeat, the same.
+    const [, after] = splitClip(clip({ id: 'c', durationSec: 18 }), 4 + 5.9)
+    const later = trimClipStart(after, 0.04)
+    expect(later.offsetSec).toBe(0)
+    expect(later.phaseSec).toBeCloseTo(5.94, 9)
   })
 
   it('takes back what lay before it in its repeat when its start is dragged out, then enters the sound sooner', () => {
@@ -1175,17 +1218,36 @@ describe('a stroke that begins partway into a repeat of its sound', () => {
     expect(trimClipStart(partway, -10)).toMatchObject({ startSec: 8, durationSec: 12, offsetSec: 0 })
   })
 
-  it('is erased as any stroke is: what is left of its start begins where it did, and a piece further on enters where the sound had got to', () => {
+  it('is erased into pieces of the same repeat: what is left of its start begins where it did, and a piece further on where the sound had got to', () => {
     const [left, right] = eraseSpan(partway, 15, 17)
     // 11..15 s still comes round at 14 s, from 2 s into its repeat.
     expect(left).toMatchObject({ id: 'p', startSec: 11, durationSec: 4, offsetSec: 1, phaseSec: 2 })
-    // 17 s is 3 s into the repeat that starts at 14 s: the piece repeats from there.
-    expect(right).toMatchObject({ startSec: 17, durationSec: 3, offsetSec: 4 })
-    expect('phaseSec' in right).toBe(false)
+    // 17 s is 3 s into the repeat that starts at 14 s, and the piece still comes round at 19 s.
+    expect(right).toMatchObject({ startSec: 17, durationSec: 3, offsetSec: 1, phaseSec: 3 })
+    // One that ends before the sound comes round plays once from where it enters.
+    const [, short] = eraseSpan(partway, 15, 19.5)
+    expect(short).toMatchObject({ startSec: 19.5, durationSec: 0.5 })
+    expect(short.offsetSec).toBeCloseTo(1.5, 12)
+    expect('phaseSec' in short).toBe(false)
     // Erased from before where it first comes round, what is left of the start plays once.
     const [once] = eraseSpan(partway, 13, 20)
     expect(once).toMatchObject({ startSec: 11, durationSec: 2, offsetSec: 3 })
     expect('phaseSec' in once).toBe(false)
+  })
+
+  it('takes a phase within a millionth of a repeat for the repeat, so a stroke that comes round still does when turned round', () => {
+    // 3 microseconds short of the end of a 6 s pass: closer than a second pass is told by (`isClipLooping`).
+    const hair = settledPhase(clip({ durationSec: 1, phaseSec: 5.999997 }))
+    expect('phaseSec' in hair).toBe(false)
+    expect(hair.offsetSec).toBe(0)
+    // 10 microseconds short is a phase, and the stroke turned round and back is itself.
+    const near = settledPhase(clip({ durationSec: 1, phaseSec: 5.99999 }))
+    expect(near.phaseSec).toBe(5.99999)
+    const turned = reverseClip(near)
+    expect(isClipLooping(turned)).toBe(true)
+    const back = reverseClip(turned)
+    expect(back).toMatchObject({ reversed: false, offsetSec: 0, durationSec: 1 })
+    expect(back.phaseSec).toBeCloseTo(5.99999, 9)
   })
 
   it('turns round to begin where it ended in its repeat, and back again', () => {

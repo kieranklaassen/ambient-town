@@ -76,9 +76,13 @@ round, and the piece between two cuts inside one repeat.
 
 A phase is a piece's for as long as it comes round. Its end dragged in short
 of the repeat makes it a piece that plays once from where it begins, and
-dragged out again in the same drag it comes round as it did. A trim of its
-start, and Erase, give a piece that repeats from where it enters its sound,
-as they do with any stroke.
+dragged out again in the same drag it comes round as it did. Its start
+dragged in, or the start of it erased, leaves a piece of the same repeat: it
+begins that much later in it and comes round where it did, so what it plays
+after is as it was. (A stroke with no phase that repeats is, as before,
+entered anew by a trim of its start or an erase: it repeats from where it
+enters. A piece that began near the end of a repeat would then repeat a hair
+of its sound over and over, which is why a piece of a repeat is not.)
 
 Reverse turns a stroke that repeats round so that it plays what it played,
 the other way: it begins as far short of the top of its sound as it ended
@@ -184,7 +188,9 @@ so with it in no file is another one backwards): a stroke of two and a half
 repeats turned round, the piece after a cut inside a repeat turned round,
 and a part across a repeat turned round are each the first file read
 backwards over those seconds, to the sample, with the strokes beside them
-as they were; turned back, the stroke is the first file.
+as they were; turned back, the stroke is the first file. And the piece
+after a cut late in a repeat (5.7 s into the bell's 6), with its first tenth
+of a second erased, plays after that as the whole stroke did, to the sample.
 
 Before the engine joined them (live-mix d42d3f0), the same cuts left the
 5 ms at each join: its largest sample between −15 and −31 dBFS, and over

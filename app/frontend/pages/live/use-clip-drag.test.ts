@@ -723,10 +723,14 @@ describe('heldStroke', () => {
     // The next move starts from the stroke as it was pressed, whatever the field made of it meanwhile.
     expect(heldStroke({ ...short, muted: true }, partway, 'trim-end')).toEqual({ ...partway, muted: true })
     expect(trimClipEnd(heldStroke(short, partway, 'trim-end'), -1, 60)).toMatchObject({ durationSec: 8, offsetSec: 1, phaseSec: 2 })
-    // Its start dragged in loses the phase too (`trimClipStart`), and the press has it back.
+    // Its start dragged in begins later in the repeat (`trimClipStart`), and the press has where it began back.
     const later = trimClipStart(partway, 1)
-    expect('phaseSec' in later).toBe(false)
+    expect(later).toMatchObject({ startSec: 5, durationSec: 8, offsetSec: 1, phaseSec: 3 })
     expect(heldStroke(later, partway, 'trim-start')).toEqual(partway)
+    // Dragged in to where nothing of it comes round any more, it has no phase, and the press has that back too.
+    const last = trimClipStart(partway, 8.5)
+    expect('phaseSec' in last).toBe(false)
+    expect(heldStroke(last, partway, 'trim-start')).toEqual(partway)
     // A stroke that had none takes none from a stroke that has one now.
     const plain: SampleRegion = { ...origin, durationSec: 9, offsetSec: 1 }
     expect('phaseSec' in heldStroke(partway, plain, 'trim-start')).toBe(false)
