@@ -34,8 +34,8 @@ describe('selectionSpan', () => {
   it('is several strokes from where the first starts to where the last ends, by their count', () => {
     // In whatever order they were chosen, and with the one that ends last not the one that starts last.
     const chosen = [stroke('c', 14, { durationSec: 1 }), stroke('a', 6), stroke('b', 9, { durationSec: 8, name: 'Bell' })]
-    expect(selectionSpan(null, chosen)).toEqual({ fromSec: 6, toSec: 17, of: '3 strokes' })
-    expect(selectionSpan(null, chosen.slice(0, 2))).toEqual({ fromSec: 6, toSec: 15, of: '2 strokes' })
+    expect(selectionSpan(null, chosen)).toEqual({ fromSec: 6, toSec: 17, of: '3 strokes', several: true })
+    expect(selectionSpan(null, chosen.slice(0, 2))).toEqual({ fromSec: 6, toSec: 15, of: '2 strokes', several: true })
   })
 
   it('is the selected part before any chosen stroke: a part wins', () => {
@@ -145,8 +145,8 @@ describe('loopNote', () => {
       'The loop is the whole piece: the selected part runs from its start to its end.',
     )
     // Several strokes are named by their count here too, and nothing is said of a brace or of a rest that is unheard.
-    const several = loopNote({ fromSec: 0, toSec: 32, of: '4 strokes' }, null)
-    expect(several).toMatch(/^The loop is the whole piece: 4 strokes /)
+    const several = loopNote({ fromSec: 0, toSec: 32, of: '4 strokes', several: true }, null)
+    expect(several).toBe('The loop is the whole piece: 4 strokes run from its start to its end.')
     expect(several).not.toContain('unheard')
     expect(several).not.toContain(LOOP_WHOLE_HOW)
   })
@@ -176,5 +176,7 @@ describe('LOOP_WHOLE_COMMAND', () => {
       expect(found(typed), typed).toEqual(['loop.whole'])
     }
     expect(found('play')).toEqual(['play'])
+    // Not by the words for taking something away for good: Find reads "remove" as "delete".
+    for (const typed of ['remove', 'delete']) expect(found(typed), typed).toEqual([])
   })
 })

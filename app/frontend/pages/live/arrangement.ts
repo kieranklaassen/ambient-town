@@ -1863,19 +1863,23 @@ export class Arrangement {
    * else of the piece changes: what lies outside the brace stays, unheard
    * while the loop is on (`audio/loop-brace.ts`). The stretch is held inside
    * the piece and is the shortest loop at the least; one that comes to the
-   * whole piece takes the brace off. Returns the brace the piece now has,
-   * null for the whole piece.
+   * whole piece takes the brace off. A stretch that is none (a time that is
+   * no number, or one that lies wholly outside the piece) changes nothing.
+   * Returns the brace the piece now has, null for the whole piece.
    */
   loopAround(startSec: number, endSec: number): LoopBrace | null {
     const score = this.document.score
     const bpm = tempoOf(score)
-    const brace = fitBrace(startSec, endSec, fieldSecOf(score))
+    const pieceSec = fieldSecOf(score)
+    if (!Number.isFinite(startSec) || !Number.isFinite(endSec)) return this.brace
+    if (Math.min(startSec, endSec) >= pieceSec || Math.max(startSec, endSec) <= 0) return this.brace
+    const brace = fitBrace(startSec, endSec, pieceSec)
     const ops: Operation[] = []
     if (!sameBrace(brace, braceOf(score))) {
       ops.push({ type: 'score.setMeta', patch: { [BRACE_META]: brace ? braceToJson(brace, bpm) : null } })
     }
     if (!score.transport.loop.enabled) ops.push({ type: 'transport.loop', enabled: true })
-    if (ops.length === 0) return brace
+    if (ops.length === 0) return this.brace
     const label = brace ? 'Loop selection' : 'Loop the whole piece'
     this.step(ops.length === 1 ? ops[0] : { type: 'batch', ops, label }, label)
     // The loop may have been off: the lanes have something to come round to again (`setLoopEnabled`).

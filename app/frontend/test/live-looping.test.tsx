@@ -16,6 +16,7 @@ import { resolveInfo } from '@kieranklaassen/live-mix/react'
 import { brushTrackName } from '@/audio/arrangement-score'
 import type { LiveEngine } from '@/audio/live-engine'
 import type { LoopRecordingHandlers } from '@/audio/live-engine'
+import { setPlayedLoop } from '@/audio/loop-brace'
 import type { RecordedLayer, TakeBridge } from '@/audio/loop-recorder'
 import { takeSampleId, takeUrl } from '@/audio/takes'
 import type { Arrangement } from '@/pages/live/arrangement'
@@ -1153,5 +1154,55 @@ describe('useLiveRecording', () => {
     expect(engine.takeLaid).not.toHaveBeenCalled()
     expect(stop).toHaveBeenCalledTimes(1)
     expect(hook.result.current.strokes).toEqual([])
+  })
+
+  // The recorder counts with the transport, from the start of the loop that plays: under a loop brace
+  // (`audio/loop-brace.ts`) that is the brace's start, and a take comes onto the field that much further along.
+  describe('under a loop brace', () => {
+    afterEach(() => setPlayedLoop(null))
+
+    it('lays a take on the piece\'s timeline: the brace\'s start further on than where the recorder heard it in the loop', async () => {
+      setPlayedLoop({ startSec: 8, endSec: 16 })
+      const { hook, arrangement, onTake, layer, land } = setup({ transport: 'playing' })
+      await act(() => hook.result.current.start())
+      // Three seconds, recorded from two seconds into the brace.
+      await land(layer(0, 2, 3))
+      expect(arrangement.commit).toHaveBeenCalledTimes(1)
+      expect(arrangement.strokes).toHaveLength(1)
+      expect(arrangement.strokes[0]).toMatchObject({ sampleId: takeSampleId(1), name: 'Take 1', startSec: 10, durationSec: 3, row: 0 })
+      // The take itself is as long as it was played.
+      expect(onTake.mock.calls[0][0]).toMatchObject({ name: 'Take 1', durationSec: 3 })
+    })
+
+    it('draws the take being recorded where it is on the piece, and lands it on the line it was drawn on', async () => {
+      setPlayedLoop({ startSec: 8, endSec: 16 })
+      const { hook, arrangement, layer, land, progress } = setup({ transport: 'playing' })
+      await act(() => hook.result.current.start())
+      // A stroke painted from 9 to 13 s on the piece, on the first line: where the take is being played.
+      arrangement.strokes = [
+        createSampleRegion({ sampleId: 99, name: 'Rain', url: '/rain.wav', startSec: 9, durationSec: 4, row: 0, rows: TAKE_ROWS }),
+      ]
+      await progress(0, 2, 1)
+      expect(hook.result.current.strokes).toHaveLength(1)
+      expect(hook.result.current.strokes[0]).toMatchObject({ startSec: 10, durationSec: 1, row: TAKE_ROWS })
+      await land(layer(0, 2, 3))
+      expect(arrangement.strokes[1]).toMatchObject({ sampleId: takeSampleId(1), startSec: 10, durationSec: 3, row: TAKE_ROWS })
+    })
+
+    it('cuts a take at the brace\'s end, where the loop comes round, and drops one that starts past it', async () => {
+      setPlayedLoop({ startSec: 8, endSec: 16 })
+      const { hook, arrangement, layer, land } = setup({ transport: 'playing' })
+      await act(() => hook.result.current.start())
+      // Seven seconds into the 8 s brace, and three long: one of them is before the brace's end.
+      await land(layer(0, 7, 3))
+      expect(arrangement.strokes).toHaveLength(1)
+      expect(arrangement.strokes[0]!.startSec).toBe(15)
+      expect(arrangement.strokes[0]!.durationSec).toBeCloseTo(1, 6)
+      // The brace was made shorter under the next: it starts past the end of the loop that plays.
+      setPlayedLoop({ startSec: 8, endSec: 12 })
+      await land(layer(1, 5, 2))
+      expect(arrangement.strokes).toHaveLength(1)
+      expect(hook.result.current.strokes).toEqual([])
+    })
   })
 })

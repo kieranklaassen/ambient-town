@@ -24,6 +24,8 @@ export interface LoopSpan {
   toSec: number
   /** "the selected part", a stroke by its name, or several by their count. */
   of: string
+  /** It is several strokes: what a sentence says of it, it says of more than one. */
+  several?: boolean
 }
 
 /**
@@ -38,6 +40,7 @@ export function selectionSpan(range: StrokeRange | null, chosen: readonly Sample
     fromSec: Math.min(...chosen.map((stroke) => stroke.startSec)),
     toSec: Math.max(...chosen.map(clipEndSec)),
     of: chosen.length === 1 ? `"${chosen[0].name}"` : `${chosen.length} strokes`,
+    ...(chosen.length > 1 ? { several: true } : {}),
   }
 }
 
@@ -76,7 +79,7 @@ export const LOOP_WHOLE_HOW = 'A double-click on the brace loops the whole piece
 
 /** What a brace put around a selection did, for the line that passes. */
 export function loopNote(span: LoopSpan, brace: LoopBrace | null): string {
-  if (!brace) return `The loop is the whole piece: ${span.of} runs from its start to its end.`
+  if (!brace) return `The loop is the whole piece: ${span.of} ${span.several ? 'run' : 'runs'} from its start to its end.`
   return `Looping ${partLength(brace.startSec, brace.endSec)} around ${span.of}. The rest of the piece stays where it is, unheard while the loop is on. ${LOOP_WHOLE_HOW}.`
 }
 
@@ -85,5 +88,7 @@ export const LOOP_WHOLE_COMMAND = {
   id: 'loop.whole',
   title: 'Loop the whole piece',
   group: 'Transport',
-  words: 'brace selection part region off reset all entire back clear remove',
+  // (Not "remove" or "delete", which Find reads as taking something away for good; nor the words of the row that
+  // puts the brace around a selection, which would light this one first.)
+  words: 'brace off reset all entire back clear',
 } as const

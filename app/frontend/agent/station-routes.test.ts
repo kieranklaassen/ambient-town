@@ -93,6 +93,7 @@ describe('the routes of a station in control mode', () => {
       'set_seed',
       'set_depth',
       'set_loop',
+      'set_loop_brace',
       'set_length',
       'swap_chord',
       'add_cue',
@@ -412,7 +413,7 @@ describe('a command of Find on a station in control mode', () => {
     const commands = result.current.map((command) => command.id)
     expect(commands.length).toBeGreaterThan(80)
     expect(commands).toEqual(
-      expect.arrayContaining(['mix.merge.7.9', 'mix.split.8', 'panel.publish', 'stroke.chords', 'loopOffer.extend', 'loopOffer.keep']),
+      expect.arrayContaining(['mix.merge.7.9', 'mix.split.8', 'panel.publish', 'stroke.chords', 'loopOffer.extend', 'loopOffer.keep', 'loop.whole']),
     )
     const unrouted = commands.filter((id) => findRoute(id) === null)
     expect(
@@ -455,6 +456,8 @@ describe('a command of Find on a station in control mode', () => {
       // The note that offers to extend the loop is this station's own, and the piece's length is an edit made here.
       ['loopOffer.extend', 'here'],
       ['loopOffer.keep', 'here'],
+      // The loop brace is the piece's, like its loop switch: taking it off is an edit made here (set_loop_brace).
+      ['loop.whole', 'here'],
       ['hand.new', 'refuse'],
       ['panel.export', 'refuse'],
       ['panel.upload', 'refuse'],

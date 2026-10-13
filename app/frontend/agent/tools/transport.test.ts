@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
+import { BRACE_SHORTEST_SEC, setPlayedLoop } from '@/audio/loop-brace'
 import { strokeSounds } from '@/audio/passes'
 import { DEFAULT_BARS, DEFAULT_BPM, DEFAULT_SIGNATURE, defaultGrid, setFieldBars, setFieldGrid, setFieldTempo, setFieldTime } from '@/audio/tempo'
 
@@ -454,6 +455,445 @@ describe('set_loop', () => {
     expect(await refusal(host, 'set_loop', {})).toContain('enabled is required')
     expect(await refusal(host, 'set_loop', { enabled: 'off' })).toContain('enabled')
     expect(host.arrangement.snapshot.loopEnabled).toBe(true)
+  })
+})
+
+describe('set_loop_brace', () => {
+  afterEach(() => {
+    // The loop that plays, the tempo and the length are their modules' own: the next test starts from a new piece's.
+    setPlayedLoop(null)
+    setFieldBars(DEFAULT_BARS)
+    setFieldTempo(DEFAULT_BPM)
+  })
+
+  /** Strokes 2 s long at 2, 6, 9 and 20 s: before the stretch from 8 to 12 s, touching it, inside it and after it. */
+  async function painted(host: TestHost): Promise<string[]> {
+    const laid = await call(host, 'add_strokes', {
+      strokes: [2, 6, 9, 20].map((startSec) => ({ soundId: SOUND, startSec, durationSec: 2 })),
+    })
+    return laid.painted.map((stroke: { strokeId: string }) => stroke.strokeId)
+  }
+
+  /** What the field holds: each stroke by its id, with where it starts and how long it is. */
+  const field = (host: TestHost) =>
+    host.arrangement.strokes.map((stroke) => [stroke.id, stroke.startSec, stroke.durationSec]).sort((a, b) => Number(a[1]) - Number(b[1]))
+
+  const BRACE = { fromSec: 8, toSec: 12, lengthSec: 4 }
+  const WHOLE = 'The loop is the whole piece.'
+
+  it('has a title short enough for the guide, and says that nothing is taken off the field', () => {
+    const tool = AGENT_TOOLS.find((each) => each.name === 'set_loop_brace')!
+    expect(tool.title).toBe('Loop a part of the piece')
+    expect(tool.title.length).toBeLessThanOrEqual(50)
+    expect(tool.area).toBe('transport')
+    expect(tool.description).toContain('Nothing is taken off the field')
+    expect(tool.description).toContain('One undo step')
+    expect(tool.description).toContain(`no shorter than ${BRACE_SHORTEST_SEC} s`)
+  })
+
+  it('reads the brace when called with nothing: none on a fresh session, whose loop is the whole piece', async () => {
+    const host = createTestHost()
+    expect(await call(host, 'set_loop_brace')).toEqual({
+      state: 'stopped',
+      positionSec: 0,
+      placedSec: 0,
+      loop: true,
+      loopBrace: null,
+      bpm: 120,
+      bars: 16,
+      loopLengthSec: LOOP_LENGTH_SEC,
+      pass: 1,
+      beatSec: 0.5,
+      hint: WHOLE,
+    })
+    expect(host.arrangement.snapshot.canUndo).toBe(false)
+  })
+
+  it('puts the brace around two times and switches the loop on, before audio has started too', async () => {
+    const host = createTestHost()
+    await painted(host)
+    await call(host, 'set_loop', { enabled: false })
+    expect(await call(host, 'set_loop_brace', { fromSec: 8, toSec: 12 })).toEqual({
+      state: 'stopped',
+      // The playhead stood outside the brace: it is at the brace's start, as on the page.
+      positionSec: 8,
+      placedSec: 0,
+      loop: true,
+      loopBrace: BRACE,
+      bpm: 120,
+      bars: 16,
+      // The piece is as long as it was: one time round is the brace's lengthSec.
+      loopLengthSec: LOOP_LENGTH_SEC,
+      pass: 1,
+      beatSec: 0.5,
+      // The strokes at 2 and at 20, and the one that ends where the brace starts.
+      strokesOutside: 3,
+      hint: 'The loop comes round on 8 to 12 s. 3 strokes lie outside it and are not heard meanwhile. whole: true loops the whole piece again.',
+    })
+    expect(host.arrangement.brace).toEqual({ startSec: 8, endSec: 12 })
+    expect(host.arrangement.snapshot.loopEnabled).toBe(true)
+  })
+
+  it('takes nothing off the field: every stroke is where it was, as long as it was', async () => {
+    const host = createTestHost()
+    const ids = await painted(host)
+    const before = field(host)
+    await call(host, 'set_loop_brace', { fromSec: 8, toSec: 12 })
+    expect(field(host)).toEqual(before)
+    expect((await call(host, 'list_strokes')).strokes.map((stroke: { strokeId: string }) => stroke.strokeId).sort()).toEqual([...ids].sort())
+    await call(host, 'set_loop_brace', { whole: true })
+    expect(field(host)).toEqual(before)
+  })
+
+  it('counts the strokes outside the brace: one that lies across an end of it has a part in it', async () => {
+    const host = createTestHost()
+    await painted(host)
+    // 5 to 21 s: the stroke at 2 is before it, and the one at 20 lies across its end.
+    expect(await call(host, 'set_loop_brace', { fromSec: 5, toSec: 21 })).toMatchObject({
+      loopBrace: { fromSec: 5, toSec: 21, lengthSec: 16 },
+      strokesOutside: 1,
+      hint: 'The loop comes round on 5 to 21 s. 1 stroke lies outside it and is not heard meanwhile. whole: true loops the whole piece again.',
+    })
+    expect(await call(host, 'set_loop_brace', { fromSec: 1.5, toSec: 20.25 })).toMatchObject({
+      loopBrace: { fromSec: 1.5, toSec: 20.25, lengthSec: 18.75 },
+      strokesOutside: 0,
+      hint: 'The loop comes round on 1.5 to 20.25 s. Every stroke has a part in it. whole: true loops the whole piece again.',
+    })
+  })
+
+  it('goes around strokes named by their ids: from where the first starts to where the last ends', async () => {
+    const host = createTestHost()
+    const [, touching, inside, after] = await painted(host)
+    // In whatever order they are named.
+    expect(await call(host, 'set_loop_brace', { strokeIds: [inside, touching] })).toMatchObject({
+      loop: true,
+      loopBrace: { fromSec: 6, toSec: 11, lengthSec: 5 },
+      strokesOutside: 2,
+    })
+    // One stroke is a loop of that stroke.
+    expect(await call(host, 'set_loop_brace', { strokeIds: [after] })).toMatchObject({
+      loopBrace: { fromSec: 20, toSec: 22, lengthSec: 2 },
+      strokesOutside: 3,
+    })
+    expect(host.arrangement.brace).toEqual({ startSec: 20, endSec: 22 })
+  })
+
+  it('holds the brace inside the piece, and makes it the shortest loop at the least', async () => {
+    const host = createTestHost()
+    expect((await call(host, 'set_loop_brace', { fromSec: 8, toSec: 8.1 })).loopBrace).toEqual({
+      fromSec: 8,
+      toSec: 8 + BRACE_SHORTEST_SEC,
+      lengthSec: BRACE_SHORTEST_SEC,
+    })
+    // At the very end of the piece the shortest loop runs back from it.
+    expect((await call(host, 'set_loop_brace', { fromSec: 31.9, toSec: 32 })).loopBrace).toEqual({
+      fromSec: 32 - BRACE_SHORTEST_SEC,
+      toSec: 32,
+      lengthSec: BRACE_SHORTEST_SEC,
+    })
+  })
+
+  it('goes anywhere on the timeline, off the grid too: told to a tenth of a millisecond, and in the hint to a hundredth of a second', async () => {
+    const host = createTestHost()
+    const answer = await call(host, 'set_loop_brace', { fromSec: 1.23456789, toSec: 3.3333333 })
+    expect(answer.loopBrace).toEqual({ fromSec: 1.2346, toSec: 3.3333, lengthSec: 2.0988 })
+    expect(answer.hint).toContain('The loop comes round on 1.23 to 3.33 s.')
+    expect(host.arrangement.brace!.startSec).toBeCloseTo(1.23456789, 8)
+    expect(host.arrangement.brace!.endSec).toBeCloseTo(3.3333333, 8)
+  })
+
+  it('is no brace around the whole piece: the loop is switched on, and that is all', async () => {
+    const host = createTestHost()
+    await painted(host)
+    await call(host, 'set_loop', { enabled: false })
+    const answer = await call(host, 'set_loop_brace', { fromSec: 0, toSec: LOOP_LENGTH_SEC })
+    expect(answer).toMatchObject({ loop: true, loopBrace: null, hint: WHOLE })
+    expect(answer).not.toHaveProperty('strokesOutside')
+    expect(host.arrangement.brace).toBeNull()
+  })
+
+  it('loops the whole piece again with whole: the brace comes off, and the loop\'s switch stays as it is', async () => {
+    const host = createTestHost()
+    await painted(host)
+    await call(host, 'set_loop_brace', { fromSec: 8, toSec: 12 })
+    const answer = await call(host, 'set_loop_brace', { whole: true })
+    expect(answer).toMatchObject({ loop: true, loopBrace: null, hint: WHOLE })
+    expect(answer).not.toHaveProperty('strokesOutside')
+    expect(host.arrangement.brace).toBeNull()
+
+    // With no brace there is nothing to take off, and no step is made for it.
+    const steps = host.arrangement.undoSteps.length
+    expect(await call(host, 'set_loop_brace', { whole: true })).toMatchObject({ loopBrace: null, hint: WHOLE })
+    expect(host.arrangement.undoSteps).toHaveLength(steps)
+
+    // Off stays off.
+    await call(host, 'set_loop_brace', { fromSec: 8, toSec: 12 })
+    await call(host, 'set_loop', { enabled: false })
+    expect(await call(host, 'set_loop_brace', { whole: true })).toMatchObject({ loop: false, loopBrace: null, hint: WHOLE })
+  })
+
+  it('is taken back by one undo: the brace and the loop\'s switch are as they were, and redo brings both back', async () => {
+    const host = createTestHost()
+    await painted(host)
+    await call(host, 'set_loop', { enabled: false })
+    const steps = host.arrangement.undoSteps.length
+    await call(host, 'set_loop_brace', { fromSec: 8, toSec: 12 })
+    expect(host.arrangement.undoSteps).toHaveLength(steps + 1)
+    expect(host.arrangement.undoLabel).toBe('Loop selection')
+
+    expect(await call(host, 'undo')).toEqual({ undone: 1, strokes: 4, canUndo: true, canRedo: true })
+    expect(host.arrangement.brace).toBeNull()
+    expect(host.arrangement.snapshot.loopEnabled).toBe(false)
+    expect((await call(host, 'get_state')).transport).toMatchObject({ loop: false, loopBrace: null })
+    expect(await call(host, 'set_loop_brace')).toMatchObject({ loop: false, loopBrace: null, hint: WHOLE })
+
+    await call(host, 'redo')
+    expect((await call(host, 'get_state')).transport).toMatchObject({ loop: true, loopBrace: BRACE })
+
+    // The way back is a step of its own: undone, the brace is around its part again.
+    await call(host, 'set_loop_brace', { whole: true })
+    expect(host.arrangement.undoLabel).toBe('Loop the whole piece')
+    await call(host, 'undo')
+    expect(host.arrangement.brace).toEqual({ startSec: 8, endSec: 12 })
+  })
+
+  it('is no step when the loop is on around that stretch already, nor when it is only read', async () => {
+    const host = createTestHost()
+    await call(host, 'set_loop_brace', { fromSec: 8, toSec: 12 })
+    const steps = host.arrangement.undoSteps.length
+    expect(await call(host, 'set_loop_brace', { fromSec: 8, toSec: 12 })).toMatchObject({ loopBrace: BRACE })
+    expect(await call(host, 'set_loop_brace')).toMatchObject({ loopBrace: BRACE, strokesOutside: 0 })
+    // whole: false asks for nothing.
+    expect(await call(host, 'set_loop_brace', { whole: false })).toMatchObject({ loopBrace: BRACE })
+    expect(host.arrangement.undoSteps).toHaveLength(steps)
+  })
+
+  it('is told by get_state and by every tool that tells the transport', async () => {
+    const host = createTestHost()
+    await painted(host)
+    expect((await call(host, 'get_state')).transport.loopBrace).toBeNull()
+    await call(host, 'set_loop_brace', { fromSec: 8, toSec: 12 })
+    const { transport } = await call(host, 'get_state')
+    expect(transport).toMatchObject({ loop: true, loopBrace: BRACE, loopLengthSec: LOOP_LENGTH_SEC, positionSec: 8 })
+    expect((await call(host, 'set_pass', { pass: 2 })).loopBrace).toEqual(BRACE)
+    expect((await call(host, 'set_loop', { enabled: true })).loopBrace).toEqual(BRACE)
+
+    // The tools that want audio say the same.
+    const playing = createTestHost({ engine })
+    await call(playing, 'set_loop_brace', { fromSec: 8, toSec: 12 })
+    expect((await call(playing, 'set_transport', { state: 'playing' })).loopBrace).toEqual(BRACE)
+    expect((await call(playing, 'set_tape_speed', { speed: 1 })).loopBrace).toEqual(BRACE)
+    expect((await call(playing, 'seek', { positionSec: 9 })).loopBrace).toEqual(BRACE)
+  })
+
+  it('stays where it is with the loop off, and says the whole piece then plays through once', async () => {
+    const host = createTestHost()
+    await painted(host)
+    await call(host, 'set_loop_brace', { fromSec: 8, toSec: 12 })
+    expect(await call(host, 'set_loop', { enabled: false })).toMatchObject({ loop: false, loopBrace: BRACE })
+    expect(await call(host, 'set_loop_brace')).toMatchObject({
+      loop: false,
+      loopBrace: BRACE,
+      strokesOutside: 3,
+      hint: 'The loop is off, so the whole piece plays through once: set_loop on brings the brace into play.',
+    })
+    expect((await call(host, 'get_state')).transport).toMatchObject({ loop: false, loopBrace: BRACE })
+    expect(await call(host, 'set_loop', { enabled: true })).toMatchObject({ loop: true, loopBrace: BRACE })
+  })
+
+  it('stays on its beats when the tempo changes, and is read as far as a shorter piece goes', async () => {
+    const host = createTestHost()
+    await call(host, 'set_loop_brace', { fromSec: 8, toSec: 12 })
+    expect(await call(host, 'set_tempo', { bpm: 60 })).toMatchObject({ loopBrace: { fromSec: 16, toSec: 24, lengthSec: 8 }, loopLengthSec: 64 })
+    expect(await call(host, 'set_tempo', { bpm: 120 })).toMatchObject({ loopBrace: BRACE, loopLengthSec: 32 })
+    // Five bars are 10 s: the brace is cut at the new end. Four end where it starts, and the loop is the whole piece.
+    await call(host, 'set_length', { bars: 5 })
+    expect(await call(host, 'set_loop_brace')).toMatchObject({ loopBrace: { fromSec: 8, toSec: 10, lengthSec: 2 }, loopLengthSec: 10 })
+    await call(host, 'set_length', { bars: 4 })
+    expect(await call(host, 'set_loop_brace')).toMatchObject({ loopBrace: null, hint: WHOLE })
+    // Made longer again, the piece has its brace as it was.
+    await call(host, 'set_length', { bars: 16 })
+    expect(await call(host, 'set_loop_brace')).toMatchObject({ loopBrace: BRACE })
+  })
+
+  it('wants one way to say where the loop is, and both ends of a brace', async () => {
+    const host = createTestHost()
+    const [id] = await painted(host)
+    const steps = host.arrangement.undoSteps.length
+    const oneWay = 'Give fromSec and toSec, or strokeIds, or whole: one way to say where the loop is.'
+    for (const args of [
+      { fromSec: 8, toSec: 12, strokeIds: [id] },
+      { fromSec: 8, toSec: 12, whole: true },
+      { strokeIds: [id], whole: true },
+      { toSec: 12, whole: true },
+    ]) {
+      expect(await refusal(host, 'set_loop_brace', args), JSON.stringify(args)).toBe(oneWay)
+    }
+    for (const args of [{ fromSec: 8 }, { toSec: 12 }, { fromSec: 8, whole: false }]) {
+      expect(await refusal(host, 'set_loop_brace', args), JSON.stringify(args)).toBe('A brace has two ends: give both fromSec and toSec.')
+    }
+    expect(host.arrangement.brace).toBeNull()
+    expect(host.arrangement.undoSteps).toHaveLength(steps)
+  })
+
+  it('refuses times that are no stretch of the piece, and says why', async () => {
+    const host = createTestHost()
+    await painted(host)
+    const steps = host.arrangement.undoSteps.length
+    expect(await refusal(host, 'set_loop_brace', { fromSec: 8, toSec: 40 })).toBe(
+      'toSec 40 is past the end of the loop, which is 32 seconds at 120 bpm.',
+    )
+    expect(await refusal(host, 'set_loop_brace', { fromSec: 40, toSec: 50 })).toBe(
+      'fromSec 40 is past the end of the loop, which is 32 seconds at 120 bpm.',
+    )
+    expect(await refusal(host, 'set_loop_brace', { fromSec: 12, toSec: 8 })).toBe('toSec 8 is not after fromSec 12.')
+    expect(await refusal(host, 'set_loop_brace', { fromSec: 8, toSec: 8 })).toBe('toSec 8 is not after fromSec 8.')
+    // A start a hair before the end of the piece is its end.
+    expect(await refusal(host, 'set_loop_brace', { fromSec: LOOP_LENGTH_SEC - 5e-7, toSec: LOOP_LENGTH_SEC })).toContain(
+      'is the end of the piece: there is nothing after it to loop.',
+    )
+    // What does not fit the tool at all is refused before it runs.
+    for (const args of [{ fromSec: -1, toSec: 4 }, { fromSec: '8', toSec: 12 }, { fromSec: 8, toSec: 1e9 }]) {
+      expect(await refusal(host, 'set_loop_brace', args), JSON.stringify(args)).toContain('do not fit set_loop_brace')
+    }
+    expect(await refusal(host, 'set_loop_brace', { whole: 'yes' })).toContain('whole')
+    expect(host.arrangement.brace).toBeNull()
+    expect(host.arrangement.snapshot.loopEnabled).toBe(true)
+    expect(host.arrangement.undoSteps).toHaveLength(steps)
+  })
+
+  it('goes by the length the piece has at its tempo', async () => {
+    const host = createTestHost()
+    await call(host, 'set_tempo', { bpm: 60 })
+    // 64 s at 60: a time past 32 is on the timeline.
+    expect((await call(host, 'set_loop_brace', { fromSec: 40, toSec: 48 })).loopBrace).toEqual({ fromSec: 40, toSec: 48, lengthSec: 8 })
+    await call(host, 'set_tempo', { bpm: 240 })
+    expect(await refusal(host, 'set_loop_brace', { fromSec: 8, toSec: 20 })).toBe(
+      'toSec 20 is past the end of the loop, which is 16 seconds at 240 bpm.',
+    )
+  })
+
+  it('refuses a stroke it does not know, and a list of none', async () => {
+    const host = createTestHost()
+    const [id] = await painted(host)
+    expect(await refusal(host, 'set_loop_brace', { strokeIds: ['nope'] })).toBe(
+      'There is no stroke "nope". Call list_strokes for the ids there are.',
+    )
+    // One it knows beside one it does not is refused whole: nothing is looped.
+    expect(await refusal(host, 'set_loop_brace', { strokeIds: [id, 'gone'] })).toBe(
+      'There is no stroke "gone". Call list_strokes for the ids there are.',
+    )
+    expect(await refusal(host, 'set_loop_brace', { strokeIds: [] })).toContain('strokeIds')
+    expect(await refusal(host, 'set_loop_brace', { strokeIds: id })).toContain('strokeIds')
+    expect(host.arrangement.brace).toBeNull()
+  })
+
+  it('has seek land on the brace\'s start for a time outside it, and where it was asked inside it', async () => {
+    const host = createTestHost({ engine })
+    await painted(host)
+    await call(host, 'set_loop_brace', { fromSec: 8, toSec: 12 })
+    for (const positionSec of [20, 3, 0, LOOP_LENGTH_SEC]) {
+      expect(await call(host, 'seek', { positionSec }), `${positionSec}`).toMatchObject({ positionSec: 8, placedSec: 8, loopBrace: BRACE })
+      expect(host.page.playheadSec).toBe(8)
+    }
+    // The brace's end is where it comes round: its start.
+    expect(await call(host, 'seek', { positionSec: 12 })).toMatchObject({ positionSec: 8 })
+    expect(await call(host, 'seek', { positionSec: 10.5 })).toMatchObject({ positionSec: 10.5, placedSec: 10.5 })
+    expect(await call(host, 'seek', { positionSec: 8 })).toMatchObject({ positionSec: 8 })
+    // A time off the timeline is still refused, not taken to the brace.
+    expect(await refusal(host, 'seek', { positionSec: 40 })).toContain('positionSec 40 is past the end of the loop')
+
+    // With the loop off the whole piece plays through, and with the brace off it loops whole: every time is itself again.
+    await call(host, 'set_loop', { enabled: false })
+    expect(await call(host, 'seek', { positionSec: 20 })).toMatchObject({ positionSec: 20, placedSec: 20 })
+    await call(host, 'set_loop', { enabled: true })
+    // Switched on again around its part, the playhead outside it is at its start.
+    expect(host.page.playheadSec).toBe(8)
+    await call(host, 'set_loop_brace', { whole: true })
+    expect(await call(host, 'seek', { positionSec: 20 })).toMatchObject({ positionSec: 20, placedSec: 20 })
+  })
+
+  it('leaves a playhead inside the brace where it is, and takes one outside it to the brace\'s start', async () => {
+    const host = createTestHost({ engine })
+    await call(host, 'seek', { positionSec: 10 })
+    expect(await call(host, 'set_loop_brace', { fromSec: 8, toSec: 12 })).toMatchObject({ positionSec: 10, placedSec: 10 })
+    expect(await call(host, 'set_loop_brace', { fromSec: 16, toSec: 20 })).toMatchObject({ positionSec: 16, placedSec: 10 })
+  })
+
+  it('plays from the brace\'s start, and stops there, where the playhead was put outside it', async () => {
+    const host = createTestHost({ engine })
+    await call(host, 'seek', { positionSec: 20 })
+    await call(host, 'set_loop_brace', { fromSec: 8, toSec: 12 })
+    // It was put at 20 s, which the loop does not come round on.
+    expect(await call(host, 'set_transport', { state: 'playing', from: 'placed' })).toMatchObject({ state: 'playing', positionSec: 8, placedSec: 20 })
+    host.page.playheadSec = 11
+    expect(await call(host, 'set_transport', { state: 'stopped' })).toMatchObject({ state: 'stopped', positionSec: 8 })
+    // Stopped again it goes to the start, which under the brace is the brace's.
+    expect(await call(host, 'set_transport', { state: 'stopped' })).toMatchObject({ positionSec: 8, placedSec: 0 })
+    expect(await call(host, 'set_transport', { state: 'playing', from: 'start' })).toMatchObject({ state: 'playing', positionSec: 8 })
+  })
+
+  it('counts each time round the brace as a pass: the run goes by the brace\'s length', async () => {
+    const host = createTestHost({ engine })
+    await call(host, 'set_loop_brace', { fromSec: 8, toSec: 12 })
+    await call(host, 'seek', { positionSec: 10 })
+    expect(await call(host, 'set_pass', { pass: 5 })).toMatchObject({ pass: 5, positionSec: 10 })
+    // Four times round 4 s, and 2 s into the fifth.
+    expect(host.page.elapsedSec).toBe(4 * 4 + 2)
+    await call(host, 'set_loop_brace', { whole: true })
+    await call(host, 'set_pass', { pass: 5 })
+    expect(host.page.elapsedSec).toBe(4 * LOOP_LENGTH_SEC + 10)
+  })
+
+  it('has set_realign refuse a time while the loop is around a part: every sound comes round with it', async () => {
+    const host = createTestHost()
+    const [first, second] = FACTORY_SAMPLES
+    await call(host, 'add_strokes', {
+      strokes: [
+        { soundId: first.id, startSec: 8, durationSec: 2 },
+        { soundId: second.id, startSec: 10, durationSec: 2 },
+      ],
+    })
+    await call(host, 'set_loop_brace', { fromSec: 8, toSec: 12 })
+    for (const every of ['10m', '1h', '8h', 'never']) {
+      expect(await refusal(host, 'set_realign', { every }), every).toBe(
+        'The loop is around a part of the piece, and every sound comes round with that part. Loop the whole piece with set_loop_brace { whole: true } first.',
+      )
+    }
+    expect(host.arrangement.snapshot.realign).toBe('off')
+    // Off is always there to go back to, and it is not in force.
+    expect(await call(host, 'set_realign', { every: 'off' })).toMatchObject({ every: 'off', inForce: false })
+    // With the whole piece looped again a time is taken.
+    await call(host, 'set_loop_brace', { whole: true })
+    expect(await call(host, 'set_realign', { every: '10m' })).toMatchObject({ every: '10m', inForce: true })
+  })
+
+  it('keeps a realign that was chosen and has it wait: not in force under the brace, in force again without it', async () => {
+    const host = createTestHost()
+    const [first, second] = FACTORY_SAMPLES
+    await call(host, 'add_strokes', {
+      strokes: [
+        { soundId: first.id, startSec: 8, durationSec: 2, chance: 0.5 },
+        { soundId: second.id, startSec: 10, durationSec: 2, chance: 0.5 },
+      ],
+    })
+    expect(await call(host, 'set_realign', { every: '10m' })).toMatchObject({ every: '10m', inForce: true })
+    await call(host, 'set_loop_brace', { fromSec: 8, toSec: 12 })
+    const waiting = (await call(host, 'get_state')).realign
+    expect(waiting).toMatchObject({ every: '10m', inForce: false })
+    expect(host.arrangement.snapshot.realign).toBe('10m')
+
+    // Every lane is on the transport's pass meanwhile, however far its own length would have slid.
+    await call(host, 'set_pass', { pass: 40 })
+    const under = (await call(host, 'get_state')).realign
+    expect(under.lanes.map((lane: { pass: number }) => lane.pass)).toEqual([40, 40])
+
+    await call(host, 'set_loop_brace', { whole: true })
+    expect((await call(host, 'get_state')).realign).toMatchObject({ every: '10m', inForce: true })
+    // The loop off is the other way it waits, with the brace or without.
+    await call(host, 'set_loop_brace', { fromSec: 8, toSec: 12 })
+    await call(host, 'set_loop', { enabled: false })
+    expect((await call(host, 'get_state')).realign).toMatchObject({ every: '10m', inForce: false })
   })
 })
 

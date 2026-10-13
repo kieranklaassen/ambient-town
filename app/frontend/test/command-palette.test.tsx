@@ -761,6 +761,21 @@ describe('usePaletteCommands', () => {
     expect(found('chords of the selected stroke')).toEqual(['stroke.chords'])
   })
 
+  it('finds the way back from a loop brace by what a person would call it: a row of its own, with no key', () => {
+    const { result } = renderHook(() => usePaletteCommands(actions()))
+    const row = result.current.find((entry) => entry.id === 'loop.whole')!
+    expect(row).toMatchObject({ title: 'Loop the whole piece', group: 'Transport' })
+    // It has no key of its own: Find and a double-click on the brace are the ways to it.
+    expect(row.keys).toBeUndefined()
+    const found = (typed: string) =>
+      searchPalette(typed, result.current, []).map((entry) => (entry.kind === 'command' ? entry.command.id : entry.kind))
+    for (const typed of ['loop the whole piece', 'whole piece', 'reset loop', 'entire piece']) expect(found(typed), typed).toEqual(['loop.whole'])
+    // "brace" and "loop" are the key's row first, which puts the brace somewhere, and then the way back.
+    expect(found('brace')).toEqual(['loop.toggle', 'loop.whole'])
+    expect(found('loop').slice(0, 2)).toEqual(['loop.toggle', 'loop.whole'])
+    expect(found('loop selection')[0]).toBe('loop.toggle')
+  })
+
   it('leads "upload" and "publish" to the Publish page first, among every place the page lists', () => {
     const { result } = renderHook(() => usePaletteCommands(actions()))
     const first = (typed: string) => {

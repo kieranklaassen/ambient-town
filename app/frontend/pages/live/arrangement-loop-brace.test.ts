@@ -155,6 +155,19 @@ describe('loopAround', () => {
     expect(arrangement.brace).toEqual({ startSec: 8, endSec: 8 + BRACE_SHORTEST_SEC })
   })
 
+  it('changes nothing for a stretch that is none: a time that is no number, or one wholly outside the piece', () => {
+    const arrangement = piece()
+    arrangement.loopAround(8, 12)
+    const steps = arrangement.undoSteps.length
+    for (const [from, to] of [[40, 50], [Number.NaN, 4], [4, Infinity], [LOOP_LENGTH_SEC, LOOP_LENGTH_SEC], [-6, -2], [-3, 0]]) {
+      expect(arrangement.loopAround(from, to), `${from} to ${to}`).toEqual(BRACE)
+    }
+    expect(arrangement.brace).toEqual(BRACE)
+    expect(arrangement.undoSteps).toHaveLength(steps)
+    // And the brace it hands back is the piece's own, not the stretch asked for.
+    expect(arrangement.loopAround(12 - 1e-9, 8 + 1e-9)).toEqual(BRACE)
+  })
+
   it('takes the brace off for a stretch that comes to the whole piece, and returns null', () => {
     const arrangement = piece()
     arrangement.loopAround(8, 12)
@@ -444,7 +457,8 @@ describe('the loop that plays', () => {
     const opened = new Arrangement(braced, { bracePlays: true })
     expect(opened.brace).toEqual(BRACE)
     expect(playedLoop()).toEqual(BRACE)
-    // An arrangement made after it that is heard whole says so: nothing of the last one's brace is left.
+    // An arrangement made after it that is heard whole says so, as it says its tempo and its length: nothing of
+    // the last one's brace is left.
     const whole = new Arrangement(braced)
     expect(whole.brace).toEqual(BRACE)
     expect(playedLoop()).toBeNull()
