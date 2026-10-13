@@ -128,6 +128,8 @@ export const INVITE = {
   account: 'Have an account?',
   signIn: 'Sign in',
   open: 'Open Ambient Town',
+  /** On that button while the code of an invite link is on its way. */
+  opening: 'Opening',
 }
 
 /**
