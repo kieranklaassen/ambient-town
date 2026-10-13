@@ -2,8 +2,7 @@
 //
 // The device strip: one channel at a time (the keys' instrument, a painted
 // sound, the live input, the master), drawn left to right as a signal chain
-// from its source to where it goes, with a connector between every two
-// blocks. Runs on the library's recording mocks with the real committed
+// from its source to where it goes, block beside block. Runs on the library's recording mocks with the real committed
 // engine.wasm and plate-reverb.wasm, like the engine's own tests.
 
 import { readFile } from 'node:fs/promises'
@@ -469,18 +468,13 @@ const pickRows = () =>
 /** The rows of the channel picker, top to bottom. */
 const channelTabs = () => [...picker().options]
 const headings = () => screen.queryAllByRole('heading').map((heading) => heading.textContent)
-/** The connectors of the shown channel, left to right, by what travels in each. */
-const flows = () =>
-  [...screen.getByTestId('device-chain').querySelectorAll('[data-testid^="flow-notes"], [data-testid^="flow-audio"]')].map(
-    (flow) => flow.getAttribute('data-testid')!.replace('flow-', ''),
-  )
-/** The blocks and connectors of the shown channel in the order they are drawn. */
+/** The blocks of the shown channel in the order they are drawn. */
 const chainOrder = () =>
   [
     ...screen
       .getByTestId('device-chain')
       .querySelectorAll(
-        '[data-testid="flow-notes"], [data-testid="flow-audio"], section.lm-device, section.lm-plate, [role="list"], .al-add',
+        'section.lm-device, section.lm-plate, [role="list"], .al-add',
       ),
   ]
     .filter((element) => !element.closest('[hidden]') && !element.parentElement!.closest('[role="list"]'))
@@ -639,7 +633,6 @@ describe('Plug-ins in the desktop app', () => {
     expect(rows[1].getAttribute('title')).toBe('/plugins/FakeVerb.vst3')
     // The keyboard and MIDI stay mounted, out of sight, as on every tab but Keys.
     expect(screen.getByTestId('device-keyboard').closest('[hidden]')).toBeTruthy()
-    expect(flows()).toEqual([])
   })
 
   it('scans again, or from scratch, and takes the buffer choice', () => {
@@ -949,16 +942,10 @@ describe('DeviceStrip before audio starts', () => {
     // and MIDI are two sources side by side, with nothing between them.
     expect(chainOrder()).toEqual([
       'device-play',
-      'flow-notes',
       'device-chords',
-      'flow-notes',
       'device-instrument',
-      'flow-audio',
       'device-out',
     ])
-    for (const flow of screen.getByTestId('device-chain').querySelectorAll('.al-flow')) {
-      expect(flow.getAttribute('aria-hidden')).toBe('true')
-    }
     // Latch and Scale are their own block now, not part of the keyboard.
     expect(within(screen.getByTestId('device-play')).getByTestId('play-tools')).toBeTruthy()
     expect(within(screen.getByTestId('device-keyboard')).queryByTestId('play-tools')).toBeNull()
@@ -986,16 +973,13 @@ describe('DeviceStrip before audio starts', () => {
     expect(arriving.map((entry) => entry.textContent)).toEqual(['Keys', 'Strokes', 'Mic'])
     expect(chainOrder()).toEqual([
       'device-in',
-      'flow-audio',
       'device-master',
-      'flow-audio',
       'device-reverb',
-      'flow-audio',
       'device-out',
     ])
     fireEvent.click(screen.getByTestId('flow-in-input'))
     expect(shownChain()).toBe('input')
-    expect(chainOrder()).toEqual(['device-live-input', 'flow-audio', 'device-out'])
+    expect(chainOrder()).toEqual(['device-live-input', 'device-out'])
   })
 
   it('tells the page which channel a block led to', () => {
@@ -1020,30 +1004,15 @@ describe('DeviceStrip before audio starts', () => {
     expect(shownChain()).toBe('instrument')
   })
 
-  it('shows the legend of the two arrows once the strip leaves room for it', () => {
-    // In a bar of six rows the column is full: the name and the strip.
-    const { rerender } = render(<Strip rows={6} />)
+  it('draws no arrow between the blocks of a chain, and no legend of arrows under the strip', () => {
+    const { rerender } = render(<Strip rows={8} />)
+    for (const channel of ['instrument', 'input', 'master'] as const) {
+      openChain(channel)
+      expect(screen.getByTestId('device-chain').querySelector('.al-flow, .al-arrow')).toBeNull()
+    }
     expect(screen.queryByTestId('flow-legend')).toBeNull()
-    rerender(<Strip rows={MIN_DEVICE_ROWS} />)
-    expect(screen.queryByTestId('flow-legend')).toBeNull()
-    // One row more and it lies on it, the two arrows side by side.
-    rerender(<Strip rows={7} />)
-    expect(screen.getByTestId('flow-legend').textContent).toBe('notesaudio')
-    expect(screen.getByTestId('flow-legend').getAttribute('data-inline')).toBe('true')
-    // With two rows free it is one arrow under the other,
-    rerender(<Strip rows={8} />)
-    expect(screen.getByTestId('flow-legend').getAttribute('data-inline')).toBeNull()
-    // and so it is up to twelve rows.
-    rerender(<Strip rows={12} />)
-    expect(screen.getByTestId('flow-legend').getAttribute('data-inline')).toBeNull()
-    // From thirteen, and so wherever the effects stand upright, the strip's fader stands in the room under it: the legend lies on one row again.
     rerender(<Strip rows={DEFAULT_DEVICE_ROWS} />)
-    expect(screen.getByTestId('flow-legend').textContent).toBe('notesaudio')
-    expect(screen.getByTestId('flow-legend').getAttribute('data-inline')).toBe('true')
-    // The Plug-ins list has no strip, so the legend has the room at any height.
-    rerender(<Strip rows={DEFAULT_DEVICE_ROWS} plugins={hostProps().plugins} />)
-    openChain('plugins')
-    expect(screen.getByTestId('flow-legend').getAttribute('data-inline')).toBeNull()
+    expect(screen.queryByTestId('flow-legend')).toBeNull()
   })
 
   it('switches channel and keeps the keyboard and MIDI mounted, out of sight', () => {
@@ -1063,7 +1032,6 @@ describe('DeviceStrip before audio starts', () => {
     openChain('sound')
     expect(screen.getByTestId('device-chain').textContent).toContain('Pick a sound to give it its own effects')
     expect(headings()).toEqual([])
-    expect(flows()).toEqual([])
     expect(screen.getByTestId('device-keyboard')).toBe(keyboard)
     expect(screen.getByTestId('device-midi')).toBe(midi)
     openChain('instrument')
@@ -1689,10 +1657,8 @@ describe('DeviceStrip with audio', () => {
     // Left of the effects, with the audio going on from it into them.
     expect(chainOrder()).toEqual([
       'device-randomize',
-      'flow-audio',
       'sound-chain',
       'sound-chain-add-block',
-      'flow-audio',
       'device-out',
     ])
     expect(within(screen.getByTestId('device-randomize')).getByRole('heading').textContent).toBe('Randomize')
@@ -1775,10 +1741,8 @@ describe('DeviceStrip with audio', () => {
     await waitFor(() => expect(screen.getByTestId('sound-chain')).toBeTruthy())
     expect(chainOrder()).toEqual([
       'device-randomize',
-      'flow-audio',
       'sound-chain',
       'sound-chain-add-block',
-      'flow-audio',
       'device-out',
     ])
     expect(screen.getByTestId('device-randomize').hasAttribute('data-folded')).toBe(true)
@@ -1878,6 +1842,9 @@ describe('DeviceStrip with audio', () => {
     expect(screen.queryByTestId('device-sound')).toBeNull()
     rerender(<Strip live={live} sound={{ sampleId: 7, name: 'Rain on tin', colour: 2 }} rows={8} />)
     expect(screen.queryByTestId('device-sound')).toBeNull()
+    // Three rows under the strip are the note's three lines.
+    rerender(<Strip live={live} sound={{ sampleId: 7, name: 'Rain on tin', colour: 2 }} rows={9} />)
+    expect(screen.getByTestId('device-sound')).toBeTruthy()
     // The picker over the strip still names it.
     expect(picker().selectedOptions[0].textContent).toBe('Rain on tin')
     // A long name is cut by the cell and by the Sound place: both say it whole in their title, and the info view first.
@@ -1902,7 +1869,6 @@ describe('DeviceStrip with audio', () => {
     expect(chainOrder()).toEqual([
       'sound-chain',
       'sound-chain-add-block',
-      'flow-audio',
       'device-out',
     ])
     expect(within(screen.getByTestId('device-out')).getByTestId('flow-to-master')).toBeTruthy()
@@ -1961,7 +1927,6 @@ describe('DeviceStrip with audio', () => {
       // The steps are read, not pressed, and there is no card to pick.
       expect(within(steps).queryAllByRole('button')).toEqual([])
       expect(screen.queryByTestId('sound-cards')).toBeNull()
-      expect(flows()).toEqual([])
       expect(live.brushTracks()).toEqual([])
       expect(screen.getByTestId('bar-place-sound-note').textContent).toBe('None yet')
       expect(undescribedControls(container)).toEqual([])
@@ -2170,26 +2135,18 @@ describe('DeviceStrip with audio', () => {
     // In, the gain, the plate, then the chain, the Add effect cell and out to the speakers.
     expect(chainOrder()).toEqual([
       'device-in',
-      'flow-audio',
       'device-master',
-      'flow-audio',
       'device-reverb',
-      'flow-audio',
       'master-chain',
-      'flow-audio',
       'master-chain-add-block',
-      'flow-audio',
       'device-out',
     ])
     expect(within(screen.getByTestId('device-out')).getByRole('meter', { name: 'Master output level' })).toBeTruthy()
     openChain('input')
     expect(chainOrder()).toEqual([
       'device-live-input',
-      'flow-audio',
       'input-chain',
-      'flow-audio',
       'input-chain-add-block',
-      'flow-audio',
       'device-out',
     ])
   })
@@ -2203,20 +2160,14 @@ describe('DeviceStrip with audio', () => {
     expect(headings()).toEqual(['Play', 'Chords', 'Instrument', 'Sine', 'Repeat', 'Out'])
     expect(chainOrder()).toEqual([
       'device-play',
-      'flow-notes',
       'device-chords',
-      'flow-notes',
       'device-instrument',
       'instrument-panel',
-      'flow-audio',
       'instrument-chain',
-      'flow-audio',
       'instrument-chain-add-block',
-      'flow-audio',
       'device-out',
     ])
-    // The effects are the chain's own children, in signal order: the
-    // stylesheet draws a connector in front of each after the first. The kit's
+    // The effects are the chain's own children, in signal order. The kit's
     // own drop-down is gone; the Add effect cell stands after the chain.
     const chain = screen.getByTestId('instrument-chain')
     expect([...chain.children].map((child) => child.className.split(' ')[0])).toEqual(['lm-chain__item'])
@@ -2913,7 +2864,6 @@ describe('Mix first', () => {
     const keyboard = screen.getByTestId('device-keyboard')
     // Nothing of a channel is drawn in the Mix, and the keyboard and MIDI
     // stay mounted under it, so the keys go on playing.
-    expect(screen.queryByTestId('flow-legend')).toBeNull()
     expect(screen.queryByTestId('device-play')).toBeNull()
     expect(screen.getByTestId('device-midi')).toBeTruthy()
 
