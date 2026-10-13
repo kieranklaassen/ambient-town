@@ -116,8 +116,9 @@ cut, and again with the cuts undone, in headless Chromium, and takes one
 file from the other. Nothing was listened to. On the engine the app has
 (live-mix d42d3f0), 13 October 2026:
 
-- With the cuts undone the file is the first file, to the sample, in every
-  case.
+- With the cuts undone the file is the first file, to the sample. Where two
+  strokes cross-fade on a row it can be a step of the file's 24 bits off in
+  places, 158 dB under full scale, which is the rounding of the file.
 - The level of the whole file moves by 0.02 dB at the most, in every case
   but the two the line that passes speaks of.
 - What is left when one file is taken from the other is the 5 ms at each
@@ -127,13 +128,20 @@ file from the other. Nothing was listened to. On the engine the app has
   the channel, and a sound that repeats cut inside a repeat, forwards and
   backwards. Over the whole file it is 28 to 49 dB under the sound.
 - A sound that repeats, cut on a repeat: 136 dB under the sound, which is
-  the rounding of the file.
+  the rounding of the file. So is a loop that keeps time, cut inside a
+  repeat, in the one case measured: 131 dB under.
 - A cut inside a cross-fade of two strokes on a row: 0.46 dB louder and 11 dB
   under the sound. A cut inside a 4 s fade in: 0.46 dB louder and 16 dB
   under. Both are said by the line that passes.
 - With the engine of live-mix #181 and its `joinClips` on, the same cuts
-  leave 117 to 162 dB under full scale, the rounding of the file, but for
-  the level line above and a stroke cut on no frame of the audio.
+  leave 117 to 163 dB under full scale, the rounding of the file, but for
+  two. The level line, above: 58 dB under the sound. And a cut that falls
+  between two frames of the audio (the file has 44,100 a second): the piece
+  after it then starts a part of a frame from where the stroke had it, as a
+  stroke moved there would, which left 45 dB under the sound at 0.3 of a
+  frame and 58 dB under at 0.06 of one. A cut on a frame leaves the
+  rounding. The cuts inside a fade and inside a cross-fade stay as they are
+  above: those change what is played, and are said.
 
 ## In the code
 
