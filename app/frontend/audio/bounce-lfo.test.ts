@@ -24,6 +24,7 @@ import {
   createMockContext,
   createMockOfflineContext,
   type MockAudioContext,
+  type MockAudioWorkletNode,
   type MockOfflineAudioContext,
 } from '@kieranklaassen/live-mix/testing'
 import { type WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
@@ -209,7 +210,12 @@ describe('an export of a piece with an LFO on a knob', () => {
     expect(Object.keys(wanted)).toEqual(['mix'])
     // A performance has the plate's mix elsewhere on the graph: the file is the piece.
     live.setPerformSpace(1)
-    expect(live.masterPlate()?.getParam('mix')).toBe(performedMix(PLATE_DEFAULTS.mix, 1))
+    // The plate was told the performed mix, which the LFO swings around on the graph, and it still reads as the piece has it.
+    const livePlate = live.masterPlate()!
+    const mixId = live.engine.devices.describe(MASTER_REVERB_DEVICE).params.mix.id
+    const told = (livePlate.output as unknown as MockAudioWorkletNode).port.posted.calls.map(([message]) => message)
+    expect(told.at(-1)).toEqual({ type: 'set-param', paramId: mixId, value: performedMix(PLATE_DEFAULTS.mix, 1) })
+    expect(livePlate.getParam('mix')).toBe(PLATE_DEFAULTS.mix)
 
     const mix = captureMix(live)
     const plate = mix.masterEffects[(mix.masterStagesAt ?? 0) - 1]
@@ -224,7 +230,6 @@ describe('an export of a piece with an LFO on a knob', () => {
         modulations?: { paramId: number; base: number; modulation: unknown }[]
       }
     }
-    const mixId = live.engine.devices.describe(MASTER_REVERB_DEVICE).params.mix.id
     expect(options.params).toContainEqual([mixId, PLATE_DEFAULTS.mix])
     expect(options.modulations).toEqual([
       expect.objectContaining({ paramId: mixId, base: PLATE_DEFAULTS.mix, modulation: wanted.mix }),

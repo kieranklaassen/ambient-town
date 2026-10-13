@@ -47,8 +47,15 @@ const vibe = device('vibe')
 const tone = device('tone')
 const eq = device('eq')
 const limiter = device('limiter')
+/** Another limiter on the same chain: the same id, as two of one effect have. */
+const second = device('limiter')
 const stages = [vibe, tone]
+/** What the engine hands `stagedOrder` for the master's limiter: it is told by its id. */
+const limits = (insert: Device) => insert.id === 'limiter'
 const ids = (devices: readonly Device[]) => devices.map((insert) => insert.id)
+/** Whether two lists are the very same devices in the same order: two limiters go by one id. */
+const same = (one: readonly Device[], other: readonly Device[]) =>
+  one.length === other.length && one.every((insert, index) => insert === other[index])
 
 describe('stagedOrder', () => {
   it('puts the stages right behind the plate, wherever the renderer left them', () => {
@@ -89,6 +96,78 @@ describe('stagedOrder', () => {
   it('keeps the effects in the order they stand in among themselves', () => {
     const order = stagedOrder([limiter, vibe, eq, tone, plate], stages, plate)
     expect(ids(order.filter((insert) => !stages.includes(insert)))).toEqual(['limiter', 'eq', 'plate'])
+    const limited = stagedOrder([limiter, vibe, eq, tone, plate], stages, plate, limits)
+    expect(ids(limited.filter((insert) => !stages.includes(insert)))).toEqual(['limiter', 'eq', 'plate'])
+  })
+
+  it('leaves the stages behind the plate while the limiter is behind it too', () => {
+    expect(ids(stagedOrder([vibe, tone, plate, eq, limiter], stages, plate, limits))).toEqual([
+      'plate',
+      'vibe',
+      'tone',
+      'eq',
+      'limiter',
+    ])
+    expect(ids(stagedOrder([eq, plate, limiter, vibe, tone], stages, plate, limits))).toEqual([
+      'eq',
+      'plate',
+      'vibe',
+      'tone',
+      'limiter',
+    ])
+    // Nothing on the chain is a limiter: the plate alone says where they stand.
+    expect(ids(stagedOrder([eq, plate, vibe, tone], stages, plate, limits))).toEqual(['eq', 'plate', 'vibe', 'tone'])
+  })
+
+  it('does not take the stages behind the limiter with a plate that was moved there: they stand in front of it', () => {
+    expect(ids(stagedOrder([eq, limiter, plate, vibe, tone], stages, plate, limits))).toEqual([
+      'eq',
+      'vibe',
+      'tone',
+      'limiter',
+      'plate',
+    ])
+    // With nothing else in front of the limiter they are first, as on a master without a plate.
+    expect(ids(stagedOrder([limiter, plate, vibe, tone], stages, plate, limits))).toEqual([
+      'vibe',
+      'tone',
+      'limiter',
+      'plate',
+    ])
+    // An effect between the limiter and the plate stays between them.
+    expect(ids(stagedOrder([vibe, tone, limiter, eq, plate], stages, plate, limits))).toEqual([
+      'vibe',
+      'tone',
+      'limiter',
+      'eq',
+      'plate',
+    ])
+  })
+
+  it('goes by the first of two limiters', () => {
+    // Both in front of the plate: in front of the first.
+    expect(ids(stagedOrder([eq, limiter, second, plate, vibe, tone], stages, plate, limits))).toEqual([
+      'eq',
+      'vibe',
+      'tone',
+      'limiter',
+      'limiter',
+      'plate',
+    ])
+    expect(same(stagedOrder([eq, second, limiter, plate, vibe, tone], stages, plate, limits), [eq, vibe, tone, second, limiter, plate])).toBe(true)
+    // One on each side of the plate: the one in front of it is the first.
+    expect(same(stagedOrder([limiter, plate, vibe, tone, second], stages, plate, limits), [vibe, tone, limiter, plate, second])).toBe(true)
+    expect(same(stagedOrder([second, plate, vibe, tone, limiter], stages, plate, limits), [vibe, tone, second, plate, limiter])).toBe(true)
+    // Both behind the plate: neither is in the way.
+    expect(same(stagedOrder([vibe, tone, plate, limiter, second], stages, plate, limits), [plate, vibe, tone, limiter, second])).toBe(true)
+  })
+
+  it('puts the stages first on a master with no plate, wherever its limiter is', () => {
+    expect(ids(stagedOrder([eq, limiter, vibe, tone], stages, null, limits))).toEqual(['vibe', 'tone', 'eq', 'limiter'])
+    expect(ids(stagedOrder([limiter, vibe, eq, tone], stages, null, limits))).toEqual(['vibe', 'tone', 'limiter', 'eq'])
+    // A plate that is not on the chain is no plate.
+    expect(ids(stagedOrder([eq, limiter, vibe, tone], stages, plate, limits))).toEqual(['vibe', 'tone', 'eq', 'limiter'])
+    expect(ids(stagedOrder([eq, limiter], stages, null, limits))).toEqual(['eq', 'limiter'])
   })
 })
 
@@ -112,6 +191,17 @@ describe('placeInserts', () => {
     expect(placeInserts(bus, stagedOrder(bus.inserts, stages, plate))).toBe(true)
     expect(bus.ids()).toEqual(['plate', 'vibe', 'tone', 'limiter'])
     expect(placeInserts(bus, stagedOrder(bus.inserts, stages, plate))).toBe(false)
+  })
+
+  it('brings the stages back in front of the limiter when the plate was put behind it, and behind the plate when it is back', () => {
+    // The renderer took the limiter and the plate off and put them back the other way round, at the end.
+    const bus = new Bus([vibe, tone, limiter, plate])
+    expect(placeInserts(bus, stagedOrder(bus.inserts, stages, plate, limits))).toBe(false)
+    expect(bus.asked).toEqual([])
+    // And back again: the plate is first once more, with the stages behind it.
+    const back = new Bus([vibe, tone, plate, limiter])
+    expect(placeInserts(back, stagedOrder(back.inserts, stages, plate, limits))).toBe(true)
+    expect(back.ids()).toEqual(['plate', 'vibe', 'tone', 'limiter'])
   })
 })
 

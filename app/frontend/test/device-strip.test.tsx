@@ -13,7 +13,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { useEffect, useState } from 'react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
-import { AGENT_AUTHOR, findStripHost, type DeviceDescriptor } from '@kieranklaassen/live-mix'
+import { AGENT_AUTHOR, findStripHost, type DeviceDescriptor, type ModulatedDevice } from '@kieranklaassen/live-mix'
 import { missingNativeDescriptor } from '@kieranklaassen/live-mix/native'
 import { KIT_INSTRUMENTS, STOCK_WASM_DEVICES, isKitInstrument, type WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
 import { DEVICE_SKINS, findInfo, infoProps, LiveMixProvider, type FrameScheduler } from '@kieranklaassen/live-mix/react'
@@ -25,6 +25,7 @@ import {
   type MockAnalyserNode,
   type MockAudioContext,
   type MockAudioNode,
+  type MockAudioWorkletNode,
 } from '@kieranklaassen/live-mix/testing'
 
 import { DEFAULT_CHORDS, chordParameters, withChord, withColour, type ChordSetup } from '@/audio/chords'
@@ -38,9 +39,11 @@ import {
   masterReverbOf,
   soundOps,
 } from '@/audio/arrangement-score'
+import { setKnobLfoOp } from '@/audio/knob-lfo'
 import { REVERB_PARAMS, STRIP_LEVEL_MAX, createLiveControlSurface, reverbOf } from '@/audio/live-controls'
 import { BRUSH_PINNED_INSERTS, BUILT_IN_INSTRUMENT, type LiveEngine } from '@/audio/live-engine'
 import { DEFAULT_SCALE_LOCK, NoteRouter, type ScaleLock } from '@/audio/play-tools'
+import { PERFORM_SPACE_REST, PERFORM_SPACE_WET, performedMix } from '@/audio/space-dial'
 import { STRIP_TOOLS } from '@/audio/strip-tools'
 import type { PluginHostState } from '@/audio/plugin-host'
 import DeviceStrip, {
@@ -2350,6 +2353,153 @@ describe('DeviceStrip with audio', () => {
     expect(scored().params).toEqual(PLATE_DEFAULTS)
     expect(live.masterPlate()!.getParam('mix')).toBe(PLATE_DEFAULTS.mix)
     expect(live.document.canUndo).toBe(false)
+    await ctx.close()
+  })
+
+  it('leaves the plate’s Mix the piece’s under the Space dial: the knob reads it and steps from it, and the plate sounds at the dial’s', async () => {
+    const { ctx, live } = await buildEngine()
+    render(<Strip live={live} />)
+    openChain('master')
+    const scored = () => masterReverbOf(live.document.score)!.params.mix
+    const plate = () => live.masterPlate() as ModulatedDevice
+    /** The mix the plate sounds at: what it works out now, and the last one its node was told. */
+    const sounding = () => {
+      const told = (plate().output as unknown as MockAudioWorkletNode).port.posted.calls
+        .map((call) => call[0] as { type: string; paramId: number; value: number })
+        .filter((message) => message.type === 'set-param' && message.paramId === plate().params.mix.id)
+      return { now: plate().paramAt('mix'), told: told[told.length - 1]?.value }
+    }
+    const turnSpace = (space: number) =>
+      act(async () => {
+        live.setPerformSpace(space)
+        await live.whenRendered()
+      })
+    const box = screen.getByTestId('master-chain-device-0-mix')
+    const mix = within(box).getByRole('slider')
+    const preset = screen.getByTestId('master-chain-device-0-presets-name')
+    expect(preset.textContent).toBe('Medium plate')
+
+    // All the way up, the dial has the plate at its wettest. That is the performance's: the
+    // piece has the mix it had, and its box reads that one, the preset it is on with it.
+    await turnSpace(1)
+    expect(sounding()).toEqual({ now: PERFORM_SPACE_WET, told: PERFORM_SPACE_WET })
+    expect(scored()).toBe(PLATE_DEFAULTS.mix)
+    expect(plate().getParam('mix')).toBe(PLATE_DEFAULTS.mix)
+    expect(Number(mix.getAttribute('aria-valuenow'))).toBe(PLATE_DEFAULTS.mix)
+    expect(box.textContent).toBe('Mix0.35')
+    expect(preset.textContent).toBe('Medium plate')
+    expect(live.document.canUndo).toBe(false)
+
+    // A step of the knob starts from the piece's mix and not from the one that sounds: a
+    // thousandth up from 0.35, where a step from the sounding mix would write 0.901.
+    const stepped = 0.351
+    await act(async () => {
+      fireEvent.keyDown(mix, { key: 'ArrowUp' })
+      fireEvent.keyUp(mix, { key: 'ArrowUp' })
+      await live.whenRendered()
+    })
+    expect(scored()).toBe(stepped)
+    expect(masterReverbOf(live.document.score)!.params).toEqual({ ...PLATE_DEFAULTS, mix: stepped })
+    expect(plate().getParam('mix')).toBe(stepped)
+    expect(Number(mix.getAttribute('aria-valuenow'))).toBe(stepped)
+    expect(preset.textContent).toBe('No preset')
+    expect(sounding().now).toBe(performedMix(stepped, 1))
+    // Under the middle the dial dries the new mix out: halfway down it sounds at half of it.
+    await turnSpace(0.25)
+    expect(sounding()).toEqual({ now: performedMix(stepped, 0.25), told: performedMix(stepped, 0.25) })
+    expect(sounding().now).toBeCloseTo(stepped / 2, 10)
+    expect(scored()).toBe(stepped)
+    expect(Number(mix.getAttribute('aria-valuenow'))).toBe(stepped)
+
+    // At rest the two are one number again: the piece has the step, and the plate sounds at it.
+    await turnSpace(PERFORM_SPACE_REST)
+    expect(scored()).toBe(stepped)
+    expect(sounding()).toEqual({ now: stepped, told: stepped })
+    // The step is all there is to undo: the dial wrote nothing.
+    await act(async () => {
+      live.document.undo()
+      await live.whenRendered()
+    })
+    expect(scored()).toBe(PLATE_DEFAULTS.mix)
+    expect(Number(mix.getAttribute('aria-valuenow'))).toBe(PLATE_DEFAULTS.mix)
+    expect(sounding()).toEqual({ now: PLATE_DEFAULTS.mix, told: PLATE_DEFAULTS.mix })
+    expect(preset.textContent).toBe('Medium plate')
+    expect(live.document.canUndo).toBe(false)
+    await ctx.close()
+  })
+
+  it('moves the master’s plate behind the limiter with its own cell: the two stages stay in front of the limiter, and two undos put it back', async () => {
+    const { ctx, live } = await buildEngine()
+    registerFake(live, ctx, 'repeat', 'Repeat', 'delay')
+    render(<Strip live={live} />)
+    openChain('master')
+    await addEffect('master', 'Repeat')
+    await waitFor(() => expect(live.effectIds('master')).toEqual([MASTER_REVERB_DEVICE, 'repeat', MASTER_LIMITER]))
+    const scored = () => live.document.score.master.inserts.map((device) => device.id)
+    const onBus = () => live.engine.master.inserts.map((device) => device.id)
+    const later = () => screen.getByRole('button', { name: 'Move plate-reverb later' }) as HTMLButtonElement
+    const click = (cell: HTMLElement) =>
+      act(async () => {
+        fireEvent.click(cell)
+        await live.whenRendered()
+      })
+    const undo = () =>
+      act(async () => {
+        live.document.undo()
+        await live.whenRendered()
+      })
+    expect(scored()).toEqual([MASTER_REVERB, 'repeat-1', 'ambient-limiter-1'])
+    expect(onBus()).toEqual([MASTER_REVERB_DEVICE, 'vibe-stage', 'tone-stage', 'repeat', MASTER_LIMITER])
+    const plate = live.masterPlate()!
+
+    // One place later the stages go with it: they stand right behind the plate.
+    await click(later())
+    expect(scored()).toEqual(['repeat-1', MASTER_REVERB, 'ambient-limiter-1'])
+    await waitFor(() => expect(onBus()).toEqual(['repeat', MASTER_REVERB_DEVICE, 'vibe-stage', 'tone-stage', MASTER_LIMITER]))
+
+    // Behind the limiter they do not: nothing of the engine's own comes after the limiter, only the plate the piece put there.
+    await click(later())
+    expect(scored()).toEqual(['repeat-1', 'ambient-limiter-1', MASTER_REVERB])
+    await waitFor(() => expect(onBus()).toEqual(['repeat', 'vibe-stage', 'tone-stage', MASTER_LIMITER, MASTER_REVERB_DEVICE]))
+    expect(live.effectIds('master')).toEqual(['repeat', MASTER_LIMITER, MASTER_REVERB_DEVICE])
+    // It is the same plate, last in its chain now, with no place later to go to.
+    expect(live.masterPlate()).toBe(plate)
+    expect(live.engine.master.inserts[4]).toBe(plate)
+    expect(screen.getByTestId('master-chain-device-2').getAttribute('data-lm-device')).toBe(MASTER_REVERB_DEVICE)
+    expect(later().disabled).toBe(true)
+
+    // Each press was a step. Two undos: the plate first again, and the stages behind it.
+    await undo()
+    expect(scored()).toEqual(['repeat-1', MASTER_REVERB, 'ambient-limiter-1'])
+    await waitFor(() => expect(onBus()).toEqual(['repeat', MASTER_REVERB_DEVICE, 'vibe-stage', 'tone-stage', MASTER_LIMITER]))
+    await undo()
+    expect(scored()).toEqual([MASTER_REVERB, 'repeat-1', 'ambient-limiter-1'])
+    await waitFor(() => expect(onBus()).toEqual([MASTER_REVERB_DEVICE, 'vibe-stage', 'tone-stage', 'repeat', MASTER_LIMITER]))
+    expect(live.masterPlate()).toBe(plate)
+    expect(screen.getByTestId('master-chain-device-0').getAttribute('data-lm-device')).toBe(MASTER_REVERB_DEVICE)
+    await ctx.close()
+  })
+
+  it('draws the master’s chain on the frames of the page around it: a knob of the plate that an LFO moves follows them', async () => {
+    const { ctx, live } = await buildEngine()
+    const frames = new ManualFrames()
+    render(<Strip live={live} frames={frames} />)
+    openChain('master')
+    await act(async () => {
+      live.arbiter.apply(setKnobLfoOp(live.arbiter.score, MASTER_REVERB, 'decay')!, { label: 'Add LFO' })
+      live.arbiter.endGesture()
+      await live.whenRendered()
+    })
+    // The bright arc on the knob runs from where it is set to where the LFO has the value now.
+    const now = () => screen.getByTestId('master-chain-device-0-decay').querySelector('.lm-knob__modulation-now')!
+    // At the start of its turn the LFO has the knob where it is set: there is no arc to draw.
+    expect(now().getAttribute('d')).toBeNull()
+    // A quarter of its four seconds on it is at the top of its swing, and nothing is drawn of that until a frame comes.
+    ctx.advanceClock(1)
+    expect((live.masterPlate() as ModulatedDevice).paramAt('decay')).toBeCloseTo(PLATE_DEFAULTS.decay + 0.15, 10)
+    expect(now().getAttribute('d')).toBeNull()
+    act(() => frames.flush(1000))
+    expect(now().getAttribute('d')).toMatch(/^M /)
     await ctx.close()
   })
 

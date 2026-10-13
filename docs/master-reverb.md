@@ -41,9 +41,13 @@ limiter, so the medium never leaves the page unlimited.
 fader ─► effects ─► vibe's medium ─► Tone ─► limiter ─► plate   (the plate behind the limiter)
 ```
 
-Swapped for another reverb in its swap cell, the plate is gone from the
-piece like one that was removed: the new reverb is an effect with an id of
-its own, and the medium stands at the head of the chain.
+Swapped for another effect in its swap cell, the plate is gone from the
+piece like one that was removed: what comes in its place is an effect with
+an id of its own, and the medium stands at the head of the chain. That goes
+for a Plate Reverb picked from the effects too: it is a reverb like a hall
+picked there, behind the medium, and neither the Reverb controls nor the
+Space dial are its. The master's own plate is the one a piece starts or is
+carried with, and the one Mix brings back.
 
 ## How a saved piece is carried
 
@@ -89,6 +93,11 @@ piece has, and what is heard is that mix with the dial on it. An edit of the
 piece's mix in the middle of a performance lands as the performed mix, and
 an export reads the piece's. A piece without the plate has nothing for the
 dial to turn.
+
+An LFO on the plate's Mix swings around the mix as it sounds: the dial moves
+where the swing is centred and not how wide it is, so with the dial all the
+way down the swing still lets some reverb through, and the knob's bright arc
+(the value now) is drawn where the sound is, the dial included.
 
 ## Exports
 

@@ -189,6 +189,11 @@ const LIMITER_STATE = {
 const PLATE_STATE = { id: MASTER_REVERB_DEVICE, params: { ...PLATE_DEFAULTS } }
 /** The plate among the master's effects of a captured mix: the last of those the vibe's medium comes after. */
 const plateOf = (mix: MixState) => mix.masterEffects[(mix.masterStagesAt ?? 0) - 1]
+/**
+ * The mix a plate sounds at, read off the device itself. With the Space dial of a performance turned it
+ * is not the mix the plate is set to, which is the piece's and what `getParam` reads (`space-dial.ts`).
+ */
+const soundingMix = (plate: Device) => (plate as Device & { paramAt(name: string): number }).paramAt('mix')
 
 async function build(document?: ScoreDocument) {
   const { LiveEngine } = await import('./live-engine')
@@ -500,11 +505,15 @@ describe('captureMix', () => {
         index: 0,
       },
     )
+    const plate = live.masterPlate()!
     expect(live.composedReverbMix).toBe(0.2)
-    expect(live.masterPlate()?.getParam('mix')).toBe(0.2)
+    expect(plate.getParam('mix')).toBe(0.2)
+    expect(soundingMix(plate)).toBe(0.2)
 
+    // The dial moves the mix the plate sounds at. The plate goes on reading as the piece has it, which is what is captured.
     live.setPerformSpace(1)
-    expect(live.masterPlate()?.getParam('mix')).toBe(performedMix(0.2, 1))
+    expect(soundingMix(plate)).toBe(performedMix(0.2, 1))
+    expect(plate.getParam('mix')).toBe(0.2)
     let mix = captureMix(live)
     expect(mix.masterEffects.map((effect) => [effect.id, effect.params.mix])).toEqual([
       ['delay', 0.6],
@@ -513,9 +522,10 @@ describe('captureMix', () => {
     ])
     expect(plateOf(mix).params).toEqual({ ...PLATE_DEFAULTS, mix: 0.2 })
 
-    // An edit of the piece renders the plate at the piece's mix; the dial has it back before anything is read.
+    // An edit of the piece's mix lands on the plate as the performed one, and the plate reads as the piece's.
     await edit(live, { type: 'device.setParams', device: MASTER_REVERB, params: { mix: 0.3 } })
-    expect(live.masterPlate()?.getParam('mix')).toBe(performedMix(0.3, 1))
+    expect(soundingMix(plate)).toBe(performedMix(0.3, 1))
+    expect(plate.getParam('mix')).toBe(0.3)
     expect(plateOf(captureMix(live)).params.mix).toBe(0.3)
 
     // A plate that is switched off does not go across, and nothing else is given its mix.
@@ -530,7 +540,8 @@ describe('captureMix', () => {
     // At rest the plate is read as it stands.
     await edit(live, { type: 'device.bypass', device: MASTER_REVERB, bypass: false })
     live.setPerformSpace(PERFORM_SPACE_REST)
-    expect(live.masterPlate()?.getParam('mix')).toBe(0.3)
+    expect(soundingMix(plate)).toBe(0.3)
+    expect(plate.getParam('mix')).toBe(0.3)
     expect(plateOf(captureMix(live)).params.mix).toBe(0.3)
   })
 
@@ -729,6 +740,73 @@ describe('bounce', () => {
     file = await renderedMaster(live)
     expect(file.order).toEqual(['vibe', 'tone', 'utility', MASTER_LIMITER])
     expect(file.mix.masterStagesAt).toBe(0)
+  })
+
+  it('leaves the vibe’s medium and the Tone filter of the file in front of the limiter when the plate is behind it, as they stand in the piece', async () => {
+    const { live } = await build()
+    await arrange(live)
+    await edit(live, { type: 'device.setParams', device: MASTER_REVERB, params: { decay: 0.9 } })
+
+    // The plate moved behind the limiter. The stages do not follow it there (`master-stages.ts`): they are
+    // first on the master, and none of its effects comes before the medium. That is read off the graph,
+    // and not by where the plate is.
+    await edit(live, { type: 'device.move', id: MASTER_REVERB, index: 1 })
+    expect(masterOrder(live)).toEqual(['vibe', 'tone', MASTER_LIMITER, MASTER_REVERB_DEVICE])
+    let file = await renderedMaster(live)
+    expect(file.mix.masterEffects).toEqual([LIMITER_STATE, { ...PLATE_STATE, params: { ...PLATE_DEFAULTS, decay: 0.9 } }])
+    expect(file.mix.masterStagesAt).toBe(0)
+    expect(file.order).toEqual(['vibe', 'tone', MASTER_LIMITER, MASTER_REVERB_DEVICE])
+    // The plate of the file is the one made from the captured one, last on its master.
+    expect(file.inserts[3]).toBe(file.made[1])
+    expect(file.made[1].getParam('decay')).toBe(0.9)
+
+    // An effect in front of the limiter is in front of the stages, in the piece and in the file.
+    await edit(live, {
+      type: 'device.add',
+      owner: 'master',
+      device: { id: 'before', deviceId: 'utility', params: {}, bypass: false },
+      index: 0,
+    })
+    expect(masterOrder(live)).toEqual(['utility', 'vibe', 'tone', MASTER_LIMITER, MASTER_REVERB_DEVICE])
+    file = await renderedMaster(live)
+    expect(file.mix.masterStagesAt).toBe(1)
+    expect(file.order).toEqual(['utility', 'vibe', 'tone', MASTER_LIMITER, MASTER_REVERB_DEVICE])
+
+    // Switched off, it does not go across and is not counted: the stages are first in the file.
+    await edit(live, { type: 'device.bypass', device: 'before', bypass: true })
+    expect(masterOrder(live)).toEqual(['utility', 'vibe', 'tone', MASTER_LIMITER, MASTER_REVERB_DEVICE])
+    file = await renderedMaster(live)
+    expect(file.mix.masterStagesAt).toBe(0)
+    expect(file.order).toEqual(['vibe', 'tone', MASTER_LIMITER, MASTER_REVERB_DEVICE])
+
+    // One between the limiter and the plate is behind the stages with them.
+    await edit(
+      live,
+      { type: 'device.bypass', device: 'before', bypass: false },
+      { type: 'device.move', id: 'before', index: 1 },
+    )
+    expect(masterOrder(live)).toEqual(['vibe', 'tone', MASTER_LIMITER, 'utility', MASTER_REVERB_DEVICE])
+    file = await renderedMaster(live)
+    expect(file.mix.masterStagesAt).toBe(0)
+    expect(file.order).toEqual(['vibe', 'tone', MASTER_LIMITER, 'utility', MASTER_REVERB_DEVICE])
+
+    // A limiter that is switched off does not go across. The stages stay where they stood in front of it.
+    await edit(live, { type: 'device.bypass', device: LIMITER, bypass: true })
+    expect(masterOrder(live)).toEqual(['vibe', 'tone', MASTER_LIMITER, 'utility', MASTER_REVERB_DEVICE])
+    file = await renderedMaster(live)
+    expect(file.mix.masterStagesAt).toBe(0)
+    expect(file.order).toEqual(['vibe', 'tone', 'utility', MASTER_REVERB_DEVICE])
+
+    // The plate moved back to the head of the chain: the stages are right behind it again, in both.
+    await edit(
+      live,
+      { type: 'device.bypass', device: LIMITER, bypass: false },
+      { type: 'device.move', id: MASTER_REVERB, index: 0 },
+    )
+    expect(masterOrder(live)).toEqual([MASTER_REVERB_DEVICE, 'vibe', 'tone', MASTER_LIMITER, 'utility'])
+    file = await renderedMaster(live)
+    expect(file.mix.masterStagesAt).toBe(1)
+    expect(file.order).toEqual([MASTER_REVERB_DEVICE, 'vibe', 'tone', MASTER_LIMITER, 'utility'])
   })
 
   // A render's context never runs again, and a device that is not disposed
