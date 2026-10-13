@@ -141,6 +141,8 @@ interface PaintToolbarProps {
     value: Realign;
     onChange: (realign: Realign) => void;
     loopEnabled: boolean;
+    /** The loop is around a part of the piece: the choice waits. */
+    braced?: boolean;
     /** Where the playhead is: the countdown to when every sound is at its start together again listens to it. */
     playhead: PlayheadStore;
     /** How often every sound is at its start together, in seconds. */
@@ -1225,6 +1227,7 @@ export default function PaintToolbar({
           realign={realign.value}
           onChange={realign.onChange}
           loopEnabled={realign.loopEnabled}
+          braced={realign.braced}
           playhead={realign.playhead}
           meetsEverySec={realign.meetsEverySec}
           lanes={realign.lanes}
@@ -1239,6 +1242,7 @@ export default function PaintToolbar({
           realign={realign.value}
           onChange={realign.onChange}
           loopEnabled={realign.loopEnabled}
+          braced={realign.braced}
           playhead={realign.playhead}
           meetsEverySec={realign.meetsEverySec}
           lanes={realign.lanes}

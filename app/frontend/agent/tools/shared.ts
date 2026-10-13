@@ -20,6 +20,7 @@ import {
 import { packChains, packPresets } from '@/audio/factory-packs'
 import { factorySample, isVariantSampleId, type VaryAmounts } from '@/audio/factory-sounds'
 import type { EffectChannel, EffectHost, LiveEngine } from '@/audio/live-engine'
+import { braceLengthSec, type LoopBrace } from '@/audio/loop-brace'
 import { isMadeSampleId } from '@/audio/made-sounds'
 import { describeStart, keyName, sizeWord, startSpace, type PieceStart } from '@/audio/piece-start'
 import { isTakeSampleId } from '@/audio/takes'
@@ -78,6 +79,15 @@ export function loopOfferOf(host: AgentHost) {
 /** What a tool says beside an offer that is up: who is asked, and what gives their answer. */
 export const LOOP_OFFER_HINT =
   'A sound dropped on the field is longer than the loop, so its stroke is cut at the loop\'s end (loopOffer): a note at the foot of the field asks the person whether to extend the loop. answer_loop_offer gives their answer: extend true makes the piece long enough for the whole sound, extend false keeps it.'
+
+/**
+ * The loop brace as a tool tells it: where on the timeline the loop comes
+ * round while it is on, where that is a part of the piece (`audio/loop-brace.ts`).
+ * Null where the loop is the whole piece.
+ */
+export function loopBraceOf(brace: LoopBrace | null) {
+  return brace && { fromSec: round(brace.startSec, 4), toSec: round(brace.endSec, 4), lengthSec: round(braceLengthSec(brace), 4) }
+}
 
 /**
  * Refuses a time past the end of the loop. A tool's schema can only hold the

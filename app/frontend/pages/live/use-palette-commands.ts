@@ -24,6 +24,7 @@ import type { StationChoice } from '@/station/station-storage'
 
 import type { ShortcutAction } from './keymap'
 import { EXTEND_LOOP, KEEP_LOOP, LOOP_OFFER_COMMANDS, type LoopOffer } from './loop-offer'
+import { LOOP_WHOLE_COMMAND } from './loop-selection'
 import { shortcutCommands, type PaletteCommand, type TypedAnswer } from './palette'
 import { PLATE_LOOKS } from './plate-look'
 import { SCHEMES, type Scheme } from './scheme-switch'
@@ -82,6 +83,10 @@ export interface PaletteActions {
   onClick: () => void
   /** The loop is on: played through once there is nothing to come round to, and Repeats is locked. */
   loopEnabled: boolean
+  /** The loop brace is around a part of the piece (`audio/loop-brace.ts`): only then is there a whole piece to go back to. */
+  braced?: boolean
+  /** The loop is to be the whole piece again. */
+  onLoopWhole?: () => void
   /** A stroke is selected: muting, reversing, copying and cutting are about it. */
   strokeSelected: boolean
   /** A part of strokes is selected (`stroke-range.ts`): Crop is about it. */
@@ -345,6 +350,7 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
   const latest = useRef(actions)
   latest.current = actions
   const { loopEnabled, strokeSelected, partSelected, agentBusy, bpm } = actions
+  const braced = actions.braced ?? false
   const byTempo = actions.time.by === 'bpm'
   const signature = signatureLabel(actions.time.signature)
   const grid = gridLabel(actions.time.grid)
@@ -458,6 +464,15 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
         disabled: !loopEnabled,
         run: () => now().onRealign(choice),
       })),
+      // No key: Live has none for this, where the brace is dragged back out. Here a double-click on the brace does it too.
+      {
+        id: LOOP_WHOLE_COMMAND.id,
+        title: LOOP_WHOLE_COMMAND.title,
+        group: LOOP_WHOLE_COMMAND.group,
+        words: LOOP_WHOLE_COMMAND.words,
+        disabled: !braced,
+        run: () => now().onLoopWhole?.(),
+      },
       {
         id: 'seed.another',
         title: 'New seed',
@@ -609,5 +624,5 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
     }))
     return [...shortcuts, ...own]
     // `channels` stands for the list the rows are made of: the page hands a new one each time it draws.
-  }, [loopEnabled, strokeSelected, partSelected, agentBusy, bpm, byTempo, signature, grid, snap, click, stations, loopOffer, activeChannel, channels])
+  }, [loopEnabled, braced, strokeSelected, partSelected, agentBusy, bpm, byTempo, signature, grid, snap, click, stations, loopOffer, activeChannel, channels])
 }

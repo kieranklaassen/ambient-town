@@ -200,6 +200,7 @@ import { StrokeEdits } from './stroke-edits'
 import { RecordVoice } from './record-voice'
 import { ReelPlayer, type ReelPlayerOptions } from './reel-player'
 import { TakeRecorder, type TakeRecorderOptions } from './take-recorder'
+import { braceLengthSec, playedBraceOf, playedKeyOf, secInLoop } from './loop-brace'
 import { BEAT_SEC } from './tempo'
 import { ToneStage } from './tone-stage'
 import { standInForUnknown, unknownInPatch } from './unknown-devices'
@@ -583,6 +584,14 @@ export interface LiveEngineDeviceOptions {
    * checked against it: the desktop app's hosted plug-ins (`plugin-host.ts`).
    */
   register?: (devices: DeviceRegistry) => void
+  /**
+   * The document the graph is made from, where that is not the arrangement's
+   * own: the piece as its loop brace has it, which changes whenever the
+   * arrangement's does (`pages/live/played-piece.ts`). Everything else the
+   * engine does with the piece it does with the arrangement's document. Left
+   * out, the graph follows that one.
+   */
+  played?: ScoreDocument
 }
 
 export class LiveEngine {
@@ -590,6 +599,8 @@ export class LiveEngine {
   readonly engine: Engine
   /** The arrangement the engine follows: what is painted, saved and undone. */
   readonly document: ScoreDocument
+  /** What the graph is made from: the arrangement's document, or the piece as its loop brace has it (`LiveEngineDeviceOptions.played`). */
+  private readonly played: ScoreDocument
   /** Keeps the graph in step with the document. */
   readonly renderer: ScoreRenderer
   /** In front of the document for the kit's faders, mutes and device chains, so they save and undo too. */
@@ -697,6 +708,12 @@ export class LiveEngine {
   private readonly strokeEdits: StrokeEdits
   // True while a tempo change is being written: every stroke moves, and none of them is an edit.
   private retiming = false
+  // The loop the transport was last put for: a text that is another's for another stretch of the piece
+  // (`playedKeyOf`), where it starts on the timeline, and where the playhead was on the timeline when it
+  // became another, until the transport has been put back there.
+  private loopKey: string
+  private loopFromSec: number
+  private loopMove: { pieceSec: number } | null = null
   private readonly rejoinDue = new Map<string, number>()
   // What each hand on the timeline's speed asks of it; the product is the transport's rate.
   private readonly speeds = new Map<string, number>()
@@ -732,6 +749,7 @@ export class LiveEngine {
     context: AudioContext,
     engine: Engine,
     document: ScoreDocument,
+    played: ScoreDocument,
     renderer: ScoreRenderer,
     unplayable: string | null,
     plate: PlateReverb,
@@ -742,6 +760,7 @@ export class LiveEngine {
     this.context = context
     this.engine = engine
     this.document = document
+    this.played = played
     this.renderer = renderer
     this.setAside = unplayable
     this.clips = renderer.group(CLIPS_GROUP)
@@ -760,7 +779,10 @@ export class LiveEngine {
     // Made once the group and the instrument above were found: an arrangement that did not render
     // has neither, and nothing may be left listening to the document when this throws for it.
     this.arbiter = new Arbiter(document, { renderer })
-    this.strokeEdits = new StrokeEdits(document.score)
+    // The clips the graph has are the played document's: under a loop brace a stroke is cut and laid elsewhere.
+    this.strokeEdits = new StrokeEdits(played.score)
+    this.loopKey = playedKeyOf(document.score)
+    this.loopFromSec = playedBraceOf(document.score)?.startSec ?? 0
     // Registered after the renderer's own listener, so by the time this one
     // asks, the render the change caused is already queued.
     this.stopFollowing = document.onChange((change) => {
@@ -771,6 +793,7 @@ export class LiveEngine {
         // And the level the master limiter found was the level of the one that left.
         this.foundLevel.anotherPiece()
       }
+      this.followPlayedLoop()
       this.noteStrokeEdits()
       this.followVibe()
       this.followReverb()
@@ -784,6 +807,9 @@ export class LiveEngine {
       if (change.kind === 'inserts') this.placeVoiceOver()
     })
     this.stopFollowingTransport = engine.transport.onChange((change) => {
+      // The renderer has just told the transport the length of another loop (a brace come, gone or moved):
+      // it is put where the playhead was on the timeline at once, ahead of the strokes taking their places.
+      if (change.reason === 'loop') this.placeInPlayedLoop(true)
       if (change.reason === 'start' || change.reason === 'seek') this.forgetStrokeEdits()
       if (change.reason === 'start') this.foundLevel.played()
       else if (change.reason === 'stop' || change.reason === 'pause' || change.reason === 'end') {
@@ -858,6 +884,8 @@ export class LiveEngine {
     document: ScoreDocument = new ScoreDocument(createArrangementScore()),
   ): Promise<LiveEngine> {
     const context = engine.context as AudioContext
+    // What the graph is made from: the arrangement's own document unless the page hands in the piece as its loop brace has it.
+    const played = devices.played ?? document
     loadInstrumentsWith(context, devices.instrument)
     const [audition, plate] = await Promise.all([
       createInstrument(context, devices.instrument),
@@ -902,14 +930,14 @@ export class LiveEngine {
       }
       // Asked for outright: where a stand-in was all it lacked the document has not changed, and
       // the renderer, which could not make it as it came, has nothing new to follow.
-      await renderer.render(document.score).catch(didNotRender)
+      await renderer.render(played.score).catch(didNotRender)
       await renderer.whenIdle()
     }
     let live: LiveEngine | null = null
     try {
       // The app fetches and decodes samples itself (it wants their peaks and
       // kind for the field), so the renderer is told not to.
-      const renderer = loadScore(engine, document, {
+      const renderer = loadScore(engine, played, {
         instrumentTailSec: INSTRUMENT_TAIL_MS / 1000,
         resolveSource: () => undefined,
         onError: didNotRender,
@@ -921,6 +949,7 @@ export class LiveEngine {
         context,
         engine,
         document,
+        played,
         renderer,
         unplayable,
         plate,
@@ -1011,6 +1040,55 @@ export class LiveEngine {
   }
 
   /**
+   * The document changed, and with it perhaps the stretch of the piece the
+   * loop comes round on: a brace put around a part, moved, taken off, or the
+   * loop switched off (`audio/loop-brace.ts`). The transport counts its
+   * seconds from the start of the loop that plays, so the same number is
+   * another place on the timeline now. Where it stood on the timeline is read
+   * here, while it still counts in the loop before, and it is put back there
+   * once the graph has the piece as the new loop has it (`placeInPlayedLoop`):
+   * at the same place if that is inside the loop, and at the loop's start if
+   * not. A change of tempo moves the brace's seconds and not its beats, and
+   * is none of this: the renderer stretches the transport with the strokes.
+   */
+  private followPlayedLoop(): void {
+    // An engine handed the arrangement itself plays the piece whole, whatever its brace.
+    if (this.played === this.document) return
+    const score = this.document.score
+    const key = playedKeyOf(score)
+    const fromSec = playedBraceOf(score)?.startSec ?? 0
+    if (key === this.loopKey) {
+      this.loopFromSec = fromSec
+      return
+    }
+    // A second change before the graph took the first: the transport still counts in the loop it had.
+    this.loopMove ??= { pieceSec: this.loopFromSec + this.engine.transport.position().positionSec }
+    this.loopKey = key
+    this.loopFromSec = fromSec
+    void this.whenRendered().then(() => this.placeInPlayedLoop(false))
+  }
+
+  /**
+   * Puts the transport where the playhead was on the timeline before the loop
+   * that plays became another (`followPlayedLoop`). `told` is the renderer's
+   * word that the transport has a new loop: it is the moment to move only if
+   * that loop is the one the piece now plays on, which a loop switched off
+   * from the page ahead of the render is not.
+   */
+  private placeInPlayedLoop(told: boolean): void {
+    const move = this.loopMove
+    if (!move || this.renderer.isDisposed) return
+    const { transport } = this.engine
+    const wanted = this.played.score.transport.loop
+    if (told && (transport.loop.enabled !== wanted.enabled || transport.loop.lengthSec !== (wanted.lengthSec ?? Infinity))) return
+    this.loopMove = null
+    transport.seek(secInLoop(playedBraceOf(this.document.score), move.pieceSec))
+    // What Keep holds was played against the loop that was: it cannot be laid where it sounded on this one.
+    this.keepBufferValue?.anotherLoop()
+    this.keepInputBufferValue?.anotherLoop()
+  }
+
+  /**
    * The document changed. Strokes that are new, or changed in a way a
    * sounding voice cannot follow (moved, lengthened, trimmed, refaded,
    * reversed, unmuted), are kept until the edits rest, then entered afresh:
@@ -1018,7 +1096,7 @@ export class LiveEngine {
    * when its start next comes round.
    */
   private noteStrokeEdits(): void {
-    const edited = this.strokeEdits.changed(this.document.score)
+    const edited = this.strokeEdits.changed(this.played.score)
     // A tempo change moves every stroke with the timeline under it: what
     // sounds goes on sounding (`retime`), so there is nothing to enter afresh.
     if (edited.length === 0 || this.retiming) return
@@ -2043,6 +2121,18 @@ export class LiveEngine {
     })
   }
 
+  /**
+   * The piece whole, while the graph holds it as its loop brace has it
+   * (`pages/live/played-piece.ts`): the strokes cut at the brace's ends and
+   * laid from its start, and no lane of its own length. A render to a file
+   * takes the strokes, the lanes and the level lines from here, since a file
+   * is the piece and not the part of it the loop is around. Null while the
+   * graph is the piece as it stands, and then the graph is what to read.
+   */
+  get wholePiece(): Score | null {
+    return this.played.score === this.document.score ? null : this.document.score
+  }
+
   /** Every brush track in the graph, in the order the sounds were first used. */
   brushTracks(): BrushTrack[] {
     const rendered = this.renderer.rendered
@@ -2423,7 +2513,7 @@ export class LiveEngine {
         TakeRecorder.create(this.context, devices),
       ])
       // Never longer than one pass of the loop: what Keep lays down comes round once.
-      return new RecordVoice(device, recorder, this.context, this.engine.master.input, () => LOOP_LENGTH_SEC)
+      return new RecordVoice(device, recorder, this.context, this.engine.master.input, () => this.playedSpanSec())
     })()
     this.recordVoices.set(kind, making)
     // One that did not load is tried again on the next press.
@@ -2464,7 +2554,20 @@ export class LiveEngine {
     this.metronome?.again()
   }
 
-  /** Where the playhead is at a time on the audio clock, and the loop it runs in (null where it does not come round). */
+  /** How long one time round the loop that plays is: the piece, or under a loop brace the brace. */
+  private playedSpanSec(): number {
+    const brace = this.played === this.document ? null : playedBraceOf(this.document.score)
+    return brace ? braceLengthSec(brace) : LOOP_LENGTH_SEC
+  }
+
+  /**
+   * Where the playhead is at a time on the audio clock, and the loop it runs
+   * in (null where it does not come round). Both are the transport's: under a
+   * loop brace the place is counted from the brace's start and the loop is
+   * the brace's length, so what a record mode works out from them comes round
+   * with the brace. Whoever lays it on the field puts it on the piece's
+   * timeline there (`pieceSecOf`, as `use-keep.ts` does).
+   */
   placeAt(contextTime: number): { positionSec: number; loopSec: number | null } {
     const { transport } = this.engine
     const { enabled, lengthSec } = transport.loop

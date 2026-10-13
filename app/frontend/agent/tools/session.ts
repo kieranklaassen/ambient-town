@@ -56,6 +56,7 @@ import {
   findPatch,
   findSound,
   listDevices,
+  loopBraceOf,
   loopOfferOf,
   remoteOf,
   requireAccount,
@@ -411,6 +412,8 @@ export function describeState(host: AgentHost) {
       placedSec: round(state.startSec, 2),
       tapeSpeed: round(state.tapeSpeed, 3),
       loop: loopEnabled,
+      // The part of the piece the loop comes round on while it is on (set_loop_brace); null for the whole piece.
+      loopBrace: loopBraceOf(host.arrangement.brace),
       bpm: host.arrangement.bpm,
       bars: host.arrangement.bars,
       loopLengthSec: round(LOOP_LENGTH_SEC, 4),
