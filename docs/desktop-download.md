@@ -2,7 +2,7 @@
 
 The Mac app is built on a Mac and sent to the site from there. The site keeps one build as two files: the disk image it offers at `https://ambient.town/download`, and, for a build signed with a Developer ID, a zip of the app that the copies already in use fetch to update themselves. This page is for whoever builds and publishes it: the commands, what each one needs, what has to be done once with an Apple Developer account so that a Mac opens the download without objecting, and how a copy finds a newer build.
 
-Two things about what has been run. The ad-hoc build (the first two sections, without the zip) is the one the **Desktop app** workflow has built and tested on a Mac runner. Of what happens on a Mac, nothing else here has been run on one: signing with a Developer ID and notarizing, the command that sets them up, the zip a signed build comes with, and a copy putting a newer build in by itself. That code was written on a machine that is not a Mac, from the sources of the packager and from what Apple's tools are documented to do, and tested there against stand-ins. Nobody has had a certificate to try it with. Expect the first run to need a correction.
+Two things about what has been run. The ad-hoc build (the first two sections, without the zip) is the one the **Desktop app** workflow has built and tested on a Mac runner. Signing with a Developer ID, notarizing, the command that sets them up and the zip a signed build comes with were written on a machine that is not a Mac, from the sources of the packager and from what Apple's tools are documented to do, and first ran on one on 2026-10-13: the setup and one build, which came out signed, notarized and with its zip (Sign and notarize, below). A copy putting a newer build in by itself has not been run on a Mac, and neither has the one command that makes a new version: expect the first run of either to need a correction.
 
 ## Build
 
@@ -107,7 +107,7 @@ What it says when the server refuses:
 
 A Mac decides what to do with a downloaded app from two things. The signature says who made it: a **Developer ID** certificate is the kind Apple issues for apps handed out outside its store. **Notarizing** is sending the signed app to Apple, which scans it and answers with a ticket; the ticket is then stapled to the app so that a Mac can check it without the network. An app with both opens after the one ordinary question about a download from the internet. An app with neither, which is what the ad-hoc build is, is stopped until its owner allows it in System Settings.
 
-None of this section has been run. What follows is what the setup command does as it was written, what the packager does according to its sources (electron-builder 26.15, `@electron/osx-sign` 1.3, `@electron/notarize` 2.5), and what Apple asks for.
+This section has been run once, on 2026-10-13, on one Mac with one certificate. The setup command found the certificate and handed the terminal to Apple's tool, which refused a password that was not an app-specific one (and then nothing was written), took the right one on the next run, and the two names were written. The build after it, from main `6f99925`, was signed, the notary accepted it on the first try, the disk image and the zip came out, `spctl` answered `accepted` with `source=Notarized Developer ID`, and the plug-in host inside it found and loaded the repository's two test plug-ins. What follows is what the setup command does, what the packager does according to its sources (electron-builder 26.15, `@electron/osx-sign` 1.3, `@electron/notarize` 2.5), and what Apple asks for; what one run did not meet (several certificates, a profile in another keychain, the notary saying no) is still only as it was written.
 
 ### Once, on the Mac that builds
 
@@ -165,6 +165,8 @@ npm run desktop:package -- --universal
 npm run desktop:publish
 ```
 
+`npm run desktop:release` is the two of them and the host's build in one run, for a new version (A new version, in one command, below).
+
 With `desktop/signing.json` in place, `desktop/package.mjs` does this, in order:
 
 1. **Writes the stamp** into the app, saying it is signed with a Developer ID.
@@ -213,6 +215,40 @@ Other things to know:
 - **The microphone question.** A Mac remembers its permissions for an app by its signature. Each ad-hoc build counts as a new app, so the Mac asks again after every download. Builds signed with the same Developer ID should count as the same app, through an update too.
 - **The workflow** (`.github/workflows/desktop-app.yml`) still builds ad-hoc: a runner has no `desktop/signing.json`. Signing there would need the certificate and the notary's credentials as repository secrets, and is not set up.
 
+### A new version, in one command
+
+```bash
+git pull
+npm ci
+npm run desktop:install
+npm run desktop:release
+```
+
+A new version of the app is a build that copies in use update themselves to: signed with the Developer ID, notarized, and on the site as the disk image and the zip. The copies look for it by themselves (Updates, below), so publishing it is all a new version takes. Nothing publishes one when main moves: a build is signed on the Mac that has the certificate, and `desktop/release.mjs` is the one command that makes one there and sends it. It is the three steps above, one after the other, and it stops before the next whenever one did not come out as a release has to.
+
+| Step | What it does | What stops it |
+| --- | --- | --- |
+| Before anything is built | Reads what signing is set up, the checkout, and the two `node_modules` | Signing that is not set up, or names no notary's profile: the build would be ad-hoc or not notarized. Changes that are not committed: the build would name a commit it is not. A `node_modules` that is not what its `package-lock.json` names, the page's or `desktop/`'s: the build would carry an older engine or an older Electron than the commit. The last two are let through with `-- --as-is` |
+| `npm run desktop:host` | Builds the plug-in host again. With nothing to do it is over in seconds; after the engine moved it is what keeps the host of an older engine out of the app | The host not building |
+| `npm run desktop:package` | Builds the page and the app, signs, notarizes, makes the disk image and the zip. For Apple and Intel chips when the host is built for both (`lipo -archs` says), for this Mac's chip otherwise | The build not coming out; and a build that came out ad-hoc, not notarized, or with no zip beside it, which is not sent |
+| `npm run desktop:publish` | Sends the disk image, then the zip | What stops a publish (Publish, above). The build stays where it is, and `npm run desktop:publish` sends it without building again |
+
+It says which commit it releases, and when `origin/main` as it was last fetched has commits the checkout does not, it says so and goes on: only a `git pull` before it makes the release the newest main.
+
+```bash
+npm run desktop:release -- --this-chip          # for this Mac's chip only
+npm run desktop:release -- --universal          # for both, without asking the host
+npm run desktop:release -- --skip-host          # with the plug-in host as it stands
+npm run desktop:release -- --as-is              # with changes in the checkout, or node_modules behind the lockfile
+npm run desktop:release -- --account ~/somewhere   # passed on to the publish step
+```
+
+A host kept in another folder (`AMBIENT_LIVE_PLUGIN_HOST`) is not built by it. The keychain may ask for `codesign`, and the publish step asks for the owner's email address and password when the app on the Mac is not signed in, so it is run by a person in Terminal.
+
+**Every release is signed with the same Developer ID.** Electron's updater takes an update only from the developer who signed the running copy. A release signed with another team's certificate is refused by every copy in use, each of which then has to be replaced by hand once.
+
+It has run only in a test, with stand-ins for every command (`desktop/test/release.test.mjs`): never on a Mac.
+
 ## Updates
 
 A packaged copy of the app looks for a newer build by itself. What it does with one depends on how the copy is signed.
@@ -252,13 +288,13 @@ Two things on the server decide what a copy is offered. A build whose `STATION_C
 
 **What the person sees.** In the app, **Settings**, **General** has **Updates**: which copy this is (`Ambient Town 0.1.0 (975fef5)`), how the update stands, one press that is **Check for updates**, **Get it** or **Restart now** by what there is to do, and the switch. A newer build is said once in the top bar, as a short note (**Update**, or **Update ready**) that opens those rows. The agent reads the same as `appUpdate` in `get_state` and has `set_app_update` to look now or to set the switch; restarting is the person's alone and no tool does it.
 
-**What has been run.** All of it on Linux, none of it on a Mac.
+**What has been run.** All of what follows on Linux. On a Mac, a copy signed with a Developer ID has been opened and has asked the feed (2026-10-13: its Settings row said it was the newest version); none has yet been handed a newer build.
 
 - The shell's part against answers of the test's own and a stand-in for Electron's updater (`desktop/test/updater.test.mjs`).
 - The app itself, started from a checkout as a copy with a stamp (`AMBIENT_LIVE_BUILD` names a stamp to read instead of the app's own) against a stand-in for the site (`desktop/test/desktop.test.mjs`, "a newer build of itself"): the rows in Settings, the look from the menu bar, the note, **Get it** opening the page, the agent's tool and the switch kept in `updates.json`. On Linux the copy cannot put a build in, so this is the way an ad-hoc copy goes.
 - The whole way round against the site's real code, 2026-10-12 (29 checks, the site in development mode with early access on): `desktop/publish.mjs` sent a disk image and an update archive, the shell's updater class asked the feed, and a stand-in for the Mac's installer did what it does, asked the `feed` it was handed with no sign-in and fetched the zip, which came down byte for byte. A signed-out copy was told of the page and of no file; a changed pass, a pass on another file and a pass on `/download` opened nothing; a build for a later `STATION_COMPAT` was offered to nobody; with `MAC_APP_FOR_ANYONE=true` a stranger was handed both files while the rest of the site still asked for the password; and the pass was not in the app's log.
 
-None of the installing has been run: no build signed with a Developer ID has been made, so Electron's updater has never been handed a feed, fetched a zip, checked its signature or put a build in, **Restart now** has never quit an app, the Mac's own app menu with **Check for Updates…** in it has never been drawn, and whether the zip the packager makes is one the updater takes is known only from the packager's sources. Expect the first signed build to need a correction.
+None of the installing has been run: one build signed with a Developer ID has been made, and until a second is published after it Electron's updater has never been handed a feed, fetched a zip, checked its signature or put a build in, and **Restart now** has never quit an app. Whether the zip the packager makes is one the updater takes is known only from the packager's sources. Expect the first update to need a correction.
 
 ## Until it is notarized
 
