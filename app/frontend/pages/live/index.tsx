@@ -286,12 +286,10 @@ import PerformStrip, { FOCUS_PERFORM_STORAGE_KEY, FocusBarTab, type FocusBar } f
 import { SILENT_READING } from './signal-flow'
 import Timeline, { type Brush, type SampleInfo } from './timeline'
 import {
-  clipEndSec,
   duplicateClip,
   effectiveFades,
   eraseSpan,
   moveClip,
-  pasteClip,
   quantizeClip,
   reverseClip,
   setClipGain,
@@ -301,6 +299,7 @@ import {
 import {
   DEFAULT_STROKE_ROWS,
   LOOP_LENGTH_SEC,
+  ROOM_ROWS,
   SNAP_SEC,
   clampRow,
   clampRows,
@@ -412,6 +411,33 @@ import {
   type StrokeChords,
 } from './stroke-chords'
 import StrokeMenu from './stroke-menu'
+import {
+  carryLifted,
+  carveRange,
+  changeRange,
+  copyRange,
+  copyStrokes,
+  cropRange,
+  cutsInto,
+  duplicateRange,
+  endsWithLoop,
+  liftRange,
+  partLength,
+  partNote,
+  partWords,
+  pasteCopied as layCopied,
+  rangeOf,
+  rangeOfSelection,
+  rangeRefusal,
+  removeRange,
+  resizeRange,
+  roomAfter,
+  wholeRange,
+  CROP_NEEDS_PART,
+  MERGE_PART_NEEDS_TWO,
+  type CopiedStrokes,
+  type StrokeRange,
+} from './stroke-range'
 import { selectionAfterSplit, splitNote, splitPlaceSec, splitRefusal, splitStrokesAt, type SplitPlace, type StrokeMenuPlace } from './stroke-split'
 import { SampleMenu, type RandomizeTools } from './randomize'
 import { MERGE_NEEDS_TWO } from './stroke-merge'
@@ -486,6 +512,8 @@ const HAND_SAY_MS = 4500
 const TAP_NOTE_MS = 2500
 /** How long the line that says what Again did stays: it is a sentence, where a tap's is two words. */
 const AGAIN_NOTE_MS = 4000
+/** What a line that passes is about: it stands where that has its place, under that name (`sayInPassing`). */
+type PassingLine = 'tap' | 'again' | 'chords' | 'merge' | 'split' | 'part'
 
 /** What a sketch left without words gets in focus mode: the hand answers it. */
 const HAND_ANSWERS: SketchBlank = {
@@ -1051,6 +1079,20 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       const id = typeof next === 'function' ? next(previous.id) : next
       return id === previous.id && previous.also.length === 0 ? previous : selectOnly(id)
     })
+  }, [])
+  // A part of strokes that is selected (`stroke-range.ts`): the time between two places, on the strokes it was
+  // dragged across, as a time selection is in Live. Its strokes are the selection, and any other selection lets
+  // go of it. What works on a stroke then works on the part of it.
+  const [rangeHeld, setRangeHeld] = useState<StrokeRange | null>(null)
+  const range = useMemo(() => rangeOfSelection(rangeHeld, chosen, regions), [rangeHeld, chosen, regions])
+  useEffect(() => {
+    // What is held and is no part any more is let go of: only that one, never a part selected since.
+    if (rangeHeld !== null && range === null) setRangeHeld((held) => (held === rangeHeld ? null : held))
+  }, [rangeHeld, range])
+  /** A part is selected, on these strokes, which are then the selection. With null the part is let go of and the strokes stay selected. */
+  const holdRange = useCallback((next: StrokeRange | null) => {
+    setRangeHeld(next)
+    if (next) setSelection(selectAll(next.ids))
   }, [])
   // The marker picked in its lane: the arrows, Delete and Rename are about it while it is.
   const [pickedMarkerId, setPickedMarkerId] = useState<string | null>(null)
@@ -3298,9 +3340,10 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // the status bar has its hint, and among the top bar's notes only where there is no status bar.
   // So is what a stroke's chords were set to (stroke-chords.ts): the stroke shows one chord of them at a time.
   // And what a split cut (stroke-split.ts): the pieces lie where the stroke lay, with only a seam to show for it.
-  const [tapNote, setTapNote] = useState<{ says: string; of: 'tap' | 'again' | 'chords' | 'merge' | 'split' } | null>(null)
+  // And what an edit of a part of a stroke did (stroke-range.ts): it is cut at the two ends of the part, as a split cuts.
+  const [tapNote, setTapNote] = useState<{ says: string; of: PassingLine } | null>(null)
   const tapNoteTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  function sayInPassing(says: string, of: 'tap' | 'again' | 'chords' | 'merge' | 'split') {
+  function sayInPassing(says: string, of: PassingLine) {
     if (tapNoteTimer.current !== null) clearTimeout(tapNoteTimer.current)
     setTapNote({ says, of })
     tapNoteTimer.current = setTimeout(
@@ -3529,6 +3572,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const menuStroke = strokeMenu ? (regions.find((stroke) => stroke.id === strokeMenu.id) ?? null) : null
   // The menu of a stroke that is one of several selected is about all of them, where a row can be.
   const menuSeveral = menuStroke !== null && chosen.length > 1 && chosen.some((stroke) => stroke.id === menuStroke.id)
+  // And the menu of a stroke with a part of it selected is about the part (`stroke-range.ts`).
+  const menuPart = menuStroke !== null && range !== null && range.ids.includes(menuStroke.id) ? range : null
   const openStrokeMenu = useCallback((id: string, at: MenuAt, on?: StrokeMenuPlace) => {
     // A stroke that is one of several selected keeps them, and is then the one picked last: its menu has Merge for
     // them all, and Again, Mute and the rest of the page go by the stroke that was pressed.
@@ -3711,7 +3756,43 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     quantizeStrokes(chosen)
   }
 
+  /** The selected strokes in the order of the field: what is copied, cut or carried together lies as it lay. */
+  function strokesPicked(): SampleRegion[] {
+    const ids = new Set(chosen.map((stroke) => stroke.id))
+    return arrangement.strokes.filter((stroke) => ids.has(stroke.id))
+  }
+
+  /** Why an edit of the selected part did nothing, said in passing. */
+  function refusePart(part: StrokeRange) {
+    sayInPassing(rangeRefusal(carveRange(arrangement.strokes, part)), 'part')
+  }
+
+  /**
+   * Duplicate. A part goes down again right after itself, in place of what its sound had there, and is then the
+   * part selected: pressed again, it goes on. Several strokes go down again together after the last of them.
+   */
   function duplicateSelected() {
+    if (range) {
+      const laid = duplicateRange(arrangement.strokes, range, LOOP_LENGTH_SEC)
+      if (!laid) {
+        if (endsWithLoop(range, LOOP_LENGTH_SEC)) sayInPassing('The part ends where the piece does: there is no room after it for another.', 'part')
+        else refusePart(range)
+        return
+      }
+      arrangement.commit(laid.strokes, 'Duplicate part')
+      holdRange({ fromSec: laid.fromSec, toSec: laid.toSec, ids: laid.laid.map((stroke) => stroke.id) })
+      return
+    }
+    if (chosen.length > 1) {
+      const taken = copyStrokes(strokesPicked())
+      if (!taken) return
+      // Right after the last of them, or back at the start when there is no room: as one stroke is duplicated.
+      const atSec = roomAfter(taken.toSec, taken.toSec - taken.fromSec, LOOP_LENGTH_SEC) ? taken.toSec : 0
+      const laid = layCopied(arrangement.strokes, taken, atSec, LOOP_LENGTH_SEC)
+      arrangement.commit(laid.strokes, 'Duplicate strokes')
+      setSelection(selectAll(laid.laid.map((stroke) => stroke.id)))
+      return
+    }
     if (!selected) return
     const copy = duplicateClip(selected)
     arrangement.commit([...arrangement.strokes, copy], 'Duplicate stroke')
@@ -3732,21 +3813,57 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     )
   }
 
-  /** Mute: the stroke picked last is muted or unmuted, and the others selected with it go the same way. */
+  /**
+   * A change to the selected part alone, as one undo step: its strokes are cut at its two ends and each piece
+   * between them is changed. The pieces are then the part selected. A line that passes says what was done.
+   */
+  function changePart(part: StrokeRange, change: (piece: SampleRegion) => SampleRegion, label: string, did: string) {
+    const { strokes, changed, carved } = changeRange(arrangement.strokes, part, change)
+    if (changed.length === 0) {
+      refusePart(part)
+      return
+    }
+    arrangement.commit(strokes, label)
+    holdRange({ fromSec: part.fromSec, toSec: part.toSec, ids: changed.map((piece) => piece.id) })
+    sayInPassing(partNote(did, carved, part.fromSec, part.toSec), 'part')
+  }
+
+  /** Mute: the stroke picked last is muted or unmuted, and the others selected with it go the same way. With a part selected, the part alone. */
   function muteSelected() {
+    if (range) {
+      const { inside } = carveRange(arrangement.strokes, range)
+      const muted = !(inside[inside.length - 1]?.muted ?? false)
+      changePart(range, (piece) => ({ ...piece, muted }), muted ? 'Mute part' : 'Unmute part', muted ? 'Muted' : 'Unmuted')
+      return
+    }
     const lead = chosen[chosen.length - 1]
     if (!lead) return
     const muted = !lead.muted
     changeChosen((stroke) => ({ ...stroke, muted }), muted ? 'Mute strokes' : 'Unmute strokes')
   }
 
-  /** Reverse: every selected stroke is turned round. */
+  /** Reverse: every selected stroke is turned round. With a part selected, the part alone plays the other way. */
   function reverseSelected() {
+    if (range) {
+      changePart(range, reverseClip, 'Reverse part', 'Reversed')
+      return
+    }
     changeChosen(reverseClip, 'Reverse strokes')
   }
 
-  /** Delete: every selected stroke goes, as one undo step. */
+  /** Delete: every selected stroke goes, as one undo step. With a part selected the part goes, and leaves a gap in its strokes. */
   function deleteSelected() {
+    if (range) {
+      const { strokes, carved } = removeRange(arrangement.strokes, range)
+      if (carved.inside.length === 0) {
+        refusePart(range)
+        return
+      }
+      arrangement.commit(strokes, 'Delete part')
+      setRangeHeld(null)
+      setSelection(NO_SELECTION)
+      return
+    }
     if (chosen.length === 0) return
     if (chosen.length === 1) {
       removeClip(chosen[0].id)
@@ -3760,8 +3877,95 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     setSelection(NO_SELECTION)
   }
 
+  /** Crop, as Live's Crop Clip: the selected part stays and the rest of its strokes goes. One undo step. */
+  function cropSelected() {
+    if (!range) {
+      sayInPassing(CROP_NEEDS_PART, 'part')
+      return
+    }
+    const { strokes, carved, kept } = cropRange(arrangement.strokes, range)
+    if (carved.cut.length === 0) {
+      if (kept.length > 0) sayInPassing('The part is all of its strokes already: there is nothing to crop away.', 'part')
+      else refusePart(range)
+      return
+    }
+    arrangement.commit(strokes, 'Crop')
+    holdRange({ fromSec: range.fromSec, toSec: range.toSec, ids: kept.map((stroke) => stroke.id) })
+    sayInPassing(partNote('Cropped to', carved, range.fromSec, range.toSec), 'part')
+  }
+
+  /**
+   * A part is dragged out on the field: from one second to another, on these strokes. They are then the
+   * selection, and stopped the playhead goes to where the part starts, as Live's insert marker does. Over whole
+   * strokes only it is those strokes that are selected, as a box drawn round clips selects them. Null when no
+   * stroke named lies there.
+   */
+  function selectPart(fromSec: number, toSec: number, ids: readonly string[]): StrokeRange | null {
+    const next = rangeOf(arrangement.strokes, fromSec, toSec, ids)
+    if (!next) return null
+    const cuts = cutsInto(next, arrangement.strokes)
+    setPickedMarkerId(null)
+    setSelection(selectAll(next.ids))
+    setRangeHeld(cuts ? next : null)
+    if (cuts && transportRef.current !== 'playing') placePlayhead(next.fromSec)
+    return next
+  }
+
+  /** The same, by a drag on the field: the field takes the keys with it, as on any press there. */
+  function selectPartOnField(fromSec: number, toSec: number, ids: readonly string[]) {
+    if (!selectPart(fromSec, toSec, ids)) return
+    const focused = document.activeElement
+    if (focused instanceof HTMLElement && focused !== document.body) focused.blur()
+  }
+
+  /** Shift and a click while a part is selected, as in Live: its nearer end goes there, and a stroke that was clicked joins it. */
+  function reachPart(sec: number, clipId: string | null) {
+    if (!range) return
+    let { fromSec, toSec } = range
+    if (sec < fromSec || (sec < toSec && sec - fromSec < toSec - sec)) fromSec = sec
+    else toSec = sec
+    const grown = resizeRange(range, arrangement.strokes, fromSec, toSec)
+    const next = rangeOf(arrangement.strokes, fromSec, toSec, [...(grown?.ids ?? []), ...(clipId === null ? [] : [clipId])])
+    if (next) holdRange(next)
+  }
+
+  /** Shift and an arrow: the end of the selected part moves a step, as it stretches a selection of time in Live. */
+  function stretchPart(direction: 1 | -1) {
+    if (!range) return
+    const toSec = Math.min(LOOP_LENGTH_SEC, steppedSec(range.toSec, direction))
+    // Never back past its start: a part has some length.
+    const next = toSec > range.fromSec ? resizeRange(range, arrangement.strokes, range.fromSec, toSec) : null
+    if (next) holdRange(next)
+  }
+
+  /**
+   * What is selected is carried somewhere and let go: the part, which comes out of its strokes and takes the
+   * place of what its sound had where it lands; or with no part selected the selected strokes, together. With
+   * `copy` a copy goes and what was there stays whole, as a drag with the copy key held does in Live. One undo
+   * step. False when nothing went anywhere.
+   */
+  function carrySelected(deltaSec: number, deltaRows: number, copy: boolean): boolean {
+    const of = range ?? wholeRange(strokesPicked())
+    if (!of) return false
+    const lifted = liftRange(arrangement.strokes, of, range !== null)
+    if (!lifted) {
+      if (range) refusePart(range)
+      return false
+    }
+    const carried = carryLifted(lifted, deltaSec, deltaRows, copy, LOOP_LENGTH_SEC, ROOM_ROWS)
+    if (carried.deltaSec === 0 && carried.deltaRows === 0) return false
+    const what = range ? 'part' : carried.moved.length === 1 ? 'stroke' : 'strokes'
+    arrangement.commit(carried.strokes, `${copy ? 'Copy' : 'Move'} ${what}`)
+    if (range) {
+      holdRange(carried.range)
+      sayInPassing(partNote(copy ? 'Copied' : 'Moved', lifted.carved, of.fromSec, of.toSec), 'part')
+    } else setSelection(selectAll(carried.moved.map((stroke) => stroke.id)))
+    return true
+  }
+
   /** Shift and a press on a stroke: it joins the selection or leaves it. The field takes the keys, as on any press there. */
   const toggleOnField = useCallback((clipId: string) => {
+    setRangeHeld(null)
     setSelection((previous) => toggleSelected(previous, clipId))
     setPickedMarkerId(null)
     const focused = document.activeElement
@@ -3770,6 +3974,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
 
   /** Select All: every stroke on the field, the last to start picked last. */
   function selectEveryStroke() {
+    setRangeHeld(null)
     setSelection(selectAll([...arrangement.strokes].sort((a, b) => a.startSec - b.startSec).map((stroke) => stroke.id)))
     setPickedMarkerId(null)
   }
@@ -3794,6 +3999,22 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   function mergeSelected() {
     // A remote has no engine to render on: it says where a merge is made.
     if (stationNotes.refused(keymapRoute('stroke.merge'))) return
+    // With a part selected it is the part that is merged: its strokes are cut at its ends first, and the pieces
+    // between them made one. Two steps of undo: the cut, then the merge.
+    if (range && cutsInto(range, arrangement.strokes)) {
+      const carved = carveRange(arrangement.strokes, range)
+      if (carved.inside.filter((piece) => !piece.muted).length < 2) {
+        sayInPassing(carved.inside.length === 0 ? rangeRefusal(carved) : MERGE_PART_NEEDS_TWO, 'merge')
+        return
+      }
+      arrangement.commit(carved.strokes, carved.cut.length === 1 ? 'Split stroke' : 'Split strokes')
+      holdRange({ fromSec: range.fromSec, toSec: range.toSec, ids: carved.inside.map((piece) => piece.id) })
+      sayInPassing(`Merging ${partWords(carved.of, range.fromSec, range.toSec)}…`, 'merge')
+      void mergeStrokes(carved.inside.map((piece) => piece.id)).then((outcome) =>
+        sayInPassing(outcome.merged ? outcome.note : outcome.reason, 'merge'),
+      )
+      return
+    }
     if (chosen.length < 2) {
       sayInPassing(MERGE_NEEDS_TWO, 'merge')
       return
@@ -3825,42 +4046,82 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
 
   /** Split, as its key and Find ask for it, as Live's Mod+E: at the playhead, the strokes selected, or with none every stroke it lies on. */
   function splitAtPlayhead() {
+    // With a part selected the cuts are at its two ends, as Live splits a selection of time.
+    if (range) {
+      const carved = carveRange(arrangement.strokes, range)
+      if (carved.cut.length === 0) {
+        if (carved.inside.length > 0) sayInPassing('The part ends where its strokes do: there is nothing to cut.', 'part')
+        else refusePart(range)
+        return
+      }
+      arrangement.commit(carved.strokes, carved.cut.length === 1 ? 'Split stroke' : 'Split strokes')
+      holdRange({ fromSec: range.fromSec, toSec: range.toSec, ids: carved.inside.map((piece) => piece.id) })
+      sayInPassing(partNote('Split at the ends of', carved, range.fromSec, range.toSec), 'part')
+      return
+    }
     splitStrokes(playhead.get(), chosen.length > 0 ? new Set(chosen.map((stroke) => stroke.id)) : null, 'the playhead')
   }
 
-  // The stroke Copy or Cut took: the app's own clipboard, kept while the page is open.
-  const copiedStroke = useRef<SampleRegion | null>(null)
+  // What Copy or Cut took, strokes or a part of strokes: the app's own clipboard, kept while the page is open.
+  const copiedStrokes = useRef<CopiedStrokes | null>(null)
 
-  function copySelected() {
-    if (selected) copiedStroke.current = selected
+  /** Copy: the selected part, or with none every selected stroke. False when there was nothing to take. */
+  function copySelected(): boolean {
+    if (range) {
+      const taken = copyRange(arrangement.strokes, range)
+      if (!taken) {
+        refusePart(range)
+        return false
+      }
+      copiedStrokes.current = taken
+      sayInPassing(`Copied ${partWords(carveRange(arrangement.strokes, range).of, range.fromSec, range.toSec)}.`, 'part')
+      return true
+    }
+    const taken = copyStrokes(strokesPicked())
+    if (taken) copiedStrokes.current = taken
+    return taken !== null
   }
 
+  /** Cut: Copy, and what was copied goes from the field. A part leaves a gap in its strokes. */
   function cutSelected() {
-    if (!selected) return
-    copiedStroke.current = selected
+    if (range) {
+      if (!copySelected()) return
+      const { strokes } = removeRange(arrangement.strokes, range)
+      arrangement.commit(strokes, 'Cut part')
+      setRangeHeld(null)
+      setSelection(NO_SELECTION)
+      return
+    }
+    if (!copySelected()) return
+    const gone = new Set(chosen.map((stroke) => stroke.id))
     arrangement.commit(
-      arrangement.strokes.filter((item) => item.id !== selected.id),
-      'Cut stroke',
+      arrangement.strokes.filter((item) => !gone.has(item.id)),
+      gone.size === 1 ? 'Cut stroke' : 'Cut strokes',
     )
-    setSelectedId(null)
+    setSelection(NO_SELECTION)
   }
 
   /**
-   * Lays the copied stroke down at the playhead, on the rows it came from, as
-   * Live pastes at its insert marker: one undo step. Stopped, the playhead
-   * goes to the end of what was pasted, so the next paste lands after it and
-   * not on top of it.
+   * Lays what was copied down at the playhead, on the rows it came from, as
+   * Live pastes at its insert marker: one undo step. Several strokes lie as
+   * far from each other as they did, and a part takes the place of what its
+   * sound had there. Stopped, the playhead goes to the end of what was
+   * pasted, so the next paste lands after it and not on top of it.
    */
   function pasteCopied() {
-    const stroke = copiedStroke.current
-    if (!stroke) return
-    const pasted = pasteClip(stroke, snapSec(playhead.get()))
-    // Its sound may have left the field since it was copied.
-    ensureSound(pasted.sampleId, pasted.name, pasted.url)
-    arrangement.commit([...arrangement.strokes, pasted], 'Paste stroke')
-    setSelectedId(pasted.id)
-    const end = clipEndSec(pasted)
-    if (transportRef.current !== 'playing' && end < LOOP_LENGTH_SEC) placePlayhead(end)
+    const taken = copiedStrokes.current
+    if (!taken) return
+    const { strokes, laid, fromSec, toSec } = layCopied(arrangement.strokes, taken, snapSec(playhead.get()), LOOP_LENGTH_SEC)
+    if (laid.length === 0) return
+    // A sound of it may have left the field since it was copied.
+    for (const stroke of laid) ensureSound(stroke.sampleId, stroke.name, stroke.url)
+    arrangement.commit(strokes, taken.part ? 'Paste part' : laid.length === 1 ? 'Paste stroke' : 'Paste strokes')
+    if (taken.part) holdRange({ fromSec, toSec, ids: laid.map((stroke) => stroke.id) })
+    else {
+      setRangeHeld(null)
+      setSelection(selectAll(laid.map((stroke) => stroke.id)))
+    }
+    if (transportRef.current !== 'playing' && toSec < LOOP_LENGTH_SEC) placePlayhead(toSec)
   }
 
   /**
@@ -4271,6 +4532,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
    * keys meant for the stroke just picked.
    */
   const selectOnField = useCallback((clipId: string | null) => {
+    // A press on the field lets go of a selected part, as a click lets go of a selection of time in Live.
+    setRangeHeld(null)
     setSelectedId(clipId)
     setPickedMarkerId(null)
     const focused = document.activeElement
@@ -4307,6 +4570,12 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         moveMarker(markers, selectedMarker.id, steppedSec(selectedMarker.sec, direction)),
         'Move marker',
       )
+      return
+    }
+    // A selected part, or several strokes, go a step together: by where the first of it starts.
+    const together = range ?? (chosen.length > 1 ? wholeRange(strokesPicked()) : null)
+    if (together) {
+      carrySelected(steppedSec(together.fromSec, direction) - together.fromSec, 0, false)
       return
     }
     if (selected) {
@@ -4703,6 +4972,15 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       case 'stroke.split':
         splitAtPlayhead()
         return
+      case 'stroke.crop':
+        cropSelected()
+        return
+      case 'range.shorter':
+        stretchPart(-1)
+        return
+      case 'range.longer':
+        stretchPart(1)
+        return
       case 'stroke.selectAll':
         selectEveryStroke()
         return
@@ -4801,6 +5079,11 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           setBrowserShown(false)
           return
         }
+        // A selected part is let go of, and its strokes stay selected: as Esc lets go of a selection of time.
+        if (range && !isTypingTarget(document.activeElement)) {
+          setRangeHeld(null)
+          return
+        }
         // A field being typed in is left first; with none, Esc puts focus mode's mixer away, and then is the way out of the mode.
         if (focus.on && !isTypingTarget(document.activeElement)) {
           if (focusMixer) setFocusMixer(false)
@@ -4824,7 +5107,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     computerKeys,
     markerSelected: selectedMarker !== null,
     strokeSelected: chosen.length > 0,
-    strokeCopied: () => copiedStroke.current !== null,
+    strokeCopied: () => copiedStrokes.current !== null,
+    rangeSelected: range !== null,
     gridShown: byTempo,
     takeKey: mapping.takeKey,
     liftKey: mapping.liftKey,
@@ -4866,6 +5150,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     onClick: () => changeClick(!click),
     loopEnabled,
     strokeSelected: chosen.length > 0,
+    partSelected: range !== null,
     agentBusy: agent.window.busy,
     // Control mode and Play here, where the page has a station; and what Find's own commands do on a remote.
     onStation: pageStation.station ? stationNotes.choose : undefined,
@@ -5526,6 +5811,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     selectedId: selected?.id ?? null,
     // Every selected stroke that is on the field, in the order picked: the one above is the last of them.
     selectedIds: chosen.map((stroke) => stroke.id),
+    // The part of them that is selected, where one is: any other selection lets go of it.
+    selectedPart: range,
     selectedMarkerId: selectedMarker?.id ?? null,
     map: { mode: mapping.mode, picked: mapping.selected?.key ?? null, waiting: mapping.waiting },
     deviceChannel,
@@ -5917,9 +6204,12 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     setVary: changeVary,
     setTool,
     select: (strokeId, add) => {
+      // A stroke picked by itself, or added, is another selection: a part is let go of.
+      setRangeHeld(null)
       if (add && strokeId !== null) setSelection((previous) => pickLast(previous, strokeId))
       else setSelectedId(strokeId)
     },
+    selectPart,
     mergeStrokes,
     selectMarker,
     ensureSound,
@@ -6288,8 +6578,16 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           className="truncate px-1.5 text-[10px] text-al-muted"
           role="status"
           title={tapNote.says}
-          data-testid={tapNote.of === 'again' ? 'again-note' : tapNote.of === 'chords' ? 'chords-note' : tapNote.of === 'merge' ? 'merge-note' : tapNote.of === 'split' ? 'split-note' : 'tap-note'}
-          {...(tapNote.of === 'split'
+          data-testid={tapNote.of === 'again' ? 'again-note' : tapNote.of === 'chords' ? 'chords-note' : tapNote.of === 'merge' ? 'merge-note' : tapNote.of === 'split' ? 'split-note' : tapNote.of === 'part' ? 'part-note' : 'tap-note'}
+          {...(tapNote.of === 'part'
+            ? infoProps(
+                'Part of a stroke',
+                infoText(
+                  'An edit was made to a selected part: a stroke is cut at the two ends of the part, and the edit is made to what lies between. This line says what was done to how much of which strokes and what of it changes the sound past the cuts, or why nothing was done, and goes after a moment.',
+                  'A drag from the open field across strokes selects a part, and so does Shift and a drag along a stroke.',
+                ),
+              )
+            : tapNote.of === 'split'
             ? infoProps(
                 'Split',
                 infoText(
@@ -7346,6 +7644,10 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           selectedId={selectedId}
           alsoSelected={alsoSelected}
           onSelectToggle={toggleOnField}
+          range={range}
+          onRangeSelect={selectPartOnField}
+          onRangeReach={reachPart}
+          onRangeCarry={carrySelected}
           depth={depth}
           playhead={playhead}
           startSec={startSec}
@@ -8042,21 +8344,37 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             asksEnded={chordAsksEnded.get(menuStroke.id) ?? 0}
             againHeld={factorySample(menuStroke.sampleId) === undefined ? 'This stroke plays as it is: only factory sounds vary.' : undefined}
             several={menuSeveral ? chosen.length : 1}
+            part={
+              menuPart
+                ? {
+                    length: partLength(menuPart.fromSec, menuPart.toSec),
+                    onCrop: cropSelected,
+                    onDuplicate: duplicateSelected,
+                    onCopy: () => void copySelected(),
+                    onCut: cutSelected,
+                  }
+                : undefined
+            }
             onAgain={() => void varyAgain()}
             vary={vary}
             onVary={changeVary}
             onChance={(chance) => changeClip({ ...menuStroke, chance: clampChance(chance) })}
             // A small screen keeps Vary and Sounds in its bar: its menu is as short as it was.
             brief={layout.menuBar}
-            onReverse={() => (menuSeveral ? reverseSelected() : changeClip(reverseClip(menuStroke)))}
+            onReverse={() => (menuPart || menuSeveral ? reverseSelected() : changeClip(reverseClip(menuStroke)))}
             onQuantize={() => (menuSeveral ? quantizeSelected() : quantizeStroke(menuStroke))}
             quantizeHeld={byTempo && onGridAlready(menuSeveral ? chosen : [menuStroke]) ? (menuSeveral ? 'These strokes are on the grid already.' : 'This stroke is on the grid already.') : undefined}
             byTempo={byTempo}
-            onMute={() => (menuSeveral ? muteSelected() : changeClip({ ...menuStroke, muted: !menuStroke.muted }))}
-            onDelete={() => (menuSeveral ? deleteSelected() : removeClip(menuStroke.id))}
+            onMute={() => (menuPart || menuSeveral ? muteSelected() : changeClip({ ...menuStroke, muted: !menuStroke.muted }))}
+            onDelete={() => (menuPart || menuSeveral ? deleteSelected() : removeClip(menuStroke.id))}
             onMerge={mergeSelected}
             splitHere={strokeMenu.on !== undefined}
             onSplit={() => {
+              // With a part selected the cuts are at its two ends, wherever the menu was asked for.
+              if (menuPart) {
+                splitAtPlayhead()
+                return
+              }
               // The stroke that was pressed, and where it is one of several selected, each of them the place lies on.
               const only = new Set(menuSeveral ? chosen.map((stroke) => stroke.id) : [menuStroke.id])
               const on = strokeMenu.on

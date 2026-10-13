@@ -41,6 +41,20 @@ import {
   type StrokeChords,
   MAX_CHORD_SOUNDS,
 } from '@/pages/live/stroke-chords'
+import {
+  PART_SHORTEST,
+  carryLifted,
+  carveRange,
+  changeRange,
+  cropRange,
+  duplicateRange,
+  endsWithLoop,
+  liftRange,
+  partBoxes,
+  rangeOf,
+  removeRange,
+  type StrokeRange,
+} from '@/pages/live/stroke-range'
 import { SPLIT_SHORTEST, splitAsides, splitHeld, splitStrokesAt } from '@/pages/live/stroke-split'
 import { strokesVariedAgain } from '@/pages/live/stroke-variants'
 import {
@@ -321,6 +335,47 @@ function findStroke(host: AgentHost, strokeId: string): SampleRegion {
     fail(`There is no stroke "${strokeId}". Call list_strokes for the ids there are.`)
   )
 }
+
+/** What select_span and edit_span take: two times, and the strokes between them that are meant. */
+interface SpanArgs {
+  fromSec: number
+  toSec: number
+  strokeIds?: string[]
+  soundId?: number
+}
+
+const SPAN_INPUT = {
+  fromSec: number('Start of the part, in seconds on the timeline. It is taken as given: it does not snap.', { minimum: 0, maximum: MAX_LOOP_LENGTH_SEC }),
+  toSec: number('End of the part.', { minimum: 0, maximum: MAX_LOOP_LENGTH_SEC }),
+  strokeIds: list('Only these strokes.', STROKE_ID, { maxItems: 256 }),
+  soundId: { ...SOUND_ID, description: 'Only strokes of this sound.' },
+}
+
+/**
+ * The part a call names: between its two times, on the strokes it names, or of the sound it names, or with
+ * neither on every stroke that lies there. It fails when no stroke has a part there.
+ */
+function spanOf(host: AgentHost, args: SpanArgs): StrokeRange {
+  if (args.toSec <= args.fromSec) fail('toSec has to be after fromSec.')
+  withinLoop('fromSec', args.fromSec)
+  withinLoop('toSec', args.toSec)
+  const named = args.strokeIds ? args.strokeIds.map((id) => findStroke(host, id)) : null
+  const asked = (named ?? host.arrangement.strokes).filter((stroke) => args.soundId === undefined || stroke.sampleId === args.soundId)
+  return (
+    rangeOf(host.arrangement.strokes, args.fromSec, args.toSec, asked.map((stroke) => stroke.id)) ??
+    fail(
+      `None of ${named || args.soundId !== undefined ? 'those strokes' : 'the strokes on the field'} has ${PART_SHORTEST} or more between ${args.fromSec} and ${args.toSec} s. Call list_strokes for where each starts and ends.`,
+    )
+  )
+}
+
+/** Where a part lies on each of its strokes, for an answer. */
+function describeParts(host: AgentHost, range: StrokeRange) {
+  return partBoxes(host.arrangement.strokes, range).map((box) => ({ strokeId: box.id, fromSec: round(box.fromSec), toSec: round(box.toSec) }))
+}
+
+const SPAN_ACTIONS = ['delete', 'duplicate', 'crop', 'split', 'mute', 'unmute', 'reverse', 'move', 'copy'] as const
+type SpanAction = (typeof SPAN_ACTIONS)[number]
 
 function checkedAutomation(points: [number, number][]): AutomationPoint[] {
   for (let i = 1; i < points.length; i += 1) {
@@ -904,6 +959,137 @@ export const strokeTools: AgentTool[] = [
     },
   },
   {
+    name: 'select_span',
+    title: 'Select a part of strokes',
+    description:
+      `Selects the part of strokes that lies between two times, as a drag from the open field across them does, or Shift and a drag along one: a selection of time on clips in Ableton Live. The part is tinted on each stroke, those strokes are the selection, and with the loop stopped the playhead goes to where the part starts. The person's Copy, Cut, Paste, Delete, Duplicate, Split, Crop, Mute and Reverse, the arrow keys and a drag then work on the part alone. By stroke ids, or by a sound, or with neither every stroke that lies there. An end within ${PART_SHORTEST} of an end of a stroke is taken as that end, and a stroke with less than ${PART_SHORTEST} between the two times has no part. Where the two times take in all of every stroke meant, it is those strokes that are selected and there is no part (whole in the answer). Selecting anything else lets go of the part: select_stroke, with null for nothing. Selection only points things out to the person; your own edit of a part is edit_span, which takes the two times and needs no selection.`,
+    area: 'strokes',
+    input: object(SPAN_INPUT, ['fromSec', 'toSec']),
+    run: async (args: SpanArgs, host) => {
+      const asked = spanOf(host, args)
+      const held = host.selectPart(asked.fromSec, asked.toSec, asked.ids) ?? fail('No stroke lies there any more.')
+      await host.settle()
+      const { selectedPart, selectedIds } = host.state()
+      return {
+        ...(selectedPart
+          ? { selectedPart: { fromSec: round(selectedPart.fromSec), toSec: round(selectedPart.toSec), parts: describeParts(host, selectedPart) } }
+          : { whole: 'The two times take in all of each stroke: the strokes are selected, and there is no part.' }),
+        selectedStrokeIds: selectedIds.length > 0 ? selectedIds : held.ids,
+      }
+    },
+  },
+  {
+    name: 'edit_span',
+    title: 'Edit a part of strokes',
+    description:
+      `Edits the part of strokes that lies between two times and leaves the rest of each stroke as it was: what the person's keys and drags do with a part selected (select_span). By stroke ids, or by a sound, or with neither every stroke that lies there; never by what is selected. action is one of: "delete", the part goes and leaves a gap (Delete, and Cut); "duplicate", the part again right after itself, up to the end of the piece (Mod+D); "crop", the part stays and the rest of those strokes goes (Mod+Shift+J, Crop Clip in Ableton Live); "split", cuts at both ends and takes nothing off (Mod+E with a part selected); "mute" and "unmute", the part alone; "reverse", the part alone is turned round and plays the same part of its sound the other way (R); "move", the part comes out of its strokes and lands shiftSec later and shiftRows further down the field (a drag of the part, or the arrow keys by a step); "copy", a copy of it lands there and the strokes stay whole (the same drag with Option held, Ctrl off a Mac; Copy and Paste). Each stroke is cut at the two ends of the part as split_strokes cuts, so what holds there holds here: the pieces each play the part of the sound they played at the level that played, an end within ${PART_SHORTEST} of an end of a stroke is that end, a stroke that repeats its sound and is cut inside a repeat gets the rest of that repeat as a piece of its own, for 5 ms at a cut made partway through a sound the piece before it runs on under the next, and the answer says under heard what else of the cuts changes the sound. A part that is laid somewhere (duplicate, move, copy) takes the place of what its own sound had there on the rows it shares: strokes of other sounds, and on other rows, are left as they are, and lie over it. move and copy go no further than keeps all of the part inside the piece and the field, and the answer says how far it went. A stroke whose sound is still loading cannot be cut and is left out (leftOut). One undo step.`,
+    area: 'strokes',
+    input: object(
+      {
+        action: choice('What to do with the part.', SPAN_ACTIONS),
+        ...SPAN_INPUT,
+        shiftSec: number('For move and copy: how many seconds later (or, negative, earlier) the part lands.', {
+          minimum: -MAX_LOOP_LENGTH_SEC,
+          maximum: MAX_LOOP_LENGTH_SEC,
+        }),
+        shiftRows: integer('For move and copy: how many rows further down the field (or, negative, up) the part lands.', {
+          minimum: -ROOM_ROWS,
+          maximum: ROOM_ROWS,
+        }),
+      },
+      ['action', 'fromSec', 'toSec'],
+    ),
+    run: async (args: SpanArgs & { action: SpanAction; shiftSec?: number; shiftRows?: number }, host) => {
+      const range = spanOf(host, args)
+      const before = host.arrangement.strokes
+      const carved = carveRange(before, range)
+      const leftOut = carved.loading.map((stroke) => ({
+        strokeId: stroke.id,
+        name: stroke.name,
+        why: 'Its sound is still loading: a part of it can be taken once it is decoded (soundNotDecodedYet in list_strokes).',
+      }))
+      if (carved.inside.length === 0) fail(`Nothing was changed. "${carved.loading[0]?.name ?? 'The stroke'}" is still loading: a part of it can be taken once its sound is decoded (soundNotDecodedYet in list_strokes).`)
+      const carries = args.action === 'move' || args.action === 'copy'
+      if (!carries && (args.shiftSec !== undefined || args.shiftRows !== undefined)) fail('shiftSec and shiftRows are for move and copy.')
+      if (carries) withinLoop('shiftSec', args.shiftSec)
+
+      // What the edit comes to: the field after it, the pieces that are the part now, and what it is called in the history.
+      const edit = (): { strokes: readonly SampleRegion[]; pieces: readonly SampleRegion[]; label: string; more?: object } => {
+        switch (args.action) {
+          case 'delete':
+            return { strokes: removeRange(before, range).strokes, pieces: [], label: 'Delete part', more: { removed: carved.inside.length } }
+          case 'crop': {
+            if (carved.cut.length === 0) fail('Nothing was cropped: the two times take in all of each of those strokes already.')
+            const { strokes, kept } = cropRange(before, range)
+            return { strokes, pieces: kept, label: 'Crop' }
+          }
+          case 'split':
+            if (carved.cut.length === 0) fail('Nothing was split: the two times are at the ends of those strokes, or outside them.')
+            return { strokes: carved.strokes, pieces: carved.inside, label: carved.cut.length === 1 ? 'Split stroke' : 'Split strokes' }
+          case 'mute':
+          case 'unmute': {
+            const muted = args.action === 'mute'
+            const { strokes, changed } = changeRange(before, range, (piece) => ({ ...piece, muted }))
+            return { strokes, pieces: changed, label: muted ? 'Mute part' : 'Unmute part' }
+          }
+          case 'reverse': {
+            const { strokes, changed } = changeRange(before, range, reverseClip)
+            return { strokes, pieces: changed, label: 'Reverse part' }
+          }
+          case 'duplicate': {
+            const laid =
+              duplicateRange(before, range, LOOP_LENGTH_SEC) ??
+              fail(
+                endsWithLoop(range, LOOP_LENGTH_SEC)
+                  ? 'Nothing was duplicated: the part ends where the piece does, and there is no room after it.'
+                  : 'Nothing was duplicated.',
+              )
+            return { strokes: laid.strokes, pieces: laid.laid, label: 'Duplicate part', more: { laidFromSec: round(laid.fromSec), laidToSec: round(laid.toSec) } }
+          }
+          case 'move':
+          case 'copy': {
+            if (args.shiftSec === undefined && args.shiftRows === undefined) fail(`Give shiftSec, shiftRows or both: where the part is to ${args.action === 'move' ? 'go' : 'be copied to'}.`)
+            const lifted = liftRange(before, range, true) ?? fail('Nothing was moved.')
+            const carried = carryLifted(lifted, args.shiftSec ?? 0, args.shiftRows ?? 0, args.action === 'copy', LOOP_LENGTH_SEC, ROOM_ROWS)
+            if (carried.deltaSec === 0 && carried.deltaRows === 0) {
+              fail('Nothing was moved: the part has no room to go that way inside the piece and the field. list_strokes and get_state say how long the piece is and how many rows the field has.')
+            }
+            return {
+              strokes: carried.strokes,
+              pieces: carried.moved,
+              label: args.action === 'copy' ? 'Copy part' : 'Move part',
+              // How far it went: less than was asked where the piece or the field ends sooner.
+              more: { wentSec: round(carried.deltaSec), wentRows: carried.deltaRows },
+            }
+          }
+        }
+      }
+      const { strokes, pieces, label, more } = edit()
+      host.arrangement.commit(strokes, label)
+      const selected = host.state().selectedId
+      if (selected !== null && !strokes.some((stroke) => stroke.id === selected)) host.select(null)
+      await host.settle()
+      const now = new Map(host.arrangement.strokes.map((stroke) => [stroke.id, stroke]))
+      const describe = describeIn(host)
+      // A copy leaves its strokes whole: no cut was made in them, and nothing of one changes the sound.
+      const heard = args.action === 'copy' ? [] : splitAsides(carved)
+      return {
+        action: args.action,
+        part: `${round(range.fromSec)} to ${round(range.toSec)} s`,
+        of: carved.of.map((stroke) => stroke.id),
+        // The part as it is now: the pieces that were changed, laid or kept. None after a delete.
+        strokes: pieces.flatMap((piece) => {
+          const held = now.get(piece.id)
+          return held ? [describe(held)] : []
+        }),
+        ...more,
+        ...(heard.length > 0 ? { heard } : {}),
+        ...(leftOut.length > 0 ? { leftOut } : {}),
+        total: host.arrangement.strokes.length,
+      }
+    },
+  },
+  {
     name: 'clear_strokes',
     title: 'Clear the field',
     description:
@@ -971,7 +1157,7 @@ export const strokeTools: AgentTool[] = [
     name: 'select_stroke',
     title: 'Select a stroke',
     description:
-      'Selects a stroke on the field (or with null, nothing), as a click on it does: the toolbar then shows its mute, reverse and size, and the Strokes channel ("sound") shows its sound\'s effects. With add, the stroke joins what is selected, as Shift and a click on it does: it is then the one the toolbar shows, the others stay selected with it, and the person\'s Mute, Reverse, Delete and Merge, and Quantize in a piece read by BPM, work on all of them. Selection only points things out to the person; your own edits take stroke ids and need no selection.',
+      'Selects a stroke on the field (or with null, nothing), as a click on it does: the toolbar then shows its mute, reverse and size, and the Strokes channel ("sound") shows its sound\'s effects. With add, the stroke joins what is selected, as Shift and a click on it does: it is then the one the toolbar shows, the others stay selected with it, and the person\'s Mute, Reverse, Delete, Copy, Cut, Duplicate, Split and Merge, the arrow keys and a drag on one of them, and Quantize in a piece read by BPM, work on all of them. Selection only points things out to the person; your own edits take stroke ids and need no selection.',
     area: 'strokes',
     input: object(
       {

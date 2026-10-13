@@ -78,7 +78,10 @@ export type ShortcutAction =
   | 'stroke.paste'
   | 'stroke.merge'
   | 'stroke.split'
+  | 'stroke.crop'
   | 'stroke.selectAll'
+  | 'range.shorter'
+  | 'range.longer'
   | 'nudge.left'
   | 'nudge.right'
   | 'mixer.solo'
@@ -203,6 +206,8 @@ export interface KeyEventDescriptor {
   strokeSelected?: boolean
   /** A stroke was copied or cut, so there is one to paste. Without one the key stays the browser's. */
   strokeCopied?: boolean
+  /** A part of strokes is selected (`stroke-range.ts`): Crop and the keys that move its end are about it. Without one they stay the browser's. */
+  rangeSelected?: boolean
   /** Text on the page is selected: Copy and Cut are the browser's, about that text. */
   textSelected?: boolean
   /** The piece is read by tempo, so it has a grid: the grid's keys are about it. Without one those keys stay the browser's. */
@@ -282,7 +287,10 @@ const ACTION_KEYS: Partial<Record<ShortcutAction, string>> = {
   'stroke.paste': 'Mod+V',
   'stroke.merge': 'Mod+J',
   'stroke.split': 'Mod+E',
+  'stroke.crop': 'Mod+Shift+J',
   'stroke.selectAll': 'Mod+A',
+  'range.shorter': 'Shift+←',
+  'range.longer': 'Shift+→',
   'nudge.left': '←',
   'nudge.right': '→',
   'mixer.solo': 'S',
@@ -359,8 +367,8 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
   {
     title: 'Editing',
     entries: [
-      { keys: '0', description: 'Mute or unmute the selected stroke, on the top row or the number pad' },
-      { keys: 'R', description: 'Play the selected stroke backwards, or forwards again' },
+      { keys: '0', description: 'Mute or unmute the selected stroke, on the top row or the number pad; with a part selected, the part alone' },
+      { keys: 'R', description: 'Play the selected stroke backwards, or forwards again; with a part selected, the part alone' },
       {
         keys: 'V',
         description: 'Again: another variant of its sound for the selected stroke, or with none selected for the strokes just laid',
@@ -368,7 +376,8 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
       },
       {
         keys: 'Mod+D',
-        description: 'Duplicate the selected stroke; with none selected, the whole loop',
+        description:
+          'Duplicate the selected stroke, or the selected strokes together after the last of them; with a part selected, the part again right after itself; with none selected, the whole loop',
       },
       {
         keys: 'Mod+Shift+D',
@@ -379,12 +388,22 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
         keys: 'Drag the end of the brace on the ruler',
         description: 'Make the piece longer or shorter, a step at a time; Length in the row above types it in seconds',
       },
-      { keys: 'Mod+C', description: 'Copy the selected stroke' },
-      { keys: 'Mod+X', description: 'Cut the selected stroke: copy it and take it off the field' },
+      {
+        keys: 'Drag from the open field',
+        description:
+          'With Select: select a part. The box takes the part of every stroke it crosses, between its two sides, as a drag across clips selects time in Live; over whole strokes it selects them. Copy, Cut, Delete, Duplicate, Split, Crop, Mute, Reverse and the arrow keys then work on the part alone',
+      },
+      { keys: 'Shift+drag along a stroke', description: 'With Select: select a part of that stroke' },
+      {
+        keys: 'Shift+← / Shift+→',
+        description: 'With a part selected: move its end one step of the snap, shorter or longer. Shift+click moves its nearer end to the pointer',
+      },
+      { keys: 'Mod+C', description: 'Copy the selected strokes, or the selected part' },
+      { keys: 'Mod+X', description: 'Cut the selected strokes or the selected part: copy it and take it off the field. A part leaves a gap in its stroke' },
       {
         keys: 'Mod+V',
         description:
-          'Paste the copied stroke at the playhead, on the rows it came from; the playhead goes to its end, so pasting again lays the next one after it',
+          'Paste what was copied at the playhead, on the rows it came from; the playhead goes to its end, so pasting again lays the next one after it. A pasted part takes the place of what its sound had there',
       },
       {
         keys: 'Shift+click a stroke',
@@ -400,18 +419,29 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
       {
         keys: 'Mod+E',
         description:
-          'Split at the playhead: the selected strokes it lies on are cut there, or with none selected every stroke it lies on. Each piece plays the part of the sound it had, and the part after the cut is selected. A right-click on a stroke has Split here, at the pointer',
+          'Split at the playhead: the selected strokes it lies on are cut there, or with none selected every stroke it lies on. With a part selected, at both ends of the part. Each piece plays the part of the sound it had, and the part after the cut is selected. A right-click on a stroke has Split here, at the pointer',
+      },
+      {
+        keys: 'Mod+Shift+J',
+        description:
+          'With a part selected: Crop. The part stays and the rest of its strokes goes (Live\'s Crop Clip); a right-click on the part has Crop too',
       },
       { keys: 'Mod+U', description: 'In a piece read by BPM: Quantize, which puts the selected stroke on the grid, its start and its end; with several selected, each of them' },
-      { keys: 'Delete', description: 'Remove the selected stroke or marker' },
+      { keys: 'Delete', description: 'Remove the selected strokes or marker; with a part selected, the part, which leaves a gap' },
       {
         keys: '← / →',
-        description: 'Nudge the selected stroke or marker one step of the snap; with none selected, the playhead',
+        description: 'Nudge the selected strokes, the selected part or the selected marker one step of the snap; with none selected, the playhead',
       },
       {
         keys: 'Mod+drag',
         macKeys: 'Alt+drag',
-        description: 'Drag a copy of a stroke: the stroke stays where it stood, and the copy lands on the snap',
+        description:
+          'Drag a copy of a stroke: the stroke stays where it stood, and the copy lands on the snap. From a selected part, or from one of several selected strokes, a copy of all of it',
+      },
+      {
+        keys: 'Drag a selected part',
+        description:
+          'Carry the part out of its stroke: it lands where it is let go, in place of what its sound had there. A drag on one of several selected strokes moves them together',
       },
       {
         keys: 'Double-click a stroke',
@@ -741,7 +771,12 @@ function historyAction(event: KeyEventDescriptor): ShortcutAction | null {
  */
 function repeatsOnHold(action: ShortcutAction): boolean {
   return (
-    action === 'history.undo' || action === 'history.redo' || action === 'nudge.left' || action === 'nudge.right'
+    action === 'history.undo' ||
+    action === 'history.redo' ||
+    action === 'nudge.left' ||
+    action === 'nudge.right' ||
+    action === 'range.shorter' ||
+    action === 'range.longer'
   )
 }
 
@@ -810,6 +845,12 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
       if (event.key === 'ArrowLeft' || event.code === 'ArrowLeft') return 'nudge.left'
       if (event.key === 'ArrowRight' || event.code === 'ArrowRight') return 'nudge.right'
     }
+  }
+  // With Shift they move the end of the selected part, as they stretch a selection of time in Live. With no part
+  // selected they are nobody's.
+  if (bareKey(event) && event.shiftKey && event.rangeSelected && !event.arrowsTaken) {
+    if (event.key === 'ArrowLeft' || event.code === 'ArrowLeft') return 'range.shorter'
+    if (event.key === 'ArrowRight' || event.code === 'ArrowRight') return 'range.longer'
   }
 
   // Zoom on + and -, as in Ableton: the two keys left of Backspace (by place,
@@ -916,6 +957,8 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
       if (letter === 's') return 'session.saveAs'
       // Key Map Mode, which Live has on Mod+K: that key finds things here.
       if (letter === 'k') return 'view.keyMap'
+      // Crop Clip: the selected part stays and the rest of its strokes goes. With no part selected the key stays the browser's.
+      if (letter === 'j') return event.rangeSelected ? 'stroke.crop' : null
       return null
     }
     switch (letter) {
@@ -1064,6 +1107,11 @@ export function shouldPreventDefault(action: ShortcutAction): boolean {
     case 'stroke.merge':
     // Mod+E is the address bar's search in some browsers.
     case 'stroke.split':
+    // Mod+Shift+J is the browser's downloads, or its console.
+    case 'stroke.crop':
+    // Shift and an arrow stretches a selection of text.
+    case 'range.shorter':
+    case 'range.longer':
     case 'stroke.selectAll':
     case 'nudge.left':
     case 'nudge.right':

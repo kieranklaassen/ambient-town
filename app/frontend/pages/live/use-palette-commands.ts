@@ -84,6 +84,8 @@ export interface PaletteActions {
   loopEnabled: boolean
   /** A stroke is selected: muting, reversing, copying and cutting are about it. */
   strokeSelected: boolean
+  /** A part of strokes is selected (`stroke-range.ts`): Crop is about it. */
+  partSelected: boolean
   /** The agent is at work: there is something to stop. */
   agentBusy: boolean
   /**
@@ -342,7 +344,7 @@ const NEEDS_GRID: ReadonlySet<string> = new Set(['grid.narrow', 'grid.widen', 'g
 export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
   const latest = useRef(actions)
   latest.current = actions
-  const { loopEnabled, strokeSelected, agentBusy, bpm } = actions
+  const { loopEnabled, strokeSelected, partSelected, agentBusy, bpm } = actions
   const byTempo = actions.time.by === 'bpm'
   const signature = signatureLabel(actions.time.signature)
   const grid = gridLabel(actions.time.grid)
@@ -362,9 +364,11 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
         ? { ...command, disabled: !strokeSelected || !byTempo }
         : NEEDS_STROKE.has(command.id)
           ? { ...command, disabled: !strokeSelected }
-          : NEEDS_GRID.has(command.id)
-            ? { ...command, disabled: !byTempo }
-            : command,
+          : command.id === 'stroke.crop'
+            ? { ...command, disabled: !partSelected }
+            : NEEDS_GRID.has(command.id)
+              ? { ...command, disabled: !byTempo }
+              : command,
     )
     const settings: PaletteCommand[] = [
       ...SCHEMES.map(({ scheme, label }) => ({
@@ -605,5 +609,5 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
     }))
     return [...shortcuts, ...own]
     // `channels` stands for the list the rows are made of: the page hands a new one each time it draws.
-  }, [loopEnabled, strokeSelected, agentBusy, bpm, byTempo, signature, grid, snap, click, stations, loopOffer, activeChannel, channels])
+  }, [loopEnabled, strokeSelected, partSelected, agentBusy, bpm, byTempo, signature, grid, snap, click, stations, loopOffer, activeChannel, channels])
 }

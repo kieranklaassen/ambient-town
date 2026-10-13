@@ -24,10 +24,10 @@ any height.
   by hand yet. The agent's `select_stroke` takes `add`.
 
 Every stroke selected is drawn selected. One of them is the stroke picked
-last (`stroke-selection.ts`): the handles are on it, and Copy, Cut, Duplicate,
-Again, the arrow keys and a drag are still about that one stroke. If it
-leaves the field (an undo, the eraser) while others are still selected, the
-one picked before it takes its place. What is about all of them:
+last (`stroke-selection.ts`): the handles are on it, and Again and the
+toolbar's row are still about that one stroke. If it leaves the field (an
+undo, the eraser) while others are still selected, the one picked before it
+takes its place. What is about all of them:
 
 | | With several selected |
 |---|---|
@@ -37,6 +37,9 @@ one picked before it takes its place. What is about all of them:
 | **Quantize** (Mod+U), in a piece read by BPM | Puts each of them on the grid (`docs/bpm-mode.md`) |
 | **Split** (Mod+E) | Cuts each of them the playhead lies on (`docs/split.md`) |
 | **Merge** (Mod+J) | Makes one stroke of them |
+| **Copy**, **Cut**, **Paste** (Mod+C, Mod+X, Mod+V) | Copies or cuts them all; pasted, they lie as far from each other as they did (`docs/select-part.md`) |
+| **Duplicate** (Mod+D) | Lays them all down again after the last of them |
+| **← →** and a drag on one of them | Nudges or moves them together; with the copy key held, copies of them |
 
 Each is one step of undo. The stroke's menu says how many it is about
 ("Delete 3 strokes").

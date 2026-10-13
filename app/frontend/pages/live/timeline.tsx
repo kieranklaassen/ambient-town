@@ -52,7 +52,15 @@ import {
 } from './finger-taps'
 import type { LanePlayhead } from './lane-playheads'
 import { MarkerCorner, MarkerLane, type TimelineMarkers } from './marker-lane'
-import { dragSketches, formatShortcutKeys, isMacPlatform, shortcutLabel } from './keymap'
+import {
+  dragCopies,
+  dragCopyLabel,
+  dragMovesFree,
+  dragSketches,
+  formatShortcutKeys,
+  isMacPlatform,
+  shortcutLabel,
+} from './keymap'
 import {
   PAINT_TOOLS,
   automationAt,
@@ -104,6 +112,16 @@ import {
   type SketchTrace,
 } from './sketches'
 import StrokeHandles, { AutomationGuide, HANDLE_INFO, LEVEL_POINT_INFO } from './stroke-handles'
+import {
+  carryRoom,
+  heldInRoom,
+  partBoxes,
+  rangeCovers,
+  strokesInBox,
+  wholeRange,
+  type PartBox,
+  type StrokeRange,
+} from './stroke-range'
 import type { StrokeMenuPlace } from './stroke-split'
 import TimelineClip, { strokeSize } from './timeline-clip'
 import {
@@ -342,6 +360,58 @@ type Gesture =
       originY: number
       moved: boolean
     }
+  /**
+   * The select tool dragging out a part of strokes (`stroke-range.ts`): a box from the open field, which takes
+   * the part of every stroke it crosses, or with Shift along one stroke. Nothing is selected until it is let go.
+   */
+  | {
+      kind: 'range'
+      pointerId: number
+      anchorSec: number
+      anchorRow: number
+      originX: number
+      originY: number
+      /** The stroke it runs along; null for a box. */
+      clipId: string | null
+      /** A part was selected when it was pressed, with Shift: let go where it landed, the part's nearer end goes there. */
+      reaches: boolean
+      moved: boolean
+    }
+  /**
+   * The select tool holding the selected part by a stroke of it, or one of several selected strokes: a drag
+   * carries all of it, drawn as a ghost where it would land, and the field changes when it is let go.
+   */
+  | {
+      kind: 'carry'
+      pointerId: number
+      clipId: string
+      anchorSec: number
+      anchorY: number
+      originX: number
+      originY: number
+      /** What is carried, where it lay at the press. */
+      boxes: readonly PartBox[]
+      moved: boolean
+    }
+
+/** A part being dragged out: its two seconds so far, the rows of its box, and the strokes it would be on. */
+interface RangeDraft {
+  fromSec: number
+  toSec: number
+  rowA: number
+  rowB: number
+  ids: readonly string[]
+  /** Dragged from the open field: the box itself is drawn. Along a stroke only the part is. */
+  box: boolean
+}
+
+/** What a carry would do if it were let go now: how far it has gone, and whether a copy goes. */
+interface CarryGhost {
+  boxes: readonly PartBox[]
+  deltaSec: number
+  deltaRows: number
+  copy: boolean
+}
 
 /** A finger's hold of a stroke: what was selected before its press, and whether the view ran with the playhead until it. */
 interface HandDrag {
@@ -431,7 +501,8 @@ const sketchClickWords = () => secondsWords(SKETCH_CLICK_BEATS * BEAT_SEC)
 
 /** What a press on the open field does with each tool: what its hint, written for strokes, leaves out. Worked out when it is asked for: a clicked sketch's length follows the tempo. */
 const openFieldInfo = (): Record<PaintTool, string> => ({
-  select: 'A click on the open field lets go of the selection and puts the playhead there.',
+  select:
+    'A click on the open field lets go of the selection and puts the playhead there. A drag from the open field across strokes selects the part of each that lies inside it, as a drag across clips selects time in Live: whole strokes where it takes all of them.',
   paint:
     'A click lays the whole sound down from that point, as far as the loop has room. Alt lets go of the snap. While the loop is not playing, the brush sounds for as long as it is held.',
   erase:
@@ -509,6 +580,7 @@ const wholeStrokeInfo = (): Record<PaintTool, string> => ({
   select: infoText(
     HANDLE_INFO.move.text,
     'Its ends trim or loop it, the knobs on its top edge fade it and the grip on its line sets its level. A double-click opens the effects of its sound; on a knob or the grip it resets that.',
+    'Shift and a drag along it selects a part of it; Shift and a click adds it to the selection, or takes it out.',
   ),
   paint: infoText(
     'The brush paints over what is there: a drag lays a new stroke across this one, and a click lays the whole sound from that point. A stroke that runs on past another on the same rows crossfades with it.',
@@ -525,6 +597,18 @@ const wholeStrokeInfo = (): Record<PaintTool, string> => ({
   sketch: infoText(
     `A sketch is drawn over what is there, as paint is: a drag from here draws where a new sound should be, a click sketches ${sketchClickWords()}, and this stroke stays as it is.`,
     'Alt lets go of the snap. Once a sound fills the sketch it is a stroke like this one, and where the two run past each other on the same rows they crossfade.',
+  ),
+})
+/**
+ * A stroke with a part of it selected, under the select tool: what the keys and a drag do to the part
+ * (`stroke-range.ts`). The tint over the part takes no pointer, so the stroke speaks for it.
+ */
+export const partInfo = (): InfoEntry => ({
+  title: 'Selected part',
+  text: infoText(
+    `The part of this stroke under the tint is selected, as time selected on a clip is in Live. Copy, Cut, Delete, Duplicate, Mute and Reverse work on it alone; ${shortcutLabel('stroke.split')} cuts the stroke at both its ends, and ${shortcutLabel('stroke.crop')} keeps the part and takes the rest of the stroke away.`,
+    `A drag from inside it carries it out of its stroke to where it is let go, and ${dragCopyLabel()} carries a copy. Laid on a stroke of its own sound, it takes the place of what was there.`,
+    `Shift and a click moves its nearer end, and ${shortcutLabel('range.shorter')} and ${shortcutLabel('range.longer')} its end by a step; the arrow keys alone nudge it. A click or Escape lets go of it.`,
   ),
 })
 /** Until its sound has decoded, the select tool can only move a stroke. */
@@ -544,12 +628,14 @@ const NO_BRUSH_STROKE_INFO = `No brush is picked, so the Paint tool has nothing 
 export function strokeInfo(
   tool: PaintTool,
   part: StrokeHover | null,
-  { hasBrush, trimmable }: { hasBrush: boolean; trimmable: boolean },
+  { hasBrush, trimmable, inRange = false }: { hasBrush: boolean; trimmable: boolean; inRange?: boolean },
 ): { info: string; infoTitle?: string } {
-  if (tool === 'select' && !trimmable) return { info: LOADING_STROKE_INFO }
+  if (tool === 'select' && !trimmable && !inRange) return { info: LOADING_STROKE_INFO }
   if (tool === 'select') {
     const handle = dragPart(part) ?? 'move'
     if (handle !== 'move') return { info: HANDLE_INFO[handle].text, infoTitle: HANDLE_INFO[handle].title }
+    // A part of it is selected: the keys and a drag from the part are about that.
+    if (inRange) return { info: partInfo().text, infoTitle: partInfo().title }
   }
   if (tool === 'automate' && part === 'point') {
     return { info: LEVEL_POINT_INFO.text, infoTitle: LEVEL_POINT_INFO.title }
@@ -663,6 +749,24 @@ interface TimelineProps {
    * selection, or leaves it, and nothing is taken hold of. Left out, Shift changes nothing about a press.
    */
   onSelectToggle?: (clipId: string) => void
+  /** The part of strokes that is selected (`stroke-range.ts`): drawn over each of them, from its one second to its other. */
+  range?: StrokeRange | null
+  /**
+   * A part was dragged out with the select tool, from one second to another. From the open field it is on the
+   * strokes its box crossed (none, when it crossed none); with Shift along a stroke, on that stroke. Left out, a
+   * drag from the open field selects nothing and Shift and a drag is Shift and a click.
+   */
+  onRangeSelect?: (fromSec: number, toSec: number, ids: readonly string[]) => void
+  /**
+   * Shift and a click while a part is selected, as in Live: its nearer end goes to that second, and a stroke
+   * that was clicked joins it. Left out, Shift and a click adds a stroke to the selection as it does with no part.
+   */
+  onRangeReach?: (sec: number, clipId: string | null) => void
+  /**
+   * The selected part was dragged this far and let go; or, with no part selected, the several strokes that are.
+   * With `copy` the copy key was held as it was let go. Left out, a drag from a part moves the stroke under it.
+   */
+  onRangeCarry?: (deltaSec: number, deltaRows: number, copy: boolean) => void
   /** The part of a stroke under the pointer changed; null when it is over none. */
   onHoverChange?: (hover: StrokeHover | null) => void
   /** Painting is playing: the brush sounds while it is held down. */
@@ -810,6 +914,10 @@ export default function Timeline({
   onGestureEnd,
   onSelect,
   onSelectToggle,
+  range = null,
+  onRangeSelect,
+  onRangeReach,
+  onRangeCarry,
   onHoverChange,
   onPaintStart,
   onPaintEnd,
@@ -1028,6 +1136,11 @@ export default function Timeline({
     /** How many rows it takes paint from: one for the eraser, as many as a scratch covered. */
     rows?: number
   } | null>(null)
+  // A part being dragged out, and what is being carried: drawn while the pointer is down, and nothing more until it lifts.
+  const [rangeDraft, setRangeDraft] = useState<RangeDraft | null>(null)
+  const [carryGhost, setCarryGhost] = useState<CarryGhost | null>(null)
+  const rangeRef = useRef(range)
+  rangeRef.current = range
   const clipDrag = useClipDrag({
     laneRef,
     strokeNow: (id) => regionsRef.current.find((region) => region.id === id),
@@ -1277,6 +1390,12 @@ export default function Timeline({
     } else if (gesture.kind === 'erase') {
       // The eraser takes its paint on letting go, and this was not let go.
       setEraseSpan(null)
+    } else if (gesture.kind === 'range') {
+      // Nothing was selected yet: a part is on letting go.
+      setRangeDraft(null)
+    } else if (gesture.kind === 'carry') {
+      // Nothing had moved: what is carried lands on letting go.
+      setCarryGhost(null)
     }
   }
 
@@ -2098,6 +2217,107 @@ export default function Timeline({
     if (gesture?.kind === 'wait' && gesture.pointerId === pointerId) beginWaiting(gesture, true)
   }
 
+  /** The field takes the pointer of a press that landed on a stroke: its moves and its lifting are the field's to hear. */
+  function captureOnField(pointerId: number) {
+    try {
+      laneRef.current?.setPointerCapture(pointerId)
+    } catch {
+      // No capture for this pointer; the gesture still follows moves over the field.
+    }
+  }
+
+  /**
+   * A press that never heard its pointer lift leaves no part half dragged out and nothing half carried: the next
+   * press on a stroke starts from nothing.
+   */
+  function letGoOfRangeGesture() {
+    const gesture = gestureRef.current
+    if (gesture?.kind !== 'range' && gesture?.kind !== 'carry') return
+    gestureRef.current = null
+    setRangeDraft(null)
+    setCarryGhost(null)
+  }
+
+  /** The select tool begins to drag out a part: along `clipId`, or as a box from the open field. */
+  function beginRange(event: ReactPointerEvent<HTMLElement>, clipId: string | null, reaches: boolean) {
+    const at = locate(event)
+    if (!at) return
+    gestureRef.current = {
+      kind: 'range',
+      pointerId: event.pointerId,
+      anchorSec: at.sec,
+      anchorRow: at.row,
+      originX: event.clientX,
+      originY: event.clientY,
+      clipId,
+      reaches,
+      moved: false,
+    }
+    captureOnField(event.pointerId)
+  }
+
+  /** The part a drag has reached: both ends on the grid, and from the open field the strokes its box crosses. */
+  function rangeDraftAt(
+    gesture: Extract<Gesture, { kind: 'range' }>,
+    event: { clientX: number; clientY: number; altKey: boolean; metaKey?: boolean },
+  ): RangeDraft | null {
+    const at = locate(event)
+    if (!at) return null
+    const step = dragSnapSec(event)
+    const one = snapSec(gesture.anchorSec, step)
+    const other = snapSec(at.sec, step)
+    const fromSec = Math.min(one, other)
+    const toSec = Math.max(one, other)
+    return {
+      fromSec,
+      toSec,
+      rowA: gesture.anchorRow,
+      rowB: at.row,
+      ids:
+        gesture.clipId !== null
+          ? [gesture.clipId]
+          : strokesInBox(regionsRef.current, fromSec, toSec, gesture.anchorRow, at.row),
+      box: gesture.clipId === null,
+    }
+  }
+
+  /**
+   * What a press on the body of a stroke would carry, when it is more than the stroke: the selected part, pressed
+   * inside it, or with no part selected every selected stroke, pressed on one of several. Null for a press that
+   * takes hold of the one stroke, as any other does.
+   */
+  function carriedBy(event: ReactPointerEvent<HTMLElement>, clip: SampleRegion, fades: ClipFades): readonly PartBox[] | null {
+    if (clipDrag.targetAt(event, clip, fades, handOn(pointerKind(event), clip.id)) !== 'move') return null
+    const at = locate(event)
+    if (!at) return null
+    const selectedRange = rangeRef.current
+    if (selectedRange) {
+      return rangeCovers(selectedRange, clip, at.sec) ? partBoxes(regionsRef.current, selectedRange) : null
+    }
+    if (!alsoSelected || alsoSelected.size === 0) return null
+    const lead = selectedIdRef.current
+    if (clip.id !== lead && !alsoSelected.has(clip.id)) return null
+    const chosen = regionsRef.current.filter((region) => region.id === lead || alsoSelected.has(region.id))
+    return chosen.length > 1 ? partBoxes(regionsRef.current, wholeRange(chosen)) : null
+  }
+
+  /** Where a carry has got to: on the grid by its first second unless the key that leaves it is held, and no further than the field goes. */
+  function carryGhostAt(
+    gesture: Extract<Gesture, { kind: 'carry' }>,
+    event: { clientX: number; clientY: number; altKey: boolean; metaKey?: boolean; ctrlKey?: boolean },
+  ): CarryGhost | null {
+    const at = locate(event)
+    if (!at || gesture.boxes.length === 0) return null
+    const first = Math.min(...gesture.boxes.map((box) => box.fromSec))
+    const bySec = snapSec(first + at.sec - gesture.anchorSec, dragMovesFree(event) ? 0 : gridSec()) - first
+    const byRows = rowPx > 0 ? (at.y - gesture.anchorY) / rowPx : 0
+    return {
+      boxes: gesture.boxes,
+      ...heldInRoom(carryRoom(gesture.boxes, LOOP_LENGTH_SEC, ROOM_ROWS), bySec, byRows),
+      copy: dragCopies(event),
+    }
+  }
+
   function handleFieldPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
     const kind = pointerKind(event)
     lastKindRef.current = kind
@@ -2312,11 +2532,17 @@ export default function Timeline({
       }
     }
 
-    // With Shift a selection is being put together: a press that misses a stroke leaves it as it is.
-    if (tool === 'select' && event.shiftKey && onSelectToggle) return
+    // With Shift a selection is being put together: a press that misses a stroke leaves it as it is. With a part
+    // selected it moves the part's nearer end when it is let go, as in Live; dragged, it is a new part.
+    if (tool === 'select' && event.shiftKey && (onSelectToggle || onRangeSelect)) {
+      if (onRangeSelect) beginRange(event, null, rangeRef.current !== null && onRangeReach !== undefined)
+      return
+    }
     // Open field with the select tool: let go of the selection and move the playhead.
     onSelect(null)
     onSeek(at.sec)
+    // And a drag from here is a box: the part of every stroke it crosses.
+    if (tool === 'select' && onRangeSelect) beginRange(event, null, false)
   }
 
   function handleFieldPointerMove(event: ReactPointerEvent<HTMLDivElement>) {
@@ -2419,6 +2645,17 @@ export default function Timeline({
       // What is marked is what letting go here would take: both ends on the grid, as the cut has them.
       const step = dragSnapSec(event)
       setEraseSpan({ fromSec: snapSec(gesture.fromSec, step), toSec: snapSec(at.sec, step), row: gesture.row })
+      return
+    }
+
+    if (gesture.kind === 'range' || gesture.kind === 'carry') {
+      if (Math.hypot(event.clientX - gesture.originX, event.clientY - gesture.originY) > CLICK_SLOP_PX) {
+        gesture.moved = true
+      }
+      if (!gesture.moved) return
+      // What is drawn is what letting go here would select, or where what is carried would land.
+      if (gesture.kind === 'range') setRangeDraft(rangeDraftAt(gesture, event))
+      else setCarryGhost(carryGhostAt(gesture, event))
       return
     }
 
@@ -2582,6 +2819,31 @@ export default function Timeline({
       return
     }
 
+    if (gesture.kind === 'range') {
+      setRangeDraft(null)
+      if (!gesture.moved) {
+        // A click with Shift while a part is selected: the part reaches to there.
+        const at = locate(event)
+        if (gesture.reaches && at) onRangeReach?.(snapSec(at.sec, dragSnapSec(event)), gesture.clipId)
+        return
+      }
+      const draft = rangeDraftAt(gesture, event)
+      if (draft && draft.toSec > draft.fromSec) onRangeSelect?.(draft.fromSec, draft.toSec, draft.ids)
+      return
+    }
+
+    if (gesture.kind === 'carry') {
+      setCarryGhost(null)
+      if (!gesture.moved) {
+        // A click: the stroke is selected, and a part is let go of, as a click on any stroke does.
+        onSelect(gesture.clipId)
+        return
+      }
+      const ghost = carryGhostAt(gesture, event)
+      if (ghost && (ghost.deltaSec !== 0 || ghost.deltaRows !== 0)) onRangeCarry?.(ghost.deltaSec, ghost.deltaRows, ghost.copy)
+      return
+    }
+
     if (gesture.kind === 'erase') {
       setEraseSpan(null)
       const at = locate(event)
@@ -2616,11 +2878,38 @@ export default function Timeline({
     // Paint, erase and automate work on the stroke through the field's handler, and so does a performance.
     if (event.button !== 0 || toolOf(event) !== 'select' || onPerformPress) return
     if (unheard(event)) return
+    letGoOfRangeGesture()
+    const byHand = pointerKind(event) === 'touch'
     // Shift adds the stroke to the selection or takes it out, and takes hold of nothing. (A finger has no Shift.)
-    if (event.shiftKey && onSelectToggle && pointerKind(event) !== 'touch') {
+    if (event.shiftKey && (onSelectToggle || onRangeSelect) && !byHand) {
       // The browser's own Shift and click stretches a selection of text.
       event.preventDefault()
-      onSelectToggle(clip.id)
+      // With a part selected, Shift and a click moves the part's end, as in Live: that is heard when it lifts.
+      const reaches = rangeRef.current !== null && onRangeReach !== undefined
+      if (!reaches) onSelectToggle?.(clip.id)
+      // And Shift and a drag along the stroke selects a part of it.
+      if (onRangeSelect) beginRange(event, clip.id, reaches)
+      return
+    }
+    // The selected part pressed inside it, or one of several selected strokes: a drag carries all of it, and the
+    // selection stays as it is until the pointer lifts. (A finger takes hold of the one stroke.)
+    const boxes = !byHand && onRangeCarry ? carriedBy(event, clip, fades) : null
+    const held = boxes && locate(event)
+    if (boxes && held) {
+      onFollowHold('edit')
+      letGoOfHold()
+      gestureRef.current = {
+        kind: 'carry',
+        pointerId: event.pointerId,
+        clipId: clip.id,
+        anchorSec: held.sec,
+        anchorY: held.y,
+        originX: event.clientX,
+        originY: event.clientY,
+        boxes,
+        moved: false,
+      }
+      captureOnField(event.pointerId)
       return
     }
     // A finger: should the pen come down or a second finger join it, the stroke goes back as it was.
@@ -3048,6 +3337,7 @@ export default function Timeline({
                             : strokeInfo(tool, hoverPart(region.id), {
                                 hasBrush: brush !== null,
                                 trimmable: isClipTrimmable(region),
+                                inRange: range?.ids.includes(region.id) ?? false,
                               }))}
                         />
                       )
@@ -3173,6 +3463,64 @@ export default function Timeline({
                       rowPx={rowPx}
                     />
                   )}
+                  {pxPerSec > 0 && rangeDraft?.box && (
+                    // The box as it is dragged: what it crosses is tinted inside it.
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute z-10 border border-al-accent/60 bg-al-accent/10"
+                      style={{
+                        left: rangeDraft.fromSec * pxPerSec,
+                        width: (rangeDraft.toSec - rangeDraft.fromSec) * pxPerSec,
+                        top: Math.min(rangeDraft.rowA, rangeDraft.rowB) * rowPx,
+                        height: (Math.abs(rangeDraft.rowA - rangeDraft.rowB) + 1) * rowPx,
+                      }}
+                      data-testid="range-box"
+                      {...infoProps(
+                        'Selecting a part',
+                        'What the drag selects when it is let go: the part of every stroke the box crosses, between its two sides.',
+                      )}
+                    />
+                  )}
+                  {pxPerSec > 0 &&
+                    // The part that is selected, or the one being dragged out: a tint over each stroke it is on.
+                    partBoxes(regions, rangeDraft ?? range).map((box) => (
+                      <div
+                        key={box.id}
+                        aria-hidden="true"
+                        className="pointer-events-none absolute z-10 border-x border-al-accent bg-al-accent/25"
+                        style={{
+                          left: box.fromSec * pxPerSec,
+                          width: (box.toSec - box.fromSec) * pxPerSec,
+                          top: box.row * rowPx,
+                          height: box.rows * rowPx,
+                        }}
+                        data-testid="range-part"
+                        data-of={box.id}
+                        data-draft={rangeDraft ? '' : undefined}
+                        {...infoProps(partInfo().title, partInfo().text)}
+                      />
+                    ))}
+                  {pxPerSec > 0 &&
+                    carryGhost?.boxes.map((box) => (
+                      // What is carried, where it would land: the field changes when it is let go.
+                      <div
+                        key={box.id}
+                        aria-hidden="true"
+                        className="pointer-events-none absolute z-10 border border-dashed border-al-accent bg-al-accent/15"
+                        style={{
+                          left: (box.fromSec + carryGhost.deltaSec) * pxPerSec,
+                          width: (box.toSec - box.fromSec) * pxPerSec,
+                          top: (box.row + carryGhost.deltaRows) * rowPx,
+                          height: box.rows * rowPx,
+                        }}
+                        data-testid="range-ghost"
+                        data-copy={carryGhost.copy ? '' : undefined}
+                        {...infoProps(
+                          'Carrying',
+                          `Where what is carried lands when it is let go. ${dragCopyLabel()} carries a copy and leaves what was there where it is.`,
+                        )}
+                      />
+                    ))}
                   {eraseSpan && (
                     <div
                       aria-hidden="true"
