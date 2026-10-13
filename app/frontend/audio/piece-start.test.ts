@@ -27,13 +27,18 @@ import {
   LIMITER_AUTO_GAIN,
   MASTER_LIMITER,
   MASTER_LIMITER_PARAMS,
+  MASTER_REVERB,
+  MASTER_REVERB_DEVICE,
   ONE_CHANNEL_META,
+  PLATE_DEFAULTS,
   REVERB_META,
   createArrangementScore,
   masterLimiterOf,
+  masterReverbOf,
+  mixUpgradeOps,
 } from './arrangement-score'
 import { DEVICE_VERSIONS_META } from './device-versions'
-import { reverbOf } from './live-controls'
+import { reverbOf, reverbOps } from './live-controls'
 import { SINE_DESCRIPTOR, describeFactoryDevice } from './factory'
 import { SEED_MAX, SEED_MIN, seedOf } from './passes'
 import { DRY_CHAIN, chainEffect, chainProblems, readTrial, renderTrial, trialReleaseSec } from './patch-meter'
@@ -96,6 +101,9 @@ function registry(score?: Score): DeviceRegistry {
 }
 
 const chainOf = (score: Score) => score.master.inserts.map((device) => device.deviceId)
+
+/** The master's plate as a plain piece has it. */
+const PLATE = { id: MASTER_REVERB, deviceId: MASTER_REVERB_DEVICE, params: { ...PLATE_DEFAULTS }, bypass: false }
 
 function apply(score: Score, ops: Operation[]): Score {
   const document = new ScoreDocument(score)
@@ -232,10 +240,11 @@ describe('drawStart', () => {
 })
 
 describe('a piece on a start', () => {
-  it('has the reverb in front of the EQ, the compressor and the limiter, and the plate turned down', () => {
+  it('has the reverb in front of the EQ, the compressor and the limiter, and the plate taken off', () => {
     const score = startedScore(start({ space: 'hall', size: 1 }))
     expect(chainOf(score)).toEqual(['hall-reverb', 'ambient-eq', 'ambient-comp', MASTER_LIMITER])
     expect(score.master.inserts[0].params).toEqual(startSpace('hall')!.large)
+    expect(masterReverbOf(score)).toBeNull()
     expect(reverbOf(score).mix).toBe(0)
     expect(score.master.inserts.every((device) => !device.bypass)).toBe(true)
     expect(masterLimiterOf(score)?.params).toEqual(MASTER_LIMITER_PARAMS)
@@ -248,7 +257,9 @@ describe('a piece on a start', () => {
 
   it('on the plate has nothing added but the tools, and the plate’s own knobs set', () => {
     const score = startedScore(start({ space: PLATE_SPACE, size: 0 }))
-    expect(chainOf(score)).toEqual(['ambient-eq', 'ambient-comp', MASTER_LIMITER])
+    expect(chainOf(score)).toEqual([MASTER_REVERB_DEVICE, 'ambient-eq', 'ambient-comp', MASTER_LIMITER])
+    expect(score.master.inserts[0]).toEqual({ ...PLATE, params: startSpace(PLATE_SPACE)!.small })
+    expect(masterReverbOf(score)).toBe(score.master.inserts[0])
     expect(reverbOf(score)).toEqual(startSpace(PLATE_SPACE)!.small)
     expect(startDeviceOf(score)).toBeNull()
     expect(startOf(score)?.space).toBe(PLATE_SPACE)
@@ -276,13 +287,14 @@ describe('a piece on a start', () => {
     }
   })
 
-  it('on a hosted reverb has the plug-in with only its Mix set, by size, and the plate turned down', () => {
+  it('on a hosted reverb has the plug-in with only its Mix set, by size, and the plate taken off', () => {
     const score = startedScore(start({ space: PLUGIN_SPACE, size: 0, plugin: VALHALLA }))
     expect(chainOf(score)).toEqual([nativeDeviceId(VALHALLA.id), 'ambient-eq', 'ambient-comp', MASTER_LIMITER])
     expect(score.master.inserts[0].params).toEqual({ p48: PLUGIN_MIX.small })
     expect(startedScore(start({ space: PLUGIN_SPACE, size: 1, plugin: VALHALLA })).master.inserts[0].params).toEqual({
       p48: PLUGIN_MIX.large,
     })
+    expect(masterReverbOf(score)).toBeNull()
     expect(reverbOf(score).mix).toBe(0)
     expect(startOf(score)?.plugin).toEqual(VALHALLA)
     // Where the plug-in is missing a stand-in holds its place and the piece still plays.
@@ -320,14 +332,14 @@ describe('another start', () => {
     expect(seedOf(second)).toBe(12)
     expect(second.meta?.[KEY_META]).toEqual({ root: 0, scale: 'dorian' })
     expect(startOf(second)?.space).toBe('cavern')
-    // And to the plate: the reverb goes and the plate comes up.
+    // And to the plate: the reverb goes and the plate comes back, first on the master.
     const third = apply(second, startOps(second, start({ space: PLATE_SPACE, size: 1 })))
-    expect(chainOf(third)).toEqual(['ambient-eq', 'ambient-comp', MASTER_LIMITER])
+    expect(chainOf(third)).toEqual([MASTER_REVERB_DEVICE, 'ambient-eq', 'ambient-comp', MASTER_LIMITER])
     expect(reverbOf(third)).toEqual(startSpace(PLATE_SPACE)!.large)
-    // And back: the plate is turned down again, as it always was besides, so
-    // that the piece is the one a new piece on this start would be.
+    // And back: the plate comes off again, so that the piece is the one a
+    // new piece on this start would be.
     const fourth = apply(third, startOps(third, start({ space: 'shimmer' })))
-    expect(chainOf(fourth)[0]).toBe('shimmer')
+    expect(chainOf(fourth)).toEqual(['shimmer', 'ambient-eq', 'ambient-comp', MASTER_LIMITER])
     expect(reverbOf(fourth)).toEqual({ ...reverbOf(createArrangementScore()), mix: 0 })
     expect(isUntouchedStart(fourth)).toBe(true)
   })
@@ -392,8 +404,9 @@ describe('a plain start', () => {
   it('puts the plate back, takes the start’s reverb off and switches the tools off, keeping key and seed', () => {
     const score = startedScore(start({ space: 'expanse' }))
     const plain = apply(score, plainOps(score))
-    expect(chainOf(plain)).toEqual(['ambient-eq', 'ambient-comp', MASTER_LIMITER])
-    expect(plain.master.inserts.map((device) => device.bypass)).toEqual([true, true, false])
+    expect(chainOf(plain)).toEqual([MASTER_REVERB_DEVICE, 'ambient-eq', 'ambient-comp', MASTER_LIMITER])
+    expect(plain.master.inserts.map((device) => device.bypass)).toEqual([false, true, true, false])
+    expect(plain.master.inserts[0]).toEqual(PLATE)
     expect(reverbOf(plain)).toEqual(reverbOf(createArrangementScore()))
     expect(startOf(plain)).toBeNull()
     expect(seedOf(plain)).toBe(4821)
@@ -405,7 +418,7 @@ describe('a plain start', () => {
   it('has nothing to do on a piece that never had a start', () => {
     const score = createArrangementScore()
     expect(plainOps(score)).toEqual([])
-    expect(chainOf(score)).toEqual([MASTER_LIMITER])
+    expect(chainOf(score)).toEqual([MASTER_REVERB_DEVICE, MASTER_LIMITER])
   })
 
   it('is given all of a start when one is drawn for it again: the tools it switched off come back on', () => {
@@ -425,12 +438,12 @@ describe('a plain start', () => {
         type: 'device.add',
         owner: MASTER_OWNER,
         device: { id: 'eq-own', deviceId: 'ambient-eq', params: { air: 3 }, bypass: true },
-        index: 0,
+        index: 1,
       },
     ])
     const started = apply(score, startOps(score, start({ space: PLATE_SPACE })))
-    expect(chainOf(started)).toEqual(['ambient-eq', 'ambient-comp', MASTER_LIMITER])
-    const eq = started.master.inserts[0]
+    expect(chainOf(started)).toEqual([MASTER_REVERB_DEVICE, 'ambient-eq', 'ambient-comp', MASTER_LIMITER])
+    const eq = started.master.inserts[1]
     expect(eq.bypass).toBe(false)
     expect(eq.params.air).toBe(3)
   })

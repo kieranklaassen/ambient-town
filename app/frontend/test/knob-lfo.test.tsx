@@ -17,7 +17,7 @@ import { Knob, LiveMixProvider, findInfo } from '@kieranklaassen/live-mix/react'
 import { asAudioContext, createMockContext, type MockAudioContext } from '@kieranklaassen/live-mix/testing'
 
 import { registerStandIn, standIn, standInFor } from '@/agent/testing-engine'
-import { MASTER_LIMITER, MASTER_REVERB } from '@/audio/arrangement-score'
+import { MASTER_LIMITER, MASTER_REVERB, MASTER_REVERB_DEVICE } from '@/audio/arrangement-score'
 import { knobLfoOf, knobLfos } from '@/audio/knob-lfo'
 import type { LiveEngine } from '@/audio/live-engine'
 import EffectChain from '@/pages/live/effect-picker'
@@ -210,7 +210,9 @@ describe('The right-click menu of a knob', () => {
   it('offers one on a knob of the master’s plate, which is an effect of the chain like the others', async () => {
     const { live } = await build()
     render(<Chain live={live} />)
-    const decay = document.querySelector<HTMLElement>('[data-lm-insert="0"] [data-lm-device="plate-reverb"] [data-lm-param="decay"]')!
+    const decay = document.querySelector<HTMLElement>(
+      `[data-lm-insert="0"] [data-lm-device="${MASTER_REVERB_DEVICE}"] [data-lm-param="decay"]`,
+    )!
     expect(infoOf(decay)!.text).toContain('Right-click to put an LFO on it.')
     rightClick(decay)
     expect(menu().getAttribute('aria-label')).toBe('Plate Reverb Decay menu')
@@ -220,14 +222,12 @@ describe('The right-click menu of a knob', () => {
     // Kept with the piece under the plate's own id, the one the Reverb controls turn.
     expect(knobLfoOf(live.arbiter.score, MASTER_REVERB, 'decay')).toMatchObject({ shape: 'sine', rateHz: 0.25, depth: 0.15 })
     expect(panel().getAttribute('aria-label')).toBe('LFO on Plate Reverb Decay')
-    await act(async () => {
-      await live.whenRendered()
-    })
-    console.log('PLATE', live.masterPlate(), Object.keys(live.masterPlate() ?? {}))
+    // One step, as on any effect: an undo takes it off again.
     act(() => {
       live.arbiter.undo()
     })
     expect(knobLfoOf(live.arbiter.score, MASTER_REVERB, 'decay')).toBeNull()
+    expect(screen.queryByTestId('knob-lfo-panel')).toBeNull()
   })
 
   it('says why a plug-in\'s knob cannot take one, on a row that cannot be pressed', async () => {

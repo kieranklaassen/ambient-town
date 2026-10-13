@@ -30,10 +30,10 @@ import { type WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
 
 import { registerStandIn, standInFor, type StandIn } from '@/agent/testing-engine'
 
-import { MASTER_LIMITER, brushTrackName, soundOps } from './arrangement-score'
+import { MASTER_LIMITER, MASTER_REVERB, MASTER_REVERB_DEVICE, PLATE_DEFAULTS, brushTrackName, soundOps } from './arrangement-score'
 import { bounce, captureMix } from './bounce'
 import { removeKnobLfoOp, setKnobLfoOp } from './knob-lfo'
-import { type LiveEngine, type LiveEngineDeviceOptions } from './live-engine'
+import { performedMix, type LiveEngine, type LiveEngineDeviceOptions } from './live-engine'
 
 vi.mock('./instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
 vi.mock('./engine.wasm?url', () => ({ default: '/engine.wasm' }))
@@ -191,6 +191,35 @@ describe('an export of a piece with an LFO on a knob', () => {
 
     await bounce(live, { devices, createContext })
     expect(echoes()[1].modulations).toEqual({})
+  })
+
+  // The master's plate is an effect of its chain, and the one device here that is the library's own and not
+  // a stand-in: what its worklet in the render is made on can be read.
+  it('makes the render’s plate moving when an LFO is on one of its knobs, around the knob as the piece has it', async () => {
+    const { live } = await build()
+    await edit(live, setKnobLfoOp(live.document.score, MASTER_REVERB, 'mix', { shape: 'sine', rateHz: 0.5, depth: 0.1 }))
+    const wanted = scoreDeviceModulations(live.document.score, MASTER_REVERB)
+    expect(Object.keys(wanted)).toEqual(['mix'])
+    // A performance has the plate's mix elsewhere on the graph: the file is the piece.
+    live.setPerformSpace(1)
+    expect(live.masterPlate()?.getParam('mix')).toBe(performedMix(PLATE_DEFAULTS.mix, 1))
+
+    const mix = captureMix(live)
+    const plate = mix.masterEffects[(mix.masterStagesAt ?? 0) - 1]
+    expect(plate).toEqual({ id: MASTER_REVERB_DEVICE, params: { ...PLATE_DEFAULTS }, modulations: wanted })
+
+    await bounce(live, { devices, createContext })
+    const made = offline[0].workletNodes.filter((node) => node.name === 'live-mix-wasm-device')
+    expect(made).toHaveLength(1)
+    const options = made[0].options?.processorOptions as {
+      params: [number, number][]
+      modulations?: { paramId: number; base: number; modulation: unknown }[]
+    }
+    const mixId = live.engine.devices.describe(MASTER_REVERB_DEVICE).params.mix.id
+    expect(options.params).toContainEqual([mixId, PLATE_DEFAULTS.mix])
+    expect(options.modulations).toEqual([
+      expect.objectContaining({ paramId: mixId, base: PLATE_DEFAULTS.mix, modulation: wanted.mix }),
+    ])
   })
 
   it('captures nothing for an effect that does not move its own knobs, whatever is routed to it', async () => {

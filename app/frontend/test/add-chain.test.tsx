@@ -18,10 +18,10 @@ import { LiveMixProvider, findInfo } from '@kieranklaassen/live-mix/react'
 import { asAudioContext, createMockContext, type MockAudioContext } from '@kieranklaassen/live-mix/testing'
 
 import { standInFor } from '@/agent/testing-engine'
-import { MASTER_LIMITER } from '@/audio/arrangement-score'
+import { MASTER_LIMITER, MASTER_REVERB_DEVICE } from '@/audio/arrangement-score'
 import { CHAINS } from '@/audio/factory'
 import { PACK_CHAIN_COUNT, loadPackChains, packChains } from '@/audio/factory-packs'
-import { MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
+import type { LiveEngine } from '@/audio/live-engine'
 import type { DeviceChannel } from '@/pages/live/device-strip'
 import EffectChain from '@/pages/live/effect-picker'
 import type { EffectPreview } from '@/pages/live/effect-presets'
@@ -87,18 +87,26 @@ function Chain({
   preview?: EffectPreview | null
   made?: MadeLibrary
 }) {
-  const strip = channel === 'master' ? live.engine.master : channel === 'input' ? live.input : live.synth
-  const chain = (
+  const effects = (
     <EffectChain
-      strip={strip}
+      // The master is drawn as its effects alone, its plate the first of them: nothing is pinned in front.
+      strip={channel === 'master' ? live.masterEffects : channel === 'input' ? live.input : live.synth}
       live={live}
       channel={channel satisfies DeviceChannel}
       channelLabel={LABELS[channel]}
-      pinned={channel === 'master' ? MASTER_PINNED_INSERTS : 0}
       preview={preview}
       data-testid={`${channel}-chain`}
     />
   )
+  // The kit tells the master's chain by the engine's own master, so that chain is handed the engine whose master is its effects.
+  const chain =
+    channel === 'master' ? (
+      <LiveMixProvider engine={live.effectsEngine} arbiter={live.arbiter}>
+        {effects}
+      </LiveMixProvider>
+    ) : (
+      effects
+    )
   return (
     <LiveMixProvider engine={live.engine} arbiter={live.arbiter}>
       {made ? <SavedEffectPresetsProvider made={made}>{chain}</SavedEffectPresetsProvider> : chain}
@@ -290,8 +298,9 @@ describe('The Add chain cell at the end of a chain', () => {
   it('adds to the master in front of the limiter, and leaves out the limiter a chain ends in', async () => {
     const { live } = await buildEngine()
     render(<Chain live={live} channel="master" />)
-    expect(saved(live, 'master')).toEqual([MASTER_LIMITER])
-    const limiter = { ...live.document.score.master.inserts[0] }
+    // Every piece starts with the plate and the limiter there.
+    expect(saved(live, 'master')).toEqual([MASTER_REVERB_DEVICE, MASTER_LIMITER])
+    const [plate, limiter] = live.document.score.master.inserts.map((device) => ({ ...device }))
     fireEvent.click(screen.getByTestId('master-chain-add-chain'))
     type(search(), 'twin rate ensemble')
     expect(cursorRow()).toBe('twin-rate-ensemble')
@@ -312,14 +321,15 @@ describe('The Add chain cell at the end of a chain', () => {
     expect(screen.getByTestId('pick-chain-says').textContent).toBe('Adds its 1 effect before Ambient Limiter. Nothing comes off.')
     type(search(), 'twin rate ensemble')
     await press(search(), 'Enter')
-    await waitFor(() => expect(saved(live, 'master')).toEqual(['chorus', 'chorus', MASTER_LIMITER]))
-    // The piece's limiter is the one it had, as it was set.
-    expect(live.document.score.master.inserts[2]).toEqual(limiter)
+    await waitFor(() => expect(saved(live, 'master')).toEqual([MASTER_REVERB_DEVICE, 'chorus', 'chorus', MASTER_LIMITER]))
+    // The piece's plate and its limiter are the ones it had, as they were set.
+    expect(live.document.score.master.inserts[0]).toEqual(plate)
+    expect(live.document.score.master.inserts[3]).toEqual(limiter)
     await act(async () => {
       live.document.undo()
       await live.whenRendered()
     })
-    expect(saved(live, 'master')).toEqual([MASTER_LIMITER])
+    expect(saved(live, 'master')).toEqual([MASTER_REVERB_DEVICE, MASTER_LIMITER])
   })
 
   it('names the chains added lately at the end of the chain, a press each', async () => {

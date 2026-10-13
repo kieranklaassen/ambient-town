@@ -56,6 +56,7 @@ import {
   createArrangementScore,
   masterReverb,
   masterReverbOf,
+  mixUpgradeOps,
   type ReverbValues,
 } from './arrangement-score'
 import { reverbOf } from './live-controls'
@@ -565,6 +566,19 @@ function sameJson(a: unknown, b: unknown): boolean {
 }
 
 /**
+ * A piece with what the page gives it as it takes it in (`mixUpgradeOps`):
+ * the plate a build from before it was an effect kept in `meta.reverb`, on
+ * the master's chain.
+ */
+function takenIn(score: Score): Score {
+  const ops = mixUpgradeOps(score)
+  if (ops.length === 0) return score
+  const document = new ScoreDocument(score)
+  document.apply({ type: 'batch', ops, label: 'Mix' }, { history: false })
+  return document.score
+}
+
+/**
  * True for a piece that is exactly what its start made it: nothing painted,
  * no knob turned, no setting changed since. Such a piece is nobody's work
  * yet, so opening the app again may draw another in its place.
@@ -574,8 +588,10 @@ export function isUntouchedStart(score: Score): boolean {
   if (!start) return false
   const fresh = startedScore(start)
   // A start kept by a build from before a device changed what its numbers mean, or from before a pan
-  // took one channel as it takes two, does not say so yet: not an edit either.
-  const current = withPanOfToday(withCurrentSettings(score))
+  // took one channel as it takes two, does not say so yet: not an edit either. One kept by a build
+  // from before the plate was an effect is asked about as it comes from the browser, ahead of the
+  // page taking it in: its plate is read where that build kept it, a knob of it turned there too.
+  const current = withPanOfToday(withCurrentSettings(takenIn(score)))
   // What a hosted reverb holds besides its knobs is read into the piece when the app closes: not an edit.
   const device = startDeviceOf(current)
   const inserts = current.master.inserts.map((insert) => {

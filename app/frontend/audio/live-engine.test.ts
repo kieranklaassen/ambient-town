@@ -4839,6 +4839,190 @@ describe('ControlSurface over the LiveEngine', () => {
   })
 })
 
+describe('LiveEngine and the master’s plate', () => {
+  /** The master's chain as it is wired: the fader feeds its first insert, each insert the next, the last one the meter, and none anything else. */
+  const wiredThrough = (live: LiveEngine) => {
+    const master = live.engine.master
+    const from = [asNode(master.input), ...master.inserts.map((device) => asNode(device.output))]
+    const into = [...master.inserts.map((device) => asNode(device.input)), asNode(master.destinationNode)]
+    return from.every((node, index) => node.outputs.size === 1 && node.isConnectedTo(into[index]))
+  }
+
+  const echoAt = (index: number): Operation => ({
+    type: 'device.add',
+    owner: 'master',
+    device: { id: 'echo-1', deviceId: 'echo', params: {}, bypass: false },
+    index,
+  })
+
+  it('stands its two stages right behind the plate wherever the piece has it, and first on a master without one', async () => {
+    const { ctx, live } = await build()
+    const echoes = registerRecorded(live, ctx, 'echo', 'delay')
+    const { vibeStage, toneStage } = live
+    const plate = plateOf(live)
+    const limiter = live.masterEffects.inserts[1]
+    expect(live.engine.master.inserts).toEqual([plate, vibeStage, toneStage, limiter])
+    expect(wiredThrough(live)).toBe(true)
+
+    // Taken off the master, as any effect is: the stages come first.
+    await edit(live, { type: 'device.remove', id: MASTER_REVERB })
+    expect(live.masterPlate()).toBeNull()
+    expect(live.engine.master.inserts).toEqual([vibeStage, toneStage, limiter])
+    expect(wiredThrough(live)).toBe(true)
+
+    // Brought back by the Mix of the Reverb controls, first on the master. The bus adds it at its end,
+    // behind the stages: they are behind it once the graph has caught up.
+    await edit(live, ...reverbOps(live.document.score, 'mix', 0.5))
+    expect(live.document.score.master.inserts.map((device) => device.id)).toEqual(['reverb', 'ambient-limiter-1'])
+    const back = plateOf(live)
+    expect(back).not.toBe(plate)
+    expect(back.getParam('mix')).toBe(0.5)
+    expect(live.engine.master.inserts).toEqual([back, vibeStage, toneStage, limiter])
+    expect(wiredThrough(live)).toBe(true)
+
+    // An effect behind the plate is behind the stages too.
+    await edit(live, echoAt(1))
+    const echo = echoes[0].device
+    expect(live.engine.master.inserts).toEqual([back, vibeStage, toneStage, echo, limiter])
+    expect(wiredThrough(live)).toBe(true)
+
+    // The plate moved behind that effect: the effect, the plate, the stages.
+    await edit(live, { type: 'device.move', id: MASTER_REVERB, index: 1 })
+    expect(live.document.score.master.inserts.map((device) => device.id)).toEqual([
+      'echo-1',
+      'reverb',
+      'ambient-limiter-1',
+    ])
+    expect(live.masterPlate()).toBe(back)
+    expect(live.engine.master.inserts).toEqual([echo, back, vibeStage, toneStage, limiter])
+    expect(wiredThrough(live)).toBe(true)
+
+    // And to the end of the chain, behind the limiter: the stages go with it.
+    await edit(live, { type: 'device.move', id: MASTER_REVERB, index: 2 })
+    expect(live.engine.master.inserts).toEqual([echo, limiter, back, vibeStage, toneStage])
+    expect(wiredThrough(live)).toBe(true)
+
+    // Undone, it is where it was, and so are they.
+    live.document.undo()
+    await live.whenRendered()
+    expect(live.engine.master.inserts).toEqual([echo, back, vibeStage, toneStage, limiter])
+    expect(wiredThrough(live)).toBe(true)
+    await live.close()
+  })
+
+  it('shows the master as its effects alone: never the stages, and the same list for as long as the effects are the same', async () => {
+    const { ctx, live } = await build()
+    const echoes = registerRecorded(live, ctx, 'echo', 'delay')
+    const { vibeStage, toneStage, masterEffects } = live
+    const plate = plateOf(live)
+    const first = masterEffects.inserts
+    expect(first).toEqual([plate, live.engine.master.inserts[3]])
+    const [, limiter] = first
+    // Read again it is the same array: whoever draws the chain is told of no change where there is none.
+    expect(masterEffects.inserts).toBe(first)
+    // An edit that leaves the chain alone is rendered, and a stage that steps out and back in is put elsewhere: neither is one.
+    await edit(live, { type: 'strip.set', owner: 'master', param: 'level', value: 0.5 })
+    live.engine.master.removeInsert(toneStage)
+    live.engine.master.addInsert(toneStage)
+    expect(live.engine.master.inserts).toEqual([plate, vibeStage, limiter, toneStage])
+    expect(masterEffects.inserts).toBe(first)
+
+    // An effect added: another list, in the order of the chain, and the stage left out of place is back in its own.
+    await edit(live, echoAt(1))
+    const second = masterEffects.inserts
+    expect(second).not.toBe(first)
+    expect(second).toEqual([plate, echoes[0].device, limiter])
+    expect(masterEffects.inserts).toBe(second)
+    expect(live.engine.master.inserts).toEqual([plate, vibeStage, toneStage, echoes[0].device, limiter])
+
+    // With no plate the stages are the first two on the bus, and still none of its effects.
+    await edit(live, { type: 'device.remove', id: MASTER_REVERB })
+    expect(live.engine.master.inserts).toEqual([vibeStage, toneStage, echoes[0].device, limiter])
+    expect(masterEffects.inserts).toEqual([echoes[0].device, limiter])
+    for (const stage of [vibeStage, toneStage]) expect(masterEffects.inserts).not.toContain(stage)
+
+    // In every other respect it is the bus: what it is asked, the bus does.
+    expect(masterEffects.name).toBe('master')
+    expect(masterEffects.input).toBe(live.engine.master.input)
+    expect(masterEffects.targetLevel).toBe(0.5)
+    const extra = fakeInstrument(ctx, 'by-hand', []).device
+    masterEffects.addInsert(extra)
+    expect(live.engine.master.inserts.at(-1)).toBe(extra)
+    expect(masterEffects.inserts).toEqual([echoes[0].device, limiter, extra])
+    masterEffects.removeInsert(extra)
+    expect(live.engine.master.inserts).toEqual([vibeStage, toneStage, echoes[0].device, limiter])
+    // The engine the chain is drawn with has it for a master, and is the engine itself otherwise.
+    expect(live.effectsEngine.master).toBe(masterEffects)
+    expect(live.effectsEngine.devices).toBe(live.engine.devices)
+    expect(live.effectsEngine.transport).toBe(live.engine.transport)
+    await live.close()
+  })
+
+  /** A piece as a build from before the plate was an effect saved it: the plate's knobs in `meta`, and no plate on the master. */
+  const savedBefore = (reverb: Record<string, number>): ScoreDocument => {
+    const old = parseScore(new ScoreDocument(createArrangementScore()).serialize())
+    old.master.inserts = old.master.inserts.filter((device) => device.id !== MASTER_REVERB)
+    old.meta = { ...old.meta, reverb }
+    return new ScoreDocument(old)
+  }
+
+  it('carries the plate of a piece saved before it was an effect onto the master, first, on the knobs it had', async () => {
+    const knobs = { mix: 0.5, decay: 0.8, damping: 0.2, predelayMs: 10 }
+    const { live } = await build(undefined, savedBefore(knobs))
+    expect(live.unplayable).toBeNull()
+    expect(live.document.score.master.inserts.map((device) => device.id)).toEqual(['reverb', 'ambient-limiter-1'])
+    expect(masterReverbOf(live.document.score)).toEqual({
+      id: MASTER_REVERB,
+      deviceId: MASTER_REVERB_DEVICE,
+      params: knobs,
+      bypass: false,
+    })
+    // The entry keeps its other knobs with the mix at 0: nothing is left to carry, and a build from before adds no reverb of its own.
+    expect(live.document.score.meta?.reverb).toEqual({ ...knobs, mix: 0 })
+    expect(reverbOf(live.document.score)).toEqual(knobs)
+
+    // The plate is made on those knobs, not turned to them, and the stages are behind it before the first sound.
+    const plate = plateOf(live)
+    const plateNode = plateNodeOf(live)
+    const made = plateNode.options?.processorOptions as { params: [number, number][] }
+    expect(made.params).toEqual(
+      expect.arrayContaining([
+        [PLATE_REVERB_PARAMS.mix.id, 0.5],
+        [PLATE_REVERB_PARAMS.decay.id, 0.8],
+        [PLATE_REVERB_PARAMS.damping.id, 0.2],
+        [PLATE_REVERB_PARAMS.predelayMs.id, 10],
+      ]),
+    )
+    expect(setParams(plateNode)).toEqual([])
+    expect(live.engine.master.inserts).toEqual([plate, live.vibeStage, live.toneStage, live.masterEffects.inserts[1]])
+    // Carrying it over is nothing to undo, and opened a second time there is still one plate.
+    expect(live.document.canUndo).toBe(false)
+    const again = live.playable(parseScore(live.document.serialize()))!
+    expect(again.master.inserts.map((device) => device.id)).toEqual(['reverb', 'ambient-limiter-1'])
+    await live.close()
+  })
+
+  it('gives no plate to a piece saved with its reverb all the way down: the stages are first on its master', async () => {
+    const { ctx, live } = await build(undefined, savedBefore({ mix: 0, decay: 0.8, damping: 0.2, predelayMs: 10 }))
+    expect(live.unplayable).toBeNull()
+    expect(live.document.score.master.inserts.map((device) => device.id)).toEqual(['ambient-limiter-1'])
+    expect(masterReverbOf(live.document.score)).toBeNull()
+    expect(live.document.score.meta?.reverb).toEqual({ mix: 0, decay: 0.8, damping: 0.2, predelayMs: 10 })
+    expect(live.masterPlate()).toBeNull()
+    // No plate was made: the audition core and the sine under the keys are the only worklets.
+    expect(ctx.workletNodes.map((node) => node.name)).toEqual(['ambient-instrument', 'ambient-instrument'])
+    const [limiter] = live.masterEffects.inserts
+    expect(limiter.id).toBe(MASTER_LIMITER)
+    expect(live.engine.master.inserts).toEqual([live.vibeStage, live.toneStage, limiter])
+    expect(asNode(live.engine.master.input).isConnectedTo(asNode(live.vibeStage.input))).toBe(true)
+    // The Reverb controls read it as it sounds: no reverb, and nothing to turn but the Mix.
+    expect(reverbOf(live.document.score).mix).toBe(0)
+    expect(live.composedReverbMix).toBe(0)
+    expect(live.document.canUndo).toBe(false)
+    await live.close()
+  })
+})
+
 describe('the Space dial of a performance', () => {
   /**
    * The piece turns a knob of its reverb: an edit of the arrangement, as the Reverb controls make one,
@@ -5016,6 +5200,52 @@ describe('the Space dial of a performance', () => {
     expect(plate.getParam('mix')).toBe(0)
     await turn(live, { mix: 0.2 })
     expect(plate.getParam('mix')).toBeCloseTo(PERFORM_SPACE_WET)
+    await live.close()
+  })
+
+  it('holds the plate where it was put through whatever else the piece changes, and puts a plate made anew there too', async () => {
+    const { live, plate } = await withMix(0.4)
+    live.setPerformSpace(0.25)
+    // Something else in the piece changes and the graph catches up: the mix is the performed one still.
+    await addSound(live, 7)
+    await edit(live, { type: 'strip.set', owner: 'master', param: 'level', value: 0.5 })
+    expect(plate.getParam('mix')).toBeCloseTo(0.2)
+    expect(reverbOf(live.document.score).mix).toBe(0.4)
+    // Taken off and brought back by undo, the plate is another device, made on the piece's own mix: once the
+    // graph has caught up it is where the dial stands.
+    await edit(live, { type: 'device.remove', id: MASTER_REVERB })
+    live.document.undo()
+    await live.whenRendered()
+    const back = plateOf(live)
+    expect(back).not.toBe(plate)
+    expect(reverbOf(live.document.score).mix).toBe(0.4)
+    expect(back.getParam('mix')).toBeCloseTo(0.2)
+    expect(live.performSpace).toBe(0.25)
+    await live.close()
+  })
+
+  it('has nothing to turn on a piece whose plate was taken off, until the piece has one again', async () => {
+    const { live, plateNode } = await withMix(0.4)
+    await edit(live, { type: 'device.remove', id: MASTER_REVERB })
+    const { score } = live.document
+    const [limiter] = live.masterEffects.inserts
+    expect(live.masterPlate()).toBeNull()
+    expect(live.composedReverbMix).toBe(0)
+
+    live.setPerformSpace(1)
+    live.setPerformSpace(0.25)
+    // The dial stands where it was put, and that is all: the plate that left is told nothing, the piece is
+    // not edited, and no plate comes back for it.
+    expect(live.performSpace).toBe(0.25)
+    expect(mixes(plateNode)).toEqual([])
+    expect(live.document.score).toBe(score)
+    expect(live.masterPlate()).toBeNull()
+    expect(live.engine.master.inserts).toEqual([live.vibeStage, live.toneStage, limiter])
+
+    // The piece turns its Mix up, which puts a plate on the master again: that one is where the dial stands.
+    await turn(live, { mix: 0.4 })
+    expect(reverbOf(live.document.score).mix).toBe(0.4)
+    expect(plateOf(live).getParam('mix')).toBeCloseTo(0.2)
     await live.close()
   })
 
