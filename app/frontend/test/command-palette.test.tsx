@@ -441,9 +441,9 @@ describe('CommandPalette', () => {
     expect(resolveInfo(screen.getByTestId('command-palette-backdrop'), document.body)?.text).toContain(
       `Key: ${shortcutLabel('overlay.dismiss')}.`,
     )
-    const loop = rows().find((row) => titleOf(row) === 'Loop on or off')!
+    const loop = rows().find((row) => titleOf(row) === 'Loop the selection, or the loop on or off')!
     expect(resolveInfo(loop, document.body)).toEqual({
-      title: 'Loop on or off',
+      title: 'Loop the selection, or the loop on or off',
       text: `Enter or a press does this, and the list closes.\nKey: ${shortcutLabel('loop.toggle')}.`,
     })
     expect(undescribedControls(container)).toEqual([])
@@ -619,6 +619,8 @@ describe('usePaletteCommands', () => {
       onSignature: vi.fn(),
       onGrid: vi.fn(),
       loopEnabled: true,
+      braced: true,
+      onLoopWhole: vi.fn(),
       strokeSelected: true,
       partSelected: true,
       agentBusy: true,
@@ -669,6 +671,7 @@ describe('usePaletteCommands', () => {
       'Repeats: 1 hour',
       'Repeats: 8 hours',
       'Repeats: never',
+      'Loop the whole piece',
       'New seed',
       'Brush size 1',
       'Brush size 2',
@@ -695,11 +698,12 @@ describe('usePaletteCommands', () => {
     const page = actions()
     const { result } = renderHook(() => usePaletteCommands(page))
     const list = result.current
-    byTitle(list, 'Loop on or off').run()
+    byTitle(list, 'Loop the selection, or the loop on or off').run()
     byTitle(list, 'Theme: dusk').run()
     byTitle(list, 'Vibe: cassette').run()
     byTitle(list, 'Age: 2 rows a pass').run()
     byTitle(list, 'Repeats: 1 hour').run()
+    byTitle(list, 'Loop the whole piece').run()
     byTitle(list, 'New seed').run()
     byTitle(list, 'Brush size 3').run()
     byTitle(list, 'Show or hide the export panel').run()
@@ -719,6 +723,8 @@ describe('usePaletteCommands', () => {
     expect(page.onVibe).toHaveBeenCalledWith('cassette')
     expect(page.onAge).toHaveBeenCalledWith(2)
     expect(page.onRealign).toHaveBeenCalledWith('1h')
+    // The way back from a loop brace: a row of its own, with no key.
+    expect(page.onLoopWhole).toHaveBeenCalledTimes(1)
     expect(page.onReseed).toHaveBeenCalledTimes(1)
     expect(page.onBrushRows).toHaveBeenCalledWith(3)
     // The panel, its Publish page, and that page turned to the public place: one handler each.
@@ -818,7 +824,7 @@ describe('usePaletteCommands', () => {
     expect(second.onReseed).toHaveBeenCalledTimes(1)
   })
 
-  it('dims what there is nothing for: the stroke\'s own with none selected, Realign with the loop off, Stop with the agent at rest', () => {
+  it('dims what there is nothing for: the stroke\'s own with none selected, Realign with the loop off, the whole piece with no brace, Stop with the agent at rest', () => {
     // Read by BPM, so the grid's rows have a grid to set: read by time they are dimmed too, which the next test is about.
     const time: PaletteActions['time'] = { by: 'bpm', signature: { beats: 4, unit: 4 }, grid: { step: '1/4', triplet: false, snap: true } }
     const { result, rerender } = renderHook((page: PaletteActions) => usePaletteCommands(page), {
@@ -847,6 +853,13 @@ describe('usePaletteCommands', () => {
       'Repeats: 8 hours',
       'Repeats: never',
     ])
+    // The whole piece is somewhere to go back to only from a loop brace: with none, and on a page that says nothing of one.
+    rerender(actions({ time, braced: false }))
+    expect(off(result.current)).toEqual(['Loop the whole piece'])
+    rerender(actions({ time, braced: undefined, onLoopWhole: undefined }))
+    expect(off(result.current)).toEqual(['Loop the whole piece'])
+    // A page with no way back takes the row as nothing, where it is run all the same.
+    expect(() => byTitle(result.current, 'Loop the whole piece').run()).not.toThrow()
     rerender(actions({ time, agentBusy: false }))
     expect(off(result.current)).toEqual(['Stop the agent'])
   })

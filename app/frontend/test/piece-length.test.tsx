@@ -3,7 +3,7 @@
 import { resolveInfo } from '@kieranklaassen/live-mix/react'
 import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
 import { useState, type ComponentProps } from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { DEFAULT_SIGNATURE, MAX_BARS, barPlaceLabel, maxBars, setFieldTime } from '@/audio/tempo'
 import LengthField, { doubleTitle, lengthFigure, lengthTitle, typedBars } from '@/pages/live/length-field'
@@ -489,6 +489,92 @@ describe('The loop brace on the ruler', () => {
     view.rerender(<Timeline {...props} loopEnabled={false} />)
     expect(screen.getByTestId('loop-brace').dataset.lit).toBe('false')
     expect(screen.getByTestId('loop-brace').className).not.toContain('border-al-accent')
+  })
+
+  describe('around a part of the piece', () => {
+    // jsdom lays nothing out, and a brace around a part is drawn to scale: the pane is 800 px for the 32 s of
+    // sixteen bars, 25 px a second.
+    let width: { mockRestore: () => void }
+    beforeEach(() => {
+      width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800)
+    })
+    afterEach(() => width.mockRestore())
+
+    const BRACE = { startSec: 8, endSec: 12 }
+    const part = () => screen.getByTestId('loop-brace-part')
+    const shades = () => screen.queryAllByTestId('loop-outside')
+
+    it('is not drawn while the loop is the whole piece: the one brace is lit, and nothing is shaded', () => {
+      const { props, view } = timeline()
+      expect(screen.getByTestId('loop-brace').dataset.lit).toBe('true')
+      expect(screen.queryByTestId('loop-brace-part')).toBeNull()
+      expect(shades()).toEqual([])
+      // Said outright, no brace is the same as none handed in.
+      view.rerender(<Timeline {...props} brace={null} />)
+      expect(screen.queryByTestId('loop-brace-part')).toBeNull()
+      expect(shades()).toEqual([])
+    })
+
+    it('is lit in place of the whole piece\'s brace while the loop is on, from its start to its end, with the field outside it shaded', () => {
+      const { view } = timeline({ brace: BRACE })
+      expect(part().dataset.lit).toBe('true')
+      expect(part().dataset.from).toBe('8')
+      expect(part().dataset.to).toBe('12')
+      expect(part().className).toContain('border-al-accent')
+      expect([part().style.left, part().style.width]).toEqual(['200px', '100px'])
+      // The whole piece's brace is still there, grey: the loop does not come round on it.
+      const whole = screen.getByTestId('loop-brace')
+      expect(whole.dataset.lit).toBe('false')
+      expect(whole.className).not.toContain('border-al-accent')
+      expect(shades().map((shade) => [shade.dataset.side, shade.style.left, shade.style.width])).toEqual([
+        ['before', '0px', '200px'],
+        ['after', '300px', '500px'],
+      ])
+      expect(infoOf('loop-brace-part')).toMatchObject({ title: 'Loop brace', text: expect.stringContaining('4 s of it: the timeline comes round on this stretch alone') })
+      expect(infoOf('loop-brace-part')?.text).toContain('A double-click on the brace loops the whole piece again')
+      // The end of the piece says which of the two braces is which.
+      expect(infoOf('loop-brace-end')?.text).toContain('The grey brace along the top of the ruler is the whole piece, 32 seconds')
+      expect(resolveInfo(shades()[0], document.body)).toMatchObject({ title: 'Outside the loop', text: expect.stringContaining('not heard') })
+      expect(undescribedControls(view.container)).toEqual([])
+    })
+
+    it('says its ends to the millisecond, and shades one side only where it starts or ends with the piece', () => {
+      const { props, view } = timeline({ brace: { startSec: 0, endSec: 2.0004 } })
+      expect([part().dataset.from, part().dataset.to]).toEqual(['0', '2'])
+      expect(shades().map((shade) => shade.dataset.side)).toEqual(['after'])
+      view.rerender(<Timeline {...props} brace={{ startSec: 30.5, endSec: 32 }} />)
+      expect([part().dataset.from, part().dataset.to]).toEqual(['30.5', '32'])
+      expect(shades().map((shade) => shade.dataset.side)).toEqual(['before'])
+    })
+
+    it('waits unlit with the loop off, and shades nothing: the timeline plays through from end to end', () => {
+      const { props, view } = timeline({ brace: BRACE, loopEnabled: false })
+      expect(part().dataset.lit).toBe('false')
+      expect(part().className).not.toContain('border-al-accent')
+      expect([part().dataset.from, part().dataset.to]).toEqual(['8', '12'])
+      expect(screen.getByTestId('loop-brace').dataset.lit).toBe('false')
+      expect(shades()).toEqual([])
+      expect(infoOf('loop-brace-part')?.text).toContain('the loop is off')
+      expect(undescribedControls(view.container)).toEqual([])
+      // Switched on again, it is the loop.
+      view.rerender(<Timeline {...props} loopEnabled />)
+      expect(part().dataset.lit).toBe('true')
+      expect(shades()).toHaveLength(2)
+    })
+
+    it('asks for the whole piece again on a double-click, and on nothing less', () => {
+      const onLoopWhole = vi.fn()
+      timeline({ brace: BRACE, onLoopWhole })
+      fireEvent.click(part())
+      expect(onLoopWhole).not.toHaveBeenCalled()
+      fireEvent.doubleClick(part())
+      expect(onLoopWhole).toHaveBeenCalledTimes(1)
+      cleanup()
+      // Where the page gives it nothing to ask, a double-click does nothing.
+      timeline({ brace: BRACE })
+      expect(() => fireEvent.doubleClick(part())).not.toThrow()
+      expect(part().dataset.lit).toBe('true')
+    })
   })
 
   it('counts the ruler in time, at round seconds, to the end of a piece that is not sixteen bars', () => {
