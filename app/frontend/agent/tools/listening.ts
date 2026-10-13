@@ -270,8 +270,11 @@ function stretchOf(frames: number) {
   let jumped = false
   const held: (() => void)[] = []
   return {
-    /** Hands what an ear captures of the stretch to a reading; `heard` is called after each chunk of it. */
-    feed(ear: TakeRecorder, hearing: Hearing, heard?: () => void): void {
+    /**
+     * Hands what an ear captures of the stretch to a reading; `heard` is called after each chunk of it.
+     * `onTimeline`: what the ear hears is played by the timeline, so a jump of the playhead cuts it.
+     */
+    feed(ear: TakeRecorder, hearing: Hearing, onTimeline: boolean, heard?: () => void): void {
       // What the ear caught before the stretch: no more of it is kept than the reading takes.
       let before: [Float32Array, Float32Array][] = []
       let kept = 0
@@ -280,7 +283,7 @@ function stretchOf(frames: number) {
         const right = chunk.channels[1] ?? left
         const skip = Math.max(0, Math.min(left.length, (from ?? 0) - chunk.startFrame))
         const count = Math.min(left.length - skip, frames - hearing.heardFrames)
-        if (skip > 0 && hearing.heardFrames === 0 && !jumped) {
+        if (skip > 0 && hearing.heardFrames === 0 && !(jumped && onTimeline)) {
           before.push([left.subarray(0, skip), right.subarray(0, skip)])
           kept += skip
           while (before.length > 1 && kept - before[0][0].length >= hearing.leadFrames) kept -= before.shift()![0].length
@@ -301,7 +304,8 @@ function stretchOf(frames: number) {
     },
     /**
      * The stretch begins at this frame of the audio clock. `afterJump`: the playhead was put there while
-     * the piece played, so what sounded before it is another place of the piece and is not read with it.
+     * the piece played, so what the timeline sounded before it is another place of the piece and is not
+     * read with it. The keys and the live input play on through a jump and keep what sounded before.
      */
     begin(frame: number, afterJump = false): void {
       from = frame
@@ -512,14 +516,15 @@ export const listeningTools: AgentTool[] = [
           if (every.every((hearing) => hearing.heardFrames >= frames)) enough(true)
           else rest ??= setTimeout(() => enough(true), LAST_CHUNK_MS)
         }
-        stretch.feed(ears.out, out, () => {
+        const onTimeline = channel === 'master' || channel === 'sound'
+        stretch.feed(ears.out, out, onTimeline, () => {
           // An effect's readings are taken as the sound comes in, a dozen times a second.
           watched.forEach(take)
           whole()
         })
-        if (into && ears.into) stretch.feed(ears.into, into, whole)
-        ears.after.forEach(({ ear }, index) => stretch.feed(ear, afterEach[index], whole))
-        for (const each of under) stretch.feed(each.ears.out, each.hearing, whole)
+        if (into && ears.into) stretch.feed(ears.into, into, onTimeline, whole)
+        ears.after.forEach(({ ear }, index) => stretch.feed(ear, afterEach[index], onTimeline, whole))
+        for (const each of under) stretch.feed(each.ears.out, each.hearing, each.channel === 'sound', whole)
         // The ears capture from before the stretch, so its first instant is in what they hold, and so is
         // what sounded right before it.
         for (const ear of [ears.out, ...(ears.into ? [ears.into] : []), ...ears.after.map((point) => point.ear), ...under.map((each) => each.ears.out)]) {
@@ -527,6 +532,7 @@ export const listeningTools: AgentTool[] = [
         }
         await new Promise((resolve) => setTimeout(resolve, EARS_FIRST_MS))
 
+        if (host.arrangement.piece !== piece) fail('Another piece took the field as this began to listen, so nothing was played: listen again.')
         // How the timeline stands is read here, right before it is started or moved: what the person did
         // with it while the ears were opened is theirs, and a take that began then runs with the loop.
         before = host.state()

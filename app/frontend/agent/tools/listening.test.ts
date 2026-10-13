@@ -252,7 +252,7 @@ describe('listen', () => {
       made,
       { seconds: 1 },
       ([master]) => {
-        host.page.recording = { state: 'armed', error: null }
+        host.page.recording = { state: 'arming', error: null }
         hand(master.ears.out, tone(440, -12), 1)
       },
       { early: true },
@@ -262,7 +262,7 @@ describe('listen', () => {
     // With a place asked for, the playhead stays under the take and the answer says so.
     host.page.recording = { state: 'idle', error: null }
     const seek = vi.spyOn(host, 'seek')
-    const { outcome } = await listen(
+    const { outcome, opened } = await listen(
       made,
       { seconds: 1, fromSec: 2 },
       () => {
@@ -273,6 +273,10 @@ describe('listen', () => {
     expect(outcome).toMatchObject({ ok: false, error: expect.stringMatching(/^A take is being recorded/) })
     expect(seek).not.toHaveBeenCalled()
     expect(host.state().transport).toBe('stopped')
+    // The ears are off, and the next listen is not held up by this one.
+    for (const { ears } of opened) expect(ears.out.recording).toBe(false)
+    host.page.recording = { state: 'idle', error: null }
+    expect(await hear(made, {}, tone(440, -12))).toMatchObject({ seconds: 1 })
   })
 
   it('moves the playhead of a piece that plays, and says so', async () => {
@@ -286,8 +290,46 @@ describe('listen', () => {
     vi.spyOn(made.engine.engine.transport, 'anchor', 'get').mockReturnValue({ contextTime: 0.1, positionSec: 6, iteration: 0 })
     const from = Math.round(0.1 * RATE)
     const jump: Signal = (frame) => (frame < from ? tone(1000, -6)(frame) : tone(220, -12)(frame))
-    const { outcome } = await listen(made, { seconds: 1, fromSec: 6 }, ([master]) => hand(master.ears.out, jump, 1.2))
+    // As in the page, the ears have what sounded before the jump in hand when the stretch is begun.
+    const { outcome } = await listen(made, { seconds: 1, fromSec: 6 }, ([master]) => hand(master.ears.out, jump, 1.2), { early: true })
     expect(answer(outcome).spectrum.tones.map((each: { note: string }) => each.note)).toEqual(['A3'])
+  })
+
+  it('keeps what the live input sounded before a jump: the input plays on through it', async () => {
+    const made = await audioHost()
+    const { host, engine } = made
+    host.setTransport('playing')
+    vi.spyOn(engine.engine.transport, 'anchor', 'get').mockReturnValue({ contextTime: 0.1, positionSec: 6, iteration: 0 })
+    // A tone that was going before the jump and goes on after it is not read as beginning with a click.
+    const { outcome } = await listen(made, { seconds: 1, fromSec: 6, channel: 'input' }, ([input]) => hand(input.ears.out, tone(100, -12), 1.2), { early: true })
+    expect(answer(outcome).spectrum.high).toBe(-100)
+  })
+
+  it('leaves a timeline the person started while the ears were opened to the person', async () => {
+    const made = await audioHost()
+    const { host } = made
+    const { outcome } = await listen(
+      made,
+      { seconds: 1 },
+      ([master]) => {
+        host.setTransport('playing')
+        hand(master.ears.out, tone(440, -12), 1)
+      },
+      { early: true },
+    )
+    // It listened to the piece as it played, and did not take the Play for its own to stop.
+    expect(answer(outcome).timeline.played).toBe(true)
+    expect(answer(outcome).notes).toBeUndefined()
+    expect(host.state().transport).toBe('playing')
+  })
+
+  it('plays nothing of a piece that took the field while the ears were opened', async () => {
+    const made = await audioHost()
+    const { host } = made
+    const { outcome, opened } = await listen(made, { seconds: 1 }, () => host.newSession(), { early: true })
+    expect(outcome).toEqual({ ok: false, error: 'Another piece took the field as this began to listen, so nothing was played: listen again.' })
+    expect(host.state().transport).toBe('stopped')
+    for (const { ears } of opened) expect(ears.out.recording).toBe(false)
   })
 
   it('reads what the ears caught before the stretch was begun', async () => {
@@ -777,7 +819,7 @@ describe('listen', () => {
   it('does not answer a take\'s Record: it listens to the take as it runs', async () => {
     const made = await audioHost()
     const { host } = made
-    host.page.recording = { state: 'armed', error: null }
+    host.page.recording = { state: 'arming', error: null }
     const heard = await hear(made, {}, tone(440, -12))
     expect(heard.timeline).toEqual({ played: false })
     expect(host.state().transport).toBe('stopped')
