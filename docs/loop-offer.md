@@ -1,17 +1,17 @@
-# A sound that runs past the end of the loop
+# A sound longer than the loop
 
-A sound laid on the field whole lands cut at the end of the loop where it
-runs over it: one longer than the whole loop wherever it is laid, and a
-shorter one laid late enough in it. The page then asks once: **Extend the
-loop**, or **Keep the loop**.
+A sound dropped on the field lands cut at the end of the loop where it runs
+over it. Where the sound is longer than the whole loop, the page asks once,
+in a window in the middle of the dimmed page: **Extend the loop**, or **Keep
+the loop**.
 
 - **Extend the loop** makes the piece long enough for the whole sound from
   where its stroke starts, and the stroke as long as the sound. The piece
   still comes round: it is a longer loop, not a sound played once. Nothing
   else moves. It is one undo step, and undo puts the piece and the stroke
-  back as they were.
+  back as the drop left them.
 - **Keep the loop** leaves the piece and the stroke as they are, and the
-  note goes. Length (Bars, in a piece read by BPM), in the row over the
+  window goes. Length (Bars, in a piece read by BPM), in the row over the
   field, still makes the piece longer at any time.
 
 ## When it asks
@@ -25,18 +25,17 @@ After a sound is put on the field whole:
 - laid with Return on a row of the browser,
 - painted by the agent's `add_strokes` with no `durationSec`.
 
-And only where that leaves the sound cut at the end of the loop: a sound
-the loop has room for from where it was laid is not asked about. A sound of
-16 seconds in a piece of 32 is asked about when it is laid after the
-sixteenth second, and not before. A stroke the brush was dragged over is as
-long as it was drawn, so it is not asked about, whatever its sound's
-length.
+And only while the sound is longer than the whole loop. A sound that fits
+in the loop and is cut only because it was dropped late in it is not asked
+about. A stroke the brush was dragged over is as long as it was drawn, so
+it is not asked about either.
 
-The note is about one stroke, the last one laid whole. It stands for as long
-as that stroke is as it was laid: it goes by itself when the stroke is
-moved, trimmed, reversed or erased, or the piece is made long enough some
-other way, and it is not raised again for that stroke. A sound whose audio
-is still being read is asked about once its length is known.
+The window is about one stroke, the last one laid whole. It stands for as
+long as that stroke is as it was laid: it goes by itself when the stroke
+is moved, trimmed, reversed or erased, or the piece is made long enough
+some other way (by the agent, or from another station), and it is not
+raised again for that stroke. A sound whose audio is still being read is
+asked about once its length is known.
 
 ## How long the piece gets
 
@@ -55,12 +54,12 @@ says that it is still cut at the end.
 
 | | |
 |---|---|
-| The page | A note on the foot of the field, at the right. In focus mode, among the notes of the bar under the field. Under a finger it is 40px tall with its words on two lines |
-| Find (Mod+K) | "Extend the loop to hold …" and "Keep the loop: leave … cut at its end", in Piece, while the note asks. Neither has a key: Live has none for this |
+| The page | A window in the middle of the page, which is dimmed behind it, on every screen and in focus mode alike. Its title names the sound; under it, how long the sound and the piece are and how long the piece would be. Its two answers are two rows tall. Extend the loop is the lit one and has the keyboard: Enter extends. Keep the loop, Esc and a press on the dimmed page keep the loop |
+| The keys | While it asks, the keys are the window's, as with every window over the page: nothing else is done by key or by press until it is answered. When it closes, the focus goes back where it was |
 | The agent | `get_state` has the offer as `timeline.loopOffer` while it is up, and `add_strokes` answers with it; `answer_loop_offer` with `extend` true or false is the two presses |
-| A station in control mode | The note is the station's own, and extending is an edit made there, as the piece's length is |
+| A station in control mode | The window is the station's own, and extending is an edit made there, as the piece's length is |
 
-The note is not saved with the piece and is no undo step: a piece opened
+The offer is not saved with the piece and is no undo step: a piece opened
 again asks nothing.
 
 ## How it is done
@@ -71,14 +70,17 @@ it). `loopOfferFor` says whether a stroke is up for an offer in a piece and
 to how many bars; `Arrangement.extendToHold` is the one step that sets the
 piece's length and the stroke's, with the length's own ops, so everything a
 change of length carries (the lanes, the realign) goes with it.
-`loop-offer-note.tsx` draws the note.
+`loop-offer-window.tsx` draws the window, from the parts the other windows
+over the page are made of. The field says when a click of the brush laid a
+whole sound (`onLaidWhole`), and the page asks for that stroke as it does
+after a drop.
 
 ## Measured, and not
 
 Measured in headless Chromium on the static build, at 1440 by 900, on a
 phone's screen (390 by 844, touched) and a tablet's (1024 by 768, touched):
-the drop, the note and where it stands, both presses, undo, Return in the
-browser, the agent's stroke, a piece read by BPM in 3/4, Find's rows, a
-click of the brush, a sound that fits in the loop dropped late in it, and
-that a sound the loop has room for, a stroke the brush was dragged over and
-a trimmed stroke raise nothing. Nothing here was heard.
+the drop, the window and where it stands, both answers, Enter, Esc and a
+press on the dimmed page, undo, Return in the browser, a click and a tap of
+the brush, the agent's stroke, a piece read by BPM, and that a short sound,
+a stroke the brush was dragged over and a trimmed stroke raise nothing.
+Nothing here was heard.

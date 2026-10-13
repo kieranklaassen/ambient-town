@@ -1238,7 +1238,7 @@ describe('answer_loop_offer', () => {
     expect(tool.description).toContain('Extend the loop, or Keep the loop')
   })
 
-  it('is raised by a stroke laid whole that runs past the end of the loop, and told with the stroke', async () => {
+  it('is raised by a stroke laid whole that is longer than the loop, and told with the stroke', async () => {
     const { host, laid, strokeId } = await dropped()
     // The stroke is cut at the end of the loop, as a drop leaves it.
     expect(span(host, strokeId)).toEqual([0, 32])
@@ -1253,23 +1253,14 @@ describe('answer_loop_offer', () => {
       extendedLoopLengthSec: 46,
     })
     expect(laid.ask).toContain('answer_loop_offer')
-    // The person sees the same offer in the top bar, and get_state has it.
+    // The person sees the same offer in the window in the middle of the page, and get_state has it.
     expect(host.loopOffers.strokeId).toBe(strokeId)
     const state = await call(host, 'get_state')
     expect(state.timeline.loopOffer).toEqual(laid.loopOffer)
     expect(state.hints.join(' ')).toContain('answer_loop_offer')
   })
 
-  it('is raised by a sound that fits in the loop and is laid where it runs past its end', async () => {
-    // Twenty seconds from 16 end at 36: eighteen bars.
-    const { host, laid, strokeId } = await dropped(16, 20)
-    expect(span(host, strokeId)).toEqual([16, 16])
-    expect(laid.loopOffer).toMatchObject({ soundSec: 20, bars: 16, extendedBars: 18, extendedLoopLengthSec: 36 })
-    expect(await call(host, 'answer_loop_offer', { extend: true })).toMatchObject({ answered: 'extended', bars: 18 })
-    expect(span(host, strokeId)).toEqual([16, 20])
-  })
-
-  it('is not raised by a stroke painted to a length, nor by a sound the loop has room for', async () => {
+  it('is not raised by a stroke painted to a length, nor by a sound that fits the loop', async () => {
     const host = createTestHost({ library: [{ id: 7, name: 'Rain', url: '/samples/rain.wav' }] })
     host.page.sampleInfo = new Map([[7, { peaks: null, analysis: null, durationSec: 45 }]])
     const painted = await call(host, 'add_strokes', { strokes: [{ soundId: 7, startSec: 0, durationSec: 32 }] })

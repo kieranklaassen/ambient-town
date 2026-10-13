@@ -1,26 +1,24 @@
-// A sound that runs past the end of the loop, and the offer to make the loop
-// long enough for it.
+// A sound longer than the loop, and the offer to make the loop as long.
 //
-// A sound laid on the field whole lands cut at the end of the loop where it
-// runs over it: one longer than the whole loop wherever it is laid, and a
-// shorter one laid late enough. The page then asks once, in a note on the
-// field's foot: Extend the loop, or Keep the loop. Extended, the piece is the
-// first whole bar that holds the sound from where its stroke starts, and the
-// stroke is as long as the sound. The piece still comes round: it is a longer
-// loop, not a sound played once.
+// A sound dropped on the field lands cut at the end of the loop where it runs
+// over it. Where the sound is longer than the whole loop, the page asks once,
+// in a window in the middle of the page: Extend the loop, or Keep the loop.
+// Extended, the piece is the first whole bar that holds the sound from where
+// its stroke starts, and the stroke is as long as the sound. The piece still
+// comes round: it is a longer loop, not a sound played once.
 //
 // This module is the reckoning, the words, and the one stroke the offer is up
-// for; `loop-offer-note.tsx` draws it. Nothing here is React. What a person
+// for; `loop-offer-window.tsx` draws it. Nothing here is React. What a person
 // sees of it is in `docs/loop-offer.md`.
 //
-// - The offer is about one stroke: the last sound laid whole (dragged out of
-//   the browser, a sound of the hand carried onto the field, a click of the
-//   brush, Return on a row of the browser, an agent's stroke laid without a
-//   length). A newer one takes its place. A stroke the brush was dragged
+// - The offer is about one stroke: the last sound dropped whole (dragged out
+//   of the browser, a sound of the hand carried onto the field, a click of
+//   the brush, Return on a row of the browser, an agent's stroke laid without
+//   a length). A newer one takes its place. A stroke the brush was dragged
 //   over is as long as it was drawn, and is not asked about.
-// - It stands only while that stroke is as it was laid: read, entered at the
-//   sound's start, played forwards, and cut at the end of the loop with more
-//   of its sound to come (`loopOfferFor`). A stroke that was moved or trimmed
+// - It stands only while that stroke is as it was dropped: read, entered at
+//   the sound's start, played forwards, and cut at the end of a loop the
+//   sound is longer than (`loopOfferFor`). A stroke that was moved or trimmed
 //   has been given its length by hand, and a piece made longer has room for
 //   it: there is nothing left to ask.
 // - A piece can be 256 bars of four at most. A sound longer than that from
@@ -65,17 +63,15 @@ function fieldSpan(): PieceSpan {
 
 /**
  * The offer a stroke is up for in a piece, or null when there is none to
- * make: its sound is not read yet, the stroke holds all of it, the stroke is
- * not as laying it whole leaves it (it enters its sound later, plays
- * backwards, or does not end at the loop's end), or the piece is as long as
- * one can be.
+ * make: its sound is not read yet or is no longer than the loop, the stroke
+ * is not as a drop leaves it (it enters its sound later, plays backwards, or
+ * does not end at the loop's end), or the piece is as long as one can be.
  */
 export function loopOfferFor(stroke: SampleRegion, piece: PieceSpan = fieldSpan()): LoopOffer | null {
   const soundSec = stroke.sourceDurationSec
   if (soundSec == null || stroke.offsetSec !== 0 || stroke.reversed) return null
-  // The stroke holds the whole sound: nothing of it is cut.
-  if (soundSec <= stroke.durationSec + TOUCH_SLACK_SEC) return null
   const loopSec = loopLengthAt(piece.bpm, piece.bars, piece.barBeats)
+  if (soundSec <= loopSec + TOUCH_SLACK_SEC) return null
   if (Math.abs(clipEndSec(stroke) - loopSec) > TOUCH_SLACK_SEC) return null
   const barSec = loopLengthAt(piece.bpm, 1, piece.barBeats)
   const most = maxBars(piece.barBeats)
@@ -108,7 +104,7 @@ export function strokeToSound(stroke: SampleRegion, loopSec: number): SampleRegi
 /**
  * The stroke the offer is up for: one at a time, held beside the arrangement
  * and not in it, so it is neither saved nor an undo step. The page draws the
- * note from it and an agent's tools read and answer the same one.
+ * window from it and an agent's tools read and answer the same one.
  */
 export class LoopOffers {
   private asked: string | null = null
@@ -131,7 +127,7 @@ export class LoopOffers {
     this.set(strokeId)
   }
 
-  /** The offer was answered, or there is nothing left to ask: the note goes. */
+  /** The offer was answered, or there is nothing left to ask: the window goes. */
   clear(): void {
     this.set(null)
   }
@@ -169,9 +165,9 @@ export interface ExtendablePiece {
 }
 
 /**
- * Answers the offer, as a press on the note does: extended, the piece takes
+ * Answers the offer, as a press in the window does: extended, the piece takes
  * the bars the offer names and the stroke its sound's length, in one undo
- * step; kept, nothing changes. Either way the note goes. Returns the offer
+ * step; kept, nothing changes. Either way the window goes. Returns the offer
  * that was answered, with the bars the piece now has where it was extended;
  * null when no offer stood.
  */
@@ -192,17 +188,26 @@ export function answerLoopOffer(
 export const EXTEND_LOOP = 'Extend the loop'
 export const KEEP_LOOP = 'Keep the loop'
 
-/** The heading of the note in the info view. */
-export const LOOP_OFFER_HEADING = 'Cut at the end of the loop'
+/** The heading of the window in the info view. */
+export const LOOP_OFFER_HEADING = 'Longer than the loop'
 
-/** The note's one line. It is true of a sound longer than the whole loop and of a shorter one laid late. */
+/** The window's title: which sound it is about. */
 export function loopOfferText(offer: LoopOffer): string {
-  return `${offer.name} runs past the end of the loop`
+  return `${offer.name} is longer than the loop`
 }
 
-/** What the info view says of the note. A piece read by tempo says its bars, as the rest of the page does. */
+/** What the window says under its title, which names the sound: why it asks, and what extending comes to. A piece read by tempo says its bars. */
+export function loopOfferQuestion(offer: LoopOffer, byTempo = false, bpm: number = TEMPO_BPM): string {
+  const to = pieceWords(offer.toBars, byTempo, bpm)
+  const extended = offer.cut
+    ? `${EXTEND_LOOP} makes the piece ${to}, the longest a piece can be: the sound is still cut at the end.`
+    : `${EXTEND_LOOP} makes the piece ${to}: room for the whole sound, and it still comes round as a loop.`
+  return `It is ${secondsWords(offer.soundSec)} long and the piece is ${pieceWords(offer.bars, byTempo, bpm)}, so its stroke is cut at the end of the loop. ${extended}`
+}
+
+/** What the info view says of the window. A piece read by tempo says its bars, as the rest of the page does. */
 export function loopOfferInfo(offer: LoopOffer, byTempo = false, bpm: number = TEMPO_BPM): string {
-  return `${offer.name} is ${secondsWords(offer.soundSec)} long and the piece ${pieceWords(offer.bars, byTempo, bpm)}: from where its stroke starts it runs past the end of the loop, and is cut there. ${EXTEND_LOOP} makes the piece long enough for all of it. ${KEEP_LOOP} leaves both as they are.`
+  return `${offer.name} is ${secondsWords(offer.soundSec)} long and the piece ${pieceWords(offer.bars, byTempo, bpm)}, so its stroke is cut at the end of the loop. ${EXTEND_LOOP} makes the piece long enough for all of it. ${KEEP_LOOP} leaves the piece and the stroke as they are.`
 }
 
 /** What the info view says of the press that extends. */
@@ -216,12 +221,5 @@ export function extendLoopInfo(offer: LoopOffer, byTempo = false, bpm: number = 
 
 /** What the info view says of the press that keeps. */
 export function keepLoopInfo(offer: LoopOffer, byTempo = false, bpm: number = TEMPO_BPM): string {
-  return `Leaves the piece ${pieceWords(offer.bars, byTempo, bpm)} long, with the stroke cut at its end, and puts this note away. ${byTempo ? 'Bars' : 'Length'}, in the row over the field, makes the piece longer at any time.`
+  return `Leaves the piece ${pieceWords(offer.bars, byTempo, bpm)} long, with the stroke cut at its end, and shuts this window. ${byTempo ? 'Bars' : 'Length'}, in the row over the field, makes the piece longer at any time.`
 }
-
-/** Find's two rows while the note is up: the keyboard's way to its presses. */
-export const LOOP_OFFER_COMMANDS = {
-  group: 'Piece',
-  extend: { words: 'longer length sample sound whole fit hold room dropped cut end' },
-  keep: { words: 'length sample sound cut end leave dismiss not now dropped' },
-} as const

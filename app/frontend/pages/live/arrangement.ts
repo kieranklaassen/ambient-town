@@ -2105,7 +2105,7 @@ export class Arrangement {
   /**
    * Makes the piece long enough to hold the whole of a stroke's sound from
    * where the stroke starts, and the stroke as long as its sound: the answer
-   * to a sound laid whole that runs past the loop's end (`loop-offer.ts`). The
+   * to a sound dropped on a loop it is longer than (`loop-offer.ts`). The
    * piece takes the first whole bar that holds the sound, and no more than a
    * piece can be; the new bars are empty but for that stroke, and nothing
    * else moves. One undo step, with the length. Returns the bars the piece

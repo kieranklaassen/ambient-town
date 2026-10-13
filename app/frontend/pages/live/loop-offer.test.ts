@@ -12,6 +12,7 @@ import {
   keepLoopInfo,
   loopOfferFor,
   loopOfferInfo,
+  loopOfferQuestion,
   loopOfferText,
   strokeToSound,
   type PieceSpan,
@@ -64,20 +65,13 @@ describe('the offer a stroke is up for', () => {
     expect(loopOfferFor(loop, piece)).toMatchObject({ toBars: 8 })
   })
 
-  it('is made for a sound that fits in the loop and runs past its end where it was laid', () => {
-    // Twenty seconds dropped at 16 are cut at the end, 32: all of it ends at 36, which is 18 bars.
-    const cut = dropped(20, 16)
-    expect(cut.durationSec).toBe(16)
-    expect(loopOfferFor(cut, PIECE)).toMatchObject({ soundSec: 20, bars: 16, toBars: 18, cut: false })
-    // Half a second over the end is one more bar.
-    expect(loopOfferFor(dropped(8, 24.5), PIECE)).toMatchObject({ toBars: 17 })
-  })
-
-  it('is not made for a sound the stroke holds whole', () => {
+  it('is not made for a sound no longer than the loop, wherever it is cut', () => {
     expect(loopOfferFor(dropped(32), PIECE)).toBeNull()
     expect(loopOfferFor(dropped(8), PIECE)).toBeNull()
-    // Up to the end of the loop and not past it.
-    expect(loopOfferFor(dropped(8, 24), PIECE)).toBeNull()
+    // Twenty seconds dropped at 16 are cut at the end, and the sound is still shorter than the loop.
+    const cut = dropped(20, 16)
+    expect(cut.durationSec).toBe(16)
+    expect(loopOfferFor(cut, PIECE)).toBeNull()
   })
 
   it('is not made before the sound is read', () => {
@@ -277,10 +271,21 @@ describe('the answer', () => {
 describe('the words', () => {
   const offer = loopOfferFor(dropped(45), PIECE)!
 
-  it('say the sound and the loop in the note, and the two answers by name', () => {
-    expect(loopOfferText(offer)).toBe('Rain runs past the end of the loop')
+  it('say the sound and the loop in the window\'s title, and the two answers by name', () => {
+    expect(loopOfferText(offer)).toBe('Rain is longer than the loop')
     expect(EXTEND_LOOP).toBe('Extend the loop')
     expect(KEEP_LOOP).toBe('Keep the loop')
+  })
+
+  it('say in the window why it asks and what extending comes to, in seconds or in bars', () => {
+    expect(loopOfferQuestion(offer, false, 120)).toBe(
+      'It is 45 seconds long and the piece is 32 seconds, so its stroke is cut at the end of the loop. Extend the loop makes the piece 46 seconds: room for the whole sound, and it still comes round as a loop.',
+    )
+    expect(loopOfferQuestion(offer, true, 120)).toBe(
+      'It is 45 seconds long and the piece is 16 bars, so its stroke is cut at the end of the loop. Extend the loop makes the piece 23 bars: room for the whole sound, and it still comes round as a loop.',
+    )
+    const long = loopOfferFor(dropped(600), PIECE)!
+    expect(loopOfferQuestion(long, false, 120)).toContain('Extend the loop makes the piece 512 seconds, the longest a piece can be: the sound is still cut at the end.')
   })
 
   it('say seconds in a piece read by time, and nothing of bars', () => {

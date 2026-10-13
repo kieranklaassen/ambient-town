@@ -806,7 +806,7 @@ export interface AgentHost {
   readonly made: MadeLibrary
   /** Strokes an agent has proposed and nobody has answered: the ghosts on the field. */
   readonly proposals: Proposals
-  /** The stroke the page offers to extend the loop for: a sound laid whole that runs past the loop's end (`pages/live/loop-offer.ts`). */
+  /** The stroke the page offers to extend the loop for: a sound dropped on a loop it is longer than (`pages/live/loop-offer.ts`). */
   readonly loopOffers: LoopOffers
   /** Sounds drawn on the field before they exist: each waits for a sound to fill it. */
   readonly sketches: Sketches

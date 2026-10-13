@@ -632,9 +632,6 @@ const FIND: Readonly<Record<string, PressRow>> = {
   'stroke.chords': 'here',
   'strip.mix': stands('set_layout'),
   'strip.chain': stands('set_layout'),
-  // The two presses of the note that offers to extend the loop.
-  'loopOffer.extend': stands('answer_loop_offer'),
-  'loopOffer.keep': stands('answer_loop_offer'),
   // The station cell's own switch: a remote presses Play here to leave, and Control mode there changes nothing.
   'station.control': stands('set_station'),
   'station.play': stands('set_station'),

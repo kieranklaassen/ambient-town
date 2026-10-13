@@ -161,7 +161,7 @@ import { lanePlayheads } from './lane-playheads'
 import { InvitationNote } from './invitation-note'
 import { LinkOfferNote, useLinkOffers } from './link-offer-note'
 import { LoopOffers, answerLoopOffer } from './loop-offer'
-import { LoopOfferNote } from './loop-offer-note'
+import { LoopOfferWindow } from './loop-offer-window'
 import { type LiveInputState } from './live-input-controls'
 import { linkInputsHere } from './live-input-settings'
 import { isLocalFileOf, revokeLocalSampleUrls } from './local-folder'
@@ -726,7 +726,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   ).waiting
   // The ghost under the pointer: the toolbar's hint line is about it.
   const [proposalHover, setProposalHover] = useState<Proposal | null>(null)
-  // A sound laid whole that runs past the loop's end: a note on the field's foot asks whether to make the loop long enough (`loop-offer.ts`).
+  // A sound dropped on a loop it is longer than: a window in the middle of the page asks whether to make the loop as long (`loop-offer.ts`).
   // The offer is up for one stroke, held beside the arrangement like the ghosts, and worked out from the stroke as
   // it stands now, so it goes by itself when the stroke is moved, trimmed or erased, or the piece is made longer.
   const [loopOffers] = useState(() => new LoopOffers())
@@ -746,7 +746,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   useEffect(() => loopOffers.settle(regions, pieceSpan), [loopOffers, loopOfferId, regions, pieceSpan])
   /** A click of the brush laid a whole sound: asked about as a drop is. A stroke the brush was dragged over is as long as it was drawn. */
   const askLoopOffer = useCallback((id: string) => loopOffers.ask(id), [loopOffers])
-  /** Extend the loop, or Keep the loop: the note's two presses, Find's two rows, and what an agent's answer calls. */
+  /** Extend the loop, or Keep the loop: the window's two presses, and what an agent's answer calls. */
   const answerLoop = useCallback(
     (extend: boolean) => void answerLoopOffer(loopOffers, arrangement, extend),
     [arrangement, loopOffers],
@@ -2549,8 +2549,6 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     appUpdate?.status ?? null,
     browserStorage(),
     linkOffers.showing.length > 0 ||
-      // In focus mode the offer to extend the loop is among these notes; out of it, it is on the field's foot.
-      (layout.focus && loopOffer !== null) ||
       (invitations?.made ?? null) !== null ||
       sharedNote.showing.length > 0 ||
       stationNotes.role === 'offered',
@@ -4678,7 +4676,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   }
 
   // A sheet, a menu or a header panel is open over the page: keys and map clicks are for it.
-  const overlayOpen = shortcutsOpen || paletteOpen || settingsOpen || sessionPanel !== null || publishShown || clean.sound !== null || pull.sound !== null || instrumentEditor.instrument !== null
+  const overlayOpen = shortcutsOpen || paletteOpen || settingsOpen || sessionPanel !== null || publishShown || clean.sound !== null || pull.sound !== null || instrumentEditor.instrument !== null || loopOffer !== null
 
   // Key Map and MIDI Map: in either mode a click picks a control, and the
   // next key or controller move is given to it.
@@ -5054,6 +5052,11 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           setPaletteOpen(false)
           return
         }
+        // The window that asks about the loop: Esc is Keep the loop.
+        if (loopOffer !== null) {
+          answerLoop(false)
+          return
+        }
         if (clean.sound !== null) {
           clean.close()
           return
@@ -5154,8 +5157,6 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     onScatter: () => void scatterTheHand(),
     onNewInHand: () => void newHandSound(),
     onStrokeChords: () => openSelectedStrokeMenu(),
-    loopOffer,
-    onLoopOffer: answerLoop,
     bpm,
     onTempo: (next) => void changeTempo(next, 'here'),
     time: { by: pieceTime.by, signature: pieceTime.signature, grid },
@@ -5278,7 +5279,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     )
     ensureSound(sample.sampleId, sample.name, sample.url)
     arrangement.commit([...arrangement.strokes, varied(region)], 'Drop sample')
-    // A sound that runs past the loop's end lands cut there: the note on the field's foot asks whether to make the loop long enough.
+    // A sound longer than the loop lands cut at its end: the window in the middle of the page asks whether to make the loop as long.
     loopOffers.ask(region.id)
     prepareVariant(sample.sampleId)
     lastLaidRef.current = [region.id]
@@ -5322,7 +5323,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     if (brushSample?.id !== sample.id) pickBrush(sample)
     ensureSound(sample.id, sample.name, sample.url)
     arrangement.commit([...arrangement.strokes, varied(region)], 'Lay across the piece')
-    // Laid where it runs past the piece's end, the sound is cut there: asked about as a drop is.
+    // Laid across a piece it is longer than, the sound is cut at the end: asked about as a drop is.
     loopOffers.ask(region.id)
     prepareVariant(sample.id)
     lastLaidRef.current = [region.id]
@@ -6531,12 +6532,6 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // offer stands on the field's foot, as it does in focus mode.
   const stationOffer = <StationOffer station={stationNotes} overField={layout.focus || layout.menuBar} />
   const offerOnField = layout.menuBar && !layout.focus && stationNotes.role === 'offered'
-  // The offer to extend the loop stands on the field's foot on every screen, where the sound was dropped and under
-  // the end its stroke is cut at: between its cells a top bar has room for the two presses and none for what they
-  // are about. In focus mode it is among the notes of the bar under the field.
-  const loopOfferNote = <LoopOfferNote offer={loopOffer} byTempo={byTempo} bpm={bpm} onAnswer={answerLoop} />
-  const loopOfferOnField = !layout.focus && loopOffer !== null
-
   // What the piece holds that this build lacks is said for as long as it holds it. Under a one-row bar the
   // notes lie over the tool row, where a line that stays would hide the tools for good: there it stands on
   // the field's foot, with the offer.
@@ -6558,7 +6553,6 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const topBarNotes = (
     <>
       {layout.statusRows === 0 && agentLine}
-      {!loopOfferOnField && loopOfferNote}
       <LinkOfferNote
         showing={linkOffers.showing}
         onUse={(deviceId) => {
@@ -7149,6 +7143,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             onClose: clean.close,
           }}
         />
+        {/* After the windows a sound is worked on in: it asks about a sound that was just laid, over whatever is open. */}
+        <LoopOfferWindow offer={loopOffer} byTempo={byTempo} bpm={bpm} onAnswer={answerLoop} />
         <ShortcutOverlay
           open={shortcutsOpen}
           onClose={() => setShortcutsOpen(false)}
@@ -7824,9 +7820,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             // here then is the mark on the field's corner, which opens the station list while the top bar is away.
             layout.focus ? <StationMark station={stationNotes} walk={walk} /> : (
             <>
-            {(offerOnField || loopOfferOnField || noteOnField) && (
+            {(offerOnField || noteOnField) && (
               <div className="al-field-offer">
-                {loopOfferOnField && loopOfferNote}
                 {offerOnField && stationOffer}
                 {noteOnField && unknownNoteLine}
               </div>

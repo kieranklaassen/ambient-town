@@ -1,13 +1,12 @@
 // @vitest-environment jsdom
 //
-// The whole page with a sound laid whole where it runs past the loop's end:
-// the note at the foot of the field asks, Extend the loop makes the piece hold
-// the whole sound in one undo step, Keep the loop leaves it cut, and a sound
-// the loop has room for is not asked about. A sound that fits in the loop and
-// is dropped late in it is asked about too, and so is one laid with a click
-// of the brush; a stroke the brush was dragged over is not. In focus mode the note stands in the bar under the
-// field. The sums are in pages/live/loop-offer.test.ts and the note alone in
-// loop-offer-note.test.tsx.
+// The whole page with a sound dropped on a loop it is longer than: a window
+// in the middle of the dimmed page asks, Extend the loop makes the piece hold
+// the whole sound in one undo step, Keep the loop, Esc and a press on the
+// dimmed page leave it cut, and a sound that fits is not asked about. The
+// keys are the window's while it asks. In focus mode it is the same window.
+// The sums are in pages/live/loop-offer.test.ts and the window alone in
+// loop-offer-window.test.tsx.
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
@@ -52,18 +51,14 @@ const LOOP_SEC = 4
 
 /** A sound that keeps time: its length is known from its recipe, with nothing decoded. */
 const timed = (sample: FactorySample) => (sample.sound.bpm === undefined ? undefined : timedDurationSec(sample.id, BPM))
-/** One longer than the loop, and one that fits in it but is longer than half of it. */
+/** One longer than the loop, and one that fits in it. */
 const LONG = FACTORY_SAMPLES.find((sample) => (timed(sample) ?? 0) > LOOP_SEC + 1)!
-const SHORT = FACTORY_SAMPLES.find((sample) => {
-  const sec = timed(sample) ?? Infinity
-  return sec <= LOOP_SEC && sec > LOOP_SEC / 2
-})!
+const SHORT = FACTORY_SAMPLES.find((sample) => (timed(sample) ?? Infinity) <= LOOP_SEC)!
 const LONG_SEC = timed(LONG)!
-const SHORT_SEC = timed(SHORT)!
 /** The first whole bar that holds the long sound from the start of the piece. */
 const TO_BARS = Math.ceil(LONG_SEC / 2 - 1e-6)
 
-describe('the page with a sound laid where it runs past the end of the loop', () => {
+describe('the page with a sound dropped on a loop it is longer than', () => {
   beforeEach(() => {
     vi.stubGlobal('ResizeObserver', NothingToObserve)
     vi.stubGlobal('CompressionStream', undefined)
@@ -145,26 +140,29 @@ describe('the page with a sound laid where it runs past the end of the loop', ()
 
   it('has a sound that keeps time and is longer than the loop to drop, and one that fits', () => {
     expect(LONG_SEC).toBeGreaterThan(LOOP_SEC + 1)
-    expect(SHORT_SEC).toBeLessThanOrEqual(LOOP_SEC)
-    expect(SHORT_SEC).toBeGreaterThan(LOOP_SEC / 2)
+    expect(timed(SHORT)).toBeLessThanOrEqual(LOOP_SEC)
     expect(TO_BARS).toBeGreaterThan(BARS)
   })
 
-  it('asks at the foot of the field, and Extend the loop makes the piece hold the whole sound in one undo step', async () => {
+  it('asks in a window in the middle of the page, and Extend the loop makes the piece hold the whole sound in one undo step', async () => {
     await open()
     expect(one('loop-offer')).toBeNull()
     await drop(LONG)
     // Cut at the end of the loop, as a drop always was.
     await until(() => expect(onField()).toEqual([says(LONG, 0, LOOP_SEC)]))
     await until(() => expect(one('loop-offer')).not.toBeNull())
-    const note = one('loop-offer')!
-    expect(note.textContent).toBe(`${LONG.name} runs past the end of the loopExtend the loopKeep the loop`)
-    // On the field's foot, and not among the top bar's notes, which have no room for the sentence.
-    expect(note.closest('.al-field-offer')).not.toBeNull()
-    expect(one('top-bar')!.contains(note)).toBe(false)
+    const asks = one('loop-offer')!
+    expect(asks.getAttribute('role')).toBe('dialog')
+    expect(asks.querySelector('h2')!.textContent).toBe(`${LONG.name} is longer than the loop`)
+    // A window over the dimmed page, and no longer a line on the field's foot or among the top bar's notes.
+    expect(asks.parentElement).toBe(one('loop-offer-backdrop'))
+    expect(asks.closest('.al-field-offer')).toBeNull()
+    expect(one('top-bar')!.contains(asks)).toBe(false)
     expect(document.querySelectorAll('[data-testid="loop-offer"]')).toHaveLength(1)
     expect(one('loop-offer-extend')!.dataset.bars).toBe(String(TO_BARS))
-    expect(undescribedControls(note.parentElement!)).toEqual([])
+    // The lit answer has the keyboard: Enter extends.
+    expect(document.activeElement).toBe(one('loop-offer-extend'))
+    expect(undescribedControls(one('loop-offer-backdrop')!.parentElement!)).toEqual([])
 
     await act(async () => void fireEvent.click(one('loop-offer-extend')!))
     await until(() => expect(one('loop-offer')).toBeNull())
@@ -191,42 +189,53 @@ describe('the page with a sound laid where it runs past the end of the loop', ()
     expect(await bars()).toBe(BARS)
   })
 
-  it('asks for a sound that fits in the loop and is dropped where it runs past its end', async () => {
-    await open()
-    await drop(SHORT, 2)
-    await until(() => expect(one('loop-offer')).not.toBeNull())
-    expect(onField()).toEqual([says(SHORT, 2, LOOP_SEC - 2)])
-    expect(one('loop-offer')!.textContent).toContain(`${SHORT.name} runs past the end of the loop`)
-    const toBars = Math.ceil((2 + SHORT_SEC) / 2 - 1e-6)
-    expect(one('loop-offer-extend')!.dataset.bars).toBe(String(toBars))
-    await act(async () => void fireEvent.click(one('loop-offer-extend')!))
-    await until(() => expect(one('loop-offer')).toBeNull())
-    expect(onField()).toEqual([says(SHORT, 2, SHORT_SEC)])
-    expect(await bars()).toBe(toBars)
-  })
-
-  it('asks nothing for a sound the loop has room for, and stops asking once the stroke asked about is gone', async () => {
+  it('asks nothing for a sound that fits in the loop', async () => {
     await open()
     await drop(SHORT)
     await until(() => expect(onField()).toHaveLength(1))
     expect(one('loop-offer')).toBeNull()
-    await drop(LONG)
-    await until(() => expect(one('loop-offer')).not.toBeNull())
-    // The stroke that was dropped is selected: Delete takes it off the field, and the note with it.
-    await key({ key: 'Delete', code: 'Delete' })
-    await until(() => expect(onField()).toHaveLength(1))
-    expect(one('loop-offer')).toBeNull()
   })
 
-  it('asks in the bar under the field in focus mode, where the field has no foot of its own', async () => {
+  it('has the keys while it asks, and keeps the loop on Esc', async () => {
+    await open()
+    await drop(LONG)
+    await until(() => expect(one('loop-offer')).not.toBeNull())
+    // The stroke that was dropped is selected, and Delete would take it off the field: not while the window asks.
+    await key({ key: 'Delete', code: 'Delete' })
+    expect(onField()).toEqual([says(LONG, 0, LOOP_SEC)])
+    expect(one('loop-offer')).not.toBeNull()
+    await key({ key: 'Escape', code: 'Escape' })
+    await until(() => expect(one('loop-offer')).toBeNull())
+    expect(onField()).toEqual([says(LONG, 0, LOOP_SEC)])
+    expect(await bars()).toBe(BARS)
+    // The keys are the page's again.
+    await key({ key: 'Delete', code: 'Delete' })
+    await until(() => expect(onField()).toEqual([]))
+  })
+
+  it('keeps the loop on a press on the dimmed page', async () => {
+    await open()
+    await drop(LONG)
+    await until(() => expect(one('loop-offer')).not.toBeNull())
+    const page = one('loop-offer-backdrop')!
+    await act(async () => {
+      fireEvent.pointerDown(page)
+      fireEvent.click(page)
+    })
+    await until(() => expect(one('loop-offer')).toBeNull())
+    expect(onField()).toEqual([says(LONG, 0, LOOP_SEC)])
+    expect(await bars()).toBe(BARS)
+  })
+
+  it('asks in the same window in focus mode', async () => {
     await open(true)
     await drop(LONG)
     await until(() => expect(one('loop-offer')).not.toBeNull())
-    const note = one('loop-offer')!
+    const asks = one('loop-offer')!
     expect(document.querySelectorAll('[data-testid="loop-offer"]')).toHaveLength(1)
-    expect(note.closest('.al-field-offer')).toBeNull()
-    expect(one('focus-strip')!.contains(note)).toBe(true)
-    expect(undescribedControls(note.parentElement!)).toEqual([])
+    expect(asks.parentElement).toBe(one('loop-offer-backdrop'))
+    expect(one('focus-strip')!.contains(asks)).toBe(false)
+    expect(undescribedControls(one('loop-offer-backdrop')!.parentElement!)).toEqual([])
     await act(async () => void fireEvent.click(one('loop-offer-extend')!))
     await until(() => expect(one('loop-offer')).toBeNull())
     expect(onField()).toEqual([says(LONG, 0, LONG_SEC)])
