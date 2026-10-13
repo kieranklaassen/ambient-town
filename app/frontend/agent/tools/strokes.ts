@@ -475,7 +475,7 @@ export const strokeTools: AgentTool[] = [
     name: 'list_strokes',
     title: 'List strokes',
     description:
-      `The strokes on the timeline: each with its id, sound, start, length, row and brush size, its own level in dB when that is not 0 (gainDb), fades, mute, reverse and level automation, and its place: what its row does to it in the depth of the field (level in dB, pan from -1 left to 1 right, top end in Hz, what it sends into the room in dB against its own level). A stroke in front has no place. A stroke left to chance also has its chance, whether it sounds on the pass that is playing (soundsThisPass; on screen one that sits out is drawn faint), and which of the first ${PASSES_TOLD} passes it sounds on with the seed the piece has (soundsOnPasses); for a sound whose lane has a length of its own (set_realign) both count that lane's passes. A stroke that takes chords in turn says them (chords: steps along the key from its sound's own chord, their names in the piece's key, everyPasses, and onThisPass; set_stroke_chords). Also the size of the field, its depth, the seed and the pass, and how fast its strokes age (ageRows, see set_age); while they do, each stroke says how many more passes of the loop it has left alone (passesLeft). Filter by sound or time span.`,
+      `The strokes on the timeline: each with its id, sound, start, length, row and brush size, its own level in dB when that is not 0 (gainDb), fades, mute, reverse and level automation, and its place: what its row does to it in the depth of the field (level in dB, pan from -1 left to 1 right, top end in Hz, what it sends into the room in dB against its own level). A stroke in front has no place. A stroke left to chance also has its chance, whether it sounds on the pass that is playing (soundsThisPass; on screen one that sits out is drawn faint), and which of the first ${PASSES_TOLD} passes it sounds on with the seed the piece has (soundsOnPasses); for a sound whose lane has a length of its own (set_realign) both count that lane's passes. A stroke that takes chords in turn says them (chords: steps along the key from its sound's own chord, their names in the piece's key, everyPasses, and onThisPass; set_stroke_chords). Also the size of the field, its depth, the seed and the pass, and how fast its strokes age (ageRows, see set_age); while they do, each stroke says how many more passes of the loop it has left alone (passesLeft). The stroke that is selected, the strokes where there are several, and the part of them that is selected where one is (selectedPart; select_span). Filter by sound or time span.`,
     area: 'strokes',
     input: object({
       soundId: SOUND_ID,
@@ -489,13 +489,15 @@ export const strokeTools: AgentTool[] = [
         .filter((stroke) => args.fromSec === undefined || clipEndSec(stroke) > args.fromSec)
         .filter((stroke) => args.toSec === undefined || stroke.startSec < args.toSec)
         .map(describeIn(host))
-      const { selectedId, selectedIds } = host.state()
+      const { selectedId, selectedIds, selectedPart } = host.state()
       return {
         ...fieldOf(host),
         total: strokes.length,
         selectedStrokeId: selectedId,
         // Only where there are several: the strokes selected together, the one above picked last.
         ...(selectedIds.length > 1 ? { selectedStrokeIds: selectedIds } : {}),
+        // Only while a part of strokes is selected (select_span): the time between two places, on those strokes.
+        ...(selectedPart ? { selectedPart: { fromSec: round(selectedPart.fromSec), toSec: round(selectedPart.toSec), strokeIds: selectedPart.ids } } : {}),
         strokes,
       }
     },

@@ -132,7 +132,7 @@ One selected stroke is dragged, nudged and duplicated as it always was.
 
 | Tool | Does |
 |---|---|
-| `select_span` | Selects a part for the person: `fromSec`, `toSec`, and `strokeIds` or `soundId` to say which strokes. `get_state` names the part (`selectedPart`) |
+| `select_span` | Selects a part for the person: `fromSec`, `toSec`, and `strokeIds` or `soundId` to say which strokes. `get_state` and `list_strokes` name the part while it is selected (`selectedPart`) |
 | `edit_span` | Edits a part by its two seconds, never by what is selected: `action` is `delete`, `duplicate`, `crop`, `split`, `mute`, `unmute`, `reverse`, `move` or `copy`; `move` and `copy` take `shiftSec` and `shiftRows`. The answer has the pieces the part now is, how far a carry went, and under `heard` what of the cuts changes the sound |
 
 Seconds are taken as given: the snap is not applied.

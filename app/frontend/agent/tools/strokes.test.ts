@@ -1657,11 +1657,17 @@ describe('select_span and edit_span', () => {
     })
     expect([...result.selectedStrokeIds].sort()).toEqual([a, b].sort())
     expect(host.state().selectedPart).toMatchObject({ fromSec: 6, toSec: 10 })
+    // get_state and list_strokes name the part while it is selected.
+    const told = { fromSec: 6, toSec: 10, strokeIds: [a, b] }
+    expect((await call(host, 'get_state')).painting.selectedPart).toEqual(told)
+    expect((await call(host, 'list_strokes')).selectedPart).toEqual(told)
     // Nothing on the field changed: selecting cuts nothing.
     expect(host.arrangement.snapshot.strokes).toHaveLength(3)
     // Selecting anything else lets go of the part.
     await call(host, 'select_stroke', { strokeId: a })
     expect(host.state().selectedPart).toBeNull()
+    expect((await call(host, 'get_state')).painting).not.toHaveProperty('selectedPart')
+    expect(await call(host, 'list_strokes')).not.toHaveProperty('selectedPart')
   })
 
   it('selects by stroke or by sound, the strokes themselves where the times take in all of each, and refuses a part no stroke has', async () => {
