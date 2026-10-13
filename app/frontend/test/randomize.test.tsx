@@ -26,6 +26,7 @@ import { shortcutLabel } from '@/pages/live/keymap'
 import { PLAYS_AS_IT_IS, SampleMenu, VARY_FIELDS, type RandomizeTools } from '@/pages/live/randomize'
 import RandomizeBlock from '@/pages/live/randomize-block'
 import SampleBrowser, { type FactorySampleItem } from '@/pages/live/sample-browser'
+import { SOUND_WAITS, type SoundTools } from '@/pages/live/sound-rows'
 import { switchedOffNote } from '@/pages/live/station-words'
 import { DEFAULT_VARY } from '@/pages/live/stroke-variants'
 import { SwitchedOffContext } from '@/pages/live/use-station-notes'
@@ -328,12 +329,18 @@ interface MenuSpies {
   onChange: ReturnType<typeof vi.fn<(amounts: Partial<VaryAmounts>) => void>>
   onPaint: ReturnType<typeof vi.fn>
   onOpenChain: ReturnType<typeof vi.fn>
+  onClean: ReturnType<typeof vi.fn>
+  onPull: ReturnType<typeof vi.fn>
   onClose: ReturnType<typeof vi.fn>
 }
 
-function Menu({ sample, spies }: { sample: { name: string; varies: boolean }; spies: MenuSpies }) {
+/** What the page hands the menu for the sound's two windows: both, both held, or neither (a remote). */
+type Sound = 'opens' | 'none' | { held: string }
+
+function Menu({ sample, spies, sound }: { sample: { name: string; varies: boolean }; spies: MenuSpies; sound: Sound }) {
   const [amounts, setAmounts] = useState(VARY)
   const [open, setOpen] = useState(true)
+  const tools: SoundTools | undefined = sound === 'none' ? undefined : { onClean: spies.onClean, onPull: spies.onPull, held: sound === 'opens' ? undefined : sound.held }
   return (
     <div data-lm-theme="graphite">
       {open && (
@@ -347,6 +354,7 @@ function Menu({ sample, spies }: { sample: { name: string; varies: boolean }; sp
           }}
           onPaint={spies.onPaint}
           onOpenChain={spies.onOpenChain}
+          sound={tools}
           onClose={() => {
             spies.onClose()
             setOpen(false)
@@ -357,9 +365,9 @@ function Menu({ sample, spies }: { sample: { name: string; varies: boolean }; sp
   )
 }
 
-function menu(sample = FACTORY) {
-  const spies: MenuSpies = { onChange: vi.fn(), onPaint: vi.fn(), onOpenChain: vi.fn(), onClose: vi.fn() }
-  render(<Menu sample={sample} spies={spies} />)
+function menu(sample = FACTORY, sound: Sound = 'opens') {
+  const spies: MenuSpies = { onChange: vi.fn(), onPaint: vi.fn(), onOpenChain: vi.fn(), onClean: vi.fn(), onPull: vi.fn(), onClose: vi.fn() }
+  render(<Menu sample={sample} spies={spies} sound={sound} />)
   return spies
 }
 
@@ -369,17 +377,23 @@ const isOpen = () => screen.queryByTestId('sample-menu') !== null
 const shown = (kind: string) => screen.getByTestId(`sample-menu-randomize-${kind}-amount`).textContent
 
 describe('SampleMenu, the menu of a sample in the list', () => {
-  it('is the menu of that sample: what a click and a double-click on its row do, then Randomize', () => {
+  it('is the menu of that sample: what a click and a double-click on its row do, its two windows, then Randomize', () => {
     menu()
     expect(screen.getByRole('menu', { name: 'Sample Low drone' })).toBe(screen.getByTestId('sample-menu'))
     const rows = [...screen.getByTestId('sample-menu').querySelectorAll('[role="menuitem"]')].map((row) => row.getAttribute('data-testid'))
     expect(rows).toEqual([
       'sample-menu-paint',
       'sample-menu-chain',
+      'sample-menu-clean',
+      'sample-menu-pull',
       ...VARY_KINDS.flatMap((kind) => [`sample-menu-randomize-${kind}-less`, `sample-menu-randomize-${kind}-more`]),
     ])
     expect(cell('paint').textContent).toBe('Paint with it')
     expect(cell('chain').textContent).toBe('Open its effects')
+    expect(cell('clean').textContent).toBe('Clean audio')
+    expect(cell('pull').textContent).toBe('Pull instrument')
+    expect(resolveInfo(cell('clean'), document.body)).toMatchObject({ title: 'Clean', text: expect.stringContaining('its sudden loud parts ringed') })
+    expect(resolveInfo(cell('pull'), document.body)).toMatchObject({ title: 'Pull instrument', text: expect.stringContaining('every note and hit in it marked and named') })
     // A − is one of four: each cell is read out with its kind and where the amount is.
     expect(cell('randomize-speed-less').getAttribute('aria-label')).toBe(`Speed, now ${VARY.speed}: ${VARY_STEP} less`)
     expect(cell('randomize-speed-more').getAttribute('aria-label')).toBe(`Speed, now ${VARY.speed}: ${VARY_STEP} more`)
@@ -394,16 +408,38 @@ describe('SampleMenu, the menu of a sample in the list', () => {
     expect(undescribedControls(document.body)).toEqual([])
   })
 
-  it('makes it the brush, or opens its effects, and shuts', () => {
-    for (const [id, handler] of [['paint', 'onPaint'], ['chain', 'onOpenChain']] as const) {
+  it('makes it the brush, opens its effects, or opens it in Clean or in Pull instrument, and shuts', () => {
+    const rows = [['paint', 'onPaint'], ['chain', 'onOpenChain'], ['clean', 'onClean'], ['pull', 'onPull']] as const
+    for (const [id, handler] of rows) {
       const spies = menu()
       press(id)
       expect(spies[handler], id).toHaveBeenCalledTimes(1)
-      expect(spies[handler === 'onPaint' ? 'onOpenChain' : 'onPaint'], id).not.toHaveBeenCalled()
+      for (const [, other] of rows) if (other !== handler) expect(spies[other], `${id}: ${other}`).not.toHaveBeenCalled()
       expect(spies.onClose, id).toHaveBeenCalledTimes(1)
       expect(isOpen(), id).toBe(false)
       cleanup()
     }
+  })
+
+  it('holds Clean audio and Pull instrument until a sound can be opened, and says why', () => {
+    const spies = menu(TAKE, { held: SOUND_WAITS })
+    for (const id of ['clean', 'pull'] as const) {
+      expect(cell(id).disabled, id).toBe(true)
+      expect(resolveInfo(cell(id), document.body)?.text, id).toBe(SOUND_WAITS)
+      press(id)
+    }
+    expect(spies.onClean).not.toHaveBeenCalled()
+    expect(spies.onPull).not.toHaveBeenCalled()
+    expect(isOpen()).toBe(true)
+    // What needs no sound opened is not held with them.
+    expect(cell('paint').disabled).toBe(false)
+  })
+
+  it('has neither where the page hands it no way to open a sound, as on a remote', () => {
+    menu(FACTORY, 'none')
+    expect(screen.queryByTestId('sample-menu-clean')).toBeNull()
+    expect(screen.queryByTestId('sample-menu-pull')).toBeNull()
+    expect(cell('paint').textContent).toBe('Paint with it')
   })
 
   it('sets how far new strokes vary and stays open while it is set', () => {
@@ -506,12 +542,38 @@ describe('a right-click on a sample in the list', () => {
     expect(onRowMenu).not.toHaveBeenCalled()
   })
 
-  it('says in the info view that the row has a menu, only where it has one', () => {
+  it('says in the info view that the row has a menu and what is in it, only where it has one', () => {
     showBrowser({ onRowMenu: vi.fn() })
+    expect(resolveInfo(row('Shipped drone'), document.body)?.text).toContain('A right-click opens its menu: Clean audio, which cuts its sudden loud parts out of a copy, Pull instrument, which makes an instrument of the notes and hits in it, and Randomize')
+    cleanup()
+    // On a remote the two windows are the main station's to work, and the menu has neither.
+    showBrowser({ onRowMenu: vi.fn(), remote: { main: 'Studio', library: false } })
     expect(resolveInfo(row('Shipped drone'), document.body)?.text).toContain('A right-click opens its menu: Randomize')
     cleanup()
     showBrowser()
     expect(resolveInfo(row('Shipped drone'), document.body)?.text).not.toContain('right-click')
+  })
+
+  it('has a cell on the row for a finger, which has no right-click: it asks for the menu under itself and picks nothing', () => {
+    const onRowMenu = vi.fn<NonNullable<BrowserProps['onRowMenu']>>()
+    const props = showBrowser({ onRowMenu })
+    const more = within(row('Shipped drone')).getByTestId('sample-more')
+    expect(more.getAttribute('aria-label')).toBe('Menu of Shipped drone')
+    expect(more.getAttribute('aria-haspopup')).toBe('menu')
+    // Shown under a coarse pointer alone: a mouse has the right-click, and the row keeps its room.
+    expect(more.className).toContain('hidden')
+    expect(more.className).toContain('pointer-coarse:inline-flex')
+    expect(resolveInfo(more, document.body)).toMatchObject({ title: 'Menu', text: expect.stringContaining('Clean audio') })
+    more.getBoundingClientRect = () => ({ left: 190, top: 300, right: 210, bottom: 320, width: 20, height: 20, x: 190, y: 300, toJSON: () => ({}) })
+    fireEvent.click(more)
+    expect(onRowMenu).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: DRONE.id, name: 'Shipped drone' }), { x: 190, y: 320 })
+    expect(props.onPickBrush).not.toHaveBeenCalled()
+    expect(props.onPlay).not.toHaveBeenCalled()
+    expect(undescribedControls(document.body)).toEqual([])
+    cleanup()
+    // No menu, no cell.
+    showBrowser()
+    expect(screen.queryByTestId('sample-more')).toBeNull()
   })
 
   it('is left to the browser where the page gives the list no menu, and under a finger, which is carrying the row', () => {

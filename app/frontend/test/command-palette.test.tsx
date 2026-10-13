@@ -611,6 +611,8 @@ describe('usePaletteCommands', () => {
       onScatter: vi.fn(),
       onNewInHand: vi.fn(),
       onStrokeChords: vi.fn(),
+      soundInHand: 'Low drone',
+      onSoundWindow: vi.fn(),
       onStripView: vi.fn(),
       bpm: 120,
       onTempo: vi.fn(),
@@ -684,6 +686,8 @@ describe('usePaletteCommands', () => {
       'Scatter the hand onto the field',
       'New sound in the hand',
       'Chords of the selected stroke',
+      'Clean audio: cut the sudden loud parts out of the sound in hand',
+      'Pull instrument: make an instrument of the notes in the sound in hand',
       'Show the mix in the bottom bar',
       'Show the chain in the bottom bar',
     ])
@@ -745,6 +749,26 @@ describe('usePaletteCommands', () => {
     // Both are Publish by name, and the page is found with the export panel, which it is a page of.
     expect(found('publish')).toEqual(['panel.publish', 'panel.upload'])
     expect(found('export panel')).toEqual(['panel.export', 'panel.upload'])
+  })
+
+  it('opens the sound in hand in Clean and in Pull instrument, found by what a person calls them, and waits for a sound', () => {
+    const page = actions()
+    const { result, rerender } = renderHook((handed: PaletteActions) => usePaletteCommands(handed), { initialProps: page })
+    const found = (typed: string) =>
+      searchPalette(typed, result.current, []).map((entry) => (entry.kind === 'command' ? entry.command.id : entry.kind))
+    expect(found('clean audio')[0]).toBe('sound.clean')
+    for (const typed of ['cleaner', 'cough', 'scissors']) expect(found(typed), typed).toContain('sound.clean')
+    expect(found('pull instrument')[0]).toBe('sound.pull')
+    for (const typed of ['create instrument', 'make instrument', 'sampler']) expect(found(typed), typed).toContain('sound.pull')
+    const clean = result.current.find((entry) => entry.id === 'sound.clean')!
+    const pull = result.current.find((entry) => entry.id === 'sound.pull')!
+    expect([clean.group, pull.group, clean.disabled, pull.disabled]).toEqual(['Sounds', 'Sounds', false, false])
+    clean.run()
+    pull.run()
+    expect(vi.mocked(page.onSoundWindow).mock.calls).toEqual([['clean'], ['pull']])
+    // With no stroke selected and no brush there is no sound in hand to open.
+    rerender(actions({ soundInHand: null }))
+    expect(result.current.filter((entry) => entry.id.startsWith('sound.')).map((entry) => entry.disabled)).toEqual([true, true])
   })
 
   it('finds the stroke\'s chords by what they are called and by what they do', () => {
@@ -857,6 +881,8 @@ describe('the tempo, set in Find', () => {
       onScatter: nothing,
       onNewInHand: nothing,
       onStrokeChords: nothing,
+      soundInHand: null,
+      onSoundWindow: nothing,
       onStripView: nothing,
       bpm: 120,
       onTempo: vi.fn(),

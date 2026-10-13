@@ -7,9 +7,17 @@ under the keys.
 
 ## Where it is
 
-The **♪** cell on a sound's row in the browser, under **Made**, **Local**
-and **Takes**. It opens the sound in a window over the page. The sound
-itself is never changed, and nothing is in the piece until Make instrument.
+**Pull instrument** in a sound's menu: a right-click on its row in the
+browser, whichever list it is in, or on a stroke of it, where it is under
+Sound and opens the stroke's whole sound. The menu key opens the picked
+row's menu, and a finger, which has no right-click, has a **⋯** cell on the
+row and a rest on a stroke. **Find** has "Pull instrument" for the sound in
+hand: the selected stroke's, or else the brush's. It was a ♪ cell on the
+rows under Made, Local and Takes until it moved into the menu; a key or pad
+that was mapped to that cell opens the window for the sound in hand.
+
+It opens the sound in a window over the page. The sound itself is never
+changed, and nothing is in the piece until Make instrument.
 
 - **The wave**, from the sound's start to its end, with every moment that
   was found marked on it: a **note**, named for its key (`C3`), in a solid

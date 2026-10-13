@@ -640,31 +640,13 @@ describe('SampleBrowser shown by the page', () => {
   })
 })
 
-describe('SampleBrowser Pull instrument cell', () => {
-  it('stands on a row under Made, opens that sound, and paints with nothing', () => {
-    const onPull = vi.fn<NonNullable<Props['onPull']>>()
-    const { props, container } = show({ onPull })
-    // Factory sounds have no such cell: it is for what was made, opened from a folder, or recorded.
-    expect(screen.queryByTestId('sample-pull')).toBeNull()
-    fireEvent.click(tab('made'))
-    const cell = within(row('Glass pad')).getByTestId('sample-pull')
-    expect(cell.getAttribute('aria-label')).toBe('Pull instrument out of Glass pad')
-    expect(findInfo(cell)?.entry.text).toContain('every note and hit in it marked and named')
-    fireEvent.click(cell)
-    expect(onPull).toHaveBeenCalledWith(GLASS)
-    expect(props.onPickBrush).not.toHaveBeenCalled()
-    expect(undescribedControls(container)).toEqual([])
-  })
-
-  it('is left out where the page hands no way to open one, and waits for audio', () => {
-    const none = show()
-    fireEvent.click(tab('made'))
-    expect(screen.queryByTestId('sample-pull')).toBeNull()
-    none.unmount()
-    show({ onPull: vi.fn(), enabled: false })
-    fireEvent.click(tab('made'))
-    const cell = within(row('Glass pad')).getByTestId('sample-pull') as HTMLButtonElement
-    expect(cell.disabled).toBe(true)
-    expect(findInfo(cell)?.entry.text).toContain('audio engine')
+describe('SampleBrowser rows and the two windows a sound opens in', () => {
+  it('have no cell for Clean or Pull instrument on any row: both are in the row\'s menu', () => {
+    show({ onRowMenu: vi.fn() })
+    for (const source of ['factory', 'made'] as const) {
+      fireEvent.click(tab(source))
+      expect(screen.queryByTestId('sample-clean'), source).toBeNull()
+      expect(screen.queryByTestId('sample-pull'), source).toBeNull()
+    }
   })
 })
