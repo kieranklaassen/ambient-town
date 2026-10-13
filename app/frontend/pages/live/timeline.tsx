@@ -104,6 +104,7 @@ import {
   type SketchTrace,
 } from './sketches'
 import StrokeHandles, { AutomationGuide, HANDLE_INFO, LEVEL_POINT_INFO } from './stroke-handles'
+import type { StrokeMenuPlace } from './stroke-split'
 import TimelineClip, { strokeSize } from './timeline-clip'
 import {
   addAutomationPoint,
@@ -583,9 +584,10 @@ interface TimelineProps {
   chordTags?: ReadonlyMap<string, string>
   /**
    * A stroke was asked for its menu, at this place in the window: a right-click on it, or a finger that rested on
-   * it (`STROKE_HOLD_MS`). Left out, a right-click is the browser's and a finger's rest is only a hold.
+   * it (`STROKE_HOLD_MS`). Left out, a right-click is the browser's and a finger's rest is only a hold. `on` is
+   * the same place on the timeline, which the menu's Split here cuts at (`stroke-split.ts`).
    */
-  onStrokeMenu?: (clipId: string, at: { x: number; y: number }) => void
+  onStrokeMenu?: (clipId: string, at: { x: number; y: number }, on?: StrokeMenuPlace) => void
   /**
    * The finger whose rest asked for this stroke's menu was no finger after all: the system took the touch back,
    * or the pen came down beside it and it was the palm of the hand that holds the pen. The menu it asked for is
@@ -1157,7 +1159,7 @@ export default function Timeline({
     handDragRef.current = null
     clipDrag.cancel()
     menuHandRef.current = hand?.pointerId === hold.pointerId ? { ...hand, clipId: hold.clipId } : null
-    onStrokeMenu(hold.clipId, { x: hold.x, y: hold.y })
+    onStrokeMenu(hold.clipId, { x: hold.x, y: hold.y }, menuPlace({ clientX: hold.x, clientY: hold.y }, gridSec()))
   }
 
   // The pointer whose edit on the field made following wait while the view ran with the playhead, as a
@@ -1893,6 +1895,12 @@ export default function Timeline({
     }
   }
 
+  /** Where on the timeline a stroke's menu is asked for, and the step a cut there lands on. */
+  function menuPlace(event: { clientX: number; clientY: number }, stepSec: number): StrokeMenuPlace | undefined {
+    const at = locate(event)
+    return at ? { sec: at.sec, stepSec } : undefined
+  }
+
   function strokeUnder(target: EventTarget | null): { id: string; element: HTMLElement } | null {
     const element = (target as HTMLElement | null)?.closest<HTMLElement>('[data-region]')
     const id = element?.dataset.region
@@ -1923,7 +1931,8 @@ export default function Timeline({
     event.preventDefault()
     // A stroke that is one of several selected keeps them all: its menu is about the selection.
     if (pressed.id !== selectedIdRef.current && !alsoSelected?.has(pressed.id)) onSelect(pressed.id)
-    onStrokeMenu(pressed.id, { x: event.clientX, y: event.clientY })
+    // The key that lets a drag go of the grid lets the menu's cut go of it too.
+    onStrokeMenu(pressed.id, { x: event.clientX, y: event.clientY }, menuPlace(event, dragSnapSec(event)))
   }
 
   function capture(event: ReactPointerEvent<HTMLElement>) {

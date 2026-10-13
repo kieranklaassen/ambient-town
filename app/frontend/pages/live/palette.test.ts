@@ -71,6 +71,7 @@ const EVERY_ACTION: Record<ShortcutAction, true> = {
   'stroke.cut': true,
   'stroke.paste': true,
   'stroke.merge': true,
+  'stroke.split': true,
   'stroke.selectAll': true,
   'nudge.left': true,
   'nudge.right': true,

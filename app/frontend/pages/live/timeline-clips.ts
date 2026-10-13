@@ -455,6 +455,89 @@ export function eraseSpan(clip: SampleRegion, fromSec: number, toSec: number): S
   return pieces
 }
 
+// Split ----------------------------------------------------------------------
+
+/**
+ * The length from `fromSec` that does not reach past `toSec`. The plain
+ * difference added back to `fromSec` can land a hair over, and two pieces
+ * that lie a hair into each other are given a cross-fade (`effectiveFades`).
+ */
+function spanTo(fromSec: number, toSec: number): number {
+  let span = toSec - fromSec
+  for (let tries = 0; tries < 4 && fromSec + span > toSec; tries += 1) span -= fromSec + span - toSec
+  return span
+}
+
+/**
+ * Cuts a stroke at a timeline second, as Split does to a clip in Ableton
+ * Live. Nothing is taken off it: the pieces lie end to end and together play
+ * what the stroke played, each the part of the sound it had. The first keeps
+ * the stroke's id and its fade in, the last its fade out, and the level line
+ * is cut where the stroke is.
+ *
+ * A stroke that repeats its sound and is cut inside a repeat comes out as
+ * three: up to the cut, the rest of that repeat, and the repeats after it. A
+ * piece repeats the sound from where it enters it (`passLengthSec`), so the
+ * rest of a repeat left in one piece with what follows would start over from
+ * the cut and no longer from the top. A cut a hair short of where the sound
+ * comes round is made where it comes round.
+ *
+ * The stroke by itself when the cut is not inside it, when a piece would be
+ * shorter than the shortest stroke, or while its sound is not decoded.
+ */
+export function splitClip(clip: SampleRegion, atSec: number): SampleRegion[] {
+  const pass = passLengthSec(clip)
+  if (pass == null || !Number.isFinite(atSec)) return [clip]
+  const start = clip.startSec
+  const end = clipEndSec(clip)
+  const repeats = isClipLooping(clip)
+  let cut = atSec
+  // How far into its repeat the cut falls: on a stroke that plays its sound once, how far into the stroke.
+  let along = repeats ? (cut - start) % pass : cut - start
+  if (repeats) {
+    // On the repeat, or a hair past it: beats in seconds leave float dust.
+    if (along <= TOUCH_SLACK_SEC) along = 0
+    else if (pass - along < MIN_CLIP_SEC) {
+      cut += pass - along
+      along = 0
+    }
+  }
+  if (cut - start < MIN_CLIP_SEC || end - cut < MIN_CLIP_SEC) return [clip]
+
+  // Where the pieces after the cut begin, and where in the sound each enters.
+  const parts: { fromSec: number; offsetSec: number }[] = [{ fromSec: cut, offsetSec: clip.offsetSec + along }]
+  if (repeats && along > 0) {
+    const round = cut + (pass - along)
+    // Only where the repeats after it are a stroke's length. A sliver shorter than the shortest stroke stays
+    // with the piece before it, which comes round to the cut for it: less than `MIN_CLIP_SEC` of the stroke's
+    // very end is then another part of the sound than it was.
+    if (end - round >= MIN_CLIP_SEC) parts.push({ fromSec: round, offsetSec: clip.offsetSec })
+  }
+  // The rest of a repeat, as a piece of its own, plays the sound out once, as a stroke that never repeated does.
+  const once = (index: number) => !repeats || (index === 0 && parts.length === 2)
+
+  const piece = (fromSec: number, toSec: number, offsetSec: number, id: string, playsOnce: boolean): SampleRegion => {
+    let durationSec = spanTo(fromSec, toSec)
+    // One that plays its sound once ends with the sound at the latest: a hair over, it would start it again.
+    if (playsOnce) durationSec = Math.min(durationSec, Math.max(MIN_CLIP_SEC, (clip.sourceDurationSec ?? Infinity) - offsetSec))
+    return withClampedFades({
+      ...clip,
+      id,
+      startSec: fromSec,
+      durationSec,
+      offsetSec,
+      fadeInSec: fromSec === start ? clip.fadeInSec : 0,
+      fadeOutSec: toSec === end ? clip.fadeOutSec : 0,
+      automation: sliceAutomation(clip.automation, (fromSec - start) / clip.durationSec, (toSec - start) / clip.durationSec),
+      fixedLength: true,
+    })
+  }
+  return [
+    piece(start, cut, clip.offsetSec, clip.id, !repeats),
+    ...parts.map((part, index) => piece(part.fromSec, parts[index + 1]?.fromSec ?? end, part.offsetSec, createRegionId(), once(index))),
+  ]
+}
+
 /**
  * The stroke no longer than its sound lets it be (`mostLengthSec`): one of a
  * sound that keeps time and ends, made longer than what is left of the

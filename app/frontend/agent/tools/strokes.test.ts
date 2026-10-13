@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import type { Score } from '@kieranklaassen/live-mix'
+
 import { FACTORY_SAMPLES, NO_VARY, variantOf, variantOnChord } from '@/audio/factory-sounds'
 import { factoryShift } from '@/audio/generated-sounds'
 import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
 import { soundingPasses } from '@/audio/passes'
 import { DEFAULT_BPM, MAX_LOOP_LENGTH_SEC, setFieldTempo } from '@/audio/tempo'
 import { DEFAULT_VIBE_AMOUNT, VIBES } from '@/audio/vibes'
+import { Arrangement } from '@/pages/live/arrangement'
 import { strokePlace } from '@/pages/live/paint-depth'
 import { MAX_CHORD_SOUNDS, chordChoices, chordNameOf, chordStepWords, strokeAudioIds, withChords } from '@/pages/live/stroke-chords'
 import { MIN_CLIP_SEC } from '@/pages/live/timeline-clips'
@@ -14,6 +17,7 @@ import {
   MAX_STROKE_ROWS,
   ROOM_ROWS,
   SNAP_SEC,
+  type SampleRegion,
 } from '@/pages/live/timeline-model'
 
 import { runTool } from '../run'
@@ -1439,6 +1443,163 @@ describe('erase_span', () => {
     const error = await refusal(host, 'erase_span', { fromSec: 8, toSec: 10, strokeIds: [id, 'region-none'] })
     expect(error).toContain('There is no stroke "region-none"')
     expect(stored(host, id)).toEqual(before)
+  })
+})
+
+describe('split_strokes', () => {
+  /** Two strokes of the long sound over each other, 4 to 16 s and 8 to 20 s, and one of another sound from 24 s. */
+  async function field() {
+    const context = await setup()
+    const [a, b, c] = await paint(context.host, [
+      { soundId: context.long.soundId, startSec: 4, durationSec: 12, row: 2 },
+      { soundId: context.long.soundId, startSec: 8, durationSec: 12, row: 8 },
+      { soundId: context.other.soundId, startSec: 24, durationSec: 4, row: 14 },
+    ])
+    return { ...context, a: a.strokeId as string, b: b.strokeId as string, c: c.strokeId as string }
+  }
+
+  it('cuts a stroke in two that lie end to end and play what it played, the first under its id', async () => {
+    const { host, a, b, c } = await field()
+    const result = await call(host, 'split_strokes', { atSec: 6.3, strokeIds: [a] })
+    expect(result.total).toBe(4)
+    expect(result.split).toHaveLength(1)
+    expect(result.split[0]).toMatchObject({ strokeId: a, splitAtSec: 6.3 })
+    const [left, right] = result.split[0].pieces
+    expect(left).toMatchObject({ strokeId: a, startSec: 4, durationSec: 2.3, endSec: 6.3 })
+    expect(right).toMatchObject({ startSec: 6.3, durationSec: 9.7, endSec: 16, offsetSec: 2.3 })
+    expect(right.strokeId).not.toBe(a)
+    expect(stored(host, a).offsetSec).toBe(0)
+    expect(result.unchanged).toEqual([])
+    expect(result.heard).toBeUndefined()
+    expect(storedIds(host)).toEqual([a, b, c, right.strokeId].sort())
+    // Everything else about the piece is the stroke's.
+    expect(stored(host, right.strokeId)).toMatchObject({ row: 2, sampleId: stored(host, a).sampleId, gainDb: stored(host, a).gainDb })
+    // The agent's cut leaves what the person has selected as it is.
+    expect(host.page.selectedId).toBeNull()
+  })
+
+  it('is one undo step, and redo cuts again under the same ids', async () => {
+    const { host, a } = await field()
+    const before = host.arrangement.snapshot.strokes
+    const result = await call(host, 'split_strokes', { atSec: 10, strokeIds: [a] })
+    const after = host.arrangement.snapshot.strokes
+    expect(after).toHaveLength(4)
+    await call(host, 'undo')
+    expect(host.arrangement.snapshot.strokes).toEqual(before)
+    await call(host, 'redo')
+    expect(host.arrangement.snapshot.strokes).toEqual(after)
+    expect(storedIds(host)).toContain(result.split[0].pieces[1].strokeId)
+  })
+
+  it('cuts every stroke that sounds across the place when none is named, whatever its row', async () => {
+    const { host, a, b, c } = await field()
+    const result = await call(host, 'split_strokes', { atSec: 12 })
+    expect(result.split.map((each: Row) => each.strokeId).sort()).toEqual([a, b].sort())
+    expect(result.total).toBe(5)
+    // With none named, a stroke the place does not lie on was not asked about.
+    expect(result).not.toHaveProperty('unchanged')
+    expect(stored(host, c)).toMatchObject({ startSec: 24, durationSec: 4 })
+  })
+
+  it('cuts only the strokes of one sound, where one is named', async () => {
+    const { host, other } = await field()
+    const [d] = await paint(host, [{ soundId: other.soundId, startSec: 10, durationSec: 4, row: 20 }])
+    const result = await call(host, 'split_strokes', { atSec: 12, soundId: other.soundId })
+    expect(result.split.map((each: Row) => each.strokeId)).toEqual([d.strokeId])
+    expect(result.total).toBe(5)
+  })
+
+  it('lists a named stroke the place does not lie on as unchanged, with why, and cuts the others', async () => {
+    const { host, a, b, c } = await field()
+    // 5 s is on `a` alone.
+    const result = await call(host, 'split_strokes', { atSec: 5, strokeIds: [a, b, c] })
+    expect(result.split.map((each: Row) => each.strokeId)).toEqual([a])
+    expect(result.unchanged.map((each: Row) => each.strokeId)).toEqual([b, c])
+    expect(result.unchanged[0].why).toBe('It does not sound across 5 s: it runs from 8 to 20 s.')
+    expect(stored(host, b)).toMatchObject({ startSec: 8, durationSec: 12 })
+  })
+
+  it('refuses a cut that would change nothing, and says why: no stroke there, or the very end of one', async () => {
+    const { host, a } = await field()
+    const before = host.arrangement.snapshot.strokes
+    expect(await refusal(host, 'split_strokes', { atSec: 22 })).toMatch(/Nothing was split: none of the strokes on the field sounds across 22 s/)
+    expect(await refusal(host, 'split_strokes', { atSec: 22, strokeIds: [a] })).toMatch(/none of those strokes sounds across 22 s/)
+    expect(await refusal(host, 'split_strokes', { atSec: 4.02, strokeIds: [a] })).toMatch(/4\.02 s is within 50 ms of one of its ends \(4 to 16 s\)/)
+    expect(await refusal(host, 'split_strokes', { atSec: 4, strokeIds: [a] })).toMatch(/none of those strokes sounds across 4 s/)
+    expect(await refusal(host, 'split_strokes', { atSec: 6, strokeIds: ['nobody'] })).toMatch(/nobody/)
+    expect(await refusal(host, 'split_strokes', { atSec: LOOP_LENGTH_SEC + 1 })).toMatch(/atSec/)
+    // Nothing on the field moved, and undo has nothing of it to take back.
+    expect(host.arrangement.snapshot.strokes).toEqual(before)
+  })
+
+  it('cuts a stroke that repeats its sound inside a repeat in three, and on a repeat in two', async () => {
+    const { host, short } = await setup()
+    const length = short.durationSec as number
+    const [stroke] = await paint(host, [{ soundId: short.soundId, startSec: 0, durationSec: length * 3 }])
+    expect(stroke.repeats).toBe(true)
+    // Halfway through the second time round.
+    const inside = await call(host, 'split_strokes', { atSec: length * 1.5, strokeIds: [stroke.strokeId] })
+    const pieces = inside.split[0].pieces as Row[]
+    const places = (rows: Row[]) => rows.map((piece) => stored(host, piece.strokeId)).map((piece) => [piece.startSec, piece.durationSec, piece.offsetSec])
+    expect(places(pieces)).toEqual([
+      [0, length * 1.5, 0],
+      [length * 1.5, length * 0.5, length * 0.5],
+      [length * 2, length, 0],
+    ])
+    // Only the first still comes round: the rest of the repeat and the last one each play the sound out once.
+    expect(pieces.map((piece) => piece.repeats === true)).toEqual([true, false, false])
+    expect(inside.total).toBe(3)
+    // On the repeat: two, and both go on from the top of the sound.
+    const on = await call(host, 'split_strokes', { atSec: length, strokeIds: [stroke.strokeId] })
+    expect(places(on.split[0].pieces)).toEqual([
+      [0, length, 0],
+      [length, length * 0.5, 0],
+    ])
+    expect(on.total).toBe(4)
+  })
+
+  it('says a cut a hair before a repeat was made on the repeat', async () => {
+    const { host, short } = await setup()
+    const length = short.durationSec as number
+    const [stroke] = await paint(host, [{ soundId: short.soundId, startSec: 0, durationSec: length * 2 }])
+    const result = await call(host, 'split_strokes', { atSec: length - MIN_CLIP_SEC / 2, strokeIds: [stroke.strokeId] })
+    expect(result.split[0].splitAtSec).toBe(length)
+    expect(result.split[0].pieces).toHaveLength(2)
+  })
+
+  it('leaves the fade in on the first piece and the fade out on the last, and says so of a fade the cut fell inside', async () => {
+    const { host, a } = await field()
+    await update(host, a, { fadeInSec: 3, fadeOutSec: 2 })
+    // 10 s is clear of both fades.
+    const clear = await call(host, 'split_strokes', { atSec: 10, strokeIds: [a] })
+    const [left, right] = clear.split[0].pieces
+    expect(stored(host, left.strokeId)).toMatchObject({ fadeInSec: 3, fadeOutSec: 0 })
+    expect(stored(host, right.strokeId)).toMatchObject({ fadeInSec: 0, fadeOutSec: 2 })
+    expect(clear.heard).toBeUndefined()
+    // 5 s is 1 s into the 3 s fade in.
+    const inside = await call(host, 'split_strokes', { atSec: 5, strokeIds: [a] })
+    expect(stored(host, a)).toMatchObject({ durationSec: 1, fadeInSec: 1, fadeOutSec: 0 })
+    expect(inside.heard).toEqual(['A fade the cut fell inside ends at the cut now.'])
+  })
+
+  it('says that each piece of a stroke left to chance is drawn by itself', async () => {
+    const { host, a } = await field()
+    await update(host, a, { chance: 0.5 })
+    const result = await call(host, 'split_strokes', { atSec: 10, strokeIds: [a] })
+    expect(result.heard).toEqual(['Each piece is left to chance by itself.'])
+    for (const piece of result.split[0].pieces as Row[]) expect(stored(host, piece.strokeId).chance).toBe(0.5)
+  })
+
+  it('keeps the pieces as the piece is saved and read again', async () => {
+    const { host, a } = await field()
+    await call(host, 'split_strokes', { atSec: 9.1, strokeIds: [a] })
+    const held = host.arrangement.snapshot.strokes
+    const read = new Arrangement()
+    read.adopt(JSON.parse(host.arrangement.serialize()) as Score)
+    const kept = (strokes: readonly SampleRegion[]) =>
+      strokes.map(({ id, startSec, durationSec, offsetSec, fadeInSec, fadeOutSec, fixedLength, row }) => ({ id, startSec, durationSec, offsetSec, fadeInSec, fadeOutSec, fixedLength, row }))
+    expect(kept(read.strokes)).toEqual(kept(held))
+    expect(read.strokes).toHaveLength(4)
   })
 })
 

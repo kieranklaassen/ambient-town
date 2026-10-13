@@ -140,6 +140,7 @@ const SHORTCUT_COMMANDS: Record<CommandAction, CommandWords> = {
   'stroke.paste': { title: 'Paste the copied stroke', group: EDITING },
   'stroke.selectAll': { title: 'Select every stroke', group: EDITING, words: 'all field whole' },
   'stroke.merge': { title: 'Merge the selected strokes into one', group: EDITING, words: 'consolidate join combine glue bounce render audio take' },
+  'stroke.split': { title: 'Split strokes at the playhead', group: EDITING, words: 'cut divide slice chop razor scissors two pieces sample clip' },
   'stroke.delete': { title: 'Delete the selected stroke or marker', group: EDITING, words: 'remove' },
   'history.undo': { title: 'Undo', group: EDITING, words: 'back' },
   'history.redo': { title: 'Redo', group: EDITING, words: 'again' },

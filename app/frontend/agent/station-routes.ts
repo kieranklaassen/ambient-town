@@ -193,6 +193,7 @@ const STROKES = {
   remove_strokes: HERE,
   duplicate_strokes: HERE,
   erase_span: HERE,
+  split_strokes: HERE,
   clear_strokes: HERE,
   set_depth: HERE,
   set_age: HERE,
@@ -538,6 +539,7 @@ const KEYS: Readonly<Record<KeyAction, PressRow>> = {
   'stroke.cut': stands('remove_strokes'),
   'stroke.paste': stands('add_strokes'),
   'stroke.merge': stands('merge_strokes'),
+  'stroke.split': stands('split_strokes'),
   // What is selected is this page's own.
   'stroke.selectAll': 'here',
   // A stroke or a marker that is selected is moved, which is an edit. With nothing selected the arrows move the playhead.

@@ -11,6 +11,10 @@
 // (`stroke-merge.ts`). Again, how often it sounds and the chords stay the
 // pressed stroke's own.
 //
+// Split cuts the stroke where the menu was asked for: under the pointer, or
+// the finger (`stroke-split.ts`). A menu opened from its cell, with no place
+// on the stroke, has Split at the playhead, which is what the key does.
+//
 // The chords are set a turn at a time: the row of turns says the chords in
 // order, a press on one picks it, and a press on a chord of the key puts that
 // turn there. The menu stays open while they are set, since each press is
@@ -24,10 +28,12 @@
 
 import { useState } from 'react'
 
+import { infoText } from '@kieranklaassen/live-mix/react'
+
 import type { VaryAmounts } from '@/audio/factory-sounds'
 
 import ContextMenu, { MenuCell, MenuCells, MenuItem, MenuNote, MenuSection, type MenuAt } from './context-menu'
-import { shortcutLabel } from './keymap'
+import { dragFreeLabel, shortcutLabel } from './keymap'
 import { RandomizeSection } from './randomize'
 import { MERGE_NEEDS_TWO } from './stroke-merge'
 import {
@@ -75,6 +81,10 @@ interface StrokeMenuProps {
   onDelete: () => void
   /** Merge the selected strokes into one. Left out, the menu has no Merge. */
   onMerge?: () => void
+  /** Cut the stroke, and each stroke selected with it that the place lies on. Left out, the menu has no Split. */
+  onSplit?: () => void
+  /** The menu was asked for at a place on the stroke, and Split cuts there; otherwise it cuts at the playhead. */
+  splitHere?: boolean
   /** The stroke's chords as they now are to be: undefined for none of its own. */
   onChords: (chords: StrokeChords | undefined) => void
   /** Draws a pattern nobody chose and gives it to the stroke; what it drew, or undefined where the sound has too few chords. */
@@ -96,7 +106,7 @@ export function chordToAdd(steps: readonly number[], choices: readonly number[])
 
 const PASS_NOTE = 'A pass is one time round the loop, or round the sound\'s own lane where Repeats gave it one. Passes are counted from Stop.'
 
-export default function StrokeMenu({ at, stroke, shift, asksEnded = 0, againHeld, several = 1, onAgain, vary, onVary, onChance, brief, onReverse, onQuantize, quantizeHeld, byTempo = false, onMute, onDelete, onMerge, onChords, onRandom, onClose }: StrokeMenuProps) {
+export default function StrokeMenu({ at, stroke, shift, asksEnded = 0, againHeld, several = 1, onAgain, vary, onVary, onChance, brief, onReverse, onQuantize, quantizeHeld, byTempo = false, onMute, onDelete, onMerge, onSplit, splitHere = false, onChords, onRandom, onClose }: StrokeMenuProps) {
   // The rows that are about every selected stroke say how many that is.
   const all = several > 1
   const these = all ? `${several} strokes` : ''
@@ -170,6 +180,26 @@ export default function StrokeMenu({ at, stroke, shift, asksEnded = 0, againHeld
         onPick={onMute}
         testId="stroke-menu-mute"
       />
+      {onSplit && (
+        <MenuItem
+          label={splitHere ? 'Split here' : 'Split at the playhead'}
+          // The key cuts at the playhead: it is not said beside a row that cuts somewhere else.
+          keys={splitHere ? undefined : shortcutLabel('stroke.split')}
+          info={{
+            title: 'Split',
+            text: infoText(
+              `${all ? `Cuts each of the ${these} selected that lies` : 'Cuts this stroke in two'} ${
+                splitHere
+                  ? `${all ? 'under' : 'at'} the place the menu was asked for${byTempo ? `, on the nearest grid line (right under the pointer with ${dragFreeLabel()} held or the snap off)` : ''}.`
+                  : `${all ? 'under' : 'at'} the playhead.`
+              } The pieces play what the stroke played: a cut is not heard until a piece is moved, faded, muted or deleted. One undo step.`,
+              splitHere ? `At the playhead: ${shortcutLabel('stroke.split')}.` : undefined,
+            ),
+          }}
+          onPick={onSplit}
+          testId="stroke-menu-split"
+        />
+      )}
       {onMerge && (
         <MenuItem
           label={all ? `Merge ${these}` : 'Merge'}

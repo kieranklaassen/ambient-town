@@ -30,6 +30,7 @@ import {
   setClipGain,
   setFadeIn,
   setFadeOut,
+  splitClip,
   strokeGainDb,
   trimClipEnd,
   trimClipStart,
@@ -723,6 +724,218 @@ describe('automation', () => {
       expect(removeAutomationPoint(origin, 3)).toBe(origin)
       expect(removeAutomationPoint(origin, -1)).toBe(origin)
     })
+  })
+})
+
+describe('splitClip', () => {
+  // 4..10 s on the timeline, the whole of a 6 s source.
+  const stroke = clip({ id: 'a', fadeInSec: 1, fadeOutSec: 1 })
+  // 4..20 s of a 6 s source entered 1 s in: it comes round every 5 s, at 9, 14 and 19 s.
+  const round = clip({ id: 'r', offsetSec: 1, durationSec: 16 })
+
+  /** The second of its sound a stroke plays at a second of the timeline, going by where it enters and comes round. */
+  function playedAt(piece: SampleRegion, sec: number): number {
+    const pass = passLengthSec(piece)!
+    const into = sec - piece.startSec
+    return piece.offsetSec + (isClipLooping(piece) ? into % pass : into)
+  }
+
+  /** Every second of the stroke is in one piece, which plays there what the stroke played. */
+  function playsTheSame(of: SampleRegion, pieces: readonly SampleRegion[], but: (sec: number) => boolean = () => false) {
+    for (let sec = of.startSec + 0.0101; sec < clipEndSec(of); sec += 0.0373) {
+      const over = pieces.filter((piece) => piece.startSec <= sec && clipEndSec(piece) > sec)
+      expect(over, `at ${sec}`).toHaveLength(1)
+      if (!but(sec)) expect(playedAt(over[0], sec), `at ${sec}`).toBeCloseTo(playedAt(of, sec), 9)
+    }
+  }
+
+  /** The pieces lie end to end: none starts before the one before it ends, which would be a cross-fade. */
+  function endToEnd(of: SampleRegion, pieces: readonly SampleRegion[]) {
+    expect(pieces[0].startSec).toBe(of.startSec)
+    for (let index = 1; index < pieces.length; index += 1) {
+      const gap = pieces[index].startSec - clipEndSec(pieces[index - 1])
+      expect(gap, `piece ${index}`).toBeGreaterThanOrEqual(0)
+      expect(gap, `piece ${index}`).toBeLessThan(1e-9)
+    }
+    expect(clipEndSec(pieces[pieces.length - 1])).toBeCloseTo(clipEndSec(of), 9)
+    expect(clipEndSec(pieces[pieces.length - 1])).toBeLessThanOrEqual(clipEndSec(of))
+  }
+
+  it('cuts a stroke in two that lie end to end, each on the part of the sound it had', () => {
+    const pieces = splitClip(stroke, 6.5)
+    expect(pieces).toHaveLength(2)
+    const [left, right] = pieces
+    expect(left).toMatchObject({ id: 'a', startSec: 4, durationSec: 2.5, offsetSec: 0 })
+    expect(right).toMatchObject({ startSec: 6.5, durationSec: 3.5, offsetSec: 2.5 })
+    expect(right.id).not.toBe('a')
+    endToEnd(stroke, pieces)
+    playsTheSame(stroke, pieces)
+    for (const piece of pieces) {
+      // Everything else about it is the stroke's.
+      expect({ ...piece, id: '', startSec: 0, durationSec: 0, offsetSec: 0, fadeInSec: 0, fadeOutSec: 0, automation: [], fixedLength: false }).toEqual({
+        ...stroke,
+        id: '',
+        startSec: 0,
+        durationSec: 0,
+        offsetSec: 0,
+        fadeInSec: 0,
+        fadeOutSec: 0,
+        automation: [],
+        fixedLength: false,
+      })
+      // A piece keeps its length when the sample is decoded again, and neither repeats its sound.
+      expect(piece.fixedLength).toBe(true)
+      expect(isClipLooping(piece)).toBe(false)
+    }
+  })
+
+  it('leaves the fade in on the first piece and the fade out on the last, and cuts the new edges square', () => {
+    const [left, right] = splitClip(stroke, 7)
+    expect(left).toMatchObject({ fadeInSec: 1, fadeOutSec: 0 })
+    expect(right).toMatchObject({ fadeInSec: 0, fadeOutSec: 1 })
+    // Two pieces that only touch are not cross-faded.
+    const fades = effectiveFades([left, right])
+    expect(fades.get(left.id)).toMatchObject({ fadeInSec: 1, fadeOutSec: 0 })
+    expect(fades.get(right.id)).toMatchObject({ fadeInSec: 0, fadeOutSec: 1 })
+    expect(crossfadedEdges([left, right], fades)).toEqual({ fadeIn: new Set(), fadeOut: new Set() })
+  })
+
+  it('holds a fade the cut falls inside to its piece', () => {
+    const faded = clip({ id: 'a', fadeInSec: 3, fadeOutSec: 2 })
+    const [left, right] = splitClip(faded, 5)
+    expect(left).toMatchObject({ durationSec: 1, fadeInSec: 1, fadeOutSec: 0 })
+    expect(right).toMatchObject({ durationSec: 5, fadeInSec: 0, fadeOutSec: 2 })
+    const [, last] = splitClip(faded, 9)
+    expect(last).toMatchObject({ durationSec: 1, fadeOutSec: 1 })
+  })
+
+  it('cuts the level line where the stroke is cut, so each piece is at the level the stroke was', () => {
+    const line: AutomationPoint[] = [[0, 1], [0.5, 0.2], [1, 0.6]]
+    const levelled = clip({ id: 'a', automation: line })
+    const pieces = splitClip(levelled, 6)
+    const [left, right] = pieces
+    for (let sec = 4; sec <= 10; sec += 0.25) {
+      const piece = sec <= 6 ? left : right
+      expect(automationValueAt(piece.automation, (sec - piece.startSec) / piece.durationSec), `at ${sec}`).toBeCloseTo(
+        automationValueAt(line, (sec - 4) / 6),
+        9,
+      )
+    }
+    // A stroke with no line has none after.
+    for (const piece of splitClip(stroke, 6)) expect(piece.automation).toEqual([])
+  })
+
+  it('cuts a stroke entered partway into its sound, and one played backwards, by how far in each piece enters', () => {
+    const late = clip({ id: 'a', offsetSec: 1.5, durationSec: 4 })
+    const pieces = splitClip(late, 5)
+    expect(pieces.map((piece) => piece.offsetSec)).toEqual([1.5, 2.5])
+    playsTheSame(late, pieces)
+    // Backwards the offset counts from the end of the sound, as it plays: the same sum.
+    const back = splitClip({ ...late, reversed: true }, 5)
+    expect(back.map((piece) => [piece.offsetSec, piece.reversed])).toEqual([[1.5, true], [2.5, true]])
+    expect(back.map(passSourceStartSec)).toEqual([passSourceStartSec({ ...late, reversed: true })! + 3, passSourceStartSec({ ...late, reversed: true })!])
+  })
+
+  it('cuts a stroke that repeats its sound on a repeat in two, and both go on from the top', () => {
+    for (const at of [9, 14, 19]) {
+      const pieces = splitClip(round, at)
+      expect(pieces.map((piece) => [piece.startSec, piece.offsetSec]), `at ${at}`).toEqual([[4, 1], [at, 1]])
+      endToEnd(round, pieces)
+      playsTheSame(round, pieces)
+    }
+  })
+
+  it('cuts one inside a repeat in three: up to the cut, the rest of that repeat, the repeats after', () => {
+    // 11 s is 2 s into the repeat that starts at 9 s, 3 s into the sound.
+    const pieces = splitClip(round, 11)
+    expect(pieces).toHaveLength(3)
+    const [first, rest, after] = pieces
+    expect(first).toMatchObject({ id: 'r', startSec: 4, durationSec: 7, offsetSec: 1 })
+    expect(rest).toMatchObject({ startSec: 11, durationSec: 3, offsetSec: 3 })
+    expect(after).toMatchObject({ startSec: 14, durationSec: 6, offsetSec: 1 })
+    expect(new Set(pieces.map((piece) => piece.id)).size).toBe(3)
+    // The rest of the repeat plays the sound out once; the others come round as the stroke did.
+    expect(pieces.map(isClipLooping)).toEqual([true, false, true])
+    endToEnd(round, pieces)
+    playsTheSame(round, pieces)
+    // Inside the first repeat the first piece plays once.
+    const early = splitClip(round, 6)
+    expect(early.map((piece) => [piece.startSec, piece.durationSec, piece.offsetSec])).toEqual([[4, 2, 1], [6, 3, 3], [9, 11, 1]])
+    expect(early.map(isClipLooping)).toEqual([false, false, true])
+    playsTheSame(round, early)
+  })
+
+  it('cuts one inside its last repeat in two, when the stroke ends before the sound comes round again', () => {
+    // 19 s is the last repeat; the stroke ends at 20 s, 1 s into it.
+    const pieces = splitClip(round, 19.5)
+    expect(pieces.map((piece) => [piece.startSec, piece.durationSec, piece.offsetSec])).toEqual([[4, 15.5, 1], [19.5, 0.5, 1.5]])
+    endToEnd(round, pieces)
+    playsTheSame(round, pieces)
+  })
+
+  it('makes a cut a hair before a repeat on the repeat, and takes a hair after it for it', () => {
+    const before = splitClip(round, 14 - MIN_CLIP_SEC / 2)
+    expect(before.map((piece) => [piece.startSec, piece.offsetSec])).toEqual([[4, 1], [14, 1]])
+    const dust = splitClip(round, 14 + 1e-9)
+    expect(dust).toHaveLength(2)
+    expect(dust[1]).toMatchObject({ startSec: 14 + 1e-9, offsetSec: 1 })
+    endToEnd(round, dust)
+  })
+
+  it('leaves a sliver after the next repeat with the piece before it', () => {
+    // The sound comes round at 19 s, and the stroke ends 20 ms after.
+    const sliver = clip({ id: 's', offsetSec: 1, durationSec: 15 + MIN_CLIP_SEC * 0.4 })
+    const pieces = splitClip(sliver, 16)
+    expect(pieces).toHaveLength(2)
+    expect(pieces[1]).toMatchObject({ startSec: 16, offsetSec: 3 })
+    endToEnd(sliver, pieces)
+    // Only that sliver is another part of the sound than it was.
+    playsTheSame(sliver, pieces, (sec) => sec >= 19)
+  })
+
+  it('lies end to end at places that are not round in binary, and neither piece outlasts the sound', () => {
+    const odd = clip({ id: 'o', startSec: 0.1, durationSec: 5.7, sourceDurationSec: 5.7 })
+    for (const at of [0.3, 1.1, 2.7, 3.3333333333, 4.9, 5.7]) {
+      const pieces = splitClip(odd, at)
+      expect(pieces, `at ${at}`).toHaveLength(2)
+      endToEnd(odd, pieces)
+      for (const piece of pieces) {
+        expect(piece.offsetSec + piece.durationSec, `at ${at}`).toBeLessThanOrEqual(5.7)
+        expect(isClipLooping(piece), `at ${at}`).toBe(false)
+      }
+      expect(effectiveFades(pieces).get(pieces[1].id), `at ${at}`).toMatchObject({ fadeInSec: 0 })
+    }
+    // And of one that repeats, in thirds of a second.
+    const thirds = clip({ id: 't', startSec: 1 / 3, durationSec: 17 / 3, sourceDurationSec: 4 / 3 })
+    for (const at of [2 / 3, 1, 5 / 3, 2.2, 3.1, 5.9]) {
+      const pieces = splitClip(thirds, at)
+      expect(pieces.length, `at ${at}`).toBeGreaterThanOrEqual(2)
+      endToEnd(thirds, pieces)
+      playsTheSame(thirds, pieces)
+    }
+  })
+
+  it('leaves the stroke as it is when the cut is not inside it, or a piece would be shorter than the shortest stroke', () => {
+    for (const at of [0, 4, 10, 12, 4 + MIN_CLIP_SEC / 2, 10 - MIN_CLIP_SEC / 2, Number.NaN, Infinity]) {
+      const pieces = splitClip(stroke, at)
+      expect(pieces, `at ${at}`).toHaveLength(1)
+      expect(pieces[0], `at ${at}`).toBe(stroke)
+    }
+    // The shortest piece there is, at either end.
+    expect(splitClip(stroke, 4 + MIN_CLIP_SEC * 1.01)[0].durationSec).toBeCloseTo(MIN_CLIP_SEC * 1.01, 9)
+    expect(splitClip(stroke, 10 - MIN_CLIP_SEC * 1.01)).toHaveLength(2)
+  })
+
+  it('leaves a stroke whose sound is not decoded yet: where a piece enters the sound is not known', () => {
+    const loading = clip({ id: 'l', sourceDurationSec: null })
+    expect(splitClip(loading, 6)).toEqual([loading])
+  })
+
+  it('keeps the variant, the chords, the level, the chance and the mute of the stroke on every piece', () => {
+    const varied = clip({ id: 'v', variant: 9001, chords: { steps: [0, 2], every: 2 }, gainDb: -6, chance: 0.5, muted: true, rows: 3, row: 7 })
+    for (const piece of splitClip(varied, 6)) {
+      expect(piece).toMatchObject({ variant: 9001, chords: { steps: [0, 2], every: 2 }, gainDb: -6, chance: 0.5, muted: true, rows: 3, row: 7 })
+    }
   })
 })
 
