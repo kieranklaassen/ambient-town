@@ -514,7 +514,19 @@ export const listeningTools: AgentTool[] = [
         if (!heard.silent && heard.correlation !== null && heard.correlation < 0) notes.push('The two sides work against each other (correlation under 0): on one speaker part of this cancels.')
         if (!heard.silent && Math.abs(heard.balanceDb) >= 60) notes.push(`Only the ${heard.balanceDb < 0 ? 'left' : 'right'} side sounds.`)
         if (Math.abs(heard.dc) >= 0.01) notes.push(`A DC offset of ${round(heard.dc, 3)}: an effect is pushing the wave off centre.`)
-        if (after === 'back') notes.push(`The timeline was played for this and is ${stood} again where it stood.`)
+        // A loop the timeline holds takes a playhead put outside it to its own start.
+        const loopSec = place.loopSec
+        const apart = args.fromSec === undefined || !anchor ? 0 : Math.abs(fromSec - args.fromSec)
+        if (Math.min(apart, loopSec ? Math.abs(loopSec - apart) : apart) > 0.05) {
+          notes.push(`fromSec ${args.fromSec} is outside the loop the timeline holds, so this was played from ${round(fromSec, 2)} s.`)
+        }
+        if (after === 'back') {
+          // Paused again, the piece stands where it was paused, and that is where its Stop now comes back to.
+          const stopMoved = stood === 'paused' && Math.abs(before.startSec - before.playheadSec) > 1e-6
+          notes.push(
+            `The timeline was played for this and is ${stood} again where it stood.${stopMoved ? ` Stop now comes back to there, not to ${round(before.startSec, 2)} s where it began.` : ''}`,
+          )
+        }
         if (after === 'stopped' || after === 'paused') {
           notes.push(
             `The timeline was played for this and was ${after} by someone else meanwhile, so it is left as they have it.${stillPlaying ? '' : ' That was before the listen ended: the rest of the stretch is of the timeline standing still.'}`,
@@ -541,7 +553,6 @@ export const listeningTools: AgentTool[] = [
             ...(reads ? { readings: reads } : {}),
           }
         })
-        const loopSec = place.loopSec
         const toSec = loopSec ? (fromSec + heard.seconds) % loopSec : fromSec + heard.seconds
 
         return {

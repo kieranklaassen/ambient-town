@@ -258,6 +258,35 @@ describe('listen', () => {
     expect(heard.timeline).toMatchObject({ played: true, fromSec: 6, toSec: 7 })
   })
 
+  it('says where it was played from when a loop the timeline holds does not reach fromSec', async () => {
+    const made = await audioHost()
+    const { engine } = made
+    vi.spyOn(engine.engine.transport, 'anchor', 'get').mockReturnValue({ contextTime: 0, positionSec: 4, iteration: 0 })
+    const heard = await hear(made, { fromSec: 6 }, tone(440, -12))
+    expect(heard.timeline).toMatchObject({ played: true, fromSec: 4, toSec: 5 })
+    expect(heard.notes).toEqual([
+      'fromSec 6 is outside the loop the timeline holds, so this was played from 4 s.',
+      'The timeline was played for this and is stopped again where it stood.',
+    ])
+  })
+
+  it('says that Stop comes back to where a paused piece stands', async () => {
+    const made = await audioHost()
+    const { host } = made
+    host.seek(2)
+    host.setTransport('paused')
+    const state = host.state.bind(host)
+    // Paused at 3 of a piece that began at 2.
+    vi.spyOn(host, 'state').mockImplementation(() => {
+      const now = state()
+      return now.transport === 'paused' ? { ...now, playheadSec: 3 } : now
+    })
+    const heard = await hear(made, {}, tone(440, -12))
+    expect(heard.notes).toEqual(['The timeline was played for this and is paused again where it stood. Stop now comes back to there, not to 2 s where it began.'])
+    vi.mocked(host.state).mockRestore()
+    expect(host.state()).toMatchObject({ transport: 'paused', playheadSec: 3, startSec: 3 })
+  })
+
   it('runs one listen at a time', async () => {
     const made = await audioHost()
     const { host } = made
