@@ -4501,19 +4501,24 @@ describe('LiveEngine merged channels', () => {
 describe('ControlSurface over the LiveEngine', () => {
   it('loads a stored U27 table (format 1) and drives the same targets with the same values', async () => {
     const { ctx, live, surface, data } = await buildWithSurface()
-    const [, plateNode] = ctx.workletNodes
+    const plate = plateOf(live)
+    const plateNode = plateNodeOf(live)
     expect(surface.table).toHaveLength(5)
 
-    // CC 74 sets mix to 1 and decay to the knob's 0.99, as U27's ranges did.
+    // CC 74 sets mix to 1 and decay to the knob's 0.99, as U27's ranges did. The plate is an
+    // effect of the arrangement: the turn is an edit of it, on the graph once that is rendered.
     expect(surface.handle(cc(74, 127))).toMatchObject({ consumed: true })
+    expect(reverbOf(live.document.score)).toMatchObject({ mix: 1, decay: 0.99 })
+    await live.whenRendered()
     expect(setParams(plateNode)).toEqual([
       { paramId: PLATE_REVERB_PARAMS.mix.id, value: 1 },
       { paramId: PLATE_REVERB_PARAMS.decay.id, value: 0.99 },
     ])
-    expect(live.plate.getParam('decay')).toBe(0.99)
+    expect(plate.getParam('decay')).toBe(0.99)
     surface.handle(cc(74, 64))
-    expect(live.plate.getParam('mix')).toBeCloseTo(64 / 127)
-    expect(live.plate.getParam('decay')).toBeCloseTo(0.99 * (64 / 127))
+    await live.whenRendered()
+    expect(plate.getParam('mix')).toBeCloseTo(64 / 127)
+    expect(plate.getParam('decay')).toBeCloseTo(0.99 * (64 / 127))
 
     // A MIDI switch on the monitor: ≥ 64 is on (mute off), below is off. It
     // is an edit of the arrangement, on the graph once that is rendered.
@@ -4602,7 +4607,8 @@ describe('ControlSurface over the LiveEngine', () => {
       output: { min: 0, max: 0.99 },
     })
     surface.handle(cc(71, 127))
-    expect(live.plate.getParam('decay')).toBe(0.99)
+    await live.whenRendered()
+    expect(plateOf(live).getParam('decay')).toBe(0.99)
 
     // Learn replaces the binding and keeps the span.
     surface.beginLearn(decay)
@@ -4649,7 +4655,7 @@ describe('ControlSurface over the LiveEngine', () => {
 
   it('takes the on-screen controls to the same ramped setters, by way of the arrangement', async () => {
     const { ctx, live, surface } = await buildWithSurface('')
-    const [, plateNode] = ctx.workletNodes
+    const plateNode = plateNodeOf(live)
     const set = (id: LiveControlId, value: number) => {
       const spec = liveControl(id)
       return surface.set(spec.target, unitFromLiveControl(spec, value))
@@ -4658,14 +4664,17 @@ describe('ControlSurface over the LiveEngine', () => {
     set('reverb.decay', 0.8)
     set('reverb.damping', 0.2)
     set('reverb.predelayMs', 10)
+    // The document has them as they are set; the plate, like the strips, takes its own when it is rendered.
+    expect(reverbOf(live.document.score)).toEqual({ mix: 0.5, decay: 0.8, damping: 0.2, predelayMs: 10 })
+    expect(masterReverbOf(live.document.score)?.params).toEqual({ mix: 0.5, decay: 0.8, damping: 0.2, predelayMs: 10 })
+    expect(setParams(plateNode)).toEqual([])
+    await live.whenRendered()
     expect(setParams(plateNode)).toEqual([
       { paramId: PLATE_REVERB_PARAMS.mix.id, value: 0.5 },
       { paramId: PLATE_REVERB_PARAMS.decay.id, value: 0.8 },
       { paramId: PLATE_REVERB_PARAMS.damping.id, value: 0.2 },
       { paramId: PLATE_REVERB_PARAMS.predelayMs.id, value: 10 },
     ])
-    // The plate follows the document as it changes; the strips take theirs when it is rendered.
-    expect(reverbOf(live.document.score)).toEqual({ mix: 0.5, decay: 0.8, damping: 0.2, predelayMs: 10 })
     ctx.currentTime = 1
     set('master.gain', 0.6)
     await live.whenRendered()
@@ -4728,21 +4737,24 @@ describe('ControlSurface over the LiveEngine', () => {
     set('master.gain', 0.7)
     set('master.gain', 0.6)
     await live.whenRendered()
-    expect(live.plate.getParam('decay')).toBe(0.9)
+    const plate = plateOf(live)
+    expect(plate.getParam('decay')).toBe(0.9)
     expect(ctx.gains[0].gain.lastEvent('setTargetAtTime')?.args[0]).toBe(0.6)
 
     live.document.undo()
     await live.whenRendered()
     expect(live.document.score.master.level).toBe(DEFAULT_MASTER_GAIN)
     expect(ctx.gains[0].gain.lastEvent('setTargetAtTime')?.args[0]).toBe(DEFAULT_MASTER_GAIN)
-    expect(live.plate.getParam('decay')).toBe(0.9)
+    expect(plate.getParam('decay')).toBe(0.9)
     live.document.undo()
-    expect(live.plate.getParam('decay')).toBe(PLATE_REVERB_PARAMS.decay.default)
+    await live.whenRendered()
+    expect(plate.getParam('decay')).toBe(PLATE_REVERB_PARAMS.decay.default)
     expect(reverbOf(live.document.score).decay).toBe(PLATE_REVERB_PARAMS.decay.default)
     expect(live.document.canUndo).toBe(false)
 
     live.document.redo()
-    expect(live.plate.getParam('decay')).toBe(0.9)
+    await live.whenRendered()
+    expect(plate.getParam('decay')).toBe(0.9)
     live.document.redo()
     await live.whenRendered()
     expect(ctx.gains[0].gain.lastEvent('setTargetAtTime')?.args[0]).toBe(0.6)
@@ -4751,14 +4763,14 @@ describe('ControlSurface over the LiveEngine', () => {
 
   it('opens a piece with the reverb, the Master fader and the live input as it was saved with them', async () => {
     const written = new ScoreDocument(createArrangementScore())
-    written.apply({ type: 'score.setMeta', patch: { reverb: { mix: 0.6, decay: 0.9 } } })
+    for (const op of [...reverbOps(written.score, 'mix', 0.6), ...reverbOps(written.score, 'decay', 0.9)]) written.apply(op)
     written.apply({ type: 'strip.set', owner: 'master', param: 'level', value: 0.5 })
     written.apply({ type: 'strip.mute', owner: INPUT_TRACK, mute: true })
     written.apply({ type: 'strip.set', owner: INPUT_TRACK, param: 'level', value: 0.4 })
     const { ctx, live } = await build(undefined, new ScoreDocument(parseScore(written.serialize())))
-    const [, plateNode] = ctx.workletNodes
+    const plateNode = plateNodeOf(live)
 
-    // The plate is made on its knobs, not turned to them: nothing is posted, and the two not named are at their defaults.
+    // The plate is made on its knobs, not turned to them: nothing is posted, and the two that were not turned are at their defaults.
     const made = plateNode.options?.processorOptions as { params: [number, number][] }
     expect(made.params).toEqual(
       expect.arrayContaining([
@@ -4769,7 +4781,9 @@ describe('ControlSurface over the LiveEngine', () => {
       ]),
     )
     expect(setParams(plateNode)).toEqual([])
-    expect(live.plate.getParam('mix')).toBe(0.6)
+    expect(plateOf(live).getParam('mix')).toBe(0.6)
+    // One plate, the piece's own: nothing was carried over beside it.
+    expect(live.effectIds('master')).toEqual([MASTER_REVERB_DEVICE, MASTER_LIMITER])
     expect(ctx.gains[0].gain.lastEvent('setTargetAtTime')?.args[0]).toBe(0.5)
     expect(live.liveInputMonitor).toBe(false)
     expect(live.input.strip.level).toBe(0.4)
@@ -4815,28 +4829,33 @@ describe('ControlSurface over the LiveEngine', () => {
     const built = await build()
     live = built.live
     surface.handle(cc(74, 127))
-    expect(live.plate.getParam('mix')).toBe(1)
+    await live.whenRendered()
+    expect(plateOf(live).getParam('mix')).toBe(1)
   })
 })
 
 describe('the Space dial of a performance', () => {
-  /** The piece turns a knob of its reverb: an edit of the arrangement, as the Reverb panel makes one. */
-  const turn = (live: LiveEngine, values: Partial<Record<'mix' | 'decay' | 'damping' | 'predelayMs', number>>) => {
-    live.document.apply({
-      type: 'score.setMeta',
-      patch: { reverb: { ...reverbOf(live.document.score), ...values } },
-    })
+  /**
+   * The piece turns a knob of its reverb: an edit of the arrangement, as the Reverb controls make one,
+   * which the plate has once the graph has caught up.
+   */
+  const turn = async (live: LiveEngine, values: Partial<Record<ReverbParam, number>>) => {
+    for (const [param, value] of Object.entries(values)) {
+      for (const op of reverbOps(live.document.score, param as ReverbParam, value)) live.document.apply(op)
+    }
     // Each turn is an undo step of its own.
     live.document.endGesture()
+    await live.whenRendered()
   }
 
   /** An engine whose arrangement has its reverb's mix at `mix`. */
   async function withMix(mix: number) {
     const built = await build()
-    turn(built.live, { mix })
-    const [, plateNode] = built.ctx.workletNodes
+    await turn(built.live, { mix })
+    const plate = plateOf(built.live)
+    const plateNode = plateNodeOf(built.live)
     plateNode.port.posted.calls.length = 0
-    return { ...built, plateNode }
+    return { ...built, plate, plateNode }
   }
 
   const mixes = (plateNode: MockAudioWorkletNode) =>
@@ -4886,10 +4905,12 @@ describe('the Space dial of a performance', () => {
   })
 
   it('rests in the middle of a new engine, with the reverb as the arrangement has it', async () => {
-    const { ctx, live } = await build()
-    const [, plateNode] = ctx.workletNodes
+    const { live } = await build()
+    const plateNode = plateNodeOf(live)
     expect(live.performSpace).toBe(PERFORM_SPACE_REST)
-    expect(live.plate.getParam('mix')).toBe(reverbOf(live.document.score).mix)
+    expect(reverbOf(live.document.score).mix).toBe(0.35)
+    expect(live.composedReverbMix).toBe(0.35)
+    expect(plateOf(live).getParam('mix')).toBe(0.35)
     // Put where it already is, nothing is told to the plate.
     live.setPerformSpace(PERFORM_SPACE_REST)
     expect(setParams(plateNode)).toEqual([])
@@ -4897,19 +4918,19 @@ describe('the Space dial of a performance', () => {
   })
 
   it('moves the plate’s mix on top of the composed one, and nothing in the arrangement', async () => {
-    const { live, plateNode } = await withMix(0.4)
+    const { live, plate, plateNode } = await withMix(0.4)
     const { score } = live.document
     const steps = live.document.history.undoStack.length
 
     live.setPerformSpace(1)
     expect(live.performSpace).toBe(1)
-    expect(live.plate.getParam('mix')).toBeCloseTo(PERFORM_SPACE_WET)
+    expect(plate.getParam('mix')).toBeCloseTo(PERFORM_SPACE_WET)
     live.setPerformSpace(0.25)
-    expect(live.plate.getParam('mix')).toBeCloseTo(0.2)
+    expect(plate.getParam('mix')).toBeCloseTo(0.2)
     live.setPerformSpace(0)
-    expect(live.plate.getParam('mix')).toBe(0)
+    expect(plate.getParam('mix')).toBe(0)
     live.setPerformSpace(PERFORM_SPACE_REST)
-    expect(live.plate.getParam('mix')).toBe(0.4)
+    expect(plate.getParam('mix')).toBe(0.4)
     expect(mixes(plateNode)).toEqual([expect.closeTo(PERFORM_SPACE_WET), expect.closeTo(0.2), 0, 0.4])
     // Only the mix: the plate's other knobs were not written.
     expect(setParams(plateNode)).toHaveLength(4)
@@ -4922,7 +4943,7 @@ describe('the Space dial of a performance', () => {
   })
 
   it('stays inside its travel, and tells the plate nothing of where it already stands', async () => {
-    const { live, plateNode } = await withMix(0.4)
+    const { live, plate, plateNode } = await withMix(0.4)
     live.setPerformSpace(7)
     expect(live.performSpace).toBe(1)
     live.setPerformSpace(1)
@@ -4930,74 +4951,79 @@ describe('the Space dial of a performance', () => {
     expect(mixes(plateNode)).toHaveLength(1)
     live.setPerformSpace(-3)
     expect(live.performSpace).toBe(0)
-    expect(live.plate.getParam('mix')).toBe(0)
+    expect(plate.getParam('mix')).toBe(0)
     live.setPerformSpace(Number.NaN)
     expect(live.performSpace).toBe(PERFORM_SPACE_REST)
-    expect(live.plate.getParam('mix')).toBe(0.4)
+    expect(plate.getParam('mix')).toBe(0.4)
     await live.close()
   })
 
   it('stays where it was put when the piece changes its reverb’s mix, and leaves the other knobs alone', async () => {
-    const { live, plateNode } = await withMix(0.4)
+    const { live, plate, plateNode } = await withMix(0.4)
     live.setPerformSpace(0.25)
-    turn(live, { mix: 0.8 })
+    await turn(live, { mix: 0.8 })
     expect(live.performSpace).toBe(0.25)
-    expect(live.plate.getParam('mix')).toBeCloseTo(0.4)
+    expect(plate.getParam('mix')).toBeCloseTo(0.4)
     expect(reverbOf(live.document.score).mix).toBe(0.8)
     // A knob that is not the mix goes to the plate as the piece has it.
-    turn(live, { decay: 0.9 })
-    expect(live.plate.getParam('decay')).toBe(0.9)
-    expect(mixes(plateNode)).toEqual([expect.closeTo(0.2), expect.closeTo(0.4)])
+    await turn(live, { decay: 0.9 })
+    expect(plate.getParam('decay')).toBe(0.9)
+    expect(plate.getParam('mix')).toBeCloseTo(0.4)
+    // The graph is given the piece's own mix as it follows the arrangement, and the performed one over it
+    // each time it has caught up: the last thing the plate is told is always where the dial has it.
+    expect(mixes(plateNode)).toEqual([expect.closeTo(0.2), 0.8, expect.closeTo(0.4), expect.closeTo(0.4)])
 
     // Above the middle too: wetter than the dial goes, the piece's own mix is what is heard.
     live.setPerformSpace(1)
-    turn(live, { mix: 0.95 })
-    expect(live.plate.getParam('mix')).toBe(0.95)
+    await turn(live, { mix: 0.95 })
+    expect(plate.getParam('mix')).toBe(0.95)
     // Back at rest the plate is where the piece has it.
     live.setPerformSpace(PERFORM_SPACE_REST)
-    turn(live, { mix: 0.3 })
-    expect(live.plate.getParam('mix')).toBe(0.3)
+    await turn(live, { mix: 0.3 })
+    expect(plate.getParam('mix')).toBe(0.3)
     await live.close()
   })
 
   it('is not lost when a change of the reverb is undone, or done again', async () => {
-    const { live } = await withMix(0.4)
-    turn(live, { mix: 0.8 })
+    const { live, plate } = await withMix(0.4)
+    await turn(live, { mix: 0.8 })
     live.setPerformSpace(0.25)
-    expect(live.plate.getParam('mix')).toBeCloseTo(0.4)
+    expect(plate.getParam('mix')).toBeCloseTo(0.4)
     live.document.undo()
+    await live.whenRendered()
     expect(reverbOf(live.document.score).mix).toBe(0.4)
     expect(live.performSpace).toBe(0.25)
-    expect(live.plate.getParam('mix')).toBeCloseTo(0.2)
+    expect(plate.getParam('mix')).toBeCloseTo(0.2)
     live.document.redo()
-    expect(live.plate.getParam('mix')).toBeCloseTo(0.4)
+    await live.whenRendered()
+    expect(plate.getParam('mix')).toBeCloseTo(0.4)
     // Let go, the reverb is the one the piece has now.
     live.setPerformSpace(PERFORM_SPACE_REST)
-    expect(live.plate.getParam('mix')).toBe(0.8)
+    expect(plate.getParam('mix')).toBe(0.8)
     await live.close()
   })
 
   it('has nothing to turn up in a reverb the piece has all the way down, until the piece turns it up', async () => {
-    const { live } = await withMix(0)
+    const { live, plate } = await withMix(0)
+    // The plate is still on the master, turned all the way down.
+    expect(live.masterPlate()).toBe(plate)
     live.setPerformSpace(1)
-    expect(live.plate.getParam('mix')).toBe(0)
-    turn(live, { mix: 0.2 })
-    expect(live.plate.getParam('mix')).toBeCloseTo(PERFORM_SPACE_WET)
+    expect(plate.getParam('mix')).toBe(0)
+    await turn(live, { mix: 0.2 })
+    expect(plate.getParam('mix')).toBeCloseTo(PERFORM_SPACE_WET)
     await live.close()
   })
 
   it('does not reach the engine a bounce builds from the same piece', async () => {
-    const { live } = await withMix(0.4)
+    const { live, plate } = await withMix(0.4)
     live.setPerformSpace(1)
     live.toneStage.set(0.1)
     // What a bounce does: a second engine, on a document of its own that says what the piece says.
-    const { ctx: offlineCtx, live: offline } = await build(
-      undefined,
-      new ScoreDocument(parseScore(live.document.serialize())),
-    )
-    const [, offlinePlate] = offlineCtx.workletNodes
+    const { live: offline } = await build(undefined, new ScoreDocument(parseScore(live.document.serialize())))
+    const offlinePlate = plateNodeOf(offline)
     expect(offline.performSpace).toBe(PERFORM_SPACE_REST)
-    expect(offline.plate.getParam('mix')).toBe(0.4)
+    expect(plateOf(offline)).not.toBe(plate)
+    expect(plateOf(offline).getParam('mix')).toBe(0.4)
     expect(setParams(offlinePlate)).toEqual([])
     expect(offline.toneStage.tone).toBe(TONE_REST)
     expect(offline.toneStage.filtering).toBe(false)
@@ -5005,7 +5031,7 @@ describe('the Space dial of a performance', () => {
     offline.setPerformSpace(0)
     offline.dispose()
     expect(live.performSpace).toBe(1)
-    expect(live.plate.getParam('mix')).toBeCloseTo(PERFORM_SPACE_WET)
+    expect(plate.getParam('mix')).toBeCloseTo(PERFORM_SPACE_WET)
     expect(live.toneStage.tone).toBe(0.1)
     await live.close()
   })
@@ -5013,10 +5039,15 @@ describe('the Space dial of a performance', () => {
   // A bounce reads the plate's knobs off the running graph (`captureMix`), where the Space dial has moved
   // the mix: the export still gets the mix the piece is composed with.
   it('hands a bounce the reverb as the piece has it, wherever the dial stands', async () => {
-    const { live } = await withMix(0.4)
+    const { live, plate } = await withMix(0.4)
     live.setPerformSpace(1)
     try {
-      expect(captureMix(live).plate.params.mix).toBe(0.4)
+      expect(plate.getParam('mix')).toBeCloseTo(PERFORM_SPACE_WET)
+      // The plate is the first of the master's effects in the mix, and the vibe's medium goes right behind it.
+      const mix = captureMix(live)
+      expect(mix.masterEffects.map((device) => device.id)).toEqual([MASTER_REVERB_DEVICE, MASTER_LIMITER])
+      expect(mix.masterStagesAt).toBe(1)
+      expect(mix.masterEffects[0].params.mix).toBe(0.4)
     } finally {
       await live.close()
     }

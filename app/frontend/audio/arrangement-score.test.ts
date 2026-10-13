@@ -900,6 +900,216 @@ describe('arrangement score', () => {
   })
 })
 
+describe('the master’s plate in the document', () => {
+  it('is the first effect of a new piece’s master, every knob written out where the device has it by default', () => {
+    const score = createArrangementScore()
+    expect(masterReverbOf(score)).toBe(score.master.inserts[0])
+    expect(masterReverbOf(score)).toEqual(PLATE)
+    expect(PLATE_DEFAULTS).toEqual(PLATE.params)
+    expect(PLATE_DEFAULTS).toEqual(patchDeviceParams(plateDescriptor, { deviceId: MASTER_REVERB_DEVICE }))
+    // It is on the chain: nothing is left for a piece of this build to carry over.
+    expect(score.meta?.[REVERB_META]).toEqual({ mix: 0 })
+    expect(mixUpgradeOps(score)).toEqual([])
+    // A score that is no arrangement has none.
+    expect(masterReverbOf(createScore())).toBeNull()
+  })
+
+  it('carries the plate of a piece saved before its knobs were kept onto the chain: first on the master, at its defaults', () => {
+    const document = savedBeforeThePlate()
+    expect(document.score.master.inserts).toEqual([LIMITER])
+    expect(document.score.meta).not.toHaveProperty(REVERB_META)
+    expect(masterReverbOf(document.score)).toBeNull()
+    // Such a piece played the plate the engine kept, at its defaults.
+    expect(earlierReverbOf(document.score)).toEqual(PLATE_DEFAULTS)
+    const ops = mixUpgradeOps(document.score)
+    expect(ops).toEqual([
+      { type: 'device.add', owner: 'master', device: PLATE, index: 0 },
+      { type: 'score.setMeta', patch: { reverb: { mix: 0 } } },
+    ])
+    // The engine brings a piece up to date with the same edits.
+    expect(upgradeOps(document.score)).toEqual(ops)
+    for (const op of ops) document.apply(op)
+    expect(document.score.master.inserts).toEqual([PLATE, LIMITER])
+    expect(document.score.meta?.[REVERB_META]).toEqual({ mix: 0 })
+    expect(masterReverbOf(document.score)).toEqual(PLATE)
+    // It is the piece this build makes.
+    expect(document.score).toEqual(withSound(7).score)
+    expect(validateScore(document.score, { devices })).toEqual([])
+  })
+
+  it('carries the plate on the knobs the piece kept, Decay and Damping held short of an endless tail, and leaves the entry its other words', () => {
+    const document = savedBeforeThePlate({ mix: 0.6, decay: 1, damping: 0.995, predelayMs: 60 })
+    expect(earlierReverbOf(document.score)).toEqual({ mix: 0.6, decay: 0.99, damping: 0.99, predelayMs: 60 })
+    for (const op of mixUpgradeOps(document.score)) document.apply(op)
+    expect(document.score.master.inserts).toEqual([
+      { ...PLATE, params: { mix: 0.6, decay: 0.99, damping: 0.99, predelayMs: 60 } },
+      LIMITER,
+    ])
+    // Its mix at 0 says there is nothing left to carry, and has an earlier build's own plate all the way down.
+    expect(document.score.meta?.[REVERB_META]).toEqual({ mix: 0, decay: 1, damping: 0.995, predelayMs: 60 })
+    expect(validateScore(document.score, { devices })).toEqual([])
+
+    // A knob the entry does not name was at the plate's default.
+    const turned = savedBeforeThePlate({ mix: 0.5 })
+    for (const op of mixUpgradeOps(turned.score)) turned.apply(op)
+    expect(masterReverbOf(turned.score)).toEqual({ ...PLATE, params: { ...PLATE.params, mix: 0.5 } })
+    expect(turned.score.meta?.[REVERB_META]).toEqual({ mix: 0 })
+  })
+
+  it('reads an entry it cannot make sense of as the plate at its defaults, and a knob past its range as the end of it', () => {
+    const odd = savedBeforeThePlate({ mix: 'wet', decay: 3, damping: null, predelayMs: 900 })
+    expect(earlierReverbOf(odd.score)).toEqual({ mix: 0.35, decay: 0.99, damping: 0.3, predelayMs: 250 })
+    for (const op of mixUpgradeOps(odd.score)) odd.apply(op)
+    expect(masterReverbOf(odd.score)).toEqual({
+      ...PLATE,
+      params: { mix: 0.35, decay: 0.99, damping: 0.3, predelayMs: 250 },
+    })
+    expect(odd.score.meta?.[REVERB_META]).toEqual({ mix: 0, decay: 3, damping: null, predelayMs: 900 })
+
+    const list = savedBeforeThePlate([0.5])
+    expect(earlierReverbOf(list.score)).toEqual(PLATE_DEFAULTS)
+    for (const op of mixUpgradeOps(list.score)) list.apply(op)
+    expect(list.score.master.inserts).toEqual([PLATE, LIMITER])
+    expect(list.score.meta?.[REVERB_META]).toEqual({ mix: 0 })
+  })
+
+  it('carries nothing for a plate that was turned all the way down, and leaves the entry as it is', () => {
+    const entry = { mix: 0, decay: 0.9, damping: 0.3, predelayMs: 20 }
+    const document = savedBeforeThePlate(entry)
+    expect(mixUpgradeOps(document.score)).toEqual([])
+    expect(upgradeOps(document.score)).toEqual([])
+    expect(document.score.master.inserts).toEqual([LIMITER])
+    expect(document.score.meta?.[REVERB_META]).toEqual(entry)
+    expect(masterReverbOf(document.score)).toBeNull()
+    // A mix under the knob's range was all the way down too.
+    expect(mixUpgradeOps(savedBeforeThePlate({ mix: -1 }).score)).toEqual([])
+  })
+
+  it('carries the plate once: opened again there is nothing to carry, and a plate taken off by hand stays off', () => {
+    const document = savedBeforeThePlate({ mix: 0.6, decay: 0.8 })
+    for (const op of upgradeOps(document.score)) document.apply(op)
+    expect(document.score.master.inserts.map((device) => device.id)).toEqual(['reverb', LIMITER.id])
+    expect(mixUpgradeOps(document.score)).toEqual([])
+    expect(upgradeOps(document.score)).toEqual([])
+    const opened = new ScoreDocument(parseScore(serializeScore(document.score)))
+    expect(mixUpgradeOps(opened.score)).toEqual([])
+    expect(upgradeOps(opened.score)).toEqual([])
+
+    opened.apply({ type: 'device.remove', id: MASTER_REVERB })
+    expect(mixUpgradeOps(opened.score)).toEqual([])
+    expect(upgradeOps(opened.score)).toEqual([])
+    const again = parseScore(serializeScore(opened.score))
+    expect(mixUpgradeOps(again)).toEqual([])
+    expect(upgradeOps(again)).toEqual([])
+    expect(again.master.inserts).toEqual([LIMITER])
+  })
+
+  it('puts the carried plate in front of what the master has: its effects and its limiter keep their order behind it', () => {
+    const document = savedBeforeThePlate({ mix: 0.4 })
+    const trim = { id: 'trim', deviceId: 'utility', params: { pan: 0.5 }, bypass: true }
+    const echo = { id: 'echo', deviceId: 'utility', params: {}, bypass: false }
+    document.apply({ type: 'device.add', owner: 'master', device: trim, index: 0 })
+    document.apply({ type: 'device.add', owner: 'master', device: echo, index: 1 })
+    for (const op of upgradeOps(document.score)) document.apply(op)
+    expect(document.score.master.inserts).toEqual([
+      { ...PLATE, params: { ...PLATE.params, mix: 0.4 } },
+      trim,
+      echo,
+      LIMITER,
+    ])
+    expect(masterChainPinned(document.score)).toBe(1)
+  })
+
+  it('gives the carried plate an id of its own where another device goes by the plate’s: the master has no plate of its own then', () => {
+    const document = savedBeforeThePlate({ mix: 0.4 })
+    const other = { id: MASTER_REVERB, deviceId: 'utility', params: {}, bypass: false }
+    document.apply({ type: 'device.add', owner: 'master', device: other, index: 0 })
+    expect(masterReverbOf(document.score)).toBeNull()
+    const carried = { ...PLATE, id: 'plate-reverb-1', params: { ...PLATE.params, mix: 0.4 } }
+    expect(mixUpgradeOps(document.score)).toEqual([
+      { type: 'device.add', owner: 'master', device: carried, index: 0 },
+      { type: 'score.setMeta', patch: { reverb: { mix: 0 } } },
+    ])
+    for (const op of mixUpgradeOps(document.score)) document.apply(op)
+    // It sounds as it did, in front of everything, and is an effect like any other.
+    expect(document.score.master.inserts).toEqual([carried, other, LIMITER])
+    expect(masterReverbOf(document.score)).toBeNull()
+    expect(masterChainPinned(document.score)).toBe(0)
+    expect(mixUpgradeOps(document.score)).toEqual([])
+    expect(validateScore(document.score, { devices })).toEqual([])
+  })
+
+  it('finds the plate wherever it stands, on or off, and has a chain leave it only while it is the first thing on the master', () => {
+    const document = withSound(7)
+    expect(masterChainPinned(document.score)).toBe(1)
+    // Switched off it is still the plate, and still first.
+    document.apply({ type: 'device.bypass', device: MASTER_REVERB, bypass: true })
+    expect(masterReverbOf(document.score)).toEqual({ ...PLATE, bypass: true })
+    expect(masterChainPinned(document.score)).toBe(1)
+    // With an effect in front of it, it is one of the effects a chain replaces.
+    document.apply({
+      type: 'device.add',
+      owner: 'master',
+      device: { id: 'echo', deviceId: 'utility', params: {}, bypass: false },
+      index: 0,
+    })
+    expect(masterReverbOf(document.score)).toBe(document.score.master.inserts[1])
+    expect(masterChainPinned(document.score)).toBe(0)
+    document.apply({ type: 'device.move', id: MASTER_REVERB, index: 0 })
+    expect(masterChainPinned(document.score)).toBe(1)
+    // Taken off, there is none, and a plate under another id in its place is no plate of the master's own.
+    document.apply({ type: 'device.remove', id: MASTER_REVERB })
+    expect(masterReverbOf(document.score)).toBeNull()
+    expect(masterChainPinned(document.score)).toBe(0)
+    document.apply({
+      type: 'device.add',
+      owner: 'master',
+      device: { id: 'plate-reverb-1', deviceId: MASTER_REVERB_DEVICE, params: {}, bypass: false },
+      index: 0,
+    })
+    expect(masterReverbOf(document.score)).toBeNull()
+    expect(masterChainPinned(document.score)).toBe(0)
+  })
+
+  it('leaves the plate first and the limiter last when a chain is loaded behind it, and lets a chain replace a plate moved from the head', () => {
+    const document = withSound(7)
+    const chain = { effects: [{ deviceId: 'utility' }, { deviceId: MASTER_LIMITER, params: { ceiling: -2 } }] }
+    document.apply({
+      type: 'batch',
+      ops: chainOps(document.score, 'master', chain, masterChainPinned(document.score)),
+      label: 'Load',
+    })
+    // The chain's own limiter takes the place of the piece's, behind the chain; the plate is not the chain's.
+    const limiter = { id: 'ambient-limiter-2', deviceId: MASTER_LIMITER, params: { ceiling: -2, autoGain: 12 }, bypass: false }
+    expect(document.score.master.inserts).toEqual([
+      PLATE,
+      { id: 'utility-1', deviceId: 'utility', params: {}, bypass: false },
+      limiter,
+    ])
+
+    // A chain without a limiter goes between the two.
+    const plain = { effects: [{ deviceId: 'utility', params: { pan: 0.5 } }] }
+    document.apply({
+      type: 'batch',
+      ops: chainOps(document.score, 'master', plain, masterChainPinned(document.score)),
+      label: 'Load',
+    })
+    const panned = { id: 'utility-2', deviceId: 'utility', params: { pan: 0.5 }, bypass: false }
+    expect(document.score.master.inserts).toEqual([PLATE, panned, limiter])
+
+    // Moved behind another effect, the plate comes off with the rest.
+    document.apply({ type: 'device.move', id: MASTER_REVERB, index: 1 })
+    expect(document.score.master.inserts).toEqual([panned, PLATE, limiter])
+    document.apply({
+      type: 'batch',
+      ops: chainOps(document.score, 'master', plain, masterChainPinned(document.score)),
+      label: 'Load',
+    })
+    expect(document.score.master.inserts).toEqual([{ ...panned, id: 'utility-1' }, limiter])
+    expect(masterReverbOf(document.score)).toBeNull()
+  })
+})
+
 /** A new piece with `entry` as its time entry, as a saved one would carry it. */
 function withTime(entry: JsonValue): Score {
   const score = createArrangementScore()

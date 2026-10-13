@@ -19,7 +19,7 @@ import {
 
 import { memoryStorage } from '@/agent/testing'
 
-import { createArrangementScore } from './arrangement-score'
+import { createArrangementScore, masterReverbOf } from './arrangement-score'
 
 import {
   KEY_MAP_STORAGE_KEY,
@@ -515,15 +515,26 @@ describe('where the arrangement keeps the controls', () => {
     ])
   })
 
-  it('keeps the reverb’s knobs in one entry of the meta: a turn of one leaves the others where they are', () => {
+  it('keeps the reverb’s knobs on the master’s plate, an effect of its chain: a turn of one leaves the others where they are', () => {
     const document = new ScoreDocument(createArrangementScore())
     const [mix] = reverbOps(document.score, 'mix', 0.6)
-    expect(mix).toEqual({ type: 'score.setMeta', patch: { reverb: { mix: 0.6 } } })
+    expect(mix).toEqual({ type: 'device.setParam', device: 'reverb', param: 'mix', value: 0.6 })
     document.apply(mix)
     const [decay] = liveControlOps(document.score, 'reverb.decay', 0.9)
-    expect(decay).toEqual({ type: 'score.setMeta', patch: { reverb: { mix: 0.6, decay: 0.9 } } })
+    expect(decay).toEqual({ type: 'device.setParam', device: 'reverb', param: 'decay', value: 0.9 })
     document.apply(decay)
     expect(reverbOf(document.score)).toEqual({ mix: 0.6, decay: 0.9, damping: 0.3, predelayMs: 20 })
+    expect(masterReverbOf(document.score)).toEqual({
+      id: 'reverb',
+      deviceId: 'plate-reverb',
+      params: { mix: 0.6, decay: 0.9, damping: 0.3, predelayMs: 20 },
+      bypass: false,
+    })
+    // Nothing of it goes to the entry an earlier build kept the knobs in.
+    expect(document.score.meta?.reverb).toEqual({ mix: 0 })
+    // A turn is an edit like any other: undone, the knob is back where it was.
+    document.undo()
+    expect(reverbOf(document.score)).toEqual({ mix: 0.6, decay: 0.7, damping: 0.3, predelayMs: 20 })
   })
 
   it('writes nothing for a value a control already has, and keeps a value inside its range', () => {
@@ -531,19 +542,129 @@ describe('where the arrangement keeps the controls', () => {
     for (const spec of LIVE_CONTROLS) expect(liveControlOps(score, spec.id, spec.default)).toEqual([])
     expect(reverbOps(score, 'decay', 0.7)).toEqual([])
     expect(reverbOps(score, 'decay', 4)).toEqual([
-      { type: 'score.setMeta', patch: { reverb: { decay: 0.99 } } },
+      { type: 'device.setParam', device: 'reverb', param: 'decay', value: 0.99 },
     ])
     expect(liveControlOps(score, 'synth.pan', -9)).toEqual([
       { type: 'strip.set', owner: 'synth', param: 'pan', value: -1 },
     ])
   })
 
-  it('reads an entry it cannot make sense of as the defaults, and one past the range as the end of it', () => {
+  it('reads a knob the plate does not name as its default, and one past the control’s range as the end of it', () => {
     const score = createArrangementScore()
-    score.meta = { ...score.meta, reverb: { mix: 'wet', decay: 3, damping: null } }
-    expect(reverbOf(score)).toEqual({ mix: 0.35, decay: 0.99, damping: 0.3, predelayMs: 20 })
-    score.meta = { ...score.meta, reverb: [0.5] }
-    expect(reverbOf(score)).toEqual({ mix: 0.35, decay: 0.7, damping: 0.3, predelayMs: 20 })
+    // The plate's own Decay reaches 1, an endless tail; the workstation's control stops short of it.
+    score.master.inserts[0] = { ...score.master.inserts[0], params: { mix: 0.5, decay: 1 } }
+    expect(reverbOf(score)).toEqual({ mix: 0.5, decay: 0.99, damping: 0.3, predelayMs: 20 })
+    // What an earlier build's entry says is not read: the plate on the chain is the reverb.
+    score.meta = { ...score.meta, reverb: { mix: 0.9, decay: 0.2, damping: 0.8, predelayMs: 100 } }
+    expect(reverbOf(score)).toEqual({ mix: 0.5, decay: 0.99, damping: 0.3, predelayMs: 20 })
+  })
+
+  it('reads a plate on a preset as the preset’s knobs, with its own over them', () => {
+    const document = new ScoreDocument(createArrangementScore())
+    document.apply({
+      type: 'device.replace',
+      id: 'reverb',
+      device: { id: 'reverb', deviceId: 'plate-reverb', preset: 'Long plate', params: { mix: 0.5 }, bypass: false },
+    })
+    expect(reverbOf(document.score)).toEqual({ mix: 0.5, decay: 0.9, damping: 0.2, predelayMs: 40 })
+    expect(liveControlsOf(document.score)).toMatchObject({ 'reverb.mix': 0.5, 'reverb.decay': 0.9 })
+    // Where the preset has a knob already, a turn to it writes nothing; any other is written on the device, over the preset.
+    expect(reverbOps(document.score, 'decay', 0.9)).toEqual([])
+    const [damping] = reverbOps(document.score, 'damping', 0.6)
+    expect(damping).toEqual({ type: 'device.setParam', device: 'reverb', param: 'damping', value: 0.6 })
+    document.apply(damping)
+    expect(reverbOf(document.score)).toEqual({ mix: 0.5, decay: 0.9, damping: 0.6, predelayMs: 40 })
+    expect(masterReverbOf(document.score)).toMatchObject({ preset: 'Long plate', params: { mix: 0.5, damping: 0.6 } })
+
+    // A preset this build's plate does not have: what the device itself names, and the defaults for the rest.
+    document.apply({
+      type: 'device.replace',
+      id: 'reverb',
+      device: { id: 'reverb', deviceId: 'plate-reverb', preset: 'No Such Plate', params: { decay: 0.4 }, bypass: false },
+    })
+    expect(reverbOf(document.score)).toEqual({ mix: 0.35, decay: 0.4, damping: 0.3, predelayMs: 20 })
+  })
+
+  it('turns a plate that is switched off all the same, and leaves it off', () => {
+    const document = new ScoreDocument(createArrangementScore())
+    document.apply({ type: 'device.bypass', device: 'reverb', bypass: true })
+    expect(reverbOf(document.score)).toEqual({ mix: 0.35, decay: 0.7, damping: 0.3, predelayMs: 20 })
+    const ops = liveControlOps(document.score, 'reverb.mix', 0.8)
+    expect(ops).toEqual([{ type: 'device.setParam', device: 'reverb', param: 'mix', value: 0.8 }])
+    for (const op of ops) document.apply(op)
+    expect(masterReverbOf(document.score)).toEqual({
+      id: 'reverb',
+      deviceId: 'plate-reverb',
+      params: { mix: 0.8, decay: 0.7, damping: 0.3, predelayMs: 20 },
+      bypass: true,
+    })
+  })
+
+  it('reads a piece whose plate was taken off as no reverb: Mix at 0, the other knobs where the plate comes back', () => {
+    const document = new ScoreDocument(createArrangementScore())
+    document.apply({ type: 'device.remove', id: 'reverb' })
+    expect(reverbOf(document.score)).toEqual({ mix: 0, decay: 0.7, damping: 0.3, predelayMs: 20 })
+    expect(liveControlsOf(document.score)).toEqual({ ...defaultLiveControls(), 'reverb.mix': 0 })
+    // Mix at 0 is where it is, and no other knob has a plate to turn.
+    expect(reverbOps(document.score, 'mix', 0)).toEqual([])
+    expect(reverbOps(document.score, 'mix', -1)).toEqual([])
+    expect(reverbOps(document.score, 'decay', 0.9)).toEqual([])
+    expect(reverbOps(document.score, 'damping', 0.6)).toEqual([])
+    expect(reverbOps(document.score, 'predelayMs', 80)).toEqual([])
+    for (const id of ['reverb.decay', 'reverb.damping', 'reverb.predelayMs'] as const) {
+      expect(liveControlOps(document.score, id, 0.5), id).toEqual([])
+    }
+  })
+
+  it('puts the plate back when Mix is turned up on a piece without it: first on the master, the other knobs at their defaults', () => {
+    const document = new ScoreDocument(createArrangementScore())
+    document.apply({ type: 'device.remove', id: 'reverb' })
+    document.apply({
+      type: 'device.add',
+      owner: 'master',
+      device: { id: 'echo', deviceId: 'utility', params: {}, bypass: false },
+      index: 0,
+    })
+    const ops = liveControlOps(document.score, 'reverb.mix', 0.5)
+    expect(ops).toEqual([
+      {
+        type: 'device.add',
+        owner: 'master',
+        device: {
+          id: 'reverb',
+          deviceId: 'plate-reverb',
+          params: { mix: 0.5, decay: 0.7, damping: 0.3, predelayMs: 20 },
+          bypass: false,
+        },
+        index: 0,
+      },
+    ])
+    expect(reverbOps(document.score, 'mix', 0.5)).toEqual(ops)
+    for (const op of ops) document.apply(op)
+    expect(document.score.master.inserts.map((device) => device.id)).toEqual(['reverb', 'echo', 'ambient-limiter-1'])
+    expect(reverbOf(document.score)).toEqual({ mix: 0.5, decay: 0.7, damping: 0.3, predelayMs: 20 })
+    // It is the master's plate again: the next turn is a turn of its knob.
+    expect(reverbOps(document.score, 'mix', 0.2)).toEqual([
+      { type: 'device.setParam', device: 'reverb', param: 'mix', value: 0.2 },
+    ])
+    // One undo takes it off again.
+    document.undo()
+    expect(masterReverbOf(document.score)).toBeNull()
+  })
+
+  it('adds no plate where another device goes by the plate’s id: there is no place for it to come back to', () => {
+    const document = new ScoreDocument(createArrangementScore())
+    document.apply({
+      type: 'device.replace',
+      id: 'reverb',
+      device: { id: 'reverb', deviceId: 'utility', params: {}, bypass: false },
+    })
+    expect(masterReverbOf(document.score)).toBeNull()
+    expect(reverbOf(document.score)).toEqual({ mix: 0, decay: 0.7, damping: 0.3, predelayMs: 20 })
+    expect(reverbOps(document.score, 'mix', 0.5)).toEqual([])
+    expect(liveControlOps(document.score, 'reverb.mix', 1)).toEqual([])
+    // Nor are that device's own settings turned.
+    expect(reverbOps(document.score, 'decay', 0.9)).toEqual([])
   })
 
   it('reads a strip the document does not have as the default, and writes nothing to it', () => {

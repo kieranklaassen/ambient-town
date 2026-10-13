@@ -378,7 +378,7 @@ describe('captureMix', () => {
     expect(mix.sampleRate).toBe(SAMPLE_RATE)
     expect(mix.masterLevel).toBe(0.5)
     // The plate is the first of the master's effects, on, with the knob as the graph has it.
-    expect(mix.masterEffects.map((effect) => effect.id)).toEqual(['plate-reverb', MASTER_LIMITER])
+    expect(mix.masterEffects.map((effect) => effect.id)).toEqual([MASTER_REVERB_DEVICE, MASTER_LIMITER])
     expect(mix.masterEffects[0].params).toEqual({ ...PLATE_DEFAULTS, decay: 0.9 })
     expect(mix.masterStagesAt).toBe(1)
     expect(mix.clips.strip.level).toBe(0.7)
@@ -458,7 +458,7 @@ describe('captureMix', () => {
       index: 0,
     })
     mix = captureMix(live)
-    expect(mix.masterEffects.map((effect) => effect.id)).toEqual(['utility', 'plate-reverb', MASTER_LIMITER])
+    expect(mix.masterEffects.map((effect) => effect.id)).toEqual(['utility', MASTER_REVERB_DEVICE, MASTER_LIMITER])
     expect(mix.masterStagesAt).toBe(2)
     expect(plateOf(mix)).toEqual(PLATE_STATE)
 
@@ -502,7 +502,7 @@ describe('captureMix', () => {
     let mix = captureMix(live)
     expect(mix.masterEffects.map((effect) => [effect.id, effect.params.mix])).toEqual([
       ['delay', 0.6],
-      ['plate-reverb', 0.2],
+      [MASTER_REVERB_DEVICE, 0.2],
       [MASTER_LIMITER, undefined],
     ])
     expect(plateOf(mix).params).toEqual({ ...PLATE_DEFAULTS, mix: 0.2 })
@@ -560,8 +560,10 @@ describe('bounce', () => {
     vi.useFakeTimers()
     configureMocks({ advanceTimers: vi.advanceTimersByTimeAsync })
     try {
-      // On a bare master: a live graph makes the limiter before its tracks
-      // and a render after them, which only renumbers the nodes compared here.
+      // On a master with its plate alone: a live graph makes the limiter before
+      // its tracks and a render after them, which only renumbers the nodes
+      // compared here. The plate is made at those two moments as well, and is
+      // one worklet, which is not among them.
       const { ctx, live } = await build(withoutLimiter())
       await arrange(live)
       live.engine.transport.start(0)
@@ -682,19 +684,19 @@ describe('bounce', () => {
     await edit(live, { type: 'device.setParams', device: MASTER_REVERB, params: { decay: 0.9 } })
 
     // A new piece. The render starts with nothing of its own on the master but the two stages.
-    expect(masterOrder(live)).toEqual(['plate-reverb', 'vibe', 'tone', MASTER_LIMITER])
+    expect(masterOrder(live)).toEqual([MASTER_REVERB_DEVICE, 'vibe', 'tone', MASTER_LIMITER])
     const bare = await renderEngine(live, captureMix(live))
     expect(masterOrder(bare)).toEqual(['vibe', 'tone'])
     bare.dispose()
     let file = await renderedMaster(live)
-    expect(file.order).toEqual(['plate-reverb', 'vibe', 'tone', MASTER_LIMITER])
+    expect(file.order).toEqual([MASTER_REVERB_DEVICE, 'vibe', 'tone', MASTER_LIMITER])
     // The plate there is the one made for the file from the captured one, on its knobs.
     expect(file.mix.masterStagesAt).toBe(1)
     expect(file.inserts[0]).toBe(file.made[0])
     expect(file.made[0].getParam('decay')).toBe(0.9)
     // A mix that does not say where the stages stand has them first, as one with no plate does.
     const unsaid: MixState = { ...file.mix, masterStagesAt: undefined }
-    expect((await renderedMaster(live, unsaid)).order).toEqual(['vibe', 'tone', 'plate-reverb', MASTER_LIMITER])
+    expect((await renderedMaster(live, unsaid)).order).toEqual(['vibe', 'tone', MASTER_REVERB_DEVICE, MASTER_LIMITER])
 
     // An effect in front of the plate: the stages are still right behind the plate.
     await edit(live, {
@@ -703,16 +705,16 @@ describe('bounce', () => {
       device: { id: 'before', deviceId: 'utility', params: {}, bypass: false },
       index: 0,
     })
-    expect(masterOrder(live)).toEqual(['utility', 'plate-reverb', 'vibe', 'tone', MASTER_LIMITER])
+    expect(masterOrder(live)).toEqual(['utility', MASTER_REVERB_DEVICE, 'vibe', 'tone', MASTER_LIMITER])
     file = await renderedMaster(live)
-    expect(file.order).toEqual(['utility', 'plate-reverb', 'vibe', 'tone', MASTER_LIMITER])
+    expect(file.order).toEqual(['utility', MASTER_REVERB_DEVICE, 'vibe', 'tone', MASTER_LIMITER])
     expect(file.mix.masterStagesAt).toBe(2)
     expect(file.inserts[1]).toBe(file.made[1])
     expect(file.made[1].getParam('decay')).toBe(0.9)
 
     // A plate that is switched off is not made for the file: the stages stand where it would be.
     await edit(live, { type: 'device.bypass', device: MASTER_REVERB, bypass: true })
-    expect(masterOrder(live)).toEqual(['utility', 'plate-reverb', 'vibe', 'tone', MASTER_LIMITER])
+    expect(masterOrder(live)).toEqual(['utility', MASTER_REVERB_DEVICE, 'vibe', 'tone', MASTER_LIMITER])
     expect((await renderedMaster(live)).order).toEqual(['utility', 'vibe', 'tone', MASTER_LIMITER])
 
     // A master without a plate: the stages are first, in the piece and in the file.
@@ -740,7 +742,7 @@ describe('bounce', () => {
       'live-mix-wasm-device',
     ])
     for (const node of ctx.workletNodes) expect(allPosted(node).at(-1)).toEqual({ type: 'dispose' })
-    // The master's limiter is put on the render's strip by hand, and no strip disposes its inserts.
+    // The master's limiter is put on the render's strip by hand, as its plate is, and no strip disposes its inserts.
     expect(limiters).toHaveLength(2)
     expect(limiters[1].disposed).toBe(true)
 
@@ -755,7 +757,7 @@ describe('bounce', () => {
     const { ctx, live, limiters } = await build()
     await arrange(live)
     const node = asAudioContext(ctx).createGain()
-    // The limiter is made for the file before this one is refused.
+    // The plate and the limiter are made for the file before this one is refused.
     live.engine.master.addInsert({
       id: 'hosted-plugin',
       input: node,
@@ -768,6 +770,7 @@ describe('bounce', () => {
       dispose: () => node.disconnect(),
     })
     await expect(bounce(live, { devices, createContext })).rejects.toThrow(/hosted-plugin/)
+    expect(offline[0].workletNodes.map((made) => made.name)).toContain('live-mix-wasm-device')
     for (const made of offline[0].workletNodes) {
       expect(allPosted(made).at(-1)).toEqual({ type: 'dispose' })
     }
