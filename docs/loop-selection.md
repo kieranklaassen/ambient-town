@@ -100,10 +100,11 @@ loop that plays, and so from the brace's start:
 
 ## The agent
 
-`set_loop_brace` puts the brace by two seconds (`fromSec`, `toSec`), around
-strokes by id (`strokeIds`), or back around the whole piece (`whole: true`),
-and switches the loop on. Its answer has the transport as it now is, how many
-strokes lie outside the brace, and a hint that says the way back.
+`set_loop_brace` puts the brace by two seconds (`fromSec`, `toSec`) or around
+strokes by id (`strokeIds`), and switches the loop on; with `whole: true` it
+takes the brace off, back around the whole piece, and leaves the loop's
+switch as it is. Its answer has the transport as it now is, how many strokes
+lie outside the brace, and a hint that says the way back.
 `get_state` and every transport tool name the brace as
 `transport.loopBrace` (`fromSec`, `toSec`, `lengthSec`, or `null` for the
 whole piece). `set_loop` is the switch alone. `seek` to a time outside the
@@ -114,6 +115,12 @@ brace lands on the brace's start, and says where it landed.
 - Dragging the brace or its ends on the ruler, and typing its start and
   length: the brace is put by a selection, or by the agent in seconds.
 - Punch-in and punch-out at the brace.
+- A brace put on while the piece plays, with the playhead further along the
+  timeline than the brace is long: the engine's transport folds into the new
+  length a moment before the strokes are laid for it, and a stroke lying
+  where it folds to can start from the wrong place for as long as that
+  takes, before the right one takes over (5 ms in the test rig). Nothing is
+  left sounding. Not heard in a browser.
 - The Mac app built before this (11 October) opens such a piece and plays it
   whole: it does not know the brace. A remote station on such a build draws
   the main station's playhead against the whole piece while a brace plays.
@@ -128,8 +135,10 @@ mouse: the key with a stroke, two strokes and a part selected, the switch,
 undo and redo while it plays, the playhead staying inside the brace, the
 meters of the sound inside and the sound outside it, a click outside the
 brace, the double-click, the menu's row, Find's row, a change of tempo, a
-shorter piece, a reload, and an export read back as a file as long as the
-piece with both sounds in it.
+shorter piece, a reload, a new piece started under a brace, a stroke under
+the playhead going on sounding through the brace coming, the loop switched
+off, the brace going and undo, and an export read back as a file as long as
+the piece with both sounds in it.
 
 Not tried: a Mac (Cmd+L itself), Safari, the Mac app, a take recorded or
 kept under a brace on a real input, Link with another program, Perform, and

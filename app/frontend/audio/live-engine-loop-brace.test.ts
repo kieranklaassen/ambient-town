@@ -1,8 +1,9 @@
 // The loop brace in the graph: the engine is handed the piece as its brace has
 // it (`pages/live/played-piece.ts`) beside the arrangement's own document, as
 // the page hands it. When the stretch of the piece the loop comes round on
-// becomes another, the transport stays where it was on the piece's timeline,
-// the Keep buffers let go of what was played against the loop before, and
+// becomes another, the transport stays where it was on the piece's timeline
+// and what is under the playhead goes on sounding from there, the Keep
+// buffers let go of what was played against the loop before, and
 // `wholePiece` says the piece itself for whatever renders a file. Built like
 // `live-engine.test.ts`: the library's recording mocks with the real
 // engine.wasm and plate-reverb.wasm.
@@ -21,7 +22,7 @@ import { playedDocumentOf } from '@/pages/live/played-piece'
 import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 
 import { MASTER_LIMITER } from './arrangement-score'
-import { LOOP_LENGTH_SEC, type LiveEngine } from './live-engine'
+import { LOOP_LENGTH_SEC, REJOIN_SETTLE_MS, type LiveEngine } from './live-engine'
 import { playedLoop, setPlayedLoop } from './loop-brace'
 
 vi.mock('./instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
@@ -329,6 +330,222 @@ describe('LiveEngine, the playhead when the loop becomes another stretch of the 
     await live.whenRendered()
     expect(sought).not.toHaveBeenCalled()
     expect(at(live)).toBe(2.5)
+  })
+
+  it('starts another piece at the start of its own loop: the place it had in the brace of the piece that left is not carried', async () => {
+    // A piece saved with a brace of its own, from 10 to 14 s. (Made first: an arrangement says the loop that plays as it is made.)
+    const saved = piece()
+    saved.loopAround(10, 14)
+    const braced = saved.document.score
+
+    const arrangement = piece()
+    const { live, transport } = await build(arrangement)
+    arrangement.loopAround(8, 12)
+    await live.whenRendered()
+    // Stopped at the brace's start, as the page leaves the timeline before another piece takes the field:
+    // 8 s of the piece that leaves, and no place in the one that comes.
+    transport.seek(0)
+    arrangement.replace()
+    await live.whenRendered()
+    expect(playedLoop()).toBeNull()
+    expect(transport.loop).toEqual({ enabled: true, lengthSec: LOOP_LENGTH_SEC })
+    expect(at(live)).toBe(0)
+
+    // Left playing in the brace, a new piece still starts at its start.
+    arrangement.loopAround(8, 12)
+    await live.whenRendered()
+    transport.seek(2.5)
+    transport.start()
+    arrangement.replace()
+    await live.whenRendered()
+    expect(at(live)).toBe(0)
+    transport.stop()
+
+    // A piece opened with a brace of its own starts at that brace's start, though the place the playhead had
+    // on the piece that left (10.5 s) is inside it.
+    arrangement.loopAround(8, 12)
+    await live.whenRendered()
+    transport.seek(2.5)
+    arrangement.replace(braced)
+    await live.whenRendered()
+    expect(playedLoop()).toEqual({ startSec: 10, endSec: 14 })
+    expect(transport.loop).toEqual({ enabled: true, lengthSec: 4 })
+    expect(at(live)).toBe(0)
+  })
+
+  it('starts another piece at its loop\'s start though that loop is the very one a move still waits for', async () => {
+    const saved = piece()
+    saved.loopAround(10, 14)
+    const braced = saved.document.score
+
+    const arrangement = piece()
+    const { live, transport } = await build(arrangement)
+    arrangement.loopAround(8, 12)
+    await live.whenRendered()
+    transport.seek(2.5)
+    // The brace moves to 10 to 14 s, and before the graph has it a piece with that same brace takes the field:
+    // 10.5 s was a place on the piece that left.
+    arrangement.loopAround(10, 14)
+    arrangement.replace(braced)
+    await live.whenRendered()
+    expect(playedLoop()).toEqual({ startSec: 10, endSec: 14 })
+    expect(at(live)).toBe(0)
+  })
+})
+
+// The transport is put in the new loop once the graph has the strokes where that loop has them: the seek is
+// what enters the stroke under the playhead. Put there sooner (as the transport is told the loop's new length,
+// ahead of the strokes), the stroke was entered where the loop before had it and cut as it was moved, and
+// nothing sounded until the loop next came round.
+describe('LiveEngine, what sounds when the loop becomes another stretch of the piece while it plays', () => {
+  /** Long enough for edits to rest and the strokes they changed to be entered: nothing is left to start after it. */
+  const settled = () => new Promise((resolve) => setTimeout(resolve, REJOIN_SETTLE_MS + 30))
+
+  /**
+   * One stroke of a 30 s sound from 6 to 26 s of the piece, a second into playing from `fromSec` of the
+   * transport: it sounds, entered where the playhead was put. `first` is what was done to the piece before
+   * the engine was built.
+   */
+  async function playing(fromSec: number, first: (arrangement: Arrangement) => void = () => {}) {
+    const arrangement = new Arrangement(undefined, { bracePlays: true })
+    arrangement.commit([stroke('a', 6, { durationSec: 20, sourceDurationSec: 30 })], 'Paint')
+    first(arrangement)
+    const built = await build(arrangement)
+    await built.live.loadSample(7, new ArrayBuffer(30))
+    await built.live.whenRendered()
+    built.transport.seek(fromSec)
+    built.transport.start()
+    built.live.engine.scheduler.tick()
+    built.ctx.currentTime += 1
+    built.live.engine.scheduler.tick()
+    return { arrangement, ...built }
+  }
+
+  /**
+   * What is heard of the stroke once the graph has the change and its edits have rested: every voice that was
+   * started and not stopped, as how far into the sound it is by now and how far into the sound it will run.
+   */
+  async function heard({ ctx, live }: { ctx: MockAudioContext; live: LiveEngine }) {
+    await live.whenRendered()
+    await settled()
+    live.engine.scheduler.tick()
+    return sounding(ctx)
+  }
+
+  function sounding(ctx: MockAudioContext) {
+    return ctx.sources.flatMap((source) => {
+      if (source.startCalls.count === 0 || source.stopCalls.count > 0) return []
+      const [when, offset, duration] = source.startCalls.calls[0] as number[]
+      if (when + duration <= ctx.currentTime) return []
+      return [{ nowSec: offset - (when - ctx.currentTime), toSec: offset + duration }]
+    })
+  }
+
+  /** One voice and no more, `nowSec` into the sound and running to `toSec` of it. */
+  function expectOneVoice(voices: { nowSec: number; toSec: number }[], nowSec: number, toSec: number) {
+    expect(voices).toHaveLength(1)
+    expect(voices[0]!.nowSec).toBeCloseTo(nowSec, 6)
+    expect(voices[0]!.toSec).toBeCloseTo(toSec, 6)
+  }
+
+  it('goes on with the stroke under the playhead when a brace of another length comes around it', async () => {
+    const built = await playing(12)
+    const { ctx, live, transport, arrangement } = built
+    // 13 s of the piece: seven seconds into the sound, in the one voice that was entered at Play.
+    expectOneVoice(sounding(ctx), 7, 20)
+
+    arrangement.loopAround(8, 24)
+    // Five seconds into the brace, and the stroke entered there: seven seconds into the sound still, to
+    // where the brace ends in it. The voice from before the brace was stopped, and no other was started.
+    expectOneVoice(await heard(built), 7, 18)
+    expect(at(live)).toBe(5)
+    expect(transport.loop).toEqual({ enabled: true, lengthSec: 16 })
+    expect(transport.state).toBe('playing')
+    expect(ctx.sources.filter((source) => source.startCalls.count > 0)).toHaveLength(2)
+
+    // It plays on: half a second later that voice is all there is, half a second on.
+    ctx.currentTime += 0.5
+    live.engine.scheduler.tick()
+    await settled()
+    expectOneVoice(sounding(ctx), 7.5, 18)
+  })
+
+  it('goes on with it when the brace is taken back by undo, and put on again by redo', async () => {
+    const built = await playing(12)
+    const { ctx, live, arrangement } = built
+    arrangement.loopAround(8, 24)
+    await heard(built)
+
+    ctx.currentTime += 0.5
+    arrangement.undo()
+    // 13.5 s of the whole piece: the stroke runs to its own end again.
+    expectOneVoice(await heard(built), 7.5, 20)
+    expect(at(live)).toBe(13.5)
+
+    ctx.currentTime += 0.5
+    arrangement.redo()
+    expectOneVoice(await heard(built), 8, 18)
+    expect(at(live)).toBe(6)
+  })
+
+  it('goes on with it when the loop is made the whole piece again under a brace', async () => {
+    // Four seconds into a brace from 8 to 24 s, and a second on: 13 s of the piece.
+    const built = await playing(4, (arrangement) => void arrangement.loopAround(8, 24))
+    expectOneVoice(sounding(built.ctx), 7, 18)
+    built.arrangement.loopWhole()
+    expectOneVoice(await heard(built), 7, 20)
+    expect(at(built.live)).toBe(13)
+    expect(built.transport.loop).toEqual({ enabled: true, lengthSec: LOOP_LENGTH_SEC })
+  })
+
+  it('goes on with it when the loop is switched off under a brace, and on again', async () => {
+    const built = await playing(4, (arrangement) => void arrangement.loopAround(8, 24))
+    const { ctx, live, transport, arrangement } = built
+    arrangement.setLoopEnabled(false)
+    // The timeline plays through from end to end: nothing comes round to enter the stroke later.
+    expectOneVoice(await heard(built), 7, 20)
+    expect(at(live)).toBe(13)
+    expect(transport.loop).toEqual({ enabled: false, lengthSec: LOOP_LENGTH_SEC })
+
+    ctx.currentTime += 0.5
+    arrangement.setLoopEnabled(true)
+    expectOneVoice(await heard(built), 7.5, 18)
+    expect(at(live)).toBe(5.5)
+  })
+
+  it('goes on with it when the page has told the transport of the switch ahead of the graph', async () => {
+    const built = await playing(4, (arrangement) => void arrangement.loopAround(8, 24))
+    const { ctx, live, transport, arrangement } = built
+    // The page's own word to the transport, as it is drawn with the loop off (`use-clip-transport.ts`).
+    arrangement.setLoopEnabled(false)
+    transport.setLoop({ enabled: false })
+    expectOneVoice(await heard(built), 7, 20)
+    expect(at(live)).toBe(13)
+
+    ctx.currentTime += 0.5
+    arrangement.setLoopEnabled(true)
+    transport.setLoop({ enabled: true })
+    expectOneVoice(await heard(built), 7.5, 18)
+    expect(at(live)).toBe(5.5)
+  })
+
+  it('goes on with it when the brace becomes one of another length that still has the playhead', async () => {
+    const built = await playing(4, (arrangement) => void arrangement.loopAround(8, 24))
+    built.arrangement.loopAround(10, 22)
+    // 13 s of the piece is three seconds into a brace from 10 s, which ends 16 s into the sound.
+    expectOneVoice(await heard(built), 7, 16)
+    expect(at(built.live)).toBe(3)
+    expect(built.transport.loop).toEqual({ enabled: true, lengthSec: 12 })
+  })
+
+  it('enters the stroke at the brace\'s start when the brace comes and the playhead is outside it', async () => {
+    // 29 s of the piece, past the stroke's end: nothing sounds.
+    const built = await playing(28)
+    expect(sounding(built.ctx)).toEqual([])
+    built.arrangement.loopAround(8, 24)
+    // The brace starts two seconds into the stroke.
+    expectOneVoice(await heard(built), 2, 18)
+    expect(at(built.live)).toBe(0)
   })
 })
 

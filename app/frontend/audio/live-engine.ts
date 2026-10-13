@@ -1090,6 +1090,8 @@ export class LiveEngine {
     const fromSec = playedBraceOf(score)?.startSec ?? 0
     if (key === this.loopKey) {
       this.loopFromSec = fromSec
+      // Another piece with the very loop a move still waits for: the place kept was the piece before's.
+      if (loaded && this.loopMove) this.loopMove = { pieceSec: fromSec }
       return
     }
     // A second change before the graph took the first: the transport still counts in the loop it had.

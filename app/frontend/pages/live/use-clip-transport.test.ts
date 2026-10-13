@@ -844,16 +844,94 @@ describe('useClipTransport under a loop brace', () => {
     expect(hook.result.current.pass).toBe(0)
   })
 
+  /**
+   * Another piece takes the field, as the page does it (`changeField` in `index.tsx`): Stop, the playhead to the
+   * start, the piece (the arrangement says the loop that plays as its document is loaded), and the playhead to the
+   * start again, all in the one turn, before the hook is handed the new piece's brace.
+   */
+  function anotherPiece(hook: { result: { current: ReturnType<typeof useClipTransport> } }, its: LoopBrace | null) {
+    act(() => {
+      hook.result.current.changeTransport('stopped')
+      hook.result.current.locate(0)
+      setPlayedLoop(its)
+      hook.result.current.locate(0)
+    })
+  }
+
+  it('starts another piece at its own start: the start of the brace of the piece that left is not carried into it', () => {
+    const { hook, brace, run, at } = onTheWallClock()
+    brace(BRACE)
+    act(() => hook.result.current.locate(10))
+    // A new piece, which has no brace: 0 is the start of the piece again, and not 8 s of it.
+    anotherPiece(hook, null)
+    hook.rerender({ played: null })
+    expect(at()).toBe(0)
+    expect(hook.result.current.startSec).toBe(0)
+    expect(hook.result.current.playhead.elapsed()).toBe(0)
+    // The transport is there too: it plays from the start, past where the brace was, and Stop comes back to the start.
+    act(() => hook.result.current.changeTransport('playing'))
+    run(1)
+    expect(at()).toBeGreaterThan(0.9)
+    expect(at()).toBeLessThan(1.1)
+    run(12)
+    expect(at()).toBeGreaterThan(12.9)
+    expect(at()).toBeLessThan(13.1)
+    expect(hook.result.current.pass).toBe(0)
+    act(() => hook.result.current.changeTransport('stopped'))
+    expect(at()).toBe(0)
+
+    // Left while it plays in the brace, too.
+    brace(BRACE)
+    act(() => hook.result.current.changeTransport('playing'))
+    run(1.5)
+    anotherPiece(hook, null)
+    hook.rerender({ played: null })
+    expect(hook.result.current.transport).toBe('stopped')
+    expect(at()).toBe(0)
+    expect(hook.result.current.startSec).toBe(0)
+  })
+
+  it('starts a piece opened with a brace of its own at that brace\'s start', () => {
+    const { hook, brace, run, at } = onTheWallClock()
+    brace(BRACE)
+    act(() => hook.result.current.locate(10))
+    // From 6 to 12 s: where the brace of the piece that left started (8 s) is inside it, and is no place in this one.
+    const its = { startSec: 6, endSec: 12 }
+    anotherPiece(hook, its)
+    hook.rerender({ played: its })
+    expect(at()).toBe(6)
+    expect(hook.result.current.startSec).toBe(6)
+    expect(hook.result.current.playhead.elapsed()).toBe(0)
+    // And runs round it: six seconds long, where the brace before was four.
+    act(() => hook.result.current.changeTransport('playing'))
+    run(5)
+    expect(at()).toBeGreaterThan(10.9)
+    expect(at()).toBeLessThan(11.1)
+    expect(hook.result.current.pass).toBe(0)
+    run(2)
+    expect(at()).toBeGreaterThan(6.9)
+    expect(at()).toBeLessThan(7.1)
+    expect(hook.result.current.pass).toBe(1)
+  })
+
   describe('with audio on', () => {
     /** An engine whose transport is a real one, told the loop the engine's renderer tells it: the brace's length, from 0. */
     function withEngine(first: LoopBrace | null) {
       setPlayedLoop(first)
       const transport = new Transport({ now: () => 0, loop: { enabled: true, lengthSec: first ? first.endSec - first.startSec : LOOP_LENGTH_SEC } })
-      const engine = { engine: { transport }, setSpeed: () => true } as unknown as LiveEngine
+      // `between.loops`: the piece plays on another loop than the transport yet counts in (`LiveEngine.betweenLoops`).
+      const between = { loops: false }
+      const engine = {
+        engine: { transport },
+        setSpeed: () => true,
+        get betweenLoops() {
+          return between.loops
+        },
+      } as unknown as LiveEngine
       const hook = renderHook(() =>
         useClipTransport({ engineRef: { current: engine }, started: true, loopEnabled: true, playedFromSec: first?.startSec ?? null, playedToSec: first?.endSec ?? null }),
       )
-      return { hook, transport, at: () => hook.result.current.playhead.get() }
+      return { hook, transport, between, at: () => hook.result.current.playhead.get() }
     }
 
     it('tells the engine\'s transport a place in the brace, counted from the brace\'s start, and reads it back as a place on the piece', () => {
@@ -914,6 +992,60 @@ describe('useClipTransport under a loop brace', () => {
         transport.seek(0)
       })
       expect(at()).toBe(8)
+    })
+
+    it('leaves the playhead where it is while the engine is between two loops: its transport\'s seconds are no place on the piece yet', () => {
+      const { hook, transport, between, at } = withEngine(null)
+      act(() => hook.result.current.locate(10))
+      const heard: number[] = []
+      hook.result.current.playhead.subscribe(() => heard.push(at()))
+      // A brace from 8 to 11 s comes around the playhead, stopped. The transport is told the brace's length a
+      // render before the engine puts it in the brace: folded into 3 s it stands at 1, which read as a place in
+      // the brace is 9 s of the piece, a second from where the playhead is.
+      act(() => {
+        setPlayedLoop({ startSec: 8, endSec: 11 })
+        between.loops = true
+        transport.setLoop({ lengthSec: 3 })
+      })
+      expect(transport.position().positionSec).toBe(1)
+      expect(at()).toBe(10)
+      act(() => {
+        between.loops = false
+        transport.seek(2)
+      })
+      expect(at()).toBe(10)
+      // Nothing that listens was ever told it was anywhere else.
+      expect(heard.every((sec) => sec === 10)).toBe(true)
+    })
+
+    it('starts another piece at its own start: the engine\'s transport at 0, which is the start of the piece again', () => {
+      const { hook, transport, between, at } = withEngine(BRACE)
+      act(() => hook.result.current.locate(10))
+      expect(transport.position().positionSec).toBe(2)
+      // A new piece with no brace takes the field. The engine is between loops from the moment its document is
+      // loaded until its graph has the piece.
+      act(() => {
+        hook.result.current.changeTransport('stopped')
+        hook.result.current.locate(0)
+        setPlayedLoop(null)
+        between.loops = true
+        hook.result.current.locate(0)
+      })
+      expect(transport.position().positionSec).toBe(0)
+      expect(at()).toBe(0)
+      expect(hook.result.current.startSec).toBe(0)
+      // A render later the engine's transport is told the whole piece's length, and the engine puts it at the
+      // start of the piece (`LiveEngine`, the loop that plays): nothing moves.
+      act(() => {
+        transport.setLoop({ lengthSec: LOOP_LENGTH_SEC })
+        between.loops = false
+        transport.seek(0)
+      })
+      expect(transport.position().positionSec).toBe(0)
+      expect(at()).toBe(0)
+      expect(hook.result.current.startSec).toBe(0)
+      expect(hook.result.current.playhead.elapsed()).toBe(0)
+      expect(hook.result.current.transport).toBe('stopped')
     })
 
     it('hands the engine the brace\'s loop and the run of the timeline when audio starts under a brace', () => {
