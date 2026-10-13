@@ -7,7 +7,7 @@ import { soundStripOwner } from '@/audio/arrangement-score'
 import type { PluginBuffer, PluginHostState } from '@/audio/plugin-host'
 import { BRUSH_PINNED_INSERTS, MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import ChordsPanel, { type ChordTools } from './chords-panel'
-import { useChainFit } from './chain-fit'
+import { useChainFit, useChainReach } from './chain-fit'
 import { useRevealAdded } from './chain-reveal'
 
 import BarPlaces, { inputPlaceNote, type BarPlace } from './bar-places'
@@ -438,6 +438,8 @@ export default function DeviceStrip({
   const bodyRows = narrow ? rows - SWITCH_ROWS : rows
   // Upright plates are drawn no wider than lets the whole chain stand in the bar.
   useChainFit(chainBar, view === 'chain' && standsUpright(bodyRows))
+  // No scroll bar is drawn in a chain: the wheel moves one wider than its bar, and its cut end fades.
+  useChainReach(chainBar)
   const foldClass = `border-b border-l border-r-0 border-al-border ${narrow ? 'order-last' : ''}`
   // The rows left under the channel's name and its strip, for the sound's note.
   // Where the strip's fader stands the room under the strip is the fader's: the note has none.
