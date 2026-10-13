@@ -62,9 +62,9 @@ describe('the way to the Mac app on the page', () => {
   const cell = () => one<HTMLAnchorElement>('mac-app-cell')
 
   /** The page over an empty piece, on a screen of this size, handed what the site handed it. */
-  async function open(desktopApp: DesktopApp | null | undefined, { width = 1440, height = 900 } = {}) {
+  async function open(desktopApp: DesktopApp | null | undefined, { width = 1440, height = 900, focus = false } = {}) {
     // Said either way: where nothing is kept, a screen that is touched starts in focus mode.
-    storeSwitch(window.localStorage, FOCUS_STORAGE_KEY, false)
+    storeSwitch(window.localStorage, FOCUS_STORAGE_KEY, focus)
     // jsdom lays nothing out: every element says the screen's size, and the shell counts its cells from it.
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width)
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(height)
@@ -96,6 +96,8 @@ describe('the way to the Mac app on the page', () => {
     expect(link.getAttribute('data-lm-info-title')).toBe(MAC_APP_LABEL)
     expect(link.getAttribute('data-lm-info')).toBe(MAC_APP_INFO)
     expect(undescribedControls(one('status-bar')!)).toEqual([])
+    // The bar's own text names it among its cells, where it has one.
+    expect(one('status-bar')!.getAttribute('data-lm-info')).toContain('then undo and redo, the way to the Mac app, the settings, focus mode')
     // The browser has the press: nothing here stops it, and the settings stay shut.
     expect(fireEvent.click(link)).toBe(true)
     expect(one('settings-panel')).toBeNull()
@@ -121,18 +123,30 @@ describe('the way to the Mac app on the page', () => {
     const link = cell()!
     expect(one('top-bar')!.contains(link)).toBe(true)
     expect(one('settings-toggle')!.nextElementSibling).toBe(link)
-    // Not one of the cells that keep the one row: it waits in the menu.
+    // Not one of the cells that keep the one row: it waits in the menu, and the bar says its menu holds it.
     expect(link.hasAttribute('data-lead')).toBe(false)
+    expect(one('top-bar')!.getAttribute('data-lm-info')).toContain('the agent, the settings and the way to the Mac app.')
     await act(async () => void fireEvent.click(one('menu-toggle')!))
     expect(one('top-bar')!.getAttribute('data-menu')).toBe('open')
     await act(async () => void fireEvent.click(link))
     expect(one('top-bar')!.getAttribute('data-menu')).toBe('closed')
   }, 60_000)
 
+  it('is put away with both bars in focus mode, where nothing of it can be pressed', async () => {
+    await open(DOWNLOAD, { focus: true })
+    expect(one('status-bar')).toBeNull()
+    // The top bar keeps its cells while it is away, this one among them: it is not drawn, so Tab does not stop on it.
+    expect(one('top-bar')!.classList.contains('hidden')).toBe(true)
+    expect(one('top-bar')!.contains(cell())).toBe(true)
+    expect(document.querySelectorAll('[data-testid="mac-app-cell"]')).toHaveLength(1)
+  }, 60_000)
+
   it('is nowhere where the site has no app to download, and in the static build', async () => {
     for (const desktopApp of [null, undefined]) {
       await open(desktopApp)
       expect(cell(), String(desktopApp)).toBeNull()
+      // Neither bar's text names a cell it does not have.
+      expect(one('status-bar')!.getAttribute('data-lm-info')).toContain('then undo and redo, the settings, focus mode')
       cleanup()
     }
   }, 60_000)

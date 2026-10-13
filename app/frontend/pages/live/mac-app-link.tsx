@@ -46,8 +46,9 @@ export default function MacAppLink({ url, className, onClick, testId, title }: M
       data-testid={testId}
       {...infoProps(MAC_APP_LABEL, MAC_APP_INFO)}
     >
-      {/* In a cell that gives way to its bar's other cells the words are cut off at the end: the title has them whole. */}
-      <span className="truncate">{MAC_APP_LABEL}</span>
+      {/* In a cell that gives way to its bar's other cells the words are cut off at the end: the title has them whole.
+          The line is a row tall: a cell's own is as tall as its letters, which would cut the tails off them here. */}
+      <span className="truncate leading-5">{MAC_APP_LABEL}</span>
     </a>
   )
 }

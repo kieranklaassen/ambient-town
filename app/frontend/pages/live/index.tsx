@@ -7263,7 +7263,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           {...infoProps(
             'Top bar',
             layout.menuBar
-              ? `Playing, recording, undo and redo, in one row on a screen this small. Menu, at its left, opens the rest under it: saving, Link, ${byTempo ? 'the tempo, the time signature and the grid, ' : ''}the key, the seed, export and publish, the computer keyboard, the mapping modes, the info view, the agent and the settings. Notes about the audio show under the row.${byTempo ? '' : NO_TEMPO_CELL}`
+              ? `Playing, recording, undo and redo, in one row on a screen this small. Menu, at its left, opens the rest under it: saving, Link, ${byTempo ? 'the tempo, the time signature and the grid, ' : ''}the key, the seed, export and publish, the computer keyboard, the mapping modes, the info view, the agent${macApp ? ', the settings and the way to the Mac app' : ' and the settings'}. Notes about the audio show under the row.${byTempo ? '' : NO_TEMPO_CELL}`
               : `From the left: the browser switch, the session and its file, then playing and recording, where the playhead is, Link and the key. On the right: the output level, export with publish and the agent, and at the end, as in Ableton Live, the computer keyboard, the Key and MIDI mapping modes and the load of the audio engine. Notes about the audio, exports and uploads show in between. In a window too narrow for one row the right half goes onto a second row, so nothing is cut off.${byTempo ? ' The tempo, the time signature and the grid are at the foot of the page, beside undo.' : NO_TEMPO_CELL}`,
           )}
         >
@@ -8414,6 +8414,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             performing={perform.performing}
             onPerformShownChange={togglePerform}
             view={<FocusCell on={focus.on} onChange={setFocusMode} className="al-gap" />}
+            macApp={macApp !== null}
           >
             {byTempo && <TimeCells time={timeControls} />}
             {historyCells}
