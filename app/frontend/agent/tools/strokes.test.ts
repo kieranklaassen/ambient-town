@@ -1609,6 +1609,39 @@ describe('split_strokes', () => {
     expect('phaseSec' in stored(host, id)).toBe(false)
   })
 
+  it('takes a new length and a new phase in one call as it takes them in two: the phase it had is not folded in on the way', async () => {
+    const { host, short } = await setup()
+    const length = short.durationSec as number
+    const [stroke] = await paint(host, [{ soundId: short.soundId, startSec: 0, durationSec: length * 3 }])
+    const id = stroke.strokeId
+    await update(host, id, { phaseSec: length * 0.25 })
+    // Shorter than what was left of its first repeat, with a phase from which it still comes round.
+    await update(host, id, { durationSec: length * 0.5, phaseSec: length * 0.625 })
+    expect(stored(host, id)).toMatchObject({ offsetSec: 0, durationSec: length * 0.5, phaseSec: length * 0.625 })
+    // And a phase near the end of the sound is inside the part it repeats: the whole sound, as before.
+    await update(host, id, { durationSec: length * 0.5, phaseSec: length * 0.875 })
+    expect(stored(host, id)).toMatchObject({ offsetSec: 0, durationSec: length * 0.5, phaseSec: length * 0.875 })
+    // An offset and a way round in one call: it begins at that offset, with no phase of its own making.
+    await update(host, id, { durationSec: length * 2.5, phaseSec: 0 })
+    await update(host, id, { reversed: true, offsetSec: 0 })
+    expect(stored(host, id)).toMatchObject({ reversed: true, offsetSec: 0, durationSec: length * 2.5 })
+    expect('phaseSec' in stored(host, id)).toBe(false)
+  })
+
+  it('turns a stroke that repeats round to play what it played the other way, and back', async () => {
+    const { host, short } = await setup()
+    const length = short.durationSec as number
+    const [stroke] = await paint(host, [{ soundId: short.soundId, startSec: 0, durationSec: length * 2.5 }])
+    const id = stroke.strokeId
+    // It ended halfway through its sound: backwards it begins halfway.
+    const turned = await update(host, id, { reversed: true })
+    expect(turned).toMatchObject({ reversed: true, phaseSec: length * 0.5, repeats: true })
+    expect(stored(host, id)).toMatchObject({ reversed: true, offsetSec: 0, phaseSec: length * 0.5 })
+    await update(host, id, { reversed: false })
+    expect(stored(host, id)).toMatchObject({ reversed: false, offsetSec: 0, durationSec: length * 2.5 })
+    expect('phaseSec' in stored(host, id)).toBe(false)
+  })
+
   it('leaves the fade in on the first piece and the fade out on the last, and says so of a fade the cut fell inside', async () => {
     const { host, a } = await field()
     await update(host, a, { fadeInSec: 3, fadeOutSec: 2 })

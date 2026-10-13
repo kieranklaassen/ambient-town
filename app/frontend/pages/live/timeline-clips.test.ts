@@ -94,6 +94,40 @@ describe('reverseClip', () => {
     expect(clipRepeats(backwards)).toBe(clipRepeats(forwards))
   })
 
+  it('turns a stroke that repeats round so it plays what it played, the other way', () => {
+    // How far into the part it repeats a stroke is at a second of its own length. A reversed one counts down
+    // from the end of that part, so two strokes play the same there when the one's count is the other's from the end.
+    const into = (stroke: SampleRegion, sec: number) => {
+      const pass = passLengthSec(stroke)!
+      const along = (clipPhaseSec(stroke) + sec) % pass
+      return stroke.reversed ? pass - along : along
+    }
+    const mirrored = (forwards: SampleRegion) => {
+      const backwards = reverseClip(forwards)
+      expect(backwards.reversed).toBe(!forwards.reversed)
+      expect(isClipLooping(backwards)).toBe(true)
+      for (let sec = 0.013; sec < forwards.durationSec; sec += 0.171) {
+        expect(into(backwards, sec), `at ${sec}`).toBeCloseTo(into(forwards, forwards.durationSec - sec), 9)
+      }
+      expect(reverseClip(backwards)).toEqual(forwards)
+      return backwards
+    }
+    // Whole repeats: it begins at the top either way, as it always did.
+    expect('phaseSec' in mirrored(clip({ durationSec: 12 }))).toBe(false)
+    // Two and a half times its sound: it ended halfway through, so backwards it begins halfway.
+    expect(mirrored(clip({ durationSec: 15 }))).toMatchObject({ offsetSec: 0, phaseSec: 3 })
+    // The piece after a cut inside a repeat that runs to the end of whole repeats: backwards it begins at the top,
+    // and ends where the cut fell.
+    const piece = clip({ startSec: 6, durationSec: 10, phaseSec: 2 })
+    expect('phaseSec' in mirrored(piece)).toBe(false)
+    // One that begins and ends partway, and one shorter than its sound that comes round.
+    expect(mirrored(clip({ durationSec: 9, phaseSec: 2 }))).toMatchObject({ phaseSec: 1 })
+    expect(mirrored(clip({ durationSec: 1.5, phaseSec: 5 }))).toMatchObject({ phaseSec: 5.5 })
+    // And one that is reversed already turns back the same way.
+    mirrored(clip({ durationSec: 15, reversed: true }))
+    mirrored(clip({ durationSec: 9, phaseSec: 2, reversed: true }))
+  })
+
   it('only flips the flag while the sample is not decoded', () => {
     const pending = clip({ sourceDurationSec: null })
     expect(reverseClip(pending)).toEqual({ ...pending, reversed: true })
@@ -537,6 +571,17 @@ describe('applySourceDuration', () => {
     expect(resolved.sourceDurationSec).toBe(7.5)
     expect(resolved.durationSec).toBeCloseTo(7.5, 5)
     expect(resolved.offsetSec).toBe(0)
+  })
+
+  it('takes it from the top, whatever phase the stroke was given while its sound was unknown', () => {
+    const pending = clip({ sourceDurationSec: null, durationSec: 2, phaseSec: 1 })
+    const resolved = applySourceDuration(pending, 4)
+    expect(resolved).toMatchObject({ durationSec: 4, offsetSec: 0 })
+    expect('phaseSec' in resolved).toBe(false)
+    expect(isClipLooping(resolved)).toBe(false)
+    // One given its length by hand keeps what it was given, where it comes round.
+    const fixed = applySourceDuration(clip({ sourceDurationSec: null, durationSec: 9, phaseSec: 1, fixedLength: true }), 4)
+    expect(fixed).toMatchObject({ durationSec: 9, offsetSec: 0, phaseSec: 1 })
   })
 
   it('trims a source longer than the room left in the loop', () => {
@@ -1143,9 +1188,10 @@ describe('a stroke that begins partway into a repeat of its sound', () => {
     expect('phaseSec' in once).toBe(false)
   })
 
-  it('turns round with its phase: it begins as far into the pass, played the other way', () => {
+  it('turns round to begin where it ended in its repeat, and back again', () => {
+    // It ends 1 s into a repeat (2 + 9 s over repeats of 5): played the other way it begins 1 s short of the top.
     const back = reverseClip(partway)
-    expect(back).toMatchObject({ reversed: true, offsetSec: 1, phaseSec: 2, durationSec: 9 })
+    expect(back).toMatchObject({ reversed: true, offsetSec: 1, phaseSec: 4, durationSec: 9 })
     expect(reverseClip(back)).toEqual(partway)
   })
 })

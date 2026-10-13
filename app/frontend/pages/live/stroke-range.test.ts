@@ -31,7 +31,7 @@ import {
   strokesInBox,
   wholeRange,
 } from './stroke-range'
-import { MIN_CLIP_SEC, clipEndSec, effectiveFades } from './timeline-clips'
+import { MIN_CLIP_SEC, clipEndSec, effectiveFades, reverseClip } from './timeline-clips'
 import { ROOM_ROWS, createSampleRegion, type SampleRegion } from './timeline-model'
 
 const LOOP = 32
@@ -248,6 +248,21 @@ describe('carveRange', () => {
     expect(inside.map((each) => [each.startSec, each.durationSec, each.phaseSec])).toEqual([[11, 4, 1]])
     expect(cut).toHaveLength(1)
     expect(cut[0].pieces).toHaveLength(3)
+  })
+
+  it('turns a part across a repeat round so it plays the same seconds of its sound the other way', () => {
+    // A 4 s sound three times over, 0..12 s. The part 3..4.5 s plays its last second and then its first half second.
+    const looped = stroke('l', 0, { durationSec: 12, sourceDurationSec: 4 })
+    const { strokes, changed } = changeRange([looped], { fromSec: 3, toSec: 4.5, ids: ['l'] }, reverseClip)
+    expect(strokes).toHaveLength(3)
+    expect(changed).toHaveLength(1)
+    // Backwards: the half second from 0.5 s down to the top, then the last second from the end down.
+    expect(changed[0]).toMatchObject({ startSec: 3, durationSec: 1.5, reversed: true, offsetSec: 0, phaseSec: 3.5 })
+    // The pieces either side are as Split leaves them.
+    expect(strokes.filter((each) => !each.reversed).map((each) => [each.startSec, each.durationSec, each.phaseSec])).toEqual([
+      [0, 3, undefined],
+      [4.5, 7.5, 0.5],
+    ])
   })
 
   it('makes a part across a repeat of the sound one piece, however little of it lies either side', () => {

@@ -175,7 +175,9 @@ export const STROKE_FIELDS = {
   fadeInSec: number('Fade in, in seconds.', { minimum: 0 }),
   fadeOutSec: number('Fade out, in seconds.', { minimum: 0 }),
   muted: boolean('A muted stroke stays on the field and is left out of playback.'),
-  reversed: boolean('Play the sound backwards.'),
+  reversed: boolean(
+    'Play the sound backwards. Turning a stroke round keeps the part of the sound it plays and plays it the other way: one that repeats then begins as far short of the top of its sound as it ended into a repeat (its phaseSec changes with it), unless offsetSec or phaseSec is given in the same call.',
+  ),
   chance: number(
     `How often it sounds: its chance on each pass of the loop, ${CHANCE_MIN} to 1 (default 1, every pass). At 0.67 it sounds on about two passes in three and sits the others out, whole. Which passes those are is drawn from the piece's seed (set_seed), so they are the same every time; Sounds in the toolbar, which offers 3 in 4, 2 in 3, 1 in 2, 1 in 3 and 1 in 4. Several strokes with a chance make a loop that never plays twice the same way, and still plays back exactly.`,
     { minimum: CHANCE_MIN, maximum: 1 },
@@ -407,7 +409,9 @@ export { freeRow, rowLimit }
 export function withFields(stroke: SampleRegion, fields: StrokeFields, snap: boolean): SampleRegion {
   withinLoop('startSec', fields.startSec)
   withinLoop('durationSec', fields.durationSec)
-  let next = stroke
+  // A call that says where the stroke begins says all of it: the phase it had is not folded into its offset
+  // on the way (`settledPhase`, by a new length), and an offset given alone is where it begins.
+  let next = fields.offsetSec !== undefined || fields.phaseSec !== undefined ? fromTheTop(stroke) : stroke
   // The step a call lands on: none where it asks for none, or where the grid's own snap is off.
   const stepSec = snap ? gridSec() : 0
   if (fields.startSec !== undefined) {

@@ -136,7 +136,7 @@ export function strokeNotes(
   if (isClipLooping(clip)) {
     notes.push(
       clipPhaseSec(clip) > 0
-        ? 'It begins partway into a repeat of its sound, where a cut fell, and comes round to the top of it.'
+        ? 'It begins partway into a repeat of its sound, and comes round to the top of it.'
         : 'It is longer than its sound, so it repeats it.',
     )
   }

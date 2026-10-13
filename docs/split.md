@@ -80,6 +80,15 @@ dragged out again in the same drag it comes round as it did. A trim of its
 start, and Erase, give a piece that repeats from where it enters its sound,
 as they do with any stroke.
 
+Reverse turns a stroke that repeats round so that it plays what it played,
+the other way: it begins as far short of the top of its sound as it ended
+into a repeat. So a piece that began partway into a repeat ends there
+turned round, a part across a repeat plays the same seconds of the sound
+backwards, and a stroke of two and a half repeats begins with the half.
+Turned round twice a stroke is as it was. (A stroke that repeats from an
+offset repeats, backwards, the sound's start up to that offset short of its
+end, as it did before.)
+
 Until 13 October 2026 a cut inside a repeat came out as three pieces, with a
 cut of its own at the end of that repeat, since a stroke could only repeat
 its sound from where it entered it; and a cut within 50 ms before a repeat

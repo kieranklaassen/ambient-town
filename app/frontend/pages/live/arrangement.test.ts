@@ -822,8 +822,10 @@ describe('Arrangement', () => {
     // The one that plays once keeps its part of the source: seconds 1.5 to 5.5.
     expect(a).toMatchObject({ reversed: true, offsetSec: 1.5 })
     expect(a.meta?.paint).toMatchObject({ off: 4.5 })
-    // The one that repeats now cycles over the first 8.5 s instead of the last.
-    expect(b).toMatchObject({ reversed: true, offsetSec: 0, loopStartSec: 0, loopEndSec: 8.5 })
+    // The one that repeats now cycles over the first 8.5 s instead of the last. It ended 3 s into a repeat
+    // (20 s over repeats of 8.5), so it begins 3 s short of the top: 5.5 s into the part, played the other way.
+    expect(b).toMatchObject({ reversed: true, offsetSec: 5.5, loopStartSec: 0, loopEndSec: 8.5 })
+    expect(b.meta?.paint).toMatchObject({ off: 1.5, phase: 5.5 })
 
     arrangement.undo()
     expect(arrangement.serialize()).toBe(before)

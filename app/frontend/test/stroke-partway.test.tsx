@@ -87,7 +87,7 @@ describe('a stroke that begins partway into a repeat', () => {
     const [first, second] = splitClip(whole, 11)
     expect(strokeNotes(whole)).toBe('It is longer than its sound, so it repeats it.')
     expect(strokeNotes(first)).toBe('It is longer than its sound, so it repeats it.')
-    expect(strokeNotes(second)).toBe('It begins partway into a repeat of its sound, where a cut fell, and comes round to the top of it.')
+    expect(strokeNotes(second)).toBe('It begins partway into a repeat of its sound, and comes round to the top of it.')
     expect(resolveInfo(drawn(second))?.text).toContain('It begins partway into a repeat of its sound')
     // Shorter than its sound it says the same, and not that it is longer.
     expect(strokeNotes({ ...second, durationSec: 4 })).not.toContain('longer than its sound')

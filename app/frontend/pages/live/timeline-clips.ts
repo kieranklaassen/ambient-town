@@ -157,13 +157,21 @@ export function passSourceStartSec(clip: SampleRegion): number | null {
 }
 
 /**
- * Turns the stroke round. One that plays its sound once keeps the same part
- * of it and plays that the other way; one that repeats keeps its trim, so it
- * repeats as many times as before.
+ * Turns the stroke round: it plays what it played, the other way. One that
+ * plays its sound once keeps the same part of it. One that repeats keeps its
+ * trim, so it repeats as many times as before, and begins where it ended in
+ * its repeat (`phaseSec`): a stroke that ended partway through a repeat
+ * begins partway into one now, and one that began partway ends there.
  */
 export function reverseClip(clip: SampleRegion): SampleRegion {
   const reversed = !clip.reversed
-  if (clip.sourceDurationSec == null || isClipLooping(clip)) return { ...clip, reversed }
+  const pass = passLengthSec(clip)
+  if (clip.sourceDurationSec == null || pass == null) return { ...clip, reversed }
+  if (isClipLooping(clip)) {
+    // How far into a repeat it ends is how far short of the top it begins, played the other way.
+    const ends = (clipPhaseSec(clip) + clip.durationSec) % pass
+    return settledPhase({ ...clip, reversed, phaseSec: pass - ends })
+  }
   const offsetSec = Math.max(0, clip.sourceDurationSec - clip.offsetSec - clip.durationSec)
   return { ...clip, reversed, offsetSec }
 }
@@ -349,7 +357,8 @@ export function applySourceDuration(
   const forwards: SampleRegion = clip.fixedLength
     ? { ...clip, reversed: false, sourceDurationSec }
     : {
-        ...clip,
+        // The whole sound from its top: where a stroke enters a sound it has never seen means nothing.
+        ...fromTheTop(clip),
         reversed: false,
         sourceDurationSec,
         offsetSec: 0,
