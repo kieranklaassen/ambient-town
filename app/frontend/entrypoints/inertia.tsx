@@ -1,4 +1,10 @@
 import { createInertiaApp } from '@inertiajs/react'
+import { takeCodeFromAddress } from '../lib/invite-link'
+
+// An invite link can open any page with the code after its #. It is read and taken out of
+// the address before Inertia starts: the page that asks for the code sends it, and on every
+// other page it only leaves the address bar (lib/invite-link.ts).
+takeCodeFromAddress()
 
 void createInertiaApp({
   pages: "../pages",

@@ -156,6 +156,25 @@ and takes an email address from anyone who wants an invite. It links to
 instrument and the landing page stays at `/welcome`. With
 `AMBIENT_OWNER_ONLY=true` there is no landing page: the door stays shut.
 
+**An invite link** saves a visitor the typing: the site's address with the
+password after a `#`, as `https://ambient.town/#code=the-password`. The page
+reads it in the browser, takes it out of the address bar and gives it for
+the visitor, who lands in the instrument without pressing anything. What
+follows a `#` is sent to no server, so the password is in no log on the way
+(kamal-proxy and Thruster write a query whole, which is why it is not one).
+Write the password as `encodeURIComponent` does, a space as `%20`: in a
+browser's console, `'https://ambient.town/#code=' + encodeURIComponent('the
+password')` makes the link. The same ending works on any page behind the
+door (`/download#code=…`), which then opens that page. The link is the
+password: whoever has it is let in, and a change of the password ends every
+link made with the old one, whose visitor is shown the field and told the
+password is wrong. A try made by a link is counted apart from the ten in
+three minutes a visitor may type, and has ten of its own, so a link from
+somewhere else cannot use those up. Ten are still all that one network
+address gets in three minutes, right or wrong: a room of people on one
+connection who all open the link at once will see some of them told to try
+again later. The code is in `app/frontend/lib/invite-link.ts`.
+
 A person with an account never needs that password. The page that accepts an
 invitation (`/join`) and the sign-in page answer without it, a signed-in
 browser is let through, and a change of the password does not ask a signed-in

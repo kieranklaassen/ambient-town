@@ -6,6 +6,7 @@
 // a page.
 
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { StrictMode } from 'react'
 import { hydrateRoot } from 'react-dom/client'
 import { renderToString } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -15,12 +16,28 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const inertia = vi.hoisted(() => ({
   page: { props: { errors: {} }, flash: {} } as { props: { errors: Record<string, string> }; flash: { notice?: string } },
   posted: [] as { url: string; data: Record<string, string> }[],
+  /** What was sent past the form, as the code of an invite link is: `refuse` is the server having sent the page back with what was wrong. */
+  sent: [] as { url: string; data: Record<string, unknown>; refuse: () => void }[],
+  /** What waits for the browser to ask the server for another page. */
+  onStart: [] as (() => void)[],
 }))
 
 vi.mock('@inertiajs/react', async () => {
   const { useState } = await import('react')
   return {
     usePage: () => inertia.page,
+    router: {
+      once: (_event: 'start', heard: () => void) => inertia.onStart.push(heard),
+      post: (url: string, data: Record<string, unknown>, options: { onError?: () => void; onFinish?: () => void }) =>
+        inertia.sent.push({
+          url,
+          data,
+          refuse: () => {
+            options.onError?.()
+            options.onFinish?.()
+          },
+        }),
+    },
     useForm: (initial: Record<string, string>) => {
       const [data, setAll] = useState(initial)
       return {
@@ -72,6 +89,7 @@ vi.mock('@/pages/welcome/sound', () => {
   }
 })
 
+import { takeCodeFromAddress } from '@/lib/invite-link'
 import { PLACE } from '@/lib/place'
 import { FIGURES, HEAR, HERO, INVITE, MAC_APP, MAKER, MARKS, MARKS_IN_USE, MARK_ORDER, PLAYER, SECTIONS, THEMES, TOWN } from '@/pages/welcome/copy'
 import { DRY, HEARD } from '@/pages/welcome/effects'
@@ -82,6 +100,7 @@ import Welcome from '@/pages/welcome/show'
 beforeEach(() => {
   inertia.page = { props: { errors: {} }, flash: {} }
   inertia.posted = []
+  inertia.sent = []
   sound.asked = []
   sound.hushed = 0
   sound.turns = []
@@ -423,6 +442,107 @@ describe('giving a code', () => {
 
     await act(async () => root?.unmount())
     container.remove()
+  })
+})
+
+describe('an invite link', () => {
+  /** The page as its entry starts it: the code is read off the address first (entrypoints/welcome.tsx). */
+  function openedAt(address: string) {
+    window.history.replaceState(null, '', address)
+    takeCodeFromAddress()
+  }
+
+  // The browser goes on to another page: a code that no page took is dropped there.
+  afterEach(() => {
+    for (const heard of inertia.onStart.splice(0)) heard()
+    window.history.replaceState(null, '', '/')
+  })
+
+  it('has its code put in the field and sent once, with no press, and out of the address', () => {
+    openedAt('/#code=a%20code%20of%20the%20test%E2%80%99s%20own')
+    // As the entry draws it, which in development mounts every part twice.
+    render(
+      <StrictMode>
+        <Welcome inside={false} />
+      </StrictMode>,
+    )
+
+    const field = screen.getByLabelText(INVITE.code) as HTMLInputElement
+    expect(field.value).toBe('a code of the test’s own')
+    // `link` has the server count this try apart from the ones a visitor types; `from` brings a wrong one back here.
+    expect(inertia.sent.map(({ url, data }) => ({ url, data }))).toEqual([
+      { url: '/early-access', data: { password: 'a code of the test’s own', link: true, from: 'welcome' } },
+    ])
+    expect(inertia.posted).toEqual([])
+    expect(window.location.pathname + window.location.hash).toBe('/')
+  })
+
+  it('says on the button that the instrument is opening, and gives the field back when the server refuses the code', () => {
+    openedAt('/#code=a-code')
+    render(<Welcome inside={false} />)
+
+    const field = screen.getByLabelText(INVITE.code) as HTMLInputElement
+    const button = within(document.getElementById('code')!).getByRole('button') as HTMLButtonElement
+    expect(button.textContent).toBe(INVITE.opening)
+    expect(button.disabled).toBe(true)
+    expect(document.activeElement).not.toBe(field)
+
+    // The page is still here, with the code in the field and the field in hand, to be corrected.
+    act(() => inertia.sent[0].refuse())
+    expect(button.textContent).toBe(INVITE.open)
+    expect(button.disabled).toBe(false)
+    expect(field.value).toBe('a-code')
+    expect(document.activeElement).toBe(field)
+
+    fireEvent.change(screen.getByLabelText(INVITE.code), { target: { value: 'the code as it is now' } })
+    fireEvent.submit(button.form!)
+    expect(inertia.posted).toEqual([{ url: '/early-access', data: { password: 'the code as it is now', from: 'welcome' } }])
+    expect(inertia.sent).toHaveLength(1)
+  })
+
+  it('is taken up by the page the server rendered, which was sent with an empty field', async () => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const container = document.createElement('div')
+    container.innerHTML = renderToString(<Welcome inside={false} piece={1} />)
+    document.body.append(container)
+    const field = container.querySelector('#code input[name="password"]') as HTMLInputElement
+    expect(field.value).toBe('')
+
+    openedAt('/#code=a-code')
+    let root: ReturnType<typeof hydrateRoot> | undefined
+    await act(async () => {
+      root = hydrateRoot(container, <Welcome inside={false} piece={1} />)
+    })
+
+    expect(field.value).toBe('a-code')
+    expect(inertia.sent.map(({ data }) => data)).toEqual([{ password: 'a-code', link: true, from: 'welcome' }])
+    // The page in the browser is the one the server drew: nothing of it was drawn again for the code.
+    expect(said).not.toHaveBeenCalled()
+
+    await act(async () => root?.unmount())
+    container.remove()
+    said.mockRestore()
+  })
+
+  it('leaves the address of a browser already let in, and is sent nowhere', () => {
+    openedAt('/welcome#code=a-code')
+    render(<Welcome inside />)
+
+    expect(window.location.pathname + window.location.hash).toBe('/welcome')
+    expect(inertia.sent).toEqual([])
+    expect(document.body.textContent).not.toContain('a-code')
+  })
+
+  it('is not the page’s own #code, which only brings the field into view', () => {
+    for (const address of ['/#code', '/#code=', '/#early']) {
+      openedAt(address)
+      render(<Welcome inside={false} />)
+
+      expect((screen.getByLabelText(INVITE.code) as HTMLInputElement).value, address).toBe('')
+      expect(window.location.pathname + window.location.hash).toBe(address)
+      cleanup()
+    }
+    expect(inertia.sent).toEqual([])
   })
 })
 
