@@ -12062,3 +12062,39 @@ html.al-number-dragging * {
   zoom: calc(var(--al-plate-zoom, 1) * var(--al-plate-fit, 1));
   align-self: center;
 }
+
+/*
+  What stands in for the scroll bar where a chain is wider than its bar: the end the bar cuts it at fades out
+  (`data-cut`, written by `useChainReach`), so a plate cut there reads as more to come, and a wheel turned up
+  and down moves the chain.
+*/
+/* A control the keys bring into the bar stops short of the fade, so its focus ring is drawn whole. */
+.al-chain[data-cut] {
+  scroll-padding-inline: 32px;
+}
+
+.al-chain[data-cut='end'] {
+  mask-image: linear-gradient(to right, black calc(100% - 28px), transparent);
+}
+
+.al-chain[data-cut='start'] {
+  mask-image: linear-gradient(to right, transparent, black 28px);
+}
+
+.al-chain[data-cut='both'] {
+  mask-image: linear-gradient(to right, transparent, black 28px, black calc(100% - 28px), transparent);
+}
+
+/*
+  Before a plate is drawn smaller, the place for a next effect gives way: down to three cells, where it is its
+  plus and its chain sign alone. Their titles and the info view still name them.
+*/
+.al-chain[data-upright] .al-add {
+  min-inline-size: 60px;
+}
+
+@container add (max-width: 78px) {
+  .al-chain[data-upright] .al-add :is(.al-add__cell, .al-add__chain) > span {
+    display: none;
+  }
+}

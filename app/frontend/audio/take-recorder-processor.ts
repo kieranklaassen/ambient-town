@@ -22,6 +22,7 @@ class TakeRecorderProcessor extends AudioWorkletProcessor {
   private chunkStart = 0
   private filled = 0
   private recording = false
+  private ended = false
 
   constructor(options?: AudioWorkletNodeOptions) {
     super(options)
@@ -45,6 +46,10 @@ class TakeRecorderProcessor extends AudioWorkletProcessor {
           this.recording = false
           this.post()
           this.reply({ type: 'flushed', id: event.data.id, frame: currentFrame })
+          break
+        case 'end':
+          this.recording = false
+          this.ended = true
           break
         default: {
           const unhandled: never = event.data
@@ -76,7 +81,8 @@ class TakeRecorderProcessor extends AudioWorkletProcessor {
   }
 
   process(inputs: Float32Array[][], outputs: Float32Array[][]): boolean {
-    if (!this.recording) return true
+    // Ended, it asks not to be run again: a recorder that was let go of costs the audio thread nothing.
+    if (!this.recording) return !this.ended
     // A disconnected input arrives as an empty array; time still advances by
     // one render quantum (the output's length), captured as silence.
     const input = inputs[0]

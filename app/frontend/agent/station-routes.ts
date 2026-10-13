@@ -228,6 +228,8 @@ const STROKES = {
 // The mixer and the chains. Both are switched off on a remote, and what they read (levels, meters, the devices as they stand) is the engine's.
 const MIX = {
   get_mix: MAIN,
+  // The ears are on the engine, and the timeline that is played for them is the main station's.
+  listen: MAIN,
   set_sound_mix: refuse('mixer'),
   set_channel_mix: refuse('mixer'),
   // The peaks a strip holds are read where the sound is: a remote's strips hold none.
