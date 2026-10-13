@@ -8,7 +8,8 @@
 // and sign in to the account, ask it for saved sessions, and learn where its
 // cable is, for the page's line to the account's other stations, and have a
 // folder of recordings watched, whose files are then among its Local sounds,
-// and learn of a newer build of the app, and restart into one.
+// and have folders of sounds added that stay listed there from launch to
+// launch, and learn of a newer build of the app, and restart into one.
 // CommonJS because a sandboxed preload script cannot be a module.
 
 const { contextBridge, ipcRenderer } = require('electron')
@@ -120,6 +121,34 @@ if (desktop) {
               const hear = (_event, status) => listener(status)
               ipcRenderer.on('ambient-live:watched-folder', hear)
               return () => ipcRenderer.removeListener('ambient-live:watched-folder', hear)
+            },
+          },
+        }
+      : {}),
+    // The folders added under Local: each one the person picks in the
+    // system's folder panel, whose audio files the page then lists under
+    // Local by itself, under the folder, on every launch. Each of these
+    // answers with the `folders` in the order they were added: each with its
+    // `id`, what it is called (`name`), where it is (`path`), its audio
+    // `files` (as the watched folder's, each under its name beneath the
+    // folder), `error` in words for the person when it cannot be read, and
+    // how many files were `more` than are listed. `add` shows the panel and
+    // answers null when the person closes it, else with the id of the
+    // folder under `added` (or `error` when no more are kept); `remove`
+    // takes the folder of an id off the list, and nothing in it is touched;
+    // `look` reads them again, or the one of an id. `onChange` hears of
+    // every change, and returns the function that stops listening.
+    ...(desktop.localFolders
+      ? {
+          localFolders: {
+            status: () => ipcRenderer.invoke('ambient-live:local-folders', 'status'),
+            add: () => ipcRenderer.invoke('ambient-live:local-folders', 'add'),
+            remove: (id) => ipcRenderer.invoke('ambient-live:local-folders', 'remove', id),
+            look: (id) => ipcRenderer.invoke('ambient-live:local-folders', 'look', id),
+            onChange: (listener) => {
+              const hear = (_event, status) => listener(status)
+              ipcRenderer.on('ambient-live:local-folders', hear)
+              return () => ipcRenderer.removeListener('ambient-live:local-folders', hear)
             },
           },
         }
