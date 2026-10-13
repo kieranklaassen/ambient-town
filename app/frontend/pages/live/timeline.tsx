@@ -2271,6 +2271,12 @@ export default function Timeline({
     return event.ctrlKey && isMacPlatform()
   }
 
+  /** Whether the stroke is one of the selected part's, or one of several strokes that are selected. */
+  function amongSelected(clipId: string): boolean {
+    if (rangeRef.current) return rangeRef.current.ids.includes(clipId)
+    return alsoSelected !== undefined && alsoSelected.size > 0 && (clipId === selectedIdRef.current || alsoSelected.has(clipId))
+  }
+
   /** The part a drag has reached: both ends on the grid, and from the open field the strokes its box crosses. */
   function rangeDraftAt(
     gesture: Extract<Gesture, { kind: 'range' }>,
@@ -2901,9 +2907,10 @@ export default function Timeline({
   ) {
     // Paint, erase and automate work on the stroke through the field's handler, and so does a performance.
     if (event.button !== 0 || toolOf(event) !== 'select' || onPerformPress) return
-    // Ctrl and a click on a Mac is the right-click: it takes hold of nothing and selects nothing, so the menu
-    // that follows is about what was selected, the part among it.
-    if (asksForMenu(event)) return
+    // Ctrl and a click on a Mac is the right-click. On a stroke of the selected part, or on one of several
+    // selected strokes, it takes hold of nothing and selects nothing, so the menu that follows is about them, as
+    // a right-click's is (`handleFieldContextMenu`). On any other stroke it is a press like another.
+    if (asksForMenu(event) && amongSelected(clip.id)) return
     if (unheard(event)) return
     letGoOfRangeGesture()
     const byHand = pointerKind(event) === 'touch'
@@ -2915,7 +2922,7 @@ export default function Timeline({
       // stroke selects a part of it: so which of them this press is, is heard when it lifts, and a click then
       // puts the stroke in the selection or takes it out. Where no part can be selected it is a click at once.
       const reaches = rangeRef.current !== null && onRangeReach !== undefined
-      if (!onRangeSelect || !beginRange(event, clip.id, reaches, !reaches)) {
+      if (!onRangeSelect || asksForMenu(event) || !beginRange(event, clip.id, reaches, !reaches)) {
         if (!reaches) onSelectToggle?.(clip.id)
       }
       return

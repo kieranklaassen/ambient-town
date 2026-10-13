@@ -39,8 +39,10 @@ what works on several selected strokes (below).
 A press that is let go within 6 px of where it came down is a click and
 makes no part: with Shift on a stroke it adds the stroke to the selection or
 lets it go, when the pointer lifts. On a Mac, Ctrl and a click is the
-right-click: it starts no drag and changes no selection, so the menu is the
-menu of the part where it was pressed on a stroke of the part.
+right-click: on a stroke of the part, or on one of several selected strokes,
+it starts no drag and changes no selection, so the menu is the menu of the
+part, or of those strokes. (On one stroke by itself Ctrl and a drag is a
+plain move still, as it was.)
 
 A press on the open field moves the playhead there as it always did, while
 the loop plays too: a box dragged from the open field while it plays makes
