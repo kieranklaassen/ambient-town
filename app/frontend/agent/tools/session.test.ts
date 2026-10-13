@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CHAINS, PRESETS } from '@/audio/factory'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
+import type { AppPrivacyStatus } from '@/pages/live/app-privacy'
 import type { AppUpdateStatus } from '@/pages/live/app-update'
 import { presetKey } from '@/pages/live/pick-prefs'
 import { ServerError } from '@/pages/live/saved-sessions'
@@ -284,6 +285,28 @@ describe('get_state', () => {
       canInstall: false,
     })
     expect(agentTool('get_state')!.description).toContain('restarting to put one in is the person\'s')
+  })
+
+  it('says what the Mac allows the app only in the Mac app', async () => {
+    const host = createTestHost()
+    // A browser, and the app anywhere but on a Mac: the key is not there at all.
+    expect(await call(host, 'get_state')).not.toHaveProperty('appPermissions')
+
+    host.page.appPermissions = 'asking'
+    expect((await call(host, 'get_state')).appPermissions).toEqual({ mac: true, asking: true })
+
+    host.page.appPermissions = { microphone: 'refused', files: 'refused', error: null }
+    const { appPermissions } = await call(host, 'get_state')
+    // How each stands, what the tool's press for it would do, and that reopening is the person's.
+    expect(appPermissions).toMatchObject({
+      mac: true,
+      microphone: { state: 'refused', press: 'opens System Settings' },
+      fullDiskAccess: { state: 'refused', press: 'opens System Settings' },
+    })
+    expect(appPermissions.reopen).toContain('the person\'s alone')
+    // Reading the state asks the app for nothing.
+    expect(host.log).toEqual([])
+    expect(agentTool('get_state')!.description).toContain('reopening the app is the person\'s')
   })
 
   it('changes nothing', async () => {
@@ -1020,6 +1043,121 @@ describe('set_app_update', () => {
     // The host has the look and the switch, and nothing that quits the app.
     const host = createTestHost()
     expect(Object.keys(host).filter((name) => /restart|quit|install/i.test(name))).toEqual([])
+  })
+})
+
+describe('ask_app_permission', () => {
+  // A Mac that allows the app its microphone, and has had no cause to look into the folders it keeps apps out of.
+  const allowed: AppPrivacyStatus = { microphone: 'allowed', files: 'unknown', error: null }
+  const at = (extra: Partial<AppPrivacyStatus>): AppPrivacyStatus => ({ ...allowed, ...extra })
+
+  it('says in a browser, and in the app anywhere but on a Mac, that no Mac allows anything there, and asks nothing', async () => {
+    const host = createTestHost()
+    const report = await call(host, 'ask_app_permission')
+    expect(report.mac).toBe(false)
+    expect(report.note).toMatch(/^Only the Mac app is allowed things by a Mac/)
+    for (const permission of ['microphone', 'files']) {
+      expect(await refusal(host, 'ask_app_permission', { permission }), permission).toMatch(
+        /^Only the Mac app is allowed things by a Mac.* Nothing was asked\.$/,
+      )
+    }
+    expect(host.page.appPermissions).toBeNull()
+    expect(host.log).toEqual([])
+  })
+
+  it('says so while the app has not answered yet', async () => {
+    const host = createTestHost()
+    host.page.appPermissions = 'asking'
+    expect(await call(host, 'ask_app_permission')).toEqual({ mac: true, asking: true })
+  })
+
+  it('has the app look again with nothing given, and reports how both stand', async () => {
+    const host = createTestHost()
+    host.page.appPermissions = allowed
+    expect(await call(host, 'ask_app_permission')).toEqual({
+      mac: true,
+      microphone: { state: 'allowed' },
+      fullDiskAccess: { state: 'unknown', note: 'The app has had no cause to look: no folder of its own is kept from it.' },
+    })
+    // Looked, and nothing was asked of the Mac or opened.
+    expect(host.log).toEqual(['look at app permissions'])
+  })
+
+  it('has the Mac ask for a microphone it has not asked for yet, and answers with what the person said', async () => {
+    const host = createTestHost()
+    host.page.appPermissions = at({ microphone: 'unasked' })
+    const before = await call(host, 'ask_app_permission')
+    expect(before.microphone).toMatchObject({ state: 'unasked', press: 'the Mac asks the person' })
+    expect(before.microphone.note).toContain('in its own dialog, which is theirs to answer')
+
+    const after = await call(host, 'ask_app_permission', { permission: 'microphone' })
+    expect(host.log).toEqual(['look at app permissions', 'ask app permission microphone'])
+    expect(after.microphone).toEqual({ state: 'allowed' })
+    // Nothing is refused, so there is nothing to reopen for.
+    expect(after.reopen).toBeUndefined()
+  })
+
+  it('opens System Settings for a microphone that was refused, and says switching it on is the person’s', async () => {
+    const host = createTestHost()
+    host.page.appPermissions = at({ microphone: 'refused' })
+    const report = await call(host, 'ask_app_permission', { permission: 'microphone' })
+    expect(host.log).toEqual(['ask app permission microphone'])
+    expect(report.microphone).toMatchObject({ state: 'refused', press: 'opens System Settings' })
+    expect(report.microphone.note).toContain('The Mac does not ask twice')
+    expect(report.microphone.note).toContain('switching the app on is the person\'s')
+    expect(report.reopen).toContain('no tool does it')
+  })
+
+  it('says who keeps a microphone off when it is whoever manages the Mac', async () => {
+    const host = createTestHost()
+    host.page.appPermissions = at({ microphone: 'managed' })
+    const report = await call(host, 'ask_app_permission')
+    // Nothing to press: no switch of the person's changes it.
+    expect(report.microphone).toEqual({
+      state: 'managed',
+      note: 'Whoever manages this Mac keeps the microphone off. Only they can switch it on.',
+    })
+    // Nothing the person switches would be the app's at its next start.
+    expect(report.reopen).toBeUndefined()
+  })
+
+  it('opens System Settings for Full Disk Access, and leaves reopening to the person', async () => {
+    const host = createTestHost()
+    host.page.appPermissions = at({ files: 'refused' })
+    const report = await call(host, 'ask_app_permission', { permission: 'files' })
+    expect(host.log).toEqual(['ask app permission files'])
+    expect(report.fullDiskAccess).toMatchObject({ state: 'refused', press: 'opens System Settings' })
+    expect(report.fullDiskAccess.note).toContain('Privacy & Security, Full Disk Access')
+    expect(report.fullDiskAccess.note).toContain('from its next start')
+    expect(report.reopen).toContain('the person\'s alone')
+    expect(report.microphone).toEqual({ state: 'allowed' })
+  })
+
+  it('hands on why a press did nothing, in the app’s words', async () => {
+    const host = createTestHost()
+    const error = 'System Settings did not open. It is under the Apple menu: Privacy & Security.'
+    host.page.appPermissions = at({ files: 'refused', error })
+    expect((await call(host, 'ask_app_permission')).error).toBe(error)
+    host.page.appPermissions = at({ files: 'allowed' })
+    const report = await call(host, 'ask_app_permission')
+    expect(report).not.toHaveProperty('error')
+    expect(report.fullDiskAccess).toEqual({ state: 'allowed' })
+  })
+
+  it('takes only the two there are, and nothing that reopens the app', async () => {
+    const host = createTestHost()
+    host.page.appPermissions = at({ files: 'refused' })
+    for (const permission of ['camera', 'reopen', '', 7]) {
+      await refusal(host, 'ask_app_permission', { permission })
+    }
+    expect(host.log).toEqual([])
+
+    const tool = agentTool('ask_app_permission')!
+    expect(Object.keys((tool.input as { properties: Record<string, unknown> }).properties)).toEqual(['permission'])
+    expect(tool.description).toContain('Reopen the app, beside it in Settings, is the person\'s alone')
+    expect(tool.title.length).toBeLessThanOrEqual(50)
+    // The host has the look and the ask, and nothing that quits the app.
+    expect(Object.keys(host).filter((name) => /reopen|relaunch|quit/i.test(name))).toEqual([])
   })
 })
 

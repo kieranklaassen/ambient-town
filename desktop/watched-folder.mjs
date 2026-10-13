@@ -59,6 +59,8 @@ const MAX_DEPTH = 6
 const NAMES_KEPT = 6
 /** How long a title may be. */
 const TITLE_LENGTH = 120
+/** How the line begins that says a Mac keeps the app out of the folder: what tells that from a folder that is not there (mac-privacy.mjs). */
+export const KEPT_OUT = 'The Mac does not let the app read this folder.'
 
 /** A file is listed once it has been left alone this long: one still being recorded into is not audio yet. */
 const SETTLE_MS = 2000
@@ -251,7 +253,7 @@ function whyUnread(error, platform, holds) {
     case 'EPERM':
     case 'EACCES':
       return platform === 'darwin'
-        ? 'The Mac does not let the app read this folder. Allow the app under System Settings, Privacy & Security, Full Disk Access, then open the app again.'
+        ? `${KEPT_OUT} Allow the app under System Settings, Privacy & Security, Full Disk Access, then open the app again.`
         : 'The system does not let the app read this folder.'
     default:
       return `The folder could not be read: ${error instanceof Error ? error.message : String(error)}.`

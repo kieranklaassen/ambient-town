@@ -914,6 +914,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     watchedFolder: null,
     // A browser tab: there is no app to update.
     appUpdate: null,
+    // And no Mac to allow it anything.
+    appPermissions: null,
     sampleInfo: new Map(),
     sampleFaults: new Map(),
     brushColours: new Map(),
@@ -2065,6 +2067,15 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       log.push(`app update automatic ${on}`)
       const update = page.appUpdate
       if (update && update !== 'asking') page.appUpdate = { ...update, automatic: on }
+    },
+    lookAtAppPermissions: async () => void log.push('look at app permissions'),
+    // As the Mac app with a person who allows the microphone when the Mac asks: anything else only opens System Settings.
+    askAppPermission: async (permission) => {
+      log.push(`ask app permission ${permission}`)
+      const allowed = page.appPermissions
+      if (allowed && allowed !== 'asking' && permission === 'microphone' && allowed.microphone === 'unasked') {
+        page.appPermissions = { ...allowed, microphone: 'allowed' }
+      }
     },
     uploadSample: async (name) => {
       log.push(`upload ${name}`)

@@ -12,6 +12,7 @@ import { maxExportPasses } from '@/audio/passes'
 import { performanceNotes, shownMemoryBytes, type PerformanceReading } from '@/audio/performance'
 import { PLUGIN_SPACE, START_SPACES, keyName } from '@/audio/piece-start'
 import { NOTE_NAMES } from '@/audio/play-tools'
+import { APP_PERMISSIONS, appPermissionDeed, appPrivacyOffersReopen, type AppPermission, type AppPrivacyStatus } from '@/pages/live/app-privacy'
 import { appCopyName, appUpdateUnderWay, type AppUpdateStatus } from '@/pages/live/app-update'
 import { DISPLAY_SIZES, type DisplaySize } from '@/pages/live/display-size'
 import { presetKey } from '@/pages/live/pick-prefs'
@@ -217,6 +218,53 @@ export function describeAgentModel(host: AgentHost) {
   if (key === null) return { desktop: false, note: NO_MODEL_HERE }
   if (key === 'looking') return { desktop: true, looking: true }
   return { desktop: true, model: key.model, modelFrom: key.modelFrom, from: MODEL_FROM[key.modelFrom], models: key.models }
+}
+
+const NO_MAC_HERE =
+  'Only the Mac app is allowed things by a Mac, and this is not it: a page in a browser asks the browser for the microphone and reads the folders the person picks, and the desktop app on another system has no such switches.'
+
+/** What an agent is to make of how one of the two stands, and what of it is the person's to do. */
+const APP_PERMISSION_NOTE: Record<AppPermission, Partial<Record<AppPrivacyStatus['microphone'], string>>> = {
+  microphone: {
+    unasked:
+      'The Mac has not asked the person yet whether the app may use the microphone. permission "microphone" has it ask now, in its own dialog, which is theirs to answer; it also asks the first time the live input is opened.',
+    refused:
+      'The microphone is switched off for this app. The Mac does not ask twice: permission "microphone" opens System Settings at Privacy & Security, Microphone, where switching the app on is the person\'s.',
+    managed: 'Whoever manages this Mac keeps the microphone off. Only they can switch it on.',
+  },
+  files: {
+    refused:
+      'The Mac keeps the app out of the folders it keeps apps out of, which the voice memos folder or a folder added under Local may be in. permission "files" opens System Settings at Privacy & Security, Full Disk Access, where switching the app on is the person\'s. The Mac lets the app in from its next start: Reopen the app, in Settings, is the person\'s press.',
+    unknown: 'The app has had no cause to look: no folder of its own is kept from it.',
+  },
+}
+
+/**
+ * What the Mac allows the desktop app, as the settings show it: how the
+ * microphone and Full Disk Access stand, and what each press would do.
+ */
+export function describeAppPermissions(host: AgentHost) {
+  const allowed = host.state().appPermissions
+  if (allowed === null) return { mac: false, note: NO_MAC_HERE }
+  if (allowed === 'asking') return { mac: true, asking: true }
+  const about = (permission: AppPermission) => {
+    const deed = appPermissionDeed(permission, allowed)
+    const note = APP_PERMISSION_NOTE[permission][allowed[permission]]
+    return {
+      state: allowed[permission],
+      // What giving this permission to the tool would do: the Mac asks, or System Settings opens.
+      ...(deed ? { press: deed === 'ask' ? 'the Mac asks the person' : 'opens System Settings' } : {}),
+      ...(note ? { note } : {}),
+    }
+  }
+  return {
+    mac: true,
+    ...Object.fromEntries(APP_PERMISSIONS.map((permission) => [permission === 'files' ? 'fullDiskAccess' : permission, about(permission)])),
+    ...(allowed.error ? { error: allowed.error } : {}),
+    ...(appPrivacyOffersReopen(allowed)
+      ? { reopen: 'Reopen the app, under Permissions in Settings, General, quits the app and starts it again. It is the person\'s alone: it stops what is playing, so no tool does it.' }
+      : {}),
+  }
 }
 
 const NO_UPDATER_HERE =
@@ -622,6 +670,8 @@ export function describeState(host: AgentHost) {
     ...(state.desktopApp ? { desktopApp: { url: absoluteUrl(state.desktopApp.url) } } : {}),
     // Only in a desktop app that updates itself: which copy this is and whether the site has a newer one. Restarting is the person's.
     ...(state.appUpdate ? { appUpdate: describeAppUpdate(host) } : {}),
+    // Only in the Mac app: what the Mac allows it. Reopening the app is the person's.
+    ...(state.appPermissions ? { appPermissions: describeAppPermissions(host) } : {}),
     server: host.server,
     // What the piece holds that this build does not have, each where it is; left out for a piece this build has all of.
     ...(unknown.length > 0
@@ -686,7 +736,7 @@ export const sessionTools: AgentTool[] = [
     name: 'get_state',
     title: 'Read the session',
     description:
-      'The whole session at a glance: whether audio runs, the transport, when the piece comes round and where each sound\'s lane is (realign), how much is on the timeline and how many proposed strokes wait on it, the tool and brush with its size and Vary, the strokes selected and the part of them that is where one is (painting.selectedPart; select_span), the instrument and effects, scale lock and chords, the live input, what an export is set to and what the last one wrote, what has been made, how many scenes and cues there are to perform the piece with and whether it is being performed (perform; get_perform has the rest), the layout, which station of the account this is and where what is done on it is heard (station; get_stations has the rest), whose piece is on the field where it is someone else\'s, shared with the account (session.whose), who saved it since (session.newerInAccount.savedBy) and that a share of it ended (session.ended), what the piece holds that this build does not have (notInThisBuild: an instrument, effect, preset or setting a newer build saved, kept in the piece as it came), and, where the site has a Mac app to download, the page it is downloaded from (desktopApp: tell the person the address; downloading and installing are theirs), and, in a desktop app that updates itself, how its update stands (appUpdate: this copy, the newer version and its page, whether it can be put in from here; set_app_update looks now, and restarting to put one in is the person\'s). Call it first, and again whenever you are unsure what the person sees. Lists are elsewhere: list_strokes, list_sounds, list_patches, get_mix, get_channel.',
+      'The whole session at a glance: whether audio runs, the transport, when the piece comes round and where each sound\'s lane is (realign), how much is on the timeline and how many proposed strokes wait on it, the tool and brush with its size and Vary, the strokes selected and the part of them that is where one is (painting.selectedPart; select_span), the instrument and effects, scale lock and chords, the live input, what an export is set to and what the last one wrote, what has been made, how many scenes and cues there are to perform the piece with and whether it is being performed (perform; get_perform has the rest), the layout, which station of the account this is and where what is done on it is heard (station; get_stations has the rest), whose piece is on the field where it is someone else\'s, shared with the account (session.whose), who saved it since (session.newerInAccount.savedBy) and that a share of it ended (session.ended), what the piece holds that this build does not have (notInThisBuild: an instrument, effect, preset or setting a newer build saved, kept in the piece as it came), and, where the site has a Mac app to download, the page it is downloaded from (desktopApp: tell the person the address; downloading and installing are theirs), and, in a desktop app that updates itself, how its update stands (appUpdate: this copy, the newer version and its page, whether it can be put in from here; set_app_update looks now, and restarting to put one in is the person\'s), and, in the Mac app, what the Mac allows it (appPermissions: the microphone and Full Disk Access; ask_app_permission asks, or opens System Settings, and reopening the app is the person\'s). Call it first, and again whenever you are unsure what the person sees. Lists are elsewhere: list_strokes, list_sounds, list_patches, get_mix, get_channel.',
     area: 'session',
     input: NO_ARGUMENTS,
     readOnly: true,
@@ -980,6 +1030,26 @@ export const sessionTools: AgentTool[] = [
       }
       await host.settle()
       return describeAppUpdate(host)
+    },
+  },
+  {
+    name: 'ask_app_permission',
+    title: 'Ask the Mac to allow the app something',
+    description:
+      'What this Mac lets the Mac app use: Permissions in the settings, under General. A Mac keeps an app from the microphone, and from some folders, until its owner allows it, and remembers that for one copy of the app, so a copy it has not seen before has to be allowed again. With nothing given the app looks again and the answer only reports: the microphone (state: "allowed", "refused", "unasked" while the Mac has not asked the person yet, "managed" when whoever manages the Mac keeps it off) and fullDiskAccess, which a folder in a place the Mac keeps apps out of needs, such as the one voice memos are recorded into ("allowed", "refused", or "unknown" while no folder of the app\'s is kept from it). permission does what the press in Settings does for one of them, "microphone" or "files". For a microphone that is unasked the Mac asks the person now, in its own dialog, and the answer here comes once they have answered it. For anything else that is not allowed System Settings opens where it is switched on: switching it on there is the person\'s, so tell them what to switch. What is allowed already is left alone, and so is a microphone that is managed. Full Disk Access is the app\'s only from its next start: Reopen the app, beside it in Settings, is the person\'s alone, since it quits the app and stops what is playing, so no tool does it. Anywhere but the Mac app nothing is asked and the answer says so.',
+    area: 'session',
+    input: object({
+      permission: choice('What to ask for: "microphone", or "files" for Full Disk Access. Left out, nothing is asked.', ['microphone', 'files']),
+    }),
+    run: async (args: { permission?: AppPermission }, host) => {
+      if (host.state().appPermissions === null) {
+        if (args.permission !== undefined) fail(`${NO_MAC_HERE} Nothing was asked.`)
+        return describeAppPermissions(host)
+      }
+      if (args.permission !== undefined) await host.askAppPermission(args.permission)
+      else await host.lookAtAppPermissions()
+      await host.settle()
+      return describeAppPermissions(host)
     },
   },
   {

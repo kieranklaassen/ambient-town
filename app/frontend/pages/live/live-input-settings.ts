@@ -231,7 +231,7 @@ function inputAdvice(reason: string | null, place: MicrophonePlace, again = 'pre
       return 'It is shown inside another page, which does not pass a microphone on: open the app in a tab of its own, or in the desktop app.'
     }
     if (place === 'desktop') {
-      return `Allow this app under System Settings, Privacy & Security, Microphone, then ${again}.`
+      return `Allow this app under System Settings, Privacy & Security, Microphone, then ${again}. In the Mac app, Permissions in Settings, General opens it there.`
     }
     if (place === 'touch') {
       return `Load the page again and allow it when asked, or allow this browser the microphone in the device's settings, then ${again}.`
