@@ -23,6 +23,7 @@ import SampleBrowser, {
 import { SAMPLE_DRAG_MIME, readSampleDragData } from '@/pages/live/sample-drag'
 
 import { undescribedControls } from './info-coverage'
+import { addedFolder, localPane } from './local-folders-pane'
 
 vi.mock('@inertiajs/react', () => import('../../../standalone/inertia-stub'))
 
@@ -74,12 +75,10 @@ function show(overrides: Partial<Props> = {}) {
     madeSamples: MADE,
     onDeleteMade: vi.fn<NonNullable<Props['onDeleteMade']>>(),
     localSamples: [],
-    localFolderName: null,
     enabled: true,
     playingSampleId: null,
     onPlay: vi.fn<Props['onPlay']>(),
     onStop: vi.fn<Props['onStop']>(),
-    onLocalSamplesChange: vi.fn<Props['onLocalSamplesChange']>(),
     brushSampleId: null,
     onPickBrush: vi.fn<Props['onPickBrush']>(),
     brushColours: new Map<number, number>(),
@@ -549,12 +548,10 @@ describe('SampleBrowser shown by the page', () => {
             setView(next)
           }}
           localSamples={[]}
-          localFolderName={null}
           enabled
           playingSampleId={null}
           onPlay={() => {}}
           onStop={() => {}}
-          onLocalSamplesChange={() => {}}
           brushSampleId={null}
           onPickBrush={() => {}}
           brushColours={new Map()}
@@ -613,13 +610,15 @@ describe('SampleBrowser shown by the page', () => {
     expect(undescribedControls(noUploads.container)).toEqual([])
     noUploads.unmount()
 
-    // Local: a folder open with a file and Clear, and no folder yet.
-    const local = at('local', { localSamples: [{ id: -1, name: 'kick.wav', url: 'blob:kick' }], localFolderName: 'Drums' })
-    expect(screen.getByTestId('clear-local-folder')).toBeTruthy()
+    // Local: a folder added, with a file and its ×, and no folder yet.
+    const kick = { id: -1, name: 'kick.wav', url: 'blob:kick' }
+    const local = at('local', { localSamples: [kick], localFolders: localPane([addedFolder('drums', 'Drums', [kick])]) })
+    expect(screen.getByTestId('local-folder-remove')).toBeTruthy()
     expect(undescribedControls(local.container)).toEqual([])
     local.unmount()
-    const noFolder = at('local')
-    expect(screen.queryByTestId('clear-local-folder')).toBeNull()
+    const noFolder = at('local', { localFolders: localPane([]) })
+    expect(screen.getByTestId('add-local-folder')).toBeTruthy()
+    expect(screen.queryByTestId('local-folder-remove')).toBeNull()
     expect(undescribedControls(noFolder.container)).toEqual([])
     noFolder.unmount()
 

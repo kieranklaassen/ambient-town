@@ -7,11 +7,13 @@ import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { SOUND_FAMILIES, soundFamily } from '@/audio/families'
 import type { LiveEngine, LoadedSample } from '@/audio/live-engine'
 import { MADE_SAMPLE_ID_BASE, type MadeSound } from '@/audio/made-sounds'
+import type { LocalFolderView } from '@/pages/live/local-folders'
 
 import type { SoundEntry } from '../host'
 import { runTool } from '../run'
 import { createTestHost, type TestHost } from '../testing'
 import { AUDIO_OFF } from './shared'
+import { soundTools } from './sounds'
 
 type Row = Record<string, any>
 
@@ -709,31 +711,147 @@ describe('delete_library_sound', () => {
   })
 })
 
+/** A folder the person added under Local, with files of these names, as the page hands it to the agent. */
+function addedFolder(id: string, name: string, files: SoundEntry[], more: Partial<LocalFolderView> = {}): LocalFolderView {
+  return { id, kind: 'added', name, path: null, samples: files.map(({ id: sampleId, name: fileName, url }) => ({ id: sampleId, name: fileName, url })), error: null, more: 0, asks: false, reading: false, again: false, ...more }
+}
+
+/** The voice memos folder of the desktop app. */
+function memosFolder(files: SoundEntry[]): LocalFolderView {
+  return { id: 'memos', kind: 'memos', name: 'Recordings', path: '/Users/someone/Recordings', samples: files.map(({ id, name, url }) => ({ id, name, url })), error: null, more: 0, asks: false, reading: false, again: false }
+}
+
+describe('list_local_folders', () => {
+  it('lists none in a browser that adds none, and says how one is added there', async () => {
+    const host = createTestHost()
+    const answer = await call(host, 'list_local_folders')
+    expect(answer.folders).toEqual([])
+    expect(answer.kept).toBe(false)
+    expect(answer.note).toContain('Add files under Local')
+    expect(host.log).toEqual([])
+  })
+
+  it('lists the voice memos folder first and then each folder added, with what stands in the way', async () => {
+    const host = createTestHost()
+    const recordings = withWatchedFiles(host, 'Kitchen hum.m4a', 'Rain on the roof.m4a')
+    const drums = withLocalFiles(host, 'Kick.wav', 'Deep/Sub.aif')
+    host.page.localFolders = {
+      way: 'app',
+      kept: true,
+      folders: [
+        memosFolder(recordings),
+        addedFolder('a1b2c3d4e5f6', 'Drums', drums, { path: '/Users/someone/Sounds/Drums', more: 12 }),
+        addedFolder('0f0f0f0f0f0f', 'Gone', [], { path: '/Volumes/Card/Gone', error: 'The folder is not there now.' }),
+      ],
+    }
+    const answer = await call(host, 'list_local_folders')
+    expect(answer.folders).toEqual([
+      { folderId: 'memos', kind: 'voice memos', name: 'Recordings', path: '/Users/someone/Recordings', files: 2 },
+      { folderId: 'a1b2c3d4e5f6', kind: 'added', name: 'Drums', path: '/Users/someone/Sounds/Drums', files: 2, more: 12 },
+      { folderId: '0f0f0f0f0f0f', kind: 'added', name: 'Gone', path: '/Volumes/Card/Gone', files: 0, error: 'The folder is not there now.' },
+    ])
+    expect(answer.kept).toBe(true)
+    expect(answer.note).toContain('keeps it listed from launch to launch and watches it')
+    expect(host.log).toEqual([])
+  })
+
+  it('says of a folder a browser kept that it waits for the person, and of a voice memos folder not picked yet', async () => {
+    const host = createTestHost()
+    host.page.localFolders = { way: 'directory-picker', kept: true, folders: [addedFolder('f1', 'Field', [], { asks: true })] }
+    const [waits] = (await call(host, 'list_local_folders')).folders
+    expect(waits.waitsForPerson).toContain('Allow on the folder\'s head')
+    host.page.localFolders = { way: 'app', kept: true, folders: [{ ...memosFolder([]), name: null, path: null }] }
+    const [memos] = (await call(host, 'list_local_folders')).folders
+    expect(memos).toMatchObject({ folderId: 'memos', kind: 'voice memos', name: null, files: 0 })
+    expect(memos.note).toContain('The person picks one with Choose')
+  })
+
+  it('reads the added folders again first when asked, every one or the one named by id or by name', async () => {
+    const host = createTestHost()
+    host.page.localFolders = { way: 'directory-picker', kept: true, folders: [addedFolder('f1', 'Field', []), addedFolder('d1', 'Drums', [])] }
+    await call(host, 'list_local_folders', { lookAgain: true })
+    await call(host, 'list_local_folders', { lookAgain: true, folder: 'd1' })
+    await call(host, 'list_local_folders', { lookAgain: true, folder: 'Field' })
+    expect(host.log).toEqual(['look at local folders', 'look at local folder d1', 'look at local folder f1'])
+    expect(await refusal(host, 'list_local_folders', { lookAgain: true, folder: 'Nowhere' })).toContain('There is no folder "Nowhere" under Local')
+    expect(host.log).toHaveLength(3)
+  })
+})
+
+describe('remove_local_folder', () => {
+  it('takes one added folder off the list, by its id or by its name, and says nothing in it was touched', async () => {
+    const host = createTestHost()
+    const drums = withLocalFiles(host, 'Kick.wav', 'Snare.wav')
+    host.page.localFolders = { way: 'app', kept: true, folders: [addedFolder('d1', 'Drums', drums), addedFolder('f1', 'Field', [])] }
+    expect(await call(host, 'remove_local_folder', { folder: 'd1' })).toEqual({
+      removed: 'Drums',
+      files: 2,
+      folders: [{ folderId: 'f1', kind: 'added', name: 'Field', files: 0 }],
+    })
+    expect(await call(host, 'remove_local_folder', { folder: 'Field' })).toMatchObject({ removed: 'Field', folders: [] })
+    expect(host.log).toEqual(['remove local folder d1', 'remove local folder f1'])
+    const tool = soundTools.find((candidate) => candidate.name === 'remove_local_folder')!
+    expect(tool.description).toContain('no file is deleted')
+  })
+
+  it('refuses the voice memos folder, a folder there is not, and a name two folders share', async () => {
+    const host = createTestHost()
+    expect(await refusal(host, 'remove_local_folder', { folder: 'Drums' })).toContain('No folder has been added under Local')
+    host.page.localFolders = {
+      way: 'app',
+      kept: true,
+      folders: [memosFolder([]), addedFolder('d1', 'Drums', []), addedFolder('d2', 'Drums', [])],
+    }
+    expect(await refusal(host, 'remove_local_folder', { folder: 'memos' })).toContain('That is the voice memos folder')
+    expect(await refusal(host, 'remove_local_folder', { folder: 'Recordings' })).toContain('set_watched_folder')
+    expect(await refusal(host, 'remove_local_folder', { folder: 'Drums' })).toContain('More than one folder is called "Drums"')
+    expect(await refusal(host, 'remove_local_folder', { folder: 'Field' })).toContain('There is no folder "Field" under Local')
+    expect(await refusal(host, 'remove_local_folder', {})).toContain('folder is required')
+    expect(host.log).toEqual([])
+    expect(await call(host, 'remove_local_folder', { folder: 'd2' })).toMatchObject({ removed: 'Drums' })
+  })
+
+  it('leaves the strokes of the folder’s files on the timeline', async () => {
+    const host = createTestHost()
+    const [file] = withLocalFiles(host, 'a.wav')
+    host.page.localFolders = { way: 'app', kept: true, folders: [addedFolder('d1', 'Drums', [file])] }
+    await call(host, 'add_strokes', { strokes: [{ soundId: file.id, startSec: 0 }] })
+    await call(host, 'remove_local_folder', { folder: 'd1' })
+    expect(host.arrangement.snapshot.strokes).toHaveLength(1)
+    expect(host.arrangement.snapshot.strokes[0].sampleId).toBe(file.id)
+  })
+})
+
 describe('clear_local_sounds', () => {
-  it('forgets the files of the local folder and says how many there were', async () => {
+  it('takes every folder added off the list and says how many files and folders there were', async () => {
     const host = createTestHost()
-    withLocalFiles(host, 'a.wav', 'b.wav', 'c.wav')
-    expect(await call(host, 'clear_local_sounds')).toEqual({ cleared: 3 })
+    const [a, b, c] = withLocalFiles(host, 'a.wav', 'b.wav', 'c.wav')
+    host.page.localFolders = { way: 'app', kept: true, folders: [addedFolder('d1', 'Drums', [a, b]), addedFolder('f1', 'Field', [c])] }
+    expect(await call(host, 'clear_local_sounds')).toEqual({ cleared: 3, folders: 2 })
     expect(host.log).toEqual(['clear local'])
+    expect((await call(host, 'list_local_folders')).folders).toEqual([])
   })
 
-  it('leaves the watched folder’s files, which are not the opened folder’s', async () => {
+  it('leaves the voice memos folder’s files, which are not an added folder’s', async () => {
     const host = createTestHost()
-    withLocalFiles(host, 'a.wav')
-    withWatchedFiles(host, 'Kitchen hum.m4a', 'Rain on the roof.m4a')
-    expect(await call(host, 'clear_local_sounds')).toEqual({ cleared: 1 })
+    const [a] = withLocalFiles(host, 'a.wav')
+    const recordings = withWatchedFiles(host, 'Kitchen hum.m4a', 'Rain on the roof.m4a')
+    host.page.localFolders = { way: 'app', kept: true, folders: [memosFolder(recordings), addedFolder('d1', 'Drums', [a])] }
+    expect(await call(host, 'clear_local_sounds')).toEqual({ cleared: 1, folders: 1 })
     expect(host.log).toEqual(['clear local'])
+    expect((await call(host, 'list_local_folders')).folders.map((folder: Row) => folder.folderId)).toEqual(['memos'])
   })
 
-  it('with no folder open clears nothing', async () => {
+  it('with no folder added clears nothing', async () => {
     const host = createTestHost({ library: [FERRY] })
-    expect(await call(host, 'clear_local_sounds')).toEqual({ cleared: 0 })
+    expect(await call(host, 'clear_local_sounds')).toEqual({ cleared: 0, folders: 0 })
     expect(ids(await call(host, 'list_sounds', { source: 'library' }))).toEqual([FERRY.id])
   })
 
   it('leaves the strokes of local files on the timeline', async () => {
     const host = createTestHost()
     const [file] = withLocalFiles(host, 'a.wav')
+    host.page.localFolders = { way: 'app', kept: true, folders: [addedFolder('d1', 'Drums', [file])] }
     await call(host, 'add_strokes', { strokes: [{ soundId: file.id, startSec: 0 }] })
     await call(host, 'clear_local_sounds')
     expect(host.arrangement.snapshot.strokes).toHaveLength(1)
@@ -750,7 +868,7 @@ describe('set_watched_folder', () => {
     const host = createTestHost()
     expect(await call(host, 'set_watched_folder')).toEqual({
       desktop: false,
-      note: 'Only the desktop app watches a folder. In a browser the person opens one under Local, with Open folder, each visit.',
+      note: 'Only the desktop app watches a folder for voice memos. In a browser the person adds folders under Local, with Add folder.',
     })
     expect(await refusal(host, 'set_watched_folder', { watching: false })).toContain('Only the desktop app watches a folder')
     expect(await refusal(host, 'set_watched_folder', { lookAgain: true })).toContain('Nothing was changed')

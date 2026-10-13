@@ -69,6 +69,7 @@ import type { RecentFile } from '@/pages/live/session-files'
 import type { AccountName } from '@/pages/live/use-account-name'
 import type { Invitations } from '@/pages/live/use-invitations'
 import type { NewerSave, OpenedSession, SessionFile } from '@/pages/live/use-saved-sessions'
+import type { LocalFolderView, LocalFoldersWay } from '@/pages/live/local-folders'
 import type { WatchedFolderStatus } from '@/pages/live/watched-folder'
 import type { AppUpdateStatus } from '@/pages/live/app-update'
 import type { DisplaySize } from '@/pages/live/display-size'
@@ -696,8 +697,12 @@ export interface AgentPageState {
   sounds: readonly SoundEntry[]
   /** Whether the account's library can be added to: it can, nobody is signed in, or the page has no server to ask. */
   library: LibraryState
-  /** The folder opened under Local by hand, by its name; null while none is. */
-  localFolderName: string | null
+  /**
+   * The folders under Local, as its tree has them: in the desktop app the one
+   * for voice memos first, then the ones the person added. `way` is how one is
+   * added here, and `kept` whether one added is listed again on the next visit.
+   */
+  localFolders: { folders: readonly LocalFolderView[]; way: LocalFoldersWay; kept: boolean }
   /**
    * The folder the desktop app watches, whose audio files are among the local
    * sounds by themselves: which it is, what it lists and what stands in the
@@ -1014,8 +1019,12 @@ export interface AgentHost {
   removeMadeSound(sampleId: number): void
   playSample(sample: SampleItem): Promise<void>
   stopSample(): void
-  /** Forgets the files of the folder opened under Local by hand. The watched folder's stay. */
-  clearLocalSamples(): void
+  /** Takes every folder the person added off the Local list. Nothing in them is touched; the voice memos folder stays. */
+  clearLocalSamples(): Promise<void>
+  /** Takes one added folder off the Local list, by its id. Nothing in it is touched. */
+  removeLocalFolder(id: string): Promise<void>
+  /** Reads the added folders again now, or the one of an id. In the desktop app they are watched, so this is seldom needed there. */
+  lookAtLocalFolders(id?: string): Promise<void>
   /** Has the desktop app read the folder it watches again. Resolves once it has; nothing happens outside the desktop app. */
   lookAtWatchedFolder(): Promise<void>
   /** Has the desktop app stop watching its folder. Nothing in the folder is touched; nothing happens outside the desktop app. */

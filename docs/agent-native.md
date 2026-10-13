@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-434 things a person can do: 421 an agent can do too, through 218 tools, and 13 only a person can.
+436 things a person can do: 423 an agent can do too, through 220 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
@@ -641,10 +641,12 @@ message.
 | Upload a sound to the library | Browser, Library, Upload | `save_sound_to_library` | The agent uploads any sound already in the app. Choosing a file from disk is the person's: the browser shows its file picker only to them. The library is the account's, so this needs the person signed in, on the website or in the desktop app. |
 | Delete a library sound | Library row, × | `delete_library_sound` | Cannot be undone; the agent is told to ask first. It goes from the library on the website and in the desktop app alike. |
 | See the same library on the website and in the desktop app, and whether a sound can be added to it here | Browser, Library: the list, and the line that says to sign in where nobody is | `list_sounds`, `get_state` | The library is kept in the account. get_state says under library.state whether it can be added to here (ready), nobody is signed in (signed-out) or the page has no server (no-server). The list is read again when the window comes back to the front; signing in is the person's. |
-| Open a folder or files from disk | Browser, Local, Open folder | Person only | The browser shows its file picker only to a person. |
-| Close the local folder | Browser, Local, Clear | `clear_local_sounds` | The files of a watched folder stay listed. |
-| Pick a folder for the app to keep watching, such as the one voice memos are recorded into | Settings, Files, Watched folder, Choose folder | Person only | The system shows its folder panel only to a person. Desktop app only. |
-| See which folder is watched for new recordings and voice memos, read it again, or stop watching it | Settings, Files, Watched folder; Browser, Local, the line under Open folder | `set_watched_folder` | Its audio files are among the local sounds by themselves: list_sounds with source local. Desktop app only. |
+| Add a folder or files from disk, and let the browser read a remembered folder again | Browser, Local, Add folder; Allow on the head of a folder that waits | Person only | The system shows its folder picker, and the browser its question, only to a person. The desktop app keeps a folder listed and watches it; a browser with a folder picker keeps it and may ask again on a later visit; any other lists it until the page closes. |
+| See the folders listed under Local as a tree, and read a folder again | Browser, Local: the head of each folder; the arrow on a head reads it again | `list_local_folders`, `list_sounds` | The voice memos folder is first in the desktop app, then the folders added. Which folders are folded is the person's view; a file is named by its path under its folder. |
+| Remove a folder from the Local list, forgetting it | Browser, Local, the × on a folder's head | `remove_local_folder` | Only forgets the folder: no file is deleted. The voice memos folder stays. |
+| Remove every local folder that was added, at once | Browser, Local, the × on each folder's head | `clear_local_sounds` | There is no one press for it by hand. The voice memos folder stays listed. |
+| Pick a folder for the app to keep watching, such as the one voice memos are recorded into | Browser, Local, Voice memos, Choose; Settings, Files, Voice memos folder, Choose folder | Person only | The system shows its folder panel only to a person. Desktop app only. |
+| See which folder is watched for new recordings and voice memos, read it again, or stop watching it | Settings, Files, Voice memos folder; Browser, Local, Voice memos | `set_watched_folder` | Its audio files are among the local sounds by themselves: list_sounds with source local. Desktop app only. |
 
 ### Making sounds, presets and chains
 
@@ -1080,8 +1082,10 @@ message.
 | `stop_audition` | Stop the audition |  |
 | `save_sound_to_library` | Keep a sound in the library | needs audio |
 | `delete_library_sound` | Delete from the library | cannot be undone |
-| `clear_local_sounds` | Close the local folder |  |
-| `set_watched_folder` | See or stop the watched folder |  |
+| `list_local_folders` | See the local folders, or read them again |  |
+| `remove_local_folder` | Remove a folder from Local |  |
+| `clear_local_sounds` | Remove every folder added under Local |  |
+| `set_watched_folder` | See or stop the voice memos folder |  |
 
 ### Making sounds
 

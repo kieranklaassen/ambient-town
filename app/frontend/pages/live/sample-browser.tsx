@@ -3,7 +3,7 @@ import { FooterNote, FooterTitle, GroupHeader, KindChips, ListFooter, LOADED_ROW
 import { LIBRARY_UNAVAILABLE, type AccountLibrary } from './account-library'
 import { holdDrawerFoot } from './drawer-foot'
 import { familyHueClass, soundKindLabel } from './family-hue'
-import { filesToLocalSamples, localFolderMode, pickLocalFolderSamples, revokeLocalSampleUrls, type KnownLocalSound } from './local-folder'
+import { addFolderInfo, folderInfo, folderLabel, folderLine, keepFolds, localTabInfo, localTree, storedFolds, type LocalFolderView, type LocalFoldersPane, type TreeRow } from './local-folders'
 import { NO_FAULTS, type SampleFaults } from './sample-faults'
 import { sampleKey } from './pick-prefs'
 import { queryWords, searchRows } from './pick-search'
@@ -17,7 +17,6 @@ import { usePickPrefs } from './use-pick-prefs'
 import { TWO_PRESSES_INFO, useTwoPresses } from './use-two-presses'
 import { warmTarget } from './warm-intent'
 import { emptyRemoteList, switchedOffInfo, switchedOffLine } from './station-words'
-import { watchedFolderInfo, watchedFolderLine, type WatchedFolderStatus } from './watched-folder'
 import type { SoundKind } from '@kieranklaassen/live-mix'
 import type { FactoryPack } from '@kieranklaassen/live-mix/dsp'
 import {
@@ -79,15 +78,15 @@ export interface TakeSampleItem extends SampleItem {
 export const EMPTY_LIST_HINTS: Record<BrowserTab, string> = {
   factory: 'No factory sounds.',
   made: 'Nothing made yet.',
-  library: 'No samples yet. Upload one above, or open a folder under Local.',
-  local: 'Open a folder of audio files to browse them here.',
+  library: 'No samples yet. Upload one above, or add a folder under Local.',
+  local: 'Add a folder of audio files to browse them here.',
   takes: 'Nothing recorded yet. Turn the live input on and press Record (F9): what you play lands on the field and is kept here.',
 }
 
 /** What the info view says of each of the four lists: on its tab, and on the pane's open space while it shows. */
 const MODE_INFO: Record<BrowserMode, { tab: string; pane: string }> = {
   samples: {
-    tab: 'Shows the sounds you paint onto the field: the factory bank, what was made here, your library, a local folder and your takes.',
+    tab: 'Shows the sounds you paint onto the field: the factory bank, what was made here, your library, the folders of this computer and your takes.',
     pane: 'Sounds to paint with, by where they come from. A click on a row makes it the brush; dragging a row onto the field lays one stroke there.',
   },
   presets: {
@@ -109,7 +108,7 @@ const TAB_INFO: Record<BrowserTab, string> = {
   factory: 'Lists the sounds that ship with the app, under their kind, with the basses, the drums and the glitches each in a group of their own: the factory bank and, where there are packs, a hundred more to each pack. Each is rendered in the page the first time it is used.',
   made: 'Lists the sounds made in the app, kept in this browser: the ones the agent made, from New sound or its own pane, and the ones generated with Make a new sound. They are painted with, played and deleted like any other.',
   library: 'Lists the samples of your library, kept in your account: the same list on the website and in the desktop app, read again when the window comes back to the front. The row under From uploads an audio file.',
-  local: 'Lists audio files from a folder on this computer, read where they are and not uploaded: WAV, AIFF, MP3, M4A, FLAC, Ogg, Opus and CAF. Open the folder again on a later visit to get them back.',
+  local: 'Lists the audio files of folders on this computer as a tree, read where they are and not uploaded: WAV, AIFF, MP3, M4A, FLAC, Ogg, Opus and CAF.',
   takes: 'Lists what you recorded from the live input, newest last, kept in this browser. A take is painted with like any sample and can be saved as a WAV file.',
 }
 
@@ -118,7 +117,7 @@ const SOURCE_HOLDS: Record<BrowserTab, string> = {
   factory: 'The sounds that ship with the app',
   made: 'Sounds made here, kept in this browser',
   library: 'Your samples, kept in your account',
-  local: 'Files in a folder on this computer',
+  local: 'Files in folders on this computer',
   takes: 'What you recorded from the live input',
 }
 
@@ -167,8 +166,8 @@ function emptyMadeInfo({ make, generate }: MadeWays): string {
 /** What the info view says of an empty list, by which list it is. The made list's goes by `emptyMadeInfo`. */
 const EMPTY_LIST_INFO: Record<Exclude<BrowserTab, 'made'>, string> = {
   factory: 'There are no factory sounds in this build. Sounds of your own go under Library or Local.',
-  library: 'Your library is empty. Upload an audio file with the row above, or open a folder of files under Local.',
-  local: 'No folder is open. Open one with the button above and its audio files are listed here, without being uploaded.',
+  library: 'Your library is empty. Upload an audio file with the row above, or add a folder of files under Local.',
+  local: 'No folder has been added. Add one with the button above and its audio files are listed here, without being uploaded.',
   takes: 'Nothing is recorded yet. Turn the live input on and press Record (F9): what you play lands on the field as strokes, and each take is kept here.',
 }
 
@@ -247,21 +246,20 @@ interface SampleBrowserProps extends PreviewModeProps, PreviewVolumeProps {
   presets?: ReactNode
   chains?: ReactNode
   effects?: ReactNode
-  /** The Local sounds: those of the watched folder first, then those of the folder opened here. */
+  /** The Local sounds: in the desktop app those of the voice memos folder first, then those of each folder added. */
   localSamples: SampleItem[]
-  /** The folder opened here, by its name; null while none is. */
-  localFolderName: string | null
-  /** What the desktop app says of the folder it watches; left out in a browser, null until the app has answered. */
-  watchedFolder?: WatchedFolderStatus | null
+  /**
+   * The folders those sounds are in, and what adds one and takes one off:
+   * Local then lists them as a tree. Left out, on a remote, the list is flat
+   * and nothing is added from here.
+   */
+  localFolders?: LocalFoldersPane
   enabled: boolean
   playingSampleId: number | null
   /** The sample asked for and still being read or rendered: its play cell shows stop before it sounds. */
   readingSampleId?: number | null
   onPlay: (sample: SampleItem) => void
   onStop: () => void
-  onLocalSamplesChange: (samples: SampleItem[], folderName: string | null) => void
-  /** Local sounds the arrangement uses; a file of the same name picks its strokes back up. */
-  knownLocalSounds?: readonly KnownLocalSound[]
   /** The sample the paint tool lays down; clicking a row picks it and, with Play on click on, plays it. */
   brushSampleId: number | null
   onPickBrush: (sample: SampleItem) => void
@@ -333,6 +331,11 @@ export function groupByKind<T extends SampleItem>(samples: readonly T[], kindOf:
   return [...groups.values()]
 }
 
+/** How far a row of the Local tree stands in for each folder it is under. */
+const TREE_STEP_PX = 12
+/** Where a row's icon and name begin after its play cell (`px-1.5`): a row of the tree stands in from there. */
+const ROW_INSET_PX = 6
+
 const NO_FACTORY_SAMPLES: readonly FactorySampleItem[] = []
 const NO_TAKES_IN_USE: ReadonlySet<number> = new Set()
 const NO_TAKES: readonly TakeSampleItem[] = []
@@ -356,7 +359,7 @@ export function initialBrowserView(samples: readonly SampleItem[], factorySample
   return { mode: 'samples', tab: samples.length === 0 && factorySamples.length > 0 ? 'factory' : 'library' }
 }
 
-export default function SampleBrowser({ remote = null, samples, library, factorySamples = NO_FACTORY_SAMPLES, soundPacks = SOUND_PACKS, onFetchSoundPacks = loadSoundPacks, madeSamples, generate, make, makeReady = false, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, onClean, onPull, takesPersistent = true, presets, chains, effects, localSamples, localFolderName, watchedFolder, enabled, playingSampleId, readingSampleId = null, onPlay, onStop, onLocalSamplesChange, knownLocalSounds = [], brushSampleId, onPickBrush, onOpenChain, onRowMenu, onLayAcross, layNote = null, onGrab, onDragChange, brushColours, inPiece, sampleInfo, sampleFaults = NO_FAULTS, previewMode = false, onPreviewModeChange, previewVolume = DEFAULT_PREVIEW_VOLUME_DB, onPreviewVolumeChange, className = '', style, children }: SampleBrowserProps) {
+export default function SampleBrowser({ remote = null, samples, library, factorySamples = NO_FACTORY_SAMPLES, soundPacks = SOUND_PACKS, onFetchSoundPacks = loadSoundPacks, madeSamples, generate, make, makeReady = false, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, onClean, onPull, takesPersistent = true, presets, chains, effects, localSamples, localFolders, enabled, playingSampleId, readingSampleId = null, onPlay, onStop, brushSampleId, onPickBrush, onOpenChain, onRowMenu, onLayAcross, layNote = null, onGrab, onDragChange, brushColours, inPiece, sampleInfo, sampleFaults = NO_FAULTS, previewMode = false, onPreviewModeChange, previewVolume = DEFAULT_PREVIEW_VOLUME_DB, onPreviewVolumeChange, className = '', style, children }: SampleBrowserProps) {
   const list = useRef<HTMLDivElement>(null)
   const madeWays = { make: make !== undefined && makeReady, generate: generate !== undefined }
   const fileInput = useRef<HTMLInputElement>(null)
@@ -377,9 +380,15 @@ export default function SampleBrowser({ remote = null, samples, library, factory
   const [makeShown, setMakeShown] = useState(false)
   // What went wrong with the last one is said inside the frame, so it is open while that is said.
   const makeOpen = makeShown || Boolean(generate?.error)
-  const [localError, setLocalError] = useState<string | null>(null)
-  const [loadingLocal, setLoadingLocal] = useState(false)
-  const folderMode = localFolderMode()
+  // The folds of the Local tree: the heads that were pressed shut and the folders inside them that were pressed open, kept in the browser.
+  const [turned, setTurned] = useState(storedFolds)
+  const turn = (key: string) =>
+    setTurned((previous) => {
+      const next = new Set(previous)
+      if (!next.delete(key)) next.add(key)
+      keepFolds(next)
+      return next
+    })
   // The Library tab's Upload row: the name, the file chosen, and why the last upload from this row was refused.
   const [data, setUpload] = useState<{ name: string; audio_file: File | null }>({ name: '', audio_file: null })
   const [uploadError, setUploadError] = useState<string | null>(null)
@@ -438,6 +447,8 @@ export default function SampleBrowser({ remote = null, samples, library, factory
     { id: 'recent', label: 'Recent', count: counts.recent, title: 'The samples picked to paint with lately, newest first' },
     { id: 'starred', label: 'Starred', count: counts.starred, title: 'The samples you gave a star' },
   ]
+  // Under Local the folders are a tree. A search is one list, best match first, and so is what a chip narrows to: a starred file is not to be looked for behind a folded folder.
+  const tree = useMemo(() => (tab === 'local' && localFolders && localFolders.folders.length > 0 && !searching && scope === 'all' ? localTree(localFolders.folders, turned) : null), [tab, localFolders, searching, scope, turned])
   // A list of thousands is searched and counted whole, but only what is being looked at is in the page: its first rows, and the rest as the view nears them.
   const { drawn, drawMore } = useDrawnRows([activeList, filter, scope, narrowed])
   let room = drawn
@@ -451,9 +462,17 @@ export default function SampleBrowser({ remote = null, samples, library, factory
     if (open || !reached) held += group.rows.length - rows.length
     return { group, open, reached, rows }
   })
-  // The rows as they stand on screen, for the arrow keys: a folded kind's are passed over, and so is what is not drawn yet.
-  const walkable = sections ? sections.flatMap((section) => section.rows) : visible.slice(0, drawn)
-  const waiting = sections ? held : visible.length - walkable.length
+  // The same for the folders of the tree: a folder's head shows once nothing before it waits.
+  const branches = tree?.map((branch) => {
+    const reached = held === 0
+    const rows = branch.rows.slice(0, room)
+    room -= rows.length
+    held += branch.rows.length - rows.length
+    return { ...branch, reached, rows }
+  })
+  // The rows as they stand on screen, for the arrow keys: a folded kind's or folder's are passed over, and so is what is not drawn yet.
+  const walkable = branches ? branches.flatMap((branch) => branch.rows.flatMap((entry) => (entry.kind === 'file' ? [entry.sample] : []))) : sections ? sections.flatMap((section) => section.rows) : visible.slice(0, drawn)
+  const waiting = branches || sections ? held : visible.length - walkable.length
   const rest = useRef<HTMLButtonElement>(null)
   useDrawAhead(list, rest, waiting > 0, drawn, drawMore)
   // Another pack, tab, search, chip or kind is another list: it starts from its top.
@@ -468,7 +487,7 @@ export default function SampleBrowser({ remote = null, samples, library, factory
     // Walking the list is not picking each one to paint with: Recent is left alone.
     onMove: (sample) => { onPickBrush(sample); if (previewMode && enabled) onPlay(sample) },
     // End is the last row there is, drawn yet or not: what waits is drawn first, so the row is there to be shown.
-    onEnd: () => { if (waiting > 0) drawMore(visible.length); const all = sections ? sections.flatMap(({ group, open }) => (open ? group.rows : [])) : visible; return all[all.length - 1] },
+    onEnd: () => { if (waiting > 0) drawMore(visible.length + held); const all = tree ? tree.flatMap((branch) => branch.rows.flatMap((entry) => (entry.kind === 'file' ? [entry.sample] : []))) : sections ? sections.flatMap(({ group, open }) => (open ? group.rows : [])) : visible; return all[all.length - 1] },
     // The walk never waits on the view to draw what comes next: near the last drawn row a whole lot more is drawn.
     onNearEnd: () => { if (waiting > 0) drawMore(ROWS_AT_A_TIME) },
     onToggle: (sample) => {
@@ -515,36 +534,12 @@ export default function SampleBrowser({ remote = null, samples, library, factory
     hideDragImage(event.dataTransfer)
     onDragChange({ sample, durationSec: describe(sample).durationSec ?? null })
   }
-  async function openLocalFolder() {
-    setLocalError(null)
-    if (folderMode === 'file-input') { localFileInput.current?.click(); return }
-    setLoadingLocal(true)
-    try {
-      const result = await pickLocalFolderSamples(localSamples, knownLocalSounds)
-      if (result.status === 'unavailable') { localFileInput.current?.click(); return }
-      if (result.status === 'cancelled') return
-      revokeLocalSampleUrls(localSamples)
-      onLocalSamplesChange(result.samples, result.folderName)
-      setTab('local')
-    } catch (error) {
-      setLocalError(error instanceof Error ? error.message : String(error))
-    } finally { setLoadingLocal(false) }
-  }
-  function onLocalFilesSelected(fileList: FileList | null) {
-    if (!fileList || fileList.length === 0) return
-    const next = filesToLocalSamples(Array.from(fileList), localSamples, knownLocalSounds)
-    if (next.length === 0) { setLocalError('No audio files found in that selection.'); return }
-    revokeLocalSampleUrls(localSamples)
-    const first = fileList[0]
-    const folderHint = first && 'webkitRelativePath' in first && typeof first.webkitRelativePath === 'string' && first.webkitRelativePath ? first.webkitRelativePath.split('/')[0] ?? 'Local files' : 'Local files'
-    onLocalSamplesChange(next, folderHint)
-    setTab('local')
-  }
-  function clearLocal() {
-    revokeLocalSampleUrls(localSamples)
-    onLocalSamplesChange([], null)
-    setLocalError(null)
-    if (localFileInput.current) localFileInput.current.value = ''
+  async function addLocalFolder() {
+    if (!localFolders) return
+    // Where a file input is the way, it is opened in the press itself: a browser opens one only then.
+    if (localFolders.way === 'file-input') { localFileInput.current?.click(); return }
+    // A folder picker that never appeared leaves the file input.
+    if ((await localFolders.add()) === 'input') localFileInput.current?.click()
   }
 
   // What a row's presses do, as the pane is now: a row that was not drawn again (SteadyRow) still acts on this.
@@ -592,7 +587,8 @@ export default function SampleBrowser({ remote = null, samples, library, factory
     }
   }
 
-  function row(sample: SampleItem) {
+  /** A sample's row. In the tree it stands a step in for each folder it is under, and goes by its own name without theirs. */
+  function row(sample: SampleItem, inTree?: Pick<TreeRow, 'depth' | 'label'>) {
     const playing = playingSampleId === sample.id
     const reading = readingSampleId === sample.id
     const isBrush = brushSampleId === sample.id
@@ -641,9 +637,9 @@ export default function SampleBrowser({ remote = null, samples, library, factory
           : infoProps(ROW_TITLES[tab], infoText(`${click} Drag it onto the field to lay one stroke there: it shows as that stroke while you carry it. Let go just beside the field, it lands at the nearest place: left of the start is the start.${onLayAcross ? (endsInTime(sample.id) ? ' Return lays it once, from the start of the piece: it keeps time and ends, so no stroke plays it twice.' : ' Return lays it across the whole piece, on the first rows free the whole way; with none free it lays nothing.') : ''}${onOpenChain ? ' A double-click opens its effects in the bottom bar.' : ''}${onRowMenu ? ' A right-click opens its menu: Randomize, how far the strokes it lays vary.' : ''}`, marks && `On the row: ${marks}.`)))}
       >
         <PlayCell playing={playing} rendering={reading} disabled={!enabled} onClick={() => { if (playing || reading) act.current.onStop(); else { /* What is heard is what is picked: the arrows go on from this row. */ if (!isBrush) act.current.onPickBrush(sample); act.current.onPlay(sample) } }} label={playing || reading ? 'Stop' : 'Play'} testId="sample-play" info={!enabled ? 'Cannot play while sound is off or another sound is loading. Sound turns on with your first click on the page.' : fault && !reading ? 'Tries to read this sound again. It has no audio now, and the row says why.' : reading ? 'The sound is being read and plays as soon as it is there. A press calls it off.' : playing ? 'Stops this sound. The field plays on as it was.' : `Plays this sound once${isBrush ? '' : ' and picks its row, so it is the brush and the arrow keys go on from it'}. Anything else being auditioned stops.${onLayAcross ? ' Return then lays the sound you heard across the piece.' : ''}`} />
-        <span className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5">
+        <span className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5" style={inTree && inTree.depth > 0 ? { paddingInlineStart: ROW_INSET_PX + inTree.depth * TREE_STEP_PX } : undefined}>
           {kind && <SoundIcon kind={kind} label={soundKindLabel(kind, sample.id)} className={`shrink-0 text-al-muted ${familyHueClass(sample.id)}`} />}
-          <span className={`min-w-0 flex-1 truncate ${fault ? 'text-al-dim' : ''}`}><Matched text={sample.name} query={filter} /></span>
+          <span className={`min-w-0 flex-1 truncate ${fault ? 'text-al-dim' : ''}`} data-depth={inTree?.depth}><Matched text={inTree?.label ?? sample.name} query={filter} /></span>
           {fault && <span className="shrink-0 font-mono text-[9px] text-al-danger" data-testid="sample-unreadable">unreadable</span>}
           {bpm != null && <span className="al-list__aside al-list__aside--yields shrink-0 font-mono text-[9px] text-al-muted">{bpm}</span>}
           {durationSec != null && <span className={`al-list__aside shrink-0 font-mono text-[9px] ${isBrush ? 'text-al-muted' : 'text-al-dim'}`}>{formatLength(durationSec)}</span>}
@@ -684,6 +680,75 @@ export default function SampleBrowser({ remote = null, samples, library, factory
     )
   }
 
+  /** A folder inside a folder, as a row of the tree: a press opens it and folds it. */
+  function folderRow(entry: Extract<TreeRow, { kind: 'folder' }>) {
+    return (
+      <li key={entry.key} className="flex h-5 items-stretch text-[11px] text-al-muted hover:bg-al-raised" data-testid="local-subfolder" data-depth={entry.depth}>
+        <button
+          type="button"
+          onClick={() => turn(entry.key)}
+          aria-expanded={entry.open}
+          className="flex min-w-0 flex-1 items-center text-left hover:text-al-text"
+          style={entry.depth > 0 ? { paddingInlineStart: entry.depth * TREE_STEP_PX } : undefined}
+          data-testid="local-subfolder-fold"
+          {...infoProps('Folder', entry.open ? `Folds ${entry.label} away under its row. The number counts the audio files in it and in its folders.` : `Opens ${entry.label} to show the folders and audio files in it. The number counts the audio files in it and in its folders.`)}
+        >
+          <span className="flex w-5 shrink-0 items-center justify-center">
+            <svg viewBox="0 0 8 8" width="7" height="7" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.2">
+              <path d={entry.open ? 'M1 2.5L4 5.5L7 2.5' : 'M2.5 1L5.5 4L2.5 7'} />
+            </svg>
+          </span>
+          <span className="min-w-0 flex-1 truncate pl-1.5 pr-1">{entry.label}</span>
+          <span className="shrink-0 px-1.5 font-mono text-[9px] text-al-dim" data-testid="local-subfolder-count">{entry.count}</span>
+        </button>
+      </li>
+    )
+  }
+
+  /** The head of a folder of the tree: its name, how much it holds, and what can be done with the folder itself. */
+  function folderHead(folder: LocalFolderView, open: boolean, count: number) {
+    if (!localFolders) return null
+    const label = folderLabel(folder)
+    const { way, kept } = localFolders
+    // A folder that waits to be allowed is asked for by a press on its head: the head has nothing to fold yet.
+    const asks = folder.asks
+    return (
+      <div className="group sticky top-0 z-10 flex h-5 items-stretch border-b border-al-border bg-al-panel text-[10px] text-al-muted" data-pinned-head="" data-testid="local-folder-head">
+        <h3 className="flex min-w-0 flex-1 font-normal">
+          <button
+            type="button"
+            onClick={() => (asks ? localFolders.allow(folder.id) : turn(folder.id))}
+            aria-expanded={open}
+            title={folder.path ?? undefined}
+            className="flex min-w-0 flex-1 items-center gap-1.5 pl-1.5 text-left uppercase tracking-wide hover:text-al-text"
+            data-testid="local-folder-fold"
+            {...infoProps(label, infoText(asks ? 'Asks the browser to let the page read this folder again; the browser then asks you.' : open ? 'Folds this folder away under its head. The number counts its audio files, folded or not.' : 'Opens this folder again to show what is in it. The number counts its audio files, folded or not.', folderInfo(folder, way, kept)))}
+          >
+            <svg viewBox="0 0 8 8" width="7" height="7" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.2" className="shrink-0">
+              <path d={open ? 'M1 2.5L4 5.5L7 2.5' : 'M2.5 1L5.5 4L2.5 7'} />
+            </svg>
+            <span className="truncate">{label}</span>
+            {/* The voice memos folder goes by what it is for: the name of the folder picked for it stands beside that. */}
+            {folder.kind === 'memos' && folder.name && <span className="min-w-0 truncate normal-case tracking-normal text-al-dim" data-testid="local-folder-name">{folder.name}</span>}
+          </button>
+        </h3>
+        {folder.kind === 'memos' && folder.name === null && !folder.reading && localFolders.chooseMemos && (
+          <button type="button" onClick={localFolders.chooseMemos} className="al-cell border-l border-r-0 px-1.5" title="Pick the folder your voice memos are recorded into" data-testid="local-folder-choose" {...infoProps('Choose folder', 'Shows the system’s folder panel. The folder you pick there is watched from then on, and its recordings are listed here, the newest first. On a Mac the panel starts in the folder Voice Memos records into, when it is there.')}>Choose…</button>
+        )}
+        {asks && (
+          <button type="button" onClick={() => localFolders.allow(folder.id)} className="al-cell border-l border-r-0 px-1.5" title="Let the page read this folder again" data-testid="local-folder-allow" {...infoProps('Allow', 'Asks the browser to let the page read this folder again. The browser asks you, and where it offers to allow it on every visit, that is the last time it asks.')}>Allow</button>
+        )}
+        {folder.again && !asks && (
+          <button type="button" onClick={() => localFolders.look(folder.id)} disabled={folder.reading} aria-label={`Read ${label} again`} title="Read this folder again" className="al-cell w-5 border-l border-r-0 al-on-hover" data-testid="local-folder-look" {...infoProps('Read again', 'Reads this folder again now, so files added to it since show up and files taken out of it leave the list. A browser is not told when a folder changes.')}>↻</button>
+        )}
+        {folder.kind === 'added' && (
+          <button type="button" onClick={() => twoPresses.press(`folder:${folder.id}`, () => localFolders.remove(folder.id))} aria-label={twoPresses.armed === `folder:${folder.id}` ? `Take ${label} off the list: press again` : `Take ${label} off the list`} title="Take this folder off the list; nothing in it is touched" className={`al-cell w-5 border-l border-r-0 al-on-hover hover:text-al-danger ${twoPresses.armed === `folder:${folder.id}` ? 'al-cell--armed' : ''}`} data-testid="local-folder-remove" {...infoProps('Remove folder', 'Takes this folder off the list and forgets it. Nothing in the folder is touched and no file is deleted. Strokes painted with its files stay and fall silent until it is added again. On a touch screen it asks for a second press.')}>×</button>
+        )}
+        <span className="flex shrink-0 items-center px-1.5 font-mono text-[9px] text-al-dim" data-testid="group-count">{count}</span>
+      </div>
+    )
+  }
+
   /**
    * A row of the list. A factory row is drawn again only when what it shows
    * has changed: there may be thousands, and one starting to play is not a
@@ -704,7 +769,7 @@ export default function SampleBrowser({ remote = null, samples, library, factory
     ...(factorySamples.length > 0 ? [{ value: 'factory' as const, label: 'Factory', props: { 'data-testid': 'browser-tab-factory', ...infoProps('Factory', TAB_INFO.factory) } }] : []),
     ...(madeSamples ? [{ value: 'made' as const, label: 'Made', props: { 'data-testid': 'browser-tab-made', ...infoProps('Made', TAB_INFO.made) } }] : []),
     { value: 'library', label: 'Library', props: { 'data-testid': 'browser-tab-library', ...infoProps('Library', TAB_INFO.library) } },
-    { value: 'local', label: 'Local', props: { 'data-testid': 'browser-tab-local', ...infoProps('Local', infoText(TAB_INFO.local, watchedFolder !== undefined && 'A folder watched from Settings is listed here by itself.')) } },
+    { value: 'local', label: 'Local', props: { 'data-testid': 'browser-tab-local', ...infoProps('Local', infoText(TAB_INFO.local, localFolders && localTabInfo(localFolders.way, localFolders.kept, localFolders.folders.some((folder) => folder.kind === 'memos')))) } },
     ...(takes ? [{ value: 'takes' as const, label: <>Takes{takes.length > 0 && <> <Tally>{takes.length}</Tally></>}</>, props: { title: 'What you recorded from the live input', 'data-testid': 'browser-tab-takes', ...infoProps('Takes', `${TAB_INFO.takes}${takes.length > 0 ? ' The number counts them.' : ''}`) } }] : []),
   ]
 
@@ -749,22 +814,16 @@ export default function SampleBrowser({ remote = null, samples, library, factory
               </div>
               {(uploadError ?? library?.error) && <p className="px-1.5 text-[10px] leading-5 text-al-danger" role="alert" data-testid="library-error">{uploadError ?? library?.error}</p>}
             </form>
-          ) : tab === 'local' ? (
-            <div className="al-head__local" data-testid="local-folder-controls" {...infoProps('Local folder', 'Lists audio files straight from this computer, without uploading them. A red line under the row says what went wrong when a folder could not be read; a file that cannot be decoded says so on its own row.')}>
+          ) : tab === 'local' && localFolders ? (
+            <div className="al-head__local" data-testid="local-folder-controls" {...infoProps('Local folders', 'Lists audio files straight from this computer, without uploading them. A red line under the row says why a folder could not be added; a folder that cannot be read says so under its head, and a file that cannot be decoded on its own row.')}>
               <div className="al-head__row">
-                <PlainAction onClick={() => void openLocalFolder()} disabled={loadingLocal} data-testid="open-local-folder" {...infoProps(folderMode === 'directory-picker' ? 'Open folder' : 'Open files', loadingLocal ? 'Reading the folder you chose. Its audio files are listed when that is done.' : `${folderMode === 'directory-picker' ? 'Lists every audio file in a folder you choose, its subfolders included, in place of what is listed now.' : 'Lists the audio files of the folder or files you choose on this computer, in place of what is listed now.'} Strokes painted earlier with a file of the same name sound again.`)}>
-                  {loadingLocal ? 'Loading…' : folderMode === 'directory-picker' ? 'Open folder' : 'Open files'}
+                <PlainAction onClick={() => void addLocalFolder()} disabled={localFolders.busy} data-testid="add-local-folder" {...infoProps(localFolders.way === 'file-input' ? 'Add files' : 'Add folder', localFolders.busy ? 'A folder is being added. Its audio files are listed when it has been read.' : addFolderInfo(localFolders.way, localFolders.kept))}>
+                  {localFolders.busy ? 'Adding…' : localFolders.way === 'file-input' ? 'Add files' : 'Add folder'}
                 </PlainAction>
-                <Hint className="al-head__folder" {...infoProps('Folder', localFolderName ? 'Name of the folder whose audio files are listed below.' : 'No folder is open. Its name shows here once one is.')}>{localFolderName ?? ''}</Hint>
-                {localFolderName && (
-                  <PlainAction onClick={clearLocal} data-testid="clear-local-folder" {...infoProps('Clear', infoText(watchedFolder?.folder ? 'Closes the folder opened here and takes its files off this list. The watched folder’s stay: Settings has Stop watching.' : 'Closes the folder and empties this list.', 'Strokes painted with its files stay on the field and fall silent until the folder is opened again.'))}>Clear</PlainAction>
-                )}
+                {!localFolders.kept && <Hint className="al-head__folder" data-testid="local-folders-kept" {...infoProps('Not kept', localFolders.way === 'file-input' ? 'This browser hands the page the files of a folder and not the folder, so there is nothing to keep: what is added here is listed until the page closes. The desktop app, and a browser with a folder picker, keep a folder listed.' : 'This browser has refused the page its storage, so a folder added here is listed until the page closes.')}>Listed until the page closes</Hint>}
               </div>
-              <input ref={localFileInput} type="file" accept="audio/*" multiple className="hidden" data-testid="local-file-input" {...infoProps('Open files', 'The file picker of this computer, which the button above opens.')} {...({ webkitdirectory: '', directory: '' } as Record<string, string>)} onChange={(e) => { onLocalFilesSelected(e.target.files); e.target.value = '' }} />
-              {localError && <Hint className="al-head__line al-head__line--alarm">{localError}</Hint>}
-              {watchedFolder?.folder && (
-                <Hint className={`al-head__line ${watchedFolder.error ? 'al-head__line--alarm' : 'al-head__line--one'}`} role="status" title={watchedFolder.folder.path} data-testid="watched-folder-line" {...infoProps('Watched folder', infoText(watchedFolderInfo(watchedFolder), 'Settings has the folder and Stop watching.'))}>{watchedFolderLine(watchedFolder)}</Hint>
-              )}
+              <input ref={localFileInput} type="file" accept="audio/*" multiple className="hidden" data-testid="local-file-input" {...infoProps('Add files', 'The file picker of this computer, which the button above opens.')} {...({ webkitdirectory: '', directory: '' } as Record<string, string>)} onChange={(e) => { if (e.target.files && e.target.files.length > 0) { localFolders.addFiles(Array.from(e.target.files)); setTab('local') } e.target.value = '' }} />
+              {localFolders.note && <Hint className="al-head__line al-head__line--alarm" role="alert" data-testid="local-folders-note">{localFolders.note}</Hint>}
             </div>
           ) : null}
         </Group>
@@ -839,7 +898,22 @@ export default function SampleBrowser({ remote = null, samples, library, factory
         )}
       </div>
       <div ref={list} {...listKeys.props} onClickCapture={(event) => { listKeys.props.onClickCapture(); doublePress.props.onClickCapture(event) }} onDoubleClickCapture={doublePress.props.onDoubleClickCapture} aria-label={`The samples: up and down pick, Space or Shift+Return plays and stops${onLayAcross ? ', Return lays the picked one across the piece' : ''}`} className="al-list min-h-0 flex-1 overflow-y-auto bg-al-sunken" data-testid="sample-keys" data-warm-list="" {...infoProps('Samples', `The samples the search, the chips and the kinds leave. A click on the list gives it the keys: up and down pick a row as the brush, Space or Shift+Return plays and stops it${onLayAcross ? ', Return lays it across the whole piece on the first free rows, or nothing when none are free' : ''}.`)}>
-        {visible.length === 0 ? (
+        {branches ? (
+          <div data-testid="sample-list" data-tree="">
+            {branches.map(({ folder, open, count, reached, rows }) => {
+              // A folder the drawn rows have not reached yet waits with them.
+              if (!reached) return null
+              const line = open ? folderLine(folder) : null
+              return (
+                <section key={folder.id} aria-label={folderLabel(folder)} data-folder={folder.kind} data-testid="local-folder">
+                  {folderHead(folder, open, count)}
+                  {line && <p className={`px-1.5 py-1 text-[10px] leading-4 ${line.alarm ? 'text-al-danger' : 'text-al-dim'}`} role={line.alarm ? 'alert' : 'status'} data-testid="local-folder-line">{line.text}</p>}
+                  {rows.length > 0 && <ul role="list">{rows.map((entry) => (entry.kind === 'folder' ? folderRow(entry) : row(entry.sample, entry)))}</ul>}
+                </section>
+              )
+            })}
+          </div>
+        ) : visible.length === 0 ? (
           <p className="px-1.5 py-1 text-[10px] leading-4 text-al-dim" {...(activeList.length === 0 ? (emptyOnRemote ? infoProps(emptyOnRemote.heading, emptyOnRemote.info) : infoProps('Empty list', tab === 'made' ? emptyMadeInfo(madeWays) : tab === 'factory' && packsWaiting ? 'The sounds of this pack have not arrived yet: they are fetched once the page is up. The line under Pack says how that stands.' : EMPTY_LIST_INFO[tab])) : !searching && scope === 'starred' ? infoProps('Nothing starred', 'No sample of this list has a star yet. The star at the end of a row puts it here.') : !searching && scope === 'recent' ? infoProps('Nothing recent', 'No sample of this list has been picked to paint with lately. All shows every one.') : infoProps('No match', 'No sample here has what the search says, under the chip and the kind that are on. Empty the search, or switch to All.'))}>{activeList.length === 0 ? (emptyOnRemote ? emptyOnRemote.text : tab === 'made' ? emptyMadeHint(madeWays) : tab === 'factory' && packsWaiting ? 'Not here yet.' : EMPTY_LIST_HINTS[tab]) : !searching && scope === 'starred' ? 'Nothing starred yet.' : !searching && scope === 'recent' ? 'Nothing picked lately.' : 'No match.'}</p>
         ) : (
           <div data-testid="sample-list">

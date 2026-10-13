@@ -157,6 +157,9 @@ const SOUNDS = {
   stop_audition: MAIN,
   save_sound_to_library: refuse('sounds'),
   delete_library_sound: refuse('sounds'),
+  // Which folders this copy of the app lists under Local is the app's own, on any station. Their files are not what a remote lists, and the answer says so.
+  list_local_folders: HERE,
+  remove_local_folder: refuse('sounds'),
   clear_local_sounds: refuse('sounds'),
   // Read where everything they describe is made and heard.
   list_devices: MAIN,

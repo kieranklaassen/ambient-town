@@ -6,7 +6,6 @@ import { encodeWav } from '@kieranklaassen/live-mix'
 import { SOUND_FAMILY_NAMES, soundFamily, soundFamilyNamed } from '@/audio/families'
 import { planarFromSample } from '@/audio/factory'
 import { endsInTime, keepsTime, knownDurationSec, soundPackById, soundPacksArrived } from '@/audio/factory-sounds'
-import { isWatchedUrl } from '@/audio/local-file-url'
 import { measureLevel } from '@/audio/made-render'
 
 import type { AgentHost, SoundEntry } from '../host'
@@ -32,7 +31,7 @@ const PACKS_NOT_FETCHED =
 
 /** What a tool says of the watched folder where there is none to watch. */
 const NOT_WATCHING_HERE =
-  'Only the desktop app watches a folder. In a browser the person opens one under Local, with Open folder, each visit.'
+  'Only the desktop app watches a folder for voice memos. In a browser the person adds folders under Local, with Add folder.'
 
 /** What the answer adds on a remote, where the sounds listed are not this app's own. */
 const WATCHED_ON_REMOTE =
@@ -47,7 +46,7 @@ export function describeWatchedFolder(host: AgentHost) {
     return {
       desktop: true,
       watching: false,
-      note: 'No folder is watched. The person picks one in Settings, Watched folder, Choose folder: the system shows its folder panel only to them.',
+      note: 'No folder is watched. The person picks one with Choose on Voice memos under Local, or in Settings, Voice memos folder, Choose folder: the system shows its folder panel only to them.',
     }
   }
   return {
@@ -58,6 +57,37 @@ export function describeWatchedFolder(host: AgentHost) {
     ...(watched.more > 0 ? { more: watched.more } : {}),
     ...(watched.error ? { error: watched.error } : {}),
     ...(remoteOf(host) ? { note: WATCHED_ON_REMOTE } : {}),
+  }
+}
+
+/** How a folder is added under Local here, in words for an answer. */
+const ADDED_BY = {
+  app: 'The person adds a folder with Add folder under Local, in the system\'s folder panel. The desktop app keeps it listed from launch to launch and watches it, so a file that turns up in it is listed by itself.',
+  'directory-picker': 'The person adds a folder with Add folder under Local, in the browser\'s folder picker. A browser is not told when a folder changes: lookAgain reads the folders again.',
+  'file-input': 'The person adds a folder or files with Add files under Local. This browser hands the page the files and not the folder, so they are listed until the page closes and there is nothing to read again.',
+} as const
+
+/** The folders under Local, as a tool's answer has them. */
+export function describeLocalFolders(host: AgentHost) {
+  const { folders, way, kept } = host.state().localFolders
+  return {
+    folders: folders.map((folder) => ({
+      folderId: folder.id,
+      // The one the desktop app always has first, for voice memos, or one the person added.
+      kind: folder.kind === 'memos' ? 'voice memos' : 'added',
+      name: folder.name,
+      ...(folder.path ? { path: folder.path } : {}),
+      files: folder.samples.length,
+      ...(folder.more > 0 ? { more: folder.more } : {}),
+      ...(folder.error ? { error: folder.error } : {}),
+      ...(folder.asks ? { waitsForPerson: 'The browser asks the person before it reads this folder again: Allow on the folder\'s head under Local.' } : {}),
+      ...(folder.kind === 'memos' && folder.name === null ? { note: 'No folder is picked for voice memos yet. The person picks one with Choose on its head.' } : {}),
+    })),
+    // Whether a folder added here is listed again on the next visit.
+    kept,
+    note: remoteOf(host)
+      ? 'This station is in control mode: the local sounds it lists are the main station\'s, and the files of these folders are not among them. They are again once this station plays here (set_station with mode "alone").'
+      : ADDED_BY[way],
   }
 }
 
@@ -98,6 +128,19 @@ export function everySound(host: AgentHost): SoundEntry[] {
     .filter((sound) => !ids.has(sound.sampleId))
     .map((sound) => findSound(host, sound.sampleId))
   return [...listed, ...orphans]
+}
+
+/** The folder the person added that a tool names, by its id or by its name. */
+function addedFolder(host: AgentHost, named: string) {
+  const { folders } = host.state().localFolders
+  const added = folders.filter((folder) => folder.kind === 'added')
+  const found = added.find((folder) => folder.id === named) ?? (added.filter((folder) => folder.name === named).length === 1 ? added.find((folder) => folder.name === named) : undefined)
+  if (found) return found
+  if (folders.some((folder) => folder.kind === 'memos' && (folder.id === named || folder.name === named))) {
+    fail('That is the voice memos folder, which the desktop app always lists: set_watched_folder reads it again or stops watching it. Nothing was changed.')
+  }
+  if (added.filter((folder) => folder.name === named).length > 1) fail(`More than one folder is called "${named}". Name it by its folderId from list_local_folders. Nothing was changed.`)
+  return fail(added.length === 0 ? 'No folder has been added under Local, so there is none to name. Adding one is the person\'s to do: Add folder under Local.' : `There is no folder "${named}" under Local. Call list_local_folders for the ones there are. Nothing was changed.`)
 }
 
 export const soundTools: AgentTool[] = [
@@ -199,7 +242,7 @@ export const soundTools: AgentTool[] = [
         needEngine(host)
         const loaded =
           (await host.loadSample(sound.id, sound.url)) ??
-          fail(`"${sound.name}" could not be loaded${sound.url ? '' : ': its file is not open (a local file needs its folder opened again)'}.`)
+          fail(`"${sound.name}" could not be loaded${sound.url ? '' : ': its file is not listed (a local file needs its folder added again under Local)'}.`)
         const level = measureLevel(planarFromSample(loaded.buffer))
         out.durationSec = round(loaded.durationSec, 2)
         out.analysis = loaded.analysis
@@ -292,25 +335,57 @@ export const soundTools: AgentTool[] = [
     },
   },
   {
-    name: 'clear_local_sounds',
-    title: 'Close the local folder',
+    name: 'list_local_folders',
+    title: 'See the local folders, or read them again',
     description:
-      'Forgets the files of the folder opened under Local: what Clear there does. Their strokes stay and fall silent until the person opens the folder again. Opening a folder is the person\'s to do: the browser only shows its file picker to them. The files of a folder the desktop app watches stay listed; set_watched_folder stops that.',
+      'The folders under Local, as its tree lists them: in the desktop app the voice memos folder first (the one that is always there; set_watched_folder says more of it), then every folder the person added, in the order they were added. Each has its id, its name, how many audio files it lists (files) and how many more it holds than are listed (more), why it cannot be read when it cannot (error), and in the desktop app where it is (path). A folder a browser kept from an earlier visit may wait for the person to allow it again (waitsForPerson): the browser asks only them, on a press. kept says whether a folder added here is listed again on the next visit: yes in the desktop app, yes in a browser that hands out folders, no where only files are handed over. The files themselves are sounds: list_sounds with source "local", each named by its path under its folder ("Drums/Kick.wav"). lookAgain reads the added folders again first, or the one of folder, for a browser that is not told when a folder changes. Adding a folder is the person\'s own press, Add folder under Local: no tool names a place on their disk. remove_local_folder takes one off the list.',
+    area: 'sounds',
+    input: object({
+      lookAgain: boolean('Read the added folders again before answering.'),
+      folder: string('With lookAgain, only this folder: its folderId, or its name.'),
+    }),
+    run: async (args: { lookAgain?: boolean; folder?: string }, host) => {
+      if (args.lookAgain) {
+        await host.lookAtLocalFolders(args.folder === undefined ? undefined : addedFolder(host, args.folder).id)
+        await host.settle()
+      }
+      return describeLocalFolders(host)
+    },
+  },
+  {
+    name: 'remove_local_folder',
+    title: 'Remove a folder from Local',
+    description:
+      'Takes one folder the person added off the list under Local: the × on its head. The folder is only forgotten: nothing in it is touched and no file is deleted. Its files leave the local sounds; strokes painted with them stay and fall silent until the person adds the folder again. folder is its folderId from list_local_folders, or its name where only one folder has it. The voice memos folder is not removed this way: set_watched_folder with watching false stops that. Adding a folder is the person\'s to do.',
+    area: 'sounds',
+    input: object({ folder: string('The folder: its folderId from list_local_folders, or its name.') }, ['folder']),
+    run: async (args: { folder: string }, host) => {
+      const folder = addedFolder(host, args.folder)
+      await host.removeLocalFolder(folder.id)
+      await host.settle()
+      return { removed: folder.name, files: folder.samples.length, folders: describeLocalFolders(host).folders }
+    },
+  },
+  {
+    name: 'clear_local_sounds',
+    title: 'Remove every folder added under Local',
+    description:
+      'Takes every folder the person added under Local off the list at once: what the × on each folder\'s head does for one. The folders are only forgotten: nothing in them is touched. Their strokes stay and fall silent until the person adds the folders again. Adding a folder is the person\'s to do: the system only shows its folder picker to them. The voice memos folder the desktop app watches stays listed; set_watched_folder stops that. remove_local_folder takes one folder off.',
     area: 'sounds',
     input: NO_ARGUMENTS,
     run: async (_args, host) => {
-      // The watched folder's files are local sounds too, and are not this folder's to forget.
-      const had = host.state().sounds.filter((sound) => sound.source === 'local' && !isWatchedUrl(sound.url)).length
-      host.clearLocalSamples()
+      // The voice memos folder's recordings are local sounds too, and are not an added folder's to forget.
+      const added = host.state().localFolders.folders.filter((folder) => folder.kind === 'added')
+      await host.clearLocalSamples()
       await host.settle()
-      return { cleared: had }
+      return { cleared: added.reduce((count, folder) => count + folder.samples.length, 0), folders: added.length }
     },
   },
   {
     name: 'set_watched_folder',
-    title: 'See or stop the watched folder',
+    title: 'See or stop the voice memos folder',
     description:
-      'The folder the desktop app keeps watching: Watched folder in the settings, under Files. The person picks it once, and from then on its audio files are among the local sounds by themselves (list_sounds with source "local", the newest first, each under its title where the file carries one), every time the app opens, and a new recording a moment after it is finished. It is made for voice memos: the folder the Mac\'s Voice Memos records into, or any folder recordings land in. The files are read where they are, never changed, and sent nowhere unless one is painted with and the session saved. With nothing given the answer only reports: the folder\'s name and place (folder), how many audio files it lists (files) and how many more it holds than are listed (more), and why it cannot be read when it cannot (error: a Mac may keep the app out of a folder until the person allows the app under System Settings, Privacy & Security, Full Disk Access). lookAgain reads the folder again now. watching false stops watching: its files leave the list, nothing in the folder is touched, and strokes painted with its recordings stay and fall silent until it is watched again. Picking the folder is the person\'s own press, Choose folder in Settings, in the system\'s folder panel: no tool names a place on their disk. Anywhere but the desktop app nothing is watched and the answer says so.',
+      'The folder the desktop app keeps watching for voice memos: Voice memos folder in the settings, under Files, and the first folder under Local, which is always there. The person picks it once, and from then on its audio files are among the local sounds by themselves (list_sounds with source "local", the newest first, each under its title where the file carries one), every time the app opens, and a new recording a moment after it is finished. It is made for voice memos: the folder the Mac\'s Voice Memos records into, or any folder recordings land in. The files are read where they are, never changed, and sent nowhere unless one is painted with and the session saved. With nothing given the answer only reports: the folder\'s name and place (folder), how many audio files it lists (files) and how many more it holds than are listed (more), and why it cannot be read when it cannot (error: a Mac may keep the app out of a folder until the person allows the app under System Settings, Privacy & Security, Full Disk Access). lookAgain reads the folder again now. watching false stops watching: its files leave the list, nothing in the folder is touched, and strokes painted with its recordings stay and fall silent until it is watched again. Picking the folder is the person\'s own press, Choose on its head under Local or Choose folder in Settings, in the system\'s folder panel: no tool names a place on their disk. The folders the person adds under Local are another matter: list_local_folders. Anywhere but the desktop app nothing is watched and the answer says so.',
     area: 'sounds',
     input: object({
       watching: boolean('false stops watching the folder. true changes nothing: only the person picks a folder to watch.'),
@@ -321,7 +396,7 @@ export const soundTools: AgentTool[] = [
         const watched = host.state().watchedFolder
         if (watched === null) fail(`${NOT_WATCHING_HERE} Nothing was changed.`)
         if (args.watching === true && (watched === 'asking' || watched.folder === null)) {
-          fail('No folder is watched, and picking one is the person\'s to do: Settings, Watched folder, Choose folder. Nothing was changed.')
+          fail('No folder is watched, and picking one is the person\'s to do: Choose on Voice memos under Local, or Settings, Voice memos folder, Choose folder. Nothing was changed.')
         }
         if (args.watching === false) await host.stopWatchingFolder()
         else if (args.lookAgain) await host.lookAtWatchedFolder()
