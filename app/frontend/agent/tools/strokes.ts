@@ -577,8 +577,8 @@ export const strokeTools: AgentTool[] = [
       await host.settle()
       // In the order they were asked for, each as the arrangement now holds it.
       const held = new Map(host.arrangement.strokes.map((stroke) => [stroke.id, stroke]))
-      // A stroke laid whole, with no length given, is a sound dropped on the field: one longer than the loop is
-      // cut at its end, and the note on the field's foot asks the person whether to make the loop as long, as it does for a drop.
+      // A stroke laid whole, with no length given, is a sound dropped on the field: one that runs past the loop's end is
+      // cut there, and the note on the field's foot asks the person whether to make the loop long enough, as it does for a drop.
       const offer =
         painted
           .filter((_, index) => args.strokes[index].durationSec === undefined)

@@ -726,7 +726,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   ).waiting
   // The ghost under the pointer: the toolbar's hint line is about it.
   const [proposalHover, setProposalHover] = useState<Proposal | null>(null)
-  // A sound dropped on a loop it is longer than: a note on the field's foot asks whether to make the loop as long (`loop-offer.ts`).
+  // A sound laid whole that runs past the loop's end: a note on the field's foot asks whether to make the loop long enough (`loop-offer.ts`).
   // The offer is up for one stroke, held beside the arrangement like the ghosts, and worked out from the stroke as
   // it stands now, so it goes by itself when the stroke is moved, trimmed or erased, or the piece is made longer.
   const [loopOffers] = useState(() => new LoopOffers())
@@ -744,6 +744,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   )
   // A stroke given its length by hand is not asked about again, should it come to end at the loop's end later.
   useEffect(() => loopOffers.settle(regions, pieceSpan), [loopOffers, loopOfferId, regions, pieceSpan])
+  /** A click of the brush laid a whole sound: asked about as a drop is. A stroke the brush was dragged over is as long as it was drawn. */
+  const askLoopOffer = useCallback((id: string) => loopOffers.ask(id), [loopOffers])
   /** Extend the loop, or Keep the loop: the note's two presses, Find's two rows, and what an agent's answer calls. */
   const answerLoop = useCallback(
     (extend: boolean) => void answerLoopOffer(loopOffers, arrangement, extend),
@@ -5276,7 +5278,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     )
     ensureSound(sample.sampleId, sample.name, sample.url)
     arrangement.commit([...arrangement.strokes, varied(region)], 'Drop sample')
-    // A sound longer than the loop lands cut at its end: the note on the field's foot asks whether to make the loop as long.
+    // A sound that runs past the loop's end lands cut there: the note on the field's foot asks whether to make the loop long enough.
     loopOffers.ask(region.id)
     prepareVariant(sample.sampleId)
     lastLaidRef.current = [region.id]
@@ -5320,7 +5322,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     if (brushSample?.id !== sample.id) pickBrush(sample)
     ensureSound(sample.id, sample.name, sample.url)
     arrangement.commit([...arrangement.strokes, varied(region)], 'Lay across the piece')
-    // Laid across a piece it is longer than, the sound is cut at the end: asked about as a drop is.
+    // Laid where it runs past the piece's end, the sound is cut there: asked about as a drop is.
     loopOffers.ask(region.id)
     prepareVariant(sample.id)
     lastLaidRef.current = [region.id]
@@ -7696,6 +7698,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           onHoverChange={setStrokeHover}
           onPaintStart={startPaintAudition}
           onPaintEnd={endPaint}
+          onLaidWhole={askLoopOffer}
           recording={recording.strokes}
           played={keep.ghosts}
           marks={fieldMarks}

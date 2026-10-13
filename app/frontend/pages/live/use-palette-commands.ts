@@ -57,7 +57,7 @@ export interface PaletteActions {
   /** Opens the selected stroke's menu, where its chords are set (`stroke-menu.tsx`): the keyboard's way to a right-click on it. */
   onStrokeChords: () => void
   /**
-   * The offer to extend the loop for a sound dropped on it that is longer,
+   * The offer to extend the loop for a sound laid whole that runs past its end,
    * while the note on the field's foot is up (`loop-offer.ts`), and what answers it:
    * Find lists the note's two presses for as long as it asks. Left out or
    * null: no note, and no rows.

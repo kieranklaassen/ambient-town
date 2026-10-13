@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
-// The note that offers to extend the loop for a sound dropped on it that is
-// longer: what it says, its two presses, and what the info view says of each.
+// The note that offers to extend the loop for a sound laid whole that runs
+// past its end: what it says, its two presses, and what the info view says of each.
 // The whole page with a sound dropped on its field is in
 // live-page-loop-offer.test.tsx; the sums are in pages/live/loop-offer.test.ts.
 //
@@ -36,14 +36,14 @@ describe('The note that offers to extend the loop', () => {
     expect(view.container.innerHTML).toBe('')
   })
 
-  it('says which sound is longer than the loop, and has the two answers as presses', () => {
+  it('says which sound runs past the end of the loop, and has the two answers as presses', () => {
     const { view } = note()
     const shown = screen.getByTestId('loop-offer')
     expect(shown.getAttribute('role')).toBe('status')
     expect(shown.dataset.stroke).toBe('a')
-    expect(shown.textContent).toBe('Rain is longer than the loopExtend the loopKeep the loop')
+    expect(shown.textContent).toBe('Rain runs past the end of the loopExtend the loopKeep the loop')
     // The line is cut off where the bar is narrow: its title has it whole.
-    expect(shown.querySelector('span')?.getAttribute('title')).toBe('Rain is longer than the loop')
+    expect(shown.querySelector('span')?.getAttribute('title')).toBe('Rain runs past the end of the loop')
     expect(screen.getByRole('button', { name: 'Extend the loop' }).dataset.bars).toBe('23')
     expect(screen.getByRole('button', { name: 'Keep the loop' })).toBeTruthy()
     expect(undescribedControls(view.container)).toEqual([])
@@ -60,7 +60,7 @@ describe('The note that offers to extend the loop', () => {
 
   it('says in the info view what each does, in seconds in a piece read by time', () => {
     note()
-    expect(infoOf('loop-offer')).toEqual({ title: 'Longer than the loop', text: loopOfferInfo(OFFER, false, 120) })
+    expect(infoOf('loop-offer')).toEqual({ title: 'Cut at the end of the loop', text: loopOfferInfo(OFFER, false, 120) })
     expect(infoOf('loop-offer-extend')).toEqual({ title: 'Extend the loop', text: extendLoopInfo(OFFER, false, 120) })
     expect(infoOf('loop-offer-keep')).toEqual({ title: 'Keep the loop', text: keepLoopInfo(OFFER, false, 120) })
     expect(infoOf('loop-offer-extend')?.text).toContain('46 seconds')

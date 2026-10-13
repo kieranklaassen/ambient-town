@@ -1,14 +1,15 @@
-# A sound longer than the loop
+# A sound that runs past the end of the loop
 
-A sound dropped on the field lands cut at the end of the loop where it runs
-over it. Where the sound is longer than the whole loop, the page asks once:
-**Extend the loop**, or **Keep the loop**.
+A sound laid on the field whole lands cut at the end of the loop where it
+runs over it: one longer than the whole loop wherever it is laid, and a
+shorter one laid late enough in it. The page then asks once: **Extend the
+loop**, or **Keep the loop**.
 
 - **Extend the loop** makes the piece long enough for the whole sound from
   where its stroke starts, and the stroke as long as the sound. The piece
   still comes round: it is a longer loop, not a sound played once. Nothing
   else moves. It is one undo step, and undo puts the piece and the stroke
-  back as the drop left them.
+  back as they were.
 - **Keep the loop** leaves the piece and the stroke as they are, and the
   note goes. Length (Bars, in a piece read by BPM), in the row over the
   field, still makes the piece longer at any time.
@@ -19,16 +20,20 @@ After a sound is put on the field whole:
 
 - dragged out of the browser and dropped,
 - a sound of the hand carried onto the field in focus mode,
+- laid with a click of the brush (a tap of a finger or a pen), which lays
+  the whole sound from that point,
 - laid with Return on a row of the browser,
 - painted by the agent's `add_strokes` with no `durationSec`.
 
-And only while the sound is longer than the whole loop. A sound that fits
-in the loop and is cut only because it was dropped late in it is not asked
-about. A stroke painted with the brush is as long as it was drawn, so it is
-not asked about either.
+And only where that leaves the sound cut at the end of the loop: a sound
+the loop has room for from where it was laid is not asked about. A sound of
+16 seconds in a piece of 32 is asked about when it is laid after the
+sixteenth second, and not before. A stroke the brush was dragged over is as
+long as it was drawn, so it is not asked about, whatever its sound's
+length.
 
-The note is about one stroke, the last one dropped. It stands for as long
-as that stroke is as the drop left it: it goes by itself when the stroke is
+The note is about one stroke, the last one laid whole. It stands for as long
+as that stroke is as it was laid: it goes by itself when the stroke is
 moved, trimmed, reversed or erased, or the piece is made long enough some
 other way, and it is not raised again for that stroke. A sound whose audio
 is still being read is asked about once its length is known.
@@ -73,6 +78,7 @@ change of length carries (the lanes, the realign) goes with it.
 Measured in headless Chromium on the static build, at 1440 by 900, on a
 phone's screen (390 by 844, touched) and a tablet's (1024 by 768, touched):
 the drop, the note and where it stands, both presses, undo, Return in the
-browser, the agent's stroke, a piece read by BPM in 3/4, Find's rows, and
-that a short sound and a trimmed stroke raise nothing. Nothing here was
-heard.
+browser, the agent's stroke, a piece read by BPM in 3/4, Find's rows, a
+click of the brush, a sound that fits in the loop dropped late in it, and
+that a sound the loop has room for, a stroke the brush was dragged over and
+a trimmed stroke raise nothing. Nothing here was heard.

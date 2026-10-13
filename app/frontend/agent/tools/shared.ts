@@ -77,7 +77,7 @@ export function loopOfferOf(host: AgentHost) {
 
 /** What a tool says beside an offer that is up: who is asked, and what gives their answer. */
 export const LOOP_OFFER_HINT =
-  'A sound dropped on the field is longer than the loop, so its stroke is cut at the loop\'s end (loopOffer): a note at the foot of the field asks the person whether to extend the loop. answer_loop_offer gives their answer: extend true makes the piece long enough for the whole sound, extend false keeps it.'
+  'A sound laid on the field runs past the end of the loop, so its stroke is cut there (loopOffer): a note at the foot of the field asks the person whether to extend the loop. answer_loop_offer gives their answer: extend true makes the piece long enough for the whole sound, extend false keeps it.'
 
 /**
  * Refuses a time past the end of the loop. A tool's schema can only hold the

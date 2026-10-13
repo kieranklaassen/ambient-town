@@ -780,6 +780,8 @@ interface TimelineProps {
   /** Painting is playing: the brush sounds while it is held down. */
   onPaintStart: (sampleId: number) => void
   onPaintEnd: () => void
+  /** A click of the brush laid this stroke's whole sound from that point, as far as the loop has room. */
+  onLaidWhole?: (id: string) => void
   /** Takes being recorded: drawn where they are played, growing with the playhead. */
   recording?: readonly RecordingStroke[]
   /**
@@ -929,6 +931,7 @@ export default function Timeline({
   onHoverChange,
   onPaintStart,
   onPaintEnd,
+  onLaidWhole,
   recording = NO_RECORDING,
   played = NO_PLAYED,
   marks,
@@ -2812,6 +2815,7 @@ export default function Timeline({
         } else {
           onClipChange({ ...clip, durationSec: Math.min(clip.sourceDurationSec, room) })
         }
+        onLaidWhole?.(clip.id)
       }
       onGestureEnd()
       return

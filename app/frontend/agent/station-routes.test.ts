@@ -401,7 +401,7 @@ describe('a command of Find on a station in control mode', () => {
         { sampleId: 9, name: 'Choir', merged: [] },
       ],
       activeChannel: 7,
-      // A sound dropped on a loop it is longer than: Find has the note's two answers.
+      // A sound laid whole that runs past the loop's end: Find has the note's two answers.
       loopOffer: { strokeId: 'a', soundId: 7, name: 'Rain', soundSec: 45, bars: 16, toBars: 23, cut: false },
       onLoopOffer: nothing,
     }

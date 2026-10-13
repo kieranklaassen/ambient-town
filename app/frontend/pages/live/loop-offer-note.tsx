@@ -23,8 +23,8 @@ interface LoopOfferNoteProps {
 }
 
 /**
- * A sound was dropped on a loop it is longer than, and its stroke is cut at
- * the loop's end: a note that asks. One press makes the loop long enough for
+ * A sound was laid whole where it runs past the loop's end, and its stroke
+ * is cut there: a note that asks. One press makes the loop long enough for
  * the whole sound; the other leaves it. It stays until one of the two is
  * pressed, or until the stroke is moved, trimmed or gone (`loop-offer.ts`).
  *

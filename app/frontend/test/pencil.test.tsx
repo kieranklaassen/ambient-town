@@ -155,6 +155,7 @@ interface Spies {
   onGestureEnd: ReturnType<typeof vi.fn>
   onPaintStart: ReturnType<typeof vi.fn>
   onPaintEnd: ReturnType<typeof vi.fn>
+  onLaidWhole: ReturnType<typeof vi.fn>
   onFollowHold: ReturnType<typeof vi.fn>
   onFollowResume: ReturnType<typeof vi.fn>
   onKeepPlayed: ReturnType<typeof vi.fn>
@@ -250,6 +251,7 @@ function Field({
         onGestureEnd={spies.onGestureEnd}
         onPaintStart={spies.onPaintStart}
         onPaintEnd={spies.onPaintEnd}
+        onLaidWhole={spies.onLaidWhole}
         onFingerTap={spies.onFingerTap}
         onStrokeMenu={menu ? spies.onStrokeMenu : undefined}
         onStrokeMenuTakeBack={menu ? spies.onStrokeMenuTakeBack : undefined}
@@ -294,6 +296,7 @@ function field({
     onGestureEnd: vi.fn(),
     onPaintStart: vi.fn(),
     onPaintEnd: vi.fn(),
+    onLaidWhole: vi.fn(),
     onFollowHold: vi.fn(),
     onFollowResume: vi.fn(),
     onKeepPlayed: vi.fn(),
@@ -364,6 +367,8 @@ describe('Before a pen has been seen', () => {
     fireEvent.pointerUp(surface, { ...FINGER, clientX: 200, clientY: 50 })
     expect(onField).toHaveLength(1)
     expect(onField[0]).toMatchObject({ startSec: 4, durationSec: 4, automation: [] })
+    // As long as it was drawn: it is not said to be laid whole, and the loop is not asked about.
+    expect(spies.onLaidWhole).not.toHaveBeenCalled()
     expect(spies.onGestureStart).toHaveBeenCalledTimes(1)
     expect(spies.onGestureEnd).toHaveBeenCalledTimes(1)
   })
@@ -379,6 +384,8 @@ describe('Before a pen has been seen', () => {
     expect(onField).toHaveLength(1)
     // The sound is 8 s long, and is laid whole from the beat the finger landed on.
     expect(onField[0]).toMatchObject({ startSec: 4, durationSec: 8 })
+    // Said to be laid whole: the page asks about the loop where the sound runs past its end.
+    expect(spies.onLaidWhole.mock.calls).toEqual([[onField[0].id]])
     expect(spies.onPaintStart).not.toHaveBeenCalled()
     expect(spies.onPaintEnd).toHaveBeenCalledTimes(1)
     expect(spies.onGestureStart).toHaveBeenCalledTimes(1)
@@ -455,9 +462,10 @@ describe('The pen paints', () => {
   })
 
   it('lays the whole sound from where it taps', () => {
-    const { surface } = field({ tool: 'paint' })
+    const { spies, surface } = field({ tool: 'paint' })
     draw(surface, [100], 50)
     expect(onField[0]).toMatchObject({ startSec: 4, durationSec: 8 })
+    expect(spies.onLaidWhole.mock.calls).toEqual([[onField[0].id]])
     expect(onField[0].automation).toEqual([])
   })
 

@@ -64,13 +64,20 @@ describe('the offer a stroke is up for', () => {
     expect(loopOfferFor(loop, piece)).toMatchObject({ toBars: 8 })
   })
 
-  it('is not made for a sound no longer than the loop, wherever it is cut', () => {
-    expect(loopOfferFor(dropped(32), PIECE)).toBeNull()
-    expect(loopOfferFor(dropped(8), PIECE)).toBeNull()
-    // Twenty seconds dropped at 16 are cut at the end, and the sound is still shorter than the loop.
+  it('is made for a sound that fits in the loop and runs past its end where it was laid', () => {
+    // Twenty seconds dropped at 16 are cut at the end, 32: all of it ends at 36, which is 18 bars.
     const cut = dropped(20, 16)
     expect(cut.durationSec).toBe(16)
-    expect(loopOfferFor(cut, PIECE)).toBeNull()
+    expect(loopOfferFor(cut, PIECE)).toMatchObject({ soundSec: 20, bars: 16, toBars: 18, cut: false })
+    // Half a second over the end is one more bar.
+    expect(loopOfferFor(dropped(8, 24.5), PIECE)).toMatchObject({ toBars: 17 })
+  })
+
+  it('is not made for a sound the stroke holds whole', () => {
+    expect(loopOfferFor(dropped(32), PIECE)).toBeNull()
+    expect(loopOfferFor(dropped(8), PIECE)).toBeNull()
+    // Up to the end of the loop and not past it.
+    expect(loopOfferFor(dropped(8, 24), PIECE)).toBeNull()
   })
 
   it('is not made before the sound is read', () => {
@@ -271,7 +278,7 @@ describe('the words', () => {
   const offer = loopOfferFor(dropped(45), PIECE)!
 
   it('say the sound and the loop in the note, and the two answers by name', () => {
-    expect(loopOfferText(offer)).toBe('Rain is longer than the loop')
+    expect(loopOfferText(offer)).toBe('Rain runs past the end of the loop')
     expect(EXTEND_LOOP).toBe('Extend the loop')
     expect(KEEP_LOOP).toBe('Keep the loop')
   })

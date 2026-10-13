@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 //
-// The whole page with a sound dropped on a loop it is longer than: the note
-// at the foot of the field asks, Extend the loop makes the piece hold the
-// whole sound in one undo step, Keep the loop leaves it cut, and a sound that
-// fits is not asked about. In focus mode the note stands in the bar under the
+// The whole page with a sound laid whole where it runs past the loop's end:
+// the note at the foot of the field asks, Extend the loop makes the piece hold
+// the whole sound in one undo step, Keep the loop leaves it cut, and a sound
+// the loop has room for is not asked about. A sound that fits in the loop and
+// is dropped late in it is asked about too, and so is one laid with a click
+// of the brush; a stroke the brush was dragged over is not. In focus mode the note stands in the bar under the
 // field. The sums are in pages/live/loop-offer.test.ts and the note alone in
 // loop-offer-note.test.tsx.
 //
@@ -50,14 +52,18 @@ const LOOP_SEC = 4
 
 /** A sound that keeps time: its length is known from its recipe, with nothing decoded. */
 const timed = (sample: FactorySample) => (sample.sound.bpm === undefined ? undefined : timedDurationSec(sample.id, BPM))
-/** One longer than the loop, and one that fits in it. */
+/** One longer than the loop, and one that fits in it but is longer than half of it. */
 const LONG = FACTORY_SAMPLES.find((sample) => (timed(sample) ?? 0) > LOOP_SEC + 1)!
-const SHORT = FACTORY_SAMPLES.find((sample) => (timed(sample) ?? Infinity) <= LOOP_SEC)!
+const SHORT = FACTORY_SAMPLES.find((sample) => {
+  const sec = timed(sample) ?? Infinity
+  return sec <= LOOP_SEC && sec > LOOP_SEC / 2
+})!
 const LONG_SEC = timed(LONG)!
+const SHORT_SEC = timed(SHORT)!
 /** The first whole bar that holds the long sound from the start of the piece. */
 const TO_BARS = Math.ceil(LONG_SEC / 2 - 1e-6)
 
-describe('the page with a sound dropped on a loop it is longer than', () => {
+describe('the page with a sound laid where it runs past the end of the loop', () => {
   beforeEach(() => {
     vi.stubGlobal('ResizeObserver', NothingToObserve)
     vi.stubGlobal('CompressionStream', undefined)
@@ -139,7 +145,8 @@ describe('the page with a sound dropped on a loop it is longer than', () => {
 
   it('has a sound that keeps time and is longer than the loop to drop, and one that fits', () => {
     expect(LONG_SEC).toBeGreaterThan(LOOP_SEC + 1)
-    expect(timed(SHORT)).toBeLessThanOrEqual(LOOP_SEC)
+    expect(SHORT_SEC).toBeLessThanOrEqual(LOOP_SEC)
+    expect(SHORT_SEC).toBeGreaterThan(LOOP_SEC / 2)
     expect(TO_BARS).toBeGreaterThan(BARS)
   })
 
@@ -151,7 +158,7 @@ describe('the page with a sound dropped on a loop it is longer than', () => {
     await until(() => expect(onField()).toEqual([says(LONG, 0, LOOP_SEC)]))
     await until(() => expect(one('loop-offer')).not.toBeNull())
     const note = one('loop-offer')!
-    expect(note.textContent).toBe(`${LONG.name} is longer than the loopExtend the loopKeep the loop`)
+    expect(note.textContent).toBe(`${LONG.name} runs past the end of the loopExtend the loopKeep the loop`)
     // On the field's foot, and not among the top bar's notes, which have no room for the sentence.
     expect(note.closest('.al-field-offer')).not.toBeNull()
     expect(one('top-bar')!.contains(note)).toBe(false)
@@ -184,7 +191,21 @@ describe('the page with a sound dropped on a loop it is longer than', () => {
     expect(await bars()).toBe(BARS)
   })
 
-  it('asks nothing for a sound that fits in the loop, and stops asking once the stroke asked about is gone', async () => {
+  it('asks for a sound that fits in the loop and is dropped where it runs past its end', async () => {
+    await open()
+    await drop(SHORT, 2)
+    await until(() => expect(one('loop-offer')).not.toBeNull())
+    expect(onField()).toEqual([says(SHORT, 2, LOOP_SEC - 2)])
+    expect(one('loop-offer')!.textContent).toContain(`${SHORT.name} runs past the end of the loop`)
+    const toBars = Math.ceil((2 + SHORT_SEC) / 2 - 1e-6)
+    expect(one('loop-offer-extend')!.dataset.bars).toBe(String(toBars))
+    await act(async () => void fireEvent.click(one('loop-offer-extend')!))
+    await until(() => expect(one('loop-offer')).toBeNull())
+    expect(onField()).toEqual([says(SHORT, 2, SHORT_SEC)])
+    expect(await bars()).toBe(toBars)
+  })
+
+  it('asks nothing for a sound the loop has room for, and stops asking once the stroke asked about is gone', async () => {
     await open()
     await drop(SHORT)
     await until(() => expect(onField()).toHaveLength(1))

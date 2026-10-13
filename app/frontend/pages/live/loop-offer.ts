@@ -1,23 +1,26 @@
-// A sound longer than the loop, and the offer to make the loop as long.
+// A sound that runs past the end of the loop, and the offer to make the loop
+// long enough for it.
 //
-// A sound dropped on the field lands cut at the end of the loop where it runs
-// over it. Where the sound is longer than the whole loop, the page asks once,
-// in a note on the field's foot: Extend the loop, or Keep the loop. Extended, the
-// piece is the first whole bar that holds the sound from where its stroke
-// starts, and the stroke is as long as the sound. The piece still comes round:
-// it is a longer loop, not a sound played once.
+// A sound laid on the field whole lands cut at the end of the loop where it
+// runs over it: one longer than the whole loop wherever it is laid, and a
+// shorter one laid late enough. The page then asks once, in a note on the
+// field's foot: Extend the loop, or Keep the loop. Extended, the piece is the
+// first whole bar that holds the sound from where its stroke starts, and the
+// stroke is as long as the sound. The piece still comes round: it is a longer
+// loop, not a sound played once.
 //
 // This module is the reckoning, the words, and the one stroke the offer is up
 // for; `loop-offer-note.tsx` draws it. Nothing here is React. What a person
 // sees of it is in `docs/loop-offer.md`.
 //
-// - The offer is about one stroke: the last sound dropped whole (dragged out
-//   of the browser, a sound of the hand carried onto the field, Return on a
-//   row of the browser, an agent's stroke laid without a length). A newer one
-//   takes its place.
-// - It stands only while that stroke is as it was dropped: read, entered at
-//   the sound's start, played forwards, and cut at the end of a loop the
-//   sound is longer than (`loopOfferFor`). A stroke that was moved or trimmed
+// - The offer is about one stroke: the last sound laid whole (dragged out of
+//   the browser, a sound of the hand carried onto the field, a click of the
+//   brush, Return on a row of the browser, an agent's stroke laid without a
+//   length). A newer one takes its place. A stroke the brush was dragged
+//   over is as long as it was drawn, and is not asked about.
+// - It stands only while that stroke is as it was laid: read, entered at the
+//   sound's start, played forwards, and cut at the end of the loop with more
+//   of its sound to come (`loopOfferFor`). A stroke that was moved or trimmed
 //   has been given its length by hand, and a piece made longer has room for
 //   it: there is nothing left to ask.
 // - A piece can be 256 bars of four at most. A sound longer than that from
@@ -62,15 +65,17 @@ function fieldSpan(): PieceSpan {
 
 /**
  * The offer a stroke is up for in a piece, or null when there is none to
- * make: its sound is not read yet or is no longer than the loop, the stroke
- * is not as a drop leaves it (it enters its sound later, plays backwards, or
- * does not end at the loop's end), or the piece is as long as one can be.
+ * make: its sound is not read yet, the stroke holds all of it, the stroke is
+ * not as laying it whole leaves it (it enters its sound later, plays
+ * backwards, or does not end at the loop's end), or the piece is as long as
+ * one can be.
  */
 export function loopOfferFor(stroke: SampleRegion, piece: PieceSpan = fieldSpan()): LoopOffer | null {
   const soundSec = stroke.sourceDurationSec
   if (soundSec == null || stroke.offsetSec !== 0 || stroke.reversed) return null
+  // The stroke holds the whole sound: nothing of it is cut.
+  if (soundSec <= stroke.durationSec + TOUCH_SLACK_SEC) return null
   const loopSec = loopLengthAt(piece.bpm, piece.bars, piece.barBeats)
-  if (soundSec <= loopSec + TOUCH_SLACK_SEC) return null
   if (Math.abs(clipEndSec(stroke) - loopSec) > TOUCH_SLACK_SEC) return null
   const barSec = loopLengthAt(piece.bpm, 1, piece.barBeats)
   const most = maxBars(piece.barBeats)
@@ -121,7 +126,7 @@ export class LoopOffers {
     }
   }
 
-  /** A sound was dropped whole as this stroke: the offer is up for it for as long as it stands. */
+  /** A sound was laid whole as this stroke: the offer is up for it for as long as it stands. */
   ask(strokeId: string): void {
     this.set(strokeId)
   }
@@ -188,16 +193,16 @@ export const EXTEND_LOOP = 'Extend the loop'
 export const KEEP_LOOP = 'Keep the loop'
 
 /** The heading of the note in the info view. */
-export const LOOP_OFFER_HEADING = 'Longer than the loop'
+export const LOOP_OFFER_HEADING = 'Cut at the end of the loop'
 
-/** The note's one line. */
+/** The note's one line. It is true of a sound longer than the whole loop and of a shorter one laid late. */
 export function loopOfferText(offer: LoopOffer): string {
-  return `${offer.name} is longer than the loop`
+  return `${offer.name} runs past the end of the loop`
 }
 
 /** What the info view says of the note. A piece read by tempo says its bars, as the rest of the page does. */
 export function loopOfferInfo(offer: LoopOffer, byTempo = false, bpm: number = TEMPO_BPM): string {
-  return `${offer.name} is ${secondsWords(offer.soundSec)} long and the piece ${pieceWords(offer.bars, byTempo, bpm)}, so its stroke is cut at the end of the loop. ${EXTEND_LOOP} makes the piece long enough for all of it. ${KEEP_LOOP} leaves the piece and the stroke as they are.`
+  return `${offer.name} is ${secondsWords(offer.soundSec)} long and the piece ${pieceWords(offer.bars, byTempo, bpm)}: from where its stroke starts it runs past the end of the loop, and is cut there. ${EXTEND_LOOP} makes the piece long enough for all of it. ${KEEP_LOOP} leaves both as they are.`
 }
 
 /** What the info view says of the press that extends. */
