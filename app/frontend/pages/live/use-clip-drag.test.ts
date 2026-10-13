@@ -22,6 +22,7 @@ import {
   type ClipDragTarget,
   type ClipShape,
 } from './use-clip-drag'
+import { trimClipEnd, trimClipStart } from './timeline-clips'
 import {
   LOOP_LENGTH_SEC,
   MAX_STROKE_ROWS,
@@ -709,6 +710,30 @@ describe('heldStroke', () => {
   it('is the stroke as it is when nothing has changed under the drag', () => {
     for (const target of ['move', 'trim-start', 'trim-end', 'fade-in', 'fade-out', 'gain'] as const) {
       expect(heldStroke(origin, origin, target), target).toEqual(origin)
+    }
+  })
+
+  it('holds where a stroke began in its repeat with either end: an end dragged in short of the repeat gives it back dragged out again', () => {
+    // 4..13 s of the 6 s sound entered 1 s in, beginning 2 s into a repeat: it comes round at 7 and 12 s.
+    const partway: SampleRegion = { ...origin, durationSec: 9, offsetSec: 1, phaseSec: 2 }
+    // Its end dragged in to 6 s: it plays the sound once from 3 s in, and has no phase.
+    const short = trimClipEnd(partway, -7, 60)
+    expect(short).toMatchObject({ durationSec: 2, offsetSec: 3 })
+    expect('phaseSec' in short).toBe(false)
+    // The next move starts from the stroke as it was pressed, whatever the field made of it meanwhile.
+    expect(heldStroke({ ...short, muted: true }, partway, 'trim-end')).toEqual({ ...partway, muted: true })
+    expect(trimClipEnd(heldStroke(short, partway, 'trim-end'), -1, 60)).toMatchObject({ durationSec: 8, offsetSec: 1, phaseSec: 2 })
+    // Its start dragged in loses the phase too (`trimClipStart`), and the press has it back.
+    const later = trimClipStart(partway, 1)
+    expect('phaseSec' in later).toBe(false)
+    expect(heldStroke(later, partway, 'trim-start')).toEqual(partway)
+    // A stroke that had none takes none from a stroke that has one now.
+    const plain: SampleRegion = { ...origin, durationSec: 9, offsetSec: 1 }
+    expect('phaseSec' in heldStroke(partway, plain, 'trim-start')).toBe(false)
+    expect(heldStroke(partway, plain, 'trim-start')).toEqual(plain)
+    // The other parts of a drag leave a phase as it is on the field.
+    for (const target of ['move', 'fade-in', 'fade-out', 'gain'] as const) {
+      expect(heldStroke(partway, plain, target).phaseSec, target).toBe(2)
     }
   })
 })

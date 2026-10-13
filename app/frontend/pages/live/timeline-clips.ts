@@ -58,21 +58,75 @@ export function freeRow(strokes: readonly SampleRegion[], startSec: number, endS
   return openRow(strokes, startSec, endSec, rows, limit) ?? 0
 }
 
-/** Length of one pass of the source from where the stroke enters it; null until decoded. */
+/**
+ * Length of one pass of the source: the part the stroke repeats, from
+ * `offsetSec` to the source's end. A stroke enters it at the top, or
+ * `phaseSec` into it. Null until decoded.
+ */
 export function passLengthSec(clip: SampleRegion): number | null {
   if (clip.sourceDurationSec == null) return null
   return Math.max(MIN_CLIP_SEC, clip.sourceDurationSec - clip.offsetSec)
 }
 
-/** How many passes of the source the stroke plays: 1 until it outlives the source, then it repeats. */
+/** How far into its first repeat the stroke begins, in seconds: 0 at the top. */
+export function clipPhaseSec(clip: SampleRegion): number {
+  return clip.phaseSec !== undefined && clip.phaseSec > 0 ? clip.phaseSec : 0
+}
+
+/**
+ * How many passes of the source lie across the stroke: 1 until it outlives
+ * the source, then it repeats. One that begins partway into a pass and
+ * comes round to the top may be less than a pass long.
+ */
 export function clipRepeats(clip: SampleRegion): number {
   const pass = passLengthSec(clip)
   if (pass == null) return 1
+  if (clipPhaseSec(clip) > 0) return isClipLooping(clip) ? clip.durationSec / pass : 1
   return Math.max(1, clip.durationSec / pass)
 }
 
+/** Whether the stroke comes round to the top of its sound: it is longer than what is left of its first pass. */
 export function isClipLooping(clip: SampleRegion): boolean {
-  return clipRepeats(clip) > 1 + 1e-6
+  const pass = passLengthSec(clip)
+  if (pass == null) return false
+  return Math.max(1, (clip.durationSec + clipPhaseSec(clip)) / pass) > 1 + 1e-6
+}
+
+/** How much of one pass of its sound the stroke plays: all of it once it repeats, and its own length until then. */
+export function soundingPassSec(clip: SampleRegion): number | null {
+  const pass = passLengthSec(clip)
+  if (pass == null) return null
+  return isClipLooping(clip) ? pass : Math.min(clip.durationSec, pass)
+}
+
+/**
+ * The stroke with a phase only where it has a use for one. A stroke that
+ * begins partway into its first repeat keeps `phaseSec` while it repeats
+ * (`isClipLooping`). One that ends before its sound comes round plays the
+ * sound once from where it begins, and that is its `offsetSec`: lengthened
+ * later it repeats from there, as a stroke trimmed at its start does. Every
+ * edit that makes or shortens a stroke comes through here.
+ */
+export function settledPhase(clip: SampleRegion): SampleRegion {
+  if (clip.phaseSec === undefined) return clip
+  const { phaseSec, ...top } = clip
+  if (!(phaseSec > TOUCH_SLACK_SEC)) return top
+  const pass = passLengthSec(clip)
+  // Not decoded yet: there is no telling what it repeats.
+  if (pass == null) return clip
+  const phase = phaseSec % pass
+  if (phase <= TOUCH_SLACK_SEC || pass - phase <= TOUCH_SLACK_SEC) return top
+  const comesRound = !endsInTime(clip.sampleId) && isClipLooping({ ...clip, phaseSec: phase })
+  if (comesRound) return phase === phaseSec ? clip : { ...top, phaseSec: phase }
+  return { ...top, offsetSec: clip.offsetSec + phase }
+}
+
+/** The stroke with no phase: it begins at `offsetSec`, the top of what it repeats. */
+export function fromTheTop(clip: SampleRegion): SampleRegion {
+  if (clip.phaseSec === undefined) return clip
+  const top = { ...clip }
+  delete top.phaseSec
+  return top
 }
 
 /**
@@ -98,7 +152,7 @@ export function passSourceStartSec(clip: SampleRegion): number | null {
   const pass = passLengthSec(clip)
   if (pass == null || clip.sourceDurationSec == null) return null
   if (!clip.reversed) return clip.offsetSec
-  const audible = Math.min(clip.durationSec, pass)
+  const audible = isClipLooping(clip) ? pass : Math.min(clip.durationSec, pass)
   return Math.max(0, clip.sourceDurationSec - clip.offsetSec - audible)
 }
 
@@ -176,9 +230,20 @@ function withClampedFades(clip: SampleRegion): SampleRegion {
 function sourceEntrySec(clip: SampleRegion, intoSec: number): number {
   const pass = passLengthSec(clip)
   if (pass == null) return clip.offsetSec
-  const into = intoSec % pass
+  // Counted from where the stroke begins, which is the top of a pass or `phaseSec` into it.
+  const into = (clipPhaseSec(clip) + intoSec) % pass
   if (isClipLooping(clip) && pass - into < MIN_CLIP_SEC) return clip.offsetSec
   return clip.offsetSec + into
+}
+
+/**
+ * The stroke as it enters its sound once `intoSec` is cut off its start: from
+ * there on it repeats from where it enters (`sourceEntrySec`), so it begins
+ * at the top of what it repeats. With nothing cut off it is as it was.
+ */
+function enteredAt(clip: SampleRegion, intoSec: number): SampleRegion {
+  if (!(intoSec > 0)) return clip
+  return { ...fromTheTop(clip), offsetSec: sourceEntrySec(clip, intoSec) }
 }
 
 /** Slides the clip along the timeline, keeping it whole and inside the loop. */
@@ -203,13 +268,24 @@ export function trimClipStart(clip: SampleRegion, deltaSec: number): SampleRegio
   // Inward is limited by the minimum length, outward by the source start and
   // the timeline origin — whichever runs out first.
   const maxInward = clip.durationSec - MIN_CLIP_SEC
-  const maxOutward = Math.min(clip.offsetSec, clip.startSec)
+  const phase = clipPhaseSec(clip)
+  const maxOutward = Math.min(clip.offsetSec + phase, clip.startSec)
   const applied = clamp(deltaSec, -maxOutward, maxInward)
   if (applied === 0) return clip
+  if (applied < 0 && phase > 0) {
+    // One that begins partway into a repeat takes back what lies before it in that repeat, and
+    // past the top of the repeat it enters the sound that much sooner.
+    const sooner =
+      -applied <= phase
+        ? { ...clip, phaseSec: phase + applied }
+        : { ...fromTheTop(clip), offsetSec: clip.offsetSec + phase + applied }
+    return settledPhase(
+      withClampedFades({ ...sooner, startSec: clip.startSec + applied, durationSec: clip.durationSec - applied }),
+    )
+  }
   return withClampedFades({
-    ...clip,
+    ...(applied > 0 ? enteredAt(clip, applied) : { ...clip, offsetSec: clip.offsetSec + applied }),
     startSec: clip.startSec + applied,
-    offsetSec: applied > 0 ? sourceEntrySec(clip, applied) : clip.offsetSec + applied,
     durationSec: clip.durationSec - applied,
   })
 }
@@ -243,7 +319,7 @@ export function trimClipEnd(
   const maxDuration = Math.max(MIN_CLIP_SEC, Math.min(loopLengthSec - clip.startSec, mostLengthSec(clip)))
   const durationSec = clamp(clip.durationSec + deltaSec, MIN_CLIP_SEC, maxDuration)
   if (durationSec === clip.durationSec) return clip
-  return withClampedFades({ ...clip, durationSec })
+  return settledPhase(withClampedFades({ ...clip, durationSec }))
 }
 
 export function setFadeIn(clip: SampleRegion, fadeSec: number): SampleRegion {
@@ -478,21 +554,23 @@ export function eraseSpan(clip: SampleRegion, fromSec: number, toSec: number): S
     if (durationSec < MIN_CLIP_SEC) return
     const into = pieceStart - start
     pieces.push(
-      withClampedFades({
-        ...clip,
-        id: first ? clip.id : createRegionId(),
-        startSec: pieceStart,
-        durationSec,
-        offsetSec: sourceEntrySec(clip, into),
-        fadeInSec: pieceStart === start ? clip.fadeInSec : 0,
-        fadeOutSec: pieceEnd === end ? clip.fadeOutSec : 0,
-        automation: sliceAutomation(
-          clip.automation,
-          into / clip.durationSec,
-          (pieceEnd - start) / clip.durationSec,
-        ),
-        fixedLength: true,
-      }),
+      settledPhase(
+        withClampedFades({
+          // The piece from the stroke's own start begins where the stroke did; one further on enters where the sound had got to.
+          ...enteredAt(clip, into),
+          id: first ? clip.id : createRegionId(),
+          startSec: pieceStart,
+          durationSec,
+          fadeInSec: pieceStart === start ? clip.fadeInSec : 0,
+          fadeOutSec: pieceEnd === end ? clip.fadeOutSec : 0,
+          automation: sliceAutomation(
+            clip.automation,
+            into / clip.durationSec,
+            (pieceEnd - start) / clip.durationSec,
+          ),
+          fixedLength: true,
+        }),
+      ),
     )
   }
   keep(start, from, true)
@@ -515,18 +593,16 @@ function spanTo(fromSec: number, toSec: number): number {
 
 /**
  * Cuts a stroke at a timeline second, as Split does to a clip in Ableton
- * Live. Nothing is taken off it: the pieces lie end to end, each with the
- * part of the sound it had. The first keeps
- * the stroke's id and its fade in, the last its fade out, and the level line
- * is cut where the stroke is, at the level that played there
- * (`automationHeardAt`).
+ * Live: one cut, where it is asked for, and two pieces. Nothing is taken off
+ * the stroke: the pieces lie end to end, each with the part of the sound it
+ * had. The first keeps the stroke's id and its fade in, the second its fade
+ * out, and the level line is cut where the stroke is, at the level that
+ * played there (`automationHeardAt`).
  *
- * A stroke that repeats its sound and is cut inside a repeat comes out as
- * three: up to the cut, the rest of that repeat, and the repeats after it. A
- * piece repeats the sound from where it enters it (`passLengthSec`), so the
- * rest of a repeat left in one piece with what follows would start over from
- * the cut and no longer from the top. A cut a hair short of where the sound
- * comes round is made where it comes round.
+ * A stroke that repeats its sound and is cut inside a repeat gives a second
+ * piece that begins partway into that repeat (`phaseSec`) and comes round to
+ * the top of the sound as the stroke did. Where it ends before the sound
+ * comes round it plays the sound once from the cut (`settledPhase`).
  *
  * The stroke by itself when the cut is not inside it, when a piece would be
  * shorter than the shortest stroke, or while its sound is not decoded.
@@ -536,53 +612,42 @@ export function splitClip(clip: SampleRegion, atSec: number): SampleRegion[] {
   if (pass == null || !Number.isFinite(atSec)) return [clip]
   const start = clip.startSec
   const end = clipEndSec(clip)
+  if (atSec - start < MIN_CLIP_SEC || end - atSec < MIN_CLIP_SEC) return [clip]
   const repeats = isClipLooping(clip)
-  let cut = atSec
   // How far into its repeat the cut falls: on a stroke that plays its sound once, how far into the stroke.
-  let along = repeats ? (cut - start) % pass : cut - start
+  let along = clipPhaseSec(clip) + (atSec - start)
   if (repeats) {
-    // On the repeat, or a hair past it: beats in seconds leave float dust.
-    if (along <= TOUCH_SLACK_SEC) along = 0
-    else if (pass - along < MIN_CLIP_SEC) {
-      cut += pass - along
-      along = 0
-    }
+    along %= pass
+    // On the repeat, or a hair either side of it: beats in seconds leave float dust.
+    if (along <= TOUCH_SLACK_SEC || pass - along <= TOUCH_SLACK_SEC) along = 0
   }
-  if (cut - start < MIN_CLIP_SEC || end - cut < MIN_CLIP_SEC) return [clip]
 
-  // Where the pieces after the cut begin, and where in the sound each enters.
-  const parts: { fromSec: number; offsetSec: number }[] = [{ fromSec: cut, offsetSec: clip.offsetSec + along }]
-  if (repeats && along > 0) {
-    const round = cut + (pass - along)
-    // Only where the repeats after it are a stroke's length. A sliver shorter than the shortest stroke stays
-    // with the piece before it, which comes round to the cut for it: less than `MIN_CLIP_SEC` of the stroke's
-    // very end is then another part of the sound than it was.
-    if (end - round >= MIN_CLIP_SEC) parts.push({ fromSec: round, offsetSec: clip.offsetSec })
-  }
-  // The rest of a repeat, as a piece of its own, plays the sound out once, as a stroke that never repeated does.
-  const once = (index: number) => !repeats || (index === 0 && parts.length === 2)
-
-  const piece = (fromSec: number, toSec: number, offsetSec: number, id: string, playsOnce: boolean): SampleRegion => {
+  const piece = (from: SampleRegion, fromSec: number, toSec: number, id: string): SampleRegion => {
     let durationSec = spanTo(fromSec, toSec)
     // One that plays its sound once ends with the sound at the latest: a hair over, it would start it again.
-    if (playsOnce) durationSec = Math.min(durationSec, Math.max(MIN_CLIP_SEC, (clip.sourceDurationSec ?? Infinity) - offsetSec))
-    return withClampedFades({
-      ...clip,
-      id,
-      startSec: fromSec,
-      durationSec,
-      offsetSec,
-      fadeInSec: fromSec === start ? clip.fadeInSec : 0,
-      fadeOutSec: toSec === end ? clip.fadeOutSec : 0,
-      // As it is heard: the level at a cut is what played there, so no piece is turned up or down by it.
-      automation: sliceAutomation(clip.automation, (fromSec - start) / clip.durationSec, (toSec - start) / clip.durationSec, automationHeardAt),
-      fixedLength: true,
-    })
+    if (!repeats) durationSec = Math.min(durationSec, Math.max(MIN_CLIP_SEC, (clip.sourceDurationSec ?? Infinity) - from.offsetSec))
+    return settledPhase(
+      withClampedFades({
+        ...from,
+        id,
+        startSec: fromSec,
+        durationSec,
+        fadeInSec: fromSec === start ? clip.fadeInSec : 0,
+        fadeOutSec: toSec === end ? clip.fadeOutSec : 0,
+        // As it is heard: the level at a cut is what played there, so no piece is turned up or down by it.
+        automation: sliceAutomation(clip.automation, (fromSec - start) / clip.durationSec, (toSec - start) / clip.durationSec, automationHeardAt),
+        fixedLength: true,
+      }),
+    )
   }
-  return [
-    piece(start, cut, clip.offsetSec, clip.id, !repeats),
-    ...parts.map((part, index) => piece(part.fromSec, parts[index + 1]?.fromSec ?? end, part.offsetSec, createRegionId(), once(index))),
-  ]
+  // The piece after the cut goes on from where the cut fell. Of a stroke that repeats, it comes round to the
+  // top of what the stroke repeats; of one that plays its sound once, the cut is where it enters the sound.
+  const after: SampleRegion = repeats
+    ? along > 0
+      ? { ...clip, phaseSec: along }
+      : fromTheTop(clip)
+    : { ...fromTheTop(clip), offsetSec: clip.offsetSec + along }
+  return [piece(clip, start, atSec, clip.id), piece(after, atSec, end, createRegionId())]
 }
 
 /**
@@ -593,7 +658,9 @@ export function splitClip(clip: SampleRegion, atSec: number): SampleRegion[] {
  * lengthens a stroke comes through here (`Arrangement.commit`), so a fill or
  * a rise is never played twice by one stroke, however it was laid.
  */
-export function heldToSound(clip: SampleRegion): SampleRegion {
+export function heldToSound(given: SampleRegion): SampleRegion {
+  // And with a phase only where it repeats (`settledPhase`): whatever shortens a stroke comes through here too.
+  const clip = settledPhase(given)
   const most = mostLengthSec(clip)
   if (clip.durationSec <= most + TOUCH_SLACK_SEC) return clip
   return withClampedFades({

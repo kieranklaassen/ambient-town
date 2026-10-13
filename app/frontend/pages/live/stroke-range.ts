@@ -10,8 +10,8 @@
 // (`stroke-split.ts`): the pieces lie end to end and each plays the part of
 // the sound it had, at the level it had. So what holds for a cut holds for
 // these: a level line is cut at the level that played (`automationHeardAt`),
-// a stroke that repeats its sound and is cut inside a repeat comes out with
-// the rest of that repeat as a piece of its own, and an end of the part
+// a stroke that repeats its sound and is cut inside a repeat gives a piece
+// that begins partway into that repeat (`phaseSec`), and an end of the part
 // nearer an end of a stroke than the shortest stroke is that end.
 //
 // A part that is laid somewhere (duplicated, pasted, carried) takes the place
@@ -130,7 +130,7 @@ export function rangeStamp(range: StrokeRange, strokes: readonly SampleRegion[])
   const ids = new Set(range.ids)
   return strokes
     .filter((stroke) => ids.has(stroke.id))
-    .map((stroke) => [stroke.id, stroke.startSec, stroke.durationSec, stroke.offsetSec, stroke.reversed ? 1 : 0].join(':'))
+    .map((stroke) => [stroke.id, stroke.startSec, stroke.durationSec, stroke.offsetSec + (stroke.phaseSec ?? 0), stroke.reversed ? 1 : 0].join(':'))
     .sort()
     .join('|')
 }
@@ -273,7 +273,7 @@ export function carveRange(strokes: readonly SampleRegion[], range: StrokeRange)
   cutAt(range.fromSec, ({ stroke, part }) => part.fromSec > stroke.startSec)
   cutAt(range.toSec, ({ stroke, part }) => part.toSec < clipEndSec(stroke))
 
-  // By its middle: a cut on a repeat of the sound is made a hair after the place asked for.
+  // By its middle: a piece is inside the part or outside it, whatever dust its two ends carry.
   const within = (piece: SampleRegion, part: StrokePart) => {
     const middle = piece.startSec + piece.durationSec / 2
     return middle > part.fromSec && middle < part.toSec
@@ -282,23 +282,6 @@ export function carveRange(strokes: readonly SampleRegion[], range: StrokeRange)
   for (const stroke of field) {
     const of = owner.get(stroke.id)
     if (of !== undefined && origin.has(of)) pieces.set(of, [...(pieces.get(of) ?? []), stroke])
-  }
-  // A stroke none of whose pieces came to lie inside has no part after all, and stays as it stood: a cut that falls
-  // a hair before a repeat of the sound is made on the repeat, which can leave a part shorter than that with nothing.
-  const none = new Set([...origin].filter(([id, { part }]) => !(pieces.get(id) ?? []).some((piece) => within(piece, part))).map(([id]) => id))
-  if (none.size > 0) {
-    const back = new Set<string>()
-    field = field.flatMap((stroke) => {
-      const of = owner.get(stroke.id)
-      if (of === undefined || !none.has(of)) return [stroke]
-      if (back.has(of)) return []
-      back.add(of)
-      return [origin.get(of)!.stroke]
-    })
-    for (const id of none) {
-      origin.delete(id)
-      pieces.delete(id)
-    }
   }
   const inside = field.filter((stroke) => {
     const whose = origin.get(owner.get(stroke.id) ?? '')

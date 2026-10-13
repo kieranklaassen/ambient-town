@@ -63,13 +63,27 @@ to −4 dB plays at −9.5 dB, not −16 dB. With the drawn level at the cut bot
 pieces would be turned down, by several dB; with the level that played, the
 line of each piece bends at the cut and its sound does not.
 
-A stroke longer than its sound repeats it, and a stroke repeats its sound
-from where it enters it. So one cut **inside a repeat** comes out as three
-pieces: up to the cut, the rest of that repeat, and the repeats after it. Left
-as one piece, what follows the cut would start over from the cut and no
-longer from the top of the sound. Cut **on a repeat** it is two, and a cut
-within 50 ms before a repeat is made on the repeat. The line that passes
-says so when there are three.
+A stroke longer than its sound repeats it. A cut is made once, exactly where
+it is asked for, and gives two pieces, wherever in the sound it falls. Cut
+**inside a repeat**, the piece after the cut begins partway into that repeat
+and comes round to the top of what the stroke repeats, as the stroke did. It
+says how far into the repeat it begins (`phaseSec`) beside where the part it
+repeats starts (`offsetSec`), and its seams are drawn where the sound comes
+round. Cut **on a repeat**, the piece after it begins at the top. A piece
+that ends before its sound comes round plays the sound once from where it
+begins, and has no phase: the piece before a cut inside the first time
+round, and the piece between two cuts inside one repeat.
+
+A phase is a piece's for as long as it comes round. Its end dragged in short
+of the repeat makes it a piece that plays once from where it begins, and
+dragged out again in the same drag it comes round as it did. A trim of its
+start, and Erase, give a piece that repeats from where it enters its sound,
+as they do with any stroke.
+
+Until 13 October 2026 a cut inside a repeat came out as three pieces, with a
+cut of its own at the end of that repeat, since a stroke could only repeat
+its sound from where it entered it; and a cut within 50 ms before a repeat
+was made on the repeat.
 
 ## What is heard
 
@@ -117,9 +131,6 @@ says so when there are three.
   sound that keeps time stretch with it and still lie end to end in the
   sound; those of a sound that does not are each as long in seconds as they
   were, and no longer follow on from each other.
-- **The last 50 ms.** Where the repeats after the cut would be shorter than
-  the shortest stroke, they stay with the piece before them, which comes
-  round to the cut for them and not to the top of the sound.
 
 ## Measured
 
@@ -161,8 +172,15 @@ a repeat, and the loop that keeps time, left the rounding then.
 - The page's part is `splitStrokes` in `pages/live/index.tsx`; the menu's
   row is in `stroke-menu.tsx`, and `timeline.tsx` says where on the timeline
   a menu was asked for.
-- A cut adds no word to a saved piece: the pieces are strokes like any
-  other.
+- A stroke that begins partway into a repeat has `phaseSec`
+  (`timeline-model.ts`); `settledPhase` in `timeline-clips.ts` keeps it only
+  on a stroke that comes round. To the engine it is a looping clip whose
+  `offsetSec` lies inside its loop region (`regionToClip`). In a saved piece
+  the clip's `meta.paint` has `phase`, and `off` for where the repeated part
+  starts, which a reversed stroke had already. A build from before this
+  reads no `phase`: it opens the piece, and plays such a stroke repeating
+  from where it begins, as its own cut would have left it without the third
+  piece. A cut anywhere else adds no word to a saved piece.
 - The join is the engine's (`joinClips`, live-mix `AudioTrack.ts`). It is
   for any strokes of one sound that touch, however they came to: an older
   piece with two such strokes plays them joined too.

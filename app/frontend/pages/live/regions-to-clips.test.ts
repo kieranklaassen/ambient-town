@@ -192,6 +192,29 @@ describe('regionToClip', () => {
     })
   })
 
+  it('enters the part a looping stroke repeats as far in as the stroke begins: the piece after a cut inside a repeat', () => {
+    // It repeats source seconds 1.5 to 10 and begins 3 s into a repeat: it enters at 4.5 s and comes round to 1.5 s.
+    expect(regionToClip(region({ durationSec: 20, phaseSec: 3 }))).toMatchObject({
+      offsetSec: 4.5,
+      durationSec: 20,
+      loop: true,
+      loopStartSec: 1.5,
+      loopEndSec: 10,
+    })
+    // Shorter than a repeat and still across the top of the sound: it loops, where one from the top would not.
+    expect(regionToClip(region({ durationSec: 6, phaseSec: 3 }))).toMatchObject({ offsetSec: 4.5, loop: true, loopStartSec: 1.5, loopEndSec: 10 })
+    // Backwards the part is the source's start to its offset short of the end, entered as far into it as it plays.
+    expect(regionToClip(region({ reversed: true, durationSec: 20, phaseSec: 3 }))).toMatchObject({
+      reversed: true,
+      offsetSec: 3,
+      loop: true,
+      loopStartSec: 0,
+      loopEndSec: 8.5,
+    })
+    // No phase, or none to speak of: the clip is as it always was.
+    expect(regionToClip(region({ durationSec: 20, phaseSec: 0 }))).toEqual(regionToClip(region({ durationSec: 20 })))
+  })
+
   it('leaves a reversed stroke of an undecoded sound where it is until the length is known', () => {
     const clip = regionToClip(region({ reversed: true, offsetSec: 0, sourceDurationSec: null }))
     expect(clip).toMatchObject({ reversed: true, offsetSec: 0 })

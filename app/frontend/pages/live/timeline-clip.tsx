@@ -10,11 +10,13 @@ import { Stroke, infoProps, infoText } from '@kieranklaassen/live-mix/react'
 
 import { levelReadout } from './paint-tools'
 import {
+  clipPhaseSec,
   clipRepeats,
   isClipLooping,
   levelWaveScale,
   passLengthSec,
   passSourceStartSec,
+  soundingPassSec,
   strokeGainDb,
   type ClipFades,
 } from './timeline-clips'
@@ -131,7 +133,13 @@ export function strokeNotes(
         : 'It is held on another chord of the key than its sound is written on. A right-click, or a finger held on it, sets it.',
     )
   }
-  if (isClipLooping(clip)) notes.push('It is longer than its sound, so it repeats it.')
+  if (isClipLooping(clip)) {
+    notes.push(
+      clipPhaseSec(clip) > 0
+        ? 'It begins partway into a repeat of its sound, where a cut fell, and comes round to the top of it.'
+        : 'It is longer than its sound, so it repeats it.',
+    )
+  }
   if (crossfade) notes.push('It crossfades with a stroke it overlaps.')
   if (bpm !== null) notes.push(`${bpm} bpm is the tempo found in its sound.`)
   const gain = gainTag(clip.rows, clip.gainDb)
@@ -170,20 +178,22 @@ export default memo(function TimelineClip({
   const repeats = clipRepeats(clip)
   // Where in the source one pass lies; the stroke draws it mirrored when reversed.
   const from = passSourceStartSec(clip) ?? clip.offsetSec
+  // How much of a pass it plays: all of it once it repeats, however long the stroke is.
+  const audible = soundingPassSec(clip) ?? clip.durationSec
+  // How far into that pass it begins, as a share of it: the piece after a cut inside a repeat.
+  const phase = pass != null && isClipLooping(clip) ? clipPhaseSec(clip) / pass : 0
 
   // One pass of the audible slice, so a trim reveals a different part of the wave.
   const passPeaks = useMemo(() => {
     if (!peaks || clip.sourceDurationSec == null) return null
-    const audible = Math.min(clip.durationSec, pass ?? clip.durationSec)
     const sliced = slicePeaks(peaks, from, audible, clip.sourceDurationSec)
     return sliced.min.length === 0 ? null : sliced
-  }, [peaks, from, clip.durationSec, clip.sourceDurationSec, pass])
+  }, [peaks, from, audible, clip.sourceDurationSec])
 
   const hits = useMemo(() => {
     if (!analysis || pass == null) return undefined
-    const audible = Math.min(clip.durationSec, pass)
     return passHits(analysis.onsetsSec, from, audible, audible * pxPerSec)
-  }, [analysis, from, clip.durationSec, pass, pxPerSec])
+  }, [analysis, from, audible, pass, pxPerSec])
 
   // The tempo found in its sound. A sound that keeps time says none: it is at the piece's.
   const bpm = shownBpm(clip.sampleId, analysis?.tempo)
@@ -248,6 +258,7 @@ export default memo(function TimelineClip({
       kind={analysis?.kind}
       peaks={passPeaks}
       repeats={repeats}
+      phase={phase}
       fadeIn={clip.durationSec > 0 ? fades.fadeInSec / clip.durationSec : 0}
       fadeOut={clip.durationSec > 0 ? fades.fadeOutSec / clip.durationSec : 0}
       crossfade={crossfade}

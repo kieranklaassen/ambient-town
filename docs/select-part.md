@@ -103,8 +103,9 @@ Every edit of a part is Split's cut, made at the two ends of the part
   it is drawn between two points.
 - The fade in stays on the first piece of a stroke and the fade out on the
   last; the new edges are square. A fade a cut falls inside ends at the cut.
-- A stroke that repeats its sound and is cut inside a repeat comes out with
-  the rest of that repeat as a piece of its own.
+- A stroke that repeats its sound is cut only at the two ends of the part:
+  a piece that begins inside a repeat begins partway into it and comes round
+  to the top of the sound, as the stroke did (`phaseSec`).
 - For 5 ms at a cut made partway through a sound the piece before it runs
   on, fading, and the piece after it comes up under it, so the two sum to
   the stroke (`docs/split.md`).
@@ -134,15 +135,8 @@ where the part was taken out. A copy cuts nothing where it came from.
 
 ## A part too short to cut
 
-A cut within 50 ms before a repeat of a stroke's sound is made on the
-repeat (`docs/split.md`), and a piece is never under 50 ms. So a part under
-about 100 ms that lies across a repeat can come to nothing: no piece lies
-between its two ends. Such a stroke is left as it stood, whatever the edit.
-Where it was the only stroke of the part nothing is done, and the line that
-passes, or the agent's refusal, says no part could be cut out there; beside
-other strokes that were edited, the agent's answer names it under `leftOut`.
-The same holds for a drag: one that comes to less than 50 ms of any stroke
-selects no part, and with Shift on a stroke it is a click.
+A piece is never under 50 ms. A drag that comes to less than 50 ms of any
+stroke selects no part, and with Shift on a stroke it is a click.
 
 ## Several selected strokes
 

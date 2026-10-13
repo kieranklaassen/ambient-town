@@ -82,6 +82,8 @@ describe('the offer a stroke is up for', () => {
     expect(loopOfferFor({ ...stroke, durationSec: 20 }, PIECE)).toBeNull()
     expect(loopOfferFor({ ...stroke, startSec: 4, durationSec: 20 }, PIECE)).toBeNull()
     expect(loopOfferFor({ ...stroke, offsetSec: 2 }, PIECE)).toBeNull()
+    // A piece cut off a stroke inside a repeat: it begins partway into its sound.
+    expect(loopOfferFor({ ...stroke, phaseSec: 2 }, PIECE)).toBeNull()
     expect(loopOfferFor({ ...stroke, reversed: true }, PIECE)).toBeNull()
   })
 

@@ -1532,7 +1532,7 @@ describe('split_strokes', () => {
     expect(host.arrangement.snapshot.strokes).toEqual(before)
   })
 
-  it('cuts a stroke that repeats its sound inside a repeat in three, and on a repeat in two', async () => {
+  it('cuts a stroke that repeats its sound once, inside a repeat as on one: the second piece begins partway into the repeat', async () => {
     const { host, short } = await setup()
     const length = short.durationSec as number
     const [stroke] = await paint(host, [{ soundId: short.soundId, startSec: 0, durationSec: length * 3 }])
@@ -1540,31 +1540,73 @@ describe('split_strokes', () => {
     // Halfway through the second time round.
     const inside = await call(host, 'split_strokes', { atSec: length * 1.5, strokeIds: [stroke.strokeId] })
     const pieces = inside.split[0].pieces as Row[]
-    const places = (rows: Row[]) => rows.map((piece) => stored(host, piece.strokeId)).map((piece) => [piece.startSec, piece.durationSec, piece.offsetSec])
+    const places = (rows: Row[]) =>
+      rows.map((piece) => stored(host, piece.strokeId)).map((piece) => [piece.startSec, piece.durationSec, piece.offsetSec, piece.phaseSec ?? 0])
+    expect(inside.split[0].splitAtSec).toBe(length * 1.5)
     expect(places(pieces)).toEqual([
-      [0, length * 1.5, 0],
-      [length * 1.5, length * 0.5, length * 0.5],
-      [length * 2, length, 0],
+      [0, length * 1.5, 0, 0],
+      [length * 1.5, length * 1.5, 0, length * 0.5],
     ])
-    // Only the first still comes round: the rest of the repeat and the last one each play the sound out once.
-    expect(pieces.map((piece) => piece.repeats === true)).toEqual([true, false, false])
-    expect(inside.total).toBe(3)
-    // On the repeat: two, and both go on from the top of the sound.
+    // Both still come round, and the second says how far into its first repeat it begins.
+    expect(pieces.map((piece) => piece.repeats === true)).toEqual([true, true])
+    expect(pieces.map((piece) => piece.phaseSec)).toEqual([undefined, length * 0.5])
+    expect(inside.total).toBe(2)
+    // list_strokes says the same.
+    const listed = (await call(host, 'list_strokes')).strokes as Row[]
+    expect(listed.find((row) => row.strokeId === pieces[1].strokeId)).toMatchObject({ phaseSec: length * 0.5, repeats: true })
+    // On the repeat: two again, and both go on from the top of the sound.
     const on = await call(host, 'split_strokes', { atSec: length, strokeIds: [stroke.strokeId] })
     expect(places(on.split[0].pieces)).toEqual([
-      [0, length, 0],
-      [length, length * 0.5, 0],
+      [0, length, 0, 0],
+      [length, length * 0.5, 0, 0],
     ])
-    expect(on.total).toBe(4)
+    expect(on.total).toBe(3)
+    // The piece that begins partway, cut before its sound comes round: its first plays the sound once from there.
+    const again = await call(host, 'split_strokes', { atSec: length * 1.75, strokeIds: [pieces[1].strokeId] })
+    expect(places(again.split[0].pieces)).toEqual([
+      [length * 1.5, length * 0.25, length * 0.5, 0],
+      [length * 1.75, length * 1.25, 0, length * 0.75],
+    ])
+    // One undo for each cut puts the stroke back whole.
+    for (let cuts = 0; cuts < 3; cuts += 1) await call(host, 'undo')
+    expect(host.arrangement.snapshot.strokes).toHaveLength(1)
+    expect(stored(host, stroke.strokeId)).toMatchObject({ startSec: 0, durationSec: length * 3, offsetSec: 0 })
+    expect('phaseSec' in stored(host, stroke.strokeId)).toBe(false)
   })
 
-  it('says a cut a hair before a repeat was made on the repeat', async () => {
+  it('makes a cut a hair before a repeat where it was asked for', async () => {
     const { host, short } = await setup()
     const length = short.durationSec as number
     const [stroke] = await paint(host, [{ soundId: short.soundId, startSec: 0, durationSec: length * 2 }])
-    const result = await call(host, 'split_strokes', { atSec: length - MIN_CLIP_SEC / 2, strokeIds: [stroke.strokeId] })
-    expect(result.split[0].splitAtSec).toBe(length)
+    const atSec = length - MIN_CLIP_SEC / 2
+    const result = await call(host, 'split_strokes', { atSec, strokeIds: [stroke.strokeId] })
+    expect(result.split[0].splitAtSec).toBeCloseTo(atSec, 3)
     expect(result.split[0].pieces).toHaveLength(2)
+    expect(stored(host, result.split[0].pieces[1].strokeId)).toMatchObject({ startSec: atSec, offsetSec: 0 })
+    expect(stored(host, result.split[0].pieces[1].strokeId).phaseSec).toBeCloseTo(length - MIN_CLIP_SEC / 2, 9)
+  })
+
+  it('takes a phase on a stroke that repeats, and folds or refuses one that cannot be', async () => {
+    const { host, short } = await setup()
+    const length = short.durationSec as number
+    const [stroke] = await paint(host, [{ soundId: short.soundId, startSec: 0, durationSec: length * 2 }])
+    const id = stroke.strokeId
+    await update(host, id, { phaseSec: length * 0.25 })
+    expect(stored(host, id)).toMatchObject({ offsetSec: 0, phaseSec: length * 0.25, durationSec: length * 2 })
+    // Back to the top.
+    await update(host, id, { phaseSec: 0 })
+    expect('phaseSec' in stored(host, id)).toBe(false)
+    // Not inside the part it repeats.
+    expect(await refusal(host, 'update_strokes', { updates: [{ strokeId: id, phaseSec: length }] })).toMatch(/phaseSec .* is not inside the part of/)
+    // An offset set by itself is where the stroke begins: the phase goes.
+    await update(host, id, { phaseSec: length * 0.25 })
+    await update(host, id, { offsetSec: length * 0.5 })
+    expect(stored(host, id)).toMatchObject({ offsetSec: length * 0.5 })
+    expect('phaseSec' in stored(host, id)).toBe(false)
+    // On a stroke that ends before its sound comes round it is where the sound is entered.
+    await update(host, id, { offsetSec: 0, durationSec: length * 0.5, phaseSec: length * 0.25 })
+    expect(stored(host, id)).toMatchObject({ offsetSec: length * 0.25, durationSec: length * 0.5 })
+    expect('phaseSec' in stored(host, id)).toBe(false)
   })
 
   it('leaves the fade in on the first piece and the fade out on the last, and says so of a fade the cut fell inside', async () => {
@@ -1845,28 +1887,22 @@ describe('select_span and edit_span', () => {
     expect(again.heard).toEqual(['A fade the cut fell inside ends at the cut now.'])
   })
 
-  it('refuses a part across a repeat of the sound that comes to nothing, and leaves the stroke as it stood', async () => {
-    const { host, short, long } = await setup()
+  it('edits a part across a repeat of the sound as one piece, however little of it lies either side', async () => {
+    const { host, short } = await setup()
     // A short sound three times over: its first repeat starts where the sound is once through.
     const [{ strokeId: id }] = await paint(host, [{ soundId: short.soundId, startSec: 4, durationSec: short.durationSec * 3, row: 2 }])
     const seam = 4 + short.durationSec
-    const before = { ...stored(host, id) }
-    for (const action of ['delete', 'crop', 'mute', 'duplicate', 'copy']) {
-      expect(await refusal(host, 'edit_span', { action, fromSec: seam - 0.04, toSec: seam + 0.04, strokeIds: [id], ...(action === 'copy' ? { shiftSec: 8 } : {}) })).toMatch(
-        /Nothing was changed: no part of those strokes can be cut out/,
-      )
-    }
-    expect(host.arrangement.snapshot.strokes).toHaveLength(1)
-    expect(stored(host, id)).toEqual(before)
-    // Beside a stroke that does have a part there, that one is edited and this one is named as left out.
-    const [{ strokeId: beside }] = await paint(host, [{ soundId: long.soundId, startSec: 4, durationSec: 12, row: 8 }])
-    const muted = await call(host, 'edit_span', { action: 'mute', fromSec: seam - 0.04, toSec: seam + 0.04, strokeIds: [id, beside] })
-    expect(muted.of).toEqual([beside])
+    const muted = await call(host, 'edit_span', { action: 'mute', fromSec: seam - 0.04, toSec: seam + 0.04, strokeIds: [id] })
+    expect(muted.of).toEqual([id])
     expect(muted.strokes).toHaveLength(1)
-    expect(muted.leftOut).toHaveLength(1)
-    expect(muted.leftOut[0]).toMatchObject({ strokeId: id })
-    expect(muted.leftOut[0].why).toMatch(/No part of it can be cut out there/)
-    expect(stored(host, id)).toEqual(before)
+    expect(muted.leftOut).toBeUndefined()
+    const part = stored(host, muted.strokes[0].strokeId)
+    expect(part).toMatchObject({ muted: true, offsetSec: 0 })
+    expect(part.startSec).toBeCloseTo(seam - 0.04, 9)
+    expect(part.durationSec).toBeCloseTo(0.08, 9)
+    // It begins 40 ms before the end of the sound and comes round to its top.
+    expect(part.phaseSec).toBeCloseTo(short.durationSec - 0.04, 9)
+    expect(host.arrangement.snapshot.strokes).toHaveLength(3)
   })
 
   it('leaves what the person has selected as it is, unless the stroke selected went', async () => {

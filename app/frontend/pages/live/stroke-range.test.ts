@@ -233,47 +233,35 @@ describe('carveRange', () => {
     expect(wholly.loading).toEqual([])
   })
 
-  it('makes the rest of a repeat a piece of its own, as Split does, and the part is still what lies between its ends', () => {
-    // A 2 s sound repeated five times, 10..20 s; the part is 11..15 s, inside the first repeat and on the third.
+  it('cuts a stroke that repeats its sound only at the two ends of the part, wherever in a repeat they fall', () => {
+    // A 2 s sound repeated five times, 10..20 s; the part is 11..15 s, inside the first repeat and inside the third.
     const looped = stroke('l', 10, { durationSec: 10, sourceDurationSec: 2 })
-    const { strokes, inside } = carveRange([looped], { fromSec: 11, toSec: 15, ids: ['l'] })
+    const { strokes, inside, cut } = carveRange([looped], { fromSec: 11, toSec: 15, ids: ['l'] })
     expect(shape(strokes, ['l'])).toEqual([
+      // Short of the repeat: it plays its second of the sound once.
       ['l', 10, 1, 0],
-      ['new', 11, 1, 1],
-      ['new', 12, 3, 0],
-      // Inside a repeat again: the rest of it, and then the repeats after.
-      ['new', 15, 1, 1],
-      ['new', 16, 4, 0],
+      // Each of the others begins a second into a repeat and comes round to the top.
+      ['new', 11, 4, 0],
+      ['new', 15, 5, 0],
     ])
-    expect(inside.map((each) => [each.startSec, each.durationSec])).toEqual([
-      [11, 1],
-      [12, 3],
-    ])
+    expect(strokes.map((each) => each.phaseSec)).toEqual([undefined, 1, 1])
+    expect(inside.map((each) => [each.startSec, each.durationSec, each.phaseSec])).toEqual([[11, 4, 1]])
+    expect(cut).toHaveLength(1)
+    expect(cut[0].pieces).toHaveLength(3)
   })
 
-  it('leaves a stroke as it stood where a part across a repeat of its sound comes to nothing', () => {
-    // A 2 s sound repeated, 10..20 s. 80 ms across the repeat at 12 s: the cut 40 ms before it is made on the
-    // repeat, and 40 ms after it is less than a stroke can be, so no piece lies between the two ends.
+  it('makes a part across a repeat of the sound one piece, however little of it lies either side', () => {
+    // A 2 s sound repeated, 10..20 s. 80 ms across the repeat at 12 s: 40 ms of the end of the sound and 40 ms
+    // of its top, in one piece that comes round.
     const looped = stroke('l', 10, { durationSec: 10, sourceDurationSec: 2 })
     const range = { fromSec: 11.96, toSec: 12.04, ids: ['l'] }
-    expect(partOn(looped, range.fromSec, range.toSec)).not.toBeNull()
     const carved = carveRange([looped], range)
-    expect(carved.strokes).toEqual([looped])
-    expect(carved.strokes[0]).toBe(looped)
-    expect([carved.inside, carved.of, carved.cut, carved.loading]).toEqual([[], [], [], []])
-    expect(rangeRefusal(carved)).toBe('No stroke has a part there.')
-    // Nothing takes the stroke off for it: Crop least of all, which keeps what is inside.
-    expect(cropRange([looped], range).strokes).toEqual([looped])
-    expect(removeRange([looped], range).strokes).toEqual([looped])
-    expect(changeRange([looped], range, (piece) => ({ ...piece, muted: true })).strokes).toEqual([looped])
-    expect(copyRange([looped], range)).toBeNull()
-    expect(duplicateRange([looped], range, LOOP)).toBeNull()
-    expect(liftRange([looped], range, true)).toBeNull()
-    // Beside a stroke that does have a part there, that one is cut and this one stays whole.
-    const both = carveRange([looped, stroke('m', 10, { row: 6, sampleId: 2, durationSec: 10, sourceDurationSec: 10 })], { ...range, ids: ['l', 'm'] })
-    expect(both.strokes[0]).toBe(looped)
-    expect(both.of.map((each) => each.id)).toEqual(['m'])
-    expect(both.inside.map((each) => [each.startSec, each.durationSec].map((sec) => Math.round(sec * 100) / 100))).toEqual([[11.96, 0.08]])
+    expect(carved.inside).toHaveLength(1)
+    expect(carved.inside[0]).toMatchObject({ startSec: 11.96, offsetSec: 0 })
+    expect(carved.inside[0].durationSec).toBeCloseTo(0.08, 9)
+    expect(carved.inside[0].phaseSec).toBeCloseTo(1.96, 9)
+    expect(carved.strokes).toHaveLength(3)
+    expect(copyRange([looped], range)!.strokes).toHaveLength(1)
   })
 
   it('cuts a level line at the level that played, as Split does', () => {
@@ -413,11 +401,11 @@ describe('copying and pasting', () => {
     // Where it lands on nothing of its sound, and where whole strokes are laid, nothing gives way.
     expect(pasteCopied(FIELD, part, 12, LOOP)).toMatchObject({ gaveWay: [], asides: [] })
     expect(pasteCopied(FIELD, copyStrokes([A])!, 22, LOOP)).toMatchObject({ gaveWay: [], asides: [] })
-    // A part that is two pieces (it crosses a repeat of its sound) takes one stretch of `c`: it is said once.
-    const looped = stroke('l', 10, { durationSec: 6, sourceDurationSec: 3 })
-    const two = copyRange([looped, C], { fromSec: 11.5, toSec: 14.5, ids: ['l'] })!
+    // A part of two strokes that lie end to end takes one stretch of `c`: it is said once.
+    const pair = [stroke('l', 10, { durationSec: 2 }), stroke('m', 12, { durationSec: 2 }), C]
+    const two = copyRange(pair, { fromSec: 11, toSec: 14, ids: ['l', 'm'] })!
     expect(two.strokes).toHaveLength(2)
-    expect(pasteCopied([looped, C], two, 21, LOOP).gaveWay).toEqual([{ sampleId: 1, name: 'C', row: 0, fromSec: 21, toSec: 24 }])
+    expect(pasteCopied(pair, two, 21, LOOP).gaveWay).toEqual([{ sampleId: 1, name: 'C', row: 0, fromSec: 21, toSec: 24 }])
     // `c` fades out over its last 4 s: the cut at 23 s falls inside the fade.
     const faded = [A, B, { ...C, fadeOutSec: 4 }]
     const laid = pasteCopied(faded, copyRange(faded, { fromSec: 3, toSec: 4, ids: ['a'] })!, 22, LOOP)

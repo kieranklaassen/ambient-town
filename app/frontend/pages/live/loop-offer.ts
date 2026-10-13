@@ -68,7 +68,7 @@ function fieldSpan(): PieceSpan {
  */
 export function loopOfferFor(stroke: SampleRegion, piece: PieceSpan = fieldSpan()): LoopOffer | null {
   const soundSec = stroke.sourceDurationSec
-  if (soundSec == null || stroke.offsetSec !== 0 || stroke.reversed) return null
+  if (soundSec == null || stroke.offsetSec !== 0 || stroke.phaseSec !== undefined || stroke.reversed) return null
   const loopSec = loopLengthAt(piece.bpm, piece.bars, piece.barBeats)
   if (soundSec <= loopSec + TOUCH_SLACK_SEC) return null
   if (Math.abs(clipEndSec(stroke) - loopSec) > TOUCH_SLACK_SEC) return null
