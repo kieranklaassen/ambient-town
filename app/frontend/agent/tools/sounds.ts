@@ -6,6 +6,7 @@ import { encodeWav } from '@kieranklaassen/live-mix'
 import { SOUND_FAMILY_NAMES, soundFamily, soundFamilyNamed } from '@/audio/families'
 import { planarFromSample } from '@/audio/factory'
 import { endsInTime, keepsTime, knownDurationSec, soundPackById, soundPacksArrived } from '@/audio/factory-sounds'
+import { hear } from '@/audio/hearing'
 import { measureLevel } from '@/audio/made-render'
 
 import type { AgentHost, SoundEntry } from '../host'
@@ -21,8 +22,11 @@ import {
   string,
   type AgentTool,
 } from '../tool'
+import { spectrumOf, stereoOf } from './listening'
 import { SOUND_ID, findSound, isOffered, needEngine, remoteOf } from './shared'
 
+/** How much of a sound get_sound reads the spectrum of: a longer one is read from its start. */
+const HEARD_MAX_SEC = 60
 const SOUND_KINDS = ['texture', 'pad', 'drone', 'oneshot', 'melodic', 'beat'] as const
 /** In place of a pack's id: the factory sounds that belong to no pack, as list_patches has it for presets. */
 const FACTORY_BANK = 'factory'
@@ -213,7 +217,7 @@ export const soundTools: AgentTool[] = [
     name: 'get_sound',
     title: 'Read a sound',
     description:
-      'Everything about one sound: where it is from, its kind and length, its strokes, and for a made sound the recipe it is rendered from (patch, notes, source), which update_sound can change. With analyze (audio must be running) the sound is decoded or rendered and measured: detected kind, number of hits, tempo of a beat, whether it loops cleanly, peak and average level. That measurement is how you check a sound without ears.',
+      'Everything about one sound: where it is from, its kind and length, its strokes, and for a made sound the recipe it is rendered from (patch, notes, source), which update_sound can change. With analyze (audio must be running) the sound is decoded or rendered and measured: detected kind, number of hits, tempo of a beat, whether it loops cleanly, peak and average level, and its spectrum and stereo as listen gives them. spectrum.tones are the pitches in it, each with its note and how many cents it is off: how to tell what a sample is tuned to. That is the sound by itself; listen measures it in the piece.',
     area: 'sounds',
     input: object(
       {
@@ -244,7 +248,11 @@ export const soundTools: AgentTool[] = [
         const loaded =
           (await host.loadSample(sound.id, sound.url)) ??
           fail(`"${sound.name}" could not be loaded${sound.url ? '' : ': its file is not listed (a local file needs its folder added again under Local)'}.`)
-        const level = measureLevel(planarFromSample(loaded.buffer))
+        const audio = planarFromSample(loaded.buffer)
+        const level = measureLevel(audio)
+        // A sound that loops cleanly has no first instant and no last: its two ends are not read as a hit's are.
+        const whole = !loaded.analysis?.loop
+        const heard = hear(audio, { maxSeconds: HEARD_MAX_SEC, loudness: false, ...(whole ? {} : { begins: false, ends: false }) })
         out.durationSec = round(loaded.durationSec, 2)
         out.analysis = loaded.analysis
           ? {
@@ -255,6 +263,11 @@ export const soundTools: AgentTool[] = [
             }
           : null
         out.level = { peakDb: round(level.peakDb, 1), averageDb: round(level.rmsDb, 1) }
+        if (!heard.silent) {
+          out.spectrum = spectrumOf(heard, host.state().scale)
+          out.stereo = stereoOf(heard)
+          if (loaded.durationSec > HEARD_MAX_SEC) out.spectrumOfSec = HEARD_MAX_SEC
+        }
       }
       return out
     },

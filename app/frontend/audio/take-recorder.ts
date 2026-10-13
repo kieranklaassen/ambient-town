@@ -25,6 +25,8 @@ export type TakeRecorderMessage =
   | { type: 'start' }
   | { type: 'flush'; id: number }
   | { type: 'stop'; id: number }
+  /** The recorder is done with: the processor ends, so the audio thread stops running it. */
+  | { type: 'end' }
 
 export type TakeRecorderHostMessage =
   | { type: 'chunk'; startFrame: number; channels: Float32Array[] }
@@ -198,6 +200,8 @@ export class TakeRecorder {
     this.flushes.clear()
     this.node.port.onmessage = null
     try {
+      // A processor is run for as long as it asks to be, heard or not: this one is told it may end.
+      this.post({ type: 'end' })
       this.node.disconnect()
     } catch {
       // The context may already be closed.

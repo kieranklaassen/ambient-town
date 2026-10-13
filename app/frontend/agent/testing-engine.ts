@@ -27,6 +27,8 @@ import {
   type MockAudioContext,
 } from '@kieranklaassen/live-mix/testing'
 
+import type { TakeRecorderHostMessage, TakeRecorderMessage } from '@/audio/take-recorder'
+
 import { MASTER_LIMITER, masterLimiterOf } from '@/audio/arrangement-score'
 import { LiveEngine } from '@/audio/live-engine'
 
@@ -40,6 +42,30 @@ const mockNodeFactory: WorkletNodeFactory = (context, name, options) =>
     name,
     options,
   ) as unknown as AudioWorkletNode
+
+/** As long a silence as any listen asks for, in the chunks an ear is handed. */
+const SILENT_EAR_FRAMES = 61 * 48_000
+const SILENT_EAR_CHUNK = 4096
+
+/**
+ * An ear that hears at once: the moment it is told to start it is handed a
+ * minute of silence, which a stand-in context would otherwise never send.
+ */
+const silentEarFactory: WorkletNodeFactory = (context, name, options) => {
+  const node = (context as unknown as MockAudioContext).createWorkletNode(name, options)
+  const post = node.port.postMessage.bind(node.port)
+  const quiet = new Float32Array(SILENT_EAR_CHUNK)
+  node.port.postMessage = (message: unknown, transfer?: unknown[]) => {
+    post(message, transfer)
+    if ((message as TakeRecorderMessage).type !== 'start') return
+    queueMicrotask(() => {
+      for (let startFrame = 0; startFrame < SILENT_EAR_FRAMES; startFrame += SILENT_EAR_CHUNK) {
+        node.port.receive({ type: 'chunk', startFrame, channels: [quiet, quiet] } satisfies TakeRecorderHostMessage)
+      }
+    })
+  }
+  return node as unknown as AudioWorkletNode
+}
 
 let modules: Promise<[WebAssembly.Module, WebAssembly.Module]> | null = null
 
@@ -65,6 +91,12 @@ export interface AudioTestHostOptions extends TestHostOptions {
    * for a test about chains that counts what is on one.
    */
   bareMaster?: boolean
+  /**
+   * Ears that hear a silence the moment they are started, for a test that
+   * calls `listen` and hands its ears nothing itself. Without it an ear hears
+   * only what a test hands it, and a listen waits for that.
+   */
+  silentEars?: boolean
 }
 
 /** A test host whose audio has started: its engine plays the host's own arrangement. */
@@ -82,6 +114,8 @@ export async function createAudioTestHost(options: AudioTestHostOptions = {}): P
       instrument: { wasm: engineModule, createNode: mockNodeFactory },
       plate: { wasm: plateModule, createNode: mockNodeFactory, processorUrl: '/wasm-device.js' },
       register: (devices) => standInFor(devices, MASTER_LIMITER),
+      // What `listen` hears through: a test hands these the chunks a worklet would post.
+      ears: { createNode: options.silentEars ? silentEarFactory : mockNodeFactory, processorUrl: '/take-recorder.js' },
     },
     host.arrangement.document,
   )
