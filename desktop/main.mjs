@@ -35,7 +35,9 @@
 //
 // And a folder of recordings is watched from here (`watched-folder.mjs`): one
 // the person picks in the system's folder panel, whose audio files are then
-// among the page's Local sounds by themselves, read where they are.
+// among the page's Local sounds by themselves, read where they are. So are
+// the folders a person adds under Local (`local-folders.mjs`): each is picked
+// once and is there again on every launch.
 //
 // A packaged app also looks for a newer build of itself (`updater.mjs`): it
 // asks the account's server, and a copy signed with a Developer ID on a Mac
@@ -70,6 +72,7 @@ import { Account, isAccountAudio } from './account.mjs'
 import { AgentKey } from './agent-key.mjs'
 import { chooseModel, modelNow } from './agent-model.mjs'
 import { TurnFailed, answerTurn } from './agent-turn.mjs'
+import { LocalFolders } from './local-folders.mjs'
 import { permits, restrictedPick } from './permissions.mjs'
 import { SESSION_EXTENSION, SESSION_KIND, SessionFiles, sessionFileAmong } from './session-files.mjs'
 import { Updater, readBuild } from './updater.mjs'
@@ -153,9 +156,10 @@ function siteFile(url) {
 }
 
 /**
- * The key of a file of the watched folder, when that is what a request asks
- * for; null for any other request. The page has the keys from the shell and
- * never a path (`watched-folder.mjs`).
+ * The key of a file of the watched folder or of a folder added under Local,
+ * when that is what a request asks for; null for any other request. The page
+ * has the keys from the shell and never a path (`watched-folder.mjs`,
+ * `local-folders.mjs`).
  */
 function watchedKey(url) {
   const { host, pathname } = new URL(url)
@@ -184,7 +188,7 @@ async function serve(request) {
   if (audio) return audio
   const key = watchedKey(request.url)
   // A recording is read where it is, when it is asked for; one that is not listed now is not there to ask for.
-  const file = key === null ? siteFile(request.url) : watchedFolder.file(key)
+  const file = key === null ? siteFile(request.url) : (watchedFolder.file(key) ?? localFolders.file(key))
   if (!file) return new Response('Not found', { status: 404, headers: ISOLATION })
   try {
     const body = await readFile(file)
@@ -235,6 +239,7 @@ const desktop = {
   bridge: null,
   account: false,
   watchedFolder: true,
+  localFolders: true,
   update: false,
 }
 let pluginHost = null
@@ -444,6 +449,40 @@ function watchedFolderAnswer(action) {
     choose: () => watchedFolder.choose(),
     forget: () => watchedFolder.forget(),
     look: () => watchedFolder.look().then(() => watchedFolder.status()),
+  }
+  return Object.hasOwn(answers, action) ? answers[action]() : null
+}
+
+/** The folders added under Local: each stays listed from launch to launch until it is taken off the list. */
+const localFolders = new LocalFolders({
+  dir: app.getPath('userData'),
+  home: () => app.getPath('home'),
+  dialogs: {
+    pick: async (defaultPath) => {
+      const options = {
+        title: 'Add Folder',
+        message: 'Pick a folder of sounds. Its audio files are listed under Local, and it stays there until you take it off.',
+        buttonLabel: 'Add',
+        defaultPath,
+        properties: ['openDirectory'],
+      }
+      const window = frontWindow()
+      const { canceled, filePaths } = await (window
+        ? dialog.showOpenDialog(window, options)
+        : dialog.showOpenDialog(options))
+      return canceled || !filePaths[0] ? null : filePaths[0]
+    },
+  },
+  onChange: (status) => tellPages('ambient-live:local-folders', status),
+})
+
+/** What the page asks of the folders added under Local: what they are, adding one, taking one off, reading them again. */
+function localFoldersAnswer(action, id) {
+  const answers = {
+    status: () => localFolders.status(),
+    add: () => localFolders.add(),
+    remove: () => localFolders.remove(typeof id === 'string' ? id : ''),
+    look: () => localFolders.look(typeof id === 'string' ? id : undefined),
   }
   return Object.hasOwn(answers, action) ? answers[action]() : null
 }
@@ -972,6 +1011,10 @@ if (!app.requestSingleInstanceLock()) {
   ipcMain.handle('ambient-live:watched-folder', (event, action) =>
     fromApp(event.senderFrame?.url) ? watchedFolderAnswer(action) : null,
   )
+  // The folders added under Local: the page is told their files and asks for one by its key (`serve`); the places are the person's to pick.
+  ipcMain.handle('ambient-live:local-folders', (event, action, id) =>
+    fromApp(event.senderFrame?.url) ? localFoldersAnswer(action, id) : null,
+  )
   // A newer build of the app: how things stand, looking now, restarting into one that has come down,
   // the page it is downloaded from, and whether the app looks by itself. The page is told of every change.
   ipcMain.handle('ambient-live:update', (event, action, value) =>
@@ -1050,6 +1093,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on('will-quit', (event) => {
     clearTimeout(restartTimer)
     watchedFolder.close()
+    localFolders.close()
     updater?.close()
     if ((!pluginHost && !bridge) || stopping) return
     // Let the host close its plug-ins, and the bridge tell a waiting agent, before the app goes.
@@ -1080,6 +1124,7 @@ if (!app.requestSingleInstanceLock()) {
     void agentKey.look()
     // The folder picked on an earlier launch: reading it takes a moment the window does not wait for either.
     void watchedFolder.start()
+    void localFolders.start()
     // Started with a session file among its arguments, as Windows and Linux open one.
     const startedWith = sessionFileAmong(process.argv.slice(1))
     if (startedWith) handOver(startedWith)

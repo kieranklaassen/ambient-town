@@ -29,6 +29,8 @@ interface StatusBarProps {
   onPerformShownChange: (shown: boolean) => void
   /** What else switches what shows round the field (the way into focus mode): it starts the group Perform and Mix close. */
   view?: ReactNode
+  /** The cells hold the way to the Mac app (a browser tab, where the site has it to download): the bar's own text names it. */
+  macApp?: boolean
   /** The cells that act on the piece as a whole or open a panel, between the hint and that group. */
   children: ReactNode
 }
@@ -54,6 +56,7 @@ export default function StatusBar({
   performing,
   onPerformShownChange,
   view,
+  macApp = false,
   children,
 }: StatusBarProps) {
   return (
@@ -65,7 +68,7 @@ export default function StatusBar({
       data-fill-block-end=""
       {...infoProps(
         'Status bar',
-        'At the left, the info view and Find. Then a line on what the tool in hand does, or on what the agent is doing with words Find handed it. At the right: in a piece read by BPM its tempo, time signature and grid; then undo and redo, the settings, focus mode, and the Perform and Mix switches.',
+        `At the left, the info view and Find. Then a line on what the tool in hand does, or on what the agent is doing with words Find handed it. At the right: in a piece read by BPM its tempo, time signature and grid; then undo and redo, ${macApp ? 'the way to the Mac app, ' : ''}the settings, focus mode, and the Perform and Mix switches.`,
       )}
     >
       <div className="al-bar al-statusbar">

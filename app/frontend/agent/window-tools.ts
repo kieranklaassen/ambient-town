@@ -34,6 +34,8 @@ export const DIRECT_TOOLS: readonly string[] = [
   'get_sound',
   'list_strokes',
   'get_mix',
+  // Its ears: what it checks every change of sound with.
+  'listen',
   'get_channel',
   'list_devices',
   'get_device',
@@ -65,7 +67,6 @@ export const DIRECT_TOOLS: readonly string[] = [
   'set_transport',
   'set_tempo',
   'set_length',
-  'set_play_tools',
   'undo',
 ]
 

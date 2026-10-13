@@ -773,7 +773,7 @@ describe('SettingsMenu, the Mac app', () => {
     fireEvent.click(toggle)
     const link = row()!
     expect(link.tagName).toBe('A')
-    expect(link.textContent).toBe('Get the Mac app')
+    expect(link.textContent).toBe('Download the Mac app')
     expect(link.getAttribute('href')).toBe('/download')
     expect(link.getAttribute('target')).toBe('_blank')
     expect(link.getAttribute('rel')).toBe('noopener')
@@ -809,7 +809,7 @@ describe('SettingsMenu, the Mac app', () => {
   it('says in the info view where it goes and what the Mac app adds, in what the box holds', () => {
     const { toggle } = setup({ desktopApp: DOWNLOAD })
     fireEvent.click(toggle)
-    expect(row()!.getAttribute('data-lm-info-title')).toBe('Get the Mac app')
+    expect(row()!.getAttribute('data-lm-info-title')).toBe('Download the Mac app')
     expect(row()!.getAttribute('data-lm-info')).toBe(MAC_APP_INFO)
     expect(MAC_APP_INFO).toContain('in a new tab')
     expect(MAC_APP_INFO).toContain('What is playing here carries on.')

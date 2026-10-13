@@ -909,7 +909,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     exportFadeInSec: 30,
     sounds: [],
     library: 'no-server',
-    localFolderName: null,
+    // A browser with no folder picker, and no folder added.
+    localFolders: { folders: [], way: 'file-input', kept: false },
     watchedFolder: null,
     // A browser tab: there is no app to update.
     appUpdate: null,
@@ -2035,7 +2036,16 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       page.playingSampleId = null
       page.auditionAt = null
     },
-    clearLocalSamples: () => void log.push('clear local'),
+    // As the page does: the folders the person added leave the list, and the voice memos folder stays.
+    clearLocalSamples: async () => {
+      log.push('clear local')
+      page.localFolders = { ...page.localFolders, folders: page.localFolders.folders.filter((folder) => folder.kind !== 'added') }
+    },
+    removeLocalFolder: async (id) => {
+      log.push(`remove local folder ${id}`)
+      page.localFolders = { ...page.localFolders, folders: page.localFolders.folders.filter((folder) => folder.id !== id) }
+    },
+    lookAtLocalFolders: async (id) => void log.push(id === undefined ? 'look at local folders' : `look at local folder ${id}`),
     // As the desktop app does: the folder is read again as it is, or let go with its files.
     lookAtWatchedFolder: async () => void log.push('look at watched folder'),
     stopWatchingFolder: async () => {

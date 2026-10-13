@@ -1,6 +1,14 @@
+interface FileSystemHandlePermissionDescriptor {
+  mode?: 'read' | 'readwrite'
+}
 interface FileSystemHandle {
   readonly kind: 'file' | 'directory'
   readonly name: string
+  isSameEntry?(other: FileSystemHandle): Promise<boolean>
+  /** Whether the page may read it now: a handle kept from an earlier visit says `prompt` until the person allows it again. */
+  queryPermission?(descriptor?: FileSystemHandlePermissionDescriptor): Promise<PermissionState>
+  /** Asks the person; the browser only shows the question after a press. */
+  requestPermission?(descriptor?: FileSystemHandlePermissionDescriptor): Promise<PermissionState>
 }
 interface FileSystemFileHandle extends FileSystemHandle {
   readonly kind: 'file'

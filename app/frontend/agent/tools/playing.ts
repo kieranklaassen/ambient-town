@@ -97,6 +97,59 @@ export function releaseAgentNotes(router: NoteRouter): number {
   return held
 }
 
+/** One note of a phrase the agent plays: when it starts, from now, and how long it is held. */
+export interface PhraseNote {
+  note: number
+  atSec?: number
+  durSec: number
+  gain?: number
+}
+
+/** What a phrase is given as: play_notes takes it, and so does whatever plays one to listen to it. */
+export const PHRASE_NOTES = list(
+  'The phrase.',
+  object(
+    {
+      note: MIDI_NOTE,
+      atSec: number('Seconds from now (default 0).', { minimum: 0, maximum: PHRASE_MAX_SEC }),
+      durSec: number('How long the note is held.', { exclusiveMinimum: 0, maximum: PHRASE_MAX_SEC }),
+      gain: number('Velocity, 0 to 1.', { minimum: 0, maximum: 1 }),
+    },
+    ['note', 'durSec'],
+  ),
+  { minItems: 1, maxItems: 256 },
+)
+
+/**
+ * Plays a phrase on the instrument in real time, and answers at once with
+ * how long it is: each note is pressed and let go by a timer of its own.
+ */
+export function playPhrase(router: NoteRouter, notes: readonly PhraseNote[]): number {
+  const own = handsOn(router)
+  let lengthSec = 0
+  for (const { note, atSec = 0, durSec, gain } of notes) {
+    const endSec = Math.min(PHRASE_MAX_SEC, atSec + durSec)
+    lengthSec = Math.max(lengthSec, endSec)
+    const at = (seconds: number, act: () => void) => {
+      const timer = setTimeout(() => {
+        own.timers.delete(timer)
+        act()
+      }, seconds * 1000)
+      own.timers.add(timer)
+    }
+    let pressed: symbol | undefined
+    const start = () => {
+      pressed = press(router, note, gain ?? null)
+    }
+    if (atSec === 0) start()
+    else at(atSec, start)
+    at(endSec, () => {
+      if (pressed) release(router, note, pressed)
+    })
+  }
+  return lengthSec
+}
+
 function describePlayTools(host: AgentHost) {
   const state = host.state()
   return {
@@ -204,51 +257,11 @@ export const playingTools: AgentTool[] = [
     title: 'Play a phrase',
     description: `Plays a phrase on the instrument in real time: each note starts atSec seconds from now and is held for durSec. Returns at once, while the phrase plays; note_off stops it. Up to ${PHRASE_MAX_SEC} seconds. It is a live performance: heard now, in an export only if still held, and not on the timeline until it is kept. keep_played, called once the phrase has ended, lays what was just played on the timeline as audio; create_sound makes a phrase a sound from its notes instead.`,
     area: 'playing',
-    input: object(
-      {
-        notes: list(
-          'The phrase.',
-          object(
-            {
-              note: MIDI_NOTE,
-              atSec: number('Seconds from now (default 0).', { minimum: 0, maximum: PHRASE_MAX_SEC }),
-              durSec: number('How long the note is held.', { exclusiveMinimum: 0, maximum: PHRASE_MAX_SEC }),
-              gain: number('Velocity, 0 to 1.', { minimum: 0, maximum: 1 }),
-            },
-            ['note', 'durSec'],
-          ),
-          { minItems: 1, maxItems: 256 },
-        ),
-      },
-      ['notes'],
-    ),
+    input: object({ notes: PHRASE_NOTES }, ['notes']),
     needsAudio: true,
-    run: (args: { notes: { note: number; atSec?: number; durSec: number; gain?: number }[] }, host) => {
+    run: (args: { notes: PhraseNote[] }, host) => {
       needEngine(host)
-      const router = host.noteRouter
-      const own = handsOn(router)
-      let lengthSec = 0
-      for (const { note, atSec = 0, durSec, gain } of args.notes) {
-        const endSec = Math.min(PHRASE_MAX_SEC, atSec + durSec)
-        lengthSec = Math.max(lengthSec, endSec)
-        const at = (seconds: number, act: () => void) => {
-          const timer = setTimeout(() => {
-            own.timers.delete(timer)
-            act()
-          }, seconds * 1000)
-          own.timers.add(timer)
-        }
-        let pressed: symbol | undefined
-        const start = () => {
-          pressed = press(router, note, gain ?? null)
-        }
-        if (atSec === 0) start()
-        else at(atSec, start)
-        at(endSec, () => {
-          if (pressed) release(router, note, pressed)
-        })
-      }
-      return { playing: args.notes.length, lengthSec }
+      return { playing: args.notes.length, lengthSec: playPhrase(host.noteRouter, args.notes) }
     },
   },
   {
