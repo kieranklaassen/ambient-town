@@ -266,6 +266,15 @@ export function uiRecordMode(id: string): string | null {
   return /^ui:record-mode-([a-z]+)$/.exec(id)?.[1] ?? null
 }
 
+/**
+ * The window a `ui:` action of a sound's row names. Clean and Pull instrument were cells on a row of the
+ * browser's samples and are rows of the sound's menu now, which is on the page only while it is open: a key
+ * or pad given to one of the cells opens that window for the sound in hand.
+ */
+export function uiSoundWindow(id: string): 'clean' | 'pull' | null {
+  return id === `${UI_ACTION}sample-clean` ? 'clean' : id === `${UI_ACTION}sample-pull` ? 'pull' : null
+}
+
 /** The place and the chord a `ui:` action of the row of swaps names: the row shows for one place at a time. */
 export function uiChordSwap(id: string): { slot: number; degree: number } | null {
   const match = /^ui:chord-cell-(\d+)-(\d+)$/.exec(id)

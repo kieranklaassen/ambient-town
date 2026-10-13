@@ -386,6 +386,8 @@ describe('a command of Find on a station in control mode', () => {
       onScatter: nothing,
       onNewInHand: nothing,
       onStrokeChords: nothing,
+      soundInHand: null,
+      onSoundWindow: nothing,
       bpm: 90,
       onTempo: nothing,
       time: { by: 'time', signature: { beats: 4, unit: 4 }, grid: { step: '1/4', triplet: false, snap: true } },

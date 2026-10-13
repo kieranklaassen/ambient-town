@@ -32,6 +32,7 @@ import {
   uiAction,
   uiChordSwap,
   uiRecordMode,
+  uiSoundWindow,
 } from '@/pages/live/map-targets'
 import { useMapping } from '@/pages/live/use-mapping'
 import { undescribedControls } from './info-coverage'
@@ -213,6 +214,13 @@ describe('what can be mapped', () => {
     expect(uiRecordMode('ui:record-back')).toBeNull()
     expect(uiChordSwap('ui:chord-cell-2-5')).toEqual({ slot: 2, degree: 5 })
     expect(uiChordSwap('ui:chord-2')).toBeNull()
+  })
+
+  it('reads the window a stored action of a sound\'s row names, now that the two cells are rows of its menu', () => {
+    expect(uiSoundWindow('ui:sample-clean')).toBe('clean')
+    expect(uiSoundWindow('ui:sample-pull')).toBe('pull')
+    expect(uiSoundWindow('ui:sample-play')).toBeNull()
+    expect(uiSoundWindow('sample-clean')).toBeNull()
   })
 
   it('names the markers by number, and whatever else by what it is', () => {

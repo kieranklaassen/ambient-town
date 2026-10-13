@@ -27,6 +27,7 @@ import { EXTEND_LOOP, KEEP_LOOP, LOOP_OFFER_COMMANDS, type LoopOffer } from './l
 import { shortcutCommands, type PaletteCommand, type TypedAnswer } from './palette'
 import { PLATE_LOOKS } from './plate-look'
 import { SCHEMES, type Scheme } from './scheme-switch'
+import { CLEAN_AUDIO, PULL_INSTRUMENT } from './sound-rows'
 import { STATION_COMMANDS } from './station-words'
 import { AGE_ROWS, type AgeRows } from './stroke-age'
 import { MAX_STROKE_ROWS } from './timeline-model'
@@ -56,6 +57,10 @@ export interface PaletteActions {
   onNewInHand: () => void
   /** Opens the selected stroke's menu, where its chords are set (`stroke-menu.tsx`): the keyboard's way to a right-click on it. */
   onStrokeChords: () => void
+  /** The sound in hand by name, the selected stroke's or else the brush's: the one Clean audio and Pull instrument open. Null with none in hand. */
+  soundInHand: string | null
+  /** Opens the sound in hand in Clean or in Pull instrument, as the two rows of a sound's menu do (`sound-rows.tsx`). */
+  onSoundWindow: (which: 'clean' | 'pull') => void
   /**
    * The offer to extend the loop for a sound dropped on it that is longer,
    * while the note on the field's foot is up (`loop-offer.ts`), and what answers it:
@@ -351,6 +356,7 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
   const snap = actions.time.grid.snap
   const click = actions.click
   const stations = actions.onStation !== undefined
+  const soundInHand = actions.soundInHand !== null
   // The rows name the sound, so another sound on offer is another pair of rows.
   const loopOffer = actions.loopOffer?.name ?? null
   const activeChannel = actions.activeChannel ?? null
@@ -546,6 +552,23 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
         disabled: !strokeSelected,
         run: () => now().onStrokeChords(),
       },
+      // The two rows of a sound's menu, for the sound in hand: the selected stroke's, or else the brush's. No key for either.
+      {
+        id: 'sound.clean',
+        title: `${CLEAN_AUDIO}: cut the sudden loud parts out of the sound in hand`,
+        group: 'Sounds',
+        words: 'cleaner scissors remove noise cough knock door click pop bang window copy sample stroke right click menu',
+        disabled: !soundInHand,
+        run: () => now().onSoundWindow('clean'),
+      },
+      {
+        id: 'sound.pull',
+        title: `${PULL_INSTRUMENT}: make an instrument of the notes in the sound in hand`,
+        group: 'Sounds',
+        words: 'create new build sampler hits keys extract recording take sample stroke right click menu',
+        disabled: !soundInHand,
+        run: () => now().onSoundWindow('pull'),
+      },
       {
         id: 'strip.mix',
         title: 'Show the mix in the bottom bar',
@@ -609,5 +632,5 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
     }))
     return [...shortcuts, ...own]
     // `channels` stands for the list the rows are made of: the page hands a new one each time it draws.
-  }, [loopEnabled, strokeSelected, partSelected, agentBusy, bpm, byTempo, signature, grid, snap, click, stations, loopOffer, activeChannel, channels])
+  }, [loopEnabled, strokeSelected, partSelected, agentBusy, bpm, byTempo, signature, grid, snap, click, stations, soundInHand, loopOffer, activeChannel, channels])
 }
