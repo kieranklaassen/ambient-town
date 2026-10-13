@@ -118,8 +118,12 @@ async function listen(
   })
   // What the handler itself hands back, before the runner writes it as JSON.
   const handler = vi.spyOn(agentTool('listen')!, 'run')
+  // Where it reads the timeline's place, its stretch begins: the ears have run a moment by then.
+  const begun = vi.spyOn(made.engine, 'placeAt')
   const running = runTool(made.host, 'listen', args, 'script')
-  await vi.waitFor(() => expect(opened[0]?.ears.out.recording).toBe(true))
+  await vi.waitFor(() => expect(begun).toHaveBeenCalled())
+  begun.mockRestore()
+  expect(opened[0]?.ears.out.recording).toBe(true)
   await sounds(opened)
   const outcome = await running
   numbersAreNumbers(await Promise.resolve(handler.mock.results.at(-1)?.value).catch(() => null))
@@ -671,6 +675,24 @@ describe('listen', () => {
     expect(release.mock.calls.map((call) => call[1])).toEqual([60, 67])
   })
 
+  it('plays a phrase when the stretch begins, not before it', async () => {
+    const made = await audioHost()
+    const { host, engine } = made
+    const press = vi.spyOn(host.noteRouter, 'press')
+    vi.useFakeTimers()
+    // The timeline is pinned half a second ahead, as it is on a Link session's bar.
+    vi.spyOn(engine.engine.transport, 'anchor', 'get').mockReturnValue({ contextTime: 0.5, positionSec: 0, iteration: 0 })
+    const { outcome } = await listen(made, { notes: [{ note: 60, durSec: 0.2 }], play: true, seconds: 1 }, async ([keys]) => {
+      expect(press).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(500)
+      expect(press).toHaveBeenCalledTimes(1)
+      hand(keys.ears.out, tone(261.63, -12), 1.6)
+      await vi.advanceTimersByTimeAsync(400)
+    })
+    await vi.runOnlyPendingTimersAsync()
+    expect(answer(outcome)).toMatchObject({ heard: 'instrument', seconds: 1, timeline: { played: true, fromSec: 0, toSec: 1 } })
+  })
+
   it('is refused what it cannot listen to', async () => {
     const made = await audioHost()
     const { host } = made
@@ -681,6 +703,9 @@ describe('listen', () => {
     )
     expect(await refused(host, 'listen', { fromSec: 9999 })).toMatch(/fromSec/)
     expect(await refused(host, 'listen', { fromSec: 2, play: false })).toMatch(/^fromSec is where the timeline is played from/)
+    await ok(host, 'set_loop', { enabled: false })
+    expect(await refused(host, 'listen', { fromSec: LOOP_LENGTH_SEC })).toMatch(/is the end of the piece and the loop is off/)
+    await ok(host, 'set_loop', { enabled: true })
     expect(await refused(host, 'listen', { fromSec: 2, notes: [{ note: 60, durSec: 1 }] })).toMatch(/^fromSec is where the timeline is played from/)
     host.page.recording = { state: 'recording', error: null }
     expect(await refused(host, 'listen', { fromSec: 2 })).toMatch(/A take is being recorded/)

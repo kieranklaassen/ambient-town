@@ -40,14 +40,8 @@ const START_WAIT_SEC = 2
 const LINK_WAIT_SEC = 12
 /** How long the other ears are given for the same last chunk, once the ear at the output has its stretch. */
 const LAST_CHUNK_MS = 100
-/** How much right before a stretch says what was sounding there. */
-const EDGE_FRAMES = 64
-/** How far into a stretch a sound that begins is looked for: what only a reading that begins counts in full. */
-const ONSET_SEC = 0.15
-/** How far under what the stretch begins with the sound before it may be, and still be that sound going on: 12 dB. */
-const GOING_WITHIN = 4
-/** How long the ears are given before a phrase is played, to know what was ringing before it. */
-const BEFORE_PHRASE_MS = 30
+/** How long the ears run before the stretch: what sounds right before it is read with it, so that nothing is cut where it begins. */
+const EARS_FIRST_MS = 60
 /** A difference from the last listen smaller than this is the same reading. */
 const SAME_DB = 0.3
 const SAME_HZ_RATIO = 0.03
@@ -262,50 +256,38 @@ function changeSince(last: Remembered, now: Remembered) {
 
 /**
  * The stretch a listen reads: `frames` of what its ears capture, from one
- * frame of the audio clock on. The ears capture from before the timeline is
- * started, so nothing of its first instant is lost; where the stretch begins
- * is known only once the timeline runs, and what came in before is held
- * until then. Nothing of the sound is kept after it is read.
+ * frame of the audio clock on. The ears capture from before that, so nothing
+ * of its first instant is lost, and what they caught right before it is
+ * handed to the reading as what sounded there: a sound that was going is
+ * then not cut where the stretch begins, and one that begins there counts in
+ * full. Where the stretch begins is known only once the timeline runs, and
+ * what came in before is held until then. Nothing of the sound is kept after
+ * it is read.
  */
-function stretchOf(frames: number, rate: number) {
+function stretchOf(frames: number) {
   let from: number | null = null
   const held: (() => void)[] = []
-  const onset = Math.min(frames, Math.round(ONSET_SEC * rate))
   return {
     /** Hands what an ear captures of the stretch to a reading; `heard` is called after each chunk of it. */
     feed(ear: TakeRecorder, hearing: Hearing, heard?: () => void): void {
-      // The level right before the stretch, when the ear caught that.
-      let before: number | null = null
-      // The first of the stretch, kept until there is enough of it to say whether a sound begins there.
-      let first: [Float32Array, Float32Array][] | null = []
-      let taken = 0
+      // What the ear caught before the stretch: no more of it is kept than the reading takes.
+      let before: [Float32Array, Float32Array][] = []
+      let kept = 0
       const read = (chunk: TakeChunk) => {
         const left = chunk.channels[0]
         const right = chunk.channels[1] ?? left
         const skip = Math.max(0, Math.min(left.length, (from ?? 0) - chunk.startFrame))
-        const count = Math.min(left.length - skip, frames - taken)
-        if (skip > 0) before = peakOf(left, right, skip - EDGE_FRAMES, skip)
+        const count = Math.min(left.length - skip, frames - hearing.heardFrames)
+        if (skip > 0 && hearing.heardFrames === 0) {
+          before.push([left.subarray(0, skip), right.subarray(0, skip)])
+          kept += skip
+          while (before.length > 1 && kept - before[0][0].length >= hearing.leadFrames) kept -= before.shift()![0].length
+        }
         if (count > 0) {
-          const part: [Float32Array, Float32Array] = [left.subarray(skip, skip + count), right.subarray(skip, skip + count)]
-          taken += count
-          if (!first) hearing.add(...part)
-          else {
-            first.push(part)
-            if (taken >= onset) {
-              // What sounded right before the stretch about as loud as the stretch begins was going already:
-              // it does not begin there. A faint tail before a hit is not that, and where the ear caught
-              // nothing before the stretch it stays as it was asked for.
-              let begun = 0
-              let looked = 0
-              for (const [l, r] of first) {
-                begun = Math.max(begun, peakOf(l, r, 0, onset - looked))
-                looked += l.length
-              }
-              if (before !== null && before > SILENCE && before * GOING_WITHIN >= begun) hearing.continues()
-              for (const [l, r] of first) hearing.add(l, r)
-              first = null
-            }
-          }
+          if (hearing.heardFrames === 0 && kept > 0) hearing.precede(joined(before, 0, kept), joined(before, 1, kept))
+          before = []
+          kept = 0
+          hearing.add(left.subarray(skip, skip + count), right.subarray(skip, skip + count))
         }
         heard?.()
       }
@@ -323,13 +305,15 @@ function stretchOf(frames: number, rate: number) {
   }
 }
 
-const SILENCE = 10 ** (HEARING_SILENCE_DB / 20)
-
-/** The highest sample of both sides between two frames of a chunk. */
-function peakOf(left: Float32Array, right: Float32Array, from: number, to: number): number {
-  let peak = 0
-  for (let i = Math.max(0, from); i < Math.min(left.length, to); i += 1) peak = Math.max(peak, Math.abs(left[i]), Math.abs(right[i]))
-  return peak
+/** One side of what was caught in parts, as one. */
+function joined(parts: [Float32Array, Float32Array][], side: 0 | 1, frames: number): Float32Array {
+  const out = new Float32Array(frames)
+  let at = 0
+  for (const part of parts) {
+    out.set(part[side], at)
+    at += part[side].length
+  }
+  return out
 }
 
 /** The engines a listen is running on: one at a time, since each plays the timeline and puts it back. */
@@ -412,6 +396,9 @@ export const listeningTools: AgentTool[] = [
       if (taking && args.fromSec !== undefined) fail('A take is being recorded, so the playhead stays where it is: listen without fromSec.')
       const play = (args.play ?? !args.notes) && !taking
       if (!play && args.fromSec !== undefined) fail('fromSec is where the timeline is played from: give play true with it, or leave it out.')
+      if (args.fromSec !== undefined && !host.arrangement.snapshot.loopEnabled && args.fromSec >= LOOP_LENGTH_SEC - 0.05) {
+        fail(`fromSec ${args.fromSec} is the end of the piece and the loop is off, so there is nothing after it to play: the piece is ${round(LOOP_LENGTH_SEC, 2)} s long.`)
+      }
       const phraseSec = args.notes?.reduce((end, note) => Math.max(end, (note.atSec ?? 0) + note.durSec), 0) ?? 0
       const seconds = args.seconds ?? (args.notes ? Math.min(MAX_SECONDS, phraseSec + RING_SEC) : DEFAULT_SECONDS)
       if (listening.has(engine)) fail('Another listen is still running: wait for its answer, then listen again.')
@@ -422,12 +409,14 @@ export const listeningTools: AgentTool[] = [
       let ears: ChannelEars | null = null
       let late: ReturnType<typeof setTimeout> | undefined
       let rest: ReturnType<typeof setTimeout> | undefined
+      let ahead: ReturnType<typeof setTimeout> | undefined
       let closed = false
       const close = () => {
         if (closed) return
         closed = true
         clearTimeout(late)
         clearTimeout(rest)
+        clearTimeout(ahead)
         for (const { stop } of watched) stop()
         ears?.close()
         for (const each of under) each.ears.close()
@@ -437,10 +426,10 @@ export const listeningTools: AgentTool[] = [
       const stood = before.transport
       // Whether this started the timeline, and what became of it after: put back, or left to whoever took it over.
       let started = false
-      /** Where a Stop came back to once this had started the timeline: someone who moves the playhead moves that. */
+      /** Where a Stop came back to once this had started the timeline, at the tempo it had then: someone who moves the playhead moves that. */
       let startedAt = before.startSec
-      const tempoThen = TEMPO_BPM
-      const lengthThen = LOOP_LENGTH_SEC
+      let tempoThen = TEMPO_BPM
+      let lengthThen = LOOP_LENGTH_SEC
       let after: 'back' | 'ended' | 'moved' | 'stopped' | 'paused' | 'take' | null = null
       const putBack = async () => {
         if (!started || after !== null || host.arrangement.piece !== piece) return
@@ -487,10 +476,9 @@ export const listeningTools: AgentTool[] = [
         const rate = engine.context.sampleRate
         const frames = Math.round(seconds * rate)
         const starts = play && stood !== 'playing'
-        // Out of a timeline that stood still, or a phrase on keys that were not played, the sound begins:
-        // its first instant counts in full. Out of one that was playing it is a stretch cut from the middle.
-        const begins = starts || Boolean(args.notes)
-        const brief: HearingOptions = { ...BRIEF, begins }
+        // Every reading begins on the stretch's first frame, with what the ear caught before it for what
+        // sounded there: a hit on that frame counts in full, and a sound that was going is not cut.
+        const brief: HearingOptions = { ...BRIEF, begins: true }
         if (channel === 'master') {
           const opened = await Promise.allSettled(
             channelsUnderMaster(host, engine).map(async (each) => ({ each, ears: await engine.openEars(each.channel, each.soundId ?? null) })),
@@ -501,12 +489,12 @@ export const listeningTools: AgentTool[] = [
           // One that could not be opened fails the listen; those that were are closed with the rest.
           for (const one of opened) if (one.status === 'rejected') throw one.reason
         }
-        const out = new Hearing(rate, { begins })
+        const out = new Hearing(rate, { begins: true })
         const into = ears.into ? new Hearing(rate, brief) : null
         const afterEach = ears.after.map(() => new Hearing(rate, brief))
         for (const { device } of ears.after) if (isMeteredDevice(device) && !device.bypass) watched.push(watch(device))
 
-        const stretch = stretchOf(frames, rate)
+        const stretch = stretchOf(frames)
         let enough: (came: boolean) => void = () => {}
         const came = new Promise<boolean>((resolve) => {
           enough = resolve
@@ -527,10 +515,12 @@ export const listeningTools: AgentTool[] = [
         if (into && ears.into) stretch.feed(ears.into, into, whole)
         ears.after.forEach(({ ear }, index) => stretch.feed(ear, afterEach[index], whole))
         for (const each of under) stretch.feed(each.ears.out, each.hearing, whole)
-        // The ears capture from before the timeline starts, so the first instant of it is in what they hold.
+        // The ears capture from before the stretch, so its first instant is in what they hold, and so is
+        // what sounded right before it.
         for (const ear of [ears.out, ...(ears.into ? [ears.into] : []), ...ears.after.map((point) => point.ear), ...under.map((each) => each.ears.out)]) {
           ear.start()
         }
+        await new Promise((resolve) => setTimeout(resolve, EARS_FIRST_MS))
 
         let moved = false
         if (starts) {
@@ -542,7 +532,11 @@ export const listeningTools: AgentTool[] = [
             const atEnd = !host.arrangement.snapshot.loopEnabled && host.state().playheadSec >= LOOP_LENGTH_SEC - 0.05
             // It never ran, so there is nothing to put back but the playhead this moved.
             started = false
-            if (host.state().transport !== stood) host.setTransport(stood)
+            if (host.state().transport !== stood) {
+              host.setTransport(stood)
+              await host.settle()
+              if (host.state().pass !== before.pass) host.setPass(before.pass)
+            }
             if (args.fromSec !== undefined) host.seek(stood === 'paused' ? before.playheadSec : before.startSec)
             await host.settle()
             fail(
@@ -552,6 +546,8 @@ export const listeningTools: AgentTool[] = [
             )
           }
           startedAt = host.state().startSec
+          tempoThen = TEMPO_BPM
+          lengthThen = LOOP_LENGTH_SEC
           // In a Link session a Play waits for its place in the session's bar: the timeline runs once it is pinned to the clock.
           if (host.state().link.status === 'on' && !(await waitUntil(() => engine.engine.transport.anchor !== null, LINK_WAIT_SEC))) {
             fail('The timeline is waiting for its place in the Link session\'s bar and has not started: listen again, or with play false for what sounds now.')
@@ -564,17 +560,17 @@ export const listeningTools: AgentTool[] = [
         const playing = host.state().transport === 'playing'
         // Where the timeline was pinned to the audio clock when this started or moved it: the stretch begins there, to the frame.
         const anchor = playing && (starts || moved) ? engine.engine.transport.anchor : null
-        // A phrase begins where it is played. The ears are given a moment before it, so that what was
-        // ringing there already is known and is not taken for the phrase beginning.
-        const fromNow = !anchor && args.notes !== undefined
-        if (fromNow) await new Promise((resolve) => setTimeout(resolve, BEFORE_PHRASE_MS))
         const place = engine.placeAt(engine.currentTime)
         const fromSec = anchor?.positionSec ?? place.positionSec
-        stretch.begin(anchor ? Math.round(anchor.contextTime * rate) : fromNow ? Math.round(engine.currentTime * rate) : 0)
-        // A start that is pinned ahead of now, as one on a Link session's bar is, is waited for as well.
+        // Where nothing pinned it, the stretch begins now.
+        stretch.begin(Math.round((anchor?.contextTime ?? engine.currentTime) * rate))
+        // A start that is pinned ahead of now, as one on a Link session's bar is, is waited for as well,
+        // and a phrase is played when the stretch begins, not before it.
         const aheadMs = anchor ? Math.max(0, anchor.contextTime - engine.currentTime) * 1000 : 0
         late = setTimeout(() => enough(false), aheadMs + seconds * 1000 + LISTEN_GRACE_MS)
-        if (args.notes) playPhrase(host.noteRouter, args.notes)
+        const { notes: phrase } = args
+        if (phrase && aheadMs > 0) ahead = setTimeout(() => playPhrase(host.noteRouter, phrase), aheadMs)
+        else if (phrase) playPhrase(host.noteRouter, phrase)
 
         const all = await came
         const stillPlaying = host.state().transport === 'playing'

@@ -237,7 +237,7 @@ export class Hearing {
   private readonly wantTones: boolean
   private readonly ends: boolean
   /** How much of the first window is the silence before a sound that begins. */
-  private lead: number
+  private readonly lead: number
   private readonly loudness: LoudnessAnalyzer | null
 
   private frames = 0
@@ -293,15 +293,30 @@ export class Hearing {
     return this.frames
   }
 
+  /** How much of what sounded before its first instant a reading that begins takes: half a window; none where it does not begin. */
+  get leadFrames(): number {
+    return this.lead
+  }
+
   /**
-   * What is added next was sounding already: it is cut from the middle of a
-   * sound and has no first instant, whatever was asked of `begins`. Said
-   * before anything is added; after that it changes nothing.
+   * What sounded right before the first instant, the last of it last. A
+   * reading that begins takes it in place of the silence before a sound: a
+   * sound that was going is then not cut where the listening starts, and one
+   * that begins there still counts in full. It is no part of what is heard:
+   * no level and no loudness counts it, and of the spectrum it is the rise of
+   * the first window only. Less of it than the reading takes is faded in, so
+   * that it does not begin with a cut itself. Said before anything is added;
+   * after that, and to a reading that does not begin, it says nothing.
    */
-  continues(): void {
+  precede(left: Float32Array, right: Float32Array = left): void {
     if (this.frames > 0) return
-    this.lead = 0
-    this.filled = 0
+    const count = Math.min(this.lead, left.length, right.length)
+    const sound = (value: number) => (Number.isFinite(value) ? value : 0)
+    for (let i = 0; i < count; i += 1) {
+      const fade = count < this.lead ? 0.5 - 0.5 * Math.cos((Math.PI * (i + 0.5)) / count) : 1
+      this.left[this.lead - count + i] = sound(left[left.length - count + i]) * fade
+      this.right[this.lead - count + i] = sound(right[right.length - count + i]) * fade
+    }
   }
 
   /** The next of the sound: its two sides, or one side for both. */

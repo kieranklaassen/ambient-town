@@ -143,19 +143,54 @@ describe('hear', () => {
     }
   })
 
-  it('leaves the first instant out of a sound that was already there', () => {
-    const tone = sine(1, 100, 0.5).subarray(120)
-    const cut = new Hearing(RATE, { begins: true })
-    cut.continues()
-    cut.add(tone)
-    const begun = new Hearing(RATE, { begins: true })
-    begun.add(tone)
-    // Cut at its peak, a tone that begins there has a click in every band; one that was going has none.
-    expect(begun.read().bands.high).toBeGreaterThan(-70)
-    expect(cut.read().bands.high).toBeLessThan(-100)
-    // Once it has heard something, it is too late to say.
-    begun.continues()
-    expect(begun.read().bands.high).toBeGreaterThan(-70)
+  it('takes what sounded before for what it is: a sound that was going is not cut, and a hit on it still counts in full', () => {
+    // Where the listening starts: a fifth of a second in, at a peak of the tone.
+    const before = Math.round(0.2025 * RATE)
+    const reading = (sound: Float32Array, preceded: number | null) => {
+      const hearing = new Hearing(RATE, { begins: true })
+      if (preceded !== null) hearing.precede(sound.subarray(before - preceded, before))
+      hearing.add(sound.subarray(before))
+      return hearing.read()
+    }
+    // A low tone that was going all along: with nothing said of what came before, it begins with a click.
+    const going = sine(1.2, 100, 0.5)
+    expect(reading(going, null).bands.high).toBeGreaterThan(-75)
+    for (const preceded of [before, 4800, 512]) {
+      const heard = reading(going, preceded)
+      expect(heard.bands.high).toBeLessThan(-100)
+      // Its level is of what was added, not of what came before.
+      expect(heard.seconds).toBeCloseTo(0.9975, 3)
+      expect(heard.averageDb).toBeCloseTo(-9.03, 1)
+    }
+
+    // Ten milliseconds of bright noise, `at` frames after the listening starts, on a tone that rings under it.
+    const hit = (under: number, at = 0) => {
+      const out = sine(1.2, 100, under)
+      const click = noise(0.01, 0.4)
+      for (let i = 0; i < click.length; i += 1) out[before + at + i] += click[i]
+      return out
+    }
+    const clean = reading(hit(0), before)
+    expect(clean.bands.high).toBeGreaterThan(-60)
+    // Where the listening starts, after a faint tail, it reads as it does out of silence.
+    for (const preceded of [before, 4800, 512]) expect(Math.abs(reading(hit(0.0005), preceded).bands.high - clean.bands.high)).toBeLessThan(0.5)
+    // On a tone that rings ten decibels under it, or louder, it reads as the same click does a window later.
+    for (const under of [0.03, 0.12, 0.3]) {
+      const later = reading(hit(under, 16_384), before).bands.high
+      for (const preceded of [before, 4800, 512]) expect(Math.abs(reading(hit(under), preceded).bands.high - later)).toBeLessThan(0.5)
+    }
+
+    // Once it has heard something, it is too late to say what came before.
+    const late = new Hearing(RATE, { begins: true })
+    late.add(going.subarray(before))
+    late.precede(going.subarray(0, before))
+    expect(late.read().bands.high).toBeCloseTo(reading(going, null).bands.high, 6)
+    // And a reading that does not begin takes none of it.
+    const middle = new Hearing(RATE)
+    expect(middle.leadFrames).toBe(0)
+    middle.precede(going.subarray(0, before))
+    middle.add(going.subarray(before))
+    expect(middle.read().bands.high).toBeLessThan(-100)
   })
 
   it('does not take a stretch cut out of a sound that was going for a click', () => {

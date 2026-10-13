@@ -123,8 +123,10 @@ The timeline is played for it as the person's Play would, and put back where
 it stood, in the pass it stood in; a take that is being recorded is left
 alone, and so is a timeline someone stopped, paused, moved the playhead of or
 began a take on meanwhile, which the answer says. With the loop off a listen
-that runs into the end says where the piece ended. A sound that was going
-when the stretch began is not read as one that begins there.
+that runs into the end says where the piece ended. The ears run a moment
+before the stretch and what sounded right before it is read with it, so a
+sound that was going is not cut where the stretch begins, and a hit on its
+first frame counts in full.
 The ears run before the timeline starts and the stretch begins on the frame
 the timeline was pinned to the audio clock, so two listens from the same
 second read the same stretch. One listen runs at a time. Nothing of the sound
