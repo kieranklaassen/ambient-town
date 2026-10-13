@@ -34,6 +34,11 @@ interface LoopOfferWindowProps {
  * dimmed page do. It stays until it is answered, or until the stroke is
  * moved, trimmed or gone (`loop-offer.ts`).
  *
+ * The keyboard is on the window when it opens and not on an answer: an
+ * agent's stroke can open it while a person is typing, and a space meant for
+ * a sentence is not to press Extend the loop. Enter is the one key that
+ * answers from there.
+ *
  * It is a window over the page as Clean and the list of shortcuts are, on
  * every screen and in focus mode alike. Its answers are two rows tall, so
  * they are as easy under a finger as under a pointer.
@@ -46,16 +51,16 @@ function Asking({ offer, byTempo, bpm, onAnswer }: Omit<LoopOfferWindowProps, 'o
   // Only a press that came down on the dimmed page closes it: the click that follows the tap or the drop
   // that laid the sound lands here too, on a page that was not dimmed when it began.
   const pressed = useRef(false)
-  const extendRef = useRef<HTMLButtonElement>(null)
-  // The keyboard is on the lit answer when it opens, and the focus goes back where it was when it closes:
+  const windowRef = useRef<HTMLDivElement>(null)
+  // The keyboard is on the window when it opens, and the focus goes back where it was when it closes:
   // a sound laid with Return in the browser leaves the arrows on the browser's rows.
   useEffect(() => {
     const before = document.activeElement
-    const extend = extendRef.current
-    extend?.focus()
+    const asking = windowRef.current
+    asking?.focus()
     return () => {
       const active = document.activeElement
-      if ((!active || active === document.body || active === extend) && before instanceof HTMLElement && before.isConnected) before.focus()
+      if ((!active || active === document.body || asking?.contains(active)) && before instanceof HTMLElement && before.isConnected) before.focus()
     }
   }, [])
   const answer = 'al-cell flex-1'
@@ -78,16 +83,26 @@ function Asking({ offer, byTempo, bpm, onAnswer }: Omit<LoopOfferWindowProps, 'o
       )}
     >
       <div
+        ref={windowRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="loop-offer-title"
         aria-describedby="loop-offer-says"
-        className="flex w-full max-w-[420px] flex-col border border-al-border bg-al-panel text-[11px]"
+        tabIndex={-1}
+        className="flex w-full max-w-[420px] flex-col border border-al-border bg-al-panel text-[11px] outline-none"
         data-testid="loop-offer"
         data-stroke={offer.strokeId}
-        // A key held down since before the window opened (Return in the browser lays the sound) answers nothing.
         onKeyDown={(event) => {
-          if (event.repeat) event.preventDefault()
+          // A key held down since before the window opened (Return in the browser lays the sound) answers nothing.
+          if (event.repeat) {
+            event.preventDefault()
+            return
+          }
+          // Enter with the keyboard on the window is the lit answer; on an answer it is that answer's own press.
+          if (event.key === 'Enter' && event.target === event.currentTarget) {
+            event.preventDefault()
+            onAnswer(true)
+          }
         }}
         {...infoProps(LOOP_OFFER_HEADING, loopOfferInfo(offer, byTempo, bpm))}
       >
@@ -101,7 +116,6 @@ function Asking({ offer, byTempo, bpm, onAnswer }: Omit<LoopOfferWindowProps, 'o
         </p>
         <div className="al-bar flex h-10 shrink-0 items-stretch">
           <button
-            ref={extendRef}
             type="button"
             onClick={() => onAnswer(true)}
             className={`${answer} al-cell--on`}

@@ -54,8 +54,8 @@ says that it is still cut at the end.
 
 | | |
 |---|---|
-| The page | A window in the middle of the page, which is dimmed behind it, on every screen and in focus mode alike. Its title names the sound; under it, how long the sound and the piece are and how long the piece would be. Its two answers are two rows tall. Extend the loop is the lit one and has the keyboard: Enter extends. Keep the loop, Esc and a press on the dimmed page keep the loop |
-| The keys | While it asks, the keys are the window's, as with every window over the page: nothing else is done by key or by press until it is answered. When it closes, the focus goes back where it was |
+| The page | A window in the middle of the page, which is dimmed behind it, on every screen and in focus mode alike. Its title names the sound; under it, how long the sound and the piece are and how long the piece would be. Its two answers are two rows tall. Extend the loop is the lit one, and Enter gives it. Keep the loop, Esc and a press on the dimmed page keep the loop |
+| The keys | While it asks, the keys are the window's, as with every window over the page: nothing else is done by key or by press until it is answered. The keyboard is on the window and not on an answer, so a space typed as it opens (an agent's stroke can open it mid-sentence) presses nothing. When it closes, the focus goes back where it was |
 | The agent | `get_state` has the offer as `timeline.loopOffer` while it is up, and `add_strokes` answers with it; `answer_loop_offer` with `extend` true or false is the two presses |
 | A station in control mode | The window is the station's own, and extending is an edit made there, as the piece's length is |
 

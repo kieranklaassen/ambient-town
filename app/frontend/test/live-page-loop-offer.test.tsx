@@ -160,11 +160,12 @@ describe('the page with a sound dropped on a loop it is longer than', () => {
     expect(one('top-bar')!.contains(asks)).toBe(false)
     expect(document.querySelectorAll('[data-testid="loop-offer"]')).toHaveLength(1)
     expect(one('loop-offer-extend')!.dataset.bars).toBe(String(TO_BARS))
-    // The lit answer has the keyboard: Enter extends.
-    expect(document.activeElement).toBe(one('loop-offer-extend'))
+    // The window has the keyboard, and Enter is its lit answer.
+    expect(document.activeElement).toBe(asks)
+    expect(one('loop-offer-extend')!.className.split(' ')).toContain('al-cell--on')
     expect(undescribedControls(one('loop-offer-backdrop')!.parentElement!)).toEqual([])
 
-    await act(async () => void fireEvent.click(one('loop-offer-extend')!))
+    await act(async () => void fireEvent.keyDown(asks, { key: 'Enter', code: 'Enter' }))
     await until(() => expect(one('loop-offer')).toBeNull())
     expect(onField()).toEqual([says(LONG, 0, LONG_SEC)])
     expect(await bars()).toBe(TO_BARS)

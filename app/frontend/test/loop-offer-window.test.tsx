@@ -55,15 +55,23 @@ describe('The window that offers to extend the loop', () => {
     expect(undescribedControls(view.container)).toEqual([])
   })
 
-  it('has Extend the loop as the lit answer, the one the keyboard is on, with Keep the loop beside it', () => {
-    shown()
+  it('has Extend the loop as the lit answer, the one Enter gives, with Keep the loop beside it', () => {
+    const { onAnswer } = shown()
     const extend = screen.getByRole('button', { name: 'Extend the loop' })
     const keep = screen.getByRole('button', { name: 'Keep the loop' })
     expect(extend.dataset.bars).toBe('23')
     expect(extend.className.split(' ')).toContain('al-cell--on')
     expect(keep.className.split(' ')).not.toContain('al-cell--on')
-    // Enter on the answer that has the focus presses it.
-    expect(document.activeElement).toBe(extend)
+    // The keyboard is on the window, not on an answer: a space typed as it opens presses nothing, and Enter extends.
+    const dialog = screen.getByTestId('loop-offer')
+    expect(document.activeElement).toBe(dialog)
+    fireEvent.keyDown(dialog, { key: ' ' })
+    expect(onAnswer).not.toHaveBeenCalled()
+    fireEvent.keyDown(dialog, { key: 'Enter' })
+    expect(onAnswer.mock.calls).toEqual([[true]])
+    // Enter on an answer is that answer's own press, and not a second one of the lit answer.
+    fireEvent.keyDown(keep, { key: 'Enter' })
+    expect(onAnswer).toHaveBeenCalledTimes(1)
     // Two rows tall, under a pointer and a finger alike.
     expect(extend.parentElement!.className.split(' ')).toContain('h-10')
   })
@@ -73,7 +81,7 @@ describe('The window that offers to extend the loop', () => {
     document.body.append(row)
     row.focus()
     const { view } = shown()
-    expect(document.activeElement).toBe(screen.getByTestId('loop-offer-extend'))
+    expect(document.activeElement).toBe(screen.getByTestId('loop-offer'))
     view.rerender(<LoopOfferWindow offer={null} byTempo={false} bpm={120} onAnswer={() => {}} />)
     expect(document.activeElement).toBe(row)
     row.remove()
@@ -112,11 +120,13 @@ describe('The window that offers to extend the loop', () => {
   })
 
   it('does not let a key held since before it opened answer', () => {
-    shown()
-    const extend = screen.getByTestId('loop-offer-extend')
-    // Return in the browser lays the sound: held on, it repeats, and its repeats are not presses on the answer.
-    expect(fireEvent.keyDown(extend, { key: 'Enter', repeat: true })).toBe(false)
-    expect(fireEvent.keyDown(extend, { key: 'Enter' })).toBe(true)
+    const { onAnswer } = shown()
+    // Return in the browser lays the sound: held on, it repeats, and its repeats are no answer.
+    fireEvent.keyDown(screen.getByTestId('loop-offer'), { key: 'Enter', repeat: true })
+    expect(onAnswer).not.toHaveBeenCalled()
+    // Nor a press on an answer the keyboard has been moved to.
+    expect(fireEvent.keyDown(screen.getByTestId('loop-offer-extend'), { key: 'Enter', repeat: true })).toBe(false)
+    expect(fireEvent.keyDown(screen.getByTestId('loop-offer-extend'), { key: 'Enter' })).toBe(true)
   })
 
   it('says in the info view what each does, in seconds in a piece read by time', () => {
