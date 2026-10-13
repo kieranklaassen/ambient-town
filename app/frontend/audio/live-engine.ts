@@ -1069,6 +1069,16 @@ export class LiveEngine {
   }
 
   /**
+   * Whether the piece plays on another loop than the transport yet counts in:
+   * a loop brace came, went or moved, and the graph has not taken it. For
+   * those few moments the transport's seconds cannot be read as a place on
+   * the timeline, and whoever draws the playhead leaves it where it is.
+   */
+  get betweenLoops(): boolean {
+    return this.loopMove !== null
+  }
+
+  /**
    * Puts the transport where the playhead was on the timeline before the loop
    * that plays became another (`followPlayedLoop`). `told` is the renderer's
    * word that the transport has a new loop: it is the moment to move only if

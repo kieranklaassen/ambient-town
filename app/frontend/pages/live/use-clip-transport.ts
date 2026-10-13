@@ -291,6 +291,12 @@ export function useClipTransport({
         frame = requestAnimationFrame(tick)
         return
       }
+      // A loop brace just came, went or moved, and the engine's transport still counts in the loop before: its
+      // seconds are no place on the timeline until it has been put in the new one (`LiveEngine.betweenLoops`).
+      if (engineRef.current?.betweenLoops) {
+        frame = requestAnimationFrame(tick)
+        return
+      }
       const active = activeTransport()
       const now = active.now()
       const position = active.position(now)

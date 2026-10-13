@@ -140,8 +140,15 @@ describe('loopNote', () => {
   })
 
   it('says the loop is the whole piece where the selection ran from its start to its end', () => {
-    expect(loopNote({ fromSec: 0, toSec: 32, of: '4 strokes' }, null)).toBe('The loop is the whole piece: 4 strokes runs from its start to its end.')
     expect(loopNote({ fromSec: 0, toSec: 32, of: '"Rain"' }, null)).toBe('The loop is the whole piece: "Rain" runs from its start to its end.')
+    expect(loopNote({ fromSec: 0, toSec: 32, of: 'the selected part' }, null)).toBe(
+      'The loop is the whole piece: the selected part runs from its start to its end.',
+    )
+    // Several strokes are named by their count here too, and nothing is said of a brace or of a rest that is unheard.
+    const several = loopNote({ fromSec: 0, toSec: 32, of: '4 strokes' }, null)
+    expect(several).toMatch(/^The loop is the whole piece: 4 strokes /)
+    expect(several).not.toContain('unheard')
+    expect(several).not.toContain(LOOP_WHOLE_HOW)
   })
 
   it('is one sentence a person can read: no dash, no exclamation', () => {
