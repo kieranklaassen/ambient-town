@@ -29,6 +29,7 @@ import {
 } from '@/audio/factory-sounds'
 import { CHANCE_CHOICES } from '@/audio/passes'
 import { shortcutLabel } from '@/pages/live/keymap'
+import { SOUND_UNREADABLE, type SoundTools } from '@/pages/live/sound-rows'
 import { switchedOffNote } from '@/pages/live/station-words'
 import {
   CHORD_PASS_CHOICES,
@@ -119,6 +120,7 @@ function Page({
   takes,
   vary: varyAtFirst,
   brief,
+  sound,
   spies,
 }: {
   laid: SampleRegion
@@ -129,6 +131,7 @@ function Page({
   takes: boolean
   vary: VaryAmounts
   brief?: boolean
+  sound?: SoundTools
   spies: Spies
 }) {
   const [held, setHeld] = useState(laid)
@@ -168,6 +171,7 @@ function Page({
             if (drawn && takes) setHeld((was) => withChords(was, drawn))
             return drawn
           }}
+          sound={sound}
           onClose={() => {
             spies.onClose()
             setOpen(false)
@@ -187,6 +191,7 @@ function setup({
   takes = true,
   vary = VARY,
   brief,
+  sound,
   random = () => undefined,
 }: {
   of?: SampleRegion
@@ -198,6 +203,8 @@ function setup({
   vary?: VaryAmounts
   /** A small screen, whose bar has Vary and Sounds. */
   brief?: boolean
+  /** Clean audio and Pull instrument, where the page hands them: not on a remote. */
+  sound?: SoundTools
   /** What Random draws; nothing unless the test says. */
   random?: () => StrokeChords | undefined
 } = {}) {
@@ -213,7 +220,7 @@ function setup({
     onRandom: vi.fn(random),
     onClose: vi.fn(),
   }
-  const view = render(<Page laid={of} shift={shift} againHeld={againHeld} quantizeHeld={quantizeHeld} byTempo={byTempo} takes={takes} vary={vary} brief={brief} spies={spies} />)
+  const view = render(<Page laid={of} shift={shift} againHeld={againHeld} quantizeHeld={quantizeHeld} byTempo={byTempo} takes={takes} vary={vary} brief={brief} sound={sound} spies={spies} />)
   return { spies, view }
 }
 
@@ -374,6 +381,55 @@ describe('StrokeMenu, the rows', () => {
     expect(cell('reverse').firstElementChild?.textContent).toBe('Reverse')
     press('mute')
     expect(muted.spies.onMute).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('StrokeMenu, Sound', () => {
+  const tools = (held?: string) => ({ onClean: vi.fn(), onPull: vi.fn(), held })
+
+  it('has Clean audio and Pull instrument for the stroke\'s sound, under its name, after the rows about the stroke', () => {
+    setup({ sound: tools() })
+    const section = screen.getByTestId('stroke-menu-sound')
+    expect(section.getAttribute('aria-label')).toBe('Sound')
+    expect(screen.getByTestId('stroke-menu-sound-aside').textContent).toBe(pad.name)
+    expect([...section.querySelectorAll('button')].map((row) => row.textContent)).toEqual(['Clean audio', 'Pull instrument'])
+    const order = [...screen.getByTestId('stroke-menu').querySelectorAll('[data-testid]')].map((each) => each.getAttribute('data-testid'))
+    expect(order.indexOf('stroke-menu-delete')).toBeLessThan(order.indexOf('stroke-menu-sound'))
+    expect(order.indexOf('stroke-menu-sound')).toBeLessThan(order.indexOf('stroke-menu-randomize'))
+    expect(infoOf('clean')).toMatchObject({ title: 'Clean', text: expect.stringContaining('Opens the sound of this stroke in a window with its sudden loud parts ringed') })
+    expect(infoOf('clean')?.text).toContain('The stroke and its sound stay as they are.')
+    expect(infoOf('pull')).toMatchObject({ title: 'Pull instrument', text: expect.stringContaining('every note and hit in it marked and named') })
+    expect(undescribedControls(document.body)).toEqual([])
+  })
+
+  it('opens the window that was pressed, and shuts', () => {
+    for (const id of ['clean', 'pull'] as const) {
+      const sound = tools()
+      const { spies } = setup({ sound })
+      press(id)
+      expect(sound.onClean, id).toHaveBeenCalledTimes(id === 'clean' ? 1 : 0)
+      expect(sound.onPull, id).toHaveBeenCalledTimes(id === 'pull' ? 1 : 0)
+      expect(spies.onClose, id).toHaveBeenCalledTimes(1)
+      expect(isOpen(), id).toBe(false)
+      cleanup()
+    }
+  })
+
+  it('holds both at a sound that cannot be opened, and says why', () => {
+    const sound = tools(SOUND_UNREADABLE)
+    setup({ sound })
+    for (const id of ['clean', 'pull'] as const) {
+      expect(cell(id).disabled, id).toBe(true)
+      expect(infoOf(id)?.text, id).toBe(SOUND_UNREADABLE)
+    }
+    expect(cell('delete').disabled).toBe(false)
+  })
+
+  it('is left out where the page hands the menu no way to open a sound, as on a remote', () => {
+    setup()
+    expect(has('sound')).toBe(false)
+    expect(has('clean')).toBe(false)
+    expect(has('pull')).toBe(false)
   })
 })
 

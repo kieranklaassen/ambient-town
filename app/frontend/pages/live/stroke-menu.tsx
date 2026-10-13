@@ -20,6 +20,10 @@
 // Duplicate, Copy and Cut are rows of their own. Again, how often the stroke
 // sounds and the chords stay the whole stroke's.
 //
+// Sound has what opens the stroke's whole sound in a window: Clean audio and
+// Pull instrument (`sound-rows.tsx`), as the menu of a sample in the list has
+// them.
+//
 // The chords are set a turn at a time: the row of turns says the chords in
 // order, a press on one picks it, and a press on a chord of the key puts that
 // turn there. The menu stays open while they are set, since each press is
@@ -40,6 +44,7 @@ import type { VaryAmounts } from '@/audio/factory-sounds'
 import ContextMenu, { MenuCell, MenuCells, MenuItem, MenuNote, MenuSection, type MenuAt } from './context-menu'
 import { dragFreeLabel, shortcutLabel } from './keymap'
 import { RandomizeSection } from './randomize'
+import { SoundRows, type SoundTools } from './sound-rows'
 import { MERGE_NEEDS_TWO } from './stroke-merge'
 import {
   CHORD_PASS_CHOICES,
@@ -103,6 +108,8 @@ interface StrokeMenuProps {
   onChords: (chords: StrokeChords | undefined) => void
   /** Draws a pattern nobody chose and gives it to the stroke; what it drew, or undefined where the sound has too few chords. */
   onRandom: () => StrokeChords | undefined
+  /** Clean audio and Pull instrument, which open the stroke's whole sound in a window. Left out, the menu has neither: on a remote both are the main station's to work. */
+  sound?: SoundTools
   onClose: () => void
 }
 
@@ -120,7 +127,7 @@ export function chordToAdd(steps: readonly number[], choices: readonly number[])
 
 const PASS_NOTE = 'A pass is one time round the loop, or round the sound\'s own lane where Repeats gave it one. Passes are counted from Stop.'
 
-export default function StrokeMenu({ at, stroke, shift, asksEnded = 0, againHeld, several = 1, part, onAgain, vary, onVary, onChance, brief, onReverse, onQuantize, quantizeHeld, byTempo = false, onMute, onDelete, onMerge, onSplit, splitHere = false, onLoop, loopHeld, onChords, onRandom, onClose }: StrokeMenuProps) {
+export default function StrokeMenu({ at, stroke, shift, asksEnded = 0, againHeld, several = 1, part, onAgain, vary, onVary, onChance, brief, onReverse, onQuantize, quantizeHeld, byTempo = false, onMute, onDelete, onMerge, onSplit, splitHere = false, onLoop, loopHeld, onChords, onRandom, sound, onClose }: StrokeMenuProps) {
   // The rows that are about every selected stroke say how many that is. With a part selected they are about the part.
   const all = several > 1 && !part
   const these = all ? `${several} strokes` : ''
@@ -312,6 +319,12 @@ export default function StrokeMenu({ at, stroke, shift, asksEnded = 0, againHeld
         onPick={onDelete}
         testId="stroke-menu-delete"
       />
+      {sound && (
+        // Of the stroke's whole sound, whatever part of it the stroke plays and however many are selected: the window opens one sound.
+        <MenuSection title="Sound" aside={stroke.name} testId="stroke-menu-sound">
+          <SoundRows tools={sound} of="stroke" testId="stroke-menu" />
+        </MenuSection>
+      )}
       <RandomizeSection
         amounts={vary}
         onChange={onVary}

@@ -387,6 +387,8 @@ describe('a command of Find on a station in control mode', () => {
       onScatter: nothing,
       onNewInHand: nothing,
       onStrokeChords: nothing,
+      soundInHand: null,
+      onSoundWindow: nothing,
       bpm: 90,
       onTempo: nothing,
       time: { by: 'time', signature: { beats: 4, unit: 4 }, grid: { step: '1/4', triplet: false, snap: true } },
@@ -402,9 +404,6 @@ describe('a command of Find on a station in control mode', () => {
         { sampleId: 9, name: 'Choir', merged: [] },
       ],
       activeChannel: 7,
-      // A sound dropped on a loop it is longer than: Find has the note's two answers.
-      loopOffer: { strokeId: 'a', soundId: 7, name: 'Rain', soundSec: 45, bars: 16, toBars: 23, cut: false },
-      onLoopOffer: nothing,
     }
   }
 
@@ -413,7 +412,7 @@ describe('a command of Find on a station in control mode', () => {
     const commands = result.current.map((command) => command.id)
     expect(commands.length).toBeGreaterThan(80)
     expect(commands).toEqual(
-      expect.arrayContaining(['mix.merge.7.9', 'mix.split.8', 'panel.publish', 'stroke.chords', 'loopOffer.extend', 'loopOffer.keep', 'loop.whole']),
+      expect.arrayContaining(['mix.merge.7.9', 'mix.split.8', 'panel.publish', 'stroke.chords', 'loop.whole']),
     )
     const unrouted = commands.filter((id) => findRoute(id) === null)
     expect(
@@ -453,9 +452,6 @@ describe('a command of Find on a station in control mode', () => {
       ['panel.publish', 'here'],
       // The menu of a stroke's chords opens on this page; what is set in it is set_stroke_chords, on the main station.
       ['stroke.chords', 'here'],
-      // The note that offers to extend the loop is this station's own, and the piece's length is an edit made here.
-      ['loopOffer.extend', 'here'],
-      ['loopOffer.keep', 'here'],
       // The loop brace is the piece's, like its loop switch: taking it off is an edit made here (set_loop_brace).
       ['loop.whole', 'here'],
       ['hand.new', 'refuse'],

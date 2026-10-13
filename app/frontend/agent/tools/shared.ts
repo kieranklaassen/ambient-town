@@ -78,7 +78,7 @@ export function loopOfferOf(host: AgentHost) {
 
 /** What a tool says beside an offer that is up: who is asked, and what gives their answer. */
 export const LOOP_OFFER_HINT =
-  'A sound dropped on the field is longer than the loop, so its stroke is cut at the loop\'s end (loopOffer): a note at the foot of the field asks the person whether to extend the loop. answer_loop_offer gives their answer: extend true makes the piece long enough for the whole sound, extend false keeps it.'
+  'A sound dropped on the field is longer than the loop, so its stroke is cut at the loop\'s end (loopOffer): a window in the middle of the page asks the person whether to extend the loop, and the page takes no other press until it is answered. answer_loop_offer gives their answer: extend true makes the piece long enough for the whole sound, extend false keeps it.'
 
 /**
  * The loop brace as a tool tells it: where on the timeline the loop comes
