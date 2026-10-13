@@ -1663,6 +1663,12 @@ describe('select_span and edit_span', () => {
     expect((await call(host, 'list_strokes')).selectedPart).toEqual(told)
     // Nothing on the field changed: selecting cuts nothing.
     expect(host.arrangement.snapshot.strokes).toHaveLength(3)
+    // A stroke of it that is moved lets go of the part: it would lie over other audio.
+    await update(host, a, { startSec: 5 })
+    expect(host.state().selectedPart).toBeNull()
+    expect((await call(host, 'get_state')).painting).not.toHaveProperty('selectedPart')
+    await call(host, 'undo')
+    expect(host.state().selectedPart).toMatchObject({ fromSec: 6, toSec: 10 })
     // Selecting anything else lets go of the part.
     await call(host, 'select_stroke', { strokeId: a })
     expect(host.state().selectedPart).toBeNull()
@@ -1750,6 +1756,8 @@ describe('select_span and edit_span', () => {
     const { host, a, b } = await field()
     const result = await call(host, 'edit_span', { action: 'duplicate', fromSec: 6, toSec: 10, strokeIds: [a] })
     expect(result).toMatchObject({ action: 'duplicate', laidFromSec: 10, laidToSec: 14 })
+    // What the copy took the place of: those four seconds of `a` itself, and nothing of `b` on its other rows.
+    expect(result.tookThePlaceOf).toEqual([{ soundId: stored(host, a).sampleId, name: stored(host, a).name, row: 2, fromSec: 10, toSec: 14 }])
     expect(result.strokes).toHaveLength(1)
     expect(result.strokes[0]).toMatchObject({ startSec: 10, durationSec: 4, offsetSec: 2, row: 2 })
     // `a` up to the end of the part, the part again, and what `a` had after that; `b`, on other rows, is whole.
@@ -1773,6 +1781,8 @@ describe('select_span and edit_span', () => {
     const moved = await call(host, 'edit_span', { action: 'move', fromSec: 6, toSec: 10, strokeIds: [a], shiftSec: 14, shiftRows: 4 })
     expect(moved).toMatchObject({ action: 'move', wentSec: 14, wentRows: 4 })
     expect(moved.strokes[0]).toMatchObject({ startSec: 20, durationSec: 4, offsetSec: 2, row: 6 })
+    // Rows 6 to 7 from 20 s had nothing of its sound.
+    expect(moved).not.toHaveProperty('tookThePlaceOf')
     expect(places(host)).toEqual([
       [4, 2, 0, 2],
       [8, 12, 0, 8],
@@ -1800,6 +1810,51 @@ describe('select_span and edit_span', () => {
     expect(await refusal(host, 'edit_span', { action: 'move', fromSec: 6, toSec: 10, strokeIds: [up.strokes[0].strokeId], shiftRows: -1 })).toMatch(
       /Nothing was moved: the part has no room to go that way/,
     )
+  })
+
+  it('says what a part that was laid took the place of, and what the cuts made for it change, of a copy too', async () => {
+    const { host, long } = await setup()
+    // One stroke, 4 to 16 s, fading out over its last 4 s.
+    const [{ strokeId: a }] = await paint(host, [{ soundId: long.soundId, startSec: 4, durationSec: 12, row: 2, fadeOutSec: 4 }])
+    const gone = (fromSec: number, toSec: number) => [{ soundId: long.soundId, name: stored(host, a).name, row: 2, fromSec, toSec }]
+    // A copy of 6 to 8 s laid 7 s on, inside the fade: the stroke gives 13 to 15 s up, and its fade ends at the cut.
+    const copied = await call(host, 'edit_span', { action: 'copy', fromSec: 6, toSec: 8, strokeIds: [a], shiftSec: 7 })
+    expect(copied.tookThePlaceOf).toEqual(gone(13, 15))
+    expect(copied.heard).toEqual(['A fade the cut fell inside ends at the cut now.'])
+    expect(places(host)).toEqual([
+      [4, 9, 0, 2],
+      [13, 2, 2, 2],
+      [15, 1, 11, 2],
+    ])
+    await call(host, 'undo')
+    // Laid before the fade, the copy still takes the place of what was there, and nothing else changes.
+    const early = await call(host, 'edit_span', { action: 'copy', fromSec: 6, toSec: 8, strokeIds: [a], shiftSec: 3 })
+    expect(early.tookThePlaceOf).toEqual(gone(9, 11))
+    expect(early).not.toHaveProperty('heard')
+    await call(host, 'undo')
+    // Moved along its own stroke it says the same, and duplicated into the fade too.
+    const moved = await call(host, 'edit_span', { action: 'move', fromSec: 6, toSec: 8, strokeIds: [a], shiftSec: 7 })
+    expect(moved.tookThePlaceOf).toEqual(gone(13, 15))
+    expect(moved.heard).toEqual(['A fade the cut fell inside ends at the cut now.'])
+    await call(host, 'undo')
+    const again = await call(host, 'edit_span', { action: 'duplicate', fromSec: 11, toSec: 13, strokeIds: [a] })
+    expect(again.tookThePlaceOf).toEqual(gone(13, 15))
+    expect(again.heard).toEqual(['A fade the cut fell inside ends at the cut now.'])
+  })
+
+  it('refuses a part across a repeat of the sound that comes to nothing, and leaves the stroke as it stood', async () => {
+    const { host, short } = await setup()
+    // A short sound three times over: its first repeat starts where the sound is once through.
+    const [{ strokeId: id }] = await paint(host, [{ soundId: short.soundId, startSec: 4, durationSec: short.durationSec * 3, row: 2 }])
+    const seam = 4 + short.durationSec
+    const before = { ...stored(host, id) }
+    for (const action of ['delete', 'crop', 'mute', 'duplicate', 'copy']) {
+      expect(await refusal(host, 'edit_span', { action, fromSec: seam - 0.04, toSec: seam + 0.04, strokeIds: [id], ...(action === 'copy' ? { shiftSec: 8 } : {}) })).toMatch(
+        /Nothing was changed: no part of those strokes can be cut out/,
+      )
+    }
+    expect(host.arrangement.snapshot.strokes).toHaveLength(1)
+    expect(stored(host, id)).toEqual(before)
   })
 
   it('leaves what the person has selected as it is, unless the stroke selected went', async () => {

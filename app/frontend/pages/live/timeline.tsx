@@ -201,6 +201,11 @@ const WHEEL_LINE_PX = 16
 const RECORDING_TAGS = ['rec'] as const
 /** A press that moves less than this is a click, not a drag. */
 const CLICK_SLOP_PX = 3
+/**
+ * And a press that selects a part, or carries one, is a click until it has moved this far: twice as far, since a
+ * click that slips would otherwise change what is selected, or move it a step.
+ */
+const PART_SLOP_PX = 6
 /** Two presses of the brush on a stroke are a double-click when the second lands this soon after the first, and this near it. */
 const DOUBLE_CLICK_MS = 500
 const DOUBLE_CLICK_SLOP_PX = 5
@@ -375,6 +380,8 @@ type Gesture =
       clipId: string | null
       /** A part was selected when it was pressed, with Shift: let go where it landed, the part's nearer end goes there. */
       reaches: boolean
+      /** Pressed with Shift on a stroke, with no part selected: let go where it landed, the stroke joins the selection or leaves it. */
+      toggles: boolean
       moved: boolean
     }
   /**
@@ -2239,9 +2246,9 @@ export default function Timeline({
   }
 
   /** The select tool begins to drag out a part: along `clipId`, or as a box from the open field. */
-  function beginRange(event: ReactPointerEvent<HTMLElement>, clipId: string | null, reaches: boolean) {
+  function beginRange(event: ReactPointerEvent<HTMLElement>, clipId: string | null, reaches: boolean, toggles = false): boolean {
     const at = locate(event)
-    if (!at) return
+    if (!at) return false
     gestureRef.current = {
       kind: 'range',
       pointerId: event.pointerId,
@@ -2251,9 +2258,16 @@ export default function Timeline({
       originY: event.clientY,
       clipId,
       reaches,
+      toggles,
       moved: false,
     }
     captureOnField(event.pointerId)
+    return true
+  }
+
+  /** Ctrl and a click on a Mac asks for the menu, as a right-click does: it takes hold of nothing. */
+  function asksForMenu(event: { ctrlKey: boolean }): boolean {
+    return event.ctrlKey && isMacPlatform()
   }
 
   /** The part a drag has reached: both ends on the grid, and from the open field the strokes its box crosses. */
@@ -2535,14 +2549,14 @@ export default function Timeline({
     // With Shift a selection is being put together: a press that misses a stroke leaves it as it is. With a part
     // selected it moves the part's nearer end when it is let go, as in Live; dragged, it is a new part.
     if (tool === 'select' && event.shiftKey && (onSelectToggle || onRangeSelect)) {
-      if (onRangeSelect) beginRange(event, null, rangeRef.current !== null && onRangeReach !== undefined)
+      if (onRangeSelect && !asksForMenu(event)) beginRange(event, null, rangeRef.current !== null && onRangeReach !== undefined)
       return
     }
     // Open field with the select tool: let go of the selection and move the playhead.
     onSelect(null)
     onSeek(at.sec)
     // And a drag from here is a box: the part of every stroke it crosses.
-    if (tool === 'select' && onRangeSelect) beginRange(event, null, false)
+    if (tool === 'select' && onRangeSelect && !asksForMenu(event)) beginRange(event, null, false)
   }
 
   function handleFieldPointerMove(event: ReactPointerEvent<HTMLDivElement>) {
@@ -2649,7 +2663,12 @@ export default function Timeline({
     }
 
     if (gesture.kind === 'range' || gesture.kind === 'carry') {
-      if (Math.hypot(event.clientX - gesture.originX, event.clientY - gesture.originY) > CLICK_SLOP_PX) {
+      // A mouse that moves with no button down let go where the field did not hear it (over a menu, another window).
+      if (event.pointerType === 'mouse' && event.buttons === 0) {
+        letGoOfRangeGesture()
+        return
+      }
+      if (Math.hypot(event.clientX - gesture.originX, event.clientY - gesture.originY) > PART_SLOP_PX) {
         gesture.moved = true
       }
       if (!gesture.moved) return
@@ -2821,14 +2840,17 @@ export default function Timeline({
 
     if (gesture.kind === 'range') {
       setRangeDraft(null)
-      if (!gesture.moved) {
-        // A click with Shift while a part is selected: the part reaches to there.
-        const at = locate(event)
-        if (gesture.reaches && at) onRangeReach?.(snapSec(at.sec, dragSnapSec(event)), gesture.clipId)
+      const draft = gesture.moved ? rangeDraftAt(gesture, event) : null
+      if (draft && draft.toSec > draft.fromSec) {
+        onRangeSelect?.(draft.fromSec, draft.toSec, draft.ids)
         return
       }
-      const draft = rangeDraftAt(gesture, event)
-      if (draft && draft.toSec > draft.fromSec) onRangeSelect?.(draft.fromSec, draft.toSec, draft.ids)
+      // A click, or a drag that came to no time at all. With Shift while a part is selected the part reaches to
+      // there; with Shift on a stroke otherwise, the stroke joins the selection or leaves it.
+      const at = locate(event)
+      if (gesture.reaches) {
+        if (at) onRangeReach?.(snapSec(at.sec, dragSnapSec(event)), gesture.clipId)
+      } else if (gesture.toggles && gesture.clipId !== null) onSelectToggle?.(gesture.clipId)
       return
     }
 
@@ -2884,16 +2906,18 @@ export default function Timeline({
     if (event.shiftKey && (onSelectToggle || onRangeSelect) && !byHand) {
       // The browser's own Shift and click stretches a selection of text.
       event.preventDefault()
-      // With a part selected, Shift and a click moves the part's end, as in Live: that is heard when it lifts.
+      // With a part selected, Shift and a click moves the part's end, as in Live. And Shift and a drag along the
+      // stroke selects a part of it: so which of them this press is, is heard when it lifts, and a click then
+      // puts the stroke in the selection or takes it out. Where no part can be selected it is a click at once.
       const reaches = rangeRef.current !== null && onRangeReach !== undefined
-      if (!reaches) onSelectToggle?.(clip.id)
-      // And Shift and a drag along the stroke selects a part of it.
-      if (onRangeSelect) beginRange(event, clip.id, reaches)
+      if (!onRangeSelect || asksForMenu(event) || !beginRange(event, clip.id, reaches, !reaches)) {
+        if (!reaches) onSelectToggle?.(clip.id)
+      }
       return
     }
     // The selected part pressed inside it, or one of several selected strokes: a drag carries all of it, and the
     // selection stays as it is until the pointer lifts. (A finger takes hold of the one stroke.)
-    const boxes = !byHand && onRangeCarry ? carriedBy(event, clip, fades) : null
+    const boxes = !byHand && onRangeCarry && !asksForMenu(event) ? carriedBy(event, clip, fades) : null
     const held = boxes && locate(event)
     if (boxes && held) {
       onFollowHold('edit')
@@ -3482,12 +3506,13 @@ export default function Timeline({
                     />
                   )}
                   {pxPerSec > 0 &&
-                    // The part that is selected, or the one being dragged out: a tint over each stroke it is on.
+                    // The part that is selected, or the one being dragged out: a band over each stroke it is on, in
+                    // the colour of the text, so that it shows on a stroke of any colour (the accent is one of them).
                     partBoxes(regions, rangeDraft ?? range).map((box) => (
                       <div
                         key={box.id}
                         aria-hidden="true"
-                        className="pointer-events-none absolute z-10 border-x border-al-accent bg-al-accent/25"
+                        className="pointer-events-none absolute z-10 border-x border-al-text bg-al-text/30"
                         style={{
                           left: box.fromSec * pxPerSec,
                           width: (box.toSec - box.fromSec) * pxPerSec,
@@ -3506,7 +3531,7 @@ export default function Timeline({
                       <div
                         key={box.id}
                         aria-hidden="true"
-                        className="pointer-events-none absolute z-10 border border-dashed border-al-accent bg-al-accent/15"
+                        className="pointer-events-none absolute z-10 border border-dashed border-al-text bg-al-text/15"
                         style={{
                           left: (box.fromSec + carryGhost.deltaSec) * pxPerSec,
                           width: (box.toSec - box.fromSec) * pxPerSec,

@@ -412,6 +412,7 @@ import {
 } from './stroke-chords'
 import StrokeMenu from './stroke-menu'
 import {
+  carriedNote,
   carryLifted,
   carveRange,
   changeRange,
@@ -429,6 +430,7 @@ import {
   rangeOf,
   rangeOfSelection,
   rangeRefusal,
+  rangeStamp,
   removeRange,
   resizeRange,
   roomAfter,
@@ -1083,17 +1085,25 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // A part of strokes that is selected (`stroke-range.ts`): the time between two places, on the strokes it was
   // dragged across, as a time selection is in Live. Its strokes are the selection, and any other selection lets
   // go of it. What works on a stroke then works on the part of it.
-  const [rangeHeld, setRangeHeld] = useState<StrokeRange | null>(null)
-  const range = useMemo(() => rangeOfSelection(rangeHeld, chosen, regions), [rangeHeld, chosen, regions])
+  // It is held with where its strokes lay when it was made (`rangeStamp`): an undo, or an edit by an agent or
+  // another station, that moves or trims one of them lets go of it, so it never lies over other audio.
+  const [rangeHeld, setRangeHeld] = useState<{ range: StrokeRange; stamp: string } | null>(null)
+  const range = useMemo(
+    () => (rangeHeld && rangeStamp(rangeHeld.range, regions) === rangeHeld.stamp ? rangeOfSelection(rangeHeld.range, chosen, regions) : null),
+    [rangeHeld, chosen, regions],
+  )
   useEffect(() => {
     // What is held and is no part any more is let go of: only that one, never a part selected since.
     if (rangeHeld !== null && range === null) setRangeHeld((held) => (held === rangeHeld ? null : held))
   }, [rangeHeld, range])
   /** A part is selected, on these strokes, which are then the selection. With null the part is let go of and the strokes stay selected. */
-  const holdRange = useCallback((next: StrokeRange | null) => {
-    setRangeHeld(next)
-    if (next) setSelection(selectAll(next.ids))
-  }, [])
+  const holdRange = useCallback(
+    (next: StrokeRange | null) => {
+      setRangeHeld(next && { range: next, stamp: rangeStamp(next, arrangement.strokes) })
+      if (next) setSelection(selectAll(next.ids))
+    },
+    [arrangement],
+  )
   // The marker picked in its lane: the arrows, Delete and Rename are about it while it is.
   const [pickedMarkerId, setPickedMarkerId] = useState<string | null>(null)
   const [renamingMarkerId, setRenamingMarkerId] = useState<string | null>(null)
@@ -3905,8 +3915,12 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     if (!next) return null
     const cuts = cutsInto(next, arrangement.strokes)
     setPickedMarkerId(null)
-    setSelection(selectAll(next.ids))
-    setRangeHeld(cuts ? next : null)
+    // Over whole strokes only, the strokes are selected and there is no part.
+    if (cuts) holdRange(next)
+    else {
+      setRangeHeld(null)
+      setSelection(selectAll(next.ids))
+    }
     if (cuts && transportRef.current !== 'playing') placePlayhead(next.fromSec)
     return next
   }
@@ -3958,7 +3972,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     arrangement.commit(carried.strokes, `${copy ? 'Copy' : 'Move'} ${what}`)
     if (range) {
       holdRange(carried.range)
-      sayInPassing(partNote(copy ? 'Copied' : 'Moved', lifted.carved, of.fromSec, of.toSec), 'part')
+      sayInPassing(carriedNote(copy ? 'Copied' : 'Moved', lifted, carried), 'part')
     } else setSelection(selectAll(carried.moved.map((stroke) => stroke.id)))
     return true
   }

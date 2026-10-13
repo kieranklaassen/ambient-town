@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  carriedNote,
   carryLifted,
   carveRange,
   changeRange,
@@ -24,6 +25,7 @@ import {
   rangeOf,
   rangeOnField,
   rangeRefusal,
+  rangeStamp,
   removeRange,
   resizeRange,
   strokesInBox,
@@ -150,6 +152,20 @@ describe('rangeOf, strokesInBox, rangeOnField', () => {
     expect(rangeOfSelection(null, [], FIELD)).toBeNull()
   })
 
+  it('is stamped by where its strokes lie and what of their sound they play', () => {
+    const range = { fromSec: 3, toSec: 5, ids: ['a', 'b'] }
+    const stamp = rangeStamp(range, FIELD)
+    // The order of the field, and strokes that are not its own, make no odds.
+    expect(rangeStamp(range, [C, B, A])).toBe(stamp)
+    expect(rangeStamp(range, [A, B, { ...C, startSec: 21 }])).toBe(stamp)
+    expect(rangeStamp(range, [A, { ...B, muted: true }, C])).toBe(stamp)
+    // A stroke of it that is moved, trimmed, slid, turned round or gone makes it another.
+    for (const change of [{ startSec: 2.5 }, { durationSec: 5 }, { offsetSec: 1 }, { reversed: true }]) {
+      expect(rangeStamp(range, [{ ...A, ...change }, B, C])).not.toBe(stamp)
+    }
+    expect(rangeStamp(range, [B, C])).not.toBe(stamp)
+  })
+
   it('is all of some strokes from where the first starts to where the last ends', () => {
     expect(wholeRange([B, A])).toEqual({ fromSec: 2, toSec: 10, ids: ['b', 'a'] })
     expect(wholeRange([])).toBeNull()
@@ -233,6 +249,31 @@ describe('carveRange', () => {
       [11, 1],
       [12, 3],
     ])
+  })
+
+  it('leaves a stroke as it stood where a part across a repeat of its sound comes to nothing', () => {
+    // A 2 s sound repeated, 10..20 s. 80 ms across the repeat at 12 s: the cut 40 ms before it is made on the
+    // repeat, and 40 ms after it is less than a stroke can be, so no piece lies between the two ends.
+    const looped = stroke('l', 10, { durationSec: 10, sourceDurationSec: 2 })
+    const range = { fromSec: 11.96, toSec: 12.04, ids: ['l'] }
+    expect(partOn(looped, range.fromSec, range.toSec)).not.toBeNull()
+    const carved = carveRange([looped], range)
+    expect(carved.strokes).toEqual([looped])
+    expect(carved.strokes[0]).toBe(looped)
+    expect([carved.inside, carved.of, carved.cut, carved.loading]).toEqual([[], [], [], []])
+    expect(rangeRefusal(carved)).toBe('No stroke has a part there.')
+    // Nothing takes the stroke off for it: Crop least of all, which keeps what is inside.
+    expect(cropRange([looped], range).strokes).toEqual([looped])
+    expect(removeRange([looped], range).strokes).toEqual([looped])
+    expect(changeRange([looped], range, (piece) => ({ ...piece, muted: true })).strokes).toEqual([looped])
+    expect(copyRange([looped], range)).toBeNull()
+    expect(duplicateRange([looped], range, LOOP)).toBeNull()
+    expect(liftRange([looped], range, true)).toBeNull()
+    // Beside a stroke that does have a part there, that one is cut and this one stays whole.
+    const both = carveRange([looped, stroke('m', 10, { row: 6, sampleId: 2, durationSec: 10, sourceDurationSec: 10 })], { ...range, ids: ['l', 'm'] })
+    expect(both.strokes[0]).toBe(looped)
+    expect(both.of.map((each) => each.id)).toEqual(['m'])
+    expect(both.inside.map((each) => [each.startSec, each.durationSec].map((sec) => Math.round(sec * 100) / 100))).toEqual([[11.96, 0.08]])
   })
 
   it('cuts a level line at the level that played, as Split does', () => {
@@ -362,6 +403,20 @@ describe('copying and pasting', () => {
     // A stroke of another sound, or on other rows, is left alone by a part too.
     const elsewhere = pasteCopied([A, stroke('d', 20, { sampleId: 2 }), stroke('e', 20, { row: 6 })], part, 22, LOOP)
     expect(elsewhere.strokes).toHaveLength(4)
+    expect(elsewhere.gaveWay).toEqual([])
+  })
+
+  it('says what gave way where a part landed, and what the cuts made for it change', () => {
+    const part = copyRange(FIELD, { fromSec: 3, toSec: 4, ids: ['a'] })!
+    expect(pasteCopied(FIELD, part, 22, LOOP).gaveWay).toEqual([{ sampleId: 1, name: 'C', row: 0, fromSec: 22, toSec: 23 }])
+    expect(pasteCopied(FIELD, part, 22, LOOP).asides).toEqual([])
+    // Where it lands on nothing of its sound, and where whole strokes are laid, nothing gives way.
+    expect(pasteCopied(FIELD, part, 12, LOOP)).toMatchObject({ gaveWay: [], asides: [] })
+    expect(pasteCopied(FIELD, copyStrokes([A])!, 22, LOOP)).toMatchObject({ gaveWay: [], asides: [] })
+    // `c` fades out over its last 4 s: the cut at 23 s falls inside the fade.
+    const faded = [A, B, { ...C, fadeOutSec: 4 }]
+    const laid = pasteCopied(faded, copyRange(faded, { fromSec: 3, toSec: 4, ids: ['a'] })!, 22, LOOP)
+    expect(laid.asides).toEqual(['A fade the cut fell inside ends at the cut now.'])
   })
 })
 
@@ -378,6 +433,8 @@ describe('duplicateRange', () => {
       ['new', 5, 2, 1],
     ])
     expect([laid.fromSec, laid.toSec]).toEqual([5, 7])
+    // What the copy took the place of: those two seconds of `a` itself.
+    expect(laid.gaveWay).toEqual([{ sampleId: 1, name: 'A', row: 0, fromSec: 5, toSec: 7 }])
     expect(nothingDoubled(laid.strokes)).toBe(true)
     // The strokes that touch on a row touch: none fades into another for it.
     for (const fades of effectiveFades(laid.strokes).values()) expect(fades).toEqual({ fadeInSec: 0, fadeOutSec: 0 })
@@ -422,6 +479,29 @@ describe('carrying a part', () => {
     ])
     expect(carried.moved.map((each) => each.row)).toEqual([4])
     expect(carried.range).toEqual({ fromSec: 13, toSec: 15, ids: carried.moved.map((each) => each.id) })
+    // Rows 4 and 5 had nothing of its sound.
+    expect(carried.gaveWay).toEqual([])
+  })
+
+  it('says what gave way where it was carried to, and of a copy only the cuts where it landed', () => {
+    // `a` fades in over 2.5 s, so the cut at 3 s falls inside its fade; `c` fades out over its last 4 s.
+    const field = [{ ...A, fadeInSec: 2.5 }, B, { ...C, fadeOutSec: 4 }]
+    const lifted = liftRange(field, range, true)!
+    // Moved onto rows of its sound that are empty: the cuts are the two where it was taken out.
+    const moved = carryLifted(lifted, 8, 0, false, LOOP, ROOM_ROWS)
+    expect(moved.gaveWay).toEqual([])
+    expect(moved.asides).toEqual(['A fade the cut fell inside ends at the cut now.'])
+    expect(carriedNote('Moved', lifted, moved)).toBe('Moved 2 s of "A". A fade the cut fell inside ends at the cut now.')
+    // Copied there, nothing is cut at all, and the line says no cut.
+    const copied = carryLifted(lifted, 8, 0, true, LOOP, ROOM_ROWS)
+    expect(copied.asides).toEqual([])
+    expect(carriedNote('Copied', lifted, copied)).toBe('Copied 2 s of "A".')
+    // Copied onto `c`, 22..24 s: `c` gives those two seconds up, and is cut inside its fade.
+    const onto = carryLifted(lifted, 19, 0, true, LOOP, ROOM_ROWS)
+    expect(onto.gaveWay).toEqual([{ sampleId: 1, name: 'C', row: 0, fromSec: 22, toSec: 24 }])
+    expect(carriedNote('Copied', lifted, onto)).toBe('Copied 2 s of "A". A fade the cut fell inside ends at the cut now.')
+    // Moved there both cuts are made, and what they change is said once.
+    expect(carryLifted(lifted, 19, 0, false, LOOP, ROOM_ROWS).asides).toEqual(['A fade the cut fell inside ends at the cut now.'])
   })
 
   it('carried along its own stroke it takes the place of what the stroke had there, and leaves a gap behind', () => {

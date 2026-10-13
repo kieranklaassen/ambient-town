@@ -121,6 +121,20 @@ export function rangeOfSelection(
   return selected.every((stroke) => ids.has(stroke.id)) ? kept : null
 }
 
+/**
+ * Where the strokes of a range lie and what of their sound they play, as one string: while it is the same the
+ * range is about the strokes it was made on. An undo, or an edit by anyone else, that moves or trims one of them
+ * makes it another, and the range is then let go of rather than left lying over other audio.
+ */
+export function rangeStamp(range: StrokeRange, strokes: readonly SampleRegion[]): string {
+  const ids = new Set(range.ids)
+  return strokes
+    .filter((stroke) => ids.has(stroke.id))
+    .map((stroke) => [stroke.id, stroke.startSec, stroke.durationSec, stroke.offsetSec, stroke.reversed ? 1 : 0].join(':'))
+    .sort()
+    .join('|')
+}
+
 /** Whether the range cuts into a stroke: whether any of its strokes is in it only in part. */
 export function cutsInto(range: StrokeRange, strokes: readonly SampleRegion[]): boolean {
   const ids = new Set(range.ids)
@@ -259,17 +273,37 @@ export function carveRange(strokes: readonly SampleRegion[], range: StrokeRange)
   cutAt(range.fromSec, ({ stroke, part }) => part.fromSec > stroke.startSec)
   cutAt(range.toSec, ({ stroke, part }) => part.toSec < clipEndSec(stroke))
 
-  const inside: SampleRegion[] = []
+  // By its middle: a cut on a repeat of the sound is made a hair after the place asked for.
+  const within = (piece: SampleRegion, part: StrokePart) => {
+    const middle = piece.startSec + piece.durationSec / 2
+    return middle > part.fromSec && middle < part.toSec
+  }
   const pieces = new Map<string, SampleRegion[]>()
   for (const stroke of field) {
     const of = owner.get(stroke.id)
-    const whose = of === undefined ? undefined : origin.get(of)
-    if (of === undefined || !whose) continue
-    pieces.set(of, [...(pieces.get(of) ?? []), stroke])
-    // By its middle: a cut on a repeat of the sound is made a hair after the place asked for.
-    const middle = stroke.startSec + stroke.durationSec / 2
-    if (middle > whose.part.fromSec && middle < whose.part.toSec) inside.push(stroke)
+    if (of !== undefined && origin.has(of)) pieces.set(of, [...(pieces.get(of) ?? []), stroke])
   }
+  // A stroke none of whose pieces came to lie inside has no part after all, and stays as it stood: a cut that falls
+  // a hair before a repeat of the sound is made on the repeat, which can leave a part shorter than that with nothing.
+  const none = new Set([...origin].filter(([id, { part }]) => !(pieces.get(id) ?? []).some((piece) => within(piece, part))).map(([id]) => id))
+  if (none.size > 0) {
+    const back = new Set<string>()
+    field = field.flatMap((stroke) => {
+      const of = owner.get(stroke.id)
+      if (of === undefined || !none.has(of)) return [stroke]
+      if (back.has(of)) return []
+      back.add(of)
+      return [origin.get(of)!.stroke]
+    })
+    for (const id of none) {
+      origin.delete(id)
+      pieces.delete(id)
+    }
+  }
+  const inside = field.filter((stroke) => {
+    const whose = origin.get(owner.get(stroke.id) ?? '')
+    return whose !== undefined && within(stroke, whose.part)
+  })
   const cut: SplitStroke[] = []
   for (const [id, { stroke }] of origin) {
     const mine = pieces.get(id) ?? []
@@ -396,31 +430,59 @@ export function copyStrokes(strokes: readonly SampleRegion[]): CopiedStrokes | n
   return range && { strokes, fromSec: range.fromSec, toSec: range.toSec, part: false }
 }
 
+/** What a stroke gave up to a part that was laid over it: so much of it, between these two seconds. */
+export interface GaveWay {
+  sampleId: number
+  name: string
+  row: number
+  fromSec: number
+  toSec: number
+}
+
+/** What laying a part did to the strokes it landed on. */
+export interface Landing {
+  /** What strokes of its sound gave up where it landed, each as it lay there. Empty where it landed on none. */
+  gaveWay: readonly GaveWay[]
+  /** What the cuts made for it change in the sound past the joins (`splitAsides`), each said once. */
+  asides: readonly string[]
+}
+
+const NO_LANDING: Landing = { gaveWay: [], asides: [] }
+
 /**
  * The field with room made for these pieces: where one lands, every other
  * stroke of its sound that shares a row with it gives up what it had there,
  * as a clip laid in Live takes the place of what its track had.
  */
-function clearedUnder(strokes: readonly SampleRegion[], pieces: readonly SampleRegion[]): readonly SampleRegion[] {
+function clearedUnder(strokes: readonly SampleRegion[], pieces: readonly SampleRegion[]): Landing & { strokes: readonly SampleRegion[] } {
   let field = strokes
+  const gaveWay: GaveWay[] = []
+  const asides: string[] = []
   for (const piece of pieces) {
     const end = clipEndSec(piece)
     const under = field.filter(
       (stroke) => stroke.sampleId === piece.sampleId && rowsOverlap(stroke, piece) && partOn(stroke, piece.startSec, end) !== null,
     )
     if (under.length === 0) continue
-    field = removeRange(field, { fromSec: piece.startSec, toSec: end, ids: under.map((stroke) => stroke.id) }).strokes
+    const { strokes: cleared, carved } = removeRange(field, { fromSec: piece.startSec, toSec: end, ids: under.map((stroke) => stroke.id) })
+    if (carved.inside.length === 0) continue
+    field = cleared
+    for (const gone of carved.inside) {
+      gaveWay.push({ sampleId: gone.sampleId, name: gone.name, row: gone.row, fromSec: gone.startSec, toSec: clipEndSec(gone) })
+    }
+    for (const aside of splitAsides(carved)) if (!asides.includes(aside)) asides.push(aside)
   }
-  return field
+  return { strokes: field, gaveWay, asides }
 }
 
 /** The field with these pieces laid on it: over what is there, or with `part` in its place (`clearedUnder`). */
-function laidOn(strokes: readonly SampleRegion[], pieces: readonly SampleRegion[], part: boolean): SampleRegion[] {
-  return [...(part ? clearedUnder(strokes, pieces) : strokes), ...pieces]
+function laidOn(strokes: readonly SampleRegion[], pieces: readonly SampleRegion[], part: boolean): Landing & { strokes: SampleRegion[] } {
+  const under = part ? clearedUnder(strokes, pieces) : { strokes, ...NO_LANDING }
+  return { strokes: [...under.strokes, ...pieces], gaveWay: under.gaveWay, asides: under.asides }
 }
 
-/** What was laid on the field: the strokes it is now, and the time they lie in. */
-export interface Laid {
+/** What was laid on the field: the strokes it is now, the time they lie in, and what they landed on. */
+export interface Laid extends Landing {
   strokes: readonly SampleRegion[]
   laid: readonly SampleRegion[]
   fromSec: number
@@ -441,7 +503,7 @@ export function pasteCopied(strokes: readonly SampleRegion[], copied: CopiedStro
     copied.strokes.map((stroke) => ({ ...stroke, id: createRegionId(), startSec: Math.max(0, stroke.startSec + shift) })),
     loopLengthSec,
   )
-  return { strokes: laidOn(strokes, laid, copied.part), laid, fromSec, toSec: Math.min(loopLengthSec, fromSec + length) }
+  return { ...laidOn(strokes, laid, copied.part), laid, fromSec, toSec: Math.min(loopLengthSec, fromSec + length) }
 }
 
 /** Whether the range ends where the loop does: there is no room after it for anything. */
@@ -464,7 +526,7 @@ export function duplicateRange(strokes: readonly SampleRegion[], range: StrokeRa
     loopLengthSec,
   )
   if (laid.length === 0) return null
-  return { strokes: laidOn(strokes, laid, true), laid, fromSec: range.toSec, toSec: Math.min(loopLengthSec, range.toSec + length) }
+  return { ...laidOn(strokes, laid, true), laid, fromSec: range.toSec, toSec: Math.min(loopLengthSec, range.toSec + length) }
 }
 
 /** A part taken hold of, to be carried somewhere: the field as it stood, and the part cut free of its strokes. */
@@ -494,8 +556,12 @@ export function carryLimits(lifted: Lifted, loopLengthSec: number, fieldRows: nu
   )
 }
 
-/** The part carried somewhere: the field with it there, the pieces it is, and the range that is on them. */
-export interface Carried {
+/**
+ * The part carried somewhere: the field with it there, the pieces it is, the range that is on them, and what it
+ * landed on. Its `asides` are of every cut the carry made: at the two ends of the part where it was taken out of
+ * its strokes (a copy makes none there), and where it landed.
+ */
+export interface Carried extends Landing {
   strokes: readonly SampleRegion[]
   moved: readonly SampleRegion[]
   range: StrokeRange
@@ -521,7 +587,7 @@ export function carryLifted(
   const { deltaSec: bySec, deltaRows: byRows } = heldInRoom(carryLimits(lifted, loopLengthSec, fieldRows), deltaSec, deltaRows)
   const pieces = lifted.carved.inside
   if (bySec === 0 && byRows === 0) {
-    return { strokes: lifted.base, moved: pieces, range: lifted.range, deltaSec: 0, deltaRows: 0 }
+    return { strokes: lifted.base, moved: pieces, range: lifted.range, deltaSec: 0, deltaRows: 0, ...NO_LANDING }
   }
   const moved = pieces.map((piece) => ({
     ...piece,
@@ -532,12 +598,19 @@ export function carryLifted(
   const rest = copy ? lifted.base : without(lifted.carved.strokes, pieces)
   // Whole strokes that are moved stay where they stood in the order of the field, as one that is dragged does.
   const inPlace = !copy && !lifted.replaces ? new Map(moved.map((piece) => [piece.id, piece])) : null
+  const landed = inPlace
+    ? { strokes: lifted.carved.strokes.map((stroke) => inPlace.get(stroke.id) ?? stroke), ...NO_LANDING }
+    : laidOn(rest, moved, lifted.replaces)
+  // A copy leaves its strokes whole: only where it lands is anything cut.
+  const lifting = copy ? [] : splitAsides(lifted.carved)
   return {
-    strokes: inPlace ? lifted.carved.strokes.map((stroke) => inPlace.get(stroke.id) ?? stroke) : laidOn(rest, moved, lifted.replaces),
+    strokes: landed.strokes,
     moved,
     range: { fromSec: lifted.range.fromSec + bySec, toSec: lifted.range.toSec + bySec, ids: moved.map((piece) => piece.id) },
     deltaSec: bySec,
     deltaRows: byRows,
+    gaveWay: landed.gaveWay,
+    asides: [...lifting, ...landed.asides.filter((aside) => !lifting.includes(aside))],
   }
 }
 
@@ -561,6 +634,11 @@ export function partWords(of: readonly SampleRegion[], fromSec: number, toSec: n
  */
 export function partNote(did: string, carved: Carved, fromSec: number, toSec: number): string {
   return [`${did} ${partWords(carved.of, fromSec, toSec)}.`, ...splitAsides(carved)].join(' ')
+}
+
+/** The same for a part that was carried: what its cuts change is of the cuts the carry made (`Carried.asides`). */
+export function carriedNote(did: string, lifted: Lifted, carried: Carried): string {
+  return [`${did} ${partWords(lifted.carved.of, lifted.range.fromSec, lifted.range.toSec)}.`, ...carried.asides].join(' ')
 }
 
 /** Why a range has no part to work on, in a sentence for the person. */

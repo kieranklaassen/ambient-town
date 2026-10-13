@@ -36,10 +36,22 @@ A box that takes in all of every stroke it crosses selects those strokes and
 no part, as a box drawn round clips selects them: what then works on them is
 what works on several selected strokes (below).
 
+A press that is let go within 6 px of where it came down is a click and
+makes no part: with Shift on a stroke it adds the stroke to the selection or
+lets it go, when the pointer lifts. On a Mac, Ctrl and a click is the
+right-click and starts no drag.
+
+A press on the open field moves the playhead there as it always did, while
+the loop plays too: a box dragged from the open field while it plays makes
+the loop jump to where the box began.
+
 An end nearer an end of a stroke than 50 ms, the shortest a stroke can be,
 is that end; a stroke with less than 50 ms inside the part has no part in
 it. A click, Escape, or selecting anything else lets go of the part. Escape
-leaves its strokes selected.
+leaves its strokes selected. So does an undo, or an edit by the agent or
+anyone else, that moves, trims or turns round one of its strokes: the part
+would lie over other audio than it was made on. A redo that puts them back
+brings the part back.
 
 A finger selects no part: it has no Shift, and its drag on the open field
 moves the view while zoomed in. On a touch screen the agent is the way.
@@ -112,6 +124,19 @@ So a part duplicated along its own stroke leaves nothing playing twice: the
 stroke up to the end of the part, the part again, and what is left of the
 stroke after that.
 
+Where the part lands the strokes that give way are cut as Split cuts, and
+the line that passes says what those cuts change, as it does for the cuts
+where the part was taken out. A copy cuts nothing where it came from.
+
+## A part too short to cut
+
+A cut within 50 ms before a repeat of a stroke's sound is made on the
+repeat (`docs/split.md`), and a piece is never under 50 ms. So a part under
+about 100 ms that lies across a repeat can come to nothing: no piece lies
+between its two ends. Such a stroke is left as it stood, whatever the edit,
+and the line that passes, or the agent's answer, says no part could be cut
+out there.
+
 ## Several selected strokes
 
 With no part and several strokes selected (Shift and a click, a box round
@@ -133,7 +158,7 @@ One selected stroke is dragged, nudged and duplicated as it always was.
 | Tool | Does |
 |---|---|
 | `select_span` | Selects a part for the person: `fromSec`, `toSec`, and `strokeIds` or `soundId` to say which strokes. `get_state` and `list_strokes` name the part while it is selected (`selectedPart`) |
-| `edit_span` | Edits a part by its two seconds, never by what is selected: `action` is `delete`, `duplicate`, `crop`, `split`, `mute`, `unmute`, `reverse`, `move` or `copy`; `move` and `copy` take `shiftSec` and `shiftRows`. The answer has the pieces the part now is, how far a carry went, and under `heard` what of the cuts changes the sound |
+| `edit_span` | Edits a part by its two seconds, never by what is selected: `action` is `delete`, `duplicate`, `crop`, `split`, `mute`, `unmute`, `reverse`, `move` or `copy`; `move` and `copy` take `shiftSec` and `shiftRows`. The answer has the pieces the part now is, how far a carry went, under `tookThePlaceOf` what strokes of its sound gave up where it landed, and under `heard` what of the cuts changes the sound |
 
 Seconds are taken as given: the snap is not applied.
 

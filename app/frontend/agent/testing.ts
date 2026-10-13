@@ -81,7 +81,7 @@ import { createPickPrefs } from '@/pages/live/pick-prefs'
 import { LoopOffers } from '@/pages/live/loop-offer'
 import { Proposals } from '@/pages/live/proposals'
 import { Sketches } from '@/pages/live/sketches'
-import { cutsInto, rangeOf, rangeOfSelection, type StrokeRange } from '@/pages/live/stroke-range'
+import { cutsInto, rangeOf, rangeOfSelection, rangeStamp, type StrokeRange } from '@/pages/live/stroke-range'
 import type { SampleItem } from '@/pages/live/sample-library'
 import {
   SESSION_NAME_LENGTH,
@@ -672,7 +672,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   // The strokes selected beside the one picked last (`select` with `add`), and the stroke they were picked with.
   let alsoSelected: { with: string | null; ids: string[] } = { with: null, ids: [] }
   // The part of strokes that is selected, until anything else is: as the page holds it (`stroke-range.ts`).
-  let partHeld: StrokeRange | null = null
+  let partHeld: { range: StrokeRange; stamp: string } | null = null
   const page: AgentPageState = {
     audio: { started: engine !== null, status: engine ? 'live' : 'starting', error: null },
     scheme: 'graphite',
@@ -764,8 +764,10 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     // As the page has it: the part while its strokes are what is selected.
     get selectedPart() {
       const ids: readonly string[] = this.selectedIds
+      // And while its strokes lie where they lay when it was made: an undo that moves one lets go of it.
+      if (!partHeld || rangeStamp(partHeld.range, arrangement.strokes) !== partHeld.stamp) return null
       return rangeOfSelection(
-        partHeld,
+        partHeld.range,
         ids.map((id) => ({ id })),
         arrangement.strokes,
       )
@@ -2082,7 +2084,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       alsoSelected = { with: last, ids: [...next.ids] }
       page.selectedId = last
       page.selectedMarkerId = null
-      partHeld = cutsInto(next, arrangement.strokes) ? next : null
+      partHeld = cutsInto(next, arrangement.strokes) ? { range: next, stamp: rangeStamp(next, arrangement.strokes) } : null
       return next
     },
     // Merge without a render behind it: what a merge comes to is worked out as on the page, and the

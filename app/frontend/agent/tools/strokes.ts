@@ -53,6 +53,7 @@ import {
   partBoxes,
   rangeOf,
   removeRange,
+  type GaveWay,
   type StrokeRange,
 } from '@/pages/live/stroke-range'
 import { SPLIT_SHORTEST, splitAsides, splitHeld, splitStrokesAt } from '@/pages/live/stroke-split'
@@ -984,7 +985,7 @@ export const strokeTools: AgentTool[] = [
     name: 'edit_span',
     title: 'Edit a part of strokes',
     description:
-      `Edits the part of strokes that lies between two times and leaves the rest of each stroke as it was: what the person's keys and drags do with a part selected (select_span). By stroke ids, or by a sound, or with neither every stroke that lies there; never by what is selected. action is one of: "delete", the part goes and leaves a gap (Delete, and Cut); "duplicate", the part again right after itself, up to the end of the piece (Mod+D); "crop", the part stays and the rest of those strokes goes (Mod+Shift+J, Crop Clip in Ableton Live); "split", cuts at both ends and takes nothing off (Mod+E with a part selected); "mute" and "unmute", the part alone; "reverse", the part alone is turned round and plays the same part of its sound the other way (R); "move", the part comes out of its strokes and lands shiftSec later and shiftRows further down the field (a drag of the part, or the arrow keys by a step); "copy", a copy of it lands there and the strokes stay whole (the same drag with Option held, Ctrl off a Mac; Copy and Paste). Each stroke is cut at the two ends of the part as split_strokes cuts, so what holds there holds here: the pieces each play the part of the sound they played at the level that played, an end within ${PART_SHORTEST} of an end of a stroke is that end, a stroke that repeats its sound and is cut inside a repeat gets the rest of that repeat as a piece of its own, for 5 ms at a cut made partway through a sound the piece before it runs on under the next, and the answer says under heard what else of the cuts changes the sound. A part that is laid somewhere (duplicate, move, copy) takes the place of what its own sound had there on the rows it shares: strokes of other sounds, and on other rows, are left as they are, and lie over it. move and copy go no further than keeps all of the part inside the piece and the field, and the answer says how far it went. A stroke whose sound is still loading cannot be cut and is left out (leftOut). One undo step.`,
+      `Edits the part of strokes that lies between two times and leaves the rest of each stroke as it was: what the person's keys and drags do with a part selected (select_span). By stroke ids, or by a sound, or with neither every stroke that lies there; never by what is selected. action is one of: "delete", the part goes and leaves a gap (Delete, and Cut); "duplicate", the part again right after itself, up to the end of the piece (Mod+D); "crop", the part stays and the rest of those strokes goes (Mod+Shift+J, Crop Clip in Ableton Live); "split", cuts at both ends and takes nothing off (Mod+E with a part selected); "mute" and "unmute", the part alone; "reverse", the part alone is turned round and plays the same part of its sound the other way (R); "move", the part comes out of its strokes and lands shiftSec later and shiftRows further down the field (a drag of the part, or the arrow keys by a step); "copy", a copy of it lands there and the strokes stay whole (the same drag with Option held, Ctrl off a Mac; Copy and Paste). Each stroke is cut at the two ends of the part as split_strokes cuts, so what holds there holds here: the pieces each play the part of the sound they played at the level that played, an end within ${PART_SHORTEST} of an end of a stroke is that end, a stroke that repeats its sound and is cut inside a repeat gets the rest of that repeat as a piece of its own, for 5 ms at a cut made partway through a sound the piece before it runs on under the next, and the answer says under heard what else of the cuts changes the sound. A part that is laid somewhere (duplicate, move, copy) takes the place of what its own sound had there on the rows it shares: strokes of other sounds, and on other rows, are left as they are, and lie over it; the answer names what gave way (tookThePlaceOf), and a stroke that lost its middle is then two strokes, the second under a new id (list_strokes). move and copy go no further than keeps all of the part inside the piece and the field, and the answer says how far it went. A stroke whose sound is still loading cannot be cut and is left out (leftOut). One undo step.`,
     area: 'strokes',
     input: object(
       {
@@ -1010,33 +1011,48 @@ export const strokeTools: AgentTool[] = [
         name: stroke.name,
         why: 'Its sound is still loading: a part of it can be taken once it is decoded (soundNotDecodedYet in list_strokes).',
       }))
-      if (carved.inside.length === 0) fail(`Nothing was changed. "${carved.loading[0]?.name ?? 'The stroke'}" is still loading: a part of it can be taken once its sound is decoded (soundNotDecodedYet in list_strokes).`)
+      if (carved.inside.length === 0) {
+        fail(
+          carved.loading.length > 0
+            ? `Nothing was changed. "${carved.loading[0].name}" is still loading: a part of it can be taken once its sound is decoded (soundNotDecodedYet in list_strokes).`
+            : `Nothing was changed: no part of those strokes can be cut out between ${args.fromSec} and ${args.toSec} s. A cut within ${PART_SHORTEST} before a repeat of a stroke's sound is made on the repeat, which leaves a part that short with nothing in it.`,
+        )
+      }
       const carries = args.action === 'move' || args.action === 'copy'
       if (!carries && (args.shiftSec !== undefined || args.shiftRows !== undefined)) fail('shiftSec and shiftRows are for move and copy.')
       if (carries) withinLoop('shiftSec', args.shiftSec)
 
-      // What the edit comes to: the field after it, the pieces that are the part now, and what it is called in the history.
-      const edit = (): { strokes: readonly SampleRegion[]; pieces: readonly SampleRegion[]; label: string; more?: object } => {
+      // What the edit comes to: the field after it, the pieces that are the part now, what it is called in the
+      // history, what of the cuts it made changes the sound, and for a part that was laid somewhere what it landed on.
+      const made = splitAsides(carved)
+      const edit = (): {
+        strokes: readonly SampleRegion[]
+        pieces: readonly SampleRegion[]
+        label: string
+        heard: readonly string[]
+        gaveWay?: readonly GaveWay[]
+        more?: object
+      } => {
         switch (args.action) {
           case 'delete':
-            return { strokes: removeRange(before, range).strokes, pieces: [], label: 'Delete part', more: { removed: carved.inside.length } }
+            return { strokes: removeRange(before, range).strokes, pieces: [], label: 'Delete part', heard: made, more: { removed: carved.inside.length } }
           case 'crop': {
             if (carved.cut.length === 0) fail('Nothing was cropped: the two times take in all of each of those strokes already.')
             const { strokes, kept } = cropRange(before, range)
-            return { strokes, pieces: kept, label: 'Crop' }
+            return { strokes, pieces: kept, label: 'Crop', heard: made }
           }
           case 'split':
             if (carved.cut.length === 0) fail('Nothing was split: the two times are at the ends of those strokes, or outside them.')
-            return { strokes: carved.strokes, pieces: carved.inside, label: carved.cut.length === 1 ? 'Split stroke' : 'Split strokes' }
+            return { strokes: carved.strokes, pieces: carved.inside, label: carved.cut.length === 1 ? 'Split stroke' : 'Split strokes', heard: made }
           case 'mute':
           case 'unmute': {
             const muted = args.action === 'mute'
             const { strokes, changed } = changeRange(before, range, (piece) => ({ ...piece, muted }))
-            return { strokes, pieces: changed, label: muted ? 'Mute part' : 'Unmute part' }
+            return { strokes, pieces: changed, label: muted ? 'Mute part' : 'Unmute part', heard: made }
           }
           case 'reverse': {
             const { strokes, changed } = changeRange(before, range, reverseClip)
-            return { strokes, pieces: changed, label: 'Reverse part' }
+            return { strokes, pieces: changed, label: 'Reverse part', heard: made }
           }
           case 'duplicate': {
             const laid =
@@ -1046,7 +1062,15 @@ export const strokeTools: AgentTool[] = [
                   ? 'Nothing was duplicated: the part ends where the piece does, and there is no room after it.'
                   : 'Nothing was duplicated.',
               )
-            return { strokes: laid.strokes, pieces: laid.laid, label: 'Duplicate part', more: { laidFromSec: round(laid.fromSec), laidToSec: round(laid.toSec) } }
+            return {
+              strokes: laid.strokes,
+              pieces: laid.laid,
+              label: 'Duplicate part',
+              // The strokes are cut only where the copy landed: none is made at the start of the part.
+              heard: laid.asides,
+              gaveWay: laid.gaveWay,
+              more: { laidFromSec: round(laid.fromSec), laidToSec: round(laid.toSec) },
+            }
           }
           case 'move':
           case 'copy': {
@@ -1060,21 +1084,22 @@ export const strokeTools: AgentTool[] = [
               strokes: carried.strokes,
               pieces: carried.moved,
               label: args.action === 'copy' ? 'Copy part' : 'Move part',
+              // A copy leaves its strokes whole where it came from: only where it landed is anything cut.
+              heard: carried.asides,
+              gaveWay: carried.gaveWay,
               // How far it went: less than was asked where the piece or the field ends sooner.
               more: { wentSec: round(carried.deltaSec), wentRows: carried.deltaRows },
             }
           }
         }
       }
-      const { strokes, pieces, label, more } = edit()
+      const { strokes, pieces, label, heard, gaveWay, more } = edit()
       host.arrangement.commit(strokes, label)
       const selected = host.state().selectedId
       if (selected !== null && !strokes.some((stroke) => stroke.id === selected)) host.select(null)
       await host.settle()
       const now = new Map(host.arrangement.strokes.map((stroke) => [stroke.id, stroke]))
       const describe = describeIn(host)
-      // A copy leaves its strokes whole: no cut was made in them, and nothing of one changes the sound.
-      const heard = args.action === 'copy' ? [] : splitAsides(carved)
       return {
         action: args.action,
         part: `${round(range.fromSec)} to ${round(range.toSec)} s`,
@@ -1085,6 +1110,10 @@ export const strokeTools: AgentTool[] = [
           return held ? [describe(held)] : []
         }),
         ...more,
+        // What strokes of the part's own sound gave up where it landed: their ids may have changed (list_strokes).
+        ...(gaveWay && gaveWay.length > 0
+          ? { tookThePlaceOf: gaveWay.map((gone) => ({ soundId: gone.sampleId, name: gone.name, row: gone.row, fromSec: round(gone.fromSec), toSec: round(gone.toSec) })) }
+          : {}),
         ...(heard.length > 0 ? { heard } : {}),
         ...(leftOut.length > 0 ? { leftOut } : {}),
         total: host.arrangement.strokes.length,

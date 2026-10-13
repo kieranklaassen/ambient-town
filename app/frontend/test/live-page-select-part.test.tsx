@@ -354,6 +354,60 @@ describe('the page and a part of a stroke', () => {
     await until(() => expect([...onField()].sort()).toEqual(['a', 'b']))
   }, 120_000)
 
+  it('lets go of the part when an undo moves its stroke from under it', async () => {
+    await open()
+    // The first two seconds of `c`: the piece that is carried keeps the id of `c`.
+    await drag(() => drawn('c'), [20, TOP], [22, TOP], { shiftKey: true })
+    await until(() => expect(tinted()).toEqual(['c']))
+    await key({ key: 'ArrowRight', code: 'ArrowRight' })
+    await until(() => expect(onField()).toHaveLength(4))
+    expect(tinted()).toEqual(['c'])
+    // Undone, `c` is whole from 20 s again: the part, which was half a second on, is not left lying over other audio.
+    await undo()
+    await until(() => expect(onField()).toHaveLength(3))
+    expect(tinted()).toEqual([])
+    expect(lit()).toEqual(['c'])
+    expect(await places()).toEqual(WHOLE)
+    // Delete is then about the stroke, as with no part.
+    await key({ key: 'Delete', code: 'Delete' })
+    await until(() => expect([...onField()].sort()).toEqual(['a', 'b']))
+  }, 60_000)
+
+  it('takes Shift and a press that slips a few pixels for a click: the stroke joins the selection, and no part is made', async () => {
+    await open()
+    await click(() => drawn('a'), 3, TOP)
+    await until(() => expect(lit()).toEqual(['a']))
+    // 4 px along `b` with Shift held, and Alt so no snap takes the slip up: under what a drag is.
+    await drag(() => drawn('b'), [5, LOW], [5 + 4 / PX, LOW], { shiftKey: true, altKey: true })
+    await until(() => expect(lit()).toEqual(['a', 'b']))
+    expect(tinted()).toEqual([])
+    // The same again lets it go, when the pointer lifts and not before.
+    await act(async () => void fireEvent.pointerDown(drawn('b'), at(5, LOW, { shiftKey: true })))
+    expect(lit()).toEqual(['a', 'b'])
+    await act(async () => void fireEvent.pointerUp(surface(), { ...at(5, LOW, { shiftKey: true }), buttons: 0 }))
+    await until(() => expect(lit()).toEqual(['a']))
+    expect(await places()).toEqual(WHOLE)
+  }, 60_000)
+
+  it('on a Mac takes Ctrl and a press for the menu: it selects no part and carries none', async () => {
+    vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)')
+    await open()
+    await partOfC()
+    // Inside the part, where a plain drag carries it.
+    let ghosts = 0
+    await drag(() => drawn('c'), [22, TOP], [26, TOP], { ctrlKey: true }, () => {
+      ghosts = all('range-ghost').length
+    })
+    expect(ghosts).toBe(0)
+    // From the open field, where a plain drag draws a box.
+    let drafts = 0
+    await drag(surface, [1, OPEN], [6, LOW], { ctrlKey: true }, () => {
+      drafts = all('range-part').filter((each) => each.dataset.draft !== undefined).length
+    })
+    expect(drafts).toBe(0)
+    expect(await places()).toEqual(WHOLE)
+  }, 60_000)
+
   it('carries the part out of its stroke by a drag from inside it, and a copy with the copy key held', async () => {
     await open()
     await partOfC()
