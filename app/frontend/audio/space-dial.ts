@@ -83,9 +83,10 @@ export function withSpace<D extends Device>(device: D): D {
     },
     getParam: (name) => (name === MIX ? composed : device.getParam(name)),
     performSpace(next) {
-      if (next === space) return
+      const sounding = performedMix(composed, space)
       space = next
-      sound()
+      // A mix the dial does not move (none at all, or one wetter than it goes) is not written again.
+      if (performedMix(composed, space) !== sounding) sound()
     },
   }
   const hand = handing(device)

@@ -427,7 +427,7 @@ export function captureMix(live: LiveEngine, states: PluginStates = NO_STATES): 
   const masterEffects = effectsOf(master.inserts, 0, states, moved)
   // Where the vibe's medium stands among them: behind as many of the effects that go across as it is behind on the graph.
   const all = live.engine.master.inserts
-  const ahead = all.slice(0, all.indexOf(live.vibeStage)).filter((device) => device !== live.toneStage)
+  const ahead = all.slice(0, Math.max(0, all.indexOf(live.vibeStage))).filter((device) => device !== live.toneStage)
   const masterStagesAt = effectsOf(ahead, 0).length
   return {
     sampleRate: live.context.sampleRate,
