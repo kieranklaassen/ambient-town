@@ -23,24 +23,24 @@ import type { ClipDragTarget } from './use-clip-drag'
 export type PaintTool = 'select' | 'paint' | 'erase' | 'automate' | 'sketch'
 
 /**
- * `key` is the app's own digit for the tool; `liveKey` is the letter Ableton
- * Live has for the same mode, which takes the tool and gives it back.
+ * `key` is the app's own digit for the tool; `usualKey` is the usual letter
+ * for the same mode, which takes the tool and gives it back.
  */
 export const PAINT_TOOLS: readonly {
   tool: PaintTool
   label: string
   key: string
-  liveKey?: string
+  usualKey?: string
   hint: string
 }[] = [
   { tool: 'select', label: 'Select', key: '1', hint: 'Move, trim and fade strokes, and set their level' },
-  { tool: 'paint', label: 'Paint', key: '2', liveKey: 'B', hint: 'Drag on the field to paint the brush' },
+  { tool: 'paint', label: 'Paint', key: '2', usualKey: 'B', hint: 'Drag on the field to paint the brush' },
   { tool: 'erase', label: 'Erase', key: '3', hint: 'Drag across a stroke to take paint away' },
   {
     tool: 'automate',
     label: 'Automate',
     key: '4',
-    liveKey: 'A with the computer keyboard off',
+    usualKey: 'A with the computer keyboard off',
     hint: 'Click a stroke to draw its level',
   },
   { tool: 'sketch', label: 'Sketch', key: '5', hint: 'Draw where a sound should be, then say what it is' },

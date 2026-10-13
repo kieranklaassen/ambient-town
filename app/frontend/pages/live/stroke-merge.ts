@@ -2,7 +2,7 @@
 //
 // With two strokes or more selected (`stroke-selection.ts`), Merge renders
 // them to one piece of audio, keeps that as a take, and puts one stroke of
-// the take where they were: Ableton Live's Consolidate, for a field where a
+// the take where they were, on a field where a
 // selection can hold strokes of any sounds at any height. The strokes that
 // were merged go, the new one is selected, and the whole of it is one undo
 // step. A muted stroke is not heard, so it is not merged: it stays where it is.

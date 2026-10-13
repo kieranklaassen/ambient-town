@@ -510,7 +510,7 @@ const sketchClickWords = () => secondsWords(SKETCH_CLICK_BEATS * BEAT_SEC)
 /** What a press on the open field does with each tool: what its hint, written for strokes, leaves out. Worked out when it is asked for: a clicked sketch's length follows the tempo. */
 const openFieldInfo = (): Record<PaintTool, string> => ({
   select:
-    'A click on the open field lets go of the selection and puts the playhead there. A drag from the open field across strokes selects the part of each that lies inside it, as a drag across clips selects time in Live: whole strokes where it takes all of them.',
+    'A click on the open field lets go of the selection and puts the playhead there. A drag from the open field across strokes selects the part of each that lies inside it: whole strokes where it takes all of them.',
   paint:
     'A click lays the whole sound down from that point, as far as the loop has room. Alt lets go of the snap. While the loop is not playing, the brush sounds for as long as it is held.',
   erase:
@@ -614,7 +614,7 @@ const wholeStrokeInfo = (): Record<PaintTool, string> => ({
 export const partInfo = (): InfoEntry => ({
   title: 'Selected part',
   text: infoText(
-    `The part of this stroke under the tint is selected, as time selected on a clip is in Live. Copy, Cut, Delete, Duplicate, Mute and Reverse work on it alone; ${shortcutLabel('stroke.split')} cuts the stroke at both its ends, and ${shortcutLabel('stroke.crop')} keeps the part and takes the rest of the stroke away.`,
+    `The part of this stroke under the tint is selected. Copy, Cut, Delete, Duplicate, Mute and Reverse work on it alone; ${shortcutLabel('stroke.split')} cuts the stroke at both its ends, and ${shortcutLabel('stroke.crop')} keeps the part and takes the rest of the stroke away.`,
     `A drag from inside it carries it out of its stroke to where it is let go, and ${dragCopyLabel()} carries a copy. Laid on a stroke of its own sound, it takes the place of what was there.`,
     `Shift and a click moves its nearer end, and ${shortcutLabel('range.shorter')} and ${shortcutLabel('range.longer')} its end by a step; the arrow keys alone nudge it. A click or Escape lets go of it.`,
   ),
@@ -753,7 +753,7 @@ interface TimelineProps {
   onGestureEnd: () => void
   onSelect: (clipId: string | null) => void
   /**
-   * Shift and a press on a stroke with the select tool, as Shift and a click in Live: the stroke joins the
+   * Shift and a press on a stroke with the select tool: the stroke joins the
    * selection, or leaves it, and nothing is taken hold of. Left out, Shift changes nothing about a press.
    */
   onSelectToggle?: (clipId: string) => void
@@ -766,7 +766,7 @@ interface TimelineProps {
    */
   onRangeSelect?: (fromSec: number, toSec: number, ids: readonly string[]) => void
   /**
-   * Shift and a click while a part is selected, as in Live: its nearer end goes to that second, and a stroke
+   * Shift and a click while a part is selected: its nearer end goes to that second, and a stroke
    * that was clicked joins it. Left out, Shift and a click adds a stroke to the selection as it does with no part.
    */
   onRangeReach?: (sec: number, clipId: string | null) => void
@@ -2557,7 +2557,7 @@ export default function Timeline({
     }
 
     // With Shift a selection is being put together: a press that misses a stroke leaves it as it is. With a part
-    // selected it moves the part's nearer end when it is let go, as in Live; dragged, it is a new part.
+    // selected it moves the part's nearer end when it is let go; dragged, it is a new part.
     if (tool === 'select' && event.shiftKey && (onSelectToggle || onRangeSelect)) {
       if (onRangeSelect && !asksForMenu(event)) beginRange(event, null, rangeRef.current !== null && onRangeReach !== undefined)
       return
@@ -2922,7 +2922,7 @@ export default function Timeline({
     if (event.shiftKey && (onSelectToggle || onRangeSelect) && !byHand) {
       // The browser's own Shift and click stretches a selection of text.
       event.preventDefault()
-      // With a part selected, Shift and a click moves the part's end, as in Live. And Shift and a drag along the
+      // With a part selected, Shift and a click moves the part's end. And Shift and a drag along the
       // stroke selects a part of it: so which of them this press is, is heard when it lifts, and a click then
       // puts the stroke in the selection or takes it out. Where no part can be selected it is a click at once.
       const reaches = rangeRef.current !== null && onRangeReach !== undefined
@@ -3045,7 +3045,7 @@ export default function Timeline({
   /**
    * A double-click on a fade handle takes the fade away, and one on the level
    * grip puts the level back at 0 dB. Anywhere else on the stroke it opens
-   * the effects of the stroke's sound, as a double-click on a clip opens it in Live.
+   * the effects of the stroke's sound.
    */
   function handleStrokeDoubleClick(
     event: ReactMouseEvent<HTMLElement>,

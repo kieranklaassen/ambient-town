@@ -2159,7 +2159,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       page.selectedId = stroke.id
     },
     dropSketches: (ids) => void sketches.take(ids),
-    // As on the page: a piece that stands still starts playing, as a scene launched in Live does.
+    // As on the page: a piece that stands still starts playing.
     goToScene: (sceneId, moves) => {
       if (!perform.go(sceneId, moves)) return false
       if (page.transport === 'stopped') host.playFromStart()

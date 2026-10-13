@@ -3,8 +3,8 @@
 With the Select tool, Shift and a click adds a stroke to the selection. With
 two or more selected, **Merge** makes one stroke of them: they are rendered
 to one piece of audio, the audio is kept as a take, and one stroke of that
-take stands where they were, sounding as they did. It is Ableton Live's
-Consolidate, for a field where a selection can hold strokes of any sounds at
+take stands where they were, sounding as they did. The
+selection can hold strokes of any sounds at
 any height.
 
 ## Selecting several

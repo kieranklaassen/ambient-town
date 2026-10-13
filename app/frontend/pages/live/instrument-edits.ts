@@ -14,8 +14,8 @@ import {
 } from '@/audio/made-instruments'
 import type { MadeLibrary } from './made-library'
 
-// Where an edit of an instrument's sounds goes, as a set and its preset are
-// in Ableton Live. While the open piece plays the instrument, an edit stays
+// Where an edit of an instrument's sounds goes.
+// While the open piece plays the instrument, an edit stays
 // in the piece: it is written beside the instrument's name in the piece
 // (`MadeInstrumentRef.edits`, one undo step), and the instrument in the
 // library is left as it is. The library's instrument changes only when the

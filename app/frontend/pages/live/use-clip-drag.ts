@@ -336,7 +336,7 @@ export function applyClipDrag(
 }
 
 /**
- * The grid step of a drag on a stroke. A move reads the keys Live has for it:
+ * The grid step of a drag on a stroke. A move reads the usual keys for it:
  * the one that carries a copy does not also let go of the grid. Every other
  * part is dragged as anything else on the field is.
  */
@@ -449,7 +449,7 @@ interface UseClipDragOptions {
  * is the paint field: its width is the loop and its height the rows.
  *
  * A move with the copy key held carries a copy and leaves the stroke where it
- * stood, as in Live. The key is read at every move and once more on letting
+ * stood. The key is read at every move and once more on letting
  * go, so it can be pressed or let go mid-drag: what is held at the end decides.
  */
 export function useClipDrag({

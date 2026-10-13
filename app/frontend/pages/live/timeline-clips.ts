@@ -514,8 +514,8 @@ function spanTo(fromSec: number, toSec: number): number {
 }
 
 /**
- * Cuts a stroke at a timeline second, as Split does to a clip in Ableton
- * Live. Nothing is taken off it: the pieces lie end to end, each with the
+ * Cuts a stroke at a timeline second.
+ * Nothing is taken off it: the pieces lie end to end, each with the
  * part of the sound it had. The first keeps
  * the stroke's id and its fade in, the last its fade out, and the level line
  * is cut where the stroke is, at the level that played there

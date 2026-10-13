@@ -1,5 +1,5 @@
-// Markers: places on the timeline to jump the playhead to, as Ableton Live's
-// locators are. They are kept in the arrangement's document (`meta.markers`),
+// Markers: places on the timeline to jump the playhead to.
+// They are kept in the arrangement's document (`meta.markers`),
 // so they are saved, undone and carried by a saved session with the strokes.
 //
 // A marker has no number of its own: markers are counted from the left, so
@@ -183,7 +183,7 @@ export function renameMarker(markers: readonly Marker[], id: string, name: strin
   return markers.map((item) => (item.id === id ? { ...item, name: cleaned } : item))
 }
 
-/** The first marker after a place; none at the last one, as in Live. */
+/** The first marker after a place; none at the last one. */
 export function nextMarker(markers: readonly Marker[], sec: number): Marker | null {
   return markers.find((marker) => marker.sec > sec + MARKER_SAME_SEC) ?? null
 }

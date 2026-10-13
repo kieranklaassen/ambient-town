@@ -1163,7 +1163,7 @@ describe('Playing tools on the keyboard', () => {
     fireEvent.keyUp(window, { key: letter })
   }
 
-  it('lays the letters out as Ableton Live does: A to L, with O and P above', () => {
+  it('lays the letters out A to L, with O and P above', () => {
     const notes: string[] = []
     render(<Strip enabled notes={notes} />)
     for (const letter of ['k', 'o', 'l', 'p']) tap(letter)

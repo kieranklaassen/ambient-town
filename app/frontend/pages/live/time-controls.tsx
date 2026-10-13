@@ -275,7 +275,7 @@ interface GridMenuProps {
   onClose: () => void
 }
 
-/** The grid's menu: its steps, triplets and the snap, as Ableton Live's has them. */
+/** The grid's menu: its steps, triplets and the snap. */
 export function GridMenu({ at, grid, onChange, onClose }: GridMenuProps) {
   const bars = GRID_STEPS.filter((step) => !step.startsWith('1/'))
   const notes = GRID_STEPS.filter((step) => step.startsWith('1/'))
@@ -338,8 +338,8 @@ export function GridMenu({ at, grid, onChange, onClose }: GridMenuProps) {
 }
 
 /**
- * The grid, in the status bar under the field, where Ableton Live says its
- * grid too: a press opens its menu. Part of `TimeCells`, so on a small
+ * The grid, in the status bar under the field:
+ * a press opens its menu. Part of `TimeCells`, so on a small
  * screen it is in the top bar's menu, which a press in the grid's own menu
  * leaves open.
  */

@@ -1,6 +1,6 @@
 // Ableton Link: the field in time with other programs on the network.
 //
-// Link is how Ableton Live, and most music apps on phones and laptops, agree
+// Link is how most music apps on phones and laptops agree
 // on a tempo and on where the bar is, with nobody the leader. A web page
 // cannot join a session (Link finds its peers over multicast UDP, which a
 // page has no way to send), so the desktop app's plug-in host is the peer,
@@ -22,7 +22,7 @@
 //   start/stop   When that is switched on here and in the peer: Play and Stop
 //                in either start and stop both.
 //   audio        Link Audio: the master as a channel peers can listen to, on
-//                the beat (Live records or monitors it like an input). And the
+//                the beat (a peer records or monitors it like an input). And the
 //                other way: the channels peers send are listed, and one of
 //                them can be listened to and played in as the live input.
 //
@@ -457,8 +457,8 @@ export class LinkSync {
   /**
    * Another arrangement took the field's place, at a tempo of its own: a
    * saved session was opened, or a new one begun. With others in the session
-   * it keeps its tempo and the field takes it, as a Live Set does when it is
-   * opened in one; alone, the session takes the field's.
+   * it keeps its tempo and the field takes it; alone, the session takes the
+   * field's.
    */
   fieldReplaced(): void {
     const state = this.link.state

@@ -29,7 +29,7 @@ export { EDIT_NO_INSTRUMENT, notPlayed, standing, type EditScope, type SaveOutco
 // The instrument's take is never altered: an edit is a few numbers on the
 // sound (`SoundEdit`, made-instruments.ts), so every one can be put back.
 //
-// Where an edit goes is as a set and its preset are in Ableton Live. While
+// Where an edit goes depends on what plays the instrument. While
 // the open piece plays the instrument, an edit stays in the piece: it is
 // written beside the instrument's name in the piece (one undo step), and
 // the instrument in the library is left as it is. The library's instrument

@@ -89,7 +89,7 @@ and a loop the trim cuts into is let go.
 
 ### Where an edit goes
 
-As a set and its preset are in Ableton Live: a piece has its own settings,
+A piece has its own settings,
 and the instrument in the library is changed only when you save to it.
 
 **While this piece plays the instrument, an edit stays in this piece.** The

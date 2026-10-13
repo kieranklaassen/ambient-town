@@ -663,7 +663,7 @@ Messages on the line. The server wraps each in `{ from, sock, at, body }`, where
   3a. The panel shows the line's own state on every station; with one station playing alone and its line down, the note of step 2a is where it says so.
   4. The audio status dot reads `remote` as "Silent here, heard on" and the main station's name.
   5. The switched-off panes show their line where they show "switched off" before audio today. Vary is among them. The session's name cell shows the main station's session name and unsaved dot from the status store, switched off with the session controls' line.
-  6. Find gains commands for Control mode and Play here. There is no key: Live has none for this.
+  6. Find gains commands for Control mode and Play here. There is no key for this.
   7. Every new control has its info-view entry.
 - **Patterns to follow:** `link-offer-note.tsx` for a note that offers one thing; the "newer" panel in `session-controls.tsx` for a choice of two; `OutsideAgentRows` in `settings-menu.tsx` for status and info text per state.
 - **Test scenarios:**

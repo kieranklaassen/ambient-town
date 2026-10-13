@@ -162,7 +162,7 @@ export default function LengthField({ bars, bpm = DEFAULT_BPM, byTempo = false, 
         {...infoProps(
           'Duplicate the loop',
           infoText(
-            `Makes the piece twice as long, ${byTempo ? barsLabel(Math.min(most, bars * 2)) : secondsWords(pieceSec(Math.min(most, bars * 2), bpm))}, and paints everything again in the second half as it stands in the first: Duplicate Time in Ableton Live. Markers stay where they are. One undo step.`,
+            `Makes the piece twice as long, ${byTempo ? barsLabel(Math.min(most, bars * 2)) : secondsWords(pieceSec(Math.min(most, bars * 2), bpm))}, and paints everything again in the second half as it stands in the first. Markers stay where they are. One undo step.`,
             full && `Held now: a piece can be ${byTempo ? barsLabel(most) : secondsWords(range.max)} at most.`,
             keyLine('loop.duplicate'),
             `${shortcutLabel('stroke.duplicate')} does the same while no stroke is selected.`,

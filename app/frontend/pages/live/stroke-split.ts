@@ -1,5 +1,5 @@
-// Split: strokes cut at a place on the timeline, as Split (Mod+E) cuts a clip
-// in Ableton Live. The key cuts at the playhead; Split here, in a stroke's
+// Split (Mod+E): strokes cut at a place on the timeline.
+// The key cuts at the playhead; Split here, in a stroke's
 // menu, cuts where the pointer asked for the menu; the agent names a second
 // (`split_strokes`). Nothing is taken off a stroke: the pieces lie end to end
 // and each plays the part of the sound it had (`splitClip`). What it is for

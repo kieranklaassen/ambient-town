@@ -46,7 +46,7 @@ Settings, Audio (`pages/live/audio-settings.tsx`, `use-audio-output.ts`,
   Safari and Firefox cannot choose an output and play to the system's.
 - **Input** is the same input picker as the Mic tab. In the desktop app with
   Link on it also lists the channels other Link programs send, after the
-  hardware inputs (`Link: Main (Live)`); a loopback driver such as BlackHole
+  hardware inputs (`Link: Main (Studio)`); a loopback driver such as BlackHole
   is a hardware input here like any other. See "Link Audio in" in
   `docs/link.md`.
 - **Buffer** is the buffer the output device is asked for: `Min` (one render

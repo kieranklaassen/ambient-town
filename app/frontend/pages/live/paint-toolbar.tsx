@@ -988,7 +988,7 @@ export default function PaintToolbar({
           type="button"
           role="radio"
           aria-checked={tool === entry.tool}
-          title={`${entry.hint} (${entry.liveKey ? `${entry.key}, or ${entry.liveKey}` : entry.key})`}
+          title={`${entry.hint} (${entry.usualKey ? `${entry.key}, or ${entry.usualKey}` : entry.key})`}
           onPointerDown={(event) => holdTool(event, entry.tool)}
           onPointerUp={letGoOfTool}
           onPointerCancel={letGoOfTool}
@@ -1009,7 +1009,7 @@ export default function PaintToolbar({
                 toolHint("paint", null, { hasBrush: false }),
               handSelects && HELD_TOOL_INFO,
               keysLine(
-                entry.liveKey ? `${entry.key}, or ${entry.liveKey}` : entry.key,
+                entry.usualKey ? `${entry.key}, or ${entry.usualKey}` : entry.key,
               ),
             ),
           )}

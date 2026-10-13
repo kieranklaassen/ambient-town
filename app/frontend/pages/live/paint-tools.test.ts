@@ -61,12 +61,12 @@ describe('PAINT_TOOLS', () => {
     }
   })
 
-  it('names the letter Ableton Live has for the two modes it shares', () => {
-    const liveKey = (tool: string) => PAINT_TOOLS.find((entry) => entry.tool === tool)?.liveKey
-    expect(liveKey('paint')).toBe('B')
-    expect(liveKey('automate')).toContain('A')
-    expect(liveKey('select')).toBeUndefined()
-    expect(liveKey('erase')).toBeUndefined()
+  it('names the usual letter for the two modes that have one', () => {
+    const usualKey = (tool: string) => PAINT_TOOLS.find((entry) => entry.tool === tool)?.usualKey
+    expect(usualKey('paint')).toBe('B')
+    expect(usualKey('automate')).toContain('A')
+    expect(usualKey('select')).toBeUndefined()
+    expect(usualKey('erase')).toBeUndefined()
     const pressed = {
       metaKey: false,
       ctrlKey: false,

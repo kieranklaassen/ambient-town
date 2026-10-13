@@ -501,7 +501,7 @@ export const SECTIONS: Section[] = [
       {
         title: 'Hands',
         features: [
-          { name: 'The computer keyboard', keys: 'N', text: 'The home row plays the instrument, laid out as in Ableton Live. Z and X shift the octave.' },
+          { name: 'The computer keyboard', keys: 'N', text: 'The home row plays the instrument, with the black keys on the row above. Z and X shift the octave.' },
           { name: 'On-screen keys', text: 'A row of keys to click. Under a finger it is a small piano where every finger down is its own note. Latch holds what is played.' },
           { name: 'MIDI keyboards', marks: ['untried'], text: 'Connect once and every keyboard plugged in plays the instrument. How hard a key is hit is how loud it is, and the sustain pedal holds.' },
         ],
@@ -610,7 +610,7 @@ export const SECTIONS: Section[] = [
     id: 'gear',
     nav: 'Gear',
     title: 'It plays with what is on your desk',
-    lead: 'A Push, a keyboard, an audio interface, the plug-ins you own, and Live on the same network. The instrument is in the middle, and everything else plugs into it.',
+    lead: 'A Push, a keyboard, an audio interface, the plug-ins you own, and every Link app on the same network. The instrument is in the middle, and everything else plugs into it.',
     highlights: [
       { icon: 'pads', name: 'Ableton Push 2 and 3', marks: ['untried'], text: 'The pads play in key, show the field or lay out a performance. The encoders turn what the display shows.' },
       { icon: 'midi', name: 'MIDI keyboard', marks: ['untried'], text: 'Every keyboard plugged in plays the instrument. How hard a key is hit is how loud, and the pedal holds.' },
@@ -799,7 +799,7 @@ export const SECTIONS: Section[] = [
       { icon: 'phone', name: 'Phone and pad', text: 'On a small screen the instrument folds itself. A pen paints while the hand selects.' },
       { icon: 'focus', name: 'Focus mode', text: 'The field and a hand of five sounds. Deal brings five others, Scatter throws them on.' },
       { icon: 'themes', name: 'Nine themes', text: 'Four dark and five light, each with six brush colours of its own.' },
-      { icon: 'find', name: 'The keys you know', text: 'Wherever Ableton Live has a key for it, the app uses the same one. Find does the rest by name.' },
+      { icon: 'find', name: 'The keys you know', text: 'The usual keys of music software, wherever there is one for what the app does. Find does the rest by name.' },
     ],
     groups: [
       {
@@ -832,7 +832,7 @@ export const SECTIONS: Section[] = [
           { name: 'A strict grid', text: 'Everything sits on a grid of 20 pixels, in one typeface at one weight, with panes you drag to size.' },
           { name: 'Find', keys: 'Cmd K', text: 'One box finds anything by name and does it: a command, a theme, a vibe, a setting, a place in the app.' },
           { name: 'Info', keys: '?', text: 'Point at anything and a panel says what it is and which key does it.' },
-          { name: 'The keys are Ableton Live’s', keys: 'Cmd /', text: 'Wherever Live has a key for what the app does, the app uses the same one. All of them are on one sheet.' },
+          { name: 'Familiar keys', keys: 'Cmd /', text: 'The usual keys of music software, wherever there is one for what the app does. All of them are on one sheet.' },
           { name: 'Numbers', text: 'Every number can be dragged, typed or stepped. Shift is five times finer, and Esc puts it back.' },
           { name: 'Full screen', keys: 'Shift+F', text: 'One key gives the instrument the whole screen and gives the window back.' },
         ],
@@ -871,4 +871,4 @@ export const NEXT = {
 }
 
 export const SMALL_PRINT =
-  'Ableton, Live, Link and Push are trademarks of Ableton AG. VST is a trademark of Steinberg Media Technologies GmbH. Audio Units, Mac, iPad and Apple Pencil are trademarks of Apple Inc. SoundCloud, Claude Code and Codex belong to their owners. Ambient Town is not affiliated with any of them.'
+  'Ableton, Link and Push are trademarks of Ableton AG. VST is a trademark of Steinberg Media Technologies GmbH. Audio Units, Mac, iPad and Apple Pencil are trademarks of Apple Inc. SoundCloud, Claude Code and Codex belong to their owners. Ambient Town is not affiliated with any of them.'

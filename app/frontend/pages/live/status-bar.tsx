@@ -34,7 +34,7 @@ interface StatusBarProps {
 }
 
 /**
- * The row at the foot of the shell, as in Ableton Live: what the page has to
+ * The row at the foot of the shell: what the page has to
  * say (the hint for the tool in hand), undo and redo, and the switches for
  * what shows around the field. The bars over the field keep to playing and
  * to what is in hand. Its panels open upward (`data-panels="up"`).
@@ -80,7 +80,7 @@ export default function StatusBar({
             infoText(
               infoView
                 ? 'Hides the box in the bottom left corner that says what the control under the pointer does. The bottom bar takes its room.'
-                : 'Shows a box in the bottom left corner that says what the control under the pointer does, as the Info View of Ableton Live does.',
+                : 'Shows a box in the bottom left corner that says what the control under the pointer does.',
               keyLine('view.info'),
             ),
           )}

@@ -95,7 +95,7 @@ export interface InputDevice {
   link?: LinkChannelName
 }
 
-/** A Link channel as the device lists show it: "Link: Main (Live)", under an id that outlasts the session. */
+/** A Link channel as the device lists show it: "Link: Main (Studio)", under an id that outlasts the session. */
 export function linkInputDevice({ name, peerName }: LinkChannelName): InputDevice {
   return { id: linkInputId({ name, peerName }), label: linkInputLabel({ name, peerName }), link: { name, peerName } }
 }

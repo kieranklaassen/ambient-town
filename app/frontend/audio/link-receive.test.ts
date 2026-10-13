@@ -18,18 +18,18 @@ import {
 
 describe('a Link channel as an input device', () => {
   it('has an id built from its two names, the same in every session', () => {
-    expect(linkInputId({ name: 'Main', peerName: 'Live' })).toBe('link:Live/Main')
+    expect(linkInputId({ name: 'Main', peerName: 'Studio' })).toBe('link:Studio/Main')
     // The channel's id in the session is no part of it.
-    expect(linkInputId({ id: 'ch-1', name: 'Main', peerName: 'Live' } as never)).toBe('link:Live/Main')
-    expect(linkInputId({ name: 'Main', peerName: 'Live' }).startsWith(LINK_INPUT_PREFIX)).toBe(true)
+    expect(linkInputId({ id: 'ch-1', name: 'Main', peerName: 'Studio' } as never)).toBe('link:Studio/Main')
+    expect(linkInputId({ name: 'Main', peerName: 'Studio' }).startsWith(LINK_INPUT_PREFIX)).toBe(true)
   })
 
   it('comes back out of its id as it went in, whatever is in the names', () => {
     for (const channel of [
-      { name: 'Main', peerName: 'Live' },
+      { name: 'Main', peerName: 'Studio' },
       { name: '1-Audio / Drums', peerName: 'Kieran’s MacBook Pro' },
       { name: 'a/b/c', peerName: 'x:y link:z' },
-      { name: '100% wet', peerName: 'Ableton Live 12 Suite' },
+      { name: '100% wet', peerName: 'Studio on the laptop' },
       { name: 'ピアノ', peerName: 'Größe 🎹' },
       { name: '', peerName: '' },
       { name: 'Main', peerName: '' },
@@ -43,20 +43,20 @@ describe('a Link channel as an input device', () => {
   })
 
   it('takes a name the encoder would refuse, with the broken character replaced', () => {
-    const id = linkInputId({ name: 'Ma\uD800in', peerName: 'Live' })
-    expect(parseLinkInputId(id)).toEqual({ name: 'Ma\uFFFDin', peerName: 'Live' })
+    const id = linkInputId({ name: 'Ma\uD800in', peerName: 'Studio' })
+    expect(parseLinkInputId(id)).toEqual({ name: 'Ma\uFFFDin', peerName: 'Studio' })
   })
 
   it('leaves the broken character out where the browser has no toWellFormed', () => {
     const own = Object.getOwnPropertyDescriptor(String.prototype, 'toWellFormed')
     Reflect.deleteProperty(String.prototype, 'toWellFormed')
     try {
-      const id = linkInputId({ name: 'Ma\uD800in', peerName: 'Li\uDC00ve' })
-      expect(parseLinkInputId(id)).toEqual({ name: 'Main', peerName: 'Live' })
+      const id = linkInputId({ name: 'Ma\uD800in', peerName: 'Stu\uDC00dio' })
+      expect(parseLinkInputId(id)).toEqual({ name: 'Main', peerName: 'Studio' })
       // A whole pair is a character, and stays.
-      expect(parseLinkInputId(linkInputId({ name: 'Drums \uD83E\uDD41', peerName: 'Live' }))).toEqual({
+      expect(parseLinkInputId(linkInputId({ name: 'Drums \uD83E\uDD41', peerName: 'Studio' }))).toEqual({
         name: 'Drums \uD83E\uDD41',
-        peerName: 'Live',
+        peerName: 'Studio',
       })
     } finally {
       if (own) Object.defineProperty(String.prototype, 'toWellFormed', own)
@@ -64,29 +64,29 @@ describe('a Link channel as an input device', () => {
   })
 
   it('names no channel for a device of the browser’s, or an id that is not whole', () => {
-    for (const id of [null, undefined, '', 'default', 'a1b2c3d4e5', 'link:', 'link:Live', 'link:a/b/c', 'link:%E0%A4%A/Main', 'Link:Live/Main']) {
+    for (const id of [null, undefined, '', 'default', 'a1b2c3d4e5', 'link:', 'link:Studio', 'link:a/b/c', 'link:%E0%A4%A/Main', 'Link:Studio/Main']) {
       expect(parseLinkInputId(id), String(id)).toBeNull()
       expect(isLinkInputId(id), String(id)).toBe(false)
     }
   })
 
   it('is the same channel when the two names are, whatever its id', () => {
-    const main = { name: 'Main', peerName: 'Live' }
-    expect(sameLinkChannel(main, { id: 'ch-9', name: 'Main', peerName: 'Live' } as never)).toBe(true)
+    const main = { name: 'Main', peerName: 'Studio' }
+    expect(sameLinkChannel(main, { id: 'ch-9', name: 'Main', peerName: 'Studio' } as never)).toBe(true)
     expect(sameLinkChannel(main, { name: 'Main', peerName: 'Ambient Town' })).toBe(false)
-    expect(sameLinkChannel(main, { name: 'Drums', peerName: 'Live' })).toBe(false)
+    expect(sameLinkChannel(main, { name: 'Drums', peerName: 'Studio' })).toBe(false)
   })
 
   it('is named by channel and then program, in a list and in a sentence', () => {
-    expect(linkInputLabel({ name: 'Main', peerName: 'Live' })).toBe('Link: Main (Live)')
-    expect(linkChannelPhrase({ name: 'Main', peerName: 'Live' })).toBe('Main from Live')
+    expect(linkInputLabel({ name: 'Main', peerName: 'Studio' })).toBe('Link: Main (Studio)')
+    expect(linkChannelPhrase({ name: 'Main', peerName: 'Studio' })).toBe('Main from Studio')
     // A program that gives no name.
     expect(linkInputLabel({ name: 'Main', peerName: '' })).toBe('Link: Main')
     expect(linkChannelPhrase({ name: 'Main', peerName: '' })).toBe('Main')
   })
 
   it('is named as its sender names it where it is announced, the program first', () => {
-    expect(linkSenderLabel({ name: '1-Audio', peerName: 'Live' })).toBe('Live: 1-Audio')
+    expect(linkSenderLabel({ name: '1-Audio', peerName: 'Studio' })).toBe('Studio: 1-Audio')
     expect(linkSenderLabel({ name: '1-Audio', peerName: '' })).toBe('1-Audio')
   })
 })

@@ -24,8 +24,8 @@
 // arrangement-score.ts); the recipe and the take travel with a saved piece
 // as a made sound's recipe and its take do (saved-sessions.ts).
 //
-// The edits of an instrument's sounds are kept in two places, as a set and
-// its preset are in Ableton Live. The library's instrument has its own, in
+// The edits of an instrument's sounds are kept in two places, one for the
+// library and one for a piece. The library's instrument has its own, in
 // its recipe. A piece that plays the instrument can keep edits of its own
 // beside the instrument's name (`MadeInstrumentRef.edits`): an edit made
 // while the piece plays the instrument goes there and nowhere else, and the

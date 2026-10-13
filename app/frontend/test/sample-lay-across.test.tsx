@@ -110,7 +110,7 @@ describe('Return in the Samples list', () => {
     expect(props.onLayAcross).not.toHaveBeenCalled()
   })
 
-  it('hears the brush on Shift+Return, Live’s key for it, and lays nothing', () => {
+  it('hears the brush on Shift+Return and lays nothing', () => {
     const { props } = show()
     // The list keeps the key, as it keeps Space.
     expect(fireEvent.keyDown(list(), { key: 'Enter', shiftKey: true })).toBe(false)

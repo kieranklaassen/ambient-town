@@ -1,11 +1,11 @@
 // The Push script: what each pad, button and encoder does in Ambient Town,
-// and what the LEDs and the display show. It follows how Push works with
-// Live where the app has the same thing (notes in key on the pads, eight
+// and what the LEDs and the display show. It follows what the Push is built
+// for where the app has the same thing (notes in key on the pads, eight
 // encoders on the device in view, the two rows of buttons round the display
 // as tabs, Capture for what was just played), and gives the rest to what
 // this app has instead: the paint field on the pads, the chord grid, the
 // painted sounds, markers on the scene buttons, and the performance laid out
-// as a session is (the sounds across the pads, the scenes down them).
+// on the pads (the sounds across them, the scenes down them).
 //
 // Every button of the device has a job (`jobs`): what it does as the app
 // stands, what its light shows, and the sentence Help says for it. No button

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
-// Several strokes selected on the paint field, as several clips are in
-// Ableton Live: Shift and a press on a stroke with the select tool puts it in
+// Several strokes selected on the paint field:
+// Shift and a press on a stroke with the select tool puts it in
 // the selection or takes it out, and takes hold of nothing. A press without
 // Shift is about the one stroke again. A right-click on one of the strokes
 // selected keeps them all, since the menu it asks for is then about them all

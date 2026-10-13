@@ -9,7 +9,7 @@
 //
 // A channel's id changes from session to session, so what is remembered and
 // shown is built from the two names a person knows it by: the channel's and
-// the program's that sends it ("Main" from "Live").
+// the program's that sends it ("Main" from "Studio").
 //
 // Boundary rule (plan KTD-8 / R16): this module imports nothing from Inertia,
 // pages, or server-derived state.
@@ -25,7 +25,7 @@ import {
 export interface LinkChannelName {
   /** What the channel is called, "Main" for instance. */
   name: string
-  /** What the program that sends it is called, "Live" for instance. */
+  /** What the program that sends it is called, "Studio" for instance. */
   peerName: string
 }
 
@@ -84,17 +84,17 @@ export function sameLinkChannel(one: LinkChannelName, other: LinkChannelName): b
   return one.name === other.name && one.peerName === other.peerName
 }
 
-/** A channel as a list of input devices names it: "Link: Main (Live)". */
+/** A channel as a list of input devices names it: "Link: Main (Studio)". */
 export function linkInputLabel({ peerName, name }: LinkChannelName): string {
   return peerName ? `Link: ${name} (${peerName})` : `Link: ${name}`
 }
 
-/** A channel as a sentence names it: "Main from Live". */
+/** A channel as a sentence names it: "Main from Studio". */
 export function linkChannelPhrase({ peerName, name }: LinkChannelName): string {
   return peerName ? `${name} from ${peerName}` : name
 }
 
-/** A channel as its sender names it, the program first: "Live: 1-Audio". */
+/** A channel as its sender names it, the program first: "Studio: 1-Audio". */
 export function linkSenderLabel({ peerName, name }: LinkChannelName): string {
   return peerName ? `${peerName}: ${name}` : name
 }

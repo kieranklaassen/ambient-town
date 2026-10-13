@@ -53,8 +53,8 @@ note. The list offers 2/4, 3/4, 4/4, 5/4, 6/4, 7/4, 6/8, 7/8, 9/8 and 12/8;
 Find and the agent take any other whose bar is between one quarter note and
 sixteen (`isSignature`).
 
-The tempo counts quarter notes whatever the signature, as it does in Ableton
-Live: six eight at 120 is a bar of a second and a half. A bar is
+The tempo counts quarter notes whatever the signature:
+six eight at 120 is a bar of a second and a half. A bar is
 `beats × 4 / unit` quarter notes.
 
 Changing the signature leaves every stroke and marker on the beat it is on:
@@ -127,7 +127,7 @@ step.
 
 ## Keys
 
-As Ableton Live has them, and only in a BPM based piece (a time based one
+Only in a BPM based piece (a time based one
 leaves all five to the browser):
 
 | Key | Does |

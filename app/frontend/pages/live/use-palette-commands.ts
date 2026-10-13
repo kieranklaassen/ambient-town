@@ -573,7 +573,7 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
         run: () => now().onStripView('chain'),
       },
     ]
-    // No key for either: Live has none for this.
+    // No key for either.
     const station: PaletteCommand[] = stations
       ? (['control', 'play'] satisfies StationChoice[]).map((choice) => ({
           id: `station.${choice}`,

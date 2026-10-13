@@ -150,7 +150,7 @@ function screenProblem(error: unknown): string | null {
   const text = message(error)
   if (/No device selected|NotFoundError/i.test(text)) return null
   if (/claim/i.test(text)) {
-    return 'Another program holds the Push screen. Quit Ableton Live, then connect the screen again.'
+    return 'Another program holds the Push screen. Quit the Push\'s own software, then connect the screen again.'
   }
   return `The Push screen did not connect: ${text}`
 }

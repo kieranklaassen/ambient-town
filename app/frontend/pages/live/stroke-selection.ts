@@ -1,7 +1,7 @@
 // Which strokes are selected. One at a time, as ever, is one stroke: the one
 // the toolbar, the handles and the Strokes channel are about. With Shift held
-// a press adds a stroke to the selection or takes it out again, as Shift and
-// a click do in Ableton Live, and then the stroke picked last is that one
+// a press adds a stroke to the selection or takes it out again,
+// and then the stroke picked last is that one
 // and the others are selected with it: what works on a selection (Merge,
 // Delete, Mute, Reverse, Quantize) works on all of them.
 //

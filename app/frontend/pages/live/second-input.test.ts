@@ -28,7 +28,7 @@ const DEFAULT = { id: 'default', label: 'Default - USB microphone', groupId: 'us
 const USB = { id: 'usb-mic', label: 'USB microphone', groupId: 'usb' }
 const INTERFACE = { id: 'interface', label: 'Audio interface', groupId: 'rack' }
 const BUILT_IN = { id: 'built-in', label: 'Built-in microphone', groupId: 'laptop' }
-const LINK = { id: 'link:Live/Main', label: 'Link: Main (Live)', link: { name: 'Main', peerName: 'Live' } }
+const LINK = { id: 'link:Studio/Main', label: 'Link: Main (Studio)', link: { name: 'Main', peerName: 'Studio' } }
 const LISTED = [DEFAULT, USB, INTERFACE, BUILT_IN, LINK]
 
 describe('the second input, kept between visits', () => {

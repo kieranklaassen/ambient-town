@@ -18,7 +18,7 @@ export interface PlayTools {
   onScaleChange: (scale: ScaleLock) => void
   /** The notes the latch is holding. */
   latched: readonly number[]
-  /** The computer's keys play notes; off, its letters are shortcuts, as in Live. Its switch is in the top bar. */
+  /** The computer's keys play notes; off, its letters are shortcuts. Its switch is in the top bar. */
   computerKeys: boolean
   /** The notes Play this suggests, while it is shown: each one's key is marked on the keyboard. */
   shown?: readonly number[]
