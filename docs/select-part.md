@@ -176,6 +176,26 @@ Seconds are taken as given: the snap is not applied.
 
 The rules are tested as plain functions (`stroke-range.test.ts`), the drags
 and keys on the page in a simulated browser, and the tools on the agent's
-test host. In headless Chromium a piece is exported whole, a part of it is
-edited and the edit undone, and one file is taken from the other. Nothing
-here has been heard, and nothing pressed on a Mac.
+test host. The drags and keys are also made with a real mouse and keyboard
+in headless Chromium on a build.
+
+In headless Chromium a piece is exported whole, a part of it is edited and
+the edit undone, and one file is taken from the other (13 cases: delete,
+mute, crop, reverse, copy, move, duplicate, split at both ends, with a
+level line and fades, played backwards, two sounds on two lines):
+
+- Up to the part the edited file is the whole one to the sample, in every
+  case but one with a level line, where it is 126 dB under the sound.
+- After the part, the engine lets a sound ring on past the end of its
+  stroke, so for about 3 s the whole file still has the ring of what
+  played in the part and the edited file does not. From there on the rest
+  of the stroke is 50 to 85 dB under the sound away from the whole file.
+- Split at both ends, with nothing taken off, is 35 dB under the sound
+  away from the whole file, within 0.01 dB of its level: Split's own 5 ms
+  at each join (`docs/split.md`).
+- Where a part was deleted or muted the file is 22 to 39 dB down on what
+  played there, in the second before the part ends: what is left is the
+  ring of the stroke before it.
+- Undone, every case is the first file again to the sample.
+
+Nothing here has been heard, and nothing pressed on a Mac.
