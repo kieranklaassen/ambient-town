@@ -120,8 +120,11 @@ are taps and never in the path that is heard.
   change one thing, listen to the same stretch, keep it or undo.
 
 The timeline is played for it as the person's Play would, and put back where
-it stood; a take that is being recorded is left alone, and so is a timeline
-someone stopped, paused or began a take on meanwhile, which the answer says.
+it stood, in the pass it stood in; a take that is being recorded is left
+alone, and so is a timeline someone stopped, paused, moved the playhead of or
+began a take on meanwhile, which the answer says. With the loop off a listen
+that runs into the end says where the piece ended. A sound that was going
+when the stretch began is not read as one that begins there.
 The ears run before the timeline starts and the stretch begins on the frame
 the timeline was pinned to the audio clock, so two listens from the same
 second read the same stretch. One listen runs at a time. Nothing of the sound

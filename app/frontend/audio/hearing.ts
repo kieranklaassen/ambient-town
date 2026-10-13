@@ -237,7 +237,7 @@ export class Hearing {
   private readonly wantTones: boolean
   private readonly ends: boolean
   /** How much of the first window is the silence before a sound that begins. */
-  private readonly lead: number
+  private lead: number
   private readonly loudness: LoudnessAnalyzer | null
 
   private frames = 0
@@ -293,6 +293,17 @@ export class Hearing {
     return this.frames
   }
 
+  /**
+   * What is added next was sounding already: it is cut from the middle of a
+   * sound and has no first instant, whatever was asked of `begins`. Said
+   * before anything is added; after that it changes nothing.
+   */
+  continues(): void {
+    if (this.frames > 0) return
+    this.lead = 0
+    this.filled = 0
+  }
+
   /** The next of the sound: its two sides, or one side for both. */
   add(left: Float32Array, right: Float32Array = left): void {
     const frames = Math.min(left.length, right.length)
@@ -342,12 +353,18 @@ export class Hearing {
     this.loudness?.process(left, right, frames)
   }
 
-  /** Adds the spectrum of the first `frames` in hand, both sides, to `power`. */
-  private readWindow(frames: number, power: Float64Array): void {
+  /**
+   * Adds the spectrum of the first `frames` in hand, both sides, to `power`.
+   * With `toTheEnd` the window does not fade over its second half: what is in
+   * hand is the last of a sound, and its last instant counts in full, as the
+   * first instant of a sound that begins does at the middle of its window.
+   */
+  private readWindow(frames: number, power: Float64Array, toTheEnd = false): void {
     const { fftSize, window, re, im } = this
+    const half = fftSize / 2
     for (const side of [this.left, this.right]) {
       for (let i = 0; i < fftSize; i += 1) {
-        re[i] = i < frames ? side[i] * window[i] : 0
+        re[i] = i < frames ? side[i] * (toTheEnd && i >= half ? 1 : window[i]) : 0
         im[i] = 0
       }
       this.fft.run(re, im)
@@ -362,12 +379,14 @@ export class Hearing {
     const peakDb = toDb(this.peak)
 
     // A sound shorter than one window still has a spectrum: what there is of it, the rest of the
-    // window empty. So has the end of a sound that ends. Into a copy, so that listening can go on.
+    // window empty. And the last of a sound that ends is read in a window of its own, which rises
+    // over what the window before it faded out and holds from there to the last instant. Into a
+    // copy, so that listening can go on.
     let power = this.power
     let windows = this.windows
-    if (windows === 0 ? this.filled > this.lead : this.ends && this.filled > this.fftSize / 2) {
+    if (windows === 0 ? this.filled > this.lead : this.ends) {
       power = this.power.slice()
-      this.readWindow(this.filled, power)
+      this.readWindow(this.filled, power, this.ends)
       windows += 1
     }
 

@@ -43,7 +43,7 @@ describe('hear', () => {
     expect(heard.quietestDb).toBeCloseTo(-15.01, 1)
     expect(heard.bands.bass).toBeCloseTo(-15.01, 1)
     // The other bands hold only the click of its starting and stopping at once, far under it.
-    for (const band of ['sub', 'lowMid', 'mid', 'highMid', 'high', 'air'] as const) expect(heard.bands[band]).toBeLessThan(-50)
+    for (const band of ['sub', 'lowMid', 'mid', 'highMid', 'high', 'air'] as const) expect(heard.bands[band]).toBeLessThan(-45)
     expect(heard.brightnessHz).toBeCloseTo(220, 0)
     expect(heard.tones).toHaveLength(1)
     expect(heard.tones[0]).toMatchObject({ note: 'A3', cents: 0 })
@@ -124,6 +124,38 @@ describe('hear', () => {
     // A silence before it changes little of where its weight lies: where in a window the click falls.
     expect(Math.abs(atOnce.brightnessHz - later.brightnessHz) / later.brightnessHz).toBeLessThan(0.4)
     expect(Math.abs(atOnce.bands.high - atOnce.bands.bass - (later.bands.high - later.bands.bass))).toBeLessThan(3)
+  })
+
+  it('hears the last instant of a sound as it hears the first: the same sound turned around reads the same', () => {
+    // Ten milliseconds of bright noise on a low body: at its start, and turned around at its very end.
+    for (const seconds of [0.3, 0.5, 0.6, 0.68, 1, 24_576 / RATE, 2.03]) {
+      const body = sine(seconds, 100, 0.2)
+      const click = noise(0.01, 0.8)
+      const forward = Float32Array.from(body)
+      for (let i = 0; i < click.length; i += 1) forward[i] += click[i]
+      const turned = Float32Array.from(forward).reverse()
+      const begins = hear(stereo(forward))
+      const ends = hear(stereo(turned))
+      expect(Math.abs(ends.brightnessHz - begins.brightnessHz) / begins.brightnessHz).toBeLessThan(0.02)
+      for (const band of ['bass', 'mid', 'highMid', 'high', 'air'] as const) expect(Math.abs(ends.bands[band] - begins.bands[band])).toBeLessThan(0.3)
+      // And the click is in it: far above what a body alone at 100 Hz has up there.
+      expect(ends.bands.high).toBeGreaterThan(-40)
+    }
+  })
+
+  it('leaves the first instant out of a sound that was already there', () => {
+    const tone = sine(1, 100, 0.5).subarray(120)
+    const cut = new Hearing(RATE, { begins: true })
+    cut.continues()
+    cut.add(tone)
+    const begun = new Hearing(RATE, { begins: true })
+    begun.add(tone)
+    // Cut at its peak, a tone that begins there has a click in every band; one that was going has none.
+    expect(begun.read().bands.high).toBeGreaterThan(-70)
+    expect(cut.read().bands.high).toBeLessThan(-100)
+    // Once it has heard something, it is too late to say.
+    begun.continues()
+    expect(begun.read().bands.high).toBeGreaterThan(-70)
   })
 
   it('does not take a stretch cut out of a sound that was going for a click', () => {
