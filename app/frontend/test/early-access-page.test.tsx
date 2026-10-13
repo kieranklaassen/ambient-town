@@ -11,6 +11,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 // The page's title and its form go through Inertia, which is not running here.
 vi.mock('@inertiajs/react', () => ({
   Head: () => null,
+  usePage: () => ({ props: { errors: {} } }),
   useForm: (data: Record<string, string>) => ({ data, setData: () => {}, post: () => {}, processing: false, errors: {} }),
 }))
 

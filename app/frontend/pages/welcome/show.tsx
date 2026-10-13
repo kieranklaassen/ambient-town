@@ -1,6 +1,7 @@
 import { useForm, usePage } from '@inertiajs/react'
 import { type FormEvent, type ReactNode, type RefObject, createContext, useContext, useEffect, useId, useRef, useState } from 'react'
 
+import { useCarriedCode } from '@/lib/invite-link'
 import { PLACE } from '@/lib/place'
 
 import {
@@ -300,7 +301,8 @@ function InviteForm({ inside, children }: { inside: boolean; children?: ReactNod
 /**
  * Where a code is given by someone who has one: it opens the instrument. It is sent as the
  * address above it is, with the page's script or without, and a code that is wrong comes
- * back to this field with what the server said.
+ * back to this field with what the server said. A visitor who came by an invite link has
+ * the link's code put here and sent for them.
  */
 function CodeForm() {
   const page = usePage()
@@ -310,6 +312,13 @@ function CodeForm() {
   const wrong = [page.props.errors?.password ?? []].flat().join(' ')
 
   useTypedBefore(input, (typed) => form.setData('password', typed))
+  // A link's code that is refused leaves the visitor at the head of the page, which on a
+  // phone is above this field: the field is brought to them, ready to be corrected.
+  const opening = useCarriedCode({
+    fill: (code) => form.setData('password', code),
+    from: CODE_FROM,
+    refused: () => input.current?.focus(),
+  })
 
   function submit(event: FormEvent) {
     event.preventDefault()
@@ -334,8 +343,8 @@ function CodeForm() {
           aria-invalid={wrong ? true : undefined}
           aria-describedby={wrong ? `${field}-wrong` : undefined}
         />
-        <button className="cell" type="submit" disabled={form.processing}>
-          {INVITE.open}
+        <button className="cell" type="submit" disabled={form.processing || opening}>
+          {opening ? INVITE.opening : INVITE.open}
         </button>
       </div>
       {wrong && (
