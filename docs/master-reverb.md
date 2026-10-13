@@ -122,4 +122,44 @@ front of the first.
 
 ## What was measured
 
-MEASURED
+Nobody heard any of this. Every number below was measured in a headless
+Chromium on the standalone page, by `compare.mjs` (kept with the project's
+files, not in this repository): the build from before is main at `74f59b6`,
+the build after is this change at its commit `7dc9916` (pull request 449),
+and what was committed after that touches no code that makes sound.
+
+For each of ten pieces the build from before makes the piece, saves it and
+exports it twice. The second export against the first is what one build
+leaves between two exports of one piece: next to nothing for a piece without
+a medium, and more for one with a medium, which is not the same noise twice.
+This build then opens what the browser kept and exports it. What is left
+when the one export is taken from the other is given in dB against the
+export itself, beside that floor.
+
+| Piece | Two exports of the build before | This build against the build before |
+|---|---|---|
+| plain (the plate as every piece had it) | -124.8 | -270.8 |
+| the four knobs turned | -125.0 | -125.0 |
+| a tape vibe, Mix 0.5 | -62.7 | -63.6 |
+| a cassette vibe, EQ, compressor and a delay on the Master | -76.2 | -76.8 |
+| a radio vibe | -78.5 | -78.6 |
+| Mix at 0 and a hall on the Master (the piece of the report) | -272.2 | -128.4 |
+| Mix at 0 | -132.0 | -271.7 |
+| a start drawn on the plate, a dust vibe | -76.9 | -76.0 |
+| a start drawn on a hall, a tape vibe | -75.0 | -74.2 |
+| the limiter as a new piece has it (Auto gain on), a tape vibe | -60.4 | -59.9 |
+
+In all ten the level is the same to 0 dB, the two files are the same number
+of frames long, and neither page logged an error. The old Reverb block is
+drawn once by the build from before and not at all by this one. The seven
+pieces whose plate was in the mix open with a Plate Reverb box first on the
+Master, on the knobs they had; the three whose Mix was at 0 open with none.
+Opened a second time, a piece has the same devices as the first time:
+nothing is carried twice.
+
+The build from before, opening a piece this build has carried, exports the
+same as it did where the piece has no medium (-124.8 plain, -125.0 knobs,
+-272.2 and -132.0 with Mix at 0, -74.2 for the start on a hall). Where the
+piece has a medium it does not (-9.1 tape, -5.9 cassette, -11.0 radio,
+-7.4 the start on the plate, -14.2 with the limiter as new): there it plays
+the plate behind the medium, as "Two stations" says.
