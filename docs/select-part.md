@@ -106,7 +106,8 @@ Every edit of a part is Split's cut, made at the two ends of the part
 - A stroke that repeats its sound and is cut inside a repeat comes out with
   the rest of that repeat as a piece of its own.
 - For 5 ms at a cut made partway through a sound the piece before it runs
-  on, fading, under the piece after it.
+  on, fading, and the piece after it comes up under it, so the two sum to
+  the stroke (`docs/split.md`).
 - A stroke whose sound is still loading cannot be cut: it is left out, and
   the line that passes says so when nothing else was in the part.
 
@@ -198,7 +199,8 @@ level line and fades, played backwards, two sounds on two lines):
   of the stroke is 50 to 85 dB under the sound away from the whole file.
 - Split at both ends, with nothing taken off, is 35 dB under the sound
   away from the whole file, within 0.01 dB of its level: Split's own 5 ms
-  at each join (`docs/split.md`).
+  at each join, as the engine was when this was measured. The engine joins
+  such pieces since (`docs/split.md`), and this was not measured again.
 - Where a part was deleted or muted the file is 22 to 39 dB down on what
   played there, in the second before the part ends: what is left is the
   ring of the stroke before it.

@@ -562,6 +562,12 @@ export const LIVE_ENGINE_OPTIONS = {
   // of many sounds, but can turn nothing in it down: a sound that was faded
   // or muted went on ringing for seconds, and was not heard to follow the hand.
   sharedSpace: false,
+  // Strokes of one sound that lie end to end, the second playing on from
+  // where the first stops, are let in and out as each other's mirror, so a
+  // stroke cut in two (Split) sounds as it did whole. Left to itself every
+  // stroke is let out over 5 ms past its end and let in at full level, which
+  // made a bump of those 5 ms at a cut (`docs/split.md`).
+  joinClips: true,
 } satisfies Omit<EngineOptions, 'context'>
 
 export type { ReverbParam }
