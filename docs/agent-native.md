@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-434 things a person can do: 421 an agent can do too, through 218 tools, and 13 only a person can.
+437 things a person can do: 424 an agent can do too, through 219 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
@@ -90,6 +90,42 @@ with the app, and there is still nothing a person can do that it cannot.
 An agent from outside is handed every tool as before: over the bridge, WebMCP
 and `window.ambientLive` the list is whole, and `find_tools` is in it for an
 agent that would rather search than read.
+
+## Listening: an agent's ears are numbers
+
+No sound reaches a model, and an agent that says "I can't hear this" is of no
+use to someone shaping a sound. So it listens the only way it can: `listen`
+plays the piece for a few seconds and measures what comes out, from ears that
+are taps and never in the path that is heard.
+
+- **What it listens to.** The master (the default), one painted sound as it
+  reaches the master, the keys (with `notes` it plays a phrase on them first),
+  or the live input.
+- **What comes back.** Level (peak, true peak, average, the loudest and the
+  quietest 400 ms, LUFS), the spectrum in seven bands with where the weight
+  is, the pitches that stand out (each with its note, how many cents it is
+  off, and whether that note is in the piece's key), stereo width,
+  correlation and balance, and the level step by step over the stretch.
+- **The chain.** For the channel it listens to: the level and brightness
+  going into the effects and coming out of each, so what each effect did is a
+  number, and what each effect's own display read over the stretch (a
+  compressor's gain reduction, where an LFO stands), lowest, highest and
+  average. A reading that is one of the points of a picture is left out.
+- **The master's channels.** On the master, one line for every channel that
+  plays under it, the loudest first: which sound is the loud one, and where
+  in the spectrum it sits.
+- **What changed.** A second listen to the same channel says what moved
+  since the first, so the agent works as a person at the desk does: listen,
+  change one thing, listen to the same stretch, keep it or undo.
+
+The timeline is played for it as the person's Play would, and put back where
+it stood; a take that is being recorded is left alone. Nothing of the sound
+is kept. `get_sound` with `analyze` reads the same spectrum of a sound by
+itself: what a sample is tuned to, before it is painted.
+
+It measures and does not judge. The guide tells the agent to say what it
+measured in a few plain words, and to leave whether it is beautiful to the
+person's ears.
 
 ## Asking from Find
 
@@ -632,6 +668,7 @@ message.
 | What a person can do | Where | Agent tool | Note |
 | --- | --- | --- | --- |
 | Browse factory, made, library and local sounds, with kind, tempo and length | Browser, Samples | `list_sounds`, `get_sound` | A file that was tried and could not be read is marked unreadable on its row; both tools give the reason under unreadable. |
+| Tell what pitch a sample is tuned to, how bright it is and whether it is in the key of the piece | The speakers, with a sound's Play button; a tuner | `get_sound` | With analyze, get_sound measures the sound by itself: its level, its spectrum band by band, and the tones in it, each with its note, how many cents it is off and whether that note is in the key. listen measures it as it plays in the piece. |
 | Narrow the factory sounds to one pack, to the factory bank or to every pack, and read what a pack is | Browser, Samples, From, Factory: the Pack row under the choice | `list_packs`, `list_sounds` | Which pack the bar is on is the person's view, kept in the browser. The agent reads the packs with list_packs and one pack's sounds with list_sounds and pack. The packs' sounds are fetched after the page is up; any tool call waits for them. One is rendered the first time it is played or painted with, as audition_sound, set_brush and add_strokes do, and kept. |
 | Search the samples, and narrow them to one kind | Browser, Samples: search field (Mod+F, Escape clears); Show only, the kinds under the choice, or the list of every kind at the end of their line | `list_sounds` | The agent searches with query, source, kind and family. Under Factory the basses, what is played on a drum kit (loops, fills, single hits) and the glitch loops each have a chip and a group of their own ahead of their kind: that is family (bass, drums, glitch). What the field holds and which kind chip is lit are the person's view. |
 | Show only the samples in the piece, the ones picked lately, or the starred | Browser, Samples: Show only (All, In this piece, Recent, Starred) | `list_sounds`, `get_picks` | Which chip is lit is the person's view. list_sounds gives each sound's strokes, so the ones in the piece are those with any. |
@@ -740,6 +777,8 @@ message.
 | What a person can do | Where | Agent tool | Note |
 | --- | --- | --- | --- |
 | Read the mixer and the output meter | Bottom bar, Mix; header meter | `get_mix` |  |
+| Listen to the piece, to one sound in it, to the keys or to the live input, and hear what a change did | The speakers, with Play; the meters of the Mix | `listen` | An agent has no ears, so listen plays the stretch and measures what comes out: level and loudness, the spectrum band by band, the tones that stand out with their notes, width, and how the level moves. Called again after a change it says what moved. It measures and does not judge: whether it is beautiful is the person's to hear. |
+| Read what an effect's display shows while the sound plays: a compressor's gain reduction, where an LFO stands, what a tracker follows | Effect panel, the display on the plate; the reduction meter beside a strip's EQ, Comp and Limit | `listen`, `get_mix` | listen gives every effect of a channel what its display read over the stretch (lowest, highest, average), and the level going into the effect and coming out of it. get_mix reads the strip tools at this moment. |
 | Level, pan, mute and solo a sound | Mixer strip: the fader, the pan knob, the strip's number, which is its switch and is lit while it is heard, and S; F1 to F8 switch the first eight strips; S solos the selected sound | `set_sound_mix` |  |
 | Mute and solo the keys and the mic | Mixer strip, its number and S; the F key of the strip's place | `set_channel_mix` | Saved with the piece, and an undo step each. |
 | Reset the highest peak a strip holds, or every strip's | Mixer strip, the peak number at its head, or a click on its meter; Bottom bar, Mix, Peaks, Reset | `reset_peaks`, `get_mix` | get_mix reads the peak as peakDb. The peaks are the page's own: not saved with the piece and not an undo step. |
@@ -793,7 +832,7 @@ message.
 | See which knobs an LFO moves, and how | The knob: a faint arc for the swing, a bright one that moves with the value, a dot at the foot of its ring; its line in the info view | `get_channel` | get_channel gives each effect its lfos, by knob: shape, rateHz and depth. params are where the knobs are set, not where the LFO has them at this moment. |
 | Take an LFO off a knob | A right-click on the knob: Remove LFO; Remove LFO in its panel | `remove_knob_lfo` |  |
 | Put a knob, a fader or a dial back to its default | A double-click on a knob, a fader or a dial; Delete or Backspace with the keys on it, after a click or a drag on it, or Tab. A switch among the knobs is pressed, so a double-click switches it twice: Delete with the keys on it puts it back, and Tab puts the keys on it without switching it | `update_effect`, `set_instrument_params`, `set_channel_mix`, `set_control`, `set_dial` | The agent sets the value itself: get_device has every knob's default, a strip's fader rests at 0 dB and its pan in the middle, and set_dial takes rest. One step of undo, as a turn is. |
-| Drag a point on an effect's display: an EQ band, a filter's cutoff, a compressor's threshold | Effect panel, the display on the plate; the wheel over a band sets its width, a double click puts the point back | `update_effect` | A point sets the same parameters as the knobs, and one drag is one undo step. The agent sets them by name. What the display draws while the sound plays is for the eye; of that the agent has, from get_mix, how many dB a strip's EQ, compressor or limiter is taking off. |
+| Drag a point on an effect's display: an EQ band, a filter's cutoff, a compressor's threshold | Effect panel, the display on the plate; the wheel over a band sets its width, a double click puts the point back | `update_effect` | A point sets the same parameters as the knobs, and one drag is one undo step. The agent sets them by name. What the display draws while the sound plays the agent reads with listen: every number the display is drawn from, and for one that is a picture, as a spectrum is, the spectrum of the sound itself. |
 | Pick one of an effect's own presets; step to the next one and the one before | Effect panel, the preset's name and ‹ ›; a row of the list the name opens | `update_effect` | The agent names the preset; get_device lists them in the order the cells step through. |
 | Hear an effect's preset before loading it or adding the effect | An effect's preset list, a row's play cell; Add effect picker, the play cell beside Presets | `audition_effect_preset`, `stop_audition` | The agent cannot hear; get_device says what a preset sets. |
 | Reorder effects | Effect panel ◂ ▸; drag its title bar. The bar follows the effect that moved | `move_effect` |  |
@@ -1157,6 +1196,7 @@ message.
 | `reset_peaks` | Reset the peak numbers of the mix | needs audio |
 | `set_strip_tools` | Switch a strip's EQ, compressor or limiter | needs audio |
 | `set_control` | Turn a fixed control | needs audio |
+| `listen` | Listen to the piece or a channel | needs audio |
 
 ### Instrument and effects
 
@@ -1301,7 +1341,11 @@ message.
 - The tools on a remote have been run between whole stations on a line kept
   in memory, under a clock the tests move. They have not been run between two
   browsers by an agent.
-- Nothing was listened to. Made sounds are checked by measurement.
+- Nothing was listened to. Made sounds are checked by measurement, and so
+  is `listen`: in a headless Chromium a sine on the keys read as its note to
+  the cent, halving a fader read as 6 dB, and a compressor's gain reduction
+  came back with the level before and after it. Whether its numbers lead a
+  model to a mix a person likes has not been tried: no model has used it.
 - The agent pane follows the design canvas (board Y). The sketch has Undo on
   every step and "Step 5 of about 7"; the pane has Undo only where the
   history can take the step back, and no total.

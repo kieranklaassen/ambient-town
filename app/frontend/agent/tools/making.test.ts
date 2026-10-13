@@ -654,6 +654,24 @@ describe('create_sound with audio running', () => {
     expect(read.level).toEqual(made.level)
   })
 
+  it('reads the spectrum of a sound by itself: the pitch it is tuned to, in the piece\'s key or out of it', async () => {
+    const { host } = await audioHost()
+    const rain = await ok(host, 'get_sound', { soundId: RAIN.id, analyze: true })
+    expect(rain.level).toEqual({ peakDb: -6, averageDb: -9 })
+    expect(rain.spectrum).toMatchObject({ mostIn: 'lowMid', lowMid: -9, tones: [{ note: 'A4', cents: 0, db: -9, inKey: true }] })
+    expect(rain.spectrum.tones).toHaveLength(1)
+    expect(rain.spectrum.tones[0].hz).toBeCloseTo(440, 0)
+    expect(rain.stereo).toEqual({ widthDb: null, correlation: 1, balanceDb: 0 })
+    expect(rain.spectrumOfSec).toBeUndefined()
+
+    // A third of a semitone sharp of F sharp, which C major has no place for.
+    const other = await createAudioTestHost({ library: [RAIN] })
+    engines.push(other.engine)
+    await other.engine.adoptSample(RAIN.id, tone(1, 377))
+    const sharp = await ok(other.host, 'get_sound', { soundId: RAIN.id, analyze: true })
+    expect(sharp.spectrum.tones[0]).toMatchObject({ note: 'F♯4', cents: 32, inKey: false })
+  })
+
   it('runs an existing sound through an effect chain', async () => {
     const { host, engine } = await audioHost()
     const made = await ok(host, 'create_sound', {

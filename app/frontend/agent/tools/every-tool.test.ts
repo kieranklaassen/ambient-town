@@ -237,7 +237,8 @@ describe('every tool, with any arguments its schema allows', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     const { faults, calls } = await walk(AGENT_TOOLS, async () => {
-      const { host, engine, context } = await createAudioTestHost()
+      // listen waits for the sound to come in, which a stand-in context never sends: its ears hear a silence at once.
+      const { host, engine, context } = await createAudioTestHost({ silentEars: true })
       for (const id of DEVICE_IDS) standIn(engine, context, id)
       return host
     })
