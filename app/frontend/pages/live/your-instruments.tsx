@@ -20,7 +20,7 @@ import type { PatchRow } from './patch-browser'
 
 /** For the info view, what the Made group of the preset list holds. */
 export const OWN_GROUP_INFO =
-  'What was made here. First your own instruments: the ones made by playing notes into the Record panel, by Pull instrument on a sound\'s row, or by opening an instrument file. After them the presets made in the app: written by the agent, or saved from a channel as it was set. Their rows can be deleted.'
+  'What was made here. First your own instruments: the ones made by playing notes into the Record panel, by Pull instrument in a sound\'s menu, or by opening an instrument file. After them the presets made in the app: written by the agent, or saved from a channel as it was set. Their rows can be deleted.'
 
 /** What Delete says of an instrument the open piece plays: it is refused, and why. */
 export function instrumentInUse(name: string): string {
