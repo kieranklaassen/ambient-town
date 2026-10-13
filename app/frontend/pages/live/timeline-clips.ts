@@ -395,19 +395,64 @@ export function removeAutomationPoint(clip: SampleRegion, index: number): Sample
   return { ...clip, automation: clip.automation.filter((_, at) => at !== index) }
 }
 
-/** The part of an automation line between two positions, stretched back onto 0..1. */
+/** The dB an automation line spans below unity, so halfway down the stroke is −20 dB. */
+export const AUTOMATION_RANGE_DB = 40
+
+/** The gain a value on a level line plays at: unity at the top, the whole range down just over the bottom, silence on it. */
+function automationGain(value: number): number {
+  return value <= 0 ? 0 : 10 ** (((Math.min(1, value) - 1) * AUTOMATION_RANGE_DB) / 20)
+}
+
+/** The lowest gain a value over the bottom of a level line plays at. */
+const AUTOMATION_LOWEST_GAIN = automationGain(Number.MIN_VALUE)
+/** A value just over the bottom: it plays at the lowest gain, where the bottom itself is silence. */
+const AUTOMATION_LOWEST_VALUE = 1e-6
+
+/**
+ * The value a level line is heard at, at `t` (0..1 along the stroke). The
+ * picture joins two points with a straight line, which is one in dB
+ * (`automationValueAt`); the engine moves the level between them in a
+ * straight line in gain (the brush's trim ramps its gain from one breakpoint
+ * to the next), and between two points far apart in level that is louder
+ * than the picture. So a line cut at `t` plays what it played with this
+ * value at the cut, where the drawn value would turn the stroke down on both
+ * sides of it. The two are the same on a point and where the line lies flat.
+ */
+export function automationHeardAt(points: readonly AutomationPoint[], t: number): number {
+  if (points.length === 0) return 1
+  if (t <= points[0][0]) return points[0][1]
+  for (let i = 1; i < points.length; i++) {
+    const [t0, v0] = points[i - 1]
+    const [t1, v1] = points[i]
+    if (t > t1) continue
+    if (t === t1 || t1 === t0 || v0 === v1) return v1
+    const g0 = automationGain(v0)
+    const gain = g0 + ((automationGain(v1) - g0) * (t - t0)) / (t1 - t0)
+    // Under what any value over the bottom plays at: the nearer of silence and that.
+    if (gain < AUTOMATION_LOWEST_GAIN) return gain < AUTOMATION_LOWEST_GAIN / 2 ? 0 : AUTOMATION_LOWEST_VALUE
+    return Math.min(1, 1 + (20 * Math.log10(gain)) / AUTOMATION_RANGE_DB)
+  }
+  return points[points.length - 1][1]
+}
+
+/**
+ * The part of an automation line between two positions, stretched back onto
+ * 0..1. `at` reads the line at the two ends: as it is drawn, or as it is
+ * heard (`automationHeardAt`).
+ */
 function sliceAutomation(
   points: readonly AutomationPoint[],
   from: number,
   to: number,
+  at: (points: readonly AutomationPoint[], t: number) => number = automationValueAt,
 ): AutomationPoint[] {
   if (points.length === 0 || to <= from) return []
   const span = to - from
   const inside = points.filter(([t]) => t > from && t < to)
   return [
-    [0, automationValueAt(points, from)],
+    [0, at(points, from)],
     ...inside.map(([t, value]): AutomationPoint => [(t - from) / span, value]),
-    [1, automationValueAt(points, to)],
+    [1, at(points, to)],
   ]
 }
 
@@ -470,10 +515,11 @@ function spanTo(fromSec: number, toSec: number): number {
 
 /**
  * Cuts a stroke at a timeline second, as Split does to a clip in Ableton
- * Live. Nothing is taken off it: the pieces lie end to end and together play
- * what the stroke played, each the part of the sound it had. The first keeps
+ * Live. Nothing is taken off it: the pieces lie end to end, each with the
+ * part of the sound it had. The first keeps
  * the stroke's id and its fade in, the last its fade out, and the level line
- * is cut where the stroke is.
+ * is cut where the stroke is, at the level that played there
+ * (`automationHeardAt`).
  *
  * A stroke that repeats its sound and is cut inside a repeat comes out as
  * three: up to the cut, the rest of that repeat, and the repeats after it. A
@@ -528,7 +574,8 @@ export function splitClip(clip: SampleRegion, atSec: number): SampleRegion[] {
       offsetSec,
       fadeInSec: fromSec === start ? clip.fadeInSec : 0,
       fadeOutSec: toSec === end ? clip.fadeOutSec : 0,
-      automation: sliceAutomation(clip.automation, (fromSec - start) / clip.durationSec, (toSec - start) / clip.durationSec),
+      // As it is heard: the level at a cut is what played there, so no piece is turned up or down by it.
+      automation: sliceAutomation(clip.automation, (fromSec - start) / clip.durationSec, (toSec - start) / clip.durationSec, automationHeardAt),
       fixedLength: true,
     })
   }

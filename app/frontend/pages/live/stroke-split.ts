@@ -1,10 +1,12 @@
 // Split: strokes cut at a place on the timeline, as Split (Mod+E) cuts a clip
 // in Ableton Live. The key cuts at the playhead; Split here, in a stroke's
 // menu, cuts where the pointer asked for the menu; the agent names a second
-// (`split_strokes`). Nothing is taken off a stroke and nothing about its
-// sound changes: the pieces lie end to end and play what it played
-// (`splitClip`), so a cut by itself is not heard. What it is for comes after:
-// a piece can be moved, deleted, muted, reversed, faded or levelled by itself.
+// (`split_strokes`). Nothing is taken off a stroke: the pieces lie end to end
+// and each plays the part of the sound it had (`splitClip`). What it is for
+// comes after: a piece can be moved, deleted, muted, reversed, faded or
+// levelled by itself. What of a cut is heard by itself is in `docs/split.md`,
+// and where it is more than the join the line that passes says so
+// (`splitAsides`).
 //
 // Which strokes a cut is about goes by what is selected, as Mute and Delete
 // do. With strokes selected it is those of them the place lies on, and the
@@ -23,7 +25,7 @@
 import { TIME_BASE } from '@/audio/tempo'
 
 import { selectAll, selectedIds, type StrokeSelection } from './stroke-selection'
-import { MIN_CLIP_SEC, clipEndSec, splitClip } from './timeline-clips'
+import { MIN_CLIP_SEC, clipEndSec, effectiveFades, splitClip } from './timeline-clips'
 import { snapSec, type SampleRegion } from './timeline-model'
 
 /** One stroke that was cut: as it stood, and the pieces it is now, first to last. The first has its id. */
@@ -37,6 +39,43 @@ export interface SplitOutcome {
   strokes: readonly SampleRegion[]
   /** The strokes that were cut. Empty when none was, and `strokes` is then the field as given. */
   cut: readonly SplitStroke[]
+  /** Whether strokes that share a row fade into each other otherwise than they did (`crossfadesChange`). */
+  recrossed: boolean
+}
+
+/** Fades this near each other in length are the same fade. */
+const SAME_FADE_SEC = 1e-6
+
+/**
+ * Whether the cut changes how strokes that share a row fade into each other.
+ * A cross-fade is not kept with a stroke: it is made from how two strokes on
+ * a row overlap (`effectiveFades`), and the pieces of a stroke overlap its
+ * neighbours otherwise than it did where the cut falls inside an overlap. A
+ * cross-fade the cut is inside is then as long as the piece, and a stroke
+ * that lay inside a longer one, with no cross-fade, fades into its pieces.
+ */
+function crossfadesChange(before: readonly SampleRegion[], after: readonly SampleRegion[], cut: readonly SplitStroke[]): boolean {
+  const was = effectiveFades(before)
+  const now = effectiveFades(after)
+  const same = (a: number | undefined, b: number | undefined) => a !== undefined && b !== undefined && Math.abs(a - b) < SAME_FADE_SEC
+  const whole = new Set(cut.map(({ of }) => of.id))
+  for (const stroke of before) {
+    if (whole.has(stroke.id)) continue
+    if (!same(was.get(stroke.id)?.fadeInSec, now.get(stroke.id)?.fadeInSec) || !same(was.get(stroke.id)?.fadeOutSec, now.get(stroke.id)?.fadeOutSec)) return true
+  }
+  for (const { of, pieces } of cut) {
+    const first = pieces[0]
+    const last = pieces[pieces.length - 1]
+    const had = was.get(of.id)
+    if (!had) continue
+    // An end a cross-fade was on keeps it whole; any other end, and every new edge, has the piece's own fade and no more.
+    const fadeIn = (piece: SampleRegion) => (piece === first && had.fadeInSec > of.fadeInSec ? had.fadeInSec : piece.fadeInSec)
+    const fadeOut = (piece: SampleRegion) => (piece === last && had.fadeOutSec > of.fadeOutSec ? had.fadeOutSec : piece.fadeOutSec)
+    for (const piece of pieces) {
+      if (!same(now.get(piece.id)?.fadeInSec, fadeIn(piece)) || !same(now.get(piece.id)?.fadeOutSec, fadeOut(piece))) return true
+    }
+  }
+  return false
 }
 
 /**
@@ -54,7 +93,8 @@ export function splitStrokesAt(strokes: readonly SampleRegion[], atSec: number, 
     cut.push({ of: stroke, pieces })
     return pieces
   })
-  return cut.length === 0 ? { strokes, cut } : { strokes: next, cut }
+  if (cut.length === 0) return { strokes, cut, recrossed: false }
+  return { strokes: next, cut, recrossed: crossfadesChange(strokes, next, cut) }
 }
 
 /**
@@ -105,22 +145,25 @@ export function splitRefusal(strokes: readonly SampleRegion[], atSec: number, on
 }
 
 /**
- * What of a cut is heard after all, in sentences; empty for a cut that is
- * not, which is nearly every one. A fade is a stroke's own, from its end: one
- * the cut fell inside is as long as its piece now, and the rest of it is
- * gone. And a stroke left to chance is drawn by its id (`audio/passes.ts`),
- * so its pieces are drawn each by itself.
+ * What of a cut changes the sound past the join itself, in sentences; empty
+ * for nearly every cut. A fade is a stroke's own, from its end: one the cut
+ * fell inside is as long as its piece now, and the rest of it is gone. A
+ * cross-fade is made from how strokes on a row overlap, and is made again
+ * for the pieces (`crossfadesChange`). And a stroke left to chance is drawn
+ * by its id (`audio/passes.ts`), so its pieces are drawn each by itself.
  */
-export function splitAsides(cut: readonly SplitStroke[]): string[] {
+export function splitAsides({ cut, recrossed }: Pick<SplitOutcome, 'cut' | 'recrossed'>): string[] {
   const asides: string[] = []
   const fade = cut.some(({ of, pieces }) => pieces[0].durationSec < of.fadeInSec || pieces[pieces.length - 1].durationSec < of.fadeOutSec)
   if (fade) asides.push('A fade the cut fell inside ends at the cut now.')
+  if (recrossed) asides.push('The pieces cross-fade with the strokes on their rows otherwise than the stroke did.')
   if (cut.some(({ of }) => of.chance < 1)) asides.push('Each piece is left to chance by itself.')
   return asides
 }
 
 /** What a cut did, in a sentence for the line that passes. */
-export function splitNote(cut: readonly SplitStroke[], place: SplitPlace = 'the playhead'): string {
+export function splitNote(outcome: Pick<SplitOutcome, 'cut' | 'recrossed'>, place: SplitPlace = 'the playhead'): string {
+  const { cut } = outcome
   const said = (): string => {
     if (cut.length !== 1) return `${cut.length} strokes are split at ${place}.`
     const { of, pieces } = cut[0]
@@ -129,7 +172,7 @@ export function splitNote(cut: readonly SplitStroke[], place: SplitPlace = 'the 
       ? `"${of.name}" is split at ${place}, in ${pieces.length} pieces: the cut fell inside a repeat of its sound, and the rest of that repeat is a piece of its own.`
       : `"${of.name}" is split at ${place}.`
   }
-  return [said(), ...splitAsides(cut)].join(' ')
+  return [said(), ...splitAsides(outcome)].join(' ')
 }
 
 /** Where on the timeline a stroke's menu was asked for: what Split here goes by. */

@@ -4,8 +4,10 @@ import { FACTORY_SAMPLES, variantSampleId } from '@/audio/factory-sounds'
 
 import {
   MIN_CLIP_SEC,
+  AUTOMATION_RANGE_DB,
   addAutomationPoint,
   applySourceDuration,
+  automationHeardAt,
   automationValueAt,
   clipEndSec,
   clipRepeats,
@@ -646,6 +648,48 @@ describe('automation', () => {
     })
   })
 
+  describe('automationHeardAt', () => {
+    /** The gain a value on the line plays at, as the brush's trim has it. */
+    const gain = (value: number) => (value <= 0 ? 0 : 10 ** (((value - 1) * AUTOMATION_RANGE_DB) / 20))
+
+    it('is the line as it is drawn on a point, where the line lies flat and off its ends', () => {
+      expect(automationHeardAt([], 0.4)).toBe(1)
+      expect(automationHeardAt(line, 0)).toBe(1)
+      expect(automationHeardAt(line, 0.2)).toBe(1)
+      expect(automationHeardAt(line, 0.5)).toBe(0.4)
+      expect(automationHeardAt(line, 0.8)).toBe(0)
+      expect(automationHeardAt(line, 1)).toBe(0)
+      const flat: AutomationPoint[] = [[0.1, 0.3], [0.9, 0.3]]
+      expect(automationHeardAt(flat, 0.5)).toBe(0.3)
+    })
+
+    it('between two points is on the straight line in gain the engine plays, which is over the drawn one', () => {
+      const rise: AutomationPoint[] = [[0, 0.3], [1, 0.9]]
+      for (const t of [0.1, 0.25, 0.5, 0.75, 0.9]) {
+        const heard = automationHeardAt(rise, t)
+        expect(gain(heard), `at ${t}`).toBeCloseTo(gain(0.3) + (gain(0.9) - gain(0.3)) * t, 12)
+        expect(heard, `at ${t}`).toBeGreaterThan(automationValueAt(rise, t))
+      }
+      // Halfway from −28 dB to −4 dB the picture has −16 dB; what plays is −9.5 dB.
+      expect((automationHeardAt(rise, 0.5) - 1) * AUTOMATION_RANGE_DB).toBeCloseTo(-9.49, 2)
+      expect((automationValueAt(rise, 0.5) - 1) * AUTOMATION_RANGE_DB).toBeCloseTo(-16, 10)
+    })
+
+    it('goes down to silence in gain: halfway there is half the level, and the last of it is silence', () => {
+      const fall: AutomationPoint[] = [[0, 1], [1, 0]]
+      expect(gain(automationHeardAt(fall, 0.5))).toBeCloseTo(0.5, 12)
+      // Under what any value over the bottom plays at (−40 dB): the nearer of that and silence.
+      expect(gain(automationHeardAt(fall, 0.992))).toBeCloseTo(0.01, 6)
+      expect(automationHeardAt(fall, 0.997)).toBe(0)
+    })
+
+    it('steps where two points share a position, as the drawn line does', () => {
+      const step: AutomationPoint[] = [[0, 1], [0.5, 1], [0.5, 0], [1, 0]]
+      expect(automationHeardAt(step, 0.5)).toBe(1)
+      expect(automationHeardAt(step, 0.51)).toBe(0)
+    })
+  })
+
   describe('addAutomationPoint', () => {
     it('keeps the line ordered and says where the point landed', () => {
       const one = addAutomationPoint(clip(), 0.5, 0.4)
@@ -809,18 +853,26 @@ describe('splitClip', () => {
     expect(last).toMatchObject({ durationSec: 1, fadeOutSec: 1 })
   })
 
-  it('cuts the level line where the stroke is cut, so each piece is at the level the stroke was', () => {
+  it('cuts the level line where the stroke is cut, so each piece plays at the level the stroke played', () => {
     const line: AutomationPoint[] = [[0, 1], [0.5, 0.2], [1, 0.6]]
     const levelled = clip({ id: 'a', automation: line })
     const pieces = splitClip(levelled, 6)
     const [left, right] = pieces
     for (let sec = 4; sec <= 10; sec += 0.25) {
       const piece = sec <= 6 ? left : right
-      expect(automationValueAt(piece.automation, (sec - piece.startSec) / piece.durationSec), `at ${sec}`).toBeCloseTo(
-        automationValueAt(line, (sec - 4) / 6),
+      expect(automationHeardAt(piece.automation, (sec - piece.startSec) / piece.durationSec), `at ${sec}`).toBeCloseTo(
+        automationHeardAt(line, (sec - 4) / 6),
         9,
       )
     }
+    // The level at the cut is the one that played there, over the drawn line between two points: both pieces have it.
+    const atCut = automationHeardAt(line, 2 / 6)
+    expect(atCut).toBeGreaterThan(automationValueAt(line, 2 / 6))
+    expect(left.automation).toEqual([[0, 1], [1, atCut]])
+    expect(right.automation).toEqual([[0, atCut], [0.25, 0.2], [1, 0.6]])
+    // On a point of the line, and where it lies flat, that is the line as drawn.
+    const [, onPoint] = splitClip(levelled, 7)
+    expect(onPoint.automation).toEqual([[0, 0.2], [1, 0.6]])
     // A stroke with no line has none after.
     for (const piece of splitClip(stroke, 6)) expect(piece.automation).toEqual([])
   })

@@ -400,7 +400,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
       {
         keys: 'Mod+E',
         description:
-          'Split at the playhead: the selected strokes it lies on are cut there, or with none selected every stroke it lies on. The pieces play what the stroke played, and the part after the cut is selected. A right-click on a stroke has Split here, at the pointer',
+          'Split at the playhead: the selected strokes it lies on are cut there, or with none selected every stroke it lies on. Each piece plays the part of the sound it had, and the part after the cut is selected. A right-click on a stroke has Split here, at the pointer',
       },
       { keys: 'Mod+U', description: 'In a piece read by BPM: Quantize, which puts the selected stroke on the grid, its start and its end; with several selected, each of them' },
       { keys: 'Delete', description: 'Remove the selected stroke or marker' },

@@ -13,6 +13,7 @@ import { sampleSourceId } from '@/audio/arrangement-score'
 import { endsInTime } from '@/audio/factory-sounds'
 import { strokePlace } from './paint-depth'
 import {
+  AUTOMATION_RANGE_DB,
   automationValueAt,
   clipEndSec,
   isClipLooping,
@@ -26,12 +27,10 @@ import type { AutomationPoint, SampleRegion } from './timeline-model'
 
 /** The level an automation value of 0 stands for; the utility device treats it as silence. */
 export const AUTOMATION_FLOOR_DB = -60
-/** The dB an automation line spans below unity, so halfway down the stroke is −20 dB. */
-export const AUTOMATION_RANGE_DB = 40
 /** How long the level takes to return to unity after an automated stroke ends. */
 export const AUTOMATION_RELEASE_SEC = 0.02
 
-export { sampleSourceId }
+export { AUTOMATION_RANGE_DB, sampleSourceId }
 
 /**
  * The clip a stroke plays. `depth` is how much its place on the field does to

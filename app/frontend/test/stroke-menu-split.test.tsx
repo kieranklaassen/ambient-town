@@ -76,7 +76,7 @@ describe('Split in the menu of a stroke', () => {
     setup()
     expect(info()?.title).toBe('Split')
     expect(info()?.text).toMatch(/^Cuts this stroke in two at the place the menu was asked for\./)
-    expect(info()?.text).toMatch(/play what the stroke played/)
+    expect(info()?.text).toMatch(/each plays the part of the sound it had/)
     expect(info()?.text).toMatch(/One undo step/)
     expect(info()?.text).toContain(`At the playhead: ${shortcutLabel('stroke.split')}.`)
     expect(info()?.text.length).toBeLessThanOrEqual(300)

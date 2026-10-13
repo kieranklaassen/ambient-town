@@ -825,7 +825,7 @@ export const strokeTools: AgentTool[] = [
     name: 'split_strokes',
     title: 'Split strokes',
     description:
-      `Cuts strokes at a time on the timeline: Split (Mod+E, at the playhead; Split here in a stroke's menu, at the pointer; Split in Ableton Live). Nothing is taken off a stroke and nothing about its sound changes: its pieces lie end to end and each plays the part of the sound it played, so a cut by itself is not heard. It is what comes before moving, deleting, muting, reversing, fading or levelling a part of a stroke by itself (update_strokes, remove_strokes with the piece's id). The first piece keeps the stroke's id and its fade in, the last has its fade out, and level automation is cut where the stroke is. A stroke that repeats its sound and is cut inside a repeat comes out as three pieces (up to the cut, the rest of that repeat, the repeats after it), since a piece repeats its sound from where it enters it; a cut within ${SPLIT_SHORTEST} before a repeat is made on the repeat, and splitAtSec says where. Limit it to some strokes or one sound, else every stroke that sounds across atSec is cut. A stroke atSec does not lie on, or lies within ${SPLIT_SHORTEST} of an end of, is left as it is and listed under unchanged with why. What changes, and the answer says so under heard: a fade a cut falls inside ends at the cut, and each piece of a stroke left to chance is drawn on its own from then on. And where the tempo is changed later, the pieces of a sound that does not keep time stay on their beats and no longer lie end to end. One undo step.`,
+      `Cuts strokes at a time on the timeline: Split (Mod+E, at the playhead; Split here in a stroke's menu, at the pointer; Split in Ableton Live). Nothing is taken off a stroke: its pieces lie end to end and each plays the part of the sound it played, at the level it played. It is what comes before moving, deleting, muting, reversing, fading or levelling a part of a stroke by itself (update_strokes, remove_strokes with the piece's id). The first piece keeps the stroke's id and its fade in, the last has its fade out, and level automation is cut where the stroke is, with the level that played at the cut. A stroke that repeats its sound and is cut inside a repeat comes out as three pieces (up to the cut, the rest of that repeat, the repeats after it), since a piece repeats its sound from where it enters it; a cut within ${SPLIT_SHORTEST} before a repeat is made on the repeat, and splitAtSec says where. Limit it to some strokes or one sound, else every stroke that sounds across atSec is cut. A stroke atSec does not lie on, or lies within ${SPLIT_SHORTEST} of an end of, is left as it is and listed under unchanged with why. What a cut changes in the sound by itself: for 5 ms at a cut made partway through a sound the piece before it runs on, fading, under the piece after it, which can be up to twice as loud for those 5 ms. What else changes, and the answer says so under heard: a fade a cut falls inside ends at the cut, strokes that share a row cross-fade with the pieces otherwise than they did with the stroke, and each piece of a stroke left to chance is drawn on its own from then on. And where the tempo is changed later, the pieces of a sound that does not keep time stay on their beats and no longer lie end to end. One undo step.`,
     area: 'strokes',
     input: object(
       {
@@ -841,7 +841,8 @@ export const strokeTools: AgentTool[] = [
       const before = host.arrangement.strokes
       const asked = (named ?? before).filter((stroke) => args.soundId === undefined || stroke.sampleId === args.soundId)
       const only = new Set(asked.map((stroke) => stroke.id))
-      const { strokes, cut } = splitStrokesAt(before, args.atSec, only)
+      const outcome = splitStrokesAt(before, args.atSec, only)
+      const { strokes, cut } = outcome
       const why = (stroke: SampleRegion): string => {
         const held = splitHeld(stroke, args.atSec)
         if (held === 'away') return `It does not sound across ${args.atSec} s: it runs from ${round(stroke.startSec)} to ${round(clipEndSec(stroke))} s.`
@@ -862,7 +863,7 @@ export const strokeTools: AgentTool[] = [
       const now = new Map(host.arrangement.strokes.map((stroke) => [stroke.id, stroke]))
       const describe = describeIn(host)
       const wasCut = new Set(cut.map(({ of }) => of.id))
-      const heard = splitAsides(cut)
+      const heard = splitAsides(outcome)
       return {
         split: cut.map(({ of, pieces }) => ({
           strokeId: of.id,
@@ -873,7 +874,7 @@ export const strokeTools: AgentTool[] = [
             return held ? [describe(held)] : []
           }),
         })),
-        // What of the cut is heard after all: a fade it fell inside, a stroke left to chance.
+        // What of the cut changes the sound past the join: a fade or a cross-fade it fell inside, a stroke left to chance.
         ...(heard.length > 0 ? { heard } : {}),
         // Only the strokes that were named: with none named, a stroke the place does not lie on was not asked about.
         ...(named

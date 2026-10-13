@@ -192,7 +192,7 @@ export default function StrokeMenu({ at, stroke, shift, asksEnded = 0, againHeld
                 splitHere
                   ? `${all ? 'under' : 'at'} the place the menu was asked for${byTempo ? `, on the nearest grid line (right under the pointer with ${dragFreeLabel()} held or the snap off)` : ''}.`
                   : `${all ? 'under' : 'at'} the playhead.`
-              } The pieces play what the stroke played: a cut is not heard until a piece is moved, faded, muted or deleted. One undo step.`,
+              } The pieces lie end to end and each plays the part of the sound it had, to be moved, faded, muted or deleted by itself. One undo step.`,
               splitHere ? `At the playhead: ${shortcutLabel('stroke.split')}.` : undefined,
             ),
           }}

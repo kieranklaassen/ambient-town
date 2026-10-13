@@ -1590,6 +1590,30 @@ describe('split_strokes', () => {
     for (const piece of result.split[0].pieces as Row[]) expect(stored(host, piece.strokeId).chance).toBe(0.5)
   })
 
+  it('says that strokes on a row cross-fade with the pieces otherwise, for a cut inside a cross-fade', async () => {
+    const { host, a, b } = await field()
+    // On one row the two cross-fade from 8 to 16 s.
+    await update(host, b, { row: 2 })
+    const clear = await call(host, 'split_strokes', { atSec: 6, strokeIds: [a] })
+    expect(clear.heard).toBeUndefined()
+    const inside = await call(host, 'split_strokes', { atSec: 12 })
+    expect(inside.split).toHaveLength(2)
+    expect(inside.heard).toEqual(['The pieces cross-fade with the strokes on their rows otherwise than the stroke did.'])
+  })
+
+  it('cuts level automation at the level that played at the cut, over the line as it is drawn', async () => {
+    const { host, a } = await field()
+    await update(host, a, { automation: [[0, 0.3], [1, 0.9]] })
+    const result = await call(host, 'split_strokes', { atSec: 10, strokeIds: [a] })
+    const [left, right] = result.split[0].pieces as Row[]
+    // Halfway from −28 dB to −4 dB plays at −9.5 dB (a straight line in gain), where the picture has −16 dB (0.6).
+    const atCut = stored(host, left.strokeId).automation[1][1]
+    expect((atCut - 1) * 40).toBeCloseTo(-9.49, 2)
+    expect(stored(host, left.strokeId).automation).toEqual([[0, 0.3], [1, atCut]])
+    expect(stored(host, right.strokeId).automation).toEqual([[0, atCut], [1, 0.9]])
+    expect(result.heard).toBeUndefined()
+  })
+
   it('keeps the pieces as the piece is saved and read again', async () => {
     const { host, a } = await field()
     await call(host, 'split_strokes', { atSec: 9.1, strokeIds: [a] })

@@ -3785,14 +3785,15 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
    * that passes says what was cut, or why nothing was.
    */
   function splitStrokes(atSec: number, only: ReadonlySet<string> | null, place: SplitPlace) {
-    const { strokes, cut } = splitStrokesAt(arrangement.strokes, atSec, only)
+    const outcome = splitStrokesAt(arrangement.strokes, atSec, only)
+    const { strokes, cut } = outcome
     if (cut.length === 0) {
       sayInPassing(splitRefusal(arrangement.strokes, atSec, only, place), 'split')
       return
     }
     arrangement.commit(strokes, cut.length === 1 ? 'Split stroke' : 'Split strokes')
     setSelection((previous) => selectionAfterSplit(previous, cut))
-    sayInPassing(splitNote(cut, place), 'split')
+    sayInPassing(splitNote(outcome, place), 'split')
   }
 
   /** Split, as its key and Find ask for it, as Live's Mod+E: at the playhead, the strokes selected, or with none every stroke it lies on. */
@@ -6252,7 +6253,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             ? infoProps(
                 'Split',
                 infoText(
-                  'Split cut strokes in pieces that play what the stroke played. This line says which were cut, or why none was, and goes after a moment.',
+                  'Split cut strokes in pieces that lie end to end, each with the part of the sound it had. This line says which were cut and what of it changes the sound, or why none was, and goes after a moment.',
                   keyLine('stroke.split'),
                 ),
               )

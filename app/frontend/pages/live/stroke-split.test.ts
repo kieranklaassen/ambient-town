@@ -145,30 +145,80 @@ describe('why nothing was cut', () => {
 
 describe('what a cut did, as it is said', () => {
   it('names the one stroke, or counts them', () => {
-    expect(splitNote(splitStrokesAt(FIELD, 22).cut)).toBe('"C" is split at the playhead.')
-    expect(splitNote(splitStrokesAt(FIELD, 5).cut)).toBe('2 strokes are split at the playhead.')
-    expect(splitNote(splitStrokesAt(FIELD, 22).cut, 'that place')).toBe('"C" is split at that place.')
+    expect(splitNote(splitStrokesAt(FIELD, 22))).toBe('"C" is split at the playhead.')
+    expect(splitNote(splitStrokesAt(FIELD, 5))).toBe('2 strokes are split at the playhead.')
+    expect(splitNote(splitStrokesAt(FIELD, 22), 'that place')).toBe('"C" is split at that place.')
   })
 
   it('says why a stroke that repeats came out in three pieces', () => {
     const round = stroke('r', 4, { offsetSec: 1, durationSec: 16 })
-    expect(splitNote(splitStrokesAt([round], 11).cut)).toBe(
+    expect(splitNote(splitStrokesAt([round], 11))).toBe(
       '"R" is split at the playhead, in 3 pieces: the cut fell inside a repeat of its sound, and the rest of that repeat is a piece of its own.',
     )
     // On the repeat it is two, and says nothing of it.
-    expect(splitNote(splitStrokesAt([round], 9).cut)).toBe('"R" is split at the playhead.')
+    expect(splitNote(splitStrokesAt([round], 9))).toBe('"R" is split at the playhead.')
   })
 
   it('says what of a cut is heard after all: a fade it fell inside, a stroke left to chance', () => {
-    expect(splitAsides(splitStrokesAt(FIELD, 5).cut)).toEqual([])
+    expect(splitAsides(splitStrokesAt(FIELD, 5))).toEqual([])
     const faded = [stroke('a', 2, { fadeInSec: 2, fadeOutSec: 2 })]
     // 3 s in: clear of both fades.
-    expect(splitAsides(splitStrokesAt(faded, 5).cut)).toEqual([])
+    expect(splitAsides(splitStrokesAt(faded, 5))).toEqual([])
     for (const at of [3, 7]) {
-      expect(splitNote(splitStrokesAt(faded, at).cut), `at ${at}`).toBe('"A" is split at the playhead. A fade the cut fell inside ends at the cut now.')
+      expect(splitNote(splitStrokesAt(faded, at)), `at ${at}`).toBe('"A" is split at the playhead. A fade the cut fell inside ends at the cut now.')
     }
     const chancy = [stroke('a', 2, { chance: 0.5 })]
-    expect(splitNote(splitStrokesAt(chancy, 5).cut)).toBe('"A" is split at the playhead. Each piece is left to chance by itself.')
+    expect(splitNote(splitStrokesAt(chancy, 5))).toBe('"A" is split at the playhead. Each piece is left to chance by itself.')
+  })
+
+  describe('a cross-fade, which is made from how strokes on a row overlap', () => {
+    const RECROSSED = 'The pieces cross-fade with the strokes on their rows otherwise than the stroke did.'
+    // `a` 2..8 s and `b` 6..12 s share a row: they cross-fade over 6..8 s.
+    const crossing = [stroke('a', 2), stroke('b', 6)]
+    // `long` 2..14 s with `short` 6..8 s inside it on its row: no cross-fade.
+    const inside = [stroke('long', 2, { durationSec: 12, sourceDurationSec: 12 }), stroke('short', 6, { durationSec: 2 })]
+
+    it('is as it was for a cut clear of it', () => {
+      for (const at of [4, 5.9]) {
+        const outcome = splitStrokesAt(crossing, at)
+        expect(outcome.cut.map(({ of }) => of.id), `at ${at}`).toEqual(['a'])
+        expect(outcome.recrossed, `at ${at}`).toBe(false)
+        expect(splitAsides(outcome), `at ${at}`).toEqual([])
+      }
+      expect(splitStrokesAt(crossing, 10).recrossed).toBe(false)
+      // Strokes on other rows never cross-fade.
+      expect(splitStrokesAt(FIELD, 5).recrossed).toBe(false)
+    })
+
+    it('is said to be another for a cut inside it, of both strokes or of one', () => {
+      for (const only of [null, new Set(['a']), new Set(['b'])]) {
+        const outcome = splitStrokesAt(crossing, 7, only)
+        expect(outcome.recrossed).toBe(true)
+        expect(splitAsides(outcome)).toEqual([RECROSSED])
+      }
+      expect(splitNote(splitStrokesAt(crossing, 7))).toBe(`2 strokes are split at the playhead. ${RECROSSED}`)
+    })
+
+    it('is said to have come where a stroke lay inside a longer one and only one of the two is cut through', () => {
+      // Both cut where they lie over each other: the short pieces still lie inside the long ones.
+      expect(splitStrokesAt(inside, 7).recrossed).toBe(false)
+      // The long one alone: the short one now runs past the end of a piece, and into the next.
+      expect(splitStrokesAt(inside, 7, new Set(['long'])).recrossed).toBe(true)
+      // The short one alone still lies inside the long one, in two.
+      expect(splitStrokesAt(inside, 7, new Set(['short'])).recrossed).toBe(false)
+      // The long one cut clear of the short one.
+      expect(splitStrokesAt(inside, 10).recrossed).toBe(false)
+    })
+
+    it('is not counted for a fade of the stroke\'s own that the cut fell inside', () => {
+      const faded = [stroke('a', 2, { fadeInSec: 2, fadeOutSec: 2 })]
+      expect(splitStrokesAt(faded, 3).recrossed).toBe(false)
+      expect(splitStrokesAt(faded, 7).recrossed).toBe(false)
+    })
+
+    it('says nothing where nothing is cut', () => {
+      expect(splitStrokesAt(crossing, 0.5).recrossed).toBe(false)
+    })
   })
 })
 
