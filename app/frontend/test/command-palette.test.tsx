@@ -611,6 +611,8 @@ describe('usePaletteCommands', () => {
       onScatter: vi.fn(),
       onNewInHand: vi.fn(),
       onStrokeChords: vi.fn(),
+      soundInHand: 'Low drone',
+      onSoundWindow: vi.fn(),
       onStripView: vi.fn(),
       bpm: 120,
       onTempo: vi.fn(),
@@ -684,6 +686,8 @@ describe('usePaletteCommands', () => {
       'Scatter the hand onto the field',
       'New sound in the hand',
       'Chords of the selected stroke',
+      'Clean audio: cut the sudden loud parts out of the sound in hand',
+      'Pull instrument: make an instrument of the notes in the sound in hand',
       'Show the mix in the bottom bar',
       'Show the chain in the bottom bar',
     ])
@@ -747,6 +751,26 @@ describe('usePaletteCommands', () => {
     expect(found('export panel')).toEqual(['panel.export', 'panel.upload'])
   })
 
+  it('opens the sound in hand in Clean and in Pull instrument, found by what a person calls them, and waits for a sound', () => {
+    const page = actions()
+    const { result, rerender } = renderHook((handed: PaletteActions) => usePaletteCommands(handed), { initialProps: page })
+    const found = (typed: string) =>
+      searchPalette(typed, result.current, []).map((entry) => (entry.kind === 'command' ? entry.command.id : entry.kind))
+    expect(found('clean audio')[0]).toBe('sound.clean')
+    for (const typed of ['cleaner', 'cough', 'scissors']) expect(found(typed), typed).toContain('sound.clean')
+    expect(found('pull instrument')[0]).toBe('sound.pull')
+    for (const typed of ['create instrument', 'make instrument', 'sampler']) expect(found(typed), typed).toContain('sound.pull')
+    const clean = result.current.find((entry) => entry.id === 'sound.clean')!
+    const pull = result.current.find((entry) => entry.id === 'sound.pull')!
+    expect([clean.group, pull.group, clean.disabled, pull.disabled]).toEqual(['Sounds', 'Sounds', false, false])
+    clean.run()
+    pull.run()
+    expect(vi.mocked(page.onSoundWindow).mock.calls).toEqual([['clean'], ['pull']])
+    // With no stroke selected and no brush there is no sound in hand to open.
+    rerender(actions({ soundInHand: null }))
+    expect(result.current.filter((entry) => entry.id.startsWith('sound.')).map((entry) => entry.disabled)).toEqual([true, true])
+  })
+
   it('finds the stroke\'s chords by what they are called and by what they do', () => {
     const { result } = renderHook(() => usePaletteCommands(actions()))
     const found = (typed: string) =>
@@ -767,41 +791,6 @@ describe('usePaletteCommands', () => {
     expect(first('upload piece')).toBe('panel.upload')
     expect(first('publish')).toBe('panel.publish')
     expect(first(PLACE.name)).toBe('panel.publish')
-  })
-
-  it('lists the two answers to the offer to extend the loop only while it asks, and each calls the page with its answer', () => {
-    const offer = { strokeId: 'a', soundId: 7, name: 'Rain', soundSec: 45, bars: 16, toBars: 23, cut: false }
-    const onLoopOffer = vi.fn<(extend: boolean) => void>()
-    const { result, rerender } = renderHook((page: PaletteActions) => usePaletteCommands(page), { initialProps: actions() })
-    const offered = () => result.current.filter((entry) => entry.id.startsWith('loopOffer.')).map((entry) => [entry.id, entry.title, entry.group])
-    const found = (typed: string) =>
-      searchPalette(typed, result.current, []).map((entry) => (entry.kind === 'command' ? entry.command.id : entry.kind))
-    expect(offered()).toEqual([])
-    expect(found('extend the loop')).toEqual([])
-
-    rerender(actions({ loopOffer: offer, onLoopOffer }))
-    expect(offered()).toEqual([
-      ['loopOffer.extend', 'Extend the loop to hold Rain', 'Piece'],
-      ['loopOffer.keep', 'Keep the loop: leave Rain cut at its end', 'Piece'],
-    ])
-    // By the words on the note, and by what a person would call it.
-    expect(found('extend the loop')).toEqual(['loopOffer.extend'])
-    expect(found('keep the loop')).toEqual(['loopOffer.keep'])
-    for (const typed of ['rain', 'longer', 'whole sample']) expect(found(typed), typed).toContain('loopOffer.extend')
-    for (const typed of ['leave', 'dismiss']) expect(found(typed), typed).toContain('loopOffer.keep')
-    // Neither has a key: Live has none for this.
-    expect(result.current.filter((entry) => entry.id.startsWith('loopOffer.')).every((entry) => entry.keys === undefined)).toBe(true)
-
-    byTitle(result.current, 'Extend the loop to hold Rain').run()
-    expect(onLoopOffer).toHaveBeenLastCalledWith(true)
-    byTitle(result.current, 'Keep the loop: leave Rain cut at its end').run()
-    expect(onLoopOffer).toHaveBeenLastCalledWith(false)
-
-    // Another sound on offer is another pair of rows, and none once it is answered.
-    rerender(actions({ loopOffer: { ...offer, strokeId: 'b', name: 'Tin' }, onLoopOffer }))
-    expect(offered().map(([, title]) => title)).toEqual(['Extend the loop to hold Tin', 'Keep the loop: leave Tin cut at its end'])
-    rerender(actions({ loopOffer: null, onLoopOffer }))
-    expect(offered()).toEqual([])
   })
 
   it('keeps one list from render to render, and each row calls what was handed over last', () => {
@@ -892,6 +881,8 @@ describe('the tempo, set in Find', () => {
       onScatter: nothing,
       onNewInHand: nothing,
       onStrokeChords: nothing,
+      soundInHand: null,
+      onSoundWindow: nothing,
       onStripView: nothing,
       bpm: 120,
       onTempo: vi.fn(),

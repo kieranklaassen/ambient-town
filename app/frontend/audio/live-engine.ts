@@ -159,7 +159,6 @@ import {
   loadInstrumentsWith,
   loadSampleIntoInstrument,
   playInstrumentSample,
-  setInstrumentSampleLevel,
   stopInstrumentSample,
   type InstrumentDevice,
   type InstrumentParams,
@@ -344,6 +343,32 @@ interface PreviewGlide {
 
 const glideLevel = ({ from, to, at }: PreviewGlide, now: number): number =>
   to + (from - to) * Math.exp(-Math.max(0, now - at) / PREVIEW_LEVEL_GLIDE_SEC)
+
+/**
+ * A row of the browser being heard. It plays from a source of its own and not
+ * from the audition voice, which holds the first 43 seconds of a sound and
+ * starts only at its first frame: a long sound is heard to its end, from
+ * wherever in it the play was put.
+ */
+interface HeardSample {
+  sampleId: number
+  source: AudioBufferSourceNode
+  gain: GainNode
+  glide: PreviewGlide
+  /** Where in the sound the source started, in seconds, and when by the context's clock. */
+  fromSec: number
+  at: number
+  durationSec: number
+}
+
+/** Where the play of a row being heard stands. */
+export interface HeardPosition {
+  sampleId: number
+  /** How far into the sound it is, in seconds. */
+  atSec: number
+  /** How long the sound is, in seconds. */
+  durationSec: number
+}
 
 /** The channels that take a chain of effects, as the device strip names them. */
 export type EffectChannel = 'instrument' | 'sound' | 'input' | 'master'
@@ -615,9 +640,9 @@ export class LiveEngine {
   private readonly audition: InstrumentDevice
   // The level the browser's previews are heard at: its Preview volume, as a gain.
   private previewLevelValue = 1
-  // The audition voice is playing a row of the browser, so it follows the preview level.
-  // The brush heard while painting does not: it is as loud as the stroke will be.
-  private voicePreviews = false
+  // The row of the browser being heard, at the preview level and following it. The brush heard
+  // while painting is the audition voice's: it is as loud as the stroke will be.
+  private heard: HeardSample | null = null
   // Which sample currently occupies the audition voice.
   private voiceSampleId: number | null = null
   // Bumped by every instrument pick so a slower, older pick cannot land last.
@@ -789,7 +814,7 @@ export class LiveEngine {
       else if (change.reason === 'stop' || change.reason === 'pause' || change.reason === 'end') {
         this.foundLevel.stopped()
         // A sound auditioned beside the piece is heard alone from here: what it does to the level now is its own doing.
-        if (this.preview !== null || this.sampleEnd !== null) this.foundLevel.auditionBegan()
+        if (this.preview !== null || this.sampleEnd !== null || this.heard !== null) this.foundLevel.auditionBegan()
       }
       // A change of speed pins the transport again where it is: nothing started or moved.
       if (change.reason !== 'rate') this.runPassValue = engine.transport.anchor?.iteration ?? null
@@ -1744,7 +1769,12 @@ export class LiveEngine {
     const playing = this.preview
     if (!playing) return
     this.preview = null
-    const { source, gain, glide } = playing
+    this.fadeAway(playing)
+    this.auditionEnded()
+  }
+
+  /** Fades what a source plays to nothing and stops it, so stopping does not click. */
+  private fadeAway({ source, gain, glide }: { source: AudioBufferSourceNode; gain: GainNode; glide: PreviewGlide }): void {
     const now = this.context.currentTime
     source.onended = () => gain.disconnect()
     // From the level it has, which may be the preview level or on its way there.
@@ -1752,7 +1782,6 @@ export class LiveEngine {
     gain.gain.setValueAtTime(glideLevel(glide, now), now)
     gain.gain.linearRampToValueAtTime(0, now + PREVIEW_STOP_FADE_SEC)
     source.stop(now + PREVIEW_STOP_FADE_SEC)
-    this.auditionEnded()
   }
 
   /** The level the browser's previews are heard at, as a gain: 1 is as they were made. */
@@ -1768,19 +1797,18 @@ export class LiveEngine {
    */
   setPreviewLevel(level: number): void {
     this.previewLevelValue = Number.isFinite(level) ? Math.max(0, level) : 1
-    const playing = this.preview?.follows ? this.preview : undefined
-    if (playing) {
-      const now = this.context.currentTime
+    const now = this.context.currentTime
+    for (const playing of [this.preview?.follows ? this.preview : null, this.heard]) {
+      if (!playing) continue
       playing.glide = { from: glideLevel(playing.glide, now), to: this.previewLevelValue, at: now }
       playing.gain.gain.cancelScheduledValues(now)
       playing.gain.gain.setTargetAtTime(this.previewLevelValue, now, PREVIEW_LEVEL_GLIDE_SEC)
     }
-    if (this.voicePreviews) setInstrumentSampleLevel(this.audition, this.previewLevelValue)
   }
 
-  /** A preview or the audition voice fell silent: with neither sounding, the audition is over. */
+  /** A preview, a row being heard or the audition voice fell silent: with none sounding, the audition is over. */
   private auditionEnded(): void {
-    if (this.preview === null && this.sampleEnd === null) this.foundLevel.auditionOver()
+    if (this.preview === null && this.sampleEnd === null && this.heard === null) this.foundLevel.auditionOver()
   }
 
   /** The master's limiters whose Auto gain is on: what turns the mix up, and by how much is the piece's to find. */
@@ -3163,39 +3191,117 @@ export class LiveEngine {
   }
 
   /**
-   * Auditions a loaded sample through the audition core's single sample voice, into the master.
-   * `atPreviewVolume` is a sound being heard before it is used (a row of the browser): it sounds
-   * at the preview level. Left out, the sound is as loud as a stroke of it, which is what painting
-   * with it is to sound like.
+   * Plays a loaded sample once, into the master.
    *
-   * The level goes to the voice with the word to play, and the voice takes both between two
-   * blocks: a gain after the voice, set as it starts, lands a frame late on some blocks in
-   * Chromium, and that frame of a quiet preview was heard at the level before, as a click.
+   * `atPreviewVolume` is a sound being heard before it is used (a row of the browser): it sounds
+   * at the preview level and follows it, all of it however long it is, from `fromSec` into it,
+   * and `onEnded` is called when it has played out, not when it is stopped. It plays from a
+   * source of its own, with a gain made at its level before it sounds: a gain that has been set
+   * before, set again as a sound starts, lands a frame late on some blocks in Chromium, and that
+   * frame of a quiet preview was heard at the level before, as a click.
+   *
+   * Left out, the sound is the brush heard while a stroke is painted: the audition core's single
+   * sample voice plays it from its start as loud as a stroke of it, which is what painting with
+   * it is to sound like, and as much of it as the voice holds.
    */
-  playSample(sampleId: number, { atPreviewVolume = false }: { atPreviewVolume?: boolean } = {}): void {
+  playSample(
+    sampleId: number,
+    {
+      atPreviewVolume = false,
+      fromSec = 0,
+      onEnded,
+    }: { atPreviewVolume?: boolean; fromSec?: number; onEnded?: () => void } = {},
+  ): void {
     const loaded = this.sample(sampleId)
     if (!loaded) return
+    // One sample is auditioned at a time, whichever of the two plays it.
+    if (atPreviewVolume) {
+      if (this.sampleEnd !== null) this.stopVoice()
+      this.hearSample(sampleId, loaded.buffer, fromSec, onEnded)
+      return
+    }
+    this.stopHeard()
     if (this.voiceSampleId !== sampleId) {
       loadSampleIntoInstrument(this.audition, loaded.buffer)
       this.voiceSampleId = sampleId
     }
-    this.voicePreviews = atPreviewVolume
-    playInstrumentSample(this.audition, atPreviewVolume ? this.previewLevelValue : 1)
+    playInstrumentSample(this.audition)
     // The voice plays it once and does not say when it is done.
     this.dropSampleEnd()
     this.sampleEnd = setTimeout(() => {
       this.sampleEnd = null
-      this.voicePreviews = false
       this.auditionEnded()
     }, auditionSeconds(loaded.buffer) * 1000)
     this.foundLevel.auditionBegan()
   }
 
+  /**
+   * A row of the browser, from `fromSec` into its sound. From its first frame the sound is at
+   * the preview level at once, its attack as it was made. From anywhere inside it the sound
+   * comes up from nothing in a few milliseconds: a sound cut into where it is loud would click.
+   */
+  private hearSample(sampleId: number, buffer: AudioBuffer, fromSec: number, onEnded?: () => void): void {
+    this.stopHeard()
+    const durationSec = buffer.duration
+    const from = Number.isFinite(fromSec) ? Math.min(Math.max(fromSec, 0), durationSec) : 0
+    const now = this.context.currentTime
+    const source = this.context.createBufferSource()
+    const gain = this.context.createGain()
+    const level = this.previewLevelValue
+    const rises = from > 0
+    gain.gain.value = rises ? 0 : level
+    if (rises) gain.gain.setTargetAtTime(level, now, PREVIEW_LEVEL_GLIDE_SEC)
+    source.buffer = buffer
+    source.connect(gain)
+    gain.connect(this.engine.master.input)
+    const playing: HeardSample = {
+      sampleId,
+      source,
+      gain,
+      glide: { from: rises ? 0 : level, to: level, at: now },
+      fromSec: from,
+      at: now,
+      durationSec,
+    }
+    source.onended = () => {
+      if (this.heard !== playing) return
+      this.heard = null
+      gain.disconnect()
+      this.auditionEnded()
+      onEnded?.()
+    }
+    this.heard = playing
+    this.foundLevel.auditionBegan()
+    source.start(0, from)
+  }
+
+  /**
+   * Where the row being heard stands: which sound, how far into it the play is, and how long
+   * it is. Null with no row sounding; the brush heard while painting is not one.
+   */
+  heardPosition(): HeardPosition | null {
+    const playing = this.heard
+    if (!playing) return null
+    const atSec = playing.fromSec + Math.max(0, this.context.currentTime - playing.at)
+    return { sampleId: playing.sampleId, atSec: Math.min(atSec, playing.durationSec), durationSec: playing.durationSec }
+  }
+
   stopSample(): void {
+    this.stopVoice()
+    this.stopHeard()
+    this.auditionEnded()
+  }
+
+  private stopVoice(): void {
     stopInstrumentSample(this.audition)
     this.dropSampleEnd()
-    this.voicePreviews = false
-    this.auditionEnded()
+  }
+
+  private stopHeard(): void {
+    const playing = this.heard
+    if (!playing) return
+    this.heard = null
+    this.fadeAway(playing)
   }
 
   private dropSampleEnd(): void {
@@ -3259,6 +3365,7 @@ export class LiveEngine {
     this.dropSecondInput()
     this.dropInput()
     this.stopPreview()
+    this.stopHeard()
     this.dropSampleEnd()
     this.foundLevel.dispose()
     for (const { timer } of this.syncs.values()) clearTimeout(timer)

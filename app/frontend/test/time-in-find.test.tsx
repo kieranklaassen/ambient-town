@@ -59,6 +59,8 @@ function actions(over: Partial<PaletteActions> = {}): PaletteActions {
     onScatter: nothing,
     onNewInHand: nothing,
     onStrokeChords: nothing,
+    soundInHand: null,
+    onSoundWindow: nothing,
     onStripView: nothing,
     bpm: 120,
     onTempo: vi.fn(),

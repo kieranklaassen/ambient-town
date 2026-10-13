@@ -668,6 +668,11 @@ export interface AgentPageState {
   measureError: string | null
   /** The sample sounding from the browser's Play, if one is. */
   playingSampleId: number | null
+  /**
+   * Where the play stands in that sample: how far into it, and how long it is, in seconds. Null with
+   * none sounding, and where this station does not play it or it is the brush heard while painting.
+   */
+  auditionAt: { sec: number; lengthSec: number } | null
   /** The preset or chain sounding from its Play, if one is. */
   previewingId: string | null
   exporting: boolean
@@ -1012,7 +1017,8 @@ export interface AgentHost {
   adoptSample(sampleId: number, audio: PlanarAudio, replacing: boolean): Promise<LoadedSample | null>
   /** Takes a made sound out of the Made tab and drops its audio. */
   removeMadeSound(sampleId: number): void
-  playSample(sample: SampleItem): Promise<void>
+  /** Plays a sound once as its row in the browser does, from `fromSec` into it: its start when left out. */
+  playSample(sample: SampleItem, fromSec?: number): Promise<void>
   stopSample(): void
   /** Forgets the files of the folder opened under Local by hand. The watched folder's stay. */
   clearLocalSamples(): void
