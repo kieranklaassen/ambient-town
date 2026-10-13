@@ -137,19 +137,22 @@ was made on the repeat.
 `/mnt/project-files/ambient-live/split/check.mjs` (the project's shared
 folder) exports a piece as a 24 bit wav with strokes whole, again with them
 cut, and again with the cuts undone, in headless Chromium, and takes one
-file from the other: 22 kinds of cut. Nothing was listened to. On
-13 October 2026, with the engine joining the pieces:
+file from the other: 26 kinds of cut. Nothing was listened to. On
+13 October 2026, with the engine joining the pieces and one cut for a stroke
+that repeats:
 
 - With the cuts undone the file is the first file, to the sample. Where two
   strokes cross-fade on a row it can be a step of the file's 24 bits off in
   places, 158 dB under full scale, which is the rounding of the file.
-- 17 of the 22 leave the rounding of the file, 117 to 163 dB under full
+- 21 of the 26 leave the rounding of the file, 117 to 165 dB under full
   scale: a drone cut once and four times, a bell, a piano, a pad played
   backwards, a stroke entered partway, a sound that repeats cut inside a
-  repeat, on one and inside its first time round, forwards and backwards, a
+  repeat, on one, inside its first time round, inside two repeats, twice
+  inside one repeat and a hair before a repeat, forwards and backwards, a
   loop that keeps time, two sounds on two rows, a stroke beside a
   cross-fade, flat and at the back of the field, with an EQ and a compressor
-  on the channel. The level of the file does not move.
+  on the channel. The level of the file does not move. Each cut of a stroke
+  that repeats made two pieces.
 - A level line: 58 dB under the sound (the hair above).
 - A cut between two frames of the audio: 45 dB under the sound at 0.3 of a
   frame and 58 dB under at 0.06 of one, even over everything after the cut.
