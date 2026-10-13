@@ -125,6 +125,8 @@ const TRANSPORT = {
   set_timeline_view: HERE,
   set_loop: HERE,
   set_length: HERE,
+  // The note is this station's own, and extending the piece is an edit like its length.
+  answer_loop_offer: HERE,
   // How the piece is read and its time signature are edits, set up as its length is; the grid is this station's own view.
   set_time: HERE,
   set_realign: HERE,
@@ -623,6 +625,9 @@ const FIND: Readonly<Record<string, PressRow>> = {
   'stroke.chords': 'here',
   'strip.mix': stands('set_layout'),
   'strip.chain': stands('set_layout'),
+  // The two presses of the note that offers to extend the loop.
+  'loopOffer.extend': stands('answer_loop_offer'),
+  'loopOffer.keep': stands('answer_loop_offer'),
   // The station cell's own switch: a remote presses Play here to leave, and Control mode there changes nothing.
   'station.control': stands('set_station'),
   'station.play': stands('set_station'),

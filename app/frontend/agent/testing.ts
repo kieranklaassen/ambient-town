@@ -78,6 +78,7 @@ import { DialMacro, PERFORM_DIALS, PerformRig, followPiece } from '@/pages/live/
 import { lastOf, scatterHand } from '@/pages/live/focus-scatter'
 import { MadeLibrary, madeSampleItem } from '@/pages/live/made-library'
 import { createPickPrefs } from '@/pages/live/pick-prefs'
+import { LoopOffers } from '@/pages/live/loop-offer'
 import { Proposals } from '@/pages/live/proposals'
 import { Sketches } from '@/pages/live/sketches'
 import type { SampleItem } from '@/pages/live/sample-library'
@@ -596,6 +597,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     }
   }
   const proposals = new Proposals()
+  const loopOffers = new LoopOffers()
   const sketches = new Sketches()
   // Always the same hand: its lots are drawn by this seed.
   const hand = new Hand(null, () => 7)
@@ -1540,6 +1542,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     arrangement,
     made,
     proposals,
+    loopOffers,
     sketches,
     hand,
     perform,

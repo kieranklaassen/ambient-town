@@ -19,6 +19,7 @@ import {
 } from '@/pages/live/paint-depth'
 import { PAINT_TOOLS, type PaintTool } from '@/pages/live/paint-tools'
 import { AGE_FADE_DB_PER_ROW, AGE_ROWS, passesLeft } from '@/pages/live/stroke-age'
+import { loopOfferFor } from '@/pages/live/loop-offer'
 import { MERGE_LIES_OVER, MERGE_SET_BACK } from '@/pages/live/stroke-merge'
 import {
   CHORD_PASS_CHOICES,
@@ -90,9 +91,11 @@ import {
   type AgentTool,
 } from '../tool'
 import {
+  LOOP_OFFER_HINT,
   NOTHING_SOUNDS,
   SOUND_ID,
   VARY_OFF_ON_REMOTE,
+  describeLoopOffer,
   describeVibe,
   isHeard,
   needEngine,
@@ -516,10 +519,22 @@ export const strokeTools: AgentTool[] = [
       await host.settle()
       // In the order they were asked for, each as the arrangement now holds it.
       const held = new Map(host.arrangement.strokes.map((stroke) => [stroke.id, stroke]))
+      // A stroke laid whole, with no length given, is a sound dropped on the field: one longer than the loop is
+      // cut at its end, and the note on the field's foot asks the person whether to make the loop as long, as it does for a drop.
+      const offer =
+        painted
+          .filter((_, index) => args.strokes[index].durationSec === undefined)
+          .flatMap((stroke) => {
+            const laid = held.get(stroke.id)
+            return (laid && loopOfferFor(laid)) ?? []
+          })
+          .pop() ?? null
+      if (offer) host.loopOffers.ask(offer.strokeId)
       const describe = describeIn(host)
       return {
         painted: painted.map((stroke) => describe(held.get(stroke.id) ?? stroke)),
         total: host.arrangement.strokes.length,
+        ...(offer ? { loopOffer: describeLoopOffer(offer), ask: LOOP_OFFER_HINT } : {}),
         ...(isHeard(host) ? {} : { note: NOTHING_SOUNDS }),
       }
     },
