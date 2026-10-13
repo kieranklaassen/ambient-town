@@ -2,14 +2,18 @@
 // (`plateZoom`); where the chain is then wider than the bar, they are drawn
 // that much smaller, so the whole chain stands in the bar with nothing to
 // scroll to. A chain too long for that even at the least size a plate can be
-// read at keeps its plates large and scrolls, with no scroll bar drawn. The
-// fit is written straight onto the bar
+// read at keeps its plates large and scrolls, with no scroll bar drawn: a
+// wheel turned up and down moves it, and the end it is cut at fades
+// (`useChainReach`). The fit is written straight onto the bar
 // (`--al-plate-fit`): it follows the window's width, which React need not hear of.
 
 import { useLayoutEffect, type RefObject } from 'react'
 
-/** The least an upright plate is drawn at, against the kit's own size: under it its words cannot be read. */
-export const LEAST_PLATE_ZOOM = 0.75
+/**
+ * The least an upright plate is drawn at, against the kit's own size: under it the names of its knobs, 8 px
+ * as the kit draws them, are too small to read.
+ */
+export const LEAST_PLATE_ZOOM = 0.9
 
 /** A larger fit is written only when it grew by more than this: a measure off by a part of a pixel writes nothing. */
 const FIT_STEP = 0.004
@@ -43,7 +47,8 @@ export function plateFit({ room, needs, plates, spare, fit, zoom }: ChainMeasure
   if (whole >= 1) return 1
   // It stands in the bar as it is: a measure a part of a pixel short neither shrinks it further nor lets go of it.
   if (needs <= room && whole <= fit) return fit
-  return whole * zoom < LEAST_PLATE_ZOOM ? 1 : whole
+  // The least size itself is still drawn: a product a hair under it, as 0.75 times 1.2 is, counts as it.
+  return whole * zoom < LEAST_PLATE_ZOOM - 1e-9 ? 1 : whole
 }
 
 function measure(bar: HTMLElement): ChainMeasure {
@@ -83,6 +88,8 @@ export function useChainFit(bar: RefObject<HTMLElement | null>, on: boolean): vo
       // A smaller one is always written: it is asked for only by a chain wider than its bar.
       if (next < now.fit || next - now.fit > FIT_STEP || (next === 1 && now.fit !== 1)) {
         element.style.setProperty('--al-plate-fit', String(next))
+        // The chain has another width now, which nothing else reports: which ends are cut is read again.
+        markCut(element)
       }
     }
     fit()
@@ -97,4 +104,76 @@ export function useChainFit(bar: RefObject<HTMLElement | null>, on: boolean): vo
       changed.disconnect()
     }
   }, [bar, on])
+}
+
+/** Which ends of a chain its bar cuts: there is more to scroll to that way. */
+export type ChainCut = 'start' | 'end' | 'both' | null
+
+/** Which ends a bar `room` wide cuts of a chain `needs` wide, scrolled `at` from its start. */
+export function chainCut(at: number, room: number, needs: number): ChainCut {
+  const start = at > 1
+  const end = at + room < needs - 1
+  return start && end ? 'both' : start ? 'start' : end ? 'end' : null
+}
+
+/** Writes which ends of its chain a bar cuts onto it (`data-cut`), where the stylesheet fades them. */
+function markCut(bar: HTMLElement): void {
+  const cut = chainCut(bar.scrollLeft, bar.clientWidth, bar.scrollWidth)
+  if (cut === (bar.dataset.cut ?? null)) return
+  if (cut) bar.dataset.cut = cut
+  else delete bar.dataset.cut
+}
+
+/**
+ * Whether the wheel is something else's under the pointer: a list between `from` and the bar that scrolls up
+ * and down itself, or a number field with the focus, which a wheel steps.
+ */
+function takesWheel(from: EventTarget | null, bar: HTMLElement): boolean {
+  if (from instanceof HTMLInputElement && from.type === 'number' && from === document.activeElement) return true
+  for (let element = from instanceof Element ? from : null; element && element !== bar; element = element.parentElement) {
+    if (element.scrollHeight > element.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(element).overflowY)) return true
+  }
+  return false
+}
+
+/** How far a wheel's turn moves a bar: its own pixels, a cell of the module for a line, the bar's width for a page. */
+function wheelPixels(event: WheelEvent, bar: HTMLElement): number {
+  if (event.deltaMode === WheelEvent.DOM_DELTA_PIXEL) return event.deltaY
+  return event.deltaY * (event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 20 : bar.clientWidth)
+}
+
+/**
+ * What stands in for the scroll bar a chain no longer draws. A wheel turned up and down moves a chain wider
+ * than its bar sideways, unless a knob or a screen under the pointer took the turn, a list there scrolls
+ * itself or a number field has the focus; and the bar says which of its ends cut the chain (`data-cut`), where the stylesheet fades it.
+ */
+export function useChainReach(bar: RefObject<HTMLElement | null>): void {
+  useLayoutEffect(() => {
+    const element = bar.current
+    if (!element) return
+    const mark = () => markCut(element)
+    const wheel = (event: WheelEvent) => {
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey) return
+      if (element.scrollWidth <= element.clientWidth || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return
+      if (takesWheel(event.target, element)) return
+      element.scrollLeft += wheelPixels(event, element)
+    }
+    mark()
+    element.addEventListener('scroll', mark, { passive: true })
+    element.addEventListener('wheel', wheel, { passive: true })
+    const stop = () => {
+      element.removeEventListener('scroll', mark)
+      element.removeEventListener('wheel', wheel)
+    }
+    if (typeof ResizeObserver === 'undefined') return stop
+    const resized = new ResizeObserver(mark)
+    resized.observe(element)
+    const changed = new MutationObserver(mark)
+    changed.observe(element, { childList: true, subtree: true })
+    return () => {
+      stop()
+      resized.disconnect()
+      changed.disconnect()
+    }
+  }, [bar])
 }
