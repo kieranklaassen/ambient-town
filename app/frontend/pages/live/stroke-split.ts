@@ -1,5 +1,5 @@
-// Split: strokes cut at a place on the timeline, as Split (Mod+E) cuts a clip
-// in Ableton Live. The key cuts at the playhead; Split here, in a stroke's
+// Split (Mod+E): strokes cut at a place on the timeline.
+// The key cuts at the playhead; Split here, in a stroke's
 // menu, cuts where the pointer asked for the menu; the agent names a second
 // (`split_strokes`). Nothing is taken off a stroke: the pieces lie end to end
 // and each plays the part of the sound it had (`splitClip`). What it is for
@@ -166,11 +166,7 @@ export function splitNote(outcome: Pick<SplitOutcome, 'cut' | 'recrossed'>, plac
   const { cut } = outcome
   const said = (): string => {
     if (cut.length !== 1) return `${cut.length} strokes are split at ${place}.`
-    const { of, pieces } = cut[0]
-    // Three of a stroke that repeats its sound and was cut inside a repeat (`splitClip`).
-    return pieces.length > 2
-      ? `"${of.name}" is split at ${place}, in ${pieces.length} pieces: the cut fell inside a repeat of its sound, and the rest of that repeat is a piece of its own.`
-      : `"${of.name}" is split at ${place}.`
+    return `"${cut[0].of.name}" is split at ${place}.`
   }
   return [said(), ...splitAsides(outcome)].join(' ')
 }

@@ -21,7 +21,7 @@ line you drew as its level.
 - Touch and pen use the Sketch tool. With the pencil on, the pen sketches
   while Sketch is picked and a finger selects.
 
-Cmd+drag used to leave the grid while painting, as it does in Live. With the
+Cmd+drag used to leave the grid while painting. With the
 brush it now sketches, and Alt is the key that leaves the grid there. For a
 stroke dragged by its body, a trim and the eraser, Cmd is what it was
 (`docs/shortcuts.md`).

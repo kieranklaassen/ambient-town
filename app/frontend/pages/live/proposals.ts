@@ -151,6 +151,7 @@ export class Proposals {
         ? {
             durationSec: stroke.durationSec * by,
             offsetSec: stroke.offsetSec * by,
+            ...(stroke.phaseSec !== undefined ? { phaseSec: stroke.phaseSec * by } : {}),
             fadeInSec: stroke.fadeInSec * by,
             fadeOutSec: stroke.fadeOutSec * by,
             sourceDurationSec: stroke.sourceDurationSec == null ? stroke.sourceDurationSec : stroke.sourceDurationSec * by,

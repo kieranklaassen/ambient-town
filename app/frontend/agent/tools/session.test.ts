@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CHAINS, PRESETS } from '@/audio/factory'
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
+import type { AppPrivacyStatus } from '@/pages/live/app-privacy'
 import type { AppUpdateStatus } from '@/pages/live/app-update'
 import { presetKey } from '@/pages/live/pick-prefs'
 import { ServerError } from '@/pages/live/saved-sessions'
@@ -51,6 +52,7 @@ describe('get_state', () => {
       placedSec: 0,
       tapeSpeed: 1,
       loop: true,
+      loopBrace: null,
       bpm: 120,
       bars: 16,
       loopLengthSec: LOOP_LENGTH_SEC,
@@ -284,6 +286,31 @@ describe('get_state', () => {
       canInstall: false,
     })
     expect(agentTool('get_state')!.description).toContain('restarting to put one in is the person\'s')
+  })
+
+  it('says what the Mac allows the app only in the Mac app', async () => {
+    const host = createTestHost()
+    // A browser, and the app anywhere but on a Mac: the key is not there at all.
+    expect(await call(host, 'get_state')).not.toHaveProperty('appPermissions')
+
+    host.page.appPermissions = 'asking'
+    expect((await call(host, 'get_state')).appPermissions).toEqual({ mac: true, asking: true })
+
+    host.page.appPermissions = { microphone: 'refused', files: 'refused', error: null }
+    const { appPermissions } = await call(host, 'get_state')
+    // How each stands, what the tool's press for it would do, and that reopening is the person's.
+    expect(appPermissions).toMatchObject({
+      mac: true,
+      microphone: { state: 'refused', press: 'opens System Settings' },
+      fullDiskAccess: { state: 'refused', press: 'opens System Settings' },
+    })
+    expect(appPermissions.reopen).toContain('the person\'s alone')
+    // Reading the state asks the app for nothing.
+    expect(host.log).toEqual([])
+    // The answer itself names the tool that asks: get_state's own words go out with every turn and say nothing of it.
+    expect(appPermissions.microphone.note).toContain('ask_app_permission with permission "microphone"')
+    expect(appPermissions.fullDiskAccess.note).toContain('ask_app_permission with permission "files"')
+    expect(agentTool('get_state')!.description).not.toContain('appPermissions')
   })
 
   it('changes nothing', async () => {
@@ -1023,6 +1050,121 @@ describe('set_app_update', () => {
   })
 })
 
+describe('ask_app_permission', () => {
+  // A Mac that allows the app its microphone, and has had no cause to look into the folders it keeps apps out of.
+  const allowed: AppPrivacyStatus = { microphone: 'allowed', files: 'unknown', error: null }
+  const at = (extra: Partial<AppPrivacyStatus>): AppPrivacyStatus => ({ ...allowed, ...extra })
+
+  it('says in a browser, and in the app anywhere but on a Mac, that no Mac allows anything there, and asks nothing', async () => {
+    const host = createTestHost()
+    const report = await call(host, 'ask_app_permission')
+    expect(report.mac).toBe(false)
+    expect(report.note).toMatch(/^Only the Mac app is allowed things by a Mac/)
+    for (const permission of ['microphone', 'files']) {
+      expect(await refusal(host, 'ask_app_permission', { permission }), permission).toMatch(
+        /^Only the Mac app is allowed things by a Mac.* Nothing was asked\.$/,
+      )
+    }
+    expect(host.page.appPermissions).toBeNull()
+    expect(host.log).toEqual([])
+  })
+
+  it('says so while the app has not answered yet', async () => {
+    const host = createTestHost()
+    host.page.appPermissions = 'asking'
+    expect(await call(host, 'ask_app_permission')).toEqual({ mac: true, asking: true })
+  })
+
+  it('has the app look again with nothing given, and reports how both stand', async () => {
+    const host = createTestHost()
+    host.page.appPermissions = allowed
+    expect(await call(host, 'ask_app_permission')).toEqual({
+      mac: true,
+      microphone: { state: 'allowed' },
+      fullDiskAccess: { state: 'unknown', note: 'The app has had no cause to look: no folder of its own is kept from it.' },
+    })
+    // Looked, and nothing was asked of the Mac or opened.
+    expect(host.log).toEqual(['look at app permissions'])
+  })
+
+  it('has the Mac ask for a microphone it has not asked for yet, and answers with what the person said', async () => {
+    const host = createTestHost()
+    host.page.appPermissions = at({ microphone: 'unasked' })
+    const before = await call(host, 'ask_app_permission')
+    expect(before.microphone).toMatchObject({ state: 'unasked', press: 'the Mac asks the person' })
+    expect(before.microphone.note).toContain('in its own dialog, which is theirs to answer')
+
+    const after = await call(host, 'ask_app_permission', { permission: 'microphone' })
+    expect(host.log).toEqual(['look at app permissions', 'ask app permission microphone'])
+    expect(after.microphone).toEqual({ state: 'allowed' })
+    // Nothing is refused, so there is nothing to reopen for.
+    expect(after.reopen).toBeUndefined()
+  })
+
+  it('opens System Settings for a microphone that was refused, and says switching it on is the person’s', async () => {
+    const host = createTestHost()
+    host.page.appPermissions = at({ microphone: 'refused' })
+    const report = await call(host, 'ask_app_permission', { permission: 'microphone' })
+    expect(host.log).toEqual(['ask app permission microphone'])
+    expect(report.microphone).toMatchObject({ state: 'refused', press: 'opens System Settings' })
+    expect(report.microphone.note).toContain('The Mac does not ask twice')
+    expect(report.microphone.note).toContain('switching the app on is the person\'s')
+    expect(report.reopen).toContain('no tool does it')
+  })
+
+  it('says who keeps a microphone off when it is whoever manages the Mac', async () => {
+    const host = createTestHost()
+    host.page.appPermissions = at({ microphone: 'managed' })
+    const report = await call(host, 'ask_app_permission')
+    // Nothing to press: no switch of the person's changes it.
+    expect(report.microphone).toEqual({
+      state: 'managed',
+      note: 'Whoever manages this Mac keeps the microphone off. Only they can switch it on.',
+    })
+    // Nothing the person switches would be the app's at its next start.
+    expect(report.reopen).toBeUndefined()
+  })
+
+  it('opens System Settings for Full Disk Access, and leaves reopening to the person', async () => {
+    const host = createTestHost()
+    host.page.appPermissions = at({ files: 'refused' })
+    const report = await call(host, 'ask_app_permission', { permission: 'files' })
+    expect(host.log).toEqual(['ask app permission files'])
+    expect(report.fullDiskAccess).toMatchObject({ state: 'refused', press: 'opens System Settings' })
+    expect(report.fullDiskAccess.note).toContain('Privacy & Security, Full Disk Access')
+    expect(report.fullDiskAccess.note).toContain('from its next start')
+    expect(report.reopen).toContain('the person\'s alone')
+    expect(report.microphone).toEqual({ state: 'allowed' })
+  })
+
+  it('hands on why a press did nothing, in the app’s words', async () => {
+    const host = createTestHost()
+    const error = 'System Settings did not open. It is under the Apple menu: Privacy & Security.'
+    host.page.appPermissions = at({ files: 'refused', error })
+    expect((await call(host, 'ask_app_permission')).error).toBe(error)
+    host.page.appPermissions = at({ files: 'allowed' })
+    const report = await call(host, 'ask_app_permission')
+    expect(report).not.toHaveProperty('error')
+    expect(report.fullDiskAccess).toEqual({ state: 'allowed' })
+  })
+
+  it('takes only the two there are, and nothing that reopens the app', async () => {
+    const host = createTestHost()
+    host.page.appPermissions = at({ files: 'refused' })
+    for (const permission of ['camera', 'reopen', '', 7]) {
+      await refusal(host, 'ask_app_permission', { permission })
+    }
+    expect(host.log).toEqual([])
+
+    const tool = agentTool('ask_app_permission')!
+    expect(Object.keys((tool.input as { properties: Record<string, unknown> }).properties)).toEqual(['permission'])
+    expect(tool.description).toContain('Reopen the app, beside it in Settings, is the person\'s alone')
+    expect(tool.title.length).toBeLessThanOrEqual(50)
+    // The host has the look and the ask, and nothing that quits the app.
+    expect(Object.keys(host).filter((name) => /reopen|relaunch|quit/i.test(name))).toEqual([])
+  })
+})
+
 describe('set_agent_key', () => {
   // The desktop app on a machine with no key anywhere it looks. No key is ever in the page, so none is here.
   const none: AgentKeyStatus = {
@@ -1363,6 +1505,15 @@ describe('the session in get_state', () => {
 describe('set_start', () => {
   const VALHALLA = { id: 'VST3-ValhallaVintageVerb-1a2b-3c4d', name: 'ValhallaVintageVerb', mixParam: 'p48' }
   const masterChain = (host: TestHost) => host.arrangement.score.master.inserts.map((device) => device.deviceId)
+  /** The master's own plate in the piece, or undefined once it was taken off. */
+  const plate = (host: TestHost) => host.arrangement.score.master.inserts.find((device) => device.id === 'reverb')
+  /** The plate as a plain piece has it. */
+  const PLAIN_PLATE = {
+    id: 'reverb',
+    deviceId: 'plate-reverb',
+    params: { mix: 0.35, decay: 0.7, damping: 0.3, predelayMs: 20 },
+    bypass: false,
+  }
 
   it('reads a plain start as null, and draws one on the space and size it is given', async () => {
     const host = createTestHost()
@@ -1372,7 +1523,9 @@ describe('set_start', () => {
     expect(drawn.start).toMatchObject({ space: 'cavern', name: 'Cavern', size: 0.9, sizeWord: 'large' })
     expect(drawn.start.text).toBe(`${drawn.key}, a large Cavern, seed ${drawn.seed}`)
     expect(drawn.was).toBeNull()
+    // The space is the piece's one reverb: it stands where the plate stood, and the plate is off the master.
     expect(masterChain(host)).toEqual(['swarm-reverb', 'ambient-eq', 'ambient-comp', 'ambient-limiter'])
+    expect(plate(host)).toBeUndefined()
     expect(host.arrangement.snapshot.seed).toBe(drawn.seed)
     expect(host.arrangement.snapshot.controls['reverb.mix']).toBe(0)
     expect((await call(host, 'get_state')).timeline.start).toEqual(drawn.start)
@@ -1392,7 +1545,37 @@ describe('set_start', () => {
     expect((await call(host, 'set_start')).start.space).not.toBe(last.space)
     for (let index = 0; index < 12; index += 1) await call(host, 'undo')
     expect(await call(host, 'set_start')).toEqual({ start: null, key: 'C major', seed: 1 })
-    expect(masterChain(host)).toEqual(['ambient-limiter'])
+    // The plain piece again: its plate first on the master, as it was.
+    expect(masterChain(host)).toEqual(['plate-reverb', 'ambient-limiter'])
+    expect(plate(host)).toEqual(PLAIN_PLATE)
+  })
+
+  it('lands on the plate by turning the one the piece has, and puts it back first on the master where it has none', async () => {
+    const host = createTestHost()
+    const small = await call(host, 'set_start', { space: 'plate', size: 0 })
+    expect(small.start).toMatchObject({ space: 'plate', name: 'Plate', size: 0, sizeWord: 'small' })
+    expect(masterChain(host)).toEqual(['plate-reverb', 'ambient-eq', 'ambient-comp', 'ambient-limiter'])
+    expect(plate(host)).toEqual({ ...PLAIN_PLATE, params: { mix: 0.25, decay: 0.45, damping: 0.5, predelayMs: 10 } })
+    expect(host.arrangement.snapshot.controls).toMatchObject({
+      'reverb.mix': 0.25,
+      'reverb.decay': 0.45,
+      'reverb.damping': 0.5,
+      'reverb.predelayMs': 10,
+    })
+
+    // Another space takes the plate off; the plate drawn after it comes back in that reverb's place, at the head.
+    await call(host, 'set_start', { space: 'hall' })
+    expect(masterChain(host)).toEqual(['hall-reverb', 'ambient-eq', 'ambient-comp', 'ambient-limiter'])
+    expect(plate(host)).toBeUndefined()
+    await call(host, 'set_start', { space: 'plate', size: 1 })
+    expect(masterChain(host)).toEqual(['plate-reverb', 'ambient-eq', 'ambient-comp', 'ambient-limiter'])
+    expect(host.arrangement.score.master.inserts[0]).toEqual({
+      ...PLAIN_PLATE,
+      params: { mix: 0.4, decay: 0.9, damping: 0.2, predelayMs: 40 },
+    })
+    // One undo step.
+    await call(host, 'undo')
+    expect(masterChain(host)).toEqual(['hall-reverb', 'ambient-eq', 'ambient-comp', 'ambient-limiter'])
   })
 
   it('changes only the space once there are strokes, unless all of it is asked for', async () => {
@@ -1416,12 +1599,14 @@ describe('set_start', () => {
     const drawn = await call(host, 'set_start', { space: 'shimmer', size: 0.2 })
     const plain = await call(host, 'set_start', { plain: true })
     expect(plain).toEqual({ start: null, was: drawn.start, key: drawn.key, seed: drawn.seed })
-    expect(masterChain(host)).toEqual(['ambient-eq', 'ambient-comp', 'ambient-limiter'])
-    expect(host.arrangement.score.master.inserts.map((device) => device.bypass)).toEqual([true, true, false])
+    // The plate is back as a plain piece has it, first on the master, in the place of the space that was drawn.
+    expect(masterChain(host)).toEqual(['plate-reverb', 'ambient-eq', 'ambient-comp', 'ambient-limiter'])
+    expect(host.arrangement.score.master.inserts.map((device) => device.bypass)).toEqual([false, true, true, false])
+    expect(host.arrangement.score.master.inserts[0]).toEqual(PLAIN_PLATE)
     expect(host.arrangement.snapshot.controls['reverb.mix']).toBe(0.35)
     await call(host, 'undo')
     expect((await call(host, 'set_start')).start).toEqual(drawn.start)
-    expect(masterChain(host)[0]).toBe('shimmer')
+    expect(masterChain(host)).toEqual(['shimmer', 'ambient-eq', 'ambient-comp', 'ambient-limiter'])
   })
 
   it('lands on a hosted reverb only where there is one', async () => {

@@ -97,7 +97,7 @@ export const NOT_COMMANDS = [
   'marker.rename',
   // It is about the knob the keys are on, and the list has the keys while it is open.
   'control.reset',
-  // Live's two mode keys: the paint and automate tools are in the list as themselves.
+  // The two mode keys: the paint and automate tools are in the list as themselves.
   'tool.drawMode',
   'tool.automationMode',
 ] as const satisfies readonly ShortcutAction[]
@@ -127,7 +127,7 @@ const SHORTCUT_COMMANDS: Record<CommandAction, CommandWords> = {
   'transport.home': { title: 'Playhead to the start', group: TRANSPORT, words: 'beginning rewind' },
   'transport.record': { title: 'Record, or stop recording', group: TRANSPORT, words: 'input microphone take' },
   'transport.keep': { title: 'Keep what was just played', group: TRANSPORT, words: 'capture' },
-  'loop.toggle': { title: 'Loop on or off', group: TRANSPORT },
+  'loop.toggle': { title: 'Loop the selection, or the loop on or off', group: TRANSPORT, words: 'brace around stroke part region sample section cycle repeat' },
   'marker.set': { title: 'Set a marker at the playhead, or remove it', group: MARKERS },
   'marker.previous': { title: 'Previous marker', group: MARKERS, words: 'playhead back' },
   'marker.next': { title: 'Next marker', group: MARKERS, words: 'playhead forward' },

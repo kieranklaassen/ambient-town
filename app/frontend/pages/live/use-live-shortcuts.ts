@@ -67,7 +67,7 @@ export function useFrameKeyboard(): void {
 /**
  * A number field takes a figure as it is typed and keeps the keyboard, so the
  * undo keys after it are the field's own: they take back a digit, not the
- * change to the piece. Return or Escape lets go of the field, as in Live, and
+ * change to the piece. Return or Escape lets go of the field, and
  * the next undo is the piece's.
  */
 export function useNumberFieldReturn(): void {

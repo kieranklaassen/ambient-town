@@ -9,14 +9,14 @@ settings in front of the limiter. The empty field says what was drawn:
 
 | | |
 |---|---|
-| A space | One of ten: Plate (the built-in plate, its own knobs set) and Hall more often; Wash, Tides and Expanse; and now and then Shimmer, Bloom, Choir, Cavern or Spring. All but Plate are an effect on the Master, first in its chain, with the plate turned down to 0. |
+| A space | One of ten: Plate (the Master's own plate, the first effect of its chain, its knobs set) and Hall more often; Wash, Tides and Expanse; and now and then Shimmer, Bloom, Choir, Cavern or Spring. All but Plate are an effect on the Master, first in its chain, in the plate's place: the plate is taken off. |
 | A size | From small to large. It sets the space's decay, pre-delay, damping and how far it is mixed in, between two settings each space names; never mixed in over 42%. |
 | A key | Any root, in major or minor most often, then dorian and lydian, then mixolydian and the two pentatonics. The factory sounds and the chords follow it as they follow any key. |
 | A seed | 1 to 9999. |
 | EQ and compressor | The Master's own tools at the settings their cells start on (`Master`, `Glue`), written out in the piece. The limiter stays last, with a ceiling at -0.3 dB and its Auto gain at 12 dB. |
 
-All of it is the piece's own and is saved with it: Key, Seed, the Reverb panel
-and the Master's chain change it like anything else. `meta.start` in the
+All of it is the piece's own and is saved with it: Key, Seed and the Master's
+chain, where the reverb is, change it like anything else. `meta.start` in the
 document says what was drawn and which device on the Master is the start's.
 
 ## When

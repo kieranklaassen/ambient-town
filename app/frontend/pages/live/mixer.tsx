@@ -50,7 +50,7 @@ import {
   type UseStripResult,
 } from '@kieranklaassen/live-mix/react'
 
-import { MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
+import type { LiveEngine } from '@/audio/live-engine'
 import { useChannelCarry } from './channel-carry'
 import type { KeptChain } from './channel-merge'
 import { CarriedPanel, MergeAskPanel, type CarriedSound, type MergeAskSide } from './channel-panels'
@@ -1041,8 +1041,9 @@ function MasterReadouts({ master }: { master: MasterBus | null }) {
 }
 
 /**
- * How many effects the master has, the plate among them. The stage the vibe's
- * medium sits in is no effect of the chain: it is the Vibe of the paint toolbar.
+ * How many effects the master has, and the plate of each. `master` is the
+ * master as its effects alone: the stage the vibe's medium sits in is no
+ * effect of the chain, it is the Vibe of the paint toolbar.
  */
 function MasterEffects({
   master,
@@ -1052,8 +1053,7 @@ function MasterEffects({
   children: (count: number, plates: readonly (string | null)[]) => ReactNode
 }) {
   const inserts = useInserts(master)
-  // The master reverb comes first and has no plate of its own.
-  return <>{children(inserts.length - (MASTER_PINNED_INSERTS - 1), [null, ...platesOf(inserts.slice(MASTER_PINNED_INSERTS))])}</>
+  return <>{children(inserts.length, platesOf(inserts))}</>
 }
 
 interface MixViewProps extends MixProps {
@@ -1269,7 +1269,7 @@ export default function MixView({
       }}
     />
   )
-  const masterEffects = live && { host: live.engine.master, pinned: MASTER_PINNED_INSERTS }
+  const masterEffects = live && { host: live.masterEffects, pinned: 0 }
   const masterStrip = (effects: number, plates?: readonly (string | null)[]) => (
     <Strip
       id="master"
@@ -1312,7 +1312,7 @@ export default function MixView({
           'How loud everything is once the channels are added up. The master reverb and the effects on the Master come after this fader, so it also sets how hard they are driven.',
         meter: 'What goes to the speakers, after the master reverb and the effects on the Master.',
         bars: 'The bars show the peak, with a mark that holds the highest one for a moment, and the average level (RMS). At 0 dB the output clips.',
-        chain: 'The master reverb is one of them, as are EQ, Comp and Limit once they are on.',
+        chain: 'The plate reverb is one of them, as are EQ, Comp and Limit once they are on.',
       }}
     />
   )
@@ -1337,7 +1337,7 @@ export default function MixView({
         {side.channel === 'input' &&
           (live ? <OfStrip strip={live.input.strip}>{micStrip}</OfStrip> : micStrip(null))}
         {side.channel === 'master' &&
-          (live ? <MasterEffects master={live.engine.master}>{masterStrip}</MasterEffects> : masterStrip(0))}
+          (live ? <MasterEffects master={live.masterEffects}>{masterStrip}</MasterEffects> : masterStrip(0))}
       </SideContext>
     )
   }
@@ -1401,7 +1401,7 @@ export default function MixView({
           channels.length === 0 && <span className="truncate">Each sound you paint adds a strip</span>
         )}
       </div>
-      {live ? <MasterEffects master={live.engine.master}>{masterStrip}</MasterEffects> : masterStrip(0)}
+      {live ? <MasterEffects master={live.masterEffects}>{masterStrip}</MasterEffects> : masterStrip(0)}
       {carriedChannel &&
         createPortal(
           // The name in hand, under the pointer: what is carried, and where it would go.

@@ -53,6 +53,13 @@ async function audioHost(): Promise<AudioTestHost> {
   return made
 }
 
+/** A host whose master is as a new piece has it: its plate first, its limiter last. */
+async function platedHost(): Promise<AudioTestHost> {
+  const made = await createAudioTestHost({ library: [RAIN, SEA] })
+  engines.push(made.engine)
+  return made
+}
+
 afterEach(async () => {
   vi.useRealTimers()
   vi.restoreAllMocks()
@@ -378,6 +385,103 @@ describe('listen', () => {
     ])
   })
 
+  it('says the stretch in the piece\'s seconds while the loop is around a part of it', async () => {
+    const made = await audioHost()
+    const { host, engine } = made
+    await ok(host, 'set_loop_brace', { fromSec: 8, toSec: 12 })
+    await engine.whenRendered()
+    // The engine counts from the brace's start: it is pinned at its 1 s, which is 9 s on the piece.
+    const pinned = vi.spyOn(engine.engine.transport, 'anchor', 'get').mockReturnValue({ contextTime: 0, positionSec: 1, iteration: 0 })
+    let during = -1
+    const { outcome } = await listen(made, { seconds: 1, fromSec: 9 }, ([master]) => {
+      during = host.state().playheadSec
+      hand(master.ears.out, tone(440, -12), 1)
+    })
+    const heard = answer(outcome)
+    expect(during).toBe(9)
+    expect(heard.timeline).toEqual({
+      played: true,
+      fromSec: 9,
+      toSec: 10,
+      loopLengthSec: round(LOOP_LENGTH_SEC, 2),
+      loopBrace: { fromSec: 8, toSec: 12, lengthSec: 4 },
+    })
+    expect(heard.notes).toEqual(['The timeline was played for this and is stopped again where it stood.'])
+
+    // A stretch that runs over the brace's end comes round to the brace's start, not to 0.
+    pinned.mockReturnValue({ contextTime: 0, positionSec: 3, iteration: 0 })
+    const over = await hear(made, { fromSec: 11 }, tone(440, -12), 2)
+    expect(over.timeline).toMatchObject({ fromSec: 11, toSec: 9 })
+    expect(over.notes).toEqual(['The timeline was played for this and is stopped again where it stood.'])
+  })
+
+  it('plays from the brace\'s start when fromSec lies outside the brace, and says so', async () => {
+    const made = await audioHost()
+    const { host, engine } = made
+    await ok(host, 'set_loop_brace', { fromSec: 8, toSec: 12 })
+    await engine.whenRendered()
+    // 4 s is as far from the brace's start as the brace is long: that is not the loop's own end.
+    const pinned = vi.spyOn(engine.engine.transport, 'anchor', 'get').mockReturnValue({ contextTime: 0, positionSec: 0, iteration: 0 })
+    let during = -1
+    const { outcome } = await listen(made, { seconds: 1, fromSec: 4 }, ([master]) => {
+      during = host.state().playheadSec
+      hand(master.ears.out, tone(440, -12), 1)
+    })
+    const heard = answer(outcome)
+    expect(during).toBe(8)
+    expect(heard.timeline).toMatchObject({ played: true, fromSec: 8, toSec: 9, loopBrace: { fromSec: 8, toSec: 12, lengthSec: 4 } })
+    expect(heard.notes).toEqual([
+      'fromSec 4 is outside the loop brace (8 to 12 s), so this was played from 8 s. set_loop_brace with whole true loops the whole piece again.',
+      'The timeline was played for this and is stopped again where it stood.',
+    ])
+
+    // With no brace the result names none, and the engine's seconds are the piece's.
+    await ok(host, 'set_loop_brace', { whole: true })
+    await engine.whenRendered()
+    pinned.mockReturnValue({ contextTime: 0, positionSec: 4, iteration: 0 })
+    const whole = await hear(made, { fromSec: 4 }, tone(440, -12))
+    expect(whole.timeline).toEqual({ played: true, fromSec: 4, toSec: 5, loopLengthSec: round(LOOP_LENGTH_SEC, 2) })
+  })
+
+  it('says that a sound outside the brace is not heard, where one is silent under a brace', async () => {
+    const made = await audioHost()
+    const { host, engine } = made
+    await ok(host, 'add_strokes', { strokes: [{ soundId: RAIN.id, startSec: 20, durationSec: 2, row: 4 }] })
+    await ok(host, 'set_loop_brace', { fromSec: 8, toSec: 12 })
+    await engine.whenRendered()
+    const heard = await hear(made, { channel: 'sound', soundId: RAIN.id }, SILENCE)
+    expect(heard.silent).toBe(true)
+    expect(heard.notes[0]).toContain('The loop is around a part of the piece (timeline.loopBrace), and a stroke outside it is not heard')
+  })
+
+  it('says that the last listen was under another loop, where the same seconds were listened to', async () => {
+    const made = await audioHost()
+    const { host, engine } = made
+    // The whole piece from 9 s, and then the same seconds with the loop around 8 to 12 s.
+    const pinned = vi.spyOn(engine.engine.transport, 'anchor', 'get').mockReturnValue({ contextTime: 0, positionSec: 9, iteration: 0 })
+    const whole = await hear(made, { fromSec: 9 }, tone(440, -18))
+    expect(whole.change).toBeUndefined()
+    await ok(host, 'set_loop_brace', { fromSec: 8, toSec: 12 })
+    await engine.whenRendered()
+    pinned.mockReturnValue({ contextTime: 0, positionSec: 1, iteration: 0 })
+    const braced = await hear(made, { fromSec: 9 }, tone(440, -18))
+    expect(braced.timeline).toMatchObject({ fromSec: 9, toSec: 10 })
+    expect(braced.change).toMatchObject({ same: true })
+    expect(braced.change.note).toBe(
+      'The loop was the whole piece at the last listen and is around 8 to 12 s now, so some of this is the music and not what you changed. Listen twice under the same loop to compare like with like.',
+    )
+    // Under the same loop again it is like with like.
+    const again = await hear(made, { fromSec: 9 }, tone(440, -18))
+    expect(again.change).toMatchObject({ same: true })
+    expect(again.change.note).toBeUndefined()
+    // A listen with the timeline standing still is of no loop: the brace does not make it another stretch.
+    await hear(made, { channel: 'instrument', play: false }, tone(440, -18))
+    await ok(host, 'set_loop_brace', { whole: true })
+    await engine.whenRendered()
+    const still = await hear(made, { channel: 'instrument', play: false }, tone(440, -18))
+    expect(still.change.note).toBeUndefined()
+  })
+
   it('says that Stop comes back to where a paused piece stands', async () => {
     const made = await audioHost()
     const { host } = made
@@ -667,6 +771,32 @@ describe('listen', () => {
     expect(heard.chain.effects[1].readings).toBeUndefined()
   })
 
+  it('counts the change of the effect behind the vibe from what the vibe handed it, on the master', async () => {
+    const made = await platedHost()
+    const { outcome, opened } = await listen(made, { seconds: 1 }, ([master]) => {
+      const [plate, limiter] = master.ears.after
+      hand(master.ears.into!, tone(300, -12), 1)
+      hand(plate.ear, tone(300, -14), 1)
+      // The medium took 4 dB off before the limiter had it, and the limiter 2 more.
+      hand(limiter.before!, tone(300, -18), 1)
+      hand(limiter.ear, tone(300, -20), 1)
+      hand(master.ears.out, tone(300, -20), 1)
+    })
+    expect(opened[0].channel).toBe('master')
+    const heard = answer(outcome)
+    expect(heard.chain.in).toMatchObject({ levelDb: -15, peakDb: -12 })
+    expect(heard.chain.effects).toHaveLength(2)
+    expect(heard.chain.effects[0]).toMatchObject({ index: 0, deviceId: 'plate-reverb', levelDb: -17, changeDb: -2 })
+    expect(heard.chain.effects[0].afterVibe).toBeUndefined()
+    expect(heard.chain.effects[1]).toMatchObject({
+      index: 1,
+      deviceId: 'ambient-limiter',
+      levelDb: -23,
+      afterVibe: { levelDb: -21, peakDb: -18 },
+      changeDb: -2,
+    })
+  })
+
   it('gives a numbered row of readings as one list, and each of a pair by itself', async () => {
     const made = await audioHost()
     const { host, engine } = made
@@ -866,6 +996,45 @@ describe('openEars', () => {
     expect(feeds(before, ears.into!)).toBe(false)
     devices.forEach((device, index) => expect(feeds(device.output, ears.after[index].ear)).toBe(false))
     expect(ears.out.node.port.onmessage).toBeNull()
+  })
+
+  it('hears, on the master, what the vibe and Tone hand the effect behind them: they stand right behind its plate', async () => {
+    const { engine } = await platedHost()
+    const master = engine.engine.master
+    const [plate, limiter] = engine.masterEffects.inserts
+    expect(master.inserts).toEqual([plate, engine.vibeStage, engine.toneStage, limiter])
+
+    const ears = (await engine.openEars('master', null, { chain: true }))!
+    expect(ears.after.map((point) => point.device)).toEqual([plate, limiter])
+    // The way in is what the fader sends, and the plate is the first to take it.
+    expect(feeds(master.input, ears.into!)).toBe(true)
+    expect(feeds(plate.output, ears.after[0].ear)).toBe(true)
+    expect(ears.after[0].before).toBeUndefined()
+    // The limiter is handed what the Tone filter puts out, not what the plate did.
+    expect(feeds(limiter.output, ears.after[1].ear)).toBe(true)
+    const handed = ears.after[1].before!
+    expect(feeds(engine.toneStage.output, handed)).toBe(true)
+    expect(feeds(plate.output, handed)).toBe(false)
+    expect(handed.recording).toBe(false)
+
+    ears.close()
+    expect(feeds(engine.toneStage.output, handed)).toBe(false)
+    expect(handed.node.port.onmessage).toBeNull()
+  })
+
+  it('takes the master\'s way in from behind the vibe and Tone where they stand first: a piece without its plate', async () => {
+    const { host, engine } = await platedHost()
+    await ok(host, 'remove_effect', { channel: 'master', index: 0 })
+    const master = engine.engine.master
+    const [limiter] = engine.masterEffects.inserts
+    expect(master.inserts).toEqual([engine.vibeStage, engine.toneStage, limiter])
+
+    const ears = (await engine.openEars('master', null, { chain: true }))!
+    expect(ears.after.map((point) => point.device)).toEqual([limiter])
+    expect(feeds(engine.toneStage.output, ears.into!)).toBe(true)
+    expect(feeds(master.input, ears.into!)).toBe(false)
+    expect(ears.after[0].before).toBeUndefined()
+    ears.close()
   })
 
   it('opens one ear where the chain is not asked for, and none on a sound that has no channel', async () => {

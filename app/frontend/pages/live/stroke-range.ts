@@ -1,5 +1,5 @@
 // A part of strokes: the time between two places on the timeline, on the
-// strokes it was dragged across, as a time selection is in Ableton Live. A
+// strokes it was dragged across. A
 // drag from the open field across strokes makes one, and so does Shift and a
 // drag along a stroke; the agent names its two seconds (`select_span`). What
 // then works on a stroke works on the part of it: Copy, Cut, Paste, Delete,
@@ -10,13 +10,13 @@
 // (`stroke-split.ts`): the pieces lie end to end and each plays the part of
 // the sound it had, at the level it had. So what holds for a cut holds for
 // these: a level line is cut at the level that played (`automationHeardAt`),
-// a stroke that repeats its sound and is cut inside a repeat comes out with
-// the rest of that repeat as a piece of its own, and an end of the part
+// a stroke that repeats its sound and is cut inside a repeat gives a piece
+// that begins partway into that repeat (`phaseSec`), and an end of the part
 // nearer an end of a stroke than the shortest stroke is that end.
 //
 // A part that is laid somewhere (duplicated, pasted, carried) takes the place
-// of what its sound had there on the rows it shares: as a clip laid in Live
-// replaces what its track had. A whole stroke that is copied or moved does
+// of what its sound had there on the rows it shares.
+// A whole stroke that is copied or moved does
 // not: it lies over what is there and cross-fades with it, as it always did.
 //
 // Pure, so the page, the agent and the tests go by the same rules
@@ -130,7 +130,7 @@ export function rangeStamp(range: StrokeRange, strokes: readonly SampleRegion[])
   const ids = new Set(range.ids)
   return strokes
     .filter((stroke) => ids.has(stroke.id))
-    .map((stroke) => [stroke.id, stroke.startSec, stroke.durationSec, stroke.offsetSec, stroke.reversed ? 1 : 0].join(':'))
+    .map((stroke) => [stroke.id, stroke.startSec, stroke.durationSec, stroke.offsetSec + (stroke.phaseSec ?? 0), stroke.reversed ? 1 : 0].join(':'))
     .sort()
     .join('|')
 }
@@ -211,7 +211,7 @@ export function heldInRoom(room: CarryRoom, deltaSec: number, deltaRows: number)
  * The range with its ends at two other seconds. Strokes of the sounds it is
  * on, on the rows it is on, join it where it now reaches them: a part that
  * was cut free and is then made longer takes in the rest of the stroke it
- * came from, as a time selection in Live runs on along its track.
+ * came from.
  */
 export function resizeRange(range: StrokeRange, strokes: readonly SampleRegion[], fromSec: number, toSec: number): StrokeRange | null {
   const ids = new Set(range.ids)
@@ -273,7 +273,7 @@ export function carveRange(strokes: readonly SampleRegion[], range: StrokeRange)
   cutAt(range.fromSec, ({ stroke, part }) => part.fromSec > stroke.startSec)
   cutAt(range.toSec, ({ stroke, part }) => part.toSec < clipEndSec(stroke))
 
-  // By its middle: a cut on a repeat of the sound is made a hair after the place asked for.
+  // By its middle: a piece is inside the part or outside it, whatever dust its two ends carry.
   const within = (piece: SampleRegion, part: StrokePart) => {
     const middle = piece.startSec + piece.durationSec / 2
     return middle > part.fromSec && middle < part.toSec
@@ -282,23 +282,6 @@ export function carveRange(strokes: readonly SampleRegion[], range: StrokeRange)
   for (const stroke of field) {
     const of = owner.get(stroke.id)
     if (of !== undefined && origin.has(of)) pieces.set(of, [...(pieces.get(of) ?? []), stroke])
-  }
-  // A stroke none of whose pieces came to lie inside has no part after all, and stays as it stood: a cut that falls
-  // a hair before a repeat of the sound is made on the repeat, which can leave a part shorter than that with nothing.
-  const none = new Set([...origin].filter(([id, { part }]) => !(pieces.get(id) ?? []).some((piece) => within(piece, part))).map(([id]) => id))
-  if (none.size > 0) {
-    const back = new Set<string>()
-    field = field.flatMap((stroke) => {
-      const of = owner.get(stroke.id)
-      if (of === undefined || !none.has(of)) return [stroke]
-      if (back.has(of)) return []
-      back.add(of)
-      return [origin.get(of)!.stroke]
-    })
-    for (const id of none) {
-      origin.delete(id)
-      pieces.delete(id)
-    }
   }
   const inside = field.filter((stroke) => {
     const whose = origin.get(owner.get(stroke.id) ?? '')
@@ -358,7 +341,7 @@ export function removeRange(strokes: readonly SampleRegion[], range: StrokeRange
 }
 
 /**
- * Crop, as Crop Clip in Live: the part stays and the rest of its strokes
+ * Crop: the part stays and the rest of its strokes
  * goes. A stroke keeps its id on the first piece of it that stays, so what
  * was selected, or named by an agent, still is.
  */
@@ -451,8 +434,7 @@ const NO_LANDING: Landing = { gaveWay: [], asides: [] }
 
 /**
  * The field with room made for these pieces: where one lands, every other
- * stroke of its sound that shares a row with it gives up what it had there,
- * as a clip laid in Live takes the place of what its track had.
+ * stroke of its sound that shares a row with it gives up what it had there.
  */
 function clearedUnder(strokes: readonly SampleRegion[], pieces: readonly SampleRegion[]): Landing & { strokes: readonly SampleRegion[] } {
   let field = strokes
@@ -579,8 +561,8 @@ export interface Carried extends Landing {
 /**
  * The part of `lifted` carried `deltaSec` along the loop and `deltaRows`
  * down the field, as far as keeps all of it inside both. With `copy` a copy
- * of it goes and the strokes stay whole, as a drag with the copy key held
- * does in Live. Carried nowhere, the field is as it stood: nothing is cut.
+ * of it goes and the strokes stay whole.
+ * Carried nowhere, the field is as it stood: nothing is cut.
  */
 export function carryLifted(
   lifted: Lifted,

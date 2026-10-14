@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { KeepBuffer, KeepGhost } from '@/audio/keep-buffer'
 import type { LiveEngine } from '@/audio/live-engine'
+import { setPlayedLoop } from '@/audio/loop-brace'
 import { takeSampleId } from '@/audio/takes'
 import type { Arrangement } from './arrangement'
 import { TAKE_ROWS } from './take-rows'
@@ -474,5 +475,67 @@ describe('a Keep that is not the plain one', () => {
       await far.hook.result.current.keep()
     })
     expect((far.commit.mock.calls[0]![0] as SampleRegion[])[0]!.startSec).toBe(0)
+  })
+})
+
+// The buffers count with the transport, from the start of the loop that plays. Under a loop brace that is the
+// brace's start (`audio/loop-brace.ts`), and what they say comes onto the field that much further along.
+describe('under a loop brace', () => {
+  afterEach(() => setPlayedLoop(null))
+
+  it('lays a kept section on the piece\'s timeline: the brace\'s start further on than where the buffer heard it in the loop', async () => {
+    setPlayedLoop({ startSec: 8, endSec: 16 })
+    const { hook, commit } = await keeping({ source: 'played', inputOn: true })
+    await act(async () => {
+      await hook.result.current.keep()
+    })
+    // The buffers hand over 2 s and 3 s of playing, each heard 4 s into the loop.
+    const laid = commit.mock.calls[0]![0] as SampleRegion[]
+    expect(laid.map((stroke) => [stroke.name, stroke.startSec, stroke.durationSec])).toEqual([
+      ['Keys 1', 12, 2],
+      ['Input 2', 12, 3],
+    ])
+  })
+
+  it('cuts a kept section off at the brace\'s end, and lands one no earlier than the brace\'s start', async () => {
+    // The brace ends a second after the section starts on the piece.
+    setPlayedLoop({ startSec: 8, endSec: 13 })
+    const short = await keeping({ source: 'keys' })
+    await act(async () => {
+      await short.hook.result.current.keep()
+    })
+    expect((short.commit.mock.calls[0]![0] as SampleRegion[])[0]).toMatchObject({ startSec: 12, durationSec: 1 })
+    // Moved earlier than it sounded by more than it has room for: as far as the brace's start, not the piece's.
+    const far = await keeping({ source: 'keys', earlierSec: () => 9 })
+    await act(async () => {
+      await far.hook.result.current.keep()
+    })
+    expect((far.commit.mock.calls[0]![0] as SampleRegion[])[0]!.startSec).toBe(8)
+  })
+
+  it('draws what the buffers hold where it would land on the piece, and finds a section by a time on the piece', async () => {
+    setPlayedLoop({ startSec: 8, endSec: 16 })
+    const { hook, buffer, says, inputSays } = await keeping({ source: 'played', inputOn: true })
+    act(() => says([ghost(100, 1, 2, 1, true)]))
+    act(() => inputSays([ghost(300, 5, 2)]))
+    expect(hook.result.current.ghosts.get().map((piece) => [piece.from, piece.startSec, piece.durationSec])).toEqual([
+      ['keys', 9, 2],
+      ['input', 13, 2],
+    ])
+    expect(hook.result.current.sections().map((section) => [section.from, section.startSec])).toEqual([
+      ['keys', 9],
+      ['input', 13],
+    ])
+    // 10 s on the piece is in the section the keys played a second into the brace; 2 s is before the brace, where nothing is drawn.
+    let outcome: Awaited<ReturnType<typeof hook.result.current.keepAt>> | undefined
+    await act(async () => {
+      outcome = await hook.result.current.keepAt(2)
+    })
+    expect(outcome).toMatchObject({ kept: false })
+    expect(buffer.keep).not.toHaveBeenCalled()
+    await act(async () => {
+      await hook.result.current.keepAt(10, 'keys')
+    })
+    expect(buffer.keep).toHaveBeenCalledExactlyOnceWith(100)
   })
 })

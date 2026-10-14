@@ -84,7 +84,7 @@ With **Both** chosen, one press of Publish makes one piece that is the two toget
 
 ## Listening
 
-`/square` lists what has been published, newest first, 24 pieces to a page, with older ones at `/square/page/2` and on. It opens for anyone, in any browser.
+`/square` lists what has been published, newest first, 24 pieces to a page, with older ones at `/square/page/2` and on. It opens for anyone, in any browser, where the site asks for no early access code. While it asks for one, the Square is behind it with the rest of the site: a browser that has not been let in is sent to the page that asks for the code, and the code leads back to the list or the piece that was asked for, so a link to a piece still leads to it. A link's preview then shows nothing of a piece.
 
 A row has the piece's small cover, its title, the name of the account that published it, play, a drawn wave, its length and the date it was published. The title leads to the piece's own page, `/square/<slug>`: the large cover, the whole title, the name, the description with its line breaks kept, the tags, the date and **Copy link**. Tags are shown and lead nowhere.
 
@@ -247,7 +247,7 @@ Not checked:
 
 ## What is left as it is
 
-- **Anyone can save the file.** The audio's address gives the MP3 to whoever asks, and a browser's own controls save it. A playable piece's address gives the piece itself, with its recordings. Nothing on the Square is private or unlisted. The panel says so above Publish.
+- **Anyone can save the file.** The audio's address gives the MP3 to whoever asks, and a browser's own controls save it. A playable piece's address gives the piece itself, with its recordings. Nothing on the Square is private or unlisted. The panel says so above Publish. While the site asks for an early access code, "whoever asks" is whoever has been let in.
 - **An open page of a piece that is gone stays until it is reloaded.** A list that was open before a take-down still shows the row. Play then says the piece cannot be played, and its title says it is not on the Square any more. A visitor who has the piece playing hears what the browser already holds, and is then told.
 - **On a site that is the owner's alone** (`AMBIENT_OWNER_ONLY=true`) the code and the sign-in stand in front of the Square as in front of everything else, so its addresses open for the owner alone and a link's preview shows nothing of a piece. A playable piece's file is fetched with the visitor's sign-in for that reason, as the page and an audio piece's MP3 are; the sounds it names are not.
 - **A piece is shown under the account's name as it is now.** A changed name changes on every piece.
@@ -313,7 +313,7 @@ The name is the owner's own choice. Each of the others is a pick the owner has n
 |---|---|
 | The name, the Square, and its address, `/square` | `PLACE` in `app/frontend/lib/place.ts` for the page's side; `PublicPiecesController::TITLE` and the path of the `scope` in `config/routes.rb` for the server's. Everything else is named for what it is. The address is free to change until a first piece is published. After that the old path has to go on leading to the new one, so that no piece's address stops working: that redirect is not written, and comes with the change. The town game on the landing page has a scene called Square, so that page carries the word twice. |
 | The limits: 20 pieces, 250 MB, 60 MB a piece | The constants at the head of `app/models/published_piece.rb`. |
-| Anyone listens while early access is on | The two lines of `PublicPiecesController` that let it stand in front of early access and of sign-in (`allow_without_early_access`, `allow_unauthenticated_access`). Without them the code and the sign-in stand in front of the Square, as they do on a site that is the owner's alone. |
+| Who listens while early access is on | Whoever has been let in. `PublicPiecesController` stands in front of the sign-in (`allow_unauthenticated_access`) and behind the code. For anyone at all to listen while the rest of the site still asks for the code, it takes `allow_without_early_access unless: :owner_only?` beside that line, and so do `RadiosController` and, for `mine` alone, `PublishedPiecesController`. |
 | Which side the Publish page is turned to before a choice is made | `useDestination` in `app/frontend/pages/live/upload-destination.tsx`. |
 | Audio is chosen each time the page loads, and Playable is not remembered | `usePublish` in `app/frontend/pages/live/publish/use-publish.ts` keeps the kind in the page's own state, starting at `audio`. Remembering it would be a line in the browser's storage, as the destination has. |
 | A playable piece is the piece as it stands, with nothing exported and nothing saved | `pieceFile` in `app/frontend/pages/live/use-saved-sessions.ts`, which `index.tsx` hands to `usePublish` as `piece`. |
@@ -463,7 +463,7 @@ Added on 2026-10-08. Nobody has seen it either: it was checked by the tests and 
 - **At 390 pixels wide with touch** Delete stands at the end of a row's second line, 40 pixels tall, the two answers are 40 tall, nothing scrolls sideways, and a tap deletes, from the list and from a piece's page.
 - **A piece deleted in another tab** was deleted here too: the server answered 404 and the page said the piece is deleted.
 - **In the instrument** the Publish page's list has Delete on a piece and asks "Delete it?"; Find answers "delete" with the way there, and `find_tools` answers "delete my track from the square" with `unpublish_piece`.
-- **The tests**: the answer to whose pieces a page shows (a stranger in front of early access and on a site that is its owner's alone, another account, an unfinished publish, the token where forged requests are refused), the page's side against a stand-in server, the list and a piece's page against a stand-in for both, what plays letting go of a deleted piece, and the server's rendering, which is the same for everyone.
+- **The tests**: the answer to whose pieces a page shows (a visitor who is not signed in, a stranger behind early access and on a site that is its owner's alone, another account, an unfinished publish, the token where forged requests are refused), the page's side against a stand-in server, the list and a piece's page against a stand-in for both, what plays letting go of a deleted piece, and the server's rendering, which is the same for everyone.
 
 Not checked: Safari, Firefox and a real phone; the live site and the proxy in front of it; the production build behind Thruster; a list long enough to have a second page, in a browser (the tests cover it); a screen reader; and a person pressing it.
 

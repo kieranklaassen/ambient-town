@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { ParamLane } from '@kieranklaassen/live-mix'
+import { ParamLane, reversedSourceSec } from '@kieranklaassen/live-mix'
 import { chordMoves } from '@kieranklaassen/live-mix/dsp'
 
 import { FACTORY_SAMPLES, variantOnChord, variantSampleId } from '@/audio/factory-sounds'
@@ -15,7 +15,7 @@ import {
   regionToClip,
   sampleSourceId,
 } from './regions-to-clips'
-import { effectiveFades, strokeGainDb } from './timeline-clips'
+import { effectiveFades, reverseClip, strokeGainDb } from './timeline-clips'
 import { createSampleRegion, type SampleRegion } from './timeline-model'
 
 // 3..7 s on the timeline, entering a 10 s source at 1.5 s.
@@ -190,6 +190,52 @@ describe('regionToClip', () => {
       loopStartSec: 0,
       loopEndSec: 8.5,
     })
+  })
+
+  it('a stroke that repeats all of its sound, turned round, is read by the engine as what it played, the other way', () => {
+    // The second of the 10 s source a stroke's clip reads `sec` seconds after it starts: a reversed clip as the
+    // engine reads its mirrored copy (`reversedSourceSec`), a forward one round its loop region from its offset.
+    const sourceSec = (stroke: SampleRegion, sec: number): number => {
+      const clip = regionToClip(stroke)
+      if (clip.reversed) return reversedSourceSec(clip, 10, sec)!
+      const top = clip.loopStartSec!
+      return top + ((clip.offsetSec - top + sec) % (clip.loopEndSec! - top))
+    }
+    const strokes = [
+      region({ offsetSec: 0, durationSec: 25 }),
+      region({ offsetSec: 0, durationSec: 17, phaseSec: 4 }),
+      region({ offsetSec: 0, durationSec: 3, phaseSec: 8.5 }),
+    ]
+    for (const forwards of strokes) {
+      const backwards = reverseClip(forwards)
+      expect(regionToClip(backwards)).toMatchObject({ reversed: true, loop: true, loopStartSec: 0, loopEndSec: 10 })
+      for (let sec = 0.013; sec < forwards.durationSec; sec += 0.171) {
+        expect(sourceSec(backwards, sec), `at ${sec}`).toBeCloseTo(sourceSec(forwards, forwards.durationSec - sec), 9)
+      }
+    }
+  })
+
+  it('enters the part a looping stroke repeats as far in as the stroke begins: the piece after a cut inside a repeat', () => {
+    // It repeats source seconds 1.5 to 10 and begins 3 s into a repeat: it enters at 4.5 s and comes round to 1.5 s.
+    expect(regionToClip(region({ durationSec: 20, phaseSec: 3 }))).toMatchObject({
+      offsetSec: 4.5,
+      durationSec: 20,
+      loop: true,
+      loopStartSec: 1.5,
+      loopEndSec: 10,
+    })
+    // Shorter than a repeat and still across the top of the sound: it loops, where one from the top would not.
+    expect(regionToClip(region({ durationSec: 6, phaseSec: 3 }))).toMatchObject({ offsetSec: 4.5, loop: true, loopStartSec: 1.5, loopEndSec: 10 })
+    // Backwards the part is the source's start to its offset short of the end, entered as far into it as it plays.
+    expect(regionToClip(region({ reversed: true, durationSec: 20, phaseSec: 3 }))).toMatchObject({
+      reversed: true,
+      offsetSec: 3,
+      loop: true,
+      loopStartSec: 0,
+      loopEndSec: 8.5,
+    })
+    // No phase, or none to speak of: the clip is as it always was.
+    expect(regionToClip(region({ durationSec: 20, phaseSec: 0 }))).toEqual(regionToClip(region({ durationSec: 20 })))
   })
 
   it('leaves a reversed stroke of an undecoded sound where it is until the length is known', () => {

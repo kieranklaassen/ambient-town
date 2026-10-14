@@ -756,6 +756,62 @@ describe('Arrangement', () => {
     expect(arrangement.redo()).toBe(false)
   })
 
+  it('reads a stroke that begins partway into a repeat back as it was written, forwards and reversed, through a save', () => {
+    const arrangement = new Arrangement()
+    // Each repeats 8.5 s of the 10 s sound and begins 3 s into a repeat: the piece after a cut inside one.
+    const strokes = [
+      stroke({ durationSec: 20, phaseSec: 3, fixedLength: true }),
+      stroke({ id: 'b', startSec: 30, durationSec: 20, phaseSec: 3, reversed: true, fixedLength: true }),
+      // Shorter than a repeat, across the top of the sound.
+      stroke({ id: 'c', startSec: 60, durationSec: 6, phaseSec: 3, fixedLength: true }),
+    ]
+    arrangement.commit(strokes, 'Split stroke')
+    expect(arrangement.strokes).toEqual(strokes)
+    const [a, b, c] = track(arrangement.score, 7).clips
+    // The clip enters the part it repeats that far in; where the part starts, and the phase, ride in its meta.
+    expect(a).toMatchObject({ offsetSec: 4.5, loop: true, loopStartSec: 1.5, loopEndSec: 10 })
+    expect(a.meta?.paint).toMatchObject({ off: 1.5, phase: 3 })
+    expect(b).toMatchObject({ reversed: true, offsetSec: 3, loop: true, loopStartSec: 0, loopEndSec: 8.5 })
+    expect(b.meta?.paint).toMatchObject({ off: 1.5, phase: 3 })
+    expect(c).toMatchObject({ offsetSec: 4.5, durationSec: 6, loop: true, loopStartSec: 1.5, loopEndSec: 10 })
+
+    const restored = new Arrangement(parseScore(arrangement.serialize()))
+    expect(restored.strokes).toEqual(strokes)
+    expect(restored.serialize()).toBe(arrangement.serialize())
+    // A clip that says its phase and not where its part starts is read by the part it loops.
+    const bare = parseScore(arrangement.serialize())
+    delete (track(bare, 7).clips[0].meta!.paint as Record<string, unknown>).off
+    expect(new Arrangement(bare).strokes[0]).toMatchObject({ offsetSec: 1.5, phaseSec: 3 })
+    // A stroke with no phase carries neither word, as before.
+    const plain = new Arrangement()
+    plain.commit([stroke({ durationSec: 20 })], 'Paint')
+    expect(track(plain.score, 7).clips[0].meta?.paint).not.toHaveProperty('phase')
+    expect(track(plain.score, 7).clips[0].meta?.paint).not.toHaveProperty('off')
+  })
+
+  it('keeps a phase only on a stroke that comes round: one committed that does not enters the sound there instead', () => {
+    const arrangement = new Arrangement()
+    // 5.5 s are left of its first repeat: 4 s of stroke end before the sound comes round.
+    arrangement.commit([stroke({ durationSec: 4, phaseSec: 3 })], 'Paint')
+    expect(arrangement.strokes[0]).toMatchObject({ offsetSec: 4.5, durationSec: 4 })
+    expect('phaseSec' in arrangement.strokes[0]).toBe(false)
+    const [clip] = track(arrangement.score, 7).clips
+    expect(clip).toMatchObject({ offsetSec: 4.5 })
+    expect(clip).not.toHaveProperty('loop')
+    expect(clip.meta?.paint).not.toHaveProperty('phase')
+    // Committing the same stroke again is no step: the phase is part of what a stroke is.
+    const repeating = stroke({ durationSec: 20, phaseSec: 3, fixedLength: true })
+    arrangement.commit([repeating], 'Split stroke')
+    const steps = arrangement.snapshot.canUndo
+    arrangement.commit([{ ...repeating }], 'Split stroke')
+    expect(arrangement.strokes[0]).toEqual(repeating)
+    arrangement.commit([{ ...repeating, phaseSec: 2 }], 'Edit')
+    expect(arrangement.strokes[0].phaseSec).toBe(2)
+    expect(steps).toBe(true)
+    arrangement.undo()
+    expect(arrangement.strokes[0].phaseSec).toBe(3)
+  })
+
   it('reversing a stroke is one undo step, and turning it back leaves the clip as it was', () => {
     const arrangement = new Arrangement()
     arrangement.commit([stroke(), stroke({ id: 'b', startSec: 10, durationSec: 20 })], 'Paint')
@@ -766,8 +822,10 @@ describe('Arrangement', () => {
     // The one that plays once keeps its part of the source: seconds 1.5 to 5.5.
     expect(a).toMatchObject({ reversed: true, offsetSec: 1.5 })
     expect(a.meta?.paint).toMatchObject({ off: 4.5 })
-    // The one that repeats now cycles over the first 8.5 s instead of the last.
-    expect(b).toMatchObject({ reversed: true, offsetSec: 0, loopStartSec: 0, loopEndSec: 8.5 })
+    // The one that repeats now cycles over the first 8.5 s instead of the last. It ended 3 s into a repeat
+    // (20 s over repeats of 8.5), so it begins 3 s short of the top: 5.5 s into the part, played the other way.
+    expect(b).toMatchObject({ reversed: true, offsetSec: 5.5, loopStartSec: 0, loopEndSec: 8.5 })
+    expect(b.meta?.paint).toMatchObject({ off: 1.5, phase: 5.5 })
 
     arrangement.undo()
     expect(arrangement.serialize()).toBe(before)
@@ -1343,13 +1401,15 @@ describe('Arrangement', () => {
     arrangement.setDepth(0.5)
     expect(arrangement.snapshot.depth).toBe(0.5)
     // Beside the marks every piece carries: that it was given its master limiter, that it holds the Master fader,
-    // and which version of a device, and which pan, its numbers are written for.
+    // which version of a device, and which pan, its numbers are written for, and that its reverb is on the
+    // master's chain (the mix an earlier build would read is 0).
     expect(arrangement.score.meta).toEqual({
       depth: { amount: 0.5 },
       masterLimiter: { given: true },
       mix: { held: true },
       deviceVersions: { compressor: 2, filter: 2 },
       oneChannel: { pan: 2 },
+      reverb: { mix: 0 },
       beats: { a: 6 },
     })
     const half = strokePlace({ row: 12, rows: 2 }, 0.5)
@@ -1500,12 +1560,14 @@ describe('Arrangement', () => {
     expect(arrangement.snapshot.key).toEqual(DEFAULT_SCALE_LOCK)
     expect(arrangement.snapshot.chords).toEqual(DEFAULT_CHORDS)
     // Neither is written until it is set: a new piece's meta says only that it has its master limiter, that it
-    // holds the Master fader, and which version of a device, and which pan, its numbers are written for.
+    // holds the Master fader, which version of a device, and which pan, its numbers are written for, and that
+    // its reverb is on the master's chain.
     expect(arrangement.score.meta).toEqual({
       masterLimiter: { given: true },
       mix: { held: true },
       deviceVersions: { compressor: 2, filter: 2 },
       oneChannel: { pan: 2 },
+      reverb: { mix: 0 },
     })
 
     arrangement.setKey({ root: 2, scale: 'dorian' })
@@ -2741,6 +2803,65 @@ describe('the workstation’s own controls', () => {
     arrangement.replace(saved())
     expect(arrangement.snapshot.controls).toEqual(defaultLiveControls())
     expect(arrangement.snapshot.canUndo).toBe(false)
+  })
+
+  it('opens a piece saved before the master’s plate was an effect with the plate on the master’s chain, on the knobs it kept', () => {
+    const saved = () => {
+      const old = parseScore(new Arrangement().serialize())
+      old.master.inserts = old.master.inserts.filter((device) => device.id !== 'reverb')
+      old.meta = { ...old.meta, reverb: { mix: 0.6, decay: 0.8 } }
+      return old
+    }
+    const arrangement = new Arrangement(saved())
+    expect(arrangement.score.master.inserts).toEqual([
+      { id: 'reverb', deviceId: 'plate-reverb', params: { mix: 0.6, decay: 0.8, damping: 0.3, predelayMs: 20 }, bypass: false },
+      expect.objectContaining({ id: 'ambient-limiter-1' }),
+    ])
+    expect(arrangement.snapshot.controls).toEqual({ ...defaultLiveControls(), 'reverb.mix': 0.6, 'reverb.decay': 0.8 })
+    // The entry it was kept in says there is nothing left to carry, and the earlier build's own plate is all the way down.
+    expect(arrangement.score.meta?.reverb).toEqual({ mix: 0, decay: 0.8 })
+    expect(arrangement.snapshot.canUndo).toBe(false)
+    // The plate is there before the audio is: nothing is left for the engine to carry, and a knob turned by then turns it.
+    expect(upgradeOps(arrangement.score)).toEqual([])
+    arrangement.setControl('reverb.mix', 0.2)
+    expect(arrangement.score.master.inserts[0].params).toEqual({ mix: 0.2, decay: 0.8, damping: 0.3, predelayMs: 20 })
+    expect(arrangement.score.meta?.reverb).toEqual({ mix: 0, decay: 0.8 })
+
+    // The same for one opened over what is there.
+    arrangement.replace(saved())
+    expect(arrangement.snapshot.controls).toEqual({ ...defaultLiveControls(), 'reverb.mix': 0.6, 'reverb.decay': 0.8 })
+    expect(arrangement.snapshot.canUndo).toBe(false)
+  })
+
+  it('puts the plate back when the reverb’s Mix is turned up on a piece without it, the whole turn one undo step', () => {
+    const bare = createArrangementScore()
+    bare.master.inserts = bare.master.inserts.filter((device) => device.id !== 'reverb')
+    const arrangement = new Arrangement(bare)
+    const masterIds = () => arrangement.score.master.inserts.map((device) => device.id)
+    // Taken off, it is not carried in again, and reads as no reverb.
+    expect(masterIds()).toEqual(['ambient-limiter-1'])
+    expect(arrangement.snapshot.controls).toEqual({ ...defaultLiveControls(), 'reverb.mix': 0 })
+    // No other knob has a plate to turn.
+    let now = 1000
+    arrangement.setControl('reverb.decay', 0.9, (now += 16))
+    expect(arrangement.snapshot.canUndo).toBe(false)
+
+    for (const mix of [0.2, 0.4, 0.6]) arrangement.setControl('reverb.mix', mix, (now += 16))
+    expect(masterIds()).toEqual(['reverb', 'ambient-limiter-1'])
+    expect(arrangement.snapshot.controls).toEqual({ ...defaultLiveControls(), 'reverb.mix': 0.6 })
+    arrangement.undo()
+    expect(masterIds()).toEqual(['ambient-limiter-1'])
+    expect(arrangement.snapshot.controls['reverb.mix']).toBe(0)
+    expect(arrangement.snapshot.canUndo).toBe(false)
+    arrangement.redo()
+    expect(masterIds()).toEqual(['reverb', 'ambient-limiter-1'])
+    expect(arrangement.snapshot.controls['reverb.mix']).toBe(0.6)
+
+    // Turned all the way down again, the plate stays on the chain at 0, and is saved so.
+    arrangement.setControl('reverb.mix', 0, (now += CONTROL_TURN_MS + 1))
+    const reopened = new Arrangement(parseScore(arrangement.serialize()))
+    expect(reopened.score.master.inserts.map((device) => device.id)).toEqual(['reverb', 'ambient-limiter-1'])
+    expect(reopened.snapshot.controls['reverb.mix']).toBe(0)
   })
 })
 
@@ -4429,6 +4550,25 @@ describe('strokes of a sound that keeps time', () => {
       durationSec: LENGTH,
       meta: { paint: { off: LENGTH / 2, bpm: 60 } },
     })
+  })
+
+  it('take a phase along with the tempo, as they take an offset', () => {
+    const arrangement = new Arrangement()
+    arrangement.ensureSound(sound)
+    // Twice round the last three quarters of the pulse, beginning a quarter of it into a repeat.
+    const round = timed({ durationSec: 2 * LENGTH, phaseSec: LENGTH / 4, fadeInSec: 0, fadeOutSec: 0 })
+    arrangement.commit([round], 'Split stroke')
+    expect(byId(arrangement, 'p')).toEqual(round)
+    arrangement.setTempo(60)
+    expect(byId(arrangement, 'p')).toEqual({ ...slower(round, 2), phaseSec: LENGTH / 2 })
+    expect(clipOf(arrangement, pulse.id, 'p')).toMatchObject({
+      offsetSec: LENGTH,
+      loopStartSec: LENGTH / 2,
+      loopEndSec: 2 * LENGTH,
+      meta: { paint: { off: LENGTH / 2, phase: LENGTH / 2, bpm: 60 } },
+    })
+    const restored = new Arrangement(parseScore(arrangement.serialize()))
+    expect(restored.strokes.find((each) => each.id === 'p')).toEqual({ ...slower(round, 2), phaseSec: LENGTH / 2 })
   })
 
   it('take every variant of the sound along: its length goes with the tempo as the sound’s does', () => {

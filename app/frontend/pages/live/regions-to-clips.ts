@@ -16,6 +16,7 @@ import {
   AUTOMATION_RANGE_DB,
   automationValueAt,
   clipEndSec,
+  clipPhaseSec,
   isClipLooping,
   passLengthSec,
   passSourceStartSec,
@@ -82,6 +83,10 @@ export function regionToClip(region: SampleRegion, fades: ClipFades = region, de
     // source's end, backwards the source's start to `offsetSec` short of its end.
     clip.loopStartSec = clip.offsetSec
     clip.loopEndSec = clip.offsetSec + pass
+    // One that begins partway into its first repeat enters the part that far in, either way round
+    // (the engine counts a looping clip's offset into its region as it plays: `mirrorSlice`).
+    const phase = clipPhaseSec(region)
+    if (phase > 0) clip.offsetSec += phase
   }
   return clip
 }

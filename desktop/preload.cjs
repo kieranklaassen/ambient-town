@@ -9,7 +9,8 @@
 // cable is, for the page's line to the account's other stations, and have a
 // folder of recordings watched, whose files are then among its Local sounds,
 // and have folders of sounds added that stay listed there from launch to
-// launch, and learn of a newer build of the app, and restart into one.
+// launch, and learn of a newer build of the app, and restart into one, and,
+// on a Mac, learn what the Mac allows the app, ask for it, and reopen the app.
 // CommonJS because a sandboxed preload script cannot be a module.
 
 const { contextBridge, ipcRenderer } = require('electron')
@@ -186,6 +187,35 @@ if (desktop) {
               const hear = (_event, status) => listener(status)
               ipcRenderer.on('ambient-live:update', hear)
               return () => ipcRenderer.removeListener('ambient-live:update', hear)
+            },
+          },
+        }
+      : {}),
+    // What the Mac keeps the app from until its owner allows it, on a Mac
+    // only. Each of these answers with how the `microphone` stands
+    // (`allowed`, `refused`, `unasked` while the Mac has not asked the person
+    // yet, `managed` when whoever manages the Mac keeps it off, `unknown`),
+    // how the folders a Mac keeps apps out of stand, which is Full Disk
+    // Access (`files`: `allowed`, `refused`, or `unknown` while the app has
+    // had no cause to look), and `error` in words for the person when what
+    // was last asked here did not happen. `look` reads both again. `ask`
+    // does what can be done about one (`microphone` or `files`): the Mac
+    // asks the person for a microphone it has not asked for yet, and System
+    // Settings opens where anything else is switched on. `reopen` quits the
+    // app and starts it again, which is when what was switched on is the
+    // app's. `onChange` hears of every change, and returns the function that
+    // stops listening.
+    ...(desktop.privacy
+      ? {
+          privacy: {
+            status: () => ipcRenderer.invoke('ambient-live:privacy', 'status'),
+            look: () => ipcRenderer.invoke('ambient-live:privacy', 'look'),
+            ask: (permission) => ipcRenderer.invoke('ambient-live:privacy', 'ask', permission),
+            reopen: () => ipcRenderer.invoke('ambient-live:privacy', 'reopen'),
+            onChange: (listener) => {
+              const hear = (_event, status) => listener(status)
+              ipcRenderer.on('ambient-live:privacy', hear)
+              return () => ipcRenderer.removeListener('ambient-live:privacy', hear)
             },
           },
         }

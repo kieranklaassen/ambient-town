@@ -4,7 +4,9 @@ Rails.application.routes.draw do
   # audio and the covers of the pieces) goes on to the routes below, and every other address
   # is sent to the same one at the site's own host. These come first, so nothing below
   # answers at the radio's address but what is let through here. The last of them asks
-  # RadioAddress for itself: a route's own constraint takes the place of the block's.
+  # RadioAddress for itself: a route's own constraint takes the place of the block's. While
+  # early access asks for the code, the radio's page is found at the site's own host, where
+  # the code is given and kept (RadiosController).
   constraints RadioAddress do
     get "/", to: "radios#show", as: nil, format: false
     get "radio", to: redirect("/", status: 302), as: nil, format: false
@@ -13,8 +15,11 @@ Rails.application.routes.draw do
     to: redirect(status: 302) { |_params, request| "#{RadioAddress.site(request)}#{request.fullpath}" }
 
   resource :early_access, only: %i[ new create ], path: "early-access"
-  # The landing page, and the list of those who asked on it to be let in.
+  # The landing page, and the list of those who left an address on it for an invite.
   resource :welcome, only: :show, format: false
+  # The picture a link's preview shows of the landing page, the Square and the radio, at the
+  # address it had as a file in public/: the app answers it, so it is behind the code too.
+  get "welcome.jpg", to: "welcome_pictures#show", as: :welcome_picture, format: false
   resources :invite_requests, only: %i[ index create ], path: "invites"
   # The small game the landing page shows, and the set player it holds in a frame. The game
   # asks for its player as the static build names it, beside itself: "./player.html".
@@ -95,7 +100,7 @@ Rails.application.routes.draw do
   # where an audio piece's is: the address was named when audio was all there was. One with
   # audio beside it has that put there, and its own file at `piece`. `mine` is what the
   # public place's own pages ask, of whoever is looking: which pieces are theirs to delete
-  # there. It answers a stranger too, with none.
+  # there. It answers a visitor who is not signed in too, with none.
   resources :published_pieces, only: %i[ index create destroy ], path: "published", param: :uid do
     get :mine, on: :collection
     member do
@@ -103,10 +108,10 @@ Rails.application.routes.draw do
       put :piece
     end
   end
-  # The public place for published pieces, open to anyone (PublicPiecesController): the list
-  # and its older pages, a piece's page, its audio or, for a playable piece, the piece's own
-  # file, and its covers. Its name is written here, in that controller's TITLE and in
-  # app/frontend/lib/place.ts, and nowhere else.
+  # The public place for published pieces (PublicPiecesController), which asks for no
+  # sign-in: the list and its older pages, a piece's page, its audio or, for a playable
+  # piece, the piece's own file, and its covers. Its name is written here, in that
+  # controller's TITLE and in app/frontend/lib/place.ts, and nowhere else.
   scope path: "square", controller: :public_pieces, format: false do
     get "/", action: :index, as: :public_pieces
     get "page/:page", action: :index, as: :public_pieces_page, constraints: { page: /[1-9]\d{0,5}/ }
@@ -130,11 +135,9 @@ Rails.application.routes.draw do
   constraints(host: "127.0.0.1") do
     get "(*path)", to: redirect { |params, req| "#{req.protocol}localhost:#{req.port}/#{params[:path]}" }
   end
-  # The front door. A browser that early access has not let in is shown the landing page
-  # there; one that has gets the instrument, and finds the landing page at /welcome. A site
-  # that is the owner's alone has no landing page in front of it.
-  get "/", to: "welcomes#show", as: nil,
-    constraints: ->(request) { EarlyAccess.stranger?(request) && !Rails.configuration.x.owner_only }
+  # The front door is the instrument. A browser that early access has not let in is sent
+  # from there to the page that asks for the code, as it is from every other page
+  # (EarlyAccessGate). The landing page is at /welcome, behind the code with the rest.
   root "live#index"
 
   # Reveal health status on /up that returns 200 if the app boots with no exceptions, otherwise 500.

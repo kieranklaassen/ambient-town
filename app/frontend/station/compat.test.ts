@@ -55,7 +55,7 @@ interface Fingerprint {
 
 /** The number, and the fingerprint as it was when the number was last raised. */
 const HELD: { compat: number; fingerprint: Fingerprint } = {
-  compat: 4,
+  compat: 5,
   fingerprint: {
     kinds: [
       'hello', 'here', 'claim', 'yield', 'gone', 'beat', 'back', 'snap', 'entry', 'need', 'op', 'no', 'call', 'ack',
@@ -101,7 +101,7 @@ const HELD: { compat: number; fingerprint: Fingerprint } = {
       oneChannel: ['pan'],
       perform: ['cueQuantize', 'cues', 'dials', 'follow', 'morphBars', 'quantize', 'scenes', 'version'],
       realign: ['every'],
-      reverb: ['damping', 'decay', 'mix', 'predelayMs'],
+      reverb: ['mix'],
       start: ['device', 'key', 'plugin', 'seed', 'size', 'space'],
       time: ['beats', 'by', 'unit'],
       vibe: ['amount', 'id'],

@@ -1,19 +1,41 @@
 require "test_helper"
 
 class InviteRequestsControllerTest < ActionDispatch::IntegrationTest
-  test "anyone leaves an address, without the password and without an account" do
-    with_early_access do
-      assert_difference -> { InviteRequest.count }, +1 do
-        post invite_requests_path, params: { email_address: " Someone@Example.com " }
-      end
+  test "whoever reads the landing page leaves an address, without an account" do
+    assert_difference -> { InviteRequest.count }, +1 do
+      post invite_requests_path, params: { email_address: " Someone@Example.com " }
+    end
 
+    assert_redirected_to welcome_url
+    assert_equal "someone@example.com", InviteRequest.sole.email_address
+
+    with_early_access do
+      let_in_by_early_access
+
+      assert_difference -> { InviteRequest.count }, +1 do
+        post invite_requests_path, params: { email_address: "someone.else@example.com" }
+      end
       assert_redirected_to welcome_url
-      assert_equal "someone@example.com", InviteRequest.sole.email_address
+    end
+  end
+
+  # The form is on the landing page, which is behind early access: so is what the form sends.
+  test "behind early access a stranger leaves none" do
+    with_early_access do
+      assert_no_difference -> { InviteRequest.count } do
+        post invite_requests_path, params: { email_address: "someone@example.com" }
+        assert_redirected_to new_early_access_path
+
+        post invite_requests_path, params: { email_address: "someone@example.com" }, as: :json
+        assert_response :forbidden
+      end
     end
   end
 
   test "a browser too old for the instrument leaves an address all the same" do
     with_early_access do
+      let_in_by_early_access
+
       TOO_OLD_FOR_THE_INSTRUMENT.each_with_index do |(name, user_agent), index|
         assert_difference -> { InviteRequest.count }, +1, name do
           post invite_requests_path, params: { email_address: "someone#{index}@example.com" }, headers: { "User-Agent" => user_agent }
@@ -25,8 +47,10 @@ class InviteRequestsControllerTest < ActionDispatch::IntegrationTest
 
   test "they are thanked on the page they asked from" do
     with_early_access do
-      post invite_requests_path, params: { email_address: "someone@example.com" }, headers: { "Referer" => root_url }
-      assert_redirected_to root_url
+      let_in_by_early_access
+
+      post invite_requests_path, params: { email_address: "someone@example.com" }, headers: { "Referer" => welcome_url }
+      assert_redirected_to welcome_url
 
       follow_redirect!
       assert_equal "welcome/show", inertia_props["component"]
@@ -71,15 +95,9 @@ class InviteRequestsControllerTest < ActionDispatch::IntegrationTest
     assert_redirected_to welcome_url
   end
 
-  test "asking sends no mail and lets nobody in" do
-    with_early_access do
-      assert_no_emails do
-        post invite_requests_path, params: { email_address: "someone@example.com" }
-      end
-
-      assert_not cookies[:early_access].present?
-      get download_path
-      assert_redirected_to new_early_access_path
+  test "asking sends no mail" do
+    assert_no_emails do
+      post invite_requests_path, params: { email_address: "someone@example.com" }
     end
   end
 

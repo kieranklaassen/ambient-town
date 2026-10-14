@@ -1,8 +1,7 @@
 // The mix: one strip per painted sound (level, pan, mute, solo), mute and
 // solo of the keys and the mic, each strip's own tools (EQ, compressor, and
-// the master's limiter), and the fixed controls the bottom bar shows as knobs
-// and faders (the plate reverb, the master, the synth, the clips bus, the
-// live input). A sound's strip and the keys' mute and solo are the
+// the master's limiter), and the fixed controls (the master's plate reverb,
+// the master, the synth, the clips bus, the live input). A sound's strip and the keys' mute and solo are the
 // arrangement's, so there an edit is an operation on its document.
 
 import {
@@ -521,7 +520,7 @@ export const mixTools: AgentTool[] = [
     name: 'set_control',
     title: 'Turn a fixed control',
     description:
-      'Sets one of the knobs and faders the workstation always has: the plate reverb every channel runs into (reverb.mix, reverb.decay, reverb.damping, reverb.predelayMs), master.gain, synth.level and synth.pan (the instrument), clips.level and clips.pan (all painted sound together), input.level, input.pan and input.monitor (a switch: 1 hears the live input, 0 does not, and a value between lands on the nearer). Ranges are in get_mix. Each is saved with the arrangement, and a turn is one undo step. These are also what a MIDI controller can be mapped to.',
+      'Sets one of the knobs and faders the workstation always has: the plate reverb of the Master, which every channel runs into (reverb.mix, reverb.decay, reverb.damping, reverb.predelayMs; it is the first effect of the Master\'s chain, listed by get_channel and turned, switched off, moved or removed like any effect; in a piece whose plate was removed, reverb.mix above 0 puts it back and the other three do nothing), master.gain, synth.level and synth.pan (the instrument), clips.level and clips.pan (all painted sound together), input.level, input.pan and input.monitor (a switch: 1 hears the live input, 0 does not, and a value between lands on the nearer). Ranges are in get_mix. Each is saved with the arrangement, and a turn is one undo step. These are also what a MIDI controller can be mapped to.',
     area: 'mix',
     input: object(
       {
@@ -532,12 +531,15 @@ export const mixTools: AgentTool[] = [
     ),
     needsAudio: true,
     run: async (args: { controlId: LiveControlId; value: number }, host) => {
-      needEngine(host)
+      const engine = needEngine(host)
       const spec = liveControl(args.controlId)
       if (args.value < spec.min || args.value > spec.max) {
         fail(`${args.controlId} goes from ${spec.min} to ${spec.max}; ${args.value} is outside it.`)
       }
       host.setControl(args.controlId, args.value)
+      // Reverb mix turned up in a piece without its plate puts the plate back: the answer waits until the graph
+      // has it, and the master's other effects behind it again.
+      await engine.whenRendered()
       await host.settle()
       return describeControls(host).find((control) => control.controlId === args.controlId)
     },

@@ -971,7 +971,7 @@ export class PushPages {
     if (edit.marker) this.owner.say(`Marker ${edit.markers.indexOf(edit.marker) + 1} set at ${placeText(edit.marker.sec)}`)
   }
 
-  /** The marker before the playhead, or the next one. Before the first one is the start, as in Live. */
+  /** The marker before the playhead, or the next one. Before the first one is the start. */
   stepMarker(page: AgentHost, by: 1 | -1): void {
     const state = page.state()
     const { markers } = page.arrangement.snapshot

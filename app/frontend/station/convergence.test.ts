@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { seededRandom } from '@kieranklaassen/live-mix'
 
+import { masterLimiterOf } from '@/audio/arrangement-score'
 import { DEFAULT_BARS, DEFAULT_BPM, setFieldBars, setFieldTempo } from '@/audio/tempo'
 import type { Arrangement } from '@/pages/live/arrangement'
 import { ROOM_ROWS } from '@/pages/live/timeline-model'
@@ -192,7 +193,7 @@ describe.each(SEEDS)('a main station and two remotes, seed %i', (seed) => {
     expect(stations.said('need')).toHaveLength(2)
     // Something was made of it all, and the answers to the beats compared the pieces on the way.
     expect(main.arrangement.document.log.lastSeq).toBeGreaterThan(500)
-    expect(main.arrangement.score.master.inserts[0].state).toBe('state-999')
+    expect(masterLimiterOf(main.arrangement.score)?.state).toBe('state-999')
     expect(stations.said('back').length).toBeGreaterThan(8)
     // No edit was applied twice: each number a remote sent was answered by at most one entry, in the order sent.
     for (const station of ['r1', 'r2']) {

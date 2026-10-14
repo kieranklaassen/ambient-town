@@ -39,6 +39,7 @@ import {
   type TimeBase,
   type TimeSignature,
 } from '@/audio/tempo'
+import type { LoopBrace } from '@/audio/loop-brace'
 
 import DepthRuler from './depth-ruler'
 import {
@@ -116,6 +117,7 @@ import {
   carryRoom,
   heldInRoom,
   partBoxes,
+  partLength,
   rangeCovers,
   rangeOf,
   strokesInBox,
@@ -124,6 +126,7 @@ import {
   type StrokeRange,
 } from './stroke-range'
 import type { StrokeMenuPlace } from './stroke-split'
+import { LOOP_WHOLE_HOW } from './loop-selection'
 import TimelineClip, { strokeSize } from './timeline-clip'
 import {
   addAutomationPoint,
@@ -510,7 +513,7 @@ const sketchClickWords = () => secondsWords(SKETCH_CLICK_BEATS * BEAT_SEC)
 /** What a press on the open field does with each tool: what its hint, written for strokes, leaves out. Worked out when it is asked for: a clicked sketch's length follows the tempo. */
 const openFieldInfo = (): Record<PaintTool, string> => ({
   select:
-    'A click on the open field lets go of the selection and puts the playhead there. A drag from the open field across strokes selects the part of each that lies inside it, as a drag across clips selects time in Live: whole strokes where it takes all of them.',
+    'A click on the open field lets go of the selection and puts the playhead there. A drag from the open field across strokes selects the part of each that lies inside it: whole strokes where it takes all of them.',
   paint:
     'A click lays the whole sound down from that point, as far as the loop has room. Alt lets go of the snap. While the loop is not playing, the brush sounds for as long as it is held.',
   erase:
@@ -614,7 +617,7 @@ const wholeStrokeInfo = (): Record<PaintTool, string> => ({
 export const partInfo = (): InfoEntry => ({
   title: 'Selected part',
   text: infoText(
-    `The part of this stroke under the tint is selected, as time selected on a clip is in Live. Copy, Cut, Delete, Duplicate, Mute and Reverse work on it alone; ${shortcutLabel('stroke.split')} cuts the stroke at both its ends, and ${shortcutLabel('stroke.crop')} keeps the part and takes the rest of the stroke away.`,
+    `The part of this stroke under the tint is selected. Copy, Cut, Delete, Duplicate, Mute and Reverse work on it alone; ${shortcutLabel('stroke.split')} cuts the stroke at both its ends, and ${shortcutLabel('stroke.crop')} keeps the part and takes the rest of the stroke away.`,
     `A drag from inside it carries it out of its stroke to where it is let go, and ${dragCopyLabel()} carries a copy. Laid on a stroke of its own sound, it takes the place of what was there.`,
     `Shift and a click moves its nearer end, and ${shortcutLabel('range.shorter')} and ${shortcutLabel('range.longer')} its end by a step; the arrow keys alone nudge it. A click or Escape lets go of it.`,
   ),
@@ -753,7 +756,7 @@ interface TimelineProps {
   onGestureEnd: () => void
   onSelect: (clipId: string | null) => void
   /**
-   * Shift and a press on a stroke with the select tool, as Shift and a click in Live: the stroke joins the
+   * Shift and a press on a stroke with the select tool: the stroke joins the
    * selection, or leaves it, and nothing is taken hold of. Left out, Shift changes nothing about a press.
    */
   onSelectToggle?: (clipId: string) => void
@@ -766,7 +769,7 @@ interface TimelineProps {
    */
   onRangeSelect?: (fromSec: number, toSec: number, ids: readonly string[]) => void
   /**
-   * Shift and a click while a part is selected, as in Live: its nearer end goes to that second, and a stroke
+   * Shift and a click while a part is selected: its nearer end goes to that second, and a stroke
    * that was clicked joins it. Left out, Shift and a click adds a stroke to the selection as it does with no part.
    */
   onRangeReach?: (sec: number, clipId: string | null) => void
@@ -833,6 +836,14 @@ interface TimelineProps {
   grid?: FieldGrid
   /** The loop is on: the brace is lit. */
   loopEnabled?: boolean
+  /**
+   * The loop brace, where it is around a part of the piece (`audio/loop-brace.ts`): drawn along the top of the
+   * ruler from its start to its end, and while the loop is on the field outside it is dimmed, since it is not
+   * heard. Null, or left out, the loop is the whole piece.
+   */
+  brace?: LoopBrace | null
+  /** The brace was double-clicked: the loop is to be the whole piece again. Left out, a double-click does nothing. */
+  onLoopWhole?: () => void
   /**
    * The end of the brace was dragged or stepped to this many bars. A drag is
    * one gesture, every length it passes through; left out, the end does not move.
@@ -952,6 +963,8 @@ export default function Timeline({
   time = TIME_BY_SECONDS,
   grid = FIELD_GRID,
   loopEnabled = true,
+  brace = null,
+  onLoopWhole,
   onBarsChange,
   toolbar,
   focus = false,
@@ -2557,7 +2570,7 @@ export default function Timeline({
     }
 
     // With Shift a selection is being put together: a press that misses a stroke leaves it as it is. With a part
-    // selected it moves the part's nearer end when it is let go, as in Live; dragged, it is a new part.
+    // selected it moves the part's nearer end when it is let go; dragged, it is a new part.
     if (tool === 'select' && event.shiftKey && (onSelectToggle || onRangeSelect)) {
       if (onRangeSelect && !asksForMenu(event)) beginRange(event, null, rangeRef.current !== null && onRangeReach !== undefined)
       return
@@ -2922,7 +2935,7 @@ export default function Timeline({
     if (event.shiftKey && (onSelectToggle || onRangeSelect) && !byHand) {
       // The browser's own Shift and click stretches a selection of text.
       event.preventDefault()
-      // With a part selected, Shift and a click moves the part's end, as in Live. And Shift and a drag along the
+      // With a part selected, Shift and a click moves the part's end. And Shift and a drag along the
       // stroke selects a part of it: so which of them this press is, is heard when it lifts, and a click then
       // puts the stroke in the selection or takes it out. Where no part can be selected it is a click at once.
       const reaches = rangeRef.current !== null && onRangeReach !== undefined
@@ -3045,7 +3058,7 @@ export default function Timeline({
   /**
    * A double-click on a fade handle takes the fade away, and one on the level
    * grip puts the level back at 0 dB. Anywhere else on the stroke it opens
-   * the effects of the stroke's sound, as a double-click on a clip opens it in Live.
+   * the effects of the stroke's sound.
    */
   function handleStrokeDoubleClick(
     event: ReactMouseEvent<HTMLElement>,
@@ -3204,6 +3217,7 @@ export default function Timeline({
                       ? `The bars along the loop, ${barsLabel(bars)} of ${signatureLabel(time.signature)}: a bar's number stands at its line, and zoomed in the beats are counted after it, as 3.2. A click puts the playhead there: the loop carries on from that point if it is playing, and if not, Space plays from there and Stop returns to it.`
                       : `The time along the loop, from 0:00 to its end at ${clockText(pieceLengthSec)}. A click puts the playhead there: the loop carries on from that point if it is playing, and if not, Space plays from there and Stop returns to it.`,
                     'The brace along the top is the loop itself, lit while the loop is on: its end drags to make the piece longer or shorter.',
+                    `${shortcutLabel('loop.toggle')} with a stroke or a part selected puts the brace around it: the loop then comes round on that stretch alone, and a click outside it puts the playhead at its start.`,
                     `${formatShortcutKeys('Mod', isMacPlatform())} and the wheel zoom in and out around the pointer. Zoomed in, the wheel alone moves along the loop.`,
                     'On a touch screen two fingers on the field pinch to zoom and, moved together, carry the loop along; zoomed in, one finger dragged across the open field does the same.',
                     'Two fingers tapped on the field undo, and three redo.',
@@ -3226,14 +3240,41 @@ export default function Timeline({
                 )}
                 <RulerPlayheads playhead={playhead} lanePlayheads={lanePlayheads} pxPerSec={pxPerSec} />
                 <div
-                  // The loop brace: the whole piece, lit while the loop is on.
+                  // The loop brace: the whole piece, lit while the loop is on and comes round on all of it.
                   className={`pointer-events-none absolute inset-x-0 top-0 h-1.5 border-x-2 border-t-2 ${
-                    loopEnabled ? 'border-al-accent' : 'border-al-muted/40'
+                    loopEnabled && !brace ? 'border-al-accent' : 'border-al-muted/40'
                   }`}
                   data-testid="loop-brace"
-                  data-lit={loopEnabled}
+                  data-lit={loopEnabled && !brace}
                   data-bars={bars}
                 />
+                {brace && pxPerSec > 0 && (
+                  <div
+                    // The brace around a part of the piece: the stretch the loop comes round on, lit while the loop is on.
+                    className={`absolute top-0 h-2 border-x-2 border-t-2 ${
+                      loopEnabled ? 'border-al-accent bg-al-accent/30' : 'border-al-muted/60 bg-al-muted/10'
+                    }`}
+                    style={{ left: brace.startSec * pxPerSec, width: (brace.endSec - brace.startSec) * pxPerSec }}
+                    onDoubleClick={onLoopWhole}
+                    data-testid="loop-brace-part"
+                    data-lit={loopEnabled}
+                    data-from={Math.round(brace.startSec * 1000) / 1000}
+                    data-to={Math.round(brace.endSec * 1000) / 1000}
+                    {...infoProps(
+                      'Loop brace',
+                      infoText(
+                        `The loop is around a part of the piece, ${partLength(brace.startSec, brace.endSec)} of it: ${
+                          loopEnabled
+                            ? 'the timeline comes round on this stretch alone, and what lies outside it stays where it is and is not heard.'
+                            : 'the loop is off, so the timeline plays through from end to end, and the brace waits for the loop to be switched on again.'
+                        }`,
+                        `${shortcutLabel('loop.toggle')} with a stroke, several, or a part of one selected puts the brace around it. Pressed again on the same selection, or with nothing selected, it switches the loop off and on.`,
+                        `${LOOP_WHOLE_HOW}. One undo takes a brace back to where it was.`,
+                        'Export, Publish and Save take the whole piece, whatever the brace is around.',
+                      ),
+                    )}
+                  />
+                )}
               </div>
               {braceEnd && (
                 <div
@@ -3255,7 +3296,9 @@ export default function Timeline({
                   {...infoProps(
                     'Loop brace',
                     infoText(
-                      `The brace along the top of the ruler is the loop: the whole piece, ${lengthWords}. It is lit while the loop is on (${shortcutLabel('loop.toggle')}).`,
+                      brace
+                        ? `The grey brace along the top of the ruler is the whole piece, ${lengthWords}, and the lit one inside it is the part the loop comes round on (${shortcutLabel('loop.toggle')} with something selected puts it there, and a double-click on it loops the whole piece again).`
+                        : `The brace along the top of the ruler is the loop: the whole piece, ${lengthWords}. It is lit while the loop is on (${shortcutLabel('loop.toggle')}). With a stroke or a part selected, ${shortcutLabel('loop.toggle')} puts a brace around that alone.`,
                       `Drag its end to make the piece longer or shorter, in steps of ${barWords(byTempo)}. Held at the edge of the pane, the drag runs on. Shorter cuts the piece off at the new end: what starts past it goes and a stroke over it is cut, and one undo brings it all back.`,
                       byTempo
                         ? `With the end focused the arrow keys step it by a bar, Shift by ${barsLabel(LENGTH_SHIFT_STEP)}. Bars above the ruler types the count, and Double there duplicates the loop.`
@@ -3562,6 +3605,32 @@ export default function Timeline({
                         )}
                       />
                     ))}
+                  {pxPerSec > 0 &&
+                    brace &&
+                    loopEnabled &&
+                    // What the loop does not come round on, either side of the brace: there, and not heard.
+                    [
+                      { side: 'before', left: 0, width: brace.startSec * pxPerSec },
+                      { side: 'after', left: brace.endSec * pxPerSec, width: Math.max(0, pieceLengthSec - brace.endSec) * pxPerSec },
+                    ]
+                      .filter((shade) => shade.width > 0)
+                      .map((shade) => (
+                        <div
+                          key={shade.side}
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-y-0 z-10 bg-al-panel/60"
+                          style={{ left: shade.left, width: shade.width }}
+                          data-testid="loop-outside"
+                          data-side={shade.side}
+                          {...infoProps(
+                            'Outside the loop',
+                            infoText(
+                              'The loop is on around a part of the piece, and this is outside it: the strokes here stay where they are and are not heard until the loop is the whole piece again, or is switched off.',
+                              `${LOOP_WHOLE_HOW}. Strokes here can still be selected, moved and edited.`,
+                            ),
+                          )}
+                        />
+                      ))}
                   {eraseSpan && (
                     <div
                       aria-hidden="true"

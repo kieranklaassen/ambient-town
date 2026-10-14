@@ -94,8 +94,7 @@ Full screen and focus mode share one key, as asked: once and twice.
 
 - **Shift+F** always.
 - **F** alone only while the computer keyboard is off (**N**). While it is
-  on, F is a note (F3), as in Live, and Shift+F is the key. Live's own F
-  (fade handles) has nothing behind it here.
+  on, F is a note (F3) and Shift+F is the key.
 - Once: full screen, and once more the window again. Twice within 350 ms:
   focus mode on the whole screen, and twice again out of both. Going in is
   at once; going out waits the 350 ms to see whether a second press follows.

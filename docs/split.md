@@ -1,7 +1,7 @@
 # Split a stroke
 
-**Split** cuts a stroke at a place on the timeline, as Split (Mod+E) cuts a
-clip in Ableton Live. Nothing is taken off the stroke: the pieces lie end to
+**Split** (Mod+E) cuts a stroke at a place on the timeline.
+Nothing is taken off the stroke: the pieces lie end to
 end and each plays the part of the sound it had, at the level it had. It is
 what comes before moving, deleting, muting, reversing, fading or levelling a
 part of a stroke by itself. What a cut changes in the sound by itself is
@@ -63,13 +63,54 @@ to −4 dB plays at −9.5 dB, not −16 dB. With the drawn level at the cut bot
 pieces would be turned down, by several dB; with the level that played, the
 line of each piece bends at the cut and its sound does not.
 
-A stroke longer than its sound repeats it, and a stroke repeats its sound
-from where it enters it. So one cut **inside a repeat** comes out as three
-pieces: up to the cut, the rest of that repeat, and the repeats after it. Left
-as one piece, what follows the cut would start over from the cut and no
-longer from the top of the sound. Cut **on a repeat** it is two, and a cut
-within 50 ms before a repeat is made on the repeat. The line that passes
-says so when there are three.
+A stroke longer than its sound repeats it. A cut is made once, exactly where
+it is asked for, and gives two pieces, wherever in the sound it falls. Cut
+**inside a repeat**, the piece after the cut begins partway into that repeat
+and comes round to the top of what the stroke repeats, as the stroke did. It
+says how far into the repeat it begins (`phaseSec`) beside where the part it
+repeats starts (`offsetSec`), and its seams are drawn where the sound comes
+round. Cut **on a repeat**, the piece after it begins at the top. A piece
+that ends before its sound comes round plays the sound once from where it
+begins, and has no phase: the piece before a cut inside the first time
+round, and the piece between two cuts inside one repeat.
+
+A phase is a piece's for as long as it comes round. Its end dragged in short
+of the repeat makes it a piece that plays once from where it begins, and
+dragged out again in the same drag it comes round as it did. Its start
+dragged in, or the start of it erased, leaves a piece of the same repeat: it
+begins that much later in it and comes round where it did, so what it plays
+after is as it was. (A stroke with no phase that repeats is, as before,
+entered anew by a trim of its start or an erase: it repeats from where it
+enters. A piece that began near the end of a repeat would then repeat a hair
+of its sound over and over, which is why a piece of a repeat is not.) Its
+start dragged out takes back what lay before it in its repeat, as far as the
+top of that repeat. Past the top it enters the sound before the part it
+repeated, as any stroke does, and from then on repeats from there, so what
+it plays after is no longer as it was; with nothing before that part (an
+offset of 0) the edge stops at the top of the repeat. It does not go on back
+through the repeat before.
+
+A cut that falls within a millionth of a pass of a repeat is on the repeat,
+and so is a phase that close (a pass is the length of what the stroke
+repeats; the closeness is never under a millionth of a second). That is how
+close a second repeat is told from float dust. Under about 20 s of sound it
+is less than one frame of the audio; on a sound of five minutes it is
+0.3 ms, and the piece after such a cut plays that much sooner or later than
+the stroke did.
+
+Reverse turns a stroke that repeats round so that it plays what it played,
+the other way: it begins as far short of the top of its sound as it ended
+into a repeat. So a piece that began partway into a repeat ends there
+turned round, a part across a repeat plays the same seconds of the sound
+backwards, and a stroke of two and a half repeats begins with the half.
+Turned round twice a stroke is as it was. (A stroke that repeats from an
+offset repeats, backwards, the sound's start up to that offset short of its
+end, as it did before.)
+
+Until 13 October 2026 a cut inside a repeat came out as three pieces, with a
+cut of its own at the end of that repeat, since a stroke could only repeat
+its sound from where it entered it; and a cut within 50 ms before a repeat
+was made on the repeat.
 
 ## What is heard
 
@@ -117,28 +158,36 @@ says so when there are three.
   sound that keeps time stretch with it and still lie end to end in the
   sound; those of a sound that does not are each as long in seconds as they
   were, and no longer follow on from each other.
-- **The last 50 ms.** Where the repeats after the cut would be shorter than
-  the shortest stroke, they stay with the piece before them, which comes
-  round to the cut for them and not to the top of the sound.
 
 ## Measured
 
 `/mnt/project-files/ambient-live/split/check.mjs` (the project's shared
 folder) exports a piece as a 24 bit wav with strokes whole, again with them
 cut, and again with the cuts undone, in headless Chromium, and takes one
-file from the other: 22 kinds of cut. Nothing was listened to. On
-13 October 2026, with the engine joining the pieces:
+file from the other: 28 kinds of cut. Nothing was listened to. On
+13 October 2026, with the engine joining the pieces and one cut for a stroke
+that repeats:
 
 - With the cuts undone the file is the first file, to the sample. Where two
   strokes cross-fade on a row it can be a step of the file's 24 bits off in
   places, 158 dB under full scale, which is the rounding of the file.
-- 17 of the 22 leave the rounding of the file, 117 to 163 dB under full
+- 22 of the 28 leave the rounding of the file, 117 to 169 dB under full
   scale: a drone cut once and four times, a bell, a piano, a pad played
   backwards, a stroke entered partway, a sound that repeats cut inside a
-  repeat, on one and inside its first time round, forwards and backwards, a
-  loop that keeps time, two sounds on two rows, a stroke beside a
-  cross-fade, flat and at the back of the field, with an EQ and a compressor
-  on the channel. The level of the file does not move.
+  repeat, on one, inside its first time round, inside two repeats, twice
+  inside one repeat, a hair before a repeat and inside the last repeat of a
+  stroke that ends on one, forwards and backwards, a loop that keeps time,
+  two sounds on two rows, a stroke beside a cross-fade, flat and at the back
+  of the field, with an EQ and a compressor on the channel. The level of
+  the file does not move. Each cut of a stroke that repeats made two pieces.
+- A stroke that repeats backwards and ends on a repeat (any stroke turned
+  round does), cut inside its last repeat: the cut is to the sample, and
+  what follows the stroke's end is not, 67 dB under the sound over the
+  whole file, its largest sample at -50 dBFS. The piece after the cut no
+  longer comes round, and the engine ends a reversed clip that is played
+  once otherwise than one that repeats (`mirrorSlice`, `releaseOf` in
+  live-mix: read there, not proven). Forwards the same cut is the rounding.
+  Not said by the line that passes.
 - A level line: 58 dB under the sound (the hair above).
 - A cut between two frames of the audio: 45 dB under the sound at 0.3 of a
   frame and 58 dB under at 0.06 of one, even over everything after the cut.
@@ -146,6 +195,16 @@ file from the other: 22 kinds of cut. Nothing was listened to. On
 - A cut inside a cross-fade of two strokes on a row: 0.45 dB louder and 11 dB
   under the sound. A cut inside a 4 s fade in: 0.45 dB louder and 16 dB
   under. Both change what is played, and are said by the line that passes.
+
+`check-reverse.mjs` beside it measures Reverse the same way, with the plate
+reverb out of the mix (a room rings after a sound whichever way it is read,
+so with it in no file is another one backwards): a stroke of two and a half
+repeats turned round, the piece after a cut inside a repeat turned round,
+and a part across a repeat turned round are each the first file read
+backwards over those seconds, to the sample, with the strokes beside them
+as they were; turned back, the stroke is the first file. And the piece
+after a cut late in a repeat (5.7 s into the bell's 6), with its first tenth
+of a second erased, plays after that as the whole stroke did, to the sample.
 
 Before the engine joined them (live-mix d42d3f0), the same cuts left the
 5 ms at each join: its largest sample between −15 and −31 dBFS, and over
@@ -161,8 +220,15 @@ a repeat, and the loop that keeps time, left the rounding then.
 - The page's part is `splitStrokes` in `pages/live/index.tsx`; the menu's
   row is in `stroke-menu.tsx`, and `timeline.tsx` says where on the timeline
   a menu was asked for.
-- A cut adds no word to a saved piece: the pieces are strokes like any
-  other.
+- A stroke that begins partway into a repeat has `phaseSec`
+  (`timeline-model.ts`); `settledPhase` in `timeline-clips.ts` keeps it only
+  on a stroke that comes round. To the engine it is a looping clip whose
+  `offsetSec` lies inside its loop region (`regionToClip`). In a saved piece
+  the clip's `meta.paint` has `phase`, and `off` for where the repeated part
+  starts, which a reversed stroke had already. A build from before this
+  reads no `phase`: it opens the piece, and plays such a stroke repeating
+  from where it begins, as its own cut would have left it without the third
+  piece. A cut anywhere else adds no word to a saved piece.
 - The join is the engine's (`joinClips`, live-mix `AudioTrack.ts`). It is
   for any strokes of one sound that touch, however they came to: an older
   piece with two such strokes plays them joined too.

@@ -10,6 +10,7 @@ import { BarGroup, BlockHead, ChoiceList, DropdownButton, Figure, Hint, infoProp
 
 import { REALIGN_CHOICES, REALIGN_LABELS, formatSpan, nextMeetSec, type Realign } from '@/audio/realign'
 
+import { LOOP_WHOLE_HOW } from './loop-selection'
 import { usePlayheadSelector, type PlayheadStore } from './playhead-store'
 
 /** One sound's lane, as the readout names it. */
@@ -24,8 +25,9 @@ export function laneLengthLabel(lengthSec: number): string {
 }
 
 /** What the realign choice says, by what is chosen and whether the loop is on. */
-export function realignTitle(realign: Realign, loopEnabled: boolean): string {
+export function realignTitle(realign: Realign, loopEnabled: boolean, braced = false): string {
   if (!loopEnabled) return 'Repeats needs the loop on: played through once, there is nothing to come round to'
+  if (braced) return `Repeats waits while the loop is around a part of the piece: every sound comes round with that part. ${LOOP_WHOLE_HOW}`
   if (realign === 'off') {
     return 'Repeats: how long before the piece comes round to the same place. Every pass, each sound repeats with the field. Pick a time and each sound loops at a length of its own, so they slide apart and only meet again then'
   }
@@ -45,10 +47,13 @@ export function meetsTitle(lanes: readonly RealignLane[]): string {
 }
 
 /** What the realign choice does, for the info view: the choice as it stands, and what Stop and pause do to it. */
-export function realignInfo(realign: Realign, loopEnabled: boolean): string {
+export function realignInfo(realign: Realign, loopEnabled: boolean, braced = false): string {
   return infoText(
     'How long before the piece comes round to the same place. Every pass, each sound repeats with the field. With a time, each sound loops at a length of its own, a little longer than the field, so the sounds slide apart and are all back at their start together only then.',
     !loopEnabled && 'Locked while the loop is off: played through once, there is nothing to come round to.',
+    loopEnabled &&
+      braced &&
+      `Locked while the loop is around a part of the piece: every sound comes round with that part, and the choice is kept for the whole piece. ${LOOP_WHOLE_HOW}.`,
     loopEnabled && realign === 'never' && 'Set to Never: the lengths share no factor, so the sounds do not all meet again while anyone is listening.',
     loopEnabled &&
       realign !== 'off' &&
@@ -98,6 +103,8 @@ interface RealignFieldProps {
   onChange: (realign: Realign) => void
   /** Played through once there is nothing to come round to: the choice is locked. */
   loopEnabled: boolean
+  /** The loop is around a part of the piece (a loop brace): every sound comes round with it, and the choice waits. */
+  braced?: boolean
   /** How long the timeline has run is read from here: the countdown listens to it. */
   playhead: PlayheadStore
   /** How often the lanes are all at their start together, in seconds. */
@@ -111,6 +118,7 @@ export default function RealignField({
   realign,
   onChange,
   loopEnabled,
+  braced = false,
   playhead,
   meetsEverySec,
   lanes = NO_LANES,
@@ -121,7 +129,8 @@ export default function RealignField({
   // The list has no search field: the keys stay on its rows.
   const noSearch = useRef<HTMLInputElement | null>(null)
   // The loop switched off under an open list locks the choice: the list goes with it, and stays closed when the loop is on again.
-  if (open && !loopEnabled) setOpen(false)
+  const inForce = loopEnabled && !braced
+  if (open && !inForce) setOpen(false)
   const narrow = typeof document !== 'undefined' && (document.documentElement.clientWidth || LIST.width) < LIST.narrowBelow
   return (
     <>
@@ -129,15 +138,15 @@ export default function RealignField({
         ruled
         name="Repeats"
         className="al-piece__repeats"
-        title={realignTitle(realign, loopEnabled)}
-        {...infoProps('Repeats', realignInfo(realign, loopEnabled))}
+        title={realignTitle(realign, loopEnabled, braced)}
+        {...infoProps('Repeats', realignInfo(realign, loopEnabled, braced))}
       >
         <DropdownButton
           ref={cellRef}
           aria-haspopup="dialog"
           aria-expanded={open}
           aria-controls={open ? listId : undefined}
-          disabled={!loopEnabled}
+          disabled={!inForce}
           onClick={() => setOpen(!open)}
           data-testid="realign"
           data-realign={realign}
@@ -159,7 +168,7 @@ export default function RealignField({
           onEnter={nothing}
           className="al-repeats"
           data-testid="realign-list"
-          info={infoProps('Repeats', realignInfo(realign, loopEnabled))}
+          info={infoProps('Repeats', realignInfo(realign, loopEnabled, braced))}
         >
           <BlockHead title="Repeats">
             <Hint className="al-repeats__says">How long before the piece comes round to the same place</Hint>
@@ -174,7 +183,7 @@ export default function RealignField({
           <Hint className="al-repeats__foot">Stop starts the sounds together again. The loop must be on for this.</Hint>
         </PickerPanel>
       </BarGroup>
-      {realign !== 'off' && loopEnabled && (
+      {realign !== 'off' && inForce && (
         // After its group, in what room the row has left: the time first, its two words where there is room for them
         // too, and neither where there is not. It never costs the bar a row.
         <span

@@ -54,6 +54,7 @@ import {
 } from '@/audio/vowel-filter'
 import { DEFAULT_SING, changedSing, singSnap, voicePlays, voiceTakes } from '@/pages/live/use-sing'
 import { BUILT_IN_INSTRUMENT, LOOP_LENGTH_SEC, type LiveEngine } from '@/audio/live-engine'
+import { inPlayedLoop, loopFromSec, loopSecOf, loopSpanSec, pieceSecOf } from '@/audio/loop-brace'
 import { HITS_FIRST_KEY, hitKeys, keyReach, nextUsefulKey } from '@/audio/instrument-zones'
 import { ZONE_BUDGET_BYTES, ZONE_INSTRUMENT, instrumentBytes, keyName, playedInstrument, soundsThatDiffer, type MadeInstrument } from '@/audio/made-instruments'
 import { instrumentPatchId } from '@/audio/instrument-preview'
@@ -570,7 +571,8 @@ function describeTestPrompt(kind: PromptKind, index: number, shown: boolean): Ag
 }
 
 export function createTestHost(options: TestHostOptions = {}): TestHost {
-  const arrangement = new Arrangement()
+  // As the page's: played under its loop brace.
+  const arrangement = new Arrangement(undefined, { bracePlays: true })
   const made = new MadeLibrary(options.storage ?? null)
   // The library and the piece as an edit of an instrument's sounds reaches them. No document is behind
   // the instrument here, so what the piece says of it is the page's own word.
@@ -914,6 +916,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     watchedFolder: null,
     // A browser tab: there is no app to update.
     appUpdate: null,
+    // And no Mac to allow it anything.
+    appPermissions: null,
     sampleInfo: new Map(),
     sampleFaults: new Map(),
     brushColours: new Map(),
@@ -937,6 +941,8 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
   const fold = () => {
     if (page.playheadSec >= LOOP_LENGTH_SEC) page.playheadSec %= LOOP_LENGTH_SEC
     if (page.startSec >= LOOP_LENGTH_SEC) page.startSec = 0
+    // As on the page: with the loop around a part of the piece, a playhead outside that part goes to its start.
+    if (!inPlayedLoop(page.playheadSec)) page.playheadSec = loopFromSec()
   }
   const carryTempo = (change: () => void) => {
     const before = arrangement.bpm
@@ -1958,16 +1964,19 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       // Stop comes back to where the playhead was put; stopped already, it goes to 0.
       if (next === 'stopped') {
         if (page.transport === 'stopped') page.startSec = 0
-        page.playheadSec = page.startSec
+        // (With the loop around a part of the piece, a marker outside that part is the part's start.)
+        page.playheadSec = pieceSecOf(loopSecOf(page.startSec))
         // Stop starts the lanes together again.
-        page.elapsedSec = page.startSec
+        page.elapsedSec = loopSecOf(page.startSec)
         // Stop goes back to the first pass, as the transport does.
         page.pass = 0
       }
       if (next === 'playing' && page.follow === 'held') page.follow = 'on'
       page.transport = next
     },
-    seek: (sec) => {
+    seek: (asked) => {
+      // Where the transport takes it: with the loop around a part of the piece, a time outside it is the part's start.
+      const sec = pieceSecOf(loopSecOf(asked))
       // The run moves by as much as the playhead: the pass it is in stays.
       page.elapsedSec = Math.max(0, page.elapsedSec + sec - page.playheadSec)
       page.playheadSec = sec
@@ -1975,15 +1984,16 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       if (page.follow === 'held') page.follow = 'on'
     },
     playFromStart: () => {
-      page.elapsedSec = Math.max(0, page.elapsedSec + page.startSec - page.playheadSec)
-      page.playheadSec = page.startSec
+      const sec = pieceSecOf(loopSecOf(page.startSec))
+      page.elapsedSec = Math.max(0, page.elapsedSec + sec - page.playheadSec)
+      page.playheadSec = sec
       page.transport = 'playing'
       if (page.follow === 'held') page.follow = 'on'
     },
     setPass: (pass) => {
       page.pass = Math.max(0, Math.floor(pass))
       // The run goes with the pass, as the transport's does: each lane is where it is on that pass.
-      if (arrangement.snapshot.loopEnabled) page.elapsedSec = page.pass * LOOP_LENGTH_SEC + page.playheadSec
+      if (arrangement.snapshot.loopEnabled) page.elapsedSec = page.pass * loopSpanSec() + loopSecOf(page.playheadSec)
     },
     holdTape: (speed) => {
       if (speed !== 1 && page.recording.state !== 'idle') return false
@@ -2065,6 +2075,15 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       log.push(`app update automatic ${on}`)
       const update = page.appUpdate
       if (update && update !== 'asking') page.appUpdate = { ...update, automatic: on }
+    },
+    lookAtAppPermissions: async () => void log.push('look at app permissions'),
+    // As the Mac app with a person who allows the microphone when the Mac asks: anything else only opens System Settings.
+    askAppPermission: async (permission) => {
+      log.push(`ask app permission ${permission}`)
+      const allowed = page.appPermissions
+      if (allowed && allowed !== 'asking' && permission === 'microphone' && allowed.microphone === 'unasked') {
+        page.appPermissions = { ...allowed, microphone: 'allowed' }
+      }
     },
     uploadSample: async (name) => {
       log.push(`upload ${name}`)
@@ -2169,7 +2188,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       page.selectedId = stroke.id
     },
     dropSketches: (ids) => void sketches.take(ids),
-    // As on the page: a piece that stands still starts playing, as a scene launched in Live does.
+    // As on the page: a piece that stands still starts playing.
     goToScene: (sceneId, moves) => {
       if (!perform.go(sceneId, moves)) return false
       if (page.transport === 'stopped') host.playFromStart()

@@ -155,6 +155,7 @@ import {
   type LiveControlId,
   type LiveControlValues,
 } from '@/audio/live-controls'
+import { BRACE_META, braceOf, braceToJson, fitBrace, playedBraceOf, sameBrace, setPlayedLoop, type LoopBrace } from '@/audio/loop-brace'
 import { DEFAULT_SEED, clampChance, clampSeed, seedOf } from '@/audio/passes'
 import {
   START_META,
@@ -207,6 +208,7 @@ import { cleanChords, sameChords, strokeAudioIds, strokeChordsToJson } from './s
 import { DEFAULT_AGE_ROWS, ageStrokesBy, clampAgeRows, type AgeRows } from './stroke-age'
 import {
   applySourceDuration,
+  clipPhaseSec,
   heldToSound,
   cropStrokes,
   effectiveFades,
@@ -236,8 +238,10 @@ interface Paint {
   automation: readonly AutomationPoint[]
   fixedLength: boolean
   pending: boolean
-  /** A reversed stroke's own offset; null on a clip that carries none. */
+  /** The stroke's own offset, on a reversed stroke and on one with a phase; null on a clip that carries none. */
   offsetSec: number | null
+  /** How far into its first repeat the stroke begins; 0 on a clip that says none. */
+  phaseSec: number
   /**
    * The tempo the clip's lengths are in seconds of, on a stroke of a sound
    * that keeps time; null on every other clip, whose lengths are seconds at
@@ -293,6 +297,7 @@ function paintOf(clip: Clip): Paint {
     fixedLength: paint.fixed === true,
     pending: paint.pending === true,
     offsetSec: typeof paint.off === 'number' ? Math.max(0, paint.off) : null,
+    phaseSec: typeof paint.phase === 'number' && paint.phase > 0 ? paint.phase : 0,
     bpm: typeof paint.bpm === 'number' && paint.bpm > 0 ? paint.bpm : null,
     muted: paint.mute === true,
     gone: paint.gone === true,
@@ -350,6 +355,7 @@ function stretched(stroke: SampleRegion, by: number): SampleRegion {
     ...stroke,
     durationSec: stroke.durationSec * by,
     offsetSec: stroke.offsetSec * by,
+    ...(stroke.phaseSec !== undefined ? { phaseSec: stroke.phaseSec * by } : {}),
     fadeInSec: stroke.fadeInSec * by,
     fadeOutSec: stroke.fadeOutSec * by,
   }
@@ -372,7 +378,10 @@ function strokeOf(
     url: source?.url ?? '',
     startSec: startOf(clip, beat, bpm),
     durationSec: clip.durationSec * stretch,
-    offsetSec: (reversed ? (paint.offsetSec ?? 0) : clip.offsetSec) * stretch,
+    // A clip that begins partway into its repeat enters its source further in than the stroke's offset,
+    // which is the top of what it repeats: such a stroke's offset is the field's own word, as a reversed one's is.
+    offsetSec: (reversed ? (paint.offsetSec ?? 0) : paint.phaseSec > 0 ? (paint.offsetSec ?? clip.loopStartSec ?? clip.offsetSec) : clip.offsetSec) * stretch,
+    ...(paint.phaseSec > 0 ? { phaseSec: paint.phaseSec * stretch } : {}),
     sourceDurationSec: paint.pending ? null : (source?.durationSec ?? null),
     fadeInSec: paint.fadeInSec * stretch,
     fadeOutSec: paint.fadeOutSec * stretch,
@@ -630,7 +639,9 @@ function paintMeta(stroke: SampleRegion, z: number, bpm?: number): JsonObject {
     paint.auto = stroke.automation.map(([t, value]): JsonValue => [t, value])
   }
   if (stroke.fixedLength) paint.fixed = true
-  if (stroke.reversed) paint.off = stroke.offsetSec
+  const phase = clipPhaseSec(stroke)
+  if (stroke.reversed || phase > 0) paint.off = stroke.offsetSec
+  if (phase > 0) paint.phase = phase
   if (stroke.sourceDurationSec == null) paint.pending = true
   if (stroke.muted) paint.mute = true
   // The chords are the stroke's own word; the clip's turns only say them again for the engine.
@@ -1060,6 +1071,8 @@ export interface ArrangementSnapshot {
   strokes: readonly SampleRegion[]
   sounds: readonly ArrangementSound[]
   loopEnabled: boolean
+  /** The loop brace, where it is around a part of the piece (`audio/loop-brace.ts`); null while the loop is the whole piece. */
+  brace: LoopBrace | null
   /** The key of the scale bar: the chords are in it, and the scale lock snaps to it. */
   key: ScaleLock
   /** The chord loop. */
@@ -1295,6 +1308,7 @@ function sameStroke(a: SampleRegion, b: SampleRegion): boolean {
     a.startSec === b.startSec &&
     a.durationSec === b.durationSec &&
     a.offsetSec === b.offsetSec &&
+    clipPhaseSec(a) === clipPhaseSec(b) &&
     a.fadeInSec === b.fadeInSec &&
     a.fadeOutSec === b.fadeOutSec &&
     a.row === b.row &&
@@ -1432,10 +1446,20 @@ export class Arrangement {
   private readonly performEntry = new MetaEntry(PERFORM_META_KEY, normalisePerformSet)
   private readonly instrumentEntry = new ScoreEntry(madeInstrumentOf)
   private readonly timeEntry = new ScoreEntry(timeOf)
+  private readonly braceEntry = new ScoreEntry(braceOf)
+  /** Whether the transport runs over the loop brace (`audio/loop-brace.ts`), or the piece is heard whole whatever its brace. */
+  readonly bracePlays: boolean
   /** How many channels a sound's audio has, where the page has it (`listenWith`). */
   private ear: ((sampleId: number) => number | undefined) | null = null
 
-  constructor(score: Score = createArrangementScore()) {
+  /**
+   * `bracePlays`: the piece is played under its loop brace, by an engine that
+   * follows it through `PlayedDocument` (`played-piece.ts`), as the page's
+   * is. Left out, the brace is kept and read like the rest of the piece and
+   * the piece is heard whole, as the player plays a published one.
+   */
+  constructor(score: Score = createArrangementScore(), options: { bracePlays?: boolean } = {}) {
+    this.bracePlays = options.bracePlays ?? false
     // A piece saved while a device went by another id opens on the id of today (`audio/device-ids.ts`),
     // one saved while a device's numbers meant something else with the numbers that sound as they did
     // (`audio/device-versions.ts`), one saved while a pan took a sound in one channel down with the
@@ -1463,11 +1487,15 @@ export class Arrangement {
       // hears of this change reads the field at the new tempo too.
       if (arrived || change.kind === 'load') setFieldTempo(tempoOf(this.document.score))
       setFieldTo(this.document.score)
+      // And the stretch of it the loop comes round on, which an undo can bring back as well (`audio/loop-brace.ts`).
+      if (this.bracePlays) setPlayedLoop(playedBraceOf(this.document.score))
       if (!arrived) this.handOver(change)
     })
     setFieldTo(this.document.score)
     const bpm = tempoOf(this.document.score)
     setFieldTempo(bpm)
+    // Said by every arrangement, as the tempo and the length are: one that plays whole says so.
+    setPlayedLoop(this.bracePlays ? playedBraceOf(this.document.score) : null)
     this.amend(tempoOps(this.document.score, bpm), 'Tempo')
     this.amend(mixUpgradeOps(this.document.score), 'Mix')
     this.tidy()
@@ -1504,6 +1532,7 @@ export class Arrangement {
       strokes: previous && sameList(previous.strokes, strokes) ? previous.strokes : strokes,
       sounds: previous && sameSounds(previous.sounds, sounds) ? previous.sounds : sounds,
       loopEnabled: score.transport.loop.enabled,
+      brace: this.braceEntry.of(score),
       key: this.keyEntry.of(score),
       chords: this.chordsEntry.of(score),
       depth: depthAmountOf(score),
@@ -1529,6 +1558,7 @@ export class Arrangement {
       previous.strokes === next.strokes &&
       previous.sounds === next.sounds &&
       previous.loopEnabled === next.loopEnabled &&
+      previous.brace === next.brace &&
       previous.key === next.key &&
       previous.chords === next.chords &&
       previous.depth === next.depth &&
@@ -1831,6 +1861,53 @@ export class Arrangement {
     // Played through once, the lanes have nothing to come round to. Derived:
     // an undo of the switch works them out again (`settle`).
     this.amend(laneOps(this.document.score), 'Lane lengths')
+  }
+
+  /** The loop brace, where it is around a part of the piece; null while the loop is the whole piece. */
+  get brace(): LoopBrace | null {
+    return this.snapshot.brace
+  }
+
+  /**
+   * Loop Selection: the brace goes around a stretch
+   * of the timeline and the loop is switched on, in one undo step. Nothing
+   * else of the piece changes: what lies outside the brace stays, unheard
+   * while the loop is on (`audio/loop-brace.ts`). The stretch is held inside
+   * the piece and is the shortest loop at the least; one that comes to the
+   * whole piece takes the brace off. A stretch that is none (a time that is
+   * no number, or one that lies wholly outside the piece) changes nothing.
+   * Returns the brace the piece now has, null for the whole piece.
+   */
+  loopAround(startSec: number, endSec: number): LoopBrace | null {
+    const score = this.document.score
+    const bpm = tempoOf(score)
+    const pieceSec = fieldSecOf(score)
+    if (!Number.isFinite(startSec) || !Number.isFinite(endSec)) return this.brace
+    if (Math.min(startSec, endSec) >= pieceSec || Math.max(startSec, endSec) <= 0) return this.brace
+    const brace = fitBrace(startSec, endSec, pieceSec)
+    const ops: Operation[] = []
+    if (!sameBrace(brace, braceOf(score))) {
+      ops.push({ type: 'score.setMeta', patch: { [BRACE_META]: brace ? braceToJson(brace, bpm) : null } })
+    }
+    if (!score.transport.loop.enabled) ops.push({ type: 'transport.loop', enabled: true })
+    if (ops.length === 0) return this.brace
+    const label = brace ? 'Loop selection' : 'Loop the whole piece'
+    this.step(ops.length === 1 ? ops[0] : { type: 'batch', ops, label }, label)
+    // The loop may have been off: the lanes have something to come round to again (`setLoopEnabled`).
+    this.amend(laneOps(this.document.score), 'Lane lengths')
+    return this.brace
+  }
+
+  /**
+   * The loop is the whole piece again: the brace comes off, in one undo step.
+   * Whether the loop is on stays as it is. False, with nothing changed, where
+   * the loop was the whole piece already.
+   */
+  loopWhole(): boolean {
+    const score = this.document.score
+    if (!braceOf(score)) return false
+    this.step({ type: 'score.setMeta', patch: { [BRACE_META]: null } }, 'Loop the whole piece')
+    return true
   }
 
   /**

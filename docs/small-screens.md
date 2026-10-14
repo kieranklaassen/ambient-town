@@ -16,7 +16,7 @@ An iPad on its own, upright or on its side, is neither: it has the desktop shell
 
 That shell is what Leave brings back. A touch screen opens in **focus mode** (`docs/focus.md`): the field alone, with a bar of five sounds to draw with on the foot, in one row on an iPad on its side and two on an upright iPad and on a phone. Leave, the last cell of that bar, shows the shell described here, and the app opens with it from then on.
 
-Two switches are on every screen, with Live's keys: the browser (Mod+Alt+B) and the bottom bar's fold (Mod+Alt+L). An agent has both in `set_layout` (`browserShown`, `barOpen`).
+Two switches are on every screen: the browser (Mod+Alt+B) and the bottom bar's fold (Mod+Alt+L). An agent has both in `set_layout` (`browserShown`, `barOpen`).
 
 The status bar has no row on a small screen. Its cells are in the menu, with the cells of the top bar's right end: the load, the computer keyboard's switch, the mapping modes, Info, the settings, the way to the Mac app where the site has it to download (`docs/desktop-download.md`), and **Perform** (`docs/perform.md`), which puts the perform deck in the bottom bar and opens it. A piece read in bars and beats has the status bar's Tap, tempo, signature, Grid and Click there as well, after Link and the zoom and before Key (`docs/bpm-mode.md`). Uploading and publishing have no cell of their own: they are the **Publish** page of **Export**, which is in the menu too (`docs/soundcloud.md`, `docs/publishing.md`).
 

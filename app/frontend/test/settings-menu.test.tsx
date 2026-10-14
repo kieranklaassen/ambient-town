@@ -6,8 +6,9 @@
 // the key the signed-in account keeps, the account's name, for the site's
 // owner the invitations accounts are made by, clearing the field and, signed
 // in, signing out; and in the desktop app the folder it watches, and which
-// copy of the app it is with whether there is a newer one. With them, the
-// page's note that shows the address of an invitation just made.
+// copy of the app it is with whether there is a newer one, and in the Mac
+// app what the Mac allows it. With them, the page's note that shows the
+// address of an invitation just made.
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
@@ -26,12 +27,14 @@ import { SCHEMES, type Scheme } from '@/pages/live/scheme-switch'
 import type { PieceTimeControls } from '@/pages/live/time-controls'
 import type { AgentKeyStatus } from '@/agent/desktop'
 import { accountKeyLine } from '@/pages/live/account-key-field'
+import type { AppPrivacyStatus } from '@/pages/live/app-privacy'
 import type { AppUpdateStatus } from '@/pages/live/app-update'
 import SettingsMenu, { accountKeptLine, agentKeyLine, outsideAgentStatus } from '@/pages/live/settings-menu'
 import type { AccountKey, AccountKeyStatus } from '@/pages/live/use-account-key'
 import { railsAccountNameServer, useAccountName, type AccountName } from '@/pages/live/use-account-name'
 import { railsInvitationServer, useInvitations, type Invitation, type Invitations } from '@/pages/live/use-invitations'
 import type { AgentKey } from '@/pages/live/use-agent-key'
+import type { AppPrivacy } from '@/pages/live/use-app-privacy'
 import type { AppUpdate } from '@/pages/live/use-app-update'
 import type { OutsideAgent } from '@/pages/live/use-outside-agent'
 import type { WatchedFolder } from '@/pages/live/use-watched-folder'
@@ -111,6 +114,15 @@ const ON_ITS_WAY: AppUpdateStatus = { ...NEWEST, state: 'downloading', update: N
 const READY: AppUpdateStatus = { ...NEWEST, state: 'ready', update: NEWER_BUILD }
 const UNREACHED = 'The site could not be reached. Check the network and try again.'
 
+/** The Mac app: a Mac that allows it everything it has asked for; then each way the two can stand. */
+const ALL_ALLOWED: AppPrivacyStatus = { microphone: 'allowed', files: 'unknown', error: null }
+const NOT_ASKED: AppPrivacyStatus = { ...ALL_ALLOWED, microphone: 'unasked' }
+const NO_MICROPHONE: AppPrivacyStatus = { ...ALL_ALLOWED, microphone: 'refused' }
+const MANAGED: AppPrivacyStatus = { ...ALL_ALLOWED, microphone: 'managed' }
+const NO_FOLDERS: AppPrivacyStatus = { ...ALL_ALLOWED, files: 'refused' }
+const NOTHING_ALLOWED: AppPrivacyStatus = { microphone: 'refused', files: 'refused', error: null }
+const NOT_OPENED = 'System Settings did not open. It is under the Apple menu: Privacy & Security.'
+
 /** The site's invitations as its owner is shown them: one that waits, one that made an account, one that ran out. */
 const INVITED: Invitation[] = [
   { id: 3, email: 'robin@example.com', state: 'waiting', expiresAt: '2026-10-12T09:00:00.000Z', name: null },
@@ -141,6 +153,7 @@ function setup({
   desktopApp,
   watchedFolder,
   appUpdate,
+  appPrivacy,
   time,
 }: {
   /** The page has a piece: the panel has the Time section, with how it is read. Left out, a page with none. */
@@ -153,6 +166,8 @@ function setup({
   watchedFolder?: Partial<Pick<WatchedFolder, 'status' | 'busy' | 'note'>>
   /** A desktop app that has an updater: General has the update's rows. Left out, a browser, or an app with none. */
   appUpdate?: Partial<Pick<AppUpdate, 'status' | 'busy' | 'note'>>
+  /** The Mac app: General has the rows of what the Mac allows it. Left out, a browser, or the app anywhere else. */
+  appPrivacy?: Partial<Pick<AppPrivacy, 'status' | 'busy' | 'note'>>
   /** The site, signed in: the panel has the rows for the key the account keeps. Left out, anywhere else. */
   accountKey?: Partial<Pick<AccountKey, 'status' | 'busy' | 'note'>>
   /** Whether the server keeps what is pasted. */
@@ -206,6 +221,11 @@ function setup({
     page: vi.fn(() => Promise.resolve()),
     setAutomatic: vi.fn((_on: boolean) => Promise.resolve()),
   }
+  const privacy = {
+    look: vi.fn(() => Promise.resolve()),
+    ask: vi.fn((_permission: 'microphone' | 'files') => Promise.resolve()),
+    reopen: vi.fn(() => Promise.resolve()),
+  }
 
   function Shell() {
     const [size, setSize] = useState<DisplaySize>(125)
@@ -244,6 +264,7 @@ function setup({
             invitations={invitations && { rows: null, busy: false, note: null, made: null, ...invitations, ...invite }}
             watchedFolder={watchedFolder && { status: NOT_WATCHING, busy: false, note: null, ...watchedFolder, ...watched }}
             appUpdate={appUpdate && { status: NOT_LOOKED, busy: false, note: null, ...appUpdate, ...update }}
+            appPrivacy={appPrivacy && { status: ALL_ALLOWED, busy: false, note: null, ...appPrivacy, ...privacy }}
             canClear={canClear}
             onClear={onClear}
             account={account}
@@ -271,7 +292,7 @@ function setup({
 
   render(<Shell />)
   const toggle = screen.getByTestId('settings-toggle')
-  return { toggle, onShortcuts, onClear, onSignOut, onSchemeChange, onOutsideAgent, onSizeChange, key, own, watched, update }
+  return { toggle, onShortcuts, onClear, onSignOut, onSchemeChange, onOutsideAgent, onSizeChange, key, own, watched, update, privacy }
 }
 
 describe('SettingsMenu', () => {
@@ -617,6 +638,20 @@ describe('SettingsMenu', () => {
       { initiallyOpen: true, appUpdate: { status: ON_ITS_WAY } },
       { initiallyOpen: true, appUpdate: { status: READY } },
       { initiallyOpen: true, appUpdate: { status: NEWEST, note: 'The app did not answer. Try again.' } },
+      // What the Mac allows the app, each way it can stand, and under a watched folder the Mac keeps the app out of.
+      { initiallyOpen: true, appPrivacy: { status: null } },
+      { initiallyOpen: true, appPrivacy: { status: ALL_ALLOWED } },
+      { initiallyOpen: true, appPrivacy: { status: NOT_ASKED } },
+      { initiallyOpen: true, appPrivacy: { status: NO_MICROPHONE, busy: true } },
+      { initiallyOpen: true, appPrivacy: { status: MANAGED } },
+      { initiallyOpen: true, appPrivacy: { status: NO_FOLDERS } },
+      { initiallyOpen: true, appPrivacy: { status: { ...NOTHING_ALLOWED, error: NOT_OPENED } } },
+      { initiallyOpen: true, appPrivacy: { status: NO_FOLDERS, note: 'The app did not answer. Try again.' } },
+      {
+        initiallyOpen: true,
+        appPrivacy: { status: NO_FOLDERS },
+        watchedFolder: { status: { ...RECORDINGS, files: [], error: SHUT_OUT } },
+      },
       // The row for the account's name in each state the name can be in.
       { initiallyOpen: true, accountName: { name: null } },
       { initiallyOpen: true, accountName: { name: 'Sam' } },
@@ -656,6 +691,17 @@ describe('SettingsMenu', () => {
           const info = screen.getByTestId(id).getAttribute('data-lm-info') ?? ''
           expect(info.length, `${id} ${JSON.stringify(state)}`).toBeGreaterThan(0)
           expect(info.length, `${id} ${JSON.stringify(state)}`).toBeLessThanOrEqual(300)
+        }
+      }
+      if ('appPrivacy' in state) {
+        // Every line and every press says at more length what it is, in what fits the info view's box.
+        const ids = ['app-privacy-microphone', 'app-privacy-files', 'app-privacy-error', 'app-privacy-microphone-deed', 'app-privacy-files-deed', 'app-privacy-reopen', 'watched-folder-allow', 'watched-folder-reopen']
+        for (const id of ids) {
+          for (const row of screen.queryAllByTestId(id)) {
+            const info = row.getAttribute('data-lm-info') ?? ''
+            expect(info.length, `${id} ${JSON.stringify(state)}`).toBeGreaterThan(0)
+            expect(info.length, `${id} ${JSON.stringify(state)}`).toBeLessThanOrEqual(300)
+          }
         }
       }
       if ('accountName' in state) {
@@ -895,6 +941,201 @@ describe('SettingsMenu, the watched folder', () => {
     const line = screen.getByTestId('watched-folder-status')
     expect(line.textContent).toBe('The app did not answer. Try again.')
     expect(line.className).toContain('text-al-danger')
+  })
+})
+
+describe('SettingsMenu, what the Mac allows the app', () => {
+  const line = (permission: 'microphone' | 'files') => screen.queryByTestId(`app-privacy-${permission}`)
+  const deed = (permission: 'microphone' | 'files') => screen.queryByTestId(`app-privacy-${permission}-deed`) as HTMLButtonElement | null
+  const reopen = () => screen.queryByTestId('app-privacy-reopen') as HTMLButtonElement | null
+  const trouble = () => screen.queryByTestId('app-privacy-error')
+  /** The window open on General, where the rows are. */
+  function open(appPrivacy?: Partial<Pick<AppPrivacy, 'status' | 'busy' | 'note'>>, more: Parameters<typeof setup>[0] = {}) {
+    const made = setup({ initiallyOpen: true, appPrivacy, ...more })
+    fireEvent.click(screen.getByTestId('settings-section-general'))
+    return made
+  }
+
+  it('has no rows for it in a browser, nor in the app anywhere but on a Mac', () => {
+    open()
+    for (const id of ['app-privacy-microphone', 'app-privacy-files', 'app-privacy-microphone-deed', 'app-privacy-files-deed', 'app-privacy-reopen', 'app-privacy-error']) {
+      expect(screen.queryByTestId(id), id).toBeNull()
+    }
+    expect(screen.getByTestId('settings-pane-general').textContent).not.toContain('Permissions')
+    expect(screen.getByTestId('settings-section-general').getAttribute('data-lm-info')).not.toContain('what the Mac allows')
+  })
+
+  it('is one group at the foot of General, under its heading, after the update’s rows', () => {
+    open({ status: NO_MICROPHONE }, { appUpdate: { status: NEWEST } })
+    const pane = screen.getByTestId('settings-pane-general')
+    const heading = screen.getByTestId('app-update-automatic').nextElementSibling!
+    expect(heading.textContent).toBe('Permissions')
+    expect(heading.className).toContain('al-heading')
+    expect(heading.getAttribute('data-lm-info')).toContain('What this Mac lets the app use')
+    expect([...pane.children].slice(-4)).toEqual([heading, line('microphone'), deed('microphone'), reopen()])
+    expect(deed('microphone')!.className).toContain('al-tab w-full')
+    // General says that it holds them, after what it said before.
+    const info = screen.getByTestId('settings-section-general').getAttribute('data-lm-info')!
+    expect(info).toContain('which copy of the app this is')
+    expect(info).toContain('On a Mac, also what the Mac allows the app.')
+  })
+
+  it('says only the heading until the app has answered', () => {
+    open({ status: null })
+    expect(screen.getByTestId('settings-pane-general').textContent).toContain('Permissions')
+    for (const permission of ['microphone', 'files'] as const) {
+      expect(line(permission)).toBeNull()
+      expect(deed(permission)).toBeNull()
+    }
+    expect(reopen()).toBeNull()
+  })
+
+  it('says a microphone that is allowed, with nothing to press, and no row for folders the app has not looked into', () => {
+    open({ status: ALL_ALLOWED })
+    expect(line('microphone')!.textContent).toBe('Microphone: allowed.')
+    expect(line('microphone')!.getAttribute('data-state')).toBe('allowed')
+    expect(line('microphone')!.className).toContain('text-al-muted')
+    expect(deed('microphone')).toBeNull()
+    expect(line('files')).toBeNull()
+    expect(deed('files')).toBeNull()
+    expect(reopen()).toBeNull()
+    expect(trouble()).toBeNull()
+  })
+
+  it('has the Mac ask for a microphone it has not asked for yet', () => {
+    const { privacy } = open({ status: NOT_ASKED })
+    expect(line('microphone')!.textContent).toBe('Microphone: the Mac has not asked yet.')
+    expect(line('microphone')!.className).toContain('text-al-muted')
+    expect(deed('microphone')!.textContent).toBe('Ask for the microphone')
+    expect(deed('microphone')!.getAttribute('data-deed')).toBe('ask')
+    expect(deed('microphone')!.getAttribute('data-lm-info')).toContain('in its own dialog')
+    fireEvent.click(deed('microphone')!)
+    expect(privacy.ask.mock.calls).toEqual([['microphone']])
+    // Nothing is refused, so there is nothing to reopen for.
+    expect(reopen()).toBeNull()
+  })
+
+  it('opens System Settings for a microphone that was refused, and offers to reopen', () => {
+    const { privacy } = open({ status: NO_MICROPHONE })
+    expect(line('microphone')!.textContent).toBe('Microphone: not allowed.')
+    expect(line('microphone')!.className).toContain('text-al-danger')
+    expect(deed('microphone')!.textContent).toBe('Allow the microphone…')
+    expect(deed('microphone')!.getAttribute('data-deed')).toBe('settings')
+    fireEvent.click(deed('microphone')!)
+    expect(privacy.ask.mock.calls).toEqual([['microphone']])
+    expect(reopen()!.textContent).toBe('Reopen the app')
+    fireEvent.click(reopen()!)
+    expect(privacy.reopen).toHaveBeenCalledTimes(1)
+    // The window stays as it was: the app is what ends.
+    expect(screen.queryByTestId('settings-panel')).not.toBeNull()
+  })
+
+  it('says who keeps a microphone off when it is whoever manages the Mac, with nothing to press for it', () => {
+    open({ status: MANAGED })
+    expect(line('microphone')!.textContent).toBe('Microphone: kept off by whoever manages this Mac.')
+    expect(line('microphone')!.className).toContain('text-al-danger')
+    expect(line('microphone')!.getAttribute('data-lm-info')).toContain('only they can switch it on')
+    // No switch of the person's changes it, so no press promises one.
+    expect(deed('microphone')).toBeNull()
+    expect(reopen()).toBeNull()
+  })
+
+  it('has a row for Full Disk Access once the Mac keeps the app out of a folder, and opens System Settings for it', () => {
+    const { privacy } = open({ status: NO_FOLDERS })
+    expect(line('files')!.textContent).toBe('Full Disk Access: not allowed.')
+    expect(line('files')!.className).toContain('text-al-danger')
+    expect(deed('files')!.textContent).toBe('Allow Full Disk Access…')
+    expect(deed('files')!.getAttribute('data-lm-info')).toContain('Then reopen the app')
+    fireEvent.click(deed('files')!)
+    expect(privacy.ask.mock.calls).toEqual([['files']])
+    expect(reopen()).not.toBeNull()
+    // The rows in the order they are read: each line with its press under it, then reopening.
+    const pane = screen.getByTestId('settings-pane-general')
+    expect([...pane.children].slice(-5)).toEqual([line('microphone'), line('files'), deed('files'), reopen()].flatMap((row, at) => (at === 0 ? [row!.previousElementSibling, row] : [row])))
+  })
+
+  it('says it once Full Disk Access is allowed', () => {
+    open({ status: { ...ALL_ALLOWED, files: 'allowed' } })
+    expect(line('files')!.textContent).toBe('Full Disk Access: allowed.')
+    expect(deed('files')).toBeNull()
+    expect(reopen()).toBeNull()
+  })
+
+  it('says why a press did nothing, in the words the app gives, and when the app did not answer', () => {
+    open({ status: { ...NOTHING_ALLOWED, error: NOT_OPENED } })
+    expect(trouble()!.textContent).toBe(NOT_OPENED)
+    expect(trouble()!.className).toContain('text-al-danger')
+    expect(trouble()!.getAttribute('data-lm-info')).toBe('Why the last press here did not do what it says. Nothing was changed.')
+    cleanup()
+    open({ status: NO_FOLDERS, note: 'The app did not answer. Try again.' })
+    expect(trouble()!.textContent).toBe('The app did not answer. Try again.')
+    expect(trouble()!.getAttribute('data-lm-info')).toBe('The app did not answer the last press, so nothing was changed.')
+  })
+
+  it('takes no second press while one is with the app: the Mac’s own dialog may be up', () => {
+    const { privacy } = open({ status: NOTHING_ALLOWED, busy: true })
+    for (const press of [deed('microphone')!, deed('files')!, reopen()!]) {
+      expect(press.disabled).toBe(true)
+      fireEvent.click(press)
+    }
+    expect(privacy.ask).not.toHaveBeenCalled()
+    expect(privacy.reopen).not.toHaveBeenCalled()
+  })
+
+  describe('under a watched folder the Mac keeps the app out of', () => {
+    const allow = () => screen.queryByTestId('watched-folder-allow') as HTMLButtonElement | null
+    const again = () => screen.queryByTestId('watched-folder-reopen') as HTMLButtonElement | null
+    const KEPT_OUT = { status: { ...RECORDINGS, files: [], error: SHUT_OUT } }
+
+    it('has the press that opens System Settings and the one that reopens, under the folder’s own', () => {
+      const { privacy } = setup({ initiallyOpen: true, appPrivacy: { status: NO_FOLDERS }, watchedFolder: KEPT_OUT })
+      const pane = screen.getByTestId('settings-pane-files')
+      expect([...pane.children].slice(-3)).toEqual([screen.getByTestId('watched-folder-stop'), allow(), again()])
+      expect(allow()!.textContent).toBe('Allow Full Disk Access…')
+      expect(again()!.textContent).toBe('Reopen the app')
+      expect(allow()!.className).toContain('al-tab w-full')
+      fireEvent.click(allow()!)
+      expect(privacy.ask.mock.calls).toEqual([['files']])
+      fireEvent.click(again()!)
+      expect(privacy.reopen).toHaveBeenCalledTimes(1)
+      // The line above still says what the app said.
+      expect(screen.getByTestId('watched-folder-status').textContent).toBe(SHUT_OUT)
+    })
+
+    it('has them before the app has looked into what the Mac allows: the folder’s line is cause enough', () => {
+      setup({ initiallyOpen: true, appPrivacy: { status: ALL_ALLOWED }, watchedFolder: KEPT_OUT })
+      expect(allow()).not.toBeNull()
+      expect(again()).not.toBeNull()
+    })
+
+    it('has neither for a folder that reads, nor for one that cannot be read for another reason', () => {
+      setup({ initiallyOpen: true, appPrivacy: { status: NO_FOLDERS }, watchedFolder: { status: RECORDINGS } })
+      expect([allow(), again()]).toEqual([null, null])
+      cleanup()
+      // Kept out once, and on a drive that was unplugged since: the Mac's switch would not bring the folder back.
+      const gone = 'The folder is not there now. It is looked for again by itself.'
+      setup({ initiallyOpen: true, appPrivacy: { status: NO_FOLDERS }, watchedFolder: { status: { ...RECORDINGS, files: [], error: gone } } })
+      expect(screen.getByTestId('watched-folder-status').textContent).toBe(gone)
+      expect([allow(), again()]).toEqual([null, null])
+    })
+
+    it('has neither once the Mac is known to let the app in, nor outside the Mac app', () => {
+      setup({ initiallyOpen: true, appPrivacy: { status: { ...ALL_ALLOWED, files: 'allowed' } }, watchedFolder: KEPT_OUT })
+      expect([allow(), again()]).toEqual([null, null])
+      cleanup()
+      setup({ initiallyOpen: true, watchedFolder: KEPT_OUT })
+      expect([allow(), again()]).toEqual([null, null])
+    })
+
+    it('takes no press while one is with the app', () => {
+      const { privacy } = setup({ initiallyOpen: true, appPrivacy: { status: NO_FOLDERS, busy: true }, watchedFolder: KEPT_OUT })
+      for (const press of [allow()!, again()!]) {
+        expect(press.disabled).toBe(true)
+        fireEvent.click(press)
+      }
+      expect(privacy.ask).not.toHaveBeenCalled()
+      expect(privacy.reopen).not.toHaveBeenCalled()
+    })
   })
 })
 

@@ -730,7 +730,7 @@ const ROWS_A_PAGE = 10
  * picked as it is landed on (so with Play on click on it is heard), Page Up and
  * Page Down do the same a page of rows at a time, Home and End go to the
  * first row and the last, Space starts and stops the picked row's preview
- * (and so does Shift+Return, Live's key for hearing a row), Return puts the
+ * (and so does Shift+Return), Return puts the
  * picked row to use. A click anywhere in the list gives it
  * the focus, and `focus` gives it from outside (the search field, a cell of
  * the footer). The keys it takes stop here: Space elsewhere is the
@@ -758,7 +758,7 @@ export function useListKeys<T>({ container, rows, keyOf, current, onMove, onEnd,
   function onKeyDown(event: KeyboardEvent<HTMLElement>) {
     // With a modifier the key is someone else's: Shift+Space is still the transport's.
     if (event.metaKey || event.ctrlKey || event.altKey) return
-    // Bar Shift+Return, Live's key to hear the picked row: it does what Space does here.
+    // Bar Shift+Return, a second key to hear the picked row: it does what Space does here.
     const hear = event.shiftKey && event.key === 'Enter'
     if (event.shiftKey && !hear) return
     // A cell reached with Tab keeps its own Space and Return; the row's own

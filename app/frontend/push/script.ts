@@ -1,11 +1,11 @@
 // The Push script: what each pad, button and encoder does in Ambient Town,
-// and what the LEDs and the display show. It follows how Push works with
-// Live where the app has the same thing (notes in key on the pads, eight
+// and what the LEDs and the display show. It follows what the Push is built
+// for where the app has the same thing (notes in key on the pads, eight
 // encoders on the device in view, the two rows of buttons round the display
 // as tabs, Capture for what was just played), and gives the rest to what
 // this app has instead: the paint field on the pads, the chord grid, the
 // painted sounds, markers on the scene buttons, and the performance laid out
-// as a session is (the sounds across the pads, the scenes down them).
+// on the pads (the sounds across them, the scenes down them).
 //
 // Every button of the device has a job (`jobs`): what it does as the app
 // stands, what its light shows, and the sentence Help says for it. No button
@@ -37,6 +37,7 @@ import {
 import type { AgentHost } from '@/agent/host'
 import { chordRing } from '@/audio/chords'
 import { liveControl } from '@/audio/live-controls'
+import { loopSpanSec, loopToSec } from '@/audio/loop-brace'
 import { velocityToGain } from '@/audio/midi'
 import { spaceName } from '@/audio/piece-start'
 import { clampTapeSpeed } from '@/audio/tape'
@@ -538,7 +539,8 @@ export class PushScript {
     const { sections } = page.state().keep
     const strokes = page.arrangement.strokes
     return sections.map((section) => {
-      const endSec = Math.min(LOOP_LENGTH_SEC, section.startSec + section.durationSec)
+      // (To the end of the loop that plays: the piece's, or a loop brace's.)
+      const endSec = Math.min(loopToSec(), section.startSec + section.durationSec)
       const row =
         openRow(strokes, section.startSec, endSec, DEFAULT_STROKE_ROWS, rowLimit(DEFAULT_STROKE_ROWS)) ?? 0
       return { startSec: section.startSec, durationSec: section.durationSec, row, rows: DEFAULT_STROKE_ROWS }
@@ -551,8 +553,8 @@ export class PushScript {
         (ghost) =>
           fieldPadRow(ghost.row) === padRow &&
           (spanInColumn(ghost.startSec, ghost.durationSec, cell) ||
-            // A section played across the end of the piece goes on from its start.
-            spanInColumn(ghost.startSec - LOOP_LENGTH_SEC, ghost.durationSec, cell)),
+            // A section played across the end of the loop goes on from its start.
+            spanInColumn(ghost.startSec - loopSpanSec(), ghost.durationSec, cell)),
       ) ?? null
     )
   }
@@ -1848,7 +1850,7 @@ export class PushScript {
             (ghost) =>
               fieldPadRow(ghost.row) === row &&
               (spanInColumn(ghost.startSec, ghost.durationSec, cell) ||
-                spanInColumn(ghost.startSec - LOOP_LENGTH_SEC, ghost.durationSec, cell)),
+                spanInColumn(ghost.startSec - loopSpanSec(), ghost.durationSec, cell)),
           )
         ) {
           led = 'ghost'

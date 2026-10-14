@@ -44,7 +44,7 @@ import { asAudioContext, createMockContext, type MockAudioContext } from '@kiera
 import { runTool } from '@/agent/run'
 import { createTestHost, memoryStorage } from '@/agent/testing'
 import { standInFor } from '@/agent/testing-engine'
-import { KEPT_META, MASTER_LIMITER, SYNTH_TRACK, instrumentOf } from '@/audio/arrangement-score'
+import { KEPT_META, MASTER_LIMITER, MASTER_REVERB_DEVICE, SYNTH_TRACK, instrumentOf } from '@/audio/arrangement-score'
 import { KNOB_LFO_DEFAULT, knobLfos, setKnobLfoOp } from '@/audio/knob-lfo'
 import { isUnknownPreset, unknownLine, unknownParts } from '@/audio/unknown-devices'
 import { BUILT_IN_INSTRUMENT, type LiveEngine } from '@/audio/live-engine'
@@ -521,7 +521,7 @@ describe('a piece with an effect, a preset and a setting of a later build', () =
 
     const { score } = page.arrangement.document
     expect(chainOf(score, SYNTH_TRACK)).toEqual(KEYS_CHAIN)
-    expect(chainOf(score, MASTER_OWNER).map((device) => device.deviceId)).toEqual([MASTER_LIMITER, LATER_EFFECT])
+    expect(chainOf(score, MASTER_OWNER).map((device) => device.deviceId)).toEqual([MASTER_REVERB_DEVICE, MASTER_LIMITER, LATER_EFFECT])
     // The LFO on the effect's knob is still routed to it.
     expect(knobLfos(score, 'later-fx-1')).toMatchObject([{ param: 'amount' }])
     // The reverb is one this build has, on a preset it lacks: the name stays, and no list of its presets has it.
