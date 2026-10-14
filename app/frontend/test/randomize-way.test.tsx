@@ -113,6 +113,12 @@ const here = dirname(fileURLToPath(import.meta.url))
 const round8 = readFileSync(join(here, '../entrypoints/application.css'), 'utf8').split('/* --- The Randomize block gives its width, and its list of ways fades where it is cut (round eight) --- */')[1] ?? ''
 
 /** The declarations of the rule with this selector, in that section. */
+/** What one of that section's container queries asks for. */
+function query(ask: string): string {
+  const at = round8.indexOf(`@container randomize ${ask} {`)
+  return at < 0 ? '' : round8.slice(at, round8.indexOf('\n}', at))
+}
+
 function rule(selector: string): string {
   // At the start of a line: a rule inside a query is written with its own selector before this one.
   const at = round8.indexOf(`\n${selector} {`)
@@ -251,7 +257,7 @@ describe('the Way part of Randomize', () => {
     expect(rule('.al-randomize-block--flat')).toContain('min-inline-size: 500px;')
     // No scroll bar is drawn in the list, in the box around it, or where the two outgrow the bar.
     expect(rule('.al-ways__list')).toContain('scrollbar-width: none;')
-    expect(rule('.al-ways')).toContain('scrollbar-width: none;')
+    expect(rule('.al-randomize-room .al-ways')).toContain('scrollbar-width: none;')
     expect(round8).toContain(".al-ways__list[data-cut='end']")
     expect(container.querySelector('.al-ways__list')).toBeTruthy()
     // The block lying flat says so too, and keeps no fixed width of its own.
@@ -259,8 +265,10 @@ describe('the Way part of Randomize', () => {
     render(<Flat start={strokeOf(phrase)} />)
     expect(screen.getByTestId('device-randomize').className).toContain('al-randomize-block--flat')
     expect(screen.getByTestId('device-randomize').className).not.toContain('shrink-0')
-    // The flat form is laid out by the block's width, never by a height of its own.
-    expect(round8).toContain('@container randomize (max-width: 660px)')
+    // The flat form is laid out by the block's width; the bar's height says only whether the list keeps its rows.
+    expect(query('(max-width: 690px)')).toContain('flex-direction: column;')
+    expect(query('(max-width: 690px) and (min-height: 140px)')).toContain('flex: 1 0 56px;')
+    expect(query('(max-width: 690px) and (min-height: 140px)')).toContain('flex: 0 1 auto;')
     expect(round8).not.toContain('max-height')
   })
 
