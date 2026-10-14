@@ -91,14 +91,17 @@ describe('selectionAfterSplit', () => {
     expect(selectionAfterSplit(selectAll(['a', 'b', 'c']), cut).id).toBe('c')
   })
 
-  it('selects both pieces after the cut of a stroke cut in three, the one at the cut last', () => {
+  it('selects the one piece after the cut of a stroke cut inside a repeat of its sound', () => {
     // 4..20 s of a 6 s sound entered 1 s in: cut 2 s into its second repeat.
     const round = stroke('r', 4, { offsetSec: 1, durationSec: 16 })
-    const { cut } = splitStrokesAt([round], 11)
-    const [, rest, after] = cut[0].pieces
+    const { strokes, cut } = splitStrokesAt([round], 11)
+    expect(strokes).toHaveLength(2)
+    expect(cut[0].pieces).toHaveLength(2)
+    const after = cut[0].pieces[1]
+    expect(after).toMatchObject({ startSec: 11, durationSec: 9, offsetSec: 1, phaseSec: 2 })
     const next = selectionAfterSplit(selectOnly('r'), cut)
-    expect(selectedIds(next)).toEqual([after.id, rest.id])
-    expect(next.id).toBe(rest.id)
+    expect(selectedIds(next)).toEqual([after.id])
+    expect(next.id).toBe(after.id)
   })
 })
 
@@ -150,12 +153,9 @@ describe('what a cut did, as it is said', () => {
     expect(splitNote(splitStrokesAt(FIELD, 22), 'that place')).toBe('"C" is split at that place.')
   })
 
-  it('says why a stroke that repeats came out in three pieces', () => {
+  it('says the same of a stroke that repeats its sound, cut inside a repeat or on one: it is one cut', () => {
     const round = stroke('r', 4, { offsetSec: 1, durationSec: 16 })
-    expect(splitNote(splitStrokesAt([round], 11))).toBe(
-      '"R" is split at the playhead, in 3 pieces: the cut fell inside a repeat of its sound, and the rest of that repeat is a piece of its own.',
-    )
-    // On the repeat it is two, and says nothing of it.
+    expect(splitNote(splitStrokesAt([round], 11))).toBe('"R" is split at the playhead.')
     expect(splitNote(splitStrokesAt([round], 9))).toBe('"R" is split at the playhead.')
   })
 
