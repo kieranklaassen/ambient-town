@@ -142,6 +142,7 @@ const SENT_ON: Record<string, unknown> = {
   audition_patch: { patchId: PRESETS[0].id },
   get_mix: {},
   get_channel: { channel: 'master' },
+  lay_pedal: { channel: 'master', index: 0 },
   audition_instrument_preset: { deviceId: 'sine', preset: 'none' },
   audition_instrument: { instrument: 'none' },
   audition_effect_preset: { deviceId: 'tape-echo', preset: 'none' },

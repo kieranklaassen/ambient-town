@@ -160,6 +160,7 @@ import {
   restoreOps,
   soundStrip,
   upgradeOps,
+  withFreeDeviceIds,
 } from './arrangement-score'
 import { ZONE_INSTRUMENT, type MadeInstrumentRef } from './made-instruments'
 import {
@@ -1632,7 +1633,7 @@ export class LiveEngine {
     if (pick !== this.instrumentPick) return 'superseded'
     const swapped = instrumentOf(this.document.score)?.deviceId !== settings.deviceId
     const label = `Load ${preset.name}`
-    const ops = patchInstrumentOps(this.document.score, SYNTH_TRACK, preset)
+    const ops = withFreeDeviceIds(this.document.score, patchInstrumentOps(this.document.score, SYNTH_TRACK, preset))
     const applied = this.write({ type: 'batch', ops, label }, label, author)
     if (!applied) {
       await this.whenRendered()

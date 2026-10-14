@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-478 things a person can do: 465 an agent can do too, through 233 tools, and 13 only a person can.
+484 things a person can do: 471 an agent can do too, through 235 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
@@ -842,7 +842,7 @@ message.
 | Have the picture fill the window, and bring the page back | Browser, Visuals, the Full cell; Escape or a click brings the page back | `show_visuals` | With full. This visit's: not saved with the piece and no undo step. |
 | Open the picture in a window of its own, for a second screen or a call, and close it | Browser, Visuals, the Screen cell; the window is closed as any window is | `show_visuals` | With screen. The window shows the visuals of the piece, never a style that is only being tried. A browser opens a window only on the person's own press: the answer says so when none opened. This visit's: not saved with the piece and no undo step. |
 | Show the Visuals section of the timeline, and put it away | Browser, Visuals, the Section cell: the section is a lane under the ruler | `show_visuals` | With section. Kept in this browser, not in the piece. add_visual and update_visual show it when they draw a visual for a stretch. |
-| Switch the Visuals tab between the visuals of the piece and the styles to draw with | Browser, Visuals: Piece and Styles | `get_visuals`, `list_visual_styles` | Which part is up is the person's view. The agent reads the piece's visuals with get_visuals and the styles and bends with list_visual_styles. |
+| Switch the Visuals tab between the visuals of the piece, the styles to draw with and the pedals | Browser, Visuals: Piece, Styles and Pedals | `get_visuals`, `list_visual_styles` | Which part is up is the person's view. The agent reads the piece's visuals and the pedals on the picture with get_visuals, and the styles and bends with list_visual_styles. |
 | Pick the palette the picture is shown in | Browser, Visuals, Piece: Palette | `set_visual_look` | With palette, one of the ids list_visual_styles gives. It lies over every visual alike. Saved with the piece, and an undo step. |
 | Set how much film grain lies over the picture | Browser, Visuals, Piece: Grain | `set_visual_look` | With grain, 0 to 1. Saved with the piece, and an undo step. |
 | Pick one of the visuals of the piece, so that its knobs show | Browser, Visuals, Piece: a row of the list; a click on its block in the Visuals section | `show_visuals`, `get_visuals` | With select, the visual's number; 0 picks none. The agent names a visual by its number and needs none picked. |
@@ -863,6 +863,12 @@ message.
 | Stretch the block of a visual over the whole piece | Visuals section: a double click on a block | `update_visual` | wholePiece true. |
 | Delete the selected block of a visual with the Delete key | Visuals section: Delete with a block selected | `remove_visual` | By the visual's number, never by what is selected. |
 | Nudge the selected block of a visual with the arrow keys | Visuals section: the arrow keys with a block selected | `update_visual` | The agent gives the row and the startBeat it should come to. |
+| See which effects of the piece can lie on the picture, and which lie there | Browser, Visuals, Pedals: the list of every effect with its channel; a dot marks one that lies on the picture | `get_visuals`, `get_channel` | get_visuals has the pedals that lie on the picture, numbered from 1, each with its effect as the device tools name it; get_channel lists the effects of a channel. An agent cannot see the picture: x, y, size and turn say where a pedal lies. |
+| Lay an effect on the picture as a pedal | Browser, Visuals, Pedals: a press on the row of an effect that does not lie there | `lay_pedal` | channel, soundId for a sound's, and index. With no place given it takes the next free spot of the table. The picture holds eight. Saved with the piece, and an undo step. |
+| Pick a pedal, so that its place, size and turn show | Browser, Visuals, Pedals: a press on the row of an effect that lies there; a press on the pedal on the picture | `lay_pedal`, `get_visuals` | lay_pedal with nothing but the effect picks the pedal that lies there and writes nothing. The agent names an effect by its channel and index and needs none picked. |
+| Move a pedal on the picture | The picture, in the Visuals tab or filling the window: a pedal dragged; Browser, Visuals, Pedals: Across and Down | `lay_pedal` | x and y, the middle of the pedal as shares of the picture. One call is one undo step, as one drag is. |
+| Make a pedal larger or smaller, and turn it | Browser, Visuals, Pedals: Size and Turn under the picked pedal | `lay_pedal` | size, its height as a share of the picture's, and turn, in degrees. |
+| Take a pedal off the picture, or all of them | Browser, Visuals, Pedals: Take off under the picked pedal | `lift_pedal` | By the pedal's number in get_visuals. The effect stays on its channel. There is no one press for all of them by hand; all: true is one undo step. |
 
 ### Mixing
 
@@ -1289,6 +1295,8 @@ message.
 | `remove_visual` | Remove a visual |  |
 | `set_visual_look` | Set the palette and grain of the picture |  |
 | `show_visuals` | Show the Visuals tab, section, picture or window |  |
+| `lay_pedal` | Lay an effect on the picture as a pedal | needs audio |
+| `lift_pedal` | Take a pedal off the picture |  |
 
 ### Mixing
 

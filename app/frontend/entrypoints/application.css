@@ -3,6 +3,7 @@
 @import '@kieranklaassen/live-mix/react/styles.css';
 @import '@fontsource-variable/jost';
 @import '@fontsource-variable/jetbrains-mono';
+@import '../pages/live/visual-pedals.css';
 
 /* The same two files under the names the kit's themes ask for. Its parts
    (device panels, chains, faders) ask for "Jost" and "JetBrains Mono" in
