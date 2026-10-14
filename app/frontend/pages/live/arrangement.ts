@@ -23,6 +23,12 @@
 //               but still in the document until the next edit takes it out
 //   chords      the chords it takes in turn and how many passes each lasts
 //               (`stroke-chords.ts`); the clip's `turns` name their audio
+//   stay        the counted pass it stays on (`stroke-passes.ts`): the clip
+//               then names the audio of that pass alone, with no turns, and
+//               says no chance, so the engine plays it on every pass
+//   chance      beside `stay` only: the stroke's own chance, which its clip
+//               does not say while it stays (a saved piece has it back on
+//               the clip, `saved-variants.ts`)
 //
 // The key of the scale bar and the chord loop are in the document too, as
 // entries of its own `meta`, so a chord swapped is saved and undone like a
@@ -214,6 +220,7 @@ import { channelChoice, mergeOps, splitOps, type KeptChain } from './channel-mer
 import { automationBreakpoints, regionToClip } from './regions-to-clips'
 import { withVariantsHeld, withVariantsSaved } from './saved-variants'
 import { cleanChords, sameChords, strokeAudioIds, strokeChordsToJson } from './stroke-chords'
+import { cleanStay, stayOf } from './stroke-passes'
 import { DEFAULT_AGE_ROWS, ageStrokesBy, clampAgeRows, type AgeRows } from './stroke-age'
 import {
   applySourceDuration,
@@ -263,6 +270,10 @@ interface Paint {
   gone: boolean
   /** The chords it takes in turn (`stroke-chords.ts`), where it says any. */
   chords: StrokeChords | undefined
+  /** The counted pass it stays on (`stroke-passes.ts`), where it says one. */
+  stay: number | undefined
+  /** The stroke's own chance, where the paint says one: only beside `stay`, while the clip says none. */
+  chance: number | null
 }
 
 /**
@@ -311,6 +322,8 @@ function paintOf(clip: Clip): Paint {
     muted: paint.mute === true,
     gone: paint.gone === true,
     chords: cleanChords(paint.chords),
+    stay: cleanStay(paint.stay),
+    chance: typeof paint.chance === 'number' ? clampChance(paint.chance) : null,
   }
 }
 
@@ -380,6 +393,11 @@ function strokeOf(
   const paint = paintOf(clip)
   const reversed = clip.reversed === true
   const stretch = stretchOf(paint, bpm)
+  // Only a factory sound has chords to take: what a clip of anything else says of them is not read.
+  const chords = paint.chords && isFactorySampleId(sampleId) ? paint.chords : undefined
+  // A stroke that stays has its chance in its paint: its clip says none, so that it sounds on every pass.
+  const chance = clampChance(paint.stay === undefined ? (clip.chance ?? 1) : (paint.chance ?? clip.chance ?? 1))
+  const stay = stayOf({ chance, chords, stay: paint.stay })
   return {
     id: clip.id,
     sampleId,
@@ -400,12 +418,12 @@ function strokeOf(
     // The field's own word for it: the clip is also muted once its stroke has aged away.
     muted: paint.muted,
     reversed,
-    chance: clampChance(clip.chance ?? 1),
+    chance,
     automation: paint.automation,
     fixedLength: paint.fixedLength,
     ...variantOfClip(clip, sampleId),
-    // Only a factory sound has chords to take: what a clip of anything else says of them is not read.
-    ...(paint.chords && isFactorySampleId(sampleId) ? { chords: paint.chords } : {}),
+    ...(chords ? { chords } : {}),
+    ...(stay === undefined ? {} : { stay }),
   }
 }
 
@@ -664,6 +682,12 @@ function paintMeta(stroke: SampleRegion, z: number, bpm?: number): JsonObject {
   if (stroke.muted) paint.mute = true
   // The chords are the stroke's own word; the clip's turns only say them again for the engine.
   if (stroke.chords) paint.chords = strokeChordsToJson(stroke.chords)
+  // The pass it stays on, and with it the chance its clip does not say meanwhile (`strokeClip`).
+  const stay = stayOf(stroke)
+  if (stay !== undefined) {
+    paint.stay = stay
+    if (stroke.chance < 1) paint.chance = clampChance(stroke.chance)
+  }
   return paint
 }
 
@@ -681,7 +705,8 @@ export function strokeClip(
 ): Clip {
   const clip = regionToClip(stroke, fades, depth)
   if (stroke.muted) clip.muted = true
-  if (stroke.chance < 1) clip.chance = clampChance(stroke.chance)
+  // A stroke that stays sounds on every pass (`stroke-passes.ts`): its chance waits in its paint.
+  if (stroke.chance < 1 && stayOf(stroke) === undefined) clip.chance = clampChance(stroke.chance)
   clip.meta = { paint: paintMeta(stroke, z, bpm) }
   return clip
 }
@@ -1326,6 +1351,7 @@ function sameStroke(a: SampleRegion, b: SampleRegion): boolean {
     a.sampleId === b.sampleId &&
     a.variant === b.variant &&
     sameChords(a.chords, b.chords) &&
+    a.stay === b.stay &&
     a.startSec === b.startSec &&
     a.durationSec === b.durationSec &&
     a.offsetSec === b.offsetSec &&

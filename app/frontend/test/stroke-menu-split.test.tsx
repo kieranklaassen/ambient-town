@@ -36,6 +36,8 @@ function setup({ several, here = true, split = true, byTempo = false }: { severa
     onDelete: vi.fn(),
     onMerge: vi.fn(),
     onSplit: vi.fn(),
+    onHearPass: vi.fn(),
+    onStay: vi.fn(),
     onChords: vi.fn(),
     onRandom: vi.fn(() => undefined),
     onClose: vi.fn(),
@@ -43,7 +45,7 @@ function setup({ several, here = true, split = true, byTempo = false }: { severa
   const { onSplit, ...rest } = spies
   const view = render(
     <div data-lm-theme="graphite">
-      <StrokeMenu at={{ x: 100, y: 50 }} stroke={stroke} shift={0} several={several} byTempo={byTempo} vary={DEFAULT_VARY} {...rest} onSplit={split ? onSplit : undefined} splitHere={here} />
+      <StrokeMenu at={{ x: 100, y: 50 }} stroke={stroke} shift={0} seed={0} pass={0} several={several} byTempo={byTempo} vary={DEFAULT_VARY} {...rest} onSplit={split ? onSplit : undefined} splitHere={here} />
     </div>,
   )
   return { spies, view }

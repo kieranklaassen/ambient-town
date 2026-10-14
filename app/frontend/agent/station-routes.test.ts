@@ -107,6 +107,7 @@ describe('the routes of a station in control mode', () => {
       // Reading the piece.
       'get_state',
       'list_strokes',
+      'list_stroke_passes',
       'get_chords',
       'get_guide',
       // This station's own view.
@@ -152,6 +153,9 @@ describe('the routes of a station in control mode', () => {
       'get_audio_output',
       // The chords a stroke takes in turn are audio, rendered where it sounds.
       'set_stroke_chords',
+      // So is the pass a stroke is kept on, and a pass that is listened to is heard there.
+      'set_stroke_stay',
+      'play_stroke_pass',
     ]
     expect(main.filter((tool) => where(toolRoute(tool)) !== 'main')).toEqual([])
   })
@@ -431,6 +435,8 @@ describe('a command of Find on a station in control mode', () => {
   it('routes the settings that are only in Find', () => {
     const commands: [string, StationRoute][] = [
       ['tempo.set', 'main'],
+      // Stay for the selected stroke is set_stroke_stay, on the main station.
+      ['stroke.stay', 'main'],
       ['hand.scatter', 'here'],
       ['scheme.dark', 'here'],
       ['plates.studio', 'here'],

@@ -104,7 +104,7 @@ import {
   type RenderProgress,
 } from './bounce'
 import { planNotes, type NoteEvent } from './bounce-notes'
-import { Arrangement } from '@/pages/live/arrangement'
+import { Arrangement, strokeClip } from '@/pages/live/arrangement'
 import { mergeOps } from '@/pages/live/channel-merge'
 import { playedDocumentOf } from '@/pages/live/played-piece'
 import { regionToClip } from '@/pages/live/regions-to-clips'
@@ -1943,6 +1943,28 @@ describe('unrollPasses', () => {
     expect(withoutTurns(one)).toBe(true)
     // The mix it was laid out from keeps its turns.
     expect(brushes[0].clips[0]).toEqual(clip('pad', 7, 0, { turns: { sourceIds: ['7', '900'], every: 2 } }))
+  })
+
+  it('lays a stroke that stays on every pass, each time on the audio of the pass it stays on', () => {
+    const pad = FACTORY_SAMPLES.find((each) => chordChoices(each.id).length >= 3)!
+    const [up, down] = chordChoices(pad.id).filter((step) => step !== 0)
+    const moving: SampleRegion = {
+      ...createSampleRegion({ sampleId: pad.id, name: pad.name, url: pad.url, startSec: 0, sourceDurationSec: pad.sound.durationSec }),
+      id: 'pad',
+      chance: 0.5,
+      chords: { steps: [0, up, down], every: 2 },
+    }
+    // Pass 4 is on the second chord.
+    const staying: SampleRegion = { ...moving, stay: 3 }
+    const kept = String(strokeAudioIds(staying)[0])
+    expect(kept).toBe(String(strokeAudioIds(moving)[1]))
+    const passes = Array.from({ length: 12 }, (_, pass) => pass)
+    const [brush] = unrollPasses([brushOf([strokeClip(staying, staying, 0)])], 12, 7)
+    expect(heard(brush)).toEqual(passes.map((pass) => [passClipId('pad', pass), kept]))
+    // Let move, the same stroke sits passes out and takes its chords in turn.
+    const [free] = unrollPasses([brushOf([strokeClip(moving, moving, 0)])], 12, 7)
+    expect(free.clips.length).toBeLessThan(12)
+    expect(new Set(free.clips.map((placed) => placed.sourceId)).size).toBeGreaterThan(1)
   })
 
   it('counts a chord’s passes whether the stroke sounds on them or sits them out', () => {

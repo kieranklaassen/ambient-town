@@ -611,6 +611,7 @@ describe('usePaletteCommands', () => {
       onScatter: vi.fn(),
       onNewInHand: vi.fn(),
       onStrokeChords: vi.fn(),
+      onStrokeStay: vi.fn(),
       soundInHand: 'Low drone',
       onSoundWindow: vi.fn(),
       onStripView: vi.fn(),
@@ -689,6 +690,7 @@ describe('usePaletteCommands', () => {
       'Scatter the hand onto the field',
       'New sound in the hand',
       'Chords of the selected stroke',
+      'Stay: keep the selected stroke on the pass that sounds, or let it move',
       'Clean audio: cut the sudden loud parts out of the sound in hand',
       'Pull instrument: make an instrument of the notes in the sound in hand',
       'Show the mix in the bottom bar',
@@ -720,6 +722,7 @@ describe('usePaletteCommands', () => {
     byTitle(list, 'Scatter the hand onto the field').run()
     byTitle(list, 'New sound in the hand').run()
     byTitle(list, 'Chords of the selected stroke').run()
+    byTitle(list, 'Stay: keep the selected stroke on the pass that sounds, or let it move').run()
     byTitle(list, 'Show the mix in the bottom bar').run()
     byTitle(list, 'Show the chain in the bottom bar').run()
     expect(page.onShortcut).toHaveBeenCalledWith('loop.toggle')
@@ -739,6 +742,8 @@ describe('usePaletteCommands', () => {
     expect(page.onStopAgent).toHaveBeenCalledTimes(1)
     // The stroke's menu, where its chords are set: it has no key, so Find is how the keyboard gets there.
     expect(page.onStrokeChords).toHaveBeenCalledTimes(1)
+    // Stay on the pass that sounds, for the selected stroke: no key either.
+    expect(page.onStrokeStay).toHaveBeenCalledTimes(1)
     expect(vi.mocked(page.onStripView).mock.calls).toEqual([['mix'], ['chain']])
   })
 
@@ -845,6 +850,7 @@ describe('usePaletteCommands', () => {
       'Cut the selected strokes, or the selected part',
       'Merge the selected strokes into one',
       'Chords of the selected stroke',
+      'Stay: keep the selected stroke on the pass that sounds, or let it move',
     ])
     // Crop is about a part of strokes: with strokes selected and no part there is nothing for it.
     rerender(actions({ time, partSelected: false }))
@@ -909,6 +915,7 @@ describe('the tempo, set in Find', () => {
       onScatter: nothing,
       onNewInHand: nothing,
       onStrokeChords: nothing,
+      onStrokeStay: nothing,
       soundInHand: null,
       onSoundWindow: nothing,
       onStripView: nothing,
