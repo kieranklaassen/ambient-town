@@ -36,6 +36,12 @@ export interface WatchedFile {
    * whatever it is called.
    */
   byName?: boolean
+  /**
+   * The colour tags the Mac keeps on the file, where the shell reads them
+   * (file-tags.ts): left out anywhere but in the desktop app on a Mac, and
+   * empty until they have been read.
+   */
+  tags?: readonly { name: string; colour: string | null }[]
 }
 
 /** What the shell says of the watched folder. */

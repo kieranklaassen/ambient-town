@@ -383,20 +383,35 @@ interface KindChipsProps {
   chipTestId: (key: string) => string
   /** A CSS colour for the mark at each chip's left, where the kinds have colours of their own. */
   swatch?: string
+  /** What the chips are of, where they are not kinds of sound: the list's files by the colour they are tagged with. */
+  noun?: ChipNoun
 }
 
+/** What a line of chips narrows by, in the words its tooltips and the info view use. */
+export interface ChipNoun {
+  /** One of them: `kind`. */
+  one: string
+  /** All of them, as the list's first entry says it: `Every kind`. */
+  every: string
+  /** A sentence on what they are, for the info view, where that needs saying. */
+  about?: string
+}
+
+const KIND_NOUN: ChipNoun = { one: 'kind', every: 'Every kind' }
+
 /** What a kind's chip says in its tooltip, by whether it is on and whether anything is behind it. */
-export function kindTitle(name: string, on: boolean, count: number): string {
-  return on ? `Showing ${name} alone. Click to show every kind again.` : count === 0 ? `No ${name} here now` : `Show ${name} alone`
+export function kindTitle(name: string, on: boolean, count: number, noun: ChipNoun = KIND_NOUN): string {
+  return on ? `Showing ${name} alone. Click to show every ${noun.one} again.` : count === 0 ? `No ${name} here now` : `Show ${name} alone`
 }
 
 /** The same for the info view. */
-export function kindInfo(name: string, on: boolean, count: number): string {
-  return on
-    ? `The list shows ${name} alone. Another press shows every kind again. The number is how many rows of this kind the search and the chips leave.`
+export function kindInfo(name: string, on: boolean, count: number, noun: ChipNoun = KIND_NOUN): string {
+  const said = on
+    ? `The list shows ${name} alone. Another press shows every ${noun.one} again. The number is how many rows of this ${noun.one} the search and the chips leave.`
     : count === 0
-      ? `Nothing of this kind is left by the search and the chip that is on, so there is nothing to show.`
-      : `Narrows the list to ${name} alone; another press shows every kind again. The number is how many rows of this kind the search and the chips leave.`
+      ? `Nothing of this ${noun.one} is left by the search and the chip that is on, so there is nothing to show.`
+      : `Narrows the list to ${name} alone; another press shows every ${noun.one} again. The number is how many rows of this ${noun.one} the search and the chips leave.`
+  return noun.about ? `${said} ${noun.about}` : said
 }
 
 /** The room at each end of the line of kinds where the chips fade out, at its end under the picker and at its start once it is scrolled on: a chip brought into sight stops short of it. */
@@ -410,7 +425,7 @@ const KIND_LINE_END = 14
  * than is in sight a picker at its end lists every kind with its count: the
  * chip of the one picked there is brought into sight.
  */
-export function KindChips({ kinds, value, onChange, label, testId, chipTestId, swatch }: KindChipsProps) {
+export function KindChips({ kinds, value, onChange, label, testId, chipTestId, swatch, noun = KIND_NOUN }: KindChipsProps) {
   const line = useRef<HTMLDivElement>(null)
   // Whether the line holds more than is in sight is the stylesheet's to act on: it is said on the element, not kept in state.
   const says = () => {
@@ -458,9 +473,9 @@ export function KindChips({ kinds, value, onChange, label, testId, chipTestId, s
               on={on}
               disabled={!on && count === 0}
               onClick={() => onChange(on ? null : key)}
-              title={kindTitle(name, on, count)}
+              title={kindTitle(name, on, count, noun)}
               data-testid={chipTestId(key)}
-              {...infoProps(name, kindInfo(name, on, count))}
+              {...infoProps(name, kindInfo(name, on, count, noun))}
             >
               {name}
             </NamedChip>
@@ -469,18 +484,18 @@ export function KindChips({ kinds, value, onChange, label, testId, chipTestId, s
       </div>
       <Dropdown
         label={`${label}, as a list`}
-        title="Every kind, as a list"
+        title={`${noun.every}, as a list`}
         value={value ?? ''}
         onChange={(event) => {
           onChange(event.target.value === '' ? null : event.target.value)
-          // Every kind again: the line is back at its start.
+          // Every one again: the line is back at its start.
           if (event.target.value === '' && line.current) line.current.scrollLeft = 0
         }}
         className="al-head__kinds-all"
         data-testid={`${testId}-menu`}
-        {...infoProps('Every kind', 'Lists every kind with how many rows it holds now, for the ones the line has no room to show. Picking one narrows the list to it, as a press on its chip does; Every kind shows them all again.')}
+        {...infoProps(noun.every, `Lists every ${noun.one} with how many rows it holds now, for the ones the line has no room to show. Picking one narrows the list to it, as a press on its chip does; ${noun.every} shows them all again.`)}
       >
-        <option value="">Every kind</option>
+        <option value="">{noun.every}</option>
         {kinds.map(({ key, label: name, count }) => (
           <option key={key} value={key} disabled={value !== key && count === 0}>
             {name} · {count}

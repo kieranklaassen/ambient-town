@@ -12,6 +12,7 @@
 // The list under Local is those folders as a tree: each folder a head, its
 // folders under it as rows that fold, and the files under those.
 
+import type { TagsById } from './file-tags'
 import type { SampleItem } from './sample-library'
 import { watchedUrl, type WatchedFile } from './watched-folder'
 
@@ -180,6 +181,8 @@ export interface LocalFoldersPane {
   look: (id: string) => void
   /** Shows the system's panel to pick the voice memos folder; left out where there is none to pick. */
   chooseMemos?: () => void
+  /** The colour tags the Mac keeps on the files listed, by sound: left out where there are none to read. */
+  tags?: TagsById
 }
 
 /** A row of a folder's tree, as it stands on screen. */

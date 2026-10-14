@@ -23,6 +23,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
+  chmodSync,
   copyFileSync,
   cpSync,
   existsSync,
@@ -49,6 +50,8 @@ import {
   pluginHostTestPluginsDir,
   pluginHostTroublePluginDir,
 } from '@kieranklaassen/live-mix/native/shell'
+
+import { standInXattr } from './tags-stand-in.mjs'
 
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const hostBuild = resolve(process.env.AMBIENT_LIVE_PLUGIN_HOST ?? join(desktop, 'build', 'host'))
@@ -1870,6 +1873,156 @@ describe(
       await page.getByTestId('browser-tab-local').click()
       await page.getByTestId('local-folder-head').waitFor()
       assert.deepEqual(await heads(), [['Voice memos', '0']])
+    })
+
+    it('raised no errors in the page', () => {
+      assert.deepEqual(problems, [])
+    })
+  },
+)
+
+describe(
+  'Ambient Town desktop and the colours a Mac tags files with',
+  { skip: packaged || existsSync(site) ? false : `not built: ${site}` },
+  () => {
+    let home
+    let folder
+    let stand
+    let app
+    let page
+    let problems
+    let dialogs
+
+    const call = (tool, args = {}) =>
+      page.evaluate(([name, given]) => globalThis.ambientLive.call(name, given), [tool, args])
+    /** Each file's row as it shows its tags: its name, the colours of its dots, and what the dots say. */
+    const rows = () =>
+      page.getByTestId('sample-row').evaluateAll((listed) =>
+        listed.map((row) => {
+          const tags = row.querySelector('[data-testid=sample-tags]')
+          return [
+            // In the tree a name is its last part, marked with how deep it stands; in one list it is the whole name.
+            (row.querySelector('[data-depth]') ?? row.querySelector('.truncate')).textContent,
+            tags ? [...tags.querySelectorAll('.al-filetag')].map((dot) => dot.getAttribute('data-colour')) : [],
+            tags ? tags.getAttribute('aria-label') : null,
+          ]
+        }),
+      )
+    /** The colour chips over the list: each colour and how many files have it. */
+    const chips = () =>
+      page.locator('[data-testid=local-tags] [data-testid^=local-tag-]').evaluateAll((listed) =>
+        listed.map((chip) => [chip.getAttribute('data-testid').slice('local-tag-'.length), chip.getAttribute('aria-pressed')]),
+      )
+
+    before(async () => {
+      home = mkdtempSync(join(tmpdir(), 'ambient-live-desktop-'))
+      folder = join(home, 'Music', 'Sounds')
+      mkdirSync(join(folder, 'Takes'), { recursive: true })
+      const tone = join(desktop, 'test', 'sounds', 'tone.flac')
+      for (const name of ['Bell.flac', 'Kick.flac', 'Pad.flac', 'Takes/Creek.flac']) copyFileSync(tone, join(folder, name))
+      // No Mac here: what stands in for its `xattr` answers from files of its own, outside the folder of sounds.
+      mkdirSync(join(home, 'tags'))
+      stand = standInXattr(join(home, 'tags'))
+      stand.tag('Kick.flac', ['Red\n6'])
+      stand.tag('Pad.flac', ['Keepers\n4', 'Green\n2', 'Work'])
+      stand.tag('Creek.flac', ['Red\n6', 'Orange\n7', 'Yellow\n5', 'Purple\n3'])
+      ;({ app, page, problems } = await launch(home, {
+        AMBIENT_LIVE_PLUGIN_HOST: join(home, 'no-such-build'),
+        AMBIENT_LIVE_FILE_TAGS: stand.xattr,
+      }))
+      dialogs = await standInDialogs(app)
+      await page.getByTestId('audio-started').waitFor()
+    })
+
+    after(async () => {
+      await app?.close()
+      if (home) rmSync(home, { recursive: true, force: true })
+    })
+
+    it('shows a dot on a file\'s row for each colour it is tagged with, and says the tags by name', async () => {
+      await page.getByTestId('browser-tab-local').click()
+      await dialogs.pick(folder)
+      await page.getByTestId('add-local-folder').click()
+      await page.getByTestId('local-subfolder-fold').click()
+      // The files are listed first and their tags read behind the list.
+      await page.waitForFunction(() => document.querySelectorAll('[data-testid=sample-tags]').length === 3)
+      assert.deepEqual(await rows(), [
+        // A file with more colours than a row has room for shows the ones given last; its title names them all.
+        ['Creek.flac', ['orange', 'yellow', 'purple'], 'Tagged Red, Orange, Yellow, Purple'],
+        ['Bell.flac', [], null],
+        ['Kick.flac', ['red'], 'Tagged Red'],
+        // A tag a person named is said by that name, and one with no colour has no dot.
+        ['Pad.flac', ['blue', 'green'], 'Tagged Keepers, Green, Work'],
+      ])
+      assert.equal(await page.getByTestId('sample-tags').nth(2).getAttribute('title'), 'Tagged on this Mac: Keepers, Green, Work')
+    })
+
+    it('narrows the list to one colour on its chip, across the folders, and back on a second press', async () => {
+      // The colours the listed files have, in the order the Mac lists them; none pressed.
+      assert.deepEqual(await chips(), [
+        ['red', 'false'],
+        ['orange', 'false'],
+        ['yellow', 'false'],
+        ['green', 'false'],
+        ['blue', 'false'],
+        ['purple', 'false'],
+      ])
+      await page.getByTestId('local-tag-red').click()
+      assert.equal(await page.getByTestId('local-tag-red').getAttribute('aria-pressed'), 'true')
+      // One list of the files with that colour, each under the name the piece knows it by: the folders are not drawn.
+      assert.equal(await page.getByTestId('local-subfolder').count(), 0)
+      assert.deepEqual((await rows()).map(([name]) => name), ['Takes/Creek.flac', 'Kick.flac'])
+      await page.getByTestId('local-tag-red').click()
+      assert.equal(await page.getByTestId('local-subfolder').count(), 1)
+      assert.equal(await page.getByTestId('sample-row').count(), 4)
+    })
+
+    it('gives the agent each file\'s tags, and the files of one tag by its colour or its name', async () => {
+      const { sounds } = (await call('list_sounds', { source: 'local' })).result
+      assert.deepEqual(
+        sounds.map((sound) => [sound.name, sound.tags ?? null]),
+        [
+          ['Takes/Creek.flac', [{ name: 'Red', colour: 'red' }, { name: 'Orange', colour: 'orange' }, { name: 'Yellow', colour: 'yellow' }, { name: 'Purple', colour: 'purple' }]],
+          ['Bell.flac', null],
+          ['Kick.flac', [{ name: 'Red', colour: 'red' }]],
+          ['Pad.flac', [{ name: 'Keepers', colour: 'blue' }, { name: 'Green', colour: 'green' }, { name: 'Work', colour: null }]],
+        ],
+      )
+      const named = async (tag) => (await call('list_sounds', { source: 'local', tag })).result.sounds.map((sound) => sound.name)
+      assert.deepEqual(await named('red'), ['Takes/Creek.flac', 'Kick.flac'])
+      assert.deepEqual(await named('blue'), ['Pad.flac'])
+      assert.deepEqual(await named('keepers'), ['Pad.flac'])
+      assert.deepEqual(await named('work'), ['Pad.flac'])
+      assert.deepEqual(await named('gray'), [])
+    })
+
+    it('shows a tag given while the app is open, and one taken off, when the folder is read again', async () => {
+      stand.tag('Bell.flac', ['Gray\n1'])
+      stand.tag('Kick.flac')
+      // A Mac marks a file as changed when its tags are: the stand-in does that here.
+      for (const name of ['Bell.flac', 'Kick.flac']) chmodSync(join(folder, name), 0o644)
+      assert.equal((await call('list_local_folders', { lookAgain: true })).ok, true)
+      await page.waitForFunction(() => {
+        const tagged = [...document.querySelectorAll('[data-testid=sample-row]')].filter((row) => row.querySelector('[data-testid=sample-tags]'))
+        return tagged.length === 3 && tagged.some((row) => row.textContent.includes('Bell.flac'))
+      })
+      assert.deepEqual((await rows()).map(([name, dots]) => [name, dots]), [
+        ['Creek.flac', ['orange', 'yellow', 'purple']],
+        ['Bell.flac', ['gray']],
+        ['Kick.flac', []],
+        ['Pad.flac', ['blue', 'green']],
+      ])
+      assert.deepEqual((await chips()).map(([colour]) => colour), ['red', 'orange', 'yellow', 'green', 'blue', 'purple', 'gray'])
+    })
+
+    it('only ever read a tag, and left every file as it was', () => {
+      // Every asking of the stand-in was to print the one attribute tags are kept in.
+      const asked = readFileSync(stand.asked, 'utf8').trim().split('\n')
+      assert.ok(asked.length >= 4, asked.join('\n'))
+      for (const line of asked) assert.match(line, /^-px com\.apple\.metadata:_kMDItemUserTags \//, line)
+      const tone = readFileSync(join(desktop, 'test', 'sounds', 'tone.flac'))
+      for (const name of ['Bell.flac', 'Kick.flac', 'Pad.flac', 'Takes/Creek.flac']) assert.ok(readFileSync(join(folder, name)).equals(tone), name)
+      assert.deepEqual(readdirSync(folder, { recursive: true }).sort(), ['Bell.flac', 'Kick.flac', 'Pad.flac', 'Takes', 'Takes/Creek.flac'])
     })
 
     it('raised no errors in the page', () => {

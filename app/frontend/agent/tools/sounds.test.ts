@@ -773,6 +773,59 @@ function memosFolder(files: SoundEntry[]): LocalFolderView {
   return { id: 'memos', kind: 'memos', name: 'Recordings', path: '/Users/someone/Recordings', samples: files.map(({ id, name, url }) => ({ id, name, url })), error: null, more: 0, asks: false, reading: false, again: false }
 }
 
+describe('the colour tags on a local sound', () => {
+  const RED = { name: 'Red', colour: 'red' as const }
+  const KEEP = { name: 'Keepers', colour: 'blue' as const }
+  const PLAIN = { name: 'To sort', colour: null }
+
+  function tagged() {
+    const host = createTestHost()
+    const [kick, snare, bell] = withLocalFiles(host, 'Kick.wav', 'Snare.wav', 'Bell.wav')
+    host.page.localFolders = {
+      way: 'app',
+      kept: true,
+      folders: [addedFolder('a1b2c3d4e5f6', 'Drums', [kick, snare, bell])],
+      tags: new Map([
+        [kick.id, [RED, KEEP]],
+        [bell.id, [PLAIN]],
+      ]),
+    }
+    return { host, kick, snare, bell }
+  }
+  const named = (answer: { sounds: { name: string }[] }) => answer.sounds.map((sound) => sound.name)
+
+  it('are on the sound as list_sounds and get_sound have it: each tag\'s name and colour, and nothing for a file with none', async () => {
+    const { host, kick, snare } = tagged()
+    const { sounds } = await call(host, 'list_sounds', { source: 'local' })
+    expect(sounds.find((sound: { name: string }) => sound.name === 'Kick.wav').tags).toEqual([RED, KEEP])
+    expect(sounds.find((sound: { name: string }) => sound.name === 'Bell.wav').tags).toEqual([PLAIN])
+    expect('tags' in sounds.find((sound: { name: string }) => sound.name === 'Snare.wav')).toBe(false)
+    expect((await call(host, 'get_sound', { soundId: kick.id })).tags).toEqual([RED, KEEP])
+    expect('tags' in (await call(host, 'get_sound', { soundId: snare.id }))).toBe(false)
+  })
+
+  it('narrow list_sounds by a colour or by a tag\'s own name, whatever the case', async () => {
+    const { host } = tagged()
+    expect(named(await call(host, 'list_sounds', { tag: 'red' }))).toEqual(['Kick.wav'])
+    expect(named(await call(host, 'list_sounds', { tag: 'Blue' }))).toEqual(['Kick.wav'])
+    expect(named(await call(host, 'list_sounds', { tag: 'keepers' }))).toEqual(['Kick.wav'])
+    expect(named(await call(host, 'list_sounds', { tag: 'To sort' }))).toEqual(['Bell.wav'])
+    const none = await call(host, 'list_sounds', { tag: 'green' })
+    expect(none).toMatchObject({ total: 0, sounds: [] })
+    // No tag said is no narrowing, as with the other filters.
+    expect(named(await call(host, 'list_sounds', { source: 'local', tag: ' ' }))).toEqual(named(await call(host, 'list_sounds', { source: 'local' })))
+    expect(host.log).toEqual([])
+  })
+
+  it('are on no sound where none are read, and a tag then finds nothing', async () => {
+    const host = createTestHost()
+    withLocalFiles(host, 'Kick.wav')
+    const { sounds } = await call(host, 'list_sounds', { source: 'local' })
+    expect(sounds.every((sound: object) => !('tags' in sound))).toBe(true)
+    expect((await call(host, 'list_sounds', { tag: 'red' })).total).toBe(0)
+  })
+})
+
 describe('list_local_folders', () => {
   it('lists none in a browser that adds none, and says how one is added there', async () => {
     const host = createTestHost()

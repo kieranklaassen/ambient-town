@@ -167,6 +167,7 @@ import { playedDocumentOf } from './played-piece'
 import { type LiveInputState } from './live-input-controls'
 import { linkInputsHere } from './live-input-settings'
 import { isLocalFileOf, type LocalFileName } from './local-folder'
+import { NO_TAGS, sameTags, tagsBySound, type TagsById } from './file-tags'
 import { MEMOS_FOLDER_ID, folderSamples, sameFolderSamples, type LocalFolderView, type LocalFoldersPane } from './local-folders'
 import type { InstrumentFormat } from '@/audio/instrument-files'
 import { instrumentPatchId, instrumentStamp, renderInstrumentPreview } from '@/audio/instrument-preview'
@@ -953,6 +954,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const localFolders = useLocalFolders()
   const [addedSounds, setAddedSounds] = useState<ReadonlyMap<string, readonly SampleItem[]>>(NO_ADDED_SOUNDS)
   const openedSamples = useMemo(() => [...addedSounds.values()].flat(), [addedSounds])
+  const [localTags, setLocalTags] = useState<TagsById>(NO_TAGS)
   const watchedFolder = useWatchedFolder()
   const [watchedSounds, setWatchedSounds] = useState<SampleItem[]>([])
   // The id each file of those folders has here, by its key, and which of the recordings are long.
@@ -1486,6 +1488,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     const recordings = watchedSamples(watchedFiles, ids)
     const added = new Map(addedFolders.map((folder) => [folder.id, folderSamples(folder.files, ids)]))
     if (!sameSamples(recordings, watchedSounds) || !sameFolderSamples(added, addedSounds)) changeLocalSounds(recordings, added)
+    // The colour tags the Mac keeps on those files, where the shell reads them: by the sound each file is.
+    const tags = tagsBySound([...watchedFiles, ...addedFolders.flatMap((folder) => folder.files)], ids)
+    setLocalTags((held) => (sameTags(held, tags) ? held : tags))
   }, [watchedFiles, addedFolders, knownLocalSounds])
   // Those folders as the pane draws them: the one for voice memos, which the desktop app always has, then the ones added.
   const localFolderViews = useMemo(() => {
@@ -1523,8 +1528,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       allow: (id) => void localFolders.allow(id),
       look: (id) => void localFolders.look(id),
       chooseMemos: watchedFolder ? () => void watchedFolder.choose() : undefined,
+      tags: localTags,
     }),
-    [localFolderViews, localFolders, watchedFolder],
+    [localFolderViews, localFolders, watchedFolder, localTags],
   )
 
   // Ableton Link, in the desktop app: the plug-in host is the peer, and the
@@ -6215,7 +6221,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     exportFadeIn: exportChoices.fadeIn,
     exportFadeInSec: exportChoices.fadeInSec,
     sounds: soundEntries,
-    localFolders: { folders: localFolderViews, way: localFolders.way, kept: localFolders.kept },
+    localFolders: { folders: localFolderViews, way: localFolders.way, kept: localFolders.kept, tags: localTags },
     watchedFolder: watchedFolder ? (watchedFolder.status ?? 'asking') : null,
     appUpdate: appUpdate ? (appUpdate.status ?? 'asking') : null,
     appPermissions: appPrivacy ? (appPrivacy.status ?? 'asking') : null,

@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-446 things a person can do: 433 an agent can do too, through 223 tools, and 13 only a person can.
+447 things a person can do: 434 an agent can do too, through 223 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
@@ -698,6 +698,7 @@ message.
 | See the same library on the website and in the desktop app, and whether a sound can be added to it here | Browser, Library: the list, and the line that says to sign in where nobody is | `list_sounds`, `get_state` | The library is kept in the account. get_state says under library.state whether it can be added to here (ready), nobody is signed in (signed-out) or the page has no server (no-server). The list is read again when the window comes back to the front; signing in is the person's. |
 | Add a folder or files from disk, and let the browser read a remembered folder again | Browser, Local, Add folder; Allow on the head of a folder that waits | Person only | The system shows its folder picker, and the browser its question, only to a person. The desktop app keeps a folder listed and watches it; a browser with a folder picker keeps it and may ask again on a later visit; any other lists it until the page closes. |
 | See the folders listed under Local as a tree, and read a folder again | Browser, Local: the head of each folder; the arrow on a head reads it again | `list_local_folders`, `list_sounds` | The voice memos folder is first in the desktop app, then the folders added. Which folders are folded is the person's view; a file is named by its path under its folder. |
+| See the colour tags given to a local file on the Mac, and show only the files of one colour | Browser, Local: the dots after a file's name; Show only, the colours under the choice | `list_sounds` | Desktop app on a Mac only: the app reads the tags the person gave a file in the Mac's own file window, and never gives, changes or takes off one. A local sound carries its tags, and list_sounds with tag narrows to a colour or a tag's name. Which colour chip is lit is the person's view. |
 | Remove a folder from the Local list, forgetting it | Browser, Local, the × on a folder's head | `remove_local_folder` | Only forgets the folder: no file is deleted. The voice memos folder stays. |
 | Remove every local folder that was added, at once | Browser, Local, the × on each folder's head | `clear_local_sounds` | There is no one press for it by hand. The voice memos folder stays listed. |
 | Pick a folder for the app to keep watching, such as the one voice memos are recorded into | Browser, Local, Voice memos, Choose; Settings, Files, Voice memos folder, Choose folder | Person only | The system shows its folder panel only to a person. Desktop app only. |
