@@ -4360,6 +4360,42 @@ describe(
       await pressed(false)
     })
 
+    it('draws the pedals that lie on the picture into that window: the effects\' own plates', async () => {
+      await call('add_effect', { channel: 'master', deviceId: 'tape-echo' })
+      const { effects } = await call('get_channel', { channel: 'master' })
+      const index = effects.findIndex((effect) => effect.deviceId === 'tape-echo')
+      const laid = await call('lay_pedal', { channel: 'master', index, size: 0.5 })
+      assert.equal(laid.pedals.length, 1)
+      const screen = await screenFrom(() => cell().click())
+      const stands = await standing(screen)
+      // The window with the piece draws into this one: the layer is there whatever this machine can paint.
+      await screen.waitForSelector('#pedals [data-testid=visual-screen-pedals]', { state: 'attached' })
+      if (stands === 'live') {
+        await screen.waitForSelector('#pedals [data-testid=visual-pedal]')
+        const seen = await screen.evaluate(() => {
+          const plate = document.querySelector('#pedals [data-testid=visual-pedal]')
+          return { tall: plate.getBoundingClientRect().height / innerHeight, knobs: plate.querySelectorAll('[role=slider]').length, text: plate.textContent }
+        })
+        // Half the picture's height, as the piece says; turned a little, so a little more than that on the screen.
+        assert.ok(seen.tall > 0.49 && seen.tall < 0.56, `the plate is ${seen.tall} of the window`)
+        assert.ok(seen.knobs > 0)
+        assert.match(seen.text, /Tape Echo/i)
+        // A knob turned on the instrument moves on the screen: it is the same effect.
+        const before = await screen.evaluate(() => document.querySelector('#pedals [data-pedal]').innerHTML)
+        await call('update_effect', { channel: 'master', index, params: { feedback: 0.9 } })
+        await screen.waitForFunction((was) => document.querySelector('#pedals [data-pedal]')?.innerHTML !== was, before)
+      } else {
+        // No picture can be painted here, and the pedals lie on the picture: none is shown.
+        assert.equal(await screen.locator('#pedals [data-testid=visual-pedal]').count(), 0)
+      }
+      await call('lift_pedal', { all: true })
+      await screen.waitForFunction(() => !document.querySelector('#pedals [data-pedal]'))
+      await screen.close()
+      await pressed(false)
+      // The window is gone: the page draws into it no more, and nothing failed on the way.
+      assert.deepEqual(problems, [])
+    })
+
     it('ends with the window that has the piece: the app does not stay open for a picture alone', async () => {
       const screen = await screenFrom(() => cell().click())
       await standing(screen)

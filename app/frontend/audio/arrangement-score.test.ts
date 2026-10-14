@@ -68,11 +68,13 @@ import {
   restoreOps,
   soundMeta,
   soundOps,
+  takenDeviceIds,
   tempoOf,
   tempoOps,
   timeOf,
   timeOps,
   upgradeOps,
+  withFreeDeviceIds,
   type PieceTime,
 } from './arrangement-score'
 import { DEFAULT_SIGNATURE, setFieldTime, type TimeBase, type TimeSignature } from './tempo'
@@ -548,6 +550,50 @@ describe('arrangement score', () => {
       device: { id: 'pad-1', deviceId: 'utility', params: {}, bypass: false },
     })
     expect(freshDeviceId(document.score, 'pad')).toBe('pad-2')
+  })
+
+  it('leaves the id a pedal on the picture names alone: a new effect does not come to lie where nobody laid it', () => {
+    const document = withSound(7)
+    document.apply({ type: 'device.add', owner: 'master', device: { id: 'utility-1', deviceId: 'utility', params: {}, bypass: false } })
+    const pedal = { device: 'utility-1', x: 0.5, y: 0.5, size: 0.3, turn: 0 }
+    document.apply({ type: 'score.setMeta', patch: { visuals: { pedals: [pedal] } } })
+    // Its effect leaves the piece; the pedal stays, so that an undo brings both back.
+    document.apply({ type: 'device.remove', id: 'utility-1' })
+
+    expect(takenDeviceIds(document.score).has('utility-1')).toBe(true)
+    expect(freshDeviceId(document.score, 'utility')).toBe('utility-2')
+
+    // One of a chain that is added, and one of a chain that is loaded, where the engine names the devices.
+    const added = chainAddOps(document.score, 'brush-7', { effects: [{ deviceId: 'utility' }, { deviceId: 'utility' }] })
+    expect(added.map((op) => (op.type === 'device.add' ? op.device.id : op.type))).toEqual(['utility-2', 'utility-3'])
+    const loaded = chainOps(document.score, 'brush-7', { effects: [{ deviceId: 'utility' }, { deviceId: 'utility' }] }, 1)
+    expect(loaded.flatMap((op) => (op.type === 'device.add' ? [op.device.id] : []))).toEqual(['utility-2', 'utility-3'])
+
+    // Once the pedal is taken off, the id is free again.
+    document.apply({ type: 'score.setMeta', patch: { visuals: null } })
+    expect(freshDeviceId(document.score, 'utility')).toBe('utility-1')
+  })
+
+  it('gives a device the engine named after one the piece still names the next free id of its kind', () => {
+    const document = withSound(7)
+    const pedal = { device: 'utility-1', x: 0.5, y: 0.5, size: 0.3, turn: 0 }
+    document.apply({ type: 'score.setMeta', patch: { visuals: { pedals: [pedal] } } })
+    const device = (id: string) => ({ id, deviceId: 'utility', params: {}, bypass: false })
+    const ops: Operation[] = [
+      { type: 'device.remove', id: 'sine-1' },
+      { type: 'device.add', owner: 'master', device: device('utility-1') },
+      { type: 'device.add', owner: 'master', device: device('utility-2') },
+    ]
+
+    const free = withFreeDeviceIds(document.score, ops)
+
+    // Named anew in their order, past the id the pedal names.
+    expect(free.map((op) => (op.type === 'device.add' ? op.device.id : op.type))).toEqual(['device.remove', 'utility-2', 'utility-3'])
+    // Nothing to change: the same edits.
+    expect(withFreeDeviceIds(document.score, ops.slice(2))).toEqual(ops.slice(2))
+    // An instrument that stays the instance it is keeps its id.
+    const stays: Operation = { type: 'device.replace', id: 'sine-1', device: { id: 'sine-1', deviceId: 'sine', params: {}, bypass: false } }
+    expect(withFreeDeviceIds(document.score, [stays])).toEqual([stays])
   })
 
   it('names a sound’s parts after its sample, negative ids included', () => {

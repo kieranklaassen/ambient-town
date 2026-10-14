@@ -2,9 +2,13 @@
 // call. It works nothing out: the page with the piece sends its frames down a line (live-mix's `sendVisuals`),
 // named after the # of this page's address (`pages/live/visual-screen.ts`), and this page paints them.
 //
-// None of the app is started here: no React, no audio, nothing kept in the browser.
+// None of the app is started here: no React, no audio, nothing kept in the browser. The pedals that lie on the
+// picture are the page with the piece's to draw: it renders them into this page's `#pedals`
+// (`pages/live/use-visual-screen.ts`), and this page only brings the stylesheet their plates are drawn with.
 
 import { receiveVisuals, showVisuals, VISUALS_NOT_DRAWN_NOTE, type VisualReceiver } from '@kieranklaassen/live-mix/visuals'
+
+import '@/pages/live/visual-pedals-page.css'
 
 import { screenLineOf, screenSays, type ScreenStanding } from '@/pages/live/visual-screen'
 
