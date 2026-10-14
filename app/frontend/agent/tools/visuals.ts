@@ -1,0 +1,560 @@
+// The piece's visuals: pictures that follow the music (`visuals/model.ts`). A
+// visual is drawn in the Visuals section of the timeline, for the whole piece
+// or for a stretch of it, or linked to a stroke; they are counted from the
+// first from 1, so "visual 2" is the second in the list of the browser's
+// Visuals tab. Every edit is the model's own, written to the arrangement as
+// one undo step. What is shown of them (the tab, the section, the picture
+// filling the window, the visual that is picked) is the page's, and no step.
+
+import { BEATS_PER_BAR, BEAT_SEC, LOOP_LENGTH_SEC, MAX_FIELD_BEATS } from '@/audio/tempo'
+import type { SampleRegion } from '@/pages/live/timeline-model'
+import {
+  STYLE_KNOBS,
+  VISUAL_BENDS,
+  VISUAL_FIRST_BEATS,
+  VISUAL_LANES,
+  VISUAL_MAX,
+  VISUAL_SHORTEST_BEATS,
+  VISUAL_SOURCES,
+  addVisual,
+  isVisualKind,
+  isVisualSource,
+  linkVisual,
+  paints,
+  placeVisual,
+  removeVisual,
+  sameVisualSet,
+  setVisualGrain,
+  setVisualKind,
+  setVisualKnob,
+  setVisualPalette,
+  setVisualVariation,
+  visualById,
+  visualByNumber,
+  visualKindName,
+  visualLabel,
+  visualNumber,
+  type Visual,
+  type VisualKnobSpec,
+  type VisualPlace,
+  type VisualSet,
+  type VisualSource,
+} from '@/visuals/model'
+import { VISUAL_PALETTES } from '@/visuals/palettes'
+import { VISUAL_GROUPS, VISUAL_STYLES, visualStyle, type VisualStyle } from '@/visuals/styles'
+
+import type { AgentHost } from '../host'
+import { NO_ARGUMENTS, boolean, choice, fail, integer, list, number, object, round, string, type AgentTool } from '../tool'
+
+// Reading -------------------------------------------------------------------------
+
+/** What the answers say where the browser cannot draw the picture. */
+export const VISUALS_NOT_DRAWN =
+  'This browser has no WebGL 2, so no picture is drawn here. The visuals can still be edited, and they are kept with the piece: a browser that has it draws them.'
+
+/** How long the piece is, in beats. Read when a tool runs: the tempo and the bars are the piece's own. */
+function pieceBeats(): number {
+  return round(LOOP_LENGTH_SEC / BEAT_SEC, 3)
+}
+
+const groupNames = new Map<string, string>(VISUAL_GROUPS.map((group) => [group.id, group.name]))
+
+const variationLetter = (variation: 0 | 1): 'a' | 'b' => (variation === 1 ? 'b' : 'a')
+
+/** Where a visual is, as a tool tells it: on a stroke, over the whole piece, or on a stretch of the section. */
+function describePlace(visual: Visual, strokes: ReadonlyMap<string, SampleRegion>) {
+  if (visual.stroke !== null) {
+    const stroke = strokes.get(visual.stroke)
+    // A link to a stroke that is not on the field shows nothing: said, so that it is not taken for one that does.
+    return stroke ? { stroke: visual.stroke, sound: stroke.name } : { stroke: visual.stroke, gone: true }
+  }
+  const row = visual.lane + 1
+  if (visual.beats === null) return { wholePiece: true, row }
+  return {
+    row,
+    startBeat: round(visual.beat),
+    lengthBeats: round(visual.beats),
+    startBar: Math.floor((visual.beat + 1e-7) / BEATS_PER_BAR) + 1,
+  }
+}
+
+function describeVisual(visual: Visual, index: number, strokes: ReadonlyMap<string, SampleRegion>, selectedId: string | null) {
+  const style = visualStyle(visual.kind)
+  const knobs: Record<string, { value: number; follows?: VisualSource }> = {}
+  for (const [id, knob] of Object.entries(visual.knobs)) {
+    knobs[id] = knob.follows === null ? { value: knob.value } : { value: knob.value, follows: knob.follows }
+  }
+  return {
+    visual: index + 1,
+    kind: visual.kind,
+    name: visualKindName(visual.kind),
+    ...(style ? { variation: variationLetter(visual.variation), variationName: style.variations[visual.variation] } : {}),
+    where: describePlace(visual, strokes),
+    knobs,
+    ...(visual.id === selectedId ? { selected: true } : {}),
+    // A kind from a later build: kept as it came, and drawn by a build that has it.
+    ...(isVisualKind(visual.kind) ? {} : { unknown: true }),
+  }
+}
+
+/** What the person has up of the visuals: the browser's tab, the section in the timeline, the picture filling the window. */
+function describeShown(host: AgentHost) {
+  const state = host.state()
+  return {
+    tab: state.browserShown && state.browser.mode === 'visuals',
+    section: state.visuals.section,
+    full: state.visuals.full,
+  }
+}
+
+/** The piece's visuals as a tool answers with them: numbered from the first, with what is shown of them. */
+export function describeVisuals(host: AgentHost) {
+  const set = host.arrangement.snapshot.visuals
+  const state = host.state()
+  const strokes = new Map(host.arrangement.strokes.map((stroke) => [stroke.id, stroke]))
+  return {
+    palette: set.palette,
+    grain: set.grain,
+    visuals: set.list.map((visual, index) => describeVisual(visual, index, strokes, state.visuals.selectedId)),
+    shown: describeShown(host),
+    drawn: state.visuals.drawn,
+    ...(state.visuals.drawn ? {} : { note: VISUALS_NOT_DRAWN }),
+  }
+}
+
+/** The visuals in a line of get_state; null while the piece has none and nothing of them is shown. */
+export function describeVisualsBriefly(host: AgentHost) {
+  const set = host.arrangement.snapshot.visuals
+  const { section, full } = host.state().visuals
+  if (set.list.length === 0 && !section && !full) return null
+  return { count: set.list.length, palette: set.palette, grain: set.grain, section, full }
+}
+
+// Finding -------------------------------------------------------------------------
+
+function need(host: AgentHost, number: number): Visual {
+  const set = host.arrangement.snapshot.visuals
+  const visual = visualByNumber(set, number)
+  if (!visual) {
+    const count = set.list.length
+    fail(
+      count === 0
+        ? 'The piece has no visuals yet: add_visual adds one.'
+        : `There is no visual ${number}: the piece has ${count === 1 ? 'one visual' : `visuals 1 to ${count}`} (get_visuals).`,
+    )
+  }
+  return visual
+}
+
+/** A stroke of the piece, by its id: as the stroke tools find one. */
+function findStroke(host: AgentHost, strokeId: string): SampleRegion {
+  return (
+    host.arrangement.strokes.find((stroke) => stroke.id === strokeId) ??
+    fail(`There is no stroke "${strokeId}". Call list_strokes for the ids there are.`)
+  )
+}
+
+function needKind(kind: string): void {
+  if (!isVisualKind(kind)) {
+    fail(`There is no style or bend "${kind.slice(0, 40)}". list_visual_styles has the ids there are, such as "${VISUAL_STYLES[0].id}" or "${VISUAL_BENDS[0].id}".`)
+  }
+}
+
+/** The visual of that id in a set being edited. */
+function inSet(set: VisualSet, id: string): Visual {
+  return visualById(set, id) ?? fail('The visual went while it was being changed: get_visuals has the ones there are.')
+}
+
+// Placing -------------------------------------------------------------------------
+
+/**
+ * A stretch of the piece, in beats: the start as given, the length held to
+ * the end of the piece. Refuses a start that leaves no room for the shortest
+ * stretch there is. `given` says whether the start is the caller's own.
+ */
+function stretchOf(start: number, length: number, given: boolean): { beat: number; beats: number } {
+  const total = pieceBeats()
+  const last = round(total - VISUAL_SHORTEST_BEATS)
+  if (start > last + 1e-9) {
+    const how = `The piece is ${total} beats long (${round(total / BEATS_PER_BAR, 2)} bars) and beats count from 0 at its start, so a visual starts at beat ${last} or before: the shortest stretch is ${VISUAL_SHORTEST_BEATS} of a beat.`
+    fail(
+      given
+        ? `startBeat ${start} is ${start >= total ? 'at or past the end of the piece' : 'too near the end of the piece'}. ${how}`
+        : `The visual starts at beat ${start}, past the end of the piece as it is now: give startBeat too. ${how}`,
+    )
+  }
+  return { beat: start, beats: Math.max(VISUAL_SHORTEST_BEATS, Math.min(length, total - start)) }
+}
+
+interface PlaceArgs {
+  strokeId?: string
+  wholePiece?: boolean
+  row?: number
+  startBeat?: number
+  lengthBeats?: number
+}
+
+const inSection = (args: PlaceArgs): boolean => args.row !== undefined || args.startBeat !== undefined || args.lengthBeats !== undefined
+
+const ONE_PLACE =
+  'Give strokeId to link the visual to a stroke, or a place in the Visuals section (row, startBeat, lengthBeats), not both: a visual is in one or the other.'
+
+// Knobs ---------------------------------------------------------------------------
+
+interface KnobArgs {
+  knob: string
+  value?: number
+  follows?: VisualSource | 'none'
+}
+
+const knobLine = (visual: Visual): string => {
+  const ids = Object.keys(visual.knobs)
+  return ids.length > 0 ? `it has ${ids.join(', ')}` : 'it has none this build can turn'
+}
+
+/** Turns knobs of one visual of a set, one after the other; refuses a knob its kind does not have. */
+function turnKnobs(set: VisualSet, id: string, number: number, knobs: readonly KnobArgs[]): VisualSet {
+  let next = set
+  for (const { knob, value, follows } of knobs) {
+    const visual = inSet(next, id)
+    // Only a knob the visual itself has: a name every object answers to ("constructor") is no knob.
+    if (!Object.prototype.hasOwnProperty.call(visual.knobs, knob)) {
+      fail(`${visualKindName(visual.kind)} has no knob "${knob}": ${knobLine(visual)} (list_visual_styles says what each does).`)
+    }
+    if (value === undefined && follows === undefined) {
+      fail(`Each entry of knobs gives value, follows or both: the one for "${knob}" gave neither.`)
+    }
+    if (follows === 'stroke' && visual.stroke === null) {
+      fail(
+        `Visual ${number} is not linked to a stroke, so "${knob}" has no stroke to follow: link it with strokeId, in this call or before it, or have the knob follow something else ("mix" is everything together).`,
+      )
+    }
+    next = setVisualKnob(next, id, knob, {
+      ...(value !== undefined ? { value } : {}),
+      ...(follows !== undefined ? { follows: follows === 'none' || !isVisualSource(follows) ? null : follows } : {}),
+    })
+  }
+  return next
+}
+
+// Schemas -------------------------------------------------------------------------
+
+const VISUAL = integer('The visual, by its number in get_visuals: counted from the first from 1.', { minimum: 1, maximum: VISUAL_MAX })
+const KIND = string(`A style's id or a bend's, from list_visual_styles: "${VISUAL_STYLES[0].id}", "${VISUAL_BENDS[0].id}".`, { maxLength: 40 })
+const VARIATION = choice('Which of a style\'s two variations it is drawn in: a, the first, or b. A bend has none.', ['a', 'b'])
+const STROKE_ID = string('A stroke id from list_strokes or add_strokes: the visual is linked to it, and shows while that stroke sounds.')
+const ROW = integer(`Its row in the Visuals section, 1 at the top to ${VISUAL_LANES}: a visual in a lower row is drawn over the ones above. Left out, a new visual takes the first free row.`, { minimum: 1, maximum: VISUAL_LANES })
+const START_BEAT = number('Where its stretch starts, in beats from 0 at the start of the piece (a quarter note is one beat).', { minimum: 0, maximum: MAX_FIELD_BEATS })
+const LENGTH_BEATS = number(`How long its stretch is, in beats. Held to the end of the piece; left out for a new stretch, ${VISUAL_FIRST_BEATS} beats.`, { minimum: VISUAL_SHORTEST_BEATS, maximum: MAX_FIELD_BEATS })
+const KNOBS = list(
+  'Knobs to turn. Each entry names a knob of the visual\'s kind and gives value, follows or both.',
+  object(
+    {
+      knob: string('The knob\'s id: level, size, glow or colour for a style; a bend has its own (list_visual_styles).', { maxLength: 24 }),
+      value: number('Where the knob stands, 0 to 1. For a knob that follows something, how far it is moved.', { minimum: 0, maximum: 1 }),
+      follows: choice('What moves the knob: a source from list_visual_styles, or "none" for a knob that stays where it stands. "stroke" needs a visual that is linked to one.', [
+        ...VISUAL_SOURCES.map((source) => source.id),
+        'none',
+      ]),
+    },
+    ['knob'],
+  ),
+  { maxItems: 8 },
+)
+
+const describeKnobSpec = (knob: VisualKnobSpec) => ({
+  id: knob.id,
+  name: knob.name,
+  what: knob.what,
+  first: knob.first,
+  ...(knob.follows ? { follows: knob.follows } : {}),
+})
+
+/** The words of a query, each of which a style must have somewhere to be listed. */
+const queryWords = (query: string | undefined): string[] => query?.toLowerCase().match(/[a-z0-9]+/g) ?? []
+
+const hasWords = (words: readonly string[], ...texts: readonly string[]): boolean => {
+  const text = texts.join(' ').toLowerCase()
+  return words.every((word) => text.includes(word))
+}
+
+const describeStyle = (style: VisualStyle) => ({
+  id: style.id,
+  name: style.name,
+  group: groupNames.get(style.group) ?? style.group,
+  a: style.variations[0],
+  b: style.variations[1],
+  what: style.what,
+  follows: style.follows,
+})
+
+const GROUP_IDS = [...VISUAL_GROUPS.map((group) => group.id), 'bends'] as const
+
+// The tools -----------------------------------------------------------------------
+
+export const visualTools: AgentTool[] = [
+  {
+    name: 'list_visual_styles',
+    title: 'List the visual styles and bends',
+    description: `What there is to draw a piece's visuals with. Visuals are pictures that follow the music; the person finds them in the browser's Visuals tab, where the Styles part lists every style in its group and the bends, and a click on a row shows it alone in the picture. A style paints: each has two variations (a and b) and the knobs Level, Size, Glow and Colour. A bend (${VISUAL_BENDS.map((bend) => bend.name).join(', ')}) draws nothing itself and works on what was painted before it, with knobs of its own. The answer has the groups, the styles (id, name, group, a and b, what the picture is, and what in the music it follows), the bends with their knobs, the knobs every style has (first is where a knob stands on a new visual), the palettes, the sources a knob can follow, and the limits: how many visuals a piece holds and how many rows the Visuals section has. There are ${VISUAL_STYLES.length} styles and their words are long, so narrow them: group lists one group (or "bends" for the bends alone), and query lists the styles that have every one of its words in their name, variations, picture or what they follow ("water night"), as the search field of the Styles part does. An agent cannot see the picture: these words are what it picks by. add_visual and update_visual take an id from here as kind.`,
+    area: 'strokes',
+    input: object({
+      group: choice(`Only the styles of this group (${VISUAL_GROUPS.map((group) => `${group.id}: ${group.name}`).join(', ')}), or "bends" for the bends and no styles.`, GROUP_IDS),
+      query: string('Words a style must all have, in its name, its variations, what it draws or what it follows: "tunnel", "water night".', { maxLength: 120 }),
+    }),
+    readOnly: true,
+    run: (args: { group?: (typeof GROUP_IDS)[number]; query?: string }) => {
+      const words = queryWords(args.query)
+      const styles =
+        args.group === 'bends'
+          ? []
+          : VISUAL_STYLES.filter(
+              (style) =>
+                (args.group === undefined || style.group === args.group) &&
+                hasWords(words, style.id, style.name, style.variations[0], style.variations[1], style.what, style.follows),
+            )
+      // The bends are few: listed whole unless a group of styles was asked for, and narrowed by the words like the styles.
+      const bends =
+        args.group === undefined || args.group === 'bends'
+          ? VISUAL_BENDS.filter((bend) => hasWords(words, bend.id, bend.name, bend.what, ...bend.knobs.map((knob) => `${knob.name} ${knob.what}`)))
+          : []
+      const narrowed = args.group !== undefined || words.length > 0
+      return {
+        groups: VISUAL_GROUPS.map((group) => ({
+          id: group.id,
+          name: group.name,
+          styles: VISUAL_STYLES.filter((style) => style.group === group.id).length,
+        })),
+        styles: styles.map(describeStyle),
+        bends: bends.map((bend) => ({ id: bend.id, name: bend.name, what: bend.what, knobs: bend.knobs.map(describeKnobSpec) })),
+        styleKnobs: STYLE_KNOBS.map(describeKnobSpec),
+        palettes: VISUAL_PALETTES.map((palette) => ({ id: palette.id, name: palette.name })),
+        sources: VISUAL_SOURCES.map((source) => ({ id: source.id, name: source.name, what: source.what })),
+        limits: { visuals: VISUAL_MAX, rows: VISUAL_LANES, shortestBeats: VISUAL_SHORTEST_BEATS },
+        ...(narrowed && styles.length === 0 && bends.length === 0
+          ? { note: 'No style or bend has all of that: use fewer words, or another group. With neither, every style is listed.' }
+          : {}),
+      }
+    },
+  },
+  {
+    name: 'get_visuals',
+    title: 'Read the piece\'s visuals',
+    description: `The visuals of the piece: pictures that follow the music, saved with the piece and undone with it. It is what the Piece part of the browser's Visuals tab lists: palette and grain, which lie over every visual alike, and the visuals numbered from 1 in the order they were added. Each has its kind (a style, which paints, or a bend, which works on what was painted before it), its name, its variation (a or b, styles only), where it is, and its knobs: value is where a knob stands, 0 to 1, and follows is there when something in the music moves it; where it stands then says how far. where is one of three: the stroke it is linked to (it shows while that stroke sounds; a stroke that is removed takes its visual with it, and a stroke that is cut passes it on to its first part), the whole piece in a row of the Visuals section, or a stretch of the section: row, startBeat counted from 0 at the start of the piece, lengthBeats, and startBar counted from 1. The section is a lane under the ruler of the timeline with ${VISUAL_LANES} rows, and a visual in a lower row is drawn over the ones above. selected marks the visual picked in the list; unknown marks a kind this build cannot draw, which is kept as it came. shown says what the person has up: the Visuals tab, the section in the timeline, the picture filling the window (show_visuals). drawn is false where the browser has no WebGL 2: no picture is drawn there, and the visuals can still be edited and are kept.`,
+    area: 'strokes',
+    input: NO_ARGUMENTS,
+    readOnly: true,
+    run: async (_args: Record<string, never>, host) => {
+      await host.settle()
+      return describeVisuals(host)
+    },
+  },
+  {
+    name: 'add_visual',
+    title: 'Add a visual',
+    description: `Adds a visual to the piece: a style or a bend from list_visual_styles, as Add in the Styles part of the browser's Visuals tab does, or a row dragged from there. Where it goes is one of three. With no place given it is drawn for the whole piece, in the first free row of the Visuals section (Add). With row, startBeat and lengthBeats it is drawn for that stretch of the piece (a row dragged onto the section): beats count from 0 at the start of the piece, startBeat alone gives it ${VISUAL_FIRST_BEATS} beats, a length is held to the end of the piece, and the section comes up in the timeline so that its block is seen. With strokeId it is linked to that stroke and shows while the stroke sounds (a row dragged onto a stroke). variation b picks a style's second variation; knobs turns knobs in the same step, as update_visual takes them. The new visual is the one picked in the list. One undo step, saved with the piece, which holds up to ${VISUAL_MAX}. Returns its number and the piece's visuals as get_visuals gives them.`,
+    area: 'strokes',
+    input: object(
+      {
+        kind: KIND,
+        variation: VARIATION,
+        strokeId: STROKE_ID,
+        row: ROW,
+        startBeat: START_BEAT,
+        lengthBeats: LENGTH_BEATS,
+        knobs: KNOBS,
+      },
+      ['kind'],
+    ),
+    run: async (args: PlaceArgs & { kind: string; variation?: 'a' | 'b'; knobs?: KnobArgs[] }, host) => {
+      needKind(args.kind)
+      if (args.variation === 'b' && !paints(args.kind)) {
+        fail(`${visualKindName(args.kind)} is a bend and has no variations: leave variation out.`)
+      }
+      if (args.strokeId !== undefined && inSection(args)) fail(ONE_PLACE)
+      let place: VisualPlace = {}
+      if (args.strokeId !== undefined) {
+        place = { stroke: findStroke(host, args.strokeId).id }
+      } else if (args.startBeat !== undefined || args.lengthBeats !== undefined) {
+        const stretch = stretchOf(args.startBeat ?? 0, args.lengthBeats ?? VISUAL_FIRST_BEATS, true)
+        place = { ...(args.row !== undefined ? { lane: args.row - 1 } : {}), ...stretch }
+      } else if (args.row !== undefined) {
+        place = { lane: args.row - 1 }
+      }
+      const before = host.arrangement.snapshot.visuals
+      const edit = addVisual(before, args.kind, place, args.variation === 'b' ? 1 : 0)
+      if (!edit.visual) fail(`The piece has its ${VISUAL_MAX} visuals: remove one first (remove_visual).`)
+      const { id } = edit.visual
+      // The knobs with it, so that undo takes back the visual and what was turned on it together.
+      const next = args.knobs ? turnKnobs(edit.set, id, before.list.length + 1, args.knobs) : edit.set
+      host.arrangement.setVisuals(next, `Add ${visualLabel(edit.visual)}`)
+      host.selectVisual(id)
+      if (inSection(args)) host.showVisuals({ section: true })
+      await host.settle()
+      return { visual: visualNumber(host.arrangement.snapshot.visuals, id), ...describeVisuals(host) }
+    },
+  },
+  {
+    name: 'update_visual',
+    title: 'Change a visual',
+    description: `Changes one visual of the piece, by its number in get_visuals: what its row in the Piece part of the browser's Visuals tab and its block in the Visuals section do. kind gives it another style or bend where it is (its knobs start anew when the new kind has other knobs), and variation switches a style between its two variations. knobs turns knobs: value is where a knob stands, 0 to 1, and follows names what moves it, a source from list_visual_styles (the whole mix, its stroke, low, mid or high, a kind of sound, hits, cues, keys, the live input, a dial of the perform deck, the place in the piece), or "none" for a knob that stays where it stands. A knob that follows is moved by its source, and where it stands says how far. Where it is: strokeId links it to a stroke, so it shows while that stroke sounds (Link, or the visual dragged onto a stroke); wholePiece true draws it for the whole piece (Unlink, Whole piece, a double click on its block); row, startBeat and lengthBeats put it on a stretch of the section (its block dragged, or an end of it; the arrow keys): what is left out stays as it is, beats count from 0 at the start of the piece, a length is held to its end, and the section comes up in the timeline. Everything given in one call is one undo step, saved with the piece. Returns the visual's number and the piece's visuals.`,
+    area: 'strokes',
+    input: object(
+      {
+        visual: VISUAL,
+        kind: KIND,
+        variation: VARIATION,
+        knobs: KNOBS,
+        strokeId: STROKE_ID,
+        wholePiece: boolean('true draws it for the whole piece, in the Visuals section: a linked visual lets go of its stroke. With row, in that row.'),
+        row: ROW,
+        startBeat: START_BEAT,
+        lengthBeats: LENGTH_BEATS,
+      },
+      ['visual'],
+    ),
+    run: async (
+      args: PlaceArgs & { visual: number; kind?: string; variation?: 'a' | 'b'; knobs?: KnobArgs[] },
+      host,
+    ) => {
+      const was = need(host, args.visual)
+      const { id } = was
+      const whole = args.wholePiece === true
+      const stretch = args.startBeat !== undefined || args.lengthBeats !== undefined
+      const placed = args.strokeId !== undefined || whole || inSection(args)
+      if (args.kind === undefined && args.variation === undefined && !args.knobs?.length && !placed) {
+        fail('Give something to change: kind, variation, knobs, or where it is (strokeId, wholePiece true, or row, startBeat and lengthBeats).')
+      }
+      if (args.strokeId !== undefined && (whole || inSection(args))) fail(ONE_PLACE)
+      if (whole && stretch) fail('Give wholePiece true for the whole piece, or startBeat and lengthBeats for a stretch of it, not both.')
+
+      const before = host.arrangement.snapshot.visuals
+      let next = before
+      if (args.kind !== undefined) {
+        needKind(args.kind)
+        next = setVisualKind(next, id, args.kind)
+      }
+      if (args.variation !== undefined) {
+        const { kind } = inSet(next, id)
+        if (!paints(kind)) fail(`${visualKindName(kind)} is no style of this build and has no variations: leave variation out, or give it a style as kind.`)
+        next = setVisualVariation(next, id, args.variation === 'b' ? 1 : 0)
+      }
+      // Where it is before its knobs, so that a knob can follow the stroke it is linked to in the same call.
+      const lane = args.row !== undefined ? { lane: args.row - 1 } : {}
+      if (args.strokeId !== undefined) {
+        next = linkVisual(next, id, findStroke(host, args.strokeId).id)
+      } else if (whole) {
+        next = placeVisual(next, id, { ...lane, beat: 0, beats: null })
+      } else if (stretch) {
+        // A visual that has a stretch keeps what of it is not given; one that had none starts a new one.
+        const start = was.stroke === null && was.beats !== null ? was.beat : 0
+        const length = was.stroke === null && was.beats !== null ? was.beats : VISUAL_FIRST_BEATS
+        next = placeVisual(next, id, { ...lane, ...stretchOf(args.startBeat ?? start, args.lengthBeats ?? length, args.startBeat !== undefined) })
+      } else if (args.row !== undefined) {
+        if (was.stroke !== null) {
+          fail(`Visual ${args.visual} is linked to a stroke and has no row: give wholePiece true, or startBeat and lengthBeats, to draw it in the Visuals section instead, and row with it.`)
+        }
+        next = placeVisual(next, id, lane)
+      }
+      if (args.knobs) next = turnKnobs(next, id, args.visual, args.knobs)
+
+      const now = inSet(next, id)
+      const moved = now.stroke !== was.stroke || now.lane !== was.lane || now.beat !== was.beat || now.beats !== was.beats
+      const onlyMoved = moved && args.kind === undefined && args.variation === undefined && !args.knobs?.length
+      const label = onlyMoved ? (args.strokeId !== undefined ? 'Link' : 'Move') : 'Change'
+      // One write for all of it: one undo step. A call that leaves the visual as it was writes nothing.
+      if (!sameVisualSet(before, next)) host.arrangement.setVisuals(next, `${label} ${visualLabel(now)}`)
+      host.selectVisual(id)
+      if (args.strokeId === undefined && inSection(args)) host.showVisuals({ section: true })
+      await host.settle()
+      return { visual: visualNumber(host.arrangement.snapshot.visuals, id), ...describeVisuals(host) }
+    },
+  },
+  {
+    name: 'remove_visual',
+    title: 'Remove a visual',
+    description:
+      'Takes a visual out of the piece: Remove in the Piece part of the browser\'s Visuals tab, or Delete with its block selected in the Visuals section. The visuals after it each count one lower, so the one that was third is then visual 2. With all: true every visual goes; the palette and the grain stay as they are. One undo step. Returns the piece\'s visuals.',
+    area: 'strokes',
+    input: object({ visual: VISUAL, all: boolean('Remove every visual of the piece.') }),
+    run: async (args: { visual?: number; all?: boolean }, host) => {
+      if (args.all && args.visual !== undefined) fail('Give visual or all, not both.')
+      const set = host.arrangement.snapshot.visuals
+      if (args.all) {
+        if (set.list.length > 0) host.arrangement.setVisuals({ ...set, list: [] }, 'Remove visuals')
+        host.selectVisual(null)
+      } else {
+        if (args.visual === undefined) fail('Say which visual to remove (visual, its number in get_visuals), or all: true.')
+        const visual = need(host, args.visual)
+        host.arrangement.setVisuals(removeVisual(set, visual.id), `Remove ${visualLabel(visual)}`)
+        if (host.state().visuals.selectedId === visual.id) host.selectVisual(null)
+      }
+      await host.settle()
+      return describeVisuals(host)
+    },
+  },
+  {
+    name: 'set_visual_look',
+    title: 'Set the palette and grain of the picture',
+    description:
+      'Sets what lies over every visual of the piece alike: the palette and the grain, the first two rows of the Piece part of the browser\'s Visuals tab. A visual draws itself in the colours of the sounds; the palette then takes the vividness down and can fold every colour into one family (list_visual_styles has the palettes), and a visual\'s own Colour knob turns its colours before that. grain is how much film grain lies over the picture, 0 to 1. Both are saved with the piece, and one call is one undo step. Returns the piece\'s visuals.',
+    area: 'strokes',
+    input: object({
+      palette: choice('The palette the picture is shown in, by its id.', VISUAL_PALETTES.map((palette) => palette.id)),
+      grain: number('How much film grain lies over the picture: 0 is none, 1 the most.', { minimum: 0, maximum: 1 }),
+    }),
+    run: async (args: { palette?: string; grain?: number }, host) => {
+      if (args.palette === undefined && args.grain === undefined) fail('Give palette (an id from list_visual_styles), grain (0 to 1), or both.')
+      const before = host.arrangement.snapshot.visuals
+      let next = before
+      if (args.palette !== undefined) next = setVisualPalette(next, args.palette)
+      if (args.grain !== undefined) next = setVisualGrain(next, args.grain)
+      if (!sameVisualSet(before, next)) {
+        const label = args.palette === undefined ? 'Change grain' : args.grain === undefined ? 'Change palette' : 'Change palette and grain'
+        host.arrangement.setVisuals(next, label)
+      }
+      await host.settle()
+      return describeVisuals(host)
+    },
+  },
+  {
+    name: 'show_visuals',
+    title: 'Show the Visuals tab, section or full picture',
+    description:
+      'Changes what the person sees of the visuals, never the piece: nothing here is saved with it, and nothing is an undo step. tab true brings up the browser\'s Visuals tab, with the picture of the piece at its top, and shows the browser if it was put away; tab false goes back to the samples. section shows the Visuals section in the timeline, a lane under the ruler where a visual is drawn for a stretch of the piece, or puts it away (the Section cell; kept in this browser). full has the picture fill the window (the Full cell): the person brings the page back with Escape or a click, and full false does the same. select picks a visual by its number in get_visuals, as a click on its row or on its block does, so that the Piece part shows its knobs; 0 picks none. With nothing given it only reads. Returns shown (tab, section, full), the number of the visual that is picked, and drawn, which is false where this browser has no WebGL 2 and draws no picture.',
+    area: 'strokes',
+    input: object({
+      tab: boolean('Bring up the Visuals tab of the browser (true), or go back to its samples if that tab is up (false).'),
+      section: boolean('Show the Visuals section in the timeline, or put it away.'),
+      full: boolean('Have the picture fill the window, or bring the page back.'),
+      select: integer('The visual to pick, by its number in get_visuals; 0 picks none.', { minimum: 0, maximum: VISUAL_MAX }),
+    }),
+    run: async (args: { tab?: boolean; section?: boolean; full?: boolean; select?: number }, host) => {
+      // Looked up first: a number that is no visual's changes nothing.
+      const picked = args.select === undefined || args.select === 0 ? null : need(host, args.select)
+      const state = host.state()
+      if (args.tab === true) {
+        host.showBrowser({ mode: 'visuals' })
+        if (!state.browserShown) host.setBrowserShown(true)
+      } else if (args.tab === false && state.browser.mode === 'visuals') {
+        host.showBrowser({ mode: 'samples' })
+      }
+      if (args.section !== undefined || args.full !== undefined) {
+        host.showVisuals({
+          ...(args.section !== undefined ? { section: args.section } : {}),
+          ...(args.full !== undefined ? { full: args.full } : {}),
+        })
+      }
+      if (args.select !== undefined) host.selectVisual(picked ? picked.id : null)
+      await host.settle()
+      const after = host.state().visuals
+      const selected = after.selectedId === null ? 0 : visualNumber(host.arrangement.snapshot.visuals, after.selectedId)
+      return {
+        shown: describeShown(host),
+        ...(selected > 0 ? { selected } : {}),
+        drawn: after.drawn,
+        ...(after.drawn ? {} : { note: VISUALS_NOT_DRAWN }),
+      }
+    },
+  },
+]

@@ -28,6 +28,7 @@ import { STRIP_VIEWS, type StripView } from '@/pages/live/workstation-layout'
 import { agentGuide } from '../guide'
 import { describeMarkers } from './markers'
 import { describePerformBriefly } from './perform'
+import { describeVisualsBriefly } from './visuals'
 import type { KeySource, ModelFrom } from '../desktop'
 import type { AgentHost } from '../host'
 import { mainStationNamed } from '../station-routes'
@@ -432,6 +433,7 @@ export function describeState(host: AgentHost) {
     )
   }
   const performed = describePerformBriefly(host)
+  const visuals = describeVisualsBriefly(host)
   if (performed.performing) {
     hints.push(
       'The piece is being performed: a scene, sounds brought in or taken out, or a dial ride on top of it, so what is heard is not the mix alone. get_perform says where it stands; reset_performance gives the piece back as it was composed.',
@@ -629,6 +631,8 @@ export function describeState(host: AgentHost) {
     made: { sounds: made.sounds.length, presets: made.presets.length, chains: made.chains.length },
     // Performing: how many scenes and cues the piece has, the scene in play, and whether anything rides on the piece (get_perform has the rest).
     perform: performed,
+    // The pictures that follow the music, only where the piece has any or the page shows their section or the picture whole: how many, the palette and grain over them, and what is shown (get_visuals has the rest).
+    ...(visuals ? { visuals } : {}),
     // The Publish page of the Export panel: the SoundCloud account, and where the upload is (get_soundcloud has the rest).
     soundcloud: describeSoundcloudBriefly(host),
     // The page's other side: where a publish to the site's public place is, and how many pieces the account has there once that was read (get_published has the rest).

@@ -12098,3 +12098,9 @@ html.al-number-dragging * {
     display: none;
   }
 }
+
+/* A stroke a carried visual is over: let go here, the visual is linked to it. */
+.al-surface .lm-stroke[data-visual-over] {
+  outline: 1px solid var(--lm-accent);
+  outline-offset: 1px;
+}
