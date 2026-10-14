@@ -420,7 +420,7 @@ export const patchTools: AgentTool[] = [
     name: 'load_chain',
     title: 'Load a chain',
     description:
-      'Puts an effect chain on a channel in place of the effects it has: a click on a row of the Chains list, with "Onto" set to the channel. It is saved with the arrangement and one undo step. On the master the plate reverb stays in front of the chain while it is the first effect there, and the limiter stays, last, after the chain; a chain that brings a limiter of its own puts that one in its place, and the Auto gain the piece\'s limiter had goes over to it unless the chain names its own, so the piece is not dropped by what Auto gain had added.',
+      'Puts an effect chain on a channel in place of the effects it has: a click on a row of the Chains list, with "Onto" set to the channel. It is saved with the arrangement and one undo step. On the master a plate reverb that is first stays first, and the limiter stays, last, after the chain; a chain that brings a limiter of its own puts that one in its place, and the Auto gain the piece\'s limiter had goes over to it unless the chain names its own, so the piece is not dropped by what Auto gain had added.',
     area: 'patches',
     input: object({ patchId: PATCH_ID, ...CHANNEL_ARGUMENTS }, ['patchId', 'channel']),
     needsAudio: true,
@@ -623,7 +623,7 @@ export const patchTools: AgentTool[] = [
     name: 'save_chain',
     title: 'Save an effect chain',
     description:
-      `Makes an effect chain (an effect preset) and keeps it in the Chains list under "Made". Either list its effects, or leave effects out and name a channel to capture the effects on it right now (on the master without the plate reverb while that is its first effect: the plate stays with the piece, and load_chain leaves it standing in front of the chain). Give id to replace a made chain. ${MEASURED}`,
+      `Makes an effect chain (an effect preset) and keeps it in the Chains list under "Made". Either list its effects, or leave effects out and name a channel to capture the effects on it right now (on the master without a plate reverb that is first, which load_chain leaves standing). Give id to replace a made chain. ${MEASURED}`,
     area: 'patches',
     input: object(
       {
