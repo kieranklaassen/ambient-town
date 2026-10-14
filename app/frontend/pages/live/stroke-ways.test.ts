@@ -38,6 +38,7 @@ import {
   wayRecounted,
   waySentence,
   wayShown,
+  waysListed,
   waysOffered,
   withWay,
   type StrokeWay,
@@ -821,16 +822,17 @@ describe('a way asked of the main station', () => {
 })
 
 describe('what the menu shows of a stroke\'s way', () => {
-  it('is the list, what its own way has to play now, and the cells of How far, read together', () => {
+  it('is every way listed, the ones it can be given, what its own way has to play now, and the cells of How far, read together', () => {
     const plain = laid(phrase)
-    expect(wayShown(plain, { seed: SEED })).toEqual({ offered: waysOffered(plain, { seed: SEED }), now: null, far: [] })
+    expect(wayShown(plain, { seed: SEED })).toEqual({ all: waysListed(plain, { seed: SEED }), offered: waysOffered(plain, { seed: SEED }), now: null, far: [] })
     const [on] = strokesGivenWay([plain], ['a'], { way: first }, { seed: SEED }).given
     const shown = wayShown(on, { seed: SEED })
     expect(shown.offered).toEqual(waysOffered(on, { seed: SEED }))
+    expect(shown.all).toEqual(waysListed(on, { seed: SEED }))
     expect(shown.now).toEqual(wayNow(on, { seed: SEED }))
     expect(shown.now).toEqual({ passes: on.way!.takes, why: null })
     expect(shown.far).toEqual(wayFarCells(on, { seed: SEED }))
     // A stroke of audio has a sentence and nothing else.
-    expect(wayShown(rain(), { seed: SEED })).toEqual({ offered: waysOffered(rain(), { seed: SEED }), now: null, far: [] })
+    expect(wayShown(rain(), { seed: SEED })).toEqual({ all: waysListed(rain(), { seed: SEED }), offered: waysOffered(rain(), { seed: SEED }), now: null, far: [] })
   })
 })

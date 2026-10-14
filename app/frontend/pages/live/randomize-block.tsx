@@ -4,7 +4,9 @@
 // is where a stroke's settings are looked for. It is
 // set now and then and stands in front of effects that are worked all the
 // time, so it takes the least room it can: where the bar is high enough its
-// knobs stand two by two, and its head folds it to a spine.
+// knobs stand two by two, and its head folds it to a spine. With a stroke
+// selected it has the way the stroke is played beside them (`randomize-way.tsx`),
+// and is as much wider.
 
 import { useEffect, useRef } from 'react'
 
@@ -17,6 +19,7 @@ import { keyLine } from './info-keys'
 import { STRIP_KNOB_SIZE } from './instrument-rack'
 import { shortcutLabel } from './keymap'
 import { PLAYS_AS_IT_IS, VARY_FIELDS, VARY_FOR_ALL, VARY_KEEPS, chanceInfo, type RandomizeTools } from './randomize'
+import WayPart from './randomize-way'
 import { DEFAULT_VARY } from './stroke-variants'
 import { useSwitchedOff } from './use-station-notes'
 
@@ -44,6 +47,7 @@ export default function RandomizeBlock({
   stroke,
   onChance,
   sound,
+  way = null,
   open = true,
   onOpenChange,
   square = false,
@@ -83,7 +87,7 @@ export default function RandomizeBlock({
           {...infoProps(
             'Randomize',
             infoText(
-              'Randomize, folded to this spine to leave the effects the room. A press opens it again: how far each new stroke is from the sound as listed, Again, and how often the selected stroke sounds.',
+              'Randomize, folded to this spine to leave the effects the room. A press opens it again: how far each new stroke is from the sound as listed, Again, how often the selected stroke sounds, and the way it is played.',
               FOLD_KEEPS,
             ),
           )}
@@ -99,8 +103,8 @@ export default function RandomizeBlock({
   return (
     <DeviceFrame
       title="Randomize"
-      info="What is left to chance about the strokes of this sound: how far each new stroke is from the sound as listed, Again for another variant, and how often the selected stroke sounds. The same settings are in the right-click menu of a stroke and of a sample in the list."
-      className={`${square ? 'w-[114px]' : 'w-[212px]'} shrink-0 ${className}`}
+      info="What is left to chance about the strokes of this sound: how far each new stroke is from the sound as listed, Again for another variant, how often the selected stroke sounds, and the way it is played, with every way listed and drawn. The same settings are in the right-click menu of a stroke and of a sample in the list."
+      className={`${way ? (square ? 'w-[358px]' : 'w-[700px]') : square ? 'w-[114px]' : 'w-[212px]'} shrink-0 ${className}`}
       data-testid="device-randomize"
       actions={
         onOpenChange && (
@@ -123,7 +127,7 @@ export default function RandomizeBlock({
         )
       }
     >
-      <div className="al-randomize-room">
+      <div className="al-randomize-room" data-way={way ? '' : undefined}>
         <div className="al-randomize" data-off={held ? '' : undefined} data-square={square ? '' : undefined}>
           <Group
             name="New strokes vary"
@@ -212,6 +216,7 @@ export default function RandomizeBlock({
             </div>
           </Group>
         </div>
+        {way && <WayPart {...way} square={square} />}
       </div>
     </DeviceFrame>
   )
