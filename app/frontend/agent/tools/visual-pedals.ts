@@ -133,7 +133,7 @@ export function visualPedalTools(describe: (host: AgentHost) => object): AgentTo
       name: 'lift_pedal',
       title: 'Take a pedal off the picture',
       description:
-        'Takes a pedal off the picture of the piece\'s visuals: Take off, under the picked pedal in the Pedals part of the browser\'s Visuals tab, or a press on its row there. pedal is its number in get_visuals, counted from the first from 1; the pedals after it each count one lower. With all: true every pedal goes. The effects themselves stay in the piece as they are, and sound as before: only the picture changes. One undo step. Returns the piece\'s visuals.',
+        'Takes a pedal off the picture of the piece\'s visuals: Take off, under the picked pedal in the Pedals part of the browser\'s Visuals tab. pedal is its number in get_visuals, counted from the first from 1; the pedals after it each count one lower. With all: true every pedal goes. The effects themselves stay in the piece as they are, and sound as before: only the picture changes. One undo step. Returns the piece\'s visuals.',
       area: 'strokes',
       input: object({
         pedal: integer('The pedal, by its number in get_visuals: counted from the first from 1.', { minimum: 1, maximum: VISUAL_PEDALS_MAX }),
