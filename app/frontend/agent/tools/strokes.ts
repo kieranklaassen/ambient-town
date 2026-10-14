@@ -161,11 +161,11 @@ export const STROKE_FIELDS = {
     maximum: MAX_STROKE_ROWS,
   }),
   offsetSec: number(
-    'Where in the sound playback enters, in seconds (default 0). A stroke longer than what is left of the sound from there repeats that part. Set on a stroke that has a phaseSec, the stroke begins at this offset and the phase is dropped, unless phaseSec is given with it.',
+    "Where in the sound playback enters, in seconds (default 0); a longer stroke repeats the sound from there. Set without phaseSec, it drops the stroke's phaseSec.",
     { minimum: 0 },
   ),
   phaseSec: number(
-    'How far into its first repeat the stroke begins, in seconds (default 0, the top): what the piece after a cut inside a repeat has (split_strokes). It goes on from there and comes round to offsetSec, the top of the part it repeats. Only a stroke that repeats keeps one: on a stroke that ends before its sound comes round it is added to offsetSec, since the stroke plays the sound once from there.',
+    'How far into its first repeat the stroke begins, in seconds (default 0): what the piece after a cut inside a repeat has. It comes round to offsetSec. Kept only while the stroke repeats; else it is added to offsetSec.',
     { minimum: 0 },
   ),
   gainDb: number(
@@ -176,7 +176,7 @@ export const STROKE_FIELDS = {
   fadeOutSec: number('Fade out, in seconds.', { minimum: 0 }),
   muted: boolean('A muted stroke stays on the field and is left out of playback.'),
   reversed: boolean(
-    'Play the sound backwards. Turning a stroke round keeps the part of the sound it plays and plays it the other way: one that repeats then begins as far short of the top of its sound as it ended into a repeat (its phaseSec changes with it), unless offsetSec or phaseSec is given in the same call. The one exception to the same part is a stroke that repeats from an offsetSec: backwards it repeats the start of its sound up to that offset short of its end, a part as long and that much earlier.',
+    'Play the sound backwards. A stroke turned round plays what it played, the other way: one that repeats begins as far short of the top as it ended into a repeat (phaseSec changes), unless offsetSec or phaseSec is given with it; one that repeats from an offsetSec plays a part as long, that much earlier.',
   ),
   chance: number(
     `How often it sounds: its chance on each pass of the loop, ${CHANCE_MIN} to 1 (default 1, every pass). At 0.67 it sounds on about two passes in three and sits the others out, whole. Which passes those are is drawn from the piece's seed (set_seed), so they are the same every time; Sounds in the toolbar, which offers 3 in 4, 2 in 3, 1 in 2, 1 in 3 and 1 in 4. Several strokes with a chance make a loop that never plays twice the same way, and still plays back exactly.`,
