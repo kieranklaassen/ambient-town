@@ -34,8 +34,9 @@ download counts as a new app to the Mac, so it asks again after each one.
 What is on the download page is as new as the last time it was published,
 not as new as main. A new one is built on a Mac and sent to the site from
 there: `npm run desktop:package -- --universal`, then `npm run
-desktop:publish`. `docs/desktop-download.md` has the commands, what the
-universal build needs, and who may publish.
+desktop:publish`, or `npm run desktop:release`, which is both and the host's
+build in one run once signing is set up. `docs/desktop-download.md` has the
+commands, what the universal build needs, and who may publish.
 
 The app looks for a newer build by itself, a little after it starts and then
 every few hours, and **Check for Updates…** in its menu looks at once. A copy
@@ -45,8 +46,8 @@ one is, to download as the first time. It never restarts by itself.
 **Settings**, **Updates** has which copy this is, how the update stands, and
 **Look for updates by itself**, which switches the looking off. A copy from
 before this, and any copy run from a checkout, looks for nothing.
-`docs/desktop-download.md` has the rest under Updates, and that none of the
-installing has been run on a Mac.
+`docs/desktop-download.md` has the rest under Updates, and that no copy has
+put a newer build in on a Mac yet.
 
 The **Desktop app** workflow (**Actions → Desktop app → Run workflow** on
 main) still builds the app on a Mac runner, opens it there and runs the
@@ -65,8 +66,8 @@ hardened runtime and with the entitlement that lets the host load other
 makers' plug-ins (`entitlements.mac.plist`), notarizes, and makes a zip of
 the app beside the disk image for the copies in use to update themselves
 from. `docs/desktop-download.md` says what to do once with an Apple Developer
-account. That path has never been run, and the workflow has no certificate:
-it builds ad-hoc. The plug-in host
+account. That path first ran on a Mac on 2026-10-13, for one build; the
+workflow has no certificate: it builds ad-hoc. The plug-in host
 inside the app is built with JUCE, so a copy handed to someone else falls
 under JUCE's terms (the AGPLv3, or the JUCE licence you hold); see live-mix's
 `docs/native.md`.

@@ -29,6 +29,7 @@
     "bridge": "node bridge/cli.mjs",
     "desktop:package": "npm run standalone && npm --prefix desktop run package --",
     "desktop:publish": "node desktop/publish.mjs",
+    "desktop:release": "node desktop/release.mjs",
     "desktop:signing": "node desktop/signing.mjs"
   },
   "dependencies": {
@@ -36,7 +37,7 @@
     "@fontsource-variable/jost": "^5.3.0",
     "@inertiajs/react": "^3.6.1",
     "@inertiajs/vite": "^3.6.1",
-    "@kieranklaassen/live-mix": "github:kieranklaassen/live-mix#3b82cdba994b92b0c38bf7e7618e857be45cf8a4",
+    "@kieranklaassen/live-mix": "github:kieranklaassen/live-mix#5f7243ad0348f95391ab5345128c638a05d68e42",
     "@kieranklaassen/swiss-grid": "github:kieranklaassen/swiss-grid",
     "@tailwindcss/forms": "^0.5.11",
     "@tailwindcss/typography": "^0.5.20",

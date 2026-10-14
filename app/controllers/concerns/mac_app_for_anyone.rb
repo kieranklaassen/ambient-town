@@ -1,8 +1,7 @@
 # The switch that hands the Mac app to anyone while the rest of the site is in early access
 # (MAC_APP_FOR_ANYONE, config/application.rb). With it on, the download page, the disk image
-# and the update archive ask for no code, and the landing page says where the app is. It
-# opens nothing on a site that is its owner's alone: there the sign-in stands in front of
-# the app as it does in front of everything else.
+# and the update archive ask for no code. It opens nothing on a site that is its owner's
+# alone: there the sign-in stands in front of the app as it does in front of everything else.
 module MacAppForAnyone
   extend ActiveSupport::Concern
 

@@ -2711,7 +2711,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const grainsOpenable = useMemo(() => {
     if (selected) {
       const whole = selected.sourceDurationSec
-      const into = whole && whole > 0 ? Math.min(1, Math.max(0, selected.offsetSec / whole)) : 0
+      const into = whole && whole > 0 ? Math.min(1, Math.max(0, (selected.offsetSec + (selected.phaseSec ?? 0)) / whole)) : 0
       return { soundId: selected.sampleId, name: selected.name, at: selected.reversed ? 1 - into : into }
     }
     return brushSample ? { soundId: brushSample.id, name: brushSample.name, at: undefined } : null
@@ -2729,7 +2729,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     scale: () => scale,
     chord: () => (answerChord === null ? null : (chordSetup.degrees[answerChord] ?? null)),
     stroke: () =>
-      selected ? { sampleId: selected.sampleId, name: selected.name, offsetSec: selected.offsetSec, durationSec: selected.durationSec } : null,
+      selected
+        ? { sampleId: selected.sampleId, name: selected.name, offsetSec: selected.offsetSec + (selected.phaseSec ?? 0), durationSec: selected.durationSec }
+        : null,
     load: async (soundId) => {
       const url = sampleUrl(soundId)
       return url ? ((await ensureSampleLoaded(soundId, url)) ?? null) : null

@@ -1,7 +1,6 @@
 import { useForm, usePage } from '@inertiajs/react'
-import { type FormEvent, type ReactNode, type RefObject, createContext, useContext, useEffect, useId, useRef, useState } from 'react'
+import { type FormEvent, type RefObject, createContext, useContext, useEffect, useId, useRef, useState } from 'react'
 
-import { useCarriedCode } from '@/lib/invite-link'
 import { PLACE } from '@/lib/place'
 
 import {
@@ -34,13 +33,8 @@ import { WIDE, picture, type Picture } from './pictures'
 import { Player } from './player'
 import { Town } from './town'
 
-/** Where the early access code is sent, and where on this page it is given. */
-const CODE_PATH = '/early-access'
-const CODE_HERE = '#code'
-/** Said with a code given here, so one that is wrong comes back here and not to the page that asks for it alone. */
-const CODE_FROM = 'welcome'
-/** Where a person with an account signs in. It asks for no code. */
-const SIGN_IN_PATH = '/session/new'
+/** The instrument, which whoever reads this page has been let in to. */
+const INSTRUMENT_PATH = '/'
 const INVITES_PATH = '/invites'
 
 /** Where the Mac app is downloaded, when the site has one and this visitor can have it. */
@@ -49,11 +43,9 @@ interface MacApp {
 }
 
 interface WelcomeProps {
-  /** This browser has already been let in: the door is offered open, not a place to give a code. */
-  inside: boolean
   /** The piece on the field of the first picture, drawn by the server for this visit: any whole number. */
   piece?: number
-  /** Null when there is no Mac app to download, or none for this visitor: the page then says so. */
+  /** Null when there is no Mac app to download: the page then says so. */
   macApp?: MacApp | null
 }
 
@@ -62,11 +54,13 @@ const MacAppContext = createContext<MacApp | null>(null)
 
 /**
  * The landing page: what the instrument is, a piece of it to hear, every part of it in a few
- * lines with the rest folded under them, and where to ask to be let in.
+ * lines with the rest folded under them, and where to leave an address for an invite. It is
+ * behind early access with the rest of the site, so whoever reads it is offered the
+ * instrument, open.
  * It is rendered on the server (ssr/ssr.tsx) and taken over in the browser (entrypoints/
  * welcome.tsx), and it works before that script arrives: the form posts as a plain form.
  */
-export default function Welcome({ inside, piece = 0, macApp = null }: WelcomeProps) {
+export default function Welcome({ piece = 0, macApp = null }: WelcomeProps) {
   const [scheme, setScheme] = useState<Scheme>('graphite')
 
   // The theme is the document's, as it is in the instrument, so the ground behind the page
@@ -77,7 +71,7 @@ export default function Welcome({ inside, piece = 0, macApp = null }: WelcomePro
 
   return (
     <MacAppContext.Provider value={macApp}>
-      <Bar inside={inside} />
+      <Bar />
       <main>
         <div className="wrap">
           <section className="hero">
@@ -91,7 +85,7 @@ export default function Welcome({ inside, piece = 0, macApp = null }: WelcomePro
                 </span>
               </p>
               <p className="lead">{HERO.lead}</p>
-              <InviteForm inside={inside}>{!inside && <CodeForm />}</InviteForm>
+              <InviteForm />
             </div>
             <div>
               <Loop />
@@ -171,7 +165,7 @@ export default function Welcome({ inside, piece = 0, macApp = null }: WelcomePro
 
           <section className="ask">
             <h2>{INVITE.button}.</h2>
-            <InviteForm inside={inside} />
+            <InviteForm />
           </section>
         </div>
       </main>
@@ -181,7 +175,7 @@ export default function Welcome({ inside, piece = 0, macApp = null }: WelcomePro
             {MAKER.foot} {MAKER.name}, {MAKER.roles} <Every />
           </p>
           <p>
-            <a href={inside ? '/' : CODE_HERE}>{inside ? INVITE.open : 'Enter your code'}</a>
+            <a href={INSTRUMENT_PATH}>{INVITE.open}</a>
           </p>
           <p className="small-print">{SMALL_PRINT}</p>
         </div>
@@ -190,7 +184,7 @@ export default function Welcome({ inside, piece = 0, macApp = null }: WelcomePro
   )
 }
 
-function Bar({ inside }: { inside: boolean }) {
+function Bar() {
   return (
     <header className="bar">
       <div className="wrap bar-in">
@@ -213,8 +207,8 @@ function Bar({ inside }: { inside: boolean }) {
         <a className="cell cell-small" href={PLACE.path}>
           {PLACE.label}
         </a>
-        <a className="cell cell-small" href={inside ? '/' : CODE_HERE}>
-          {inside ? INVITE.open : 'Enter code'}
+        <a className="cell cell-small" href={INSTRUMENT_PATH}>
+          {INVITE.open}
         </a>
       </div>
     </header>
@@ -226,7 +220,7 @@ function Bar({ inside }: { inside: boolean }) {
  * the page; without it the same form posts and the server sends the page back. Either way
  * what the server says, thanks or what was wrong, comes back on the page itself.
  */
-function InviteForm({ inside, children }: { inside: boolean; children?: ReactNode }) {
+function InviteForm() {
   const page = usePage()
   const field = useId()
   const input = useRef<HTMLInputElement>(null)
@@ -279,80 +273,9 @@ function InviteForm({ inside, children }: { inside: boolean; children?: ReactNod
         </form>
       )}
       <p className="invite-note">
-        {INVITE.note}{' '}
-        {inside ? (
-          <a href="/">{INVITE.open}</a>
-        ) : (
-          <>
-            {!children && (
-              <>
-                {INVITE.code} <a href={CODE_HERE}>{INVITE.enter}</a>.{' '}
-              </>
-            )}
-            {INVITE.account} <a href={SIGN_IN_PATH}>{INVITE.signIn}</a>.
-          </>
-        )}
+        {INVITE.note} <a href={INSTRUMENT_PATH}>{INVITE.open}</a>
       </p>
-      {children}
     </div>
-  )
-}
-
-/**
- * Where a code is given by someone who has one: it opens the instrument. It is sent as the
- * address above it is, with the page's script or without, and a code that is wrong comes
- * back to this field with what the server said. A visitor who came by an invite link has
- * the link's code put here and sent for them.
- */
-function CodeForm() {
-  const page = usePage()
-  const field = useId()
-  const input = useRef<HTMLInputElement>(null)
-  const form = useForm({ password: '', from: CODE_FROM })
-  const wrong = [page.props.errors?.password ?? []].flat().join(' ')
-
-  useTypedBefore(input, (typed) => form.setData('password', typed))
-  // A link's code that is refused leaves the visitor at the head of the page, which on a
-  // phone is above this field: the field is brought to them, ready to be corrected.
-  const opening = useCarriedCode({
-    fill: (code) => form.setData('password', code),
-    from: CODE_FROM,
-    refused: () => input.current?.focus(),
-  })
-
-  function submit(event: FormEvent) {
-    event.preventDefault()
-    form.post(CODE_PATH, { preserveScroll: true })
-  }
-
-  return (
-    <form className="code" id="code" method="post" action={CODE_PATH} onSubmit={submit}>
-      <input type="hidden" name="from" value={CODE_FROM} />
-      <div className="code-row">
-        <label htmlFor={field}>{INVITE.code}</label>
-        <input
-          ref={input}
-          id={field}
-          type="password"
-          name="password"
-          required
-          autoComplete="off"
-          placeholder={INVITE.codePlaceholder}
-          value={form.data.password}
-          onChange={(event) => form.setData('password', event.target.value)}
-          aria-invalid={wrong ? true : undefined}
-          aria-describedby={wrong ? `${field}-wrong` : undefined}
-        />
-        <button className="cell" type="submit" disabled={form.processing || opening}>
-          {opening ? INVITE.opening : INVITE.open}
-        </button>
-      </div>
-      {wrong && (
-        <p className="invite-wrong" id={`${field}-wrong`} role="alert">
-          {wrong}
-        </p>
-      )}
-    </form>
   )
 }
 
