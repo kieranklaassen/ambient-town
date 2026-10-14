@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
 // The pip on a row of the sound list: a stroke of that sound can differ from
-// pass to pass (pages/live/stroke-passes.ts). It is the bar a stroke draws for
+// pass to pass (pages/live/stroke-pass-marks.ts). It is the bar a stroke draws for
 // each of its different passes, beside the sound's kind, so the mark is met
 // in the list before it is met on the field.
 //

@@ -3,7 +3,7 @@ import { FooterNote, FooterTitle, GroupHeader, KindChips, ListFooter, LOADED_ROW
 import { LIBRARY_UNAVAILABLE, type AccountLibrary } from './account-library'
 import { holdDrawerFoot } from './drawer-foot'
 import { familyHueClass, soundKindLabel } from './family-hue'
-import { soundCanMove } from './stroke-passes'
+import { soundCanMove } from './stroke-pass-marks'
 import { TAG_COLOUR_LABELS, coloursAmong, hasColour, tagDots, tagsInShort, tagsLine, type TagColour } from './file-tags'
 import { addFolderInfo, folderInfo, folderLabel, folderLine, keepFolds, localTabInfo, localTree, storedFolds, type LocalFolderView, type LocalFoldersPane, type TreeRow } from './local-folders'
 import { NO_FAULTS, type SampleFaults } from './sample-faults'
@@ -660,7 +660,7 @@ export default function SampleBrowser({ remote = null, samples, library, factory
     // The colours its file is tagged with on the Mac, where the desktop app reads them.
     const tagged = tags?.get(sample.id)
     const dots = tagDots(tagged)
-    // A stroke of it can differ from pass to pass (stroke-passes.ts): the pip a stroke shows its passes with, beside its kind.
+    // A stroke of it can differ from pass to pass (stroke-pass-marks.ts): the pip a stroke shows its passes with, beside its kind.
     const moves = soundCanMove(sample.id)
     const marks = [kind && `its kind (${soundKindLabel(kind, sample.id)})`, moves && PASS_PIP_WORDS, dots.length > 0 && `the tags its file has on this Mac (${tagsInShort(tagged)})`, bpm != null && 'its tempo in BPM', durationSec != null && 'its length', colour && 'a dot in its colour on the field'].filter(Boolean).join(', ')
     const heard = previewMode && enabled

@@ -9,7 +9,7 @@ import { endsInTime, keepsTime, knownDurationSec, soundPackById, soundPacksArriv
 import { hear } from '@/audio/hearing'
 import { measureLevel } from '@/audio/made-render'
 import { TAG_COLOURS, hasTag } from '@/pages/live/file-tags'
-import { soundCanMove } from '@/pages/live/stroke-passes'
+import { soundCanMove } from '@/pages/live/stroke-pass-marks'
 
 import type { AgentHost, SoundEntry } from '../host'
 import {

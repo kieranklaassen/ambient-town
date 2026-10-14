@@ -69,7 +69,7 @@ loop, lay several strokes and hold each on its chord.
 
 The stroke shows where it is: a tag with the chord of the pass that is
 playing and its turn ("F 2/4"), and its passes themselves
-(`stroke-passes.ts`). The wave it draws is the wave of the pass that sounds,
+(`stroke-pass-marks.ts`). The wave it draws is the wave of the pass that sounds,
 the next pass that plays something else stands behind it as a thin line, and
 on its lower edge is a pip for each different pass, the lit one the pass that
 sounds. A chord that comes twice in the turns is one pip, and so are two

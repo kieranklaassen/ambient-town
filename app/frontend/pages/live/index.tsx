@@ -427,7 +427,7 @@ import {
   withChords,
   type StrokeChords,
 } from './stroke-chords'
-import { roundOnPass, strokeRound, type StrokePass, type StrokeRound } from './stroke-passes'
+import { roundOnPass, strokeRound, type StrokePass, type StrokeRound } from './stroke-pass-marks'
 import StrokeMenu from './stroke-menu'
 import {
   carriedNote,
@@ -2041,7 +2041,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     }
     return tags
   }, [regions, lanePassOf, pass, keyShift])
-  // What each stroke shows of its passes (stroke-passes.ts): how many different ones it has, which sounds and
+  // What each stroke shows of its passes (stroke-pass-marks.ts): how many different ones it has, which sounds and
   // which comes next. The round of a stroke is worked out when the strokes change or the packs' sounds arrive,
   // whose notes say which turns are the same; what it shows is read off it when a lane's pass moves on.
   const packsIn = useSyncExternalStore(subscribeSoundPacks, soundPacksArrived, soundPacksArrived)

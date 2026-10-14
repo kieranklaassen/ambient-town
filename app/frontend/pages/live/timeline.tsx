@@ -154,7 +154,7 @@ import {
   type SampleRegion,
 } from './timeline-model'
 import { strokeAudioId } from './stroke-chords'
-import type { StrokePass } from './stroke-passes'
+import type { StrokePass } from './stroke-pass-marks'
 import {
   ZOOM_MIN,
   barRulerLabel,
@@ -258,7 +258,7 @@ export interface SampleInfo {
  * until then. A ghost has its variant from when it is proposed, and shows the
  * wave of the stroke that will be kept from it. A stroke that takes chords
  * in turn shows the wave of the one that sounds (`sounding`, the audio of
- * the pass its lane is on: stroke-passes.ts) once that is read, and until
+ * the pass its lane is on: stroke-pass-marks.ts) once that is read, and until
  * then, or told of no pass, the wave of the one it starts on.
  */
 export function strokePeaks(
@@ -684,7 +684,7 @@ interface TimelineProps {
   chordTags?: ReadonlyMap<string, string>
   /**
    * What each stroke played from notes shows of its passes in the playing pass, by the stroke's id: how many
-   * different ones it has, which sounds and which comes next (stroke-passes.ts). A stroke of a recording has none.
+   * different ones it has, which sounds and which comes next (stroke-pass-marks.ts). A stroke of a recording has none.
    */
   strokePasses?: ReadonlyMap<string, StrokePass>
   /**

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// A stroke on the field shows its passes (pages/live/stroke-passes.ts): pips
+// A stroke on the field shows its passes (pages/live/stroke-pass-marks.ts): pips
 // on its lower edge for a sound played from notes, the lit one the pass that
 // sounds, the wave of that pass, and the next behind it as a thin line. A
 // stroke of a recording is drawn as it always was.
@@ -15,7 +15,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createPlayheadStore } from '@/pages/live/playhead-store'
-import type { StrokePass } from '@/pages/live/stroke-passes'
+import type { StrokePass } from '@/pages/live/stroke-pass-marks'
 import Timeline from '@/pages/live/timeline'
 import TimelineClip, { PLAYS_THE_SAME, passesDiffer, strokeNotes } from '@/pages/live/timeline-clip'
 import { ROW_PX, createSampleRegion } from '@/pages/live/timeline-model'

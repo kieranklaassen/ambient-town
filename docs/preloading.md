@@ -343,7 +343,7 @@ url, a `sound` render job that brings its recipe, a key made from that recipe.
   takes the chords, 32 of them in a piece at the most, and none of them
   written into a saved piece. The stroke draws the wave of the one that
   sounds on the pass its lane is on, and the next that plays other notes as
-  a thin line behind it (`stroke-passes.ts`); until that audio is read it
+  a thin line behind it (`stroke-pass-marks.ts`); until that audio is read it
   draws the wave of the audio it starts on, and until that its sound's, and
   no line.
 

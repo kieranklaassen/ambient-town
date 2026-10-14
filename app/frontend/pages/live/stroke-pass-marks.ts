@@ -115,7 +115,7 @@ export function roundOnPass(stroke: Sounding, round: StrokeRound, pass: number):
 }
 
 /** The same in one call, for a reader that keeps no round: null for a stroke of a recording. */
-export function strokeOnPass(stroke: Sounding, pass: number): StrokePass | null {
+export function marksOnPass(stroke: Sounding, pass: number): StrokePass | null {
   const round = strokeRound(stroke)
   return round ? roundOnPass(stroke, round, pass) : null
 }

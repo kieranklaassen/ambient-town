@@ -6,8 +6,8 @@
 // on the field shows is what `list_strokes` tells an agent, on every pass,
 // for a sound on the piece's passes and for one on a lane of its own.
 //
-// The rules are in pages/live/stroke-passes.test.ts, and what the field draws
-// of a stroke handed its passes in stroke-passes-field.test.tsx.
+// The rules are in pages/live/stroke-pass-marks.test.ts, and what the field draws
+// of a stroke handed its passes in stroke-pass-marks-field.test.tsx.
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
