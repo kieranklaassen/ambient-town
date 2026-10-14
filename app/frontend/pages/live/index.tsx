@@ -7683,7 +7683,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
          </div>
         </header>
 
-        {layout.browser === 'drawer' && !sampleDrag && (
+        {layout.browser === 'drawer' && !sampleDrag && !visualDrag && (
           // Beside the drawer the field shows through: a press there closes the drawer and paints nothing.
           <button
             type="button"
