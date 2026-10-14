@@ -5212,6 +5212,227 @@ describe('a stroke that takes chords in turn', () => {
   })
 })
 
+describe('a stroke that stays on a pass', () => {
+  const bank = FACTORY_SAMPLES.find((each) => chordMoves(each.sound).length >= 3) ?? FACTORY_SAMPLES[0]
+  const [one, two] = chordMoves(bank.sound)
+  const variant = variantSampleId(bank.sound, 471, { pattern: 35, touch: 25 })
+  const sound = { sampleId: bank.id, name: bank.name, url: bank.url }
+  const laid = (overrides: Partial<SampleRegion> = {}) =>
+    stroke({ ...sound, sourceDurationSec: bank.sound.durationSec, offsetSec: 0, durationSec: 4, ...overrides })
+  const chords = { steps: [0, one, two], every: 4 }
+  const onChord = (step: number, of?: number) => String(variantOnChord(bank.id, of, step))
+  const paintOf = (clip: { meta?: JsonObject }) => clip.meta?.paint as JsonObject
+
+  function painted(strokes: SampleRegion[]): Arrangement {
+    const arrangement = new Arrangement()
+    arrangement.ensureSound(sound)
+    arrangement.ensureSound({ sampleId: 7, name: 'Rain', url: '/rain.wav' })
+    arrangement.commit(strokes, 'Paint')
+    return arrangement
+  }
+
+  it('is held as a clip that plays the kept pass alone: its audio, no turns and no chance, with its chance in its paint', () => {
+    // Pass 5 is on the second chord, pass 9 on the third.
+    const arrangement = painted([
+      laid({ id: 'a', chords, stay: 5 }),
+      laid({ id: 'b', startSec: 8, variant, chords, chance: 0.5, stay: 9 }),
+      stroke({ id: 'r', chance: 0.25, stay: 0 }),
+    ])
+    const [a, b] = track(arrangement.score, bank.id).clips
+    expect(a.sourceId).toBe(onChord(one))
+    expect('turns' in a).toBe(false)
+    expect(paintOf(a)).toMatchObject({ chords, stay: 5 })
+    expect('chance' in paintOf(a)).toBe(false)
+    expect(b.sourceId).toBe(onChord(two, variant))
+    expect('turns' in b).toBe(false)
+    expect('chance' in b).toBe(false)
+    expect(paintOf(b)).toMatchObject({ chords, stay: 9, chance: 0.5 })
+    // A stroke of a take that is left to chance: it has one audio, and now sounds on every pass.
+    const [r] = track(arrangement.score, 7).clips
+    expect(r.sourceId).toBe('7')
+    expect('chance' in r).toBe(false)
+    expect(paintOf(r)).toMatchObject({ stay: 0, chance: 0.25 })
+    // The strokes are what was laid, their chance and their chords with them.
+    expect(arrangement.strokes).toEqual([
+      laid({ id: 'a', chords, stay: 5 }),
+      laid({ id: 'b', startSec: 8, variant, chords, chance: 0.5, stay: 9 }),
+      stroke({ id: 'r', chance: 0.25, stay: 0 }),
+    ])
+    // The piece has a source for the audio each plays, and none for the chords they would take in turn.
+    const sources = arrangement.score.sources.map((each) => each.id)
+    expect(sources).toEqual(expect.arrayContaining([onChord(one), onChord(two, variant)]))
+    expect(sources).not.toContain(onChord(two))
+    expect(sources).not.toContain(onChord(one, variant))
+  })
+
+  it('is kept, kept elsewhere and let move by an edit: one step back each, and the clip is the same clip', () => {
+    const arrangement = painted([laid({ id: 'a', chords, chance: 0.5 })])
+    const clipOf = () => track(arrangement.score, bank.id).clips[0]
+    const moving = { sourceIds: [String(bank.id), onChord(one), onChord(two)], every: 4 }
+    expect(clipOf().turns).toEqual(moving)
+    expect(clipOf().chance).toBe(0.5)
+    const steps = arrangement.undoSteps.length
+    arrangement.commit([laid({ id: 'a', chords, chance: 0.5, stay: 5 })], 'Stay')
+    expect(arrangement.undoSteps.length).toBe(steps + 1)
+    expect(clipOf().id).toBe('a')
+    expect(clipOf().sourceId).toBe(onChord(one))
+    expect(clipOf().turns).toBeUndefined()
+    // Every pass: the engine is told no chance, or that of every pass.
+    expect(clipOf().chance ?? 1).toBe(1)
+    // The same again is no step.
+    arrangement.commit([laid({ id: 'a', chords, chance: 0.5, stay: 5 })], 'Stay')
+    expect(arrangement.undoSteps.length).toBe(steps + 1)
+    arrangement.commit([laid({ id: 'a', chords, chance: 0.5, stay: 9 })], 'Stay')
+    expect(clipOf().sourceId).toBe(onChord(two))
+    expect(arrangement.strokes[0].stay).toBe(9)
+    arrangement.commit([laid({ id: 'a', chords, chance: 0.5 })], 'Let it move')
+    expect(clipOf().turns).toEqual(moving)
+    expect(clipOf().sourceId).toBe(String(bank.id))
+    expect(clipOf().chance).toBe(0.5)
+    expect('stay' in paintOf(clipOf())).toBe(false)
+    expect('chance' in paintOf(clipOf())).toBe(false)
+    expect(arrangement.strokes).toEqual([laid({ id: 'a', chords, chance: 0.5 })])
+    // Back through every step, and forward again.
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.strokes[0].stay).toBe(9)
+    expect(clipOf().sourceId).toBe(onChord(two))
+    expect(clipOf().turns).toBeUndefined()
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.strokes[0]).toEqual(laid({ id: 'a', chords, chance: 0.5, stay: 5 }))
+    expect(arrangement.undo()).toBe(true)
+    expect(arrangement.strokes).toEqual([laid({ id: 'a', chords, chance: 0.5 })])
+    expect(clipOf().turns).toEqual(moving)
+    expect(clipOf().chance).toBe(0.5)
+    expect(arrangement.redo()).toBe(true)
+    expect(arrangement.strokes[0].stay).toBe(5)
+    expect(clipOf().sourceId).toBe(onChord(one))
+  })
+
+  it('keeps its stay through another variant and other chords, and loses it once nothing about it moves', () => {
+    const arrangement = painted([laid({ id: 'a', chords, stay: 5 })])
+    const clipOf = () => track(arrangement.score, bank.id).clips[0]
+    arrangement.commit([laid({ id: 'a', variant, chords, stay: 5 })], 'Again')
+    expect(clipOf().sourceId).toBe(onChord(one, variant))
+    expect(arrangement.strokes[0]).toEqual(laid({ id: 'a', variant, chords, stay: 5 }))
+    // Other chords: the pass kept is on whatever chord those have there.
+    arrangement.commit([laid({ id: 'a', variant, chords: { steps: [two, 0], every: 4 }, stay: 5 })], 'Set chords')
+    expect(clipOf().sourceId).toBe(onChord(0, variant))
+    expect(arrangement.strokes[0].stay).toBe(5)
+    // Held on one chord it has no pass to stay on: the word goes with the edit.
+    arrangement.commit([laid({ id: 'a', variant, chords: { steps: [two], every: 1 }, stay: 5 })], 'Set chords')
+    expect('stay' in paintOf(clipOf())).toBe(false)
+    expect('stay' in arrangement.strokes[0]).toBe(false)
+    expect(arrangement.strokes[0]).toEqual(laid({ id: 'a', variant, chords: { steps: [two], every: 1 } }))
+    // And a stroke left to chance alone, once it is asked to sound on every pass.
+    const take = painted([stroke({ id: 'r', chance: 0.25, stay: 0 })])
+    take.commit([stroke({ id: 'r', chance: 1, stay: 0 })], 'Chance')
+    expect(take.strokes).toEqual([stroke({ id: 'r' })])
+    expect(Object.keys(paintOf(track(take.score, 7).clips[0])).sort()).toEqual(['row', 'rows', 'z'])
+    // A stroke that never moved takes no stay at all.
+    const still = painted([stroke({ id: 'r', stay: 3 }), laid({ id: 'a', stay: 3 })])
+    expect(still.strokes).toEqual([laid({ id: 'a' }), stroke({ id: 'r' })])
+    expect(still.serialize()).not.toContain('"stay"')
+  })
+
+  it('is saved as the stroke that moves and one word more, and comes back through a save exactly as it was', () => {
+    const strokes = [
+      laid({ id: 'a', chords, stay: 5 }),
+      laid({ id: 'b', startSec: 8, variant, chords, chance: 0.5, stay: 9 }),
+      laid({ id: 'c', startSec: 16, chance: 0.75, stay: 0 }),
+      laid({ id: 'd', startSec: 24, chords }),
+      stroke({ id: 'r', chance: 0.25, stay: 0 }),
+    ]
+    const arrangement = painted(strokes)
+    expect(arrangement.strokes).toEqual(strokes)
+    const text = arrangement.serialize()
+    const saved = parseScore(text)
+    // Every clip on its sound, with its chance, no turns, and no source for a chord.
+    expect(saved.sources.map((source) => source.id).sort()).toEqual(['7', String(bank.id)].sort())
+    expect(text).not.toContain('"turns"')
+    expect(track(saved, bank.id).clips.map((clip) => [clip.id, clip.sourceId, clip.chance, paintOf(clip).variant, paintOf(clip).chords, paintOf(clip).stay])).toEqual([
+      ['a', String(bank.id), undefined, undefined, chords, 5],
+      ['b', String(bank.id), 0.5, String(variant), chords, 9],
+      ['c', String(bank.id), 0.75, undefined, undefined, 0],
+      ['d', String(bank.id), undefined, undefined, chords, undefined],
+    ])
+    expect(track(saved, 7).clips.map((clip) => [clip.sourceId, clip.chance, paintOf(clip).stay])).toEqual([['7', 0.25, 0]])
+    // The chance is the clip's in a saved piece, never the paint's.
+    for (const each of [...track(saved, bank.id).clips, ...track(saved, 7).clips]) expect('chance' in paintOf(each)).toBe(false)
+    const restored = new Arrangement(parseScore(text))
+    expect(restored.strokes).toEqual(strokes)
+    expect(restored.score).toEqual(arrangement.score)
+    expect(restored.serialize()).toBe(text)
+    // And put in place of another piece, as a saved session opened is.
+    const opened = painted([laid({ id: 'z' })])
+    opened.replace(parseScore(text))
+    expect(opened.strokes).toEqual(strokes)
+    expect(opened.serialize()).toBe(text)
+    // A piece saved as the document holds it opens the same, and is saved the same.
+    const held = new Arrangement(parseScore(serializeScore(arrangement.score)))
+    expect(held.strokes).toEqual(strokes)
+    expect(held.score).toEqual(arrangement.score)
+    expect(held.serialize()).toBe(text)
+  })
+
+  it('is the stroke as it moves to a build from before there was Stay', () => {
+    const kept = [
+      laid({ id: 'a', chords, stay: 5 }),
+      laid({ id: 'b', startSec: 8, variant, chords, chance: 0.5, stay: 9 }),
+      laid({ id: 'c', startSec: 16, chance: 0.75, stay: 0 }),
+      stroke({ id: 'r', chance: 0.25, stay: 0 }),
+    ]
+    const free = kept.map(({ stay: _stay, ...each }) => each)
+    const saved = parseScore(painted(kept).serialize())
+    // Such a build reads a stroke by the words it knows: without the one it does not, the piece is the one saved with no Stay.
+    const plain = parseScore(painted(free).serialize())
+    const without = (score: Score, sampleId: number) =>
+      track(score, sampleId).clips.map((clip) => {
+        const { stay: _, ...paint } = paintOf(clip)
+        return { ...clip, meta: { ...clip.meta, paint } }
+      })
+    expect(without(saved, bank.id)).toEqual(track(plain, bank.id).clips)
+    expect(without(saved, 7)).toEqual(track(plain, 7).clips)
+    expect(saved.sources).toEqual(plain.sources)
+    // And the piece it saves again has lost nothing but the word it never read: the strokes move, with their chance.
+    expect(new Arrangement(plain).strokes).toEqual(free)
+  })
+
+  it('reads a pass it cannot keep as none, and leaves the stroke as it moves', () => {
+    const saved = JSON.parse(painted([laid({ id: 'a', chords, chance: 0.5, stay: 5 })]).serialize())
+    const clip = track(saved, bank.id).clips[0]
+    for (const odd of [null, -1, 1.5, '5', [], {}]) {
+      ;(clip.meta?.paint as JsonObject).stay = odd as never
+      const opened = new Arrangement(parseScore(saved))
+      expect(opened.strokes, JSON.stringify(odd)).toEqual([laid({ id: 'a', chords, chance: 0.5 })])
+      const read = track(opened.score, bank.id).clips[0]
+      expect(read.turns?.sourceIds).toHaveLength(3)
+      expect(read.chance).toBe(0.5)
+    }
+    // A pass far past the round is on the chord that pass is on.
+    ;(clip.meta?.paint as JsonObject).stay = 4 + 12 * 50
+    const far = new Arrangement(parseScore(saved))
+    expect(track(far.score, bank.id).clips[0].sourceId).toBe(onChord(one))
+    expect(far.strokes[0].chance).toBe(0.5)
+  })
+
+  it('leaves a piece with none exactly as it was saved before there was Stay', () => {
+    const arrangement = painted([
+      laid({ id: 'a', chords }),
+      laid({ id: 'b', startSec: 8, variant, chance: 0.5 }),
+      laid({ id: 'c', startSec: 16 }),
+      stroke({ id: 'r', chance: 0.25 }),
+    ])
+    const saved = arrangement.serialize()
+    expect(saved).not.toContain('"stay"')
+    // A chance is the clip's own word, as it was: no paint says one.
+    for (const each of [...track(parseScore(saved), bank.id).clips, ...track(parseScore(saved), 7).clips]) expect('chance' in paintOf(each)).toBe(false)
+    expect(track(parseScore(saved), bank.id).clips[1].chance).toBe(0.5)
+    expect(arrangement.strokes.every((each) => !('stay' in each))).toBe(true)
+    // Read and written again it is the same text.
+    expect(new Arrangement(parseScore(saved)).serialize()).toBe(saved)
+  })
+})
+
 describe('how the piece is read, and its time signature', () => {
   afterEach(() => {
     // The signature first: the bars are counted in bars of it.

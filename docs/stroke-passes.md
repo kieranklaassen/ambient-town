@@ -1,0 +1,149 @@
+# The passes of a stroke, and Stay
+
+A stroke can play differently from pass to pass: it takes chords in turn
+(`docs/stroke-chords.md`), and it is left to chance (README, "Seed and
+passes"). Both are read from the counted pass of the stroke's lane and the
+piece's seed, so what pass 9 plays is known before it sounds. The stroke's
+menu shows it: the passes the stroke is coming to, each to be heard at a
+press, and **Stay**, which keeps the stroke on the one that sounds right.
+
+The model is `pages/live/stroke-passes.ts`. Nothing in live-mix changed for
+it: the engine plays what a clip names, and a stroke that stays is written
+as a clip that names one audio.
+
+## What a pass plays
+
+`strokeOnPass(stroke, pass, seed)` answers for one counted pass of the
+stroke's lane (0 is the first since Stop):
+
+- **the audio**, as a sample id: the stroke's sound, its variant, or that
+  put on the chord of the pass (`strokeAudioOnPass`);
+- **whether it sounds**: false on a pass a stroke left to chance sits out
+  (`strokeSounds`, the question the scheduler asks);
+- **the chord**, as steps from its sound's own, where the stroke has chords.
+
+A pass is one time round the stroke's lane: the piece's loop, or the sound's
+own length where Repeats gave it one. Lanes of unequal length are on
+different passes at the same moment, so the passes shown are the stroke's
+lane's own (`soundPasses`), and "the pass that sounds" is the one under the
+playhead.
+
+## The cells
+
+`passCells(stroke, from, seed)` lays the coming passes out as the menu shows
+them, from the pass the lane is on:
+
+- Passes in a row that play the same are **one cell**: a chord that lasts
+  four passes is a cell of four ("5–8 F"), and passes a stroke sits out in a
+  row are one cell whatever chord they would have been on.
+- A stroke that only takes chords in turn shows **each turn once**: the turn
+  it is in from where it is, then the others.
+- A stroke left to chance is looked at **64 passes ahead** at the most, and
+  there are **eight cells** at the most.
+- A stroke that plays the same on every pass (a file, a take or a made sound
+  with no chance; a factory sound with no chords to take in turn and no
+  chance) has **one cell**, "every pass".
+
+A cell says its passes as the screen numbers them, from 1, and what the
+stroke plays there: the chord's name in the key of the piece ("Am"),
+"plays" for a stroke with no chords of its own, "sits out". Its Info text
+says the same in a sentence, with the chord as steps from the sound's own
+("a third up from the chord its sound is written on").
+
+## In the menu
+
+The **Passes** part is at the foot of the stroke's menu
+(`stroke-menu.tsx`), under Chords: a right-click on a stroke, a finger held
+on it, Chords on the selected stroke's row, or Find.
+
+- **A press on a cell** picks it and plays that pass once beside the piece:
+  the audio of the pass alone, at the preview volume, from where the stroke
+  enters its sound. A cell that sits out can be picked and has nothing to
+  hear. The piece goes on playing as it was.
+- **Stay** keeps the stroke on the picked cell. With no cell pressed the
+  picked cell is the pass that sounds now, or what the stroke stays on. Stay
+  is lit while the stroke stays on the picked cell, and a press then lets
+  the stroke move again. It is held, with the reason, for a cell that sits
+  out and for a stroke that plays the same on every pass.
+- The cells move on as the piece does, and the pick stays with its cell
+  while any of it is still to come.
+
+**Find** has "Stay: keep the selected stroke on the pass that sounds, or let
+it move", which is Stay on the pass under the playhead. There is no key for
+it.
+
+## What Stay does
+
+A stroke that stays plays what the kept pass plays **on every pass, and
+sounds on every pass**: a stroke left to chance no longer sits passes out
+while it stays. Its chords and its chance are kept, and it has them again
+when it is let move.
+
+- Only a pass the stroke **sounds on** can be kept.
+- The stroke says that it stays: its tag reads the chord and "stays" ("F
+  stays"), or "stays" alone for a stroke with no chords; it is never drawn
+  faint; its Info text says so.
+- **Again** keeps Stay (the new variant is played on the kept chord), and so
+  do other chords, a move, a split, a copy and a duplicate. A stroke that
+  stops moving, its chords taken off or held on one and its chance set to
+  every pass, no longer stays: there is no pass left to keep.
+- Each press of Stay is **one undo step**. The audio the stroke then plays
+  is rendered first, so a stroke that is sounding plays what it had until
+  that is there. Letting a stroke move brings back the audio of each of its
+  chords, so it is asked of the piece's limit of chords of sounds
+  (`MAX_CHORD_SOUNDS`), as giving chords is.
+- An **export**, a **merge**, the **player** and **another station** play a
+  staying stroke as the page does, with no rule of their own: they read
+  clips, and the clip is written out for the kept pass.
+
+## An agent
+
+Three tools, each found with `find_tools` and run with `use_tool`:
+
+- `list_stroke_passes` (`strokeId`): the cells as the menu has them, the
+  pass the stroke's lane is on, and what the stroke stays on.
+- `play_stroke_pass` (`strokeId`, `pass`): plays what the stroke plays on a
+  pass, once. It needs audio, and fails for a pass the stroke sits out.
+- `set_stroke_stay` (`strokeIds`, `pass`, `stay`): keeps strokes each on a
+  pass of its own lane; with no `pass`, on the pass that sounds now;
+  `stay: false` lets them move again. One undo step for a call.
+
+Passes are numbered from 1 there, as on the screen. `list_strokes` says
+`stays` for a stroke that stays. On a remote station the two that sound or
+render go to the main station.
+
+## In a saved piece
+
+Stay is one number in the stroke's paint: `stay`, the counted pass kept,
+inside one round of the stroke's chords (0 for a stroke with none to take in
+turn).
+
+While a piece is open, the clip of a staying stroke is what it plays: it
+names the audio of the kept pass alone, takes no `turns`, and says no
+`chance`, so the engine sounds it on every pass. The chance the stroke has
+when it moves waits in its paint meanwhile (`chance`, beside `stay`).
+
+Saved (`saved-variants.ts`), it is the stroke as it moves and one word more:
+the clip on its sound, its chance on the clip, its chords in its paint, and
+`stay`. Opening the piece puts the clip on the kept pass again.
+
+So a build from before there was Stay reads a piece it can play, export and
+save: it ignores the word and plays the stroke as it moves, with the chance
+it has. A stroke that build rewrites comes back without the word. A piece
+with no Stay is written as it always was.
+
+Two stations that pair must both know the word, since they share the piece
+as it is held: the number they pair on was raised with it (`STATION_COMPAT`,
+`station/compat.ts`).
+
+## What nobody has heard
+
+Everything here is measured, not listened to: which audio a cell plays,
+that a staying stroke's clip names one source on every pass of an export,
+that a saved piece reads back as it was. Whether hearing a pass alone beside
+the piece is enough to choose by, and whether a kept pass sounds right pass
+after pass, is for an ear.
+
+The cells have words and no waves. The Passes part is in the stroke's menu
+and does not stand open when a stroke is selected; a strip that does is a
+change of looks, for a design board first.

@@ -57,6 +57,18 @@ import {
   type StrokeRange,
 } from '@/pages/live/stroke-range'
 import { SPLIT_SHORTEST, splitAsides, splitHeld, splitStrokesAt } from '@/pages/live/stroke-split'
+import {
+  MAX_PASS_CELLS,
+  PASSES_AHEAD,
+  cellLine,
+  cellPlays,
+  passCells,
+  stayOf,
+  strokeMoves,
+  strokeOnPass,
+  strokesGivenStay,
+  withStay,
+} from '@/pages/live/stroke-passes'
 import { strokesVariedAgain } from '@/pages/live/stroke-variants'
 import {
   MIN_CLIP_SEC,
@@ -142,6 +154,9 @@ const PASSES_TOLD = 16
 
 /** How many times random chords are drawn for a stroke before it keeps the ones it has (set_stroke_chords). */
 const RANDOM_DRAWS = 8
+
+/** The furthest pass a tool is asked for: what set_pass goes to at the most. */
+const PASS_MAX = 9999
 
 export const STROKE_FIELDS = {
   startSec: number('Where it starts on the timeline, in seconds from 0 up to the loop\'s length (loopLengthSec).', {
@@ -301,25 +316,51 @@ function describeChords(stroke: SampleRegion, pass: number, shift: number) {
 }
 
 /**
+ * What a stroke that stays on a pass plays there (set_stroke_stay): the
+ * chord's name, or "plays" for a stroke with no chords of its own. A stroke
+ * that takes chords in turn also names the pass, as the screen numbers it,
+ * inside one round of its chords; one that is left to chance alone plays the
+ * same whenever it sounds, and has no pass to name. Nothing for a stroke that
+ * moves from pass to pass, or has nothing that moves.
+ */
+function describeStay(stroke: SampleRegion, seed: number, shift: number) {
+  const kept = stayOf(stroke)
+  if (kept === undefined) return {}
+  const turns = (stroke.chords?.steps.length ?? 0) > 1
+  // It sounds while it stays, also where another seed would now have it sit that pass out.
+  const plays = cellPlays({ ...strokeOnPass(stroke, kept, seed), sounds: true }, stroke.sampleId, shift)
+  return { stays: { ...(turns ? { pass: kept + 1 } : {}), plays } }
+}
+
+/**
  * What a stroke left to chance does: on the pass that is playing, and on the
  * first passes of the piece. `pass` is the pass its sound is on, which for a
- * sound whose lane has a length of its own is that lane's.
+ * sound whose lane has a length of its own is that lane's. A stroke that
+ * stays on a pass sounds on every pass; the passes it is told are the ones
+ * it sounds on once it moves again.
  */
 function describeChance(stroke: SampleRegion, pass: number, seed: number) {
   if (stroke.chance >= 1) return {}
   return {
     chance: round(stroke.chance),
-    soundsThisPass: strokeSounds(stroke, pass, seed),
+    soundsThisPass: stayOf(stroke) !== undefined || strokeSounds(stroke, pass, seed),
     soundsOnPasses: soundingPasses(stroke, seed, PASSES_TOLD),
   }
 }
 
+/** The counted pass a stroke's lane is on, 0 the first: the loop's, or its sound's own where its lane has a length of its own. */
+function lanePassOf(host: AgentHost, stroke: SampleRegion): number {
+  const { pass, elapsedSec } = host.state()
+  return soundPasses(host.arrangement.snapshot.sounds, pass, elapsedSec).get(stroke.sampleId) ?? pass
+}
+
 /**
  * A stroke as the tools hand it over: what it is, where its row puts it in
- * the depth of the field, and what a chance does to it. A stroke in front, or
- * any stroke on a flat field, has no place to speak of. While the piece ages
- * its strokes, each also says how many more times the loop comes round
- * before it is gone if nobody touches it.
+ * the depth of the field, what a chance does to it, and what it stays on
+ * where it stays on a pass. A stroke in front, or any stroke on a flat field,
+ * has no place to speak of. While the piece ages its strokes, each also says
+ * how many more times the loop comes round before it is gone if nobody
+ * touches it.
  */
 export function describeIn(host: AgentHost) {
   const { depth, seed, age, sounds } = host.arrangement.snapshot
@@ -331,7 +372,13 @@ export function describeIn(host: AgentHost) {
     const lasts = age > 0 ? { passesLeft: passesLeft(stroke, age) } : {}
     const on = passes.get(stroke.sampleId) ?? pass
     const shift = factoryShift(host.state().scale)
-    const described = { ...describeStroke(stroke), ...describeChords(stroke, on, shift), ...describeChance(stroke, on, seed), ...lasts }
+    const described = {
+      ...describeStroke(stroke),
+      ...describeChords(stroke, on, shift),
+      ...describeStay(stroke, seed, shift),
+      ...describeChance(stroke, on, seed),
+      ...lasts,
+    }
     if (place.depth <= 0) return described
     return {
       ...described,
@@ -810,6 +857,168 @@ export const strokeTools: AgentTool[] = [
               (fewChords.includes(stroke)
                 ? (chordsRefusal(stroke) ?? 'Its sound has one chord it can be put on, so there is nothing to draw from.')
                 : 'It was changed or taken off the field while the audio of its chords was rendered.'),
+          })),
+        ...(isHeard(host) ? {} : { note: NOTHING_SOUNDS }),
+      }
+    },
+  },
+  {
+    name: 'list_stroke_passes',
+    title: 'List a stroke\'s passes',
+    description:
+      `What a stroke plays on the passes it is coming to: the Passes part of a stroke's menu (a right-click on the stroke, Chords on the selected stroke's row, or Find). A stroke can move from pass to pass: it takes chords in turn (set_stroke_chords), or it is left to chance (chance in update_strokes) and sits some passes out. A pass is one time round the loop, or round the sound's own lane where Repeats (set_realign) gave it one, counted from Stop; what a pass plays is read from that count and the piece's seed, so it is known before it sounds and is the same every time. The answer has the pass the stroke's lane is on now (pass, from 1 as the screen numbers it), whether the stroke moves, and its cells in the order they sound, from that pass on: passes in a row that play the same are one cell (fromPass to toPass), ${MAX_PASS_CELLS} cells at the most, read ${PASSES_AHEAD} passes ahead at the most. A stroke that only takes chords in turn shows each turn once, the one it is in from where it is. Each cell says whether the stroke sounds there, what it plays in a word (plays: the chord's name in the piece's key, "plays" for a stroke with no chords of its own, "sits out" for passes a stroke left to chance sits out), the chord as steps along the key from its sound's own (chordSteps), and the same in a sentence (says). A stroke that plays the same on every pass has one cell, "every pass". A stroke that stays on a pass (set_stroke_stay) says what it stays on (stays: what it plays, and for a stroke that takes chords in turn the pass, counted inside one round of its chords); its cells are still the ones it would play if it moved, and those that play what it stays on are marked kept, so another can be heard (play_stroke_pass) and kept in its place. Nothing changes.`,
+    area: 'strokes',
+    input: object({ strokeId: STROKE_ID }, ['strokeId']),
+    readOnly: true,
+    run: (args: { strokeId: string }, host) => {
+      const stroke = findStroke(host, args.strokeId)
+      const seed = host.arrangement.snapshot.seed
+      const shift = factoryShift(host.state().scale)
+      const on = lanePassOf(host, stroke)
+      return {
+        strokeId: stroke.id,
+        name: stroke.name,
+        pass: on + 1,
+        // Whether it plays differently from pass to pass as it is: not while it stays, and not with nothing that moves.
+        moves: stayOf(stroke) === undefined && strokeMoves(stroke),
+        ...describeStay(stroke, seed, shift),
+        cells: passCells(stroke, on, seed).map((cell) => ({
+          fromPass: cell.pass + 1,
+          toPass: cell.pass + cell.count,
+          sounds: cell.sounds,
+          plays: cell.every ? 'every pass' : cellPlays(cell, stroke.sampleId, shift),
+          ...(cell.step === null ? {} : { chordSteps: cell.step }),
+          says: cellLine(cell, stroke.sampleId, shift),
+          ...(cell.kept ? { kept: true } : {}),
+        })),
+      }
+    },
+  },
+  {
+    name: 'play_stroke_pass',
+    title: 'Play a pass of a stroke',
+    description:
+      `Plays what a stroke plays on one pass, once, beside the piece: a press on a cell of the Passes part of a stroke's menu (a right-click on the stroke, Chords on the selected stroke's row, or Find). For hearing a chord a stroke has not come to yet, before the stroke is kept on it (set_stroke_stay). pass is as the screen numbers it, 1 the first, counted on the stroke's own lane (the loop, or the sound's own lane where Repeats gave it one); left out, it is the pass that lane is on now. The audio of that pass is heard by itself, at the preview volume, from where the stroke enters its sound to the sound's end (a stroke that plays backwards is heard forwards, from the top of its sound): without the stroke's level, fades, place in the field or effects. One thing is auditioned at a time, and stop_audition stops it. It plays what the stroke plays there as it moves, also while the stroke stays on another pass. A pass the stroke sits out has nothing to play and is refused: the stroke is left to chance, and the seed leaves it silent there (list_stroke_passes says which passes sound). The answer names the pass and says what plays, in a word (plays) and in a sentence (says). Nothing in the piece changes, and the transport stays where it is. The person hears it; you do not.`,
+    area: 'strokes',
+    input: object(
+      {
+        strokeId: STROKE_ID,
+        pass: integer('The pass to play, as the screen numbers it: 1 is the first. Left out, the pass the stroke\'s lane is on now.', {
+          minimum: 1,
+          maximum: PASS_MAX,
+        }),
+      },
+      ['strokeId'],
+    ),
+    needsAudio: true,
+    run: async (args: { strokeId: string; pass?: number }, host) => {
+      needEngine(host)
+      const stroke = findStroke(host, args.strokeId)
+      const shift = factoryShift(host.state().scale)
+      const pass = args.pass === undefined ? lanePassOf(host, stroke) : args.pass - 1
+      // As the stroke moves: what Stay would keep, also while it stays on another pass.
+      const plays = strokeOnPass(stroke, pass, host.arrangement.snapshot.seed)
+      if (!plays.sounds) {
+        fail(
+          `"${stroke.name}" sits pass ${pass + 1} out: it is left to chance, and the seed leaves it silent there. list_stroke_passes says which passes it sounds on.`,
+        )
+      }
+      // The audio of a pass is the stroke's sound, or a variant of it: its own, or the sound put on the chord of the pass.
+      const which = variantOf(plays.audio)
+      const url = which ? variantUrl(stroke.url, which) : stroke.url
+      // A stroke that plays backwards is heard forwards, from the top of its sound.
+      let fromSec = stroke.reversed ? 0 : stroke.offsetSec
+      if (fromSec > 0) {
+        // A variant may be shorter than its sound: past its end there is nothing to hear, and it is played from its start.
+        const loaded = await host.loadSample(plays.audio, url).catch(() => null)
+        if (loaded && fromSec >= loaded.durationSec) fromSec = 0
+      }
+      await host.playSample({ id: plays.audio, name: stroke.name, url }, fromSec)
+      await host.settle()
+      if (host.state().playingSampleId !== plays.audio) fail(`Pass ${pass + 1} of "${stroke.name}" could not be loaded to play.`)
+      return {
+        playing: stroke.name,
+        strokeId: stroke.id,
+        pass: pass + 1,
+        plays: cellPlays(plays, stroke.sampleId, shift),
+        says: cellLine({ ...plays, pass, count: 1, every: false, kept: false }, stroke.sampleId, shift),
+        ...(fromSec > 0 ? { fromSec: round(fromSec, 2) } : {}),
+      }
+    },
+  },
+  {
+    name: 'set_stroke_stay',
+    title: 'Keep strokes on a pass (Stay)',
+    description:
+      `Stay: keeps strokes on one pass, so each plays what that pass plays on every pass, and sounds on every pass. It is Stay in the Passes part of a stroke's menu (a right-click on the stroke, Chords on the selected stroke's row, or Find): a pass is listened to (play_stroke_pass), then kept. A stroke moves from pass to pass where it takes chords in turn (set_stroke_chords) or is left to chance (chance in update_strokes); a pass is one time round the loop, or round the sound's own lane where Repeats (set_realign) gave it one, counted from Stop. pass is the pass to keep, as the screen numbers it (1 the first), counted on each stroke's own lane; left out, it is the pass each stroke's lane is on now, the one that sounds. A stroke with chords then plays the chord of that pass on every pass, and a stroke left to chance no longer sits passes out. stay false lets the strokes move again, and takes no pass. A staying stroke keeps its chords and its chance for when it moves again. Again (vary_strokes) and other chords (set_stroke_chords) keep Stay; a stroke that stops moving (its chords taken off and its chance set to every pass) no longer stays. The answer has each stroke as list_strokes gives it, with stays: what it plays, and for a stroke that takes chords in turn the pass, counted inside one round of its chords (pass 21 of four chords of four passes each is pass 5). A stroke that is not kept, or not let move, is listed under unchanged with why: a pass the stroke sits out is not kept, since Stay keeps a pass that sounds; a stroke that plays the same on every pass has no pass to stay on; one that stays on what the pass plays already, or that moves as it is, has nothing to change; and a stroke let move needs the audio of each of its chords, which is held to the piece's limit of ${MAX_CHORD_SOUNDS} chords of sounds. The audio is rendered before the strokes change, so one that is sounding does not fall silent. All strokes of one call are one undo step.`,
+    area: 'strokes',
+    input: object(
+      {
+        strokeIds: list('The strokes to keep on a pass, or to let move again.', STROKE_ID, { minItems: 1, maxItems: 64 }),
+        pass: integer(
+          'The pass to keep each stroke on, as the screen numbers it: 1 is the first, counted on each stroke\'s own lane. Left out, the pass each stroke\'s lane is on now.',
+          { minimum: 1, maximum: PASS_MAX },
+        ),
+        stay: boolean('false lets the strokes move again from pass to pass, and is given without pass. Left out or true, the strokes are kept on the pass.'),
+      },
+      ['strokeIds'],
+    ),
+    run: async (args: { strokeIds: string[]; pass?: number; stay?: boolean }, host) => {
+      // The piece this call is made on: the passes are read for that one.
+      const piece = host.arrangement.piece
+      const asked = [...new Set(args.strokeIds)].map((id) => findStroke(host, id))
+      const letMove = args.stay === false
+      if (letMove && args.pass !== undefined) fail('Give pass to keep the strokes on it, or stay false to let them move, not both.')
+      const { given, refused } = strokesGivenStay(
+        host.arrangement.strokes,
+        // Each on the pass of its own lane: the one asked for, or the one that sounds now.
+        asked.map((stroke) => ({ id: stroke.id, pass: letMove ? null : args.pass === undefined ? lanePassOf(host, stroke) : args.pass - 1 })),
+        host.arrangement.snapshot.seed,
+      )
+      // Rendered before the strokes take it, so none falls silent in a loop that is playing: the audio of the pass a
+      // stroke is kept on, and of every chord of one that is let move.
+      await variantsRendered(host, given)
+      samePiece(host, piece, letMove ? 'no stroke was let move' : 'no stroke was kept on a pass')
+      const taking = new Map(given.map((stroke) => [stroke.id, stroke]))
+      const was = new Map(asked.map((stroke) => [stroke.id, stroke]))
+      // A stroke given another sound, variant, chords, chance or pass to stay on meanwhile, or taken off, is left as it now is.
+      const took = new Set<string>()
+      const next = host.arrangement.strokes.map((stroke) => {
+        const to = taking.get(stroke.id)
+        const from = was.get(stroke.id)
+        if (
+          !to ||
+          !from ||
+          stroke.sampleId !== from.sampleId ||
+          stroke.variant !== from.variant ||
+          !sameChords(stroke.chords, from.chords) ||
+          stroke.stay !== from.stay ||
+          stroke.chance !== from.chance
+        ) {
+          return stroke
+        }
+        took.add(stroke.id)
+        return withStay(stroke, to.stay)
+      })
+      if (took.size > 0) {
+        host.arrangement.commit(next, next.some((stroke) => took.has(stroke.id) && stayOf(stroke) !== undefined) ? 'Stay' : 'Let it move')
+      }
+      await host.settle()
+      const now = new Map(host.arrangement.strokes.map((stroke) => [stroke.id, stroke]))
+      const describe = describeIn(host)
+      const why = new Map(refused.map((each) => [each.strokeId, each.why]))
+      return {
+        // In the order they were named, so the answer lines up with the call.
+        strokes: asked.flatMap((stroke) => {
+          const held = took.has(stroke.id) ? now.get(stroke.id) : undefined
+          return held ? [describe(held)] : []
+        }),
+        unchanged: asked
+          .filter((stroke) => !took.has(stroke.id))
+          .map((stroke) => ({
+            strokeId: stroke.id,
+            name: stroke.name,
+            why: why.get(stroke.id) ?? 'It was changed or taken off the field while the audio of its pass was rendered.',
           })),
         ...(isHeard(host) ? {} : { note: NOTHING_SOUNDS }),
       }

@@ -24,6 +24,7 @@ import {
 import { TAPE_MAX_DRIFT, clampTapeSpeed, tapeCents } from '@/audio/tape'
 import { lanePositionSec } from '@/pages/live/lane-playheads'
 import { answerLoopOffer } from '@/pages/live/loop-offer'
+import { stayOf } from '@/pages/live/stroke-passes'
 import {
   BEAT_SEC,
   COMMON_SIGNATURES,
@@ -119,7 +120,8 @@ const PASS_MAX = 9999
 /**
  * The seed, the pass that is playing, and what the strokes left to chance do
  * on it. A stroke of a sound whose lane has a length of its own (realign) is
- * drawn on the pass that lane is on, not the field's.
+ * drawn on the pass that lane is on, not the field's. A stroke that stays on
+ * a pass (set_stroke_stay) sounds on every pass, and sits none out.
  */
 export function chanceOf(host: AgentHost) {
   const { seed, strokes, sounds } = host.arrangement.snapshot
@@ -131,7 +133,7 @@ export function chanceOf(host: AgentHost) {
     pass: pass + 1,
     strokesLeftToChance: chancy.length,
     sittingOutThisPass: chancy
-      .filter((stroke) => !strokeSounds(stroke, passes.get(stroke.sampleId) ?? pass, seed))
+      .filter((stroke) => stayOf(stroke) === undefined && !strokeSounds(stroke, passes.get(stroke.sampleId) ?? pass, seed))
       .map((stroke) => ({ strokeId: stroke.id, name: stroke.name, chance: chanceLabel(stroke.chance) })),
   }
 }

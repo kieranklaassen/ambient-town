@@ -20,6 +20,9 @@
 // sound's own length where Realign gave it one. Only factory sounds have
 // chords: a made sound, a file or a take is audio and has no notes to move.
 //
+// A stroke can be kept on one of its passes (`stay`, `stroke-passes.ts`): it
+// then plays the chord of that pass on every pass, and has that one audio.
+//
 // Pure: `index.tsx` renders the audio and writes the strokes.
 
 import { chordMoves, chordName, keyChord, soundDegree } from '@kieranklaassen/live-mix/dsp'
@@ -115,22 +118,30 @@ export function chordTurnOnPass(chords: StrokeChords, pass: number): number {
   return turn % chords.steps.length
 }
 
-/** The chord a stroke is on at a counted pass of its lane, as steps from its sound's own: 0 for a stroke with no chords. */
-export function chordStepOnPass(stroke: Pick<SampleRegion, 'chords'>, pass: number): number {
-  return stroke.chords ? stroke.chords.steps[chordTurnOnPass(stroke.chords, pass)] : 0
+/**
+ * The chord a stroke is on at a counted pass of its lane, as steps from its
+ * sound's own: 0 for a stroke with no chords. A stroke that stays
+ * (`stroke-passes.ts`) is on the chord of the pass it stays on, whatever the
+ * pass.
+ */
+export function chordStepOnPass(stroke: Pick<SampleRegion, 'chords' | 'stay'>, pass: number): number {
+  return stroke.chords ? stroke.chords.steps[chordTurnOnPass(stroke.chords, stroke.stay ?? pass)] : 0
 }
 
-type Sounding = Pick<SampleRegion, 'sampleId' | 'variant' | 'chords'>
+type Sounding = Pick<SampleRegion, 'sampleId' | 'variant' | 'chords' | 'stay'>
 
 /**
  * The audio a stroke plays, as sample ids, one for each chord in turn. A
  * stroke with no chords plays one: its variant, or its sound. A stroke of
  * anything but a factory sound plays its sound whatever it says of chords.
+ * A stroke that stays on a pass (`stroke-passes.ts`) plays one too: the
+ * audio of the chord that pass is on.
  */
 export function strokeAudioIds(stroke: Sounding): number[] {
   const plain = stroke.variant ?? stroke.sampleId
   if (!stroke.chords || !isFactorySampleId(stroke.sampleId)) return [plain]
-  return stroke.chords.steps.map((step) => variantOnChord(stroke.sampleId, stroke.variant, step) ?? plain)
+  const turns = stroke.chords.steps.map((step) => variantOnChord(stroke.sampleId, stroke.variant, step) ?? plain)
+  return stroke.stay === undefined ? turns : [turns[chordTurnOnPass(stroke.chords, stroke.stay)]]
 }
 
 /** The audio a stroke starts on: what its first passes play, and what it is drawn with. */

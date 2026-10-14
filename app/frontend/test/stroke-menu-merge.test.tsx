@@ -38,6 +38,8 @@ function setup({ several, of = stroke(), merge = true, byTempo = false }: { seve
     onMute: vi.fn(),
     onDelete: vi.fn(),
     onMerge: vi.fn(),
+    onHearPass: vi.fn(),
+    onStay: vi.fn(),
     onChords: vi.fn(),
     onRandom: vi.fn(() => undefined),
     onClose: vi.fn(),
@@ -45,7 +47,7 @@ function setup({ several, of = stroke(), merge = true, byTempo = false }: { seve
   const { onMerge, ...rest } = spies
   const view = render(
     <div data-lm-theme="graphite">
-      <StrokeMenu at={{ x: 100, y: 50 }} stroke={of} shift={0} several={several} byTempo={byTempo} vary={DEFAULT_VARY} {...rest} onMerge={merge ? onMerge : undefined} />
+      <StrokeMenu at={{ x: 100, y: 50 }} stroke={of} shift={0} seed={0} pass={0} several={several} byTempo={byTempo} vary={DEFAULT_VARY} {...rest} onMerge={merge ? onMerge : undefined} />
     </div>,
   )
   return { spies, view }
