@@ -639,36 +639,6 @@ h1 {
   color: var(--lm-muted);
 }
 
-/* Where a code is given: quieter than the form above it, which is the one most visitors want. */
-.code {
-  margin-top: 20px;
-  padding-top: 16px;
-  border-top: 1px solid var(--lm-hairline);
-}
-
-.code-row {
-  display: flex;
-  align-items: center;
-}
-
-.code label {
-  margin-right: 14px;
-  font-size: 13px;
-  line-height: 20px;
-  color: var(--lm-muted);
-  white-space: nowrap;
-}
-
-.invite .code input {
-  height: 40px;
-}
-
-.invite .code .cell {
-  height: 40px;
-  padding: 0 16px;
-  font-size: 14px;
-}
-
 /* The idea, drawn (loop.tsx). */
 
 .loop {
@@ -2181,12 +2151,6 @@ a.mark:hover {
   .invite input {
     flex: none;
     border-right: 1px solid var(--lm-hairline);
-  }
-
-  .code-row {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 8px;
   }
 }
 

@@ -5,9 +5,9 @@
 # where the script that does that is. The page draws the order and fades one piece into the
 # next. The server hands over the page and the list and nothing else: the files and the
 # covers are fetched where the public place keeps them (PublicPiecesController). All of it
-# stands in front of early access and asks for nothing, as that place does. Unlike it, the
-# page is not rendered on the server: it is a canvas and a sound, and there is nothing to
-# read before its script arrives.
+# is behind early access and asks for no sign-in, as that place does. Unlike it, the page
+# is not rendered on the server: it is a canvas and a sound, and there is nothing to read
+# before its script arrives.
 class RadiosController < InertiaController
   TITLE = "Ambient Town Radio"
   # The sentence begins with the public place's name, which is written there as a title is.
@@ -17,9 +17,8 @@ class RadiosController < InertiaController
   # oldest are not played.
   PIECE_LIMIT = 500
 
-  # On a site that is the owner's alone the code and the sign-in stand in front of the page
-  # and its list as they do in front of everything else.
-  allow_without_early_access unless: :owner_only?
+  # On a site that is the owner's alone the sign-in stands in front of the page and its list
+  # as it does in front of everything else.
   allow_unauthenticated_access unless: :owner_only?
   layout "radio"
   before_action :keep_to_one_address
@@ -47,9 +46,24 @@ class RadiosController < InertiaController
   end
 
   private
-    # The head says what the radio is, and it is read by more than browsers: what makes the
-    # preview of a link calls itself whatever it likes. An old browser is given the page too,
-    # and plays what it can.
+    # The code is given at the site's own address, and what a browser keeps of it is kept
+    # for that address: at the radio's own (RadioAddress) no browser has it. So one that is
+    # asked for the code there is sent to the radio's page at the site, which plays for a
+    # browser that has been let in and asks the others.
+    def request_early_access
+      return super unless action_name == "show" && RadioAddress.matches?(request)
+
+      redirect_to site + radio_path, allow_other_host: true
+    end
+
+    # Someone sent a link to the radio is brought back to it by the code.
+    def after_early_access_url
+      radio_url if action_name == "show"
+    end
+
+    # The head says what the radio is. Where the site asks for no code it is read by more
+    # than browsers: what makes the preview of a link calls itself whatever it likes. An old
+    # browser is given the page too, and plays what it can.
     def for_any_browser?
       true
     end

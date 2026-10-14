@@ -11,8 +11,6 @@
 // app to the page that asks for one, mounted afresh. What stands in is the XMLHttpRequest
 // Inertia sends with.
 //
-// The landing page's field is in welcome-page.test.tsx.
-//
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as a page.
 
 import { createInertiaApp, router } from '@inertiajs/react'
@@ -194,7 +192,7 @@ describe('the code in an address', () => {
     expect(codeIn('#code=a%FFb%20c')).toBe('a%FFb c')
   })
 
-  it('is not there in any other address: the landing page’s own #code, an empty one, another part of a page', () => {
+  it('is not there in any other address: a part of a page named code, an empty one, another part of a page', () => {
     for (const fragment of ['', '#', '#code', '#code=', '#early', '#Code=x', '#xcode=x', '#a&code=x', 'code=x']) {
       expect(codeIn(fragment), fragment).toBeNull()
     }
