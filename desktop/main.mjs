@@ -39,6 +39,12 @@
 // the folders a person adds under Local (`local-folders.mjs`): each is picked
 // once and is there again on every launch.
 //
+// On a Mac the shell also says what the Mac keeps the app from until its
+// owner allows it, the microphone and the folders a Mac keeps apps out of
+// (`mac-privacy.mjs`): it asks where a Mac lets an app ask, opens System
+// Settings where it does not, and reopens the app, which is when what was
+// allowed there is the app's.
+//
 // A packaged app also looks for a newer build of itself (`updater.mjs`): it
 // asks the account's server, and a copy signed with a Developer ID on a Mac
 // fetches the newer build with Electron's own updater. It restarts into it
@@ -73,11 +79,12 @@ import { AgentKey } from './agent-key.mjs'
 import { chooseModel, modelNow } from './agent-model.mjs'
 import { TurnFailed, answerTurn } from './agent-turn.mjs'
 import { LocalFolders } from './local-folders.mjs'
+import { MacPrivacy, filesAllowed } from './mac-privacy.mjs'
 import { permits, restrictedPick } from './permissions.mjs'
 import { SESSION_EXTENSION, SESSION_KIND, SessionFiles, sessionFileAmong } from './session-files.mjs'
 import { Updater, readBuild } from './updater.mjs'
 import { UsageMeter } from './usage.mjs'
-import { WATCHED_ROUTE, WatchedFolder } from './watched-folder.mjs'
+import { KEPT_OUT, WATCHED_ROUTE, WatchedFolder } from './watched-folder.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -241,6 +248,7 @@ const desktop = {
   watchedFolder: true,
   localFolders: true,
   update: false,
+  privacy: false,
 }
 let pluginHost = null
 let bridge = null
@@ -327,8 +335,11 @@ function allowPermissions() {
       return
     }
     if (permission === 'media' && process.platform === 'darwin') {
-      // macOS asks the person once, in its own dialog.
-      systemPreferences.askForMediaAccess('microphone').then(grant, () => grant(false))
+      // macOS asks the person once, in its own dialog. What they said is what Settings shows from then on.
+      systemPreferences
+        .askForMediaAccess('microphone')
+        .then(grant, () => grant(false))
+        .finally(() => void privacy?.look())
       return
     }
     grant(true)
@@ -439,7 +450,11 @@ const watchedFolder = new WatchedFolder({
       return canceled || !filePaths[0] ? null : filePaths[0]
     },
   },
-  onChange: (status) => tellPages('ambient-live:watched-folder', status),
+  onChange: (status) => {
+    tellPages('ambient-live:watched-folder', status)
+    // A folder the Mac keeps the app out of is the one cause to look into what the Mac allows: now, not at the next press.
+    void privacy?.look()
+  },
 })
 
 /** What the page asks of the watched folder: what it is, picking one, letting it go, reading it again. */
@@ -473,7 +488,11 @@ const localFolders = new LocalFolders({
       return canceled || !filePaths[0] ? null : filePaths[0]
     },
   },
-  onChange: (status) => tellPages('ambient-live:local-folders', status),
+  onChange: (status) => {
+    tellPages('ambient-live:local-folders', status)
+    // As with the watched folder: one the Mac keeps the app out of is cause to look into what the Mac allows.
+    void privacy?.look()
+  },
 })
 
 /** What the page asks of the folders added under Local: what they are, adding one, taking one off, reading them again. */
@@ -483,6 +502,79 @@ function localFoldersAnswer(action, id) {
     add: () => localFolders.add(),
     remove: () => localFolders.remove(typeof id === 'string' ? id : ''),
     look: () => localFolders.look(typeof id === 'string' ? id : undefined),
+  }
+  return Object.hasOwn(answers, action) ? answers[action]() : null
+}
+
+/** The app was asked to reopen (`privacy.reopen`) and has not ended yet: it is started again as it quits. */
+let reopening = false
+
+/**
+ * Quits the app, to start it again as it ends (`will-quit`, below). It quits
+ * as on any quit: a window whose page listens waits for its last save. A
+ * page that is sending something keeps its window, and then the reopen is
+ * off: the app says so, and does not start again whenever it is next quit.
+ */
+function reopenApp() {
+  // A newer build that has come down goes in as the app quits, and what puts it in starts the app
+  // again. Reopening is left to that then: started from here as well, the app could come up from
+  // a build that is being swapped under it. What keeps the app open then is said with the update.
+  if (updater?.status().state === 'ready') {
+    updater.restart()
+    return
+  }
+  reopening = true
+  for (const window of BrowserWindow.getAllWindows()) {
+    const contents = window.webContents
+    const held = () => {
+      if (!reopening) return
+      reopening = false
+      privacy?.reopenHeld()
+    }
+    contents.once('will-prevent-unload', held)
+    // A window that went leaves nothing listening.
+    window.once('closed', () => contents.removeListener('will-prevent-unload', held))
+  }
+  app.quit()
+}
+
+/**
+ * What a Mac keeps the app from until its owner allows it (`mac-privacy.mjs`):
+ * the microphone, and the folders it keeps apps out of, which the watched
+ * folder or a folder added under Local may be in. Only on a Mac: nothing
+ * else has such switches. Whether the Mac lets the app into those folders is
+ * looked into only while one of the app's folders is kept from it, or once
+ * the person has pressed for it.
+ */
+const privacy =
+  process.platform === 'darwin'
+    ? new MacPrivacy({
+        microphone: {
+          status: () => systemPreferences.getMediaAccessStatus('microphone'),
+          ask: () => systemPreferences.askForMediaAccess('microphone'),
+        },
+        files: () => filesAllowed(app.getPath('home')),
+        wantsFiles: () =>
+          [watchedFolder.status(), ...localFolders.status().folders].some((folder) => folder.error?.startsWith(KEPT_OUT) === true),
+        open: (address) => shell.openExternal(address),
+        reopen: reopenApp,
+        onChange: (status) => tellPages('ambient-live:privacy', status),
+      })
+    : null
+desktop.privacy = privacy !== null
+
+/**
+ * What the page asks about what the Mac allows the app: how things stand,
+ * looking again, asking for one of them (`value`: `microphone` or `files`),
+ * and reopening the app.
+ */
+function privacyAnswer(action, value) {
+  if (!privacy) return null
+  const answers = {
+    status: () => privacy.status(),
+    look: () => privacy.look(),
+    ask: () => (typeof value === 'string' ? privacy.ask(value) : null),
+    reopen: () => privacy.reopen(),
   }
   return Object.hasOwn(answers, action) ? answers[action]() : null
 }
@@ -1020,6 +1112,13 @@ if (!app.requestSingleInstanceLock()) {
   ipcMain.handle('ambient-live:update', (event, action, value) =>
     fromApp(event.senderFrame?.url) ? updateAnswer(action, value) : null,
   )
+  // What the Mac allows the app: how things stand, looking again, asking for the microphone or
+  // opening System Settings where it is allowed, and reopening the app. The page is told of every change.
+  ipcMain.handle('ambient-live:privacy', (event, action, value) =>
+    fromApp(event.senderFrame?.url) ? privacyAnswer(action, value) : null,
+  )
+  // The person may have been to System Settings: what they allowed there shows when they are back.
+  app.on('browser-window-focus', () => void privacy?.look())
   // The file the app was opened with, once: the page asks when it is there to open it.
   ipcMain.handle('ambient-live:session-pending', (event) => {
     if (!fromApp(event.senderFrame?.url)) return null
@@ -1092,6 +1191,13 @@ if (!app.requestSingleInstanceLock()) {
   let stopping = false
   app.on('will-quit', (event) => {
     clearTimeout(restartTimer)
+    // Every window has gone and the app ends: only now is it certain to, so only now is it told to
+    // start again. Told any sooner, it would start again whenever it next quit, asked or not.
+    // Not while it restarts into a newer build: what puts that in starts the app.
+    if (reopening) {
+      reopening = false
+      if (!restarting) app.relaunch()
+    }
     watchedFolder.close()
     localFolders.close()
     updater?.close()
@@ -1132,5 +1238,6 @@ if (!app.requestSingleInstanceLock()) {
     createWindow()
     // A newer build is looked for a little later: the window and the audio come first.
     updater?.start()
+    void privacy?.look()
   })
 }

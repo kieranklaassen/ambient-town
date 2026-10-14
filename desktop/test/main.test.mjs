@@ -2,19 +2,22 @@
 // and for Anthropic's API on this machine: what the page's requests to the model
 // and a second launch do to it while it is still starting, what it adds to the
 // page's socket to the account's cable, what it does about a newer build of
-// the app, and how it quits. The bridge it starts is the real one, on a port
+// the app, what it says of what a Mac allows the app, and how it quits. The bridge it starts is the real one, on a port
 // of its own. No key, token or pass here is real and nothing leaves the
 // machine.
 //
 // An app ends once, and so does the one this file starts. How it restarts
 // into a newer build is therefore tried in launches of their own: this file
 // run again (`launch`, at the end), as a copy that can put a newer build in.
+// Those launches are a Mac's, so what the shell does about what a Mac allows
+// the app, reopening among it, is tried in launches of their own as well.
 
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import fsPromises from 'node:fs/promises'
 import { createServer } from 'node:http'
-import { register } from 'node:module'
+import { register, syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import { setTimeout as wait } from 'node:timers/promises'
@@ -57,7 +60,7 @@ const NEWER = {
   name: 'Ambient Town 0.2.0 (c0ffee5)',
   pub_date: '2026-10-14T08:00:00Z',
 }
-/** The part of a restart this launch is to try, when it is a launch of its own (`RESTARTS`, below). */
+/** The part of a restart, or of what a Mac allows, this launch is to try, when it is a launch of its own (`RESTARTS` and `ALLOWED`, below). */
 const LAUNCH = process.env.AMBIENT_LIVE_TEST_LAUNCH ?? null
 
 let electron
@@ -122,9 +125,38 @@ before(async () => {
     process.resourcesPath = electron.userDir
     Object.defineProperty(process, 'platform', { value: 'darwin' })
   }
+  if (LAUNCH === 'folder') keepOut()
 
   await import('../main.mjs')
 })
+
+/** What the Mac of the `folder` launch keeps the app out of now: folders of the app's own, and its own record of what is allowed. The test says when. */
+const keptOut = { folders: new Set(), record: true }
+/** The folder watched for recordings and a folder added under Local, both from an earlier launch, in the `folder` launch. */
+const RECORDINGS = () => join(electron.userDir, 'Recordings')
+const SOUNDS = () => join(electron.userDir, 'Sounds')
+const RECORD = () => join(electron.app.getPath('home'), 'Library', 'Application Support', 'com.apple.TCC', 'TCC.db')
+
+/**
+ * A Mac that can keep the app out, for the launch that tries it: a folder
+ * was picked to watch at an earlier launch and another was added under
+ * Local, and once the test says so the system refuses to list one of them,
+ * as it refuses to open its own record of what is allowed. What reads the
+ * disk for the shell is stood in for before the shell is read, for those
+ * places alone.
+ */
+function keepOut() {
+  const kept = electron.app.getPath('userData')
+  for (const folder of [RECORDINGS(), SOUNDS()]) mkdirSync(folder)
+  writeFileSync(join(kept, 'watched-folder.json'), JSON.stringify({ folder: RECORDINGS(), names: {} }))
+  writeFileSync(join(kept, 'local-folders.json'), JSON.stringify({ folders: [{ id: '0123456789ab', folder: SOUNDS() }] }))
+  const refused = (path) => Object.assign(new Error(`EPERM: operation not permitted, '${path}'`), { code: 'EPERM' })
+  const { readdir, open } = fsPromises
+  fsPromises.readdir = (path, ...rest) => (keptOut.folders.has(String(path)) ? Promise.reject(refused(path)) : readdir(path, ...rest))
+  fsPromises.open = (path, ...rest) => (keptOut.record && String(path) === RECORD() ? Promise.reject(refused(path)) : open(path, ...rest))
+  syncBuiltinESMExports()
+}
+
 after(() => {
   server.closeAllConnections()
   server.close()
@@ -500,6 +532,21 @@ describe('what is asked of the system from inside the window', () => {
   })
 })
 
+describe('what a Mac allows the app', () => {
+  it('is the shell’s to say on a Mac alone: anywhere else the page is told there is nothing to ask', async () => {
+    const mac = process.platform === 'darwin'
+    const told = {}
+    electron.ipcMain.emit('ambient-live:desktop', Object.assign(told, { senderFrame: { url: 'app://ambient-live/' } }))
+    assert.equal(told.returnValue.privacy, mac)
+    const status = await electron.invoke('ambient-live:privacy', 'status')
+    if (mac) assert.deepEqual(Object.keys(status).sort(), ['error', 'files', 'microphone'])
+    else assert.equal(status, null)
+    assert.equal(await electron.invoke('ambient-live:privacy', 'reopen'), null)
+    assert.deepEqual(electron.app.relaunched, [])
+  })
+
+})
+
 describe('quitting', () => {
   it('ends the app when what it stops first takes no time: no plug-in host, and nobody on the bridge', async () => {
     await untilWindow()
@@ -650,16 +697,265 @@ const RESTARTS = {
   },
 }
 
-// In a launch of its own, which is one that restarts. The shell is the one a packaged, signed
-// copy on a Mac runs; what stands in for Electron's updater closes the windows and quits as
+// What a Mac allows the app ------------------------------------------------------------
+
+const PRIVACY_PANES = {
+  microphone: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
+  files: 'x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles',
+}
+
+/** A launch of its own ends with its app: one left running would keep the launch from ending. Nothing asked it to start again. */
+async function quit() {
+  electron.app.quit()
+  await untilGone()
+  assert.deepEqual(electron.app.relaunched, [])
+}
+
+/** The parts of what the shell does about what a Mac allows the app, each tried in a launch of its own, as a Mac. */
+const ALLOWED = {
+  microphone: {
+    name: 'says how the microphone stands, has the Mac ask while it has not, and opens System Settings once it was refused',
+    run: async () => {
+      await untilWindow()
+      const [window] = electron.BrowserWindow.getAllWindows()
+      const sent = []
+      window.webContents.send = (channel, said) => sent.push([channel, said])
+      const ask = (...args) => electron.invoke('ambient-live:privacy', ...args)
+      // The shell looked as the window came up: the Mac has not asked the person yet.
+      assert.deepEqual(await ask('look'), { microphone: 'unasked', files: 'unknown', error: null })
+
+      // The person refuses the Mac's question.
+      electron.systemPreferences.answers = 'denied'
+      assert.deepEqual(await ask('ask', 'microphone'), { microphone: 'refused', files: 'unknown', error: null })
+      assert.equal(electron.systemPreferences.asked, 1)
+      assert.deepEqual(electron.shell.opened, [])
+      assert.deepEqual(sent.at(-1), ['ambient-live:privacy', { microphone: 'refused', files: 'unknown', error: null }])
+
+      // Refused, the Mac does not ask again: the press opens System Settings where it is switched on.
+      assert.equal((await ask('ask', 'microphone')).microphone, 'refused')
+      assert.equal(electron.systemPreferences.asked, 1)
+      assert.deepEqual(electron.shell.opened, [PRIVACY_PANES.microphone])
+
+      // Switched on there, and the person is back in the window: the page is told without a press.
+      electron.systemPreferences.microphone = 'granted'
+      electron.app.emit('browser-window-focus')
+      await wait(20)
+      assert.deepEqual(sent.at(-1), ['ambient-live:privacy', { microphone: 'allowed', files: 'unknown', error: null }])
+
+      // Nothing here is asked of anything but the two, and nothing by any other page.
+      assert.equal(await ask('ask', 'camera').then((status) => status.microphone), 'allowed')
+      assert.equal(await ask('ask'), null)
+      assert.equal(await ask('forget'), null)
+      assert.deepEqual(electron.shell.opened, [PRIVACY_PANES.microphone])
+      await quit()
+    },
+  },
+  page: {
+    name: 'tells the page what the person answered when it was the page’s own ask for the microphone that brought the question up',
+    run: async () => {
+      await untilWindow()
+      const [window] = electron.BrowserWindow.getAllWindows()
+      const sent = []
+      window.webContents.send = (channel, said) => sent.push([channel, said])
+      await electron.invoke('ambient-live:privacy', 'look')
+      const { permissionRequest } = electron.session.defaultSession
+      const given = await new Promise((answer) =>
+        permissionRequest(window.webContents, 'media', answer, { requestingUrl: 'app://ambient-live/', mediaTypes: ['audio'] }),
+      )
+      assert.equal(given, true)
+      await wait(20)
+      assert.deepEqual(sent.at(-1), ['ambient-live:privacy', { microphone: 'allowed', files: 'unknown', error: null }])
+      await quit()
+    },
+  },
+  files: {
+    name: 'looks into the folders a Mac keeps apps out of only once it is pressed for them, and opens System Settings at Full Disk Access',
+    run: async () => {
+      await untilWindow()
+      const ask = (...args) => electron.invoke('ambient-live:privacy', ...args)
+      // The Mac's own record of what is allowed, in this launch's home folder: there, and the app may open it.
+      const kept = join(electron.app.getPath('home'), 'Library', 'Application Support', 'com.apple.TCC')
+      mkdirSync(kept, { recursive: true })
+      writeFileSync(join(kept, 'TCC.db'), '')
+      // No folder of the app's is kept from it, so nothing has been looked into.
+      assert.equal((await ask('look')).files, 'unknown')
+      assert.equal((await ask('ask', 'files')).files, 'allowed')
+      assert.deepEqual(electron.shell.opened, [])
+
+      // A Mac without that record says nothing either way: the press still opens the place.
+      rmSync(kept, { recursive: true })
+      assert.equal((await ask('ask', 'files')).files, 'unknown')
+      assert.deepEqual(electron.shell.opened, [PRIVACY_PANES.files])
+      await quit()
+    },
+  },
+  elsewhere: {
+    name: 'answers only the app’s own page: another has nothing said, asked, opened or reopened',
+    run: async () => {
+      await untilWindow()
+      const said = ending()
+      // Refused, so that a press opens System Settings.
+      electron.systemPreferences.microphone = 'denied'
+      const from = (...args) => electron.invokeFrom('https://elsewhere.example/', 'ambient-live:privacy', ...args)
+      for (const args of [['status'], ['look'], ['ask', 'microphone'], ['ask', 'files'], ['reopen']]) {
+        assert.equal(await from(...args), null, args.join(' '))
+      }
+      await wait(50)
+      assert.deepEqual(electron.shell.opened, [])
+      assert.deepEqual(said, [])
+      assert.equal(electron.BrowserWindow.getAllWindows().length, 1)
+      // The same press from the app's own page does open the place: whose page it was made the difference.
+      await electron.invoke('ambient-live:privacy', 'ask', 'microphone')
+      assert.deepEqual(electron.shell.opened, [PRIVACY_PANES.microphone])
+      await quit()
+    },
+  },
+  folder: {
+    name: 'looks into the folders a Mac keeps apps out of by itself once a folder of the app’s own is kept from it',
+    run: async () => {
+      await untilWindow()
+      const status = () => electron.invoke('ambient-live:privacy', 'status')
+      /** How Full Disk Access stands once it is no longer `from`, which the app is given a second to find out by itself. */
+      const files = async (from) => {
+        for (let tries = 0; (await status()).files === from && tries < 100; tries += 1) await wait(10)
+        return (await status()).files
+      }
+      const watched = () => electron.invoke('ambient-live:watched-folder', 'look')
+      const added = async () => (await electron.invoke('ambient-live:local-folders', 'look')).folders[0]
+      const keptLine = 'The Mac does not let the app read this folder.'
+      // Both folders of an earlier launch read: nothing gives cause to look into what the Mac allows.
+      assert.equal((await watched()).error, null)
+      assert.equal((await added()).error, null)
+      await wait(50)
+      assert.deepEqual(await status(), { microphone: 'unasked', files: 'unknown', error: null })
+
+      // From here on the Mac keeps the app out of the folder added under Local, as it does of one picked while the app runs.
+      keptOut.folders.add(SOUNDS())
+      assert.equal((await added()).error.startsWith(keptLine), true)
+      // Nobody pressed anything and nobody had the app look: the folder's own line was cause enough.
+      assert.equal(await files('unknown'), 'refused')
+      assert.deepEqual(electron.shell.opened, [])
+
+      // The Mac lets the app into that folder, and into its own record: with no folder kept from
+      // the app there is no cause to look, and what it found before stands.
+      keptOut.folders.clear()
+      keptOut.record = false
+      mkdirSync(join(RECORD(), '..'), { recursive: true })
+      writeFileSync(RECORD(), '')
+      assert.equal((await added()).error, null)
+      await wait(50)
+      assert.equal((await status()).files, 'refused')
+
+      // Now the folder watched for recordings is the one kept from it: cause to look again, by itself.
+      keptOut.folders.add(RECORDINGS())
+      assert.equal((await watched()).error.startsWith(keptLine), true)
+      assert.equal(await files('refused'), 'allowed')
+      assert.deepEqual(electron.shell.opened, [])
+
+      keptOut.folders.clear()
+      assert.equal((await watched()).error, null)
+      await quit()
+    },
+  },
+  updated: {
+    name: 'leaves reopening to the update once a newer build has come down: what puts the build in starts the app',
+    run: async () => {
+      await untilReady()
+      const said = ending()
+      assert.equal((await electron.invoke('ambient-live:privacy', 'reopen')).error, null)
+      assert.deepEqual(electron.autoUpdater.asked.at(-1), ['quitAndInstall'])
+      await untilGone()
+      assert.deepEqual(said, ENDING)
+      // Started from here as well, the app would come up twice, or from a build that is being swapped.
+      assert.deepEqual(electron.app.relaunched, [])
+    },
+  },
+  both: {
+    name: 'is started once, by what puts a newer build in, when a restart into one is asked for while the app reopens',
+    run: async () => {
+      await untilWindow()
+      const [window] = electron.BrowserWindow.getAllWindows()
+      // The page has a save to make on its way out, which the window waits for.
+      electron.ipcMain.emit('ambient-live:flushes', { sender: window.webContents }, true)
+      await electron.invoke('ambient-live:privacy', 'reopen')
+      // Meanwhile a newer build comes down, and the person restarts into it.
+      await untilReady()
+      await electron.invoke('ambient-live:update', 'restart')
+      assert.deepEqual(electron.autoUpdater.asked.at(-1), ['quitAndInstall'])
+      assert.equal(electron.BrowserWindow.getAllWindows().length, 1)
+
+      electron.ipcMain.emit('ambient-live:flushed', { sender: window.webContents })
+      await untilGone()
+      assert.deepEqual(electron.app.relaunched, [])
+    },
+  },
+  reopened: {
+    name: 'reopens: waits for the page’s last save, quits as on any quit, and is told to start again only as it ends',
+    run: async () => {
+      await untilWindow()
+      const [window] = electron.BrowserWindow.getAllWindows()
+      // The page has plug-ins to read and a save to make on its way out.
+      electron.ipcMain.emit('ambient-live:flushes', { sender: window.webContents }, true)
+      const said = ending()
+      window.webContents.send = (channel) => {
+        if (channel === 'ambient-live:flush') said.push('the page is told')
+      }
+
+      assert.equal((await electron.invoke('ambient-live:privacy', 'reopen')).error, null)
+      // The window waits for the page: nothing has quit, and nothing is told to start again yet.
+      await wait(100)
+      assert.deepEqual(said, ['before-quit', 'the page is told'])
+      assert.deepEqual(electron.app.relaunched, [])
+
+      electron.ipcMain.emit('ambient-live:flushed', { sender: window.webContents })
+      await untilGone()
+      // Told once, with every window gone, though `will-quit` came twice.
+      assert.deepEqual(electron.app.relaunched, [0])
+      // The shell quit by itself as its last window closed, as on any quit: it is heard of before
+      // that window is, since the shell hears of the window first.
+      assert.deepEqual(said, ['before-quit', 'the page is told', 'before-quit', 'will-quit', 'window-all-closed', 'before-quit', 'will-quit', 'quit'])
+    },
+  },
+  kept: {
+    name: 'stays open when the page will not let its window go, says why, and does not start again when it is quit later',
+    run: async () => {
+      await untilWindow()
+      const [window] = electron.BrowserWindow.getAllWindows()
+      const sent = []
+      window.webContents.send = (channel, status) => sent.push([channel, status])
+      // The page is sending something: its `beforeunload` keeps the window.
+      window.webContents.preventsUnload = true
+      const held = 'The app did not reopen: it is still sending something. Reopen it once that is done, or quit it and open it again.'
+
+      await electron.invoke('ambient-live:privacy', 'reopen')
+      // Electron asks the page as the window closes, which may be after the press was answered:
+      // what the page is told since is what says it.
+      await wait(20)
+      assert.equal(electron.BrowserWindow.getAllWindows().length, 1)
+      assert.equal(sent.at(-1)[1].error, held)
+
+      // What was being sent is through, and the person quits: the app ends, and stays ended.
+      window.webContents.preventsUnload = false
+      electron.app.quit()
+      await untilGone(2000)
+      assert.deepEqual(electron.app.relaunched, [])
+    },
+  },
+}
+
+/** Every part that is tried in a launch of its own. */
+const LAUNCHES = { ...RESTARTS, ...ALLOWED }
+
+// In a launch of its own, which is one that restarts or reopens. The shell is the one a packaged,
+// signed copy on a Mac runs; what stands in for Electron's updater closes the windows and quits as
 // Electron says its own does, which has not been seen on a Mac.
 if (LAUNCH) {
   describe('launched again to restart', () => {
-    it(RESTARTS[LAUNCH].name, RESTARTS[LAUNCH].run)
+    it(LAUNCHES[LAUNCH].name, LAUNCHES[LAUNCH].run)
   })
 }
 
-/** This file run again for one part of `RESTARTS`. Answers null when that part passed, and what the launch said when it did not. */
+/** This file run again for one part of `LAUNCHES`. Answers null when that part passed, and what the launch said when it did not. */
 function launch(part) {
   const env = { ...process.env, AMBIENT_LIVE_TEST_LAUNCH: part }
   // The runner's word to a file it started itself, which this launch is not.
@@ -674,6 +970,12 @@ function launch(part) {
 
 describe('restarting into a newer build', { concurrency: true }, () => {
   for (const [part, { name }] of Object.entries(RESTARTS)) {
+    it(name, async () => assert.equal(await launch(part), null))
+  }
+})
+
+describe('what a Mac allows the app, on a Mac', { concurrency: true }, () => {
+  for (const [part, { name }] of Object.entries(ALLOWED)) {
     it(name, async () => assert.equal(await launch(part), null))
   }
 })

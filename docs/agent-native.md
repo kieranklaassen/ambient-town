@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-442 things a person can do: 429 an agent can do too, through 222 tools, and 13 only a person can.
+446 things a person can do: 433 an agent can do too, through 223 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
@@ -629,6 +629,10 @@ message.
 | Be told that there is a newer version of the app, and go to its rows | Top bar, the note that says a newer version once: Update, and × for not now | `get_state`, `set_app_update` | The note is the person's view, said once for each newer version. How the update stands is in get_state under appUpdate whenever it is read. |
 | Update the app: get the newer version from the page it is downloaded from | Settings, General, Updates, Get it (a copy that cannot put a newer version in by itself, or could not this time) | `set_app_update` | The answer gives the page under newer.page. The agent tells the person where it is; downloading and installing are the person's, as with the Mac app in a browser. |
 | Restart to update: quit the app, put the downloaded version in and start it again | Settings, General, Updates, Restart now, once a newer version is downloaded | `set_app_update` | Restarting is the person's alone: it quits the app and stops what is playing, so no tool does it and none is handed the press. The answer says when a version is ready; the agent tells the person, and to save the session first. Left alone it goes in when the app next quits. |
+| See what this Mac allows the app: the microphone and Full Disk Access | Settings, General, Permissions (the Mac app) | `get_state`, `ask_app_permission` | get_state has it under appPermissions: how the microphone and Full Disk Access stand, and what the press for each would do. Left out in a browser, and in the app anywhere but on a Mac. With nothing given the tool has the app look again. |
+| Have the Mac ask for the microphone again, or open System Settings where the microphone is allowed | Settings, General, Permissions: Ask for the microphone, or Allow the microphone… | `ask_app_permission` | With permission "microphone". While the Mac has not asked, it asks the person now in its own dialog, and the answer is theirs. Once refused the Mac does not ask twice: System Settings opens at Privacy & Security, Microphone, and switching the app on is the person's. |
+| Allow the app Full Disk Access, for a folder the Mac does not let the app read: open System Settings there | Settings, General, Permissions, Allow Full Disk Access…; Settings, Files, Voice memos folder, when the Mac keeps the app out of it | `ask_app_permission` | With permission "files". A Mac has no question an app can ask for this: System Settings opens at Privacy & Security, Full Disk Access, and switching the app on is the person's. |
+| Reopen the app, so that what was allowed in System Settings is the app's: quit it and start it again | Settings, General, Permissions, Reopen the app; Settings, Files, Voice memos folder, when the Mac keeps the app out of it | `ask_app_permission` | Reopening is the person's alone: it quits the app and stops what is playing, so no tool does it and none is handed the press. The answer says when it is offered; the agent tells the person. |
 | Let an agent outside the app in over the local bridge, or shut it out; copy the line that connects Claude Code or Codex | Settings, Agent, Outside agent | `set_outside_agent` | The desktop app runs the bridge; in a browser the person starts it with npm run bridge. The agent reads the lines in the tool's answer where the person copies them. |
 | Have the desktop app look on this computer for the API key its agent window runs on, or stop it looking; have it look again; see where the key came from | Settings, Agent, Agent key (desktop app) | `set_agent_key` | The answer says where the key was found and how it ends, never the key. A Claude Code login is passed over: it is for Claude Code only. |
 | Pick the model the desktop app's agent window and Make ask | Settings, Agent, Agent key, Model (desktop app) | `set_agent_model` | The next message goes to the model picked; the choice is kept on the computer, beside the key. |
@@ -1081,6 +1085,7 @@ message.
 | `set_outside_agent` | Let an outside agent in |  |
 | `set_agent_key` | Find the agent window's key |  |
 | `set_app_update` | Look for a newer version of the app |  |
+| `ask_app_permission` | Ask the Mac to allow the app something |  |
 | `set_agent_model` | Pick the agent's model |  |
 | `save_now` | Save now |  |
 | `get_performance` | Processor and memory | reads only |

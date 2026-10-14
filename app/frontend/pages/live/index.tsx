@@ -318,6 +318,7 @@ import { railsAccountKeyServer, useAccountKey, type ServedAgent } from './use-ac
 import { railsAccountNameServer, useAccountName } from './use-account-name'
 import { railsInvitationServer, useInvitations } from './use-invitations'
 import { useAgentKey } from './use-agent-key'
+import { useAppPrivacy } from './use-app-privacy'
 import { useAppUpdate } from './use-app-update'
 import { useArrangement } from './use-arrangement'
 import { readStoredClick, readStoredGrid, storeClick, storeGrid } from './field-grid'
@@ -960,6 +961,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const localSamples = useMemo(() => [...watchedSounds, ...openedSamples], [watchedSounds, openedSamples])
   // In a desktop app that has an updater: which copy this is and whether the site has a newer one (app-update.ts).
   const appUpdate = useAppUpdate()
+  // What the Mac allows the app, in the Mac app: the microphone, and the folders a Mac keeps apps out of.
+  const appPrivacy = useAppPrivacy()
   const [sampleInfo, setSampleInfo] = useState<ReadonlyMap<number, SampleInfo>>(new Map())
   // What is drawn of each sound. On a remote nothing is decoded here: it is what the main station says its sounds look like.
   const shownInfo = remoteSounds ? remoteSounds.looks : sampleInfo
@@ -6215,6 +6218,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     localFolders: { folders: localFolderViews, way: localFolders.way, kept: localFolders.kept },
     watchedFolder: watchedFolder ? (watchedFolder.status ?? 'asking') : null,
     appUpdate: appUpdate ? (appUpdate.status ?? 'asking') : null,
+    appPermissions: appPrivacy ? (appPrivacy.status ?? 'asking') : null,
     sampleInfo,
     sampleFaults,
     brushColours,
@@ -6352,6 +6356,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     // Restarting with a newer build is not handed over: no tool quits the app under someone who is playing.
     checkForAppUpdate: async () => appUpdate?.check(),
     setAppUpdateAutomatic: async (on) => appUpdate?.setAutomatic(on),
+    lookAtAppPermissions: async () => appPrivacy?.look(),
+    askAppPermission: async (permission) => appPrivacy?.ask(permission),
     uploadSample,
     deleteLibrarySample,
     pickBrush,
@@ -7152,6 +7158,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       invitations={invitations ?? undefined}
       watchedFolder={watchedFolder ?? undefined}
       appUpdate={appUpdate ?? undefined}
+      appPrivacy={appPrivacy ?? undefined}
       canClear={regions.length > 0}
       onClear={clearField}
       account={saved.account?.email ?? null}

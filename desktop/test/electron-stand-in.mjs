@@ -49,6 +49,11 @@ class App extends EventEmitter {
   exit = () => {
     this.gone = true
   }
+  /** How many windows were open each time the app was told to start again as it ends. */
+  relaunched = []
+  relaunch = () => {
+    this.relaunched.push(BrowserWindow.getAllWindows().length)
+  }
 
   /** As Electron quits: its windows are closed, then `will-quit`, which a listener may call off. */
   quit = () => {
@@ -254,7 +259,27 @@ export const shell = {
     shell.opened.push(url)
   },
 }
-export const systemPreferences = {}
+/**
+ * What a Mac says of the microphone, and its question to the person, who
+ * here answers at once: a test says how it stands (`microphone`, in the
+ * system's words) and what the person answers (`answers`). The Mac asks only
+ * while nobody has answered.
+ */
+export const systemPreferences = {
+  microphone: 'not-determined',
+  answers: 'granted',
+  /** How often the Mac's own question came up. */
+  asked: 0,
+  getMediaAccessStatus: (kind) => (kind === 'microphone' ? systemPreferences.microphone : 'unknown'),
+  askForMediaAccess: async (kind) => {
+    if (kind !== 'microphone') return false
+    if (systemPreferences.microphone === 'not-determined') {
+      systemPreferences.asked += 1
+      systemPreferences.microphone = systemPreferences.answers
+    }
+    return systemPreferences.microphone === 'granted'
+  },
+}
 
 /** `ipcRenderer.invoke` from a frame at `url`: what the handler answers. */
 export function invokeFrom(url, channel, ...args) {

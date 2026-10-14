@@ -71,6 +71,7 @@ import type { Invitations } from '@/pages/live/use-invitations'
 import type { NewerSave, OpenedSession, SessionFile } from '@/pages/live/use-saved-sessions'
 import type { LocalFolderView, LocalFoldersWay } from '@/pages/live/local-folders'
 import type { WatchedFolderStatus } from '@/pages/live/watched-folder'
+import type { AppPermission, AppPrivacyStatus } from '@/pages/live/app-privacy'
 import type { AppUpdateStatus } from '@/pages/live/app-update'
 import type { DisplaySize } from '@/pages/live/display-size'
 import type { LibraryState } from '@/pages/live/account-library'
@@ -720,6 +721,12 @@ export interface AgentPageState {
    * app has answered; null in a browser, and in an app that has no updater.
    */
   appUpdate: AppUpdateStatus | 'asking' | null
+  /**
+   * What the Mac allows the desktop app: the microphone, and the folders a
+   * Mac keeps apps out of, which is Full Disk Access. `asking` until the app
+   * has answered; null in a browser, and in the app anywhere but on a Mac.
+   */
+  appPermissions: AppPrivacyStatus | 'asking' | null
   /** Kind, tempo and length of the samples decoded so far. */
   sampleInfo: ReadonlyMap<number, SampleInfo>
   /** Why each sound that could not be read has no audio, as its row in the browser says. */
@@ -1042,6 +1049,14 @@ export interface AgentHost {
   checkForAppUpdate(): Promise<void>
   /** Whether the desktop app looks for a newer build by itself. Nothing happens where there is no updater. */
   setAppUpdateAutomatic(on: boolean): Promise<void>
+  /** Has the Mac app read again what the Mac allows it. Resolves once the app has answered; nothing happens anywhere else. */
+  lookAtAppPermissions(): Promise<void>
+  /**
+   * Does what the press in Settings does for one of them: the Mac asks the person for a microphone it has not asked for
+   * yet, in its own dialog, and System Settings opens where anything else is switched on. Resolves once the app has
+   * answered. Reopening the app is not here: that press is the person's alone.
+   */
+  askAppPermission(permission: AppPermission): Promise<void>
   /** Sends audio to the account's library; rejects with the server's sentence when it is refused (nobody is signed in), and where there is no server. */
   uploadSample(name: string, wav: ArrayBuffer): Promise<void>
   deleteLibrarySample(sampleId: number): Promise<void>

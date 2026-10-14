@@ -92,6 +92,7 @@ const SESSION = {
   set_agent_model: HERE,
   // Which copy of the app this is and whether there is a newer one is the app's own, on any station.
   set_app_update: HERE,
+  ask_app_permission: HERE,
   save_now: refuse('session'),
   // The engine's own count of its load and its dropouts.
   get_performance: MAIN,
