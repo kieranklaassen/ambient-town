@@ -33,6 +33,7 @@ import {
   useStudioLook,
   type PlateLook,
 } from '@kieranklaassen/live-mix/react'
+import { visualLabel } from '@kieranklaassen/live-mix/visuals'
 
 import { findDesktopAgent } from '@/agent/desktop'
 import { generateAndKeep } from '@/agent/tools/generating'
@@ -181,7 +182,6 @@ import {
 import type { InstrumentFormat } from '@/audio/instrument-files'
 import { instrumentPatchId, instrumentStamp, renderInstrumentPreview } from '@/audio/instrument-preview'
 import { ZONE_INSTRUMENT } from '@/audio/made-instruments'
-import { visualLabel } from '@/visuals/model'
 import { MadeLibrary, followOtherTabs, madeSampleItem } from './made-library'
 import { madeInstrumentLine, useMadeInstrument } from './use-made-instrument'
 import { followHeldActions, type HeldAction } from './map-holds'
@@ -333,6 +333,7 @@ import { useAppPrivacy } from './use-app-privacy'
 import { useAppUpdate } from './use-app-update'
 import { useArrangement } from './use-arrangement'
 import { useVisuals } from './use-visuals'
+import { screenPage } from './visual-screen'
 import { readStoredClick, readStoredGrid, storeClick, storeGrid } from './field-grid'
 import { TimeCells, type PieceTimeControls } from './time-controls'
 import { useAudioOutput } from './use-audio-output'
@@ -1680,7 +1681,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // Strokes left alone sink through the room and fade, a step each time the loop comes round.
   useStrokeAge({ engineRef, started, arrangement, playing: transport === 'playing' })
 
-  // The visuals: pictures that follow the music, kept in the piece (`visuals/model.ts`). The picture is worked
+  // The visuals: pictures that follow the music, kept in the piece (live-mix's `./visuals`). The picture is worked
   // out here once a frame, from the strokes at the playhead, what the master sounds like, the dials and the keys.
   const onsetsOfSound = useCallback((sampleId: number) => shownInfo.get(sampleId)?.analysis?.onsetsSec, [shownInfo])
   const visuals = useVisuals({
@@ -1699,6 +1700,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     silentSounds,
     inputOpen,
     storage: browserStorage(),
+    screenPage: screenPage(agentServer !== undefined),
   })
   visualNote.current = visuals.note
   const visualControl = visuals.control
@@ -6395,7 +6397,13 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     // The part of them that is selected, where one is: any other selection lets go of it.
     selectedPart: range,
     selectedMarkerId: selectedMarker?.id ?? null,
-    visuals: { section: visualControl.sectionShown, full: visualControl.full, selectedId: visualControl.selectedId, drawn: visualControl.drawn },
+    visuals: {
+      section: visualControl.sectionShown,
+      full: visualControl.full,
+      screen: visualControl.screen,
+      selectedId: visualControl.selectedId,
+      drawn: visualControl.drawn,
+    },
     map: { mode: mapping.mode, picked: mapping.selected?.key ?? null, waiting: mapping.waiting },
     deviceChannel,
     activeSound,
@@ -6751,6 +6759,11 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     showVisuals: (show) => {
       if (show.section !== undefined) visualControl.setSectionShown(show.section)
       if (show.full !== undefined) visualControl.setFull(show.full)
+    },
+    showVisualScreen: (shown) => {
+      if (shown) return visualControl.openScreen()
+      visualControl.closeScreen()
+      return true
     },
     saveNow,
     newSession: saved.startNew,

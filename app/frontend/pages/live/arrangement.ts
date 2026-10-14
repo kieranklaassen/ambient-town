@@ -117,6 +117,15 @@ import {
   type ScoreChange,
   type ScoreSource,
 } from '@kieranklaassen/live-mix'
+import {
+  carryVisualLinks,
+  isEmptyVisualSet,
+  sameVisualSet,
+  VISUALS_META,
+  type VisualSet,
+  visualsFromJson,
+  visualsToJson,
+} from '@kieranklaassen/live-mix/visuals'
 
 import {
   AGE_META,
@@ -168,7 +177,6 @@ import {
   type LiveControlValues,
 } from '@/audio/live-controls'
 import { BRACE_META, braceOf, braceToJson, fitBrace, playedBraceOf, sameBrace, setPlayedLoop, type LoopBrace } from '@/audio/loop-brace'
-import { VISUALS_META, carryVisualLinks, isEmptyVisualSet, sameVisualSet, visualsFromJson, visualsToJson, type VisualSet } from '@/visuals/model'
 import { DEFAULT_SEED, clampChance, clampSeed, seedOf } from '@/audio/passes'
 import {
   START_META,
@@ -1172,7 +1180,7 @@ export interface ArrangementSnapshot {
   start: PieceStart | null
   /** What there is to perform the piece with: its scenes and cues, and how they are played (`perform.ts`). */
   perform: PerformSet
-  /** The piece's visuals: pictures that follow the music, drawn on the timeline or linked to strokes (`visuals/model.ts`). */
+  /** The piece's visuals: pictures that follow the music, drawn on the timeline or linked to strokes (live-mix's `./visuals`). */
   visuals: VisualSet
   /** The made instrument the keys play, as the piece names it; null where it plays none. */
   instrument: MadeInstrumentRef | null
@@ -2443,7 +2451,7 @@ export class Arrangement {
   }
 
   /**
-   * The piece's visuals (`visuals/model.ts`): which are drawn where, how their
+   * The piece's visuals (live-mix's `./visuals`): which are drawn where, how their
    * knobs stand and what each follows, the palette and the grain. An undo
    * step, or part of the gesture that is open, so a knob turned is one step
    * however far it went. Places are in beats, so a change of tempo leaves

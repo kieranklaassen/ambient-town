@@ -308,11 +308,12 @@ export interface AgentPageState {
   /** The marker picked in its lane, by id; picking a stroke lets go of it. */
   selectedMarkerId: string | null
   /**
-   * What the page shows of the visuals (`visuals/model.ts`; the piece's own are `arrangement.snapshot.visuals`):
-   * the Visuals section of the timeline, the picture filling the window, the visual that is picked, by id, and
-   * whether this browser can draw the picture at all (it needs WebGL 2).
+   * What the page shows of the visuals (live-mix's `./visuals`; the piece's own are `arrangement.snapshot.visuals`):
+   * the Visuals section of the timeline, the picture filling the window, the picture in a window of its own
+   * (`pages/live/visual-screen.ts`), the visual that is picked, by id, and whether this browser can draw the
+   * picture at all (it needs WebGL 2).
    */
-  visuals: { section: boolean; full: boolean; selectedId: string | null; drawn: boolean }
+  visuals: { section: boolean; full: boolean; screen: boolean; selectedId: string | null; drawn: boolean }
   /** Key Map or MIDI Map mode, while one is on, and the control picked in it (its target key). */
   map: { mode: MapKind | null; picked: string | null; waiting: boolean }
   /** The channel the device strip shows, and the sound its Sound channel edits. */
@@ -1098,6 +1099,12 @@ export interface AgentHost {
    * filling the window. What is left out stays as it is. Neither is part of the piece, and neither is an undo step.
    */
   showVisuals(show: { section?: boolean; full?: boolean }): void
+  /**
+   * Opens the picture in a window of its own, or brings the one that is open forward (true); closes the one this
+   * page opened (false). Answers false where the browser did not let a window open: it does that only on a press
+   * of the person's own, which the Screen cell is.
+   */
+  showVisualScreen(shown: boolean): boolean
   /** Gives a sound its track in the arrangement, so strokes and effects have somewhere to go. */
   ensureSound(sampleId: number, name: string, url: string): void
   /** Makes proposed strokes strokes, in one undo step: what painting over the ghosts does. */

@@ -18,7 +18,7 @@ class EarlyAccessesControllerTest < ActionDispatch::IntegrationTest
   test "with a password set, every page leads to the one that asks for it, the front door among them" do
     with_early_access do
       [ root_path, welcome_path, radio_path, public_pieces_path, public_piece_path("a-piece"), town_path, player_path,
-        download_path, invite_requests_path, arrangements_path ].each do |path|
+        screen_path, download_path, invite_requests_path, arrangements_path ].each do |path|
         get path
         assert_redirected_to new_early_access_path, path
       end

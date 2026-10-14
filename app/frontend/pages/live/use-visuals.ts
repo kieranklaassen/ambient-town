@@ -2,29 +2,38 @@
 // of the visuals the page shows.
 //
 // The piece's own visuals are the arrangement's (`meta.visuals`): saved, undone and carried by a session with the
-// strokes. What is shown of them (the section in the timeline, the picture filling the window, the visual that is
-// picked) is this visit's, and the section's switch is kept in the browser.
+// strokes. What is shown of them (the section in the timeline, the picture filling the window or shown in a window
+// of its own, the visual that is picked) is this visit's, and the section's switch is kept in the browser.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 
 import type { StorageLike } from '@kieranklaassen/live-mix'
 import { themes, type LiveMixThemeName } from '@kieranklaassen/live-mix/react'
+import {
+  createEar,
+  type DeskReading,
+  type FollowedStroke,
+  followedStrokes,
+  type Rgb,
+  rgbOfHex,
+  visualById,
+  VisualDesk,
+  type VisualEar,
+  type VisualFrame,
+  type VisualSet,
+  visualsMayDraw,
+  watchVisuals,
+} from '@kieranklaassen/live-mix/visuals'
 
 import type { LiveEngine } from '@/audio/live-engine'
 import { BEAT_SEC, LOOP_LENGTH_SEC } from '@/audio/tempo'
-import { VisualDesk, type DeskReading } from '@/visuals/desk'
-import { createEar, type VisualEar } from '@/visuals/ear'
-import { followedStrokes, rgbOfHex } from '@/visuals/feed'
-import type { FollowedStroke, Rgb } from '@/visuals/follow'
-import type { VisualFrame } from '@/visuals/frame'
-import { visualById, type VisualSet } from '@/visuals/model'
-import { visualsMayDraw, watchVisuals } from '@/visuals/rig'
 
 import type { Arrangement } from './arrangement'
 import { ENERGY_DIAL, SPACE_DIAL, TONE_DIAL, type PerformRig } from './perform'
 import type { PlayheadStore } from './playhead-store'
 import { clipPhaseSec, isClipLooping, passSourceStartSec, soundingPassSec, strokeGainDb } from './timeline-clips'
 import { ROOM_ROWS, type SampleRegion } from './timeline-model'
+import { useVisualScreen } from './use-visual-screen'
 import { visualEdits, type TriedVisual, type VisualsControl } from './visuals-control'
 import { readStoredSwitch, storeSwitch } from './workstation-layout'
 
@@ -55,6 +64,8 @@ export interface UseVisualsOptions {
   /** Whether a live input is open: only then is its level read. */
   inputOpen: boolean
   storage: StorageLike | null
+  /** Where the screen's page stands, as seen from this one (`visual-screen.ts`). */
+  screenPage: string
 }
 
 export interface Visuals {
@@ -69,7 +80,7 @@ export interface Visuals {
 
 export function useVisuals(options: UseVisualsOptions): Visuals {
   const { arrangement, set, strokes, engineRef, started, playhead, transportRef, perform, storage } = options
-  const { kindOf, onsetsOf, brushColours, scheme, silentSounds, inputOpen } = options
+  const { kindOf, onsetsOf, brushColours, scheme, silentSounds, inputOpen, screenPage } = options
 
   // The strokes as the visuals follow them: made again only when the piece or its colours change.
   const followed = useMemo((): FollowedStroke[] => {
@@ -185,6 +196,11 @@ export function useVisuals(options: UseVisualsOptions): Visuals {
     [arrangement],
   )
 
+  const pieceFrameAt = useCallback((nowMs: number) => desk.frame(nowMs), [desk])
+
+  // The picture in a window of its own: the piece's own, never a style that is only being looked at here.
+  const screen = useVisualScreen({ frameAt: pieceFrameAt, page: screenPage })
+
   const control = useMemo(
     (): VisualsControl => ({
       ...edits,
@@ -197,14 +213,17 @@ export function useVisuals(options: UseVisualsOptions): Visuals {
       setSectionShown,
       full,
       setFull,
+      screen: screen.shown,
+      screenRefused: screen.refused,
+      openScreen: screen.open,
+      closeScreen: screen.close,
       drawn,
     }),
-    [edits, set, selected, tried, sectionShown, setSectionShown, full, drawn],
+    [edits, set, selected, tried, sectionShown, setSectionShown, full, screen.shown, screen.refused, screen.open, screen.close, drawn],
   )
 
   const triedRef = useRef(tried)
   triedRef.current = tried
-  const pieceFrameAt = useCallback((nowMs: number) => desk.frame(nowMs), [desk])
   const frameAt = useCallback(
     (nowMs: number) => {
       const looked = triedRef.current

@@ -15,23 +15,25 @@ import { useMemo, useState, useSyncExternalStore } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { resolveInfo } from '@kieranklaassen/live-mix/react'
+import {
+  addVisual,
+  emptyVisualSet,
+  linkVisual,
+  STYLE_KNOBS,
+  VISUAL_BENDS,
+  VISUAL_GROUPS,
+  VISUAL_MAX,
+  VISUAL_PALETTES,
+  VISUAL_SOURCES,
+  VISUAL_STYLES,
+  type VisualSet,
+  visualsFromJson,
+  visualStyle,
+} from '@kieranklaassen/live-mix/visuals'
 
 import VisualBrowser, { visualWhere } from '@/pages/live/visual-browser'
 import { VISUAL_DRAG_MIME, type VisualDragPayload } from '@/pages/live/visual-drag'
 import { VISUALS_FULL_NOTE, visualEdits, type TriedVisual, type VisualsControl, type VisualsStore } from '@/pages/live/visuals-control'
-import {
-  STYLE_KNOBS,
-  VISUAL_BENDS,
-  VISUAL_MAX,
-  VISUAL_SOURCES,
-  addVisual,
-  emptyVisualSet,
-  linkVisual,
-  visualsFromJson,
-  type VisualSet,
-} from '@/visuals/model'
-import { VISUAL_PALETTES } from '@/visuals/palettes'
-import { VISUAL_GROUPS, VISUAL_STYLES, visualStyle } from '@/visuals/styles'
 
 import { undescribedControls } from './info-coverage'
 
@@ -73,6 +75,7 @@ interface Kept {
   tried: TriedVisual | null
   sectionShown: boolean
   full: boolean
+  screen: boolean
   select(id: string | null): void
 }
 
@@ -88,19 +91,44 @@ interface HarnessProps {
   tried?: TriedVisual | null
   /** Another tab is shown in its place. */
   away?: boolean
+  /** The browser lets no window open. */
+  windowsRefused?: boolean
   onDragChange?: (dragged: VisualDragPayload | null) => void
 }
 
 /** The tab on a page that keeps what the live page keeps, and draws again whenever the visuals change. */
-function Harness({ store, kept, strokes = {}, selectedStrokeId = null, beatsPerBar = 4, drawn = true, selectedId: selectedAtFirst = null, tried: triedAtFirst = null, away = false, onDragChange }: HarnessProps) {
+function Harness({ store, kept, strokes = {}, selectedStrokeId = null, beatsPerBar = 4, drawn = true, selectedId: selectedAtFirst = null, tried: triedAtFirst = null, away = false, windowsRefused = false, onDragChange }: HarnessProps) {
   const set = useSyncExternalStore(store.subscribe, () => store.visuals)
   const [selectedId, select] = useState<string | null>(selectedAtFirst)
   const [tried, setTried] = useState<TriedVisual | null>(triedAtFirst)
   const [sectionShown, setSectionShown] = useState(false)
   const [full, setFull] = useState(false)
+  // The window for the picture, as far as the tab knows of it: open or not.
+  const [screenOpen, setScreenOpen] = useState(false)
+  const [screenRefused, setScreenRefused] = useState(false)
   const edits = useMemo(() => visualEdits(store), [store])
-  const control: VisualsControl = { ...edits, set, selectedId, select, tried, setTried, sectionShown, setSectionShown, full, setFull, drawn }
-  kept.now = { selectedId, tried, sectionShown, full, select }
+  const control: VisualsControl = {
+    ...edits,
+    set,
+    selectedId,
+    select,
+    tried,
+    setTried,
+    sectionShown,
+    setSectionShown,
+    full,
+    setFull,
+    screen: screenOpen,
+    screenRefused,
+    openScreen: () => {
+      setScreenRefused(windowsRefused)
+      setScreenOpen(!windowsRefused)
+      return !windowsRefused
+    },
+    closeScreen: () => setScreenOpen(false),
+    drawn,
+  }
+  kept.now = { selectedId, tried, sectionShown, full, screen: screenOpen, select }
   if (away) return null
   return (
     <VisualBrowser
@@ -179,6 +207,33 @@ describe('the Visuals tab', () => {
     expect(pieceRows()).toHaveLength(1)
   })
 
+  it('opens the picture in a window of its own, and says that it shows there', () => {
+    const { kept } = draw()
+    const cell = screen.getByTestId('visual-screen')
+    expect(cell.textContent).toBe('Screen')
+    expect(cell.getAttribute('aria-pressed')).toBe('false')
+    expect(infoOf(cell)?.title).toBe('Screen')
+    expect(infoOf(cell)?.text).toContain('a second screen')
+
+    fireEvent.click(cell)
+    expect(kept.now.screen).toBe(true)
+    expect(cell.getAttribute('aria-pressed')).toBe('true')
+    expect(infoOf(cell)?.text).toContain('brings that window forward')
+    // A press on it while the window is open asks for the window again, and never closes it.
+    fireEvent.click(cell)
+    expect(kept.now.screen).toBe(true)
+  })
+
+  it('says so where the browser lets no window open', () => {
+    const { kept } = draw(emptyVisualSet(), { windowsRefused: true })
+    const cell = screen.getByTestId('visual-screen')
+    expect(infoOf(cell)?.text).not.toContain('did not let a window open')
+    fireEvent.click(cell)
+    expect(kept.now.screen).toBe(false)
+    expect(cell.getAttribute('aria-pressed')).toBe('false')
+    expect(infoOf(cell)?.text).toMatch(/^The browser did not let a window open here\. Opens the picture/)
+  })
+
   it('turns Full and Section on and off', () => {
     const { kept } = draw()
     const full = screen.getByTestId('visual-full')
@@ -217,13 +272,15 @@ describe('the Visuals tab', () => {
   })
 })
 
+/** The styles and the bends the module has: the list shows a row for each, however many there are. */
+const EVERY_KIND = VISUAL_STYLES.length + VISUAL_BENDS.length
+
 describe('Styles', () => {
-  it('lists the four groups with their styles, then the bends: forty rows and four', () => {
+  it('lists the groups with their styles, then the bends: a row for each', () => {
     const { container } = draw()
     const groups = [...container.querySelectorAll('section[data-group]')]
     expect(groups.map((group) => group.getAttribute('aria-label'))).toEqual([...VISUAL_GROUPS.map((group) => group.name), 'Bends'])
-    expect(VISUAL_STYLES).toHaveLength(40)
-    expect(styleRows()).toHaveLength(44)
+    expect(styleRows()).toHaveLength(EVERY_KIND)
     expect(styleRows().map((row) => row.getAttribute('data-row-key'))).toEqual([
       ...VISUAL_GROUPS.flatMap((group) => VISUAL_STYLES.filter((style) => style.group === group.id).map((style) => style.id)),
       ...VISUAL_BENDS.map((bend) => bend.id),
@@ -232,7 +289,7 @@ describe('Styles', () => {
       const rows = within(group as HTMLElement).getAllByTestId('visual-style-row')
       expect(within(group as HTMLElement).getByTestId('group-count').textContent).toBe(String(rows.length))
     }
-    expect(within(groups[4] as HTMLElement).getAllByTestId('visual-style-row').map((row) => row.textContent)).toEqual(
+    expect(within(groups[VISUAL_GROUPS.length] as HTMLElement).getAllByTestId('visual-style-row').map((row) => row.textContent)).toEqual(
       VISUAL_BENDS.map((bend) => bend.name),
     )
     expect(screen.getByTestId('visual-footer-hint').textContent).toBe('Pick a style to see it alone.')
@@ -242,12 +299,12 @@ describe('Styles', () => {
 
   it('folds a group under its header', () => {
     draw()
-    const header = screen.getAllByTestId('visual-group')[4]
+    const header = screen.getAllByTestId('visual-group')[VISUAL_GROUPS.length]
     fireEvent.click(header)
     expect(header.getAttribute('aria-expanded')).toBe('false')
-    expect(styleRows()).toHaveLength(40)
+    expect(styleRows()).toHaveLength(VISUAL_STYLES.length)
     fireEvent.click(header)
-    expect(styleRows()).toHaveLength(44)
+    expect(styleRows()).toHaveLength(EVERY_KIND)
   })
 
   it('narrows to what a search finds: by name, by a variation, by the group, by what it is', () => {
@@ -257,7 +314,7 @@ describe('Styles', () => {
 
     fireEvent.change(field, { target: { value: 'trails' } })
     expect(styleRows().map((row) => row.getAttribute('data-row-key'))).toEqual(['trails'])
-    expect(screen.getByTestId('visual-count').textContent).toBe('1 of 44')
+    expect(screen.getByTestId('visual-count').textContent).toBe(`1 of ${EVERY_KIND}`)
     // A search is one list: no group stands over the rows.
     expect(container.querySelectorAll('section[data-group]')).toHaveLength(0)
     expectDescribed(container)
@@ -273,14 +330,14 @@ describe('Styles', () => {
     // Every word has to be there: a name leads what only says the word.
     fireEvent.change(field, { target: { value: 'dot wall' } })
     expect(styleRows()[0].getAttribute('data-row-key')).toBe('dot-wall')
-    expect(styleRows().length).toBeLessThan(44)
+    expect(styleRows().length).toBeLessThan(EVERY_KIND)
 
     fireEvent.change(field, { target: { value: 'no such picture' } })
     expect(styleRows()).toHaveLength(0)
     expect(screen.getByText('No match.')).toBeTruthy()
 
     fireEvent.click(screen.getByTestId('visual-filter-clear'))
-    expect(styleRows()).toHaveLength(44)
+    expect(styleRows()).toHaveLength(EVERY_KIND)
   })
 
   it('tries the row that is picked: the picture shows it alone, and the foot says what it is', () => {

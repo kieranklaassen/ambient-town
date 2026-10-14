@@ -59,6 +59,12 @@ describe('searchTools', () => {
     expect(found('plugins').slice(0, 3)).toEqual(['get_plugins', 'scan_plugins', 'stop_plugin_scan'])
   })
 
+  it('finds the picture in a window of its own by the words a person has for it', () => {
+    expect(found('second screen')[0]).toBe('show_visuals')
+    expect(found('picture in its own window')[0]).toBe('show_visuals')
+    expect(found('share the visuals in a call')[0]).toBe('show_visuals')
+  })
+
   it('finds focus mode and the hand by the words a person has for them', () => {
     expect(found('focus mode')[0]).toBe('set_layout')
     expect(found('full screen')[0]).toBe('set_layout')

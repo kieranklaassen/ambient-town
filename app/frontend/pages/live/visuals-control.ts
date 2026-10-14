@@ -1,10 +1,9 @@
 // What the page hands everything that shows or edits the piece's visuals: the browser's Visuals tab, the Visuals
 // section of the timeline, the strokes that carry a linked one, and the agent's tools through the host.
 //
-// The edits are the model's (`visuals/model.ts`), each written to the arrangement as one undo step under a name.
+// The edits are the model's (live-mix's `./visuals`), each written to the arrangement as one undo step under a name.
 
 import {
-  VISUAL_MAX,
   addVisual,
   linkVisual,
   placeVisual,
@@ -14,13 +13,14 @@ import {
   setVisualKnob,
   setVisualPalette,
   setVisualVariation,
+  type Visual,
+  VISUAL_MAX,
   visualById,
   visualLabel,
-  type Visual,
   type VisualPlace,
   type VisualSet,
   type VisualSource,
-} from '@/visuals/model'
+} from '@kieranklaassen/live-mix/visuals'
 
 import type { VisualDragPayload } from './visual-drag'
 
@@ -71,6 +71,20 @@ export interface VisualsControl extends VisualEdits {
   /** Whether the picture fills the window. */
   full: boolean
   setFull(full: boolean): void
+  /**
+   * Whether the picture shows in a window of its own (`visual-screen.ts`): one this page opened and that is still
+   * there, or one that listens for the picture now.
+   */
+  screen: boolean
+  /** Whether the browser let no window open the last time one was asked for. */
+  screenRefused: boolean
+  /**
+   * Opens the picture in a window of its own, or brings the one that is open forward. False where the browser
+   * did not let a window open, which it does only on the person's own press.
+   */
+  openScreen(): boolean
+  /** Closes the window this page opened for the picture. */
+  closeScreen(): void
   /** Whether this browser can draw the picture at all. */
   drawn: boolean
 }
