@@ -9,17 +9,17 @@ import {
 } from 'react'
 
 import { infoProps, infoText } from '@kieranklaassen/live-mix/react'
-
-import { BEAT_SEC, LOOP_LENGTH_SEC } from '@/audio/tempo'
 import {
+  paints,
+  type Visual,
   VISUAL_FIRST_BEATS,
   VISUAL_LANES,
   VISUAL_SHORTEST_BEATS,
-  paints,
   visualLabel,
-  type Visual,
   type VisualSet,
-} from '@/visuals/model'
+} from '@kieranklaassen/live-mix/visuals'
+
+import { BEAT_SEC, LOOP_LENGTH_SEC } from '@/audio/tempo'
 
 import { LOADED_ROW } from './browser-list'
 import { carriesVisual, readVisualDragData } from './visual-drag'

@@ -9,16 +9,24 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 
 import type { StorageLike } from '@kieranklaassen/live-mix'
 import { themes, type LiveMixThemeName } from '@kieranklaassen/live-mix/react'
+import {
+  createEar,
+  type DeskReading,
+  type FollowedStroke,
+  followedStrokes,
+  type Rgb,
+  rgbOfHex,
+  visualById,
+  VisualDesk,
+  type VisualEar,
+  type VisualFrame,
+  type VisualSet,
+  visualsMayDraw,
+  watchVisuals,
+} from '@kieranklaassen/live-mix/visuals'
 
 import type { LiveEngine } from '@/audio/live-engine'
 import { BEAT_SEC, LOOP_LENGTH_SEC } from '@/audio/tempo'
-import { VisualDesk, type DeskReading } from '@/visuals/desk'
-import { createEar, type VisualEar } from '@/visuals/ear'
-import { followedStrokes, rgbOfHex } from '@/visuals/feed'
-import type { FollowedStroke, Rgb } from '@/visuals/follow'
-import type { VisualFrame } from '@/visuals/frame'
-import { visualById, type VisualSet } from '@/visuals/model'
-import { visualsMayDraw, watchVisuals } from '@/visuals/rig'
 
 import type { Arrangement } from './arrangement'
 import { ENERGY_DIAL, SPACE_DIAL, TONE_DIAL, type PerformRig } from './perform'

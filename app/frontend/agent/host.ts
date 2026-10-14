@@ -308,7 +308,7 @@ export interface AgentPageState {
   /** The marker picked in its lane, by id; picking a stroke lets go of it. */
   selectedMarkerId: string | null
   /**
-   * What the page shows of the visuals (`visuals/model.ts`; the piece's own are `arrangement.snapshot.visuals`):
+   * What the page shows of the visuals (live-mix's `./visuals`; the piece's own are `arrangement.snapshot.visuals`):
    * the Visuals section of the timeline, the picture filling the window, the visual that is picked, by id, and
    * whether this browser can draw the picture at all (it needs WebGL 2).
    */

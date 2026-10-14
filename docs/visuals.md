@@ -4,7 +4,7 @@ Visuals are pictures that follow the music. A piece can have up to 24 of
 them. Each is placed as a sound is: drawn for a stretch of the piece, or for
 the whole of it, in a section of the timeline, or linked to a stroke, where
 it shows while that stroke sounds. What a visual draws is its kind: one of
-forty styles, which paint, or one of four bends, which work on what was
+forty-one styles, which paint, or one of four bends, which work on what was
 painted before them. Each has a few knobs, and a knob can follow something in
 the music.
 
@@ -55,9 +55,11 @@ gone" until it is removed or linked again.
 
 A **style** paints, and adds its light to what is there. Each has two
 variations, a and b, which are two pictures of the same idea, and says in the
-list what it draws and what in the music it follows (`visuals/styles.ts`; the
-shader of each is `visuals/shaders/<id>.glsl`). A style's id is saved in
-pieces, so it is never renamed and never given another picture.
+list what it draws and what in the music it follows. A style's id is saved in
+pieces, so it is never renamed and never given another picture. The styles
+are in five groups: Dots, Worlds, Gradients, Earth and sky, and Backplates,
+which has one style, **Table**: a table seen from straight above, in wood or
+under a woven cloth, kept dark and slow as a ground to lay things on.
 
 A **bend** draws nothing and works on what the visuals before it drew:
 
@@ -71,7 +73,7 @@ A **bend** draws nothing and works on what the visuals before it drew:
 Two things lie over every visual of a piece alike. The **palette** (16 of
 them, Soft until one is picked) takes the vividness down and can fold the
 whole colour wheel onto one arc of it, so that every colour lands in one
-family and still differs from its neighbours (`visuals/palettes.ts`). The
+family and still differs from its neighbours. The
 **grain** is how much film grain lies over the picture, from 0 to 1.
 
 ## Knobs, and what they follow
@@ -113,7 +115,7 @@ Every source is 0 to 1 and already smooth.
 ## How the picture is fed
 
 Once a frame the page reads the piece and the music and works out what every
-visual is handed (`visuals/desk.ts`, `visuals/follow.ts`). Two things feed
+visual is handed (the engine's desk and follower). Two things feed
 it.
 
 - **The piece itself.** The strokes that stand at the playhead say how loud
@@ -124,14 +126,14 @@ it.
   sound that is muted, or left out of the scene that is in play, reads as
   silent.
 - **What is heard.** While the piece plays and audio runs, the level and the
-  spectrum of the master (`visuals/ear.ts`, a tap of its own, sixteen bands
+  spectrum of the master (the engine's ear, a tap of its own, sixteen bands
   from 40 Hz to 14 kHz) say how loud the whole really is and where its
   energy sits. The ear is on the master only while the piece has visuals or a
   style is being looked at.
 
 With them go the three dials of the perform deck, a cue fired there, notes
 played on the keys, and the level of the live input while one is open. From
-all of it the frame is made (`visuals/frame.ts`): the visuals in the order
+all of it the frame is made: the visuals in the order
 they are drawn, each with its knobs where they stand this moment, the
 palette and the grain. A frame is plain data, and the picture in the browser
 and the one that fills the window are painted from the same one.
@@ -144,7 +146,7 @@ alone, never for the piece's own picture.
 ## What it needs
 
 The picture is drawn with WebGL 2, in one context for the whole page
-(`visuals/rig.ts`); a style's shader is fetched and made the first time it is
+(the engine's rig); a style's shader is fetched and made the first time it is
 asked for. Where the browser has no WebGL 2 the picture says so in place of
 itself. The visuals can still be added, changed and removed there, and they
 are kept: a browser that has it draws them.
@@ -214,12 +216,7 @@ length is held to the end.
 
 | File | What it is |
 |---|---|
-| `app/frontend/visuals/model.ts` | The saved model and its pure edits |
-| `app/frontend/visuals/styles.ts`, `palettes.ts` | The styles and the palettes, with the words the list and the agent show |
-| `app/frontend/visuals/shaders/*.glsl`, `common.glsl`, `footer.glsl` | One shader a style |
-| `app/frontend/visuals/feed.ts`, `follow.ts`, `ear.ts` | The strokes as the visuals follow them, the signals worked out each frame, and the tap on the master |
-| `app/frontend/visuals/frame.ts`, `desk.ts` | One frame of the picture, and where a page's frames are made |
-| `app/frontend/visuals/rig.ts`, `stage.ts` | The WebGL context every style is drawn with, and the canvas a frame is painted on |
+| `@kieranklaassen/live-mix/visuals` | The engine, in the audio library's package as an entry of its own: the saved model and its pure edits, the styles with their shaders, the palettes, the signals worked out each frame, the tap on the master, the frame, and the WebGL context and canvas it is painted with. Its reference is `docs/visuals.md` in live-mix |
 | `app/frontend/pages/live/use-visuals.ts` | The page's visuals: the desk fed with the piece and what is heard, and what the page shows of them |
 | `app/frontend/pages/live/visuals-control.ts` | The edits as the page's controls make them, each one undo step |
 | `app/frontend/pages/live/visual-browser.tsx` | The Visuals tab of the browser |

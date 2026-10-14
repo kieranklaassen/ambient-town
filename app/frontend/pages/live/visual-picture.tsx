@@ -7,10 +7,8 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 
 import { frameIntervalMs, subscribeFrames, useFrameScheduler, type InfoProps } from '@kieranklaassen/live-mix/react'
+import { createStage, type VisualFrame, VISUALS_NOT_DRAWN_NOTE, visualsReady, watchVisuals } from '@kieranklaassen/live-mix/visuals'
 
-import type { VisualFrame } from '@/visuals/frame'
-import { VISUALS_NOT_DRAWN_NOTE, visualsReady, watchVisuals } from '@/visuals/rig'
-import { createStage } from '@/visuals/stage'
 
 /** A screen sharper than this is drawn as one this sharp: the picture is soft, and every pixel of it costs. */
 const SHARPEST = 2

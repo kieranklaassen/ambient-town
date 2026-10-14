@@ -8,6 +8,7 @@ import {
   type JsonObject,
   type Score,
 } from '@kieranklaassen/live-mix'
+import { addVisual, emptyVisualSet } from '@kieranklaassen/live-mix/visuals'
 
 import { BEATS_META, INSTRUMENT_META, instrumentOf } from '@/audio/arrangement-score'
 import { DEFAULT_CHORDS } from '@/audio/chords'
@@ -17,7 +18,6 @@ import { drawStart, hostedStart } from '@/audio/piece-start'
 import { DEFAULT_BARS, DEFAULT_BPM, DEFAULT_SIGNATURE, setFieldBars, setFieldTempo, setFieldTime } from '@/audio/tempo'
 import { Arrangement } from '@/pages/live/arrangement'
 import { ROOM_ROWS, createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
-import { addVisual, emptyVisualSet } from '@/visuals/model'
 import { STATION_COMPAT } from './compat'
 import { MESSAGE_KINDS } from './wire'
 
