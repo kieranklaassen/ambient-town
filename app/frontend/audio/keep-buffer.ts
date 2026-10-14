@@ -268,6 +268,18 @@ export class KeepBuffer {
   }
 
   /**
+   * The loop the transport runs on is another stretch of the piece from here
+   * on (a loop brace come, gone or moved, `loop-brace.ts`): the transport
+   * counts from another place, and what was played before was played against
+   * the loop that was. Nothing of it can be laid where it sounded any more,
+   * so the buffer lets go of it and hears afresh. A buffer that is held hears
+   * nothing either way.
+   */
+  anotherLoop(): void {
+    if (!this.held) this.clear()
+  }
+
+  /**
    * Lets go of everything, for good: what the buffer holds, a Keep that is
    * waiting, and what still rings of what was played. The session it was
    * played in has been replaced, and none of it belongs to the next one.

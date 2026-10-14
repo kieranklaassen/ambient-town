@@ -9,6 +9,7 @@ import {
   applySourceDuration,
   automationHeardAt,
   automationValueAt,
+  clipBetween,
   clipEndSec,
   clipPhaseSec,
   clipRepeats,
@@ -1093,6 +1094,98 @@ describe('splitClip', () => {
     for (const piece of splitClip(varied, 6)) {
       expect(piece).toMatchObject({ variant: 9001, chords: { steps: [0, 2], every: 2 }, gainDb: -6, chance: 0.5, muted: true, rows: 3, row: 7 })
     }
+  })
+})
+
+describe('clipBetween', () => {
+  // 4..10 s on the timeline, the whole of a 6 s source.
+  const once = clip({ id: 'a', fadeInSec: 1, fadeOutSec: 1 })
+  // 4..20 s of a 6 s source entered 1 s in: it comes round every 5 s, at 9, 14 and 19 s.
+  const round = clip({ id: 'r', offsetSec: 1, durationSec: 16 })
+
+  /** Whether two seconds of a sound `pass` long, taken round it, are the same second: a cut a hair off a repeat is on it. */
+  function sameSecond(a: number, b: number, pass: number): boolean {
+    const apart = Math.abs(a - b) % pass
+    return Math.min(apart, pass - apart) < 1e-5
+  }
+
+  it('is the stroke itself where it lies wholly between the two', () => {
+    expect(clipBetween(once, 2, 12)).toBe(once)
+    expect(clipBetween(once, 4, 10)).toBe(once)
+    expect(clipBetween(round, 4 - 1e-7, 20 + 1e-7)).toBe(round)
+  })
+
+  it('is what Split leaves between two cuts, under the stroke\'s own id', () => {
+    for (const of of [once, round, clip({ id: 'p', offsetSec: 1, durationSec: 9, phaseSec: 2 }), reverseClip(round)]) {
+      const from = of.startSec + 1.3
+      const to = clipEndSec(of) - 0.7
+      const cut = splitClip(splitClip(of, from)[1], to)[0]
+      expect(clipBetween(of, from, to)).toEqual({ ...cut, id: of.id })
+    }
+  })
+
+  it('leaves an end of the stroke that lies between the two as it is, fade and all', () => {
+    expect(clipBetween(once, 0, 7)).toMatchObject({ id: 'a', startSec: 4, durationSec: 3, fadeInSec: 1, fadeOutSec: 0 })
+    expect(clipBetween(once, 7, 30)).toMatchObject({ id: 'a', startSec: 7, durationSec: 3, offsetSec: 3, fadeInSec: 0, fadeOutSec: 1 })
+  })
+
+  it('cuts nearer an end of the stroke than the shortest stroke is long: what is left repeats what the stroke repeated', () => {
+    // A hair into the stroke, where Split refuses: the part goes on from there and comes round to the same top.
+    const part = clipBetween(round, 4.03, 20)!
+    expect(part).toMatchObject({ id: 'r', startSec: 4.03, offsetSec: 1 })
+    expect(part.phaseSec).toBeCloseTo(0.03, 9)
+    expect(passLengthSec(part)).toBe(5)
+    expect(splitClip(round, 4.03)).toEqual([round])
+
+    const phased = clip({ id: 'p', offsetSec: 1, durationSec: 16, phaseSec: 2 })
+    for (const of of [round, phased, reverseClip(round), reverseClip(phased)]) {
+      const pass = passLengthSec(of)!
+      for (const into of [2e-6, 0.001, 0.03, MIN_CLIP_SEC - 1e-4, MIN_CLIP_SEC, 0.4]) {
+        for (const short of [0, 2e-6, 0.03, MIN_CLIP_SEC - 1e-4, 0.4]) {
+          const from = of.startSec + into
+          const to = clipEndSec(of) - short
+          const between = clipBetween(of, from, to)!
+          expect(between.startSec, `${of.id} ${into} ${short}`).toBe(from)
+          expect(clipEndSec(between), `${of.id} ${into} ${short}`).toBeCloseTo(to, 9)
+          expect(passLengthSec(between), `${of.id} ${into} ${short}`).toBe(pass)
+          for (let sec = from + 0.0101; sec < to; sec += 0.3173) {
+            const played = soundSecAt(between, sec - between.startSec)
+            expect(sameSecond(played, soundSecAt(of, sec - of.startSec), pass), `${of.id} ${into} ${short} at ${sec}: ${played}`).toBe(true)
+          }
+        }
+      }
+    }
+  })
+
+  it('cuts a stroke that plays its sound once a hair into it, and a hair short of its end', () => {
+    const part = clipBetween(once, 4.03, 9.98)!
+    expect(part).toMatchObject({ id: 'a', startSec: 4.03, fadeInSec: 0, fadeOutSec: 0 })
+    expect(part.offsetSec).toBeCloseTo(0.03, 9)
+    expect(part.durationSec).toBeCloseTo(5.95, 9)
+    expect(isClipLooping(part)).toBe(false)
+  })
+
+  it('cuts the level line at both ends at the level that was heard there', () => {
+    const line: AutomationPoint[] = [[0, 1], [1, 0.5]]
+    const part = clipBetween(clip({ id: 'l', automation: line }), 5.5, 8.5)!
+    expect(part.automation).toEqual([[0, automationHeardAt(line, 0.25)], [1, automationHeardAt(line, 0.75)]])
+    // Louder than the picture between two points far apart: the drawn value would turn the part down.
+    expect(part.automation[1][1]).toBeGreaterThan(automationValueAt(line, 0.75) + 0.05)
+  })
+
+  it('is nothing where less than the shortest stroke lies between the two, or the sound is not decoded yet', () => {
+    expect(clipBetween(once, 0, 4 + MIN_CLIP_SEC / 2)).toBeNull()
+    expect(clipBetween(once, 10 - MIN_CLIP_SEC / 2, 30)).toBeNull()
+    expect(clipBetween(once, 12, 30)).toBeNull()
+    expect(clipBetween(once, 7, 7)).toBeNull()
+    expect(clipBetween(once, 7, Number.NaN)).toBeNull()
+    expect(clipBetween(clip({ id: 'l', sourceDurationSec: null }), 5, 8)).toBeNull()
+  })
+
+  it('leaves the stroke it was given as it was', () => {
+    const before = JSON.stringify(round)
+    clipBetween(round, 4.03, 12)
+    expect(JSON.stringify(round)).toBe(before)
   })
 })
 

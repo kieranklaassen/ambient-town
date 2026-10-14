@@ -1,6 +1,7 @@
 import { useEffect, type RefObject } from 'react'
 
 import type { LiveEngine } from '@/audio/live-engine'
+import { playedLoop } from '@/audio/loop-brace'
 import type { Arrangement } from './arrangement'
 import { PassCounter } from './stroke-age'
 
@@ -26,7 +27,8 @@ interface UseStrokeAgeOptions {
  * arrangement is told (`Arrangement.age`), which does nothing to a piece
  * that keeps its strokes but forget what was touched during the pass. Only
  * the engine's own transport counts, on the audio clock: a playhead that
- * moves before there is sound wears nothing down.
+ * moves before there is sound wears nothing down. While the loop is around a
+ * part of the piece (a loop brace, `audio/loop-brace.ts`) nothing ages.
  */
 export function useStrokeAge({ engineRef, started, arrangement, playing }: UseStrokeAgeOptions) {
   useEffect(() => {
@@ -37,7 +39,9 @@ export function useStrokeAge({ engineRef, started, arrangement, playing }: UseSt
     counter.read(transport)
     const timer = setInterval(() => {
       const passes = counter.read(transport)
-      if (passes > 0) arrangement.age(passes)
+      // Under a loop brace nothing ages: a short brace comes round many times in the time the piece would once,
+      // and what lies outside it is not heard at all. The count is read all the same, so it starts afresh after.
+      if (passes > 0 && !playedLoop()) arrangement.age(passes)
     }, AGE_TICK_MS)
     return () => clearInterval(timer)
   }, [engineRef, started, arrangement, playing])

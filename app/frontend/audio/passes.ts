@@ -13,6 +13,7 @@
 import { seededRandom, soundsOnPass, type Score } from '@kieranklaassen/live-mix'
 
 import { LOOP_LENGTH_SEC, NEW_PIECE_SEED } from './arrangement-score'
+import { playedLoop } from './loop-brace'
 import { lanePass } from './realign'
 
 /** The seed a new piece starts on. */
@@ -92,13 +93,19 @@ export function passOfLane(laneSec: number, pass: number, elapsedSec: number): n
   return laneSec === LOOP_LENGTH_SEC ? pass : lanePass(laneSec, elapsedSec)
 }
 
-/** The counted pass each sound is on: the transport's, or its own lane's where it has one. */
+/**
+ * The counted pass each sound is on as the piece plays now: the transport's,
+ * or its own lane's where it has one. With the loop around a part of the
+ * piece (`loop-brace.ts`) every lane is on that loop, and on the transport's
+ * pass.
+ */
 export function soundPasses(
   sounds: readonly { sampleId: number; laneSec: number }[],
   pass: number,
   elapsedSec: number,
 ): Map<number, number> {
-  return new Map(sounds.map((sound) => [sound.sampleId, passOfLane(sound.laneSec, pass, elapsedSec)]))
+  const together = playedLoop() !== null
+  return new Map(sounds.map((sound) => [sound.sampleId, together ? pass : passOfLane(sound.laneSec, pass, elapsedSec)]))
 }
 
 /** The passes out of the first `count` that a stroke sounds on, as the screen numbers them (from 1). */

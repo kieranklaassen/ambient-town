@@ -148,7 +148,7 @@ describe('shortcutCommands', () => {
     const commands = shortcutCommands(() => {})
     const byId = (id: ShortcutAction) => commands.find((entry) => entry.id === id)!
     expect(byId('transport.spaceStop')).toMatchObject({ title: 'Play or stop', group: 'Transport', keys: 'Space' })
-    expect(byId('loop.toggle')).toMatchObject({ title: 'Loop on or off', keys: 'Mod+L' })
+    expect(byId('loop.toggle')).toMatchObject({ title: 'Loop the selection, or the loop on or off', group: 'Transport', keys: 'Mod+L' })
     expect(byId('view.zoomIn')).toMatchObject({ title: 'Zoom in', group: 'View' })
     expect(byId('mixer.mute.3')).toMatchObject({ title: 'Mute strip 3', keys: 'F3' })
     expect(byId('view.keyMap').keys).toBe('Mod+Shift+K')
@@ -336,6 +336,6 @@ describe('searchPalette', () => {
     expect(found.length).toBeGreaterThan(0)
     expect(found.every((result) => result.kind === 'place')).toBe(true)
     const loop = searchPalette('loop', shortcutCommands(() => {}), palettePlaces())
-    expect(titles(loop)[0]).toBe('Loop on or off')
+    expect(titles(loop)[0]).toBe('Loop the selection, or the loop on or off')
   })
 })

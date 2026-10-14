@@ -37,6 +37,7 @@ import {
 import type { AgentHost } from '@/agent/host'
 import { chordRing } from '@/audio/chords'
 import { liveControl } from '@/audio/live-controls'
+import { loopSpanSec, loopToSec } from '@/audio/loop-brace'
 import { velocityToGain } from '@/audio/midi'
 import { spaceName } from '@/audio/piece-start'
 import { clampTapeSpeed } from '@/audio/tape'
@@ -538,7 +539,8 @@ export class PushScript {
     const { sections } = page.state().keep
     const strokes = page.arrangement.strokes
     return sections.map((section) => {
-      const endSec = Math.min(LOOP_LENGTH_SEC, section.startSec + section.durationSec)
+      // (To the end of the loop that plays: the piece's, or a loop brace's.)
+      const endSec = Math.min(loopToSec(), section.startSec + section.durationSec)
       const row =
         openRow(strokes, section.startSec, endSec, DEFAULT_STROKE_ROWS, rowLimit(DEFAULT_STROKE_ROWS)) ?? 0
       return { startSec: section.startSec, durationSec: section.durationSec, row, rows: DEFAULT_STROKE_ROWS }
@@ -551,8 +553,8 @@ export class PushScript {
         (ghost) =>
           fieldPadRow(ghost.row) === padRow &&
           (spanInColumn(ghost.startSec, ghost.durationSec, cell) ||
-            // A section played across the end of the piece goes on from its start.
-            spanInColumn(ghost.startSec - LOOP_LENGTH_SEC, ghost.durationSec, cell)),
+            // A section played across the end of the loop goes on from its start.
+            spanInColumn(ghost.startSec - loopSpanSec(), ghost.durationSec, cell)),
       ) ?? null
     )
   }
@@ -1848,7 +1850,7 @@ export class PushScript {
             (ghost) =>
               fieldPadRow(ghost.row) === row &&
               (spanInColumn(ghost.startSec, ghost.durationSec, cell) ||
-                spanInColumn(ghost.startSec - LOOP_LENGTH_SEC, ghost.durationSec, cell)),
+                spanInColumn(ghost.startSec - loopSpanSec(), ghost.durationSec, cell)),
           )
         ) {
           led = 'ghost'

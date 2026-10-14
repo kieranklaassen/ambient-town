@@ -3,6 +3,7 @@
 // piece's seed, follow and zoom, undo.
 
 import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
+import { BRACE_SHORTEST_SEC } from '@/audio/loop-brace'
 import {
   SEED_MAX,
   SEED_MIN,
@@ -49,6 +50,7 @@ import {
   type GridStep,
   type TimeBase,
 } from '@/audio/tempo'
+import { clipEndSec } from '@/pages/live/timeline-clips'
 import { ZOOM_MAX, ZOOM_MIN } from '@/pages/live/timeline-view'
 
 import {
@@ -56,6 +58,7 @@ import {
   choice,
   fail,
   integer,
+  list,
   number,
   object,
   round,
@@ -63,7 +66,7 @@ import {
   type AgentTool,
 } from '../tool'
 import type { AgentHost } from '../host'
-import { describeLoopOffer, needEngine, withinLoop } from './shared'
+import { describeLoopOffer, loopBraceOf, needEngine, withinLoop } from './shared'
 
 function transportOf(host: AgentHost) {
   const state = host.state()
@@ -72,8 +75,11 @@ function transportOf(host: AgentHost) {
     positionSec: round(state.playheadSec, 2),
     placedSec: round(state.startSec, 2),
     loop: host.arrangement.snapshot.loopEnabled,
+    // The part of the piece the loop comes round on while it is on (set_loop_brace); null for the whole piece.
+    loopBrace: loopBraceOf(host.arrangement.brace),
     bpm: host.arrangement.bpm,
     bars: host.arrangement.bars,
+    // How long the piece is. With a loopBrace and the loop on, one time round is the brace's lengthSec.
     loopLengthSec: round(LOOP_LENGTH_SEC, 4),
     beatSec: round(BEAT_SEC, 4),
     pass: state.pass + 1,
@@ -142,8 +148,9 @@ export function realignOf(host: AgentHost) {
   const meetsInSec = nextMeetSec(meetsEverySec, elapsedSec)
   return {
     every: realign,
-    // Played through once, the lanes have nothing to come round to.
-    inForce: realign !== 'off' && loopEnabled,
+    // Played through once, the lanes have nothing to come round to; and with the loop around a part of the piece
+    // every sound comes round with that part.
+    inForce: realign !== 'off' && loopEnabled && host.arrangement.brace === null,
     ranSec: round(elapsedSec, 2),
     meetsEverySec: round(meetsEverySec, 2),
     meetsInSec: round(meetsInSec, 2),
@@ -249,7 +256,7 @@ export const transportTools: AgentTool[] = [
   {
     name: 'seek',
     title: 'Move the playhead',
-    description: `Puts the playhead at a time on the timeline, in seconds from 0 up to the loop's length (loopLengthSec), and it stays there: what a click in the ruler or on the open field does. Playing, the timeline carries on from that point at once, with the strokes it lands inside sounding from there. Stopped, the next play from "placed" starts there and the stop after it comes back to it. A timeline that follows scrolls to it.`,
+    description: `Puts the playhead at a time on the timeline, in seconds from 0 up to the loop's length (loopLengthSec), and it stays there: what a click in the ruler or on the open field does. Playing, the timeline carries on from that point at once, with the strokes it lands inside sounding from there. Stopped, the next play from "placed" starts there and the stop after it comes back to it. A timeline that follows scrolls to it. While the loop is on around a part of the piece (loopBrace), a time outside the brace is not played: the playhead lands on the brace's start, and positionSec in the result says so.`,
     area: 'transport',
     input: object(
       { positionSec: number('Seconds from the start.', { minimum: 0, maximum: MAX_LOOP_LENGTH_SEC }) },
@@ -310,13 +317,60 @@ export const transportTools: AgentTool[] = [
   {
     name: 'set_loop',
     title: 'Loop on or off',
-    description: 'Whether the timeline starts over when it reaches the end of its bars (on by default; set_length says how many), or plays through once and stops. Saved with the arrangement, and one undo step.',
+    description: 'Whether the timeline starts over when it reaches the end of its bars (on by default; set_length says how many), or plays through once and stops. With a loop brace around a part of the piece (set_loop_brace, loopBrace in the result) on is the loop around that part, and off plays the whole piece through once: the brace stays where it is for when the loop is on again. Saved with the arrangement, and one undo step.',
     area: 'transport',
     input: object({ enabled: boolean('Loop the timeline.') }, ['enabled']),
     run: async (args: { enabled: boolean }, host) => {
       host.arrangement.setLoopEnabled(args.enabled)
       await host.settle()
       return transportOf(host)
+    },
+  },
+  {
+    name: 'set_loop_brace',
+    title: 'Loop a part of the piece',
+    description: `Puts the loop brace around a part of the piece and switches the loop on, so the timeline comes round on that stretch alone: Loop Selection (Mod+L with a stroke, several, or a part of one selected; Loop in a stroke's menu). Nothing is taken off the field. What lies outside the brace stays where it is and is not heard while the loop is on; a stroke that lies across an end of the brace is heard up to that end, or from it. Give the two times (fromSec and toSec), or strokeIds for the stretch from where the first of those strokes starts to where the last ends: never by what is selected. whole: true takes the brace off, and the loop is the whole piece again (a double-click on the brace; Find, Loop the whole piece). The brace is no shorter than ${BRACE_SHORTEST_SEC} s and is held inside the piece; around the whole piece it is no brace. It is kept in beats, so it stays on its bars when the tempo changes, and is saved with the piece. While it plays: seek and a click outside the brace land on its start, each time round counts as a pass, Repeats (set_realign) waits, since every sound comes round with the brace, and strokes do not age. The click and the chord loop count from the brace's start. Export, publish and save take the whole piece, whatever the brace is around. set_loop off plays the whole piece through once and leaves the brace where it is. One undo step, which puts the brace and the loop's switch back as they were. Call it with nothing to read the brace.`,
+    area: 'transport',
+    input: object({
+      fromSec: number('Where the loop starts, in seconds on the timeline.', { minimum: 0, maximum: MAX_LOOP_LENGTH_SEC }),
+      toSec: number('Where it ends and comes round.', { minimum: 0, maximum: MAX_LOOP_LENGTH_SEC }),
+      strokeIds: list('Loop around these strokes: from the first one\'s start to the last one\'s end.', string('A stroke id from list_strokes or add_strokes.'), { minItems: 1, maxItems: 256 }),
+      whole: boolean('Take the brace off: the loop is the whole piece again.'),
+    }),
+    run: async (args: { fromSec?: number; toSec?: number; strokeIds?: string[]; whole?: boolean }, host) => {
+      const times = args.fromSec !== undefined || args.toSec !== undefined
+      const ways = [times, args.strokeIds !== undefined, args.whole === true].filter(Boolean).length
+      if (ways > 1) fail('Give fromSec and toSec, or strokeIds, or whole: one way to say where the loop is.')
+      if (times) {
+        if (args.fromSec === undefined || args.toSec === undefined) fail('A brace has two ends: give both fromSec and toSec.')
+        withinLoop('fromSec', args.fromSec)
+        withinLoop('toSec', args.toSec)
+        if (!(args.toSec > args.fromSec)) fail(`toSec ${args.toSec} is not after fromSec ${args.fromSec}.`)
+        if (args.fromSec >= LOOP_LENGTH_SEC - 1e-6) fail(`fromSec ${args.fromSec} is the end of the piece: there is nothing after it to loop.`)
+        host.arrangement.loopAround(args.fromSec, args.toSec)
+      } else if (args.strokeIds) {
+        const strokes = args.strokeIds.map(
+          (id) => host.arrangement.strokes.find((stroke) => stroke.id === id) ?? fail(`There is no stroke "${id}". Call list_strokes for the ids there are.`),
+        )
+        host.arrangement.loopAround(Math.min(...strokes.map((stroke) => stroke.startSec)), Math.max(...strokes.map(clipEndSec)))
+      } else if (args.whole) {
+        host.arrangement.loopWhole()
+      }
+      await host.settle()
+      const { brace, strokes } = host.arrangement
+      const on = host.arrangement.snapshot.loopEnabled
+      const outside = brace ? strokes.filter((stroke) => clipEndSec(stroke) <= brace.startSec + 1e-6 || stroke.startSec >= brace.endSec - 1e-6) : []
+      return {
+        ...transportOf(host),
+        ...(brace
+          ? {
+              strokesOutside: outside.length,
+              hint: on
+                ? `The loop comes round on ${round(brace.startSec, 2)} to ${round(brace.endSec, 2)} s. ${outside.length === 0 ? 'Every stroke has a part in it.' : `${outside.length} ${outside.length === 1 ? 'stroke lies' : 'strokes lie'} outside it and ${outside.length === 1 ? 'is' : 'are'} not heard meanwhile.`} whole: true loops the whole piece again.`
+                : 'The loop is off, so the whole piece plays through once: set_loop on brings the brace into play.',
+            }
+          : { hint: on ? 'The loop is the whole piece.' : 'There is no brace: with the loop on (set_loop) it is the whole piece that comes round.' }),
+      }
     },
   },
   {
@@ -410,12 +464,15 @@ export const transportTools: AgentTool[] = [
   {
     name: 'set_realign',
     title: 'Choose when the piece comes round',
-    description: `How long before the piece comes round to the same place: Repeats in the row over the field. "off" (the default, Every pass there): every sound repeats with the field's loop, so every pass is the same. With a time, each painted sound's lane loops at a length of its own, between the field's and ${LANE_STRETCH_MAX} times it (${DEFAULT_LOOP_SEC} to ${DEFAULT_LOOP_SEC * LANE_STRETCH_MAX} seconds at ${DEFAULT_BPM} bpm; up to ${LANE_STRETCH_WIDE} times it where the time holds few passes of the field, a slow or a long piece in ten minutes), like tape loops of unequal length: the sounds start together, slide apart, and are all back at their start together only after that time, to the nearest whole pass of the field (at ${DEFAULT_BPM} bpm ${HORIZONS}). A tempo change stretches every lane with the field, so the sounds stay as far apart in beats as they had slid. "never" picks lengths that do not all meet again in any time worth waiting for. You do not set the lengths; they follow from this one choice and the order the sounds were first used. Nothing painted changes: a lane is never shorter than the field, so every stroke still plays whole once per pass of its lane, with silence after the field's end until the lane comes round. The first sound used keeps the field's length, so the main playhead is its playhead, and recorded takes stay on the field's loop too. The lanes start together at stop, and pause and seek keep them as far apart as they had slid. A stroke left to chance (its chance) is drawn on the passes of its own lane, so each lane also says the pass it is on. An export of several passes lays each lane end to end at its own length, as it plays. Needs the loop on. Undoable. Returns each lane's length, where it is and its pass, and when they next all meet (get_state has the same under realign).`,
+    description: `How long before the piece comes round to the same place: Repeats in the row over the field. "off" (the default, Every pass there): every sound repeats with the field's loop, so every pass is the same. With a time, each painted sound's lane loops at a length of its own, between the field's and ${LANE_STRETCH_MAX} times it (${DEFAULT_LOOP_SEC} to ${DEFAULT_LOOP_SEC * LANE_STRETCH_MAX} seconds at ${DEFAULT_BPM} bpm; up to ${LANE_STRETCH_WIDE} times it where the time holds few passes of the field, a slow or a long piece in ten minutes), like tape loops of unequal length: the sounds start together, slide apart, and are all back at their start together only after that time, to the nearest whole pass of the field (at ${DEFAULT_BPM} bpm ${HORIZONS}). A tempo change stretches every lane with the field, so the sounds stay as far apart in beats as they had slid. "never" picks lengths that do not all meet again in any time worth waiting for. You do not set the lengths; they follow from this one choice and the order the sounds were first used. Nothing painted changes: a lane is never shorter than the field, so every stroke still plays whole once per pass of its lane, with silence after the field's end until the lane comes round. The first sound used keeps the field's length, so the main playhead is its playhead, and recorded takes stay on the field's loop too. The lanes start together at stop, and pause and seek keep them as far apart as they had slid. A stroke left to chance (its chance) is drawn on the passes of its own lane, so each lane also says the pass it is on. An export of several passes lays each lane end to end at its own length, as it plays. Needs the loop on, around the whole piece: while the loop is around a part of it (set_loop_brace) every sound comes round with that part, the choice is kept and waits (inForce false). Undoable. Returns each lane's length, where it is and its pass, and when they next all meet (get_state has the same under realign).`,
     area: 'transport',
     input: object({ every: choice('When the piece comes round.', REALIGN_CHOICES) }, ['every']),
     run: async (args: { every: Realign }, host) => {
       if (args.every !== 'off' && !host.arrangement.snapshot.loopEnabled) {
         fail('The loop is off, so the timeline plays through once and there is nothing to come round to. Turn it on with set_loop first.')
+      }
+      if (args.every !== 'off' && host.arrangement.brace) {
+        fail('The loop is around a part of the piece, and every sound comes round with that part. Loop the whole piece with set_loop_brace { whole: true } first.')
       }
       host.arrangement.setRealign(args.every)
       await host.settle()

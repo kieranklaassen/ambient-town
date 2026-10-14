@@ -127,7 +127,7 @@ const SHORTCUT_COMMANDS: Record<CommandAction, CommandWords> = {
   'transport.home': { title: 'Playhead to the start', group: TRANSPORT, words: 'beginning rewind' },
   'transport.record': { title: 'Record, or stop recording', group: TRANSPORT, words: 'input microphone take' },
   'transport.keep': { title: 'Keep what was just played', group: TRANSPORT, words: 'capture' },
-  'loop.toggle': { title: 'Loop on or off', group: TRANSPORT },
+  'loop.toggle': { title: 'Loop the selection, or the loop on or off', group: TRANSPORT, words: 'brace around stroke part region sample section cycle repeat' },
   'marker.set': { title: 'Set a marker at the playhead, or remove it', group: MARKERS },
   'marker.previous': { title: 'Previous marker', group: MARKERS, words: 'playhead back' },
   'marker.next': { title: 'Next marker', group: MARKERS, words: 'playhead forward' },
