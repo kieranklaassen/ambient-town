@@ -11,14 +11,17 @@ import { createSampleRegion, type SampleRegion } from './timeline-model'
 
 // Audio the library is made to play the same notes on in a test, though it is another chord of its sound: what
 // saying a chord the written notes cannot stand on comes to. And audio whose notes it does not know yet, as
-// before a pack has arrived. Both empty outside the tests that say so.
+// before a pack has arrived. And sounds the library does not have yet, as before their pack has arrived. All
+// empty outside the tests that say so.
 const alike = vi.hoisted(() => new Map<number, number>())
 const unknown = vi.hoisted(() => new Set<number>())
+const arriving = vi.hoisted(() => new Set<number>())
 const asked = vi.hoisted(() => ({ count: 0 }))
 vi.mock('@/audio/factory-sounds', async (original) => {
   const actual = await original<typeof import('@/audio/factory-sounds')>()
   return {
     ...actual,
+    factorySample: (sampleId: number) => (arriving.has(sampleId) ? undefined : actual.factorySample(sampleId)),
     variantNotes: (sampleId: number) => {
       asked.count += 1
       if (unknown.has(sampleId)) return null
@@ -29,6 +32,7 @@ vi.mock('@/audio/factory-sounds', async (original) => {
 afterEach(() => {
   alike.clear()
   unknown.clear()
+  arriving.clear()
 })
 
 /** A sound of the bank that plays other notes on each of three chords beside its own. */
@@ -136,7 +140,7 @@ describe('the different passes of a stroke that takes chords in turn', () => {
     expect(strokeOnPass(three, 0)).toMatchObject({ on: 0, next: 1, nextAudio: on(pad.b) })
   })
 
-  it('the bank itself has a chord some sound plays its own notes on, or says it has none', () => {
+  it('the bank itself has a chord some sound plays its own notes on', () => {
     // The same case as above with nothing made up, where the bank has it: a chord a sound can be said to be on
     // that leaves its notes where they are written.
     for (const each of FACTORY_SAMPLES) {
@@ -148,8 +152,7 @@ describe('the different passes of a stroke that takes chords in turn', () => {
         return
       }
     }
-    // Every sound of the bank moves on every chord it can be said to be on: the case above stands in.
-    expect(FACTORY_SAMPLES.length).toBeGreaterThan(0)
+    throw new Error('The bank has no chord a sound plays its own notes on: the case above stands alone, and this test needs another.')
   })
 
   it('reads the notes of an audio again until they are known, and then keeps them', () => {
@@ -175,8 +178,14 @@ describe('a sound whose strokes can differ from pass to pass', () => {
     if (!kit) throw new Error('The bank has no sound played on a kit: this test needs one.')
     expect(soundCanMove(kit.id)).toBe(false)
     expect(soundCanMove(7)).toBe(false)
-    // A pack's sound that is not here yet cannot, and is asked again when it is.
+    // A pack's sound that is not here yet cannot, and is asked again when it is: a "no" is not kept.
     expect(soundCanMove(FACTORY_SAMPLE_ID_BASE + 800_000)).toBe(false)
+    const late = FACTORY_SAMPLES.find((each) => each !== pad.sample && soundDegree(each.sound) !== null && chordMoves(each.sound).length >= 1)
+    if (!late) throw new Error('The bank has one sound that takes chords: this test needs two.')
+    arriving.add(late.id)
+    expect(soundCanMove(late.id)).toBe(false)
+    arriving.clear()
+    expect(soundCanMove(late.id)).toBe(true)
     // Through the whole bank: it can where the library names its chord and has another to move it to.
     for (const each of FACTORY_SAMPLES) {
       expect(soundCanMove(each.id), each.name).toBe(soundDegree(each.sound) !== null && chordMoves(each.sound).length >= 1)
