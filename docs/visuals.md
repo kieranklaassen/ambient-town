@@ -93,8 +93,13 @@ it (a React portal into the window's `#pedals`), with that window's own
 frames: they are the same effects, and nothing of them goes down the line.
 
 An effect that is removed takes its pedal with it, and an undo brings both
-back. Merging or splitting a sound's channel gives its effects new ids, so
-their pedals come off the picture then.
+back: the piece keeps the pedal, by the id of its effect, and draws none
+while that effect is not there. So that id is not given to a new effect
+(`takenDeviceIds` in `audio/arrangement-score.ts`): one of the same kind
+that is added later, alone, with a chain or with a preset, takes the next,
+and does not come to lie where nobody laid it. Merging or splitting a
+sound's channel gives its effects new ids, so their pedals come off the
+picture then.
 
 ## Ways to place one
 

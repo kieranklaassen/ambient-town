@@ -32,7 +32,6 @@
 import {
   MASTER_OWNER,
   ScoreDocument,
-  allDevices,
   patchDeviceParams,
   type JsonObject,
   type JsonValue,
@@ -58,6 +57,7 @@ import {
   masterReverbIdHeld,
   masterReverbOf,
   mixUpgradeOps,
+  takenDeviceIds,
   type ReverbValues,
 } from './arrangement-score'
 import { reverbOf } from './live-controls'
@@ -421,9 +421,9 @@ export interface StartOpsOptions {
   spaceOnly?: boolean
 }
 
-/** An instance id nothing in `score` has, nor any device these edits have already made. */
+/** An instance id nothing in `score` has or still names (`takenDeviceIds`), nor any device these edits have already made. */
 function freshId(score: Score, deviceId: string, taken: Set<string>): string {
-  const used = new Set([...allDevices(score).map(({ device }) => device.id), ...taken])
+  const used = new Set([...takenDeviceIds(score), ...taken])
   let n = 1
   while (used.has(`${deviceId}-${n}`)) n += 1
   taken.add(`${deviceId}-${n}`)

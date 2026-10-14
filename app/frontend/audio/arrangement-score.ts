@@ -118,6 +118,7 @@ import {
   type ScoreSource,
 } from '@kieranklaassen/live-mix'
 import { PLATE_REVERB_PARAMS } from '@kieranklaassen/live-mix/dsp'
+import { VISUALS_META, visualsFromJson } from '@kieranklaassen/live-mix/visuals'
 
 import { currentDeviceId } from './device-ids'
 import { DEVICE_VERSIONS_META, currentDeviceVersions } from './device-versions'
@@ -371,7 +372,10 @@ export function brushSampleId(trackId: string): number | null {
 /**
  * An instance id for a new `deviceId` device that nothing in the document
  * has: `tape-1`, `tape-2`, … Nor one that settings are kept under for a
- * device that was there (`KEPT_META`): a new device is not handed them.
+ * device that was there (`KEPT_META`): a new device is not handed them. Nor
+ * one a pedal on the picture names (`VISUALS_META`): a pedal stays in the
+ * piece when its effect leaves, so that an undo brings both back, and a new
+ * effect is not found lying where nobody laid it.
  */
 export function freshDeviceId(score: Score, deviceId: string): string {
   const taken = takenDeviceIds(score)
@@ -380,11 +384,36 @@ export function freshDeviceId(score: Score, deviceId: string): string {
   return `${deviceId}-${n}`
 }
 
-/** Every instance id a new device must not take: those in the document, and those settings are kept under. */
+/**
+ * Every instance id a new device must not take: those in the document, those
+ * settings are kept under, and those the pedals on the picture name.
+ */
 export function takenDeviceIds(score: Score): Set<string> {
   const taken = new Set(allDevices(score).map(({ device }) => device.id))
   for (const id of Object.keys(keptParamsOf(score))) taken.add(id)
+  for (const pedal of visualsFromJson(score.meta?.[VISUALS_META]).pedals) taken.add(pedal.device)
   return taken
+}
+
+/**
+ * The same edits, with every device they bring in under an id that is free
+ * (`takenDeviceIds`). The engine names a patch's devices after the ones in the
+ * document alone (`patchEffectOps`, `patchInstrumentOps`: `tape-1`, `tape-2`,
+ * …), and the piece keeps ids besides those. Each is named anew in the same
+ * way, past the ids the piece keeps: where it keeps none of them, as it was.
+ */
+export function withFreeDeviceIds(score: Score, ops: readonly Operation[]): Operation[] {
+  const taken = takenDeviceIds(score)
+  return ops.map((op): Operation => {
+    // An instrument that stays the instance it is keeps its id.
+    const brought = op.type === 'device.add' || (op.type === 'device.replace' && op.device.id !== op.id)
+    if (!brought) return op
+    let n = 1
+    while (taken.has(`${op.device.deviceId}-${n}`)) n += 1
+    const id = `${op.device.deviceId}-${n}`
+    taken.add(id)
+    return id === op.device.id ? op : { ...op, device: { ...op.device, id } }
+  })
 }
 
 function synthTrack(score: Score): ScoreInstrumentTrack {
@@ -711,7 +740,8 @@ export function chainOps(
   pinned = 0,
   named: (device: PatchDevice) => Readonly<Record<string, number>> = (device) => device.params ?? {},
 ): Operation[] {
-  const ops = patchEffectOps(score, owner, chain, { pinned })
+  // The chain's devices take ids nothing has and nothing in the piece still names.
+  const ops = withFreeDeviceIds(score, patchEffectOps(score, owner, chain, { pinned }))
   const limiter = owner === MASTER_OWNER ? masterLimiterOf(score) : null
   if (!limiter) return ops
   const own = chain.effects.map((effect) => effect.deviceId).lastIndexOf(MASTER_LIMITER)

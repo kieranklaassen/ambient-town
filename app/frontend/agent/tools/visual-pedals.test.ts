@@ -139,6 +139,26 @@ describe('lay_pedal', () => {
     expect(stored(host)).toHaveLength(1)
   })
 
+  it('does not come to lie on a new effect of the kind that left: the new one takes another id, and an undo brings the old one back with its pedal', async () => {
+    const { host, engine } = await echoAndPlate()
+    await ok(host, 'lay_pedal', { channel: 'master', index: 0 })
+    const [left] = engine.effectDeviceIds('master')
+    await ok(host, 'remove_effect', { channel: 'master', index: 0 })
+
+    await ok(host, 'add_effect', { channel: 'master', deviceId: 'tape-echo' })
+
+    // The plate, then the new echo: under an id of its own, with no pedal on it.
+    expect(engine.effectIds('master')).toEqual(['plate-reverb', 'tape-echo'])
+    expect(engine.effectDeviceIds('master')).not.toContain(left)
+    expect((await ok(host, 'get_visuals')).pedals).toEqual([{ pedal: 1, gone: true, x: 0.2, y: 0.7, size: PEDAL_FIRST_SIZE, turn: -2 }])
+
+    // Back past the new echo and the removal: the echo that was laid is there again, and so is its pedal.
+    await ok(host, 'undo', { steps: 2 })
+    await engine.whenRendered()
+    expect(engine.effectDeviceIds('master')).toEqual([left, expect.any(String)])
+    expect((await ok(host, 'get_visuals')).pedals.map((pedal: Result) => [pedal.deviceId, pedal.index, pedal.gone ?? false])).toEqual([['tape-echo', 0, false]])
+  })
+
   it('follows an effect that is moved along its chain', async () => {
     const { host } = await echoAndPlate()
     await ok(host, 'lay_pedal', { channel: 'master', index: 0 })

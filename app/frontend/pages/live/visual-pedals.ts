@@ -92,7 +92,7 @@ export interface LaidPedal {
 /**
  * The pedals that lie on the picture now, in the order they are drawn. One whose effect is not in the graph (taken
  * out, or its channel merged or split since, which gives its effects other ids) is not drawn; it comes back with an
- * undo that brings its effect back.
+ * undo that brings its effect back. No new effect is given the id it names (`takenDeviceIds`), so it shows no other.
  */
 export function laidPedals(set: VisualSet, devices: readonly PedalDevice[]): LaidPedal[] {
   if (set.pedals.length === 0) return []
