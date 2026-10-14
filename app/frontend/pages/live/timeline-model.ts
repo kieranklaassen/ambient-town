@@ -102,6 +102,33 @@ export interface SampleRegion {
    * chance.
    */
   stay?: number
+  /**
+   * The way its sound is played (`stroke-ways.ts`): a few different passes
+   * of notes, taken in an order. Absent on a stroke that plays the same
+   * notes on every pass.
+   */
+  way?: StrokeWay
+}
+
+/** The orders a way's different passes are played in, by the library's ids (`stroke-ways.ts`). */
+export type WayOrder = 'in-turn' | 'dealt' | 'mostly-stays' | 'grows'
+
+/** The way a stroke plays its sound, as it keeps it (`stroke-ways.ts`). */
+export interface StrokeWay {
+  /** The way, by its id in the library's table. */
+  id: string
+  /** What the way draws from: the piece's seed when the way was set, kept from then on. */
+  seed: number
+  /** How far the way goes, in whole per cent, 0 to 100: what that changes is the way's to say. */
+  far: number
+  /** The order its different passes come in. */
+  order: WayOrder
+  /** How many passes of the stroke's lane each place of the order lasts: a whole number from 1. */
+  holds: number
+  /** How many different passes the way gave when it was set: 2 to 8. */
+  takes: number
+  /** The order the way itself plays them in, as pass numbers from 0, as it was given then. */
+  round: readonly number[]
 }
 
 /** The chords of a stroke, as it keeps them (`stroke-chords.ts`). */

@@ -1,0 +1,607 @@
+import { describe, expect, it } from 'vitest'
+
+import { MAX_CLIP_TURNS } from '@kieranklaassen/live-mix'
+import { TAKE_ORDERS, WAYS, WAY_FAMILIES, chordMoves, playSound, varySound, wayTakes, waysFor } from '@kieranklaassen/live-mix/dsp'
+
+import { FACTORY_SAMPLES, factorySample, variantOnChord, variantSampleId, type FactorySample } from '@/audio/factory-sounds'
+import { readWayTakeUrl, strokeAudio, wayTakeUrlOf } from '@/audio/way-takes'
+
+import {
+  ANOTHER_WAY,
+  MAX_WAY_PASSES,
+  WAY_FAR_STOPS,
+  WAY_HOLD_CHOICES,
+  WAY_ORDERS,
+  anotherWay,
+  cleanWay,
+  sameWay,
+  strokeWayToJson,
+  strokesGivenWay,
+  wayAudioIds,
+  wayBaseAudio,
+  wayChordsRefusal,
+  wayFarCells,
+  wayHoldsWords,
+  wayLine,
+  wayName,
+  wayNow,
+  wayPassesInUse,
+  wayPassesRefusal,
+  wayPlaces,
+  wayRecounted,
+  waySentence,
+  waysOffered,
+  withWay,
+  type StrokeWay,
+  type WayOrder,
+} from './stroke-ways'
+import { createSampleRegion, type SampleRegion } from './timeline-model'
+
+const SEED = 7
+const DEFAULT_VARY = { chords: 40, speed: 25, pattern: 50, touch: 50 }
+
+function laid(sample: FactorySample, over: Partial<SampleRegion> = {}): SampleRegion {
+  return { ...createSampleRegion({ sampleId: sample.id, name: sample.name, url: sample.url, startSec: 0, sourceDurationSec: sample.sound.durationSec }), id: 'a', ...over }
+}
+/** A stroke of audio: it has no notes. */
+function rain(over: Partial<SampleRegion> = {}): SampleRegion {
+  return { ...createSampleRegion({ sampleId: 7, name: 'Rain', url: '/rain.wav', startSec: 0, sourceDurationSec: 10 }), id: 'r', ...over }
+}
+const listedOn = (stroke: SampleRegion): string[] => waysOffered(stroke, { seed: SEED }).families.flatMap((family) => family.ways.map((way) => way.id))
+
+// A sound with a few ways to list, and the first two of them.
+const phrase = FACTORY_SAMPLES.find((each) => listedOn(laid(each)).length >= 3)!
+const [first, second] = listedOn(laid(phrase))
+const rowOf = (id: string) => WAYS.find((way) => way.id === id)!
+const ownFar = (id: string): number => Math.round(rowOf(id).far.default * 100)
+/** The word the model gives a stroke of `phrase` for a way. */
+function wordFor(id: string, over: Partial<StrokeWay> = {}): StrokeWay {
+  const far = over.far ?? ownFar(id)
+  const seed = over.seed ?? SEED
+  const counted = wayTakes(phrase.sound, { way: id, seed, far: far / 100 })
+  return { id, seed, far, order: 'in-turn', holds: 1, takes: counted.takes, round: [...counted.round], ...over }
+}
+
+/** Every sentence a person may read has no pass called a "take", and no em-dash. */
+function plain(words: string) {
+  expect(words).not.toMatch(/\btakes?\b/i)
+  expect(words).not.toContain('—')
+  expect(words.length).toBeGreaterThan(0)
+}
+
+describe('the orders', () => {
+  it('are the four the library has, under its names, each with a sentence of the app', () => {
+    expect(WAY_ORDERS.map((order) => order.id)).toEqual(TAKE_ORDERS.map((order) => order.id))
+    expect(WAY_ORDERS.map((order) => order.name)).toEqual(TAKE_ORDERS.map((order) => order.name))
+    for (const order of WAY_ORDERS) {
+      plain(order.words)
+      expect(order.words.length).toBeLessThanOrEqual(300)
+    }
+  })
+
+  it('give a list a clip can hold, the same on a second call, that names the passes the order promises', () => {
+    for (const order of WAY_ORDERS) {
+      for (let takes = 2; takes <= 8; takes += 1) {
+        for (const length of [1, 2, 3, 5, 8, 11, 16]) {
+          for (const seed of [0, 1, SEED, -40]) {
+            // A round as a way gives one: every pass in it, some of them more than once.
+            const round = Array.from({ length: Math.max(length, takes) }, (_, place) => (place < takes ? place : (place * 3 + seed + 40) % takes))
+            const way: StrokeWay = { id: first, seed, far: 50, order: order.id, holds: 1, takes, round }
+            const places = wayPlaces(way)!
+            const about = `${order.id} ${takes} ${length} ${seed}`
+            expect(places, about).not.toBeNull()
+            expect(places.length, about).toBeLessThanOrEqual(MAX_CLIP_TURNS)
+            expect(places.every((take) => Number.isInteger(take) && take >= 0 && take < takes), about).toBe(true)
+            expect(wayPlaces({ ...way, round: [...round] }), about).toEqual(places)
+            const named = new Set(places).size
+            if (order.id === 'mostly-stays') expect(named, about).toBeGreaterThanOrEqual(2)
+            else expect(named, about).toBe(takes)
+          }
+        }
+      }
+    }
+  })
+
+  it('give no list where it would be longer than a clip holds turns: it is never cut', () => {
+    const round = Array.from({ length: MAX_CLIP_TURNS + 1 }, (_, place) => place % 8)
+    expect(wayPlaces({ id: first, seed: 1, far: 50, order: 'in-turn', holds: 1, takes: 8, round })).toBeNull()
+    // And a word as it is read from a piece never has such a round.
+    const read = cleanWay({ id: first, seed: 1, far: 50, order: 'in-turn', holds: 1, takes: 8, round })!
+    expect(read.round).toEqual([0, 1, 2, 3, 4, 5, 6, 7])
+    expect(wayPlaces(read)).not.toBeNull()
+  })
+
+  it('do not ask how long a place lasts: the same list whatever Holds is', () => {
+    const way = wordFor(first)
+    expect(wayPlaces({ ...way, holds: 8 })).toEqual(wayPlaces(way))
+  })
+})
+
+describe('a way as it is read from a piece', () => {
+  const word = { id: first, seed: 3, far: 50, order: 'dealt', holds: 2, takes: 3, round: [0, 1, 2, 1] }
+
+  it('comes back as it is where it is whole', () => {
+    expect(cleanWay(word)).toEqual(word)
+    expect(strokeWayToJson(cleanWay(word)!)).toEqual(word)
+  })
+
+  it('is no way where this build does not have the way, and where the count is none a way gives', () => {
+    expect(cleanWay({ ...word, id: 'no-such-way' })).toBeUndefined()
+    expect(cleanWay({ ...word, id: 12 })).toBeUndefined()
+    expect(cleanWay({ ...word, takes: 1 })).toBeUndefined()
+    expect(cleanWay({ ...word, takes: 9 })).toBeUndefined()
+    expect(cleanWay({ ...word, takes: 2.5 })).toBeUndefined()
+    expect(cleanWay({ ...word, takes: undefined })).toBeUndefined()
+    expect(cleanWay(null)).toBeUndefined()
+    expect(cleanWay('rising')).toBeUndefined()
+    expect(cleanWay([word])).toBeUndefined()
+  })
+
+  it('is read leniently otherwise: the order, how far, how long a place lasts, the seed and the round', () => {
+    expect(cleanWay({ ...word, order: 'sideways' })!.order).toBe('in-turn')
+    expect(cleanWay({ ...word, far: -5 })!.far).toBe(0)
+    expect(cleanWay({ ...word, far: 140 })!.far).toBe(100)
+    expect(cleanWay({ ...word, far: 33.4 })!.far).toBe(33)
+    expect(cleanWay({ ...word, far: 'half' })!.far).toBe(0)
+    expect(cleanWay({ ...word, holds: 0 })!.holds).toBe(1)
+    expect(cleanWay({ ...word, holds: 900 })!.holds).toBe(64)
+    expect(cleanWay({ ...word, holds: undefined })!.holds).toBe(1)
+    expect(cleanWay({ ...word, seed: 3.6 })!.seed).toBe(4)
+    expect(cleanWay({ ...word, seed: 'x' })!.seed).toBe(0)
+    expect(cleanWay({ ...word, round: [0, 3] })!.round).toEqual([0, 1, 2])
+    expect(cleanWay({ ...word, round: [] })!.round).toEqual([0, 1, 2])
+    expect(cleanWay({ ...word, round: 'x' })!.round).toEqual([0, 1, 2])
+  })
+
+  it('is no way beside chords taken in turn, which stay; one chord and a way go together', () => {
+    expect(cleanWay(word, { steps: [0, 5], every: 1 })).toBeUndefined()
+    expect(cleanWay(word, { steps: [5], every: 1 })).toEqual(word)
+    expect(cleanWay(word, undefined)).toEqual(word)
+  })
+
+  it('is told apart from another by every part of it', () => {
+    const way = cleanWay(word)!
+    expect(sameWay(way, { ...way, round: [...way.round] })).toBe(true)
+    expect(sameWay(undefined, undefined)).toBe(true)
+    expect(sameWay(way, undefined)).toBe(false)
+    const others: StrokeWay[] = [
+      { ...way, id: second },
+      { ...way, seed: 4 },
+      { ...way, far: 51 },
+      { ...way, order: 'grows' },
+      { ...way, holds: 4 },
+      { ...way, takes: 4 },
+      { ...way, round: [0, 1, 2] },
+      { ...way, round: [0, 1, 2, 0] },
+    ]
+    for (const other of others) expect(sameWay(way, other)).toBe(false)
+  })
+})
+
+describe('the audio of a stroke with a way', () => {
+  it('is one pass for each place of the order, each at a url that says the audio, the way, the seed, how far and which pass', () => {
+    const way = wordFor(first, { order: 'dealt' })
+    const stroke = laid(phrase, { way })
+    const ids = wayAudioIds(stroke)!
+    const places = wayPlaces(way)!
+    expect(ids).toHaveLength(places.length)
+    ids.forEach((id, place) => {
+      expect(readWayTakeUrl(wayTakeUrlOf(id)!)).toEqual({ baseUrl: phrase.url, way: first, seed: SEED, far: way.far, take: places[place] })
+      const audio = strokeAudio(stroke, id)!
+      const played = playSound(phrase.sound, { way: first, seed: SEED, far: way.far / 100, take: places[place] })
+      expect(audio.recipe?.phrase.notes).toEqual(played.phrase.notes)
+    })
+    // As many different audios as the way has passes.
+    expect(new Set(ids).size).toBe(way.takes)
+    expect(wayAudioIds(laid(phrase, { way: { ...way } }))).toEqual(ids)
+  })
+
+  it('is played from the variant the stroke varies by, and from the one chord it is held on', () => {
+    const variant = variantSampleId(phrase.sound, 12, DEFAULT_VARY)
+    const variantUrl = factorySample(variant)!.url
+    const onVariant = laid(phrase, { variant, way: wordFor(first) })
+    expect(wayBaseAudio(onVariant)).toBe(variant)
+    for (const id of wayAudioIds(onVariant)!) expect(readWayTakeUrl(wayTakeUrlOf(id)!)!.baseUrl).toBe(variantUrl)
+
+    const pad = FACTORY_SAMPLES.find((each) => chordMoves(each.sound).length >= 2 && listedOn(laid(each)).length > 0)!
+    const [step] = chordMoves(pad.sound)
+    const held = laid(pad, { chords: { steps: [step], every: 1 } })
+    const onChord = variantOnChord(pad.id, undefined, step)!
+    expect(wayBaseAudio(held)).toBe(onChord)
+    const [id] = listedOn(held)
+    const { given } = strokesGivenWay([held], ['a'], { way: id }, { seed: SEED })
+    expect(given).toHaveLength(1)
+    for (const audio of wayAudioIds(given[0])!) expect(readWayTakeUrl(wayTakeUrlOf(audio)!)!.baseUrl).toBe(factorySample(onChord)!.url)
+  })
+
+  it('is nothing for a stroke with no way, one that takes chords in turn, and one whose order has no list', () => {
+    expect(wayAudioIds(laid(phrase))).toBeNull()
+    expect(wayAudioIds(laid(phrase, { way: wordFor(first), chords: { steps: [0, 5], every: 1 } }))).toBeNull()
+    const round = Array.from({ length: MAX_CLIP_TURNS + 1 }, (_, place) => place % 2)
+    expect(wayAudioIds(laid(phrase, { way: { ...wordFor(first), takes: 2, round } }))).toBeNull()
+    expect(wayAudioIds(rain({ way: wordFor(first) }))).toBeNull()
+  })
+})
+
+describe('the ways a stroke can be given', () => {
+  it('are the ways with two different passes or more on its notes, family by family in the library\'s order', () => {
+    const offered = waysOffered(laid(phrase), { seed: SEED })
+    expect(offered.why).toBeNull()
+    const ids = offered.families.flatMap((family) => family.ways.map((way) => way.id))
+    const expected = waysFor(phrase.sound, { seed: SEED }).filter(
+      (id) => wayTakes(phrase.sound, { way: id, seed: SEED, far: rowOf(id).far.default }).takes >= 2,
+    )
+    expect([...ids].sort()).toEqual([...expected].sort())
+    // Families in the library's order, and none with nothing to list.
+    const order = WAY_FAMILIES.map((family) => family.id)
+    const families = offered.families.map((family) => family.id)
+    expect(families).toEqual(order.filter((id) => families.includes(id)))
+    for (const family of offered.families) {
+      expect(family.name).toBe(WAY_FAMILIES.find((each) => each.id === family.id)!.name)
+      expect(family.ways.length).toBeGreaterThan(0)
+      for (const way of family.ways) {
+        const row = rowOf(way.id)
+        expect(row.family).toBe(family.id)
+        expect(way).toMatchObject({ name: row.name, words: row.words, farWords: row.far.words, far: ownFar(way.id) })
+        expect(way.passes).toBe(wayTakes(phrase.sound, { way: way.id, seed: SEED, far: row.far.default }).takes)
+        expect(way.passes).toBeGreaterThanOrEqual(2)
+      }
+    }
+  })
+
+  it('are listed for the variant the stroke plays: the notes without its touch', () => {
+    const variant = variantSampleId(phrase.sound, 31, DEFAULT_VARY)
+    const plainNotes = varySound(phrase.sound, { seed: 31, chords: 0.4, speed: 0.25, pattern: 0.5, touch: 0 })
+    const expected = waysFor(plainNotes, { seed: SEED }).filter((id) => wayTakes(plainNotes, { way: id, seed: SEED, far: rowOf(id).far.default }).takes >= 2)
+    expect([...listedOn(laid(phrase, { variant }))].sort()).toEqual([...expected].sort())
+  })
+
+  it('are one sentence where there is none to pick: audio, chords in turn, and a sound no way fits', () => {
+    const audio = waysOffered(rain(), { seed: SEED })
+    expect(audio.families).toEqual([])
+    expect(audio.why).toContain('"Rain"')
+    plain(audio.why!)
+
+    const chords = waysOffered(laid(phrase, { chords: { steps: [0, 5], every: 1 } }), { seed: SEED })
+    expect(chords.families).toEqual([])
+    expect(chords.why).toContain('chords in turn')
+    plain(chords.why!)
+
+    const still = FACTORY_SAMPLES.find((each) => waysFor(each.sound, { seed: SEED }).length === 0)!
+    const none = waysOffered(laid(still), { seed: SEED })
+    expect(none.families).toEqual([])
+    expect(none.why).toBe(`No way has two different passes to play on "${still.name}".`)
+    plain(none.why!)
+  })
+})
+
+describe('how far, as cells', () => {
+  /** What a way plays at an amount, as one string. */
+  const playsAt = (sample: FactorySample, way: string, far: number): string | null => {
+    const playing = { way, seed: SEED, far: far / 100 }
+    const { takes } = wayTakes(sample.sound, playing)
+    if (takes < 2) return null
+    return Array.from({ length: takes }, (_, take) => JSON.stringify(playSound(sample.sound, { ...playing, take }).phrase.notes)).join('|')
+  }
+  /** The first sound and way of the bank whose amounts read as `fits` wants. */
+  function found(fits: (plays: (string | null)[]) => boolean): { sample: FactorySample; way: string; plays: (string | null)[] } {
+    for (const sample of FACTORY_SAMPLES.slice(0, 120)) {
+      for (const way of waysFor(sample.sound, { seed: SEED })) {
+        const plays = WAY_FAR_STOPS.map((far) => playsAt(sample, way, far))
+        if (fits(plays)) return { sample, way, plays }
+      }
+    }
+    throw new Error('the bank has no such sound and way')
+  }
+  const strokeOf = (sample: FactorySample, way: string, far: number): SampleRegion => {
+    const counted = wayTakes(sample.sound, { way, seed: SEED, far: far / 100 })
+    return laid(sample, { way: { id: way, seed: SEED, far, order: 'in-turn', holds: 1, takes: Math.max(2, counted.takes), round: [...counted.round] } })
+  }
+
+  it('are the amounts at which the way has two different passes, one cell where neighbours give the same passes', () => {
+    const { sample, way, plays } = found((each) => each.some((played, stop) => stop > 0 && played !== null && played === each[stop - 1]) && new Set(each.filter(Boolean)).size >= 2)
+    const cells = wayFarCells(strokeOf(sample, way, 0))
+    // One cell for each run of the same passes, at the run's lowest amount.
+    const expected = WAY_FAR_STOPS.filter((_, stop) => plays[stop] !== null && (stop === 0 || plays[stop] !== plays[stop - 1]))
+    expect(cells.map((cell) => cell.far)).toEqual(expected)
+    expect(cells.length).toBeLessThan(plays.filter(Boolean).length)
+  })
+
+  it('light the cell that holds the stroke\'s amount, also between two of the amounts', () => {
+    const { sample, way } = found((each) => each.every((played, stop) => played !== null && (stop === 0 || played !== each[stop - 1])))
+    expect(wayFarCells(strokeOf(sample, way, 50)).map((cell) => cell.lit)).toEqual([false, false, true, false, false])
+    expect(wayFarCells(strokeOf(sample, way, 60)).map((cell) => cell.lit)).toEqual([false, false, true, false, false])
+    expect(wayFarCells(strokeOf(sample, way, 100)).map((cell) => cell.lit)).toEqual([false, false, false, false, true])
+  })
+
+  it('are none where there is one cell or no cell: there is then nothing to choose', () => {
+    const { sample, way } = found((each) => new Set(each.filter(Boolean)).size === 1 && each.filter(Boolean).length >= 2)
+    expect(wayFarCells(strokeOf(sample, way, 50))).toEqual([])
+    expect(wayFarCells(laid(phrase))).toEqual([])
+    expect(wayFarCells(rain({ way: wordFor(first) }))).toEqual([])
+  })
+})
+
+describe('another way', () => {
+  const listed = listedOn(laid(phrase))
+
+  it('is a listed way that is not the one on, from no way and from each listed way', () => {
+    expect(listed).toContain(anotherWay(listed, SEED, undefined))
+    for (const on of listed) {
+      const next = anotherWay(listed, SEED, on)!
+      expect(listed).toContain(next)
+      expect(next).not.toBe(on)
+    }
+  })
+
+  it('goes through every listed way before it comes back to one, in an order the seed draws', () => {
+    const walk = (seed: number): string[] => {
+      const seen: string[] = []
+      let on: string | undefined
+      for (let press = 0; press < listed.length; press += 1) {
+        on = anotherWay(listed, seed, on)
+        seen.push(on!)
+      }
+      return seen
+    }
+    expect([...walk(SEED)].sort()).toEqual([...listed].sort())
+    expect(walk(SEED)).toEqual(walk(SEED))
+    expect([3, 11, 19, 240, 5001].some((seed) => walk(seed).join() !== walk(SEED).join())).toBe(true)
+    // The order does not depend on how the ways were handed over.
+    expect(anotherWay([...listed].reverse(), SEED, listed[0])).toBe(anotherWay(listed, SEED, listed[0]))
+  })
+
+  it('is none where the one listed way is on, and that way where a way no longer listed is on', () => {
+    expect(anotherWay([first], SEED, first)).toBeUndefined()
+    expect(anotherWay([], SEED, undefined)).toBeUndefined()
+    expect(anotherWay([first], SEED, 'gone')).toBe(first)
+  })
+})
+
+describe('a way for strokes', () => {
+  const sounds = { seed: SEED }
+
+  it('sets a new way at its own How far, In turn, each place one pass, on the piece\'s seed', () => {
+    const { given, refused } = strokesGivenWay([laid(phrase)], ['a'], { way: first }, sounds)
+    expect(refused).toEqual([])
+    expect(given).toHaveLength(1)
+    expect(given[0].way).toEqual(wordFor(first))
+    expect(given[0].way!.takes).toBeGreaterThanOrEqual(2)
+  })
+
+  it('keeps the order and how long a place lasts under another way, and moves How far to the new way\'s own', () => {
+    const before = laid(phrase, { way: wordFor(first, { order: 'grows', holds: 4, far: ownFar(first) === 100 ? 75 : 100, seed: 2 }) })
+    const { given } = strokesGivenWay([before], ['a'], { way: second }, sounds)
+    expect(given[0].way).toEqual(wordFor(second, { order: 'grows', holds: 4 }))
+    // The seed is the piece's as it is now.
+    expect(given[0].way!.seed).toBe(SEED)
+  })
+
+  it('changes the order and how long a place lasts from the word alone: the passes are not counted anew', () => {
+    // A count the notes would not give now: it stays as the word has it.
+    const before = laid(phrase, { way: { ...wordFor(first), takes: 2, round: [0, 1] } })
+    const { given } = strokesGivenWay([before], ['a'], { order: 'dealt', holds: 8 }, sounds)
+    expect(given[0].way).toEqual({ ...before.way!, order: 'dealt', holds: 8 })
+    // And on a stroke whose notes are not here to be read.
+    const away = rain({ way: wordFor(first) })
+    expect(strokesGivenWay([away], ['r'], { order: 'grows' }, sounds).given[0].way).toEqual({ ...away.way!, order: 'grows' })
+  })
+
+  it('counts the passes anew where How far or the seed is said, and keeps the way, the order and the rest', () => {
+    const before = laid(phrase, { way: wordFor(first, { order: 'dealt', holds: 2 }) })
+    const far = WAY_FAR_STOPS.find((stop) => stop !== before.way!.far && wayTakes(phrase.sound, { way: first, seed: SEED, far: stop / 100 }).takes >= 2)!
+    expect(strokesGivenWay([before], ['a'], { far }, sounds).given[0].way).toEqual(wordFor(first, { far, order: 'dealt', holds: 2 }))
+    const seeded = strokesGivenWay([before], ['a'], { seed: 91 }, { seed: 4 })
+    if (seeded.given.length > 0) expect(seeded.given[0].way).toEqual(wordFor(first, { seed: 91, order: 'dealt', holds: 2 }))
+    else expect(seeded.refused[0].why).toContain(wayName(first))
+  })
+
+  it('takes a way off, and says so where there is none to take off', () => {
+    const before = laid(phrase, { way: wordFor(first) })
+    const { given } = strokesGivenWay([before], ['a'], { way: null }, sounds)
+    expect(given[0].way).toBeUndefined()
+    expect('way' in given[0]).toBe(false)
+    const none = strokesGivenWay([laid(phrase)], ['a'], { way: null }, sounds)
+    expect(none.given).toEqual([])
+    expect(none.refused[0].why).toBe(`"${phrase.name}" has no way on it.`)
+  })
+
+  it('gives the next of the listed ways for "another", as Another way does', () => {
+    const listed = listedOn(laid(phrase))
+    const { given } = strokesGivenWay([laid(phrase)], ['a'], { way: ANOTHER_WAY }, sounds)
+    expect(given[0].way!.id).toBe(anotherWay(listed, SEED, undefined))
+    const again = strokesGivenWay(given, ['a'], { way: ANOTHER_WAY }, sounds)
+    expect(again.given[0].way!.id).toBe(anotherWay(listed, SEED, given[0].way!.id))
+    expect(again.given[0].way!.id).not.toBe(given[0].way!.id)
+  })
+
+  it('refuses in a sentence: no such way, a way with nothing to play, the same way again, audio, chords in turn, no way yet', () => {
+    const why = (strokes: SampleRegion[], ask: Parameters<typeof strokesGivenWay>[2]): string => {
+      const { given, refused } = strokesGivenWay(strokes, [strokes[0].id], ask, sounds)
+      expect(given).toEqual([])
+      expect(refused).toHaveLength(1)
+      expect(refused[0]).toMatchObject({ strokeId: strokes[0].id, name: strokes[0].name })
+      plain(refused[0].why)
+      return refused[0].why
+    }
+    expect(why([laid(phrase)], { way: 'no-such-way' })).toBe('There is no way "no-such-way".')
+    const nothing = WAYS.find((way) => wayTakes(phrase.sound, { way: way.id, seed: SEED, far: way.far.default }).takes < 2)!
+    expect(why([laid(phrase)], { way: nothing.id })).toContain(`${nothing.name} has nothing different to play on "${phrase.name}": `)
+    expect(why([laid(phrase, { way: wordFor(first) })], { way: first })).toContain('already')
+    expect(why([rain()], { way: first })).toContain('is audio')
+    expect(why([laid(phrase, { chords: { steps: [0, 5], every: 1 } })], { way: first })).toContain('chords in turn')
+    expect(why([laid(phrase)], { order: 'dealt' })).toContain('no way yet')
+  })
+
+  it('puts the library\'s reason in the app\'s words where the library speaks of takes', () => {
+    // Every reason the library gives for a way on a bank sound comes through without the word.
+    let seen = 0
+    for (const sample of FACTORY_SAMPLES.slice(0, 60)) {
+      for (const way of WAYS) {
+        if (wayTakes(sample.sound, { way: way.id, seed: SEED, far: way.far.default }).takes >= 2) continue
+        const { refused } = strokesGivenWay([laid(sample)], ['a'], { way: way.id }, sounds)
+        plain(refused[0].why)
+        seen += 1
+      }
+    }
+    expect(seen).toBeGreaterThan(100)
+  })
+
+  it('gives each stroke asked its own answer, the ones asked first first', () => {
+    const strokes = [laid(phrase, { id: 'a' }), rain(), laid(phrase, { id: 'c', way: wordFor(first) })]
+    const { given, refused } = strokesGivenWay(strokes, ['a', 'r', 'c', 'gone'], { way: first }, sounds)
+    expect(given.map((stroke) => stroke.id)).toEqual(['a'])
+    expect(refused.map((each) => each.strokeId)).toEqual(['r', 'c'])
+  })
+})
+
+describe('the passes of ways a piece holds', () => {
+  const sounds = { seed: SEED }
+  /** Strokes of other sounds that hold `passes` passes of ways between them, by their paint. */
+  function holding(passes: number): SampleRegion[] {
+    const strokes: SampleRegion[] = []
+    let left = passes
+    for (let n = 0; left > 0; n += 1) {
+      const takes = Math.min(8, left === 9 ? 7 : left)
+      strokes.push(laid(phrase, { id: `h${n}`, way: { id: first, seed: 1000 + n, far: 50, order: 'in-turn', holds: 1, takes, round: Array.from({ length: takes }, (_, take) => take) } }))
+      left -= takes
+    }
+    return strokes
+  }
+
+  it('are counted once for each different audio, way, seed and How far, however many strokes share them, muted or not', () => {
+    const way = wordFor(first)
+    expect(wayPassesInUse([laid(phrase)])).toBe(0)
+    expect(wayPassesInUse([laid(phrase, { way })])).toBe(way.takes)
+    expect(wayPassesInUse([laid(phrase, { way }), laid(phrase, { id: 'b', way: { ...way, order: 'dealt', holds: 4 }, muted: true })])).toBe(way.takes)
+    expect(wayPassesInUse([laid(phrase, { way, muted: true })])).toBe(way.takes)
+    // Another seed, another How far, another way and another audio are each passes of their own.
+    const variant = variantSampleId(phrase.sound, 12, DEFAULT_VARY)
+    const others = [{ ...way, seed: way.seed + 1 }, { ...way, far: way.far === 0 ? 1 : way.far - 1 }, { ...way, id: second }]
+    for (const other of others) expect(wayPassesInUse([laid(phrase, { way }), laid(phrase, { id: 'b', way: other })])).toBe(way.takes * 2)
+    expect(wayPassesInUse([laid(phrase, { way }), laid(phrase, { id: 'b', variant, way })])).toBe(way.takes * 2)
+    expect(wayPassesInUse(holding(MAX_WAY_PASSES))).toBe(MAX_WAY_PASSES)
+  })
+
+  it('may reach the most a piece holds and not pass it', () => {
+    const takes = wordFor(first).takes
+    const room = holding(MAX_WAY_PASSES - takes)
+    const fits = strokesGivenWay([...room, laid(phrase)], ['a'], { way: first }, sounds)
+    expect(fits.refused).toEqual([])
+    expect(wayPassesInUse([...room, ...fits.given])).toBe(MAX_WAY_PASSES)
+
+    const full = holding(MAX_WAY_PASSES - takes + 1)
+    const over = strokesGivenWay([...full, laid(phrase)], ['a'], { way: first }, sounds)
+    expect(over.given).toEqual([])
+    expect(over.refused[0].why).toContain(String(MAX_WAY_PASSES))
+    plain(over.refused[0].why)
+    // A stroke that shares its passes with one that has them costs nothing more.
+    const shared = [...full, laid(phrase, { id: 'b', way: wordFor(first) })]
+    expect(wayPassesInUse(shared)).toBeGreaterThan(MAX_WAY_PASSES)
+    expect(strokesGivenWay([...shared, laid(phrase)], ['a'], { way: first }, sounds).refused).toEqual([])
+  })
+
+  it('refuse a change that takes a piece further past the most, and let one that does not', () => {
+    const way = wordFor(first)
+    const over = [...holding(MAX_WAY_PASSES + 6), laid(phrase, { way })]
+    expect(wayPassesRefusal(over, over)).toBeNull()
+    expect(wayPassesRefusal(over, over.slice(1))).toBeNull()
+    expect(wayPassesRefusal(over, [...over, laid(phrase, { id: 'b', way: { ...way, seed: 77 } })])).not.toBeNull()
+    expect(wayPassesRefusal([], holding(MAX_WAY_PASSES))).toBeNull()
+    expect(wayPassesRefusal([], holding(MAX_WAY_PASSES + 1))).not.toBeNull()
+    // Taking a way off, and a change of order, are never refused for the count.
+    const off = strokesGivenWay(over, ['a'], { way: null }, sounds)
+    expect(off.given).toHaveLength(1)
+    expect(strokesGivenWay(over, ['a'], { order: 'grows' }, sounds).given).toHaveLength(1)
+  })
+})
+
+describe('a way beside chords, and under new notes', () => {
+  it('refuses chords in turn on a stroke with a way and names the way; one chord passes', () => {
+    const stroke = laid(phrase, { way: wordFor(first) })
+    const why = wayChordsRefusal(stroke, { steps: [0, 5], every: 1 })!
+    expect(why).toContain(wayName(first))
+    expect(why).toContain(`"${phrase.name}"`)
+    plain(why)
+    expect(wayChordsRefusal(stroke, { steps: [5], every: 1 })).toBeNull()
+    expect(wayChordsRefusal(stroke, undefined)).toBeNull()
+    expect(wayChordsRefusal(laid(phrase), { steps: [0, 5], every: 1 })).toBeNull()
+  })
+
+  it('counts the way anew on the notes the stroke now plays, and keeps the rest of the word', () => {
+    const way = wordFor(first, { order: 'dealt', holds: 2 })
+    let moved = 0
+    for (let seed = 1; seed <= 40 && moved < 3; seed += 1) {
+      const variant = variantSampleId(phrase.sound, seed, DEFAULT_VARY)
+      const stroke = laid(phrase, { variant, way })
+      const notes = varySound(phrase.sound, { seed, chords: 0.4, speed: 0.25, pattern: 0.5, touch: 0 })
+      const counted = wayTakes(notes, { way: first, seed: SEED, far: way.far / 100 })
+      const { stroke: next, off } = wayRecounted(stroke)
+      if (counted.takes < 2) {
+        expect(next.way).toBeUndefined()
+        expect(off).toContain(wayName(first))
+        plain(off!)
+      } else {
+        expect(off).toBeNull()
+        expect(next.way).toEqual({ ...way, takes: counted.takes, round: counted.round })
+        if (sameWay(next.way, way)) expect(next).toBe(stroke)
+        else moved += 1
+      }
+    }
+  })
+
+  it('takes the way off, and says so, where fewer than two different passes are left', () => {
+    // A sound the way has nothing to play on, under a word that says it has.
+    const nothing = WAYS.find((way) => wayTakes(phrase.sound, { way: way.id, seed: SEED, far: way.far.default }).takes < 2)!
+    const word: StrokeWay = { id: nothing.id, seed: SEED, far: ownFar(nothing.id), order: 'in-turn', holds: 1, takes: 2, round: [0, 1] }
+    const stroke = laid(phrase, { way: word })
+    const { stroke: next, off } = wayRecounted(stroke)
+    expect(next.way).toBeUndefined()
+    expect(next.id).toBe(stroke.id)
+    expect(off).toBe(`"${phrase.name}" is no longer played ${nothing.name}: on its new notes the way has fewer than two different passes.`)
+    plain(off!)
+    // The same reading for the menu: the lit cell says the way has nothing different to play there.
+    const now = wayNow(stroke)!
+    expect(now.passes).toBe(0)
+    expect(now.why).toContain(`${nothing.name} has nothing different to play on "${phrase.name}"`)
+    plain(now.why!)
+    expect(wayNow(laid(phrase, { way: wordFor(first) }))).toEqual({ passes: wordFor(first).takes, why: null })
+    expect(wayNow(laid(phrase))).toBeNull()
+  })
+
+  it('leaves a stroke with no way, and one whose notes are not here, as it is', () => {
+    const bare = laid(phrase)
+    expect(wayRecounted(bare)).toEqual({ stroke: bare, off: null })
+    const away = rain({ way: wordFor(first) })
+    expect(wayRecounted(away).stroke).toBe(away)
+  })
+})
+
+describe('a way in words', () => {
+  it('is a line and a sentence that name the way, the passes, the order and how long a place lasts', () => {
+    const one = laid(phrase, { way: wordFor(first) })
+    const long = laid(phrase, { way: wordFor(first, { order: 'mostly-stays' as WayOrder, holds: 4 }) })
+    for (const stroke of [one, long]) {
+      const way = stroke.way!
+      for (const words of [wayLine(stroke), waySentence(stroke)]) {
+        plain(words)
+        expect(words).toContain(wayName(first))
+        expect(words).toContain(`${way.takes} different passes`)
+        expect(words).toContain(WAY_ORDERS.find((order) => order.id === way.order)!.name)
+      }
+    }
+    expect(wayLine(one)).toContain('each for one pass')
+    expect(wayLine(long)).toContain('each for 4 passes')
+    expect(waySentence(laid(phrase))).toBe('')
+    plain(wayLine(laid(phrase)))
+    expect(withWay(one, undefined)).toEqual(laid(phrase))
+  })
+
+  it('has a sentence for each length of a place the menu offers', () => {
+    for (const holds of WAY_HOLD_CHOICES) {
+      plain(wayHoldsWords(holds))
+      expect(wayHoldsWords(holds).length).toBeLessThanOrEqual(300)
+    }
+    expect(new Set(WAY_HOLD_CHOICES.map(wayHoldsWords)).size).toBe(WAY_HOLD_CHOICES.length)
+  })
+})

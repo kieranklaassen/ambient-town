@@ -176,16 +176,39 @@ function takeAt(sampleId: number, url: string): KnownTake | undefined {
   return take
 }
 
-function recipe(url: string, read: WayTake, base: NonNullable<ReturnType<typeof factoryAudioFromUrl>>, own: FactorySound): FactorySound {
-  const named = (sound: FactorySound): FactorySound => ({ ...sound, id: url.slice(FACTORY_URL_SCHEME.length) })
-  if (!base.variation) {
-    const played = playSound(base.of.sound, playing(read))
-    return played === base.of.sound ? own : named(played)
-  }
-  // Under a variant: the way is asked of the variant without its touch, and the touch is put on what the way wrote.
+type FactoryAudio = NonNullable<ReturnType<typeof factoryAudioFromUrl>>
+
+// The notes a way is asked of, by the url of the audio: worked out once for each.
+const askedByUrl = new Map<string, FactorySound>()
+
+/** The notes a way is asked of: the listed sound's, or under a variant the variant's without its touch. */
+function asked(baseUrl: string, base: FactoryAudio): FactorySound {
+  if (!base.variation) return base.of.sound
+  const known = askedByUrl.get(baseUrl)
+  if (known) return known
   const plain = varySound(base.of.sound, { ...base.variation, touch: 0 })
+  askedByUrl.set(baseUrl, plain)
+  return plain
+}
+
+/**
+ * The notes a way is asked of for the audio at `baseUrl`, a factory sound's
+ * or a variant's: what the library's `waysFor` and `wayTakes` are given, so
+ * that what is listed and counted is what `factorySoundFromUrl` then plays.
+ * Undefined for any other url, and while the sound is not known.
+ */
+export function wayTakeNotes(baseUrl: string): FactorySound | undefined {
+  const base = factoryAudioFromUrl(baseUrl)
+  return base ? asked(baseUrl, base) : undefined
+}
+
+function recipe(url: string, read: { baseUrl: string } & WayTake, base: FactoryAudio, own: FactorySound): FactorySound {
+  const plain = asked(read.baseUrl, base)
   const played = playSound(plain, playing(read))
   if (played === plain) return own
+  const named = (sound: FactorySound): FactorySound => ({ ...sound, id: url.slice(FACTORY_URL_SCHEME.length) })
+  if (!base.variation) return named(played)
+  // Under a variant the touch is put on what the way wrote.
   const { seed, touch } = base.variation
   return named(varySound(played, { seed, chords: 0, speed: 0, pattern: 0, touch }))
 }
