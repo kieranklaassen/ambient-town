@@ -1,14 +1,14 @@
 # Tempo and Ableton Link
 
 The field has a tempo, and in the desktop app it can share that tempo, the
-bar and its master output with Ableton Live and every other Link program on
+bar and its master output with every other Link program on
 the network, and take the audio another Link program sends in as its live
 input.
 
-None of it has been tried with Ableton Live, on two machines, or by ear. It
+None of it has been tried with another Link program, on two machines, or by ear. It
 is checked against a second Link peer that is Ableton's own library and
 nothing else, on one machine (see "What has been checked" at the end). The
-first thing to do with a real Live is switch Link on in both and say what is
+first thing to do with a real one is switch Link on in both and say what is
 off.
 
 ## The tempo
@@ -29,7 +29,7 @@ how long the piece is in seconds: 32 seconds at 120, 64 at 60.
 
 A stroke belongs to its beat. Change the tempo and every stroke starts on the
 bar and beat it was painted on, at a different second, and its sound plays at
-the speed and pitch it always had, as an unwarped clip does in Live. So at a
+the speed and pitch it always had. So at a
 faster tempo strokes move closer together and overlap more; nothing is
 stretched. While it plays, the playhead stays on its beat and what is
 sounding goes on sounding. The timeline's markers keep their bar and beat
@@ -57,7 +57,7 @@ For the agent: `set_tempo`, and every state says `bpm`, `loopLengthSec` and
 
 ## Ableton Link
 
-Link is the protocol Live, most iOS music apps and many others use to play in
+Link is the protocol many music programs and most iOS music apps use to play in
 time over a local network with no master and no cables: one tempo for all,
 and the same place in the bar.
 
@@ -68,8 +68,8 @@ and say why. In the desktop app the plug-in host is the Link peer, built with
 Ableton's own Link library.
 
 **Switching it on.** Click **Link** in the transport. The cell then says how
-many other programs are in the session (**1 Link**, **2 Links**). In Live,
-Link is switched on in its Settings, on the Link, Tempo & MIDI page. Both
+many other programs are in the session (**1 Link**, **2 Links**). The other
+program has a switch of its own for Link, in its settings. Both
 programs need to be on the same network (or the same machine); on a Mac,
 allow the app to find devices on the local network if macOS asks.
 
@@ -78,7 +78,7 @@ allow the app to find devices on the local network if macOS asks.
 - Joining a session that is already there gives the field its tempo. Alone,
   the session takes the field's.
 - From then on a tempo change on either side moves both. Dragging the tempo
-  in Live moves the strokes with it as it is dragged.
+  in the other program moves the strokes with it as it is dragged.
 - A tempo the session brings is not an undo step here: it is everyone's, and
   an undo that took the field out of it would be put straight back. Undo
   steps over it, and a stroke it brings back from another tempo lands on its
@@ -106,8 +106,8 @@ allow the app to find devices on the local network if macOS asks.
   so.
 
 **Start and stop together** (Settings, Link) shares Play and
-Stop with every peer that has the same option on. In Live it is "Start Stop
-Sync" in the same settings page. It is off by default, as in Live.
+Stop with every peer that has the same option on. Other Link programs
+have it in their settings, often as "Start Stop Sync". It is off by default.
 
 **Tape and Link.** When the transport is run faster or slower by hand (the
 tape), Link lets go for as long as the hand is on it: nothing pulls the
@@ -121,7 +121,7 @@ with nothing to read how Link stands. The channels other programs send are
 inputs: `get_live_input` lists them and `set_input_source` picks one (see
 "Link Audio in" below).
 
-## Link Audio: the master into Live
+## Link Audio: the master into another program
 
 **Send audio to Link** in Settings, under Link, sends the master to the session as an
 audio channel named **Main**, from a peer named **Ambient Town**. A program
@@ -134,9 +134,9 @@ the wire (that is Link Audio's format) at the audio device's sample rate.
 Audio only leaves the machine while some peer is listening to the channel.
 It sends while Link is on; switched on first, it waits for Link.
 
-Link Audio is newer than Link, and not every version of Live has it. Per
-Ableton's FAQ (https://help.ableton.com/hc/en-us/articles/25425913328924) it
-needs Live 12.4 or later. That is their word: no version of Live has been
+Link Audio is newer than Link, and not every Link program has it.
+Ableton's FAQ (https://help.ableton.com/hc/en-us/articles/25425913328924)
+says which do. That is their word: none has been
 tried here.
 
 Link Audio itself is on for as long as the app is in a Link session, so that
@@ -153,17 +153,17 @@ takes, Keep hears it, and a take of it is a brush like any other. No
 microphone is asked for.
 
 **What is needed.** The desktop app, Link on in both programs, and a program
-that sends Link Audio. Per Ableton's FAQ (the link above) that is Live 12.4
-or later. A browser tab has no way in from Link, as it has no way to Link at
+that sends Link Audio. Ableton's FAQ (the link above) says which do.
+A browser tab has no way in from Link, as it has no way to Link at
 all.
 
 **Where it shows.**
 
 - **It says so by itself.** When a channel appears in the session, and for
   each one already there when Link is switched on, the top bar says it among
-  its notes, named as the sender names it: `Live: 1-Audio is on Link`, with
+  its notes, named as the sender names it: `Studio: 1-Audio is on Link`, with
   **Use as input** and `×`. With more than one, the newest is named and the
-  rest are counted (`Live: Drums is on Link, and 2 more`). **Use as input**
+  rest are counted (`Studio: Drums is on Link, and 2 more`). **Use as input**
   picks that channel, switches the input on and turns the device strip to the
   Mic tab. `×` (Not now) puts the note away; the channels stay in the lists.
   A channel is said once: the session's list being sent again says nothing,
@@ -173,27 +173,27 @@ all.
   channel is likely the window in front when it appears. On a screen with the
   one-row bar the note shows under the bar with the others.
 - **Mic tab, the device picker**, and **Settings → Audio → Input**: after the
-  hardware inputs, one entry for each channel, `Link: Main (Live)`: the
+  hardware inputs, one entry for each channel, `Link: Main (Studio)`: the
   channel's name and, in brackets, the program that sends it.
 - **Settings → Link**, under the two switches, one line: `Audio from Link:
   pick a channel under Audio, Input.`, or what stands in the way.
 
 **How it is remembered.** The choice is kept with the other input settings,
-under an id made of the two names (`link:Live/Main`), so the same channel is
+under an id made of the two names (`link:Studio/Main`), so the same channel is
 the same input in the next session and after a restart. Two channels with the
 same two names are one entry.
 
 **When the channel is not there.** An input that is switched on for a channel
 that is not in the session waits, and says what for in the panel: `Waiting
-for Main from Live on Link.`, `Link is off. Main from Live plays in once it
+for Main from Studio on Link.`, `Link is off. Main from Studio plays in once it
 is on.`, or that the plug-in host is not running. It attaches by itself when
 the channel appears; nothing needs pressing. The same if the sender goes away
-while it plays (`Main from Live stopped on Link. It plays in again when the
+while it plays (`Main from Studio stopped on Link. It plays in again when the
 channel comes back.`). Switching the input off, or to another device, stops
 the listening.
 
 Record pressed while the input waits records nothing and says the same
-thing: `Nothing to record yet. Waiting for Main from Live on Link.` The
+thing: `Nothing to record yet. Waiting for Main from Studio on Link.` The
 listening is left as it is, so the channel still attaches by itself. An
 agent's `set_recording` gets that sentence as its refusal.
 
@@ -297,10 +297,10 @@ Link Audio in:
     the channel is off the beat by a few milliseconds until it has slid back
     (2 ms a second; a move of more than 5 ms is followed at once). A take
     recorded in such a moment has that in it.
-- Not tried: Ableton Live, or any real Link Audio sender; two machines; a
+- Not tried: any real Link Audio sender; two machines; a
   Mac; anything by ear.
 
-Not checked: Ableton Live, any other Link app, two machines on a real
+Not checked: any other Link app, two machines on a real
 network, Wi-Fi, a real audio interface, Windows, and anything by ear.
 
 ## Licence

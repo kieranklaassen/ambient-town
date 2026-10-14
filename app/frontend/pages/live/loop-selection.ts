@@ -1,4 +1,4 @@
-// Loop Selection: what Mod+L does with something selected, as in Ableton Live.
+// Loop Selection: what Mod+L does with something selected.
 //
 // With a part of strokes selected, or a stroke, or several, the key puts the
 // loop brace around it and switches the loop on: the loop comes round on that

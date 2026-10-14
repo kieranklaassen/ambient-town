@@ -1,9 +1,9 @@
 # Ableton Push 2 and Push 3
 
-An Ableton Push plugged in over USB plays and controls Ambient Town the way
-it does Live: the pads play the instrument in the key of the arrangement and
+An Ableton Push plugged in over USB plays and controls Ambient Town:
+the pads play the instrument in the key of the arrangement and
 light the scale, show the paint field with every stroke on it, or lay the
-performance out as a session, scenes down and sounds across; the eight
+performance out as a grid, scenes down and sounds across; the eight
 encoders turn whatever the display shows above them; the buttons around the
 display pick devices, channels, strokes, sounds and sessions; and the display
 itself shows names, values, bars and lists in the app's own look. Every
@@ -41,7 +41,7 @@ there).
 
 Two things have to be out of the way first:
 
-- **Quit Ableton Live**, or switch its Push control surface off. Live holds
+- **Quit the Push's own software**, or switch its Push control surface off. It holds
   the display, and on Windows the MIDI ports too.
 - A **Push 3 standalone** has to be in controller mode, on the USB-C port
   that goes to the computer.
@@ -228,7 +228,7 @@ have jobs here in case it sends them.
 ## Perform
 
 The piece's performance (`docs/perform.md`: scenes, three dials, cues) laid
-out as Live lays out a session: the sounds across, the scenes down, the
+out as a grid: the sounds across, the scenes down, the
 scene buttons beside their rows. What is played rides on top of the piece
 and is never written to it; a change to the set (a scene kept, a cue added,
 what a scene does with a sound) is one undo step, as on the deck.

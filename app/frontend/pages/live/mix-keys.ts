@@ -1,4 +1,4 @@
-// The mixer from the keyboard, as in Ableton Live: F1 to F8 switch the first
+// The mixer from the keyboard: F1 to F8 switch the first
 // eight strips on and off, and S solos the one that is selected.
 
 import { findStripHost, type ChannelStrip } from '@kieranklaassen/live-mix'

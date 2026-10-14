@@ -186,7 +186,7 @@ export interface AgentPageState {
   previewMode: boolean
   /** How loud the browser's previews are, in dB: the fader at the foot of its pane. */
   previewVolumeDb: number
-  /** Whether the computer's letter keys play notes (true) or are shortcuts, as in Ableton Live. */
+  /** Whether the computer's letter keys play notes (true) or are shortcuts. */
   computerKeys: boolean
   /** `deviceRows` is the height of the bottom bar's view that shows; the chain and the mix share one, the perform deck keeps its own. */
   panes: { browserCols: number; deviceRows: number }

@@ -30,7 +30,7 @@ interface PerformanceMeterProps {
   onOpenChange: (open: boolean) => void
   /** What a kind of device is called; the engine knows it by its id. */
   deviceName?: (deviceId: string) => string
-  /** The load alone, as a cell two cells wide: the top bar's, where Ableton Live has its CPU load meter. */
+  /** The load alone, as a cell two cells wide: the top bar's. */
   bare?: boolean
 }
 
@@ -329,7 +329,7 @@ export default function PerformanceMeter({
     bare ? 'CPU' : 'CPU and memory',
     infoText(
       reading.audio.load !== null
-        ? 'CPU is the load of the audio engine, as in Live: the share of real time it needs to make the sound. At 100% the sound drops out, and the cell turns red for a moment when it does.'
+        ? 'CPU is the load of the audio engine: the share of real time it needs to make the sound. At 100% the sound drops out, and the cell turns red for a moment when it does.'
         : reading.pressure
           ? 'CPU is how busy the whole computer is, in four steps: this page cannot time its own audio. The cell turns red for a moment when the sound drops out.'
           : 'CPU cannot be read on this page. The cell still turns red for a moment when the sound drops out, where the browser counts that.',

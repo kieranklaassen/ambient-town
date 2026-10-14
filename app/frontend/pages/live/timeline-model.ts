@@ -29,7 +29,7 @@ export const STROKE_GAIN_MAX_DB = 6
 export type AutomationPoint = readonly [t: number, value: number]
 
 /**
- * A slice of a decoded sample placed on the timeline — an Ableton-style clip.
+ * A slice of a decoded sample placed on the timeline: a clip.
  *
  * `startSec` is where it sits on the timeline, `offsetSec` is where playback
  * enters the source, and `durationSec` is the audible length (not the source
@@ -202,7 +202,7 @@ export function gridSec(): number {
 
 /**
  * The grid step of a drag: Alt lets go of the grid for the length of the
- * press, and so does Cmd, which is the key for it on a Mac in Ableton Live.
+ * press, and so does Cmd, the usual key for it on a Mac.
  */
 export function dragSnapSec(event: { altKey: boolean; metaKey?: boolean }): number {
   return event.altKey || event.metaKey ? 0 : gridSec()

@@ -1,9 +1,9 @@
 // The loop brace: the stretch of the piece the loop comes round on.
 //
 // A piece loops whole until it is told otherwise, and the brace along the top
-// of the ruler then runs from its start to its end. Loop Selection (Mod+L, as
-// in Ableton Live) puts the brace around what is selected, and from then on
-// the loop is that stretch of the timeline. Nothing of the piece changes for
+// of the ruler then runs from its start to its end. Loop Selection (Mod+L)
+// puts the brace around what is selected, and from then on the loop is
+// that stretch of the timeline. Nothing of the piece changes for
 // it: what lies outside the brace stays where it is, is not heard while the
 // loop is on, and is heard again once the brace is the whole piece or the
 // loop is switched off, when the timeline plays through from end to end.

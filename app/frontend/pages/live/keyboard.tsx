@@ -17,7 +17,7 @@ import {
 } from './keymap'
 
 // C3 to D#4 at offset 0 — low enough to sit in ambient-pad territory. The
-// keys are Live's computer keyboard: the home row from A to L and the row
+// keys are the familiar layout: the home row from A to L and the row
 // above it, with Z/X for the octave.
 const KEYS = COMPUTER_KEYS
 

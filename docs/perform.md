@@ -229,7 +229,7 @@ dial takes a controller's knob or fader. The mappings work whatever the
 bottom bar shows.
 
 **On a Push.** An Ableton Push 2 or 3 has the performance laid out as a
-session: **Session** pressed twice puts the scenes down the pads and the
+grid: **Session** pressed twice puts the scenes down the pads and the
 sounds across, and shows this deck in the bottom bar. A pad is lit in its
 sound's colour where its scene brings the sound in and dim where it takes
 it out, and a press brings that one sound to where the scene has it. The

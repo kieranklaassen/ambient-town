@@ -1,5 +1,5 @@
 // What part of the loop the timeline shows: how far it is zoomed in, where
-// it is scrolled to, and whether it follows the playhead as Ableton's does:
+// it is scrolled to, and whether it follows the playhead:
 // playing, the playhead stays in the middle and the loop scrolls past.
 // Following never eases: the view is where it belongs on the frame it is asked.
 
@@ -20,7 +20,7 @@ export function zoomMax(bars: number = FIELD_BARS): number {
   return Math.max(ZOOM_MAX, bars)
 }
 export const DEFAULT_ZOOM = ZOOM_MIN
-/** Following is on until it is turned off, as in Ableton. */
+/** Following is on until it is turned off. */
 export const DEFAULT_FOLLOW = true
 
 export const ZOOM_STORAGE_KEY = 'ambient-live.zoom'

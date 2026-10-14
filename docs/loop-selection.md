@@ -1,11 +1,11 @@
 # Loop Selection
 
-**Mod+L** with something selected puts the loop around it, as Loop Selection
-does in Ableton Live: the loop brace goes around the selection, the loop is
-switched on, and the timeline comes round on that stretch alone. Nothing is
-taken off the field. The strokes outside the brace stay where they are, whole,
-and are not heard while the loop is on; a stroke that crosses an end of the
-brace plays the part of itself that lies inside.
+**Mod+L** with something selected puts the loop around it: the loop brace
+goes around the selection, the loop is switched on, and the timeline comes
+round on that stretch alone. Nothing is taken off the field. The strokes
+outside the brace stay where they are, whole, and are not heard while the loop
+is on; a stroke that crosses an end of the brace plays the part of itself that
+lies inside.
 
 ## Where it is
 

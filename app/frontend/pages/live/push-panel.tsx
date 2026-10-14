@@ -100,10 +100,10 @@ export default function PushPanel({ enabled, connection, status }: PushPanelProp
             className="text-[10px] text-al-dim"
             {...infoProps(
               'Before connecting',
-              'Ableton Live holds the Push display while it runs, and on Windows its MIDI ports too: quit Live, or switch its Push control surface off. A Push 3 standalone has to be in controller mode.',
+              'The Push\'s own software holds the Push display while it runs, and on Windows its MIDI ports too: quit it, or switch its Push control surface off. A Push 3 standalone has to be in controller mode.',
             )}
           >
-            Push 2 or 3 over USB. Quit Ableton Live first: it holds the pads and the screen.
+            Push 2 or 3 over USB. Quit the Push's own software first: it holds the pads and the screen.
           </p>
         )}
       </div>

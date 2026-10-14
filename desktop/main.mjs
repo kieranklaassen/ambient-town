@@ -624,8 +624,8 @@ function handOver(path) {
  * redo. So the items a person expects are here, and only the ones whose keys
  * the page does not use keep a key: cut, copy, paste and select all, which a
  * text field needs from the menu on a Mac, and the window's own. The File
- * menu's items have the page's keys (New, Open, Save, Save As where Live has
- * them), so they carry none here: the page hears the key, and the menu asks
+ * menu's items have the page's keys (New, Open, Save, Save As on their usual
+ * keys), so they carry none here: the page hears the key, and the menu asks
  * the page for the same thing. The account's items are the lines the page's
  * File cell has, under the same conditions: none until the server has
  * answered, then the sign-in, or what someone signed in can do.

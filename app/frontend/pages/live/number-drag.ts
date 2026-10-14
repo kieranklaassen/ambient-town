@@ -1,5 +1,5 @@
 /**
- * Every number field is dragged, as a number box in Ableton Live is: press
+ * Every number field is dragged: press
  * on it and move up to raise the value, down to lower it. A press that does
  * not move puts the caret in the field with its number selected, so typing
  * replaces it; while a field is being typed in, a drag selects text as in

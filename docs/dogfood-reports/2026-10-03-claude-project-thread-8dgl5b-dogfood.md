@@ -40,11 +40,11 @@ a real Push 3 on Kieran's desk can show is listed under Human Verifications.
 No Compound Packs, `STRATEGY.md`, `PRODUCT.md` or persona docs exist in this repo; both personas are
 inferred from the project's own notes and docs.
 
-- **Kieran, playing live** — an ambient musician and an expert Ableton Live and Push user, with a guitar or
+- **Kieran, playing live** — an ambient musician and an expert Push user, with a guitar or
   a synth in his hands. He wants to make a piece without looking at the laptop: hands on the instrument,
-  feet and one hand on the Push. He knows what every Push button does in Live and expects the same button
-  to do the nearest thing here; a dark or dead button reads as broken. — inferred (project memory: Ableton
-  Live as the reference, "minimal, snappy", painting as the core idea)
+  feet and one hand on the Push. He knows what every Push button is for and expects the same button
+  to do the nearest thing here; a dark or dead button reads as broken. — inferred (project memory:
+  "minimal, snappy", painting as the core idea)
 - **An agent in the same session** — works the page through its tools while the person plays, and has to
   be able to read what the device shows and does, and set it up. — inferred (`docs/agent-native.md`: a tool
   for every user action)
@@ -60,7 +60,7 @@ flowchart TD
     D -->|Yes| F[Pads and buttons light; settings come back]
     F --> G[Connect screen]
     G --> H{USB device taken?}
-    H -->|Live holds it| I[Block says who holds the screen]
+    H -->|Another program holds it| I[Block says who holds the screen]
     H -->|Yes| J[Display shows the Device page]
     J --> K[Learn: Help says what each button does]
     J --> L[Unplug or Disconnect: notes let go, Push gets its own colours back]
@@ -339,7 +339,7 @@ Scenario 37 waits on a real Push 3. Nothing here was driven on one: every press,
 simulated MIDI and a decoded copy of the display frames. On the device itself, in the order that would find the
 most:
 
-1. **Connect Push**, then **Connect screen**, with Live shut. Do the pads light and does the display come up?
+1. **Connect Push**, then **Connect screen**, with the Push's own software shut. Do the pads light and does the display come up?
 2. **Learn**, then press along every row of buttons. Does each say a sentence? One that says nothing is a button
    whose number in live-mix is wrong: Add Device, Add Track and Master may not exist on a Push 3 at all, and the
    jog wheel's press and sides, the two encoder presses and the second pedal have numbers taken from other

@@ -1,10 +1,10 @@
 # CPU and memory
 
-The top bar ends in a **CPU** cell, where Ableton Live has its CPU load meter, right of the **Key** and **MIDI** map switches: the load as a figure, with a bar under it. A click opens a panel with the figures behind it and the memory. In the menu of a small screen the cell is wider and shows the memory too, as **RAM**. What the cell can show depends on where the app runs, because a browser tells a page very little about the machine. Every figure is either measured or shown as missing; none is estimated.
+The top bar ends in a **CPU** cell, right of the **Key** and **MIDI** map switches: the load as a figure, with a bar under it. A click opens a panel with the figures behind it and the memory. In the menu of a small screen the cell is wider and shows the memory too, as **RAM**. What the cell can show depends on where the app runs, because a browser tells a page very little about the machine. Every figure is either measured or shown as missing; none is estimated.
 
 ## What "CPU" means here
 
-As in Live, the figure is the audio engine's load, not the computer's: the share of real time the engine needs to make the sound. At 100 % it has no time left and the output drops out. A machine with eight idle cores can still drop out, because the audio runs on one thread.
+The figure is the audio engine's load, not the computer's: the share of real time the engine needs to make the sound. At 100 % it has no time left and the output drops out. A machine with eight idle cores can still drop out, because the audio runs on one thread.
 
 The engine's instruments and effects are WASM devices in audio worklets. Each marks, in memory it shares with a worker, when it is at work; the worker looks at that mark a few hundred times a second, at random moments, and the share of looks that find a device at work is the share of time it takes (live-mix, `src/core/load.ts`). The cell shows the mean of the last three seconds, the panel also the busiest second of the last ten, and each kind of device's part.
 

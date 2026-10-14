@@ -25,7 +25,7 @@ ghost is still there to paint on). The section becomes a take, `Keys 1`,
 the ghost was. The other ghosts stay.
 
 **Keep.** The cell with four corners round a dot in the transport, the key
-left of **1** (`` ` ``), **Mod+Shift+C** (Capture MIDI in Ableton Live), and
+left of **1** (`` ` ``), **Mod+Shift+C**, and
 the middle or left pedal of a MIDI keyboard (controllers 66 and 67). It keeps
 everything that is drawn, each section as a take of its own, in one undo
 step. The cell lights when there is something to keep.
@@ -66,7 +66,7 @@ runs.
 
 ## The live input
 
-This is Capture for audio: play into the interface with nothing recording,
+This is Keep for audio: play into the interface with nothing recording,
 and the last pass of the loop is there to keep.
 
 - **How far back it reaches.** One pass of the loop, as for the keys: 32

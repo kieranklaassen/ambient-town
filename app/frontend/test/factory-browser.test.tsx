@@ -663,7 +663,7 @@ describe('PatchBrowser', () => {
     expect(onPreview).not.toHaveBeenCalled()
   })
 
-  it('hears the picked row on Shift+Return, Live’s key for it, as Space does, and loads nothing', () => {
+  it('hears the picked row on Shift+Return, as Space does, and loads nothing', () => {
     const page = vi.fn()
     window.addEventListener('keydown', page)
     try {

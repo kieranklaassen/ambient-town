@@ -1869,7 +1869,7 @@ export class Arrangement {
   }
 
   /**
-   * Loop Selection, as Ableton Live has it: the brace goes around a stretch
+   * Loop Selection: the brace goes around a stretch
    * of the timeline and the loop is switched on, in one undo step. Nothing
    * else of the piece changes: what lies outside the brace stays, unheard
    * while the loop is on (`audio/loop-brace.ts`). The stretch is held inside

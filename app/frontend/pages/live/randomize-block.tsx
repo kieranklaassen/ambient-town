@@ -1,7 +1,7 @@
 // The first block of a painted sound's chain in the bottom bar, left of its
 // effects: what is left to chance about its strokes (`randomize.tsx`). A
 // double-click on a stroke or on a sample in the list opens the chain, so it
-// is where a stroke's settings are looked for, as a clip's are in Live. It is
+// is where a stroke's settings are looked for. It is
 // set now and then and stands in front of effects that are worked all the
 // time, so it takes the least room it can: where the bar is high enough its
 // knobs stand two by two, and its head folds it to a spine.

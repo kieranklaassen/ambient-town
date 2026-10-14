@@ -361,7 +361,7 @@ export default function LiveInputControls({
       onPowerChange={onInputEnabledChange}
       info={
         link
-          ? 'Another program’s audio, sent over Ableton Link as a channel: Ableton Live, for one. It is heard through the mix with the effects of this channel, and Record lays it onto the field as takes, on the beat the two programs share.'
+          ? 'Another program’s audio, sent over Ableton Link as a channel. It is heard through the mix with the effects of this channel, and Record lays it onto the field as takes, on the beat the two programs share.'
           : 'A microphone, or an instrument played in through an audio interface. It is heard through the mix with the effects of this channel, and Record lays it onto the field as takes, one for each pass of the loop.'
       }
       powerInfo={

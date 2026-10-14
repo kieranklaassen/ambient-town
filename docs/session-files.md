@@ -4,7 +4,7 @@ A session can be kept as a file on disk: **Save** writes one, **Open** reads one
 
 ## Saving and opening
 
-**In the desktop app** a session is on its file, as a set is in Ableton Live.
+**In the desktop app** a session is on its file.
 
 The top bar has one **File** cell with **New session**, **Open…**, the last five files, **Save** and **Save As…**, each with its key beside it, and next to it the session's name.
 

@@ -134,7 +134,7 @@ async function openOnA() {
 }
 
 /** A Link channel as the input's device: a browser tab has no way in from Link, and refuses it. */
-const LINK = linkInputId({ peerName: 'Live', name: 'Main' })
+const LINK = linkInputId({ peerName: 'Studio', name: 'Main' })
 
 describe('the input device, picked while the browser is opening another', () => {
   it('is the one that plays in once the browser has answered', async () => {

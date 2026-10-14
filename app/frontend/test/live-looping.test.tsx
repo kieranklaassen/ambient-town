@@ -780,10 +780,10 @@ describe('useLiveRecording', () => {
 
   it('says in the input\'s own words what it waits for, and records nothing', async () => {
     const { hook, engine, ensureInput, changeTransport } = setup()
-    ensureInput.mockRejectedValueOnce(new Error('Nothing to record yet. Waiting for 1-Audio from Live on Link.'))
+    ensureInput.mockRejectedValueOnce(new Error('Nothing to record yet. Waiting for 1-Audio from Studio on Link.'))
     await act(() => hook.result.current.start())
     expect(hook.result.current.state).toBe('idle')
-    expect(hook.result.current.error).toBe('Nothing to record yet. Waiting for 1-Audio from Live on Link.')
+    expect(hook.result.current.error).toBe('Nothing to record yet. Waiting for 1-Audio from Studio on Link.')
     expect(hook.result.current.fault).toBe('input')
     expect(engine.loopRecorder).not.toHaveBeenCalled()
     expect(changeTransport).not.toHaveBeenCalled()

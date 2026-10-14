@@ -1,7 +1,7 @@
 # Split a stroke
 
-**Split** cuts a stroke at a place on the timeline, as Split (Mod+E) cuts a
-clip in Ableton Live. Nothing is taken off the stroke: the pieces lie end to
+**Split** (Mod+E) cuts a stroke at a place on the timeline.
+Nothing is taken off the stroke: the pieces lie end to
 end and each plays the part of the sound it had, at the level it had. It is
 what comes before moving, deleting, muting, reversing, fading or levelling a
 part of a stroke by itself. What a cut changes in the sound by itself is

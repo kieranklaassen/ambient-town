@@ -75,8 +75,8 @@ function remotePlace(part: TransportPart, elapsedSec: number, saidSec: number, l
  * transport keeps the playhead moving; when the engine starts, the audio-clock
  * transport picks the timeline up from where that one is.
  *
- * The playhead has a place it was last put, as Ableton's has its insert
- * marker: a click puts it there (`locate`), Play from there starts there
+ * The playhead has a place it was last put:
+ * a click puts it there (`locate`), Play from there starts there
  * (`playFromStart`), and Stop comes back to it. Stop again goes to 0.
  *
  * The transport also counts how long the timeline has run since Stop, every
@@ -425,7 +425,7 @@ export function useClipTransport({
           linkRef?.current?.halted()
           break
         case 'stopped': {
-          // Ableton Stop: back to where the playhead was last put, and from
+          // Stop: back to where the playhead was last put, and from
           // there, on a second Stop, to 0. The transport's own stop returns
           // to 0 (and tells the engine to fall silent); the seek puts it back.
           // (A Play still waiting on the Link session is not a second Stop.)
@@ -561,7 +561,7 @@ export function useClipTransport({
     [engineRef],
   )
 
-  /** Plays from where the playhead was last put, wherever it has run to since: Ableton's Space. */
+  /** Plays from where the playhead was last put, wherever it has run to since: the Space key. */
   const playFromStart = useCallback(() => {
     if (remoteRef.current) return
     const target = activeTransport()

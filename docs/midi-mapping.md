@@ -135,7 +135,7 @@ formats are dropped entry by entry, never thrown.
 ## UI: MIDI Map mode
 
 The MIDI block's table of its own (a row and a **Learn** button per control)
-is gone. Mapping is a mode of the whole page, as in Ableton Live: **MIDI** in
+is gone. Mapping is a mode of the whole page: **MIDI** in
 the top bar, **Mod+M**, or **Map** in the MIDI block turn it on, every control
 that can be mapped is boxed, a click picks one, and the next knob, fader or
 pad moved on the controller is given to it. The same mode with the computer

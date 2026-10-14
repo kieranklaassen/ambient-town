@@ -1,7 +1,7 @@
 # Markers, Key Map and MIDI Map
 
-Three things Ableton Live has and the app now has too: locators on the
-timeline (called markers here), a Key Map mode that gives a key of the
+Three things the app has: markers on the
+timeline, a Key Map mode that gives a key of the
 computer keyboard to any control, and a MIDI Map mode that gives a knob,
 fader or pad of a controller to any control. The markers are among the things
 that can be mapped, so the digits 1 to 9, or eight pads, can each send the
@@ -191,4 +191,3 @@ tap that picks, a drag that scrolls the Mix).
   are free in the desktop app's menu; a browser may keep Cmd+R for reload.
 - Jumping between markers while it plays was checked by where the playhead
   is, not by ear.
-- The description of Live's locators and map modes is from memory of Live 12.

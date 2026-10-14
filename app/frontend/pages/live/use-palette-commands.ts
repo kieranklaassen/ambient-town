@@ -459,7 +459,7 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
         disabled: !loopEnabled,
         run: () => now().onRealign(choice),
       })),
-      // No key: Live has none for this, where the brace is dragged back out. Here a double-click on the brace does it too.
+      // No key: there is no usual one for this. A double-click on the brace does it too.
       {
         id: LOOP_WHOLE_COMMAND.id,
         title: LOOP_WHOLE_COMMAND.title,
@@ -588,7 +588,7 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
         run: () => now().onStripView('chain'),
       },
     ]
-    // No key for either: Live has none for this.
+    // No key for either.
     const station: PaletteCommand[] = stations
       ? (['control', 'play'] satisfies StationChoice[]).map((choice) => ({
           id: `station.${choice}`,
