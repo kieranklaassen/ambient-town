@@ -255,14 +255,14 @@ describe('listen', () => {
     expect(seek).not.toHaveBeenCalled()
     expect(heard.timeline).toEqual({ played: true, fromSec: 3, toSec: 4, loopLengthSec: round(LOOP_LENGTH_SEC, 2) })
     expect(host.state()).toMatchObject({ transport: 'stopped', playheadSec: 3, startSec: 3 })
-    // So whoever stops it meanwhile, once, has it where it stood, and so has a take that begins.
+    // So whoever stops it meanwhile, once, has it where it stood.
     const { outcome } = await listen(made, { seconds: 1 }, ([master]) => {
       host.setTransport('stopped')
       hand(master.ears.out, tone(440, -12), 1)
     })
     expect(answer(outcome).notes[0]).toMatch(/^The timeline was played for this and was stopped by someone else meanwhile/)
     expect(host.state()).toMatchObject({ transport: 'stopped', playheadSec: 3, startSec: 3 })
-    // Paused past the place Stop comes back to, that place stays theirs as well.
+    // Of a paused piece the place Stop comes back to stays theirs as well.
     host.setTransport('playing')
     host.setTransport('paused')
     await listen(made, { seconds: 1 }, ([master]) => {
@@ -279,10 +279,11 @@ describe('listen', () => {
     const seek = vi.spyOn(host, 'seek')
     // At the loop's start the pass before is other music, or none: it starts there as a Play does.
     pin(made, 0)
-    const start = await hear(made, {}, tone(440, -12))
-    expect(seek).not.toHaveBeenCalled()
+    const start = await hear(made, { fromSec: 0 }, tone(440, -12))
+    expect(seek.mock.calls).toEqual([[0], [0]])
     expect(start.timeline).toEqual({ played: true, fromSec: 0, toSec: 1, loopLengthSec: round(LOOP_LENGTH_SEC, 2) })
     // Less than a second in, it plays from the start.
+    seek.mockClear()
     const near = await hear(made, { fromSec: 0.4 }, tone(440, -12), 1, 0.4)
     expect(seek.mock.calls).toEqual([[0], [0]])
     expect(near.timeline).toMatchObject({ fromSec: 0.4, toSec: 1.4, leadInSec: 0.4 })
@@ -291,6 +292,37 @@ describe('listen', () => {
     const end = await hear(made, { fromSec: LOOP_LENGTH_SEC }, tone(440, -12))
     expect(seek.mock.calls[0]).toEqual([LOOP_LENGTH_SEC])
     expect(end.timeline.leadInSec).toBeUndefined()
+  })
+
+  it('says where one listen was played into its place and the other started the timeline on it', async () => {
+    const made = await audioHost()
+    const { host, engine } = made
+    host.seek(6)
+    const pinned = pin(made, 6)
+    // Started on the place from standing still, twice: like with like.
+    await hear(made, {}, tone(440, -12))
+    expect((await hear(made, {}, tone(440, -12))).change).toEqual({ sinceSec: expect.any(Number), same: true })
+    // Played into the same place, it has what rang on from before it, and a sound that is new there has come in.
+    pinned.mockReturnValue({ contextTime: 0, positionSec: 5, iteration: 0 })
+    const led = await hear(made, { fromSec: 6 }, tone(440, -12), 1, 1)
+    expect(led.timeline).toMatchObject({ fromSec: 6, toSec: 7, leadInSec: 1 })
+    expect(led.change.note).toBe(
+      'The last listen started the timeline on this place and this one was played into it, so what rings on from before the place is in one and not in the other, and some of this is not what you changed. Give the same fromSec both times to compare like with like.',
+    )
+    // Played into it both times, nothing is said.
+    expect((await hear(made, { fromSec: 6 }, tone(440, -12), 1, 1)).change).toEqual({ sinceSec: expect.any(Number), same: true })
+    // A piece that already plays has come to the place by playing: that is played into it as well.
+    host.setTransport('playing')
+    vi.spyOn(engine, 'placeAt').mockReturnValue({ positionSec: 6, loopSec: engine.placeAt(0).loopSec })
+    const running = await hear(made, {}, tone(440, -12))
+    expect(running.timeline).toMatchObject({ played: true, fromSec: 6, toSec: 7 })
+    expect(running.change.note).toBeUndefined()
+    // And started on the place again from standing still, it is said the other way round.
+    host.setTransport('stopped')
+    pinned.mockReturnValue({ contextTime: 0, positionSec: 6, iteration: 0 })
+    expect((await hear(made, {}, tone(440, -12))).change.note).toBe(
+      'The last listen was played into this place and this one started the timeline on it, so what rings on from before the place is in one and not in the other, and some of this is not what you changed. Give the same fromSec both times to compare like with like.',
+    )
   })
 
   it('leads into no place of a loop the timeline does not hold', async () => {
@@ -324,6 +356,37 @@ describe('listen', () => {
     expect(answer(outcome).notes).toEqual([
       'The timeline was played for this and was stopped by someone else meanwhile, so it is left as they have it. That was before the listen ended: the rest of the stretch is of the timeline standing still.',
     ])
+    // One Stop comes back to where this put the playhead to play into its place, which nobody named:
+    // the playhead goes where their Stop would have come to had this moved nothing.
+    host.seek(3)
+    const once = await listen(made, { seconds: 1, fromSec: 6 }, ([master]) => {
+      expect(host.state().playheadSec).toBe(5)
+      host.setTransport('stopped')
+      hand(master.ears.out, tone(440, -12), 1)
+    })
+    expect(host.state()).toMatchObject({ transport: 'stopped', playheadSec: 3, startSec: 3 })
+    expect(answer(once.outcome).notes).toEqual([
+      'The timeline was played for this and was stopped by someone else meanwhile, so it is left stopped, the playhead back at 3 s where Stop came back to before this listen. That was before the listen ended: the rest of the stretch is of the timeline standing still.',
+    ])
+    // Paused, the playhead is theirs where it stands, and the answer says where Stop comes back to.
+    const paused = await listen(made, { seconds: 1, fromSec: 6 }, ([master]) => {
+      host.setTransport('paused')
+      hand(master.ears.out, tone(440, -12), 1)
+    })
+    expect(host.state()).toMatchObject({ transport: 'paused', startSec: 5 })
+    expect(answer(paused.outcome).notes).toEqual([
+      'The timeline was played for this and was paused by someone else meanwhile, so it is left as they have it. That was before the listen ended: the rest of the stretch is of the timeline standing still. Stop now comes back to 5 s, where this put the playhead to listen, not to 3 s.',
+    ])
+    // Stopped with a take running, the playhead is the take's: it is said, and nothing is moved.
+    host.setTransport('stopped')
+    host.seek(3)
+    const taken = await listen(made, { seconds: 1, fromSec: 6 }, ([master]) => {
+      host.page.recording = { state: 'recording', error: null }
+      host.setTransport('stopped')
+      hand(master.ears.out, tone(440, -12), 1)
+    })
+    expect(host.state()).toMatchObject({ transport: 'stopped', playheadSec: 5, startSec: 5 })
+    expect(answer(taken.outcome).notes[0]).toMatch(/so it is left as they have it\..* Stop now comes back to 5 s, where this put the playhead to listen, not to 3 s\.$/)
   })
 
   it('lets the timeline play on for a take that began while it listened', async () => {
@@ -335,6 +398,17 @@ describe('listen', () => {
     })
     expect(host.state().transport).toBe('playing')
     expect(answer(outcome).notes).toEqual(['The timeline was played for this, and a take began while it listened: it plays on for the take.'])
+    // Played into a place it was given, the take's Stop comes back to where this put the playhead: that is said.
+    const again = await audioHost()
+    again.host.seek(3)
+    const led = await listen(again, { seconds: 1, fromSec: 6 }, ([master]) => {
+      again.host.page.recording = { state: 'recording', error: null }
+      hand(master.ears.out, tone(440, -12), 1)
+    })
+    expect(again.host.state()).toMatchObject({ transport: 'playing', startSec: 5 })
+    expect(answer(led.outcome).notes).toEqual([
+      'The timeline was played for this, and a take began while it listened: it plays on for the take. Stop now comes back to 5 s, where this put the playhead to listen, not to 3 s.',
+    ])
   })
 
   it('leaves the timeline to a take that began while the ears were opened', async () => {
@@ -1113,6 +1187,16 @@ describe('listen', () => {
     const peak = (await hear(made, {}, swell(-13, -10))).change
     expect(peak.peakDb).toBe(-1.1)
     expect(peak.averageDb).toBeUndefined()
+    // One band is a slice of the mix and reads further apart by itself than the whole: a quiet high tone
+    // under the loud one, most of a decibel up, is the same reading, and more than a decibel is said.
+    const under = (highDb: number): Signal => (frame) => {
+      const [low] = tone(440, -12)(frame)
+      const [high] = tone(3000, highDb)(frame)
+      return [low + high, low + high]
+    }
+    await hear(made, {}, under(-40))
+    expect((await hear(made, {}, under(-39.2))).change).toEqual({ sinceSec: expect.any(Number), same: true })
+    expect((await hear(made, {}, under(-38))).change.bands).toEqual({ highMid: 1.2 })
   })
 
   it('keeps what it heard of each channel apart', async () => {

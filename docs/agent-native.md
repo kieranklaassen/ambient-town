@@ -118,23 +118,27 @@ are taps and never in the path that is heard.
 - **What changed.** A second listen to the same channel says what moved
   since the first, so the agent works as a person at the desk does: listen,
   change one thing, listen to the same stretch, keep it or undo. Less than
-  half a decibel, or a decibel in the peak, is the same reading: one painted
-  sound reads the same to the tenth each time, and the master of a piece
-  nobody touched a few tenths apart, where its reverb moves and its limiter
-  rides the level.
+  half a decibel, or a decibel in the peak or in one band, is the same
+  reading: one painted sound reads the same to the tenth each time, and the
+  master of a piece nobody touched a few tenths apart, where its reverb moves
+  and its limiter rides the level.
 
 The timeline is played for it as the person's Play would, and put back where
 it stood, in the pass it stood in; a take that is being recorded is left
 alone, and so is a timeline someone stopped, paused, moved the playhead of or
-began a take on meanwhile, which the answer says. With the loop off a listen
-that runs into the end says where the piece ended. The ears run a moment
-before the stretch and what sounded right before it is read with it, so a
-sound that was going is not cut where the stretch begins, and a hit on its
-first frame counts in full. Of a playhead moved while the piece played,
-nothing from before the jump is read: that is another place of the piece. The
-ears run before the timeline starts and the stretch begins on a frame counted
-from where the timeline was pinned to the audio clock, so two listens from
-the same second read the same stretch.
+began a take on meanwhile, which the answer says. Where the listen had put
+the playhead somewhere to play into its place, one Stop of theirs goes where
+it would have come to had the listen moved nothing; paused or in a take the
+playhead is theirs, and the answer says where Stop now comes back to. With
+the loop off a listen that runs into the end says where the piece ended. The
+ears run a moment before the stretch and what sounded right before it is read
+with it, so a sound that was going is not cut where the stretch begins, and a
+hit on its first frame counts in full. Of a playhead moved while the piece
+played, nothing the timeline sounded before the jump is read: that is another
+place of the piece (the keys and the live input play on through a jump, and
+are kept). The ears run before the timeline starts and the stretch begins on
+a frame counted from where the timeline was pinned to the audio clock, so two
+listens from the same second read the same stretch.
 
 Where it is told where to listen from (`fromSec`) and the loop has room
 before that place, the timeline is played into it from up to a second before
@@ -145,9 +149,12 @@ the second did not. Played into, the sound is in and the effects have what
 came before, as when the piece comes to that place. Nothing leads in at the
 loop's start, or at a loop brace's: the pass before is other music, or none,
 so a listen from there starts as a Play does. Told no place, it plays from
-where the timeline stands and puts the playhead nowhere, so whoever stops the
-piece meanwhile has it where they left it. An effect's readings are taken
-over the stretch, not over the lead-in.
+where the timeline stands and moves the playhead nowhere to do so, so whoever
+stops the piece meanwhile has it where they left it. A listen that started
+the timeline on the place itself and one that was played into it, by a
+lead-in or by a piece that already played, are not like with like: `change`
+says so where the last listen and this one differ in that. An effect's
+readings are taken over the stretch, not over the lead-in.
 
 The master's limiter finds the piece's level as the piece plays, most of all
 the first time after something is painted, and adds less as it does; it gives
