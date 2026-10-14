@@ -59,6 +59,7 @@ function actions(over: Partial<PaletteActions> = {}): PaletteActions {
     onScatter: nothing,
     onNewInHand: nothing,
     onStrokeChords: nothing,
+    onStrokeWay: nothing,
     onStrokeStay: nothing,
     soundInHand: null,
     onSoundWindow: nothing,
@@ -73,6 +74,7 @@ function actions(over: Partial<PaletteActions> = {}): PaletteActions {
     onClick: vi.fn(),
     loopEnabled: true,
     strokeSelected: false,
+    oneStrokeSelected: false,
     agentBusy: false,
     ...over,
   }

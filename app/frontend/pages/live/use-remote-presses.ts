@@ -24,7 +24,7 @@ import type { SoundEntry } from '@/agent/host'
 import type { RoutedTool } from '@/agent/station-routes'
 import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
 import type { SoundLook } from '@/audio/sound-look'
-import { PRESS_LIFE_MS } from '@/station/commands'
+import { PRESS_LIFE_MS, type CallOutcome } from '@/station/commands'
 import { otherMain, type RosterStation } from '@/station/roster'
 import type { Station, StationRemote, StationSnapshot } from '@/station/station'
 
@@ -114,6 +114,12 @@ export interface RemotePresses {
   here: () => () => void
   /** Sends a press to the main station as the call of a tool. False where this station plays: the caller does it here. */
   send: (tool: RoutedTool, args: Record<string, unknown>, options?: PressOptions) => boolean
+  /**
+   * Sends a press as `send` does and waits for the main station's answer: what the tool answered there, or
+   * undefined where it did not happen (a line said so in passing). For a press whose answer says something the
+   * piece does not (which strokes were left as they were, and why). Null where this station plays.
+   */
+  answer: (tool: RoutedTool, args: Record<string, unknown>, options?: PressOptions) => Promise<unknown> | null
   /** A key goes down, for the note router's sink. `gain` null is the instrument's own key level. False where this station plays. */
   noteOn: (note: number, gain: number | null) => boolean
   /** The key comes up. True for a key that went to the main station, whatever this station is by now. */
@@ -183,6 +189,11 @@ class Presses {
       this.inTurn(latest, { tool, args, options })
     }
     return true
+  }
+
+  readonly answer = (tool: RoutedTool, args: Record<string, unknown>, options: PressOptions = {}): Promise<unknown> | null => {
+    if (!this.remotely()) return null
+    return this.sent(tool, args, options).then((outcome) => (outcome?.ok ? outcome.result : undefined))
   }
 
   readonly noteOn = (note: number, gain: number | null): boolean => {
@@ -256,13 +267,18 @@ class Presses {
    * the main station did it.
    */
   private fire(tool: RoutedTool, args: Record<string, unknown>, options: PressOptions): Promise<boolean> {
+    return this.sent(tool, args, options).then((outcome) => outcome?.ok === true)
+  }
+
+  /** The same press, resolved with what the main station answered: null where there was nothing to send with. */
+  private sent(tool: RoutedTool, args: Record<string, unknown>, options: PressOptions): Promise<CallOutcome | null> {
     const snapshot = this.station?.snapshot ?? null
     const remote = snapshot?.remote ?? null
     const name = otherMain(snapshot)?.name ?? null
     if (!snapshot || !remote) {
       // The field holds the main station's piece and there is nothing to send with: the station is on its way in, or out.
       if (!options.letGo) this.say(pressRefusedLine(name))
-      return Promise.resolve(false)
+      return Promise.resolve(null)
     }
     const why = this.standing(snapshot)
     const audio = remote.status.audio.get()
@@ -271,7 +287,7 @@ class Presses {
     if (waits) this.say(mainAudioNote(audio.status, name, audio.error).text)
     return remote.commands.call(tool, args).then((outcome) => {
       if (!outcome.ok && !options.letGo && !waits) this.say(why ?? (options.key ? keyRefusedLine(name) : pressRefusedLine(name)))
-      return outcome.ok
+      return outcome
     })
   }
 
@@ -363,6 +379,7 @@ export function useRemotePresses(options: RemotePressesOptions): RemotePresses {
     remotely: presses.remotely,
     here: presses.here,
     send,
+    answer: presses.answer,
     noteOn: presses.noteOn,
     noteOff: presses.noteOff,
     audition: presses.audition,

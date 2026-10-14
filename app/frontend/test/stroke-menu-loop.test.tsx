@@ -16,6 +16,7 @@ import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { shortcutLabel } from '@/pages/live/keymap'
 import StrokeMenu from '@/pages/live/stroke-menu'
 import { DEFAULT_VARY } from '@/pages/live/stroke-variants'
+import { wayShown } from '@/pages/live/stroke-ways'
 import { createSampleRegion } from '@/pages/live/timeline-model'
 
 import { undescribedControls } from './info-coverage'
@@ -48,7 +49,7 @@ function setup({ several, part = false, loop = true, held }: { several?: number;
   const selected = part ? { length: '2 s', onCrop: vi.fn(), onDuplicate: vi.fn(), onCopy: vi.fn(), onCut: vi.fn() } : undefined
   const view = render(
     <div data-lm-theme="graphite">
-      <StrokeMenu at={{ x: 100, y: 50 }} stroke={stroke} shift={0} seed={0} pass={0} several={several} part={selected} vary={DEFAULT_VARY} {...rest} onLoop={loop ? onLoop : undefined} loopHeld={held} />
+      <StrokeMenu at={{ x: 100, y: 50 }} stroke={stroke} way={{ ...wayShown(stroke, { seed: 0 }), asksEnded: 0 }} onWay={() => {}} shift={0} seed={0} pass={0} several={several} part={selected} vary={DEFAULT_VARY} {...rest} onLoop={loop ? onLoop : undefined} loopHeld={held} />
     </div>,
   )
   return { spies, view }

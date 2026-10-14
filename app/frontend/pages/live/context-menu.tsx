@@ -90,12 +90,20 @@ interface ContextMenuProps {
    * small screen stays open under it).
    */
   ofCell?: boolean
+  /**
+   * The menu was asked for one part of it (Find's command for a stroke's way): `part` is at the top of what the menu
+   * shows once it opens, and the keyboard is on `control` where there is one, else on the menu as ever. Both are
+   * selectors inside the menu.
+   */
+  start?: { part: string; control?: string }
 }
 
 const CONTROLS = 'button:not(:disabled)'
 
-export default function ContextMenu({ at, label, onClose, children, testId = 'context-menu', ofCell = false }: ContextMenuProps) {
+export default function ContextMenu({ at, label, onClose, children, testId = 'context-menu', ofCell = false, start }: ContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null)
+  const startRef = useRef(start)
+  startRef.current = start
   const [host, setHost] = useState<HTMLElement | null>(null)
   const [place, setPlace] = useState<{ left: number; top: number } | null>(null)
   const closeRef = useRef(onClose)
@@ -138,7 +146,12 @@ export default function ContextMenu({ at, label, onClose, children, testId = 'co
       const has = document.activeElement
       if (!menu || menu.contains(has)) return
       if (has instanceof HTMLElement) before = has
-      menu.focus({ preventScroll: true })
+      // A menu asked for one part of it shows that part, with the keyboard on the control named there.
+      const asked = startRef.current
+      const part = asked ? menu.querySelector<HTMLElement>(asked.part) : null
+      const control = asked?.control ? menu.querySelector<HTMLElement>(asked.control) : null
+      if (part) menu.scrollTop = part.offsetTop
+      ;(control ?? menu).focus({ preventScroll: true })
     }
     take()
     const frame = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(take) : null

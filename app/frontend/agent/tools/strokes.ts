@@ -77,6 +77,7 @@ import {
 import { strokesVariedAgain } from '@/pages/live/stroke-variants'
 import {
   ANOTHER_WAY,
+  NO_WAY,
   MAX_WAY_HOLDS,
   MAX_WAY_PASSES,
   WAY_HOLD_CHOICES,
@@ -342,9 +343,6 @@ function describeChords(stroke: SampleRegion, pass: number, shift: number) {
 function waySounds(host: AgentHost): WaySounds {
   return { seed: host.arrangement.snapshot.seed, made: (sampleId) => host.made.sound(sampleId) }
 }
-
-/** What set_stroke_way says in place of a way's id to take the way off. */
-const NO_WAY = 'none'
 
 /**
  * The way a stroke is played (set_stroke_way): the way's id and name, the

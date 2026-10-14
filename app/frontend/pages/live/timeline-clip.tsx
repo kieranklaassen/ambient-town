@@ -22,6 +22,7 @@ import {
 } from './timeline-clips'
 import { takesTurns } from './stroke-chords'
 import { stayOf } from './stroke-passes'
+import { wayName, waySentence } from './stroke-ways'
 import { DEFAULT_STROKE_ROWS, ROW_PX, type SampleRegion } from './timeline-model'
 import { shownBpm } from '@/audio/factory-sounds'
 import { chanceLabel } from '@/audio/passes'
@@ -144,6 +145,7 @@ export function strokeNotes(
   if (stays && !turns) {
     notes.push('It is left to chance and stays: it sounds on every pass. Stay in its menu (a right-click, or a finger held on it) lets it move again.')
   }
+  if (clip.way) notes.push(`${waySentence(clip)} Way in its menu (a right-click, or a finger held on it) sets it.`)
   if (isClipLooping(clip)) {
     notes.push(
       clipPhaseSec(clip) > 0
@@ -211,6 +213,7 @@ export default memo(function TimelineClip({
   const bpm = shownBpm(clip.sampleId, analysis?.tempo)
   // Kept on one of its passes (stroke-passes.ts): it sounds on every pass, and its tag says what it stays on.
   const stays = stayOf(clip) !== undefined
+  const way = clip.way ? wayName(clip.way.id) : undefined
 
   const tags = useMemo(() => {
     const list: string[] = []
@@ -221,10 +224,12 @@ export default memo(function TimelineClip({
     if (clip.chance < 1 && !stays) list.push(chanceLabel(clip.chance))
     // One that takes chords in turn says which it is on, and one that stays says that.
     if (chord) list.push(chord)
+    // One played a way (stroke-ways.ts) names the way.
+    if (way) list.push(way)
     // One that carries visuals names them.
     if (visual) list.push(visual)
     return list
-  }, [bpm, clip.rows, clip.gainDb, clip.chance, stays, chord, visual])
+  }, [bpm, clip.rows, clip.gainDb, clip.chance, stays, chord, way, visual])
 
   const automation = useMemo(
     () => (clip.automation.length > 0 ? { label: 'Level', points: clip.automation } : null),
@@ -237,6 +242,7 @@ export default memo(function TimelineClip({
       data-testid="timeline-clip"
       data-sits-out={sitsOut ? 'true' : undefined}
       data-chord={chord}
+      data-way={way}
       data-visual={visual}
       {...infoProps(
         infoTitle ?? 'Stroke',
@@ -254,7 +260,7 @@ export default memo(function TimelineClip({
         clip.chance < 1 && !stays
           ? ` · sounds ${chanceLabel(clip.chance)}${sitsOut ? ', sits this pass out' : ''}`
           : ''
-      }${chord ? (stays ? ` · ${chord}` : ` · on ${chord}`) : ''}${visual ? ` · shows ${visual}` : ''}`}
+      }${chord ? (stays ? ` · ${chord}` : ` · on ${chord}`) : ''}${way ? ` · played ${way}` : ''}${visual ? ` · shows ${visual}` : ''}`}
       onPointerDown={(event) => onPointerDown(event, clip, fades)}
       onPointerMove={(event) => onPointerMove(event, clip, fades)}
       onPointerUp={onPointerUp}

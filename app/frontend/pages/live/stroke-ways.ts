@@ -50,7 +50,7 @@ import {
 
 import { factorySample, isFactorySampleId, variantOnChord } from '@/audio/factory-sounds'
 import { isMadeSampleId, madeSoundUrl, type MadeSound } from '@/audio/made-sounds'
-import { madeWayNotes, strokeAudio, wayTakeNotes, wayTakeSampleId, wayTakeUrl } from '@/audio/way-takes'
+import { isWayTakeSampleId, madeWayNotes, strokeAudio, wayTakeNotes, wayTakeSampleId, wayTakeUrl } from '@/audio/way-takes'
 
 import type { SampleRegion, StrokeWay, WayOrder } from './timeline-model'
 
@@ -68,6 +68,8 @@ export const WAY_HOLD_CHOICES: readonly number[] = [1, 2, 4, 8]
 export const WAY_FAR_STOPS: readonly number[] = [0, 25, 50, 75, 100]
 /** What a tool or a press says for the next of the listed ways in place of a way's id. */
 export const ANOTHER_WAY = 'another'
+/** What a tool is told in place of a way's id to take the way off. */
+export const NO_WAY = 'none'
 /** The most different passes a way gives. */
 const MOST_TAKES = 8
 /** The longest round a way gives. */
@@ -240,6 +242,17 @@ export function wayAudioIds(stroke: Played): number[] | null {
   return audio
 }
 
+/**
+ * The passes of ways among `held` (sample ids whose audio is kept) that no
+ * stroke names: audio nobody plays, which may be let go. A pass a stroke
+ * names again is rendered again, or read from where renders are kept.
+ */
+export function wayPassesUnnamed(strokes: readonly Played[], held: Iterable<number>): number[] {
+  const named = new Set<number>()
+  for (const stroke of strokes) for (const id of wayAudioIds(stroke) ?? []) named.add(id)
+  return [...held].filter((id) => isWayTakeSampleId(id) && !named.has(id))
+}
+
 /** What the model reads of the sounds a station has. */
 export interface WaySounds {
   /** The piece's seed: what a way set now draws from. */
@@ -401,6 +414,20 @@ export function wayFarCells(stroke: Named, sounds: NoteSounds = {}): { far: numb
   })
   if (cells.length < 2) return []
   return cells.map((cell) => ({ far: cell.far, lit: way.far >= cell.far && way.far < cell.upTo }))
+}
+
+/** What a stroke's menu shows of its way: the three answers above, read together. */
+export interface WayShown {
+  /** The ways the stroke can be given, family by family; or none, and why (`waysOffered`). */
+  offered: WaysOffered
+  /** What the stroke's own way has to play on its notes as they are now (`wayNow`): null for a stroke with no way, and where its notes are not here to be read. */
+  now: { passes: number; why: string | null } | null
+  /** The amounts of How far the stroke's way is offered, with the one that holds its amount lit (`wayFarCells`): empty where there is nothing to choose. */
+  far: { far: number; lit: boolean }[]
+}
+
+export function wayShown(stroke: Named, sounds: WaySounds): WayShown {
+  return { offered: waysOffered(stroke, sounds), now: wayNow(stroke, sounds), far: wayFarCells(stroke, sounds) }
 }
 
 /** A number for a way under a seed, so the listed ways have an order that the seed draws. */
@@ -653,6 +680,37 @@ export function strokesGivenWay(
     take(after)
   }
   return { given, refused }
+}
+
+/**
+ * A way asked for one stroke as the tool that sets it is called
+ * (set_stroke_way): what a remote station sends its main station.
+ */
+export function wayAskArgs(strokeId: string, ask: WayAsk): Record<string, unknown> {
+  return {
+    strokeIds: [strokeId],
+    ...(ask.way === undefined ? {} : { way: ask.way ?? NO_WAY }),
+    ...(ask.far === undefined ? {} : { far: clampWayFar(ask.far) / 100 }),
+    ...(ask.order === undefined ? {} : { order: ask.order }),
+    ...(ask.holds === undefined ? {} : { holds: clampWayHolds(ask.holds) }),
+    ...(ask.seed === undefined ? {} : { seed: ask.seed }),
+  }
+}
+
+/**
+ * Why a stroke was left as it was, read from what the tool that sets a way
+ * answered on the main station: null where the stroke took the way, and for
+ * an answer that does not name it.
+ */
+export function wayAnswerWhy(answer: unknown, strokeId: string): string | null {
+  const unchanged = typeof answer === 'object' && answer !== null ? (answer as { unchanged?: unknown }).unchanged : undefined
+  if (!Array.isArray(unchanged)) return null
+  for (const each of unchanged as unknown[]) {
+    if (typeof each !== 'object' || each === null) continue
+    const { strokeId: id, why } = each as { strokeId?: unknown; why?: unknown }
+    if (id === strokeId && typeof why === 'string') return why
+  }
+  return null
 }
 
 const passesOf = (n: number): string => (n === 1 ? 'each for one pass' : `each for ${n} passes`)

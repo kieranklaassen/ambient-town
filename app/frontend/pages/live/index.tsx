@@ -431,8 +431,24 @@ import {
   withChords,
   type StrokeChords,
 } from './stroke-chords'
-import StrokeMenu from './stroke-menu'
+import StrokeMenu, { type StrokeMenuWay } from './stroke-menu'
 import { cellPlays, keptPlays, playsAsWhenAsked, stayLine, stayOf, stayRefusal, strokeOnPass, strokeSoundsNow, strokesGivenStay, withStay } from './stroke-passes'
+import {
+  sameWay,
+  strokesGivenWay,
+  strokesRecounted,
+  wayAnswerWhy,
+  wayAskArgs,
+  wayAudioIds,
+  wayChordsRefusal,
+  wayLine,
+  wayName,
+  wayPassesUnnamed,
+  wayShown,
+  withWay,
+  type WayAsk,
+  type WaySounds,
+} from './stroke-ways'
 import {
   carriedNote,
   carryLifted,
@@ -541,7 +557,7 @@ const TAP_NOTE_MS = 2500
 /** How long the line that says what Again did stays: it is a sentence, where a tap's is two words. */
 const AGAIN_NOTE_MS = 4000
 /** What a line that passes is about: it stands where that has its place, under that name (`sayInPassing`). */
-type PassingLine = 'tap' | 'again' | 'chords' | 'stay' | 'merge' | 'split' | 'part' | 'loop'
+type PassingLine = 'tap' | 'again' | 'chords' | 'way' | 'stay' | 'merge' | 'split' | 'part' | 'loop'
 
 /** What a sketch left without words gets in focus mode: the hand answers it. */
 const HAND_ANSWERS: SketchBlank = {
@@ -3180,6 +3196,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   useEffect(() => {
     if (!started) return
     for (const [variant, url] of pieceVariantsRef.current) {
+      // A pass of a way the piece names is kept until no stroke names it (`letUnnamedPassesGo`).
+      if (isWayTakeSampleId(variant)) wayPassesHeldRef.current.add(variant)
       const attempt = `${variant} ${url}`
       if (failedLoadsRef.current.has(attempt) || engineRef.current?.sample(variant)) continue
       void ensureSampleLoaded(variant, url).catch(() => {
@@ -3188,6 +3206,10 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       })
     }
   }, [started, pieceVariantIds])
+  // And a pass of a way that the piece's strokes name no longer (another way set, an undo, a stroke removed) is let go of.
+  useEffect(() => {
+    letUnnamedPassesGo()
+  }, [pieceVariantIds])
 
   // The packs' presets, their chains and their sounds are scripts of their own
   // (factory-packs.ts, factory-sounds.ts): fetched once the page is up, so the
@@ -3634,9 +3656,41 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     await Promise.all(
       strokeAudioIds(stroke).map((id) => {
         const audio = id === stroke.sampleId ? null : strokeAudio(stroke, id)
+        if (audio && isWayTakeSampleId(id)) wayPassesHeldRef.current.add(id)
         return audio ? ensureSampleLoaded(id, audio.url) : null
       }),
     )
+  }
+
+  // The passes of ways (stroke-ways.ts) whose audio was asked for here: the ones the piece's strokes name, and the
+  // ones a press made. Each is audio as long as its sound, so one that no stroke names any longer (another way was
+  // set, the press was dropped or replaced, an undo) is let go of; a stroke that names it again has it read back from
+  // where renders are kept.
+  const wayPassesHeldRef = useRef(new Set<number>())
+  // The passes that are being made for a press that has not ended: not let go of meanwhile.
+  const passesInWorkRef = useRef({ count: 0, of: new Map<number, readonly number[]>() })
+  /** These strokes' passes are being made, until what it returns is called: then every pass no stroke names is let go of. */
+  function makingPasses(strokes: readonly Pick<SampleRegion, 'sampleId' | 'variant' | 'chords' | 'way' | 'url'>[]): () => void {
+    const work = passesInWorkRef.current
+    const mine = (work.count += 1)
+    work.of.set(
+      mine,
+      strokes.flatMap((stroke) => wayAudioIds(stroke) ?? []),
+    )
+    return () => {
+      work.of.delete(mine)
+      letUnnamedPassesGo()
+    }
+  }
+  function letUnnamedPassesGo() {
+    const held = wayPassesHeldRef.current
+    if (held.size === 0) return
+    const inWork = new Set([...passesInWorkRef.current.of.values()].flat())
+    for (const id of wayPassesUnnamed(arrangement.strokes, held)) {
+      if (inWork.has(id)) continue
+      held.delete(id)
+      engineRef.current?.forgetSample(id)
+    }
   }
 
   /**
@@ -3655,46 +3709,67 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       sayInPassing(againLine(asked, varied), 'again')
       return
     }
+    // A stroke played a way (stroke-ways.ts) keeps it, with its passes counted anew on the notes of the new variant:
+    // the way is taken off where fewer than two different passes are left, and the stroke is left as it is where the
+    // piece has no room for the new passes.
+    const given = new Map(varied.map((change) => [change.id, change]))
+    const recounted = strokesRecounted(
+      arrangement.strokes,
+      asked.flatMap((stroke) => {
+        const change = given.get(stroke.id)
+        return change ? [{ ...stroke, variant: change.variant }] : []
+      }),
+    )
+    if (recounted.given.length === 0) {
+      sayInPassing(recounted.refused[0]?.why ?? againLine(asked, []), 'again')
+      return
+    }
     // A long sound takes a second or so to render where it was not made ready: a line says it is on its way.
-    if (varied.some((change) => !engineRef.current?.sample(change.variant))) {
+    if (recounted.given.some((stroke) => stroke.variant !== undefined && !engineRef.current?.sample(stroke.variant))) {
       sayInPassing(asked.length === 1 ? `Again: another "${asked[0].name}" is being made.` : 'Again: other variants are being made.', 'again')
     }
     varyingRef.current = true
+    const passesDone = makingPasses(recounted.given)
     try {
       const rendered = await Promise.all(
-        varied.map(async (change) => {
-          const stroke = asked.find((each) => each.id === change.id)
-          const audio = stroke && change.variant !== stroke.sampleId ? strokeAudio(stroke, change.variant) : null
-          if (!stroke || !audio) return null
-          const url = audio.url
+        recounted.given.map(async (to) => {
+          const audio = to.variant !== undefined && to.variant !== to.sampleId ? strokeAudio(to, to.variant) : null
+          if (!audio) return null
           try {
-            // A stroke that takes chords in turn plays the variant on each of them: all of that is made first.
-            await strokeAudioReady({ ...stroke, variant: change.variant })
-            return change
+            // A stroke that takes chords in turn plays the variant on each of them, and one played a way each pass of
+            // the way on it: all of that is made first.
+            await strokeAudioReady(to)
+            return to
           } catch {
             // One whose audio could not be made is not given to a stroke.
-            failedLoadsRef.current.add(`${change.variant} ${url}`)
+            failedLoadsRef.current.add(`${to.variant} ${audio.url}`)
             return null
           }
         }),
       )
       // The strokes may have changed while the audio was made: only one that still plays what it played takes the
-      // other, on the chords the audio was made for. One given other chords meanwhile is left: the variant on those
-      // was never made.
+      // other, on the chords and the way the audio was made for. One given other chords or another way meanwhile is
+      // left: the variant on those was never made.
       if (arrangement.piece !== piece) return
-      const taking = new Map(rendered.flatMap((change) => (change ? [[change.id, change] as const] : [])))
-      const madeFor = new Map(asked.map((stroke) => [stroke.id, stroke.chords]))
+      const taking = new Map(rendered.flatMap((to) => (to ? [[to.id, to] as const] : [])))
+      const madeFor = new Map(asked.map((stroke) => [stroke.id, stroke]))
       const took: typeof varied = []
       const next = arrangement.strokes.map((stroke) => {
-        const change = taking.get(stroke.id)
-        if (!change || stroke.variant !== change.was || !sameChords(stroke.chords, madeFor.get(stroke.id))) return stroke
+        const change = given.get(stroke.id)
+        const to = taking.get(stroke.id)
+        const from = madeFor.get(stroke.id)
+        if (!change || !to || !from || stroke.variant !== change.was || !sameChords(stroke.chords, from.chords) || !sameWay(stroke.way, from.way)) return stroke
         took.push(change)
-        return { ...stroke, variant: change.variant }
+        return withWay({ ...stroke, variant: change.variant }, to.way)
       })
       if (took.length > 0) arrangement.commit(next, 'Vary again')
-      sayInPassing(againLine(asked, took), 'again')
+      // A way that the new notes took off says so, in the same step; a stroke the piece had no room for says that.
+      const off = recounted.off.find((each) => took.some((change) => change.id === each.strokeId))
+      const full = took.length === 0 && rendered.every((to) => to !== null) ? recounted.refused[0] : undefined
+      sayInPassing(off?.says ?? full?.why ?? againLine(asked, took), 'again')
     } finally {
       varyingRef.current = false
+      passesDone()
     }
   }
 
@@ -3723,8 +3798,23 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     const asks = chordAsksRef.current
     const ask = (asks.count += 1)
     for (const { id } of asked) asks.of.set(id, ask)
-    const madeFrom = new Map(arrangement.strokes.map((stroke) => [stroke.id, stroke.chords]))
-    const { given, refused } = strokesGivenChords(arrangement.strokes, asked, keyShift)
+    const madeFrom = new Map(arrangement.strokes.map((stroke) => [stroke.id, stroke]))
+    // A stroke played a way (stroke-ways.ts) has a way or chords in turn: it is put on one chord, and given no more.
+    const ofWay = asked.flatMap(({ id, chords }) => {
+      const stroke = madeFrom.get(id)
+      const why = stroke ? wayChordsRefusal(stroke, chords) : null
+      return why ? [{ strokeId: id, why }] : []
+    })
+    const chorded = strokesGivenChords(
+      arrangement.strokes,
+      asked.filter(({ id }) => !ofWay.some((each) => each.strokeId === id)),
+      keyShift,
+    )
+    // On another chord a stroke's way is counted anew: taken off under two different passes, kept to the piece's room.
+    const recounted = strokesRecounted(arrangement.strokes, chorded.given)
+    const { given } = recounted
+    const refused = [...ofWay, ...chorded.refused, ...recounted.refused]
+    const passesDone = makingPasses(given)
     const rendered = await Promise.all(
       given.map(async (stroke) => {
         try {
@@ -3741,25 +3831,33 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     // The asks this one was the last word on: each ends here, with the stroke on those chords or not.
     const ended = asked.filter(({ id }) => newest(id)).map(({ id }) => id)
     for (const id of ended) asks.of.delete(id)
-    // The strokes may have changed while the audio was made: only one still of that sound, variant and chords takes them.
-    if (arrangement.piece !== piece) return
+    // The strokes may have changed while the audio was made: only one still of that sound, variant, chords and way takes them.
+    if (arrangement.piece !== piece) {
+      passesDone()
+      return
+    }
     const took: SampleRegion[] = []
     const next = arrangement.strokes.map((stroke) => {
       const to = taking.get(stroke.id)
-      if (!to || stroke.sampleId !== to.sampleId || stroke.variant !== to.variant || !sameChords(stroke.chords, madeFrom.get(stroke.id))) return stroke
-      const now = withChords(stroke, to.chords)
+      const from = madeFrom.get(stroke.id)
+      if (!to || !from || stroke.sampleId !== to.sampleId || stroke.variant !== to.variant || !sameChords(stroke.chords, from.chords) || !sameWay(stroke.way, from.way)) return stroke
+      const now = withWay(withChords(stroke, to.chords), to.way)
       took.push(now)
       return now
     })
     if (took.length > 0) arrangement.commit(next, took.some((stroke) => stroke.chords) ? 'Set chords' : 'Take chords off')
+    passesDone()
     // The stroke's menu, where it is open, goes back to what the stroke has, taken as asked or not.
     if (ended.length > 0) {
       setChordAsksEnded((counts) => new Map([...counts, ...ended.map((id) => [id, (counts.get(id) ?? 0) + 1] as const)]))
     }
     if (taking.size === 0 && given.length > 0 && rendered.every((stroke) => stroke !== null)) return
     // A stroke that changed while the audio was made (an undo, another hand) stays as it now is, and nothing is said of it.
-    const said =
-      took.length === 1
+    // A way that the new chord took off says so, in the same step.
+    const off = recounted.off.find((each) => took.some((stroke) => stroke.id === each.strokeId))
+    const said = off
+      ? off.says
+      : took.length === 1
         ? `"${took[0].name}": ${chordsLine(took[0], keyShift)}.`
         : took.length > 1
           ? `${took.length} strokes were given their chords.`
@@ -3771,12 +3869,106 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const randomChordsRef = useRef(new Map<string, number>())
   /** Random: chords nobody chose for a stroke, drawn from the piece's seed (`randomChords`). What it drew, or undefined for a sound with too few. */
   function giveRandomChords(stroke: SampleRegion): StrokeChords | undefined {
+    // Random draws chords to take in turn, which a stroke played a way has no place for.
+    const ofWay = wayChordsRefusal(stroke, { steps: [0, 1], every: 1 })
+    if (ofWay) {
+      sayInPassing(ofWay, 'chords')
+      return undefined
+    }
     const press = randomChordsRef.current.get(stroke.id) ?? 0
     randomChordsRef.current.set(stroke.id, press + 1)
     const drawn = randomChords(stroke.sampleId, seededRandom(arrangement.snapshot.seed, 'chords', stroke.id, press))
     if (drawn) void giveChords([{ id: stroke.id, chords: drawn }])
     else sayInPassing(chordsRefusal(stroke) ?? `"${stroke.name}" has one chord it can be put on.`, 'chords')
     return drawn
+  }
+
+  // The way a stroke is played (stroke-ways.ts) -------------------------------------------------------------------
+
+  /** What the model reads of this station's sounds: on a remote the made sounds are the main station's, and so are their notes. */
+  const waySounds = (): WaySounds =>
+    remotePresses.remotely()
+      ? { seed: arrangement.snapshot.seed }
+      : { seed: arrangement.snapshot.seed, made: (sampleId) => made.sound(sampleId) }
+  // The newest ask for each stroke: one asked again while its passes were being made is let go for the newer.
+  const wayAsksRef = useRef({ count: 0, of: new Map<string, number>() })
+  // How many asks for each stroke's way have ended, taken or not: the stroke's menu reads its own (stroke-menu.tsx).
+  const [wayAsksEnded, setWayAsksEnded] = useState<ReadonlyMap<string, number>>(new Map())
+
+  /**
+   * Sets, changes or takes off the way a stroke is played, in one undo step. The audio of every different pass is
+   * rendered first, so a stroke that is sounding plays what it had until the passes are there. A newer ask for the
+   * same stroke takes the place of an older one, which then leaves no step. A line says how the stroke is played
+   * now, or why nothing was set.
+   */
+  async function giveWay(id: string, ask: WayAsk) {
+    const was = arrangement.strokes.find((stroke) => stroke.id === id)
+    if (!was) return
+    const piece = arrangement.piece
+    const asks = wayAsksRef.current
+    const mine = (asks.count += 1)
+    asks.of.set(id, mine)
+    const newest = () => asks.of.get(id) === mine
+    // The ask ends here, taken or not: the stroke's menu, where it is open, goes back to what the stroke has.
+    const end = () => {
+      if (!newest()) return false
+      asks.of.delete(id)
+      setWayAsksEnded((counts) => new Map([...counts, [id, (counts.get(id) ?? 0) + 1]]))
+      return true
+    }
+    const { given, refused } = strokesGivenWay(arrangement.strokes, [id], ask, waySounds())
+    const to = given[0]
+    if (!to) {
+      end()
+      // None, on a stroke with no way, only takes back what was asked a moment ago: there is nothing to say of it.
+      const nothing = ask.way === null && !was.way
+      if (!nothing && refused[0]) sayInPassing(refused[0].why, 'way')
+      return
+    }
+    // On a remote the audio is the main station's to make: the ask goes there, and its answer says what became of it.
+    const sent = remotePresses.answer('set_stroke_way', wayAskArgs(id, ask))
+    if (sent) {
+      const answer = await sent
+      if (!end()) return
+      const why = wayAnswerWhy(answer, id)
+      if (why) sayInPassing(why, 'way')
+      return
+    }
+    // Several passes of a long sound take a moment to render: a line says they are on their way.
+    const engine = engineRef.current
+    if (engine && to.way && (wayAudioIds(to) ?? []).some((audio) => audio !== to.sampleId && !engine.sample(audio))) {
+      sayInPassing(`The different passes of "${to.name}" are being made.`, 'way')
+    }
+    const passesDone = makingPasses([to])
+    let failed = false
+    try {
+      await strokeAudioReady(to)
+    } catch {
+      failed = true
+    }
+    try {
+      // A newer ask took this one's place: it leaves no step, and says nothing.
+      if (!end()) return
+      if (failed) {
+        sayInPassing(`The audio of ${wayName(to.way?.id ?? '')} on "${to.name}" could not be made: its way is as it was.`, 'way')
+        return
+      }
+      if (arrangement.piece !== piece) return
+      // The stroke may have changed while its passes were made: they were counted on the notes it had.
+      const now = arrangement.strokes.find((stroke) => stroke.id === id)
+      if (!now) return
+      if (now.sampleId !== was.sampleId || now.variant !== was.variant || !sameChords(now.chords, was.chords) || !sameWay(now.way, was.way)) {
+        sayInPassing(`"${was.name}" was changed while its passes were made: its way is as it was.`, 'way')
+        return
+      }
+      arrangement.commit(
+        arrangement.strokes.map((stroke) => (stroke.id === id ? withWay(stroke, to.way) : stroke)),
+        to.way ? 'Set way' : 'Take way off',
+      )
+      sayInPassing(`"${to.name}": ${wayLine(to)}.`, 'way')
+    } finally {
+      passesDone()
+    }
   }
 
   // The passes of a stroke, and Stay (stroke-passes.ts) ---------------------------------------------------------------
@@ -3884,7 +4076,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
 
   // The stroke's menu: a right-click on it, Chords on its row, or the command (stroke-menu.tsx).
   // `on` is the place on the timeline it was asked for at, where a pointer asked: Split here cuts there.
-  const [strokeMenu, setStrokeMenu] = useState<{ id: string; at: MenuAt; on?: StrokeMenuPlace } | null>(null)
+  // `part` is the part of it Find asked for: the menu then opens there.
+  const [strokeMenu, setStrokeMenu] = useState<{ id: string; at: MenuAt; on?: StrokeMenuPlace; part?: 'way' } | null>(null)
   const menuStroke = strokeMenu ? (regions.find((stroke) => stroke.id === strokeMenu.id) ?? null) : null
   // The menu of a stroke that is one of several selected is about all of them, where a row can be.
   const menuSeveral = menuStroke !== null && chosen.length > 1 && chosen.some((stroke) => stroke.id === menuStroke.id)
@@ -3918,15 +4111,27 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     if (!grainsOpenable) return
     void (which === 'clean' ? clean : pull).open(grainsOpenable.soundId, grainsOpenable.name)
   }
-  /** The menu of the selected stroke, opened without a pointer: under the stroke's top left corner, where it is on screen. */
-  function openSelectedStrokeMenu(under?: Element | null) {
+  /**
+   * The menu of the selected stroke, opened without a pointer: under the stroke's top left corner, where it is on
+   * screen. With `part` it opens on that part of it: the Way part, with the keyboard on its lit cell.
+   */
+  function openSelectedStrokeMenu(under?: Element | null, part?: 'way') {
     if (!selected) {
-      sayInPassing('Chords are a stroke\'s: select one first.', 'chords')
+      if (part === 'way') sayInPassing('A way is a stroke\'s: select one first.', 'way')
+      else sayInPassing('Chords are a stroke\'s: select one first.', 'chords')
       return
     }
     const box = (under ?? document.querySelector(`[data-region="${CSS.escape(selected.id)}"]`))?.getBoundingClientRect()
-    setStrokeMenu({ id: selected.id, at: box ? { x: box.left, y: box.bottom } : { x: 120, y: 120 } })
+    setStrokeMenu({ id: selected.id, at: box ? { x: box.left, y: box.bottom } : { x: 120, y: 120 }, ...(part ? { part } : {}) })
   }
+  // What the menu shows of its stroke's way (stroke-ways.ts): the model's answer for that stroke, on the sounds this
+  // station has. It is read again when the stroke, the seed or the made sounds change, and when a pack's sounds arrive.
+  const onRemote = remoteSounds !== null
+  const menuWay = useMemo<StrokeMenuWay | null>(() => {
+    if (!menuStroke) return null
+    const sounds: WaySounds = onRemote ? { seed } : { seed, made: (sampleId) => made.sound(sampleId) }
+    return { ...wayShown(menuStroke, sounds), asksEnded: wayAsksEnded.get(menuStroke.id) ?? 0 }
+  }, [menuStroke, seed, onRemote, made, madeLibrary.sounds, factoryItems.length, wayAsksEnded])
 
   function addClip(clip: SampleRegion) {
     lastPaintRef.current = { clipId: clip.id, before: arrangement.undoSteps }
@@ -5509,6 +5714,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     onScatter: () => void scatterTheHand(),
     onNewInHand: () => void newHandSound(),
     onStrokeChords: () => openSelectedStrokeMenu(),
+    onStrokeWay: () => openSelectedStrokeMenu(null, 'way'),
     onStrokeStay: () => staySelected(),
     soundInHand: grainsOpenable?.name ?? null,
     onSoundWindow: openSoundInHand,
@@ -5524,6 +5730,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     braced: brace !== null,
     onLoopWhole: loopWholePiece,
     strokeSelected: chosen.length > 0,
+    oneStrokeSelected: chosen.length === 1,
     partSelected: range !== null,
     agentBusy: agent.window.busy,
     // Control mode and Play here, where the page has a station; and what Find's own commands do on a remote.
@@ -7004,6 +7211,11 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             ? infoProps(
                 'Chords',
                 'The chords of a stroke were set. This line says which chords it now takes in turn and how many passes each lasts, or why it took none, and goes after a moment.',
+              )
+            : tapNote.of === 'way'
+            ? infoProps(
+                'Way',
+                'The way a stroke is played was set, or taken off. This line says which way the stroke is now played, with how many different passes, in what order and how long each lasts, or why nothing changed, and goes after a moment.',
               )
             : tapNote.of === 'stay'
             ? infoProps(
@@ -8794,10 +9006,13 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             {settingsCell}
           </StatusBar>
         )}
-        {strokeMenu && menuStroke && (
+        {strokeMenu && menuStroke && menuWay && (
           <StrokeMenu
             // Another stroke, or the same one asked for again, is a menu of its own: what it shows starts from that stroke.
-            key={`${strokeMenu.id} ${strokeMenu.at.x} ${strokeMenu.at.y}`}
+            key={`${strokeMenu.id} ${strokeMenu.at.x} ${strokeMenu.at.y} ${strokeMenu.part ?? ''}`}
+            way={menuWay}
+            onWay={(ask) => void giveWay(menuStroke.id, ask)}
+            startsOnWay={strokeMenu.part === 'way'}
             at={strokeMenu.at}
             stroke={menuStroke}
             shift={keyShift}

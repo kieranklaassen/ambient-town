@@ -661,6 +661,8 @@ const FIND: Readonly<Record<string, PressRow>> = {
   'hand.new': stands('generate_sound'),
   // The menu is this page's; what is set in it goes to the main station as set_stroke_chords and set_stroke_stay.
   'stroke.chords': 'here',
+  // The same menu, opened on its Way part; what is set there goes to the main station as set_stroke_way.
+  'stroke.way': 'here',
   // Stay for the selected stroke: the audio of the pass it is kept on is rendered where it sounds.
   'stroke.stay': stands('set_stroke_stay'),
   // The two rows of a sound's menu, for the sound in hand: each opens a window the main station works.

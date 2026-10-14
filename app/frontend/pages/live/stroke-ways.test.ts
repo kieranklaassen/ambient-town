@@ -20,6 +20,9 @@ import {
   strokeWayToJson,
   strokesGivenWay,
   strokesRecounted,
+  NO_WAY,
+  wayAnswerWhy,
+  wayAskArgs,
   wayAudioIds,
   wayBaseAudio,
   wayChordsRefusal,
@@ -30,9 +33,11 @@ import {
   wayNow,
   wayPassesInUse,
   wayPassesRefusal,
+  wayPassesUnnamed,
   wayPlaces,
   wayRecounted,
   waySentence,
+  wayShown,
   waysOffered,
   withWay,
   type StrokeWay,
@@ -726,5 +731,94 @@ describe('a way on a made sound', () => {
     expect(none).toEqual({ families: [], why: `No way has two different passes to play on "${texture.name}".` })
     // The four sentences are four.
     expect(new Set([why(byHand), why(fromAudio), why(line, { seed: SEED }), none.why]).size).toBe(4)
+  })
+})
+
+describe('the passes a station keeps for its strokes', () => {
+  const given = (stroke: SampleRegion, way: string) => strokesGivenWay([stroke], [stroke.id], { way }, { seed: SEED }).given[0]
+
+  it('are let go where no stroke names them: each way set in turn leaves only its own passes named', () => {
+    const held = new Set<number>()
+    let now = laid(phrase)
+    const history: SampleRegion[] = [now]
+    for (const way of listedOn(laid(phrase))) {
+      now = given(now, way)
+      history.push(now)
+      const mine = wayAudioIds(now)!
+      for (const id of mine) held.add(id)
+      // What is let go is every pass kept so far that is not this way's.
+      const gone = wayPassesUnnamed([now], held)
+      expect([...gone].sort()).toEqual([...held].filter((id) => !mine.includes(id)).sort())
+      for (const id of gone) held.delete(id)
+      expect([...held].sort()).toEqual([...new Set(mine)].sort())
+    }
+    // An undo back to an earlier way names that way's passes again, and no other.
+    const earlier = history[1]
+    expect(wayPassesUnnamed([earlier], held).sort()).toEqual([...held].sort())
+    expect(wayAudioIds(earlier)!.every((id) => !held.has(id))).toBe(true)
+    // With no way nothing is named: every pass kept may go.
+    expect(wayPassesUnnamed([history[0]], held).sort()).toEqual([...held].sort())
+  })
+
+  it('are kept while any stroke names them, and are never the sound, a variant or a chord of it', () => {
+    const a = given(laid(phrase), first)
+    const b = given(laid(phrase, { id: 'b' }), second)
+    const held = new Set([...wayAudioIds(a)!, ...wayAudioIds(b)!, phrase.id, variantOnChord(phrase.id, undefined, 2)])
+    expect(wayPassesUnnamed([a, b], held)).toEqual([])
+    // With `b` gone, the passes it alone played go; what `a` plays, and audio that is no pass of a way, stays.
+    const gone = wayPassesUnnamed([a], held)
+    expect(gone.sort()).toEqual([...new Set(wayAudioIds(b)!)].filter((id) => !wayAudioIds(a)!.includes(id)).sort())
+    expect(gone).not.toContain(phrase.id)
+    expect(gone).not.toContain(variantOnChord(phrase.id, undefined, 2))
+    // A stroke that shares the passes holds them as well as the first did.
+    expect(wayPassesUnnamed([{ ...b, id: 'c' }], new Set(wayAudioIds(b)!))).toEqual([])
+  })
+})
+
+describe('a way asked of the main station', () => {
+  it('is said as the tool that sets a way reads it, with only what was asked', () => {
+    expect(wayAskArgs('s', { way: first })).toEqual({ strokeIds: ['s'], way: first })
+    expect(wayAskArgs('s', { way: null })).toEqual({ strokeIds: ['s'], way: NO_WAY })
+    expect(wayAskArgs('s', { way: ANOTHER_WAY })).toEqual({ strokeIds: ['s'], way: ANOTHER_WAY })
+    // How far goes as the tool takes it, 0 to 1; the rest as they are.
+    expect(wayAskArgs('s', { far: 75 })).toEqual({ strokeIds: ['s'], far: 0.75 })
+    expect(wayAskArgs('s', { order: 'dealt', holds: 4 })).toEqual({ strokeIds: ['s'], order: 'dealt', holds: 4 })
+    expect(wayAskArgs('s', { way: second, far: 25, order: 'grows', holds: 2, seed: 11 })).toEqual({
+      strokeIds: ['s'],
+      way: second,
+      far: 0.25,
+      order: 'grows',
+      holds: 2,
+      seed: 11,
+    })
+    // Kept inside what a way takes.
+    expect(wayAskArgs('s', { far: 140, holds: 0 })).toEqual({ strokeIds: ['s'], far: 1, holds: 1 })
+  })
+
+  it('has its reason read from the answer where the stroke was left as it was, and none where it was not', () => {
+    const answer = { strokes: [{ strokeId: 'a' }], unchanged: [{ strokeId: 'b', why: 'It is audio.' }, { strokeId: 'c' }] }
+    expect(wayAnswerWhy(answer, 'b')).toBe('It is audio.')
+    expect(wayAnswerWhy(answer, 'a')).toBeNull()
+    // A stroke listed with no reason, an answer with no list, and a press that did not happen say nothing.
+    expect(wayAnswerWhy(answer, 'c')).toBeNull()
+    expect(wayAnswerWhy({ strokes: [] }, 'b')).toBeNull()
+    expect(wayAnswerWhy({ unchanged: 'no' }, 'b')).toBeNull()
+    expect(wayAnswerWhy(undefined, 'b')).toBeNull()
+    expect(wayAnswerWhy(null, 'b')).toBeNull()
+  })
+})
+
+describe('what the menu shows of a stroke\'s way', () => {
+  it('is the list, what its own way has to play now, and the cells of How far, read together', () => {
+    const plain = laid(phrase)
+    expect(wayShown(plain, { seed: SEED })).toEqual({ offered: waysOffered(plain, { seed: SEED }), now: null, far: [] })
+    const [on] = strokesGivenWay([plain], ['a'], { way: first }, { seed: SEED }).given
+    const shown = wayShown(on, { seed: SEED })
+    expect(shown.offered).toEqual(waysOffered(on, { seed: SEED }))
+    expect(shown.now).toEqual(wayNow(on, { seed: SEED }))
+    expect(shown.now).toEqual({ passes: on.way!.takes, why: null })
+    expect(shown.far).toEqual(wayFarCells(on, { seed: SEED }))
+    // A stroke of audio has a sentence and nothing else.
+    expect(wayShown(rain(), { seed: SEED })).toEqual({ offered: waysOffered(rain(), { seed: SEED }), now: null, far: [] })
   })
 })
