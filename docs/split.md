@@ -150,6 +150,16 @@ was made on the repeat.
   channels going into a filter change, as they do when a stereo source
   ends), and what it still rang with was lost: the most where the cut fell
   on a block of 128 frames. That was so before a stroke was cut once, too.
+- **The end of a stroke cut in its last repeat, by a hair.** Where a stroke
+  ends on a repeat, the piece after a cut inside its last repeat no longer
+  comes round: it plays its sound once, from the cut to the sound's end.
+  The engine lets a sound played once out by fading its last 5 ms where
+  its last frame stands off zero. The whole stroke ended as a sound that
+  comes round does: square where the sound's first frame is at rest. So
+  the last 5 ms of the stroke are faded after such a cut where they were
+  not, by no more than the sound's last frame stands off zero, and with no
+  step either way. A cut where the sound is at rest leaves the end as it
+  was. Not said by the line that passes.
 - **A cut between two frames of the audio, by a hair.** A source starts on
   a whole frame of the audio. A piece that starts between two frames is so
   a part of a frame from where the stroke had it, as a stroke moved there
@@ -214,14 +224,40 @@ and one cut for a stroke that repeats:
   turned down and three rows tall, a bell backwards cut inside two repeats,
   and a stroke at the back of a field at full depth, which was 85 dB under
   full scale at its largest sample.
+- Of the engine's move of 14 October only the filter's ring reaches a piece
+  nobody cut: without its two lines the pieces measured export as before,
+  to the sample. With them a piece of whole strokes is up to 874 steps of
+  the file's 24 bits (80 dB under full scale) from what the engine before
+  made of it, for about 3 ms from the first block after a stereo sound's
+  stroke ends; a phrase that has all but rung out by its end, 10 to 15
+  steps. Through most effects a difference keeps its size: 13 steps through
+  a swell, two reverbs, a compressor and a limiter where 15 went in. Two
+  effects make more of a hair than its size. The shimmer starts each pass
+  of its pitch shifter where a search finds the best fit; a hair can make
+  it choose another place, and the tail is then another tail: 57 dB under
+  full scale three seconds after the last stroke's end, in a file of
+  another length. The tape's low cut, a high-pass at 6 Hz worked in single
+  precision, rounds otherwise: a rumble near 6 Hz, 64 dB under full scale.
+  Each build makes the same file twice; the two builds do not make the same
+  file through those two, and neither file is the wrong one. Measured on
+  the rehearsal's piece with one effect off at a time, and on the effects
+  alone without a browser (`uncut-engines/` and `chain-tails/` beside the
+  script).
 - A stroke that repeats backwards and ends on a repeat (any stroke turned
   round does), cut inside its last repeat: the cut is to the sample, and
   what follows the stroke's end is not, 67 dB under the sound over the
   whole file, its largest sample at -50 dBFS. The piece after the cut no
   longer comes round, and the engine ends a reversed clip that is played
   once otherwise than one that repeats (`mirrorSlice`, `releaseOf` in
-  live-mix: read there, not proven). Forwards the same cut is the rounding.
-  Not said by the line that passes.
+  live-mix: read there, not proven). Not said by the line that passes.
+- The same cut forwards is the rounding for the bell, which has rung out
+  by its end, and not for every sound. The riff (8 s laid over 16 s) cut at
+  9.3, 10.5 and 15.9 s: the last 5 ms before the stroke's end are faded
+  where the whole stroke's were not, the largest sample 60 dB under full
+  scale, which is where the riff's last frame stands. Cut at 12.1 s, where
+  the riff is at rest, and on the repeat at 8 s, the file is the whole one.
+  The rehearsal of the engine's move of 14 October found the same with the
+  engine before it, and up to 66 dB under full scale for a loop of chords.
 - A level line: 58 dB under the sound (the hair above).
 - A cut between two frames of the audio: 45 dB under the sound at 0.3 of a
   frame and 58 dB under at 0.06 of one, even over everything after the cut.
