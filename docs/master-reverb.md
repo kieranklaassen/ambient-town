@@ -177,11 +177,14 @@ piece has a medium it does not (-9.1 tape, -5.9 cassette, -11.0 radio,
 the plate behind the medium, as "Two stations" says.
 
 Measured once more on this change merged with main as it stood on 14
-October, against that main without it: the ten pieces come out as above,
-each within a decibel of its floor, and so does an eleventh, a piece with a
-tape vibe, Mix at 0.5 and the loop brace around 6 to 18 seconds (-61.4
-between two exports of the build before, -60.6 for this build against it).
-Its file is the whole piece, not the part the loop is around.
+October (`9f574c8`), against that main without it: the ten pieces come out
+as above, and so does an eleventh, a piece with a tape vibe, Mix at 0.5 and
+the loop brace around 6 to 18 seconds (-60.7 between two exports of the
+build before, -60.9 for this build against it). Its file is the whole
+piece, not the part the loop is around. A medium's noise is the same in two
+exports at one time and not at another: in this run the two exports of the
+cassette piece by the build before were the same to -269.2, where they were
+-76.2 apart in the first run, and this build is -76.9 from them, as it was.
 
 Run locally on that merged code, all passing: the typecheck, the whole
 front-end suite (12,530 tests in 504 files), the Rails tests (1,115 runs)
