@@ -129,6 +129,11 @@ class RadioAddressTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_equal AMBIENT, response.body.b
 
+    # The picture the page's head names for a link's preview.
+    get "/welcome.jpg"
+    assert_response :success
+    assert_equal "image/jpeg", response.media_type
+
     get "/up"
     assert_response :success
   end

@@ -560,7 +560,6 @@ class RadiosControllerTest < ActionDispatch::IntegrationTest
     assert_select "meta[property='og:image:width'][content=?]", "1200"
     assert_select "meta[property='og:image:height'][content=?]", "630"
     assert_select "meta[name='twitter:card'][content=?]", "summary_large_image"
-    assert Rails.public_path.join("welcome.jpg").file?
   end
 
   test "what the head says of the radio is one sentence, and names the public place as that place names itself" do

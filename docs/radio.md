@@ -114,7 +114,7 @@ The Square's top bar has a link to the Radio. The landing page has none: it is l
 `radio.ambient.town` is the Radio's own address. What is built:
 
 - A host is the Radio's when its name begins with `radio.` and the rest of the name is one of the site's own host names (`APP_HOSTS`, which Kamal fills from `KAMAL_PROXY_HOSTS`). No setting of its own names it (`app/models/radio_address.rb`).
-- There the Radio is the front page, `/`. Its list, the audio and the covers of the pieces, the file of a playable piece, and the health check are answered there as they are at the site. The audio has to be: a browser hands sound from another address to the page's mix as silence.
+- There the Radio is the front page, `/`. Its list, the audio and the covers of the pieces, the file of a playable piece, the picture its head names for a link's preview, and the health check are answered there as they are at the site. The audio has to be: a browser hands sound from another address to the page's mix as silence.
 - Every other address there is sent to the same address at the site (`radio.ambient.town/square` to `ambient.town/square`), so the site is not found a second time under the Radio's name and nobody signs in there. `/radio` there is sent to `/`.
 - While the site asks for an early access code, the front page there sends a browser to `/radio` at the site instead. The code is given at the site's own address and the cookie that says so is kept for that address, so at the Radio's own no browser has it: at the site, a browser that has been let in hears the Radio, and the others are asked for the code and brought back to it. Once the site is opened the Radio is the front page there again.
 - At `ambient.town` nothing is different, and `/radio` stays.
