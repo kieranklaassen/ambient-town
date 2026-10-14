@@ -920,11 +920,24 @@ class PublishedPiecesControllerTest < ActionDispatch::IntegrationTest
     assert_equal "no-store", response.headers["Cache-Control"]
   end
 
-  test "a stranger who asks which pieces are theirs is answered with none, in front of early access, is sent no cookie, and the answer is not to be kept" do
+  test "behind early access a stranger who asks which pieces are theirs is told the site is locked, as the page that would ask is" do
     publish
     sign_out
 
-    [ ->(&asked) { asked.call }, method(:with_early_access), method(:with_forgery_protection), method(:with_owner_only) ].each do |site|
+    with_early_access do
+      get mine_published_pieces_path, headers: FETCHED
+
+      assert_response :forbidden
+      assert_equal({ "error" => EarlyAccessGate::LOCKED }, response.parsed_body)
+    end
+  end
+
+  test "a visitor with no account who asks which pieces are theirs is answered with none, is sent no cookie, and the answer is not to be kept" do
+    publish
+    sign_out
+
+    let_in = ->(&asked) { with_early_access { let_in_by_early_access && asked.call } }
+    [ ->(&asked) { asked.call }, let_in, method(:with_forgery_protection), method(:with_owner_only) ].each do |site|
       site.call do
         get mine_published_pieces_path, headers: FETCHED
 

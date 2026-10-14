@@ -4,9 +4,11 @@ import type { FormEvent } from 'react'
 import { useCarriedCode } from '@/lib/invite-link'
 
 /**
- * The page that asks for the early access password alone: where a browser that has not been
- * let in is sent from any page but the front door. An invite link that names such a page
- * arrives here with its code still after the #, and the code is given for the visitor.
+ * The page that asks for the early access password, and all that a browser which has not
+ * been let in is shown of the site: it is sent here from every page, the front door among
+ * them. So the page says nothing of what the instrument is. An invite link arrives here
+ * with its code still after the #, whichever page it names, and the code is given for the
+ * visitor.
  */
 export default function EarlyAccess() {
   const page = usePage()

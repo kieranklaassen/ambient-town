@@ -105,7 +105,7 @@ The list is two lists. `pieces` are the pieces there is audio of, each with wher
 
 They are two lists for the tabs that were tuned in before the build that plays playable pieces went live, and play on across the deploy. Such a tab asks for the list every few minutes, reads `pieces` alone, and hands a deck whatever `audio` says. So `pieces` is what it always was, and that tab goes on playing the recordings until it is loaded again. The other way round, a tab of this build that plays on across a rollback to the build before is answered with `pieces` alone: the playable pieces leave its round as pieces taken down do. One that is on the air plays its turn out, one that was being made ready is closed, and the rest of the round is the recordings.
 
-The page and its list stand in front of early access and of sign-in, and no cookie is sent with either. With `AMBIENT_OWNER_ONLY=true` both are behind the code and the sign-in, as the Square is. The page is not rendered on the server: it is a canvas and a sound, and its head (title, description, the tags a link's preview reads) is written by the server without waiting for a script.
+The page and its list ask for no sign-in, and no cookie is sent with either. While the site asks for an early access code both are behind it, as the Square is: a browser that has not been let in is sent to the page that asks for the code, which leads back to the radio, and a link's preview shows nothing. With `AMBIENT_OWNER_ONLY=true` the sign-in stands in front of both as well. The page is not rendered on the server: it is a canvas and a sound, and its head (title, description, the tags a link's preview reads) is written by the server without waiting for a script.
 
 The Square's top bar has a link to the Radio. The landing page has none: it is left as it is.
 
@@ -116,6 +116,7 @@ The Square's top bar has a link to the Radio. The landing page has none: it is l
 - A host is the Radio's when its name begins with `radio.` and the rest of the name is one of the site's own host names (`APP_HOSTS`, which Kamal fills from `KAMAL_PROXY_HOSTS`). No setting of its own names it (`app/models/radio_address.rb`).
 - There the Radio is the front page, `/`. Its list, the audio and the covers of the pieces, the file of a playable piece, and the health check are answered there as they are at the site. The audio has to be: a browser hands sound from another address to the page's mix as silence.
 - Every other address there is sent to the same address at the site (`radio.ambient.town/square` to `ambient.town/square`), so the site is not found a second time under the Radio's name and nobody signs in there. `/radio` there is sent to `/`.
+- While the site asks for an early access code, the front page there sends a browser to `/radio` at the site instead. The code is given at the site's own address and the cookie that says so is kept for that address, so at the Radio's own no browser has it: at the site, a browser that has been let in hears the Radio, and the others are asked for the code and brought back to it. Once the site is opened the Radio is the front page there again.
 - At `ambient.town` nothing is different, and `/radio` stays.
 
 Until the host name is one the proxy answers for, no request can come by it, so this part does nothing.
@@ -138,7 +139,7 @@ curl --silent --output /dev/null --write-out "%{http_code}\n" https://radio.ambi
 curl --silent --output /dev/null --write-out "%{http_code} %{redirect_url}\n" https://radio.ambient.town/square
 ```
 
-print `200`, and `302 https://ambient.town/square`.
+print `200`, and `302 https://ambient.town/square`. While `EARLY_ACCESS_PASSWORD` is set the first prints `302` too, to `https://ambient.town/radio`.
 
 To take it back, take the name out of `KAMAL_PROXY_HOSTS` and deploy. `ambient.town/radio` is not touched by either.
 

@@ -1,11 +1,11 @@
-# The invite list. Anyone leaves an address from the landing page; the owner reads them.
+# The invite list. Whoever reads the landing page leaves an address there; the owner reads
+# them. The page is behind early access, and so is its form.
 class InviteRequestsController < ApplicationController
   THANKS = "You are on the list. We will write when there is a place for you."
   NOT_AN_ADDRESS = "That does not look like an email address."
   TOO_MANY = "Too many requests. Try again in a minute."
 
-  allow_without_early_access if: :open_to_anyone?
-  allow_unauthenticated_access if: :open_to_anyone?
+  allow_unauthenticated_access if: :asked_without_a_sign_in?
   # Asking carries nobody's authority: there is no account behind it for another site to
   # borrow. So the form also works posted as plain HTML, before the page's script has loaded.
   skip_forgery_protection only: :create
@@ -33,8 +33,8 @@ class InviteRequestsController < ApplicationController
       action_name == "create"
     end
 
-    # Anyone may ask, except of a site that is the owner's alone: it has no page to ask from.
-    def open_to_anyone?
+    # Asking takes no sign-in, except of a site that is the owner's alone.
+    def asked_without_a_sign_in?
       action_name == "create" && !owner_only?
     end
 

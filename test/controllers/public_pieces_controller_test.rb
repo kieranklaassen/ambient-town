@@ -29,10 +29,55 @@ class PublicPiecesControllerTest < ActionDispatch::IntegrationTest
     PublishedPiece.root = @held_root
   end
 
-  test "a stranger gets the list, a piece's page, its audio and its covers in front of early access, with no cookie" do
+  test "where the site asks for no password anyone gets the list, a piece's page, its audio and its covers, with no cookie" do
+    piece = publish_with_covers
+
+    addresses(piece).each do |path|
+      get path
+
+      assert_response :success, path
+      assert_nil response.headers["Set-Cookie"], path
+    end
+  end
+
+  test "behind early access a stranger gets none of it, not a piece's page, its files or its covers, nor is told which pieces there are" do
+    everything = (addresses(publish_with_covers(title: "Low tide")) + addresses(publish_playable_with_covers(users(:other)))).uniq
+    assert_equal 9, everything.size
+
+    with_early_access do
+      (everything + [ public_piece_path("no-such-piece"), public_pieces_page_path(2) ]).each do |path|
+        get path
+
+        assert_redirected_to new_early_access_path, path
+        assert_not_includes response.body, "Low tide", path
+      end
+    end
+  end
+
+  test "the password leads a stranger back to the piece they were sent a link to, and to the list" do
+    piece = publish_with_covers
+
+    [ [ public_piece_url(piece.slug), "public-pieces/show" ], [ public_pieces_url, "public-pieces/index" ] ].each do |address, page|
+      with_early_access do
+        get address
+        assert_redirected_to new_early_access_path
+
+        post early_access_path, params: { password: "let me in" }
+        assert_redirected_to address
+
+        follow_redirect!
+        assert_equal page, inertia_props["component"]
+      end
+      reset!
+    end
+  end
+
+  test "a browser that has been let in gets the list, a piece's page, its audio and its covers, with no cookie" do
     piece = publish_with_covers
 
     with_early_access do
+      let_in_by_early_access
+
       addresses(piece).each do |path|
         get path
 
@@ -45,11 +90,13 @@ class PublicPiecesControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "a stranger gets a playable piece's page, its file and its covers the same way, forged requests refused or not" do
+  test "a browser that has been let in gets a playable piece's page, its file and its covers the same way, forged requests refused or not" do
     piece = publish_playable_with_covers
     assert_includes addresses(piece), public_piece_file_path(piece.slug)
 
     with_early_access do
+      let_in_by_early_access
+
       addresses(piece).each do |path|
         get path
 
@@ -60,6 +107,8 @@ class PublicPiecesControllerTest < ActionDispatch::IntegrationTest
 
     with_forgery_protection do
       with_early_access do
+        let_in_by_early_access
+
         addresses(piece).each do |path|
           get path
 
@@ -70,12 +119,14 @@ class PublicPiecesControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "a stranger gets a playable piece with audio beside it the same way: its page, its audio, its file and its covers" do
+  test "a browser that has been let in gets a playable piece with audio beside it the same way: its page, its audio, its file and its covers" do
     piece = publish_playable_with_audio(cover: upload(JPEG), cover_small: upload(SMALL_JPEG))
     everything = (addresses(piece) + [ public_piece_audio_path(piece.slug) ]).uniq
     assert_equal 6, everything.size
 
     with_early_access do
+      let_in_by_early_access
+
       everything.each do |path|
         get path
 
@@ -86,6 +137,8 @@ class PublicPiecesControllerTest < ActionDispatch::IntegrationTest
 
     with_forgery_protection do
       with_early_access do
+        let_in_by_early_access
+
         everything.each do |path|
           get path
 
@@ -107,7 +160,16 @@ class PublicPiecesControllerTest < ActionDispatch::IntegrationTest
     piece = publish_with_covers
 
     with_forgery_protection do
+      addresses(piece).each do |path|
+        get path
+
+        assert_response :success, path
+        assert_nil response.headers["Set-Cookie"], path
+      end
+
       with_early_access do
+        let_in_by_early_access
+
         addresses(piece).each do |path|
           get path
 
@@ -140,10 +202,21 @@ class PublicPiecesControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "a browser too old for the instrument, and what reads a link to preview it, get all of it too" do
+  test "a browser too old for the instrument gets all of it too, and so does what reads a link to preview it where no password is asked for" do
     everything = (addresses(publish_with_covers) + addresses(publish_playable_with_covers(users(:other)))).uniq
 
+    TOO_OLD_FOR_THE_INSTRUMENT.each do |name, user_agent|
+      everything.each do |path|
+        get path, headers: { "User-Agent" => user_agent }
+
+        assert_response :success, "#{name} at #{path}"
+        assert_nil response.headers["Set-Cookie"], "#{name} at #{path}"
+      end
+    end
+
     with_early_access do
+      let_in_by_early_access
+
       TOO_OLD_FOR_THE_INSTRUMENT.each do |name, user_agent|
         everything.each do |path|
           get path, headers: { "User-Agent" => user_agent }
@@ -160,6 +233,8 @@ class PublicPiecesControllerTest < ActionDispatch::IntegrationTest
     playable = publish_playable(users(:other))
 
     with_early_access do
+      let_in_by_early_access
+
       get public_pieces_path(x: 1)
       assert_redirected_to public_pieces_path
       assert_nil response.headers["Set-Cookie"]
