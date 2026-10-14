@@ -143,7 +143,7 @@ export const APP_PRIVACY_GROUP_INFO =
 
 const WHAT_FOR: Record<AppPermission, string> = {
   microphone: 'The live input, Record and Sing need the microphone.',
-  files: 'A folder in a place the Mac keeps apps out of, such as the one Voice Memos records into, needs Full Disk Access.',
+  files: 'A folder in a place the Mac keeps apps out of, such as the one voice memos are recorded into, needs Full Disk Access.',
 }
 
 /** What the info view says of the line for one of the two. */

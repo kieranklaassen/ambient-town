@@ -9,7 +9,7 @@ So the Mac app says how each permission stands, asks again where a Mac lets an a
 | | What needs it | Can the app ask? |
 | --- | --- | --- |
 | **Microphone** | The live input, Record and Sing | Yes, once. The Mac shows its own dialog while nobody has answered it. After a refusal only System Settings changes it: **Privacy & Security, Microphone** |
-| **Full Disk Access** | A folder in a place the Mac keeps apps out of: the one watched for voice memos, such as the one Voice Memos records into (`docs/watched-folder.md`), or one added under Local (`docs/local-folders.md`) | No. There is nothing an app can ask. It is switched on by hand in System Settings: **Privacy & Security, Full Disk Access** |
+| **Full Disk Access** | A folder in a place the Mac keeps apps out of: the one watched for voice memos, such as the one the Mac's own recorder keeps them in (`docs/watched-folder.md`), or one added under Local (`docs/local-folders.md`) | No. There is nothing an app can ask. It is switched on by hand in System Settings: **Privacy & Security, Full Disk Access** |
 
 Full Disk Access is the app's only from its next start, and the Mac says as much when it is switched on. That is why the app can be reopened from the same place.
 
