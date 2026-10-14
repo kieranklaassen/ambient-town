@@ -59,6 +59,7 @@ function actions(over: Partial<PaletteActions> = {}): PaletteActions {
     onScatter: nothing,
     onNewInHand: nothing,
     onStrokeChords: nothing,
+    onStrokeStay: nothing,
     soundInHand: null,
     onSoundWindow: nothing,
     onStripView: nothing,

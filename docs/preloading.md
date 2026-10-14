@@ -345,7 +345,8 @@ url, a `sound` render job that brings its recipe, a key made from that recipe.
   sounds on the pass its lane is on, and the next that plays other notes as
   a thin line behind it (`stroke-pass-marks.ts`); until that audio is read it
   draws the wave of the audio it starts on, and until that its sound's, and
-  no line.
+  no line. A stroke kept on one pass (`docs/stroke-passes.md`) plays the
+  one of them that pass is on, and the piece holds that one alone for it.
 
 Vary opens at chords 40, speed 25, pattern 50 and touch 50 (`DEFAULT_VARY`).
 It opened at 10, 10, 10 and 25 until 2026-10-07, which read on the recipes

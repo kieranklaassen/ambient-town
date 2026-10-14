@@ -20,6 +20,8 @@ import {
   strokeGainDb,
   type ClipFades,
 } from './timeline-clips'
+import { takesTurns } from './stroke-chords'
+import { stayOf } from './stroke-passes'
 import { DEFAULT_STROKE_ROWS, ROW_PX, type SampleRegion } from './timeline-model'
 import { shownBpm } from '@/audio/factory-sounds'
 import { chanceLabel } from '@/audio/passes'
@@ -54,6 +56,8 @@ interface TimelineClipProps {
   passOn?: number
   /** The wave of its next different pass, once that audio is read. */
   nextPeaks?: WaveformPeaks | null
+  /** The visuals linked to it, by name: "Dot globe", or "Dot globe, Trails". */
+  visual?: string
   cursor: string
   onPointerDown: (
     event: ReactPointerEvent<HTMLElement>,
@@ -150,12 +154,19 @@ export function strokeNotes(
   const notes: string[] = []
   if (clip.muted) notes.push('Muted: it stays on the field and is left out of playback.')
   if (clip.reversed) notes.push('It plays backwards.')
+  const stays = stayOf(clip) !== undefined
+  const turns = takesTurns(clip)
   if (clip.chords) {
     notes.push(
-      clip.chords.steps.length > 1
-        ? `It takes ${clip.chords.steps.length} chords in turn, a new one every ${clip.chords.every === 1 ? 'pass' : `${clip.chords.every} passes`}; its tag says which it is on. A right-click, or a finger held on it, sets them.`
+      turns
+        ? stays
+          ? `It has ${clip.chords.steps.length} chords to take in turn and stays on one of them, on every pass; its tag says which. Stay in its menu (a right-click, or a finger held on it) lets it move again.`
+          : `It takes ${clip.chords.steps.length} chords in turn, a new one every ${clip.chords.every === 1 ? 'pass' : `${clip.chords.every} passes`}; its tag says which it is on. A right-click, or a finger held on it, sets them.`
         : 'It is held on another chord of the key than its sound is written on. A right-click, or a finger held on it, sets it.',
     )
+  }
+  if (stays && !turns) {
+    notes.push('It is left to chance and stays: it sounds on every pass. Stay in its menu (a right-click, or a finger held on it) lets it move again.')
   }
   // Its pips, in words too: a stroke too low or too short for them still says what it is.
   if (passes !== undefined) notes.push(passes > 1 ? passesDiffer(passes) : PLAYS_THE_SAME)
@@ -193,6 +204,7 @@ export default memo(function TimelineClip({
   passes,
   passOn,
   nextPeaks = null,
+  visual,
   cursor,
   onPointerDown,
   onPointerMove,
@@ -225,18 +237,22 @@ export default memo(function TimelineClip({
 
   // The tempo found in its sound. A sound that keeps time says none: it is at the piece's.
   const bpm = shownBpm(clip.sampleId, analysis?.tempo)
+  // Kept on one of its passes (stroke-passes.ts): it sounds on every pass, and its tag says what it stays on.
+  const stays = stayOf(clip) !== undefined
 
   const tags = useMemo(() => {
     const list: string[] = []
     if (bpm !== null) list.push(`${bpm} bpm`)
     const gain = gainTag(clip.rows, clip.gainDb)
     if (gain) list.push(gain)
-    // A stroke left to chance says how often it sounds.
-    if (clip.chance < 1) list.push(chanceLabel(clip.chance))
-    // One that takes chords in turn says which it is on.
+    // A stroke left to chance says how often it sounds, unless it stays: then it sounds on every pass.
+    if (clip.chance < 1 && !stays) list.push(chanceLabel(clip.chance))
+    // One that takes chords in turn says which it is on, and one that stays says that.
     if (chord) list.push(chord)
+    // One that carries visuals names them.
+    if (visual) list.push(visual)
     return list
-  }, [bpm, clip.rows, clip.gainDb, clip.chance, chord])
+  }, [bpm, clip.rows, clip.gainDb, clip.chance, stays, chord, visual])
 
   const automation = useMemo(
     () => (clip.automation.length > 0 ? { label: 'Level', points: clip.automation } : null),
@@ -251,6 +267,7 @@ export default memo(function TimelineClip({
       data-chord={chord}
       data-passes={passes}
       data-pass={passes !== undefined && passes > 1 ? (passOn ?? 0) + 1 : undefined}
+      data-visual={visual}
       {...infoProps(
         infoTitle ?? 'Stroke',
         // The marks are the whole stroke's: an entry about one part of it leaves them out.
@@ -258,15 +275,16 @@ export default memo(function TimelineClip({
           info,
           infoTitle === undefined &&
             strokeNotes(clip, { crossfade, bpm, passes }),
+          infoTitle === undefined && visual && `Linked to it: ${visual}. A visual linked to a stroke shows while the stroke sounds, and goes with it when it is moved, cut or removed.`,
         ),
       )}
       title={`${clip.name} @ ${clip.startSec.toFixed(2)}s · ${clip.durationSec.toFixed(2)}s${
         clip.gainDb === 0 ? '' : ` · ${levelReadout(clip.gainDb)}`
       }${
-        clip.chance < 1
+        clip.chance < 1 && !stays
           ? ` · sounds ${chanceLabel(clip.chance)}${sitsOut ? ', sits this pass out' : ''}`
           : ''
-      }${chord ? ` · on ${chord}` : ''}`}
+      }${chord ? (stays ? ` · ${chord}` : ` · on ${chord}`) : ''}${visual ? ` · shows ${visual}` : ''}`}
       onPointerDown={(event) => onPointerDown(event, clip, fades)}
       onPointerMove={(event) => onPointerMove(event, clip, fades)}
       onPointerUp={onPointerUp}

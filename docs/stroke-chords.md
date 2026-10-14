@@ -78,15 +78,23 @@ what is set. Past eight different passes there are eight pips, and the lit
 one says how far round it is. A stroke of a factory sound that takes no
 chords has one pip, for it plays the same every pass; a stroke of a file, a
 take or a made sound has none, for a recording has nothing to play another
-way. In the sound list, a sound whose strokes can take chords in turn has a
-pip beside its kind.
+way. A stroke that stays on a pass (`docs/stroke-passes.md`) has one pip
+while it stays, and the wave of that pass: it plays the same every pass. In
+the sound list, a sound whose strokes can take chords in turn has a pip
+beside its kind.
+
+What the coming passes play is in the stroke's menu, under Chords, each to
+be heard at a press, and **Stay** there keeps the stroke on the chord of one
+pass until it is pressed again (`docs/stroke-passes.md`). The tag of a
+stroke that stays reads the chord and "stays".
 
 ## Setting them
 
 - **A right-click on a stroke** opens its menu (`stroke-menu.tsx`):
   Reverse, Mute, Delete, Sound (Clean audio and Pull instrument for the
   stroke's whole sound; `sound-rows.tsx`), Randomize (Again, Vary and how
-  often the stroke sounds; `randomize.tsx`), and Chords. On a touch screen a
+  often the stroke sounds; `randomize.tsx`), Chords, and Passes
+  (`docs/stroke-passes.md`). On a touch screen a
   finger that rests on the stroke for half a second opens it too, wherever a
   finger takes hold of strokes: with the Select tool, or with any tool once a
   pen has been seen and Pencil is lit (`docs/pencil.md`). The row of turns
@@ -132,6 +140,9 @@ and save: it ignores the word and plays the stroke on the one chord its
 sound, or its variant, is on, pass after pass. A piece that build saves
 again comes back without chords: it writes each stroke's paint anew, with
 the words it knows. A piece with no chords is written as it always was.
+
+A stroke kept on one pass says so beside its chords (`stay`), and is saved
+with its chords all the same (`docs/stroke-passes.md`).
 
 ## What nobody has heard
 

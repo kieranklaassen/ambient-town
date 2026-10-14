@@ -296,7 +296,7 @@ export const COUNTS = {
    * The page says an agent has "more than" this many tools. A tool comes with nearly every
    * change to the app, so the page counts them in tens: this is the ten under what there are.
    */
-  toolsOver: 220,
+  toolsOver: 230,
 }
 
 const packs = PACKS.length

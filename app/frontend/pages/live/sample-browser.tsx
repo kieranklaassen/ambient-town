@@ -45,8 +45,8 @@ import { GENERATED_KINDS, GENERATED_KIND_LABELS, type GeneratedKind } from '@/au
 import type { SampleItem } from './sample-library'
 import type { SampleInfo } from './timeline'
 
-/** What the pane lists: sounds to paint with, instrument presets, effect chains, or the effects themselves. */
-export type BrowserMode = 'samples' | 'presets' | 'chains' | 'effects'
+/** What the pane lists: sounds to paint with, instrument presets, effect chains, the effects themselves, or the visuals. */
+export type BrowserMode = 'samples' | 'presets' | 'chains' | 'effects' | 'visuals'
 /** Where the samples listed come from. */
 export type BrowserTab = 'factory' | 'made' | 'library' | 'local' | 'takes'
 
@@ -61,6 +61,7 @@ const BROWSER_MODES: { id: BrowserMode; label: string }[] = [
   { id: 'presets', label: 'Presets' },
   { id: 'chains', label: 'Chains' },
   { id: 'effects', label: 'Effects' },
+  { id: 'visuals', label: 'Visuals' },
 ]
 
 /** A factory sound in the list: it is rendered when first used, so its kind and length come from its recipe. */
@@ -103,6 +104,10 @@ const MODE_INFO: Record<BrowserMode, { tab: string; pane: string }> = {
   effects: {
     tab: 'Shows every effect, each with its own presets under it. An effect is added to one channel, after the effects it has: Keys, Strokes, Mic or Master.',
     pane: 'Effects, by kind, each with its presets under it. Pick a row to read what it is, hear it first, then add it to the channel lit in Onto, or drag it onto the chain in the bottom bar.',
+  },
+  visuals: {
+    tab: 'Shows the visuals: pictures that follow the music. A visual is drawn in the Visuals section of the timeline for a stretch of the piece, or linked to a stroke, and shows while that stroke sounds.',
+    pane: 'The picture of the piece, the visuals it has with their knobs, and every style there is. Pick a style to see it alone, then add it, or drag it onto the Visuals section of the timeline or onto a stroke.',
   },
 }
 
@@ -241,10 +246,11 @@ interface SampleBrowserProps extends PreviewModeProps, PreviewVolumeProps {
   onSaveTake?: (take: SampleItem) => void
   /** False when the browser keeps takes only until the page closes. */
   takesPersistent?: boolean
-  /** The preset, chain and effect lists, shown in place of the samples under their tabs. */
+  /** The preset, chain and effect lists and the visuals, shown in place of the samples under their tabs. */
   presets?: ReactNode
   chains?: ReactNode
   effects?: ReactNode
+  visuals?: ReactNode
   /** The Local sounds: in the desktop app those of the voice memos folder first, then those of each folder added. */
   localSamples: SampleItem[]
   /**
@@ -394,7 +400,7 @@ export function initialBrowserView(samples: readonly SampleItem[], factorySample
   return { mode: 'samples', tab: samples.length === 0 && factorySamples.length > 0 ? 'factory' : 'library' }
 }
 
-export default function SampleBrowser({ remote = null, samples, library, factorySamples = NO_FACTORY_SAMPLES, soundPacks = SOUND_PACKS, onFetchSoundPacks = loadSoundPacks, madeSamples, generate, make, makeReady = false, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, takesPersistent = true, presets, chains, effects, localSamples, localFolders, enabled, playingSampleId, readingSampleId = null, onPlay, onStop, playingFrom = STARTED_AT_ITS_START, onPlayFrom, previewPosition = NO_POSITION, brushSampleId, onPickBrush, onOpenChain, onRowMenu, onLayAcross, layNote = null, onGrab, onDragChange, brushColours, inPiece, sampleInfo, sampleFaults = NO_FAULTS, previewMode = false, onPreviewModeChange, previewVolume = DEFAULT_PREVIEW_VOLUME_DB, onPreviewVolumeChange, className = '', style, children }: SampleBrowserProps) {
+export default function SampleBrowser({ remote = null, samples, library, factorySamples = NO_FACTORY_SAMPLES, soundPacks = SOUND_PACKS, onFetchSoundPacks = loadSoundPacks, madeSamples, generate, make, makeReady = false, onDeleteMade, madeInUse, view, onViewChange, takes, takesInUse = NO_TAKES_IN_USE, onDeleteTake, onSaveTake, takesPersistent = true, presets, chains, effects, visuals, localSamples, localFolders, enabled, playingSampleId, readingSampleId = null, onPlay, onStop, playingFrom = STARTED_AT_ITS_START, onPlayFrom, previewPosition = NO_POSITION, brushSampleId, onPickBrush, onOpenChain, onRowMenu, onLayAcross, layNote = null, onGrab, onDragChange, brushColours, inPiece, sampleInfo, sampleFaults = NO_FAULTS, previewMode = false, onPreviewModeChange, previewVolume = DEFAULT_PREVIEW_VOLUME_DB, onPreviewVolumeChange, className = '', style, children }: SampleBrowserProps) {
   const list = useRef<HTMLDivElement>(null)
   const madeWays = { make: make !== undefined && makeReady, generate: generate !== undefined }
   const fileInput = useRef<HTMLInputElement>(null)
@@ -857,9 +863,9 @@ export default function SampleBrowser({ remote = null, samples, library, factory
 
   return (
     <aside ref={holdDrawerFoot} className={`workstation-region lm-pane al-browser flex flex-col border-r border-al-border bg-al-panel ${className}`} style={style} data-testid="sample-browser" data-mode={mode} aria-label="Browser" {...infoProps('Browser', MODE_INFO[mode].pane)}>
-      {(presets || chains || effects) && (
+      {(presets || chains || effects || visuals) && (
         <div className="al-bar flex h-5 shrink-0 border-b border-al-rule" role="tablist" aria-label="Browser">
-          {BROWSER_MODES.filter(({ id }) => id !== 'effects' || effects).map(({ id, label }, index, modes) => (
+          {BROWSER_MODES.filter(({ id }) => (id !== 'effects' || effects) && (id !== 'visuals' || visuals)).map(({ id, label }, index, modes) => (
             <button key={id} type="button" role="tab" aria-selected={mode === id} onClick={() => setMode(id)} className={`${tabClass(mode === id)} ${index === modes.length - 1 ? 'border-r-0' : ''}`} data-testid={`browser-mode-${id}`} {...infoProps(label, MODE_INFO[id].tab)}>{label}</button>
           ))}
         </div>
@@ -867,6 +873,7 @@ export default function SampleBrowser({ remote = null, samples, library, factory
       {mode === 'presets' && presets}
       {mode === 'chains' && chains}
       {mode === 'effects' && effects}
+      {mode === 'visuals' && visuals}
       {mode === 'samples' && (<>
       <div className="al-head shrink-0" data-testid="sample-head">
         <SearchRow value={filter} onChange={setFilter} placeholder={`Search ${countOf(activeList.length, 'sample')}`} shown={visible.length} total={activeList.length} label="Search samples" testId="sample-filter" countTestId="sample-count" info="Finds samples in this list by a word of their name, their kind or what they are made of; a factory bass, drum loop or glitch loop by Bass, Drums or Glitch too. Folded groups open while something is typed." onInto={intoList} previewMode={previewMode} onPreviewModeChange={onPreviewModeChange} />

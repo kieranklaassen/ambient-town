@@ -14,6 +14,11 @@
 // audio are not known yet (its pack has not arrived), turns are the same when
 // they are the same audio.
 //
+// A stroke that stays on a pass (`stroke-passes.ts`) takes no turns: its clip
+// has the one audio of that pass, so it shows one pass, as it plays. A pass a
+// stroke left to chance sits out is no pass of its own: the stroke shows the
+// pass it would play, and is drawn faint as it is.
+//
 // A recording has nothing to play another way: a file, a take, a sound made
 // in the app. A factory sound, or a variant of one, is played from notes; its
 // id says so before its pack is here.
@@ -96,8 +101,9 @@ export interface StrokePass {
  * read off the round kept for it.
  * The turn is the one the engine plays on that pass (`turnOnPass`). The
  * stroke's tag and the agent's `chords.onThisPass` name the chord of the same
- * turn through `chordTurnOnPass` (stroke-chords.ts): work that holds a stroke
- * on a pass changes both.
+ * turn through `chordTurnOnPass` (stroke-chords.ts). What each of a stroke's
+ * coming passes plays, sitting out among them, is `passCells`
+ * (stroke-passes.ts): the cells of its menu, not the pips.
  */
 export function roundOnPass(stroke: Sounding, round: StrokeRound, pass: number): StrokePass {
   const { turns } = round

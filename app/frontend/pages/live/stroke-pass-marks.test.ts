@@ -7,6 +7,7 @@ import { FACTORY_SAMPLES, FACTORY_SAMPLE_ID_BASE, variantNotes, variantOnChord, 
 import { regionToClip, strokeTurns } from './regions-to-clips'
 import { strokeAudioIds } from './stroke-chords'
 import { passKey, playedFromNotes, soundCanMove, roundOnPass, marksOnPass, strokeRound } from './stroke-pass-marks'
+import { withStay } from './stroke-passes'
 import { createSampleRegion, type SampleRegion } from './timeline-model'
 
 // Audio the library is made to play the same notes on in a test, though it is another chord of its sound: what
@@ -117,6 +118,26 @@ describe('the different passes of a stroke that takes chords in turn', () => {
     for (const [pass, turn, next] of [[0, 0, 1], [3, 1, 2], [4, 2, 3], [7, 3, 0]] as const) {
       expect(roundOnPass(turning, round, pass)).toMatchObject({ audio: ids[turn], nextAudio: ids[next] })
     }
+  })
+
+  it('a stroke that stays on a pass plays the same every pass: one pass, the audio of the pass it stays on', () => {
+    const turning = stroke({ chords: { steps: [0, pad.a, 0, pad.b], every: 2 } })
+    // Kept on its second turn (stroke-passes.ts): the clip takes no turns, and neither do the marks.
+    const kept = withStay(turning, 2)
+    expect(regionToClip(kept).turns).toBeUndefined()
+    expect(strokeRound(kept)).toEqual({ count: 1, turns: null, each: [0] })
+    for (const pass of [0, 2, 5, 9]) {
+      expect(marksOnPass(kept, pass), `pass ${pass}`).toEqual({ count: 1, on: 0, next: null, audio: variantOnChord(pad.sample.id, undefined, pad.a), nextAudio: null })
+    }
+    // Let move again, it has its passes back.
+    expect(shown(withStay(kept, undefined), 2)).toEqual({ count: 3, sounding: 2, next: 1 })
+  })
+
+  it('a stroke left to chance has no more passes for it: a pass it sits out is the pass it would play', () => {
+    const turning = stroke({ chance: 0.5, chords: { steps: [0, pad.a], every: 1 } })
+    expect(shown(turning, 0)).toEqual({ count: 2, sounding: 1, next: 2 })
+    expect(shown(turning, 1)).toEqual({ count: 2, sounding: 2, next: 1 })
+    expect(shown(stroke({ chance: 0.5 }), 3)).toEqual({ count: 1, sounding: 1, next: null })
   })
 
   // The notes of an audio are kept once known, so each of these tests has audio of its own: the pad as another

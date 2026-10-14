@@ -28,6 +28,7 @@ import { STRIP_VIEWS, type StripView } from '@/pages/live/workstation-layout'
 import { agentGuide } from '../guide'
 import { describeMarkers } from './markers'
 import { describePerformBriefly } from './perform'
+import { describeVisualsBriefly } from './visuals'
 import type { KeySource, ModelFrom } from '../desktop'
 import type { AgentHost } from '../host'
 import { mainStationNamed } from '../station-routes'
@@ -432,6 +433,7 @@ export function describeState(host: AgentHost) {
     )
   }
   const performed = describePerformBriefly(host)
+  const visuals = describeVisualsBriefly(host)
   if (performed.performing) {
     hints.push(
       'The piece is being performed: a scene, sounds brought in or taken out, or a dial ride on top of it, so what is heard is not the mix alone. get_perform says where it stands; reset_performance gives the piece back as it was composed.',
@@ -629,6 +631,8 @@ export function describeState(host: AgentHost) {
     made: { sounds: made.sounds.length, presets: made.presets.length, chains: made.chains.length },
     // Performing: how many scenes and cues the piece has, the scene in play, and whether anything rides on the piece (get_perform has the rest).
     perform: performed,
+    // The pictures that follow the music, only where the piece has any or the page shows their section or the picture whole: how many, the palette and grain over them, and what is shown (get_visuals has the rest).
+    ...(visuals ? { visuals } : {}),
     // The Publish page of the Export panel: the SoundCloud account, and where the upload is (get_soundcloud has the rest).
     soundcloud: describeSoundcloudBriefly(host),
     // The page's other side: where a publish to the site's public place is, and how many pieces the account has there once that was read (get_published has the rest).
@@ -838,7 +842,7 @@ export const sessionTools: AgentTool[] = [
       'Changes what the person sees, never the music: the browser pane (which list and which tab), its width, its Play on click switch (previewMode: whether a click on one of its rows also plays that row) and its preview volume (previewVolumeDb: how loud a row is heard, a sound, a preset, a chain or an effect, from the pane or from audition_sound and audition_patch; never the piece), what the bottom bar shows (stripView "mix", where it starts: the mixer, an upright strip for every painted sound, the keys, the mic and the master, each with a Chain row at its foot; "chain": the chain the person went into from a strip, one channel drawn as a signal chain with its strip at the left and Mix as the way back; "perform": the perform deck, with the scenes, the sounds that are in, the three dials and the cues, see get_perform; it opens the bar when it is folded, and the performance goes on as it is when the deck is put away again), the mixer on one switch (mixer, what the M key and the Mix cell of the status bar do: true jumps to the mixer along the bottom, opening the bar on the mix, and in focus mode bringing it up under the field so the piece can be mixed there; false puts the bar back as it was before, on its chain, on the perform deck or folded, folds away a mixer that was there all along, and in focus mode leaves the field alone again), that bar\'s height in 20px cells (what dragging the dividers does; the chain and the mix share one height, Perform keeps its own), where the agent sits while the person has it open (agentPane "docked": a pane at the right of the field; "floating": a window over the page, which is also what a page too narrow for the pane shows) and the docked pane\'s width, the info view (the box in the bottom left corner that says what the control under the person\'s pointer does), whether the browser shows and whether the bottom bar is open or folded to one row, focus mode (focus: the top bar, the browser, the bottom bar and the status bar are put away and the field is left with one bar under it, the hand, five sounds to draw with, see get_hand; a phone or an iPad starts in it, and leaving it brings the panes back as they were), which bar focus mode has under the field (focusBar "hand": the hand, to draw with; "perform": the perform bar, where the piece is played: its scenes, the hand\'s sounds as cues and the dials, and a press on a stroke brings its sound in or takes it out), full screen (fullScreen: the page takes the whole screen; a browser gives that only on a press of the person\'s own, so the answer says when it was refused), how large a touch screen draws the whole page (displaySize, in percent; the view has it only where it can be changed), and the keyboard-shortcut sheet. Opening and closing the agent is the person\'s: agentOpen in the answer says which it is. Use it to show the person where something you made is, e.g. browserTab "made".',
     area: 'session',
     input: object({
-      browserMode: choice('What the browser lists: the sounds to paint with, the instrument presets, the effect chains, or every effect with its own presets under it.', ['samples', 'presets', 'chains', 'effects']),
+      browserMode: choice('What the browser lists: the sounds to paint with, the instrument presets, the effect chains, every effect with its own presets under it, or the visuals of the piece and the styles to add.', ['samples', 'presets', 'chains', 'effects', 'visuals']),
       browserTab: choice('Which samples the browser lists.', ['factory', 'made', 'library', 'local', 'takes']),
       browserCols: integer('Browser width in cells.', { minimum: 6, maximum: 60 }),
       previewMode: boolean('The browser\'s Play on click switch, beside the search: on, a click on a row plays it as well as picking it; off, only its play cell does. The person\'s own setting, kept across visits.'),
@@ -860,7 +864,7 @@ export const sessionTools: AgentTool[] = [
     }),
     run: async (
       args: {
-        browserMode?: 'samples' | 'presets' | 'chains' | 'effects'
+        browserMode?: 'samples' | 'presets' | 'chains' | 'effects' | 'visuals'
         browserTab?: 'factory' | 'made' | 'library' | 'local' | 'takes'
         browserCols?: number
         previewMode?: boolean

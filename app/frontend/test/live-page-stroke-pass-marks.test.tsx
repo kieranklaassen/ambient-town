@@ -134,6 +134,17 @@ describe('the page and a stroke’s passes', () => {
       expect(shows(plain)).toEqual({ count: 1, sounding: undefined, pips: 1, lit: 1 })
       expect(shows('rain').pips).toBe(0)
     }
+    // Kept on its second pass (Stay), it plays the same every pass: one pip, whatever the pass.
+    await call('set_stroke_stay', { strokeIds: [turning], pass: 2 })
+    for (const pass of [1, 4]) {
+      await call('set_pass', { pass })
+      await until(() => expect(shows(turning), `stays, pass ${pass}`).toEqual({ count: 1, sounding: undefined, pips: 1, lit: 1 }))
+      expect((await listed(turning)).differentPasses).toEqual({ count: 1 })
+    }
+    // Let move again, it has its passes back, on the pass its lane is on.
+    await call('set_stroke_stay', { strokeIds: [turning], stay: false })
+    await until(() => expect(shows(turning)).toEqual({ count: 3, sounding: 3, pips: 3, lit: 3 }))
+    expect((await listed(turning)).differentPasses).toMatchObject({ count: 3, sounding: 3 })
   }, 60_000)
 
   it('lights the pass of the sound’s own lane where Realign gave it one', async () => {
