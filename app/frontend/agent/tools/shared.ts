@@ -111,6 +111,9 @@ export function needEngine(host: AgentHost): LiveEngine {
   return host.engine() ?? fail(AUDIO_OFF)
 }
 
+/** The most passes ahead a tool goes: far more than a sitting lasts (a pass is 32 s at 120 bpm). */
+export const PASS_MAX = 9999
+
 /** What a tool that laid something adds while there is no engine to sound it. */
 export const NOTHING_SOUNDS = 'The audio engine is not there yet, so nothing sounds: start_audio, then set_transport playing.'
 

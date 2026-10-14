@@ -94,6 +94,14 @@ export interface SampleRegion {
    * on a stroke that stays on the chord its sound, or its variant, is on.
    */
   chords?: StrokeChords
+  /**
+   * The counted pass of its lane the stroke stays on, 0 the first
+   * (`stroke-passes.ts`): it plays what that pass plays on every pass, and
+   * sounds on every pass. Absent on a stroke that moves from pass to pass,
+   * and on one that has nothing to move: no chords to take in turn and no
+   * chance.
+   */
+  stay?: number
 }
 
 /** The chords of a stroke, as it keeps them (`stroke-chords.ts`). */

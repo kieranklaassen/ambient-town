@@ -57,6 +57,8 @@ export interface PaletteActions {
   onNewInHand: () => void
   /** Opens the selected stroke's menu, where its chords are set (`stroke-menu.tsx`): the keyboard's way to a right-click on it. */
   onStrokeChords: () => void
+  /** Stay for the selected stroke: kept on the pass its lane is on, or let move again where it stays (`stroke-passes.ts`). */
+  onStrokeStay: () => void
   /** The sound in hand by name, the selected stroke's or else the brush's: the one Clean audio and Pull instrument open. Null with none in hand. */
   soundInHand: string | null
   /** Opens the sound in hand in Clean or in Pull instrument, as the two rows of a sound's menu do (`sound-rows.tsx`). */
@@ -555,6 +557,15 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
         words: 'chord chords progression pattern harmony change turns passes random menu right click options',
         disabled: !strokeSelected,
         run: () => now().onStrokeChords(),
+      },
+      // Stay of the stroke's menu, on the pass that sounds: the cells of its passes, to keep another, are in the menu.
+      {
+        id: 'stroke.stay',
+        title: 'Stay: keep the selected stroke on the pass that sounds, or let it move',
+        group: 'Editing',
+        words: 'stay keep hold pass passes listen same every time move again chance chord',
+        disabled: !strokeSelected,
+        run: () => now().onStrokeStay(),
       },
       // The two rows of a sound's menu, for the sound in hand: the selected stroke's, or else the brush's. No key for either.
       {

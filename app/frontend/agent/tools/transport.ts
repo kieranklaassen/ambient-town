@@ -10,7 +10,6 @@ import {
   anotherSeed,
   chanceLabel,
   soundPasses,
-  strokeSounds,
 } from '@/audio/passes'
 import {
   LANE_STRETCH_MAX,
@@ -24,6 +23,7 @@ import {
 import { TAPE_MAX_DRIFT, clampTapeSpeed, tapeCents } from '@/audio/tape'
 import { lanePositionSec } from '@/pages/live/lane-playheads'
 import { answerLoopOffer } from '@/pages/live/loop-offer'
+import { strokeSoundsNow } from '@/pages/live/stroke-passes'
 import {
   BEAT_SEC,
   COMMON_SIGNATURES,
@@ -66,7 +66,7 @@ import {
   type AgentTool,
 } from '../tool'
 import type { AgentHost } from '../host'
-import { describeLoopOffer, loopBraceOf, needEngine, withinLoop } from './shared'
+import { PASS_MAX, describeLoopOffer, loopBraceOf, needEngine, withinLoop } from './shared'
 
 function transportOf(host: AgentHost) {
   const state = host.state()
@@ -113,13 +113,11 @@ export function pieceTimeOf(host: AgentHost) {
   }
 }
 
-/** The most passes ahead a tool goes: far more than a sitting lasts (a pass is 32 s at 120 bpm). */
-const PASS_MAX = 9999
-
 /**
  * The seed, the pass that is playing, and what the strokes left to chance do
  * on it. A stroke of a sound whose lane has a length of its own (realign) is
- * drawn on the pass that lane is on, not the field's.
+ * drawn on the pass that lane is on, not the field's. A stroke that stays on
+ * a pass (set_stroke_stay) sounds on every pass, and sits none out.
  */
 export function chanceOf(host: AgentHost) {
   const { seed, strokes, sounds } = host.arrangement.snapshot
@@ -131,7 +129,7 @@ export function chanceOf(host: AgentHost) {
     pass: pass + 1,
     strokesLeftToChance: chancy.length,
     sittingOutThisPass: chancy
-      .filter((stroke) => !strokeSounds(stroke, passes.get(stroke.sampleId) ?? pass, seed))
+      .filter((stroke) => !strokeSoundsNow(stroke, passes.get(stroke.sampleId) ?? pass, seed))
       .map((stroke) => ({ strokeId: stroke.id, name: stroke.name, chance: chanceLabel(stroke.chance) })),
   }
 }

@@ -13,4 +13,4 @@
 // one to reload or update (`roster.ts`).
 
 /** Raised whenever a message between stations, an operation on the piece, or what a build writes into a piece changes. */
-export const STATION_COMPAT = 6
+export const STATION_COMPAT = 7

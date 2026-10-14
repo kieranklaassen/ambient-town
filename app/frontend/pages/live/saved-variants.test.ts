@@ -76,7 +76,7 @@ describe('how a stroke’s chords are written into a saved piece', () => {
   const base = variantSampleId(wide.sound, 471, { pattern: 35, touch: 25 })
 
   /** A piece as the document holds it: one stroke of the sound for each of `strokes`. */
-  function piece(strokes: { variant?: number; chords?: StrokeChords }[]): { score: Score; regions: SampleRegion[] } {
+  function piece(strokes: { variant?: number; chords?: StrokeChords; chance?: number; stay?: number }[]): { score: Score; regions: SampleRegion[] } {
     const arrangement = new Arrangement()
     arrangement.ensureSound({ sampleId: wide.id, name: wide.name, url: wide.url })
     const regions = strokes.map((each, n) => ({
@@ -210,5 +210,59 @@ describe('how a stroke’s chords are written into a saved piece', () => {
     const read = withVariantsHeld(withPaint({ steps: [0, one], every: 4 }))
     expect(clipsOf(read)[0].turns).toEqual({ sourceIds: [String(wide.id), String(variantOnChord(wide.id, undefined, one))], every: 4 })
     expect(read.sources.map((source) => source.id)).toContain(String(variantOnChord(wide.id, undefined, one)))
+  })
+
+  it('writes a stroke that stays as the stroke that moves and one word, and reads it back onto the pass it stays on', () => {
+    const chords = { steps: [0, one, two], every: 2 }
+    // Pass 3 is on the second chord; the last is left to chance alone.
+    const { score, regions } = piece([{ chords, chance: 0.5, stay: 3 }, { variant: base, chords, stay: 4 }, { chance: 0.25, stay: 0 }, { chords, chance: 0.5 }])
+    const kept = [String(variantOnChord(wide.id, undefined, one)), String(variantOnChord(wide.id, base, two)), String(wide.id)]
+    // Held: the audio of the kept pass, no turns, no chance on the clip.
+    expect(clipsOf(score).slice(0, 3).map((clip) => [clip.sourceId, 'turns' in clip, clip.chance ?? 1])).toEqual(kept.map((id) => [id, false, 1]))
+    expect([0, 1, 2].map((n) => [paintOf(score, n).stay, paintOf(score, n).chance])).toEqual([[3, 0.5], [4, undefined], [0, 0.25]])
+    const saved = withVariantsSaved(score)
+    // Saved: each on its sound with its chance, the pass in its paint, and the chance nowhere in it.
+    expect(clipsOf(saved).map((clip) => [clip.sourceId, 'turns' in clip, clip.chance])).toEqual([
+      [String(wide.id), false, 0.5],
+      [String(wide.id), false, undefined],
+      [String(wide.id), false, 0.25],
+      [String(wide.id), false, 0.5],
+    ])
+    expect([0, 1, 2, 3].map((n) => [paintOf(saved, n).stay, 'chance' in paintOf(saved, n), paintOf(saved, n).variant])).toEqual([
+      [3, false, undefined],
+      [4, false, String(base)],
+      [0, false, undefined],
+      [undefined, false, undefined],
+    ])
+    expect(saved.sources.map((source) => source.id)).toEqual([String(wide.id)])
+    // Through text and back it is the document that was held, and the strokes that were laid.
+    const read = withVariantsHeld(through(saved))
+    expect(read).toEqual(through(score))
+    expect(new Arrangement(through(saved)).strokes).toEqual(new Arrangement(score).strokes)
+    expect(new Arrangement(score).strokes.map((stroke) => stroke.stay)).toEqual(regions.map((region) => region.stay))
+    // A piece that is held already is read as it is.
+    expect(withVariantsHeld(score)).toBe(score)
+    expect(withVariantsHeld(read)).toBe(read)
+  })
+
+  it('leaves the chance of a clip alone where its paint says no pass it can stay on', () => {
+    const { score } = piece([{ chance: 0.5 }])
+    const withStay = (stay: unknown): Score => ({
+      ...score,
+      tracks: score.tracks.map((track) =>
+        track.kind === 'audio' && track.clips.length > 0
+          ? { ...track, clips: track.clips.map((clip) => ({ ...clip, meta: { ...clip.meta, paint: { ...(clip.meta?.paint as object), stay } } })) }
+          : track,
+      ),
+    })
+    for (const stay of [null, -1, 2.5, '1', {}]) {
+      const odd = withStay(stay)
+      expect(withVariantsHeld(odd), JSON.stringify(stay)).toBe(odd)
+      expect(withVariantsSaved(odd), JSON.stringify(stay)).toBe(odd)
+    }
+    // A pass it can stay on takes the chance off the clip, into the paint.
+    const [held] = clipsOf(withVariantsHeld(withStay(0)))
+    expect('chance' in held).toBe(false)
+    expect(held.meta?.paint).toMatchObject({ stay: 0, chance: 0.5 })
   })
 })

@@ -1,9 +1,10 @@
 // The menu of a stroke: a right-click on one, a finger that rests on one
 // (`STROKE_HOLD_MS` in `timeline.tsx`), or Chords on the selected stroke's row. What a stroke can be told in one press (backwards,
 // muted, gone), what is left to chance about it (`randomize.tsx`: again, how far a
-// stroke varies from its sound, how often this one sounds), and the chords it
+// stroke varies from its sound, how often this one sounds), the chords it
 // takes in turn (`stroke-chords.ts`): which chords, in what order, and how
-// many passes each lasts.
+// many passes each lasts, and under them the passes it is coming to
+// (`stroke-passes.ts`), which is what the chance and the chords come to.
 //
 // A stroke that is one of several selected (Shift and a click, `stroke-selection.ts`)
 // has the menu of them all where a row can be: Reverse, Quantize, Mute and
@@ -24,6 +25,14 @@
 // Pull instrument (`sound-rows.tsx`), as the menu of a sample in the list has
 // them.
 //
+// The passes are cells that each say in a word or two what the stroke plays
+// there, passes in a row that play the same as one cell, from the pass the
+// stroke's lane is on. A press on a cell plays that pass once beside the
+// piece and picks it, and Stay keeps the stroke on the picked pass: it then
+// plays that on every pass, until Stay is pressed again while it is lit. The
+// cells move on with the piece, and the pick stays on its pass while that is
+// shown.
+//
 // The chords are set a turn at a time: the row of turns says the chords in
 // order, a press on one picks it, and a press on a chord of the key puts that
 // turn there. The menu stays open while they are set, since each press is
@@ -35,7 +44,7 @@
 // stroke has, so a press never builds on chords the stroke does not play.
 // The shell is `context-menu.tsx`.
 
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 
 import { infoText } from '@kieranklaassen/live-mix/react'
 
@@ -59,6 +68,7 @@ import {
   sameChords,
   type StrokeChords,
 } from './stroke-chords'
+import { cellLabel, cellLine, cellPlays, cellTitle, keptPlays, passCells, stayRefusal } from './stroke-passes'
 import type { SampleRegion } from './timeline-model'
 
 interface StrokeMenuProps {
@@ -66,6 +76,10 @@ interface StrokeMenuProps {
   stroke: SampleRegion
   /** How far the factory sounds are moved from their own key, in semitones: chords are named in the piece's key. */
   shift: number
+  /** The piece's seed: what a stroke left to chance sounds on is read from it. */
+  seed: number
+  /** The counted pass the stroke's own lane is on now, 0 the first: the passes shown start there. */
+  pass: number
   /** How many asks for this stroke's chords have ended, whether the stroke took them, took them as none of its own, or refused them. */
   asksEnded?: number
   /** Why Again is held, where it is: the stroke's sound is one that does not vary. */
@@ -104,6 +118,10 @@ interface StrokeMenuProps {
   onLoop?: () => void
   /** Why Loop is held, where it is: the loop is on around exactly this already. */
   loopHeld?: string
+  /** Plays what the stroke plays on that counted pass of its lane, once, beside the piece. */
+  onHearPass: (pass: number) => void
+  /** Keeps the stroke on that counted pass of its lane; null lets it move from pass to pass again. */
+  onStay: (pass: number | null) => void
   /** The stroke's chords as they now are to be: undefined for none of its own. */
   onChords: (chords: StrokeChords | undefined) => void
   /** Draws a pattern nobody chose and gives it to the stroke; what it drew, or undefined where the sound has too few chords. */
@@ -127,7 +145,7 @@ export function chordToAdd(steps: readonly number[], choices: readonly number[])
 
 const PASS_NOTE = 'A pass is one time round the loop, or round the sound\'s own lane where Repeats gave it one. Passes are counted from Stop.'
 
-export default function StrokeMenu({ at, stroke, shift, asksEnded = 0, againHeld, several = 1, part, onAgain, vary, onVary, onChance, brief, onReverse, onQuantize, quantizeHeld, byTempo = false, onMute, onDelete, onMerge, onSplit, splitHere = false, onLoop, loopHeld, onChords, onRandom, sound, onClose }: StrokeMenuProps) {
+export default function StrokeMenu({ at, stroke, shift, seed, pass, asksEnded = 0, againHeld, several = 1, part, onAgain, vary, onVary, onChance, brief, onReverse, onQuantize, quantizeHeld, byTempo = false, onMute, onDelete, onMerge, onSplit, splitHere = false, onLoop, loopHeld, onHearPass, onStay, onChords, onRandom, sound, onClose }: StrokeMenuProps) {
   // The rows that are about every selected stroke say how many that is. With a part selected they are about the part.
   const all = several > 1 && !part
   const these = all ? `${several} strokes` : ''
@@ -154,6 +172,26 @@ export default function StrokeMenu({ at, stroke, shift, asksEnded = 0, againHeld
   // What the stroke plays, said beside the heading: its chords in order, and how long each lasts.
   const aside = draft.steps.length === 1 ? name(draft.steps[0]) : `${draft.steps.map(name).join(' ')} · every ${draft.every}`
   const everyChoices = CHORD_PASS_CHOICES.includes(draft.every) ? CHORD_PASS_CHOICES : [...CHORD_PASS_CHOICES, draft.every].sort((a, b) => a - b)
+  // The passes the stroke is coming to, from the one its lane is on: they move on as the piece does.
+  const passes = useMemo(() => passCells(stroke, pass, seed), [stroke, pass, seed])
+  // The pass that was pressed here. With none, or once the piece has moved on past it, the picked cell is what the
+  // stroke stays on, or else the pass that sounds now.
+  const [pressed, setPressed] = useState<number | null>(null)
+  const pressedCell = passes.find((cell) => pressed !== null && pressed >= cell.pass && pressed < cell.pass + cell.count)
+  const pickedCell = pressedCell ?? passes.find((cell) => cell.kept) ?? passes[0]
+  // Said beside the heading: what the stroke stays on, or the pass that sounds now. A stroke that plays the same on every pass has neither.
+  const kept = keptPlays(stroke)
+  // What a stroke left to chance stays on is not always among the passes it is coming to. With no cell pressed
+  // Stay is then about what it stays on all the same: it is lit, no cell is, and a press lets the stroke move.
+  const keptUnseen = kept !== null && !pressedCell && !pickedCell.kept
+  const lets = pickedCell.kept || keptUnseen
+  const passesAside = kept
+    ? kept.step === null
+      ? 'stays'
+      : `stays on ${cellPlays(kept, stroke.sampleId, shift)}`
+    : passes[0].every
+      ? undefined
+      : `pass ${passes[0].pass + 1}`
 
   return (
     <ContextMenu at={at} label={`Stroke ${stroke.name}`} onClose={onClose} testId="stroke-menu">
@@ -436,6 +474,48 @@ export default function StrokeMenu({ at, stroke, shift, asksEnded = 0, againHeld
             </MenuCells>
           </>
         )}
+      </MenuSection>
+      <MenuSection title="Passes" aside={passesAside} testId="stroke-menu-passes">
+        <MenuCells testId="stroke-menu-pass-cells">
+          {passes.map((cell, index) => (
+            <MenuCell
+              // By its place: the cells move on with the piece, and the one a key is on stays the one a key is on.
+              key={index}
+              label={cellLabel(cell, stroke.sampleId, shift)}
+              width="w-20"
+              on={cell === pickedCell && !keptUnseen}
+              info={{
+                title: cellTitle(cell),
+                text: `${cellLine(cell, stroke.sampleId, shift)}${cell.kept ? ' It is what the stroke stays on.' : ''} ${
+                  !cell.sounds
+                    ? 'A press picks it, and there is nothing to hear.'
+                    : cell.every
+                      ? 'A press plays it once beside the piece, at the preview volume.'
+                      : 'A press plays it once beside the piece, at the preview volume, and picks it for Stay.'
+                }`,
+              }}
+              onPick={() => {
+                // The last pass of the cell: the pick then holds for as long as any of the cell is still to come.
+                setPressed(cell.pass + cell.count - 1)
+                if (cell.sounds) onHearPass(cell.pass)
+              }}
+              testId={`stroke-menu-pass-${cell.pass + 1}`}
+            />
+          ))}
+        </MenuCells>
+        <MenuCells testId="stroke-menu-pass-actions">
+          <MenuCell
+            label="Stay"
+            on={lets}
+            held={lets ? undefined : (stayRefusal(stroke, pickedCell.pass, seed) ?? undefined)}
+            info={{
+              title: 'Stay',
+              text: 'Keeps this stroke on the picked pass: it then plays what that pass plays on every pass, and sounds on every pass. Pressed again while lit, the stroke moves from pass to pass as before; its chords and how often it sounds are kept for then. One undo step.',
+            }}
+            onPick={() => onStay(lets ? null : pickedCell.pass)}
+            testId="stroke-menu-pass-stay"
+          />
+        </MenuCells>
       </MenuSection>
     </ContextMenu>
   )

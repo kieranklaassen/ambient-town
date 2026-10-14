@@ -56,7 +56,7 @@ interface Fingerprint {
 
 /** The number, and the fingerprint as it was when the number was last raised. */
 const HELD: { compat: number; fingerprint: Fingerprint } = {
-  compat: 6,
+  compat: 7,
   fingerprint: {
     kinds: [
       'hello', 'here', 'claim', 'yield', 'gone', 'beat', 'back', 'snap', 'entry', 'need', 'op', 'no', 'call', 'ack',
@@ -82,7 +82,8 @@ const HELD: { compat: number; fingerprint: Fingerprint } = {
     ],
     clipMeta: ['paint'],
     paint: [
-      'auto', 'fadeIn', 'fadeOut', 'fixed', 'gain', 'gone', 'mute', 'off', 'pending', 'row', 'rows', 'z',
+      'auto', 'chance', 'fadeIn', 'fadeOut', 'fixed', 'gain', 'gone', 'mute', 'off', 'pending', 'row', 'rows', 'stay',
+      'z',
     ],
     variantSource: ['durationSec', 'id', 'meta', 'url'],
     variantMeta: ['of'],
@@ -153,6 +154,8 @@ function fullPiece(): Score {
         id: 'varied',
         variant: variantSampleId(sample.sound, 3, { touch: 25 }),
       },
+      // Left to chance and kept on a pass: its clip says no chance, and its paint has that and the pass.
+      rain({ id: 'staying', startSec: 17, chance: 0.5, stay: 0 }),
     ],
     'Paint',
   )
@@ -269,7 +272,7 @@ describe('the compatibility number', () => {
     const now = fingerprint()
     // Every word a stroke can put in its paint, and a clip that carries each field a stroke can set.
     expect(now.paint).toEqual(
-      expect.arrayContaining(['auto', 'fadeIn', 'fadeOut', 'fixed', 'gain', 'gone', 'mute', 'off', 'pending', 'row', 'rows', 'z']),
+      expect.arrayContaining(['auto', 'chance', 'fadeIn', 'fadeOut', 'fixed', 'gain', 'gone', 'mute', 'off', 'pending', 'row', 'rows', 'stay', 'z']),
     )
     expect(now.clip).toEqual(expect.arrayContaining(['chance', 'muted', 'reversed', 'meta', 'sourceId']))
     expect(now.variantMeta).toEqual(['of'])
