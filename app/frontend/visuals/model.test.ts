@@ -607,8 +607,15 @@ describe('carrying a link over a change of the strokes', () => {
     expect(visualById(carried, 'linked')?.stroke).toBe('new')
   })
 
-  it('drops a visual linked to a stroke that was never there', () => {
-    expect(ids(carryVisualLinks(set, [before[1]], [stroke('new', 7, 4, 8)]))).toEqual(['placed'])
+  it('leaves a visual alone whose stroke was gone before the change', () => {
+    // Taken out by a build that knows no visuals, or not here yet from another station: not this change's to drop.
+    expect(carryVisualLinks(set, [before[1]], [stroke('new', 7, 4, 8)])).toBe(set)
+    expect(carryVisualLinks(set, [before[1]], [])).toBe(set)
+    // Beside one whose stroke this change does take away.
+    const two = setOf(...set.list, visual('other', 'pond', { stroke: 's2' }))
+    const carried = carryVisualLinks(two, [before[1]], [])
+    expect(ids(carried)).toEqual(['placed', 'linked'])
+    expect(visualById(carried, 'linked')?.stroke).toBe('s1')
   })
 
   it('carries each of several links for itself', () => {

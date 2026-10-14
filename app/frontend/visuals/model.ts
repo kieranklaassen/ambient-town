@@ -470,7 +470,7 @@ export interface LinkedStroke {
  * stroke that is gone under that id may have been cut, or laid again by an edit that gives its parts new ids: its
  * visual goes on with the first new stroke of the same sound that lies within where it lay, or failing one with the
  * new stroke of that sound that covers most of it. Where there is none, the stroke was taken away and its visual goes
- * with it.
+ * with it. A visual whose stroke was not among `before` either is left as it is.
  */
 export function carryVisualLinks(set: VisualSet, before: readonly LinkedStroke[], after: readonly LinkedStroke[]): VisualSet {
   if (!set.list.some((visual) => visual.stroke !== null)) return set
@@ -478,13 +478,20 @@ export function carryVisualLinks(set: VisualSet, before: readonly LinkedStroke[]
   if (set.list.every((visual) => visual.stroke === null || now.has(visual.stroke))) return set
   const was = new Map(before.map((stroke) => [stroke.id, stroke]))
   const list: Visual[] = []
+  let changed = false
   for (const visual of set.list) {
     if (visual.stroke === null || now.has(visual.stroke)) {
       list.push(visual)
       continue
     }
     const old = was.get(visual.stroke)
-    if (!old) continue
+    // Its stroke was gone before this change (taken out by a build that knows no visuals, or not here yet from
+    // another station): not this change's to take away. It stays, linked to nothing that sounds, until it is
+    // removed or linked again.
+    if (!old) {
+      list.push(visual)
+      continue
+    }
     const oldEnd = old.startSec + old.durationSec
     // A part of the stroke itself lies wholly where it lay: the first of those. Failing one, whatever of its sound
     // covers most of where it lay, which may be a stroke laid over it.
@@ -506,10 +513,11 @@ export function carryVisualLinks(set: VisualSet, before: readonly LinkedStroke[]
       heirWithin = within
       heirShared = shared
     }
+    changed = true
     if (!heir) continue
     list.push({ ...visual, stroke: heir.id })
   }
-  return { ...set, list }
+  return changed ? { ...set, list } : set
 }
 
 /** The order the visuals are drawn in: row by row from the top, what paints before what bends. */

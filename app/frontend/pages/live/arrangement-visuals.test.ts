@@ -111,6 +111,18 @@ describe("a piece's visuals", () => {
     expect(arrangement.snapshot.visuals.list.map((visual) => visual.stroke)).toEqual(['first'])
   })
 
+  it('keep a visual whose stroke was gone already, whatever the strokes do after', () => {
+    // As a piece comes back from a build that knows no visuals, where the linked stroke was removed.
+    const arrangement = new Arrangement()
+    arrangement.commit([stroke({ id: 'other', startSec: 9 })], 'Paint')
+    arrangement.setVisuals(withVisual(emptyVisualSet(), 'dot-globe', 'rain'), 'Add Dot globe')
+    const before = arrangement.snapshot.visuals
+    arrangement.commit([...arrangement.strokes, stroke({ id: 'new', startSec: 20 })], 'Paint')
+    arrangement.commit([], 'Clear')
+    expect(arrangement.snapshot.visuals).toBe(before)
+    expect(arrangement.snapshot.visuals.list.map((visual) => visual.stroke)).toEqual(['rain'])
+  })
+
   it('leave the visuals of the Visuals section alone whatever the strokes do', () => {
     const arrangement = new Arrangement()
     arrangement.commit([stroke({ id: 'rain' })], 'Paint')

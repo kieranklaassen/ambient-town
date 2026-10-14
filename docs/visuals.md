@@ -46,7 +46,10 @@ sounds: it rises with the stroke's fade in and rings on with it.
 A link is to the stroke's id. A stroke that is removed takes its visual with
 it, and undo brings both back. A stroke that is cut, or laid again by an edit
 that gives its parts new ids, passes its visual on to the first new stroke of
-the same sound that lies where it lay (`carryVisualLinks`).
+the same sound that lies where it lay (`carryVisualLinks`). A visual whose
+stroke was gone already, as in a piece that comes back from a build without
+visuals where the stroke was removed, stays in Piece as "on a stroke that is
+gone" until it is removed or linked again.
 
 ## Styles, bends, palette and grain
 
