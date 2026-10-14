@@ -17,6 +17,7 @@ import {
   sameWay,
   strokeWayToJson,
   strokesGivenWay,
+  strokesRecounted,
   wayAudioIds,
   wayBaseAudio,
   wayChordsRefusal,
@@ -567,6 +568,38 @@ describe('a way beside chords, and under new notes', () => {
     plain(now.why!)
     expect(wayNow(laid(phrase, { way: wordFor(first) }))).toEqual({ passes: wordFor(first).takes, why: null })
     expect(wayNow(laid(phrase))).toBeNull()
+  })
+
+  it('counts several strokes anew in the order they are named: the way taken off with its line, the cap kept, the rest as they came', () => {
+    const way = wordFor(first)
+    const nothing = WAYS.find((each) => wayTakes(phrase.sound, { way: each.id, seed: SEED, far: each.far.default }).takes < 2)!
+    const gone: StrokeWay = { id: nothing.id, seed: SEED, far: ownFar(nothing.id), order: 'in-turn', holds: 1, takes: 2, round: [0, 1] }
+    // A variant on which the first way still has two passes or more.
+    const variant = Array.from({ length: 40 }, (_, seed) => variantSampleId(phrase.sound, seed + 1, DEFAULT_VARY)).find(
+      (each) => wayRecounted(laid(phrase, { variant: each, way })).stroke.way !== undefined,
+    )!
+    const piece = [laid(phrase, { id: 'bare' }), laid(phrase, { id: 'kept', way }), laid(phrase, { id: 'lost', way: gone })]
+    const changed = [{ ...piece[2] }, { ...piece[1], variant }, { ...piece[0], variant }, laid(phrase, { id: 'elsewhere', way })]
+    const { given, off, refused } = strokesRecounted(piece, changed)
+    expect(given.map((stroke) => stroke.id)).toEqual(['lost', 'kept', 'bare'])
+    expect(given[0].way).toBeUndefined()
+    expect(off).toEqual([{ strokeId: 'lost', name: phrase.name, says: wayRecounted(piece[2]).off }])
+    expect(given[1]).toEqual(wayRecounted({ ...piece[1], variant }).stroke)
+    expect(given[1].way).toBeDefined()
+    expect(given[2]).toEqual({ ...piece[0], variant })
+    expect(refused).toEqual([])
+
+    // A piece that is full: the new notes are passes of their own, which it has no room for.
+    const takes = given[1].way!.takes
+    const full = Array.from({ length: Math.ceil((MAX_WAY_PASSES - way.takes + 1) / 8) }, (_, n) =>
+      laid(phrase, { id: `h${n}`, way: { id: second, seed: 2000 + n, far: 50, order: 'in-turn', holds: 1, takes: 8, round: [0, 1, 2, 3, 4, 5, 6, 7] } }),
+    )
+    // Another stroke shares the old passes, so the change frees none.
+    const sharing = [...full, laid(phrase, { id: 'kept', way }), laid(phrase, { id: 'twin', way })]
+    expect(wayPassesInUse(sharing) + takes).toBeGreaterThan(MAX_WAY_PASSES)
+    const over = strokesRecounted(sharing, [{ ...sharing[sharing.length - 2], variant }])
+    expect(over.given).toEqual([])
+    expect(over.refused).toEqual([{ strokeId: 'kept', name: phrase.name, why: expect.stringContaining(String(MAX_WAY_PASSES)) }])
   })
 
   it('leaves a stroke with no way, and one whose notes are not here, as it is', () => {

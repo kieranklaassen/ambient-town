@@ -197,6 +197,11 @@ const STROKES = {
   vary_strokes: MAIN,
   // The audio of each chord is rendered where it sounds.
   set_stroke_chords: MAIN,
+  // The ways a stroke can be played are read off its sound's notes, which are where the sound is rendered; a
+  // stroke's id does not say what kind its sound is, so the call goes whole.
+  list_stroke_ways: MAIN,
+  // The audio of each pass of a way is rendered where it sounds.
+  set_stroke_way: MAIN,
   // What a stroke plays on the passes it is coming to is read off the piece this station follows.
   list_stroke_passes: HERE,
   // A pass is heard where the audio is.

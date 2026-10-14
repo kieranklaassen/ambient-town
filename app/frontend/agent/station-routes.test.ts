@@ -156,6 +156,9 @@ describe('the routes of a station in control mode', () => {
       // So is the pass a stroke is kept on, and a pass that is listened to is heard there.
       'set_stroke_stay',
       'play_stroke_pass',
+      // The ways a stroke can be played are read off its sound's notes, and each pass of a way is audio.
+      'list_stroke_ways',
+      'set_stroke_way',
     ]
     expect(main.filter((tool) => where(toolRoute(tool)) !== 'main')).toEqual([])
   })

@@ -451,6 +451,46 @@ export function wayRecounted<Stroke extends Named>(stroke: Stroke): { stroke: St
   return { stroke: sameWay(way, next) ? stroke : withWay(stroke, next), off: null }
 }
 
+/** A stroke whose way was taken off because its new notes leave it fewer than two different passes, and the line that says so. */
+export interface WayOff {
+  strokeId: string
+  name: string
+  says: string
+}
+
+/**
+ * Strokes of the piece that were given other notes (another variant, another
+ * one chord), each with its way counted anew on them (`wayRecounted`): which
+ * take the change, as they then are, which lost their way to it and the line
+ * for each, and which do not take it because the piece would hold more
+ * passes of ways than it may. The ones named first are given first. A stroke
+ * with no way is given as it came. `strokes` are the piece's; `changed` are
+ * strokes of it as the change would leave them.
+ */
+export function strokesRecounted(
+  strokes: readonly SampleRegion[],
+  changed: readonly SampleRegion[],
+): { given: SampleRegion[]; off: WayOff[]; refused: WayRefused[] } {
+  let now = [...strokes]
+  const given: SampleRegion[] = []
+  const off: WayOff[] = []
+  const refused: WayRefused[] = []
+  for (const to of changed) {
+    if (!now.some((each) => each.id === to.id)) continue
+    const counted = wayRecounted(to)
+    const after = now.map((each) => (each.id === to.id ? counted.stroke : each))
+    const full = counted.stroke.way ? wayPassesRefusal(now, after) : null
+    if (full) {
+      refused.push({ strokeId: to.id, name: to.name, why: full })
+      continue
+    }
+    if (counted.off) off.push({ strokeId: to.id, name: to.name, says: counted.off })
+    now = after
+    given.push(counted.stroke)
+  }
+  return { given, off, refused }
+}
+
 /** What is asked of a stroke's way: each part that is said is set, and the rest stays. */
 export interface WayAsk {
   /** A way's id; `ANOTHER_WAY` for the next of the listed ways; null for none. Left out, the stroke's way stays. */
