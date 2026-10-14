@@ -33,6 +33,7 @@ import {
   useStudioLook,
   type PlateLook,
 } from '@kieranklaassen/live-mix/react'
+import { visualLabel } from '@kieranklaassen/live-mix/visuals'
 
 import { findDesktopAgent } from '@/agent/desktop'
 import { generateAndKeep } from '@/agent/tools/generating'
@@ -182,7 +183,6 @@ import {
 import type { InstrumentFormat } from '@/audio/instrument-files'
 import { instrumentPatchId, instrumentStamp, renderInstrumentPreview } from '@/audio/instrument-preview'
 import { ZONE_INSTRUMENT } from '@/audio/made-instruments'
-import { visualLabel } from '@/visuals/model'
 import { MadeLibrary, followOtherTabs, madeSampleItem } from './made-library'
 import { madeInstrumentLine, useMadeInstrument } from './use-made-instrument'
 import { followHeldActions, type HeldAction } from './map-holds'
@@ -1663,7 +1663,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // Strokes left alone sink through the room and fade, a step each time the loop comes round.
   useStrokeAge({ engineRef, started, arrangement, playing: transport === 'playing' })
 
-  // The visuals: pictures that follow the music, kept in the piece (`visuals/model.ts`). The picture is worked
+  // The visuals: pictures that follow the music, kept in the piece (live-mix's `./visuals`). The picture is worked
   // out here once a frame, from the strokes at the playhead, what the master sounds like, the dials and the keys.
   const onsetsOfSound = useCallback((sampleId: number) => shownInfo.get(sampleId)?.analysis?.onsetsSec, [shownInfo])
   const visuals = useVisuals({

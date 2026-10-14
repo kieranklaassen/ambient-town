@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
 import { parseScore, serializeScore } from '@kieranklaassen/live-mix'
+import { addVisual, emptyVisualSet, setVisualKnob, setVisualPalette, VISUALS_META, type VisualSet } from '@kieranklaassen/live-mix/visuals'
 
-import { VISUALS_META, addVisual, emptyVisualSet, setVisualKnob, setVisualPalette, type VisualSet } from '@/visuals/model'
 
 import { Arrangement } from './arrangement'
 import { createSampleRegion, type SampleRegion } from './timeline-model'

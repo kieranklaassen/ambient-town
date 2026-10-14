@@ -2,18 +2,20 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { DEFAULT_BARS, DEFAULT_BPM, setFieldBars, setFieldTempo } from '@/audio/tempo'
 import {
+  addVisual,
+  DEFAULT_PALETTE,
+  emptyVisualSet,
   STYLE_KNOBS,
   VISUAL_BENDS,
   VISUAL_FIRST_BEATS,
+  VISUAL_GROUPS,
   VISUAL_LANES,
   VISUAL_MAX,
+  VISUAL_PALETTES,
   VISUAL_SHORTEST_BEATS,
   VISUAL_SOURCES,
-  addVisual,
-  emptyVisualSet,
-} from '@/visuals/model'
-import { DEFAULT_PALETTE, VISUAL_PALETTES } from '@/visuals/palettes'
-import { VISUAL_GROUPS, VISUAL_STYLES } from '@/visuals/styles'
+  VISUAL_STYLES,
+} from '@kieranklaassen/live-mix/visuals'
 
 import { runTool } from '../run'
 import { createTestHost, type TestHost } from '../testing'

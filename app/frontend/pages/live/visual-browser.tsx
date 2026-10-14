@@ -13,23 +13,26 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from 'react'
 
 import { Dropdown, Group, Hint, infoProps, infoText, Knob } from '@kieranklaassen/live-mix/react'
-
 import {
   DEFAULT_GRAIN,
-  VISUAL_BENDS,
-  VISUAL_SOURCES,
   isVisualKind,
   isVisualSource,
   knobsOf,
+  type Visual,
+  VISUAL_BENDS,
+  VISUAL_GROUPS,
+  VISUAL_PALETTES,
+  VISUAL_SOURCES,
+  VISUAL_STYLES,
   visualById,
   visualKindName,
-  visualLabel,
-  type Visual,
   type VisualKnob,
   type VisualKnobSpec,
-} from '@/visuals/model'
-import { VISUAL_PALETTES, visualPalette } from '@/visuals/palettes'
-import { VISUAL_GROUPS, VISUAL_STYLES, visualStyle } from '@/visuals/styles'
+  visualLabel,
+  visualPalette,
+  visualStyle,
+} from '@kieranklaassen/live-mix/visuals'
+
 
 import {
   FooterNote,

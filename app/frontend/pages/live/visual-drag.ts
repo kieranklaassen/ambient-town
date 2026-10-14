@@ -3,7 +3,7 @@
 
 import type { DragEvent as ReactDragEvent } from 'react'
 
-import { isVisualKind } from '@/visuals/model'
+import { isVisualKind } from '@kieranklaassen/live-mix/visuals'
 
 export const VISUAL_DRAG_MIME = 'application/x-ambient-visual'
 

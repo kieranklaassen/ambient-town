@@ -1,4 +1,4 @@
-// The piece's visuals: pictures that follow the music (`visuals/model.ts`). A
+// The piece's visuals: pictures that follow the music (live-mix's `./visuals`). A
 // visual is drawn in the Visuals section of the timeline, for the whole piece
 // or for a stretch of it, or linked to a stroke; they are counted from the
 // first from 1, so "visual 2" is the second in the list of the browser's
@@ -9,13 +9,6 @@
 import { BEATS_PER_BAR, BEAT_SEC, LOOP_LENGTH_SEC, MAX_FIELD_BEATS } from '@/audio/tempo'
 import type { SampleRegion } from '@/pages/live/timeline-model'
 import {
-  STYLE_KNOBS,
-  VISUAL_BENDS,
-  VISUAL_FIRST_BEATS,
-  VISUAL_LANES,
-  VISUAL_MAX,
-  VISUAL_SHORTEST_BEATS,
-  VISUAL_SOURCES,
   addVisual,
   isVisualKind,
   isVisualSource,
@@ -29,19 +22,29 @@ import {
   setVisualKnob,
   setVisualPalette,
   setVisualVariation,
+  STYLE_KNOBS,
+  type Visual,
+  VISUAL_BENDS,
+  VISUAL_FIRST_BEATS,
+  VISUAL_GROUPS,
+  VISUAL_LANES,
+  VISUAL_MAX,
+  VISUAL_PALETTES,
+  VISUAL_SHORTEST_BEATS,
+  VISUAL_SOURCES,
+  VISUAL_STYLES,
   visualById,
   visualByNumber,
   visualKindName,
+  type VisualKnobSpec,
   visualLabel,
   visualNumber,
-  type Visual,
-  type VisualKnobSpec,
   type VisualPlace,
   type VisualSet,
   type VisualSource,
-} from '@/visuals/model'
-import { VISUAL_PALETTES } from '@/visuals/palettes'
-import { VISUAL_GROUPS, VISUAL_STYLES, visualStyle, type VisualStyle } from '@/visuals/styles'
+  visualStyle,
+  type VisualStyle,
+} from '@kieranklaassen/live-mix/visuals'
 
 import type { AgentHost } from '../host'
 import { NO_ARGUMENTS, boolean, choice, fail, integer, list, number, object, round, string, type AgentTool } from '../tool'
