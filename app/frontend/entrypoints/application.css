@@ -7473,6 +7473,20 @@ html.al-number-dragging * {
   opacity: 0.7;
 }
 
+/* Under a finger a row is as tall as a finger needs. */
+@media (pointer: coarse) {
+  .al-ways__row {
+    block-size: 32px;
+  }
+}
+
+/* A bar a few cells high has the room for the settings or for the stroke's own passes drawn, not both: the list has them drawn in its lit row. */
+@container randomize (max-height: 118px) {
+  .al-ways__now {
+    display: none;
+  }
+}
+
 /* A way drawn (way-picture.tsx): its passes side by side, each a small roll of its notes. */
 .al-way-picture {
   display: flex;
