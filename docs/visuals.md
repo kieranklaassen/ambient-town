@@ -29,7 +29,7 @@ whole piece, or over its own stretch. A visual in a lower row is drawn over
 the ones above it; the bends come after everything that paints, whatever row
 they are in.
 
-## Two ways to place one
+## Ways to place one
 
 | To | Do |
 |---|---|
