@@ -17,8 +17,10 @@
 //
 // A stroke keeps its id through the cut, so a stroke that sounds goes on
 // sounding when another is edited: the engine knows its clips by their ids.
-// The pieces a cut makes after the first take ids made from the stroke's
-// (`pieceId`), the same every time.
+// A cut leaves one piece after it: a stroke that repeats its sound goes on
+// from the cut, partway into its repeat (`phaseSec`). Were a cut ever to
+// leave more, the later ones take ids made from the stroke's (`pieceId`),
+// the same every time.
 
 import { ScoreDocument, apply as applyOperation, type Operation, type Score } from '@kieranklaassen/live-mix'
 

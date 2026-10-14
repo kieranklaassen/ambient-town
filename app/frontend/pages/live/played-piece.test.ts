@@ -64,6 +64,13 @@ describe('strokesUnderBrace', () => {
     expect(left.offsetSec).toBeCloseTo(4)
   })
 
+  it('cuts a stroke that repeats its sound inside a repeat: one piece, which goes on from there and comes round to the top', () => {
+    // Three rounds of a 10 s sound from 0 s. The brace starts 4 s into the second.
+    const [left, ...more] = strokesUnderBrace([stroke('a', 0, { durationSec: 30 })], { startSec: 14, endSec: 22 })
+    expect(more).toEqual([])
+    expect(left).toMatchObject({ id: 'a', startSec: 0, durationSec: 8, offsetSec: 0, phaseSec: 4 })
+  })
+
   it('gives the pieces of one stroke the same ids every time', () => {
     expect(pieceId('a', 0)).toBe('a')
     expect(pieceId('a', 1)).toBe('a~1')
@@ -132,6 +139,15 @@ describe('playedScore', () => {
     arrangement.loopAround(8, 12)
     const played = playedScore(arrangement.document.score)
     expect(played.tracks.filter((track) => track.kind === 'audio' && (track.loopLengthSec ?? null) !== null)).toEqual([])
+  })
+
+  it('plays a repeating stroke cut inside a repeat from where the cut fell, round the whole of what it repeats', () => {
+    const arrangement = new Arrangement(undefined, { bracePlays: true })
+    arrangement.commit([stroke('a', 0, { durationSec: 30 })], 'Paint')
+    arrangement.loopAround(14, 22)
+    const track = playedScore(arrangement.document.score).tracks.find((candidate) => candidate.id === 'brush-7') as ScoreAudioTrack
+    // One clip, entering the sound 4 s in and repeating all 10 s of it.
+    expect(track.clips.map((clip) => [clip.id, clip.startSec, clip.durationSec, clip.offsetSec, clip.loopStartSec, clip.loopEndSec])).toEqual([['a', 0, 8, 4, 0, 10]])
   })
 
   it('carries a stroke\'s level line into what is left of it', () => {
