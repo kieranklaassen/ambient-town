@@ -779,7 +779,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       return part
     },
     selectedMarkerId: null,
-    visuals: { section: false, full: false, selectedId: null, drawn: true },
+    visuals: { section: false, full: false, screen: false, selectedId: null, drawn: true },
     map: { mode: null, picked: null, waiting: false },
     deviceChannel: 'instrument',
     activeSound: null,
@@ -2173,6 +2173,11 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     },
     showVisuals: (show) => {
       page.visuals = { ...page.visuals, ...show }
+    },
+    // A window opens here as it does in the desktop app: with nothing in its way.
+    showVisualScreen: (shown) => {
+      page.visuals = { ...page.visuals, screen: shown }
+      return true
     },
     ensureSound: (sampleId, name, url) =>
       arrangement.ensureSound({ sampleId, name, url, colour: 1, durationSec: null }),

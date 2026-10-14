@@ -4254,3 +4254,123 @@ describe(
     })
   },
 )
+
+describe(
+  'Ambient Town desktop and the picture in a window of its own',
+  { skip: packaged || existsSync(site) ? false : `not built: ${site}` },
+  () => {
+    let home
+    let app
+    let page
+    let problems
+
+    const call = async (tool, args = {}) => {
+      const answer = await page.evaluate(([name, given]) => globalThis.ambientLive.call(name, given), [tool, args])
+      assert.ok(answer.ok, `${tool}: ${JSON.stringify(answer.error)}`)
+      return answer.result
+    }
+    /** The window that `opening` brings: the picture's. */
+    const screenFrom = async (opening) => {
+      const [screen] = await Promise.all([app.waitForEvent('window'), opening()])
+      screen.on('pageerror', (error) => problems.push(`screen: ${error.message}`))
+      await screen.waitForLoadState('domcontentloaded')
+      return screen
+    }
+    /** How the screen stands, once it hears the piece: the picture comes, or this machine cannot draw one. */
+    const standing = async (screen) => {
+      await screen.waitForFunction(() => ['live', 'undrawn'].includes(globalThis.ambientTownScreen?.standing()))
+      return screen.evaluate(() => globalThis.ambientTownScreen.standing())
+    }
+    const cell = () => page.getByTestId('visual-screen')
+    const pressed = (wanted) =>
+      page.waitForFunction(
+        (on) => document.querySelector('[data-testid=visual-screen]')?.getAttribute('aria-pressed') === on,
+        String(wanted),
+      )
+
+    before(async () => {
+      home = mkdtempSync(join(tmpdir(), 'ambient-live-desktop-'))
+      ;({ app, page, problems } = await launch(home, { AMBIENT_LIVE_PLUGIN_HOST: join(home, 'no-such-build') }))
+      await page.getByTestId('audio-started').waitFor()
+      await call('show_visuals', { tab: true })
+      await call('add_visual', { kind: 'meadow' })
+    })
+
+    after(async () => {
+      await app?.close().catch(() => {})
+      rmSync(home, { recursive: true, force: true })
+    })
+
+    it('opens beside the instrument on a press of Screen, and hears the piece', async () => {
+      assert.equal(await cell().getAttribute('aria-pressed'), 'false')
+      const screen = await screenFrom(() => cell().click())
+      assert.match(screen.url(), /^app:\/\/ambient-live\/screen\.html#[a-z0-9]{12}$/)
+      assert.equal(await screen.title(), 'Ambient Town visuals')
+      await standing(screen)
+      await pressed(true)
+      assert.equal((await call('get_state')).visuals.screen, true)
+      // A second press brings it forward, and opens no other.
+      await cell().click()
+      await page.waitForTimeout(500)
+      assert.equal(app.windows().length, 2)
+
+      // The person closes it as any window is closed, and the cell says so.
+      await screen.close()
+      await pressed(false)
+      assert.equal(app.windows().length, 1)
+    })
+
+    it('opens for the agent with nothing in its way, and closes for it', async () => {
+      let shown
+      const screen = await screenFrom(async () => {
+        shown = await call('show_visuals', { screen: true })
+      })
+      assert.equal(shown.shown.screen, true)
+      // Nothing is said of a press being needed: here a window opens whoever asks.
+      assert.doesNotMatch(shown.note ?? '', /press Screen/)
+      await standing(screen)
+      const gone = screen.waitForEvent('close')
+      assert.equal((await call('show_visuals', { screen: false })).shown.screen, false)
+      await gone
+      await pressed(false)
+    })
+
+    it('leaves the File menu to the window with the piece while it is in front', async () => {
+      const dialogs = await standInDialogs(app)
+      const screen = await screenFrom(() => cell().click())
+      await standing(screen)
+      await screen.bringToFront()
+      // Save As…, picked with the picture's window in front, as Electron hands a click its window.
+      await app.evaluate(({ BrowserWindow, Menu }) => {
+        const front = BrowserWindow.getAllWindows().find((window) => window.webContents.getURL().includes('/screen.html'))
+        const file = Menu.getApplicationMenu().items.find((item) => item.label === 'File')
+        file.submenu.items.find((item) => item.label === 'Save As…').click(undefined, front, undefined)
+      })
+      // The page with the piece heard it: it asks where to save, and the person closes that dialog.
+      let shown = []
+      for (let tries = 0; tries < 40 && shown.length === 0; tries += 1) {
+        await page.waitForTimeout(250)
+        shown = await dialogs.shown()
+      }
+      assert.deepEqual(
+        shown.map(([kind]) => kind),
+        ['save'],
+      )
+      await screen.close()
+      await pressed(false)
+    })
+
+    it('ends with the window that has the piece: the app does not stay open for a picture alone', async () => {
+      const screen = await screenFrom(() => cell().click())
+      await standing(screen)
+      assert.equal(app.windows().length, 2)
+      const ended = app.waitForEvent('close')
+      await app.evaluate(({ BrowserWindow }) => {
+        const own = BrowserWindow.getAllWindows().find((window) => !window.webContents.getURL().includes('/screen.html'))
+        own.close()
+      })
+      await ended
+      assert.deepEqual(problems, [])
+    })
+  },
+)

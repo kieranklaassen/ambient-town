@@ -56,7 +56,7 @@ const kinds = (result: Row): string[] => result.visuals.map((visual: Row) => vis
 
 /** The knobs of a new visual of a style, as a tool tells them. */
 const FIRST_STYLE_KNOBS = { level: { value: 0.9 }, size: { value: 0.5 }, glow: { value: 0.7, follows: 'energy' }, colour: { value: 0.5 } }
-const NOTHING_SHOWN = { tab: false, section: false, full: false }
+const NOTHING_SHOWN = { tab: false, section: false, full: false, screen: false }
 
 afterEach(() => {
   setFieldTempo(DEFAULT_BPM)
@@ -601,7 +601,7 @@ describe('show_visuals', () => {
     const host = createTestHost()
     host.page.browserShown = false
     const up = await call(host, 'show_visuals', { tab: true })
-    expect(up).toEqual({ shown: { tab: true, section: false, full: false }, drawn: true })
+    expect(up).toEqual({ shown: { ...NOTHING_SHOWN, tab: true }, drawn: true })
     expect(host.page.browser.mode).toBe('visuals')
     expect(host.page.browserShown).toBe(true)
     expect((await call(host, 'get_state')).view.browser.mode).toBe('visuals')
@@ -620,13 +620,37 @@ describe('show_visuals', () => {
 
   it('shows the section and the picture filling the window, each alone', async () => {
     const host = createTestHost()
-    expect((await call(host, 'show_visuals', { section: true })).shown).toEqual({ tab: false, section: true, full: false })
+    expect((await call(host, 'show_visuals', { section: true })).shown).toEqual({ ...NOTHING_SHOWN, section: true })
     expect(host.page.visuals).toMatchObject({ section: true, full: false })
-    expect((await call(host, 'show_visuals', { full: true })).shown).toEqual({ tab: false, section: true, full: true })
+    expect((await call(host, 'show_visuals', { full: true })).shown).toEqual({ ...NOTHING_SHOWN, section: true, full: true })
     expect(host.page.visuals).toMatchObject({ section: true, full: true })
     expect((await call(host, 'show_visuals', { section: false, full: false })).shown).toEqual(NOTHING_SHOWN)
     // With nothing given it only reads.
     expect(await call(host, 'show_visuals')).toEqual({ shown: NOTHING_SHOWN, drawn: true })
+  })
+
+  it('opens the picture in a window of its own, and closes it', async () => {
+    const host = createTestHost()
+    const opened = await call(host, 'show_visuals', { screen: true })
+    expect(opened).toEqual({ shown: { ...NOTHING_SHOWN, screen: true }, drawn: true })
+    expect(host.page.visuals.screen).toBe(true)
+    // What else is shown stays as it is.
+    expect((await call(host, 'show_visuals', { section: true })).shown).toEqual({ ...NOTHING_SHOWN, section: true, screen: true })
+    expect((await call(host, 'show_visuals', { screen: false })).shown).toEqual({ ...NOTHING_SHOWN, section: true })
+    expect(host.page.visuals.screen).toBe(false)
+  })
+
+  it('says so where the browser lets no window open without the person\'s own press', async () => {
+    const host = createTestHost()
+    host.showVisualScreen = () => false
+    const kept = await call(host, 'show_visuals', { screen: true, section: true })
+    expect(kept.shown).toEqual({ ...NOTHING_SHOWN, section: true })
+    expect(kept.note).toMatch(/press Screen in the Visuals tab/)
+    // Beside the other thing there is to say, where there is one.
+    host.page.visuals = { ...host.page.visuals, drawn: false }
+    const both = await call(host, 'show_visuals', { screen: true })
+    expect(both.note).toContain(VISUALS_NOT_DRAWN)
+    expect(both.note).toMatch(/press Screen in the Visuals tab/)
   })
 
   it('picks a visual by its number, and none', async () => {
@@ -657,7 +681,7 @@ describe('show_visuals', () => {
     const host = createTestHost()
     host.page.visuals = { ...host.page.visuals, drawn: false }
     expect(await call(host, 'show_visuals', { full: true })).toEqual({
-      shown: { tab: false, section: false, full: true },
+      shown: { ...NOTHING_SHOWN, full: true },
       drawn: false,
       note: VISUALS_NOT_DRAWN,
     })
@@ -672,14 +696,16 @@ describe('get_state', () => {
   it('has the visuals in a line once the piece has any', async () => {
     const host = await drawn('dusk', 'trails')
     await call(host, 'set_visual_look', { palette: 'moss', grain: 0.3 })
-    expect((await call(host, 'get_state')).visuals).toEqual({ count: 2, palette: 'moss', grain: 0.3, section: false, full: false })
+    expect((await call(host, 'get_state')).visuals).toEqual({ count: 2, palette: 'moss', grain: 0.3, section: false, full: false, screen: false })
   })
 
   it('has them while the section or the whole picture is shown, with none in the piece', async () => {
     const host = createTestHost()
     await call(host, 'show_visuals', { section: true })
-    expect((await call(host, 'get_state')).visuals).toEqual({ count: 0, palette: DEFAULT_PALETTE, grain: 0.5, section: true, full: false })
+    expect((await call(host, 'get_state')).visuals).toEqual({ count: 0, palette: DEFAULT_PALETTE, grain: 0.5, section: true, full: false, screen: false })
     await call(host, 'show_visuals', { section: false, full: true })
     expect((await call(host, 'get_state')).visuals).toMatchObject({ count: 0, full: true })
+    await call(host, 'show_visuals', { full: false, screen: true })
+    expect((await call(host, 'get_state')).visuals).toMatchObject({ count: 0, full: false, screen: true })
   })
 })

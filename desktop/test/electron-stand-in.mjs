@@ -112,8 +112,14 @@ class WebContents extends EventEmitter {
   isCrashed = () => false
   // No page ever loads here.
   isLoading = () => true
-  getURL = () => PAGE
-  setWindowOpenHandler = () => {}
+  /** The page in the window: the app's own, unless the window was opened for another of its pages. */
+  url = PAGE
+  getURL = () => this.url
+  /** What the shell says of a window the page asks for: a test asks as the page would (`BrowserWindow#opens`). */
+  windowOpenHandler = null
+  setWindowOpenHandler = (handler) => {
+    this.windowOpenHandler = handler
+  }
   reload = () => {}
   /** The page's `beforeunload` says no to a close: it is still sending something. A test says so. */
   preventsUnload = false
@@ -123,14 +129,31 @@ const windows = new Set()
 
 export class BrowserWindow extends EventEmitter {
   static getAllWindows = () => [...windows]
-  static getFocusedWindow = () => null
+  /** The window in front, when a test says one is. */
+  static focused = null
+  static getFocusedWindow = () => BrowserWindow.focused
 
   webContents = new WebContents()
   #destroyed = false
 
-  constructor() {
+  constructor(options = {}) {
     super()
+    /** What the window was made with. */
+    this.options = options
     windows.add(this)
+  }
+
+  /**
+   * The page asks for a window at `url`, as `window.open` does. The shell is asked, and where it allows
+   * one the window is made as it said and the page's own window hears of it. Answers that window, or null.
+   */
+  opens(url) {
+    const answer = this.webContents.windowOpenHandler?.({ url }) ?? { action: 'deny' }
+    if (answer.action !== 'allow') return null
+    const made = new BrowserWindow(answer.overrideBrowserWindowOptions)
+    made.webContents.url = url
+    this.webContents.emit('did-create-window', made, { url })
+    return made
   }
 
   loadURL = async () => {}
@@ -159,8 +182,12 @@ export class BrowserWindow extends EventEmitter {
     }
     this.#destroyed = true
     windows.delete(this)
+    if (BrowserWindow.focused === this) BrowserWindow.focused = null
+    // Whether this was the last one is settled before anyone hears of it: a listener may close another
+    // window, and that one is then the last.
+    const last = windows.size === 0
     this.emit('closed')
-    if (windows.size > 0) return
+    if (!last) return
     app.allClosed()
     // The updater hears of the last window too, after the app has.
     autoUpdater.allClosed()

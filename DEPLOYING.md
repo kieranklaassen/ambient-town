@@ -156,8 +156,9 @@ that page is all it is shown of the site: the name, a field for the password
 and the way to sign in. It says nothing of what the instrument is, and has no
 picture, sound or description in its head for a link's preview to show. The
 landing page is behind the password with the rest, at `/welcome`, and so are
-the Square (`/square`), the radio (`/radio`), the town (`/town`) and the set
-player (`/player.html`). Once let in, `/` is the instrument. The password
+the Square (`/square`), the radio (`/radio`), the town (`/town`), the set
+player (`/player.html`) and the window the instrument opens for its picture
+(`/screen.html`). Once let in, `/` is the instrument. The password
 leads back to the page that was asked for, so someone sent a link to a piece
 on the Square gives the password and lands on that piece. The page that asks
 is the instrument's own and needs a browser the instrument runs in: one too
