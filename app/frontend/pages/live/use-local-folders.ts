@@ -136,9 +136,19 @@ export function useLocalFolders(surroundings: LocalFoldersSurroundings = {}): Lo
     [update],
   )
 
-  /** Files as the folder of this id lists them. `beside` are files it keeps that were not picked again. */
+  /**
+   * Files as the folder of this id lists them, each saying the folder's name (`folder`): what a piece keeps of a
+   * sound painted with it. Files picked one by one are in no folder, and say none. `beside` are files the folder
+   * keeps that were not picked again.
+   */
   const listed = useCallback(
-    (id: string, files: readonly File[], named: (file: File) => { name: string; former: string[] }, beside: readonly LocalFile[] = []): LocalFile[] => {
+    (
+      id: string,
+      folder: string | undefined,
+      files: readonly File[],
+      named: (file: File) => { name: string; former: string[] },
+      beside: readonly LocalFile[] = [],
+    ): LocalFile[] => {
       const seen = new Set<string>()
       const list: LocalFile[] = []
       for (const file of files) {
@@ -154,7 +164,7 @@ export function useLocalFolders(surroundings: LocalFoldersSurroundings = {}): Lo
           held = { stamp, url: URL.createObjectURL(file) }
           urls.current.set(key, held)
         }
-        list.push({ key, name, former, size: file.size, modified: file.lastModified, byName: true, url: held.url })
+        list.push({ key, name, former, size: file.size, modified: file.lastModified, byName: true, ...(folder !== undefined ? { folder } : {}), url: held.url })
       }
       const kept = beside.filter((file) => !seen.has(file.key))
       for (const file of kept) seen.add(file.key)
@@ -184,11 +194,11 @@ export function useLocalFolders(surroundings: LocalFoldersSurroundings = {}): Lo
         const files = await collectAudioFilesFromDirectory(handle)
         // The page closed, or the folder was taken off the list, while it was read.
         if (!live.current || !ownRef.current.some((folder) => folder.id === id)) return
-        change(id, { files: listed(id, files, ownName), error: null, asks: false, reading: false })
+        change(id, { files: listed(id, handle.name, files, ownName), error: null, asks: false, reading: false })
       } catch (error) {
         if (!live.current) return
         if (isNamed(error, 'NotAllowedError', 'SecurityError')) change(id, { asks: true, reading: false })
-        else if (isNamed(error, 'NotFoundError')) change(id, { files: listed(id, [], ownName), error: 'The folder is not there now. Its files are listed again when it is back and read again.', reading: false })
+        else if (isNamed(error, 'NotFoundError')) change(id, { files: listed(id, handle.name, [], ownName), error: 'The folder is not there now. Its files are listed again when it is back and read again.', reading: false })
         else change(id, { error: `The folder could not be read: ${error instanceof Error ? error.message : String(error)}.`, reading: false })
       }
     },
@@ -333,7 +343,7 @@ export function useLocalFolders(surroundings: LocalFoldersSurroundings = {}): Lo
       const before = root === '' ? namesakes[0] : namesakes.find((folder) => folder.files.length === 0 || files.some((file) => holds(folder, file)))
       let id = before?.id ?? `input:${name}`
       for (let count = 2; !before && ownRef.current.some((folder) => folder.id === id); count += 1) id = `input-${count}:${name}`
-      const list = listed(id, files, inputName, root === '' ? before?.files : [])
+      const list = listed(id, root || undefined, files, inputName, root === '' ? before?.files : [])
       const folder: OwnFolder = { id, name, handle: null, addedAt: before?.addedAt ?? Date.now(), path: null, files: list, error: null, more: 0, asks: false, reading: false }
       update((folders) => (before ? folders.map((other) => (other.id === id ? folder : other)) : [...folders, folder]))
     },

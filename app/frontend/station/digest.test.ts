@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { normaliseScore, parseScore, serializeScore, type Score, type ScoreAudioTrack } from '@kieranklaassen/live-mix'
+import { normaliseScore, parseScore, serializeScore, type Operation, type Score, type ScoreAudioTrack } from '@kieranklaassen/live-mix'
 
-import { masterLimiterOf } from '@/audio/arrangement-score'
+import { masterLimiterOf, opWithoutFolders, sampleSourceId, withoutFolders } from '@/audio/arrangement-score'
 import { DEFAULT_BARS, DEFAULT_BPM, setFieldBars, setFieldTempo } from '@/audio/tempo'
 import { Arrangement } from '@/pages/live/arrangement'
 import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
-import { pieceDigest, pieceForLine } from './digest'
+import { digestForLine, opForLine, pieceDigest, pieceForLine } from './digest'
 
 function stroke(id: string, startSec: number): SampleRegion {
   return { ...createSampleRegion({ sampleId: 7, name: 'Rain', url: '/rain.wav', startSec, sourceDurationSec: 10 }), id }
@@ -116,5 +116,79 @@ describe('the piece as it goes on the line', () => {
     const opened = parseScore(sent)
     expect(pieceDigest(opened)).toBe(pieceDigest(arrangement.score))
     expect(brushTrack(opened).clips.map((clip) => clip.id).sort()).toEqual(['B', 'a', 'c'])
+  })
+
+  /** The piece with a stroke of a file of a folder added under Local, painted where the page says which folder. */
+  function withLocalSound(): Arrangement {
+    const arrangement = piece()
+    arrangement.placeWith(() => 'Pack two')
+    arrangement.commit([...arrangement.strokes, { ...stroke('k', 12), sampleId: -1, name: 'Kick.wav', url: 'blob:kick' }], 'Paint')
+    return arrangement
+  }
+  const kickOf = (score: Score) => score.sources.find((source) => source.id === sampleSourceId(-1))
+
+  it('is without the folder a local sound was painted from, and the digest the main station gives is of that', () => {
+    const arrangement = withLocalSound()
+    expect(kickOf(arrangement.score)?.meta).toEqual({ name: 'Kick.wav', local: true, folder: 'Pack two' })
+
+    const sent = JSON.parse(JSON.stringify(pieceForLine(arrangement.score))) as Score
+    expect(kickOf(sent)?.meta).toEqual({ name: 'Kick.wav', local: true })
+    expect(JSON.stringify(sent)).not.toContain('Pack two')
+    // A remote takes the digest of what it holds, which is what it was sent.
+    expect(pieceDigest(parseScore(sent))).toBe(digestForLine(arrangement.score))
+    expect(pieceDigest(arrangement.score)).not.toBe(digestForLine(arrangement.score))
+    // The main station keeps the name.
+    expect(kickOf(arrangement.score)?.meta).toMatchObject({ folder: 'Pack two' })
+    // A piece no sound of which says a folder has the one digest.
+    expect(digestForLine(piece().score)).toBe(pieceDigest(piece().score))
+  })
+
+  it('has every operation that carries a sound go without that folder too, and without what a plug-in holds', () => {
+    const { score } = withLocalSound()
+    const kick = kickOf(score)
+    if (!kick) throw new Error('no kick')
+    const bare = { id: kick.id, durationSec: kick.durationSec, meta: { name: 'Kick.wav', local: true } }
+    const add: Operation = { type: 'source.add', source: kick }
+    expect(opForLine(add)).toEqual({ type: 'source.add', source: bare })
+    expect(opForLine({ type: 'source.update', id: kick.id, patch: { meta: { ...kick.meta, name: 'Kick 2.wav' } } })).toEqual({
+      type: 'source.update',
+      id: kick.id,
+      patch: { meta: { name: 'Kick 2.wav', local: true } },
+    })
+    expect(opForLine({ type: 'source.update', id: kick.id, patch: { durationSec: 2 } })).toEqual({
+      type: 'source.update',
+      id: kick.id,
+      patch: { durationSec: 2 },
+    })
+    const device = { id: 'hosted-1', deviceId: 'hosted', params: { gain: 0 }, bypass: false }
+    expect(
+      opForLine({
+        type: 'batch',
+        ops: [add, { type: 'batch', ops: [add] }, { type: 'device.add', owner: 'master', device: { ...device, state: 'AAAA' } }],
+      }),
+    ).toEqual({
+      type: 'batch',
+      ops: [
+        { type: 'source.add', source: bare },
+        { type: 'batch', ops: [{ type: 'source.add', source: bare }] },
+        { type: 'device.add', owner: 'master', device },
+      ],
+    })
+    // A version put back carries the whole piece.
+    const replaced = opForLine({ type: 'score.replace', score })
+    expect(JSON.stringify(replaced)).not.toContain('Pack two')
+    expect(replaced).toEqual({ type: 'score.replace', score: pieceForLine(score) })
+    // The operation the main station holds is as it was.
+    expect(kick.meta).toEqual({ name: 'Kick.wav', local: true, folder: 'Pack two' })
+
+    // One that says no folder is not made again, nor is a piece.
+    const loop: Operation = { type: 'transport.loop', enabled: true }
+    const rain: Operation = { type: 'source.add', source: { id: sampleSourceId(7), meta: { name: 'Rain' } } }
+    const both: Operation = { type: 'batch', ops: [loop, rain] }
+    for (const op of [loop, rain, both]) expect(opWithoutFolders(op)).toBe(op)
+    const plain = piece().score
+    expect(withoutFolders(plain)).toBe(plain)
+    const whole: Operation = { type: 'score.replace', score: plain }
+    expect(opWithoutFolders(whole)).toBe(whole)
   })
 })

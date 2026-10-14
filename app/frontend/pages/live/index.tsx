@@ -168,7 +168,16 @@ import { type LiveInputState } from './live-input-controls'
 import { linkInputsHere } from './live-input-settings'
 import { isLocalFileOf, type LocalFileName } from './local-folder'
 import { NO_TAGS, sameTags, tagsBySound, type TagsById } from './file-tags'
-import { MEMOS_FOLDER_ID, folderSamples, sameFolderSamples, type LocalFolderView, type LocalFoldersPane } from './local-folders'
+import {
+  MEMOS_FOLDER_ID,
+  awaitedFolders,
+  folderSamples,
+  foldersBySound,
+  listedSounds,
+  sameFolderSamples,
+  type LocalFolderView,
+  type LocalFoldersPane,
+} from './local-folders'
 import type { InstrumentFormat } from '@/audio/instrument-files'
 import { instrumentPatchId, instrumentStamp, renderInstrumentPreview } from '@/audio/instrument-preview'
 import { ZONE_INSTRUMENT } from '@/audio/made-instruments'
@@ -953,12 +962,15 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // desktop app those of the folder it watches for voice memos (watched-folder.ts), which come first.
   const localFolders = useLocalFolders()
   const [addedSounds, setAddedSounds] = useState<ReadonlyMap<string, readonly SampleItem[]>>(NO_ADDED_SOUNDS)
-  const openedSamples = useMemo(() => [...addedSounds.values()].flat(), [addedSounds])
+  // Those of the folders listed now: a folder taken off the list takes its sounds with it in the same render.
+  const openedSamples = useMemo(() => listedSounds(localFolders.folders, addedSounds), [localFolders.folders, addedSounds])
   const [localTags, setLocalTags] = useState<TagsById>(NO_TAGS)
   const watchedFolder = useWatchedFolder()
   const [watchedSounds, setWatchedSounds] = useState<SampleItem[]>([])
   // The id each file of those folders has here, by its key, and which of the recordings are long.
   const watchedIdsRef = useRef<ReadonlyMap<string, number>>(new Map())
+  // The name of the folder added that each of those sounds is a file of, by its id: none for a recording or a file picked by itself.
+  const localFolderOfRef = useRef<ReadonlyMap<number, string>>(new Map())
   const longRecordingsRef = useRef<ReadonlySet<number>>(new Set())
   const localSamples = useMemo(() => [...watchedSounds, ...openedSamples], [watchedSounds, openedSamples])
   // In a desktop app that has an updater: which copy this is and whether the site has a newer one (app-update.ts).
@@ -1455,12 +1467,13 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       null,
     [library, sounds],
   )
-  // Local sounds the arrangement uses: a file of the same name takes its place when its folder is listed.
+  // Local sounds the arrangement uses: a file of the same name takes its place when its folder is listed,
+  // and where the piece says which folder the sound is from, a file of that folder.
   const knownLocalSounds = useMemo(
     () =>
       sounds
         .filter((sound) => sound.local)
-        .map((sound) => ({ id: sound.sampleId, name: sound.name })),
+        .map((sound) => ({ id: sound.sampleId, name: sound.name, folder: sound.folder ?? null })),
     [sounds],
   )
 
@@ -1476,8 +1489,11 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       watchedIdsRef.current,
       [],
       knownLocalSounds,
+      // A sound waits for its own folder's file while nothing is known of that folder yet.
+      awaitedFolders(addedFolders),
     )
     watchedIdsRef.current = ids
+    localFolderOfRef.current = foldersBySound(addedFolders, ids)
     longRecordingsRef.current = new Set(
       watchedFiles.filter((file) => file.size >= LONG_RECORDING_BYTES).map((file) => ids.get(file.key) as number),
     )
@@ -2962,6 +2978,12 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     )
     return () => arrangement.listenWith(null)
   }, [arrangement, isPieceAudio])
+  // A local sound first painted with is asked which folder added its file is in: the piece keeps the folder's name beside
+  // the sound's, and two files of one name in two folders are told apart when they are listed again (`watchedIds`).
+  useEffect(() => {
+    arrangement.placeWith((sampleId) => localFolderOfRef.current.get(sampleId))
+    return () => arrangement.placeWith(null)
+  }, [arrangement])
   // Sounds get into the engine through here, when asked for and ahead of it (see use-sample-loader.ts).
   const sampleLoading = useSampleLoader({
     engineRef,
@@ -3353,7 +3375,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
    * does a file that is another sound's by now: an id is one file's at a time.
    */
   function changeLocalSounds(recordings: SampleItem[], added: ReadonlyMap<string, readonly SampleItem[]>) {
-    const before = [...watchedSounds, ...openedSamples]
+    // Every sound kept until now, also of a folder that is off the list by this render and no longer among those listed.
+    const before = [...watchedSounds, ...[...addedSounds.values()].flat()]
     const now = new Map([...recordings, ...[...added.values()].flat()].map((sample) => [sample.id, sample.url]))
     const gone = new Set(before.filter((sample) => !now.has(sample.id)).map((sample) => sample.id))
     const rewritten = before.filter((sample) => now.has(sample.id) && now.get(sample.id) !== sample.url)

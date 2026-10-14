@@ -6,18 +6,22 @@ import {
   LOCAL_FOLDS_STORAGE_KEY,
   MEMOS_FOLDER_ID,
   addFolderInfo,
+  awaitedFolders,
   findDesktopLocalFolders,
   folderInfo,
   folderLabel,
   folderLine,
   folderSamples,
+  foldersBySound,
   inTreeOrder,
   keepFolds,
+  listedSounds,
   localTabInfo,
   localTree,
   sameFolderSamples,
   shellFolder,
   storedFolds,
+  type AddedFolder,
   type LocalFile,
   type LocalFolderView,
   type TreeRow,
@@ -78,11 +82,11 @@ describe('a folder’s files as Local sounds', () => {
     expect(files.map((listed) => listed.key)).toEqual(['k1', 'k2', 'k3', 'k4'])
   })
 
-  it('takes a folder of the shell’s as one whose files go by their names and are fetched from the shell', () => {
+  it('takes a folder of the shell’s as one whose files go by their names, say its name as their folder and are fetched from the shell', () => {
     const folder = shellFolder({ id: 'abc', name: 'Sounds', path: '/Users/someone/Sounds', files: [{ key: 'a'.repeat(32), name: 'Kick.wav', former: [], size: 5, modified: 9 }], error: null, more: 3 })
     // The shell watches it: there is nothing to read again by hand.
     expect(folder).toMatchObject({ id: 'abc', name: 'Sounds', path: '/Users/someone/Sounds', error: null, more: 3, asks: false, reading: false, again: false })
-    expect(folder.files).toEqual([{ key: 'a'.repeat(32), name: 'Kick.wav', former: [], size: 5, modified: 9, byName: true, url: `/watched-folder/${'a'.repeat(32)}?v=9-5` }])
+    expect(folder.files).toEqual([{ key: 'a'.repeat(32), name: 'Kick.wav', former: [], size: 5, modified: 9, byName: true, folder: 'Sounds', url: `/watched-folder/${'a'.repeat(32)}?v=9-5` }])
   })
 
   it('takes a folder the shell has not read yet as one being read, which its head says in place of calling it empty', () => {
@@ -91,6 +95,51 @@ describe('a folder’s files as Local sounds', () => {
     const view: LocalFolderView = { id: folder.id, kind: 'added', name: folder.name, path: folder.path, samples: [], error: folder.error, more: folder.more, asks: folder.asks, reading: folder.reading, again: folder.again }
     expect(folderLine(view)).toEqual({ text: 'Reading…', alarm: false })
     expect(folderLine({ ...view, reading: false })).toEqual({ text: 'No audio files in it.', alarm: false })
+  })
+})
+
+describe('what a piece is told of the folders added', () => {
+  const folder = (name: string, files: LocalFile[] = [], more: Partial<AddedFolder> = {}): AddedFolder => ({ id: name, name, path: null, files, error: null, more: 0, asks: false, reading: false, again: true, ...more })
+  const kick = (key: string, of: string): LocalFile => ({ ...file(key, 'Kick.wav'), folder: of })
+
+  it('has a sound wait only for a folder nothing is known of yet: one read for the first time, or one the browser asks about', () => {
+    expect(
+      awaitedFolders([
+        folder('Read', [kick('a', 'Read')]),
+        folder('Empty'),
+        folder('First read', [], { reading: true }),
+        folder('Asks', [], { asks: true }),
+        // Listed before: what is known of it stands while it is read again, and when the browser asks again.
+        folder('Read again', [kick('b', 'Read again')], { reading: true }),
+        folder('Asks again', [kick('c', 'Asks again')], { asks: true }),
+        // One that cannot be read is not waited for, nor while it is tried again.
+        folder('Gone', [], { error: 'The folder is not there now.' }),
+        folder('Gone, tried again', [], { error: 'The folder is not there now.', reading: true }),
+      ]),
+    ).toEqual(['First read', 'Asks'])
+    expect(awaitedFolders([])).toEqual([])
+    // As the shell says of one at launch, before it has read it.
+    expect(awaitedFolders([shellFolder({ id: 'abc', name: 'Sounds', path: '/Sounds', files: [], error: null, more: 0, reading: true })])).toEqual(['Sounds'])
+  })
+
+  it('lists the sounds of the folders listed now, in their order: a folder off the list takes its sounds with it at once', () => {
+    const kept = new Map([
+      ['one', [sound(-1, 'Kick.wav'), sound(-2, 'Snare.wav')]],
+      ['two', [sound(-3, 'Rain.wav')]],
+    ])
+    expect(listedSounds([{ id: 'one' }, { id: 'two' }], kept).map((item) => item.id)).toEqual([-1, -2, -3])
+    expect(listedSounds([{ id: 'two' }, { id: 'one' }], kept).map((item) => item.id)).toEqual([-3, -1, -2])
+    // The first is off the list, and what was kept of its files is not let go yet: none of them is listed.
+    expect(listedSounds([{ id: 'two' }], kept).map((item) => item.id)).toEqual([-3])
+    // A folder just listed, whose files have no ids yet, has nothing to list.
+    expect(listedSounds([{ id: 'two' }, { id: 'three' }], kept).map((item) => item.id)).toEqual([-3])
+    expect(listedSounds([], kept)).toEqual([])
+  })
+
+  it('says which folder each sound is a file of, and nothing of a file that says none or has no id', () => {
+    const folders = [folder('Pack one', [kick('a', 'Pack one'), file('loose', 'Loose.wav')]), folder('Pack two', [kick('b', 'Pack two'), kick('c', 'Pack two')])]
+    const ids = new Map([['a', -1], ['loose', -2], ['b', -3]])
+    expect([...foldersBySound(folders, ids)]).toEqual([[-1, 'Pack one'], [-3, 'Pack two']])
   })
 })
 

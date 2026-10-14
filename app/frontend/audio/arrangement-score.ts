@@ -970,13 +970,20 @@ export interface SoundSpec {
   /** Brush colour index. */
   colour?: number
   durationSec?: number | null
+  /** For a file of a folder added under Local: the folder's own name, which says which of two files of one name it is. */
+  folder?: string
 }
 
-/** A source's `meta`: the sound's display name and brush colour, and whether it came from the local folder. */
+/**
+ * A source's `meta`: the sound's display name and brush colour, whether it
+ * came from the local folder, and for one that did, the name of the folder
+ * added under Local that its file was in when it was first painted with.
+ */
 export interface SoundMeta {
   name?: string
   colour?: number
   local?: boolean
+  folder?: string
 }
 
 export function soundMeta(source: Pick<ScoreSource, 'meta'> | undefined): SoundMeta {
@@ -985,6 +992,66 @@ export function soundMeta(source: Pick<ScoreSource, 'meta'> | undefined): SoundM
     name: typeof meta.name === 'string' ? meta.name : undefined,
     colour: typeof meta.colour === 'number' ? meta.colour : undefined,
     local: meta.local === true ? true : undefined,
+    folder: meta.local === true && typeof meta.folder === 'string' && meta.folder !== '' ? meta.folder : undefined,
+  }
+}
+
+/** A source's `meta` without the folder's name: the same one where it says none. */
+function withoutFolder<Meta>(meta: Meta): Meta {
+  if (typeof meta !== 'object' || meta === null || !('folder' in meta)) return meta
+  const { folder: _folder, ...rest } = meta as Meta & { folder: unknown }
+  return rest as Meta
+}
+
+/**
+ * A score as it leaves this computer (saved to the account, written to a
+ * file, published, sent to another station): without the name of the folder
+ * a local sound was painted from (`SoundMeta.folder`). That name says which
+ * of two files of one name a sound is among the folders added here, and is
+ * of use only here, where the piece on the field keeps it. The same score
+ * where no sound says one.
+ */
+export function withoutFolders(score: unknown): unknown {
+  if (typeof score !== 'object' || score === null) return score
+  const { sources } = score as { sources?: unknown }
+  if (!Array.isArray(sources)) return score
+  let dropped = false
+  const lighter = sources.map((source: unknown) => {
+    if (typeof source !== 'object' || source === null) return source
+    const { meta } = source as { meta?: unknown }
+    const without = withoutFolder(meta)
+    if (without === meta) return source
+    dropped = true
+    return { ...source, meta: without }
+  })
+  return dropped ? { ...score, sources: lighter } : score
+}
+
+/**
+ * An operation as it leaves this computer for another station: what it says
+ * of a sound, without that name. Every operation that can carry a source's
+ * `meta` is here; the same operation where it carries no folder's name.
+ */
+export function opWithoutFolders(op: Operation): Operation {
+  switch (op.type) {
+    case 'source.add': {
+      const meta = withoutFolder(op.source.meta)
+      return meta === op.source.meta ? op : { ...op, source: { ...op.source, meta } }
+    }
+    case 'source.update': {
+      const meta = withoutFolder(op.patch.meta)
+      return meta === op.patch.meta ? op : { ...op, patch: { ...op.patch, meta } }
+    }
+    case 'batch': {
+      const ops = op.ops.map(opWithoutFolders)
+      return ops.some((inner, index) => inner !== op.ops[index]) ? { ...op, ops } : op
+    }
+    case 'score.replace': {
+      const score = withoutFolders(op.score) as Score
+      return score === op.score ? op : { ...op, score }
+    }
+    default:
+      return op
   }
 }
 
@@ -993,8 +1060,12 @@ function soundSource(sound: SoundSpec): ScoreSource {
   if (sound.colour != null) meta.colour = sound.colour
   // Local files get negative ids and addresses that mean nothing after a
   // reload (local-file-url.ts): the name is what relinks them when the folder
-  // is opened again, or the watched folder is listed again.
-  if (sound.sampleId < 0) meta.local = true
+  // is opened again, or the watched folder is listed again, and the folder's
+  // name says which of two files of that name it is.
+  if (sound.sampleId < 0) {
+    meta.local = true
+    if (sound.folder) meta.folder = sound.folder
+  }
   const source: ScoreSource = { id: sampleSourceId(sound.sampleId), meta }
   if (sound.url && !isLocalFileUrl(sound.url)) source.url = sound.url
   if (sound.durationSec != null) source.durationSec = sound.durationSec

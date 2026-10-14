@@ -475,6 +475,14 @@ export interface ArrangementSound {
   colour: number | null
   /** It came from the local folder, so only opening that folder again brings its audio back. */
   local: boolean
+  /**
+   * The name of the folder added under Local that a local sound's file was
+   * in when it was first painted with: which of two files of one name it
+   * is. Left out for any other sound, for a recording of the watched folder
+   * or a file picked by itself, and for a local sound painted before pieces
+   * kept this.
+   */
+  folder?: string
   durationSec: number | null
   strokes: number
   /**
@@ -514,6 +522,7 @@ export function soundsOf(score: Score): ArrangementSound[] {
       url: source?.url ?? '',
       colour: meta.colour ?? null,
       local: meta.local === true,
+      ...(meta.folder !== undefined ? { folder: meta.folder } : {}),
       durationSec: source?.durationSec ?? null,
       strokes: strokes.get(sampleId) ?? 0,
       channel,
@@ -1187,6 +1196,7 @@ function sameSounds(a: readonly ArrangementSound[], b: readonly ArrangementSound
         sound.url === other.url &&
         sound.colour === other.colour &&
         sound.local === other.local &&
+        sound.folder === other.folder &&
         sound.durationSec === other.durationSec &&
         sound.strokes === other.strokes &&
         sound.channel === other.channel &&
@@ -1451,6 +1461,7 @@ export class Arrangement {
   readonly bracePlays: boolean
   /** How many channels a sound's audio has, where the page has it (`listenWith`). */
   private ear: ((sampleId: number) => number | undefined) | null = null
+  private place: ((sampleId: number) => string | undefined) | null = null
 
   /**
    * `bracePlays`: the piece is played under its loop brace, by an engine that
@@ -1598,7 +1609,22 @@ export class Arrangement {
    * undo step: the track stays once made, like the mixer row it backs.
    */
   ensureSound(sound: SoundSpec): void {
-    this.addSound(soundOps(this.document.score, sound))
+    this.addSound(soundOps(this.document.score, { ...sound, folder: sound.folder ?? this.folderOf(sound.sampleId) }))
+  }
+
+  /**
+   * Says which folder added under Local a local sound's file is in, where
+   * the page lists such folders. What it answers is kept once for a sound,
+   * when the sound is first given its place in the document: the folder it
+   * is painted from stays its own (`watchedIds`), whatever file of its name
+   * stands in for it on a day that folder is not listed.
+   */
+  placeWith(place: ((sampleId: number) => string | undefined) | null): void {
+    this.place = place
+  }
+
+  private folderOf(sampleId: number): string | undefined {
+    return sampleId < 0 ? (this.place?.(sampleId) ?? undefined) : undefined
   }
 
   /** The mixer level of a sound's track (1 is unity), or null while the sound has no track. */
@@ -2984,6 +3010,7 @@ export class Arrangement {
         name: stroke.name,
         url: stroke.url,
         durationSec,
+        folder: this.folderOf(stroke.sampleId),
       })
       const source = sourceOf(score, stroke.sampleId)
       if (source && durationSec != null && source.durationSec == null) {

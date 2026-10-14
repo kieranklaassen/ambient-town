@@ -13,7 +13,7 @@ import {
   type StorageLike,
 } from '@kieranklaassen/live-mix'
 
-import { brushLaneId, brushTrackName, brushTrimId, sampleSourceId } from '@/audio/arrangement-score'
+import { brushLaneId, brushTrackName, brushTrimId, sampleSourceId, withoutFolders } from '@/audio/arrangement-score'
 import { MADE_SAMPLE_ID_BASE, madeSoundUrl, type MadeSound } from '@/audio/made-sounds'
 import { takeSampleId, takeUrl } from '@/audio/takes'
 
@@ -1095,6 +1095,35 @@ describe('a session, packed to be saved and unpacked to be opened', () => {
     const opened = unpackSession(saved, elsewhere)
     expect(new Arrangement(opened).strokes).toEqual(arrangement.strokes)
     expect(elsewhere.sound(MADE)).toEqual(sound(MADE))
+  })
+
+  it('leaves the folder a local sound was painted from on this computer: what is saved does not name it', () => {
+    const arrangement = new Arrangement()
+    arrangement.ensureSound({ sampleId: -2, name: 'Drums/Kick.wav', folder: 'Pack two' })
+    arrangement.ensureSound({ sampleId: 7, name: 'Rain', url: '/rain.wav' })
+    // The piece on the field keeps it, and so does what this browser stores of the field.
+    expect(arrangement.serialize()).toContain('Pack two')
+    const before = arrangement.serialize()
+
+    const packed = packSession(arrangement.serialize(), new MadeLibrary())
+    expect(JSON.stringify(packed)).not.toContain('Pack two')
+    // Everything else of the sound is as it was: its name, and that it is a local file.
+    const sources = (packed.score as { sources: { id: string; meta?: Record<string, unknown> }[] }).sources
+    expect(sources.find((source) => source.id === sampleSourceId(-2))?.meta).toEqual({ name: 'Drums/Kick.wav', local: true })
+    expect(sources.find((source) => source.id === sampleSourceId(7))).toEqual(arrangement.score.sources.find((source) => source.id === sampleSourceId(7)))
+    // And the piece on the field is not touched by being packed.
+    expect(arrangement.serialize()).toBe(before)
+    // Opened again, the sound is known by its name alone, as one painted before pieces kept a folder.
+    const opened = new Arrangement(unpackSession(JSON.parse(JSON.stringify(packed)) as { score: unknown; made: unknown[] }, new MadeLibrary()))
+    expect(opened.snapshot.sounds.find((sound) => sound.sampleId === -2)).toMatchObject({ name: 'Drums/Kick.wav', local: true })
+    expect(opened.snapshot.sounds.find((sound) => sound.sampleId === -2)).not.toHaveProperty('folder')
+  })
+
+  it('packs a score with no such folder as it is, and leaves what is no score alone', () => {
+    const score = { tracks: [], sources: [{ id: '1', meta: { name: 'Rain' } }, { id: '2' }, 'odd'] }
+    expect(withoutFolders(score)).toEqual(score)
+    expect(withoutFolders(null)).toBeNull()
+    expect(withoutFolders({ tracks: [] })).toEqual({ tracks: [] })
   })
 
   it('refuses what this app did not save, before anything is added to the library', () => {

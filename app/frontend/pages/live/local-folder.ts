@@ -47,8 +47,14 @@ export function isAudioFile(file: File): boolean {
   return file.type.startsWith('audio/') && !file.type.includes('midi')
 }
 
-/** A local sound the arrangement already uses: a listed file of the same name takes its id, and its strokes with it. */
-export type KnownLocalSound = Pick<SampleItem, 'id' | 'name'>
+/**
+ * A local sound the arrangement already uses: a listed file of the same name
+ * takes its id, and its strokes with it. `folder` is the name of the folder
+ * added under Local that the piece says its file is in, where it says.
+ */
+export interface KnownLocalSound extends Pick<SampleItem, 'id' | 'name'> {
+  folder?: string | null
+}
 
 /** A file of a folder added under Local, by the id it has and the names it answers to. */
 export interface LocalFileName extends KnownLocalSound {

@@ -10,7 +10,7 @@ import { apply as applyOperation, parseScore, serializeScore, type Operation, ty
 import { DEFAULT_BARS, DEFAULT_BPM, setFieldBars, setFieldTempo } from '@/audio/tempo'
 import { Arrangement, type StationEdit } from '@/pages/live/arrangement'
 import { pieceDigest } from './digest'
-import { createTestStations, pieceText, testStroke, type TestMain, type TestStations } from './piece-testing'
+import { TEST_BEAT_MS, createTestStations, pieceText, testStroke, type TestMain, type TestStations } from './piece-testing'
 import { unpack, type Arrival, type Message, type Op, type Sent, type Unnumbered } from './wire'
 
 /** As the publisher has them: a remote this many entries behind is sent the piece whole, and one not heard this long is taken as gone. */
@@ -272,6 +272,70 @@ describe('what is done to the piece where it plays', () => {
     }
     expect(serializeScore(piece)).toBe(pieceText(main.arrangement))
     expect(ids(main.arrangement.strokes)).toEqual(['z'])
+  })
+})
+
+describe('the folder a local sound was painted from', () => {
+  /** A stroke of a file of a folder added under Local: a sound with an id below zero and an address that means nothing elsewhere. */
+  const localStroke = (id: string, startSec: number, sampleId: number, name: string) =>
+    testStroke(id, startSec, { sampleId, name, url: `blob:${name}` })
+  const folders = (main: TestMain) => main.arrangement.snapshot.sounds.map((sound) => sound.folder)
+
+  it('stays on the main station: the piece that goes whole and every entry are without it', async () => {
+    const main = stations.main()
+    main.arrangement.placeWith((sampleId) => (sampleId === -1 ? 'Pack two' : 'Pack three'))
+    main.arrangement.commit([localStroke('a', 0, -1, 'Kick.wav')], 'Paint')
+    expect(folders(main)).toEqual(['Pack two'])
+
+    const remote = bareRemote(stations, 'r1')
+    const snap = await attach(remote, main)
+    expect(JSON.stringify(await unpack(snap.piece))).not.toContain('Pack two')
+    expect((await pieceOf(snap)).sources.map((source) => source.meta)).toEqual([{ name: 'Kick.wav', local: true }])
+
+    // Another one painted with while it is followed, which then goes by another name, is taken away and is put back.
+    main.arrangement.commit([...main.arrangement.strokes, localStroke('b', 4, -2, 'Snare.wav')], 'Paint')
+    main.arrangement.soundRenamed(-2, 'Snare 2.wav')
+    main.arrangement.commit(
+      main.arrangement.strokes.filter((item) => item.id !== 'b'),
+      'Erase',
+    )
+    main.arrangement.undo()
+    await settle()
+    const entries = remote.of('entry')
+    // What says something of a sound among them, also inside a batch: the sound given its place, its new name, and its place again.
+    const inside = (op: Operation): Operation[] => (op.type === 'batch' ? op.ops.flatMap(inside) : [op])
+    const kinds = entries.flatMap((entry) => inside(entry.op as Operation)).map((op) => op.type)
+    expect(kinds.filter((kind) => kind === 'source.add').length).toBeGreaterThanOrEqual(1)
+    expect(kinds).toContain('source.update')
+    expect(JSON.stringify(entries)).not.toContain('Pack')
+    // The main station keeps each, and the entries make the piece it sends whole.
+    expect(folders(main)).toEqual(['Pack two', 'Pack three'])
+    let piece = await pieceOf(snap)
+    for (const entry of entries) piece = applyOperation(piece, entry.op as Operation)
+    expect(serializeScore(piece)).toBe(pieceText(main.arrangement))
+  })
+
+  it('is left out of the digest the main station gives, so a remote that follows holds the same piece and asks for nothing', async () => {
+    const main = stations.main()
+    main.arrangement.placeWith(() => 'Pack two')
+    main.arrangement.commit([localStroke('a', 0, -1, 'Kick.wav')], 'Paint')
+    const remote = stations.remote('r1', main)
+    await settle(TEST_BEAT_MS * 2)
+    main.arrangement.commit([...main.arrangement.strokes, localStroke('b', 4, -2, 'Snare.wav')], 'Paint')
+    await settle(TEST_BEAT_MS * 2)
+
+    expect(folders(main)).toEqual(['Pack two', 'Pack two'])
+    expect(JSON.stringify(remote.arrangement.score)).not.toContain('Pack two')
+    expect(remote.follower.holds().seq).toBe(main.publisher.stands().seq)
+    // The main station's own piece says the folder, and the digest it gives is the one of what it sent.
+    expect(pieceDigest(main.arrangement.score)).not.toBe(main.publisher.stands().digest)
+    expect(pieceDigest(remote.arrangement.score)).toBe(main.publisher.stands().digest)
+
+    const asked = stations.said('need').length
+    await settle(TEST_BEAT_MS * 4)
+    expect(stations.said('need')).toHaveLength(asked)
+    expect(remote.follower.status).toMatchObject({ state: 'following', mismatches: 0 })
+    remote.close()
   })
 })
 
