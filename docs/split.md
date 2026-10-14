@@ -150,6 +150,16 @@ was made on the repeat.
   channels going into a filter change, as they do when a stereo source
   ends), and what it still rang with was lost: the most where the cut fell
   on a block of 128 frames. That was so before a stroke was cut once, too.
+- **The end of a stroke cut in its last repeat, by a hair.** Where a stroke
+  ends on a repeat, the piece after a cut inside its last repeat no longer
+  comes round: it plays its sound once, from the cut to the sound's end.
+  The engine lets a sound played once out by fading its last 5 ms where
+  its last frame stands off zero. The whole stroke ended as a sound that
+  comes round does: square where the sound's first frame is at rest. So
+  the last 5 ms of the stroke are faded after such a cut where they were
+  not, by no more than the sound's last frame stands off zero, and with no
+  step either way. A cut where the sound is at rest leaves the end as it
+  was. Not said by the line that passes.
 - **A cut between two frames of the audio, by a hair.** A source starts on
   a whole frame of the audio. A piece that starts between two frames is so
   a part of a frame from where the stroke had it, as a stroke moved there
@@ -220,8 +230,15 @@ and one cut for a stroke that repeats:
   whole file, its largest sample at -50 dBFS. The piece after the cut no
   longer comes round, and the engine ends a reversed clip that is played
   once otherwise than one that repeats (`mirrorSlice`, `releaseOf` in
-  live-mix: read there, not proven). Forwards the same cut is the rounding.
-  Not said by the line that passes.
+  live-mix: read there, not proven). Not said by the line that passes.
+- The same cut forwards is the rounding for the bell, which has rung out
+  by its end, and not for every sound. The riff (8 s laid over 16 s) cut at
+  9.3, 10.5 and 15.9 s: the last 5 ms before the stroke's end are faded
+  where the whole stroke's were not, the largest sample 60 dB under full
+  scale, which is where the riff's last frame stands. Cut at 12.1 s, where
+  the riff is at rest, and on the repeat at 8 s, the file is the whole one.
+  The rehearsal of the engine's move of 14 October found the same with the
+  engine before it, and up to 66 dB under full scale for a loop of chords.
 - A level line: 58 dB under the sound (the hair above).
 - A cut between two frames of the audio: 45 dB under the sound at 0.3 of a
   frame and 58 dB under at 0.06 of one, even over everything after the cut.
