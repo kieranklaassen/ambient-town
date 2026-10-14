@@ -53,6 +53,13 @@ async function audioHost(): Promise<AudioTestHost> {
   return made
 }
 
+/** A host whose master is as a new piece has it: its plate first, its limiter last. */
+async function platedHost(): Promise<AudioTestHost> {
+  const made = await createAudioTestHost({ library: [RAIN, SEA] })
+  engines.push(made.engine)
+  return made
+}
+
 afterEach(async () => {
   vi.useRealTimers()
   vi.restoreAllMocks()
@@ -764,6 +771,32 @@ describe('listen', () => {
     expect(heard.chain.effects[1].readings).toBeUndefined()
   })
 
+  it('counts the change of the effect behind the vibe from what the vibe handed it, on the master', async () => {
+    const made = await platedHost()
+    const { outcome, opened } = await listen(made, { seconds: 1 }, ([master]) => {
+      const [plate, limiter] = master.ears.after
+      hand(master.ears.into!, tone(300, -12), 1)
+      hand(plate.ear, tone(300, -14), 1)
+      // The medium took 4 dB off before the limiter had it, and the limiter 2 more.
+      hand(limiter.before!, tone(300, -18), 1)
+      hand(limiter.ear, tone(300, -20), 1)
+      hand(master.ears.out, tone(300, -20), 1)
+    })
+    expect(opened[0].channel).toBe('master')
+    const heard = answer(outcome)
+    expect(heard.chain.in).toMatchObject({ levelDb: -15, peakDb: -12 })
+    expect(heard.chain.effects).toHaveLength(2)
+    expect(heard.chain.effects[0]).toMatchObject({ index: 0, deviceId: 'plate-reverb', levelDb: -17, changeDb: -2 })
+    expect(heard.chain.effects[0].afterVibe).toBeUndefined()
+    expect(heard.chain.effects[1]).toMatchObject({
+      index: 1,
+      deviceId: 'ambient-limiter',
+      levelDb: -23,
+      afterVibe: { levelDb: -21, peakDb: -18 },
+      changeDb: -2,
+    })
+  })
+
   it('gives a numbered row of readings as one list, and each of a pair by itself', async () => {
     const made = await audioHost()
     const { host, engine } = made
@@ -963,6 +996,45 @@ describe('openEars', () => {
     expect(feeds(before, ears.into!)).toBe(false)
     devices.forEach((device, index) => expect(feeds(device.output, ears.after[index].ear)).toBe(false))
     expect(ears.out.node.port.onmessage).toBeNull()
+  })
+
+  it('hears, on the master, what the vibe and Tone hand the effect behind them: they stand right behind its plate', async () => {
+    const { engine } = await platedHost()
+    const master = engine.engine.master
+    const [plate, limiter] = engine.masterEffects.inserts
+    expect(master.inserts).toEqual([plate, engine.vibeStage, engine.toneStage, limiter])
+
+    const ears = (await engine.openEars('master', null, { chain: true }))!
+    expect(ears.after.map((point) => point.device)).toEqual([plate, limiter])
+    // The way in is what the fader sends, and the plate is the first to take it.
+    expect(feeds(master.input, ears.into!)).toBe(true)
+    expect(feeds(plate.output, ears.after[0].ear)).toBe(true)
+    expect(ears.after[0].before).toBeUndefined()
+    // The limiter is handed what the Tone filter puts out, not what the plate did.
+    expect(feeds(limiter.output, ears.after[1].ear)).toBe(true)
+    const handed = ears.after[1].before!
+    expect(feeds(engine.toneStage.output, handed)).toBe(true)
+    expect(feeds(plate.output, handed)).toBe(false)
+    expect(handed.recording).toBe(false)
+
+    ears.close()
+    expect(feeds(engine.toneStage.output, handed)).toBe(false)
+    expect(handed.node.port.onmessage).toBeNull()
+  })
+
+  it('takes the master\'s way in from behind the vibe and Tone where they stand first: a piece without its plate', async () => {
+    const { host, engine } = await platedHost()
+    await ok(host, 'remove_effect', { channel: 'master', index: 0 })
+    const master = engine.engine.master
+    const [limiter] = engine.masterEffects.inserts
+    expect(master.inserts).toEqual([engine.vibeStage, engine.toneStage, limiter])
+
+    const ears = (await engine.openEars('master', null, { chain: true }))!
+    expect(ears.after.map((point) => point.device)).toEqual([limiter])
+    expect(feeds(engine.toneStage.output, ears.into!)).toBe(true)
+    expect(feeds(master.input, ears.into!)).toBe(false)
+    expect(ears.after[0].before).toBeUndefined()
+    ears.close()
   })
 
   it('opens one ear where the chain is not asked for, and none on a sound that has no channel', async () => {

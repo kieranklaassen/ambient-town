@@ -1,9 +1,12 @@
 // The workstation's controllable parameters, described once as live-mix
 // `ControlTarget`s with what the knobs need (label, group, range, default).
 // Where each one stands is the arrangement's: the levels, pans and the
-// monitor switch are their strips' own in the document, and the master
-// reverb's knobs an entry of its `meta`. Turning one is an edit of the
-// arrangement, saved with it and one undo step for the whole turn.
+// monitor switch are their strips' own in the document, and the Reverb
+// controls are the knobs of the master's plate, an effect of its chain
+// (`MASTER_REVERB` in `arrangement-score.ts`). Turning one is an edit of the
+// arrangement, saved with it and one undo step for the whole turn. A piece
+// whose plate was taken off has nothing for them to turn, but for Mix:
+// turned up, it puts the plate back, first on the master.
 // The mapping layer — table, learn, resolution, persistence — is the library's
 // `ControlSurface` (U36); this module maps U27's control ids onto targets so
 // stored format-1 tables keep working, and builds the surface over the engine.
@@ -22,6 +25,7 @@ import {
   isActionTarget,
   isBooleanTarget,
   loadMappingTable,
+  patchDeviceParams,
   resolveStripHost,
   saveMappingTable,
   type ControlSource,
@@ -29,7 +33,6 @@ import {
   type ControlWrite,
   type ControlWriteHook,
   type Device,
-  type JsonObject,
   type MappingMode,
   type MappingRange,
   type MappingTable,
@@ -39,18 +42,28 @@ import {
   type ScoreDocument,
   type StorageLike,
 } from '@kieranklaassen/live-mix'
-import { PLATE_REVERB_PARAMS, type PlateReverbParamName } from '@kieranklaassen/live-mix/dsp'
+import { PLATE_REVERB_DESCRIPTOR, PLATE_REVERB_PARAMS, type PlateReverbParamName } from '@kieranklaassen/live-mix/dsp'
 
 import {
   DEFAULT_MASTER_GAIN,
-  REVERB_META,
+  MASTER_REVERB,
+  PLATE_DEFAULTS,
+  PLATE_FEEDBACK_MAX,
+  REVERB_PARAMS,
   brushSampleId,
   brushTracksOf,
   brushTrimId,
   channelSampleId,
+  masterReverb,
+  masterReverbIdHeld,
+  masterReverbOf,
   soundStripOwner,
+  type ReverbParam,
+  type ReverbValues,
 } from './arrangement-score'
 import type { LiveEngine } from './live-engine'
+
+export { REVERB_PARAMS, type ReverbParam, type ReverbValues }
 
 export type LiveControlId =
   | 'reverb.mix'
@@ -87,8 +100,8 @@ export interface LiveControlSpec {
 
 /** Fader range shared by every strip level control (unity = 1). */
 export const STRIP_LEVEL_MAX = DEFAULT_LEVEL_MAX
-/** The plate's instance id on the surface: `{ kind: 'device', device: 'reverb', param }`. */
-export const REVERB_DEVICE_ID = 'reverb'
+/** The plate's instance id on the surface, which is its id in the arrangement: `{ kind: 'device', device: 'reverb', param }`. */
+export const REVERB_DEVICE_ID = MASTER_REVERB
 /** Where U27 stored its table; the surface keeps the key and migrates format 1. */
 export const MIDI_MAP_STORAGE_KEY = 'ambient-live:midi-map'
 /** Where the keys of the computer keyboard that were given a control are kept. */
@@ -103,9 +116,6 @@ const PLACED_DEVICE = /^@(.+)#(\d+)$/
 export function placedDeviceId(strip: string, index: number): string {
   return `@${strip}#${index}`
 }
-
-/** Decay and damping stop short of 1 (an endless tail); the plate's own spec allows it. */
-const PLATE_FEEDBACK_MAX = 0.99
 
 const plate = (
   id: LiveControlId,
@@ -226,39 +236,65 @@ function clampUnit(value: number): number {
 
 // Where the arrangement keeps them ------------------------------------------------
 
-/** The master reverb's knobs, by the plate's own parameter names. */
-export const REVERB_PARAMS = ['mix', 'decay', 'damping', 'predelayMs'] as const
-export type ReverbParam = (typeof REVERB_PARAMS)[number]
-export type ReverbValues = Readonly<Record<ReverbParam, number>>
-
 const REVERB_CONTROL: Readonly<Record<ReverbParam, LiveControlSpec>> = Object.fromEntries(
   LIVE_CONTROLS.flatMap((spec) =>
     spec.target.kind === 'device' ? [[spec.target.param as ReverbParam, spec] as const] : [],
   ),
 ) as Record<ReverbParam, LiveControlSpec>
 
-function reverbEntry(score: Score): JsonObject {
-  const entry = score.meta?.[REVERB_META]
-  return typeof entry === 'object' && entry !== null && !Array.isArray(entry) ? entry : {}
+/** The knobs a device of the document stands on: its preset's, with its own over them. */
+function platedParams(device: ScoreDevice): Readonly<Record<string, number>> {
+  try {
+    return patchDeviceParams(PLATE_REVERB_DESCRIPTOR, device)
+  } catch {
+    // A preset this build's plate does not have: what the device itself names is all there is to read.
+    return device.params
+  }
 }
 
-/** Where the document puts the master reverb's knobs; one it does not name is at the plate's default. */
+/**
+ * Where the master's plate has its knobs (`masterReverbOf`), as the Reverb
+ * controls read them. A piece whose plate was taken off has no reverb of the
+ * master's own: Mix reads 0, and the other knobs read where the plate comes
+ * in when Mix brings it back.
+ */
 export function reverbOf(score: Score): ReverbValues {
-  const entry = reverbEntry(score)
+  const device = masterReverbOf(score)
+  if (!device) return { ...PLATE_DEFAULTS, mix: 0 }
+  const set = platedParams(device)
   const values = {} as Record<ReverbParam, number>
   for (const param of REVERB_PARAMS) {
     const spec = REVERB_CONTROL[param]
-    const value = entry[param]
+    const value = set[param]
     values[param] = typeof value === 'number' ? clampLiveControl(spec, value) : spec.default
   }
   return values
 }
 
-/** The edit that turns one knob of the master reverb, or none when it already stands there. */
+/**
+ * The edit that turns one knob of the master's plate, or none when it
+ * already stands there. On a piece without the plate, Mix turned up puts the
+ * plate back, first on the master and otherwise as a plain piece has it; no
+ * other knob has anything to turn there. A plate that is switched off is
+ * turned all the same and stays off.
+ */
 export function reverbOps(score: Score, param: ReverbParam, value: number): Operation[] {
   const next = clampLiveControl(REVERB_CONTROL[param], value)
+  const device = masterReverbOf(score)
+  if (!device) {
+    // Its id on another device: there is no place for the plate to come back to.
+    if (param !== 'mix' || next <= 0 || masterReverbIdHeld(score)) return []
+    return [
+      {
+        type: 'device.add',
+        owner: MASTER_OWNER,
+        device: masterReverb(score, { ...PLATE_DEFAULTS, mix: next }),
+        index: 0,
+      },
+    ]
+  }
   if (reverbOf(score)[param] === next) return []
-  return [{ type: 'score.setMeta', patch: { [REVERB_META]: { ...reverbEntry(score), [param]: next } } }]
+  return [{ type: 'device.setParam', device: device.id, param, value: next }]
 }
 
 /** Where the document puts a control. A strip it does not have yet (an older save, before audio) reads as the default. */
@@ -417,23 +453,45 @@ export interface LiveControlSurfaceOptions {
   history?: boolean
 }
 
-/** The device behind a surface id: the plate, one the arrangement holds, or one named by its place on a strip. */
+/** The device behind a surface id: one the arrangement holds (the master's plate among them), or one named by its place on a strip. */
 function deviceFor(engine: LiveEngine | null, id: string): Device | undefined {
   if (!engine) return undefined
-  if (id === REVERB_DEVICE_ID) return engine.plate
   const placed = PLACED_DEVICE.exec(id)
   if (placed) {
     const [, strip, index] = placed
-    const master = engine.engine.master
+    // A place on the master is a place among its effects, as its chain is drawn.
+    const master = engine.masterEffects
     const inserts = master.name === strip ? master.inserts : resolveStripHost(engine.engine, strip)?.strip.inserts
     return inserts?.[Number(index)]
   }
   try {
     return engine.renderer.device(id)
   } catch {
+    // The master's plate, taken off: its controls answer all the same, so that Mix turned up brings it back.
+    if (id === REVERB_DEVICE_ID) return absentPlate(engine.arbiter.score)
     // The arrangement has no such device (any more): the mapping waits for it.
     return undefined
   }
+}
+
+/**
+ * What answers for the master's plate while the graph has none: its knobs
+ * where `reverbOf` reads them (Mix at 0 in a piece without it), and nothing
+ * to write to. A turn of one is the arrangement's to make (`reverbOps` in
+ * `arrangementWriter`), and the surface asks for a device before it hands a
+ * turn over. That goes for a plate the piece has and the graph is still
+ * making too: a knob swept up from nothing brings the plate back with its
+ * first step, and the rest of the sweep is not to be lost while it is made.
+ * Nothing where the plate has no place to come back to.
+ */
+function absentPlate(score: Score): Device | undefined {
+  if (!masterReverbOf(score) && masterReverbIdHeld(score)) return undefined
+  const absent: Pick<Device, 'params' | 'getParam' | 'setParam'> = {
+    params: PLATE_REVERB_PARAMS,
+    getParam: (param) => reverbOf(score)[param as ReverbParam],
+    setParam: () => {},
+  }
+  return absent as Device
 }
 
 /**
@@ -441,7 +499,7 @@ function deviceFor(engine: LiveEngine | null, id: string): Device | undefined {
  * screen is: saved with it, shown by the knob and undone in one step. That
  * goes for a painted sound's strip and an effect's knob, and for the
  * workstation's own controls too: its levels are strips of the document, and
- * the master reverb's knobs an entry of its `meta`, which the engine follows.
+ * its Reverb controls the knobs of the master's plate, an effect of its chain.
  */
 function arrangementWriter(live: () => LiveEngine | null, history = true): ControlWriteHook {
   const writers = new WeakMap<LiveEngine, ControlWriteHook>()
@@ -450,8 +508,10 @@ function arrangementWriter(live: () => LiveEngine | null, history = true): Contr
     const engine = live()
     if (!engine) return false
     const spec = liveControlFor(write.target)
-    if (spec && spec.target.kind === 'device') {
-      // The plate is the engine's own device: the document keeps its knobs in `meta`.
+    // Another effect going by the plate's id is written as any effect is: its knob of that name is its own.
+    const plated = masterReverbOf(engine.arbiter.score) !== null || !masterReverbIdHeld(engine.arbiter.score)
+    if (spec && spec.target.kind === 'device' && plated) {
+      // The workstation's own range (Decay stops short of an endless tail), and Mix brings back a plate that was taken off.
       const param = spec.target.param as ReverbParam
       const ops = reverbOps(engine.arbiter.score, param, write.value)
       if (ops.length > 0) {

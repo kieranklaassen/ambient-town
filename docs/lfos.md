@@ -42,11 +42,11 @@ export, and each edit is an undo step (a drag of Rate or Depth is one).
 ## Which knobs
 
 Knobs of **effects**, on every channel: a painted sound, Keys, the Mic and
-the Master. Not yet: the instrument's own knobs, the mixer's faders and the
-master reverb's four knobs.
+the Master, its plate reverb among them. Not yet: the instrument's own knobs
+and the mixer's faders.
 
-A right-click on a knob that takes none (an instrument's own, the master
-reverb's, an input's) still opens the menu, with one note in it: that the
+A right-click on a knob that takes none (an instrument's own, an input's)
+still opens the menu, with one note in it: that the
 knob takes no LFO, and that LFOs go on the knobs of effects. A right-click
 on a knob never does nothing.
 

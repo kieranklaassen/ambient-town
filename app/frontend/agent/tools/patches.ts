@@ -11,6 +11,7 @@ import {
   FACTORY_PRESET_CATEGORIES,
 } from '@kieranklaassen/live-mix/dsp'
 
+import { masterChainPinned } from '@/audio/arrangement-score'
 import { withCurrentPatchIds } from '@/audio/device-ids'
 import { CHAINS, PRESETS, describeFactoryDevice, planarFromSample, presetPhrase, type PresetPatch } from '@/audio/factory'
 import { PACKS, packById, packChainsArrived, packPresets } from '@/audio/factory-packs'
@@ -419,7 +420,7 @@ export const patchTools: AgentTool[] = [
     name: 'load_chain',
     title: 'Load a chain',
     description:
-      'Puts an effect chain on a channel in place of the effects it has: a click on a row of the Chains list, with "Onto" set to the channel. It is saved with the arrangement and one undo step. On the master the limiter stays, last, after the chain; a chain that brings a limiter of its own puts that one in its place, and the Auto gain the piece\'s limiter had goes over to it unless the chain names its own, so the piece is not dropped by what Auto gain had added.',
+      'Puts an effect chain on a channel in place of the effects it has: a click on a row of the Chains list, with "Onto" set to the channel. It is saved with the arrangement and one undo step. On the master a plate reverb that is first stays first, and the limiter stays, last, after the chain; a chain that brings a limiter of its own puts that one in its place, and the Auto gain the piece\'s limiter had goes over to it unless the chain names its own, so the piece is not dropped by what Auto gain had added.',
     area: 'patches',
     input: object({ patchId: PATCH_ID, ...CHANNEL_ARGUMENTS }, ['patchId', 'channel']),
     needsAudio: true,
@@ -622,7 +623,7 @@ export const patchTools: AgentTool[] = [
     name: 'save_chain',
     title: 'Save an effect chain',
     description:
-      `Makes an effect chain (an effect preset) and keeps it in the Chains list under "Made". Either list its effects, or leave effects out and name a channel to capture the effects on it right now. Give id to replace a made chain. ${MEASURED}`,
+      `Makes an effect chain (an effect preset) and keeps it in the Chains list under "Made". Either list its effects, or leave effects out and name a channel to capture the effects on it right now (on the master without a plate reverb that is first, which load_chain leaves standing). Give id to replace a made chain. ${MEASURED}`,
     area: 'patches',
     input: object(
       {
@@ -653,8 +654,17 @@ export const patchTools: AgentTool[] = [
       if (!effects) {
         if (!args.channel) fail('Give effects, or a channel to capture the effects from.')
         const { target } = await resolveChannel(host, { channel: args.channel, soundId: args.soundId })
-        effects = target.host.inserts.slice(target.pinned).map(capturePatchDevice)
-        if (effects.length === 0) fail(`The ${args.channel} channel has no effects to capture.`)
+        // On the master a chain is what comes behind the plate while that is the first thing there, as
+        // load_chain leaves it standing: captured with it, a chain loaded back would put a second plate behind the first.
+        const kept = args.channel === 'master' ? masterChainPinned(needEngine(host).arbiter.score) : 0
+        effects = target.host.inserts.slice(target.pinned + kept).map(capturePatchDevice)
+        if (effects.length === 0) {
+          fail(
+            kept > 0
+              ? 'The master channel has no effects behind its plate reverb to capture: the plate stays with the piece, and a chain is what comes after it.'
+              : `The ${args.channel} channel has no effects to capture.`,
+          )
+        }
       }
       const tried = checkedPatch(host, {
         id: saveId(host, 'chain', args.id, args.name),

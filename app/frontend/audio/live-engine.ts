@@ -8,7 +8,7 @@
 //   synth (InstrumentTrack) ──────────────────────┐
 //   brush tracks (one AudioTrack per sample,      │
 //     each with a level-automation insert)        │
-//     → clips (GroupTrack) ───────────────────────┼→ master fader (0.8) → plate reverb → vibe stage → limiter → meter → destination
+//     → clips (GroupTrack) ───────────────────────┼→ master fader (0.8) → plate reverb → vibe stage → effects, limiter last → meter → destination
 //   live input (LiveInputTrack) ──────────────────┤  (getUserMedia, monitoring through the same mix)
 //   sample audition (a sine core of its own) ─────┘
 //
@@ -19,7 +19,7 @@
 // as it is, or one input played from both sides.
 //
 // A second capture is always on (`keep-buffer.ts`): one channel (the synth by
-// default, or the input, the clips group, or the whole mix after the plate)
+// default, or the input, the clips group, or the whole mix after the master's effects)
 // runs into a buffer that holds the last pass of the loop, so what was just
 // played can be kept as a stroke after the fact, with nothing armed.
 //
@@ -36,8 +36,15 @@
 // and effects, and the effects added to the master are declared in the
 // arrangement's score document (`arrangement-score.ts`); the library's
 // renderer keeps the graph in step with it, so an edit, an undo and a reload
-// all reach the audio the same way. The plate, the live input and the core
-// that auditions samples are made by hand and stay outside the document.
+// all reach the audio the same way. The live input and the core that
+// auditions samples are made by hand and stay outside the document.
+//
+// The plate every channel runs into is one of the master's effects in the
+// document too, the first of them (`MASTER_REVERB` in `arrangement-score.ts`):
+// it can be turned, switched off, moved and taken away like any other. It
+// used to be built into this engine. The two stages the engine does put on
+// the master itself (the vibe's medium, the Tone filter of a performance)
+// stand right behind it, where they always were (`master-stages.ts`).
 //
 // The limiter is one of the master's effects in the document: every piece
 // starts with it there, on, turning a quiet mix up to its ceiling, and it stays last when an effect or
@@ -54,7 +61,7 @@
 //
 // The piece has a vibe (`vibes.ts`), kept in the document: the room strokes
 // further back are sent into, and a medium (tape, a record, a radio) the
-// whole mix is put on after the plate (`vibe-stage.ts`). The engine follows
+// whole mix is put on after the master's plate (`vibe-stage.ts`). The engine follows
 // the document's choice, so picking a vibe, undoing it and opening a saved
 // session all sound the same way, and a bounce built on the same document
 // has it too.
@@ -110,10 +117,10 @@ import {
   registerMissingNativeDevices,
 } from '@kieranklaassen/live-mix/native'
 import {
+  PLATE_REVERB_DESCRIPTOR,
   SAMPLE_DEVICE_IDS,
   createPlateReverb,
   registerStockWasmDevices,
-  type PlateReverb,
   type WasmDeviceOptions,
   type ZoneMap,
   type ZonePlan,
@@ -147,6 +154,8 @@ import {
   madeInstrumentEntry,
   madeInstrumentOf,
   isRenderable,
+  masterChainPinned,
+  masterReverbOf,
   repairOps,
   restoreOps,
   soundStrip,
@@ -191,7 +200,9 @@ import {
   type TakeBridge,
 } from './loop-recorder'
 import { INSTRUMENT_KEY_GAIN, SINE_KEY_GAIN } from './key-gain'
-import { REVERB_PARAMS, reverbOf, type ReverbParam, type ReverbValues } from './live-controls'
+import { reverbOf, type ReverbParam } from './live-controls'
+import { placeInserts, stagedOrder, withMaster, withoutStages } from './master-stages'
+import { PERFORM_SPACE_REST, PERFORM_SPACE_WET, isSpaced, performedMix, withSpace } from './space-dial'
 import type { InstrumentMessage, InstrumentReply } from './messages'
 import { Metronome } from './metronome'
 import { knownLook, knownSample, type SoundLook, type SoundReader } from './sound-look'
@@ -279,16 +290,7 @@ export const INSTRUMENT_TAIL_MS = 10_000
  */
 export const HELD_NOTICE = `The person is working that control, or let go of it in the last ${DEFAULT_HOLD_MS / 1000} seconds, so the change was not made. Try again in a few seconds.`
 export { BRUSH_PINNED_INSERTS }
-/**
- * The master's first insert is the plate the Reverb panel and the MIDI map
- * drive; its second is the stage a vibe's medium sits in; its third is the
- * filter the Tone dial of a performance moves.
- */
-export const MASTER_PINNED_INSERTS = 3
-/** How wet the Space dial of a performance makes the master reverb when it is turned all the way up. */
-export const PERFORM_SPACE_WET = 0.9
-/** Where the Space dial rests: the reverb as the arrangement has it. */
-export const PERFORM_SPACE_REST = 0.5
+export { PERFORM_SPACE_REST, PERFORM_SPACE_WET, performedMix }
 /**
  * How often the mix is written while the Space dial travels over a morph, in
  * ms. The plate's mix is no `AudioParam` to ramp: the travel is stepped from
@@ -301,20 +303,6 @@ const PERFORM_SPACE_STEP_MS = 25
  * being given back are not worth stepping, and nothing is heard of it.
  */
 const PERFORM_SPACE_GLIDE_MIN_SEC = 0.1
-/**
- * The master reverb's mix with the Space dial of a performance at `space`
- * (0 … 1): at rest it is `mix`, the arrangement's; down from there it dries
- * out to nothing, up from there it goes to `PERFORM_SPACE_WET` (or stays, for
- * a mix that is wetter than that already). A reverb that is switched off, or
- * turned all the way down, stays out: the dial has nothing to turn up.
- */
-export function performedMix(mix: number, space: number): number {
-  if (mix <= 0) return 0
-  const value = Math.min(1, Math.max(0, Number.isFinite(space) ? space : PERFORM_SPACE_REST))
-  if (value <= PERFORM_SPACE_REST) return mix * (value / PERFORM_SPACE_REST)
-  const wet = Math.max(mix, PERFORM_SPACE_WET)
-  return mix + (wet - mix) * ((value - PERFORM_SPACE_REST) / (1 - PERFORM_SPACE_REST))
-}
 /**
  * How long the vibe has to rest before the room is made again for it. Each
  * room is a new impulse and a convolver on every track that sounds, so an
@@ -602,6 +590,7 @@ export type { ReverbParam }
 /** Device-loading overrides (tests pass compiled modules and a mock node factory). */
 export interface LiveEngineDeviceOptions {
   instrument?: WasmDeviceOptions<InstrumentParams>
+  /** How the registry's plate is made here: the master's plate is one, and so is any other in the piece. */
   plate?: Parameters<typeof createPlateReverb>[1]
   /** Registry ids of the instruments that play the brush (default: the library's sample devices). */
   sampleInstruments?: ReadonlySet<string>
@@ -631,8 +620,14 @@ export interface ChannelEars {
   out: TakeRecorder
   /** What goes into the first of its effects; null where the chain was not asked for. */
   into: TakeRecorder | null
-  /** What comes out of each of its effects, in signal order. */
-  after: readonly { device: Device; ear: TakeRecorder }[]
+  /**
+   * What comes out of each of its effects, in signal order. `before` is what
+   * goes into that effect where it is not what the effect in front of it puts
+   * out: on the master the vibe's medium and the Tone filter stand among the
+   * effects (`master-stages.ts`), and the effect behind them is handed what
+   * they made of the sound.
+   */
+  after: readonly { device: Device; ear: TakeRecorder; before?: TakeRecorder }[]
   /** Takes every ear off the channel and ends it. */
   close(): void
 }
@@ -664,11 +659,23 @@ export class LiveEngine {
   }
   // Written by the build alone, which may set a second piece aside after the engine is made.
   private setAside: string | null
-  readonly plate: PlateReverb
-  /** Where a vibe's medium sits on the master, after the plate. */
+  /** Where a vibe's medium sits on the master, right behind its plate. */
   readonly vibeStage: VibeStage
   /** The filter the Tone dial of a performance moves, after the vibe's stage. At rest the mix goes straight across. */
   readonly toneStage: ToneStage
+  /**
+   * The master as its effects alone: the bus itself in every other respect,
+   * with the vibe's stage and the Tone filter left out of `inserts`
+   * (`master-stages.ts`). Whatever reads, counts or places the master's
+   * effects goes by this one.
+   */
+  readonly masterEffects: Engine['master']
+  /**
+   * The library's engine with `masterEffects` as its master, for the kit
+   * where it draws the master's chain: it tells the master by being handed
+   * the engine's own.
+   */
+  readonly effectsEngine: Engine
   // A sine core of the engine's own, straight into the master: its sample
   // voice auditions a sound whatever instrument the keys play.
   private readonly audition: InstrumentDevice
@@ -786,8 +793,8 @@ export class LiveEngine {
   private vibeRoomTimer: ReturnType<typeof setTimeout> | null = null
   private vibeRoomWaiting: (() => void) | null = null
   private vibeSettled: Promise<void> = Promise.resolve()
-  // Where the master reverb's knobs were last put, so only one that moved is written.
-  private plateValues: ReverbValues
+  // A device the stages are put behind by hand, where the master's effects are not the document's (a render).
+  private stagesBehind: Device | null = null
   // Where the Space dial of a performance stands: the reverb's mix follows the arrangement through it.
   private performSpaceValue = PERFORM_SPACE_REST
   // Where the graph has it, which is behind the dial while a morph takes it there, and that travel.
@@ -801,7 +808,6 @@ export class LiveEngine {
     played: ScoreDocument,
     renderer: ScoreRenderer,
     unplayable: string | null,
-    plate: PlateReverb,
     vibeStage: VibeStage,
     toneStage: ToneStage,
     audition: InstrumentDevice,
@@ -813,11 +819,10 @@ export class LiveEngine {
     this.renderer = renderer
     this.setAside = unplayable
     this.clips = renderer.group(CLIPS_GROUP)
-    this.plate = plate
-    // The plate was made on these.
-    this.plateValues = reverbOf(document.score)
     this.vibeStage = vibeStage
     this.toneStage = toneStage
+    this.masterEffects = withoutStages(engine.master, (device) => device === vibeStage || device === toneStage)
+    this.effectsEngine = withMaster(engine, this.masterEffects)
     this.audition = audition
     this.fedInstrument = this.synth.device
     this.foundLevel = new FoundLevel({
@@ -845,7 +850,6 @@ export class LiveEngine {
       this.followPlayedLoop(change.kind === 'load')
       this.noteStrokeEdits()
       this.followVibe()
-      this.followReverb()
       void this.announceRender()
     })
     // Play and a jump both enter everything under the playhead as it now is:
@@ -933,12 +937,19 @@ export class LiveEngine {
     // What the graph is made from: the arrangement's own document unless the page hands in the piece as its loop brace has it.
     const played = devices.played ?? document
     loadInstrumentsWith(context, devices.instrument)
-    const [audition, plate] = await Promise.all([
-      createInstrument(context, devices.instrument),
-      // Made on the knobs the arrangement was saved with: there before the first sound, with nothing to glide from.
-      createPlateReverb(context, { ...devices.plate, params: { ...reverbOf(document.score) } }),
-    ])
+    const audition = await createInstrument(context, devices.instrument)
     registerStockWasmDevices(engine.devices)
+    // The plate as this caller makes it, wherever a piece has one, and with the Space dial of a
+    // performance under its Mix (`space-dial.ts`): the master's is the one the dial turns.
+    const { plate } = devices
+    engine.devices.register(
+      {
+        ...PLATE_REVERB_DESCRIPTOR,
+        create: async (context, options) =>
+          withSpace(await createPlateReverb(context, { ...plate, ...(options as Parameters<typeof createPlateReverb>[1]) })),
+      },
+      { replace: true },
+    )
     // The sine core is an instrument like the library's: an arrangement names it.
     if (!engine.devices.has(BUILT_IN_INSTRUMENT)) engine.devices.register(SINE_DESCRIPTOR)
     devices.register?.(engine.devices)
@@ -946,7 +957,6 @@ export class LiveEngine {
     // stand-in, so the arrangement plays and keeps the plug-in's settings.
     registerMissingNativeDevices(document.score, engine.devices)
     audition.output.connect(engine.master.input)
-    engine.master.addInsert(plate)
     const vibeStage = new VibeStage(context, (params) =>
       engine.devices.create(MEDIUM_DEVICE, context, { params: { ...params } }),
     )
@@ -998,13 +1008,14 @@ export class LiveEngine {
         played,
         renderer,
         unplayable,
-        plate,
         vibeStage,
         toneStage,
         audition,
       )
       if (devices.sampleInstruments) live.sampleInstruments = devices.sampleInstruments
       if (devices.ears) live.earDevices = devices.ears
+      // The master's plate was made after the stages: they go behind it before the first sound.
+      live.placeStages()
       // The vibe the arrangement was saved with is there before the first sound.
       live.followVibe({ settle: false })
       await live.whenVibeSettled()
@@ -1013,6 +1024,7 @@ export class LiveEngine {
         await bringUpLoaded(renderer)
         live.setAside = unplayable
       }
+      live.placeStages()
       return live
     } catch (error) {
       // Nobody is handed an engine that was not built (an arrangement with a device that does not
@@ -1022,7 +1034,6 @@ export class LiveEngine {
       if (live) live.dispose()
       else {
         audition.dispose()
-        plate.dispose()
         vibeStage.dispose()
         toneStage.dispose()
         engine.dispose()
@@ -1071,6 +1082,10 @@ export class LiveEngine {
     await this.whenRendered()
     // Closed while the graph caught up: there is nothing left to tell of.
     if (this.renderer.isDisposed) return
+    // Ahead of whoever taps the master's chain below: a plate that came or went leaves the stages out of place.
+    this.placeStages()
+    // A plate that was made anew has the Space dial at rest: it is put where the performance has it.
+    this.writeSpace(this.spaceOnGraph)
     this.settleStandIns()
     // A track that was rebuilt has a strip the keep buffer is not listening to yet.
     this.tapKeep()
@@ -1661,8 +1676,22 @@ export class LiveEngine {
       case 'input':
         return { host: this.input.strip, pinned: 0 }
       case 'master':
-        return { host: this.engine.master, pinned: MASTER_PINNED_INSERTS }
+        // The stages the engine keeps there are not in it: every effect of the master is, its plate among them.
+        return { host: this.masterEffects, pinned: 0 }
     }
+  }
+
+  /**
+   * Which of the master's `effects` stands right behind the stages the engine
+   * keeps among them (the vibe's medium, the Tone filter): its place among
+   * the effects, or -1 where none does (the stages are last, or not there).
+   */
+  private behindStages(effects: readonly Device[]): number {
+    const all = this.engine.master.inserts
+    return effects.findIndex((device) => {
+      const front = all[all.indexOf(device) - 1]
+      return front !== undefined && (front === this.vibeStage || front === this.toneStage)
+    })
   }
 
   /**
@@ -1683,22 +1712,28 @@ export class LiveEngine {
       const target = this.effectHost(channel, sampleId)
       if (!target) return null
       const effects = chain ? target.host.inserts.slice(target.pinned) : []
-      const made = await Promise.allSettled([make(), ...(chain ? [make(), ...effects.map(make)] : [])])
+      // The effect behind the master's stages is handed what they put out: behind the first effect that
+      // is one more ear, in front of it that is where the way in is.
+      const staged = channel === 'master' ? this.behindStages(effects) : -1
+      const made = await Promise.allSettled([make(), ...(chain ? [make(), ...effects.map(make), ...(staged > 0 ? [make()] : [])] : [])])
       const failed = made.find((one) => one.status === 'rejected')
       if (failed) {
         // One that could not be made leaves none behind.
         for (const one of made) if (one.status === 'fulfilled') one.value.dispose()
         throw failed.reason
       }
-      const [out, into, ...after] = made.map((one) => (one as PromiseFulfilledResult<TakeRecorder>).value) as [TakeRecorder, ...TakeRecorder[]]
-      const ears = [out, ...(into ? [into] : []), ...after]
+      const [out, into, ...rest] = made.map((one) => (one as PromiseFulfilledResult<TakeRecorder>).value) as [TakeRecorder, ...TakeRecorder[]]
+      const after = rest.slice(0, effects.length)
+      const handed = staged > 0 ? rest[effects.length] : undefined
+      const ears = [out, ...(into ? [into] : []), ...rest]
       // The worklets loaded meanwhile: the chain is listened to as it stands now, or the ears are made again.
       const now = this.effectHost(channel, sampleId)
       const stands =
         now?.host === target.host &&
         (!chain ||
           (now.host.inserts.length === target.pinned + effects.length &&
-            effects.every((device, index) => now.host.inserts[target.pinned + index] === device)))
+            effects.every((device, index) => now.host.inserts[target.pinned + index] === device) &&
+            (channel !== 'master' || this.behindStages(effects) === staged)))
       if (!stands) {
         for (const ear of ears) ear.dispose()
         if (!now) return null
@@ -1720,16 +1755,24 @@ export class LiveEngine {
         master.addTap(out.node)
         untap = () => master.removeTap(out.node)
       }
+      // What the stages hand on: the last of them stands right in front of that effect.
+      const stagesOut = staged >= 0 ? this.engine.master.inserts[this.engine.master.inserts.indexOf(effects[staged]) - 1].output : null
       if (into) {
-        const before = target.pinned > 0 ? target.host.inserts[target.pinned - 1].output : (strip?.input ?? this.engine.master.input)
+        const before =
+          staged === 0 && stagesOut
+            ? stagesOut
+            : target.pinned > 0
+              ? target.host.inserts[target.pinned - 1].output
+              : (strip?.input ?? this.engine.master.input)
         into.connect(before)
       }
       after.forEach((ear, index) => ear.connect(effects[index].output))
+      if (handed && stagesOut) handed.connect(stagesOut)
       let closed = false
       return {
         out,
         into: into ?? null,
-        after: after.map((ear, index) => ({ device: effects[index], ear })),
+        after: after.map((ear, index) => ({ device: effects[index], ear, ...(handed && index === staged ? { before: handed } : {}) })),
         close: () => {
           if (closed) return
           closed = true
@@ -1761,8 +1804,9 @@ export class LiveEngine {
 
   /**
    * Put a chain on a channel in place of the effects it has; the inserts the
-   * app pins (a sound's level trim, the master's plate) stay, and so does the
-   * master's limiter, after the chain, unless the chain has its own. Every
+   * app pins (a sound's level trim) stay, and on the master so do its plate,
+   * while that is the first thing there, and its limiter, after the chain,
+   * unless the chain has its own. Every
    * channel's effects belong to the arrangement, so the load is one edit of
    * the document: saved with it, and one undo step. Resolves false when the
    * sound has no track yet. `author` is who loaded it when that is not the
@@ -1774,8 +1818,8 @@ export class LiveEngine {
     sampleId: number | null = null,
     author?: Author,
   ): Promise<boolean> {
-    // The plate is not in the document, so nothing of the master's is pinned there.
-    if (channel === 'master') return this.loadScoredChain(MASTER_OWNER, 0, chain, author)
+    // The plate a chain is put behind is the piece's own reverb, as it was while the engine kept it.
+    if (channel === 'master') return this.loadScoredChain(MASTER_OWNER, masterChainPinned(this.document.score), chain, author)
     if (channel === 'instrument') return this.loadScoredChain(SYNTH_TRACK, 0, chain, author)
     if (channel === 'input') return this.loadScoredChain(INPUT_TRACK, 0, chain, author)
     if (sampleId === null || !findTrack(this.document.score, brushTrackName(sampleId))) return false
@@ -2008,7 +2052,6 @@ export class LiveEngine {
   /** The master's limiters whose Auto gain is on: what turns the mix up, and by how much is the piece's to find. */
   private listeningLimiters(): ListeningLimiter[] {
     return this.engine.master.inserts
-      .slice(MASTER_PINNED_INSERTS)
       .filter(
         (device) =>
           device.id === MASTER_LIMITER &&
@@ -2030,12 +2073,12 @@ export class LiveEngine {
   }
 
   /**
-   * Turn a knob of the master reverb on the graph alone. The arrangement
-   * keeps the knobs (`meta.reverb`) and the engine follows it, so the page
-   * edits the document instead; this is for an engine nothing is saved from.
+   * Turn a knob of the master's plate on the graph alone, where the piece has
+   * one. The arrangement keeps the knobs and the engine follows it, so the
+   * page edits the document instead; this is for an engine nothing is saved from.
    */
   setReverbParam(param: ReverbParam, value: number): void {
-    this.plate.setParam(param, value)
+    this.masterPlate()?.setParam(param, value)
   }
 
   /** The Master fader on the graph alone; the arrangement's own master level is what the engine follows. */
@@ -2057,16 +2100,42 @@ export class LiveEngine {
     last.connect(node)
   }
 
-  /** The document changed: the master reverb's knobs go where it now has them. */
-  private followReverb(): void {
-    const next = reverbOf(this.document.score)
-    const last = this.plateValues
-    for (const param of REVERB_PARAMS) {
-      if (last[param] === next[param]) continue
-      // The mix goes through the Space dial of a performance, which is 1:1 at rest.
-      this.plate.setParam(param, param === 'mix' ? performedMix(next.mix, this.spaceOnGraph) : next[param])
+  /** The master's plate in the graph: the device the arrangement's `MASTER_REVERB` is, once it is made. */
+  masterPlate(): Device | null {
+    const scored = masterReverbOf(this.document.score)
+    if (!scored) return null
+    try {
+      const device = this.renderer.device(scored.id)
+      return this.engine.master.inserts.includes(device) ? device : null
+    } catch {
+      // Not made yet, or it could not be made here.
+      return null
     }
-    this.plateValues = next
+  }
+
+  /**
+   * Puts the vibe's stage and the Tone filter where they belong among the
+   * master's inserts: right behind its plate, or first where it has none,
+   * and never behind its limiter (`master-stages.ts`). Asked again after every render, since a bus only
+   * adds at its end and a plate that came after them stands behind them.
+   */
+  private placeStages(): void {
+    const master = this.engine.master
+    const plate = this.stagesBehind ?? this.masterPlate()
+    placeInserts(
+      master,
+      stagedOrder(master.inserts, [this.vibeStage, this.toneStage], plate, (device) => device.id === MASTER_LIMITER),
+    )
+  }
+
+  /**
+   * Puts the stages behind `device`, one of the master's inserts, or first
+   * for null: for an engine whose master effects were put on by hand and are
+   * not the document's (a render, `bounce.ts`).
+   */
+  standStagesBehind(device: Device | null): void {
+    this.stagesBehind = device
+    this.placeStages()
   }
 
   // A performance ---------------------------------------------------------------
@@ -2081,15 +2150,16 @@ export class LiveEngine {
     return this.spaceOnGraph
   }
 
-  /** The master reverb's mix as the arrangement has it, wherever the Space dial has the graph's. */
+  /** The mix of the master's plate as the arrangement has it, wherever the Space dial has the graph's; 0 with no plate. */
   get composedReverbMix(): number {
-    return this.plateValues.mix
+    return reverbOf(this.document.score).mix
   }
 
   /**
-   * The Space dial of a performance: the master reverb's mix on the graph
-   * alone, drier below the middle and wetter above it. The arrangement keeps
-   * its own mix, and the knob in the Reverb panel goes on showing that.
+   * The Space dial of a performance: the mix of the master's plate on the
+   * graph alone, drier below the middle and wetter above it. The arrangement
+   * keeps its own mix. A piece whose plate was taken off has nothing for the
+   * dial to turn.
    *
    * A scene hands it the morph it comes in over (`at` on the audio clock,
    * over `seconds`): the mix then travels there as the scene's rides and Tone
@@ -2121,10 +2191,11 @@ export class LiveEngine {
     }, PERFORM_SPACE_STEP_MS)
   }
 
-  /** The mix the plate is given for a Space of `space`, over the one the arrangement has. */
+  /** The Space dial on the graph at `space`: the master's plate sounds at that, over the mix the arrangement has. */
   private writeSpace(space: number): void {
     this.spaceOnGraph = space
-    this.plate.setParam('mix', performedMix(this.plateValues.mix, space))
+    const plate = this.masterPlate()
+    if (plate && isSpaced(plate)) plate.performSpace(space)
   }
 
   /** A travel in flight is let go of: the mix stays where it has got to. */
@@ -2994,7 +3065,7 @@ export class LiveEngine {
         recorder.connect(unlifted)
         return
       }
-      // After the plate and the master's own effects: the master hands out copies of that.
+      // After the master's effects: the master hands out copies of that.
       recorder.disconnect()
       if (!this.keepTapped) this.engine.master.addTap(recorder.node)
       this.keepTapped = true
@@ -3018,16 +3089,17 @@ export class LiveEngine {
    * if one does: with two of them, what the first adds is in no take either.
    */
   private mixBeforeAutoGain(): AudioNode | null {
-    const inserts = this.engine.master.inserts
-    for (let index = MASTER_PINNED_INSERTS; index < inserts.length; index += 1) {
+    const master = this.engine.master
+    const inserts = master.inserts
+    for (let index = 0; index < inserts.length; index += 1) {
       const device = inserts[index]
       const lifts =
         device.id === MASTER_LIMITER &&
         !device.bypass &&
         LIMITER_AUTO_GAIN in device.params &&
         device.getParam(LIMITER_AUTO_GAIN) > 0
-      // What the app pins on the master comes first, so something is always before it.
-      if (lifts) return inserts[index - 1].output
+      // The fader feeds the first of the master's inserts.
+      if (lifts) return index === 0 ? master.input : inserts[index - 1].output
     }
     return null
   }
@@ -3291,13 +3363,13 @@ export class LiveEngine {
 
   /**
    * Where sound goes in to pass everything on the master but its limiter:
-   * the plate, the vibe's medium, the Tone filter and the effects added to
+   * its plate, the vibe's medium, the Tone filter and the effects added to
    * it all come first. The last limiter there; with none (the person took
    * it off) the master's way out, so a voice over is heard all the same.
    */
   private pastMasterEffects(): AudioNode {
     const inserts = this.engine.master.inserts
-    for (let index = inserts.length - 1; index >= MASTER_PINNED_INSERTS; index -= 1) {
+    for (let index = inserts.length - 1; index >= 0; index -= 1) {
       if (inserts[index].id === MASTER_LIMITER) return inserts[index].input
     }
     return this.engine.master.destinationNode
@@ -3598,11 +3670,10 @@ export class LiveEngine {
     this.renderListeners.clear()
     this.arbiter.dispose()
     // The audition core is no track's, so the engine does not take it down;
-    // nor does a bus take down its inserts: the plate is this engine's to end,
-    // and the vibe's stage holds a device. Left alone each would keep its
+    // nor does a bus take down its inserts: the stages are this engine's to
+    // end, and the vibe's holds a device. Left alone each would keep its
     // memory for as long as the page lives, and every export builds them anew.
     this.audition.dispose()
-    this.plate.dispose()
     this.vibeStage.dispose()
     this.toneStage.dispose()
     this.engine.dispose()

@@ -29,7 +29,7 @@ import { type WorkletNodeFactory } from '@kieranklaassen/live-mix/dsp'
 import { standInFor } from '@/agent/testing-engine'
 import { mergeOps } from '@/pages/live/channel-merge'
 
-import { MASTER_LIMITER, brushTrackName, soundOps } from './arrangement-score'
+import { MASTER_LIMITER, MASTER_REVERB_DEVICE, brushTrackName, soundOps } from './arrangement-score'
 import { BOUNCE_TAIL_MAX_SEC, captureMix } from './bounce'
 import { type LiveEngine, type LiveEngineDeviceOptions } from './live-engine'
 import {
@@ -173,19 +173,22 @@ describe('the mix a merge renders', () => {
     live.clips.strip.setLevel(0.7)
     live.clips.strip.setPan(0.3)
     const playing = captureMix(live)
-    expect(playing.masterEffects.length).toBeGreaterThan(0)
-    expect(playing.plate.params.mix).toBeGreaterThan(0)
+    // The plate is the first of the master's effects, with the vibe's medium behind it.
+    expect(playing.masterEffects.map((each) => each.id)).toEqual([MASTER_REVERB_DEVICE, MASTER_LIMITER])
+    expect(playing.masterStagesAt).toBe(1)
+    expect(playing.masterEffects[0].params.mix).toBeGreaterThan(0)
 
     const mix = mergeMix(playing, { sounds: [sound(7, clip('a', 7))], through: 'channel' }, audioOf(live))
     expect(mix.masterLevel).toBe(1)
+    // The plate is not in it at all, and the medium has nothing to come after.
     expect(mix.masterEffects).toEqual([])
+    expect(mix.masterStagesAt).toBe(0)
     expect(mix.vibe).toBe(NO_VIBE)
     expect(mix.clips).toEqual({ strip: { inputGain: 1, level: 1, pan: 0, mute: false, solo: false }, effects: [] })
-    // Bypassed, and with no mix: until a bypass has taken hold, the plate's mix is off the dry sound.
-    expect(mix.plateBypass).toBe(true)
-    expect(mix.plate.params).toEqual({ ...playing.plate.params, mix: 0 })
     // The mix the engine plays is as it was.
-    expect(playing.plate.params.mix).toBeGreaterThan(0)
+    expect(playing.masterEffects.map((each) => each.id)).toEqual([MASTER_REVERB_DEVICE, MASTER_LIMITER])
+    expect(playing.masterEffects[0].params.mix).toBeGreaterThan(0)
+    expect(playing.masterStagesAt).toBe(1)
   })
 
   it('plays through nothing of a strip that stays live', async () => {
@@ -311,6 +314,8 @@ describe('rendering a merge', () => {
     expect(ctx.sampleRate).toBe(SAMPLE_RATE)
     expect(ctx.length).toBe((6 + MERGE_EASE_SEC) * SAMPLE_RATE)
     expect(ctx.sources.map((source) => source.startCalls.calls[0]?.[0] as number).sort()).toEqual([0, 4])
+    // Nothing of the Master's is made for it: the two instrument cores are its only worklets, and no plate is one.
+    expect(ctx.workletNodes.map((node) => node.name)).toEqual(['ambient-instrument', 'ambient-instrument'])
     expect(audio.sampleRate).toBe(SAMPLE_RATE)
     expect(audio.channels.map((channel) => channel.length)).toEqual([ctx.length, ctx.length])
     // The piece is as it was: a render reads the engine, and plays on another.

@@ -337,16 +337,7 @@ export function channelDevices(page: AgentHost, channel: DeviceChannel): PushDev
     case 'master':
       return [
         { key: 'master:gain', title: 'Master', params: [controlParam(page, 'master.gain')] },
-        {
-          key: 'master:reverb',
-          title: 'Reverb',
-          params: [
-            controlParam(page, 'reverb.mix'),
-            controlParam(page, 'reverb.decay'),
-            controlParam(page, 'reverb.damping'),
-            controlParam(page, 'reverb.predelayMs'),
-          ],
-        },
+        // The plate is one of the effects, with a page of its own like any of them.
         ...effects,
       ]
   }

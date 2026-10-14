@@ -1364,6 +1364,15 @@ describe('the session in get_state', () => {
 describe('set_start', () => {
   const VALHALLA = { id: 'VST3-ValhallaVintageVerb-1a2b-3c4d', name: 'ValhallaVintageVerb', mixParam: 'p48' }
   const masterChain = (host: TestHost) => host.arrangement.score.master.inserts.map((device) => device.deviceId)
+  /** The master's own plate in the piece, or undefined once it was taken off. */
+  const plate = (host: TestHost) => host.arrangement.score.master.inserts.find((device) => device.id === 'reverb')
+  /** The plate as a plain piece has it. */
+  const PLAIN_PLATE = {
+    id: 'reverb',
+    deviceId: 'plate-reverb',
+    params: { mix: 0.35, decay: 0.7, damping: 0.3, predelayMs: 20 },
+    bypass: false,
+  }
 
   it('reads a plain start as null, and draws one on the space and size it is given', async () => {
     const host = createTestHost()
@@ -1373,7 +1382,9 @@ describe('set_start', () => {
     expect(drawn.start).toMatchObject({ space: 'cavern', name: 'Cavern', size: 0.9, sizeWord: 'large' })
     expect(drawn.start.text).toBe(`${drawn.key}, a large Cavern, seed ${drawn.seed}`)
     expect(drawn.was).toBeNull()
+    // The space is the piece's one reverb: it stands where the plate stood, and the plate is off the master.
     expect(masterChain(host)).toEqual(['swarm-reverb', 'ambient-eq', 'ambient-comp', 'ambient-limiter'])
+    expect(plate(host)).toBeUndefined()
     expect(host.arrangement.snapshot.seed).toBe(drawn.seed)
     expect(host.arrangement.snapshot.controls['reverb.mix']).toBe(0)
     expect((await call(host, 'get_state')).timeline.start).toEqual(drawn.start)
@@ -1393,7 +1404,37 @@ describe('set_start', () => {
     expect((await call(host, 'set_start')).start.space).not.toBe(last.space)
     for (let index = 0; index < 12; index += 1) await call(host, 'undo')
     expect(await call(host, 'set_start')).toEqual({ start: null, key: 'C major', seed: 1 })
-    expect(masterChain(host)).toEqual(['ambient-limiter'])
+    // The plain piece again: its plate first on the master, as it was.
+    expect(masterChain(host)).toEqual(['plate-reverb', 'ambient-limiter'])
+    expect(plate(host)).toEqual(PLAIN_PLATE)
+  })
+
+  it('lands on the plate by turning the one the piece has, and puts it back first on the master where it has none', async () => {
+    const host = createTestHost()
+    const small = await call(host, 'set_start', { space: 'plate', size: 0 })
+    expect(small.start).toMatchObject({ space: 'plate', name: 'Plate', size: 0, sizeWord: 'small' })
+    expect(masterChain(host)).toEqual(['plate-reverb', 'ambient-eq', 'ambient-comp', 'ambient-limiter'])
+    expect(plate(host)).toEqual({ ...PLAIN_PLATE, params: { mix: 0.25, decay: 0.45, damping: 0.5, predelayMs: 10 } })
+    expect(host.arrangement.snapshot.controls).toMatchObject({
+      'reverb.mix': 0.25,
+      'reverb.decay': 0.45,
+      'reverb.damping': 0.5,
+      'reverb.predelayMs': 10,
+    })
+
+    // Another space takes the plate off; the plate drawn after it comes back in that reverb's place, at the head.
+    await call(host, 'set_start', { space: 'hall' })
+    expect(masterChain(host)).toEqual(['hall-reverb', 'ambient-eq', 'ambient-comp', 'ambient-limiter'])
+    expect(plate(host)).toBeUndefined()
+    await call(host, 'set_start', { space: 'plate', size: 1 })
+    expect(masterChain(host)).toEqual(['plate-reverb', 'ambient-eq', 'ambient-comp', 'ambient-limiter'])
+    expect(host.arrangement.score.master.inserts[0]).toEqual({
+      ...PLAIN_PLATE,
+      params: { mix: 0.4, decay: 0.9, damping: 0.2, predelayMs: 40 },
+    })
+    // One undo step.
+    await call(host, 'undo')
+    expect(masterChain(host)).toEqual(['hall-reverb', 'ambient-eq', 'ambient-comp', 'ambient-limiter'])
   })
 
   it('changes only the space once there are strokes, unless all of it is asked for', async () => {
@@ -1417,12 +1458,14 @@ describe('set_start', () => {
     const drawn = await call(host, 'set_start', { space: 'shimmer', size: 0.2 })
     const plain = await call(host, 'set_start', { plain: true })
     expect(plain).toEqual({ start: null, was: drawn.start, key: drawn.key, seed: drawn.seed })
-    expect(masterChain(host)).toEqual(['ambient-eq', 'ambient-comp', 'ambient-limiter'])
-    expect(host.arrangement.score.master.inserts.map((device) => device.bypass)).toEqual([true, true, false])
+    // The plate is back as a plain piece has it, first on the master, in the place of the space that was drawn.
+    expect(masterChain(host)).toEqual(['plate-reverb', 'ambient-eq', 'ambient-comp', 'ambient-limiter'])
+    expect(host.arrangement.score.master.inserts.map((device) => device.bypass)).toEqual([false, true, true, false])
+    expect(host.arrangement.score.master.inserts[0]).toEqual(PLAIN_PLATE)
     expect(host.arrangement.snapshot.controls['reverb.mix']).toBe(0.35)
     await call(host, 'undo')
     expect((await call(host, 'set_start')).start).toEqual(drawn.start)
-    expect(masterChain(host)[0]).toBe('shimmer')
+    expect(masterChain(host)).toEqual(['shimmer', 'ambient-eq', 'ambient-comp', 'ambient-limiter'])
   })
 
   it('lands on a hosted reverb only where there is one', async () => {

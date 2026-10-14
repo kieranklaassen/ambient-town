@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { normaliseScore, parseScore, serializeScore, type Score, type ScoreAudioTrack } from '@kieranklaassen/live-mix'
 
+import { masterLimiterOf } from '@/audio/arrangement-score'
 import { DEFAULT_BARS, DEFAULT_BPM, setFieldBars, setFieldTempo } from '@/audio/tempo'
 import { Arrangement } from '@/pages/live/arrangement'
 import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
@@ -75,7 +76,7 @@ describe('the digest of a piece', () => {
     const arrangement = piece()
     const digest = pieceDigest(arrangement.score)
     arrangement.document.apply({ type: 'device.setState', device: 'ambient-limiter-1', state: 'AAAA' }, { history: false })
-    expect(arrangement.score.master.inserts[0].state).toBe('AAAA')
+    expect(masterLimiterOf(arrangement.score)?.state).toBe('AAAA')
     expect(pieceDigest(arrangement.score)).toBe(digest)
     // A knob of the same plug-in is in it.
     arrangement.document.apply({ type: 'device.setParam', device: 'ambient-limiter-1', param: 'ceiling', value: -3 })
@@ -107,10 +108,11 @@ describe('the piece as it goes on the line', () => {
     arrangement.document.apply({ type: 'device.setState', device: 'ambient-limiter-1', state: 'AAAA' }, { history: false })
     const sent = JSON.parse(JSON.stringify(pieceForLine(arrangement.score))) as Score
     // The limiter as the piece has it, whatever a new piece's is set to, less what the plug-in holds.
-    const { state: held, ...limiter } = arrangement.score.master.inserts[0]
+    const at = arrangement.score.master.inserts.findIndex((insert) => insert.id === 'ambient-limiter-1')
+    const { state: held, ...limiter } = arrangement.score.master.inserts[at]
     expect(held).toBe('AAAA')
     expect(limiter).toMatchObject({ id: 'ambient-limiter-1', deviceId: 'ambient-limiter', bypass: false })
-    expect(sent.master.inserts[0]).toEqual(JSON.parse(JSON.stringify(limiter)))
+    expect(sent.master.inserts[at]).toEqual(JSON.parse(JSON.stringify(limiter)))
     const opened = parseScore(sent)
     expect(pieceDigest(opened)).toBe(pieceDigest(arrangement.score))
     expect(brushTrack(opened).clips.map((clip) => clip.id).sort()).toEqual(['B', 'a', 'c'])

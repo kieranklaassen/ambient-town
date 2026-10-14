@@ -77,7 +77,7 @@ async function audioHost(...deviceIds: string[]) {
   return hostWith({ bareMaster: true }, deviceIds)
 }
 
-/** The same as a piece starts: with the limiter on its master. */
+/** The same as a piece starts: with the plate reverb first on its master, and the limiter last. */
 async function limitedHost(...deviceIds: string[]) {
   return hostWith({}, deviceIds)
 }
@@ -865,24 +865,62 @@ describe('load_chain', () => {
 
   it('leaves the limiter a piece starts with last on the master, after the chain, load after load', async () => {
     const { host } = await limitedHost('plate-reverb', 'tape-echo', 'fdn-reverb')
-    expect(await effectIds(host, 'master')).toEqual(['ambient-limiter'])
+    expect(await effectIds(host, 'master')).toEqual(['plate-reverb', 'ambient-limiter'])
+    // The chain goes behind the plate the piece starts with, which is first, and in front of the limiter.
     expect(await ok(host, 'load_chain', { patchId: 'long-plate', channel: 'master' })).toEqual({
       loaded: 'Long plate',
       channel: 'master',
-      effects: ['plate-reverb', 'ambient-limiter'],
+      effects: ['plate-reverb', 'plate-reverb', 'ambient-limiter'],
     })
     await ok(host, 'load_chain', { patchId: 'tape-echo-wash', channel: 'master' })
-    expect(await effectIds(host, 'master')).toEqual(['tape-echo', 'fdn-reverb', 'ambient-limiter'])
+    expect(await effectIds(host, 'master')).toEqual(['plate-reverb', 'tape-echo', 'fdn-reverb', 'ambient-limiter'])
     // Switched off, it stays off through a load.
     await ok(host, 'set_strip_tools', { channel: 'master', limit: false })
     await ok(host, 'load_chain', { patchId: 'long-plate', channel: 'master' })
     expect((await ok(host, 'get_channel', { channel: 'master' })).effects).toMatchObject([
       { deviceId: 'plate-reverb', bypass: false },
+      { deviceId: 'plate-reverb', bypass: false },
       { deviceId: 'ambient-limiter', bypass: true },
     ])
     // Each load is still one undo step.
     await ok(host, 'undo')
-    expect(await effectIds(host, 'master')).toEqual(['tape-echo', 'fdn-reverb', 'ambient-limiter'])
+    expect(await effectIds(host, 'master')).toEqual(['plate-reverb', 'tape-echo', 'fdn-reverb', 'ambient-limiter'])
+  })
+
+  it('keeps the plate a piece starts with while it is first on the master, and replaces one that was moved from the head', async () => {
+    const { host, engine } = await limitedHost('plate-reverb', 'tape-echo', 'fdn-reverb')
+    /** The master's effects as the arrangement holds them, each by the id the piece knows it by. */
+    const written = () => engine.arbiter.score.master.inserts.map((device) => device.id)
+    expect(written()).toEqual(['reverb', 'ambient-limiter-1'])
+    await ok(host, 'set_control', { controlId: 'reverb.decay', value: 0.9 })
+    await ok(host, 'load_chain', { patchId: 'long-plate', channel: 'master' })
+    // The piece's own plate stays as it was set, and the chain's comes behind it on the chain's settings.
+    const longPlate = (await ok(host, 'get_device', { deviceId: 'plate-reverb' })).presets['Long plate']
+    expect((await ok(host, 'get_channel', { channel: 'master' })).effects).toMatchObject([
+      { index: 0, deviceId: 'plate-reverb', params: { mix: 0.35, decay: 0.9, damping: 0.3, predelayMs: 20 } },
+      { index: 1, deviceId: 'plate-reverb', params: longPlate },
+      { index: 2, deviceId: 'ambient-limiter' },
+    ])
+    expect(written()).toEqual(['reverb', 'plate-reverb-1', 'ambient-limiter-1'])
+    // The Reverb controls turn the piece's own still.
+    expect(host.arrangement.snapshot.controls).toMatchObject({ 'reverb.mix': 0.35, 'reverb.decay': 0.9 })
+
+    // Moved behind another effect it is one of the effects a chain takes the place of.
+    await ok(host, 'move_effect', { channel: 'master', index: 0, toIndex: 1 })
+    expect(written()).toEqual(['plate-reverb-1', 'reverb', 'ambient-limiter-1'])
+    expect(await ok(host, 'load_chain', { patchId: 'tape-echo-wash', channel: 'master' })).toEqual({
+      loaded: 'Tape echo wash',
+      channel: 'master',
+      effects: ['tape-echo', 'fdn-reverb', 'ambient-limiter'],
+    })
+    expect(written()).not.toContain('reverb')
+    expect(engine.masterPlate()).toBeNull()
+    expect(host.arrangement.snapshot.controls['reverb.mix']).toBe(0)
+    // One undo step, which brings the plate back where it stood, as it was set.
+    await ok(host, 'undo')
+    expect(await effectIds(host, 'master')).toEqual(['plate-reverb', 'plate-reverb', 'ambient-limiter'])
+    expect(written()).toEqual(['plate-reverb-1', 'reverb', 'ambient-limiter-1'])
+    expect(host.arrangement.snapshot.controls).toMatchObject({ 'reverb.mix': 0.35, 'reverb.decay': 0.9 })
   })
 
   it('puts a chain on every stroke of a sound, giving the sound a track if it had none', async () => {
@@ -1058,19 +1096,28 @@ describe('add_chain', () => {
 
   it('adds a chain to the master in front of the limiter, and leaves out the limiter a chain ends in', async () => {
     const { host } = await limitedHost('plate-reverb', 'chorus')
-    await ok(host, 'add_chain', { patchId: 'long-plate', channel: 'master' })
-    expect(await effectIds(host, 'master')).toEqual(['plate-reverb', 'ambient-limiter'])
-    const before = (await ok(host, 'get_channel', { channel: 'master' })).effects[1].params
+    // The plate the piece starts with is an effect the master has: the chain's plate goes behind it.
+    expect(await ok(host, 'add_chain', { patchId: 'long-plate', channel: 'master' })).toEqual({
+      added: 'Long plate',
+      channel: 'master',
+      count: 1,
+      effects: ['plate-reverb', 'plate-reverb', 'ambient-limiter'],
+    })
+    const longPlate = (await ok(host, 'get_device', { deviceId: 'plate-reverb' })).presets['Long plate']
+    const chain = (await ok(host, 'get_channel', { channel: 'master' })).effects
+    expect(chain[0].params).toEqual({ mix: 0.35, decay: 0.7, damping: 0.3, predelayMs: 20 })
+    expect(chain[1].params).toMatchObject(longPlate)
+    const before = chain[2].params
     // Two choruses and a limiter: the two go in, each a device of its own, and the piece keeps its limiter as it was.
     expect(await ok(host, 'add_chain', { patchId: 'twin-rate-ensemble', channel: 'master' })).toEqual({
       added: 'Twin rate ensemble',
       channel: 'master',
       count: 2,
-      effects: ['plate-reverb', 'chorus', 'chorus', 'ambient-limiter'],
+      effects: ['plate-reverb', 'plate-reverb', 'chorus', 'chorus', 'ambient-limiter'],
     })
-    expect((await ok(host, 'get_channel', { channel: 'master' })).effects[3].params).toEqual(before)
+    expect((await ok(host, 'get_channel', { channel: 'master' })).effects[4].params).toEqual(before)
     await ok(host, 'undo')
-    expect(await effectIds(host, 'master')).toEqual(['plate-reverb', 'ambient-limiter'])
+    expect(await effectIds(host, 'master')).toEqual(['plate-reverb', 'plate-reverb', 'ambient-limiter'])
     // On a channel with no limiter of the piece's the chain is added whole.
     expect((await ok(host, 'add_chain', { patchId: 'twin-rate-ensemble', channel: 'input' })).effects).toEqual([
       'chorus',
@@ -1110,7 +1157,7 @@ describe('add_chain', () => {
     expect(await refused(host, 'add_chain', { patchId: 'made-ceiling', channel: 'master' })).toBe(
       '"Ceiling" is a limiter alone, and the Master keeps its own as the last thing the mix passes: nothing was added.',
     )
-    expect(await effectIds(host, 'master')).toEqual(['ambient-limiter'])
+    expect(await effectIds(host, 'master')).toEqual(['plate-reverb', 'ambient-limiter'])
     expect(host.arrangement.snapshot.sounds).toEqual([])
     expect(await refused(host, 'undo')).toBe('There is nothing to undo.')
   })
@@ -1205,7 +1252,7 @@ describe('saving what is on a channel', () => {
       where: 'Browser, Chains, Made',
       measured: measuredAs({ dry: DRY }),
     })
-    // Every parameter is in it, and the plate the app pins on the master is not.
+    // Every parameter is in it.
     const saved = await ok(host, 'get_patch', { patchId: 'made-master-as-it-stands' })
     expect(saved.effects).toHaveLength(2)
     expect(saved.effects[0]).toMatchObject({ deviceId: 'tape-echo', params: onMaster[0].params })
@@ -1218,6 +1265,40 @@ describe('saving what is on a channel', () => {
     expect(onInput.map(({ deviceId, bypass, params }: Result) => ({ deviceId, bypass, params }))).toEqual(
       onMaster.map(({ deviceId, bypass, params }: Result) => ({ deviceId, bypass, params })),
     )
+  })
+
+  it('save_chain captures what is behind the plate a piece starts with on the master, and the chain loads back as it was', async () => {
+    const { host, engine } = await limitedHost('tape-echo', 'plate-reverb')
+    const written = () => engine.arbiter.score.master.inserts.map((device) => device.id)
+    await ok(host, 'add_effect', { channel: 'master', deviceId: 'tape-echo', params: { mix: 0.2 } })
+    await ok(host, 'set_control', { controlId: 'reverb.decay', value: 0.9 })
+    const before = (await ok(host, 'get_channel', { channel: 'master' })).effects
+    expect(before.map((effect: Result) => effect.deviceId)).toEqual(['plate-reverb', 'tape-echo', 'ambient-limiter'])
+
+    // The plate is the piece's own room, which a chain loaded on the master leaves standing: it is not in the chain.
+    const saved = await ok(host, 'save_chain', { name: 'Behind the plate', category: 'master', channel: 'master' })
+    expect(saved.effects).toEqual(['tape-echo', 'ambient-limiter'])
+    await ok(host, 'load_chain', { patchId: saved.patchId, channel: 'master' })
+    const after = (await ok(host, 'get_channel', { channel: 'master' })).effects
+    expect(after).toEqual(before)
+    expect(written()[0]).toBe('reverb')
+
+    // Moved from the head it is one of the effects, captured with the rest and loaded with them.
+    await ok(host, 'move_effect', { channel: 'master', index: 0, toIndex: 1 })
+    const moved = await ok(host, 'save_chain', { name: 'With the plate', category: 'master', channel: 'master' })
+    expect(moved.effects).toEqual(['tape-echo', 'plate-reverb', 'ambient-limiter'])
+    expect((await ok(host, 'get_patch', { patchId: moved.patchId })).effects[1]).toMatchObject({
+      deviceId: 'plate-reverb',
+      params: { mix: 0.35, decay: 0.9, damping: 0.3, predelayMs: 20 },
+    })
+    // A master with nothing but its plate has nothing behind it to capture, and the refusal says which effect that is.
+    const plain = await limitedHost()
+    await ok(plain.host, 'remove_effect', { channel: 'master', index: 1 })
+    expect(await effectIds(plain.host, 'master')).toEqual(['plate-reverb'])
+    expect(await refused(plain.host, 'save_chain', { name: 'Empty', channel: 'master' })).toBe(
+      'The master channel has no effects behind its plate reverb to capture: the plate stays with the piece, and a chain is what comes after it.',
+    )
+    expect(plain.host.made.snapshot.chains).toEqual([])
   })
 
   it('save_chain captures the effects of a sound, without the level trim the app pins there', async () => {
