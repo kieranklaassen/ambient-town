@@ -48,6 +48,7 @@ import {
 
 import type { AgentHost } from '../host'
 import { NO_ARGUMENTS, boolean, choice, fail, integer, list, number, object, round, string, type AgentTool } from '../tool'
+import { describePedals, visualPedalTools } from './visual-pedals'
 
 // Reading -------------------------------------------------------------------------
 
@@ -127,6 +128,8 @@ export function describeVisuals(host: AgentHost) {
     palette: set.palette,
     grain: set.grain,
     visuals: set.list.map((visual, index) => describeVisual(visual, index, strokes, state.visuals.selectedId)),
+    // The effects that lie on the picture as pedals (`visual-pedals.ts`).
+    pedals: describePedals(host),
     shown: describeShown(host),
     drawn: state.visuals.drawn,
     ...(state.visuals.drawn ? {} : { note: VISUALS_NOT_DRAWN }),
@@ -137,8 +140,9 @@ export function describeVisuals(host: AgentHost) {
 export function describeVisualsBriefly(host: AgentHost) {
   const set = host.arrangement.snapshot.visuals
   const { section, full, screen } = host.state().visuals
-  if (set.list.length === 0 && !section && !full && !screen) return null
-  return { count: set.list.length, palette: set.palette, grain: set.grain, section, full, screen }
+  if (set.list.length === 0 && set.pedals.length === 0 && !section && !full && !screen) return null
+  // The pedals on the picture are counted once one lies there.
+  return { count: set.list.length, ...(set.pedals.length > 0 ? { pedals: set.pedals.length } : {}), palette: set.palette, grain: set.grain, section, full, screen }
 }
 
 // Finding -------------------------------------------------------------------------
@@ -351,7 +355,7 @@ export const visualTools: AgentTool[] = [
   {
     name: 'get_visuals',
     title: 'Read the piece\'s visuals',
-    description: `The visuals of the piece: pictures that follow the music, saved with the piece and undone with it. It is what the Piece part of the browser's Visuals tab lists: palette and grain, which lie over every visual alike, and the visuals numbered from 1 in the order they were added. Each has its kind (a style, which paints, or a bend, which works on what was painted before it), its name, its variation (a or b, styles only), where it is, and its knobs: value is where a knob stands, 0 to 1, and follows is there when something in the music moves it; where it stands then says how far. where is one of three: the stroke it is linked to (it shows while that stroke sounds; a stroke that is removed takes its visual with it, and a stroke that is cut passes it on to its first part), the whole piece in a row of the Visuals section, or a stretch of the section: row, startBeat counted from 0 at the start of the piece, lengthBeats, and startBar counted from 1. The section is a lane under the ruler of the timeline with ${VISUAL_LANES} rows, and a visual in a lower row is drawn over the ones above. selected marks the visual picked in the list; unknown marks a kind this build cannot draw, which is kept as it came. shown says what the person has up: the Visuals tab, the section in the timeline, the picture filling the window (show_visuals). drawn is false where the browser has no WebGL 2: no picture is drawn there, and the visuals can still be edited and are kept.`,
+    description: `The visuals of the piece: pictures that follow the music, saved with the piece and undone with it. It is what the Piece part of the browser's Visuals tab lists: palette and grain, which lie over every visual alike, and the visuals numbered from 1 in the order they were added. Each has its kind (a style, which paints, or a bend, which works on what was painted before it), its name, its variation (a or b, styles only), where it is, and its knobs: value is where a knob stands, 0 to 1, and follows is there when something in the music moves it; where it stands then says how far. where is one of three: the stroke it is linked to (it shows while that stroke sounds; a stroke that is removed takes its visual with it, and a stroke that is cut passes it on to its first part), the whole piece in a row of the Visuals section, or a stretch of the section: row, startBeat counted from 0 at the start of the piece, lengthBeats, and startBar counted from 1. The section is a lane under the ruler of the timeline with ${VISUAL_LANES} rows, and a visual in a lower row is drawn over the ones above. selected marks the visual picked in the list; unknown marks a kind this build cannot draw, which is kept as it came. shown says what the person has up: the Visuals tab, the section in the timeline, the picture filling the window (show_visuals). pedals are the effects that lie on the picture as pedals (lay_pedal), numbered from 1 with the last drawn over the others: each has the effect as the device tools name it (channel, soundId for a sound's, index, deviceId), x and y, where its middle is as shares of the picture, size, its height as a share of the picture's, and turn in degrees; gone marks one whose effect is not in the piece now, which is not drawn. drawn is false where the browser has no WebGL 2: no picture is drawn there, and the visuals can still be edited and are kept.`,
     area: 'strokes',
     input: NO_ARGUMENTS,
     readOnly: true,
@@ -572,4 +576,5 @@ export const visualTools: AgentTool[] = [
       }
     },
   },
+  ...visualPedalTools(describeVisuals),
 ]

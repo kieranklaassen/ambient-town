@@ -8,19 +8,30 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { quietSignals, type VisualFrame, visualPalette, DEFAULT_PALETTE } from '@kieranklaassen/live-mix/visuals'
 
-import { SCREEN_LOOK_MS, useVisualScreen, type ScreenWindow } from '@/pages/live/use-visual-screen'
-import { SCREEN_FEATURES, SCREEN_WINDOW, screenLineOf } from '@/pages/live/visual-screen'
+import { SCREEN_LOOK_MS, SCREEN_SEEK_MS, useVisualScreen, type ScreenWindow } from '@/pages/live/use-visual-screen'
+import { SCREEN_FEATURES, SCREEN_PEDALS, SCREEN_WINDOW, screenLineOf } from '@/pages/live/visual-screen'
 
 const frame: VisualFrame = { signals: quietSignals(), layers: [], palette: visualPalette(DEFAULT_PALETTE), grain: 0 }
 const frameAt = () => frame
 
+type TestWindow = { -readonly [Key in keyof ScreenWindow]: ScreenWindow[Key] } & { focused: number }
+
+/** A page for the window, loaded: it has the place that is kept for the pedals. */
+function loaded(): Document {
+  const page = document.implementation.createHTMLDocument('screen')
+  const place = page.createElement('div')
+  place.id = SCREEN_PEDALS
+  page.body.append(place)
+  return page
+}
+
 /** The browser's windows as the test has them: each one asked for, and whether the browser lets one open. */
 function windows() {
-  const asked: { address: string; name: string; features: string; window: ScreenWindow & { closed: boolean; focused: number } }[] = []
+  const asked: { address: string; name: string; features: string; window: TestWindow }[] = []
   const state = { blocked: false }
   const open = (address: string, name: string, features: string) => {
     if (state.blocked) return null
-    const made = {
+    const made: TestWindow = {
       closed: false,
       focused: 0,
       focus() {
@@ -197,5 +208,111 @@ describe('the picture in a window of its own', () => {
     look()
     expect(hook.result.current.shown).toBe(false)
     quiet.mockRestore()
+  })
+
+  describe('the place for the pedals in the window', () => {
+    const seek = () => act(() => void vi.advanceTimersByTime(SCREEN_SEEK_MS))
+
+    it('has none until a window is opened, and none while that window\'s page is still loading', () => {
+      const { screen } = draw()
+      expect(screen().layer).toBeNull()
+      act(() => void screen().open())
+      seek()
+      expect(screen().layer).toBeNull()
+      expect(screen().frame).toBeUndefined()
+    })
+
+    it('finds it once the page is there, soon after the window opened', () => {
+      const { browser, screen } = draw()
+      act(() => void screen().open())
+      seek()
+      const page = loaded()
+      browser.asked[0].window.document = page
+      seek()
+      expect(screen().layer).toBe(page.getElementById(SCREEN_PEDALS))
+    })
+
+    it('draws there with the window\'s own frames', () => {
+      const { browser, screen } = draw()
+      act(() => void screen().open())
+      const asked: unknown[] = []
+      const dropped: number[] = []
+      Object.assign(browser.asked[0].window, {
+        document: loaded(),
+        requestAnimationFrame: (callback: (timeMs: number) => void) => asked.push(callback) + 40,
+        cancelAnimationFrame: (handle: number) => void dropped.push(handle),
+      })
+      seek()
+      const tick = () => {}
+      const handle = screen().frame!.request(tick)
+      expect(asked).toEqual([tick])
+      screen().frame!.cancel(handle)
+      expect(dropped).toEqual([41])
+    })
+
+    it('empties what a page that is gone left there', () => {
+      const { browser, screen } = draw()
+      act(() => void screen().open())
+      const page = loaded()
+      page.getElementById(SCREEN_PEDALS)!.append(page.createElement('p'))
+      browser.asked[0].window.document = page
+      seek()
+      expect(screen().layer!.childElementCount).toBe(0)
+    })
+
+    it('finds the new place when the window\'s page is loaded again', () => {
+      const { browser, screen } = draw()
+      act(() => void screen().open())
+      browser.asked[0].window.document = loaded()
+      seek()
+      const first = screen().layer
+      const again = loaded()
+      browser.asked[0].window.document = again
+      look()
+      expect(screen().layer).toBe(again.getElementById(SCREEN_PEDALS))
+      expect(screen().layer).not.toBe(first)
+    })
+
+    it('has none once the window is closed, by the page or by the person', () => {
+      const { browser, screen } = draw()
+      act(() => void screen().open())
+      browser.asked[0].window.document = loaded()
+      seek()
+      act(() => screen().close())
+      expect(screen().layer).toBeNull()
+
+      act(() => void screen().open())
+      browser.asked[1].window.document = loaded()
+      seek()
+      expect(screen().layer).not.toBeNull()
+      browser.asked[1].window.close()
+      look()
+      expect(screen().layer).toBeNull()
+    })
+
+    it('has none in a window that went to another site, whose page cannot be reached', () => {
+      const { browser, screen } = draw()
+      act(() => void screen().open())
+      Object.defineProperty(browser.asked[0].window, 'document', {
+        get() {
+          throw new DOMException('Blocked a frame from accessing a cross-origin frame.', 'SecurityError')
+        },
+      })
+      seek()
+      look()
+      expect(screen().layer).toBeNull()
+      expect(screen().shown).toBe(true)
+    })
+
+    it('takes what it drew there with it when the page is left', () => {
+      const { browser, screen } = draw()
+      act(() => void screen().open())
+      browser.asked[0].window.document = loaded()
+      seek()
+      const layer = screen().layer!
+      layer.append(layer.ownerDocument.createElement('p'))
+      window.dispatchEvent(new Event('pagehide'))
+      expect(layer.childElementCount).toBe(0)
+    })
   })
 })

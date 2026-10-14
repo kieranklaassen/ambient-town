@@ -5,7 +5,12 @@
 
 import {
   addVisual,
+  layPedal,
+  liftPedal,
+  liftPedals,
   linkVisual,
+  movePedal,
+  type PedalPlace,
   placeVisual,
   removeVisual,
   setVisualGrain,
@@ -15,14 +20,18 @@ import {
   setVisualVariation,
   type Visual,
   VISUAL_MAX,
+  VISUAL_PEDALS_MAX,
   visualById,
   visualLabel,
+  type VisualPedal,
   type VisualPlace,
   type VisualSet,
   type VisualSource,
+  withoutLostPedals,
 } from '@kieranklaassen/live-mix/visuals'
 
 import type { VisualDragPayload } from './visual-drag'
+import type { LaidPedal, PedalDevice } from './visual-pedals'
 
 /** Where the visuals are kept: the arrangement, or a stand-in for it in a test. */
 export interface VisualsStore {
@@ -46,6 +55,18 @@ export interface VisualEdits {
   setKind(id: string, kind: string): void
   setPalette(palette: string): void
   setGrain(grain: number): void
+  /**
+   * Lays one of the piece's effects on the picture as a pedal (`visual-pedals.ts`), by the id the piece knows it
+   * by: at a place, or on the next free spot. One that lies there already is moved instead. `here` is every effect
+   * the piece has now: pedals of effects that are gone make room first. Null where the picture holds all it can.
+   */
+  layPedal(device: string, place?: PedalPlace, here?: ReadonlySet<string>): VisualPedal | null
+  /** Moves a pedal, makes it another size or turns it; whatever is left out stays. */
+  movePedal(device: string, place: PedalPlace): void
+  /** Takes a pedal off the picture. The effect stays where it is. */
+  liftPedal(device: string): void
+  /** Takes every pedal off the picture. */
+  liftPedals(): void
   beginGesture(): void
   endGesture(): void
 }
@@ -85,6 +106,13 @@ export interface VisualsControl extends VisualEdits {
   openScreen(): boolean
   /** Closes the window this page opened for the picture. */
   closeScreen(): void
+  /** Every effect of the piece that is in the graph now and could lie on the picture, in the channels' order. */
+  effects: readonly PedalDevice[]
+  /** The pedals that lie on the picture now, each with its effect, in the order they are drawn. */
+  laid: readonly LaidPedal[]
+  /** The pedal that is picked, by its effect's id. */
+  pickedPedal: string | null
+  pickPedal(device: string | null): void
   /** Whether this browser can draw the picture at all. */
   drawn: boolean
 }
@@ -122,7 +150,19 @@ export function visualEdits(store: VisualsStore): VisualEdits {
     setKind: (id, kind) => store.setVisuals(setVisualKind(store.visuals, id, kind), `Change ${named(id)}`),
     setPalette: (palette) => store.setVisuals(setVisualPalette(store.visuals, palette), 'Change palette'),
     setGrain: (grain) => store.setVisuals(setVisualGrain(store.visuals, grain), 'Change grain'),
+    layPedal(device, place = {}, here) {
+      const lying = store.visuals.pedals.some((pedal) => pedal.device === device)
+      const edit = layPedal(here ? withoutLostPedals(store.visuals, here) : store.visuals, device, place)
+      if (edit.pedal) store.setVisuals(edit.set, lying ? 'Move pedal' : 'Lay pedal on the picture')
+      return edit.pedal
+    },
+    movePedal: (device, place) => store.setVisuals(movePedal(store.visuals, device, place), 'Move pedal'),
+    liftPedal: (device) => store.setVisuals(liftPedal(store.visuals, device), 'Take pedal off the picture'),
+    liftPedals: () => store.setVisuals(liftPedals(store.visuals), 'Take pedals off the picture'),
     beginGesture: () => store.beginGesture(),
     endGesture: () => store.endGesture(),
   }
 }
+
+/** The most pedals a picture holds, for what a control says when it is full. */
+export const PEDALS_FULL_NOTE = `A picture holds up to ${VISUAL_PEDALS_MAX} pedals: take one off first.`

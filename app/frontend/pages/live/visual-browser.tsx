@@ -1,11 +1,12 @@
-// The Visuals tab of the browser: the picture at its top, and under it either the visuals the piece has or every
-// style there is.
+// The Visuals tab of the browser: the picture at its top, and under it the visuals the piece has, every style
+// there is, or the pedals that lie on the picture.
 //
 // Piece lists the piece's visuals with the palette and the grain that lie over all of them, and under the list the
 // knobs of the one that is selected: where each stands, what each follows, and what links it to a stroke or puts it
 // in the Visuals section of the timeline. Styles lists the styles in their groups and the bends: a picked row is
 // tried, which is to say the picture shows it alone, and Add, Return or a double-click puts it in the piece. A row
-// of either list can be dragged onto the timeline.
+// of either list can be dragged onto the timeline. Pedals lists every effect of the piece: a press lays one on the
+// picture as its own plate, and the one that is picked has its place, its size and its turn under the list.
 //
 // The tab keeps nothing of the piece itself. What it shows and every edit it makes go through the control the page
 // hands it (`visuals-control.ts`), and the picture is the page's own, given its place here.
@@ -18,10 +19,15 @@ import {
   isVisualKind,
   isVisualSource,
   knobsOf,
+  PEDAL_FIRST_SIZE,
+  PEDAL_LEAST_SIZE,
+  PEDAL_MOST_SIZE,
+  PEDAL_MOST_TURN,
   type Visual,
   VISUAL_BENDS,
   VISUAL_GROUPS,
   VISUAL_PALETTES,
+  VISUAL_PEDALS_MAX,
   VISUAL_SOURCES,
   VISUAL_STYLES,
   visualById,
@@ -50,7 +56,8 @@ import { keysLine } from './info-keys'
 import { STRIP_KNOB_SIZE } from './instrument-rack'
 import { queryWords, searchRows, type Searchable } from './pick-search'
 import { setVisualDragData, type VisualDragPayload } from './visual-drag'
-import { VISUALS_FULL_NOTE, type VisualsControl } from './visuals-control'
+import { pedalLabel, shareOfPicture, type LaidPedal, type PedalDevice } from './visual-pedals'
+import { PEDALS_FULL_NOTE, VISUALS_FULL_NOTE, type VisualsControl } from './visuals-control'
 
 export interface VisualBrowserProps {
   control: VisualsControl
@@ -66,8 +73,8 @@ export interface VisualBrowserProps {
   onDragChange?: (dragged: VisualDragPayload | null) => void
 }
 
-/** The two parts of the tab under the picture. */
-type Part = 'piece' | 'styles'
+/** The three parts of the tab under the picture. */
+type Part = 'piece' | 'styles' | 'pedals'
 
 const PARTS: readonly { id: Part; label: string; info: string }[] = [
   {
@@ -79,6 +86,11 @@ const PARTS: readonly { id: Part; label: string; info: string }[] = [
     id: 'styles',
     label: 'Styles',
     info: 'Every style there is, in its group, and the bends. A picked row is shown alone in the picture; Add puts it in the piece, and a row can be dragged onto the timeline.',
+  },
+  {
+    id: 'pedals',
+    label: 'Pedals',
+    info: 'The effects of the piece, each of which can lie on the picture as its own plate, the way gear lies on a table that is filmed from above. A press lays one there; on the picture it is dragged to where it should lie.',
   },
 ]
 
@@ -559,6 +571,218 @@ function PiecePart({ control, strokeName, selectedStrokeId, beatsPerBar, onDragC
   )
 }
 
+interface PedalKnobProps {
+  control: VisualsControl
+  name: string
+  value: number
+  first: number
+  min: number
+  max: number
+  unit: string
+  info: string
+  onChange: (value: number) => void
+  testId: string
+}
+
+/** One of the picked pedal's four knobs. */
+function PedalKnob({ control, name, value, first, min, max, unit, info, onChange, testId }: PedalKnobProps) {
+  return (
+    <Knob
+      label={name}
+      value={value}
+      defaultValue={first}
+      min={min}
+      max={max}
+      unit={unit}
+      size={STRIP_KNOB_SIZE}
+      info={info}
+      onChangeStart={() => control.beginGesture()}
+      onChange={onChange}
+      onChangeEnd={() => control.endGesture()}
+      data-testid={testId}
+    />
+  )
+}
+
+/** The picked pedal under the list: where it lies, how large and how far turned, and taking it off. */
+function PickedPedal({ control, laid }: { control: VisualsControl; laid: LaidPedal }) {
+  const { pedal, effect } = laid
+  const move = control.movePedal
+  return (
+    <div
+      className="flex min-h-0 flex-col overflow-y-auto border-t border-al-rule bg-al-panel"
+      data-testid="pedal-knobs"
+      {...infoProps('Picked pedal', 'The pedal picked in the list or on the picture: where it lies, how large it is and how far it is turned, and taking it off the picture.')}
+    >
+      <FooterTitle name={effect.name} meta={effect.where} />
+      <FooterNote>On the picture. Drag it there to move it. Its own knobs are turned in the bottom bar.</FooterNote>
+      <Group name="Place" className="shrink-0 border-b border-al-line px-1.5 py-1">
+        <div className="grid grid-cols-4 gap-x-1.5">
+          <PedalKnob
+            control={control}
+            name="Across"
+            value={shareOfPicture(pedal.x)}
+            first={50}
+            min={0}
+            max={100}
+            unit="%"
+            info="Where the pedal's middle lies across the picture: at nothing on its left edge, at full on its right."
+            onChange={(value) => move(pedal.device, { x: value / 100 })}
+            testId="pedal-across"
+          />
+          <PedalKnob
+            control={control}
+            name="Down"
+            value={shareOfPicture(pedal.y)}
+            first={50}
+            min={0}
+            max={100}
+            unit="%"
+            info="Where the pedal's middle lies down the picture: at nothing on its top edge, at full on its bottom."
+            onChange={(value) => move(pedal.device, { y: value / 100 })}
+            testId="pedal-down"
+          />
+          <PedalKnob
+            control={control}
+            name="Size"
+            value={shareOfPicture(pedal.size)}
+            first={shareOfPicture(PEDAL_FIRST_SIZE)}
+            min={shareOfPicture(PEDAL_LEAST_SIZE)}
+            max={shareOfPicture(PEDAL_MOST_SIZE)}
+            unit="%"
+            info="How tall the pedal is, as a share of the picture's height. It is the same share in the tab, filling the window and on a second screen."
+            onChange={(value) => move(pedal.device, { size: value / 100 })}
+            testId="pedal-size"
+          />
+          <PedalKnob
+            control={control}
+            name="Turn"
+            value={pedal.turn}
+            first={0}
+            min={-PEDAL_MOST_TURN}
+            max={PEDAL_MOST_TURN}
+            unit="°"
+            info="How far the pedal is turned: to the right of the middle clockwise, to the left the other way. Gear put down by hand seldom lies square."
+            onChange={(value) => move(pedal.device, { turn: value })}
+            testId="pedal-turn"
+          />
+        </div>
+      </Group>
+      <div className="al-bar flex h-5 shrink-0">
+        <button
+          type="button"
+          onClick={() => control.liftPedal(pedal.device)}
+          className="al-cell min-w-0 flex-1 border-r-0 hover:text-al-danger"
+          data-testid="pedal-lift"
+          {...infoProps('Take off', 'Takes this pedal off the picture. The effect stays on its channel as it is, and undo lays the pedal back.')}
+        >
+          <span className="truncate">Take off</span>
+        </button>
+      </div>
+    </div>
+  )
+}
+
+/** Every effect of the piece, and which of them lie on the picture: a press lays one there or picks the one that lies there. */
+function PedalsPart({ control }: { control: VisualsControl }) {
+  const { effects, laid } = control
+  const list = useRef<HTMLDivElement>(null)
+  const lying = new Set(laid.map(({ pedal }) => pedal.device))
+  const picked = laid.find(({ pedal }) => pedal.device === control.pickedPedal) ?? null
+  const full = laid.length >= VISUAL_PEDALS_MAX
+
+  /** A press on a row: one that lies on the picture is picked (or let go of), another is laid there and picked. */
+  function press(effect: PedalDevice) {
+    if (lying.has(effect.id)) {
+      control.pickPedal(control.pickedPedal === effect.id ? null : effect.id)
+      return
+    }
+    const made = control.layPedal(effect.id, {}, new Set(effects.map((entry) => entry.id)))
+    if (made) control.pickPedal(effect.id)
+  }
+  const listKeys = useListKeys({
+    container: list,
+    rows: effects,
+    keyOf: (effect: PedalDevice) => effect.id,
+    current: picked?.effect.id ?? null,
+    onMove: (effect) => control.pickPedal(lying.has(effect.id) ? effect.id : null),
+    // Nothing is heard here: Space on the list is left to the transport (`keysButSpace`).
+    onToggle: () => {},
+  })
+
+  return (
+    <>
+      <div
+        ref={list}
+        {...listKeys.props}
+        onKeyDown={keysButSpace(listKeys.props.onKeyDown)}
+        aria-label="The effects of the piece: a press lays one on the picture"
+        className="al-list relative min-h-10 flex-1 overflow-y-auto bg-al-sunken"
+        data-testid="pedal-list"
+        {...infoProps(
+          'Effects of the piece',
+          `Every effect the piece has, with the channel it is on. A press lays one on the picture as a pedal; one marked with a dot lies there already, and a press picks it for its place, its size and its turn. Up to ${VISUAL_PEDALS_MAX} lie on a picture.`,
+        )}
+      >
+        {effects.length === 0 ? (
+          <p
+            className="px-1.5 py-1 text-[10px] leading-4 text-al-muted"
+            data-testid="pedal-none"
+            {...infoProps(
+              'No effects',
+              'Nothing to lay on the picture yet. An effect on any channel (the Keys, a sound, the Mic or the Master) can lie on the picture as a pedal: add one in the bottom bar, with the audio started, and it is listed here. A station that follows another plays nothing itself, so it lists and draws none.',
+            )}
+          >
+            No effects to lay yet. Add one to a channel in the bottom bar and it is listed here.
+          </p>
+        ) : (
+          <ul role="list">
+            {effects.map((effect) => {
+              const on = lying.has(effect.id)
+              const here = picked?.effect.id === effect.id
+              const label = pedalLabel(effect)
+              const cannot = !on && full
+              return (
+                <li key={effect.id} aria-current={here ? 'true' : undefined} className="flex h-5 items-stretch border-b border-al-line text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => press(effect)}
+                    aria-pressed={on}
+                    aria-disabled={cannot || undefined}
+                    aria-label={`${label}${on ? ', on the picture' : ''}`}
+                    className={`flex min-w-0 flex-1 items-center gap-x-1.5 px-1.5 text-left text-al-text ${here ? LOADED_ROW : 'hover:bg-al-raised'} ${cannot ? 'opacity-60' : ''}`}
+                    data-testid="pedal-row"
+                    data-row-key={effect.id}
+                    data-on={on ? '' : undefined}
+                    {...infoProps(
+                      label,
+                      on
+                        ? here
+                          ? 'It lies on the picture and is picked: its place, its size and its turn are under the list, and another press lets go of it.'
+                          : 'It lies on the picture. A press picks it, for its place, its size and its turn.'
+                        : cannot
+                          ? PEDALS_FULL_NOTE
+                          : 'Lays this effect on the picture as a pedal: its own plate, with its knobs where they stand, on the next free spot. Drag it on the picture to move it.',
+                    )}
+                  >
+                    <span className="w-3 shrink-0 text-center text-[9px] text-al-accent" aria-hidden="true">
+                      {on ? '●' : ''}
+                    </span>
+                    <span className="al-list__name max-w-[70%] shrink-0 truncate">{effect.name}</span>
+                    <span className="min-w-0 flex-1" />
+                    <span className={`al-list__aside min-w-0 truncate text-[9px] ${here ? 'text-al-muted' : 'text-al-dim'}`}>{effect.where}</span>
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </div>
+      {picked && <PickedPedal control={control} laid={picked} />}
+    </>
+  )
+}
+
 interface StylesPartProps {
   control: VisualsControl
   filter: string
@@ -853,6 +1077,14 @@ export default function VisualBrowser({ control, picture, strokeName, selectedSt
     if (control.selectedId !== null) showNow.current('piece')
   }, [control.selectedId, control.set])
 
+  // A pedal picked on the picture, or by the agent, is shown where its knobs are.
+  const pickedWas = useRef(control.pickedPedal)
+  useEffect(() => {
+    if (pickedWas.current === control.pickedPedal) return
+    pickedWas.current = control.pickedPedal
+    if (control.pickedPedal !== null) showNow.current('pedals')
+  }, [control.pickedPedal])
+
   // Put away with a style still being tried: the try ends with the tab, so nothing goes on listening for it.
   const endTry = useRef(control.setTried)
   endTry.current = control.setTried
@@ -959,6 +1191,8 @@ export default function VisualBrowser({ control, picture, strokeName, selectedSt
       </div>
       {part === 'piece' ? (
         <PiecePart control={control} strokeName={strokeName} selectedStrokeId={selectedStrokeId} beatsPerBar={beatsPerBar} onDragChange={onDragChange} />
+      ) : part === 'pedals' ? (
+        <PedalsPart control={control} />
       ) : (
         <StylesPart
           control={control}

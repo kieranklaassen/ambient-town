@@ -310,10 +310,11 @@ export interface AgentPageState {
   /**
    * What the page shows of the visuals (live-mix's `./visuals`; the piece's own are `arrangement.snapshot.visuals`):
    * the Visuals section of the timeline, the picture filling the window, the picture in a window of its own
-   * (`pages/live/visual-screen.ts`), the visual that is picked, by id, and whether this browser can draw the
+   * (`pages/live/visual-screen.ts`), the visual that is picked, by id, the pedal on the picture that is picked, by
+   * the id the piece knows its effect by (`pages/live/visual-pedals.ts`), and whether this browser can draw the
    * picture at all (it needs WebGL 2).
    */
-  visuals: { section: boolean; full: boolean; screen: boolean; selectedId: string | null; drawn: boolean }
+  visuals: { section: boolean; full: boolean; screen: boolean; selectedId: string | null; pedal: string | null; drawn: boolean }
   /** Key Map or MIDI Map mode, while one is on, and the control picked in it (its target key). */
   map: { mode: MapKind | null; picked: string | null; waiting: boolean }
   /** The channel the device strip shows, and the sound its Sound channel edits. */
@@ -1094,6 +1095,8 @@ export interface AgentHost {
   selectMarker(markerId: string | null): void
   /** Picks a visual, by its id, or none: the Visuals tab of the browser then shows its knobs. */
   selectVisual(visualId: string | null): void
+  /** Picks a pedal on the picture, by the id the piece knows its effect by, or none: the Pedals part of the Visuals tab then shows its knobs. */
+  selectPedal(device: string | null): void
   /**
    * Shows or puts away what the page shows of the visuals: the Visuals section of the timeline, and the picture
    * filling the window. What is left out stays as it is. Neither is part of the piece, and neither is an undo step.

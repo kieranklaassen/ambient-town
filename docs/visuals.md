@@ -23,6 +23,7 @@ The browser pane has a fifth tab, **Visuals**.
 | **Section** | Shows the Visuals section in the timeline, and puts it away. Kept in the browser, not in the piece |
 | **Piece** | Palette and grain, then the piece's visuals, numbered from 1 in the order they were added. The picked one shows its knobs, what each knob follows, **Link** (to the selected stroke), **Unlink**, **Whole piece** and **Remove** |
 | **Styles** | Every style under its group (Dots, Worlds, Gradients, Earth and sky) and the four bends, with a search. A click on a row shows it alone in the picture; **Add** adds it for the whole piece |
+| **Pedals** | Every effect of the piece with its channel. A press lays one on the picture as a pedal (below); the picked one shows **Across**, **Down**, **Size**, **Turn** and **Take off** |
 
 The **Visuals section** is a lane under the ruler of the timeline with four
 rows. A visual that is not linked to a stroke has a block there: over the
@@ -67,6 +68,33 @@ in the desktop app. There it is the one window the page may open
 (`desktop/main.mjs`): it is given none of the shell's bridge, the menus and
 a file handed to the app stay with the window that has the piece, and it
 closes when that window does.
+
+## Pedals on the picture
+
+An effect of the piece can lie on the picture as a **pedal**: its own plate,
+drawn over the visuals the way gear lies on a table that is filmed from
+above. It is the effect itself. Its knobs stand where they stand and move as
+they are turned, its lamp is its bypass, and its display shows what it does.
+Up to eight lie on a picture, and the Table style is a ground made for them.
+
+| To | Do this |
+|---|---|
+| Lay one | **Pedals** in the Visuals tab lists every effect of the piece with its channel (the Keys, a sound, the Mic, the Master). A press on a row lays it at the next free spot of the table, a little askew |
+| Move one | Drag it on the picture, in the tab or with the picture filling the window; or turn **Across** and **Down** under the picked pedal |
+| Size and turn | **Size** is its height as a share of the picture's, so the table looks the same at any size; **Turn** is in degrees, 45 either way |
+| Pick one | A press on the pedal, or on its row. The one touched last lies over the others |
+| Take one off | **Take off** under the picked pedal. The effect stays on its channel |
+
+A pedal is shown, never played: nothing on it takes a press, and the effect
+is turned in the bottom bar, where its channel is. The pedals show in the
+tab, with the picture filling the window, and in the window of its own. That
+window is another document, so the page with the piece draws the plates into
+it (a React portal into the window's `#pedals`), with that window's own
+frames: they are the same effects, and nothing of them goes down the line.
+
+An effect that is removed takes its pedal with it, and an undo brings both
+back. Merging or splitting a sound's channel gives its effects new ids, so
+their pedals come off the picture then.
 
 ## Ways to place one
 
@@ -203,6 +231,9 @@ In the arrangement's document, under `score.meta.visuals`:
           "knobs": { "level": { "value": 0.9 }, "glow": { "value": 0.7, "follows": "energy" } } },
         { "id": "visual-…", "kind": "ripples", "stroke": "<stroke id>",
           "knobs": { … } }
+      ],
+      "pedals": [
+        { "device": "<the effect's id in the piece>", "x": 0.2, "y": 0.7, "size": 0.42, "turn": -2 }
       ]
     }
 
@@ -216,17 +247,22 @@ In the arrangement's document, under `score.meta.visuals`:
   a turn of a knob is one step from press to release. A piece with no visuals
   and the first palette and grain keeps no entry at all, which is every piece
   saved before there were any.
+- `pedals` is written only when one lies on the picture: `x` and `y` are the
+  middle of the pedal as shares of the picture, `size` its height as a share
+  of the picture's, `turn` in degrees and left out at 0. They are in the
+  order they are drawn, the last on top. A build from before pedals keeps
+  them as they were written and draws none.
 - An older build keeps the entry untouched and shows nothing of it. A kind
   from a later build is kept as it was written, with its knobs, and is drawn
   again by a build that has it.
 
 What is shown of the visuals is not the piece's: the section's switch is kept
 in the browser, and the picture filling the window, the picture in a window
-of its own and the visual that is picked are this visit's.
+of its own, and the visual and the pedal that are picked are this visit's.
 
 ## The agent
 
-Seven tools, all in `agent/tools/visuals.ts`. They make the same edits as the
+Nine tools, in `agent/tools/visuals.ts` and `agent/tools/visual-pedals.ts`. They make the same edits as the
 page, through the same model, and each call that changes the piece is one
 undo step. A visual is named by its number, counted from the first from 1,
 as the Piece list shows it.
@@ -234,18 +270,23 @@ as the Piece list shows it.
 | Tool | What it does |
 |---|---|
 | `list_visual_styles` | What there is to draw with: the styles (with what each draws and follows), the bends and their knobs, the knobs every style has, the palettes, the sources and the limits. `group` and `query` narrow the styles |
-| `get_visuals` | The piece's visuals: palette, grain, each visual with where it is and its knobs, what the page shows, and whether the picture can be drawn here |
+| `get_visuals` | The piece's visuals: palette, grain, each visual with where it is and its knobs, the pedals on the picture, what the page shows, and whether the picture can be drawn here |
 | `add_visual` | A new visual of a kind: for the whole piece, for a stretch (`row`, `startBeat`, `lengthBeats`), or linked (`strokeId`). `knobs` turns knobs in the same step |
 | `update_visual` | Another kind or variation, knobs and what they follow, and where it is: `strokeId`, `wholePiece`, or `row`, `startBeat`, `lengthBeats`. All of one call is one step |
 | `remove_visual` | One visual, or all of them |
 | `set_visual_look` | The palette, the grain, or both |
 | `show_visuals` | The page, never the piece: the Visuals tab, the section, the picture filling the window, the picture in a window of its own (`screen`), and which visual is picked |
+| `lay_pedal` | Lays an effect on the picture, named as the device tools name it (`channel`, `soundId`, `index`), or moves the one that lies there: `x`, `y`, `size`, `turn`. With nothing but the effect it is only picked |
+| `lift_pedal` | Takes a pedal off by its number in `get_visuals`, or all of them |
 
 An agent cannot see the picture. It picks a style by the words the list has
 for it, and reads what a knob follows rather than watching it move.
 `get_state` has the visuals in a line (how many, the palette, the grain, what
-is shown) once the piece has any. On a station in control mode all seven run
-on that station, against the piece it follows.
+is shown) once the piece has any. On a station in control mode they run on
+that station, against the piece it follows, but for `lay_pedal`, which is
+sent to the main station: an effect is found in the engine, and a station
+in control mode has none. For the same reason such a station lists no
+effects under Pedals and draws no pedals; the piece keeps them.
 
 In beats, `startBeat` counts from 0 at the start of the piece. A start that
 leaves no room before the end is refused with the length of the piece, and a
@@ -263,5 +304,6 @@ length is held to the end.
 | `app/frontend/pages/live/visual-picture.tsx` | The picture, on a canvas |
 | `app/frontend/pages/live/use-visual-screen.ts`, `visual-screen.ts` | The picture in a window of its own: the window the page opened, the line it sends down, and where the window's page stands |
 | `standalone/screen.html`, `standalone/screen.ts` | The window's page: it paints what comes down the line, and starts none of the app. The site serves it at `/screen.html` (`ScreensController`, `app/frontend/entrypoints/screen.ts`) |
+| `app/frontend/pages/live/visual-pedals.ts`, `visual-pedal-layer.tsx`, `visual-pedals.css` | The pedals on the picture: which effects can lie there and which do, and the layer that draws their plates over a picture |
 | `app/frontend/pages/live/visual-drag.ts` | A visual on its way from the browser to the timeline |
-| `app/frontend/agent/tools/visuals.ts` | The agent's tools |
+| `app/frontend/agent/tools/visuals.ts`, `visual-pedals.ts` | The agent's tools |

@@ -233,7 +233,7 @@ const STROKES = {
   scatter_hand: HERE,
 } satisfies Record<string, ToolRow>
 
-// The visuals: pictures that follow the music, kept in the piece. Adding, changing and removing one are edits like a stroke's; what there is to draw with is the app's own, the same on every station; the tab, the section, the picture filling the window and the picture in a window of its own are this station's view.
+// The visuals: pictures that follow the music, kept in the piece. Adding, changing and removing one are edits like a stroke's, and so are the pedals laid on the picture; what there is to draw with is the app's own, the same on every station; the tab, the section, the picture filling the window and the picture in a window of its own are this station's view.
 const VISUALS = {
   list_visual_styles: HERE,
   get_visuals: HERE,
@@ -242,6 +242,9 @@ const VISUALS = {
   remove_visual: HERE,
   set_visual_look: HERE,
   show_visuals: HERE,
+  // An effect is found in the engine, by its place in its chain: laying one is the main station's, as reading a chain is. Taking one off names it by its number in the piece, and runs here.
+  lay_pedal: MAIN,
+  lift_pedal: HERE,
 } satisfies Record<string, ToolRow>
 
 // The mixer and the chains. Both are switched off on a remote, and what they read (levels, meters, the devices as they stand) is the engine's.
