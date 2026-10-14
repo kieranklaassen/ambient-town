@@ -12,6 +12,9 @@
 import { WAYS } from '@kieranklaassen/live-mix/dsp'
 import { resolveInfo } from '@kieranklaassen/live-mix/react'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -79,7 +82,51 @@ function Block({ start, onAsk, pass = 0 }: { start: SampleRegion; onAsk?: (ask: 
   )
 }
 
+/** The same block lying flat, as a bar under the rows for one column draws it. */
+function Flat({ start }: { start: SampleRegion }) {
+  return (
+    <div data-lm-theme="graphite">
+      <RandomizeBlock
+        amounts={DEFAULT_VARY}
+        onChange={() => {}}
+        onAgain={() => {}}
+        sound={{ name: start.name, varies: true }}
+        stroke={{ name: start.name, varies: true, chance: 1 }}
+        onChance={() => {}}
+        way={{
+          stroke: start,
+          shown: { ...shownOf(start), asksEnded: 0 },
+          seed: SEED,
+          passes: strokeWayPictures(start, {}),
+          here: strokeListPictures(start, { seed: SEED }),
+          sounding: wayPassOnPass(start, 0),
+          onWay: () => {},
+        }}
+      />
+    </div>
+  )
+}
+
 const row = (id: string) => screen.getByTestId(`randomize-way-${id}`)
+
+// The rules of the round that gave the block its give ---------------------------------------------------------
+
+const here = dirname(fileURLToPath(import.meta.url))
+const round8 = readFileSync(join(here, '../entrypoints/application.css'), 'utf8').split('/* --- The Randomize block gives its width, and its list of ways fades where it is cut (round eight) --- */')[1] ?? ''
+
+/** The declarations of the rule with this selector, in that section. */
+/** What one of that section's container queries asks for. */
+function query(ask: string): string {
+  const at = round8.indexOf(`@container randomize ${ask} {`)
+  return at < 0 ? '' : round8.slice(at, round8.indexOf('\n}', at))
+}
+
+function rule(selector: string): string {
+  // At the start of a line: a rule inside a query is written with its own selector before this one.
+  const at = round8.indexOf(`\n${selector} {`)
+  return at < 0 ? '' : round8.slice(at, round8.indexOf('}', at))
+}
+
 
 describe('the Way part of Randomize', () => {
   it('is not there with no stroke selected', () => {
@@ -231,6 +278,31 @@ describe('the Way part of Randomize', () => {
     rerender(block(other))
     expect(screen.getByTestId('randomize-way-none').getAttribute('aria-pressed')).toBe('true')
     expect(screen.queryByTestId('randomize-way-holds')).toBeNull()
+  })
+
+  it('gives its width before the bar scrolls, and its list says which end it cuts', () => {
+    const { container } = render(<Block start={strokeOf(phrase)} />)
+    const frame = screen.getByTestId('device-randomize')
+    // The widths the ways want, which the block gives back where the bar is narrower (application.css, round eight).
+    expect(frame.className).toContain('al-randomize-block--square')
+    expect(frame.className).not.toContain('shrink-0')
+    expect(rule('.al-randomize-block--square')).toContain('min-inline-size: 300px;')
+    expect(rule('.al-randomize-block--flat')).toContain('min-inline-size: 500px;')
+    // No scroll bar is drawn in the list, in the box around it, or where the two outgrow the bar.
+    expect(rule('.al-ways__list')).toContain('scrollbar-width: none;')
+    expect(rule('.al-randomize-room .al-ways')).toContain('scrollbar-width: none;')
+    expect(round8).toContain(".al-ways__list[data-cut='end']")
+    expect(container.querySelector('.al-ways__list')).toBeTruthy()
+    // The block lying flat says so too, and keeps no fixed width of its own.
+    cleanup()
+    render(<Flat start={strokeOf(phrase)} />)
+    expect(screen.getByTestId('device-randomize').className).toContain('al-randomize-block--flat')
+    expect(screen.getByTestId('device-randomize').className).not.toContain('shrink-0')
+    // The flat form is laid out by the block's width; the bar's height says only whether the list keeps its rows.
+    expect(query('(max-width: 690px)')).toContain('flex-direction: column;')
+    expect(query('(max-width: 690px) and (min-height: 140px)')).toContain('flex: 1 0 56px;')
+    expect(query('(max-width: 690px) and (min-height: 140px)')).toContain('flex: 0 1 auto;')
+    expect(round8).not.toContain('max-height')
   })
 
   it('has an info text on every control, with a way on and with none', () => {

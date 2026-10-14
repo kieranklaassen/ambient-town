@@ -12,7 +12,9 @@
 // stand, the one that sounds lit.
 
 import { Dropdown, Group, Hint, infoProps, infoText, PlainAction } from '@kieranklaassen/live-mix/react'
+import { useRef } from 'react'
 
+import { useListFade } from './list-fade'
 import { LENT_WORDS, WAY_HOLD_CHOICES, WAY_ORDERS, wayHoldsWords, wayName, wayPassWord, wayRow, type WayAsk, type WayListed } from './stroke-ways'
 import type { SampleRegion } from './timeline-model'
 import { useWayDraft, type StrokeWayShown } from './use-way-draft'
@@ -61,6 +63,8 @@ interface WayPartProps extends RandomizeWay {
 
 export default function WayPart({ stroke, shown, seed, passes, here, sounding, onWay, square = false }: WayPartProps) {
   const { wayId, ownShown, order, holds, askedFar, next, aside, ask } = useWayDraft(stroke, shown, seed, onWay)
+  const list = useRef<HTMLDivElement | null>(null)
+  useListFade(list)
   const none = shown.all.why
   const lent = shown.all.lent
   const farCells = wayId !== null && ownShown ? shown.far : []
@@ -192,7 +196,7 @@ export default function WayPart({ stroke, shown, seed, passes, here, sounding, o
           </div>
         )}
       </div>
-      <div className="al-ways__list" data-testid="randomize-way-list">
+      <div ref={list} className="al-ways__list" data-testid="randomize-way-list">
         {shown.all.families.map((family) => (
           <div key={family.id} role="group" aria-label={family.name} className="al-ways__family" data-testid={`randomize-way-family-${family.id}`}>
             <span className="al-ways__family-name">{family.name}</span>
