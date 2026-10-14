@@ -13,6 +13,11 @@
 // So a stroke has chords in turn or a way, never both: a clip has one list
 // of turns.
 //
+// A way deals a chord. A held sound of one note or two has none, so the
+// library lends it notes of its key above the note it stands on (`lentNotes`
+// in live-mix), and its ways play those too: they sound only while the
+// stroke has a way. `WaysListed.lent` says how many, for the bar to say.
+//
 // A way needs notes to read. A factory sound has them, and so has a sound
 // generated from a seed, which is read in the key it was generated in
 // (`WaySounds.made` hands its recipe over). A file, a recording and a merged
@@ -39,6 +44,7 @@ import {
   TAKE_ORDERS,
   WAYS,
   WAY_FAMILIES,
+  lentNotes,
   playSound,
   takeOrder,
   wayTakes,
@@ -458,7 +464,18 @@ export interface WaysListed {
   families: { id: string; name: string; ways: WayListed[] }[]
   /** Why the stroke can be given none of them, in a line; null where it can be given one. */
   why: string | null
+  /**
+   * How many notes of its key the stroke's sound is lent, so that a way has
+   * a chord to deal: a held sound of one note or two is lent the third, the
+   * fifth and the octave above the note it stands on, where it does not
+   * hold them. 0 for a sound with a chord of its own, for a phrase, and
+   * where the stroke has no notes to read.
+   */
+  lent: number
 }
+
+/** What a sound is lent, said where a way's list is explained. */
+export const LENT_WORDS = 'A sound that holds one note or two has no chord for a way to deal, so a way lends it notes of its key above its lowest note: the third, the fifth and the octave, where it does not hold them. They sound only while the stroke has a way.'
 
 /**
  * Every way of the library's table as a stroke meets it: the ways it can be
@@ -483,8 +500,9 @@ export function waysListed(stroke: Named, sounds: WaySounds): WaysListed {
     name: family.name,
     ways: ways.filter((way) => way.family === family.id).map(({ family: _of, ...way }) => way),
   }))
-  if (typeof asked === 'string') return { families, why: asked }
-  return { families, why: ways.some((way) => way.why === null) ? null : `No way has two different passes to play on "${stroke.name}".` }
+  if (typeof asked === 'string') return { families, why: asked, lent: 0 }
+  const lent = lentNotes(asked.playing, asked.key).length
+  return { families, why: ways.some((way) => way.why === null) ? null : `No way has two different passes to play on "${stroke.name}".`, lent }
 }
 
 /**

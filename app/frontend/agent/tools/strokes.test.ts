@@ -3413,6 +3413,19 @@ describe('strokes played a way', () => {
     expect(host.arrangement.undoSteps.length).toBe(steps)
   })
 
+  it('list_stroke_ways lists the ways of a held chord for a drone of one held note, and says how many notes it is lent', async () => {
+    const host = createTestHost()
+    const drone = FACTORY_SAMPLES.find((each) => each.sound.loopCrossfadeSec && each.sound.phrase.notes.length === 1 && !each.sound.kit && each.sound.source === undefined)!
+    const [stroke] = await paint(host, [{ soundId: drone.id, startSec: 0, durationSec: 4 }])
+    const result = await call(host, 'list_stroke_ways', { strokeId: stroke.strokeId })
+    expect((result.families as Row[]).flatMap((family) => (family.ways as Row[]).map((way) => way.way))).toEqual(['rising', 'there-and-back', 'outside-in', 'staggered-entries', 'voices-come-and-go', 'unequal-rounds'])
+    expect(result.lent).toBe(3)
+    expect(result.why).toBeUndefined()
+    // A sound with notes of its own to deal is lent none, and the answer leaves the word out.
+    const { host: other, id } = await one()
+    expect((await call(other, 'list_stroke_ways', { strokeId: id })).lent).toBeUndefined()
+  })
+
   it('list_stroke_ways answers no families and why for a stroke of audio and for one that takes chords in turn', async () => {
     const { host, id, phrase } = await one()
     const [rain] = await paint(host, [{ soundId: 7, startSec: 8, durationSec: 4 }])

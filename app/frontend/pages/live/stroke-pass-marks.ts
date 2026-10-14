@@ -31,6 +31,7 @@
 // Nothing here is kept in a piece. Pure but for the notes it remembers.
 
 import { nextOtherTurn, turnOnPass, turnsRound, type ClipTurns } from '@kieranklaassen/live-mix'
+import { waysFor } from '@kieranklaassen/live-mix/dsp'
 
 import { sampleIdOf } from '@/audio/arrangement-score'
 import { factorySample, isFactoryOrVariantSampleId, variantNotes } from '@/audio/factory-sounds'
@@ -134,22 +135,43 @@ export function marksOnPass(stroke: Sounding, pass: number): StrokePass | null {
   return round ? roundOnPass(stroke, round, pass) : null
 }
 
-// Whether a sound can move, by its id, once its sound is known.
+// Whether a sound can move, and whether it takes chords, by its id, once its sound is known.
 const moves = new Map<number, boolean>()
+const takesChords = new Map<number, boolean>()
 
 /**
- * Whether a stroke of this sound can take chords in turn: whether it has two
- * or more chords to stand on. It is the pip on a sound's row. Not a kit,
- * whose keys are drums, nor a sound made of another's audio, nor anything
- * that is not a factory sound. A sound that is still arriving cannot yet,
- * and is asked again. A way of playing is no part of it: nearly every sound
- * with notes has one (`stroke-ways.ts`), and the stroke's menu lists them.
+ * Whether a stroke of this sound can be played a way (`stroke-ways.ts`):
+ * whether one way of the library's table or more has two different passes
+ * on the sound as it is written. It is the pip on a sound's row, so a sound
+ * with the pip has a way to pick in Randomize once a stroke of it is laid.
+ * A held note has one too, on the notes it is lent. Not a sound no way has
+ * anything to play on (a kit's keys that leave nothing to rest, a sound
+ * made of another's audio), nor anything that is not a factory sound: a
+ * file, a take, a sound made in the app, whose ways are asked of a stroke.
+ * A sound that is still arriving cannot yet, and is asked again. Read from
+ * the sound as written: a stroke that varies it is asked for itself.
  */
 export function soundCanMove(sampleId: number): boolean {
   const known = moves.get(sampleId)
   if (known !== undefined) return known
+  const sample = factorySample(sampleId)
+  if (!sample) return false
+  const can = waysFor(sample.sound).length > 0
+  moves.set(sampleId, can)
+  return can
+}
+
+/**
+ * Whether a stroke of this sound can take chords in turn: whether it has two
+ * or more chords to stand on. Not a kit, whose keys are drums, nor a sound
+ * made of another's audio, nor anything that is not a factory sound. A
+ * sound that is still arriving cannot yet, and is asked again.
+ */
+export function soundTakesChords(sampleId: number): boolean {
+  const known = takesChords.get(sampleId)
+  if (known !== undefined) return known
   if (!factorySample(sampleId)) return false
   const can = chordChoices(sampleId).length >= 2
-  moves.set(sampleId, can)
+  takesChords.set(sampleId, can)
   return can
 }

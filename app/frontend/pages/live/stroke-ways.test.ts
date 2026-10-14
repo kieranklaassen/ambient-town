@@ -31,6 +31,7 @@ import {
   wayLine,
   wayName,
   wayNow,
+  LENT_WORDS,
   wayPassesInUse,
   wayPassesRefusal,
   wayPassesUnnamed,
@@ -59,7 +60,7 @@ function rain(over: Partial<SampleRegion> = {}): SampleRegion {
 const listedOn = (stroke: SampleRegion): string[] => waysOffered(stroke, { seed: SEED }).families.flatMap((family) => family.ways.map((way) => way.id))
 
 // A sound with a few ways to list, and the first two of them.
-const phrase = FACTORY_SAMPLES.find((each) => listedOn(laid(each)).length >= 3)!
+const phrase = FACTORY_SAMPLES.find((each) => !each.sound.loopCrossfadeSec && listedOn(laid(each)).length >= 3)!
 const [first, second] = listedOn(laid(phrase))
 const rowOf = (id: string) => WAYS.find((way) => way.id === id)!
 const ownFar = (id: string): number => Math.round(rowOf(id).far.default * 100)
@@ -263,6 +264,24 @@ describe('the ways a stroke can be given', () => {
     const plainNotes = varySound(phrase.sound, { seed: 31, chords: 0.4, speed: 0.25, pattern: 0.5, touch: 0 })
     const expected = waysFor(plainNotes, { seed: SEED }).filter((id) => wayTakes(plainNotes, { way: id, seed: SEED, far: rowOf(id).far.default }).takes >= 2)
     expect([...listedOn(laid(phrase, { variant }))].sort()).toEqual([...expected].sort())
+  })
+
+  it('are the ways of a held chord for a sound of one held note or two, on the notes it is lent', () => {
+    const heldOf = (notes: number) => FACTORY_SAMPLES.find((each) => each.sound.loopCrossfadeSec && !each.sound.kit && each.sound.source === undefined && new Set(each.sound.phrase.notes.map((note) => note.note)).size === notes && each.sound.phrase.notes.every((note) => note.atSec === 0))!
+    const [one, two, chord] = [heldOf(1), heldOf(2), heldOf(4)]
+    const HELD = ['rising', 'there-and-back', 'outside-in', 'staggered-entries', 'voices-come-and-go', 'unequal-rounds']
+    for (const sample of [one, two]) {
+      expect(listedOn(laid(sample)), sample.name).toEqual(HELD)
+      expect(waysOffered(laid(sample), { seed: SEED }).why).toBeNull()
+    }
+    // Three notes are above the lowest once it is lent: a sound of one note is lent three, of two is lent two.
+    expect(waysListed(laid(one), { seed: SEED }).lent).toBe(3)
+    expect(waysListed(laid(two), { seed: SEED }).lent).toBe(2)
+    // A chord of its own is dealt as written, and audio has no notes to lend to.
+    expect(waysListed(laid(chord), { seed: SEED }).lent).toBe(0)
+    expect(waysListed(laid(phrase), { seed: SEED }).lent).toBe(0)
+    expect(waysListed(rain(), { seed: SEED }).lent).toBe(0)
+    plain(LENT_WORDS)
   })
 
   it('are one sentence where there is none to pick: audio, chords in turn, and a sound no way fits', () => {
@@ -701,7 +720,7 @@ describe('a way on a made sound', () => {
 
   it('counts the way anew on the notes the sound has now, and takes it off where fewer than two passes are left', () => {
     const { given } = strokesGivenWay([of(line)], ['g'], { way: 'one-note-slips' }, here)
-    // The sound was generated again with fewer notes: a texture's are too few for any way.
+    // The sound was generated again as a texture: one held note, and One note slips needs a phrase.
     const fewer = { seed: SEED, made: () => ({ ...texture, sampleId: line.sampleId }) }
     const counted = wayRecounted(given[0], fewer)
     expect(counted.stroke.way).toBeUndefined()
@@ -709,6 +728,15 @@ describe('a way on a made sound', () => {
     expect(strokesRecounted(given, given, fewer).off).toHaveLength(1)
     // With no word of the made sounds the stroke is left as it is: its notes are not here to be read.
     expect(wayRecounted(given[0]).stroke).toBe(given[0])
+  })
+
+  it('is lent a chord where it is one held note, in the key it was generated in', () => {
+    const listed = waysListed(of(texture), here)
+    expect(listed.lent).toBeGreaterThan(0)
+    expect(listed.why).toBeNull()
+    expect(waysOffered(of(texture), here).families.flatMap((family) => family.ways.map((way) => way.id))).toContain('staggered-entries')
+    // A phrase has notes of its own to deal.
+    expect(waysListed(of(line), here).lent).toBe(0)
   })
 
   it('has no way, and says why in a sentence, for a sound made by hand, one made from audio, one no way fits, and on a station without the made sounds', () => {
@@ -727,9 +755,12 @@ describe('a way on a made sound', () => {
     expect(why({ ...line, sampleId: MADE_SAMPLE_ID_BASE + 9, name: 'Gone' })).toContain('no longer among the made sounds')
     // A remote station keeps no made sounds: the sentence says where the way is set.
     expect(why(line, { seed: SEED })).toContain('main station')
-    // A generated sound with too few notes for any way.
-    const none = waysOffered(of(texture), here)
-    expect(none).toEqual({ families: [], why: `No way has two different passes to play on "${texture.name}".` })
+    // A generated sound no way fits: one note held at the top of the keyboard, with no note above it to be lent.
+    const high: MadeSound = { ...texture, sampleId: MADE_SAMPLE_ID_BASE + 4, name: 'High', notes: texture.notes.slice(0, 1).map((note) => ({ ...note, note: 96 })) }
+    const withHigh = { seed: SEED, made: (sampleId: number) => (sampleId === high.sampleId ? high : library.get(sampleId)) }
+    const none = waysOffered(of(high), withHigh)
+    expect(none).toEqual({ families: [], why: `No way has two different passes to play on "${high.name}".` })
+    expect(waysListed(of(high), withHigh).lent).toBe(0)
     // A stroke that was given a way while its sound was generated keeps the word: asked what it has to play now, a
     // sound kept here that has no notes for a way any longer says so, and where the sound is not here nothing is said.
     const word = strokesGivenWay([of(line)], ['g'], { way: 'one-note-slips' }, here).given[0].way!

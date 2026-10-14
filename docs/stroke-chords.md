@@ -82,8 +82,9 @@ way. A stroke played a way (`docs/stroke-ways.md`) has a pip for each
 different pass its order names, a generated sound's stroke too while it has
 the way. A stroke that stays on a pass (`docs/stroke-passes.md`) has one pip
 while it stays, and the wave of that pass: it plays the same every pass. In
-the sound list, a sound whose strokes can take chords in turn has a pip
-beside its kind.
+the sound list, a sound whose strokes can be played a way has a pip beside
+its kind (`soundCanMove`): the pip promises that the Way part of Randomize
+has a way to pick for a stroke of it.
 
 What the coming passes play is in the stroke's menu, under Chords, each to
 be heard at a press, and **Stay** there keeps the stroke on the chord of one
@@ -117,7 +118,8 @@ stroke that stays reads the chord and "stays".
   where there is more than one, which sounds and which is next (`sounding`
   and `next`, counted from 1 as the pips stand). A stroke of a recording has
   no `differentPasses`; a stroke played a way has them for its way's passes. `list_sounds` marks a sound whose strokes can take
-  chords in turn with `passesCanDiffer`.
+  chords in turn with `passesCanDiffer`, and one whose strokes can be played
+  a way, which is the pip on its row, with `takesWay`.
 - **Again** (the V key, `vary_strokes`) gives the stroke another variant and
   keeps its chords: the new variant is played on each of them.
 - **A stroke that is played a way** (`docs/stroke-ways.md`) has a way or

@@ -5,7 +5,9 @@
 // has the room the menu has not: every way of the library's table is listed,
 // family by family, each with a picture of what it does (`way-pictures.ts`),
 // also the ways that have nothing to play on this stroke's notes, which are
-// held and say why. Over the list the stroke's own way is drawn on the
+// held and say why. A held sound of one note or two is lent notes of its
+// key, so that its ways have a chord to deal, and the line over the list
+// says so. Over the list the stroke's own way is drawn on the
 // stroke's own notes, a picture for each of its different passes as its pips
 // stand, the one that sounds lit.
 
@@ -13,7 +15,7 @@ import { Dropdown, Group, Hint, infoProps, infoText, PlainAction } from '@kieran
 import { useRef } from 'react'
 
 import { useListFade } from './list-fade'
-import { WAY_HOLD_CHOICES, WAY_ORDERS, wayHoldsWords, wayName, wayPassWord, wayRow, type WayAsk, type WayListed } from './stroke-ways'
+import { LENT_WORDS, WAY_HOLD_CHOICES, WAY_ORDERS, wayHoldsWords, wayName, wayPassWord, wayRow, type WayAsk, type WayListed } from './stroke-ways'
 import type { SampleRegion } from './timeline-model'
 import { useWayDraft, type StrokeWayShown } from './use-way-draft'
 import WayPicture from './way-picture'
@@ -48,6 +50,9 @@ const SET_WIDE_FLAT = 250
 /** The gap between two passes of a picture (`.al-way-picture`). */
 const PASS_GAP = 2
 
+/** How many notes a sound is lent, in a word. */
+const LENT_COUNT: readonly (string | undefined)[] = [undefined, 'one', 'two', 'three']
+
 /** How a picture in the list is read, said where the list is explained. */
 const PICTURE_NOTE = 'In a picture time runs left to right and pitch upward. A faint way is drawn on a few notes written for the list.'
 
@@ -61,6 +66,7 @@ export default function WayPart({ stroke, shown, seed, passes, here, sounding, o
   const list = useRef<HTMLDivElement | null>(null)
   useListFade(list)
   const none = shown.all.why
+  const lent = shown.all.lent
   const farCells = wayId !== null && ownShown ? shown.far : []
   const farLit = askedFar ?? farCells.find((cell) => cell.lit)?.far
   const drawn = ownShown && passes && passes.length >= 2 ? passes : null
@@ -114,9 +120,14 @@ export default function WayPart({ stroke, shown, seed, passes, here, sounding, o
             <WayPicture passes={drawn} lit={sounding} width={nowWide} height={Math.round(nowWide * 0.7)} testId="randomize-way-passes" />
           </span>
         )}
-        {none === null && wayId === null && (
+        {none === null && wayId === null && lent === 0 && (
           <Hint data-testid="randomize-way-pick" {...infoProps('Way', infoText('A way plays the notes of the selected stroke by a rule, so that the passes of its lane differ in their notes. The rows that are not faint can play this stroke: the number is how many different passes, the picture those passes on its own notes.', PICTURE_NOTE))}>
             Pick a way in the list. The stroke then plays its notes by that rule, another pass each time round.
+          </Hint>
+        )}
+        {none === null && wayId === null && lent > 0 && (
+          <Hint data-testid="randomize-way-pick" data-lent={lent} {...infoProps('Way', infoText('A way plays the notes of the selected stroke by a rule, so that the passes of its lane differ.', LENT_WORDS))}>
+            Pick a way in the list. "{stroke.name}" holds too few notes for a chord, so a way lends it {LENT_COUNT[lent] ?? lent} of its key.
           </Hint>
         )}
         {none !== null && wayId === null && (
@@ -229,7 +240,7 @@ function WayRowCell({ way, on, drawn, forAll, onPick }: { way: WayListed; on: bo
         way.name,
         infoText(
           way.words,
-          reason === null ? `${way.passes} different passes on this stroke, drawn on its own notes. ${on ? 'It is played this way.' : 'A press sets it.'}` : `Not for this stroke. ${reason}`,
+          reason === null ? `${way.passes} different passes here, as drawn. ${on ? 'It is played this way.' : 'A press sets it.'}` : `Not for this stroke. ${reason}`,
         ),
       )}
     >
