@@ -151,9 +151,11 @@ export function createStage(): Stage {
           sumContext.clearRect(0, 0, width, height)
           sumContext.save()
           sumContext.translate(width / 2, height / 2)
-          sumContext.rotate(step.turn * Math.PI * 2)
-          // A little larger, so the corners a turn uncovers are not empty.
-          sumContext.scale(1.25, 1.25)
+          const angle = step.turn * Math.PI * 2
+          sumContext.rotate(angle)
+          // As much larger as this turn asks, so the corners it uncovers are never empty.
+          const cover = Math.abs(Math.cos(angle)) + Math.max(width / height, height / width) * Math.abs(Math.sin(angle))
+          sumContext.scale(cover, cover)
           sumContext.drawImage(layer, -width / 2, -height / 2)
           sumContext.restore()
         } else if (step.bend === 'trails') {

@@ -881,8 +881,8 @@ export default function VisualBrowser({ control, picture, strokeName, selectedSt
           {...infoProps(
             'Picture',
             tried
-              ? `The picture shows ${visualKindName(tried.kind)} alone, as it follows the music now. Piece, or adding it, brings the picture of the piece back.`
-              : 'The picture shows the visuals of the piece as they follow the music now. A row picked under Styles is shown alone in their place.',
+              ? `The picture shows ${visualKindName(tried.kind)} alone. While the piece plays it follows the piece; while it stands still, a small piece of its own, so it is seen moving. Piece, or adding it, brings the picture of the piece back.`
+              : 'The picture shows the visuals of the piece as they follow the music now. While the piece stands still it shows the place of the playhead, and is dark where nothing sounds. A row picked under Styles is shown alone in their place.',
           )}
         >
           <span className="truncate">{tried ? `Trying: ${visualKindName(tried.kind)}` : 'Piece'}</span>

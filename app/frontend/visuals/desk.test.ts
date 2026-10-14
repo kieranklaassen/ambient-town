@@ -189,8 +189,16 @@ describe('the frame that shows one kind alone', () => {
     expect([signals.energy, signals.space, signals.tone]).toEqual([0.1, 0.9, 0.2])
   })
 
-  it('uses the signals of the piece itself where it has strokes', () => {
-    const { desk } = deskOf({ strokes: [PAD], playheadSec: 8 })
+  it('uses the stand-in while a piece with strokes stands still', () => {
+    const { desk } = deskOf({ strokes: [PAD], playheadSec: 8, playing: false })
+    let sample = desk.sample('dot-screen', 0, 0)
+    for (let now = 16; now <= 2000; now += 16) sample = desk.sample('dot-screen', 0, now)
+    expect(sample.signals).not.toBe(desk.frame(2000).signals)
+    expect(sample.signals.drone).toBeGreaterThan(0.5)
+  })
+
+  it('uses the signals of the piece itself while it plays', () => {
+    const { desk } = deskOf({ strokes: [PAD], playheadSec: 8, playing: true })
     for (let now = 0; now <= 2000; now += 16) desk.frame(now)
     const sample = desk.sample('dot-screen', 0, 2016)
     expect(sample.signals).toBe(desk.frame(2016).signals)

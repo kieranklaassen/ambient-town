@@ -133,9 +133,10 @@ they are drawn, each with its knobs where they stand this moment, the
 palette and the grain. A frame is plain data, and the picture in the browser
 and the one that fills the window are painted from the same one.
 
-A style picked in Styles is drawn with the same signals, so it shows what it
-would do in this piece. In a piece with no strokes yet a small stand-in piece
-plays for that row alone, never for the piece's own picture.
+A style picked in Styles is drawn with the same signals while the piece
+plays, so it shows what it would do in this piece. While the piece stands
+still, or has no strokes yet, a small stand-in piece plays for that row
+alone, never for the piece's own picture.
 
 ## What it needs
 

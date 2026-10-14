@@ -4,9 +4,9 @@
 // frame the piece's visuals come to (`frame.ts`). Asked twice in the same frame it answers the same, so the
 // picture in the bar, the one that fills the window and the one sent to a second screen are one picture.
 //
-// A style shown by itself in the browser is drawn with the same signals, so it shows what it would do in this
-// piece. A piece with no strokes yet has nothing to follow: there a small stand-in piece plays for the browser
-// alone, never for the piece's own picture.
+// A style shown by itself in the browser is drawn with the same signals while the piece plays, so it shows what it
+// would do in this piece. A piece that stands still, or has no strokes yet, has nothing moving to follow: there a
+// small stand-in piece plays for the browser alone, never for the piece's own picture.
 //
 // Pure but for what the followers keep: no React, no DOM, no audio.
 
@@ -114,7 +114,9 @@ export class VisualDesk {
   sample(kind: string, variation: 0 | 1, now: number): VisualFrame {
     const frame = this.frame(now)
     const reading = this.reading!
-    return sampleFrame(kind, variation, reading.strokes.length > 0 ? frame.signals : this.standIn(now, reading), visualPalette(reading.set.palette), reading.set.grain)
+    // With the piece while it plays; stopped, or with nothing painted, with a piece of its own, so a style is seen moving.
+    const own = reading.playing && reading.strokes.length > 0
+    return sampleFrame(kind, variation, own ? frame.signals : this.standIn(now, reading), visualPalette(reading.set.palette), reading.set.grain)
   }
 
   private standIn(now: number, reading: DeskReading): VisualSignals {
