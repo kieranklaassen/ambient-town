@@ -32,8 +32,8 @@ A stroke plays the same audio on every pass unless it has chords in turn or sits
 
 ### Key Decisions
 
-- **Ways are a catalogue of named ways a person sees and picks.** (session-settled: user-directed — chosen over one deeper randomiser with more amounts under Vary: the owner asked for about twenty named generators as a concept he can see around the sample.) Governs R1, R2, R5, R31.
-- **Every kept idea of the ideation is built now.** (session-settled: user-directed — chosen over refining one idea at a time: the owner said to implement all of them, in parallel.) Governs R1 to R28, R31.
+- **Ways are a catalogue of named ways a person sees and picks.** (session-settled: user-directed, chosen over one deeper randomiser with more amounts under Vary: the owner asked for about twenty named generators as a concept he can see around the sample.) Governs R1, R2, R5, R31.
+- **Every kept idea of the ideation is built now.** (session-settled: user-directed, chosen over refining one idea at a time: the owner said to implement all of them, in parallel.) Governs R1 to R28, R31.
 - **A way is set on a stroke after it is laid, and a new stroke has none.** It follows chords, which are on ask. Governs R1, R23.
 - **Chords in turn or a way, never both on one stroke.** A clip has one turns list, and a list that multiplies chords by passes passes every cap. Governs R11.
 - **The way plays the stroke's sound as the stroke has it.** A stroke on a variant or on one chord keeps that, and the way plays those notes. Governs R10.
