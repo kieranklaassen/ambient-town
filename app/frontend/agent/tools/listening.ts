@@ -45,8 +45,8 @@ const LAST_CHUNK_MS = 100
 /** How long the ears run before the stretch: what sounds right before it is read with it, so that nothing is cut where it begins. */
 const EARS_FIRST_MS = 100
 /**
- * How long the timeline is played before the place a listen starts from, where the loop has that much
- * before it: a sound has come in and the effects have what came before, as when the piece plays into
+ * How long the timeline is played before the place a listen is told to start from, where the loop has
+ * that much before it: a sound has come in and the effects have what came before, as when the piece plays into
  * the place. Started from standing still on the place itself, a sound that plays for the first time is
  * late with its first instant (the engine builds what plays it then: a few tenths of a second once for
  * the page, less for each new sound), so the first listen to a stretch read a gap the second did not.
@@ -224,8 +224,8 @@ interface Remembered {
   /** The part of the piece the loop was around while it played: null for the whole of it. */
   brace: LoopBrace | null
   heard: Heard
-  /** What the master's limiter added over the stretch on average, dB, where its Auto gain is on. */
-  liftDb?: number
+  /** What the master's limiter added over the stretch on average, dB, where its Auto gain is on, and what that is set to. */
+  lift?: { addedDb: number; setDb: number }
 }
 
 /** What each channel of a piece read the last time it was listened to. The page's own: nothing of it is saved. */
@@ -268,14 +268,17 @@ function changeSince(last: Remembered, now: Remembered) {
   // The same seconds round another loop are other music too: a brace plays its own part over, and nothing outside it.
   const otherLoop = last.playing && now.playing && !sameBrace(last.brace, now.brace)
   // The master's limiter finds the piece's level as the piece plays (`audio/found-level.ts`), and adds
-  // less as it does: the first time a piece plays after something was painted is louder behind it.
-  const lift = last.liftDb !== undefined && now.liftDb !== undefined ? round(now.liftDb - last.liftDb, 1) : 0
+  // less as it does: the first time a piece plays after something was painted is louder behind it. It
+  // gives way as the mix gets louder too. Either way that much of a level that moved is its gain, and
+  // not the mix going into it. Where its Auto gain was set otherwise, that is the change itself.
+  const lift = last.lift && now.lift && last.lift.setDb === now.lift.setDb ? round(now.lift.addedDb - last.lift.addedDb, 1) : 0
+  const level = out.averageDb !== undefined || out.peakDb !== undefined || out.lufs !== undefined || 'bands' in out
   return {
     sinceSec: Math.round((now.atMs - last.atMs) / 1000),
     ...(same ? { same: true } : out),
-    ...(!same && Math.abs(lift) >= SAME_LIFT_DB
+    ...(level && Math.abs(lift) >= SAME_LIFT_DB
       ? {
-          limiter: `The limiter's Auto gain added ${Math.abs(lift)} dB ${lift < 0 ? 'less' : 'more'} than at the last listen: it finds the piece's level as the piece plays, most of all the first time after something is painted. About that much of the level that moved is the limiter and not what you changed; chain.in is the level before it.`,
+          limiter: `The limiter's Auto gain added ${Math.abs(lift)} dB ${lift < 0 ? 'less' : 'more'} than at the last listen: about that much of the level that moved is the limiter's own gain and not the mix going into it, which chain.in reads. It finds the piece's level as the piece plays, most of all the first time after something is painted, and gives way as the mix gets louder.`,
         }
       : {}),
     ...(otherStretch
@@ -499,8 +502,6 @@ export const listeningTools: AgentTool[] = [
       let startedAt = before.startSec
       let tempoThen = TEMPO_BPM
       let lengthThen = LOOP_LENGTH_SEC
-      /** Whether this put the playhead somewhere before it started the timeline: at `fromSec`, or a lead-in before the place. */
-      let sought = false
       let after: 'back' | 'ended' | 'moved' | 'stopped' | 'paused' | 'take' | null = null
       const putBack = async () => {
         if (!started || after !== null || host.arrangement.piece !== piece) return
@@ -526,8 +527,8 @@ export const listeningTools: AgentTool[] = [
         if (elsewhere) {
           // Run into its end after that, a piece that was paused stands at the end: it goes where they put it.
           if (ended && stood === 'paused') host.seek(now.startSec)
-        } else if (stood === 'paused' || sought) {
-          // Stopped, the playhead is back where it was last put: that is where this put it.
+        } else if (stood === 'paused' || args.fromSec !== undefined) {
+          // Stopped, the playhead is back where it was last put: that is before `fromSec` when this put it there.
           // Paused, it is put where it was paused, and the Stop after it comes back to there.
           host.seek(placed(stood === 'paused' ? before.playheadSec : before.startSec))
         }
@@ -617,15 +618,12 @@ export const listeningTools: AgentTool[] = [
         if (!free && args.fromSec !== undefined) fail(TAKE_HOLDS)
         const starts = play && free && stood !== 'playing'
         const jumps = play && free && stood === 'playing' && args.fromSec !== undefined
-        // Where it listens from when it starts or moves the timeline, and how far before that it plays from.
-        const listensFrom = starts ? (args.fromSec ?? (stood === 'paused' ? before.playheadSec : before.startSec)) : jumps ? args.fromSec! : null
-        const leadSec = listensFrom === null ? 0 : leadInTo(listensFrom, engine)
+        // A place it is given is played into from a lead-in before it. Given none, it plays from where the
+        // timeline stands and puts the playhead nowhere: whoever stops it meanwhile has it where they left it.
+        const leadSec = args.fromSec !== undefined && (starts || jumps) ? leadInTo(args.fromSec, engine) : 0
         let moved = false
         if (starts) {
-          if (args.fromSec !== undefined || leadSec > 0) {
-            host.seek(listensFrom! - leadSec)
-            sought = true
-          }
+          if (args.fromSec !== undefined) host.seek(args.fromSec - leadSec)
           host.setTransport('playing')
           started = true
           await host.settle()
@@ -638,7 +636,7 @@ export const listeningTools: AgentTool[] = [
               await host.settle()
               if (host.state().pass !== before.pass) host.setPass(before.pass)
             }
-            if (sought) host.seek(stood === 'paused' ? before.playheadSec : before.startSec)
+            if (args.fromSec !== undefined) host.seek(stood === 'paused' ? before.playheadSec : before.startSec)
             await host.settle()
             fail(
               atEnd
@@ -654,7 +652,7 @@ export const listeningTools: AgentTool[] = [
             fail('The timeline is waiting for its place in the Link session\'s bar and has not started: listen again, or with play false for what sounds now.')
           }
         } else if (jumps) {
-          host.seek(listensFrom! - leadSec)
+          host.seek(args.fromSec! - leadSec)
           moved = true
           await host.settle()
         }
@@ -668,7 +666,7 @@ export const listeningTools: AgentTool[] = [
         // The lead-in is played first: the stretch begins where the timeline reaches the place itself.
         // A playhead that did not land where it was put is read from where it landed.
         const landedSec = pieceSecOf(anchor?.positionSec ?? place.positionSec)
-        const ledSec = anchor && listensFrom !== null && Math.abs(landedSec - (listensFrom - leadSec)) <= 0.05 ? leadSec : 0
+        const ledSec = anchor && args.fromSec !== undefined && Math.abs(landedSec - (args.fromSec - leadSec)) <= 0.05 ? leadSec : 0
         const fromSec = landedSec + ledSec
         const pinnedAt = anchor?.contextTime ?? engine.currentTime
         // Where nothing pinned it, the stretch begins now.
@@ -701,7 +699,8 @@ export const listeningTools: AgentTool[] = [
         const lifting = (channel === 'master' ? watched : []).filter(
           ({ device }) => device.id === MASTER_LIMITER && LIMITER_AUTO_GAIN in device.params && device.getParam(LIMITER_AUTO_GAIN) > 0,
         )
-        const lifted = lifting[lifting.length - 1]?.seen.get(LIMITER_LIFT_METER)
+        const limiter = lifting[lifting.length - 1]
+        const lifted = limiter?.seen.get(LIMITER_LIFT_METER)
         const now: Remembered = {
           atMs: Date.now(),
           fromSec,
@@ -709,7 +708,7 @@ export const listeningTools: AgentTool[] = [
           playing,
           brace: playing ? braceThen : null,
           heard,
-          ...(lifted ? { liftDb: lifted.sum / lifted.count } : {}),
+          ...(limiter && lifted ? { lift: { addedDb: lifted.sum / lifted.count, setDb: limiter.device.getParam(LIMITER_AUTO_GAIN) } } : {}),
         }
         const memory = memoryOf(host)
         const memoryKey = `${piece}:${channel}:${heardId ?? ''}`
@@ -800,7 +799,7 @@ export const listeningTools: AgentTool[] = [
             played: playing,
             ...(playing ? { fromSec: round(fromSec, 2), toSec: round(toSec, 2), loopLengthSec: round(LOOP_LENGTH_SEC, 2) } : {}),
             // How long the timeline was played before `fromSec`, to play into it.
-            ...(playing && ledSec > 0 ? { leadInSec: round(ledSec, 2) } : {}),
+            ...(playing && round(ledSec, 2) > 0 ? { leadInSec: round(ledSec, 2) } : {}),
             // The part of the piece it came round on, where the loop is around a part (set_loop_brace).
             ...(playing && braceThen ? { loopBrace: loopBraceOf(braceThen) } : {}),
           },

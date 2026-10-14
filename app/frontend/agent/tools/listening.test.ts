@@ -97,9 +97,10 @@ function hand(ear: TakeRecorder, signal: Signal, seconds: number, fromSec = 0): 
 }
 
 /**
- * Pins the timeline to the audio clock as a start or a jump would: the stand-in context does not run the
- * transport, so a test says where it was pinned. A listen that plays into its place is pinned a lead-in
- * before it.
+ * Pins the timeline to the audio clock as a start or a jump would. The test host does not drive the
+ * engine's transport, so a test says where the playhead landed: these tests hold the tool to what it does
+ * with a pin, and the browser check to a seek and a start landing there. A listen that plays into its
+ * place is pinned a lead-in before it.
  */
 function pin(made: AudioTestHost, positionSec: number, contextTime = 0) {
   return vi.spyOn(made.engine.engine.transport, 'anchor', 'get').mockReturnValue({ contextTime, positionSec, iteration: 0 })
@@ -244,21 +245,32 @@ describe('listen', () => {
     expect(host.state()).toMatchObject({ transport: 'paused', playheadSec: 2 })
   })
 
-  it('plays into the place the timeline stands at, where it is given none', async () => {
+  it('puts the playhead nowhere where it is given no place: it plays from where the timeline stands', async () => {
     const made = await audioHost()
     const { host } = made
     host.seek(3)
-    pin(made, 2)
-    let during = -1
-    const { outcome } = await listen(made, { seconds: 1 }, ([master]) => {
-      during = host.state().playheadSec
-      hand(master.ears.out, tone(440, -12), 2)
-    })
-    expect(during).toBe(2)
-    expect(answer(outcome).timeline).toMatchObject({ fromSec: 3, toSec: 4, leadInSec: 1 })
-    expect(answer(outcome).notes).toEqual(['The timeline was played for this and is stopped again where it stood.'])
-    // Stop comes back to where it stood, not to where the lead-in began.
+    const seek = vi.spyOn(host, 'seek')
+    pin(made, 3)
+    const heard = await hear(made, {}, tone(440, -12))
+    expect(seek).not.toHaveBeenCalled()
+    expect(heard.timeline).toEqual({ played: true, fromSec: 3, toSec: 4, loopLengthSec: round(LOOP_LENGTH_SEC, 2) })
     expect(host.state()).toMatchObject({ transport: 'stopped', playheadSec: 3, startSec: 3 })
+    // So whoever stops it meanwhile, once, has it where it stood, and so has a take that begins.
+    const { outcome } = await listen(made, { seconds: 1 }, ([master]) => {
+      host.setTransport('stopped')
+      hand(master.ears.out, tone(440, -12), 1)
+    })
+    expect(answer(outcome).notes[0]).toMatch(/^The timeline was played for this and was stopped by someone else meanwhile/)
+    expect(host.state()).toMatchObject({ transport: 'stopped', playheadSec: 3, startSec: 3 })
+    // Paused past the place Stop comes back to, that place stays theirs as well.
+    host.setTransport('playing')
+    host.setTransport('paused')
+    await listen(made, { seconds: 1 }, ([master]) => {
+      host.setTransport('stopped')
+      hand(master.ears.out, tone(440, -12), 1)
+    })
+    expect(seek).not.toHaveBeenCalled()
+    expect(host.state()).toMatchObject({ transport: 'stopped', startSec: 3 })
   })
 
   it('leads in no further than the loop has before the place, and not at all at its start or its end', async () => {
@@ -385,11 +397,22 @@ describe('listen', () => {
     expect(answer(led.outcome).timeline).toMatchObject({ fromSec: 6, toSec: 7, leadInSec: 1 })
     expect(answer(led.outcome).spectrum.tones.map((each: { note: string }) => each.note)).toEqual(['A3'])
     expect(answer(led.outcome).spectrum.high).toBe(-100)
+    // A lead-in shorter than what is read as sounding before the stretch: that is read from the jump on,
+    // with nothing of the other place and all of the lead-in.
+    pinned.mockReturnValue({ contextTime: 0.1, positionSec: 0, iteration: 0 })
+    const short = await listen(made, { seconds: 1, fromSec: 0.05 }, ([master]) => hand(master.ears.out, jump, 1.3), { early: true })
+    expect(answer(short.outcome).timeline).toMatchObject({ fromSec: 0.05, toSec: 1.05, leadInSec: 0.05 })
+    expect(answer(short.outcome).spectrum.tones.map((each: { note: string }) => each.note)).toEqual(['A3'])
+    expect(answer(short.outcome).spectrum.high).toBe(-100)
+    // A lead-in too short to say is not said.
+    const least = await listen(made, { seconds: 1, fromSec: 0.004 }, ([master]) => hand(master.ears.out, jump, 1.2), { early: true })
+    expect(answer(least.outcome).timeline).toMatchObject({ fromSec: 0, toSec: 1 })
+    expect(answer(least.outcome).timeline.leadInSec).toBeUndefined()
   })
 
   it('keeps what the live input sounded before a jump: the input plays on through it', async () => {
     const made = await audioHost()
-    const { host, engine } = made
+    const { host } = made
     host.setTransport('playing')
     // A jump to the loop's start, where nothing leads in: the stretch begins on the jump.
     pin(made, 0, 0.1)
@@ -770,11 +793,11 @@ describe('listen', () => {
     host.seek(3)
     const play = vi.spyOn(host, 'setTransport').mockImplementation(() => {})
     const seek = vi.spyOn(host, 'seek')
-    expect(await refused(host, 'listen', { seconds: 1 })).toBe(
+    expect(await refused(host, 'listen', { seconds: 1, fromSec: 6 })).toBe(
       'The timeline did not start playing, so there was nothing to listen to. Start it with set_transport and listen again.',
     )
-    // Put a second before the place to play into it, and back at the place when nothing played.
-    expect(seek.mock.calls).toEqual([[2], [3]])
+    // Put a second before the place to play into it, and back where it stood when nothing played.
+    expect(seek.mock.calls).toEqual([[5], [3]])
     play.mockRestore()
     expect(host.state()).toMatchObject({ transport: 'stopped', playheadSec: 3, startSec: 3 })
   })
@@ -1007,7 +1030,7 @@ describe('listen', () => {
     const second = await hear(made, {}, tone(440, -12.6))
     expect(second.change).toMatchObject({ averageDb: -0.6, lufs: -0.6 })
     expect(second.change.limiter).toBe(
-      'The limiter\'s Auto gain added 0.6 dB less than at the last listen: it finds the piece\'s level as the piece plays, most of all the first time after something is painted. About that much of the level that moved is the limiter and not what you changed; chain.in is the level before it.',
+      'The limiter\'s Auto gain added 0.6 dB less than at the last listen: about that much of the level that moved is the limiter\'s own gain and not the mix going into it, which chain.in reads. It finds the piece\'s level as the piece plays, most of all the first time after something is painted, and gives way as the mix gets louder.',
     )
     // Found, it adds as much as before, and nothing is said of it.
     lift = 11.1
@@ -1016,15 +1039,49 @@ describe('listen', () => {
     // Nor where the level reads the same: there is nothing it would explain.
     lift = 10.5
     expect((await hear(made, {}, tone(440, -12.6))).change).toEqual({ sinceSec: expect.any(Number), same: true })
+    // Nor of a tenth of a decibel, beside a level that did move: it rides that much by itself.
+    lift = 10.4
+    const little = (await hear(made, {}, tone(440, -13.6))).change
+    expect(little).toMatchObject({ averageDb: -1 })
+    expect(little.limiter).toBeUndefined()
+    // Nor where what moved is no level: the same two tones in the middle of one band, coming in gently,
+    // the higher one now the louder.
+    const pair = (low: number, high: number, lowHz = 340, highHz = 420): Signal => (frame) => {
+      const fade = 0.5 - 0.5 * Math.cos(Math.PI * Math.min(1, frame / (RATE / 10)))
+      const value = fade * (low * Math.sin((2 * Math.PI * lowHz * frame) / RATE) + high * Math.sin((2 * Math.PI * highHz * frame) / RATE))
+      return [value, value]
+    }
+    await hear(made, {}, pair(0.2, 0.15))
+    lift = 9.9
+    const brighter = (await hear(made, {}, pair(0.15, 0.2))).change
+    expect(Object.keys(brighter).sort()).toEqual(['brightnessHz', 'sinceSec'])
+    // One band that moved is a level, where the whole reads the same: a quiet high tone under the loud one came up.
+    await hear(made, {}, pair(0.25, 0.003, 340, 3000))
+    lift = 9.3
+    const band = (await hear(made, {}, pair(0.25, 0.01, 340, 3000))).change
+    expect(Object.keys(band).sort()).toEqual(['bands', 'limiter', 'sinceSec'])
+    expect(band.bands).toEqual({ highMid: 10.5 })
+    expect(band.limiter).toMatch(/^The limiter's Auto gain added 0\.6 dB less/)
     // Turned up, it says so as well.
-    lift = 12
-    expect((await hear(made, {}, tone(440, -11.1))).change.limiter).toMatch(/^The limiter's Auto gain added 1\.5 dB more than at the last listen/)
+    await hear(made, {}, tone(440, -12.6))
+    lift = 11.4
+    expect((await hear(made, {}, tone(440, -11.1))).change.limiter).toMatch(/^The limiter's Auto gain added 2\.1 dB more than at the last listen/)
+    // Set otherwise between two listens, what it adds is the change itself and not beside it.
+    await ok(host, 'update_effect', { channel: 'master', index: 1, params: { autoGain: 6 } })
+    await engine.whenRendered()
+    lift = 6
+    const set = (await hear(made, {}, tone(440, -17.1))).change
+    expect(set).toMatchObject({ averageDb: -6 })
+    expect(set.limiter).toBeUndefined()
+    // And it is compared again from there.
+    lift = 5
+    expect((await hear(made, {}, tone(440, -18.1))).change.limiter).toMatch(/^The limiter's Auto gain added 1 dB less/)
     // With its Auto gain off it adds nothing, and there is nothing to say of it.
     await ok(host, 'update_effect', { channel: 'master', index: 1, params: { autoGain: 0 } })
     await engine.whenRendered()
-    await hear(made, {}, tone(440, -11.1))
-    lift = 6
-    const off = await hear(made, {}, tone(440, -17.1))
+    await hear(made, {}, tone(440, -18.1))
+    lift = 0
+    const off = await hear(made, {}, tone(440, -24.1))
     expect(off.change).toMatchObject({ averageDb: -6 })
     expect(off.change.limiter).toBeUndefined()
   })
@@ -1131,11 +1188,11 @@ describe('listen', () => {
 
   it('plays a phrase when the stretch begins, not before it', async () => {
     const made = await audioHost()
-    const { host, engine } = made
+    const { host } = made
     const press = vi.spyOn(host.noteRouter, 'press')
     vi.useFakeTimers()
     // The timeline is pinned half a second ahead, as it is on a Link session's bar.
-    vi.spyOn(engine.engine.transport, 'anchor', 'get').mockReturnValue({ contextTime: 0.5, positionSec: 0, iteration: 0 })
+    const pinned = pin(made, 0, 0.5)
     const { outcome } = await listen(made, { notes: [{ note: 60, durSec: 0.2 }], play: true, seconds: 1 }, async ([keys]) => {
       expect(press).not.toHaveBeenCalled()
       await vi.advanceTimersByTimeAsync(500)
@@ -1145,6 +1202,19 @@ describe('listen', () => {
     })
     await vi.runOnlyPendingTimersAsync()
     expect(answer(outcome)).toMatchObject({ heard: 'instrument', seconds: 1, timeline: { played: true, fromSec: 0, toSec: 1 } })
+    // Played into its place, the phrase waits out the lead-in as well.
+    press.mockClear()
+    pinned.mockReturnValue({ contextTime: 0.5, positionSec: 5, iteration: 0 })
+    const led = await listen(made, { notes: [{ note: 60, durSec: 0.2 }], play: true, seconds: 1, fromSec: 6 }, async ([keys]) => {
+      await vi.advanceTimersByTimeAsync(1400)
+      expect(press).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(100)
+      expect(press).toHaveBeenCalledTimes(1)
+      hand(keys.ears.out, tone(261.63, -12), 2.6)
+      await vi.advanceTimersByTimeAsync(400)
+    })
+    await vi.runOnlyPendingTimersAsync()
+    expect(answer(led.outcome)).toMatchObject({ seconds: 1, timeline: { fromSec: 6, toSec: 7, leadInSec: 1 } })
   })
 
   it('is refused what it cannot listen to', async () => {

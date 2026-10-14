@@ -130,27 +130,33 @@ began a take on meanwhile, which the answer says. With the loop off a listen
 that runs into the end says where the piece ended. The ears run a moment
 before the stretch and what sounded right before it is read with it, so a
 sound that was going is not cut where the stretch begins, and a hit on its
-first frame counts in full. A playhead moved there while the piece played is
-read from the jump on: what sounded before it is another place of the piece.
-The ears run before the timeline starts and the stretch begins on the frame
-the timeline was pinned to the audio clock, so two listens from the same
-second read the same stretch.
+first frame counts in full. Of a playhead moved while the piece played,
+nothing from before the jump is read: that is another place of the piece. The
+ears run before the timeline starts and the stretch begins on a frame counted
+from where the timeline was pinned to the audio clock, so two listens from
+the same second read the same stretch.
 
-Where the loop has room before the place it listens from, the timeline is
-played into that place from up to a second before (`timeline.leadInSec`), and
-the stretch begins where the timeline reaches it. Started from standing still
-on the place itself, a sound that plays for the first time comes in a moment
-late, and the first listen read a gap the second did not. Played into, the
-sound is in and the effects have what came before, as when the piece comes to
-that place. Nothing leads in at the loop's start, or at a loop brace's: the
-pass before is other music, or none, so a listen from there starts as a Play
-does. An effect's readings are taken over the stretch, not over the lead-in.
+Where it is told where to listen from (`fromSec`) and the loop has room
+before that place, the timeline is played into it from up to a second before
+(`timeline.leadInSec`), and the stretch begins where the timeline reaches the
+place. Started from standing still on the place itself, a sound that plays
+for the first time comes in a moment late, and the first listen read a gap
+the second did not. Played into, the sound is in and the effects have what
+came before, as when the piece comes to that place. Nothing leads in at the
+loop's start, or at a loop brace's: the pass before is other music, or none,
+so a listen from there starts as a Play does. Told no place, it plays from
+where the timeline stands and puts the playhead nowhere, so whoever stops the
+piece meanwhile has it where they left it. An effect's readings are taken
+over the stretch, not over the lead-in.
 
 The master's limiter finds the piece's level as the piece plays, most of all
-the first time after something is painted, and adds less as it does. That is
-the piece and not a fault of the ears, so it is read as it is: where what the
-limiter added moved between two listens, `change.limiter` says by how much,
-and the level going into the effects (`chain.in`) is the mix before it.
+the first time after something is painted, and adds less as it does; it gives
+way as the mix gets louder, too. That is the piece and not a fault of the
+ears, so it is read as it is: where what the limiter added moved between two
+listens and a level moved with it, `change.limiter` says by how much. That
+much is the limiter's own gain, and the level going into the effects
+(`chain.in`) is the mix before it. Where its Auto gain was set otherwise
+between the two, that is the change itself and the line is left out.
 
 One listen runs at a time. Nothing of the sound is kept. `get_sound` with
 `analyze` reads the same spectrum of a sound by itself: what a sample is
