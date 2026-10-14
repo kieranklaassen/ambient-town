@@ -31,6 +31,7 @@ import type { TakeRecorderHostMessage, TakeRecorderMessage } from '@/audio/take-
 
 import { MASTER_LIMITER, masterLimiterOf } from '@/audio/arrangement-score'
 import { LiveEngine } from '@/audio/live-engine'
+import { playedDocumentOf } from '@/pages/live/played-piece'
 
 import { createTestHost, type TestHost, type TestHostOptions } from './testing'
 
@@ -114,6 +115,7 @@ export async function createAudioTestHost(options: AudioTestHostOptions = {}): P
       instrument: { wasm: engineModule, createNode: mockNodeFactory },
       plate: { wasm: plateModule, createNode: mockNodeFactory, processorUrl: '/wasm-device.js' },
       register: (devices) => standInFor(devices, MASTER_LIMITER),
+      played: playedDocumentOf(host.arrangement),
       // What `listen` hears through: a test hands these the chunks a worklet would post.
       ears: { createNode: options.silentEars ? silentEarFactory : mockNodeFactory, processorUrl: '/take-recorder.js' },
     },

@@ -3,9 +3,15 @@
 import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { setPlayedLoop } from '@/audio/loop-brace'
+
 import { createPlayheadStore, usePlayheadSec, usePlayheadSelector } from './playhead-store'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  // The loop that plays is the module's own: the next test starts on the whole piece.
+  setPlayedLoop(null)
+})
 
 describe('the playhead store', () => {
   it('holds where the playhead is and how long the timeline has run', () => {
@@ -27,6 +33,31 @@ describe('the playhead store', () => {
     playhead.set(8)
     expect(playhead.elapsed()).toBe(40)
     expect(createPlayheadStore(3, 64).elapsed()).toBe(67)
+  })
+
+  it('counts the run from the start of the loop that plays, while the playhead stays a place on the piece', () => {
+    const playhead = createPlayheadStore(9.5)
+    expect(playhead.elapsed()).toBe(9.5)
+
+    // A loop brace from 8 to 12 s: the transport counts from its start.
+    setPlayedLoop({ startSec: 8, endSec: 12 })
+    expect(playhead.get()).toBe(9.5)
+    expect(playhead.elapsed()).toBe(1.5)
+    // Twice round the 4 s brace and a quarter of a second on.
+    playhead.set(8.25, 8)
+    expect(playhead.get()).toBe(8.25)
+    expect(playhead.passStart()).toBe(8)
+    expect(playhead.elapsed()).toBe(8.25)
+    // At the brace's start, on the first pass, nothing has run.
+    playhead.set(8, 0)
+    expect(playhead.elapsed()).toBe(0)
+    // And never less than nothing: a playhead the brace has not taken in yet is before its start.
+    playhead.set(2, 0)
+    expect(playhead.elapsed()).toBe(0)
+
+    // The loop is the whole piece again: the run is counted from the start of the piece.
+    setPlayedLoop(null)
+    expect(playhead.elapsed()).toBe(2)
   })
 
   it('tells its listeners of a change, and of nothing else', () => {
@@ -141,6 +172,16 @@ describe('usePlayheadSelector', () => {
     act(() => playhead.set(9))
     expect(hook.result.current).toBe(marks[1])
     expect(renders).toBe(2)
+  })
+
+  it('is handed the run as the transport counts it under a loop brace, and the playhead as a place on the piece', () => {
+    setPlayedLoop({ startSec: 8, endSec: 12 })
+    // A second into the brace, on its second pass.
+    const playhead = createPlayheadStore(9, 4)
+    const hook = renderHook(() => usePlayheadSelector(playhead, (sec, elapsedSec) => `${sec} on the piece, ${elapsedSec} run`))
+    expect(hook.result.current).toBe('9 on the piece, 5 run')
+    act(() => playhead.set(11))
+    expect(hook.result.current).toBe('11 on the piece, 7 run')
   })
 
   it('works out from what the last render gave it', () => {

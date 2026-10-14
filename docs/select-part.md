@@ -73,6 +73,7 @@ moves the view while zoomed in. On a touch screen the agent is the way.
 | **0** | Mute or unmute the part alone |
 | **R** | Reverse the part alone: it plays the same part of its sound the other way |
 | **← →** | Nudge the part one step of the snap |
+| **Mod+L** | Loop the part: the loop brace goes around it and the loop is on, with every stroke left whole (`docs/loop-selection.md`) |
 | **Mod+J** | Merge the part: its strokes are cut at its ends, and the pieces between them are made one stroke of one take (`docs/stroke-merge.md`). Two steps of undo, the cut and the merge. A part of one stroke is not merged: it is a stroke of its own once it is split or cropped |
 | A drag from inside the part | Carries it out of its strokes: it lands where it is let go, along the loop and through the depth. With **Option** held on a Mac (Ctrl elsewhere) a copy goes and the strokes stay whole. Cmd on a Mac (Alt elsewhere) lets go of the snap |
 
@@ -167,7 +168,6 @@ Seconds are taken as given: the snap is not applied.
 
 - Cut Time, Paste Time, Delete Time and Insert Silence, which move
   everything after the part and change how long the piece is.
-- Looping the part: the loop is the whole piece.
 - A key for a fade over the part, and sliding the sound inside a stroke.
 - A part with a finger.
 - Copying between two windows, or to another app: the copy is kept by the

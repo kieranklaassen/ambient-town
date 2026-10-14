@@ -337,7 +337,11 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
         description: 'Keep what was just played as a stroke, with nothing armed (Live\'s Capture MIDI)',
       },
       { keys: '`', description: 'Keep, on one key: the key left of 1', own: true },
-      { keys: 'Mod+L', description: 'Toggle arrangement loop: the brace on the ruler lights while it is on' },
+      {
+        keys: 'Mod+L',
+        description:
+          'Loop Selection: with a stroke, several, or a part of one selected, the loop brace goes around it and the loop is on, so the timeline comes round on that stretch alone. Nothing is taken off the field: the rest is not heard meanwhile. Pressed again on the same selection, or with nothing selected, it switches the loop off and on. A double-click on the brace loops the whole piece again',
+      },
       {
         keys: 'Click the ruler or the open field',
         description: 'Put the playhead there; playing, it carries on from that point',

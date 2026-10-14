@@ -623,7 +623,9 @@ export default function Transport({
             'Loop',
             infoText(
               `Starts the piece over each time playing reaches its end, ${formatSeconds(loopLengthAt(bpm ?? DEFAULT_BPM, bars))} seconds in: the brace along the top of the ruler is lit while it is on. Off, the piece plays once and stops there.`,
+              'With the loop brace around a part of the piece, the loop comes round on that part alone, and off, the piece plays through whole.',
               keyLine('loop.toggle'),
+              'With a stroke or a part of one selected, the key puts the brace around it and switches the loop on.',
             ),
           )}
           icon={
@@ -728,8 +730,8 @@ export default function Transport({
           {...infoProps(
             'Playhead',
             signature
-              ? 'Where the playhead is, as bar, beat and sixteenth from the start of the loop, and after "of" how many bars the loop is. A click on the ruler or the open field puts the playhead there.'
-              : 'Where the playhead is, in seconds from the start of the loop, and after "of" how long the loop is. A click on the ruler or the open field puts the playhead there.',
+              ? 'Where the playhead is, as bar, beat and sixteenth from the start of the piece, and after "of" how many bars the piece is. A click on the ruler or the open field puts the playhead there.'
+              : 'Where the playhead is, in seconds from the start of the piece, and after "of" how long the piece is. A click on the ruler or the open field puts the playhead there.',
           )}
         >
           {signature ? (

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import type { PlanarAudio, WaveformPeaks } from '@kieranklaassen/live-mix'
 
 import type { LiveEngine, LoadedSample } from '@/audio/live-engine'
+import { loopToSec, pieceSecOf } from '@/audio/loop-brace'
 import type {
   LoopRecorder,
   RecordedLayer,
@@ -15,7 +16,7 @@ import type { Arrangement } from './arrangement'
 import { layerFadeOps } from './layer-fade'
 import { regionToClip } from './regions-to-clips'
 import { TAKE_ROWS, takeRow } from './take-rows'
-import { LOOP_LENGTH_SEC, createSampleRegion, type SampleRegion } from './timeline-model'
+import { createSampleRegion, type SampleRegion } from './timeline-model'
 import type { TransportState } from './transport'
 
 /**
@@ -183,7 +184,7 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
       sampleId,
       name: takeName(sampleId),
       colour: colourSample(sampleId),
-      row: takeRow(taken, startSec, LOOP_LENGTH_SEC - startSec),
+      row: takeRow(taken, startSec, loopToSec() - startSec),
       rows: TAKE_ROWS,
       startSec,
       durationSec: 0,
@@ -237,7 +238,8 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
         show()
       }
       // A layer that starts past the end has nowhere to go: the piece was made shorter under it.
-      const room = LOOP_LENGTH_SEC - layer.startSec
+      // (The end is the loop's that plays: under a loop brace a take runs to the brace's end, where it comes round.)
+      const room = loopToSec() - layer.startSec
       if (!engine || room < MIN_TAKE_SEC || !worthKeeping(layer.durationSec, audio)) {
         drop()
         return
@@ -369,8 +371,8 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
       name: stroke.name,
       url: takeUrl(stroke.sampleId),
       startSec: stroke.startSec,
-      durationSec: LOOP_LENGTH_SEC - stroke.startSec,
-      sourceDurationSec: LOOP_LENGTH_SEC - stroke.startSec,
+      durationSec: Math.max(0, loopToSec() - stroke.startSec),
+      sourceDurationSec: Math.max(0, loopToSec() - stroke.startSec),
       row: stroke.row,
       rows: stroke.rows,
       fixedLength: true,
@@ -412,11 +414,14 @@ export function useLiveRecording(options: UseLiveRecordingOptions) {
         move('idle')
         return
       }
+      // The recorder counts with the transport, from the start of the loop that plays. Under a loop brace that is
+      // the brace's start (`audio/loop-brace.ts`): every time it says is put on the piece's timeline here, where
+      // it comes onto the field, and everything this hook does with one is a time of the timeline.
       const looper = await engine.loopRecorder({
         latencySec: () => optionsRef.current.latencySec(),
-        onLayer: (layer) => void handlersRef.current.land(layer),
-        onProgress: (progress) => handlersRef.current.onProgress(progress),
-        placeOf: (pass, startSec) => handlersRef.current.placeOf(pass, startSec),
+        onLayer: (recorded) => void handlersRef.current.land({ ...recorded, layer: { ...recorded.layer, startSec: pieceSecOf(recorded.layer.startSec) } }),
+        onProgress: (progress) => handlersRef.current.onProgress(progress && { ...progress, startSec: pieceSecOf(progress.startSec) }),
+        placeOf: (pass, startSec) => handlersRef.current.placeOf(pass, pieceSecOf(startSec)),
         onEnd: (failure) => {
           // The capture ended of itself: the take it was recording was cut short.
           if (failure) fail(failure.message, 'take')

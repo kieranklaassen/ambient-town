@@ -2,9 +2,10 @@
 // of the two, so it can be asked again and gives the same answer.
 
 import { createScore, soundsOnPass } from '@kieranklaassen/live-mix'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
 import { LOOP_LENGTH_SEC } from './arrangement-score'
+import { playedLoop, setPlayedLoop } from './loop-brace'
 import { DEFAULT_BARS, setFieldBars } from './tempo'
 import {
   CHANCE_CHOICES,
@@ -147,6 +148,59 @@ describe('the pass a sound is on', () => {
       [3, 4],
       [9, 3],
     ])
+  })
+
+  describe('with the loop around a part of the piece', () => {
+    afterEach(() => setPlayedLoop(null))
+
+    const sounds = [
+      { sampleId: 3, laneSec: LOOP_LENGTH_SEC },
+      { sampleId: 9, laneSec: 38 },
+      { sampleId: 12, laneSec: 51.2 },
+    ]
+
+    it('is the transport’s for every sound: a lane of its own length comes round with the brace', () => {
+      setPlayedLoop({ startSec: 8, endSec: 12 })
+      expect([...soundPasses(sounds, 4, 4 * LOOP_LENGTH_SEC + 10)]).toEqual([
+        [3, 4],
+        [9, 4],
+        [12, 4],
+      ])
+      // The run is counted in passes of the brace: forty of 4 s are 160 s, which a 38 s lane would call its fifth.
+      expect(passOfLane(38, 40, 40 * 4 + 1)).toBe(4)
+      expect([...soundPasses(sounds, 40, 40 * 4 + 1).values()]).toEqual([40, 40, 40])
+      expect([...soundPasses(sounds, 0, 0).values()]).toEqual([0, 0, 0])
+    })
+
+    it('is each lane’s own again once the loop is the whole piece', () => {
+      setPlayedLoop({ startSec: 8, endSec: 12 })
+      expect(soundPasses(sounds, 4, 4 * LOOP_LENGTH_SEC + 10).get(9)).toBe(4)
+      setPlayedLoop(null)
+      expect(playedLoop()).toBeNull()
+      expect([...soundPasses(sounds, 4, 4 * LOOP_LENGTH_SEC + 10)]).toEqual([
+        [3, 4],
+        [9, 3],
+        [12, 2],
+      ])
+    })
+
+    it('draws a stroke left to chance on the transport’s pass, where its lane would have drawn it on another', () => {
+      const stroke = { id: 'maybe', chance: 0.5 }
+      const lane = [{ sampleId: 9, laneSec: 38 }]
+      let apart = 0
+      for (let pass = 0; pass < 32; pass += 1) {
+        const run = pass * LOOP_LENGTH_SEC + 1
+        setPlayedLoop(null)
+        const own = soundPasses(lane, pass, run).get(9)!
+        setPlayedLoop({ startSec: 8, endSec: 12 })
+        const together = soundPasses(lane, pass, run).get(9)!
+        expect(together).toBe(pass)
+        expect(strokeSounds(stroke, together, 7)).toBe(soundsOnPass(stroke, pass, 7))
+        if (own !== together) apart += 1
+      }
+      // The lane had slid from the field, so the two are told apart.
+      expect(apart).toBeGreaterThan(0)
+    })
   })
 
   it('draws a stroke on a lane as the library draws it: on the lane’s counted pass', () => {

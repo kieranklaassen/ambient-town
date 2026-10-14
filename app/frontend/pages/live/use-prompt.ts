@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 
 import type { LiveEngine } from '@/audio/live-engine'
+import { loopSpanSec } from '@/audio/loop-brace'
 import type { ScaleLock } from '@/audio/play-tools'
 import { PROMPT_KINDS, PROMPT_SHAPES, anotherShape, makePrompt, shapeNamed, type PromptKind } from '@/audio/prompts'
-import { BEAT_SEC, LOOP_LENGTH_SEC } from '@/audio/tempo'
+import { BEAT_SEC } from '@/audio/tempo'
 import { NO_MARKS, type FieldMarks, type FieldNote } from './record-marks'
 import type { ValueStore } from './value-store'
 
@@ -126,7 +127,8 @@ export function usePrompt(options: UsePromptOptions) {
       marks.set(NO_MARKS)
       return
     }
-    marks.set({ gaps: [], notes: promptOnField(prompt.notes, made.atSec, LOOP_LENGTH_SEC), title: PROMPT_MARK_TITLE, info: PROMPT_MARK_INFO })
+    // Kept inside the loop that plays, which is the piece unless a loop brace is on.
+    marks.set({ gaps: [], notes: promptOnField(prompt.notes, made.atSec, loopSpanSec()), title: PROMPT_MARK_TITLE, info: PROMPT_MARK_INFO })
     return () => marks.set(NO_MARKS)
   }, [shown, prompt, made.atSec, marks])
 
