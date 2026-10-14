@@ -40,10 +40,10 @@
 //                                profile is the variable below or none
 //   APPLE_KEYCHAIN_PROFILE       another profile than the file's
 //
-// docs/desktop-download.md has the steps. The ad-hoc build is the one that has
-// been run. Signing with a Developer ID, notarizing, and the zip that goes
-// with them never have been: they are written from the packager's sources on
-// a machine that is not a Mac.
+// docs/desktop-download.md has the steps. Signing with a Developer ID,
+// notarizing, and the zip that goes with them were written from the
+// packager's sources on a machine that is not a Mac, and have run on one
+// since 2026-10-13.
 
 import { execFileSync, spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'

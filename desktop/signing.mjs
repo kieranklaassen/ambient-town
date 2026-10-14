@@ -22,10 +22,10 @@
 //
 // What it runs and what it asks are handed in, as `fetch` is to
 // `publishBuild`, so the steps run in a test with stand-ins for the commands.
-// That is the only way they have run: this was written on a machine that is
-// not a Mac, from what `security` and `notarytool` are documented to print,
-// and has never met a real keychain. Expect the first run to need a
-// correction.
+// This was written on a machine that is not a Mac, from what `security` and
+// `notarytool` are documented to print. It has met one real keychain since
+// (2026-10-13: one certificate, a profile Apple's tool refused and then
+// kept); the other ways through have run only in the test.
 
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
