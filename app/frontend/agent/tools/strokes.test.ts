@@ -11,7 +11,7 @@ import { DEFAULT_VIBE_AMOUNT, VIBES } from '@/audio/vibes'
 import { Arrangement } from '@/pages/live/arrangement'
 import { strokePlace } from '@/pages/live/paint-depth'
 import { MAX_CHORD_SOUNDS, chordChoices, chordNameOf, chordStepWords, strokeAudioIds, withChords } from '@/pages/live/stroke-chords'
-import { strokePassOn } from '@/pages/live/stroke-passes'
+import { strokeOnPass } from '@/pages/live/stroke-passes'
 import { MIN_CLIP_SEC } from '@/pages/live/timeline-clips'
 import {
   DEFAULT_STROKE_ROWS,
@@ -3151,7 +3151,7 @@ describe('strokes that take chords in turn', () => {
       expect(told.chords.onThisPass, `pass ${pass}`).toBe(told.chords.names[[0, 0, 1, 1, 2, 2, 3, 3][(pass - 1) % 8]])
       // What the field draws is asked of the same function, for every stroke there is.
       for (const each of host.arrangement.snapshot.strokes) {
-        const shown = strokePassOn(each, pass - 1)
+        const shown = strokeOnPass(each, pass - 1)
         expect((await of(each.id)).differentPasses?.count, each.name).toBe(shown?.count)
       }
     }

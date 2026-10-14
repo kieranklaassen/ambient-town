@@ -6,7 +6,7 @@ import { FACTORY_SAMPLES, FACTORY_SAMPLE_ID_BASE, variantNotes, variantOnChord, 
 
 import { regionToClip, strokeTurns } from './regions-to-clips'
 import { strokeAudioIds } from './stroke-chords'
-import { passKey, playedFromNotes, soundCanMove, strokeOnPass, strokePassOn, strokeRound } from './stroke-passes'
+import { passKey, playedFromNotes, soundCanMove, roundOnPass, strokeOnPass, strokeRound } from './stroke-passes'
 import { createSampleRegion, type SampleRegion } from './timeline-model'
 
 // Audio the library is made to play the same notes on in a test, though it is another chord of its sound: what
@@ -54,7 +54,7 @@ function stroke(more: Partial<SampleRegion> = {}, sample: { id: number; name: st
 
 /** What a stroke shows on a counted pass, counted as the pips stand: from 1. */
 function shown(of: SampleRegion, pass: number) {
-  const at = strokePassOn(of, pass)
+  const at = strokeOnPass(of, pass)
   return at && { count: at.count, sounding: at.on + 1, next: at.next === null ? null : at.next + 1 }
 }
 
@@ -64,7 +64,7 @@ describe('what a stroke is', () => {
       const recorded = stroke({}, { id: sampleId, name: 'Take', url: `/audio/${sampleId}.wav` })
       expect(playedFromNotes(sampleId), String(sampleId)).toBe(false)
       expect(strokeRound(recorded)).toBeNull()
-      expect(strokePassOn(recorded, 3)).toBeNull()
+      expect(strokeOnPass(recorded, 3)).toBeNull()
       // Chords on what is no factory sound are not read.
       expect(strokeRound({ ...recorded, chords: { steps: [0, 2], every: 1 } })).toBeNull()
     }
@@ -73,9 +73,9 @@ describe('what a stroke is', () => {
   it('a factory sound with no chords, or held on one, plays the same every pass', () => {
     const plain = stroke()
     expect(strokeRound(plain)).toEqual({ count: 1, turns: null, each: [0] })
-    expect(strokePassOn(plain, 9)).toEqual({ count: 1, on: 0, next: null, audio: pad.sample.id, nextAudio: null })
+    expect(strokeOnPass(plain, 9)).toEqual({ count: 1, on: 0, next: null, audio: pad.sample.id, nextAudio: null })
     const held = stroke({ chords: { steps: [pad.a], every: 1 } })
-    expect(strokePassOn(held, 9)).toEqual({ count: 1, on: 0, next: null, audio: variantOnChord(pad.sample.id, undefined, pad.a), nextAudio: null })
+    expect(strokeOnPass(held, 9)).toEqual({ count: 1, on: 0, next: null, audio: variantOnChord(pad.sample.id, undefined, pad.a), nextAudio: null })
   })
 
   it('a factory sound is played from notes by its id, before its pack has arrived', () => {
@@ -111,7 +111,7 @@ describe('the different passes of a stroke that takes chords in turn', () => {
     const ids = strokeAudioIds(turning)
     expect(regionToClip(turning).turns).toEqual(strokeTurns(turning))
     for (const [pass, turn, next] of [[0, 0, 1], [3, 1, 2], [4, 2, 3], [7, 3, 0]] as const) {
-      expect(strokeOnPass(turning, round, pass)).toMatchObject({ audio: ids[turn], nextAudio: ids[next] })
+      expect(roundOnPass(turning, round, pass)).toMatchObject({ audio: ids[turn], nextAudio: ids[next] })
     }
   })
 
@@ -133,7 +133,7 @@ describe('the different passes of a stroke that takes chords in turn', () => {
     // With a third that differs, the next passes over the one that plays the same.
     const three = stroke({ variant, chords: { steps: [0, pad.a, pad.b], every: 1 } })
     expect(strokeRound(three)).toMatchObject({ count: 2, each: [0, 0, 1] })
-    expect(strokePassOn(three, 0)).toMatchObject({ on: 0, next: 1, nextAudio: on(pad.b) })
+    expect(strokeOnPass(three, 0)).toMatchObject({ on: 0, next: 1, nextAudio: on(pad.b) })
   })
 
   it('the bank itself has a chord some sound plays its own notes on, or says it has none', () => {

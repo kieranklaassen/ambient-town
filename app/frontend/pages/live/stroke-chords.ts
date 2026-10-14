@@ -120,7 +120,8 @@ export function chordStepOnPass(stroke: Pick<SampleRegion, 'chords'>, pass: numb
   return stroke.chords ? stroke.chords.steps[chordTurnOnPass(stroke.chords, pass)] : 0
 }
 
-type Sounding = Pick<SampleRegion, 'sampleId' | 'variant' | 'chords'>
+/** What of a stroke says which audio it plays. */
+export type Sounding = Pick<SampleRegion, 'sampleId' | 'variant' | 'chords'>
 
 /**
  * The audio a stroke plays, as sample ids, one for each chord in turn. A

@@ -26,10 +26,8 @@ import { sampleIdOf } from '@/audio/arrangement-score'
 import { factorySample, isFactoryOrVariantSampleId, variantNotes } from '@/audio/factory-sounds'
 
 import { strokeTurns } from './regions-to-clips'
-import { chordChoices, strokeAudioId } from './stroke-chords'
-import type { SampleRegion } from './timeline-model'
+import { chordChoices, strokeAudioId, type Sounding } from './stroke-chords'
 
-type Sounding = Pick<SampleRegion, 'sampleId' | 'variant' | 'chords'>
 
 /** Whether a sound is played from notes, so that a stroke of it could be played another way: a factory sound or a variant of one. */
 export function playedFromNotes(sampleId: number): boolean {
@@ -94,11 +92,12 @@ export interface StrokePass {
 }
 
 /**
- * What a stroke shows on counted pass `pass` of its lane (0 is the first).
+ * What a stroke shows on counted pass `pass` of its lane (0 is the first),
+ * read off the round kept for it.
  * The turn is the one the engine plays on that pass; the one place that says
  * which, for work that holds a stroke on a pass to change.
  */
-export function strokeOnPass(stroke: Sounding, round: StrokeRound, pass: number): StrokePass {
+export function roundOnPass(stroke: Sounding, round: StrokeRound, pass: number): StrokePass {
   const { turns } = round
   if (!turns) return { count: round.count, on: 0, next: null, audio: strokeAudioId(stroke), nextAudio: null }
   const turn = turnOnPass(turns, pass)
@@ -114,9 +113,9 @@ export function strokeOnPass(stroke: Sounding, round: StrokeRound, pass: number)
 }
 
 /** The same in one call, for a reader that keeps no round: null for a stroke of a recording. */
-export function strokePassOn(stroke: Sounding, pass: number): StrokePass | null {
+export function strokeOnPass(stroke: Sounding, pass: number): StrokePass | null {
   const round = strokeRound(stroke)
-  return round ? strokeOnPass(stroke, round, pass) : null
+  return round ? roundOnPass(stroke, round, pass) : null
 }
 
 // Whether a sound can move, by its id, once its sound is known.

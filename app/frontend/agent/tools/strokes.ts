@@ -56,7 +56,7 @@ import {
   type GaveWay,
   type StrokeRange,
 } from '@/pages/live/stroke-range'
-import { strokePassOn } from '@/pages/live/stroke-passes'
+import { strokeOnPass } from '@/pages/live/stroke-passes'
 import { SPLIT_SHORTEST, splitAsides, splitHeld, splitStrokesAt } from '@/pages/live/stroke-split'
 import { strokesVariedAgain } from '@/pages/live/stroke-variants'
 import {
@@ -322,10 +322,10 @@ function describeChance(stroke: SampleRegion, pass: number, seed: number) {
  * they differ which one sounds on the pass that is playing and which comes
  * next, counted from 1 as its pips stand, left to right.
  */
-export function describePasses(stroke: SampleRegion, pass: number): { differentPasses?: { count: number; sounding?: number; next?: number } } {
-  const shown = strokePassOn(stroke, pass)
+function describePasses(stroke: SampleRegion, pass: number): { differentPasses?: { count: number; sounding?: number; next?: number } } {
+  const shown = strokeOnPass(stroke, pass)
   if (!shown) return {}
-  if (shown.count <= 1 || shown.next === null) return { differentPasses: { count: shown.count } }
+  if (shown.next === null) return { differentPasses: { count: shown.count } }
   return { differentPasses: { count: shown.count, sounding: shown.on + 1, next: shown.next + 1 } }
 }
 

@@ -23,7 +23,7 @@ import {
   strokeGainDb,
   type ClipFades,
 } from './timeline-clips'
-import { strokeAudioIds } from './stroke-chords'
+import { strokeAudioIds, type Sounding } from './stroke-chords'
 import type { AutomationPoint, SampleRegion } from './timeline-model'
 
 /** The level an automation value of 0 stands for; the utility device treats it as silence. */
@@ -40,9 +40,8 @@ export { AUTOMATION_RANGE_DB, sampleSourceId }
  * stroke's passes is read from here too (`stroke-passes.ts`), so a new way
  * for a stroke to change from pass to pass is written here once.
  */
-export function strokeTurns(region: Pick<SampleRegion, 'sampleId' | 'variant' | 'chords'>): ClipTurns | undefined {
+export function strokeTurns(region: Sounding, audio: readonly number[] = strokeAudioIds(region)): ClipTurns | undefined {
   if (!region.chords) return undefined
-  const audio = strokeAudioIds(region)
   if (audio.length <= 1) return undefined
   return { sourceIds: audio.map(sampleSourceId), ...(region.chords.every > 1 ? { every: region.chords.every } : {}) }
 }
@@ -84,7 +83,7 @@ export function regionToClip(region: SampleRegion, fades: ClipFades = region, de
     clip.pan = 0
   }
   if (region.reversed) clip.reversed = true
-  const turns = strokeTurns(region)
+  const turns = strokeTurns(region, audio)
   if (turns) clip.turns = turns
   const pass = passLengthSec(region)
   // A sound that keeps time and ends is never repeated, however long its stroke says it is:

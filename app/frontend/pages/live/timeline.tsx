@@ -3400,17 +3400,17 @@ export default function Timeline({
                         (leftPx < drawnToPx && leftPx + strokeSize(region, pxPerSec, rowPx).width > drawnFromPx)
                       if (!drawn) return <StrokePlace key={region.id} clip={region} pxPerSec={pxPerSec} rowPx={rowPx} />
                       // Its passes, where it is played from notes: the wave is the sounding one's, and the next waits behind it.
-                      const passes = strokePasses?.get(region.id)
+                      const shown = strokePasses?.get(region.id)
                       return (
                         <TimelineClip
                           key={region.id}
                           clip={region}
                           fades={clipFades.get(region.id) ?? region}
                           crossfade={crossfaded.fadeIn.has(region.id) || crossfaded.fadeOut.has(region.id)}
-                          peaks={strokePeaks(sampleInfo, region, passes?.audio)}
-                          passes={passes?.count}
-                          passOn={passes?.on}
-                          nextPeaks={passes?.nextAudio == null ? null : (sampleInfo.get(passes.nextAudio)?.peaks ?? null)}
+                          peaks={strokePeaks(sampleInfo, region, shown?.audio)}
+                          passes={shown?.count}
+                          passOn={shown?.on}
+                          nextPeaks={shown?.nextAudio == null ? null : (sampleInfo.get(shown.nextAudio)?.peaks ?? null)}
                           analysis={sampleInfo.get(region.sampleId)?.analysis ?? null}
                           brush={brushColours.get(region.sampleId) ?? 1}
                           pxPerSec={pxPerSec}

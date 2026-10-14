@@ -427,7 +427,7 @@ import {
   withChords,
   type StrokeChords,
 } from './stroke-chords'
-import { strokeOnPass, strokeRound, type StrokePass, type StrokeRound } from './stroke-passes'
+import { roundOnPass, strokeRound, type StrokePass, type StrokeRound } from './stroke-passes'
 import StrokeMenu from './stroke-menu'
 import {
   carriedNote,
@@ -2001,13 +2001,18 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const lanePasses = usePlayheadSelector(playhead, (_sec, elapsedSec) =>
     [...soundPasses(sounds, pass, elapsedSec)].join(' '),
   )
+  // The pass each sound's own lane is on, by its sample id; a sound with no lane of its own is on the piece's.
+  const lanePassOf = useMemo(
+    () =>
+      new Map(
+        lanePasses.split(' ').map((entry): [number, number] => {
+          const [sampleId, on] = entry.split(',')
+          return [Number(sampleId), Number(on)]
+        }),
+      ),
+    [lanePasses],
+  )
   const sittingOut = useMemo(() => {
-    const passes = new Map(
-      lanePasses.split(' ').map((entry): [number, number] => {
-        const [sampleId, on] = entry.split(',')
-        return [Number(sampleId), Number(on)]
-      }),
-    )
     const out = new Set<string>()
     for (const region of regions) {
       // Out of the performance: drawn as faint as one that sits a pass out.
@@ -2016,10 +2021,10 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         continue
       }
       if (region.chance >= 1) continue
-      if (!strokeSounds(region, passes.get(region.sampleId) ?? pass, seed)) out.add(region.id)
+      if (!strokeSounds(region, lanePassOf.get(region.sampleId) ?? pass, seed)) out.add(region.id)
     }
     return out
-  }, [regions, lanePasses, pass, seed, silentSounds])
+  }, [regions, lanePassOf, pass, seed, silentSounds])
   // How far the factory sounds are moved to sit in the piece's key: a chord is named in that key.
   const keyShift = factoryShift(scale)
   // The chord each stroke that takes chords in turn is on, on the pass its lane is in (stroke-chords.ts): the
@@ -2027,21 +2032,15 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const chordTags = useMemo(() => {
     const tags = new Map<string, string>()
     if (!regions.some((region) => region.chords)) return tags
-    const passes = new Map(
-      lanePasses.split(' ').map((entry): [number, number] => {
-        const [sampleId, on] = entry.split(',')
-        return [Number(sampleId), Number(on)]
-      }),
-    )
     for (const region of regions) {
       if (!region.chords) continue
-      const turn = chordTurnOnPass(region.chords, passes.get(region.sampleId) ?? pass)
+      const turn = chordTurnOnPass(region.chords, lanePassOf.get(region.sampleId) ?? pass)
       const step = region.chords.steps[turn]
       const name = chordNameOf(region.sampleId, step, keyShift) ?? chordStepWords(step)
       tags.set(region.id, region.chords.steps.length > 1 ? `${name} ${turn + 1}/${region.chords.steps.length}` : name)
     }
     return tags
-  }, [regions, lanePasses, pass, keyShift])
+  }, [regions, lanePassOf, pass, keyShift])
   // What each stroke shows of its passes (stroke-passes.ts): how many different ones it has, which sounds and
   // which comes next. The round of a stroke is worked out when the strokes change or the packs' sounds arrive,
   // whose notes say which turns are the same; what it shows is read off it when a lane's pass moves on.
@@ -2059,18 +2058,12 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const strokePasses = useMemo(() => {
     const shown = new Map<string, StrokePass>()
     if (strokeRounds.size === 0) return shown
-    const passes = new Map(
-      lanePasses.split(' ').map((entry): [number, number] => {
-        const [sampleId, on] = entry.split(',')
-        return [Number(sampleId), Number(on)]
-      }),
-    )
     for (const region of regions) {
       const round = strokeRounds.get(region.id)
-      if (round) shown.set(region.id, strokeOnPass(region, round, passes.get(region.sampleId) ?? pass))
+      if (round) shown.set(region.id, roundOnPass(region, round, lanePassOf.get(region.sampleId) ?? pass))
     }
     return shown
-  }, [regions, strokeRounds, lanePasses, pass])
+  }, [regions, strokeRounds, lanePassOf, pass])
 
   const changeZoom = useCallback((next: number) => {
     const kept = clampZoom(next)

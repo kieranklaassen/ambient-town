@@ -124,6 +124,13 @@ export function gainTag(rows: number, gainDb = 0): string | null {
   return `${db > 0 ? '+' : ''}${db} dB`
 }
 
+/** The part of a sound's wave one pass of a stroke shows, or null where there is none to show. */
+function onePass(peaks: WaveformPeaks | null, fromSec: number, lengthSec: number, sourceDurationSec: number | null): WaveformPeaks | null {
+  if (!peaks || sourceDurationSec == null) return null
+  const sliced = slicePeaks(peaks, fromSec, lengthSec, sourceDurationSec)
+  return sliced.min.length === 0 ? null : sliced
+}
+
 /** What a stroke with one pip says of it. */
 export const PLAYS_THE_SAME = 'One pip: it plays the same every pass.'
 
@@ -206,18 +213,10 @@ export default memo(function TimelineClip({
   const phase = pass != null && isClipLooping(clip) ? clipPhaseSec(clip) / pass : 0
 
   // One pass of the audible slice, so a trim reveals a different part of the wave.
-  const passPeaks = useMemo(() => {
-    if (!peaks || clip.sourceDurationSec == null) return null
-    const sliced = slicePeaks(peaks, from, audible, clip.sourceDurationSec)
-    return sliced.min.length === 0 ? null : sliced
-  }, [peaks, from, audible, clip.sourceDurationSec])
+  const passPeaks = useMemo(() => onePass(peaks, from, audible, clip.sourceDurationSec), [peaks, from, audible, clip.sourceDurationSec])
 
   // The same slice of the next pass: every turn of a stroke is audio of its sound's length.
-  const nextPass = useMemo(() => {
-    if (!nextPeaks || clip.sourceDurationSec == null) return null
-    const sliced = slicePeaks(nextPeaks, from, audible, clip.sourceDurationSec)
-    return sliced.min.length === 0 ? null : sliced
-  }, [nextPeaks, from, audible, clip.sourceDurationSec])
+  const nextPass = useMemo(() => onePass(nextPeaks, from, audible, clip.sourceDurationSec), [nextPeaks, from, audible, clip.sourceDurationSec])
 
   const hits = useMemo(() => {
     if (!analysis || pass == null) return undefined
