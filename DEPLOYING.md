@@ -169,9 +169,11 @@ the sign-in page and the page that accepts an invitation (below), `/up`, and
 what the Mac app asks with no browser behind it (its own sign-in at
 `/device`, and `/desktop_update`, below). The build's own files in `public/`
 (the scripts, stylesheets, pictures and sounds under `/vite/`, by the names
-the build gave them, the icons, and `welcome.jpg`, the picture a link's
-preview showed) are sent by Thruster before the app is asked, so they answer
-too: nothing links to them from a page a stranger is shown.
+the build gave them, and the icons) are sent by Thruster before the app is
+asked, so they answer too: nothing links to them from a page a stranger is
+shown, and none has a name that can be guessed but the icons. The picture a
+link's preview shows, `/welcome.jpg`, is not one of them: the app answers it
+from `lib/pictures/`, behind the password with the pages that name it.
 
 The radio's own address (`radio.` before the site's host name) keeps no
 cookie of the site's, so while the password is set its front page sends the

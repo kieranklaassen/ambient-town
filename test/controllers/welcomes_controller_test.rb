@@ -194,7 +194,6 @@ class WelcomesControllerTest < ActionDispatch::IntegrationTest
     assert_select "meta[name=description][content=?]", WelcomesController::DESCRIPTION
     assert_select "link[rel=canonical][href=?]", root_url
     assert_select "meta[property='og:image'][content=?]", "http://www.example.com/welcome.jpg"
-    assert Rails.public_path.join("welcome.jpg").file?
   end
 
   test "the page answers a browser too old for the instrument and, where the site asks for no password, what reads a link to preview it" do
