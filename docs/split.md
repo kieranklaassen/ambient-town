@@ -224,21 +224,25 @@ and one cut for a stroke that repeats:
   turned down and three rows tall, a bell backwards cut inside two repeats,
   and a stroke at the back of a field at full depth, which was 85 dB under
   full scale at its largest sample.
-- The filter's ring is the one change that reaches a piece nobody cut. A
-  piece of whole strokes exports within 15 steps of the file's 24 bits of
-  what the engine before made of it (115 dB under full scale, for 76 frames
-  after a stroke's end), and through most effects it stays there: 13 steps
-  through a swell, two reverbs, a compressor and a limiter. Two effects
-  make more of a hair than its size. The shimmer starts each pass of its
-  pitch shifter where a search finds the best fit; a hair can make it
-  choose another place, and the tail is then another tail: 57 dB under full
-  scale two seconds after the last stroke, in a file of another length. The
-  tape's low cut, a high-pass at 6 Hz worked in single precision, rounds
-  otherwise: a rumble near 6 Hz, 64 dB under full scale. Each build makes
-  the same file twice; the two builds do not make the same file through
-  those two, and neither file is the wrong one. Measured on the rehearsal's
-  piece with one effect off at a time, and on the effects alone without a
-  browser (`chain-tails/` beside the script).
+- Of the engine's move of 14 October only the filter's ring reaches a piece
+  nobody cut: without its two lines the pieces measured export as before,
+  to the sample. With them a piece of whole strokes is up to 874 steps of
+  the file's 24 bits (80 dB under full scale) from what the engine before
+  made of it, for about 3 ms from the first block after a stereo sound's
+  stroke ends; a phrase that has all but rung out by its end, 10 to 15
+  steps. Through most effects a difference keeps its size: 13 steps through
+  a swell, two reverbs, a compressor and a limiter where 15 went in. Two
+  effects make more of a hair than its size. The shimmer starts each pass
+  of its pitch shifter where a search finds the best fit; a hair can make
+  it choose another place, and the tail is then another tail: 57 dB under
+  full scale three seconds after the last stroke's end, in a file of
+  another length. The tape's low cut, a high-pass at 6 Hz worked in single
+  precision, rounds otherwise: a rumble near 6 Hz, 64 dB under full scale.
+  Each build makes the same file twice; the two builds do not make the same
+  file through those two, and neither file is the wrong one. Measured on
+  the rehearsal's piece with one effect off at a time, and on the effects
+  alone without a browser (`uncut-engines/` and `chain-tails/` beside the
+  script).
 - A stroke that repeats backwards and ends on a repeat (any stroke turned
   round does), cut inside its last repeat: the cut is to the sample, and
   what follows the stroke's end is not, 67 dB under the sound over the
