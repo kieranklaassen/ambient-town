@@ -17,6 +17,9 @@ Rails.application.routes.draw do
   resource :early_access, only: %i[ new create ], path: "early-access"
   # The landing page, and the list of those who left an address on it for an invite.
   resource :welcome, only: :show, format: false
+  # The picture a link's preview shows of the landing page, the Square and the radio, at the
+  # address it had as a file in public/: the app answers it, so it is behind the code too.
+  get "welcome.jpg", to: "welcome_pictures#show", as: :welcome_picture, format: false
   resources :invite_requests, only: %i[ index create ], path: "invites"
   # The small game the landing page shows, and the set player it holds in a frame. The game
   # asks for its player as the static build names it, beside itself: "./player.html".
