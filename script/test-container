@@ -131,6 +131,8 @@ class ContainerTest
         check "a visitor who asks for #{page} is sent to the page that asks for the password", locked.code == "302" && locked["location"].to_s.end_with?("/early-access/new"), locked.code
         check "and is shown nothing of it", !locked.body.match?(%r{welcome\\?/show|live/index})
       end
+      # The picture a link's preview shows is the app's to answer, not a file of the build's.
+      check "nor are they sent the picture of the landing page", %w[ 302 403 ].include?(app.get("/welcome.jpg").code)
 
       asking = app.get("/early-access/new")
       check "which renders", asking.code == "200" && asking.body.include?("auth/early-access"), asking.code
@@ -148,6 +150,8 @@ class ContainerTest
       landing = app.get("/welcome")
       # The page Node rendered names itself with its slash escaped; the one left for the browser does not.
       check "and the landing page, at its own address", landing.code == "200" && landing.body.match?(%r{welcome\\?/show}), landing.code
+      picture = app.get("/welcome.jpg")
+      check "with its picture, which the server in front sends whole", picture.code == "200" && picture["content-type"] == "image/jpeg" && picture.body.b.start_with?("\xFF\xD8".b), picture.code
       # Puma starts the Node process that renders it once it has booted itself: it may be a moment behind /up.
       rendered = 20.times.any? { app.get("/welcome").body.include?("data-server-rendered") || !sleep(0.5) }
       check "which the image renders itself, before the browser has it", rendered
