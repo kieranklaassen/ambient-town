@@ -118,7 +118,7 @@ export function describeSound(host: AgentHost, sound: SoundEntry) {
     ...(keepsTime(sound.id) ? { keepsTime: true } : {}),
     // A fill or a rise: it keeps time and does not come round, so a stroke of it ends with the sound.
     ...(endsInTime(sound.id) ? { ends: true } : {}),
-    // The pip on its row: a stroke of it can differ from pass to pass (set_stroke_chords gives it chords to take in turn).
+    // The pip on its row: a stroke of it can take chords in turn (set_stroke_chords). A way of playing is asked of a stroke (list_stroke_ways).
     ...(soundCanMove(sound.id) ? { passesCanDiffer: true } : {}),
     ...(sound.description ? { description: sound.description } : {}),
     ...(sound.pack ? { pack: sound.pack } : {}),

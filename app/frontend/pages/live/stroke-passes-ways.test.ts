@@ -6,13 +6,17 @@ import { describe, expect, it } from 'vitest'
 import { type JsonObject, type Score, type ScoreAudioTrack } from '@kieranklaassen/live-mix'
 import { chordMoves, wayTakes } from '@kieranklaassen/live-mix/dsp'
 
+import { sampleSourceId } from '@/audio/arrangement-score'
 import { FACTORY_SAMPLES, type FactorySample } from '@/audio/factory-sounds'
+import { generatedRecipe } from '@/audio/generated-sounds'
+import { MADE_SAMPLE_ID_BASE, madeSoundUrl } from '@/audio/made-sounds'
 import { strokeSounds } from '@/audio/passes'
 
 import { Arrangement } from './arrangement'
-import { regionToClip } from './regions-to-clips'
+import { regionToClip, strokeTurns } from './regions-to-clips'
 import { withVariantsHeld, withVariantsSaved } from './saved-variants'
 import { strokeAudioIds, strokeAudioOnPass, withChords } from './stroke-chords'
+import { marksOnPass, passKey, soundCanMove, strokeRound } from './stroke-pass-marks'
 import {
   cellLabel,
   cellLine,
@@ -31,7 +35,7 @@ import {
   strokesGivenStay,
   withStay,
 } from './stroke-passes'
-import { strokesGivenWay, wayMoves, wayPassOnPass, wayPassWord, wayPlaces, waysOffered, withWay, type StrokeWay } from './stroke-ways'
+import { WAY_ORDERS, strokesGivenWay, wayMoves, wayPassOnPass, wayPassWord, wayPlaces, waysOffered, withWay, type StrokeWay } from './stroke-ways'
 import { createSampleRegion, type SampleRegion } from './timeline-model'
 
 const SEED = 7
@@ -332,5 +336,116 @@ describe('a staying stroke played a way, in the piece', () => {
     const paint = lane(arrangement.score).clips[0].meta?.paint as JsonObject
     expect('stay' in paint).toBe(false)
     expect('way' in paint).toBe(false)
+  })
+})
+
+describe('the pips of a stroke played a way', () => {
+  /** The pips a stroke shows on a pass: how many, and which is lit, from 0. */
+  const pips = (stroke: SampleRegion, pass: number) => marksOnPass(stroke, pass)!
+
+  it('has a pip for each different pass its order names, and the lit one follows the list', () => {
+    const stroke = played()
+    const places = placesOf(stroke)
+    const named = new Set(places).size
+    expect(named).toBeGreaterThanOrEqual(4)
+    expect(strokeRound(stroke)?.count).toBe(named)
+    // In turn the list is the way's own order, so the lit pip steps along the pips and comes round.
+    for (let pass = 0; pass < places.length + 3; pass += 1) {
+      const shown = pips(stroke, pass)
+      expect(shown.count).toBe(named)
+      expect(shown.on, String(pass)).toBe(places[pass % places.length])
+      expect(shown.audio).toBe(strokeAudioOnPass(stroke, pass))
+      // The next pip is the next place that plays another pass.
+      expect(shown.next).not.toBeNull()
+      expect(shown.next).not.toBe(shown.on)
+      expect(shown.nextAudio).not.toBe(shown.audio)
+    }
+    // A stroke with no way plays the same every pass: one pip.
+    expect(pips(laid(), 0)).toMatchObject({ count: 1, on: 0, next: null })
+  })
+
+  it('counts the passes the list names under every order, never the passes the way has', () => {
+    let fewer = 0
+    for (const order of WAY_ORDERS) {
+      for (const holds of [1, 2]) {
+        const stroke = played({}, { order: order.id, holds })
+        const named = new Set(placesOf(stroke)).size
+        expect(strokeRound(stroke)?.count, order.id).toBe(named)
+        expect(named, order.id).toBeLessThanOrEqual(stroke.way!.takes)
+        if (named < stroke.way!.takes) fewer += 1
+        // The turns the pips read are the ones the clip takes.
+        expect(strokeRound(stroke)?.turns).toEqual(strokeTurns(stroke))
+      }
+    }
+    // Whether an order leaves a pass of the way unnamed is the library's to say: where one does, the pips are fewer.
+    expect(fewer).toBeGreaterThanOrEqual(0)
+  })
+
+  it('numbers a pass as its pip stands: the cells, the stay and the lit pip say one number', () => {
+    let dealtApart = false
+    for (const order of WAY_ORDERS) {
+      // An order that draws from the seed lays the passes otherwise under another: a seed the way has nothing to play at is left out.
+      for (const [holds, seed] of [[1, SEED], [4, SEED], [1, 8], [2, 4242]]) {
+        const { given } = strokesGivenWay([played()], ['a'], { order: order.id, holds, seed }, { seed: SEED })
+        if (given.length === 0) continue
+        const stroke = given[0]
+        const places = placesOf(stroke)
+        // The order the list first comes to its passes in.
+        const first = [...new Set(places)]
+        if (first.some((take, index) => take !== index)) dealtApart = true
+        for (let pass = 0; pass < places.length * holds + 5; pass += 1) {
+          const which = strokeOnPass(stroke, pass, SEED).which
+          expect(which, `${order.id} ${holds} ${pass}`).toBe(pips(stroke, pass).on)
+          expect(which).toBe(wayPassOnPass(stroke, pass))
+          expect(which).toBe(first.indexOf(places[Math.floor(pass / holds) % places.length]))
+        }
+        // The cell of a pass is named by the number of the pip that is lit on it.
+        for (const cell of passCells(stroke, 0, SEED)) expect(cellPlays(cell, stroke.sampleId, 0)).toBe(wayPassWord(pips(stroke, cell.pass).on))
+      }
+    }
+    // Some order lays the passes otherwise than the way writes them, or this says nothing of the numbering.
+    expect(dealtApart).toBe(true)
+  })
+
+  it('has one pip while the stroke stays, with the audio of the kept pass', () => {
+    const stroke = played()
+    const kept = withStay(stroke, 2)
+    for (const pass of [0, 1, 5]) {
+      expect(pips(kept, pass)).toMatchObject({ count: 1, on: 0, next: null, audio: strokeAudioOnPass(stroke, 2), nextAudio: null })
+    }
+    // Its tag still says which of the different passes it stays on, as numbered while it moved.
+    expect(keptOn(keptPlays(kept)!, kept.sampleId, 0)).toBe(`the ${wayPassWord(pips(stroke, 2).on)}`)
+  })
+
+  it('tells a pass of a way apart by its audio: each is a pass of its own', () => {
+    const stroke = played()
+    const audio = [...new Set(strokeAudioIds(stroke))]
+    const keys = audio.map((id) => passKey(sampleSourceId(id)))
+    expect(new Set(keys).size).toBe(audio.length)
+    for (const key of keys) expect(key).toMatch(/^audio /)
+  })
+
+  it('has pips on a stroke of a generated sound while it is played a way, and none without one', () => {
+    const line = generatedRecipe(MADE_SAMPLE_ID_BASE, { seed: 1, kind: 'melodic' }, { root: 1, mode: 'major' })
+    const sounds = { seed: SEED, made: () => line }
+    const plain: SampleRegion = {
+      ...createSampleRegion({ sampleId: line.sampleId, name: line.name, url: madeSoundUrl(line.sampleId), startSec: 0, sourceDurationSec: line.durationSec }),
+      id: 'g',
+    }
+    // A made sound is a recording to the field.
+    expect(strokeRound(plain)).toBeNull()
+    expect(marksOnPass(plain, 0)).toBeNull()
+    const way = waysOffered(plain, sounds).families.flatMap((family) => family.ways)[0]
+    const { given } = strokesGivenWay([plain], [plain.id], { way: way.id }, sounds)
+    expect(given).toHaveLength(1)
+    const named = new Set(wayPlaces(given[0].way!)!).size
+    expect(named).toBeGreaterThanOrEqual(2)
+    expect(strokeRound(given[0])?.count).toBe(named)
+    expect(marksOnPass(given[0], 1)).toMatchObject({ count: named, on: 1 })
+    // While it stays it has one pip, as any stroke that has pips, and with the way taken off none again.
+    expect(marksOnPass(withStay(given[0], 1), 0)).toMatchObject({ count: 1, next: null })
+    expect(marksOnPass(withWay(given[0], undefined), 0)).toBeNull()
+    // The pip on a sound's row is for chords in turn, which a made sound does not take.
+    expect(soundCanMove(line.sampleId)).toBe(false)
   })
 })

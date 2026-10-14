@@ -53,6 +53,7 @@ import {
   type WayChoice,
   type WayOff,
 } from '@/pages/live/stroke-ways'
+import { passesDiffer } from '@/pages/live/timeline-clip'
 import { ROW_PX, createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 import { createValueStore } from '@/pages/live/value-store'
 import { Station } from '@/station/station'
@@ -417,6 +418,8 @@ describe('the page and the way a stroke is played', () => {
   it('sets a way from the menu as one step of undo, saved in the stroke\'s paint and said on the stroke', async () => {
     await open()
     expect(drawn('p').dataset.way).toBeUndefined()
+    // As written it plays the same every pass: one pip.
+    await until(() => expect(drawn('p').dataset.passes).toBe('1'))
     await menuOf('p')
     // With no way None is lit, and no row of How far, Order or Holds is there to press.
     expect(lit('none')).toBe(true)
@@ -440,6 +443,11 @@ describe('the page and the way a stroke is played', () => {
     await until(() => expect(drawn('p').dataset.way).toBe(FIRST.name))
     expect(drawn('p').title).toContain(`played ${FIRST.name}`)
     expect(drawn('p').getAttribute('data-lm-info')).toContain(waySentence(to))
+    // And its different passes as pips: one for each the order names, the first lit, said in its info text too.
+    const named = new Set(wayPlaces(to.way!)!).size
+    await until(() => expect(drawn('p').dataset.passes).toBe(String(named)))
+    expect(drawn('p').dataset.pass).toBe('1')
+    expect(drawn('p').getAttribute('data-lm-info')).toContain(passesDiffer(named))
 
     const { clip, stroke } = await kept('p')
     expect(stroke.way).toEqual(to.way)
@@ -454,6 +462,7 @@ describe('the page and the way a stroke is played', () => {
     expect(back.stroke.way).toBeUndefined()
     expect(paintOf(back.clip)).not.toHaveProperty('way')
     await until(() => expect(drawn('p').dataset.way).toBeUndefined())
+    await until(() => expect(drawn('p').dataset.passes).toBe('1'))
   }, 60_000)
 
   it('changes the order and the holds of the way a stroke has, each as one step, and takes the way off with None', async () => {
@@ -512,6 +521,8 @@ describe('the page and the way a stroke is played', () => {
     await until(() => expect(drawn('p').textContent).toContain(`the ${wayPassWord(second)} stays`))
     expect(drawn('p').dataset.way).toBe(FIRST.name)
     expect(drawn('p').getAttribute('data-lm-info')).toContain('stays on one of the different passes of its way')
+    // While it stays it plays the same every pass: one pip.
+    await until(() => expect(drawn('p').dataset.passes).toBe('1'))
 
     // Another order: the same one of its passes sounds, wherever the new list has it.
     await press('stroke-menu-way-order-dealt')
@@ -519,7 +530,9 @@ describe('the page and the way a stroke is played', () => {
     const dealt = await kept('p')
     expect(dealt.stroke.way).toMatchObject({ order: 'dealt' })
     expect(strokeAudioIds(dealt.stroke)).toEqual(strokeAudioIds(stayed.stroke))
-    expect(shown('stroke-menu-passes-aside')?.textContent).toBe(`stays on the ${wayPassWord(second)}`)
+    // It is named by the number its pip has under the new order: where the dealt list first comes to it.
+    const dealtAs = [...new Set(wayPlaces(dealt.stroke.way!)!)].indexOf(second)
+    expect(shown('stroke-menu-passes-aside')?.textContent).toBe(`stays on the ${wayPassWord(dealtAs)}`)
 
     // None: nothing moves the stroke any more, so it has no pass to stay on.
     await press('stroke-menu-way-none')

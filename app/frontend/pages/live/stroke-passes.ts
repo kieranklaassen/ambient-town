@@ -104,7 +104,7 @@ export interface PassPlays {
   sounds: boolean
   /** The chord, as steps along the key from its sound's own; null for a stroke that has no chords of its own. */
   step: number | null
-  /** Which of its way's different passes, from 0 as the way numbers them: only on a stroke that is played a way. */
+  /** Which of its way's different passes, from 0 as its pips stand (the order its list first comes to them): only on a stroke that is played a way. */
   which?: number
 }
 

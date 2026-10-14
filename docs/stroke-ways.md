@@ -126,10 +126,22 @@ the order and how long a place lasts (`waySentence`). The heading of the Way
 part in its menu says the way and the count.
 
 Its passes are the passes of any stroke that moves (`docs/stroke-passes.md`,
-`stroke-passes.ts`), with no model of their own. The **Passes** part of its
-menu has a cell for each place of the order it is coming to, named by which
-of the different passes it plays ("3 third"), and a place held for several
-passes is one cell. A press plays that pass once beside the piece. **Stay**
+`stroke-passes.ts`), with no model of their own. On the field it shows them
+as a stroke that takes chords in turn does (`stroke-pass-marks.ts`, which
+reads the turns its clip takes): a pip on its lower edge for each different
+pass its order names, the lit one the pass that sounds, the wave of that
+pass, and the next different one behind it as a thin line. The pips count
+the passes the list names: one that an order's list leaves out has no pip.
+A stroke of a generated sound has pips while it is played a way and none
+without one, as any made sound has none. While it stays on a pass it has one
+pip.
+
+The different passes are numbered as the pips stand, in the order the list
+first comes to them: under In turn that is the order the way writes them in,
+and an order that deals them out numbers them as it deals. The **Passes**
+part of its menu has a cell for each place of the order it is coming to,
+named by which of the different passes it plays ("3 third", the third pip),
+and a place held for several passes is one cell. A press plays that pass once beside the piece. **Stay**
 keeps the stroke on the picked one: it then plays that one audio on every
 pass, its clip names one source and no turns, and its tag says which ("the
 third stays"). Another Order or Holds keeps the same one sounding wherever

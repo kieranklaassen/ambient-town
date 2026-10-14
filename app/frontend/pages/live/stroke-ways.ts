@@ -242,15 +242,37 @@ export function wayMoves(stroke: Pick<SampleRegion, 'chords' | 'way'>): boolean 
   return turns !== null && turns.some((take) => take !== turns[0])
 }
 
-/** Which of its way's different passes a stroke is on at a counted pass of its lane, from 0, or null with no way in force. */
+// The number each different pass of a list has, worked out once for each list: a way's list is never changed in place.
+const numbersByPlaces = new WeakMap<readonly number[], ReadonlyMap<number, number>>()
+
+/**
+ * The number each of a list's different passes has among them, from 0: the
+ * order the list first comes to them. It is the order their pips stand in
+ * (`stroke-pass-marks.ts`), so the pass cells, Stay's tag and an agent say
+ * the number a person counts on the stroke.
+ */
+function passNumbers(places: readonly number[]): ReadonlyMap<number, number> {
+  const known = numbersByPlaces.get(places)
+  if (known) return known
+  const numbers = new Map<number, number>()
+  for (const take of places) if (!numbers.has(take)) numbers.set(take, numbers.size)
+  numbersByPlaces.set(places, numbers)
+  return numbers
+}
+
+/**
+ * Which of its different passes a stroke played a way is on at a counted
+ * pass of its lane, from 0 as its pips stand, or null with no way in force.
+ */
 export function wayPassOnPass(stroke: Pick<SampleRegion, 'chords' | 'way'>, pass: number): number | null {
   const turns = wayTurns(stroke)
-  return turns && stroke.way ? turns[wayTurnOnPass(stroke.way, pass, turns.length)] : null
+  if (!turns || !stroke.way) return null
+  return passNumbers(turns).get(turns[wayTurnOnPass(stroke.way, pass, turns.length)]) ?? null
 }
 
 const ORDINALS: readonly string[] = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth']
 
-/** One of a way's different passes in a word, as the way numbers them from 0: "first", "third". */
+/** One of a stroke's different passes in a word, by its number from 0: "first", "third". */
 export function wayPassWord(which: number): string {
   return ORDINALS[which] ?? `number ${which + 1}`
 }

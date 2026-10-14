@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-484 things a person can do: 471 an agent can do too, through 235 tools, and 13 only a person can.
+491 things a person can do: 478 an agent can do too, through 237 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
@@ -767,7 +767,7 @@ message.
 | What a person can do | Where | Agent tool | Note |
 | --- | --- | --- | --- |
 | Read the field, and where each row sits in its depth | Timeline; depth ruler | `list_strokes` |  |
-| See whether a stroke plays the same every pass or its passes differ, how many different passes it has, and which one sounds now | The pips on a stroke's lower edge, the lit one the pass that sounds, and the thin line behind its wave for the next; the stroke's info text; in the sound list, a pip beside the kind of a sound whose strokes can differ | `list_strokes`, `list_sounds` | differentPasses on a stroke: count, and where the passes differ sounding and next, counted from 1 as the pips stand. Absent for a file, a take or a made sound, which is a recording. It is worked out from what the turns play: two chords the sound plays the same notes on are one pass. passesCanDiffer on a sound marks one whose strokes can take chords in turn. |
+| See whether a stroke plays the same every pass or its passes differ, how many different passes it has, and which one sounds now | The pips on a stroke's lower edge, the lit one the pass that sounds, and the thin line behind its wave for the next; the stroke's info text; in the sound list, a pip beside the kind of a sound whose strokes can differ | `list_strokes`, `list_sounds` | differentPasses on a stroke: count, and where the passes differ sounding and next, counted from 1 as the pips stand. Absent for a file or a take, which is a recording, and for a made sound unless it is played a way. It is worked out from what the turns play: two chords the sound plays the same notes on are one pass. passesCanDiffer on a sound marks one whose strokes can take chords in turn. |
 | Pick the tool: select, paint, erase, automate, sketch | Paint toolbar; 1 2 3 4 5; B paint, A automate; with the pencil on, a finger holding a tool cell lends the pen that tool until it lifts; in focus mode, the bar under the field (all but automate) | `set_paint_tool` |  |
 | Have a pen paint whatever tool is picked while a finger selects, or have both use the tool | Paint toolbar, Pencil: shown once a pen has touched the screen | `set_paint_tool` | With pencil. The pen and the hand are the person's own; the agent paints with add_strokes, whatever the switch says. |
 | Pick the brush and its size | Sample row; mixer strip name; toolbar size | `set_brush` |  |

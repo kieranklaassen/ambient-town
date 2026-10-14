@@ -3458,9 +3458,17 @@ describe('strokes played a way', () => {
 
   it('set_stroke_way changes how far, the order and the length of a place of the way a stroke has, and the seed', async () => {
     const { host, id, first } = await one()
-    await call(host, 'set_stroke_way', { strokeIds: [id], way: first.id })
+    const set = await call(host, 'set_stroke_way', { strokeIds: [id], way: first.id })
+    // The answer says the stroke's pips: one for each different pass, the first sounding and the second next.
+    expect(set.strokes[0].differentPasses).toEqual({ count: first.passes, sounding: 1, next: 2 })
     const laidOut = await call(host, 'set_stroke_way', { strokeIds: [id], order: 'dealt', holds: 4 })
     expect(laidOut.unchanged).toEqual([])
+    // Dealt out, each pass has the number of the pip that is lit on it: the cells of its passes and the pips say one number.
+    const dealt = stored(host, id)
+    expect(laidOut.strokes[0].differentPasses).toMatchObject({ count: marksOnPass(dealt, 0)?.count, sounding: 1 })
+    for (const cell of (await call(host, 'list_stroke_passes', { strokeId: id })).cells as Row[]) {
+      expect(cell.differentPass, `pass ${cell.fromPass}`).toBe(marksOnPass(dealt, cell.fromPass - 1)!.on + 1)
+    }
     expect(laidOut.strokes[0].way).toMatchObject({ way: first.id, order: 'dealt', holdsPasses: 4, passes: first.passes })
     expect(stored(host, id).way).toMatchObject({ order: 'dealt', holds: 4 })
     // Another seed is another drawing of the same way: the passes are counted anew.
@@ -3788,7 +3796,9 @@ describe('strokes played a way', () => {
     const dealt = await call(host, 'set_stroke_way', { strokeIds: [id], order: 'dealt' })
     expect(dealt.unchanged).toEqual([])
     expect(strokeAudioIds(stored(host, id))).toEqual([strokeAudioIds(moving)[1]])
-    expect(dealt.strokes[0].stays.plays).toBe(wayPassWord(places[1]))
+    // It says the pass by the number its pip has under the new order: where the dealt list first comes to it.
+    const dealtAs = [...new Set(wayPlaces(stored(host, id).way!)!)].indexOf(places[1])
+    expect(dealt.strokes[0].stays.plays).toBe(wayPassWord(dealtAs))
 
     // The way taken off: nothing moves the stroke, and it no longer stays.
     const off = await call(host, 'set_stroke_way', { strokeIds: [id], way: 'none' })

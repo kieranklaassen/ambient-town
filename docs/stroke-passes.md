@@ -24,7 +24,7 @@ stroke's lane (0 is the first since Stop):
 - **whether it sounds**: false on a pass a stroke left to chance sits out
   (`strokeSounds`, the question the scheduler asks);
 - **the chord**, as steps from its sound's own, where the stroke has chords;
-- **which of its different passes**, as the way numbers them, where the
+- **which of its different passes**, numbered as its pips stand, where the
   stroke is played a way. A pass the stroke sits out by chance still uses
   up its place of the list.
 
@@ -58,8 +58,11 @@ stroke plays there: the chord's name in the key of the piece ("Am"), which
 of its different passes for a stroke played a way ("third"), "plays" for a
 stroke with neither, "sits out". Its Info text says the same in a sentence,
 with the chord as steps from the sound's own ("a third up from the chord
-its sound is written on"). A way's different passes are numbered as the way
-gives them, so "third" is the same audio under every order.
+its sound is written on"). A way's different passes are numbered as the
+stroke's pips stand (`stroke-pass-marks.ts`): in the order its list first
+comes to them, so "third" is the third pip. Under In turn that is the order
+the way writes them in; an order that deals them out has them in the order
+it deals.
 
 ## In the menu
 
