@@ -307,6 +307,12 @@ export interface AgentPageState {
   selectedPart: StrokeRange | null
   /** The marker picked in its lane, by id; picking a stroke lets go of it. */
   selectedMarkerId: string | null
+  /**
+   * What the page shows of the visuals (`visuals/model.ts`; the piece's own are `arrangement.snapshot.visuals`):
+   * the Visuals section of the timeline, the picture filling the window, the visual that is picked, by id, and
+   * whether this browser can draw the picture at all (it needs WebGL 2).
+   */
+  visuals: { section: boolean; full: boolean; selectedId: string | null; drawn: boolean }
   /** Key Map or MIDI Map mode, while one is on, and the control picked in it (its target key). */
   map: { mode: MapKind | null; picked: string | null; waiting: boolean }
   /** The channel the device strip shows, and the sound its Sound channel edits. */
@@ -1085,6 +1091,13 @@ export interface AgentHost {
   mergeStrokes(strokeIds: readonly string[]): Promise<StrokeMergeOutcome>
   /** Picks a marker in its lane, or none. */
   selectMarker(markerId: string | null): void
+  /** Picks a visual, by its id, or none: the Visuals tab of the browser then shows its knobs. */
+  selectVisual(visualId: string | null): void
+  /**
+   * Shows or puts away what the page shows of the visuals: the Visuals section of the timeline, and the picture
+   * filling the window. What is left out stays as it is. Neither is part of the piece, and neither is an undo step.
+   */
+  showVisuals(show: { section?: boolean; full?: boolean }): void
   /** Gives a sound its track in the arrangement, so strokes and effects have somewhere to go. */
   ensureSound(sampleId: number, name: string, url: string): void
   /** Makes proposed strokes strokes, in one undo step: what painting over the ghosts does. */

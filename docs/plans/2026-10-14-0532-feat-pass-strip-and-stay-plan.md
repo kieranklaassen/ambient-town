@@ -131,7 +131,7 @@ What a staying stroke is in each of the three forms it has. `p` is the kept pass
 ### System-Wide Impact
 
 - **A saved piece carries a new word**, so the pull request is HELD for the deploy rehearsal.
-- **Two stations that pair share the piece as it is held**, where a staying stroke's chance is in its paint: a build from before this one, paired, would rewrite such a clip without the word and lose the chance. `STATION_COMPAT` goes from 5 to 6, with the new words in the fingerprint of `compat.test.ts`.
+- **Two stations that pair share the piece as it is held**, where a staying stroke's chance is in its paint: a build from before this one, paired, would rewrite such a clip without the word and lose the chance. `STATION_COMPAT` is raised by one, with the new words in the fingerprint of `compat.test.ts` (to 7 as merged: the visuals took 6 first, and a station with visuals alone would drop the word too).
 - **The Mac app that is published** is an earlier build: it plays a staying stroke as it moves until a new release.
 - **`strokeAudioIds`** now answers for the kept pass. Its callers (`pieceVariants`, `strokeAudioReady`, `prepareVariants`, `variantsRendered`, `chordSoundsInUse`, the player) all ask "what does this stroke play", which is that.
 - **The sibling threads** read the sounding pass of a stroke for pips, and write `Clip.turns` for ways of playing. This plan touches neither `Stroke` nor the pin. The lane-pass map this plan makes of `lanePasses` in `index.tsx` is a small shared seam: both threads were told the overlap is there.

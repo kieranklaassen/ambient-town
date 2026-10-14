@@ -34,6 +34,7 @@ import { soundcloudTools } from './soundcloud'
 import { soundTools } from './sounds'
 import { strokeTools } from './strokes'
 import { transportTools } from './transport'
+import { visualTools } from './visuals'
 
 export const AGENT_TOOLS: readonly AgentTool[] = [
   ...sessionTools,
@@ -50,6 +51,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
   ...proposalTools,
   ...sketchTools,
   ...handTools,
+  ...visualTools,
   ...mixTools,
   ...listeningTools,
   ...deviceTools,

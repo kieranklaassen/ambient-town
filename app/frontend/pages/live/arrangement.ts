@@ -162,6 +162,7 @@ import {
   type LiveControlValues,
 } from '@/audio/live-controls'
 import { BRACE_META, braceOf, braceToJson, fitBrace, playedBraceOf, sameBrace, setPlayedLoop, type LoopBrace } from '@/audio/loop-brace'
+import { VISUALS_META, carryVisualLinks, isEmptyVisualSet, sameVisualSet, visualsFromJson, visualsToJson, type VisualSet } from '@/visuals/model'
 import { DEFAULT_SEED, clampChance, clampSeed, seedOf } from '@/audio/passes'
 import {
   START_META,
@@ -1135,6 +1136,8 @@ export interface ArrangementSnapshot {
   start: PieceStart | null
   /** What there is to perform the piece with: its scenes and cues, and how they are played (`perform.ts`). */
   perform: PerformSet
+  /** The piece's visuals: pictures that follow the music, drawn on the timeline or linked to strokes (`visuals/model.ts`). */
+  visuals: VisualSet
   /** The made instrument the keys play, as the piece names it; null where it plays none. */
   instrument: MadeInstrumentRef | null
   /** Where the workstation's own knobs and faders stand: the master reverb, the Master, the keys, all painted sound, the live input. */
@@ -1480,6 +1483,7 @@ export class Arrangement {
   private readonly chordsEntry = new MetaEntry(CHORDS_META, chordsFromJson)
   private readonly markersEntry = new MetaEntry(MARKERS_META, markersFromJson)
   private readonly performEntry = new MetaEntry(PERFORM_META_KEY, normalisePerformSet)
+  private readonly visualsEntry = new MetaEntry(VISUALS_META, visualsFromJson)
   private readonly instrumentEntry = new ScoreEntry(madeInstrumentOf)
   private readonly timeEntry = new ScoreEntry(timeOf)
   private readonly braceEntry = new ScoreEntry(braceOf)
@@ -1582,6 +1586,7 @@ export class Arrangement {
       vibe: this.vibeEntry.of(score),
       start: this.startEntry.of(score),
       perform: this.performEntry.of(score),
+      visuals: this.visualsEntry.of(score),
       instrument: this.instrumentEntry.of(score),
       bars: barsOf(score),
       time: this.timeEntry.of(score) ?? timeOf(score),
@@ -1608,6 +1613,7 @@ export class Arrangement {
       previous.vibe === next.vibe &&
       previous.start === next.start &&
       previous.perform === next.perform &&
+      previous.visuals === next.visuals &&
       previous.instrument === next.instrument &&
       previous.bars === next.bars &&
       previous.time === next.time &&
@@ -1748,6 +1754,12 @@ export class Arrangement {
     const score = this.document.score
     const changes = [...arrangementOps(score, next), ...also]
     if (changes.length === 0) return
+    // A visual goes with the stroke it is linked to: on with its first part when the stroke is cut, and away with it.
+    const visuals = this.visualsEntry.of(score)
+    const carried = carryVisualLinks(visuals, this.strokes, next)
+    if (carried !== visuals) {
+      changes.push({ type: 'score.setMeta', patch: { [VISUALS_META]: isEmptyVisualSet(carried) ? null : visualsToJson(carried) } })
+    }
     // An edit under a held end of the piece: the next length is cut from the piece as this leaves it.
     this.lengthBase = null
     // And so does clearing out the strokes that have aged away since the last one,
@@ -2391,6 +2403,19 @@ export class Arrangement {
     if (sameJson(JSON.parse(JSON.stringify(this.performEntry.of(score))) as JsonObject, wanted)) return
     const untouched = sameJson(wanted, JSON.parse(JSON.stringify(emptyPerformSet())) as JsonObject)
     this.step({ type: 'score.setMeta', patch: { [PERFORM_META_KEY]: untouched ? null : wanted } }, label)
+  }
+
+  /**
+   * The piece's visuals (`visuals/model.ts`): which are drawn where, how their
+   * knobs stand and what each follows, the palette and the grain. An undo
+   * step, or part of the gesture that is open, so a knob turned is one step
+   * however far it went. Places are in beats, so a change of tempo leaves
+   * them where they are in the music. A piece with none keeps no entry.
+   */
+  setVisuals(set: VisualSet, label: string): void {
+    const score = this.document.score
+    if (sameVisualSet(this.visualsEntry.of(score), set)) return
+    this.step({ type: 'score.setMeta', patch: { [VISUALS_META]: isEmptyVisualSet(set) ? null : visualsToJson(set) } }, label)
   }
 
   /**

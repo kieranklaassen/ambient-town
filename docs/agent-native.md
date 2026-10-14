@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-451 things a person can do: 438 an agent can do too, through 226 tools, and 13 only a person can.
+476 things a person can do: 463 an agent can do too, through 233 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
@@ -117,22 +117,57 @@ are taps and never in the path that is heard.
   in the spectrum it sits.
 - **What changed.** A second listen to the same channel says what moved
   since the first, so the agent works as a person at the desk does: listen,
-  change one thing, listen to the same stretch, keep it or undo.
+  change one thing, listen to the same stretch, keep it or undo. Less than
+  half a decibel, or a decibel in the peak or in one band, is the same
+  reading: one painted sound reads the same to the tenth each time, and the
+  master of a piece nobody touched a few tenths apart, where its reverb moves
+  and its limiter rides the level.
 
 The timeline is played for it as the person's Play would, and put back where
 it stood, in the pass it stood in; a take that is being recorded is left
 alone, and so is a timeline someone stopped, paused, moved the playhead of or
-began a take on meanwhile, which the answer says. With the loop off a listen
-that runs into the end says where the piece ended. The ears run a moment
-before the stretch and what sounded right before it is read with it, so a
-sound that was going is not cut where the stretch begins, and a hit on its
-first frame counts in full. A playhead moved there while the piece played is
-read from the jump on: what sounded before it is another place of the piece.
-The ears run before the timeline starts and the stretch begins on the frame
-the timeline was pinned to the audio clock, so two listens from the same
-second read the same stretch. One listen runs at a time. Nothing of the sound
-is kept. `get_sound` with `analyze` reads the same spectrum of a sound by
-itself: what a sample is tuned to, before it is painted.
+began a take on meanwhile, which the answer says. Nothing is put back for
+them: where the listen had started the timeline from a place it put the
+playhead at, the answer says where that was and where the playhead was last
+put before. With the loop off a listen that runs into the end says where the
+piece ended. The ears run a moment before the stretch and what sounded right
+before it is read with it, so a sound that was going is not cut where the
+stretch begins, and a hit on its first frame counts in full. Of a playhead
+moved while the piece played, nothing the timeline sounded before the jump is
+read: that is another place of the piece (listened to on their own channels,
+the keys and the live input play on through a jump and are kept). The ears
+run before the timeline starts and the stretch begins on a frame counted from
+where the timeline was pinned to the audio clock, so two listens from the
+same second read the same stretch.
+
+Where it is told where to listen from (`fromSec`) and the loop has room
+before that place, the timeline is played into it from up to a second before
+(`timeline.leadInSec`), and the stretch begins where the timeline reaches the
+place. Started from standing still on the place itself, a sound that plays
+for the first time comes in a moment late, and the first listen read a gap
+the second did not. Played into, the sound is in and the effects have what
+came before, as when the piece comes to that place. Nothing leads in at the
+loop's start, or at a loop brace's: the pass before is other music, or none,
+so a listen from there starts as a Play does. Told no place, it plays from
+where the timeline stands and moves the playhead nowhere to do so, so whoever
+stops the piece meanwhile has it where they left it. A listen that started
+the timeline on the place itself from standing still and one that did not,
+where a lead-in played into the place or the piece already played, are not
+like with like: `change` says so where the last listen and this one differ in
+that. An effect's readings are taken over the stretch, not over the lead-in.
+
+The master's limiter finds the piece's level as the piece plays, most of all
+the first time after something is painted, and adds less as it does; it gives
+way as the mix gets louder, too. That is the piece and not a fault of the
+ears, so it is read as it is: where what the limiter added moved between two
+listens and a level moved with it, `change.limiter` says by how much. That
+much is the limiter's own gain, and the level going into the effects
+(`chain.in`) is the mix before it. Where its Auto gain was set otherwise
+between the two, that is the change itself and the line is left out.
+
+One listen runs at a time. Nothing of the sound is kept. `get_sound` with
+`analyze` reads the same spectrum of a sound by itself: what a sample is
+tuned to, before it is painted.
 
 It measures and does not judge. The guide tells the agent to say what it
 measured in a few plain words, and to leave whether it is beautiful to the
@@ -797,6 +832,36 @@ message.
 | Drag a sound of the hand onto the field | Focus mode, a slot dragged with a finger, a pen or the mouse | `get_hand`, `add_strokes` | add_strokes with the soundId get_hand names. |
 | Leave a sketch without words in focus mode, so the hand fills it | Focus mode, a sketch's question, Hand | `get_hand`, `fill_sketch` | The shape names a kind and the hand's sound of that kind fills the sketch: fill_sketch with that soundId. A sketch given words is made as anywhere, and in focus mode its new sound then takes the slot of its kind. |
 
+### Visuals
+
+| What a person can do | Where | Agent tool | Note |
+| --- | --- | --- | --- |
+| Open the Visuals tab of the browser: the picture of the piece, and what it is drawn with | Browser tabs, Visuals: the picture at its top, the Full and Section cells under it, then Piece and Styles | `show_visuals` | With tab, which also shows the browser where it was put away. The picture needs WebGL 2: where the browser has none, drawn is false in the answer, and the visuals can still be edited and are kept. |
+| See the visuals of the piece: which there are, where each is drawn and what its knobs follow | Browser, Visuals, Piece: the list, numbered from 1; the blocks of the Visuals section | `get_visuals` | An agent cannot see the picture: it reads what each visual draws and follows. get_state has the count, the palette and the grain in a line. |
+| Have the picture fill the window, and bring the page back | Browser, Visuals, the Full cell; Escape or a click brings the page back | `show_visuals` | With full. This visit's: not saved with the piece and no undo step. |
+| Show the Visuals section of the timeline, and put it away | Browser, Visuals, the Section cell: the section is a lane under the ruler | `show_visuals` | With section. Kept in this browser, not in the piece. add_visual and update_visual show it when they draw a visual for a stretch. |
+| Switch the Visuals tab between the visuals of the piece and the styles to draw with | Browser, Visuals: Piece and Styles | `get_visuals`, `list_visual_styles` | Which part is up is the person's view. The agent reads the piece's visuals with get_visuals and the styles and bends with list_visual_styles. |
+| Pick the palette the picture is shown in | Browser, Visuals, Piece: Palette | `set_visual_look` | With palette, one of the ids list_visual_styles gives. It lies over every visual alike. Saved with the piece, and an undo step. |
+| Set how much film grain lies over the picture | Browser, Visuals, Piece: Grain | `set_visual_look` | With grain, 0 to 1. Saved with the piece, and an undo step. |
+| Pick one of the visuals of the piece, so that its knobs show | Browser, Visuals, Piece: a row of the list; a click on its block in the Visuals section | `show_visuals`, `get_visuals` | With select, the visual's number; 0 picks none. The agent names a visual by its number and needs none picked. |
+| Turn a knob of a visual: Level, Size, Glow and Colour of a style, or the knobs a bend has | Browser, Visuals, Piece: the knobs under the picked visual | `update_visual` | knobs, each with knob and value, 0 to 1. One call is one undo step however many knobs it turns. |
+| Have a knob of a visual follow something in the music, or stay where it stands | Browser, Visuals, Piece: what a knob follows, beside the knob | `update_visual`, `list_visual_styles` | knobs with follows: a source list_visual_styles names, or "none". The knob is then moved by its source and where it stands says how far. Following its stroke takes a visual that is linked to one. |
+| Switch a visual between the two variations of its style, or give it another style | Browser, Visuals, Piece: the variation switch of the picked visual | `update_visual` | variation a or b; a bend has none. kind gives the visual another style or bend where it is, with its place and its link. |
+| Link a visual to the selected stroke, so that it shows while that stroke sounds | Browser, Visuals, Piece: Link, with a stroke selected on the field | `update_visual` | strokeId, an id from list_strokes: never by what is selected. A stroke that is removed takes its visual with it, and a stroke that is cut passes it on to its first part. |
+| Unlink a visual from its stroke | Browser, Visuals, Piece: Unlink | `update_visual` | wholePiece true: it is then drawn in the Visuals section for the whole piece. With startBeat and lengthBeats it goes to a stretch of it instead. |
+| Have a visual drawn for the whole piece instead of a stretch of it | Browser, Visuals, Piece: Whole piece | `update_visual` | wholePiece true; row with it picks the row. |
+| Remove a visual from the piece, or all of them | Browser, Visuals, Piece: Remove | `remove_visual` | The visuals after it each count one lower. There is no one press for all of them by hand; all: true is one undo step. |
+| Search the visual styles, and read what each one draws and follows | Browser, Visuals, Styles: the search field, and the rows under each group | `list_visual_styles` | query takes words a style must all have; group lists one group, or the bends. |
+| Look at a style or a bend alone in the picture before adding it | Browser, Visuals, Styles: a click on a row shows it alone in the picture | `list_visual_styles`, `add_visual` | The look is the person's: an agent cannot see the picture, and no tool shows a style alone. list_visual_styles says in words what each style and each of its variations draws and what it follows; add_visual adds it for the person to see, and undo takes it back. |
+| Add the picked style or bend to the piece, drawn for the whole of it | Browser, Visuals, Styles: Add | `add_visual` | kind, with nothing said of where. A piece holds only so many: list_visual_styles says how many under limits. One undo step. |
+| Drag a style onto the Visuals section, to draw it for a stretch of the piece | Browser, Visuals, Styles: a row dragged onto a row of the section in the timeline | `add_visual` | row, startBeat and lengthBeats, in beats from 0 at the start of the piece; startBeat alone gives it the length a dropped one has. |
+| Drag a style onto a stroke, to link a new visual to it | Browser, Visuals, Styles: a row dragged onto a stroke on the field | `add_visual` | strokeId, an id from list_strokes. |
+| Drag one of the visuals of the piece from the list onto the section or onto a stroke | Browser, Visuals, Piece: a row dragged onto the Visuals section or onto a stroke on the field | `update_visual` | row, startBeat and lengthBeats put it on a stretch of the section; strokeId links it. |
+| Move the block of a visual in the Visuals section, and drag its ends to make its stretch longer or shorter | Visuals section: a block dragged along its row or to another row; an end of it dragged | `update_visual` | row, startBeat and lengthBeats; what is left out stays. As given: the snap is not applied. A length is held to the end of the piece. One undo step. |
+| Stretch the block of a visual over the whole piece | Visuals section: a double click on a block | `update_visual` | wholePiece true. |
+| Delete the selected block of a visual with the Delete key | Visuals section: Delete with a block selected | `remove_visual` | By the visual's number, never by what is selected. |
+| Nudge the selected block of a visual with the arrow keys | Visuals section: the arrow keys with a block selected | `update_visual` | The agent gives the row and the startBeat it should come to. |
+
 ### Mixing
 
 | What a person can do | Where | Agent tool | Note |
@@ -1215,6 +1280,13 @@ message.
 | `deal_hand` | Deal the hand |  |
 | `set_hand` | Pick, hold or fill a slot of the hand |  |
 | `scatter_hand` | Scatter the hand on the field |  |
+| `list_visual_styles` | List the visual styles and bends | reads only |
+| `get_visuals` | Read the piece's visuals | reads only |
+| `add_visual` | Add a visual |  |
+| `update_visual` | Change a visual |  |
+| `remove_visual` | Remove a visual |  |
+| `set_visual_look` | Set the palette and grain of the picture |  |
+| `show_visuals` | Show the Visuals tab, section or full picture |  |
 
 ### Mixing
 
