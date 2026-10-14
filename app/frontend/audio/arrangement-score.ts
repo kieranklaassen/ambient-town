@@ -28,7 +28,7 @@
 //   meta   key, chords           the key of the scale bar and the chord loop
 //   meta   depth                 how much a stroke's height on the field does to its sound
 //   meta   masterLimiter         that the piece has been given its limiter
-//   meta   reverb                the master reverb's four knobs
+//   meta   reverb                where an earlier build kept the master reverb's knobs; its mix is 0 once the plate is in the chain
 //   meta   mix                   that the piece holds the Master fader's own level
 //   transport.seed               what everything left to chance is drawn from
 //   meta   vibe                  the room behind the strokes and the medium the mix is on (`vibes.ts`)
@@ -57,11 +57,20 @@
 //
 // So is the live input's track, and an older arrangement is given one the
 // same way. The levels of the keys, of all painted sound, of the input and of
-// the Master are their strips' own, and the master reverb's knobs are an entry
-// of `meta`: turned, they are edits like a stroke moved, saved and undone
-// with the rest. A piece saved before the Master fader was kept has the
-// library's level of 1 in its document where the app played it at
-// `DEFAULT_MASTER_GAIN`; `upgradeOps` writes that in, once (`meta.mix`).
+// the Master are their strips' own: turned, they are edits like a stroke
+// moved, saved and undone with the rest. A piece saved before the Master
+// fader was kept has the library's level of 1 in its document where the app
+// played it at `DEFAULT_MASTER_GAIN`; `upgradeOps` writes that in, once
+// (`meta.mix`).
+//
+// The reverb every channel runs into is a plate on the master, and it is an
+// effect of the master's chain like any other: the first one, under the
+// instance id `MASTER_REVERB`, so it can be turned, switched off, moved or
+// taken away, and what always turned it (a controller's Reverb knob, the
+// Space dial of a performance) still finds it. Builds before that kept the
+// plate out of the document, built into the engine, with its knobs in
+// `meta.reverb`: such a piece is carried over once (`mixUpgradeOps`), its
+// plate put on the chain as it stood, so it sounds as it did.
 //
 // So is a limiter on the master: the mix cannot leave the page over full
 // scale, and its Auto gain turns a quiet mix up to that ceiling and holds it
@@ -108,6 +117,7 @@ import {
   type ScoreLiveTrack,
   type ScoreSource,
 } from '@kieranklaassen/live-mix'
+import { PLATE_REVERB_PARAMS } from '@kieranklaassen/live-mix/dsp'
 
 import { currentDeviceId } from './device-ids'
 import { DEVICE_VERSIONS_META, currentDeviceVersions } from './device-versions'
@@ -223,9 +233,13 @@ export const KEPT_META = 'kept'
 /** The entry that says the piece has been given its master limiter: `{ given: true }`. */
 export const MASTER_LIMITER_META = 'masterLimiter'
 /**
- * The entry that holds the master reverb's knobs: `{ mix, decay, damping,
- * predelayMs }`, each in the plate's own units. A knob it does not name is at
- * the plate's default. `audio/live-controls.ts` reads and writes it.
+ * Where builds from before the master's plate was an effect of its chain kept
+ * the plate's knobs: `{ mix, decay, damping, predelayMs }`, each in the
+ * plate's own units, a knob it does not name at the plate's default. Nothing
+ * plays from it now. A piece is carried over once (`mixUpgradeOps`): its plate
+ * goes onto the master's chain and the entry's `mix` is left at 0, which says
+ * there is nothing left to carry, and which a build from before reads as its
+ * own plate turned all the way down, so it does not add a second reverb.
  */
 export const REVERB_META = 'reverb'
 /** The entry that says the document's master level is the Master fader's: `{ held: true }`. */
@@ -285,6 +299,28 @@ export const EARLIER_MASTER_LIMITER_PARAMS: Readonly<Record<string, number>> = {
 }
 /** The limiter's parameter that turns a quiet mix up by itself, in dB; 0 is off. */
 export const LIMITER_AUTO_GAIN = 'autoGain'
+
+/** The instance id of the master's plate: the reverb every channel runs into, as the piece knows it. */
+export const MASTER_REVERB = 'reverb'
+/** The registry device the master's plate is. */
+export const MASTER_REVERB_DEVICE = 'plate-reverb'
+/** The plate's knobs, by its own parameter names. */
+export const REVERB_PARAMS = ['mix', 'decay', 'damping', 'predelayMs'] as const
+export type ReverbParam = (typeof REVERB_PARAMS)[number]
+export type ReverbValues = Readonly<Record<ReverbParam, number>>
+/**
+ * Where Decay and Damping stop when the workstation's own Reverb controls
+ * turn them, and where a plate carried over stands at most: short of 1, an
+ * endless tail, which the plate's own knobs on its box still reach.
+ */
+export const PLATE_FEEDBACK_MAX = 0.99
+/** The plate with every knob where the device has it by default: the reverb a plain piece has. */
+export const PLATE_DEFAULTS: ReverbValues = {
+  mix: PLATE_REVERB_PARAMS.mix.default,
+  decay: PLATE_REVERB_PARAMS.decay.default,
+  damping: PLATE_REVERB_PARAMS.damping.default,
+  predelayMs: PLATE_REVERB_PARAMS.predelayMs.default,
+}
 
 const BRUSH_PREFIX = 'brush-'
 const CHANNEL_PREFIX = 'channel-'
@@ -389,7 +425,100 @@ function masterLimiter(
   }
 }
 
-/** An arrangement with nothing painted: the clips group, the instrument, the live input, the loop and the master's limiter. */
+/** The master's plate in the document, wherever it stands in the chain, on or off; null for a piece without one. */
+export function masterReverbOf(score: Score): ScoreDevice | null {
+  return (
+    score.master.inserts.find(
+      (device) => device.id === MASTER_REVERB && currentDeviceId(device.deviceId) === MASTER_REVERB_DEVICE,
+    ) ?? null
+  )
+}
+
+/**
+ * True when a device of the piece goes by the plate's id: the master's plate
+ * where it has one, and otherwise something that stands where the plate would
+ * come back to. Settings kept under that id with no device (`KEPT_META`) do
+ * not count: the id is only ever the plate's, so they are the plate's own
+ * from before it left, and follow it back.
+ */
+export function masterReverbIdHeld(score: Score): boolean {
+  return allDevices(score).some(({ device }) => device.id === MASTER_REVERB)
+}
+
+/**
+ * A plate for the master on these knobs, every one written out. It takes the
+ * id `MASTER_REVERB` while no device of the piece has it: with that id it is
+ * the master's own plate.
+ */
+export function masterReverb(score: Score, params: ReverbValues = PLATE_DEFAULTS): ScoreDevice {
+  return {
+    id: masterReverbIdHeld(score) ? freshDeviceId(score, MASTER_REVERB_DEVICE) : MASTER_REVERB,
+    deviceId: MASTER_REVERB_DEVICE,
+    params: { ...params },
+    bypass: false,
+  }
+}
+
+/**
+ * How many of the master's inserts a chain put on it leaves standing in
+ * front: its plate, while that is the first thing there. The plate is the
+ * piece's own room, and a chain is what comes after it, as it was while the
+ * engine kept the plate itself. Moved from the head, it is one of the effects
+ * a chain replaces.
+ */
+export function masterChainPinned(score: Score): number {
+  const plate = masterReverbOf(score)
+  return plate && score.master.inserts[0] === plate ? 1 : 0
+}
+
+/** One knob of the plate held to its range; anything that is no number is the plate's default. */
+export function clampPlate(param: ReverbParam, value: unknown, max: number = PLATE_REVERB_PARAMS[param].max): number {
+  const spec = PLATE_REVERB_PARAMS[param]
+  if (typeof value !== 'number' || !Number.isFinite(value)) return spec.default
+  return Math.min(max, Math.max(spec.min, value))
+}
+
+/**
+ * The plate as a build from before it was an effect played it: the knobs
+ * `meta.reverb` names, each held to the range that build's Reverb block had,
+ * and the plate's default for one it does not name. A piece from before the
+ * knobs were kept at all has no entry and played the plate at its defaults.
+ */
+export function earlierReverbOf(score: Score): ReverbValues {
+  const entry = score.meta?.[REVERB_META]
+  const kept: JsonObject = typeof entry === 'object' && entry !== null && !Array.isArray(entry) ? entry : {}
+  return {
+    mix: clampPlate('mix', kept.mix),
+    decay: clampPlate('decay', kept.decay, PLATE_FEEDBACK_MAX),
+    damping: clampPlate('damping', kept.damping, PLATE_FEEDBACK_MAX),
+    predelayMs: clampPlate('predelayMs', kept.predelayMs),
+  }
+}
+
+/**
+ * What carries a piece's plate over from `meta.reverb` onto the master's
+ * chain: the plate as it stood, first in the chain, where it always sounded,
+ * and the entry's mix left at 0. Nothing for a plate that was turned all the
+ * way down or switched off (it was not in the sound, and no box is put on the
+ * chain for it), and nothing for a piece that has been carried over. Nor
+ * for a piece that has its plate on the chain and no entry: only this build
+ * puts it there, so there is none left to carry. With an entry above 0 beside
+ * the plate (a build from before turned its own plate up on a piece this one
+ * had carried), both were heard there, and both are on the chain here.
+ */
+function carriedReverbOps(score: Score): Operation[] {
+  const earlier = earlierReverbOf(score)
+  if (earlier.mix <= 0) return []
+  const entry = score.meta?.[REVERB_META]
+  if (entry === undefined && masterReverbOf(score)) return []
+  const kept: JsonObject = typeof entry === 'object' && entry !== null && !Array.isArray(entry) ? entry : {}
+  return [
+    { type: 'device.add', owner: MASTER_OWNER, device: masterReverb(score, earlier), index: 0 },
+    { type: 'score.setMeta', patch: { [REVERB_META]: { ...kept, mix: 0 } } },
+  ]
+}
+
+/** An arrangement with nothing painted: the clips group, the instrument, the live input, the loop, and on the master its plate and its limiter. */
 export function createArrangementScore(): Score {
   const score = createScore({ id: ARRANGEMENT_SCORE_ID, name: 'Ambient Town' })
   // A new document is at 120 bpm, which is live-mix's own default tempo map.
@@ -401,10 +530,13 @@ export function createArrangementScore(): Score {
   ]
   score.tracks = [synthTrack(score), inputTrack()]
   score.master.level = DEFAULT_MASTER_GAIN
-  score.master.inserts = [masterLimiter(score)]
+  score.master.inserts = [masterReverb(score)]
+  score.master.inserts.push(masterLimiter(score))
   score.meta = {
     [MASTER_LIMITER_META]: { given: true },
     [MIX_META]: { held: true },
+    // The plate is on the chain: nothing to carry over, and an earlier build's own plate stays out.
+    [REVERB_META]: { mix: 0 },
     [DEVICE_VERSIONS_META]: currentDeviceVersions(),
     [ONE_CHANNEL_META]: { pan: ONE_CHANNEL_PAN },
   }
@@ -641,10 +773,12 @@ export function chainAddOps(score: Score, owner: string, chain: Pick<Patch, 'eff
 
 /**
  * The part of `upgradeOps` the workstation's own controls stand on: the live
- * input's track, put at `index`, and the level the Master fader stood at
- * while the document did not keep it. The page gives a document these as it
- * takes it in, before anything is turned, so a fader moved before the audio
- * starts is not overwritten when the engine brings the rest up to date.
+ * input's track, put at `index`, the level the Master fader stood at while
+ * the document did not keep it, and the master's plate, carried over from
+ * where an earlier build kept it (`carriedReverbOps`). The page gives a
+ * document these as it takes it in, before anything is turned, so a fader
+ * moved before the audio starts is not overwritten when the engine brings
+ * the rest up to date.
  */
 export function mixUpgradeOps(score: Score, index?: number): Operation[] {
   const ops: Operation[] = []
@@ -659,6 +793,7 @@ export function mixUpgradeOps(score: Score, index?: number): Operation[] {
     }
     ops.push({ type: 'score.setMeta', patch: { [MIX_META]: { held: true } } })
   }
+  ops.push(...carriedReverbOps(score))
   return ops
 }
 
@@ -666,8 +801,9 @@ export function mixUpgradeOps(score: Score, index?: number): Operation[] {
  * What it takes to bring a document written by an earlier build up to this
  * one: the synth track, the live input's track and the seed, when it has
  * none, the master's limiter for a piece that was never given one (the soft
- * one of `EARLIER_MASTER_LIMITER_PARAMS`, without auto gain), and the level
- * the Master fader stood at while the document did not keep it. A piece saved
+ * one of `EARLIER_MASTER_LIMITER_PARAMS`, without auto gain), the level
+ * the Master fader stood at while the document did not keep it, and the
+ * master's plate on its chain for a piece that kept it in `meta`. A piece saved
  * with a limiter on its master keeps that one as it is, on or off. A merged
  * channel an earlier build left under a number no sound has is mended
  * (`strayBusOps`). Nothing for a current document.

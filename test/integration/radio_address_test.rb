@@ -28,15 +28,50 @@ class RadioAddressTest < ActionDispatch::IntegrationTest
     PublishedPiece.root = @held_root
   end
 
-  test "the radio is the front page there, for a stranger, with no cookie, and names that address as its own" do
-    with_early_access do
-      get "/"
+  test "the radio is the front page there, for anyone, with no cookie, and names that address as its own" do
+    get "/"
 
-      assert_response :success
+    assert_response :success
+    assert_nil response.headers["Set-Cookie"]
+    assert_equal "radio/show", inertia_props["component"]
+    assert_select "link[rel=canonical][href=?]", "http://#{RADIO}/"
+    assert_select "meta[property='og:url'][content=?]", "http://#{RADIO}/"
+  end
+
+  # The password is given at the site's own address, and what a browser keeps of it is kept
+  # for that address: at the radio's own no browser has it, one that was let in included.
+  test "behind early access the front page there leads to the radio's page at the site, where the password is given and kept" do
+    with_early_access do
+      host! SITE
+      let_in_by_early_access
+      host! RADIO
+
+      get "/"
+      assert_response :found
+      assert_equal "http://#{SITE}/radio", response.location
       assert_nil response.headers["Set-Cookie"]
+
+      follow_redirect!
       assert_equal "radio/show", inertia_props["component"]
-      assert_select "link[rel=canonical][href=?]", "http://#{RADIO}/"
-      assert_select "meta[property='og:url'][content=?]", "http://#{RADIO}/"
+    end
+
+    reset!
+    host! RADIO
+
+    with_early_access do
+      get "/radio"
+      assert_redirected_to "http://#{RADIO}/"
+      follow_redirect!
+      assert_equal "http://#{SITE}/radio", response.location
+
+      follow_redirect!
+      assert_equal "http://#{SITE}/early-access/new", response.location
+
+      post "http://#{SITE}/early-access", params: { password: "let me in" }
+      assert_equal "http://#{SITE}/radio", response.location
+
+      follow_redirect!
+      assert_equal "radio/show", inertia_props["component"]
     end
   end
 
@@ -72,28 +107,49 @@ class RadioAddressTest < ActionDispatch::IntegrationTest
   end
 
   test "its list, the audio and the covers of a piece, and the health check are answered there" do
+    get "/radio/pieces", headers: { "Accept" => "application/json" }
+    assert_response :success
+    assert_equal [ @piece.slug ], response.parsed_body["pieces"].pluck("slug")
+    assert_equal "http://#{SITE}/square/#{@piece.slug}", response.parsed_body["pieces"].first["path"]
+
+    get "/square/#{@piece.slug}/audio"
+    assert_response :success
+    assert_equal MP3, response.body.b
+
+    get "/square/#{@piece.slug}/cover"
+    assert_response :success
+    assert_equal JPEG, response.body.b
+
+    get "/square/#{@piece.slug}/cover-small"
+    assert_response :success
+    assert_equal SMALL_JPEG, response.body.b
+
+    played = publish_playable
+    get "/square/#{played.slug}/piece"
+    assert_response :success
+    assert_equal AMBIENT, response.body.b
+
+    # The picture the page's head names for a link's preview.
+    get "/welcome.jpg"
+    assert_response :success
+    assert_equal "image/jpeg", response.media_type
+
+    get "/up"
+    assert_response :success
+  end
+
+  test "behind early access none of that is answered there but the health check" do
+    played = publish_playable
+
     with_early_access do
       get "/radio/pieces", headers: { "Accept" => "application/json" }
-      assert_response :success
-      assert_equal [ @piece.slug ], response.parsed_body["pieces"].pluck("slug")
-      assert_equal "http://#{SITE}/square/#{@piece.slug}", response.parsed_body["pieces"].first["path"]
+      assert_response :forbidden
 
-      get "/square/#{@piece.slug}/audio"
-      assert_response :success
-      assert_equal MP3, response.body.b
-
-      get "/square/#{@piece.slug}/cover"
-      assert_response :success
-      assert_equal JPEG, response.body.b
-
-      get "/square/#{@piece.slug}/cover-small"
-      assert_response :success
-      assert_equal SMALL_JPEG, response.body.b
-
-      played = publish_playable
-      get "/square/#{played.slug}/piece"
-      assert_response :success
-      assert_equal AMBIENT, response.body.b
+      [ "/square/#{@piece.slug}/audio", "/square/#{@piece.slug}/cover", "/square/#{@piece.slug}/cover-small",
+        "/square/#{played.slug}/piece" ].each do |address|
+        get address
+        assert_redirected_to "http://#{RADIO}/early-access/new", address
+      end
 
       get "/up"
       assert_response :success

@@ -2,7 +2,7 @@
 // capture is 0.5 wherever a test says something sounded and silent elsewhere,
 // so what is kept can be checked to the frame.
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import {
   KEEP_CUT_OUT_FADE_SEC,
@@ -853,6 +853,72 @@ describe('KeepBuffer', () => {
     expect(ghosts()).toHaveLength(1)
     expect(fresh!.startSec).toBeGreaterThan(3.9)
     expect(fresh!.durationSec).toBeGreaterThan(1)
+  })
+
+  it('lets go of what it holds when the loop that plays is another: none of it can be laid where it sounded any more', async () => {
+    const { buffer, advance, sound, ghosts } = rig()
+    sound(1, 2)
+    advance(3)
+    expect(ghosts()).toHaveLength(1)
+    // A loop brace came, went or moved: the transport counts from another place on the piece from here on.
+    buffer.anotherLoop()
+    expect(ghosts()).toEqual([])
+    expect(await buffer.keepAll()).toEqual([])
+    // It hears afresh: what is played from here on is laid where it sounds on the loop that now plays.
+    sound(5, 6)
+    advance(4)
+    expect(ghosts()).toHaveLength(1)
+    const kept = await only(buffer)
+    expect(soundsAt(kept!.audio.channels[0]!)).toEqual([LEAD, LEAD + f(1)])
+    expect(kept!.layers[0]!.startSec).toBeCloseTo(5 - KEEP_LEAD_SEC, 9)
+  })
+
+  it('lets go of a Keep that waits when the loop becomes another, and of what still rings', async () => {
+    const { buffer, context, advance, sound, onWait, ghosts } = rig()
+    sound(1, 2)
+    sound(5, 9)
+    advance(6)
+    expect(ghosts()).toHaveLength(2)
+    let moved = false
+    onWait(() => {
+      if (moved || context.currentTime < 6.5) return
+      moved = true
+      buffer.anotherLoop()
+    })
+    // The Keep was waiting for the second section to die away: it lands nothing on a loop it was not played against.
+    expect(await buffer.keepAll()).toEqual([])
+    expect(moved).toBe(true)
+    expect(buffer.busy).toBe(false)
+    expect(ghosts()).toEqual([])
+    // What still rings of it is not offered as new playing either.
+    advance(1.5)
+    expect(ghosts()).toEqual([])
+  })
+
+  it('leaves a held buffer as it is when the loop becomes another: it hears nothing either way', () => {
+    const { buffer, advance, sound, ghosts, shown } = rig({ lengthSec: 32 })
+    // A take is being recorded from the channel.
+    buffer.hold(true)
+    const cleared = vi.spyOn(buffer, 'clear')
+    const said = shown.length
+    sound(1, 12)
+    advance(4)
+    buffer.anotherLoop()
+    expect(cleared).not.toHaveBeenCalled()
+    expect(shown.length).toBe(said)
+    advance(1)
+    expect(ghosts()).toEqual([])
+    // Let go, it hears what is played at once, as after any take: nothing was cleared for it to wait out.
+    buffer.hold(false)
+    advance(2)
+    const [fresh] = ghosts()
+    expect(ghosts()).toHaveLength(1)
+    expect(fresh!.startSec).toBeGreaterThan(4.9)
+    expect(fresh!.durationSec).toBeGreaterThan(1)
+    // And from then on a change of the loop clears it like any other.
+    buffer.anotherLoop()
+    expect(cleared).toHaveBeenCalledTimes(1)
+    expect(ghosts()).toEqual([])
   })
 
   it('stops listening when it is disposed', () => {

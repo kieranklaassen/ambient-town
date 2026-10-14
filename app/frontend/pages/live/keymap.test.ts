@@ -48,19 +48,19 @@ function event(partial: Partial<KeyEventDescriptor>): KeyEventDescriptor {
 }
 
 describe('resolveShortcutAction', () => {
-  it('maps Space / Shift+Space to Ableton transport actions', () => {
+  it('maps Space / Shift+Space to the transport actions', () => {
     expect(resolveShortcutAction(event({ key: ' ', code: 'Space' }))).toBe('transport.spaceStop')
     expect(resolveShortcutAction(event({ key: ' ', code: 'Space', shiftKey: true }))).toBe(
       'transport.continue',
     )
   })
 
-  it('records on F9, as Live does, and reverses on R', () => {
+  it('records on F9 and reverses on R', () => {
     expect(resolveShortcutAction(event({ key: 'F9', code: 'F9' }))).toBe('transport.record')
     expect(resolveShortcutAction(event({ key: 'F9', code: 'F9', shiftKey: true }))).toBeNull()
     expect(resolveShortcutAction(event({ key: 'F9', code: 'F9', metaKey: true }))).toBeNull()
     expect(shouldPreventDefault('transport.record')).toBe(true)
-    // R is Live's Reverse, and no note key: it works whatever the computer keyboard does.
+    // R is Reverse, and no note key: it works whatever the computer keyboard does.
     for (const computerKeys of [true, false]) {
       expect(resolveShortcutAction(event({ key: 'r', code: 'KeyR', computerKeys }))).toBe('stroke.reverse')
       expect(resolveShortcutAction(event({ key: 'R', code: 'KeyR', computerKeys }))).toBe('stroke.reverse')
@@ -87,7 +87,7 @@ describe('resolveShortcutAction', () => {
     expect(resolveShortcutAction(event({ key: '.', code: 'Period' }))).not.toBe('transport.home')
   })
 
-  it('mutes the selected stroke on 0, as Live does, on the top row and on the number pad', () => {
+  it('mutes the selected stroke on 0, on the top row and on the number pad', () => {
     // Whatever the computer keyboard is doing: a digit is no note.
     for (const computerKeys of [true, false]) {
       expect(resolveShortcutAction(event({ key: '0', code: 'Digit0', computerKeys }))).toBe('stroke.mute')
@@ -107,7 +107,7 @@ describe('resolveShortcutAction', () => {
       expect(resolveShortcutAction(event({ key: '0', code: 'Numpad0', ...modifier }))).toBeNull()
     }
     expect(shortcutKeys('stroke.mute')).toBe('0')
-    // The start of the piece is on Live's key for it, and 0 is not the transport's.
+    // The start of the piece is on Home, and 0 is not the transport's.
     expect(shortcutKeys('transport.home')).toBe('Home')
     expect(shouldPreventDefault('transport.home')).toBe(true)
   })
@@ -145,7 +145,7 @@ describe('resolveShortcutAction', () => {
     expect(shouldPreventDefault('marker.rename')).toBe(true)
   })
 
-  it('opens Key Map on Mod+Shift+K: Live\'s Mod+K is Find here', () => {
+  it('opens Key Map on Mod+Shift+K: Mod+K is Find here', () => {
     expect(resolveShortcutAction(event({ key: 'K', code: 'KeyK', metaKey: true, shiftKey: true }))).toBe('view.keyMap')
     expect(resolveShortcutAction(event({ key: 'K', code: 'KeyK', ctrlKey: true, shiftKey: true }))).toBe('view.keyMap')
     // A bare K is a note, or nothing.
@@ -178,7 +178,7 @@ describe('resolveShortcutAction', () => {
     expect(SHORTCUT_HELP.find((help) => help.keys === 'Mod+K')).toMatchObject({ own: true })
   })
 
-  it('keeps what was just played on Live\'s Capture MIDI, and on the key left of 1', () => {
+  it('keeps what was just played on Mod+Shift+C, and on the key left of 1', () => {
     expect(
       resolveShortcutAction(event({ key: 'C', code: 'KeyC', metaKey: true, shiftKey: true })),
     ).toBe('transport.keep')
@@ -240,12 +240,12 @@ describe('resolveShortcutAction', () => {
     expect(resolveShortcutAction(event({ key: 'm', code: 'KeyM', overlayOpen: true }))).toBeNull()
     // Held, it is one press: the mixer does not flicker.
     expect(resolveShortcutAction(event({ key: 'm', code: 'KeyM', repeat: true }))).toBeNull()
-    // Its key is the one the sheet, the Mix cell and the info view name; Live's own still does the same.
+    // Its key is the one the sheet, the Mix cell and the info view name; the usual key, Mod+Alt+M, still does the same.
     expect(shortcutKeys('view.mixer')).toBe('M')
     expect(resolveShortcutAction(event({ key: 'm', code: 'KeyM', ctrlKey: true, altKey: true }))).toBe('view.mixer')
   })
 
-  it('switches the computer keyboard on N, either way round: Live\'s M, moved for the mixer', () => {
+  it('switches the computer keyboard on N, either way round: usually on M, moved for the mixer', () => {
     for (const computerKeys of [true, false]) {
       expect(resolveShortcutAction(event({ key: 'n', code: 'KeyN', computerKeys }))).toBe('keyboard.toggle')
     }
@@ -255,11 +255,11 @@ describe('resolveShortcutAction', () => {
     expect(isNoteKey('m')).toBe(false)
     expect(resolveShortcutAction(event({ key: 'N', code: 'KeyN', shiftKey: true }))).toBeNull()
     expect(resolveShortcutAction(event({ key: 'n', code: 'KeyN', typing: true }))).toBeNull()
-    // New Live Set keeps its key.
+    // A new session keeps its key.
     expect(resolveShortcutAction(event({ key: 'n', code: 'KeyN', metaKey: true }))).toBe('session.new')
   })
 
-  it("swaps an effect on Q, either way round: Live's Hot-Swap key", () => {
+  it('swaps an effect on Q, either way round', () => {
     for (const computerKeys of [true, false]) {
       expect(resolveShortcutAction(event({ key: 'q', code: 'KeyQ', computerKeys }))).toBe('device.swap')
     }
@@ -292,7 +292,7 @@ describe('resolveShortcutAction', () => {
       expect(isNoteKey(key)).toBe(true)
       expect(resolveShortcutAction(event({ key, code: `Key${key.toUpperCase()}` })), key).toBeNull()
     }
-    // Off, the octave keys do nothing: Live zooms on them, which the app does not do.
+    // Off, the octave keys do nothing.
     expect(resolveShortcutAction(event({ key: 'z', code: 'KeyZ', ...off }))).toBeNull()
     expect(resolveShortcutAction(event({ key: 'x', code: 'KeyX', ...off }))).toBeNull()
     // The letters that are no shortcut stay quiet.
@@ -300,7 +300,7 @@ describe('resolveShortcutAction', () => {
     expect(resolveShortcutAction(event({ key: 'a', code: 'KeyA', typing: true, ...off }))).toBeNull()
   })
 
-  it('lays the computer keyboard out as Live does', () => {
+  it('lays the computer keyboard out with the white keys on the home row', () => {
     expect(COMPUTER_KEYS.filter((entry) => !entry.black).map((entry) => entry.key).join('')).toBe('asdfghjkl')
     expect(COMPUTER_KEYS.filter((entry) => entry.black).map((entry) => entry.key).join('')).toBe('wetyuop')
     // Chromatic from C3: every key a semitone above the last.
@@ -325,7 +325,7 @@ describe('resolveShortcutAction', () => {
     expect(shouldPreventDefault('nudge.left')).toBe(true)
   })
 
-  it('opens the mixer, the settings, the MIDI map and the export where Live has them', () => {
+  it('opens the mixer, the settings, the MIDI map and the export on their usual keys', () => {
     expect(
       resolveShortcutAction(event({ key: 'µ', code: 'KeyM', metaKey: true, altKey: true })),
     ).toBe('view.mixer')
@@ -391,7 +391,7 @@ describe('resolveShortcutAction', () => {
     expect(
       resolveShortcutAction(event({ key: 'S', code: 'KeyS', metaKey: true, shiftKey: true })),
     ).toBe('session.saveAs')
-    // New, Open and Save are where Live has them.
+    // New, Open and Save are on their usual keys.
     expect(resolveShortcutAction(event({ key: 'n', code: 'KeyN', metaKey: true }))).toBe(
       'session.new',
     )
@@ -483,7 +483,7 @@ describe('resolveShortcutAction', () => {
     )
   })
 
-  it('maps ? and Shift+/ to view.info, as Live shows and hides its Info View', () => {
+  it('maps ? and Shift+/ to view.info, which shows and hides the info view', () => {
     expect(resolveShortcutAction(event({ key: '?', code: 'Slash', shiftKey: true }))).toBe('view.info')
     expect(resolveShortcutAction(event({ key: '?', code: 'Slash' }))).toBe('view.info')
     expect(resolveShortcutAction(event({ key: '?', code: 'Slash', shiftKey: true, typing: true }))).toBeNull()
@@ -628,7 +628,7 @@ describe('resolveShortcutAction', () => {
     }
   })
 
-  it('maps Mod+A to every stroke and Mod+J to merging the selected ones, as Live selects all and consolidates', () => {
+  it('maps Mod+A to every stroke and Mod+J to merging the selected ones', () => {
     const all = { key: 'a', code: 'KeyA', metaKey: true }
     const merge = { key: 'j', code: 'KeyJ', ctrlKey: true }
     expect(resolveShortcutAction(event(all))).toBe('stroke.selectAll')
@@ -653,7 +653,7 @@ describe('resolveShortcutAction', () => {
     expect(shortcutKeys('stroke.merge')).toBe('Mod+J')
   })
 
-  it('maps Mod+E to Split at the playhead, with a stroke selected or with none, as Live splits a clip', () => {
+  it('maps Mod+E to Split at the playhead, with a stroke selected or with none', () => {
     const split = { key: 'e', code: 'KeyE', metaKey: true }
     // With none selected it is every stroke under the playhead: the key is the app's either way.
     expect(resolveShortcutAction(event(split))).toBe('stroke.split')
@@ -675,7 +675,7 @@ describe('resolveShortcutAction', () => {
     expect(shortcutKeys('stroke.split')).toBe('Mod+E')
   })
 
-  it('maps Mod+Shift+J to Crop only while a part is selected, as Live crops a clip to its selection', () => {
+  it('maps Mod+Shift+J to Crop only while a part is selected', () => {
     const crop = { key: 'J', code: 'KeyJ', metaKey: true, shiftKey: true }
     expect(resolveShortcutAction(event({ ...crop, strokeSelected: true, rangeSelected: true }))).toBe('stroke.crop')
     expect(resolveShortcutAction(event({ key: 'J', code: 'KeyJ', ctrlKey: true, shiftKey: true, rangeSelected: true }))).toBe('stroke.crop')
@@ -758,7 +758,7 @@ describe('resolveShortcutAction', () => {
     )
   })
 
-  it('puts a knob back to its default on Delete while the keys are on it, as Live does, and leaves the stroke', () => {
+  it('puts a knob back to its default on Delete while the keys are on it, and leaves the stroke', () => {
     for (const key of ['Delete', 'Backspace']) {
       expect(resolveShortcutAction(event({ key, code: key, onSlider: true }))).toBe('control.reset')
       // Whatever is selected on the field: the key is the knob's.
@@ -987,7 +987,7 @@ describe('SHORTCUT_HELP', () => {
 
   it('lists the tool keys', () => {
     expect(entry('1 / 2 / 3 / 4 / 5')?.description).toBe('Select, paint, erase, automate or sketch')
-    // Live has no key for these five: the sheet says they are the app's own.
+    // There is no usual key for these five: the sheet says they are the app's own.
     expect(entry('1 / 2 / 3 / 4 / 5')?.own).toBe(true)
     // Nor for a sound drawn before it exists: the sketch key is the app's own too.
     expect(entry('Mod+drag on the field')?.description).toMatch(/sketch a sound to be made/)
@@ -995,7 +995,7 @@ describe('SHORTCUT_HELP', () => {
     expect(entry('B')?.own).toBeUndefined()
   })
 
-  it('lists Live\'s key for everything it resolves', () => {
+  it('lists the key for everything it resolves', () => {
     const listed = SHORTCUT_HELP.map((help) => help.keys).join(' | ')
     const actions: ShortcutAction[] = [
       'transport.spaceStop',
@@ -1073,7 +1073,7 @@ describe('SHORTCUT_HELP', () => {
     expect(entry('0')?.description).toBe(
       'Mute or unmute the selected stroke, on the top row or the number pad; with a part selected, the part alone',
     )
-    // 0 is Live's own key, and so is Home for the start of the piece.
+    // 0 is the usual key for it, and so is Home for the start of the piece.
     expect(entry('0')?.own).toBeUndefined()
     expect(entry('Shift+0')).toBeUndefined()
     expect(entry('Home')?.description).toMatch(/^Put the playhead at the start of the piece/)
@@ -1177,7 +1177,7 @@ describe('formatShortcutKeys / isTypingTarget', () => {
 describe('the keys held with a drag of a stroke', () => {
   const none = { altKey: false, metaKey: false, ctrlKey: false }
 
-  it('carries a copy with Option on a Mac and with Ctrl elsewhere, as Live does', () => {
+  it('carries a copy with Option on a Mac and with Ctrl elsewhere', () => {
     expect(dragCopies({ ...none, altKey: true }, true)).toBe(true)
     expect(dragCopies({ ...none, ctrlKey: true }, true)).toBe(false)
     expect(dragCopies({ ...none, metaKey: true }, true)).toBe(false)

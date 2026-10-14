@@ -1,6 +1,9 @@
-# Stands in front of every page while EARLY_ACCESS_PASSWORD is set: a browser
-# that has not given the password is sent to the page that asks for it. One
-# that is signed in is not asked.
+# Stands in front of every page while EARLY_ACCESS_PASSWORD is set, the front
+# door and the landing page among them: a browser that has not given the
+# password is sent to the page that asks for it, and is shown nothing else of
+# the site. One that is signed in is not asked. What stands in front of it is
+# what someone who has no password uses instead of one: the sign-in, an
+# invitation's page, and what the Mac app asks with no browser behind it.
 module EarlyAccessGate
   extend ActiveSupport::Concern
 

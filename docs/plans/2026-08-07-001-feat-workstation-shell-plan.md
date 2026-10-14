@@ -1,8 +1,8 @@
 ---
-title: Ableton Workstation Shell - Plan
+title: Workstation Shell - Plan
 type: feat
 date: 2026-08-07
-topic: ableton-workstation-shell
+topic: workstation-shell
 artifact_contract: ce-unified-plan/v1
 artifact_readiness: implementation-ready
 product_contract_source: ce-plan-bootstrap
@@ -11,11 +11,11 @@ origin: docs/plans/2026-07-21-001-feat-ambient-live-plan.md
 deepened: 2026-08-07
 ---
 
-# Ableton Workstation Shell - Plan
+# Workstation Shell - Plan
 
 ## Goal Capsule
 
-- **Objective:** Reshape the Ambient Live page into an Ableton-inspired workstation shell — browser-left sample library, center paint timeline window, bottom device/effects strip — so paint-as-performance has a real session layout without expanding into VST hosting or rewriting onto the untracked BB plugin.
+- **Objective:** Reshape the Ambient Live page into a workstation shell — browser-left sample library, center paint timeline window, bottom device/effects strip — so paint-as-performance has a real session layout without expanding into VST hosting or rewriting onto the untracked BB plugin.
 - **Product authority:** Kieran Klaassen — sole user and product owner. Product identity and deferred paint work carry from `docs/plans/2026-07-21-001-feat-ambient-live-plan.md` (origin R1–R4, R12, R13). Session-settled layout decisions from the LFG brief for this run.
 - **Stop conditions:** stop if implementation evidence invalidates a session-settled decision — report rather than substitute a different architecture (especially: do not silently retarget `bb-plugin-ambient-live/`).
 - **Open blockers:** None.
@@ -32,11 +32,11 @@ Ambient Live’s live page today is a stacked single-column instrument (start au
 
 ### Problem Frame
 
-The product plan already defines paint-as-performance on a slow visual timeline (origin R1–R4) and deferred that work out of v0.1. The playable synth, reverb, and sample library exist, but the page still reads as a vertical demo form — not a session. The user wants an Ableton-shaped spatial layout (browser / arrangement / devices) while keeping Ambient’s paint model and Rails sample SoT. The gap is UI shell and first timeline materialization, not a new audio architecture.
+The product plan already defines paint-as-performance on a slow visual timeline (origin R1–R4) and deferred that work out of v0.1. The playable synth, reverb, and sample library exist, but the page still reads as a vertical demo form — not a session. The user wants a workstation spatial layout (browser / timeline / devices) while keeping Ambient’s paint model and Rails sample SoT. The gap is UI shell and first timeline materialization, not a new audio architecture.
 
 ### Key Decisions
 
-- **Paint-as-performance remains the capture/composition model; the center pane is a paint timeline, not an Ableton clip grid.** (session-settled: user-approved — chosen over record-then-arrange / piano-roll-first: product identity is painting sound onto a slow timeline.) Governs R7, R8, R9, R10.
+- **Paint-as-performance remains the capture/composition model; the center pane is a paint timeline, not a clip grid.** (session-settled: user-approved — chosen over record-then-arrange / piano-roll-first: product identity is painting sound onto a slow timeline.) Governs R7, R8, R9, R10.
 - **Built-in devices only for this slice; no VST/AU hosting.** (session-settled: user-approved — chosen over day-one plugin hosting: Valhalla-class built-in reverb + ambient devices suffice; hosting forces a native path.) Governs R11, R12.
 - **Server Active Storage remains the sample library source of truth; the left sidebar browses that library.** (session-settled: user-approved — chosen over browser-only storage as SoT: Safari eviction risk.) Governs R4, R5, R6.
 - **Implement on the existing Rails + Inertia live page (`app/frontend/pages/live/`), not the untracked `bb-plugin-ambient-live/` package.** (session-settled: user-directed — chosen over implementing only in the BB plugin: LFG target is the Ambient Live Rails instrument already running.) Governs R1, R2, R3.
@@ -47,7 +47,7 @@ R-IDs below are plan-local. Citations into the origin product plan use the `orig
 
 **Layout shell**
 
-- R1. The live page presents three persistent regions after load: left sample browser, center timeline window, bottom device/effects strip (Ableton-inspired spatial roles; Ambient-native visuals).
+- R1. The live page presents three persistent regions after load: left sample browser, center timeline window, bottom device/effects strip (workstation spatial roles; Ambient-native visuals).
 - R2. The layout is full-viewport (or near full-viewport) session chrome — not a narrow centered form stack — while keeping Start audio, output meter, and sign-out reachable.
 - R3. Existing sine synth (pointer/computer keys), MIDI keyboard path when present, reverb controls, and sample upload/play/stop/delete remain usable after the relayout.
 
@@ -62,7 +62,7 @@ R-IDs below are plan-local. Citations into the origin product plan use the `orig
 - R7. The center pane is a paint-oriented timeline surface with a visible playhead and basic transport (play / pause / stop or equivalent) that advances the playhead over a slow loopable span.
 - R8. Dropping a sample from the sidebar onto the timeline creates a persistent sample region at the drop time (client-side composition state for this slice).
 - R9. When transport runs, the playhead crossing a sample region triggers that sample through the existing engine path (decode/load + play), preserving reverb routing.
-- R10. The timeline visual language is Ambient-native (fluid paint canvas / regions), not a Session-view clip grid or piano roll.
+- R10. The timeline visual language is Ambient-native (fluid paint canvas / regions), not a clip grid or piano roll.
 
 **Devices strip**
 
@@ -82,7 +82,7 @@ R-IDs below are plan-local. Citations into the origin product plan use the `orig
 - F3. Paint-identity guard
   - **Trigger:** User looks at the center pane for arrangement affordances.
   - **Steps:** Sees a paint/timeline canvas with regions and playhead — not clip slots, not a piano roll.
-  - **Outcome:** Ableton spatial roles without Ableton Session/Arrangement identity. **Covers R10.**
+  - **Outcome:** Workstation spatial roles without a clip-grid identity. **Covers R10.**
 
 ### Acceptance Examples
 
@@ -108,7 +108,7 @@ R-IDs below are plan-local. Citations into the origin product plan use the `orig
 - Live-page three-region shell and visual polish within the existing zinc/teal language
 - Active Storage sample sidebar (browse, search/filter optional, upload, delete, audition, drag source)
 - Session-local folder/file browse in the sidebar (File System Access with multi-file fallback; not a second SoT)
-- Ableton-inspired control density + Futura-like type; paper water/grass color tokens + soft grain
+- Dense controls + Futura-like type; paper water/grass color tokens + soft grain
 - Paint-native timeline canvas with playhead, transport, sample regions, playhead-triggered sample playback
 - Bottom strip for reverb + keyboard + MIDI controls
 - Pure-TS helpers for time mapping / region model with unit tests
@@ -117,7 +117,7 @@ R-IDs below are plan-local. Citations into the origin product plan use the `orig
 **Out of scope / Outside this product's identity**
 
 - VST/AU hosting or a plugin browser
-- Ableton Session-view clip slots / scene launching as the composition model
+- Clip slots / scene launching as the composition model
 - MIDI piano-roll editing
 - Implementing this slice only inside `bb-plugin-ambient-live/`
 - Local-folder browse as a second persistence / library SoT (local is session browse only)
@@ -145,12 +145,12 @@ R-IDs below are plan-local. Citations into the origin product plan use the `orig
 
 Pipeline defaults for open areas (unvalidated agent bets — correct in review if wrong):
 
-- **Visual language:** Ambient-native paint canvas / soft regions for the timeline, not an Ableton clip grid. Ableton informs spatial roles and control density; swiss-grid informs layout rhythm; paper water/grass tokens inform color/surface (KTD7, KTD10).
+- **Visual language:** Ambient-native paint canvas / soft regions for the timeline, not a clip grid. The workstation layout sets spatial roles and control density; swiss-grid informs layout rhythm; paper water/grass tokens inform color/surface (KTD7, KTD10).
 - **Bottom-strip devices now:** Ship the existing reverb device plus relocated keyboard/MIDI play surfaces. Delays and granular stay deferred.
 - **Sidebar content:** Active Storage library remains the uploaded/imported SoT; local folder browse is an additional session-only Places source (`showDirectoryPicker` with multi-file fallback).
-- **Drag interaction:** Drag-sample-to-timeline creates a sample region; sidebar retains Play/Stop audition. No Ableton-style rack/slot drop targets in the center pane.
+- **Drag interaction:** Drag-sample-to-timeline creates a sample region; sidebar retains Play/Stop audition. No rack/slot drop targets in the center pane.
 - **Engine depth:** No new C++ DSP for this slice. Timeline scheduling lives in TypeScript against existing `AudioEngine` sample/synth APIs; single sample-voice limitations are accepted and documented in Risks.
-- **Branching:** Implement on a new branch such as `feat/ableton-workstation-shell` from the appropriate base (main or post-MIDI tip). Do not rewrite or squash unrelated MIDI commits on `feat/midi-keyboard-input`.
+- **Branching:** Implement on a new branch such as `feat/workstation-shell` from the appropriate base (main or post-MIDI tip). Do not rewrite or squash unrelated MIDI commits on `feat/midi-keyboard-input`.
 
 ### Key Technical Decisions
 
@@ -158,13 +158,13 @@ Pipeline defaults for open areas (unvalidated agent bets — correct in review i
 - KTD2. **Keep the audio engine free of Inertia/server state; shell and timeline state live in React beside the page.** Instantiates origin engine boundary (origin R16) — UI may hold composition regions; `AudioEngine` still receives only PCM, note, and param messages.
 - KTD3. **No VST/AU hosting and no new device DSP in this slice; bottom strip wraps existing reverb + play surfaces.** (session-settled: user-approved — chosen over day-one plugin hosting.) Instantiates Product Key Decision Governs R11, R12.
 - KTD4. **Left sidebar Places browser: Active Storage library (SoT for uploads) plus session-local folder/file browse for audition/drag — not a second persistence SoT.** (session-settled: user-directed follow-up — chosen over Active Storage-only sidebar: musicians need local folder access without uploading everything.) Instantiates Product Key Decision Governs R4, R5, R6 / origin R12–R13. Prefer File System Access `showDirectoryPicker`; fallback to multi-file / directory input when unavailable.
-- KTD5. **Center timeline is a paint-native canvas with a client-side region model and playhead clock in TypeScript; first material type is sample regions from drag-drop.** Instantiates Product Key Decision Governs R7, R8, R9, R10. Rejected: Session-view clip grid; deferred: full synth paint-stroke encoder.
+- KTD5. **Center timeline is a paint-native canvas with a client-side region model and playhead clock in TypeScript; first material type is sample regions from drag-drop.** Instantiates Product Key Decision Governs R7, R8, R9, R10. Rejected: a clip grid; deferred: full synth paint-stroke encoder.
 - KTD6. **Playhead-triggered sample playback calls the existing decode/load + `playSample` path; if a prior sample is still the loaded buffer, skip re-decode when the same sample id retriggers.** Accept single-voice sample stealing as v1 timeline behavior.
-- KTD7. **Shell structure uses `@kieranklaassen/swiss-grid` (`sg-grid sg-compact` + placement/padding/leading utilities) in `live/index.tsx` with extracted presentational components under `app/frontend/pages/live/`.** (session-settled: user-directed follow-up.) Ableton density owns chrome behavior; swiss-grid owns modular structure/rhythm; KTD10 owns color/surface. Module lines stay muted for surface readability.
+- KTD7. **Shell structure uses `@kieranklaassen/swiss-grid` (`sg-grid sg-compact` + placement/padding/leading utilities) in `live/index.tsx` with extracted presentational components under `app/frontend/pages/live/`.** (session-settled: user-directed follow-up.) Dense controls own chrome behavior; swiss-grid owns modular structure/rhythm; KTD10 owns color/surface. Module lines stay muted for surface readability.
 - KTD8. **Region duration defaults to the decoded audio duration once known; until decode completes, use a short placeholder duration so the region is visible.** Drop time sets `startSec` from pointer x; vertical drop position is ignored in v1 (single paint lane).
 - KTD9. **Trigger policy: rising-edge only while transport is playing — fire once when playhead crosses `startSec` from before to after; if playback starts with the playhead already inside a region, do not auto-fire until a future loop crosses the start again.** Predictable and easy to unit-test; avoids sustain-style retrigger every frame.
-- KTD10. **Color/surface: paper.design–inspired water→grass chill palette (desaturated blues/teals through moss/sage) with lightweight CSS/SVG paper grain and gentle gradient washes; structure remains Ableton-flat dense squared controls + Futura-like geometric UI sans (0–2px radii). Tokens centralized as `al-*` CSS variables / Tailwind theme — no scattered hex. Prefer static grain overlay over animated shaders so timeline playhead motion stays cheap.** (session-settled: user-directed follow-up — supersedes earlier Ableton neutral-gray/orange accent as the color system; Ableton still owns control density/chrome behavior.)
-- KTD12. **Live-page transport/browser shortcuts live in one keymap module (`keymap.ts`) shared by the window handler and `?` cheat sheet.** Ableton Space (stop→start) vs Shift+Space (continue); Home/`.` to start; `L` loop; Mod+F focus filter (bare F stays synth); Esc dismisses overlays. Undo/redo/save deferred (no undo stack / session persistence). Typing contexts suppress shortcuts. (session-settled: user-directed follow-up.)
+- KTD10. **Color/surface: paper.design–inspired water→grass chill palette (desaturated blues/teals through moss/sage) with lightweight CSS/SVG paper grain and gentle gradient washes; structure remains flat, dense, squared controls + Futura-like geometric UI sans (0–2px radii). Tokens centralized as `al-*` CSS variables / Tailwind theme — no scattered hex. Prefer static grain overlay over animated shaders so timeline playhead motion stays cheap.** (session-settled: user-directed follow-up — supersedes the earlier neutral-gray/orange accent as the color system; control density/chrome behavior is unchanged.)
+- KTD12. **Live-page transport/browser shortcuts live in one keymap module (`keymap.ts`) shared by the window handler and `?` cheat sheet.** Space (stop→start) vs Shift+Space (continue); Home/`.` to start; `L` loop; Mod+F focus filter (bare F stays synth); Esc dismisses overlays. Undo/redo/save deferred (no undo stack / session persistence). Typing contexts suppress shortcuts. (session-settled: user-directed follow-up.)
 
 ### High-Level Technical Design
 
@@ -215,7 +215,7 @@ U1 (shell) first so regions exist. U2 (sidebar) and U4 (device strip) can procee
 ### Risks & Dependencies
 
 - **Single sample voice:** Engine exposes one loaded sample buffer / play path. Rapid overlapping regions will steal. Mitigation: document; optionally debounce retrigger; defer polyphonic sample voices.
-- **Paint vs clip confusion:** Ableton analogy can pull implementers toward clip slots. Mitigation: KTD5 + AE6; review UI against paint identity.
+- **Paint vs clip confusion:** The workstation layout can pull implementers toward clip slots. Mitigation: KTD5 + AE6; review UI against paint identity.
 - **MIDI branch coupling:** Current git branch is `feat/midi-keyboard-input`. Mitigation: new feature branch; relocate `MidiControls` without rewriting MIDI logic.
 - **No timeline tests today:** Add pure helpers under Vitest; layout/smoke via Verification Contract.
 - **BB plugin distraction:** Untracked plugin has a folder browser + slot grid. Mitigation: KTD1 — patterns may inspire drag MIME naming only; do not import that package.
@@ -334,7 +334,7 @@ U1 (shell) first so regions exist. U2 (sidebar) and U4 (device strip) can procee
 - R1–R12 satisfied; AE1–AE6 covered by tests and/or smoke.
 - Session-settled decisions preserved: paint timeline (not clip grid), built-ins only, Active Storage sidebar SoT, Rails live page target (not BB plugin).
 - No new VST/hosting surface; local folder is session browse only (not a sample SoT); no smash of unrelated MIDI history — work lands on a dedicated feature branch.
-- Paper water/grass color + grain via shared CSS/Tailwind tokens; Ableton density + swiss-grid structure (KTD7, KTD10).
+- Paper water/grass color + grain via shared CSS/Tailwind tokens; dense controls + swiss-grid structure (KTD7, KTD10).
 - Abandoned experiment code from dead-end layout attempts removed from the diff.
 
 ---
@@ -347,5 +347,5 @@ U1 (shell) first so regions exist. U2 (sidebar) and U4 (device strip) can procee
 - Engine API: `app/frontend/audio/audio-engine.ts` — `noteOn`/`noteOff`, `decodeAndLoadSample`, `playSample`/`stopSample`, `setParam`.
 - Samples controller/props: `app/controllers/live_controller.rb`, `app/controllers/samples_controller.rb`.
 - Institutional learnings: `docs/solutions/` empty — none applied.
-- External research: skipped — local patterns and origin product contract are sufficient for a UI-shell slice; Ableton informs spatial roles only.
+- External research: skipped — local patterns and origin product contract are sufficient for a UI-shell slice; the workstation layout covers spatial roles only.
 - Research substitution note: repo-research / learnings / flow analysis ran in-thread (harness has no separate subagent dispatch for this pipeline pass); findings are not independently corroborated.

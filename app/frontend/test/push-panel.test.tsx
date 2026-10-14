@@ -107,12 +107,12 @@ describe('the Push block', () => {
     expect(screen.getByTestId('push-connect')).toBeTruthy()
   })
 
-  it('says who holds the screen when Live does, and what a browser without WebUSB misses', async () => {
+  it('says who holds the screen when another program does, and what a browser without WebUSB misses', async () => {
     const busy = await rig({ push: { displayBusy: true } })
     const { unmount } = render(<Panel connection={busy.connection} />)
     await click('push-connect')
     await click('push-connect-screen')
-    await waitFor(() => expect(screen.getByTestId('push-screen-status').textContent).toMatch(/Quit Ableton Live/))
+    await waitFor(() => expect(screen.getByTestId('push-screen-status').textContent).toMatch(/Quit the Push's own software/))
     unmount()
 
     const plain = await rig({ usb: false })
@@ -166,7 +166,7 @@ describe('the Push block', () => {
     const second = render(<Panel connection={busy.connection} />)
     await click('push-connect')
     await click('push-connect-screen')
-    await waitFor(() => expect(screen.getByTestId('push-screen-status').textContent).toMatch(/Quit Ableton Live/))
+    await waitFor(() => expect(screen.getByTestId('push-screen-status').textContent).toMatch(/Quit the Push's own software/))
     expect(screen.getByTestId('push-screen-status').getAttribute('data-lm-info')).toBeTruthy()
     expect(undescribedControls(second.container)).toEqual([])
     second.unmount()

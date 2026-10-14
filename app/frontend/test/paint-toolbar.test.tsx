@@ -482,8 +482,8 @@ describe('PaintToolbar brush', () => {
     toolbar({ tool: 'paint' })
     expect(undescribedControls(document.body)).toEqual([])
     // A tool's entry is its hint, under its name, with its key last.
-    for (const { tool, label, key, liveKey } of PAINT_TOOLS) {
-      const keys = liveKey ? `${key}, or ${liveKey}` : key
+    for (const { tool, label, key, usualKey } of PAINT_TOOLS) {
+      const keys = usualKey ? `${key}, or ${usualKey}` : key
       expect(infoOf(`tool-${tool}`)).toEqual({ title: label, text: `${TOOL_HINTS[tool]}\nKey: ${keys}.` })
     }
     expect(infoOf('brush-readout')?.text).toMatch(/^The sample the Paint tool lays down/)

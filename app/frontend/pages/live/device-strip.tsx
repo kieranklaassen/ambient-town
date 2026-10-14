@@ -1,11 +1,11 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 
 import { parsePushPortName, type ControlSurface, type StorageLike } from '@kieranklaassen/live-mix'
-import { DeviceFrame, infoProps, infoText, KeptSheet, type MeterSource, PlainAction, SheetPart, Tick } from '@kieranklaassen/live-mix/react'
+import { DeviceFrame, infoProps, infoText, KeptSheet, LiveMixContext, LiveMixProvider, type MeterSource, PlainAction, SheetPart, Tick } from '@kieranklaassen/live-mix/react'
 
 import { soundStripOwner } from '@/audio/arrangement-score'
 import type { PluginBuffer, PluginHostState } from '@/audio/plugin-host'
-import { BRUSH_PINNED_INSERTS, MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
+import { BRUSH_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
 import ChordsPanel, { type ChordTools } from './chords-panel'
 import { useChainFit, useChainReach } from './chain-fit'
 import { useRevealAdded } from './chain-reveal'
@@ -30,7 +30,7 @@ import PushPanel from './push-panel'
 import type { RandomizeTools } from './randomize'
 import RandomizeBlock from './randomize-block'
 import RecordPanel, { type RecordTools } from './record-panel'
-import ReverbControls, { MasterControls, type ReverbSettings } from './reverb-controls'
+import MasterControls, { type MasterSettings } from './master-controls'
 import { BarFoldCell } from './shell-cells'
 import { Hint, InBlock, OutBlock, useStripLevel } from './signal-flow'
 import SoundPick, { type SoundPickSamples } from './sound-pick'
@@ -121,8 +121,8 @@ interface DeviceStripProps {
   playable?: boolean
   /** Null until audio has started. */
   live: LiveEngine | null
-  settings: ReverbSettings
-  onChange: (field: keyof ReverbSettings, value: number) => void
+  settings: MasterSettings
+  onChange: (field: keyof MasterSettings, value: number) => void
   onNoteOn: (noteId: number, frequency: number) => void
   onMidiNoteOn: (noteId: number, frequency: number, gain: number) => void
   onNoteOff: (noteId: number) => void
@@ -351,6 +351,20 @@ export function bringIntoBar(bar: HTMLElement, control: HTMLElement): void {
   const box = control.getBoundingClientRect()
   if (box.width === 0 || (box.left >= edge.left && box.right <= edge.right)) return
   control.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+}
+
+/**
+ * The kit's context with the master as its effects alone (`master-stages.ts`), its plate one of them:
+ * the kit tells the master's chain by the engine's own master, so the chain is handed that one. The
+ * rest of the context around it (its frames, its versions) goes on as it was.
+ */
+function MasterEffectsContext({ live, children }: { live: LiveEngine; children: ReactNode }) {
+  const around = useContext(LiveMixContext)
+  return (
+    <LiveMixProvider engine={live.effectsEngine} arbiter={live.arbiter} frame={around?.frame} versions={around?.versions}>
+      {children}
+    </LiveMixProvider>
+  )
 }
 
 export default function DeviceStrip({
@@ -885,22 +899,18 @@ export default function DeviceStrip({
               <div className="w-40 shrink-0 [&>*]:h-full">
                 <MasterControls enabled={enabled} settings={settings} onChange={onChange} />
               </div>
-              <div className="w-40 shrink-0 [&>*]:h-full">
-                <ReverbControls enabled={enabled} settings={settings} onChange={onChange} />
-              </div>
               {live && (
-                <EffectChain
-                  strip={live.engine.master}
-                  live={live}
-                  preview={effectPreview}
-                  channel="master"
-                  channelLabel={CHANNEL_LABELS.master}
-                  // The plate has a panel of its own in front of the chain.
-                  after="Reverb"
-                  pinned={MASTER_PINNED_INSERTS}
-                  panelProps={CHAIN_PANEL}
-                  data-testid="master-chain"
-                />
+                <MasterEffectsContext live={live}>
+                  <EffectChain
+                    strip={live.masterEffects}
+                    live={live}
+                    preview={effectPreview}
+                    channel="master"
+                    channelLabel={CHANNEL_LABELS.master}
+                    panelProps={CHAIN_PANEL}
+                    data-testid="master-chain"
+                  />
+                </MasterEffectsContext>
               )}
               {out('master')}
             </>

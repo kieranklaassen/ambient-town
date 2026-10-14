@@ -3,25 +3,25 @@
  * the cheat sheet, the keys the buttons' titles name and the key the info
  * view prints under what a control does.
  *
- * The keys are Ableton Live's wherever Live has a key for what the app does
- * (docs/shortcuts.md lists them side by side). Where Live has none (the
- * select and erase tools, the chord control, the sheet itself) the app keeps
- * a key of its own that Live leaves free. `?` shows and hides the info view,
- * as it does in Live, so the sheet sits on Mod+/. Two of Live's keys are moved:
- * Mod+K finds things by name here (`palette.ts`), so Key Map is on Mod+Shift+K;
- * and a bare M is the mixer, so the computer keyboard's switch, Live's M, is
- * on N beside it. Live's own key for the mixer, Mod+Alt+M, does what M does.
- * 0 is Live's activator, the mute of what is selected, and the start of the
- * piece is on Live's key for it, Home.
+ * The keys are the familiar ones of music software wherever there is a usual
+ * key for what the app does (docs/shortcuts.md lists them). Where there is
+ * none (the select and erase tools, the chord control, the sheet itself) the
+ * app keeps a key of its own that the usual ones leave free. `?` shows and
+ * hides the info view, so the sheet sits on Mod+/. Two of the usual keys are
+ * moved: Mod+K finds things by name here (`palette.ts`), so Key Map is on
+ * Mod+Shift+K; and a bare M is the mixer, so the computer keyboard's switch,
+ * usually on M, is on N beside it. The usual key for the mixer, Mod+Alt+M,
+ * does what M does. 0 is the mute of what is selected, and the start of the
+ * piece is on Home.
  *
- * Letters work as they do in Live: with the computer keyboard on (N), the
+ * Letters do one of two jobs: with the computer keyboard on (N), the
  * note keys A S D F G H J K L and W E T Y U O P play the instrument and Z/X
  * shift the octave; with it off, those letters are shortcuts (A automation,
  * S solo, W whole loop, F full screen). Letters that are no note key (B, M,
  * N, R, V) are shortcuts either way, and so is Shift+F: full screen once,
  * focus mode pressed twice (`focus-keys.ts`). V is the app's own, for Again:
  * another variant of its sound for the stroke that is selected or was just
- * laid, which Live has nothing like.
+ * laid.
  */
 
 export type ShortcutAction =
@@ -121,7 +121,7 @@ export function chordPickDegree(action: ChordPickAction): number {
   return CHORD_PICKS.indexOf(action)
 }
 
-/** Mute or unmute this strip of the mixer, counted from 1 as Live counts its tracks on F1 to F8. */
+/** Mute or unmute this strip of the mixer, counted from 1, as F1 to F8 count them. */
 export type MixerMuteAction = `mixer.mute.${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8}`
 
 const MIXER_MUTES: readonly MixerMuteAction[] = [
@@ -145,7 +145,7 @@ export function mixerMuteIndex(action: MixerMuteAction): number {
 }
 
 /**
- * The computer keyboard, laid out as Live's: the home row is the white keys
+ * The computer keyboard's layout: the home row is the white keys
  * from C, the row above it the black ones. Offset 0 puts A on C3.
  */
 export const COMPUTER_KEYS: readonly { note: number; key: string; black: boolean }[] = [
@@ -198,7 +198,7 @@ export interface KeyEventDescriptor {
   computerKeys: boolean
   /** True when the target moves with the arrow keys itself: a slider, a list, a menu. */
   arrowsTaken: boolean
-  /** True when the target is a knob, a fader or a dial: Delete is about it, as in Live, and not about what is selected on the field. */
+  /** True when the target is a knob, a fader or a dial: Delete is about it, and not about what is selected on the field. */
   onSlider?: boolean
   /** A marker is selected in its lane: Rename is about it. */
   markerSelected?: boolean
@@ -216,10 +216,10 @@ export interface KeyEventDescriptor {
 
 export interface ShortcutHelpEntry {
   keys: string
-  /** The keys on a Mac, where Live has another modifier there and not only another name for the same one. */
+  /** The keys on a Mac, where the usual modifier there is another one and not only another name for the same one. */
   macKeys?: string
   description: string
-  /** The app's own key: Live has none for this. */
+  /** The app's own key: one the app chose itself, where there is no usual key for this. */
   own?: boolean
   /** A letter that plays a note while the computer keyboard is on: the shortcut needs it off. */
   keysOff?: boolean
@@ -319,7 +319,7 @@ export function shortcutLabel(action: ShortcutAction, isMac: boolean = isMacPlat
   return formatShortcutKeys(shortcutKeys(action), isMac)
 }
 
-/** Active bindings, grouped as Live's manual groups its own, handled by resolveShortcutAction. */
+/** Active bindings, grouped by what they are about, handled by resolveShortcutAction. */
 export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
   {
     title: 'Transport',
@@ -334,10 +334,14 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
       { keys: 'F9', description: 'Record the live input onto the field / stop recording' },
       {
         keys: 'Mod+Shift+C',
-        description: 'Keep what was just played as a stroke, with nothing armed (Live\'s Capture MIDI)',
+        description: 'Keep what was just played as a stroke, with nothing armed',
       },
       { keys: '`', description: 'Keep, on one key: the key left of 1', own: true },
-      { keys: 'Mod+L', description: 'Toggle arrangement loop: the brace on the ruler lights while it is on' },
+      {
+        keys: 'Mod+L',
+        description:
+          'Loop Selection: with a stroke, several, or a part of one selected, the loop brace goes around it and the loop is on, so the timeline comes round on that stretch alone. Nothing is taken off the field: the rest is not heard meanwhile. Pressed again on the same selection, or with nothing selected, it switches the loop off and on. A double-click on the brace loops the whole piece again',
+      },
       {
         keys: 'Click the ruler or the open field',
         description: 'Put the playhead there; playing, it carries on from that point',
@@ -382,7 +386,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
       {
         keys: 'Mod+Shift+D',
         description:
-          'Duplicate the loop: the piece is twice as long, with everything painted again in its second half (Live\'s Duplicate Time)',
+          'Duplicate the loop: the piece is twice as long, with everything painted again in its second half',
       },
       {
         keys: 'Drag the end of the brace on the ruler',
@@ -391,7 +395,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
       {
         keys: 'Drag from the open field',
         description:
-          'With Select: select a part. The box takes the part of every stroke it crosses, between its two sides, as a drag across clips selects time in Live; over whole strokes it selects them. Copy, Cut, Delete, Duplicate, Split, Crop, Mute, Reverse and the arrow keys then work on the part alone',
+          'With Select: select a part. The box takes the part of every stroke it crosses, between its two sides; over whole strokes it selects them. Copy, Cut, Delete, Duplicate, Split, Crop, Mute, Reverse and the arrow keys then work on the part alone',
       },
       { keys: 'Shift+drag along a stroke', description: 'With Select: select a part of that stroke' },
       {
@@ -414,7 +418,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
       {
         keys: 'Mod+J',
         description:
-          'Merge the selected strokes into one stroke of one new sound, rendered to audio (Live\'s Consolidate); a right-click on one of them has Merge too',
+          'Merge the selected strokes into one stroke of one new sound, rendered to audio; a right-click on one of them has Merge too',
       },
       {
         keys: 'Mod+E',
@@ -424,7 +428,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
       {
         keys: 'Mod+Shift+J',
         description:
-          'With a part selected: Crop. The part stays and the rest of its strokes goes (Live\'s Crop Clip); a right-click on the part has Crop too',
+          'With a part selected: Crop. The part stays and the rest of its strokes goes; a right-click on the part has Crop too',
       },
       { keys: 'Mod+U', description: 'In a piece read by BPM: Quantize, which puts the selected stroke on the grid, its start and its end; with several selected, each of them' },
       { keys: 'Delete', description: 'Remove the selected strokes or marker; with a part selected, the part, which leaves a gap' },
@@ -508,7 +512,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
         description:
           'Show the mixer along the bottom. Again, and the bottom bar is as it was before: its chain, the perform deck, or folded. In focus mode the mixer comes up under the field, and M again puts it away',
       },
-      { keys: 'Mod+Alt+M', description: 'The mixer, as M does: the key Live has for it' },
+      { keys: 'Mod+Alt+M', description: 'The mixer, as M does: the usual key for it' },
       {
         keys: 'Shift+P',
         description:
@@ -570,7 +574,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
       {
         keys: 'Mod+Shift+K',
         description:
-          'Key Map mode: click a control, then press a key to give it that; a mapped key is no longer its shortcut. Live has it without Shift, on the key that is Find here',
+          'Key Map mode: click a control, then press a key to give it that; a mapped key is no longer its shortcut. It is usually without Shift, on the key that is Find here',
       },
     ],
   },
@@ -580,7 +584,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutHelpSection[] = [
       {
         keys: 'N',
         description:
-          'Computer keyboard on or off: its letters play notes, or are shortcuts. Live has it on M, which is the mixer here',
+          'Computer keyboard on or off: its letters play notes, or are shortcuts. It is usually on M, which is the mixer here',
       },
       { keys: 'A S D F G H J K L', description: 'White keys, from C' },
       { keys: 'W E T Y U O P', description: 'Black keys' },
@@ -620,10 +624,10 @@ export interface DragKeys {
 
 /**
  * The modifier that makes a drag of a stroke carry a copy and leave the
- * stroke where it stood, as in Live: Option on a Mac, Ctrl elsewhere.
+ * stroke where it stood: Option on a Mac, Ctrl elsewhere.
  */
 export const DRAG_COPY_KEYS = { mac: 'Alt', other: 'Mod' } as const
-/** And the one that lets a drag go of the grid, as in Live: Cmd on a Mac, Alt elsewhere. */
+/** And the one that lets a drag go of the grid: Cmd on a Mac, Alt elsewhere. */
 export const DRAG_FREE_KEYS = { mac: 'Mod', other: 'Alt' } as const
 
 /** A drag of a stroke by its body carries a copy while this is held. */
@@ -642,7 +646,7 @@ export function dragMovesFree(event: DragKeys, isMac: boolean = isMacPlatform())
 /**
  * The modifier that makes a press of the brush, or of the select tool on the
  * open field, draw a sketch: a sound to be made, not one to be laid down.
- * Cmd on a Mac, Ctrl elsewhere. Live has nothing like it, so the key is the
+ * Cmd on a Mac, Ctrl elsewhere. There is no usual key for it, so the key is the
  * app's own; it takes Cmd from leaving the grid while painting, which Alt
  * still does. (Ctrl on a Mac is the other mouse button.)
  */
@@ -675,7 +679,7 @@ export function modLabel(isMac: boolean): string {
 
 export function formatShortcutKeys(keys: string, isMac: boolean): string {
   const withMod = keys.split('Mod').join(modLabel(isMac))
-  // Live's manual calls the key by the platform's name for it.
+  // The key goes by the platform's name for it.
   return isMac ? withMod.split('Alt').join('⌥') : withMod
 }
 
@@ -760,13 +764,13 @@ function historyAction(event: KeyEventDescriptor): ShortcutAction | null {
   if (!hasMod(event) || event.altKey) return null
   const letter = letterOf(event)
   if (letter === 'z') return event.shiftKey ? 'history.redo' : 'history.undo'
-  // Redo where that is the habit: Live's own on Windows.
+  // Redo where that is the habit: Ctrl+Y on Windows.
   if (letter === 'y' && !event.shiftKey) return event.ctrlKey && !event.metaKey ? 'history.redo' : null
   return null
 }
 
 /**
- * Held, these step on as Live's do: undo and redo through the history, and an
+ * Held, these step on: undo and redo through the history, and an
  * arrow walks the nudge along the grid. Every other key acts once per press.
  */
 function repeatsOnHold(action: ShortcutAction): boolean {
@@ -820,7 +824,7 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
   if (bareKey(event) && (event.key === '?' || (event.code === 'Slash' && event.shiftKey))) {
     return 'view.info'
   }
-  // The sheet is the app's own: Mod+/ is free in Live and in the browsers. On
+  // The sheet is the app's own: Mod+/ has no usual job and is free in the browsers. On
   // the layouts that type "/" shifted, shift comes with the key; by place it
   // must be bare, or Mod+Shift+/ would take the sheet from "?" on a US board.
   // Many layouts have the minus at that place, and Mod+- is the browser's zoom: it stays the browser's.
@@ -836,24 +840,24 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
   if (bareKey(event) && !event.shiftKey) {
     if (event.key === 'Home' || event.code === 'Home') return 'transport.home'
 
-    // Live's function keys: F1 to F8 are the track activators, F9 is Record.
+    // The function keys: F1 to F8 mute the mixer's strips, F9 is Record.
     const fn = /^F([1-9])$/.exec(event.code || event.key)
     if (fn) return fn[1] === '9' ? 'transport.record' : MIXER_MUTES[Number(fn[1]) - 1]
 
-    // Left and right nudge what is selected by the grid, as in Live's Arrangement.
+    // Left and right nudge what is selected by the grid.
     if (!event.arrowsTaken) {
       if (event.key === 'ArrowLeft' || event.code === 'ArrowLeft') return 'nudge.left'
       if (event.key === 'ArrowRight' || event.code === 'ArrowRight') return 'nudge.right'
     }
   }
-  // With Shift they move the end of the selected part, as they stretch a selection of time in Live. With no part
+  // With Shift they move the end of the selected part. With no part
   // selected they are nobody's.
   if (bareKey(event) && event.shiftKey && event.rangeSelected && !event.arrowsTaken) {
     if (event.key === 'ArrowLeft' || event.code === 'ArrowLeft') return 'range.shorter'
     if (event.key === 'ArrowRight' || event.code === 'ArrowRight') return 'range.longer'
   }
 
-  // Zoom on + and -, as in Ableton: the two keys left of Backspace (by place,
+  // Zoom on + and -: the two keys left of Backspace (by place,
   // so the brackets stay the chords' on every layout) and the numpad's. + is
   // Shift+= on most layouts, so shift is not asked about.
   if (bareKey(event) && (event.code === 'Equal' || event.code === 'NumpadAdd')) {
@@ -863,17 +867,17 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
     return 'view.zoomOut'
   }
 
-  // Keep on one key: the key left of 1, by place, which Live leaves free.
+  // Keep on one key: the key left of 1, by place, which the usual keys leave free.
   if (bareKey(event) && !event.shiftKey && event.code === 'Backquote') return 'transport.keep'
 
-  // 0 is Live's own, the activator of what is selected: on the top row by
+  // 0 is the usual key for the mute of what is selected: on the top row by
   // place and on the number pad while it types its figure (with Num Lock off
   // that key is Insert).
   if (bareKey(event) && !event.shiftKey && (event.code === 'Digit0' || (event.code === 'Numpad0' && event.key === '0'))) {
     return 'stroke.mute'
   }
 
-  // The tools Live has no key for sit on the digits, which no note key uses.
+  // The tools with no usual key sit on the digits, which no note key uses.
   if (bareKey(event) && !event.shiftKey) {
     switch (event.code) {
       case 'Digit1':
@@ -888,7 +892,7 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
         return 'tool.sketch'
       case 'Delete':
       case 'Backspace':
-        // Live's Delete is about what has the keys: on a knob it is the knob's way back to its default.
+        // Delete is about what has the keys: on a knob it is the knob's way back to its default.
         return event.onSlider ? 'control.reset' : 'stroke.delete'
     }
     // The number pad's Del is Delete while Num Lock is off: the key says so, at the place of the pad's point.
@@ -899,7 +903,7 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
   if (bareKey(event) && !event.shiftKey) {
     if (event.code === 'BracketLeft') return 'chord.nudgeDown'
     if (event.code === 'BracketRight') return 'chord.nudgeUp'
-    // Markers: Live has no keys for its locators, so the two beside M step between them.
+    // Markers: there are no usual keys for them, so the two beside M step between them.
     if (event.code === 'Comma') return 'marker.previous'
     if (event.code === 'Period') return 'marker.next'
   }
@@ -910,7 +914,7 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
     if (digit) return CHORD_PICKS[Number(digit[1]) - 1]
   }
 
-  // Follow is Ableton's: Ctrl+Shift+F, or Alt+Shift+F as on a Mac.
+  // Follow is on its usual keys: Ctrl+Shift+F, or Alt+Shift+F as on a Mac.
   if (event.shiftKey && letter === 'f' && mod !== event.altKey) {
     return 'view.follow'
   }
@@ -919,7 +923,7 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
   // Perform is the app's own too: Shift+P whatever the computer keyboard is doing, where a bare P is a note.
   if (bareKey(event) && event.shiftKey && letter === 'p') return 'view.perform'
 
-  // The grid, where Live has it: Mod+1 narrows it, Mod+2 widens it, Mod+3 is triplets and Mod+4 the snap. By
+  // The grid, on its usual keys: Mod+1 narrows it, Mod+2 widens it, Mod+3 is triplets and Mod+4 the snap. By
   // place, so they are the same keys on every layout. A piece read by time has no grid, and the keys stay the browser's.
   if (mod && !event.altKey && !event.shiftKey && event.gridShown) {
     switch (event.code) {
@@ -934,11 +938,11 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
     }
   }
 
-  // Mod and a letter, each where Live has it.
+  // Mod and a letter, each on its usual key.
   if (mod && letter !== null) {
     if (event.altKey) {
       if (event.shiftKey) return null
-      // Live shows and hides its mixer on Mod+Alt+M (a bare M does the same here), its browser on B and its detail view on L.
+      // Mod+Alt+M shows and hides the mixer (a bare M does the same), B the browser and L the bottom bar.
       if (letter === 'm') return 'view.mixer'
       if (letter === 'b') return 'view.browser'
       if (letter === 'l') return 'view.detail'
@@ -947,17 +951,17 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
     const history = historyAction(event)
     if (history) return history
     if (event.shiftKey) {
-      // Export Audio/Video.
+      // Export.
       if (letter === 'r') return 'session.export'
-      // Capture MIDI: what was just played is kept, with nothing armed.
+      // Keep: what was just played is kept, with nothing armed.
       if (letter === 'c') return 'transport.keep'
-      // Duplicate Time, of the whole loop.
+      // Duplicate, of the whole loop.
       if (letter === 'd') return 'loop.duplicate'
-      // Save Live Set As.
+      // Save As.
       if (letter === 's') return 'session.saveAs'
-      // Key Map Mode, which Live has on Mod+K: that key finds things here.
+      // Key Map mode, usually on Mod+K: that key finds things here.
       if (letter === 'k') return 'view.keyMap'
-      // Crop Clip: the selected part stays and the rest of its strokes goes. With no part selected the key stays the browser's.
+      // Crop: the selected part stays and the rest of its strokes goes. With no part selected the key stays the browser's.
       if (letter === 'j') return event.rangeSelected ? 'stroke.crop' : null
       return null
     }
@@ -975,7 +979,7 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
       // Select All: every stroke on the field. With text selected on the page the key stays the browser's.
       case 'a':
         return event.textSelected ? null : 'stroke.selectAll'
-      // Consolidate: the selected strokes become one. With none selected the key stays the browser's.
+      // Merge: the selected strokes become one. With none selected the key stays the browser's.
       case 'j':
         return event.strokeSelected ? 'stroke.merge' : null
       // Split, at the playhead: the strokes selected, or with none every stroke it lies on. With text selected on
@@ -983,7 +987,7 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
       case 'e':
         return event.textSelected ? null : 'stroke.split'
       case 'u':
-        // Live's Quantize, onto the grid: with no stroke selected, or in a piece read by time, the key stays the browser's own.
+        // Quantize, onto the grid: with no stroke selected, or in a piece read by time, the key stays the browser's own.
         return event.strokeSelected && event.gridShown ? 'stroke.quantize' : null
       case 'f':
         return 'browser.focusFilter'
@@ -995,12 +999,12 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
       case 'm':
         return 'view.midiMap'
       case 'n':
-        // New Live Set. A browser tab opens a window of its own on this key and never hands it over.
+        // A new session. A browser tab opens a window of its own on this key and never hands it over.
         return 'session.new'
       case 'o':
         return 'session.open'
       case 'r':
-        // Live's Rename. With no marker selected the key stays the browser's own (reload).
+        // Rename. With no marker selected the key stays the browser's own (reload).
         return event.markerSelected ? 'marker.rename' : null
       case 's':
         // The arrangement saves by itself; Mod+S saves it to its file or to the account, or writes it now, and keeps the browser's own save dialog away.
@@ -1009,7 +1013,7 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
     return null
   }
 
-  // Live's Preferences.
+  // The settings.
   if (mod && !event.altKey && !event.shiftKey && (event.key === ',' || event.code === 'Comma')) {
     return 'view.settings'
   }
@@ -1023,10 +1027,10 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
         // The app's own: the mixer on one key, in focus mode and out of it.
         return 'view.mixer'
       case 'n':
-        // Live's M, moved one key to the left to leave M to the mixer.
+        // Usually on M, moved one key to the left to leave M to the mixer.
         return 'keyboard.toggle'
       case 'q':
-        // Live's Hot-Swap: the effect in hand gives its place to the one picked from the list.
+        // Swap: the effect in hand gives its place to the one picked from the list.
         return 'device.swap'
       case 'r':
         return 'stroke.reverse'
@@ -1047,7 +1051,7 @@ function resolveKey(event: KeyEventDescriptor): ShortcutAction | null {
         return 'mixer.solo'
       case 'w':
         return 'view.zoomAll'
-      // In Live a bare F shows the fade handles, which a stroke here always has.
+      // With the computer keyboard off a bare F is free, and does what Shift+F does.
       case 'f':
         return 'view.fullScreen'
     }

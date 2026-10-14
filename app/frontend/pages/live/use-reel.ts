@@ -27,7 +27,7 @@ import {
   type ShadowKind,
 } from '@/audio/shadow'
 import type { TakeRecorder } from '@/audio/take-recorder'
-import { LOOP_LENGTH_SEC } from '@/audio/tempo'
+import { loopSpanSec } from '@/audio/loop-brace'
 import type { BroughtPhrase, Keep, KeepOutcome } from './use-keep'
 import { createValueStore, type ReadableValue } from './value-store'
 
@@ -331,7 +331,7 @@ export function useReel(options: UseReelOptions) {
       passPlace.current = { place: now.engine.placeAt(context.currentTime), frame: Math.round(context.currentTime * context.sampleRate) }
       lastPass.current = null
       // Never more than one pass of the loop in hand: what Keep lays down comes round once.
-      now.player.play(now.player.head, ratio(speed.get()), settingsRef.current.wobble, LOOP_LENGTH_SEC)
+      now.player.play(now.player.head, ratio(speed.get()), settingsRef.current.wobble, loopSpanSec())
       playingRef.current = true
       setPlayingState(true)
       return true

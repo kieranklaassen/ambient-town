@@ -24,8 +24,8 @@ let asking: ((code: string) => void) | null = null
 let listening = false
 
 /**
- * The code in what follows an address's #, or null where that carries none. `#code` alone is
- * the landing page's field. Each run of escapes is read by itself, so a % that begins no
+ * The code in what follows an address's #, or null where that carries none: `#code` alone
+ * names a part of a page. Each run of escapes is read by itself, so a % that begins no
  * escape (a link written by hand) stays a % and the escapes around it are still read.
  */
 export function codeIn(fragment: string): string | null {
@@ -45,10 +45,13 @@ export function codeIn(fragment: string): string | null {
 /**
  * Reads the code off the address and takes it out of the address bar. An entry calls this
  * before it starts Inertia, which keeps the address it starts on and writes it into the
- * browser's history, what follows the # included. The landing page's entry and the
- * instrument's both call it, so the code leaves the address on every page of theirs,
- * whether the page asks for one or not. The Square and the radio have entries of their own
- * and stand in front of the door: a link is not made to them.
+ * browser's history, what follows the # included. Every page of the site is behind the
+ * door, so a link can be made to any of them: a browser that has not been let in is sent
+ * from it to the page that asks for the code, which is the instrument's entry's, with what
+ * follows the # still on the address. Each entry that starts Inertia calls this (the
+ * instrument's, the landing page's, the Square's and the radio's), so the code leaves the
+ * address on every page of theirs, whether the page asks for one or not: a browser that
+ * was let in before opens the page the link names, and has no use for the code.
  *
  * A link can also be pasted over a page that is already open. The browser loads nothing
  * then, and only says that what follows the # has changed: that is heard from here on.
@@ -104,10 +107,6 @@ function takeCodeFromOpenPage(): void {
 interface AsksForCode {
   /** Puts the code in the page's field. */
   fill: (code: string) => void
-  /** What the page's form says of itself with a code, if anything. */
-  from?: string
-  /** The server refused the link's code: the page is still here, and the visitor has the field to correct. */
-  refused?: () => void
 }
 
 /**
@@ -130,14 +129,9 @@ export function useCarriedCode(page: AsksForCode): boolean {
 
   useEffect(() => {
     const give = (code: string) => {
-      const { fill, from } = drawn.current
-      fill(code)
+      drawn.current.fill(code)
       setSending(true)
-      router.post(
-        CODE_PATH,
-        { password: code, link: true, ...(from ? { from } : {}) },
-        { preserveScroll: true, onError: () => drawn.current.refused?.(), onFinish: () => setSending(false) },
-      )
+      router.post(CODE_PATH, { password: code, link: true }, { preserveScroll: true, onFinish: () => setSending(false) })
     }
 
     const code = carried

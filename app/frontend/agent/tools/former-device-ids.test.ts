@@ -249,7 +249,8 @@ describe('a call that names an effect by the id it had', () => {
     expect(added.effects.map((effect: Result) => effect.deviceId)).toEqual(['plate-reverb'])
     expect(reference.effects[1].params).toEqual(added.effects[0].params)
     const written = allDevices(engine.arbiter.score).filter(({ device }) => device.deviceId === 'plate-reverb')
-    expect(written.map(({ device }) => device.id)).toEqual(['plate-reverb-1', 'plate-reverb-2'])
+    // The plate the piece starts with on its master, and the two that were added.
+    expect(written.map(({ device }) => device.id)).toEqual(['reverb', 'plate-reverb-1', 'plate-reverb-2'])
     expect(JSON.stringify(engine.arbiter.score)).not.toContain('dattorro')
   })
 

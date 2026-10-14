@@ -1,10 +1,17 @@
 import { infoProps } from '@kieranklaassen/live-mix/react'
 
+import { pieceSecOf } from '@/audio/loop-brace'
+
 import { createValueStore, useValue, type ReadableValue, type ValueStore } from './value-store'
 
 // What a way of recording marks on the field while it is at work: a stretch
 // left empty for an answer, notes to play. Marks are not strokes: they are
 // in no piece, nothing plays them, and a press goes through them.
+//
+// A mark's start is counted as the transport counts, from the start of the
+// loop that plays (`LiveEngine.placeAt`): the way of recording works out its
+// stretch there, coming round with the loop. Drawn, it is put on the piece's
+// timeline, which is the same second unless a loop brace is on.
 
 /** A stretch of the field marked out and left empty. */
 export interface FieldGap {
@@ -60,7 +67,7 @@ export default function RecordMarks({ marks, pxPerSec }: { marks: ReadableValue<
         <div
           key={`gap-${index}`}
           className="al-record-gap"
-          style={{ left: gap.startSec * pxPerSec, width: Math.max(2, gap.durationSec * pxPerSec) }}
+          style={{ left: pieceSecOf(gap.startSec) * pxPerSec, width: Math.max(2, gap.durationSec * pxPerSec) }}
           data-testid="record-gap"
           {...infoProps(title, info)}
         />
@@ -70,7 +77,7 @@ export default function RecordMarks({ marks, pxPerSec }: { marks: ReadableValue<
           key={`note-${index}`}
           className="al-record-note"
           style={{
-            left: note.startSec * pxPerSec,
+            left: pieceSecOf(note.startSec) * pxPerSec,
             width: Math.max(3, note.durationSec * pxPerSec),
             top: `${markNoteTop(note.note, notes) * 100}%`,
           }}

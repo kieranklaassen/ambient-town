@@ -226,7 +226,7 @@ describe('the public place, rendered on the server', () => {
 
 describe('the landing page, rendered on the server', () => {
   it('is rendered by the same process, to the very markup it had', async () => {
-    const page = asked('welcome/show', { inside: false, piece: 1 }, '/')
+    const page = asked('welcome/show', { piece: 1 }, '/welcome')
     // What the renderer did while the landing page was the only page it had.
     const before = await createInertiaApp({
       page,

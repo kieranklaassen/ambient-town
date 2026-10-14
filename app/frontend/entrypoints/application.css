@@ -1821,7 +1821,7 @@
   }
 
   /*
-    A number is dragged up and down, as a number box in Ableton Live is
+    A number is dragged up and down
     (`number-drag.ts`): the cursor says so until the field is typed in, and a
     finger on it is the drag's, not the page's scroll.
   */
@@ -9581,7 +9581,7 @@ html.al-number-dragging * {
 /*
   Link is a session you are in more than a switch that is on: its part is
   filled with the accent while it is in one, and the arrow beside it with it,
-  open or shut. Ableton Live lights its own Link button so.
+  open or shut.
 */
 .al-transport__link[aria-pressed='true'] {
   background: var(--lm-accent);

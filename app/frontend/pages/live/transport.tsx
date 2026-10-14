@@ -48,7 +48,7 @@ export interface LinkCell {
 }
 
 /**
- * What the arrow beside the Link cell opens, as Ableton Live's does: Link's
+ * What the arrow beside the Link cell opens: Link's
  * two switches, the programs in the session that have a name, and the way to
  * the rest of Link in the settings.
  */
@@ -293,11 +293,11 @@ export function tempoLine(bpm: number, isMac: boolean = isMacPlatform()): string
 function linkStands(link: LinkCell): string {
   switch (link.status) {
     case 'absent':
-      return 'Ableton Link keeps the tempo and the bar in time with Live and other apps on your network. It runs in the desktop app: a browser tab cannot reach the network Link uses'
+      return 'Ableton Link keeps the tempo and the bar in time with other Link apps on your network. It runs in the desktop app: a browser tab cannot reach the network Link uses'
     case 'unavailable':
       return 'Ableton Link needs the desktop app\'s plug-in host, built with Link. Build it with npm run desktop:host'
     case 'off':
-      return 'Ableton Link is off. Click to keep the tempo and the bar in time with Live and other Link apps on your network'
+      return 'Ableton Link is off. Click to keep the tempo and the bar in time with other Link apps on your network'
     case 'on': {
       const others =
         link.peers === 0
@@ -623,7 +623,9 @@ export default function Transport({
             'Loop',
             infoText(
               `Starts the piece over each time playing reaches its end, ${formatSeconds(loopLengthAt(bpm ?? DEFAULT_BPM, bars))} seconds in: the brace along the top of the ruler is lit while it is on. Off, the piece plays once and stops there.`,
+              'With the loop brace around a part of the piece, the loop comes round on that part alone, and off, the piece plays through whole.',
               keyLine('loop.toggle'),
+              'With a stroke or a part of one selected, the key puts the brace around it and switches the loop on.',
             ),
           )}
           icon={
@@ -728,8 +730,8 @@ export default function Transport({
           {...infoProps(
             'Playhead',
             signature
-              ? 'Where the playhead is, as bar, beat and sixteenth from the start of the loop, and after "of" how many bars the loop is. A click on the ruler or the open field puts the playhead there.'
-              : 'Where the playhead is, in seconds from the start of the loop, and after "of" how long the loop is. A click on the ruler or the open field puts the playhead there.',
+              ? 'Where the playhead is, as bar, beat and sixteenth from the start of the piece, and after "of" how many bars the piece is. A click on the ruler or the open field puts the playhead there.'
+              : 'Where the playhead is, in seconds from the start of the piece, and after "of" how long the piece is. A click on the ruler or the open field puts the playhead there.',
           )}
         >
           {signature ? (
@@ -1152,8 +1154,8 @@ function MenuTick({ on }: { on: boolean }) {
 }
 
 /**
- * The arrow beside the Link cell and the menu under it, as Ableton Live has
- * them: lit with the cell while Link is on, and a button of its own in the
+ * The arrow beside the Link cell and the menu under it:
+ * lit with the cell while Link is on, and a button of its own in the
  * cell's frame, so a press on Link still joins and leaves the session. Where Link cannot run the arrow
  * is there and does nothing, like the cell.
  */
@@ -1192,13 +1194,13 @@ function LinkMenuCell({ link, menu }: { link: LinkCell; menu: LinkMenu | undefin
             onClick={() => menu.onStartStopSyncChange(!menu.startStopSync)}
             aria-pressed={menu.startStopSync}
             className="al-tab w-full gap-1"
-            title={`Play and Stop here start and stop Live and other Link apps that have Start Stop Sync on too, and theirs start and stop this.${whenOn}`}
+            title={`Play and Stop here start and stop other Link apps that have Start Stop Sync on too, and theirs start and stop this.${whenOn}`}
             data-testid="link-menu-start-stop"
             data-autofocus
             {...infoProps(
               'Link Start Stop Sync',
               infoText(
-                'Play and Stop here start and stop Ableton Live and other Link apps that have Start Stop Sync on, and theirs start and stop this.',
+                'Play and Stop here start and stop other Link apps that have Start Stop Sync on, and theirs start and stop this.',
                 !on && 'It takes effect once Link is on: the Link cell beside the arrow.',
               ),
             )}
@@ -1213,14 +1215,14 @@ function LinkMenuCell({ link, menu }: { link: LinkCell; menu: LinkMenu | undefin
             className="al-tab w-full gap-1"
             title={
               menu.audioError ??
-              `Link Audio: the master goes to the session as a channel named Main, on the beat, for Live to monitor or record.${on ? '' : ' It sends once Link is on.'}`
+              `Link Audio: the master goes to the session as a channel named Main, on the beat, for another Link program to monitor or record.${on ? '' : ' It sends once Link is on.'}`
             }
             data-testid="link-menu-audio"
             data-audio={menu.audio}
             {...infoProps(
               'Link Audio',
               infoText(
-                'The master goes to the Link session as a channel named Main, on the beat, for Ableton Live to monitor or record.',
+                'The master goes to the Link session as a channel named Main, on the beat, for another Link program to monitor or record.',
                 menu.audioError !== null && `It is not sending: ${menu.audioError}`,
                 !on && 'It sends once Link is on: the Link cell beside the arrow.',
               ),

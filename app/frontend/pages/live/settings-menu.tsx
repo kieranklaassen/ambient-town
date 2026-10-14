@@ -99,7 +99,7 @@ function linkReceiveInfo(link: Pick<LinkSettings, 'on' | 'canReceive'>): string 
     return `This plug-in host was built before the app could take audio in over Link, so the channels other programs send are not offered as inputs. Run ${HOST_REBUILD_COMMAND} in the app folder and start the app again. Sending audio to Link works as it is.`
   }
   return infoText(
-    'A channel another Link program sends, Ableton Live for one, is listed among the input devices: under Input in the Audio section, and in the Mic tab. Picked and switched on, it is heard, recorded and painted with like a microphone.',
+    'A channel another Link program sends is listed among the input devices: under Input in the Audio section, and in the Mic tab. Picked and switched on, it is heard, recorded and painted with like a microphone.',
     !link.on && 'The channels show once Link is on: the Link cell in the transport.',
   )
 }
@@ -1266,12 +1266,12 @@ export default function SettingsMenu({
           onClick={() => link.onStartStopSyncChange(!link.startStopSync)}
           aria-pressed={link.startStopSync}
           className="al-tab w-full justify-between"
-          title={`Play and Stop here start and stop Live and other Link apps that have Start Stop Sync on too, and theirs start and stop this.${link.on ? '' : ' It takes effect once Link is on (the Link cell in the transport).'}`}
+          title={`Play and Stop here start and stop other Link apps that have Start Stop Sync on too, and theirs start and stop this.${link.on ? '' : ' It takes effect once Link is on (the Link cell in the transport).'}`}
           data-testid="link-start-stop"
           {...infoProps(
             'Start and stop together',
             infoText(
-              'Play and Stop here start and stop Ableton Live and other Link apps that have Start Stop Sync on, and theirs start and stop this.',
+              'Play and Stop here start and stop other Link apps that have Start Stop Sync on, and theirs start and stop this.',
               !link.on && 'It takes effect once Link is on: the Link cell in the transport.',
             ),
           )}
@@ -1288,14 +1288,14 @@ export default function SettingsMenu({
           className="al-tab w-full justify-between"
           title={
             link.audioError ??
-            `Link Audio: the master goes to the session as a channel named Main, on the beat, for Live to monitor or record.${link.on ? '' : ' It sends once Link is on (the Link cell in the transport).'}`
+            `Link Audio: the master goes to the session as a channel named Main, on the beat, for another Link program to monitor or record.${link.on ? '' : ' It sends once Link is on (the Link cell in the transport).'}`
           }
           data-testid="link-audio"
           data-audio={link.audio}
           {...infoProps(
             'Send audio to Link',
             infoText(
-              'Link Audio: the master goes to the Link session as a channel named Main, on the beat, for Ableton Live to monitor or record.',
+              'Link Audio: the master goes to the Link session as a channel named Main, on the beat, for another Link program to monitor or record.',
               link.audioError !== null && `It is not sending: ${link.audioError}`,
               !link.on && 'It sends once Link is on: the Link cell in the transport.',
             ),

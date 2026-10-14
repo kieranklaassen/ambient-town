@@ -1,4 +1,4 @@
-# What the layouts of the pages in front of early access need of the build: a stylesheet as
+# What the layouts of the pages that ask for no sign-in need of the build: a stylesheet as
 # text, and the typeface. The landing page's layout asks for its own, and the public place's
 # (layouts/public_pieces) and the radio's (layouts/radio) for the landing page's and then
 # their own.

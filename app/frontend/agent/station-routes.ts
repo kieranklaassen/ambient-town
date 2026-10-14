@@ -125,6 +125,7 @@ const TRANSPORT = {
   set_tape_speed: MAIN,
   set_timeline_view: HERE,
   set_loop: HERE,
+  set_loop_brace: HERE,
   set_length: HERE,
   // The note is this station's own, and extending the piece is an edit like its length.
   answer_loop_offer: HERE,
@@ -622,6 +623,7 @@ const FIND: Readonly<Record<string, PressRow>> = {
   'grid.set': stands('set_time'),
   'click.toggle': stands('set_time'),
   'seed.another': stands('set_seed'),
+  'loop.whole': stands('set_loop_brace'),
   // The panels are for nothing but the export and the upload, so their commands answer as those do.
   'panel.export': stands('export_audio'),
   'panel.upload': stands('upload_to_soundcloud'),

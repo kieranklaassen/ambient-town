@@ -139,7 +139,7 @@ describe('PerformanceMeter', () => {
 
   it('is the load alone at the right end of the top bar, with the memory in its panel', () => {
     const { meter, show } = setup(MEASURED, false, true)
-    // Two cells wide, as the CPU load meter of Ableton Live: a figure and the bar under it.
+    // Two cells wide: a figure and the bar under it.
     expect(meter.className).toContain('w-10')
     expect(meter.textContent).toBe('CPU12%')
     expect(screen.queryByTestId('performance-ram')).toBeNull()

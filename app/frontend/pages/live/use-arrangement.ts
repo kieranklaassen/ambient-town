@@ -85,7 +85,8 @@ export function openingScore(storage: StorageLike | null, own: string | null = n
 export function useArrangement(storage: StorageLike | null, station: ArrangementStation | null = null): UseArrangement {
   const [{ arrangement, drawnAtOpen }] = useState(() => {
     const { score, drawn } = openingScore(storage, station?.own ?? null)
-    return { arrangement: new Arrangement(score), drawnAtOpen: drawn }
+    // The page's piece is played under its loop brace (`played-piece.ts`).
+    return { arrangement: new Arrangement(score, { bracePlays: true }), drawnAtOpen: drawn }
   })
   const follows = station?.follows ?? null
   const onStoredRef = useRef(station?.onStored)

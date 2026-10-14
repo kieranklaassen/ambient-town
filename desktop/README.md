@@ -203,15 +203,15 @@ The app gives the page MIDI with sysex and the USB device of an Ableton Push
 2 or 3, so a Push works here with its display: **Connect Push** and then
 **Connect screen** in the Push block of the Keys channel. There is no USB
 chooser as in a browser; the Push that is plugged in is taken, and no other
-USB device is handed to the page. Quit Ableton Live first. `docs/push.md`
+USB device is handed to the page. Quit the Push's own software first. `docs/push.md`
 has what every control does.
 
 ## Ableton Link
 
 The plug-in host is also the app's Ableton Link peer, so this is where
-**Link** in the transport works: the tempo and the bar in time with Ableton
-Live and other Link apps on the network, and **Link Audio** (Settings) to
-send the master into Live. On a Mac, allow the app to find devices on the
+**Link** in the transport works: the tempo and the bar in time with other
+Link programs on the network, and **Link Audio** (Settings) to
+send the master to them. On a Mac, allow the app to find devices on the
 local network if macOS asks; without that it sees nobody. `docs/link.md` has
 what it does and what has been checked. The host binary links Ableton Link,
 which is GPL v2 or later.
@@ -468,7 +468,7 @@ dialogs and a double click on a session file in the Finder, the account against 
 Mac's question about an unsigned download, a build signed with a Developer ID or notarized (the setup command against a real keychain, the packager signing, Apple's notary, the zip it makes), a copy fetching a newer build and putting it in, sound out of a real audio device,
 the instruments of your own (sampling one, pulling one out of a recording, an instrument file opened from a folder or exported) and Walk with a real phone,
 plug-in editor windows on a real desktop, commercial plug-ins such as
-ValhallaVintageVerb, the microphone prompt, a MIDI keyboard, Link with Ableton Live or across two
+ValhallaVintageVerb, the microphone prompt, a MIDI keyboard, Link with another Link program or across two
 machines, and a Push (the
 test only sees that the page has WebUSB and the Push block). Nor the agent
 window against Anthropic itself: no real key and no real model has answered

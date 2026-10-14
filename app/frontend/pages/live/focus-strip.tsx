@@ -470,12 +470,12 @@ export default function FocusStrip({
               aria-checked={tool === entry.tool}
               aria-label={entry.label}
               onClick={() => onToolChange(entry.tool)}
-              title={`${entry.hint} (${entry.liveKey ? `${entry.key}, or ${entry.liveKey}` : entry.key})`}
+              title={`${entry.hint} (${entry.usualKey ? `${entry.key}, or ${entry.usualKey}` : entry.key})`}
               className={`al-cell ${compact && TOOL_GLYPHS[entry.tool] ? 'al-hand__glyph' : 'al-hand__tool'} ${tool === entry.tool ? 'al-cell--on' : ''}`}
               data-testid={`focus-tool-${entry.tool}`}
               {...infoProps(
                 entry.label,
-                infoText(TOOL_HINTS[entry.tool], keysLine(entry.liveKey ? `${entry.key}, or ${entry.liveKey}` : entry.key)),
+                infoText(TOOL_HINTS[entry.tool], keysLine(entry.usualKey ? `${entry.key}, or ${entry.usualKey}` : entry.key)),
               )}
             >
               {compact && TOOL_GLYPHS[entry.tool] ? <Glyph>{TOOL_GLYPHS[entry.tool]}</Glyph> : entry.label}

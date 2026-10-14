@@ -2,7 +2,7 @@
 //
 // Left: the local sample browser, served over bb.sdk.files so a remote host's
 // folder browses like a local one. Right: the player area — drag a sample onto
-// a slot and trigger it. Ableton's browser-then-rack gesture, minus the grid.
+// a slot and trigger it.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { definePluginApp, useRpc } from "@bb/plugin-sdk/app";
 import type { rpcContract } from "./server";

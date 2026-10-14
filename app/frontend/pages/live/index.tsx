@@ -161,7 +161,9 @@ import { lanePlayheads } from './lane-playheads'
 import { InvitationNote } from './invitation-note'
 import { LinkOfferNote, useLinkOffers } from './link-offer-note'
 import { LoopOffers, answerLoopOffer } from './loop-offer'
+import { LOOP_WHOLE_HOW, loopMove, loopNote, loopsAround, selectionSpan } from './loop-selection'
 import { LoopOfferWindow } from './loop-offer-window'
+import { playedDocumentOf } from './played-piece'
 import { type LiveInputState } from './live-input-controls'
 import { linkInputsHere } from './live-input-settings'
 import { isLocalFileOf, type LocalFileName } from './local-folder'
@@ -218,7 +220,7 @@ import { Sketches, sketchKind, sketchOnField, type Sketch } from './sketches'
 import type { RealignLane } from './realign-field'
 import PaneSplitter from './pane-splitter'
 import PerformanceMeter from './performance-meter'
-import { REVERB_SETTING_TARGETS, reverbSettingsFrom, type ReverbSettings } from './reverb-controls'
+import { MASTER_SETTING_TARGETS, masterSettingsFrom, type MasterSettings } from './master-controls'
 import { adoptMade } from './adopt-made'
 import { backUpArrangement } from './arrangement-storage'
 import type { FingerTapAction } from './finger-taps'
@@ -522,7 +524,7 @@ const TAP_NOTE_MS = 2500
 /** How long the line that says what Again did stays: it is a sentence, where a tap's is two words. */
 const AGAIN_NOTE_MS = 4000
 /** What a line that passes is about: it stands where that has its place, under that name (`sayInPassing`). */
-type PassingLine = 'tap' | 'again' | 'chords' | 'merge' | 'split' | 'part'
+type PassingLine = 'tap' | 'again' | 'chords' | 'merge' | 'split' | 'part' | 'loop'
 
 /** What a sketch left without words gets in focus mode: the hand answers it. */
 const HAND_ANSWERS: SketchBlank = {
@@ -618,7 +620,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       action: (id) => mapActionRef.current(id),
     }),
   )
-  // The computer's keys have a table of their own, as in Live: a control can
+  // The computer's keys have a table of their own: a control can
   // have a key and a controller both.
   const [keySurface] = useState(() =>
     createLiveControlSurface(() => engineRef.current, {
@@ -674,6 +676,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     strokes: regions,
     sounds,
     loopEnabled,
+    brace,
     key: scale,
     chords: chordSetup,
     depth,
@@ -697,6 +700,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     setStoredMark,
     drawnAtOpen,
   } = useArrangement(browserStorage(), stationSwitches.arrangement)
+  // The piece as its loop brace has it, which is what the engine plays: the one document for the life of the page.
+  const playedDocument = useMemo(() => playedDocumentOf(arrangement), [arrangement])
   // What is pressed on a remote and is no edit of the piece is the main station's to do: the handlers
   // below ask this first, and do it here where the station plays (`use-remote-presses.ts`).
   // Read by tempo, the page says bars and beats and the field has a grid; read by time it says seconds, as it always did.
@@ -705,7 +710,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // The workstation's own knobs and faders are the arrangement's: turned, they are saved and undone with it.
   const controlsRef = useRef(controls)
   controlsRef.current = controls
-  const settings = useMemo(() => reverbSettingsFrom(controls), [controls])
+  const settings = useMemo(() => masterSettingsFrom(controls), [controls])
   // What has been made in the app (by the agent's tools): sounds, presets and
   // chains, kept as recipes beside the arrangement and listed in the browser.
   const [made] = useState(() => {
@@ -915,6 +920,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   } = useAudioStart({
     engineRef,
     document: arrangement.document,
+    played: playedDocument,
     devices: pluginDevices,
     output: audioOutput.open,
     onEngine: adoptAudio,
@@ -1095,7 +1101,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     })
   }, [])
   // A part of strokes that is selected (`stroke-range.ts`): the time between two places, on the strokes it was
-  // dragged across, as a time selection is in Live. Its strokes are the selection, and any other selection lets
+  // dragged across. Its strokes are the selection, and any other selection lets
   // go of it. What works on a stroke then works on the part of it.
   // It is held with where its strokes lay when it was made (`rangeStamp`): an undo, or an edit by an agent or
   // another station, that moves or trims one of them lets go of it, so it never lies over other audio.
@@ -1144,7 +1150,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const [previewMode, setPreviewMode] = useState(() => readStoredPreviewMode(browserStorage()))
   // How loud the browser's previews are, in dB: the fader at the foot of its pane.
   const [previewVolume, setPreviewVolume] = useState(() => readStoredPreviewVolume(browserStorage()))
-  // Whether the computer's letter keys play notes or are shortcuts, as in Live (on N here: M is the mixer).
+  // Whether the computer's letter keys play notes or are shortcuts (on N, as M is the mixer).
   const [computerKeys, setComputerKeys] = useState(() => readStoredComputerKeys(browserStorage()))
   // The pencil: on, a pen paints whatever tool is picked and a finger selects, once a pen has been seen.
   const [pencil, setPencil] = useState(() => readStoredPencil(browserStorage()))
@@ -1603,6 +1609,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     loopEnabled,
     bars,
     barBeats: barBeatsOf(pieceTime.signature),
+    playedFromSec: loopEnabled && brace ? brace.startSec : null,
+    playedToSec: loopEnabled && brace ? brace.endSec : null,
     onPlay: stopAuditions,
     linkRef,
     remote: remotePresses.remote?.status ?? null,
@@ -1625,8 +1633,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // own is, and the lanes the Realign readout lists. (Where they are moves
   // with the playhead, so the timeline asks for it as the playhead moves.)
   const laneHeads = useCallback(
-    (elapsedSec: number) => lanePlayheads(sounds, brushColours, elapsedSec),
-    [sounds, brushColours],
+    // Under a loop brace every sound comes round with the brace: no lane is anywhere of its own.
+    (elapsedSec: number) => (loopEnabled && brace ? [] : lanePlayheads(sounds, brushColours, elapsedSec)),
+    [sounds, brushColours, loopEnabled, brace],
   )
   const ownLanes: readonly RealignLane[] = useMemo(
     () =>
@@ -1808,7 +1817,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     transport === 'playing' ? null : markerAt(markers, sec),
   )
 
-  /** Set, as in Live: a marker where the playhead is, or the one it stands on taken away. */
+  /** Set: a marker where the playhead is, or the one it stands on taken away. */
   function toggleMarkerAtPlayhead() {
     const playing = transportRef.current === 'playing'
     const there = playing ? null : markerAt(arrangement.snapshot.markers, playhead.get())
@@ -1818,7 +1827,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
 
   const jumpToMarker = useCallback((marker: Marker) => placePlayhead(marker.sec), [placePlayhead])
 
-  /** The marker before the playhead, or the next one. Before the first one is the start, as in Live. */
+  /** The marker before the playhead, or the next one. Before the first one is the start. */
   function stepMarker(direction: 1 | -1) {
     const list = arrangement.snapshot.markers
     if (direction > 0) {
@@ -1832,7 +1841,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
 
   /**
    * Goes to a scene of the set on the next line. A piece that stands still
-   * starts playing, as a scene launched in Live does.
+   * starts playing.
    */
   function goToScene(sceneId: string, options: MoveOptions = {}): boolean {
     if (!perform.rig.go(sceneId, options)) return false
@@ -2477,8 +2486,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     [arrangement],
   )
 
-  function changeSetting(field: keyof ReverbSettings, value: number) {
-    changeControl(REVERB_SETTING_TARGETS[field], value)
+  function changeSetting(field: keyof MasterSettings, value: number) {
+    changeControl(MASTER_SETTING_TARGETS[field], value)
   }
 
   // Live input -----------------------------------------------------------------
@@ -2705,7 +2714,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const grainsOpenable = useMemo(() => {
     if (selected) {
       const whole = selected.sourceDurationSec
-      const into = whole && whole > 0 ? Math.min(1, Math.max(0, selected.offsetSec / whole)) : 0
+      const into = whole && whole > 0 ? Math.min(1, Math.max(0, (selected.offsetSec + (selected.phaseSec ?? 0)) / whole)) : 0
       return { soundId: selected.sampleId, name: selected.name, at: selected.reversed ? 1 - into : into }
     }
     return brushSample ? { soundId: brushSample.id, name: brushSample.name, at: undefined } : null
@@ -2723,7 +2732,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     scale: () => scale,
     chord: () => (answerChord === null ? null : (chordSetup.degrees[answerChord] ?? null)),
     stroke: () =>
-      selected ? { sampleId: selected.sampleId, name: selected.name, offsetSec: selected.offsetSec, durationSec: selected.durationSec } : null,
+      selected
+        ? { sampleId: selected.sampleId, name: selected.name, offsetSec: selected.offsetSec + (selected.phaseSec ?? 0), durationSec: selected.durationSec }
+        : null,
     load: async (soundId) => {
       const url = sampleUrl(soundId)
       return url ? ((await ensureSampleLoaded(soundId, url)) ?? null) : null
@@ -3824,7 +3835,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     return strokes.every((stroke) => quantizeClip(stroke, SNAP_SEC, LOOP_LENGTH_SEC) === stroke)
   }
 
-  /** Quantize, as Live's Mod+U: strokes onto the grid as they stand, in a piece read by tempo. One undo step. */
+  /** Quantize: strokes onto the grid as they stand, in a piece read by tempo. One undo step. */
   function quantizeStrokes(strokes: readonly SampleRegion[]) {
     // The step of the grid whether or not the snap is on: this is asked for by name.
     const moved = new Map<string, SampleRegion>()
@@ -3970,7 +3981,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     setSelection(NO_SELECTION)
   }
 
-  /** Crop, as Live's Crop Clip: the selected part stays and the rest of its strokes goes. One undo step. */
+  /** Crop: the selected part stays and the rest of its strokes goes. One undo step. */
   function cropSelected() {
     if (!range) {
       sayInPassing(CROP_NEEDS_PART, 'part')
@@ -3989,7 +4000,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
 
   /**
    * A part is dragged out on the field: from one second to another, on these strokes. They are then the
-   * selection, and stopped the playhead goes to where the part starts, as Live's insert marker does. Over whole
+   * selection, and stopped the playhead goes to where the part starts. Over whole
    * strokes only it is those strokes that are selected, as a box drawn round clips selects them. Null when no
    * stroke named lies there.
    */
@@ -4015,7 +4026,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     if (focused instanceof HTMLElement && focused !== document.body) focused.blur()
   }
 
-  /** Shift and a click while a part is selected, as in Live: its nearer end goes there, and a stroke that was clicked joins it. */
+  /** Shift and a click while a part is selected: its nearer end goes there, and a stroke that was clicked joins it. */
   function reachPart(sec: number, clipId: string | null) {
     if (!range) return
     let { fromSec, toSec } = range
@@ -4026,7 +4037,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     if (next) holdRange(next)
   }
 
-  /** Shift and an arrow: the end of the selected part moves a step, as it stretches a selection of time in Live. */
+  /** Shift and an arrow: the end of the selected part moves a step. */
   function stretchPart(direction: 1 | -1) {
     if (!range) return
     const toSec = Math.min(LOOP_LENGTH_SEC, steppedSec(range.toSec, direction))
@@ -4038,7 +4049,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   /**
    * What is selected is carried somewhere and let go: the part, which comes out of its strokes and takes the
    * place of what its sound had where it lands; or with no part selected the selected strokes, together. With
-   * `copy` a copy goes and what was there stays whole, as a drag with the copy key held does in Live. One undo
+   * `copy` a copy goes and what was there stays whole. One undo
    * step. False when nothing went anywhere.
    */
   function carrySelected(deltaSec: number, deltaRows: number, copy: boolean): boolean {
@@ -4141,9 +4152,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     sayInPassing(splitNote(outcome, place), 'split')
   }
 
-  /** Split, as its key and Find ask for it, as Live's Mod+E: at the playhead, the strokes selected, or with none every stroke it lies on. */
+  /** Split, as its key and Find ask for it: at the playhead, the strokes selected, or with none every stroke it lies on. */
   function splitAtPlayhead() {
-    // With a part selected the cuts are at its two ends, as Live splits a selection of time.
+    // With a part selected the cuts are at its two ends.
     if (range) {
       const carved = carveRange(arrangement.strokes, range)
       if (carved.cut.length === 0) {
@@ -4157,6 +4168,30 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       return
     }
     splitStrokes(playhead.get(), chosen.length > 0 ? new Set(chosen.map((stroke) => stroke.id)) : null, 'the playhead')
+  }
+
+  /** What Loop Selection would be about now (`loop-selection.ts`): the selected part, or the selected strokes; null with nothing selected. */
+  const loopSpan = selectionSpan(range, chosen)
+
+  /** The loop brace goes around what is selected, with the loop on: the stroke's menu, and the key where it does not switch the loop. One undo step. */
+  function loopAroundSelected() {
+    if (!loopSpan) return
+    sayInPassing(loopNote(loopSpan, arrangement.loopAround(loopSpan.fromSec, loopSpan.toSec)), 'loop')
+  }
+
+  /**
+   * Loop Selection, as its key and Find ask for it: the brace goes around the selected part, or
+   * the selected strokes. With nothing selected, and with the loop on around that already, it is the loop's
+   * switch, as it was before there was a brace to move.
+   */
+  function loopSelected() {
+    if (loopMove(loopSpan, { brace, loopEnabled }, LOOP_LENGTH_SEC).kind === 'around') loopAroundSelected()
+    else arrangement.setLoopEnabled(!loopEnabled)
+  }
+
+  /** The loop is the whole piece again: a double-click on the brace, and Find. One undo step. */
+  function loopWholePiece() {
+    if (arrangement.loopWhole()) sayInPassing('The loop is the whole piece again.', 'loop')
   }
 
   // What Copy or Cut took, strokes or a part of strokes: the app's own clipboard, kept while the page is open.
@@ -4199,8 +4234,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   }
 
   /**
-   * Lays what was copied down at the playhead, on the rows it came from, as
-   * Live pastes at its insert marker: one undo step. Several strokes lie as
+   * Lays what was copied down at the playhead, on the rows it came from:
+   * one undo step. Several strokes lie as
    * far from each other as they did, and a part takes the place of what its
    * sound had there. Stopped, the playhead goes to the end of what was
    * pasted, so the next paste lands after it and not on top of it.
@@ -4231,7 +4266,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     arrangement.setBars(next)
   }
 
-  /** Twice the piece, with everything painted again in the second half: Live's Duplicate Time. */
+  /** Twice the piece, with everything painted again in the second half. */
   function duplicateLoop() {
     arrangement.duplicateBars()
   }
@@ -4292,6 +4327,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     if (arrangement.bpm !== tempoBefore) retime(tempoBefore / arrangement.bpm)
     // Another piece is no change of tempo: nothing more moves when the page is drawn with it.
     tempoSeen(arrangement.bpm)
+    // The piece that left may have had a loop brace, and its start was then the start of that: this one starts
+    // at the start of its own loop.
+    placePlayhead(0)
     // In a Link session with others in it, the session's tempo is the one that stays. A main
     // station's piece keeps the tempo it has there: a remote does not set it.
     if (own) linkRef.current?.fieldReplaced()
@@ -4629,7 +4667,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
    * keys meant for the stroke just picked.
    */
   const selectOnField = useCallback((clipId: string | null) => {
-    // A press on the field lets go of a selected part, as a click lets go of a selection of time in Live.
+    // A press on the field lets go of a selected part.
     setRangeHeld(null)
     setSelectedId(clipId)
     setPickedMarkerId(null)
@@ -4660,7 +4698,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     [beginGesture, endGesture],
   )
 
-  /** The arrow keys, as in Live: the selected stroke moves a grid step, and with none selected the playhead does. */
+  /** The arrow keys: the selected stroke moves a grid step, and with none selected the playhead does. */
   function nudge(direction: 1 | -1) {
     if (selectedMarker) {
       arrangement.setMarkers(
@@ -4893,7 +4931,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     }
     switch (action) {
       case 'transport.spaceStop':
-        // Ableton Space: play starts where the playhead was last put, and stop returns to it.
+        // Space: play starts where the playhead was last put, and stop returns to it.
         if (transportRef.current === 'playing') {
           changeTransport('stopped')
           return
@@ -4969,7 +5007,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         void keep.keep()
         return
       case 'loop.toggle':
-        arrangement.setLoopEnabled(!loopEnabled)
+        loopSelected()
         return
       case 'history.undo':
         undoStep()
@@ -4990,7 +5028,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         saveSessionAs()
         return
       case 'session.export':
-        // Live's key opens its export dialog; here a second press, with the panel open on the export, exports.
+        // The first press opens the panel on the export; a second press, with the panel open on the export, exports.
         if (!exportOpen || exportPage !== 'export') showExport(true, 'export')
         else if (canExport) void exportAudio()
         return
@@ -5038,7 +5076,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         setTool('automate')
         return
       case 'tool.drawMode':
-        // Live's B: into the pencil, and out of it again.
+        // B: into the pencil, and out of it again.
         setTool(tool === 'paint' ? 'select' : 'paint')
         return
       case 'tool.automationMode':
@@ -5255,6 +5293,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     click,
     onClick: () => changeClick(!click),
     loopEnabled,
+    braced: brace !== null,
+    onLoopWhole: loopWholePiece,
     strokeSelected: chosen.length > 0,
     partSelected: range !== null,
     agentBusy: agent.window.busy,
@@ -6692,8 +6732,17 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           className="truncate px-1.5 text-[10px] text-al-muted"
           role="status"
           title={tapNote.says}
-          data-testid={tapNote.of === 'again' ? 'again-note' : tapNote.of === 'chords' ? 'chords-note' : tapNote.of === 'merge' ? 'merge-note' : tapNote.of === 'split' ? 'split-note' : tapNote.of === 'part' ? 'part-note' : 'tap-note'}
-          {...(tapNote.of === 'part'
+          data-testid={tapNote.of === 'again' ? 'again-note' : tapNote.of === 'chords' ? 'chords-note' : tapNote.of === 'merge' ? 'merge-note' : tapNote.of === 'split' ? 'split-note' : tapNote.of === 'part' ? 'part-note' : tapNote.of === 'loop' ? 'loop-note' : 'tap-note'}
+          {...(tapNote.of === 'loop'
+            ? infoProps(
+                'Loop selection',
+                infoText(
+                  'The loop brace was put around what is selected, or back around the whole piece. This line says how much of the piece the loop now comes round on, and goes after a moment. Nothing is taken off the field: what lies outside the brace is not heard while the loop is on.',
+                  keyLine('loop.toggle'),
+                  `${LOOP_WHOLE_HOW}.`,
+                ),
+              )
+            : tapNote.of === 'part'
             ? infoProps(
                 'Part of a stroke',
                 infoText(
@@ -6906,7 +6955,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       onNewSeed={() => arrangement.setSeed(anotherSeed(seed))}
     />
   )
-  // The right end of the top bar, in the order of Ableton Live's control bar: the computer
+  // The right end of the top bar, in this order: the computer
   // keyboard's switch, Key and MIDI map, then the load. On a small screen they wait in the menu.
   const perfCell = (
     <PerformanceMeter
@@ -6937,12 +6986,12 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           infoText(
             computerKeys
               ? 'On: the letters A to L and the row above them play the instrument, and Z and X move the octave. Turn it off and those letters are shortcuts: A the automate tool, S solo, W the whole loop.'
-              : 'Off: the letters are shortcuts (A the automate tool, S solo, W the whole loop) and play no notes. Turn it on to play the instrument from the computer keyboard, as in Ableton Live.',
+              : 'Off: the letters are shortcuts (A the automate tool, S solo, W the whole loop) and play no notes. Turn it on to play the instrument from the computer keyboard.',
             keyLine('keyboard.toggle'),
           ),
         )}
       >
-        {/* A few keys of a piano, as on the same switch in Ableton Live. */}
+        {/* A few keys of a piano. */}
         <svg viewBox="0 0 13 10" className="h-2.5 w-[13px]" aria-hidden="true" fill="none" stroke="currentColor">
           <path d="M0.5 0.5 H12.5 V9.5 H0.5 Z M4.5 5.5 V9.5 M8.5 5.5 V9.5" />
           <path d="M3 1 H6 V5.5 H3 Z M7 1 H10 V5.5 H7 Z" fill="currentColor" stroke="none" />
@@ -6962,7 +7011,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           infoText(
             mapping.mode === 'key'
               ? 'Key Map is on: click a boxed control or a marker, then press the key it should have. Press again, or Esc, to leave.'
-              : 'Gives keys of the computer keyboard to buttons, markers and knobs, as in Ableton Live: every control that can take one is boxed, a click picks one, and the next key pressed is its key. A mapped key is no longer a shortcut or a note.',
+              : 'Gives keys of the computer keyboard to buttons, markers and knobs: every control that can take one is boxed, a click picks one, and the next key pressed is its key. A mapped key is no longer a shortcut or a note.',
             keyLine('view.keyMap'),
           ),
         )}
@@ -6982,7 +7031,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           infoText(
             mapping.mode === 'midi'
               ? 'MIDI Map is on: click a boxed control or a marker, then move a knob or fader or hit a pad on the controller. Press again, or Esc, to leave.'
-              : 'Gives the knobs, faders, pads and pedals of a MIDI controller to buttons, markers and knobs, as in Ableton Live: a click picks a boxed control, and the next thing moved on the controller is its. MIDI has to be connected first: Connect MIDI, in the sheet What plays the Keys, which Set up inputs in the Play block of the Keys opens.',
+              : 'Gives the knobs, faders, pads and pedals of a MIDI controller to buttons, markers and knobs: a click picks a boxed control, and the next thing moved on the controller is its. MIDI has to be connected first: Connect MIDI, in the sheet What plays the Keys, which Set up inputs in the Play block of the Keys opens.',
             keyLine('view.midiMap'),
           ),
         )}
@@ -7027,7 +7076,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         infoText(
           infoView
             ? 'Hides the box in the bottom left corner that says what the control under the pointer does. The bottom bar takes its room.'
-            : 'Shows a box in the bottom left corner that says what the control under the pointer does, as the Info View of Ableton Live does.',
+            : 'Shows a box in the bottom left corner that says what the control under the pointer does.',
           keyLine('view.info'),
         ),
       )}
@@ -7309,7 +7358,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             'Top bar',
             layout.menuBar
               ? `Playing, recording, undo and redo, in one row on a screen this small. Menu, at its left, opens the rest under it: saving, Link, ${byTempo ? 'the tempo, the time signature and the grid, ' : ''}the key, the seed, export and publish, the computer keyboard, the mapping modes, the info view, the agent${macApp ? ', the settings and the way to the Mac app' : ' and the settings'}. Notes about the audio show under the row.${byTempo ? '' : NO_TEMPO_CELL}`
-              : `From the left: the browser switch, the session and its file, then playing and recording, where the playhead is, Link and the key. On the right: the output level, export with publish and the agent, and at the end, as in Ableton Live, the computer keyboard, the Key and MIDI mapping modes and the load of the audio engine. Notes about the audio, exports and uploads show in between. In a window too narrow for one row the right half goes onto a second row, so nothing is cut off.${byTempo ? ' The tempo, the time signature and the grid are at the foot of the page, beside undo.' : NO_TEMPO_CELL}`,
+              : `From the left: the browser switch, the session and its file, then playing and recording, where the playhead is, Link and the key. On the right: the output level, export with publish and the agent, and at the end the computer keyboard, the Key and MIDI mapping modes and the load of the audio engine. Notes about the audio, exports and uploads show in between. In a window too narrow for one row the right half goes onto a second row, so nothing is cut off.${byTempo ? ' The tempo, the time signature and the grid are at the foot of the page, beside undo.' : NO_TEMPO_CELL}`,
           )}
         >
          {/* Under a one-row bar the notes have no cell to stand in: they show below it, over the field's edge. */}
@@ -7493,7 +7542,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           {/* Where there is no status bar to hold it: a small screen, and focus mode, where its key still opens the panel. */}
           {layout.statusRows === 0 && settingsCell}
           {layout.statusRows === 0 && macAppCell}
-          {/* As at the right end of Ableton Live's control bar: the computer keyboard, Key, MIDI, then the load. */}
+          {/* At the right end: the computer keyboard, Key, MIDI, then the load. */}
           {!layout.menuBar && mapCells}
           {!layout.menuBar && perfCell}
           </div>
@@ -7784,6 +7833,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           time={pieceTime}
           grid={grid}
           loopEnabled={loopEnabled}
+          brace={brace}
+          onLoopWhole={loopWholePiece}
           onBarsChange={changeBars}
           onSeek={placePlayhead}
           zoom={zoom}
@@ -7986,6 +8037,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
                 value: realign,
                 onChange: (next) => arrangement.setRealign(next),
                 loopEnabled,
+                braced: brace !== null,
                 playhead,
                 meetsEverySec,
                 lanes: ownLanes,
@@ -8498,6 +8550,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             onMute={() => (menuPart || menuSeveral ? muteSelected() : changeClip({ ...menuStroke, muted: !menuStroke.muted }))}
             onDelete={() => (menuPart || menuSeveral ? deleteSelected() : removeClip(menuStroke.id))}
             onMerge={mergeSelected}
+            onLoop={loopAroundSelected}
+            loopHeld={loopsAround(loopSpan, { brace, loopEnabled }, LOOP_LENGTH_SEC) ? 'The loop is around this already.' : undefined}
             splitHere={strokeMenu.on !== undefined}
             onSplit={() => {
               // With a part selected the cuts are at its two ends, wherever the menu was asked for.

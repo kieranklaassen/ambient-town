@@ -290,12 +290,12 @@ describe('the display', () => {
     expect(push.frames).toBe(1)
   })
 
-  it('says who holds it when Live does', async () => {
+  it('says another program holds it when one does', async () => {
     const { connection } = await rig({ push: { displayBusy: true } })
     await connection.connect()
     await connection.connectScreen(true)
     expect(connection.status().screen).toBe('off')
-    expect(connection.status().screenError).toMatch(/Quit Ableton Live/)
+    expect(connection.status().screenError).toMatch(/Quit the Push's own software/)
   })
 
   it('is left out where there is no WebUSB', async () => {

@@ -29,8 +29,9 @@ import {
 
 import type { TakeRecorderHostMessage, TakeRecorderMessage } from '@/audio/take-recorder'
 
-import { MASTER_LIMITER, masterLimiterOf } from '@/audio/arrangement-score'
+import { MASTER_LIMITER } from '@/audio/arrangement-score'
 import { LiveEngine } from '@/audio/live-engine'
+import { playedDocumentOf } from '@/pages/live/played-piece'
 
 import { createTestHost, type TestHost, type TestHostOptions } from './testing'
 
@@ -102,9 +103,11 @@ export interface AudioTestHostOptions extends TestHostOptions {
 /** A test host whose audio has started: its engine plays the host's own arrangement. */
 export async function createAudioTestHost(options: AudioTestHostOptions = {}): Promise<AudioTestHost> {
   const host = createTestHost(options)
-  const limiter = masterLimiterOf(host.arrangement.document.score)
-  if (options.bareMaster && limiter) {
-    host.arrangement.document.apply({ type: 'device.remove', id: limiter.id }, { history: false })
+  if (options.bareMaster) {
+    // Its plate too: nothing is on it.
+    for (const device of [...host.arrangement.document.score.master.inserts]) {
+      host.arrangement.document.apply({ type: 'device.remove', id: device.id }, { history: false })
+    }
   }
   const [engineModule, plateModule] = await compiled()
   const context = createMockContext({ sampleRate: 48_000 })
@@ -114,6 +117,7 @@ export async function createAudioTestHost(options: AudioTestHostOptions = {}): P
       instrument: { wasm: engineModule, createNode: mockNodeFactory },
       plate: { wasm: plateModule, createNode: mockNodeFactory, processorUrl: '/wasm-device.js' },
       register: (devices) => standInFor(devices, MASTER_LIMITER),
+      played: playedDocumentOf(host.arrangement),
       // What `listen` hears through: a test hands these the chunks a worklet would post.
       ears: { createNode: options.silentEars ? silentEarFactory : mockNodeFactory, processorUrl: '/take-recorder.js' },
     },

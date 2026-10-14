@@ -1,5 +1,7 @@
 import { useEffect, useReducer, useRef } from 'react'
 
+import { loopFromSec } from '@/audio/loop-brace'
+
 // Where the playhead is, kept outside React.
 //
 // While the transport plays the playhead moves on every frame. Held in the
@@ -12,7 +14,11 @@ export interface PlayheadStore {
   get(): number
   /** How far the timeline had run when the pass the playhead is in began. */
   passStart(): number
-  /** How long the timeline has run since Stop, every pass counted in. */
+  /**
+   * How long the timeline has run since Stop, every pass counted in. Under a
+   * loop brace that is the transport's count, from the brace's start, while
+   * the playhead is a place on the piece's timeline.
+   */
   elapsed(): number
   /**
    * Puts the playhead somewhere, and with `passStartSec` says where its pass
@@ -31,7 +37,7 @@ export function createPlayheadStore(sec = 0, passStartSec = 0): PlayheadStore {
   return {
     get: () => position,
     passStart: () => passStart,
-    elapsed: () => passStart + position,
+    elapsed: () => Math.max(0, passStart + position - loopFromSec()),
     set(nextSec, nextPassStartSec = passStart) {
       if (nextSec === position && nextPassStartSec === passStart) return
       position = nextSec

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// Two things a stroke on the paint field does as a clip does in Ableton Live.
+// Two things a stroke on the paint field does.
 // Dragged with the copy key held (Option on a Mac, Ctrl elsewhere) the stroke
 // stays where it stood and the drag carries a copy, which lands on the beat
 // and is one undo step. Double-clicked, it asks for the effects of its sound,

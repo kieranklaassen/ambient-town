@@ -25,14 +25,14 @@ import {
   type MapTarget,
 } from './map-targets'
 
-// Key Map and MIDI Map, as Ableton Live has them. In a map mode a click on a
+// Key Map and MIDI Map. In a map mode a click on a
 // control picks it instead of working it, and the next key pressed (Key Map)
 // or the next thing moved on a controller (MIDI Map) is given to it. Out of
 // the mode, a key that was given to something does that and nothing else: it
 // is no longer its shortcut, and no longer a note of the computer keyboard.
 //
 // The keys and the controllers are two tables (two control surfaces over one
-// engine), because a control may have one of each, as in Live.
+// engine), because a control may have one of each.
 
 export interface MapSelection extends MapTarget {
   /** `controlTargetKey(target)`. */

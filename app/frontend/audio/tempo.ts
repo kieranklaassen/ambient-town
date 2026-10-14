@@ -186,7 +186,7 @@ export interface FieldGrid {
   snap: boolean
 }
 
-/** The steps a grid can have, widest first, as Ableton Live's fixed grid has them. */
+/** The steps a grid can have, widest first. */
 export const GRID_STEPS = ['8 bars', '4 bars', '2 bars', '1 bar', '1/2', '1/4', '1/8', '1/16', '1/32'] as const
 export type GridStep = (typeof GRID_STEPS)[number]
 

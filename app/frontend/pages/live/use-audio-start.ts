@@ -70,6 +70,8 @@ interface UseAudioStartOptions {
   engineRef: RefObject<LiveEngine | null>
   /** The arrangement the engine follows from its first moment. */
   document: ScoreDocument
+  /** The same piece as its loop brace has it, which is what the engine plays (`played-piece.ts`); left out, the arrangement as it stands. */
+  played?: ScoreDocument
   /** More devices for the engine, waited for before its context opens (the desktop app's plug-ins). */
   devices?: () => Promise<LiveEngineDeviceOptions>
   /** The device to play to and the buffer to ask it for, read as the context is about to open. */
@@ -98,6 +100,7 @@ interface UseAudioStartOptions {
 export function useAudioStart({
   engineRef,
   document,
+  played,
   devices,
   output,
   onEngine,
@@ -147,7 +150,7 @@ export function useAudioStart({
       opened.addEventListener('statechange', () => {
         if (contextRef.current === opened) setContextState(opened.state)
       })
-      const engine = await LiveEngine.start(document, extra, opened)
+      const engine = await LiveEngine.start(document, { ...extra, played }, opened)
       if (!mountedRef.current || !wantedRef.current) {
         // The page went away, or was switched off, while the engine was being built.
         contextRef.current = null
@@ -168,7 +171,7 @@ export function useAudioStart({
     } finally {
       startingRef.current = false
     }
-  }, [engineRef, document])
+  }, [engineRef, document, played])
 
   useEffect(() => {
     mountedRef.current = true

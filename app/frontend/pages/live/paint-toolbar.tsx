@@ -141,6 +141,8 @@ interface PaintToolbarProps {
     value: Realign;
     onChange: (realign: Realign) => void;
     loopEnabled: boolean;
+    /** The loop is around a part of the piece: the choice waits. */
+    braced?: boolean;
     /** Where the playhead is: the countdown to when every sound is at its start together again listens to it. */
     playhead: PlayheadStore;
     /** How often every sound is at its start together, in seconds. */
@@ -988,7 +990,7 @@ export default function PaintToolbar({
           type="button"
           role="radio"
           aria-checked={tool === entry.tool}
-          title={`${entry.hint} (${entry.liveKey ? `${entry.key}, or ${entry.liveKey}` : entry.key})`}
+          title={`${entry.hint} (${entry.usualKey ? `${entry.key}, or ${entry.usualKey}` : entry.key})`}
           onPointerDown={(event) => holdTool(event, entry.tool)}
           onPointerUp={letGoOfTool}
           onPointerCancel={letGoOfTool}
@@ -1009,7 +1011,7 @@ export default function PaintToolbar({
                 toolHint("paint", null, { hasBrush: false }),
               handSelects && HELD_TOOL_INFO,
               keysLine(
-                entry.liveKey ? `${entry.key}, or ${entry.liveKey}` : entry.key,
+                entry.usualKey ? `${entry.key}, or ${entry.usualKey}` : entry.key,
               ),
             ),
           )}
@@ -1225,6 +1227,7 @@ export default function PaintToolbar({
           realign={realign.value}
           onChange={realign.onChange}
           loopEnabled={realign.loopEnabled}
+          braced={realign.braced}
           playhead={realign.playhead}
           meetsEverySec={realign.meetsEverySec}
           lanes={realign.lanes}
@@ -1239,6 +1242,7 @@ export default function PaintToolbar({
           realign={realign.value}
           onChange={realign.onChange}
           loopEnabled={realign.loopEnabled}
+          braced={realign.braced}
           playhead={realign.playhead}
           meetsEverySec={realign.meetsEverySec}
           lanes={realign.lanes}
