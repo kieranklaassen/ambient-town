@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 //
-// The pip on a row of the sound list: a stroke of that sound can differ from
-// pass to pass (pages/live/stroke-pass-marks.ts). It is the bar a stroke draws for
-// each of its different passes, beside the sound's kind, so the mark is met
-// in the list before it is met on the field.
+// The pip on a row of the sound list: a stroke of that sound can be played a
+// way (pages/live/stroke-pass-marks.ts), so its passes differ. It is the bar
+// a stroke draws for each of its different passes, beside the sound's kind,
+// so the mark is met in the list before it is met on the field, and a sound
+// with it has a way to pick under Randomize.
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
@@ -12,7 +13,7 @@ import { cleanup, render, screen, within } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { chordMoves, soundDegree } from '@kieranklaassen/live-mix/dsp'
+import { waysFor } from '@kieranklaassen/live-mix/dsp'
 import { resolveInfo } from '@kieranklaassen/live-mix/react'
 
 import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
@@ -30,17 +31,18 @@ afterEach(() => {
 
 type Props = ComponentProps<typeof SampleBrowser>
 
-/** A sound of the bank the library can put on another chord, and one played on a kit, whose keys are drums. */
-const moving = FACTORY_SAMPLES.find((each) => soundDegree(each.sound) !== null && chordMoves(each.sound).length > 0)
-const kit = FACTORY_SAMPLES.find((each) => each.sound.kit)
-if (!moving || !kit) throw new Error('The bank has no sound that takes chords, or none played on a kit: this file needs both.')
+/** A sound of the bank a way can play, a drone of one held note, and a sound no way has anything to play on. */
+const moving = FACTORY_SAMPLES.find((each) => !each.sound.loopCrossfadeSec && waysFor(each.sound).length > 0)
+const drone = FACTORY_SAMPLES.find((each) => each.sound.loopCrossfadeSec && each.sound.phrase.notes.length === 1 && !each.sound.kit && each.sound.source === undefined)
+const still = FACTORY_SAMPLES.find((each) => waysFor(each.sound).length === 0)
+if (!moving || !drone || !still) throw new Error('The bank has no phrase a way can play, no drone of one note, or no sound without a way: this file needs all three.')
 const item = (id: number) => FACTORY_SAMPLE_ITEMS.find((each) => each.id === id)!
 const FILE = { id: 7, name: 'Rain.wav', url: '/samples/rain.wav' }
 
 function show(view: BrowserView, overrides: Partial<Props> = {}) {
   const props = {
     samples: [FILE],
-    factorySamples: [item(moving!.id), item(kit!.id)],
+    factorySamples: [item(moving!.id), item(drone!.id), item(still!.id)],
     localSamples: [],
     view,
     enabled: true,
@@ -60,7 +62,7 @@ const rowOf = (name: string) => screen.getByText(name).closest('[data-testid="sa
 const pipOf = (name: string) => within(rowOf(name)).queryByTestId('sample-pass-pip')
 
 describe('the pip on a row of the sound list', () => {
-  it('stands right after the kind of a sound whose strokes can take chords in turn, and the row says what it is', () => {
+  it('stands right after the kind of a sound whose strokes can be played a way, and the row says what it is', () => {
     show({ mode: 'samples', tab: 'factory' })
     const pip = pipOf(moving.name)
     expect(pip).not.toBeNull()
@@ -70,10 +72,16 @@ describe('the pip on a row of the sound list', () => {
     expect(resolveInfo(rowOf(moving.name))!.text).toContain(PASS_PIP_WORDS)
   })
 
-  it('is not on a sound played on a kit, and that row says what it said', () => {
+  it('is on a drone of one held note: a way lends it a chord to play', () => {
     show({ mode: 'samples', tab: 'factory' })
-    expect(pipOf(kit.name)).toBeNull()
-    expect(resolveInfo(rowOf(kit.name))!.text).not.toMatch(/pip/)
+    expect(pipOf(drone.name)).not.toBeNull()
+    expect(resolveInfo(rowOf(drone.name))!.text).toContain(PASS_PIP_WORDS)
+  })
+
+  it('is not on a sound no way has anything to play on, and that row says what it said', () => {
+    show({ mode: 'samples', tab: 'factory' })
+    expect(pipOf(still.name)).toBeNull()
+    expect(resolveInfo(rowOf(still.name))!.text).not.toMatch(/pip/)
   })
 
   it('is not on a file: a recording has nothing to play another way', () => {

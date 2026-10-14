@@ -361,7 +361,7 @@ const TAG_NOUN = {
   about: 'The colours are the tags given to the files on this Mac, in its own file window; the app reads them and changes none.',
 }
 /** What the pip beside a sound's kind says, in the row's info text: the mark a stroke shows its passes with. */
-export const PASS_PIP_WORDS = 'a pip (a stroke of it can take chords in turn, so its passes can differ)'
+export const PASS_PIP_WORDS = 'a pip (a stroke of it can be played a way, so its passes differ: Way, under Randomize in the bottom bar)'
 const TREE_STEP_PX = 12
 /** Where a row's icon and name begin after its play cell (`px-1.5`): a row of the tree stands in from there. */
 const ROW_INSET_PX = 6
@@ -666,7 +666,7 @@ export default function SampleBrowser({ remote = null, samples, library, factory
     // The colours its file is tagged with on the Mac, where the desktop app reads them.
     const tagged = tags?.get(sample.id)
     const dots = tagDots(tagged)
-    // A stroke of it can differ from pass to pass (stroke-pass-marks.ts): the pip a stroke shows its passes with, beside its kind.
+    // A stroke of it can be played a way (stroke-pass-marks.ts): the pip a stroke shows its passes with, beside its kind.
     const moves = soundCanMove(sample.id)
     const marks = [kind && `its kind (${soundKindLabel(kind, sample.id)})`, moves && PASS_PIP_WORDS, dots.length > 0 && `the tags its file has on this Mac (${tagsInShort(tagged)})`, bpm != null && 'its tempo in BPM', durationSec != null && 'its length', colour && 'a dot in its colour on the field'].filter(Boolean).join(', ')
     const heard = previewMode && enabled

@@ -125,7 +125,9 @@ describe('list_sounds', () => {
       durationSec: first.sound.durationSec,
       description: first.sound.description,
       strokes: 0,
-      // It has chords to stand on, so a stroke of it can take them in turn: the pip beside its kind in the list.
+      // A way has passes to play on it: the pip beside its kind in the list.
+      takesWay: true,
+      // It has chords to stand on, so a stroke of it can take them in turn.
       passesCanDiffer: true,
     })
   })

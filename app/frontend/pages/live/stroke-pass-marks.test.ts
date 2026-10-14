@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { chordMoves, soundDegree } from '@kieranklaassen/live-mix/dsp'
+import { chordMoves, soundDegree, waysFor } from '@kieranklaassen/live-mix/dsp'
 
 import { FACTORY_SAMPLES, FACTORY_SAMPLE_ID_BASE, variantNotes, variantOnChord, variantSampleId } from '@/audio/factory-sounds'
 
 import { regionToClip, strokeTurns } from './regions-to-clips'
 import { strokeAudioIds } from './stroke-chords'
-import { passKey, playedFromNotes, soundCanMove, roundOnPass, marksOnPass, strokeRound } from './stroke-pass-marks'
+import { passKey, playedFromNotes, soundCanMove, soundTakesChords, roundOnPass, marksOnPass, strokeRound } from './stroke-pass-marks'
 import { withStay } from './stroke-passes'
 import { createSampleRegion, type SampleRegion } from './timeline-model'
 
@@ -192,24 +192,50 @@ describe('the different passes of a stroke that takes chords in turn', () => {
   })
 })
 
-describe('a sound whose strokes can differ from pass to pass', () => {
-  it('is one with two or more chords to stand on, and no kit, file or take', () => {
+describe('a sound whose strokes can be played a way', () => {
+  it('is one a way has two different passes on, a held note among them, and no file or take', () => {
     expect(soundCanMove(pad.sample.id)).toBe(true)
-    const kit = FACTORY_SAMPLES.find((each) => each.sound.kit)
-    if (!kit) throw new Error('The bank has no sound played on a kit: this test needs one.')
-    expect(soundCanMove(kit.id)).toBe(false)
+    // A drone of one held note: it is lent a chord of its key, and the ways of a held chord play it.
+    const drone = FACTORY_SAMPLES.find((each) => each.sound.loopCrossfadeSec && each.sound.phrase.notes.length === 1 && !each.sound.kit && each.sound.source === undefined)
+    if (!drone) throw new Error('The bank has no sound of one held note: this test needs one.')
+    expect(soundCanMove(drone.id)).toBe(true)
+    // A sound no way has anything to play on.
+    const still = FACTORY_SAMPLES.find((each) => waysFor(each.sound).length === 0)
+    if (!still) throw new Error('Every sound of the bank has a way: this test needs one without.')
+    expect(soundCanMove(still.id)).toBe(false)
     expect(soundCanMove(7)).toBe(false)
     // A pack's sound that is not here yet cannot, and is asked again when it is: a "no" is not kept.
     expect(soundCanMove(FACTORY_SAMPLE_ID_BASE + 800_000)).toBe(false)
-    const late = FACTORY_SAMPLES.find((each) => each !== pad.sample && soundDegree(each.sound) !== null && chordMoves(each.sound).length >= 1)
-    if (!late) throw new Error('The bank has one sound that takes chords: this test needs two.')
+    const late = FACTORY_SAMPLES.find((each) => each !== pad.sample && each !== drone && waysFor(each.sound).length > 0)
+    if (!late) throw new Error('The bank has two sounds with a way: this test needs three.')
     arriving.add(late.id)
     expect(soundCanMove(late.id)).toBe(false)
     arriving.clear()
     expect(soundCanMove(late.id)).toBe(true)
+    // Through the whole bank: it can where the library lists a way for the sound as written.
+    for (const each of FACTORY_SAMPLES) {
+      expect(soundCanMove(each.id), each.name).toBe(waysFor(each.sound).length > 0)
+    }
+  })
+})
+
+describe('a sound whose strokes can take chords in turn', () => {
+  it('is one with two or more chords to stand on, and no kit, file or take', () => {
+    expect(soundTakesChords(pad.sample.id)).toBe(true)
+    const kit = FACTORY_SAMPLES.find((each) => each.sound.kit)
+    if (!kit) throw new Error('The bank has no sound played on a kit: this test needs one.')
+    expect(soundTakesChords(kit.id)).toBe(false)
+    expect(soundTakesChords(7)).toBe(false)
+    expect(soundTakesChords(FACTORY_SAMPLE_ID_BASE + 800_000)).toBe(false)
+    const late = FACTORY_SAMPLES.find((each) => each !== pad.sample && soundDegree(each.sound) !== null && chordMoves(each.sound).length >= 1)
+    if (!late) throw new Error('The bank has one sound that takes chords: this test needs two.')
+    arriving.add(late.id)
+    expect(soundTakesChords(late.id)).toBe(false)
+    arriving.clear()
+    expect(soundTakesChords(late.id)).toBe(true)
     // Through the whole bank: it can where the library names its chord and has another to move it to.
     for (const each of FACTORY_SAMPLES) {
-      expect(soundCanMove(each.id), each.name).toBe(soundDegree(each.sound) !== null && chordMoves(each.sound).length >= 1)
+      expect(soundTakesChords(each.id), each.name).toBe(soundDegree(each.sound) !== null && chordMoves(each.sound).length >= 1)
     }
   })
 })
