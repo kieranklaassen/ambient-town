@@ -36,13 +36,11 @@ function show(overrides: Partial<Props> = {}) {
   const props = {
     samples: [],
     localSamples: LOCAL,
-    localFolderName: 'Sounds',
     view: LOCAL_VIEW,
     enabled: true,
     playingSampleId: null,
     onPlay: vi.fn<Props['onPlay']>(),
     onStop: vi.fn<Props['onStop']>(),
-    onLocalSamplesChange: vi.fn<Props['onLocalSamplesChange']>(),
     brushSampleId: null,
     onPickBrush: vi.fn<Props['onPickBrush']>(),
     brushColours: new Map<number, number>(),

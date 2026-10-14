@@ -1703,9 +1703,20 @@ describe(
     let app
     let page
     let problems
+    let dialogs
 
     const call = (tool, args = {}) =>
       page.evaluate(([name, given]) => globalThis.ambientLive.call(name, given), [tool, args])
+    const open = async () => {
+      ;({ app, page, problems } = await launch(home, { AMBIENT_LIVE_PLUGIN_HOST: join(home, 'no-such-build') }))
+      dialogs = await standInDialogs(app)
+      await page.getByTestId('audio-started').waitFor()
+    }
+    /** The folders under Local as their heads show them: what each is called and how many files it counts. */
+    const heads = () =>
+      page.getByTestId('local-folder').evaluateAll((sections) =>
+        sections.map((section) => [section.getAttribute('aria-label'), section.querySelector('[data-testid=group-count]').textContent]),
+      )
 
     before(async () => {
       home = mkdtempSync(join(tmpdir(), 'ambient-live-desktop-'))
@@ -1718,8 +1729,7 @@ describe(
       // What a Mac leaves beside a file on a drive that is not its own.
       writeFileSync(join(folder, '._tone.mp3'), 'Mac OS X        ')
       writeFileSync(join(folder, 'cover.jpg'), 'not listed')
-      ;({ app, page, problems } = await launch(home, { AMBIENT_LIVE_PLUGIN_HOST: join(home, 'no-such-build') }))
-      await page.getByTestId('audio-started').waitFor()
+      await open()
     })
 
     after(async () => {
@@ -1727,13 +1737,19 @@ describe(
       if (home) rmSync(home, { recursive: true, force: true })
     })
 
-    it('lists the audio files of a folder, in the order of their names', async () => {
+    it('adds a folder under Local and lists its audio files, in the order of their names', async () => {
       await page.getByTestId('browser-tab-local').click()
-      // Driven as this test drives it, the page takes its files from a file input; a person gets the system's folder dialog.
-      const chooser = page.waitForEvent('filechooser')
-      await page.getByTestId('open-local-folder').click()
-      await (await chooser).setFiles(folder)
-      await page.getByTestId('clear-local-folder').waitFor()
+      // The folder that is always there, for voice memos, with none picked yet; nothing is added.
+      assert.deepEqual(await heads(), [['Voice memos', '0']])
+      assert.equal(await page.getByTestId('add-local-folder').textContent(), 'Add folder')
+      // The shell shows the system's folder panel, which the test answers; a person picks the folder there.
+      await dialogs.pick(folder)
+      await page.getByTestId('add-local-folder').click()
+      await page.getByTestId('local-folder-remove').waitFor()
+      assert.deepEqual((await dialogs.shown()).at(-1), ['open', home])
+      assert.deepEqual(await heads(), [['Voice memos', '0'], ['Sounds', '8']])
+      const head = page.locator('[data-testid=local-folder][data-folder=added]').getByTestId('local-folder-fold')
+      assert.equal(await head.getAttribute('title'), folder)
       const listed = await call('list_sounds', { source: 'local' })
       assert.deepEqual(
         listed.result.sounds.map((sound) => sound.name),
@@ -1775,6 +1791,85 @@ describe(
         Object.entries(reasons),
       )
       assert.equal(after.length, 8)
+    })
+
+    it('shows the folders inside a folder as rows that open, and what is in them a step in', async () => {
+      mkdirSync(join(folder, 'Drums', 'Deep'), { recursive: true })
+      copyFileSync(join(folder, 'tone.flac'), join(folder, 'Drums', 'kick.flac'))
+      copyFileSync(join(folder, 'tone.flac'), join(folder, 'Drums', 'Deep', 'sub.flac'))
+      // The shell watches the folder: what turns up in it is listed by itself.
+      await page.waitForFunction(() => document.querySelectorAll('[data-testid=local-subfolder]').length === 1)
+      assert.deepEqual(await heads(), [['Voice memos', '0'], ['Sounds', '10']])
+      assert.equal(await page.getByTestId('local-subfolder').textContent(), 'Drums2')
+      // Shut until it is pressed: its files are not rows yet, and the agent names each by its place under the folder.
+      assert.equal(await page.getByTestId('sample-row').count(), 8)
+      const { sounds } = (await call('list_sounds', { source: 'local' })).result
+      assert.deepEqual(sounds.slice(0, 3).map((sound) => sound.name), ['Drums/Deep/sub.flac', 'Drums/kick.flac', 'lossless.m4a'])
+
+      await page.getByTestId('local-subfolder-fold').click()
+      assert.deepEqual(await page.getByTestId('local-subfolder').allTextContents(), ['Drums2', 'Deep1'])
+      assert.equal(await page.getByTestId('sample-row').count(), 9)
+      const kick = page.getByTestId('sample-row').filter({ hasText: 'kick.flac' })
+      assert.equal(await kick.locator('[data-depth]').getAttribute('data-depth'), '1')
+      assert.equal(await kick.locator('[data-depth]').textContent(), 'kick.flac')
+      const heard = await call('get_sound', { soundId: sounds[1].soundId, analyze: true })
+      assert.equal(heard.ok, true, heard.error)
+    })
+
+    it('tells the agent which folders are listed, and where each is', async () => {
+      const { folders, kept } = (await call('list_local_folders')).result
+      assert.equal(kept, true)
+      assert.equal(folders.length, 2)
+      assert.deepEqual({ ...folders[0] }, { folderId: 'memos', kind: 'voice memos', name: null, files: 0, note: folders[0].note })
+      assert.match(folders[1].folderId, /^[0-9a-f]{12}$/)
+      assert.deepEqual({ ...folders[1], folderId: '' }, { folderId: '', kind: 'added', name: 'Sounds', path: folder, files: 10 })
+    })
+
+    it('has the folder again on the next launch, with nothing picked again, and a stroke painted with one of its files', async () => {
+      const { sounds } = (await call('list_sounds', { source: 'local' })).result
+      const tone = sounds.find((sound) => sound.name === 'tone.flac')
+      assert.equal((await call('add_strokes', { strokes: [{ soundId: tone.soundId, startSec: 0 }] })).ok, true)
+      // The save is written a moment after the change.
+      await page.waitForTimeout(1000)
+      const keptIn = join(await app.evaluate(({ app: shell }) => shell.getPath('userData')), 'local-folders.json')
+      await app.close()
+
+      await open()
+      await page.getByTestId('browser-tab-local').click()
+      await page.getByTestId('local-folder-remove').waitFor()
+      assert.deepEqual(await heads(), [['Voice memos', '0'], ['Sounds', '10']])
+      // The folder a person opened inside it is open as they left it.
+      assert.deepEqual(await page.getByTestId('local-subfolder').allTextContents(), ['Drums2', 'Deep1'])
+      // No panel was shown for it this time.
+      assert.deepEqual(await dialogs.shown(), [])
+      // What is kept of it is where it is, for the person alone to read.
+      const kept = JSON.parse(readFileSync(keptIn, 'utf8'))
+      assert.deepEqual(kept.folders.map((entry) => entry.folder), [folder])
+      if (process.platform !== 'win32') assert.equal(statSync(keptIn).mode & 0o777, 0o600)
+      // The stroke painted before is still the file's: its sound is listed under the name the piece knows.
+      const { strokes } = (await call('list_strokes')).result
+      assert.equal(strokes.length, 1)
+      const again = (await call('list_sounds', { source: 'local' })).result.sounds.find((sound) => sound.name === 'tone.flac')
+      assert.equal(strokes[0].soundId, again.soundId)
+      assert.equal(again.strokes, 1)
+    })
+
+    it('takes the folder off the list on its ×, touches nothing in it, and stays without it', async () => {
+      const before = readdirSync(folder, { recursive: true }).sort()
+      await page.locator('[data-testid=local-folder][data-folder=added]').getByTestId('local-folder-head').hover()
+      await page.getByTestId('local-folder-remove').click()
+      await page.waitForFunction(() => document.querySelectorAll('[data-testid=local-folder]').length === 1)
+      assert.deepEqual(await heads(), [['Voice memos', '0']])
+      assert.deepEqual(readdirSync(folder, { recursive: true }).sort(), before)
+      const keptIn = join(await app.evaluate(({ app: shell }) => shell.getPath('userData')), 'local-folders.json')
+      assert.deepEqual(JSON.parse(readFileSync(keptIn, 'utf8')), { folders: [] })
+      // The stroke stays, silent until the folder is added again.
+      assert.equal((await call('list_strokes')).result.strokes.length, 1)
+      await app.close()
+      await open()
+      await page.getByTestId('browser-tab-local').click()
+      await page.getByTestId('local-folder-head').waitFor()
+      assert.deepEqual(await heads(), [['Voice memos', '0']])
     })
 
     it('raised no errors in the page', () => {
@@ -1823,9 +1918,11 @@ describe(
       await page.getByTestId('browser-tab-local').click()
       await page.waitForFunction(() => document.querySelectorAll('[data-testid=sample-row]').length === 0)
     }
+    /** The folder that is always there under Local, for voice memos. */
+    const memos = () => page.locator('[data-testid=local-folder][data-folder=memos]')
     const settings = async () => {
       if ((await page.getByTestId('settings-panel').count()) === 0) await page.getByTestId('settings-toggle').click()
-      // The settings are a window of sections: the watched folder is under Files.
+      // The settings are a window of sections: the voice memos folder is under Files.
       await page.getByTestId('settings-section-files').click()
       await page.getByTestId('watched-folder-status').waitFor()
     }
@@ -1865,7 +1962,7 @@ describe(
       assert.deepEqual((await call('set_watched_folder')).result, {
         desktop: true,
         watching: false,
-        note: 'No folder is watched. The person picks one in Settings, Watched folder, Choose folder: the system shows its folder panel only to them.',
+        note: 'No folder is watched. The person picks one with Choose on Voice memos under Local, or in Settings, Voice memos folder, Choose folder: the system shows its folder panel only to them.',
       })
       assert.equal(existsSync(join(home, '.config', 'ambient-live-desktop', 'watched-folder.json')), false)
     })
@@ -1889,14 +1986,17 @@ describe(
       assert.equal(await line.getAttribute('title'), folder)
       await listed([BARE, 'Rain on the roof.m4a', 'Kitchen hum.m4a'])
 
-      // The Local tab has them as rows, and says under its own row where they come from.
+      // The Local tab has them as rows under Voice memos, the folder that is always there, which says beside its name which folder it is.
       await page.keyboard.press('Escape')
       await page.getByTestId('browser-tab-local').click()
-      assert.equal(await page.getByTestId('watched-folder-line').textContent(), 'Watching Recordings · 3 audio files')
+      assert.equal(await memos().getByTestId('local-folder-fold').textContent(), 'Voice memosRecordings')
+      assert.equal(await memos().getByTestId('local-folder-fold').getAttribute('title'), folder)
+      assert.equal(await memos().getByTestId('group-count').textContent(), '3')
       assert.equal(await page.getByTestId('sample-row').count(), 3)
       assert.match(await page.getByTestId('sample-row').first().textContent(), /20261003 070455-9C31A6E0\.m4a/)
-      // No folder was opened by hand, so there is none to close.
-      assert.equal(await page.getByTestId('clear-local-folder').count(), 0)
+      // No folder was added, and the one that is always there is not one to take off the list.
+      assert.equal(await page.getByTestId('local-folder').count(), 1)
+      assert.equal(await page.getByTestId('local-folder-remove').count(), 0)
     })
 
     it('reads a recording where it is, and decodes it', async () => {
@@ -1934,7 +2034,7 @@ describe(
       copyFileSync(join(desktop, 'test', 'recordings', RAIN), join(folder, NEW))
       // Its title is the one it was copied with: the later of two with one title says which file it is, and the earlier keeps its name.
       await listed([`Rain on the roof (${NEW.slice(0, -4)}).m4a`, BARE, 'Rain on the roof.m4a', 'Kitchen hum.m4a'])
-      assert.equal(await page.getByTestId('watched-folder-line').textContent(), 'Watching Recordings · 4 audio files')
+      assert.equal(await memos().getByTestId('group-count').textContent(), '4')
       assert.equal(await page.getByTestId('sample-row').count(), 4)
     })
 
@@ -1984,7 +2084,7 @@ describe(
       cpSync(folder, aside, { recursive: true, preserveTimestamps: true })
       rmSync(folder, { recursive: true })
       await noRows()
-      assert.equal(await page.getByTestId('watched-folder-line').textContent(), 'The folder is not there now. Its recordings are listed again when it is back.')
+      assert.equal(await memos().getByTestId('local-folder-line').textContent(), 'The folder is not there now. Its recordings are listed again when it is back.')
       await settings()
       const line = page.getByTestId('watched-folder-status')
       await page.waitForFunction(() => document.querySelector('[data-testid=watched-folder-status]')?.textContent?.startsWith('The folder is not there now.'))
@@ -2033,7 +2133,9 @@ describe(
       await page.getByTestId('watched-folder-stop').click()
       await page.waitForFunction(() => document.querySelector('[data-testid=watched-folder-status]')?.textContent === 'No folder is watched.')
       await noRows()
-      assert.equal(await page.getByTestId('watched-folder-line').count(), 0)
+      // Voice memos is still there under Local, with a folder to be chosen for it.
+      assert.equal(await memos().getByTestId('local-folder-choose').count(), 1)
+      assert.equal(await memos().getByTestId('local-folder-name').count(), 0)
       assert.equal(await page.getByTestId('watched-folder-stop').count(), 0)
       assert.deepEqual(readdirSync(folder).sort(), [`._${HUM}`, HUM, RAIN, BARE, 'CloudRecordings.db'].sort())
       assert.equal((await call('list_strokes')).result.strokes.length, 1)
@@ -3670,6 +3772,7 @@ describe(
       assert.equal(await updateItem(), 'Check for Updates…')
       // The app is its own way to itself: the browser's link to the Mac app is not here.
       assert.equal(await page.getByTestId('settings-mac-app').count(), 0)
+      assert.equal(await page.getByTestId('mac-app-cell').count(), 0)
     })
 
     it('asks the site what its stamp says when Check for updates is pressed, and says it is the newest', async () => {

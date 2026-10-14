@@ -9,7 +9,8 @@
     "start": "electron .",
     "package": "node package.mjs",
     "signing": "node signing.mjs",
-    "test": "node --test --test-timeout=180000 test/usage.test.mjs test/agent-key.test.mjs test/agent-model.test.mjs test/agent-turn.test.mjs test/session-files.test.mjs test/watched-folder.test.mjs test/account.test.mjs test/account-key.test.mjs test/publish.test.mjs test/signing.test.mjs test/updater.test.mjs test/permissions.test.mjs test/main.test.mjs test/desktop.test.mjs"
+    "release": "node release.mjs",
+    "test": "node --test --test-timeout=180000 test/usage.test.mjs test/agent-key.test.mjs test/agent-model.test.mjs test/agent-turn.test.mjs test/session-files.test.mjs test/watched-folder.test.mjs test/local-folders.test.mjs test/account.test.mjs test/account-key.test.mjs test/publish.test.mjs test/signing.test.mjs test/release.test.mjs test/updater.test.mjs test/permissions.test.mjs test/main.test.mjs test/desktop.test.mjs"
   },
   "devDependencies": {
     "@anthropic-ai/sdk": "^0.131.0",

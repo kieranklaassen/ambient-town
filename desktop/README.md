@@ -34,8 +34,9 @@ download counts as a new app to the Mac, so it asks again after each one.
 What is on the download page is as new as the last time it was published,
 not as new as main. A new one is built on a Mac and sent to the site from
 there: `npm run desktop:package -- --universal`, then `npm run
-desktop:publish`. `docs/desktop-download.md` has the commands, what the
-universal build needs, and who may publish.
+desktop:publish`, or `npm run desktop:release`, which is both and the host's
+build in one run once signing is set up. `docs/desktop-download.md` has the
+commands, what the universal build needs, and who may publish.
 
 The app looks for a newer build by itself, a little after it starts and then
 every few hours, and **Check for Updates…** in its menu looks at once. A copy
@@ -45,8 +46,8 @@ one is, to download as the first time. It never restarts by itself.
 **Settings**, **Updates** has which copy this is, how the update stands, and
 **Look for updates by itself**, which switches the looking off. A copy from
 before this, and any copy run from a checkout, looks for nothing.
-`docs/desktop-download.md` has the rest under Updates, and that none of the
-installing has been run on a Mac.
+`docs/desktop-download.md` has the rest under Updates, and that no copy has
+put a newer build in on a Mac yet.
 
 The **Desktop app** workflow (**Actions → Desktop app → Run workflow** on
 main) still builds the app on a Mac runner, opens it there and runs the
@@ -65,8 +66,8 @@ hardened runtime and with the entitlement that lets the host load other
 makers' plug-ins (`entitlements.mac.plist`), notarizes, and makes a zip of
 the app beside the disk image for the copies in use to update themselves
 from. `docs/desktop-download.md` says what to do once with an Apple Developer
-account. That path has never been run, and the workflow has no certificate:
-it builds ad-hoc. The plug-in host
+account. That path first ran on a Mac on 2026-10-13, for one build; the
+workflow has no certificate: it builds ad-hoc. The plug-in host
 inside the app is built with JUCE, so a copy handed to someone else falls
 under JUCE's terms (the AGPLv3, or the JUCE licence you hold); see live-mix's
 `docs/native.md`.
@@ -137,16 +138,23 @@ plug-ins added afterwards.
 
 ## Folders of sounds
 
-**Open folder** on the Local tab of the browser pane shows the system's folder
-panel, and the page is let read the folder that was picked and what is under
-it, nothing else, and never write to it (`permissions.mjs`). Chromium holds
-some folders back from a web page (the home folder, Downloads, Documents, the
-Desktop) and asks before handing one over; here the person picking it in the
-panel is the answer, so those open like any other. A single file from such a
-place is not handed over that way. The README of the app has the kinds of
-file that are read.
+**Add folder** on the Local tab of the browser pane shows the system's folder
+panel. The folder picked there is added under the ones already listed and
+stays listed from launch to launch, as a tree: its own folders as rows that
+open, its audio files under them. The shell keeps where each folder is
+(`local-folders.json` in the app's own folder, for the person alone to read),
+watches it, and serves each file to the page by a key (`local-folders.mjs`,
+built on `watched-folder.mjs`); it never writes there. The × on a folder's
+head takes it off the list and touches nothing in it. Any folder the person
+can pick is listed: the panel is the shell's own, so the folders Chromium
+holds back from a web page (the home folder, Downloads, Documents, the
+Desktop) are added like any other. `docs/local-folders.md` has the rest, and
+the README of the app the kinds of file that are read. The page's own folder
+picker, which the shell still lets read what was picked and nothing else
+(`permissions.mjs`), is what the instrument rows use.
 
-**Watched folder** in Settings keeps one folder for good: pick it once in the
+**Voice memos folder** in Settings, and **Voice memos** as the first folder
+under Local, keeps one folder for recordings: pick it once in the
 system's folder panel and its audio files are under Local every time the app
 opens, the newest first and under their titles, and a new recording a moment
 after it is finished. It is made for the folder the Mac's Voice Memos records
@@ -166,7 +174,7 @@ The record modes that make an instrument work in the Mac app as in a browser
 - **Folders.** **Folder**, on the row Instrument file at the head of Presets, shows the
   system's folder panel and is handed the folder whole, so an `.sfz` or a
   `.dspreset` file that lives in a folder with its samples opens in one
-  pick. It is the page's own file input, not the Local tab's Open folder:
+  pick. It is the page's own file input, not the Local tab's Add folder:
   Local lists audio files only and would leave the instrument file out.
   Pull instrument works on a sound of the Local tab or of the watched
   folder like any other. An export is one zip, saved where the system's

@@ -82,12 +82,10 @@ function samples() {
       factorySamples={SOUNDS}
       soundPacks={[]}
       localSamples={[]}
-      localFolderName={null}
       enabled
       playingSampleId={null}
       onPlay={() => {}}
       onStop={() => {}}
-      onLocalSamplesChange={() => {}}
       brushSampleId={null}
       onPickBrush={() => {}}
       brushColours={new Map()}
