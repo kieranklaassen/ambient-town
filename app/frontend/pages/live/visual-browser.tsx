@@ -912,6 +912,21 @@ export default function VisualBrowser({ control, picture, strokeName, selectedSt
         </button>
         <button
           type="button"
+          aria-pressed={control.screen}
+          onClick={() => control.openScreen()}
+          className={`al-cell border-l border-r-0 ${control.screen ? 'al-cell--on' : ''}`}
+          data-testid="visual-screen"
+          {...infoProps(
+            'Screen',
+            control.screen
+              ? 'The picture shows in a window of its own now. A press brings that window forward; closing the window ends it. It shows the visuals of the piece, never a style that is only being tried here.'
+              : `${control.screenRefused ? 'The browser did not let a window open here. ' : ''}Opens the picture in a window of its own, to put on a second screen or to share in a call. It shows the visuals of the piece as they follow the music, never a style that is only being tried here. In that window a double click or F fills the screen.`,
+          )}
+        >
+          Screen
+        </button>
+        <button
+          type="button"
           aria-pressed={control.sectionShown}
           onClick={() => control.setSectionShown(!control.sectionShown)}
           className={`al-cell border-l border-r-0 ${control.sectionShown ? 'al-cell--on' : ''}`}

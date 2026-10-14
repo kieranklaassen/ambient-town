@@ -29,13 +29,14 @@ export default defineConfig({
     outDir: path('./standalone/dist'),
     emptyOutDir: true,
     target: 'es2022',
-    // Three pages: the instrument, the set player a game or a site puts in a frame, and a small game that
-    // does (docs/player.md).
+    // Four pages: the instrument, the set player a game or a site puts in a frame, a small game that does
+    // (docs/player.md), and the picture of a piece in a window of its own (docs/visuals.md).
     rollupOptions: {
       input: {
         index: path('./standalone/index.html'),
         player: path('./standalone/player.html'),
         demo: path('./standalone/demo.html'),
+        screen: path('./standalone/screen.html'),
       },
     },
   },

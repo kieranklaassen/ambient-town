@@ -46,7 +46,7 @@ class TownsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "every page of the static build names its script as the site looks for it" do
-    %w[ demo player ].each do |page|
+    %w[ demo player screen ].each do |page|
       markup = Rails.root.join("standalone", "#{page}.html").read
       assert_equal 1, markup.scan(StandalonePage::SCRIPT).size, page
     end

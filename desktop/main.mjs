@@ -318,6 +318,66 @@ async function startOutsideBridge() {
 
 const fromApp = (url) => typeof url === 'string' && url.startsWith(`${ORIGIN}/`)
 
+/**
+ * The picture of a piece in a window of its own, for a second screen or a call
+ * (the page's `screen.html`, docs/visuals.md): the one window the page may
+ * open. It only paints what the window with the piece sends it, inside the
+ * app, and asks the shell for nothing.
+ */
+const isScreenPage = (url) => {
+  if (!fromApp(url)) return false
+  try {
+    return new URL(url).pathname === '/screen.html'
+  } catch {
+    return false
+  }
+}
+
+/** The windows that show the picture: never the one a menu item, a file or a dialog is for. */
+const screens = new Set()
+
+/** The windows with the instrument in them. */
+const appWindows = () => BrowserWindow.getAllWindows().filter((window) => !screens.has(window))
+
+/** How a window for the picture is made: no smaller limit than a corner of a screen, and black until the picture is there. */
+const SCREEN_WINDOW = {
+  width: 1280,
+  height: 720,
+  minWidth: 320,
+  minHeight: 180,
+  title: 'Ambient Town visuals',
+  backgroundColor: '#000000',
+  autoHideMenuBar: true,
+  webPreferences: {
+    contextIsolation: true,
+    sandbox: true,
+    nodeIntegration: false,
+    // The picture keeps moving while another window is in front.
+    backgroundThrottling: false,
+  },
+}
+
+/** A window the page opened for the picture, kept apart from the app's own. */
+function keepScreen(screen, owner) {
+  screens.add(screen)
+  // It shows the picture and nothing else: it goes nowhere, and opens nothing.
+  screen.webContents.on('will-navigate', (event, url) => {
+    if (!isScreenPage(url)) event.preventDefault()
+  })
+  screen.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  // The picture comes from the window with the piece. With that one gone there is nothing to
+  // show, and a window left open would keep the app from ending. Electron closes a window with
+  // the one that opened it (seen in 44.5.1); this does not leave it to that.
+  const close = () => {
+    if (!screen.isDestroyed()) screen.close()
+  }
+  owner.once('closed', close)
+  screen.once('closed', () => {
+    screens.delete(screen)
+    owner.removeListener('closed', close)
+  })
+}
+
 function allowPermissions() {
   const { defaultSession } = session
   // What the page may ask for is in permissions.mjs: the microphone, MIDI, the
@@ -366,8 +426,15 @@ function allowPermissions() {
   )
 }
 
-/** The window a menu item or a dialog is about: the one in front, else the only one. */
-const frontWindow = (window) => window ?? BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? null
+/**
+ * The window a menu item or a dialog is about: the one in front, else the only
+ * one. Never a window that shows the picture: with that one in front, it is
+ * the window with the piece that is meant.
+ */
+const frontWindow = (window) => {
+  const named = window ?? BrowserWindow.getFocusedWindow()
+  return (named && !screens.has(named) ? named : null) ?? appWindows()[0] ?? null
+}
 
 /** Asks the page for what a File menu item does: the page's own cells and keys do the same. */
 function askPage(request, window) {
@@ -422,7 +489,7 @@ const RECORDINGS_FOLDERS = [
 
 /** A window's page is told what the page is told, when it is the app's own. */
 function tellPages(channel, said) {
-  for (const window of BrowserWindow.getAllWindows()) {
+  for (const window of appWindows()) {
     const contents = window.webContents
     if (!contents.isDestroyed() && fromApp(contents.getURL())) contents.send(channel, said)
   }
@@ -718,7 +785,7 @@ let pageListens = false
  */
 function handOver(path) {
   if (!sessionFiles.allow(path)) return
-  const [window] = BrowserWindow.getAllWindows()
+  const [window] = appWindows()
   // No page yet to hear of it: it asks when it is there.
   if (!window || window.webContents.isLoading() || !pageListens) pendingFile = path
   else askPage({ action: 'open-file', path }, window)
@@ -861,14 +928,17 @@ function createWindow() {
       backgroundThrottling: false,
     },
   })
-  // The window shows this app and nothing else; links open in the browser.
+  // The window shows this app and nothing else; links open in the browser, and the one window
+  // the page may open is the picture's.
   window.webContents.on('will-navigate', (event, url) => {
     if (!fromApp(url)) event.preventDefault()
   })
   window.webContents.setWindowOpenHandler(({ url }) => {
+    if (isScreenPage(url)) return { action: 'allow', overrideBrowserWindowOptions: SCREEN_WINDOW }
     if (/^https?:/.test(url)) void shell.openExternal(url)
     return { action: 'deny' }
   })
+  window.webContents.on('did-create-window', (screen) => keepScreen(screen, window))
   // A page that has just come in, the first or one a reload brought, does not listen for a file yet.
   window.webContents.on('did-navigate', () => {
     pageListens = false
@@ -1051,7 +1121,7 @@ if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
   app.on('second-instance', (_event, args, workingDirectory) => {
-    const [window] = BrowserWindow.getAllWindows()
+    const [window] = appWindows()
     if (window) {
       if (window.isMinimized()) window.restore()
       window.focus()

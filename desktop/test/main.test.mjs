@@ -547,6 +547,121 @@ describe('what a Mac allows the app', () => {
 
 })
 
+describe('the picture in a window of its own', () => {
+  const SCREEN = 'app://ambient-live/screen.html#abcdefgh1234'
+  let window
+
+  before(async () => {
+    await untilWindow()
+    ;[window] = electron.BrowserWindow.getAllWindows()
+  })
+
+  /** What a listener is handed when it may call the thing off. */
+  const calledOff = (contents, url) => {
+    const event = { defaultPrevented: false, preventDefault: () => (event.defaultPrevented = true) }
+    contents.emit('will-navigate', event, url)
+    return event.defaultPrevented
+  }
+
+  it('is the one window the page may open, and is made for a picture', () => {
+    const screen = window.opens(SCREEN)
+    try {
+      assert.ok(screen, 'the shell let no window open for the picture')
+      assert.equal(screen.options.title, 'Ambient Town visuals')
+      assert.equal(screen.options.backgroundColor, '#000000')
+      // As closed in as the app's own window, and it keeps painting while another is in front.
+      assert.deepEqual(screen.options.webPreferences, {
+        contextIsolation: true,
+        sandbox: true,
+        nodeIntegration: false,
+        backgroundThrottling: false,
+      })
+      assert.equal(electron.BrowserWindow.getAllWindows().length, 2)
+    } finally {
+      screen?.close()
+    }
+  })
+
+  it('lets the page open nothing else: a link goes to the browser, and another page of the app nowhere', () => {
+    const opened = electron.shell.opened.length
+    assert.equal(window.opens('https://elsewhere.example/'), null)
+    assert.deepEqual(electron.shell.opened.slice(opened), ['https://elsewhere.example/'])
+    for (const url of [
+      'app://ambient-live/',
+      'app://ambient-live/index.html',
+      'app://ambient-live/screen.html/more',
+      'app://ambient-live/folder/screen.html',
+      // A name that only begins as the app's does is somewhere else.
+      'app://ambient-live.example/screen.html',
+      'file:///screen.html',
+      'about:blank',
+    ]) {
+      assert.equal(window.opens(url), null, url)
+    }
+    assert.deepEqual(electron.shell.opened.slice(opened), ['https://elsewhere.example/'])
+    assert.equal(electron.BrowserWindow.getAllWindows().length, 1)
+  })
+
+  it('shows the picture and nothing else: it goes nowhere, and opens no window itself', () => {
+    const screen = window.opens(SCREEN)
+    try {
+      assert.equal(calledOff(screen.webContents, 'app://ambient-live/screen.html#zyxwvuts9876'), false)
+      assert.equal(calledOff(screen.webContents, 'app://ambient-live/'), true)
+      assert.equal(calledOff(screen.webContents, 'https://elsewhere.example/'), true)
+      const opened = electron.shell.opened.length
+      assert.equal(screen.opens(SCREEN), null)
+      assert.equal(screen.opens('https://elsewhere.example/'), null)
+      assert.equal(electron.shell.opened.length, opened)
+    } finally {
+      screen.close()
+    }
+  })
+
+  it('leaves what a menu item asks to the window with the piece, when it is the one in front', () => {
+    const screen = window.opens(SCREEN)
+    const sent = []
+    const told = []
+    const { send } = window.webContents
+    window.webContents.send = (channel, request) => sent.push([channel, request])
+    screen.webContents.send = (channel, request) => told.push([channel, request])
+    electron.BrowserWindow.focused = screen
+    try {
+      const fileMenu = electron.Menu.getApplicationMenu().find((menu) => menu.label === 'File')
+      const save = fileMenu.submenu.find((item) => item.label === 'Save')
+      // As Electron hands a click its window: the one in front.
+      save.click(save, screen)
+      assert.deepEqual(sent, [['ambient-live:file-request', { action: 'save' }]])
+      // And as it does with no window to hand over.
+      save.click(save, undefined)
+      assert.equal(sent.length, 2)
+      assert.deepEqual(told, [])
+    } finally {
+      window.webContents.send = send
+      screen.close()
+    }
+  })
+
+  it('closes and leaves the app running, with the window that has the piece', () => {
+    const said = []
+    const heard = () => said.push('window-all-closed')
+    electron.app.on('window-all-closed', heard)
+    try {
+      const screen = window.opens(SCREEN)
+      screen.close()
+      assert.equal(screen.isDestroyed(), true)
+      assert.deepEqual(electron.BrowserWindow.getAllWindows(), [window])
+      assert.deepEqual(said, [])
+      assert.equal(electron.app.gone, false)
+      // And another may be opened after it.
+      const again = window.opens(SCREEN)
+      assert.ok(again)
+      again.close()
+    } finally {
+      electron.app.removeListener('window-all-closed', heard)
+    }
+  })
+})
+
 describe('quitting', () => {
   it('ends the app when what it stops first takes no time: no plug-in host, and nobody on the bridge', async () => {
     await untilWindow()

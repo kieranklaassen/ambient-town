@@ -25,6 +25,9 @@ Rails.application.routes.draw do
   # asks for its player as the static build names it, beside itself: "./player.html".
   resource :town, only: :show, format: false
   get "player.html", to: "players#show", as: :player, format: false
+  # The picture of a piece in a window of its own, which the instrument opens for a second
+  # screen: named as the static build names it, where the instrument there finds it beside itself.
+  get "screen.html", to: "screens#show", as: :screen, format: false
   resource :session
   # An invitation's page: it opens for any browser, says who the invitation is for, and makes
   # the account (JoinsController). The token comes after the # and never in a path.

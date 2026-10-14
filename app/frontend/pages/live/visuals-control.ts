@@ -71,6 +71,20 @@ export interface VisualsControl extends VisualEdits {
   /** Whether the picture fills the window. */
   full: boolean
   setFull(full: boolean): void
+  /**
+   * Whether the picture shows in a window of its own (`visual-screen.ts`): one this page opened and that is still
+   * there, or one that listens for the picture now.
+   */
+  screen: boolean
+  /** Whether the browser let no window open the last time one was asked for. */
+  screenRefused: boolean
+  /**
+   * Opens the picture in a window of its own, or brings the one that is open forward. False where the browser
+   * did not let a window open, which it does only on the person's own press.
+   */
+  openScreen(): boolean
+  /** Closes the window this page opened for the picture. */
+  closeScreen(): void
   /** Whether this browser can draw the picture at all. */
   drawn: boolean
 }

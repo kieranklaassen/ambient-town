@@ -100,6 +100,10 @@ function Harness({ probe, snapBeat = Math.round }: HarnessProps) {
     setSectionShown: () => {},
     full: false,
     setFull: () => {},
+    screen: false,
+    screenRefused: false,
+    openScreen: () => true,
+    closeScreen: () => {},
     drawn: true,
   }
   return (
