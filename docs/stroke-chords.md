@@ -80,7 +80,8 @@ stroke that stays reads the chord and "stays".
 - **A right-click on a stroke** opens its menu (`stroke-menu.tsx`):
   Reverse, Mute, Delete, Sound (Clean audio and Pull instrument for the
   stroke's whole sound; `sound-rows.tsx`), Randomize (Again, Vary and how
-  often the stroke sounds; `randomize.tsx`), Chords, and Passes
+  often the stroke sounds; `randomize.tsx`), Chords, Way
+  (`docs/stroke-ways.md`), and Passes
   (`docs/stroke-passes.md`). On a touch screen a
   finger that rests on the stroke for half a second opens it too, wherever a
   finger takes hold of strokes: with the Select tool, or with any tool once a
@@ -99,6 +100,13 @@ stroke that stays reads the chord and "stays".
   the one of the pass that is playing.
 - **Again** (the V key, `vary_strokes`) gives the stroke another variant and
   keeps its chords: the new variant is played on each of them.
+- **A stroke that is played a way** (`docs/stroke-ways.md`) has a way or
+  chords in turn, never both: a clip has one list of turns. Its `+` and
+  Random are held with a sentence that names the way, and
+  `set_stroke_chords` answers with it. It can still be put on one chord: the
+  way then plays the notes of that chord, with its different passes counted
+  anew there, and is taken off in the same undo step where fewer than two
+  are left.
 
 The audio of every chord is rendered before the stroke takes the chords, so
 a stroke that is sounding plays what it had until then.

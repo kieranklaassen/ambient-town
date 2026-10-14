@@ -135,7 +135,11 @@ Save the piece from the app as a file (File, then Save; Save As in the desktop
 app). The file carries the
 score, the scenes and cues, the recipes of made sounds, the audio of recorded
 takes and the audio files of Local and Library sounds on the field. Factory
-and generated sounds are made again in the player, from their names.
+and generated sounds are made again in the player, from their names, and so
+is what a stroke's paint says of them: the variant it plays, its chords in
+turn, and the different passes of the way it is played
+(`docs/stroke-ways.md`), whose turns the player lays from the stroke's word
+as the app does.
 
 A cue's sound travels with the file as a painted sound's does, whether or not
 it is also on the field. A file saved before that was so carries a cue's made

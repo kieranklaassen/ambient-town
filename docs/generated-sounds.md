@@ -49,6 +49,10 @@ a session being opened (`use-generate.ts`, `followKey` in
   there, the ones already loaded are rendered again, and the rest are rendered
   in the key when first used.
 - **Strokes** keep their place and take the sound's new name.
+- **A stroke that is played a way** (`docs/stroke-ways.md`) keeps the way as
+  it was set, and its different passes are made again from the notes the
+  sound then has. A generated sound is read by a way in the key it was
+  generated in; setting the way again counts its passes anew.
 - **Not following**: uploads, local files and recorded takes (they are audio,
   not recipes), sounds made by hand or by the agent's `create_sound`, and
   generated weather with no pitch.
