@@ -64,6 +64,16 @@ describe('useListFade', () => {
     expect(listOf(container).dataset.cut).toBe(undefined)
   })
 
+  it('lets go of the list it was reading when it goes', () => {
+    const { container, unmount } = render(<List room={132} needs={520} at={0} />)
+    const list = listOf(container)
+    unmount()
+    list.scrollTop = 388
+    list.dispatchEvent(new Event('scroll'))
+    // Still the end it cut when it was read last: nothing reads it now.
+    expect(list.dataset.cut).toBe('end')
+  })
+
   it('reads the ends again as the list is scrolled', () => {
     const { container } = render(<List room={132} needs={520} at={0} />)
     const list = listOf(container)

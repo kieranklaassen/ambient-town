@@ -12376,8 +12376,8 @@ html.al-number-dragging * {
 
 /*
   With a stroke selected the block is as wide as the ways want (700 px lying flat, 358 upright). Where the bar
-  has not that much room it gives it back rather than push the end of the chain out of view: it is the one
-  block of a chain that stretches, so it is the one that shrinks, down to a width its two parts still read at.
+  has not that much room it gives it back rather than push the end of the chain out of view: it stretches with
+  the place for a next effect (`.al-add`), so it gives way with it, down to a width its two parts still read at.
   Under that the chain scrolls as before, by the wheel, with the end it is cut at faded.
 */
 .al-randomize-block--flat {
@@ -12390,19 +12390,44 @@ html.al-number-dragging * {
 
 /*
   Narrowed at all, the settings of the way stand over its list, as they do in a tall bar: beside it they leave
-  the list under 200 px, where the names of the ways are cut to three letters. Only a bar with the whole 700 px
-  keeps them side by side.
+  the list under 200 px, where the names of the ways are cut to three letters. Only a block with the whole
+  700 px (698 of room in this shell) keeps them side by side. Standing over it they keep their own height and
+  the list takes what is left, down to a couple of rows; under that the settings scroll instead, with no scroll
+  bar of their own.
 */
-@container randomize (max-width: 690px) {
+@container randomize (max-width: 660px) {
   .al-ways:not([data-square]) {
     display: flex;
     flex-direction: column;
     gap: 6px;
   }
 
+  .al-ways:not([data-square]) > .al-ways__set {
+    flex: 0 1 auto;
+  }
+
   .al-ways:not([data-square]) .al-ways__choices {
     grid-template-columns: repeat(auto-fit, minmax(62px, 1fr));
   }
+}
+
+/*
+  A bar with the height for it keeps a couple of rows of the list whatever the settings want; lower than that
+  the settings keep their own height, since a row or two of ways is worth less than the controls themselves.
+*/
+@container randomize (max-width: 660px) and (min-height: 140px) {
+  .al-ways:not([data-square]) > .al-ways__list {
+    flex: 1 0 56px;
+  }
+}
+
+/* The ways box itself draws no scroll bar either, where the settings and the list together outgrow the bar. */
+.al-ways {
+  scrollbar-width: none;
+}
+
+.al-ways::-webkit-scrollbar {
+  display: none;
 }
 
 /*

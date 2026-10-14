@@ -80,6 +80,31 @@ function Block({ start, onAsk, pass = 0 }: { start: SampleRegion; onAsk?: (ask: 
   )
 }
 
+/** The same block lying flat, as a bar under the rows for one column draws it. */
+function Flat({ start }: { start: SampleRegion }) {
+  return (
+    <div data-lm-theme="graphite">
+      <RandomizeBlock
+        amounts={DEFAULT_VARY}
+        onChange={() => {}}
+        onAgain={() => {}}
+        sound={{ name: start.name, varies: true }}
+        stroke={{ name: start.name, varies: true, chance: 1 }}
+        onChance={() => {}}
+        way={{
+          stroke: start,
+          shown: { ...shownOf(start), asksEnded: 0 },
+          seed: SEED,
+          passes: strokeWayPictures(start, {}),
+          here: strokeListPictures(start, { seed: SEED }),
+          sounding: wayPassOnPass(start, 0),
+          onWay: () => {},
+        }}
+      />
+    </div>
+  )
+}
+
 const row = (id: string) => screen.getByTestId(`randomize-way-${id}`)
 
 // The rules of the round that gave the block its give ---------------------------------------------------------
@@ -89,7 +114,8 @@ const round8 = readFileSync(join(here, '../entrypoints/application.css'), 'utf8'
 
 /** The declarations of the rule with this selector, in that section. */
 function rule(selector: string): string {
-  const at = round8.indexOf(`${selector} {`)
+  // At the start of a line: a rule inside a query is written with its own selector before this one.
+  const at = round8.indexOf(`\n${selector} {`)
   return at < 0 ? '' : round8.slice(at, round8.indexOf('}', at))
 }
 
@@ -223,10 +249,19 @@ describe('the Way part of Randomize', () => {
     expect(frame.className).not.toContain('shrink-0')
     expect(rule('.al-randomize-block--square')).toContain('min-inline-size: 300px;')
     expect(rule('.al-randomize-block--flat')).toContain('min-inline-size: 500px;')
-    // No scroll bar is drawn in the list; the end it cuts fades instead.
+    // No scroll bar is drawn in the list, in the box around it, or where the two outgrow the bar.
     expect(rule('.al-ways__list')).toContain('scrollbar-width: none;')
+    expect(rule('.al-ways')).toContain('scrollbar-width: none;')
     expect(round8).toContain(".al-ways__list[data-cut='end']")
     expect(container.querySelector('.al-ways__list')).toBeTruthy()
+    // The block lying flat says so too, and keeps no fixed width of its own.
+    cleanup()
+    render(<Flat start={strokeOf(phrase)} />)
+    expect(screen.getByTestId('device-randomize').className).toContain('al-randomize-block--flat')
+    expect(screen.getByTestId('device-randomize').className).not.toContain('shrink-0')
+    // The flat form is laid out by the block's width, never by a height of its own.
+    expect(round8).toContain('@container randomize (max-width: 660px)')
+    expect(round8).not.toContain('max-height')
   })
 
   it('has an info text on every control, with a way on and with none', () => {

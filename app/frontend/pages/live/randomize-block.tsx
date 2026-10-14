@@ -104,7 +104,7 @@ export default function RandomizeBlock({
     <DeviceFrame
       title="Randomize"
       info="What is left to chance about the strokes of this sound: how far each new stroke is from the sound as listed, Again for another variant, how often the selected stroke sounds, and the way it is played, with every way listed and drawn. The same settings are in the right-click menu of a stroke and of a sample in the list."
-      className={`${way ? (square ? 'al-randomize-block al-randomize-block--square w-[358px]' : 'al-randomize-block al-randomize-block--flat w-[700px]') : `${square ? 'w-[114px]' : 'w-[212px]'} shrink-0`} ${className}`}
+      className={`${way ? (square ? 'al-randomize-block--square w-[358px]' : 'al-randomize-block--flat w-[700px]') : `${square ? 'w-[114px]' : 'w-[212px]'} shrink-0`} ${className}`}
       data-testid="device-randomize"
       actions={
         onOpenChange && (
