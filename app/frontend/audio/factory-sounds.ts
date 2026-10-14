@@ -293,7 +293,7 @@ export function readWayTakesWith(reader: WayTakeReader): void {
 }
 
 /** The sample id of the listed sound an audio is of: a variant's sound, a pass's sound, or the id itself. */
-function listedSampleId(sampleId: number): number {
+export function listedSampleId(sampleId: number): number {
   return variantSoundSampleId(sampleId) ?? wayTakes?.listed(sampleId) ?? sampleId
 }
 

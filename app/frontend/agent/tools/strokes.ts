@@ -4,7 +4,8 @@
 
 import { seededRandom } from '@kieranklaassen/live-mix'
 
-import { VARY_KINDS, VARY_STEP, factorySample, keepsTime, variantChanges, variantOf, variantUrl, type VaryAmounts } from '@/audio/factory-sounds'
+import { VARY_KINDS, VARY_STEP, factorySample, keepsTime, variantChanges, variantOf, type VaryAmounts } from '@/audio/factory-sounds'
+import { strokeAudio } from '@/audio/way-takes'
 import { factoryShift } from '@/audio/generated-sounds'
 import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
 import { clampChance, soundPasses, soundingPasses } from '@/audio/passes'
@@ -281,11 +282,11 @@ export function laidAndOffered(host: AgentHost): SampleRegion[] {
  */
 export async function variantsRendered(
   host: AgentHost,
-  strokes: readonly (Pick<SampleRegion, 'variant' | 'url'> & Partial<Pick<SampleRegion, 'sampleId' | 'chords' | 'stay'>>)[],
+  strokes: readonly (Pick<SampleRegion, 'variant' | 'url'> & Partial<Pick<SampleRegion, 'sampleId' | 'chords' | 'stay' | 'way'>>)[],
 ): Promise<void> {
   if (!host.engine()) return
   // A stroke that takes chords in turn plays one audio for each (stroke-chords.ts): all of them, where its sound is said,
-  // or the one of the pass it stays on (stroke-passes.ts).
+  // or the one of the pass it stays on (stroke-passes.ts). One played a way plays each pass of the way (stroke-ways.ts).
   const wanted = new Map(
     strokes.flatMap((stroke) => {
       const ids = stroke.sampleId === undefined ? (stroke.variant === undefined ? [] : [stroke.variant]) : strokeAudioIds({ ...stroke, sampleId: stroke.sampleId })
@@ -293,9 +294,10 @@ export async function variantsRendered(
     }),
   )
   await Promise.all(
-    [...wanted].map(([variant, stroke]) => {
-      const which = variantOf(variant)
-      return which ? host.loadSample(variant, variantUrl(stroke.url, which)).catch(() => null) : null
+    [...wanted].map(([audio, stroke]) => {
+      // Where its sound is not said the audio is the stroke's variant: any sound's id but that one will do.
+      const from = strokeAudio({ sampleId: stroke.sampleId ?? NaN, url: stroke.url }, audio)
+      return from ? host.loadSample(audio, from.url).catch(() => null) : null
     }),
   )
 }
@@ -929,9 +931,9 @@ export const strokeTools: AgentTool[] = [
           `"${stroke.name}" sits pass ${pass + 1} out: it is left to chance, and the seed leaves it silent there. list_stroke_passes says which passes it sounds on.`,
         )
       }
-      // The audio of a pass is the stroke's sound, or a variant of it: its own, or the sound put on the chord of the pass.
-      const which = variantOf(plays.audio)
-      const url = which ? variantUrl(stroke.url, which) : stroke.url
+      // The audio of a pass is the stroke's sound, a variant of it (its own, or the sound put on the chord of the pass),
+      // or a pass of its way.
+      const url = strokeAudio(stroke, plays.audio)?.url ?? stroke.url
       // A stroke that plays backwards is heard forwards, from the top of its sound.
       let fromSec = stroke.reversed ? 0 : stroke.offsetSec
       if (fromSec > 0) {

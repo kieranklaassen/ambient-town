@@ -19,6 +19,7 @@ import {
 } from '@/audio/factory'
 import { packChains, packPresets } from '@/audio/factory-packs'
 import { factorySample, isVariantSampleId, type VaryAmounts } from '@/audio/factory-sounds'
+import { isWayTakeSampleId } from '@/audio/way-takes'
 import type { EffectChannel, EffectHost, LiveEngine } from '@/audio/live-engine'
 import { braceLengthSec, type LoopBrace } from '@/audio/loop-brace'
 import { isMadeSampleId } from '@/audio/made-sounds'
@@ -240,6 +241,7 @@ const NOT_PAINTED: Readonly<Record<RemoteRefusal, (name: string, main: string) =
   local: (name, main) =>
     `"${name}" is a file of this station's local folder, and the piece on the field is that of ${main}, which cannot read it.`,
   variant: (name, main) => `"${name}" is a variant no stroke of the piece plays: which variant a new stroke takes is for ${main} to say.`,
+  pass: (name) => `"${name}" is one pass of the way a stroke is played, not a sound to paint with: paint with the sound, then set its way.`,
   pack: (name, main) => `"${name}" is from a pack that ${main} has not said it can play.`,
   library: (name, main) => `"${name}" is in the account's Library, which ${main} cannot play.`,
   unknown: (name, main) => `"${name}" is not a sound this station knows ${main} can play.`,
@@ -302,8 +304,8 @@ export function findSound(host: AgentHost, soundId: number): SoundEntry {
   const listed = host.state().sounds.find((sound) => sound.id === soundId)
   if (listed) return listed
   // A pack's sound that arrived this moment, before the page has listed it: it is a factory sound all the same, whether or not the piece already names it.
-  // (A variant a stroke plays is not a sound of its own: it is laid by add_strokes, never asked for by id.)
-  const packed = isVariantSampleId(soundId) ? undefined : factorySample(soundId)
+  // (A variant a stroke plays is not a sound of its own: it is laid by add_strokes, never asked for by id. Nor is a pass of a way.)
+  const packed = isVariantSampleId(soundId) || isWayTakeSampleId(soundId) ? undefined : factorySample(soundId)
   if (packed) {
     const { name, url, sound } = packed
     return { id: soundId, name, url, source: 'factory', kind: sound.kind, durationSec: sound.durationSec, description: sound.description, pack: sound.pack }

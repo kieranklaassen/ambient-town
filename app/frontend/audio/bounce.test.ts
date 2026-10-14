@@ -109,6 +109,7 @@ import { mergeOps } from '@/pages/live/channel-merge'
 import { playedDocumentOf } from '@/pages/live/played-piece'
 import { regionToClip } from '@/pages/live/regions-to-clips'
 import { chordChoices, strokeAudioIds } from '@/pages/live/stroke-chords'
+import { strokesGivenWay, waysOffered } from '@/pages/live/stroke-ways'
 import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 import { FADE_IN_MAX_SEC, FADE_IN_SEC } from './fade-in'
 import { FACTORY_SAMPLES } from './factory-sounds'
@@ -1680,6 +1681,103 @@ describe('a bounce of a stroke that takes chords in turn', () => {
     // Copies: the strokes it read are as they were.
     expect(JSON.stringify(strokes)).toBe(before)
     expect(clips[1].turns).not.toBe(strokes[1].turns)
+  })
+})
+
+describe('a bounce of a stroke played a way', () => {
+  const SEED = 7
+  type Bank = (typeof FACTORY_SAMPLES)[number]
+  const laid = (sample: Bank): SampleRegion =>
+    createSampleRegion({ id: 'pad', sampleId: sample.id, name: sample.name, url: sample.url, startSec: 0, durationSec: 2 })
+  const listed = (sample: Bank) => waysOffered(laid(sample), { seed: SEED }).families.flatMap((family) => family.ways)
+  /** A sound of the bank that has a way to be played: only a sound with notes of its own has one. */
+  function bankSound() {
+    const sound = FACTORY_SAMPLES.find((sample) => listed(sample).length > 0)
+    if (!sound) throw new Error('no sound of the bank has a way to be played')
+    return sound
+  }
+  const PAD = bankSound()
+
+  /** A stroke of it played the first way it lists, each place of the order for `holds` passes. */
+  function stroke(holds = 1): SampleRegion {
+    const { given, refused } = strokesGivenWay([laid(PAD)], ['pad'], { way: listed(PAD)[0].id, holds }, { seed: SEED })
+    if (given.length !== 1) throw new Error(refused[0]?.why ?? 'no way was given')
+    return given[0]
+  }
+
+  /**
+   * Lays the stroke down as the page holds it: its clip on the sound's track,
+   * and a source for the audio of each pass of its way. The passes in `notYet`
+   * have no audio so far. Answers the audio of each place, in the way's order.
+   */
+  async function played(live: LiveEngine, pad: SampleRegion, notYet: readonly number[] = []): Promise<number[]> {
+    const audio = strokeAudioIds(pad)
+    await live.loadSample(PAD.id, new ArrayBuffer(4))
+    await edit(live, ...soundOps(live.document.score, { sampleId: PAD.id, name: PAD.name }))
+    for (const id of new Set(audio)) {
+      if (!notYet.includes(id)) await live.loadSample(id, new ArrayBuffer(4))
+      await edit(live, { type: 'source.add', source: { id: String(id) } })
+    }
+    await edit(live, { type: 'clip.add', track: brushTrackName(PAD.id), clip: regionToClip(pad) })
+    return audio
+  }
+
+  /** What a render played, in the order it started: when, and which of `sampleIds` it was the audio of. */
+  function playedIn(ctx: MockOfflineAudioContext, live: LiveEngine, sampleIds: readonly number[]) {
+    const buffers = sampleIds.map((sampleId) => live.sample(sampleId)?.buffer)
+    expect(buffers.every((buffer) => buffer !== undefined)).toBe(true)
+    expect(new Set(buffers).size).toBe(sampleIds.length)
+    return ctx.sources
+      .map((source) => ({ at: source.startCalls.calls[0]?.[0] as number, buffer: source.buffer }))
+      .sort((a, b) => a.at - b.at)
+      .map(({ at, buffer }) => [at, sampleIds[buffers.findIndex((each) => each === buffer)]])
+  }
+
+  it('captures the audio of every pass of the way beside the sound, and plays each pass of the file from the place that pass is on', async () => {
+    const { live } = await build()
+    const pad = stroke(2)
+    const audio = await played(live, pad)
+    const passes = [...new Set(audio)]
+    // A way is two passes that differ at the least, and none of them is the sound as it is listed.
+    expect(passes.length).toBeGreaterThan(1)
+    expect(passes).not.toContain(PAD.id)
+    const [captured, ...others] = captureMix(live).brushes
+    expect(others).toEqual([])
+    expect(captured.sampleId).toBe(PAD.id)
+    expect(captured.clips.map((clip) => [clip.sourceId, clip.turns])).toEqual([
+      [String(audio[0]), { sourceIds: audio.map(String), every: 2 }],
+    ])
+    expect(captured.variants?.map((variant) => variant.sampleId)).toEqual(passes)
+    expect(captured.missing).toBeUndefined()
+    // Each place for two passes, in the way's order.
+    const result = await bounce(live, { devices, createContext, passes: 5 })
+    expect(result.passes).toBe(5)
+    expect(playedIn(offline[0], live, [PAD.id, ...passes])).toEqual(
+      [0, 1, 2, 3, 4].map((pass) => [pass * LOOP_LENGTH_SEC, audio[Math.floor(pass / 2) % audio.length]]),
+    )
+    // The file has passes that differ where the places do.
+    expect(audio[1]).not.toBe(audio[0])
+  })
+
+  it('waits for a pass that is still being rendered, and plays the stroke’s start for one that will not come', async () => {
+    const { live } = await build()
+    const pad = stroke()
+    const places = strokeAudioIds(pad)
+    const late = places.find((id) => id !== places[0])!
+    const audio = await played(live, pad, [late])
+    expect(live.sample(late)).toBeUndefined()
+    const [captured] = captureMix(live).brushes
+    expect(captured.missing).toEqual([late])
+    // Told that it is on its way, the render does not start: the existing sentence.
+    await expect(bounce(live, { devices, createContext, loading: (sampleId) => sampleId === late })).rejects.toThrow(/still loading/)
+    // Told nothing of it, the places it has are the first place's: no pass of the file is silent for it.
+    const first = String(audio[0])
+    expect(captured.clips[0].turns?.sourceIds).toEqual(audio.map((id) => (id === late ? first : String(id))))
+    await bounce(live, { devices, createContext, passes: 2 })
+    const there = [...new Set(audio)].filter((id) => id !== late)
+    expect(playedIn(offline[0], live, there).map(([, id]) => id)).toEqual(
+      [0, 1].map((pass) => (audio[pass % audio.length] === late ? audio[0] : audio[pass % audio.length])),
+    )
   })
 })
 

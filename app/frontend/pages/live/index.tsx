@@ -87,11 +87,10 @@ import {
   keepsTime,
   laidDurationSec,
   loadSoundPacks,
-  variantOf,
-  variantUrl,
   type VaryAmounts,
 } from '@/audio/factory-sounds'
 import { soundJob } from '@/audio/render-jobs'
+import { isWayTakeSampleId, strokeAudio } from '@/audio/way-takes'
 import { VOICE_MAP_STORAGE_KEY, markGone, voiceCanMove, voiceShare, withVoiceSemantics, type VoiceSource } from '@/audio/voice-map'
 import {
   VOWEL_FILTER_CLOSED,
@@ -1452,10 +1451,11 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const pieceVariants = useMemo(() => {
     const urls = new Map<number, string>()
     for (const stroke of regions) {
-      // The variant it plays, and for a stroke that takes chords in turn (stroke-chords.ts) the one of each chord.
+      // The variant it plays, for a stroke that takes chords in turn (stroke-chords.ts) the one of each chord, and for
+      // one played a way (stroke-ways.ts) each pass of the way, in the order of their first places.
       for (const id of strokeAudioIds(stroke)) {
-        const variant = id === stroke.sampleId ? null : variantOf(id)
-        if (variant) urls.set(id, variantUrl(stroke.url, variant))
+        const audio = id === stroke.sampleId ? null : strokeAudio(stroke, id)
+        if (audio) urls.set(id, audio.url)
       }
     }
     return urls
@@ -1474,8 +1474,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     (sampleId: number): string | null =>
       library.get(sampleId)?.url ||
       sounds.find((sound) => sound.sampleId === sampleId)?.url ||
-      // A variant a stroke plays is in no list: its id says which sound it is a variant of.
-      (isVariantSampleId(sampleId) ? factorySample(sampleId)?.url : undefined) ||
+      // A variant a stroke plays is in no list: its id says which sound it is a variant of. Nor is a pass of a way.
+      (isVariantSampleId(sampleId) || isWayTakeSampleId(sampleId) ? factorySample(sampleId)?.url : undefined) ||
       null,
     [library, sounds],
   )
@@ -3118,13 +3118,13 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     const sample = isVariantSampleId(sampleId) ? undefined : factorySample(sampleId)
     if (!sample) return
     const next = nextVariant([...arrangement.strokes, ...offeredStrokes()], sample.sound, arrangement.snapshot.seed, varyRef.current)
-    const variant = next === null ? null : variantOf(next)
-    if (next === null || !variant) {
+    const audio = next === null || next === sampleId ? null : strokeAudio({ sampleId, url: sample.url }, next)
+    if (next === null || !audio) {
       preparedVariantsRef.current.delete(sampleId)
       return
     }
     preparedVariantsRef.current.set(sampleId, next)
-    preloadSample(next, variantUrl(sample.url, variant), 'near')
+    preloadSample(next, audio.url, 'near')
   }
 
   /**
@@ -3617,20 +3617,23 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   useEffect(() => {
     if (!started || !selected || remotePresses.remotely()) return
     for (const change of variedAgain([selected])) {
-      const variant = variantOf(change.variant)
-      if (variant) preloadSample(change.variant, variantUrl(selected.url, variant), 'near')
+      const audio = change.variant === selected.sampleId ? null : strokeAudio(selected, change.variant)
+      if (audio) preloadSample(change.variant, audio.url, 'near')
     }
     // Which one it is follows from the stroke, the variant it plays, the amounts and the seed; the other strokes are read as it is asked for.
   }, [started, selected?.id, selected?.variant, vary, seed])
   // Again takes a moment for a long sound that was not made ready: a second press meanwhile is let go, so each one is the next after the one before.
   const varyingRef = useRef(false)
 
-  /** Every audio a stroke plays, rendered and in the engine: its variant, and each of its chords (stroke-chords.ts), or the one it stays on. */
-  async function strokeAudioReady(stroke: Pick<SampleRegion, 'sampleId' | 'variant' | 'chords' | 'stay' | 'url'>): Promise<void> {
+  /**
+   * Every audio a stroke plays, rendered and in the engine: its variant, each of its chords (stroke-chords.ts) or the
+   * one it stays on, and each pass of its way (stroke-ways.ts).
+   */
+  async function strokeAudioReady(stroke: Pick<SampleRegion, 'sampleId' | 'variant' | 'chords' | 'stay' | 'way' | 'url'>): Promise<void> {
     await Promise.all(
       strokeAudioIds(stroke).map((id) => {
-        const variant = id === stroke.sampleId ? null : variantOf(id)
-        return variant ? ensureSampleLoaded(id, variantUrl(stroke.url, variant)) : null
+        const audio = id === stroke.sampleId ? null : strokeAudio(stroke, id)
+        return audio ? ensureSampleLoaded(id, audio.url) : null
       }),
     )
   }
@@ -3660,9 +3663,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       const rendered = await Promise.all(
         varied.map(async (change) => {
           const stroke = asked.find((each) => each.id === change.id)
-          const variant = variantOf(change.variant)
-          if (!stroke || !variant) return null
-          const url = variantUrl(stroke.url, variant)
+          const audio = stroke && change.variant !== stroke.sampleId ? strokeAudio(stroke, change.variant) : null
+          if (!stroke || !audio) return null
+          const url = audio.url
           try {
             // A stroke that takes chords in turn plays the variant on each of them: all of that is made first.
             await strokeAudioReady({ ...stroke, variant: change.variant })
@@ -3789,9 +3792,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     }
     // On a remote the audio is the main station's, and so is the hearing of it: what stops an audition stops it there.
     if (remotePresses.auditionPass(stroke.id, on + 1)) return
-    const variant = plays.audio === stroke.sampleId ? null : variantOf(plays.audio)
     void playSample(
-      { id: plays.audio, name: stroke.name, url: variant ? variantUrl(stroke.url, variant) : stroke.url },
+      { id: plays.audio, name: stroke.name, url: strokeAudio(stroke, plays.audio)?.url ?? stroke.url },
       // A stroke that plays backwards is heard forwards here, from the top of its sound.
       stroke.reversed ? 0 : stroke.offsetSec,
     )

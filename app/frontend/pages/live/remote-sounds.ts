@@ -30,6 +30,7 @@ import type { SoundEntry } from '@/agent/host'
 import { sampleIdOf, soundMeta } from '@/audio/arrangement-score'
 import { FACTORY_SAMPLE_ID_BASE, VARIANT_SAMPLE_ID_BASE } from '@/audio/factory-sounds'
 import { MADE_SAMPLE_ID_BASE, isMadeSampleId } from '@/audio/made-sounds'
+import { isWayTakeSampleId } from '@/audio/way-takes'
 import type { SoundLook } from '@/audio/sound-look'
 import { isTakeSampleId } from '@/audio/takes'
 import type { RosterStation } from '@/station/roster'
@@ -41,12 +42,13 @@ import type { SampleItem } from './sample-library'
 /**
  * Why a remote does not offer a sound. `made`, `take` and `local`: it is this
  * station's own, and the piece has none under that number. `variant`: the
- * piece has no stroke on that variant. `pack`: a sound of a pack the main
+ * piece has no stroke on that variant. `pass`: a pass of the way a stroke is
+ * played (`stroke-ways.ts`), which is no sound. `pack`: a sound of a pack the main
  * station has not said it has. `library`: the main station cannot play the
  * Library. `unknown`: a factory number this page lists no sound for (a pack
  * that has not arrived here), or a number no kind of sound has.
  */
-export type RemoteRefusal = 'made' | 'take' | 'local' | 'variant' | 'pack' | 'library' | 'unknown'
+export type RemoteRefusal = 'made' | 'take' | 'local' | 'variant' | 'pass' | 'pack' | 'library' | 'unknown'
 
 /**
  * Whose a number is. `piece`: the piece's, as a remote's lists have it.
@@ -87,7 +89,7 @@ export interface RemoteOffer {
 }
 
 /** Where a sample id comes from, by the range it is in (`audio/takes.ts` lists them); null for a number in none. */
-type Origin = 'local' | 'library' | 'factory' | 'made' | 'take' | 'variant'
+type Origin = 'local' | 'library' | 'factory' | 'made' | 'take' | 'variant' | 'pass'
 
 function originOf(sampleId: number): Origin | null {
   if (!Number.isSafeInteger(sampleId) || sampleId === 0) return null
@@ -96,6 +98,7 @@ function originOf(sampleId: number): Origin | null {
   if (sampleId < MADE_SAMPLE_ID_BASE) return 'factory'
   if (isMadeSampleId(sampleId)) return 'made'
   if (isTakeSampleId(sampleId)) return 'take'
+  if (isWayTakeSampleId(sampleId)) return 'pass'
   return sampleId >= VARIANT_SAMPLE_ID_BASE ? 'variant' : null
 }
 
@@ -127,6 +130,8 @@ export function remoteMayPaint(offer: RemoteOffer, soundId: number, of: SoundOf 
   const origin = originOf(soundId)
   const numberedHere = origin === 'made' || origin === 'take' || origin === 'local'
   if (of === 'own' && numberedHere) return { ok: false, why: origin }
+  // A pass of a way is audio a stroke plays, with a source in the piece, and never a sound to paint with.
+  if (origin === 'pass') return { ok: false, why: origin }
   if (offer.piece.has(soundId)) return OFFERED
   switch (origin) {
     case 'factory': {

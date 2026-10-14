@@ -4,6 +4,7 @@ import { FACTORY_SAMPLES, NO_VARY, isVariantSampleId, variantSampleId } from '@/
 import { MADE_SAMPLE_ID_BASE, madeSoundUrl } from '@/audio/made-sounds'
 import type { SoundLook } from '@/audio/sound-look'
 import { takeName, takeSampleId, takeUrl } from '@/audio/takes'
+import { isWayTakeSampleId } from '@/audio/way-takes'
 
 import { Arrangement } from './arrangement'
 import { HAND_KINDS, emptyHand, type HandState } from './focus-hand'
@@ -19,7 +20,9 @@ import {
 } from './remote-sounds'
 import type { FactorySampleItem } from './sample-browser'
 import type { SampleItem } from './sample-library'
+import { strokeAudioIds } from './stroke-chords'
 import { keepVary, storedVary, variantToLay } from './stroke-variants'
+import { strokesGivenWay, waysOffered } from './stroke-ways'
 import { createSampleRegion } from './timeline-model'
 
 // This page's own lists, as the browser shows them while the station plays.
@@ -111,6 +114,32 @@ describe('what a remote may paint', () => {
     expect(remoteMayPaint(offer, MADE + 1)).toEqual({ ok: false, why: 'made' })
     expect(remoteMayPaint(offer, takeSampleId(2))).toEqual({ ok: false, why: 'take' })
     expect(remoteMayPaint(offer, -2)).toEqual({ ok: false, why: 'local' })
+  })
+
+  it('never offers a pass of the way a stroke is played, though the piece has its audio', () => {
+    // A sound of the bank that has a way to be played, and a stroke of it played the first it lists.
+    const laid = (sample: (typeof FACTORY_SAMPLES)[number]) => ({
+      ...createSampleRegion({ sampleId: sample.id, name: sample.name, url: sample.url, startSec: 0, sourceDurationSec: sample.sound.durationSec }),
+      id: 'way',
+    })
+    const listed = (sample: (typeof FACTORY_SAMPLES)[number]) => waysOffered(laid(sample), { seed: 7 }).families.flatMap((family) => family.ways)
+    const sample = FACTORY_SAMPLES.find((each) => listed(each).length > 0)!
+    const { given } = strokesGivenWay([laid(sample)], ['way'], { way: listed(sample)[0].id }, { seed: 7 })
+    const arrangement = new Arrangement()
+    arrangement.commit(given, 'Paint stroke')
+    const passes = strokeAudioIds(given[0])
+    expect(passes.length).toBeGreaterThan(1)
+    expect(passes.every(isWayTakeSampleId)).toBe(true)
+    const withWay = remoteOffer({ sources: arrangement.score.sources, main: MAIN, factory: FACTORY, library: [RAIN] })
+    // The piece has a source for each pass: that is audio a stroke plays, not a sound of the piece.
+    for (const pass of passes) {
+      expect(withWay.piece.has(pass)).toBe(true)
+      expect(remoteMayPaint(withWay, pass)).toEqual({ ok: false, why: 'pass' })
+      expect(remoteMayPaint(bare, pass)).toEqual({ ok: false, why: 'pass' })
+    }
+    const lists = remoteLists(withWay, new Map())
+    const listedIds = [...lists.factory, ...lists.made, ...lists.library, ...lists.local, ...lists.takes].map((sound) => sound.id)
+    for (const pass of passes) expect(listedIds).not.toContain(pass)
   })
 
   it('refuses a sound of a pack the main station has not, and says so', () => {
