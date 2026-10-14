@@ -318,6 +318,9 @@ function describeChords(stroke: SampleRegion, pass: number, shift: number) {
   }
 }
 
+const STAYS_SAYS = 'It plays this on every pass and sits none out.'
+const STAYS_CHANCE_SAYS = 'chance and soundsOnPasses are what it does once it moves again (set_stroke_stay with stay false).'
+
 /**
  * What a stroke that stays on a pass plays there (set_stroke_stay): the
  * chord's name, or "plays" for a stroke with no chords of its own. A stroke
@@ -330,7 +333,9 @@ function describeStay(stroke: SampleRegion, shift: number) {
   const kept = stayOf(stroke)
   const plays = keptPlays(stroke)
   if (kept === undefined || !plays) return {}
-  return { stays: { ...(takesTurns(stroke) ? { pass: kept + 1 } : {}), plays: cellPlays(plays, stroke.sampleId, shift) } }
+  // A stroke left to chance still says its chance and the passes it sounds on: those are for when it moves again.
+  const says = stroke.chance < 1 ? `${STAYS_SAYS} ${STAYS_CHANCE_SAYS}` : STAYS_SAYS
+  return { stays: { ...(takesTurns(stroke) ? { pass: kept + 1 } : {}), plays: cellPlays(plays, stroke.sampleId, shift), says } }
 }
 
 /**
@@ -365,14 +370,13 @@ function lanePassIn(host: AgentHost): (stroke: SampleRegion) => number {
  * touches it.
  */
 export function describeIn(host: AgentHost) {
-  const { depth, seed, age, sounds } = host.arrangement.snapshot
-  const { pass, elapsedSec } = host.state()
+  const { depth, seed, age } = host.arrangement.snapshot
   // A sound whose lane has a length of its own counts that lane's passes.
-  const passes = soundPasses(sounds, pass, elapsedSec)
+  const lanePass = lanePassIn(host)
   return (stroke: SampleRegion) => {
     const place = strokePlace(stroke, depth)
     const lasts = age > 0 ? { passesLeft: passesLeft(stroke, age) } : {}
-    const on = passes.get(stroke.sampleId) ?? pass
+    const on = lanePass(stroke)
     const shift = factoryShift(host.state().scale)
     const described = {
       ...describeStroke(stroke),

@@ -61,7 +61,7 @@ A stroke can move from pass to pass in two ways today: it takes chords in turn (
 
 - R12. A saved piece says Stay as one number in the stroke's paint, `stay`, the counted pass kept, beside `chords` and `variant`. Everything else about the stroke is saved as it is today: its clip on its sound, its chance on its clip, no turns, no source for a chord.
 - R13. A piece with no Stay is written byte for byte as before, and reads as before.
-- R14. A build from before this one opens, plays, exports and saves a piece that carries the word. It plays the stroke as it moves, and a stroke it rewrites comes back without the word.
+- R14. A build from before this one opens, plays, exports and saves a piece that carries the word. It plays the stroke as it moves, and a piece it opens and saves comes back without the word on any stroke (measured against 301cc25 in review).
 - R15. An export, the player and another station play a staying stroke as the page does, with no change of their own.
 
 **An agent**

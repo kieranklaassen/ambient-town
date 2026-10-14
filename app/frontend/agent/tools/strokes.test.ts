@@ -3252,6 +3252,10 @@ describe('strokes that take chords in turn', () => {
   })
 })
 
+/** What a stroke that stays says of itself, and what one left to chance adds of the chance it still tells. */
+const STAYS = 'It plays this on every pass and sits none out.'
+const STAYS_OF_CHANCE = 'chance and soundsOnPasses are what it does once it moves again (set_stroke_stay with stay false).'
+
 describe('the passes of a stroke, and Stay', () => {
   /**
    * A page for passes. `pad` is a factory sound that can be put a third up
@@ -3404,7 +3408,7 @@ describe('the passes of a stroke, and Stay', () => {
     expect(result.unchanged).toEqual([])
     // Pass 6 is on the second chord: the stroke is on it on every pass, the first one too.
     expect((result.strokes as Row[]).map((stroke) => stroke.strokeId)).toEqual([id])
-    expect(result.strokes[0].stays).toEqual({ pass: 6, plays: names[1] })
+    expect(result.strokes[0].stays).toEqual({ pass: 6, plays: names[1], says: STAYS })
     expect(result.strokes[0].chords).toMatchObject({ steps: [0, 2, 3], everyPasses: 4, onThisPass: names[1] })
     // No engine here, so the answer says that nothing sounds yet.
     expect(result.note).toBe(NOTHING_SOUNDS)
@@ -3418,7 +3422,7 @@ describe('the passes of a stroke, and Stay', () => {
     for (const pass of [1, 9]) {
       await call(host, 'set_pass', { pass })
       const stroke = await listed(host, id)
-      expect(stroke.stays).toEqual({ pass: 6, plays: names[1] })
+      expect(stroke.stays).toEqual({ pass: 6, plays: names[1], says: STAYS })
       expect(stroke.chords.onThisPass).toBe(names[1])
     }
     // Its passes are still the ones it would play if it moved, and the cell it stays on is marked.
@@ -3431,7 +3435,7 @@ describe('the passes of a stroke, and Stay', () => {
       [9, names[2], undefined],
     ])
     // A pass is kept inside one round of the chords: pass 22 is the same turn as pass 10.
-    expect((await call(host, 'set_stroke_stay', { strokeIds: [id], pass: 22 })).strokes[0].stays).toEqual({ pass: 10, plays: names[2] })
+    expect((await call(host, 'set_stroke_stay', { strokeIds: [id], pass: 22 })).strokes[0].stays).toEqual({ pass: 10, plays: names[2], says: STAYS })
     expect(stored(host, id).stay).toBe(9)
     // Undo lets it move as it did.
     await call(host, 'undo')
@@ -3451,8 +3455,8 @@ describe('the passes of a stroke, and Stay', () => {
     // In the order they were named, each once, in one step: each on the pass its own lane is on.
     const kept = await call(host, 'set_stroke_stay', { strokeIds: [second.strokeId, id, second.strokeId] })
     expect((kept.strokes as Row[]).map((stroke) => [stroke.strokeId, stroke.stays])).toEqual([
-      [second.strokeId, { pass: 2, plays: names[2] }],
-      [id, { pass: 10, plays: names[2] }],
+      [second.strokeId, { pass: 2, plays: names[2], says: STAYS }],
+      [id, { pass: 10, plays: names[2], says: STAYS }],
     ])
     expect(stored(host, id).stay).toBe(9)
     expect(stored(host, second.strokeId).stay).toBe(1)
@@ -3488,12 +3492,16 @@ describe('the passes of a stroke, and Stay', () => {
     await call(host, 'set_stroke_stay', { strokeIds: [id], pass: 6 })
     // Again: another variant of the sound, on the pass it stays on.
     const { varied } = await call(host, 'vary_strokes', { strokeIds: [id] })
-    expect(varied[0].stays).toEqual({ pass: 6, plays: names[1] })
+    expect(varied[0].stays).toEqual({ pass: 6, plays: names[1], says: STAYS })
     expect(stored(host, id).stay).toBe(5)
     // Other chords: it stays on the same pass, which now plays another chord.
     const set = await call(host, 'set_stroke_chords', { strokeIds: [id], steps: [0, 3], every: 4 })
-    expect(set.strokes[0].stays).toEqual({ pass: 6, plays: names[2] })
+    expect(set.strokes[0].stays).toEqual({ pass: 6, plays: names[2], says: STAYS })
     expect(stored(host, id).stay).toBe(5)
+    // Each chord for eight passes: it is still on the chord it was on, counted in the longer round.
+    const longer = await call(host, 'set_stroke_chords', { strokeIds: [id], steps: [0, 3], every: 8 })
+    expect(longer.strokes[0].stays).toEqual({ pass: 10, plays: names[2], says: STAYS })
+    expect(stored(host, id).stay).toBe(9)
     // With the chords off nothing about the stroke moves, and it says nothing of staying.
     const off = await call(host, 'set_stroke_chords', { strokeIds: [id] })
     expect(off.strokes[0]).not.toHaveProperty('stays')
@@ -3552,7 +3560,7 @@ describe('the passes of a stroke, and Stay', () => {
     // Kept on a pass it sounds on. It has no chords, so it stays on what it plays and has no pass to name.
     const kept = await call(host, 'set_stroke_stay', { strokeIds: [id], pass: sounds })
     expect(kept.unchanged).toEqual([])
-    expect(kept.strokes[0].stays).toEqual({ plays: 'plays' })
+    expect(kept.strokes[0].stays).toEqual({ plays: 'plays', says: `${STAYS} ${STAYS_OF_CHANCE}` })
     expect(host.arrangement.undoLabel).toBe('Stay')
     expect(stored(host, id).stay).toBe(0)
     // It keeps its chance, and the passes it would sound on if it moved, and sounds on the pass its seed would have it sit out.
@@ -3673,7 +3681,7 @@ describe('the passes of a stroke, and Stay', () => {
     if (!outcome.ok) throw new Error(outcome.error)
     const result = outcome.result as Row
     expect(result.unchanged).toEqual([])
-    expect(result.strokes[0].stays).toEqual({ pass: 10, plays: names[2] })
+    expect(result.strokes[0].stays).toEqual({ pass: 10, plays: names[2], says: STAYS })
     // With an engine there the answer has no note that nothing sounds.
     expect(result).not.toHaveProperty('note')
     expect(stored(host, id).stay).toBe(9)

@@ -425,7 +425,7 @@ import {
   type StrokeChords,
 } from './stroke-chords'
 import StrokeMenu from './stroke-menu'
-import { cellPlays, keptPlays, playsAsWhenAsked, stayLine, stayOf, strokeOnPass, strokeSoundsNow, strokesGivenStay, withStay } from './stroke-passes'
+import { cellPlays, keptPlays, playsAsWhenAsked, stayLine, stayOf, stayRefusal, strokeOnPass, strokeSoundsNow, strokesGivenStay, withStay } from './stroke-passes'
 import {
   carriedNote,
   carryLifted,
@@ -3696,13 +3696,13 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
    * preview volume, from where the stroke enters its sound. A pass the stroke sits out has nothing to hear.
    */
   function hearStrokePass(stroke: SampleRegion, on: number) {
-    // On a remote the audio is the main station's, and so is the hearing of it.
-    if (remotePresses.send('play_stroke_pass', { strokeId: stroke.id, pass: on + 1 })) return
     const plays = strokeOnPass(stroke, on, arrangement.snapshot.seed)
     if (!plays.sounds) {
       sayInPassing(`"${stroke.name}" sits pass ${on + 1} out: there is nothing to hear.`, 'stay')
       return
     }
+    // On a remote the audio is the main station's, and so is the hearing of it: what stops an audition stops it there.
+    if (remotePresses.auditionPass(stroke.id, on + 1)) return
     const variant = plays.audio === stroke.sampleId ? null : variantOf(plays.audio)
     void playSample(
       { id: plays.audio, name: stroke.name, url: variant ? variantUrl(stroke.url, variant) : stroke.url },
@@ -3724,9 +3724,18 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     if (asked.length === 0) return
     // On a remote the audio is the main station's to make: the ask goes there, a stroke at a time, by its id.
     if (remotePresses.remotely()) {
+      // A pass the stroke cannot be kept on is said here, as where the station plays: the main station would only leave it be.
+      let why: string | null = null
       for (const { id, pass: on } of asked) {
+        const stroke = on === null ? undefined : arrangement.strokes.find((each) => each.id === id)
+        const refused = stroke && on !== null ? stayRefusal(stroke, on, arrangement.snapshot.seed) : null
+        if (refused) {
+          why ??= refused
+          continue
+        }
         remotePresses.send('set_stroke_stay', on === null ? { strokeIds: [id], stay: false } : { strokeIds: [id], pass: on + 1 })
       }
+      if (why) sayInPassing(why, 'stay')
       return
     }
     const piece = arrangement.piece

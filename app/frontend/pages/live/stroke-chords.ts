@@ -88,12 +88,23 @@ export function ownChordStep(stroke: Pick<SampleRegion, 'variant'>): number {
   return Math.abs(drawn) <= CHORD_STEP_REACH ? drawn : 0
 }
 
-/** The stroke with these chords, or with none: held on the chord it is on anyway is none. */
-export function withChords<Stroke extends Pick<SampleRegion, 'variant' | 'chords'>>(stroke: Stroke, chords: StrokeChords | undefined): Stroke {
-  const { chords: _was, ...rest } = stroke
+/**
+ * The stroke with these chords, or with none: held on the chord it is on
+ * anyway is none. A stroke that stays (`stroke-passes.ts`) stays on the same
+ * turn of the new list, however long each of its chords now lasts.
+ */
+export function withChords<Stroke extends Pick<SampleRegion, 'variant' | 'chords' | 'stay'>>(stroke: Stroke, chords: StrokeChords | undefined): Stroke {
+  const { chords: was, ...rest } = stroke
   const kept = chords && cleanChords(chords)
-  if (!kept || (kept.steps.length === 1 && kept.steps[0] === ownChordStep(stroke))) return rest as Stroke
-  return { ...rest, chords: kept } as Stroke
+  const plain = !kept || (kept.steps.length === 1 && kept.steps[0] === ownChordStep(stroke))
+  const next = (plain ? rest : { ...rest, chords: kept }) as Stroke
+  if (stroke.stay === undefined) return next
+  if (!kept || plain) return { ...next, stay: 0 }
+  // The turn it stays on, counted in the new list: the same turn, or the last where the list is shorter, and as far
+  // into it as the turn's new length has room for.
+  const turn = Math.min(was ? chordTurnOnPass(was, stroke.stay) : 0, kept.steps.length - 1)
+  const into = Math.min(was ? stroke.stay % was.every : 0, kept.every - 1)
+  return { ...next, stay: turn * kept.every + into }
 }
 
 /** The chords a stroke shows: its own, or the one chord it is on anyway. */

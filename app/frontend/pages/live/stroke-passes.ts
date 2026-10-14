@@ -113,11 +113,6 @@ export function keptPlays(stroke: Omit<Passing, 'id'>): PassPlays | null {
   return { audio: strokeAudioOnPass(free, kept), sounds: true, step: free.chords ? chordStepOnPass(free, kept) : null }
 }
 
-/** What a stroke plays now, on a counted pass of its lane: what it stays on where it stays. */
-export function strokePlays(stroke: Passing, pass: number, seed: number): PassPlays {
-  return keptPlays(stroke) ?? strokeOnPass(stroke, pass, seed)
-}
-
 /** Whether a stroke sounds now, on a counted pass of its lane: always while it stays, else as the seed has it. */
 export function strokeSoundsNow(stroke: Pick<SampleRegion, 'id' | 'chance' | 'chords' | 'stay'>, pass: number, seed: number): boolean {
   return stroke.chance >= 1 || stayOf(stroke) !== undefined || strokeSounds(stroke, pass, seed)

@@ -120,6 +120,12 @@ export interface RemotePresses {
   noteOff: (note: number) => boolean
   /** A sound is auditioned on the main station: resolves whether that station took it, which it says once the sound plays. Null where this station plays. */
   audition: (soundId: number) => Promise<boolean> | null
+  /**
+   * What a stroke plays on a pass is heard on the main station, as an audition
+   * is, and `stopAudition` stops it. `pass` is as the screen numbers it. False
+   * where this station plays.
+   */
+  auditionPass: (strokeId: string, pass: number) => boolean
   /** Stops the audition this station started on the main station. False when it started none. */
   stopAudition: () => boolean
   /**
@@ -197,6 +203,13 @@ class Presses {
     if (!this.remotely()) return null
     this.auditioning = true
     return this.fire('audition_sound', { soundId }, { heard: true })
+  }
+
+  readonly auditionPass = (strokeId: string, pass: number): boolean => {
+    if (!this.remotely()) return false
+    this.auditioning = true
+    void this.fire('play_stroke_pass', { strokeId, pass }, { heard: true })
+    return true
   }
 
   readonly stopAudition = (): boolean => {
@@ -353,6 +366,7 @@ export function useRemotePresses(options: RemotePressesOptions): RemotePresses {
     noteOn: presses.noteOn,
     noteOff: presses.noteOff,
     audition: presses.audition,
+    auditionPass: presses.auditionPass,
     stopAudition: presses.stopAudition,
     takeBack: presses.takeBack,
   }

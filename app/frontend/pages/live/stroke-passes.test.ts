@@ -25,7 +25,6 @@ import {
   stayRefusal,
   strokeMoves,
   strokeOnPass,
-  strokePlays,
   strokeSoundsNow,
   strokesGivenStay,
   withStay,
@@ -81,11 +80,11 @@ describe('what a stroke plays on a pass', () => {
 
   it('says a stroke that stays plays its kept pass on every pass, and always sounds', () => {
     const stroke = laid({ chords: four, chance: 0.25, stay: 5 })
-    for (const pass of [0, 3, 9, 14, 40]) {
-      expect(strokePlays(stroke, pass, SEED)).toEqual({ audio: audioOf(one), sounds: true, step: one })
-    }
-    // Let move, it plays what each pass plays.
-    expect(strokePlays(moving(stroke), 9, SEED).step).toBe(two)
+    expect(keptPlays(stroke)).toEqual({ audio: audioOf(one), sounds: true, step: one })
+    for (const pass of [0, 3, 9, 14, 40]) expect(strokeSoundsNow(stroke, pass, SEED)).toBe(true)
+    // Let move, it stays on nothing and plays what each pass plays.
+    expect(keptPlays(moving(stroke))).toBeNull()
+    expect(strokeOnPass(moving(stroke), 9, SEED).step).toBe(two)
   })
 })
 

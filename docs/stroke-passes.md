@@ -65,8 +65,15 @@ on it, Chords on the selected stroke's row, or Find.
   is lit while the stroke stays on the picked cell, and a press then lets
   the stroke move again. It is held, with the reason, for a cell that sits
   out and for a stroke that plays the same on every pass.
+- What a stroke left to chance stays on is not always among the passes it
+  is coming to. With no cell pressed, **Stay is lit all the same**, no cell
+  is, and a press lets the stroke move.
 - The cells move on as the piece does, and the pick stays with its cell
-  while any of it is still to come.
+  while any of it is still to come. The keys stay on the cell in the same
+  place.
+- On a remote the pass is heard on the main station, and what stops a sound
+  that is auditioned stops it there. A pass the stroke cannot be kept on is
+  said on the remote, as it is where the station plays.
 
 **Find** has "Stay: keep the selected stroke on the pass that sounds, or let
 it move", which is Stay on the pass under the playhead. There is no key for
@@ -84,7 +91,9 @@ when it is let move.
   stays"), or "stays" alone for a stroke with no chords; it is never drawn
   faint; its Info text says so.
 - **Again** keeps Stay (the new variant is played on the kept chord), and so
-  do other chords, a move, a split, a copy and a duplicate. A stroke that
+  do a move, a split, a copy and a duplicate. Other chords keep the stroke
+  on the same turn of the new list, however long each chord now lasts (its
+  last turn where the list is shorter). A stroke that
   stops moving, its chords taken off or held on one and its chance set to
   every pass, no longer stays: there is no pass left to keep.
 - Each press of Stay is **one undo step**. The audio the stroke then plays
@@ -109,8 +118,10 @@ Three tools, each found with `find_tools` and run with `use_tool`:
   `stay: false` lets them move again. One undo step for a call.
 
 Passes are numbered from 1 there, as on the screen. `list_strokes` says
-`stays` for a stroke that stays. On a remote station the two that sound or
-render go to the main station.
+`stays` for a stroke that stays: what it plays, the pass where it takes
+chords in turn, and a sentence (`says`) that it sounds on every pass, since
+a stroke left to chance still tells the chance it has for when it moves. On
+a remote station the two that sound or render go to the main station.
 
 ## In a saved piece
 
@@ -129,8 +140,10 @@ the clip on its sound, its chance on the clip, its chords in its paint, and
 
 So a build from before there was Stay reads a piece it can play, export and
 save: it ignores the word and plays the stroke as it moves, with the chance
-it has. A stroke that build rewrites comes back without the word. A piece
-with no Stay is written as it always was.
+it has. It does not keep the word: a piece that build opens and saves
+comes back with every stroke moving again, so a kept pass is lost by a
+save on an older build (a site rolled back, a Mac app from before this).
+A piece with no Stay is written as it always was.
 
 Two stations that pair must both know the word, since they share the piece
 as it is held: the number they pair on was raised with it (`STATION_COMPAT`,

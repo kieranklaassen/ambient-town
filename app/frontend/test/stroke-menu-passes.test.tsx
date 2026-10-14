@@ -257,6 +257,37 @@ describe('StrokeMenu, Stay', () => {
   })
 })
 
+describe('StrokeMenu, Stay on a pass that is not among the cells', () => {
+  // Chords in turn, each for eight passes, and left to chance: the cells are the passes it is coming to, and the
+  // chord it stays on, its third, need not be on any of them.
+  const kept = withStay(stroke({ chords: { ...FOUR, every: 8 }, chance: 0.5 }), 16)
+  const from = Array.from({ length: 64 }, (_, pass) => pass).find((pass) => !passCells(kept, pass, SEED).some((each) => each.kept))
+
+  it('is lit with no cell picked, and a press lets the stroke move', () => {
+    expect(from).toBeDefined()
+    const { spies } = setup({ of: kept, pass: from })
+    expect(aside()).toBe(`stays on ${named(TWO)}`)
+    expect(picked()).toEqual([])
+    expect(lit('pass-stay')).toBe(true)
+    expect(cell('pass-stay').disabled).toBe(false)
+    press('pass-stay')
+    expect(spies.onStay).toHaveBeenLastCalledWith(null)
+    expect(lit('pass-stay')).toBe(false)
+    expect(aside()).toBe(`pass ${(from ?? 0) + 1}`)
+  })
+
+  it('is about a cell again once one is pressed', () => {
+    const { spies } = setup({ of: kept, pass: from, takes: false })
+    const sounding = passCells(kept, from ?? 0, SEED).find((each) => each.sounds)
+    expect(sounding).toBeDefined()
+    press(`pass-${(sounding?.pass ?? 0) + 1}`)
+    expect(picked()).toEqual([`pass-${(sounding?.pass ?? 0) + 1}`])
+    expect(lit('pass-stay')).toBe(false)
+    press('pass-stay')
+    expect(spies.onStay).toHaveBeenLastCalledWith(sounding?.pass)
+  })
+})
+
 describe('StrokeMenu, the passes of a stroke that plays the same on every pass', () => {
   it('has one cell that says so, and holds Stay with the reason', () => {
     const of = stroke({ name: 'Rain' }, rain)
@@ -389,6 +420,28 @@ describe('StrokeMenu, the passes as the piece moves on', () => {
     expect(picked()).toEqual(['pass-13'])
     expect(lit('pass-stay')).toBe(true)
     expect(aside()).toBe(`stays on ${named(THREE)}`)
+  })
+})
+
+describe('StrokeMenu, the keys on a cell of the passes', () => {
+  it('stay in the menu as the piece moves on to the next pass, on the cell in the same place', () => {
+    const { moveTo } = setup()
+    passes()[0].focus()
+    expect(document.activeElement).toBe(cell('pass-1'))
+    moveTo(1)
+    // The first cell is of other passes now, and is the same cell: the keys are still the menu's.
+    expect(passes()[0].dataset.testid).toBe('stroke-menu-pass-2')
+    expect(document.activeElement).toBe(passes()[0])
+    expect(screen.getByTestId('stroke-menu').contains(document.activeElement)).toBe(true)
+    moveTo(9)
+    expect(document.activeElement).toBe(passes()[0])
+  })
+
+  it('stay on the one cell of a stroke that plays the same on every pass', () => {
+    const { moveTo } = setup({ of: stroke({}, rain) })
+    passes()[0].focus()
+    moveTo(3)
+    expect(document.activeElement).toBe(passes()[0])
   })
 })
 

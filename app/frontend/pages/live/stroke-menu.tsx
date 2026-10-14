@@ -177,10 +177,14 @@ export default function StrokeMenu({ at, stroke, shift, seed, pass, asksEnded = 
   // The pass that was pressed here. With none, or once the piece has moved on past it, the picked cell is what the
   // stroke stays on, or else the pass that sounds now.
   const [pressed, setPressed] = useState<number | null>(null)
-  const pickedCell =
-    passes.find((cell) => pressed !== null && pressed >= cell.pass && pressed < cell.pass + cell.count) ?? passes.find((cell) => cell.kept) ?? passes[0]
+  const pressedCell = passes.find((cell) => pressed !== null && pressed >= cell.pass && pressed < cell.pass + cell.count)
+  const pickedCell = pressedCell ?? passes.find((cell) => cell.kept) ?? passes[0]
   // Said beside the heading: what the stroke stays on, or the pass that sounds now. A stroke that plays the same on every pass has neither.
   const kept = keptPlays(stroke)
+  // What a stroke left to chance stays on is not always among the passes it is coming to. With no cell pressed
+  // Stay is then about what it stays on all the same: it is lit, no cell is, and a press lets the stroke move.
+  const keptUnseen = kept !== null && !pressedCell && !pickedCell.kept
+  const lets = pickedCell.kept || keptUnseen
   const passesAside = kept
     ? kept.step === null
       ? 'stays'
@@ -473,12 +477,13 @@ export default function StrokeMenu({ at, stroke, shift, seed, pass, asksEnded = 
       </MenuSection>
       <MenuSection title="Passes" aside={passesAside} testId="stroke-menu-passes">
         <MenuCells testId="stroke-menu-pass-cells">
-          {passes.map((cell) => (
+          {passes.map((cell, index) => (
             <MenuCell
-              key={cell.pass}
+              // By its place: the cells move on with the piece, and the one a key is on stays the one a key is on.
+              key={index}
               label={cellLabel(cell, stroke.sampleId, shift)}
               width="w-20"
-              on={cell === pickedCell}
+              on={cell === pickedCell && !keptUnseen}
               info={{
                 title: cellTitle(cell),
                 text: `${cellLine(cell, stroke.sampleId, shift)}${cell.kept ? ' It is what the stroke stays on.' : ''} ${
@@ -501,13 +506,13 @@ export default function StrokeMenu({ at, stroke, shift, seed, pass, asksEnded = 
         <MenuCells testId="stroke-menu-pass-actions">
           <MenuCell
             label="Stay"
-            on={pickedCell.kept}
-            held={stayRefusal(stroke, pickedCell.pass, seed) ?? undefined}
+            on={lets}
+            held={lets ? undefined : (stayRefusal(stroke, pickedCell.pass, seed) ?? undefined)}
             info={{
               title: 'Stay',
               text: 'Keeps this stroke on the picked pass: it then plays what that pass plays on every pass, and sounds on every pass. Pressed again while lit, the stroke moves from pass to pass as before; its chords and how often it sounds are kept for then. One undo step.',
             }}
-            onPick={() => onStay(pickedCell.kept ? null : pickedCell.pass)}
+            onPick={() => onStay(lets ? null : pickedCell.pass)}
             testId="stroke-menu-pass-stay"
           />
         </MenuCells>
