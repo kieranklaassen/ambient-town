@@ -12,6 +12,9 @@
 import { WAYS } from '@kieranklaassen/live-mix/dsp'
 import { resolveInfo } from '@kieranklaassen/live-mix/react'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -78,6 +81,18 @@ function Block({ start, onAsk, pass = 0 }: { start: SampleRegion; onAsk?: (ask: 
 }
 
 const row = (id: string) => screen.getByTestId(`randomize-way-${id}`)
+
+// The rules of the round that gave the block its give ---------------------------------------------------------
+
+const here = dirname(fileURLToPath(import.meta.url))
+const round8 = readFileSync(join(here, '../entrypoints/application.css'), 'utf8').split('/* --- The Randomize block gives its width, and its list of ways fades where it is cut (round eight) --- */')[1] ?? ''
+
+/** The declarations of the rule with this selector, in that section. */
+function rule(selector: string): string {
+  const at = round8.indexOf(`${selector} {`)
+  return at < 0 ? '' : round8.slice(at, round8.indexOf('}', at))
+}
+
 
 describe('the Way part of Randomize', () => {
   it('is not there with no stroke selected', () => {
@@ -198,6 +213,20 @@ describe('the Way part of Randomize', () => {
     rerender(block(other))
     expect(screen.getByTestId('randomize-way-none').getAttribute('aria-pressed')).toBe('true')
     expect(screen.queryByTestId('randomize-way-holds')).toBeNull()
+  })
+
+  it('gives its width before the bar scrolls, and its list says which end it cuts', () => {
+    const { container } = render(<Block start={strokeOf(phrase)} />)
+    const frame = screen.getByTestId('device-randomize')
+    // The widths the ways want, which the block gives back where the bar is narrower (application.css, round eight).
+    expect(frame.className).toContain('al-randomize-block--square')
+    expect(frame.className).not.toContain('shrink-0')
+    expect(rule('.al-randomize-block--square')).toContain('min-inline-size: 300px;')
+    expect(rule('.al-randomize-block--flat')).toContain('min-inline-size: 500px;')
+    // No scroll bar is drawn in the list; the end it cuts fades instead.
+    expect(rule('.al-ways__list')).toContain('scrollbar-width: none;')
+    expect(round8).toContain(".al-ways__list[data-cut='end']")
+    expect(container.querySelector('.al-ways__list')).toBeTruthy()
   })
 
   it('has an info text on every control, with a way on and with none', () => {

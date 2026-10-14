@@ -12371,3 +12371,66 @@ html.al-number-dragging * {
   outline: 1px solid var(--lm-accent);
   outline-offset: 1px;
 }
+
+/* --- The Randomize block gives its width, and its list of ways fades where it is cut (round eight) --- */
+
+/*
+  With a stroke selected the block is as wide as the ways want (700 px lying flat, 358 upright). Where the bar
+  has not that much room it gives it back rather than push the end of the chain out of view: it is the one
+  block of a chain that stretches, so it is the one that shrinks, down to a width its two parts still read at.
+  Under that the chain scrolls as before, by the wheel, with the end it is cut at faded.
+*/
+.al-randomize-block--flat {
+  min-inline-size: 500px;
+}
+
+.al-randomize-block--square {
+  min-inline-size: 300px;
+}
+
+/*
+  Narrowed at all, the settings of the way stand over its list, as they do in a tall bar: beside it they leave
+  the list under 200 px, where the names of the ways are cut to three letters. Only a bar with the whole 700 px
+  keeps them side by side.
+*/
+@container randomize (max-width: 690px) {
+  .al-ways:not([data-square]) {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .al-ways:not([data-square]) .al-ways__choices {
+    grid-template-columns: repeat(auto-fit, minmax(62px, 1fr));
+  }
+}
+
+/*
+  The list of ways is longer than the bar is tall, so it scrolls. It draws no scroll bar, as nothing in the bar
+  does; what stands in for one is the end it is cut at, faded out (`data-cut`, written by `useListFade`), so a
+  row cut there reads as more beyond it. A wheel over the list is the list's own, as in any list that scrolls.
+*/
+.al-ways__list {
+  scrollbar-width: none;
+}
+
+.al-ways__list::-webkit-scrollbar {
+  display: none;
+}
+
+/* A row the keys bring into the list stops short of the fade, so its focus ring is drawn whole. */
+.al-ways__list[data-cut] {
+  scroll-padding-block: 24px;
+}
+
+.al-ways__list[data-cut='end'] {
+  mask-image: linear-gradient(to bottom, black calc(100% - 20px), transparent);
+}
+
+.al-ways__list[data-cut='start'] {
+  mask-image: linear-gradient(to bottom, transparent, black 20px);
+}
+
+.al-ways__list[data-cut='both'] {
+  mask-image: linear-gradient(to bottom, transparent, black 20px, black calc(100% - 20px), transparent);
+}

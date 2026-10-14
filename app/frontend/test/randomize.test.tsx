@@ -206,9 +206,14 @@ describe('RandomizeBlock, the block at the head of a painted sound\'s chain', ()
 
 const here = dirname(fileURLToPath(import.meta.url))
 const css = readFileSync(join(here, '../entrypoints/application.css'), 'utf8')
-const lessRoom = css.slice(css.indexOf('/* --- Randomize at the head of a chain takes less room (round four) --- */'))
+/** That one section of the stylesheet: later rounds have sections of their own after it. */
+const lessRoom = (() => {
+  const from = css.indexOf('/* --- Randomize at the head of a chain takes less room (round four) --- */')
+  const next = css.indexOf('\n/* --- ', from + 1)
+  return next < 0 ? css.slice(from) : css.slice(from, next)
+})()
 
-/** The declarations of the rule with this selector, in the section at the end of the stylesheet. */
+/** The declarations of the rule with this selector, in that section. */
 function rule(selector: string): string {
   const at = lessRoom.indexOf(`${selector} {`)
   return at < 0 ? '' : lessRoom.slice(at, lessRoom.indexOf('}', at))
