@@ -5,7 +5,7 @@ import { Stroke } from '@kieranklaassen/live-mix/react'
 
 import type { Proposal } from './proposals'
 import { strokeSize } from './timeline-clip'
-import { clipRepeats, levelWaveScale, passLengthSec, passSourceStartSec } from './timeline-clips'
+import { clipPhaseSec, clipRepeats, isClipLooping, levelWaveScale, passLengthSec, passSourceStartSec, soundingPassSec } from './timeline-clips'
 
 /** What a ghost says on itself, after the sound's name. */
 const PROPOSED_TAGS = ['proposed'] as const
@@ -33,13 +33,15 @@ export default function ProposedStroke({ proposal, peaks, analysis, brush, pxPer
   const { width, height } = strokeSize(stroke, pxPerSec, rowPx)
   const pass = passLengthSec(stroke)
   const from = passSourceStartSec(stroke) ?? stroke.offsetSec
+  // As a painted stroke is drawn (`timeline-clip.tsx`): all of a pass once it repeats, from as far in as it begins.
+  const audible = soundingPassSec(stroke) ?? stroke.durationSec
+  const phase = pass != null && isClipLooping(stroke) ? clipPhaseSec(stroke) / pass : 0
 
   const passPeaks = useMemo(() => {
     if (!peaks || stroke.sourceDurationSec == null) return null
-    const audible = Math.min(stroke.durationSec, pass ?? stroke.durationSec)
     const sliced = slicePeaks(peaks, from, audible, stroke.sourceDurationSec)
     return sliced.min.length === 0 ? null : sliced
-  }, [peaks, from, stroke.durationSec, stroke.sourceDurationSec, pass])
+  }, [peaks, from, audible, stroke.sourceDurationSec])
 
   return (
     <Stroke
@@ -54,6 +56,7 @@ export default function ProposedStroke({ proposal, peaks, analysis, brush, pxPer
       kind={analysis?.kind}
       peaks={passPeaks}
       repeats={clipRepeats(stroke)}
+      phase={phase}
       fadeIn={stroke.durationSec > 0 ? stroke.fadeInSec / stroke.durationSec : 0}
       fadeOut={stroke.durationSec > 0 ? stroke.fadeOutSec / stroke.durationSec : 0}
       reversed={stroke.reversed}

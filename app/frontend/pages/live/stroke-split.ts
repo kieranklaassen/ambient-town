@@ -166,11 +166,7 @@ export function splitNote(outcome: Pick<SplitOutcome, 'cut' | 'recrossed'>, plac
   const { cut } = outcome
   const said = (): string => {
     if (cut.length !== 1) return `${cut.length} strokes are split at ${place}.`
-    const { of, pieces } = cut[0]
-    // Three of a stroke that repeats its sound and was cut inside a repeat (`splitClip`).
-    return pieces.length > 2
-      ? `"${of.name}" is split at ${place}, in ${pieces.length} pieces: the cut fell inside a repeat of its sound, and the rest of that repeat is a piece of its own.`
-      : `"${of.name}" is split at ${place}.`
+    return `"${cut[0].of.name}" is split at ${place}.`
   }
   return [said(), ...splitAsides(outcome)].join(' ')
 }

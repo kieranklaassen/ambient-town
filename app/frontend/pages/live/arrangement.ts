@@ -207,6 +207,7 @@ import { cleanChords, sameChords, strokeAudioIds, strokeChordsToJson } from './s
 import { DEFAULT_AGE_ROWS, ageStrokesBy, clampAgeRows, type AgeRows } from './stroke-age'
 import {
   applySourceDuration,
+  clipPhaseSec,
   heldToSound,
   cropStrokes,
   effectiveFades,
@@ -236,8 +237,10 @@ interface Paint {
   automation: readonly AutomationPoint[]
   fixedLength: boolean
   pending: boolean
-  /** A reversed stroke's own offset; null on a clip that carries none. */
+  /** The stroke's own offset, on a reversed stroke and on one with a phase; null on a clip that carries none. */
   offsetSec: number | null
+  /** How far into its first repeat the stroke begins; 0 on a clip that says none. */
+  phaseSec: number
   /**
    * The tempo the clip's lengths are in seconds of, on a stroke of a sound
    * that keeps time; null on every other clip, whose lengths are seconds at
@@ -293,6 +296,7 @@ function paintOf(clip: Clip): Paint {
     fixedLength: paint.fixed === true,
     pending: paint.pending === true,
     offsetSec: typeof paint.off === 'number' ? Math.max(0, paint.off) : null,
+    phaseSec: typeof paint.phase === 'number' && paint.phase > 0 ? paint.phase : 0,
     bpm: typeof paint.bpm === 'number' && paint.bpm > 0 ? paint.bpm : null,
     muted: paint.mute === true,
     gone: paint.gone === true,
@@ -350,6 +354,7 @@ function stretched(stroke: SampleRegion, by: number): SampleRegion {
     ...stroke,
     durationSec: stroke.durationSec * by,
     offsetSec: stroke.offsetSec * by,
+    ...(stroke.phaseSec !== undefined ? { phaseSec: stroke.phaseSec * by } : {}),
     fadeInSec: stroke.fadeInSec * by,
     fadeOutSec: stroke.fadeOutSec * by,
   }
@@ -372,7 +377,10 @@ function strokeOf(
     url: source?.url ?? '',
     startSec: startOf(clip, beat, bpm),
     durationSec: clip.durationSec * stretch,
-    offsetSec: (reversed ? (paint.offsetSec ?? 0) : clip.offsetSec) * stretch,
+    // A clip that begins partway into its repeat enters its source further in than the stroke's offset,
+    // which is the top of what it repeats: such a stroke's offset is the field's own word, as a reversed one's is.
+    offsetSec: (reversed ? (paint.offsetSec ?? 0) : paint.phaseSec > 0 ? (paint.offsetSec ?? clip.loopStartSec ?? clip.offsetSec) : clip.offsetSec) * stretch,
+    ...(paint.phaseSec > 0 ? { phaseSec: paint.phaseSec * stretch } : {}),
     sourceDurationSec: paint.pending ? null : (source?.durationSec ?? null),
     fadeInSec: paint.fadeInSec * stretch,
     fadeOutSec: paint.fadeOutSec * stretch,
@@ -630,7 +638,9 @@ function paintMeta(stroke: SampleRegion, z: number, bpm?: number): JsonObject {
     paint.auto = stroke.automation.map(([t, value]): JsonValue => [t, value])
   }
   if (stroke.fixedLength) paint.fixed = true
-  if (stroke.reversed) paint.off = stroke.offsetSec
+  const phase = clipPhaseSec(stroke)
+  if (stroke.reversed || phase > 0) paint.off = stroke.offsetSec
+  if (phase > 0) paint.phase = phase
   if (stroke.sourceDurationSec == null) paint.pending = true
   if (stroke.muted) paint.mute = true
   // The chords are the stroke's own word; the clip's turns only say them again for the engine.
@@ -1295,6 +1305,7 @@ function sameStroke(a: SampleRegion, b: SampleRegion): boolean {
     a.startSec === b.startSec &&
     a.durationSec === b.durationSec &&
     a.offsetSec === b.offsetSec &&
+    clipPhaseSec(a) === clipPhaseSec(b) &&
     a.fadeInSec === b.fadeInSec &&
     a.fadeOutSec === b.fadeOutSec &&
     a.row === b.row &&

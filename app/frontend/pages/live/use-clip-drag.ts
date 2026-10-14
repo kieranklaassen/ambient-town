@@ -10,6 +10,7 @@ import {
 import { dragCopies, dragMovesFree } from './keymap'
 import {
   clipEndSec,
+  fromTheTop,
   isClipTrimmable,
   moveClip,
   moveClipRows,
@@ -376,13 +377,20 @@ export function carriesCopy(
  */
 export function heldStroke(now: SampleRegion, origin: SampleRegion, target: ClipDragTarget): SampleRegion {
   const { startSec, durationSec, offsetSec, reversed, fadeInSec, fadeOutSec, row, gainDb } = origin
+  // How far into its first repeat it began, where it did (`phaseSec`).
+  const phase = origin.phaseSec === undefined ? {} : { phaseSec: origin.phaseSec }
   switch (target) {
     case 'move':
       return { ...now, startSec, row }
     case 'trim-start':
-      return { ...now, startSec, durationSec, offsetSec, reversed, fadeInSec, fadeOutSec }
+      return { ...fromTheTop(now), startSec, durationSec, offsetSec, ...phase, reversed, fadeInSec, fadeOutSec }
     case 'trim-end':
-      return { ...now, durationSec, fadeInSec, fadeOutSec }
+      // A stroke that began partway into a repeat and was dragged shorter than the rest of it enters its
+      // sound at another offset (`settledPhase`): where it began at the press comes back with its length,
+      // and the way round with it, as for a trim of the start.
+      return origin.phaseSec === undefined
+        ? { ...now, durationSec, fadeInSec, fadeOutSec }
+        : { ...now, durationSec, offsetSec, ...phase, reversed, fadeInSec, fadeOutSec }
     case 'fade-in':
       return { ...now, fadeInSec }
     case 'fade-out':

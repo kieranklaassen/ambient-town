@@ -61,15 +61,19 @@ import { strokesVariedAgain } from '@/pages/live/stroke-variants'
 import {
   MIN_CLIP_SEC,
   clipEndSec,
+  clipPhaseSec,
   duplicateClip,
   eraseSpan,
   freeRow,
+  fromTheTop,
   heldToSound,
   isClipLooping,
   moveClip,
   moveClipRows,
+  passLengthSec,
   reverseClip,
   rowLimit,
+  settledPhase,
   setClipGain,
   setFadeIn,
   setFadeOut,
@@ -156,7 +160,14 @@ export const STROKE_FIELDS = {
     minimum: 1,
     maximum: MAX_STROKE_ROWS,
   }),
-  offsetSec: number('Where in the sound playback enters, in seconds (default 0).', { minimum: 0 }),
+  offsetSec: number(
+    "Where in the sound playback enters, in seconds (default 0); a longer stroke repeats the sound from there. Set without phaseSec, it drops the stroke's phaseSec.",
+    { minimum: 0 },
+  ),
+  phaseSec: number(
+    'How far into its first repeat the stroke begins, in seconds (default 0): what the piece after a cut inside a repeat has. It comes round to offsetSec. Kept only while the stroke repeats; else it is added to offsetSec.',
+    { minimum: 0 },
+  ),
   gainDb: number(
     `The stroke's own level in dB, ${STROKE_GAIN_MIN_DB} to ${STROKE_GAIN_MAX_DB} (default 0): the line across the stroke, and Level in the toolbar. It adds to what the brush size and the row give, and the stroke's waveform is drawn smaller the lower it is. The level of a whole sound is its mixer strip (set_sound_mix).`,
     { minimum: STROKE_GAIN_MIN_DB, maximum: STROKE_GAIN_MAX_DB },
@@ -164,7 +175,9 @@ export const STROKE_FIELDS = {
   fadeInSec: number('Fade in, in seconds.', { minimum: 0 }),
   fadeOutSec: number('Fade out, in seconds.', { minimum: 0 }),
   muted: boolean('A muted stroke stays on the field and is left out of playback.'),
-  reversed: boolean('Play the sound backwards.'),
+  reversed: boolean(
+    'Play the sound backwards. A stroke turned round plays what it played, the other way: one that repeats begins as far short of the top as it ended into a repeat (phaseSec changes), unless offsetSec or phaseSec is given with it; one that repeats from an offsetSec plays a part as long, that much earlier.',
+  ),
   chance: number(
     `How often it sounds: its chance on each pass of the loop, ${CHANCE_MIN} to 1 (default 1, every pass). At 0.67 it sounds on about two passes in three and sits the others out, whole. Which passes those are is drawn from the piece's seed (set_seed), so they are the same every time; Sounds in the toolbar, which offers 3 in 4, 2 in 3, 1 in 2, 1 in 3 and 1 in 4. Several strokes with a chance make a loop that never plays twice the same way, and still plays back exactly.`,
     { minimum: CHANCE_MIN, maximum: 1 },
@@ -178,6 +191,7 @@ export type StrokeFields = Partial<{
   row: number
   rows: number
   offsetSec: number
+  phaseSec: number
   gainDb: number
   fadeInSec: number
   fadeOutSec: number
@@ -199,6 +213,7 @@ export function describeStroke(stroke: SampleRegion) {
     rows: stroke.rows,
     ...(stroke.gainDb !== 0 ? { gainDb: stroke.gainDb } : {}),
     ...(stroke.offsetSec > 0 ? { offsetSec: round(stroke.offsetSec) } : {}),
+    ...(clipPhaseSec(stroke) > 0 ? { phaseSec: round(clipPhaseSec(stroke)) } : {}),
     ...(stroke.fadeInSec > 0 ? { fadeInSec: round(stroke.fadeInSec) } : {}),
     ...(stroke.fadeOutSec > 0 ? { fadeOutSec: round(stroke.fadeOutSec) } : {}),
     ...(stroke.muted ? { muted: true } : {}),
@@ -394,7 +409,9 @@ export { freeRow, rowLimit }
 export function withFields(stroke: SampleRegion, fields: StrokeFields, snap: boolean): SampleRegion {
   withinLoop('startSec', fields.startSec)
   withinLoop('durationSec', fields.durationSec)
-  let next = stroke
+  // A call that says where the stroke begins says all of it: the phase it had is not folded into its offset
+  // on the way (`settledPhase`, by a new length), and an offset given alone is where it begins.
+  let next = fields.offsetSec !== undefined || fields.phaseSec !== undefined ? fromTheTop(stroke) : stroke
   // The step a call lands on: none where it asks for none, or where the grid's own snap is off.
   const stepSec = snap ? gridSec() : 0
   if (fields.startSec !== undefined) {
@@ -422,8 +439,18 @@ export function withFields(stroke: SampleRegion, fields: StrokeFields, snap: boo
     if (source != null && fields.offsetSec >= source) {
       fail(`offsetSec ${fields.offsetSec} is past the end of "${next.name}" (${round(source, 2)} s).`)
     }
-    next = { ...next, offsetSec: fields.offsetSec }
+    // It begins where it enters: a phase is counted from the offset, and is given with it or not at all.
+    next = { ...fromTheTop(next), offsetSec: fields.offsetSec }
   }
+  if (fields.phaseSec !== undefined) {
+    const pass = passLengthSec(next)
+    if (pass != null && fields.phaseSec >= pass) {
+      fail(`phaseSec ${fields.phaseSec} is not inside the part of "${next.name}" the stroke repeats (${round(pass, 2)} s).`)
+    }
+    next = fields.phaseSec > 0 ? { ...next, phaseSec: fields.phaseSec } : fromTheTop(next)
+  }
+  // A phase only where the stroke repeats, as the field keeps it.
+  next = settledPhase(next)
   // Fades cannot overlap: set to zero first so a swap of the two is not clamped by the old values.
   if (fields.fadeInSec !== undefined || fields.fadeOutSec !== undefined) {
     const fadeIn = fields.fadeInSec ?? next.fadeInSec
@@ -898,7 +925,7 @@ export const strokeTools: AgentTool[] = [
     name: 'split_strokes',
     title: 'Split strokes',
     description:
-      `Cuts strokes at a time on the timeline: Split (Mod+E, at the playhead; Split here in a stroke's menu, at the pointer). Nothing is taken off a stroke: its pieces lie end to end and each plays the part of the sound it played, at the level it played. It is what comes before moving, deleting, muting, reversing, fading or levelling a part of a stroke by itself (update_strokes, remove_strokes with the piece's id). The first piece keeps the stroke's id and its fade in, the last has its fade out, and level automation is cut where the stroke is, with the level that played at the cut. A stroke that repeats its sound and is cut inside a repeat comes out as three pieces (up to the cut, the rest of that repeat, the repeats after it), since a piece repeats its sound from where it enters it; a cut within ${SPLIT_SHORTEST} before a repeat is made on the repeat, and splitAtSec says where. Limit it to some strokes or one sound, else every stroke that sounds across atSec is cut. A stroke atSec does not lie on, or lies within ${SPLIT_SHORTEST} of an end of, is left as it is and listed under unchanged with why. A cut by itself leaves the sound as it was: where it falls partway through a sound the piece before it runs on for 5 ms, fading, and the piece after it comes up under it over the same 5 ms, so the two sum to the stroke. What does change, and the answer says so under heard: a fade a cut falls inside ends at the cut, strokes that share a row cross-fade with the pieces otherwise than they did with the stroke, and each piece of a stroke left to chance is drawn on its own from then on. And where the tempo is changed later, the pieces of a sound that does not keep time stay on their beats and no longer lie end to end. One undo step.`,
+      `Cuts strokes at a time on the timeline: Split (Mod+E, at the playhead; Split here in a stroke's menu, at the pointer). Nothing is taken off a stroke: its pieces lie end to end and each plays the part of the sound it played, at the level it played. It is what comes before moving, deleting, muting, reversing, fading or levelling a part of a stroke by itself (update_strokes, remove_strokes with the piece's id). The first piece keeps the stroke's id and its fade in, the last has its fade out, and level automation is cut where the stroke is, with the level that played at the cut. Each stroke is cut once, exactly at atSec, into two pieces. A stroke that repeats its sound and is cut inside a repeat gives a second piece that begins partway into that repeat (phaseSec in list_strokes) and comes round to the top of the sound as the stroke did; where that piece ends before the sound comes round, it plays the sound once from the cut (its offsetSec). Limit it to some strokes or one sound, else every stroke that sounds across atSec is cut. A stroke atSec does not lie on, or lies within ${SPLIT_SHORTEST} of an end of, is left as it is and listed under unchanged with why. A cut by itself leaves the sound as it was: where it falls partway through a sound the piece before it runs on for 5 ms, fading, and the piece after it comes up under it over the same 5 ms, so the two sum to the stroke. What does change, and the answer says so under heard: a fade a cut falls inside ends at the cut, strokes that share a row cross-fade with the pieces otherwise than they did with the stroke, and each piece of a stroke left to chance is drawn on its own from then on. And where the tempo is changed later, the pieces of a sound that does not keep time stay on their beats and no longer lie end to end. One undo step.`,
     area: 'strokes',
     input: object(
       {
@@ -940,7 +967,7 @@ export const strokeTools: AgentTool[] = [
       return {
         split: cut.map(({ of, pieces }) => ({
           strokeId: of.id,
-          // Where the cut was made: atSec, or the repeat just after it.
+          // Where the cut was made: atSec.
           splitAtSec: round(pieces[1].startSec),
           pieces: pieces.flatMap((piece) => {
             const held = now.get(piece.id)
@@ -985,7 +1012,7 @@ export const strokeTools: AgentTool[] = [
     name: 'edit_span',
     title: 'Edit a part of strokes',
     description:
-      `Edits the part of strokes that lies between two times and leaves the rest of each stroke as it was: what the person's keys and drags do with a part selected (select_span). By stroke ids, or by a sound, or with neither every stroke that lies there; never by what is selected. action is one of: "delete", the part goes and leaves a gap (Delete, and Cut); "duplicate", the part again right after itself, up to the end of the piece (Mod+D); "crop", the part stays and the rest of those strokes goes (Mod+Shift+J); "split", cuts at both ends and takes nothing off (Mod+E with a part selected); "mute" and "unmute", the part alone; "reverse", the part alone is turned round and plays the same part of its sound the other way (R); "move", the part comes out of its strokes and lands shiftSec later and shiftRows further down the field (a drag of the part, or the arrow keys by a step); "copy", a copy of it lands there and the strokes stay whole (the same drag with Option held, Ctrl off a Mac; Copy and Paste). Each stroke is cut at the two ends of the part as split_strokes cuts, so what holds there holds here: the pieces each play the part of the sound they played at the level that played, an end within ${PART_SHORTEST} of an end of a stroke is that end, a stroke that repeats its sound and is cut inside a repeat gets the rest of that repeat as a piece of its own, for 5 ms at a cut made partway through a sound the piece before it runs on, fading, while the next comes up under it so the two sum to the stroke, and the answer says under heard what else of the cuts changes the sound. A part that is laid somewhere (duplicate, move, copy) takes the place of what its own sound had there on the rows it shares: strokes of other sounds, and on other rows, are left as they are, and lie over it; the answer names what gave way (tookThePlaceOf), and a stroke that lost its middle is then two strokes, the second under a new id (list_strokes). move and copy go no further than keeps all of the part inside the piece and the field, and the answer says how far it went. A stroke whose sound is still loading cannot be cut and is left out, and so is one of which a part under about 100 ms across a repeat of its sound comes to no piece (leftOut, with why). One undo step.`,
+      `Edits the part of strokes that lies between two times and leaves the rest of each stroke as it was: what the person's keys and drags do with a part selected (select_span). By stroke ids, or by a sound, or with neither every stroke that lies there; never by what is selected. action is one of: "delete", the part goes and leaves a gap (Delete, and Cut); "duplicate", the part again right after itself, up to the end of the piece (Mod+D); "crop", the part stays and the rest of those strokes goes (Mod+Shift+J); "split", cuts at both ends and takes nothing off (Mod+E with a part selected); "mute" and "unmute", the part alone; "reverse", the part alone is turned round and plays the same part of its sound the other way (R; of a stroke that repeats from an offsetSec, a part that much earlier in its sound); "move", the part comes out of its strokes and lands shiftSec later and shiftRows further down the field (a drag of the part, or the arrow keys by a step); "copy", a copy of it lands there and the strokes stay whole (the same drag with Option held, Ctrl off a Mac; Copy and Paste). Each stroke is cut at the two ends of the part as split_strokes cuts, so what holds there holds here: the pieces each play the part of the sound they played at the level that played, an end within ${PART_SHORTEST} of an end of a stroke is that end, a stroke that repeats its sound and is cut inside a repeat gives a piece that begins partway into that repeat (phaseSec in list_strokes) and comes round to the top of the sound as the stroke did, for 5 ms at a cut made partway through a sound the piece before it runs on, fading, while the next comes up under it so the two sum to the stroke, and the answer says under heard what else of the cuts changes the sound. A part that is laid somewhere (duplicate, move, copy) takes the place of what its own sound had there on the rows it shares: strokes of other sounds, and on other rows, are left as they are, and lie over it; the answer names what gave way (tookThePlaceOf), and a stroke that lost its middle is then two strokes, the second under a new id (list_strokes). move and copy go no further than keeps all of the part inside the piece and the field, and the answer says how far it went. A stroke whose sound is still loading cannot be cut and is left out (leftOut, with why). One undo step.`,
     area: 'strokes',
     input: object(
       {
@@ -1006,27 +1033,16 @@ export const strokeTools: AgentTool[] = [
       const range = spanOf(host, args)
       const before = host.arrangement.strokes
       const carved = carveRange(before, range)
-      const taken = new Set([...carved.of, ...carved.loading].map((stroke) => stroke.id))
-      const leftOut = [
-        ...carved.loading.map((stroke) => ({
-          strokeId: stroke.id,
-          name: stroke.name,
-          why: 'Its sound is still loading: a part of it can be taken once it is decoded (soundNotDecodedYet in list_strokes).',
-        })),
-        // A stroke the part lies on, of which no piece came to lie between the two times: it is as it stood.
-        ...before
-          .filter((stroke) => range.ids.includes(stroke.id) && !taken.has(stroke.id))
-          .map((stroke) => ({
-            strokeId: stroke.id,
-            name: stroke.name,
-            why: `No part of it can be cut out there: a cut within ${PART_SHORTEST} before a repeat of its sound is made on the repeat, which leaves a part that short with nothing in it. It is as it was.`,
-          })),
-      ]
+      const leftOut = carved.loading.map((stroke) => ({
+        strokeId: stroke.id,
+        name: stroke.name,
+        why: 'Its sound is still loading: a part of it can be taken once it is decoded (soundNotDecodedYet in list_strokes).',
+      }))
       if (carved.inside.length === 0) {
         fail(
           carved.loading.length > 0
             ? `Nothing was changed. "${carved.loading[0].name}" is still loading: a part of it can be taken once its sound is decoded (soundNotDecodedYet in list_strokes).`
-            : `Nothing was changed: no part of those strokes can be cut out between ${args.fromSec} and ${args.toSec} s. A cut within ${PART_SHORTEST} before a repeat of a stroke's sound is made on the repeat, which leaves a part that short with nothing in it.`,
+            : `Nothing was changed: no part of those strokes can be cut out between ${args.fromSec} and ${args.toSec} s.`,
         )
       }
       const carries = args.action === 'move' || args.action === 'copy'
