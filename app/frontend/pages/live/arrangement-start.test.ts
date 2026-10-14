@@ -7,9 +7,16 @@
 import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import type { StorageLike } from '@kieranklaassen/live-mix'
+import { parseScore, serializeScore, type Score, type StorageLike } from '@kieranklaassen/live-mix'
 
-import { KEY_META, MASTER_LIMITER } from '@/audio/arrangement-score'
+import {
+  KEY_META,
+  MASTER_LIMITER,
+  MASTER_REVERB,
+  MASTER_REVERB_DEVICE,
+  PLATE_DEFAULTS,
+  REVERB_META,
+} from '@/audio/arrangement-score'
 import { reverbOf } from '@/audio/live-controls'
 import { seedOf } from '@/audio/passes'
 import {
@@ -17,6 +24,7 @@ import {
   START_TOOLS,
   drawStart,
   isUntouchedStart,
+  spaceParams,
   startDeviceOf,
   startOf,
   startSpace,
@@ -144,7 +152,7 @@ describe('the start in the arrangement', () => {
     expect(arrangement.snapshot.start).toEqual(drawn)
     arrangement.undo()
     expect(arrangement.snapshot.start).toBeNull()
-    expect(masterIds(arrangement)).toEqual([MASTER_LIMITER])
+    expect(masterIds(arrangement)).toEqual([MASTER_REVERB_DEVICE, MASTER_LIMITER])
   })
 
   it('goes back to a plain start in one undo step, keeping the key and the seed', () => {
@@ -153,8 +161,9 @@ describe('the start in the arrangement', () => {
     arrangement.plainStart()
     expect(arrangement.snapshot.start).toBeNull()
     expect(startOf(arrangement.score)).toBeNull()
-    expect(masterIds(arrangement)).toEqual([...toolIds, MASTER_LIMITER])
-    expect(arrangement.score.master.inserts.map((device) => device.bypass)).toEqual([true, true, false])
+    // The plate is back, first on the master, in the place of the start's reverb.
+    expect(masterIds(arrangement)).toEqual([MASTER_REVERB_DEVICE, ...toolIds, MASTER_LIMITER])
+    expect(arrangement.score.master.inserts.map((device) => device.bypass)).toEqual([false, true, true, false])
     expect(reverbOf(arrangement.score).mix).toBeGreaterThan(0)
     expect(seedOf(arrangement.score)).toBe(HALL.seed)
     expect(arrangement.score.meta?.[KEY_META]).toEqual(HALL.key)
@@ -184,7 +193,7 @@ describe('the start in the arrangement', () => {
     expect(arrangement.snapshot.canUndo).toBe(false)
     expect(changes.length).toBeGreaterThan(0)
     expect(isUntouchedStart(arrangement.score)).toBe(true)
-    expect(masterIds(arrangement)).toEqual([...toolIds, MASTER_LIMITER])
+    expect(masterIds(arrangement)).toEqual([MASTER_REVERB_DEVICE, ...toolIds, MASTER_LIMITER])
   })
 })
 
@@ -232,6 +241,55 @@ describe('what the page opens on', () => {
     expect(openingScore(storage).drawn).toBe(false)
   })
 
+  /**
+   * A start as a build from before the master's plate was an effect kept it
+   * in the browser: no plate on the master, and in `meta.reverb` the Plate's
+   * knobs for a start on the Plate, or for any other space the plate at its
+   * defaults and all the way down.
+   */
+  function keptBefore(start: PieceStart): Score {
+    const score = parseScore(serializeScore(startedScore(start)))
+    score.master.inserts = score.master.inserts.filter((device) => device.id !== MASTER_REVERB)
+    const space = startSpace(start.space)
+    const knobs =
+      space && space.deviceId === null
+        ? { ...PLATE_DEFAULTS, ...spaceParams(space, start.size) }
+        : { ...PLATE_DEFAULTS, mix: 0 }
+    score.meta = { ...score.meta, [REVERB_META]: knobs }
+    return score
+  }
+
+  it('draws again over an untouched start a build kept before the master’s plate was an effect, on the Plate too', () => {
+    setStartChance(chance(29))
+    for (const start of [HALL, { ...HALL, space: PLATE_SPACE, size: 0.3 }]) {
+      const { storage } = memoryStorage()
+      expect(storeArrangement(storage, serializeScore(keptBefore(start)))).toBe(true)
+      const { score, drawn } = openingScore(storage)
+      expect(drawn, start.space).toBe(true)
+      expect(startOf(score), start.space).not.toEqual(start)
+    }
+  })
+
+  it('keeps a start whose plate was turned in that build, and opens on it with the plate on the chain as it stood', () => {
+    setStartChance(chance(30))
+    const { storage } = memoryStorage()
+    // The Reverb panel's Mix turned up beside the Hall: a setting, and somebody's.
+    const turned = keptBefore(HALL)
+    turned.meta = { ...turned.meta, [REVERB_META]: { ...PLATE_DEFAULTS, mix: 0.5 } }
+    storeArrangement(storage, serializeScore(turned))
+    const { score, drawn } = openingScore(storage)
+    expect(drawn).toBe(false)
+    expect(startOf(score)).toEqual(HALL)
+
+    const arrangement = new Arrangement(score)
+    expect(masterIds(arrangement)).toEqual([MASTER_REVERB_DEVICE, 'hall-reverb', ...toolIds, MASTER_LIMITER])
+    expect(reverbOf(arrangement.score)).toEqual({ ...PLATE_DEFAULTS, mix: 0.5 })
+    expect(arrangement.snapshot.start).toEqual(HALL)
+    // Taking it in is nothing to undo, and it is no piece to draw over: a redraw is refused.
+    expect(arrangement.snapshot.canUndo).toBe(false)
+    expect(arrangement.redrawStart({ ...HALL, space: 'cavern' })).toBe(false)
+  })
+
   it('keeps a piece that belongs to a saved session, untouched or not', () => {
     setStartChance(chance(24))
     const { storage } = memoryStorage({ [SESSION_LINK_KEY]: JSON.stringify({ id: 4, name: 'Dusk', edited: false }) })
@@ -270,7 +328,7 @@ describe('what the page opens on', () => {
     const { score, drawn } = openingScore(memoryStorage().storage)
     expect(drawn).toBe(true)
     expect(startOf(score)).toBeNull()
-    expect(score.master.inserts.map((device) => device.deviceId)).toEqual([MASTER_LIMITER])
+    expect(score.master.inserts.map((device) => device.deviceId)).toEqual([MASTER_REVERB_DEVICE, MASTER_LIMITER])
     expect(seedOf(score)).toBe(1)
     expect(score.meta?.[KEY_META] ?? DEFAULT_SCALE_LOCK).toEqual(DEFAULT_SCALE_LOCK)
   })

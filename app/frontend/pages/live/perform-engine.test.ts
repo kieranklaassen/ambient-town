@@ -4,10 +4,11 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { DIAL_RIDE_LAYER, SCENE_RIDE_LAYER, emptyPerformSet, type PerformSet } from '@kieranklaassen/live-mix'
+import { DIAL_RIDE_LAYER, SCENE_RIDE_LAYER, emptyPerformSet, type Device, type PerformSet } from '@kieranklaassen/live-mix'
 import { MockAudioBuffer, type MockAudioNode } from '@kieranklaassen/live-mix/testing'
 
 import { createAudioTestHost } from '@/agent/testing-engine'
+import { MASTER_REVERB, MASTER_REVERB_DEVICE } from '@/audio/arrangement-score'
 import { captureMix } from '@/audio/bounce'
 import { reverbOf } from '@/audio/live-controls'
 import { PERFORM_SPACE_WET, performedMix, type LiveEngine } from '@/audio/live-engine'
@@ -41,6 +42,19 @@ async function page() {
 }
 
 const asNode = (node: unknown) => node as MockAudioNode
+
+/** The mix the master's plate sounds at in the graph, read off the device itself: where the Space dial has put it. */
+const plateMix = (engine: LiveEngine) =>
+  (engine.masterPlate() as Device & { paramAt(name: string): number }).paramAt('mix')
+
+/** The mix the plate is set to, which it reads as wherever the dial has the sound: the piece's (`space-dial.ts`). */
+const plateKnob = (engine: LiveEngine) => engine.masterPlate()!.getParam('mix')
+
+/** The master's plate as a bounce captures it: the last of the master's effects the vibe's medium comes after. */
+function capturedPlate(engine: LiveEngine) {
+  const mix = captureMix(engine)
+  return mix.masterEffects[(mix.masterStagesAt ?? 0) - 1]
+}
 
 function twoScenes(): PerformSet {
   return {
@@ -93,15 +107,19 @@ describe('what a rig plays on of the app’s engine', () => {
     on.host(SPACE_DIAL, 1, { at: 3, seconds: 2 })
     expect(engine.performSpace).toBe(1)
     // Space travels over the glide it was given: before the line it starts on, the mix is as composed.
-    expect(engine.plate.getParam('mix')).toBe(composed)
+    expect(plateMix(engine)).toBe(composed)
+    expect(plateKnob(engine)).toBe(composed)
     expect(toned).not.toHaveBeenCalled()
 
-    // Halfway through, the mix is on its way; by the end of it, exactly there.
+    // Halfway through, the mix is on its way; by the end of it, exactly there. The plate's knob reads
+    // as the piece has it all the way.
     context.advanceClock(4)
-    await vi.waitFor(() => expect(engine.plate.getParam('mix')).toBeGreaterThan(composed))
-    expect(engine.plate.getParam('mix')).toBeLessThan(performedMix(composed, 1))
+    await vi.waitFor(() => expect(plateMix(engine)).toBeGreaterThan(composed))
+    expect(plateMix(engine)).toBeLessThan(performedMix(composed, 1))
+    expect(plateKnob(engine)).toBe(composed)
     context.advanceClock(1)
-    await vi.waitFor(() => expect(engine.plate.getParam('mix')).toBe(performedMix(composed, 1)))
+    await vi.waitFor(() => expect(plateMix(engine)).toBe(performedMix(composed, 1)))
+    expect(plateKnob(engine)).toBe(composed)
 
     // Tone glides from when the move begins, over as long as it takes.
     on.host(TONE_DIAL, 0.2, { at: 3, seconds: 2 })
@@ -113,11 +131,38 @@ describe('what a rig plays on of the app’s engine', () => {
 
   it('moves nothing for a dial of another name', async () => {
     const { engine } = await page()
-    const mix = engine.plate.getParam('mix')
+    const mix = plateMix(engine)
     rigEngineOf(engine).host('glow', 1, { at: 0, seconds: 0 })
     expect(engine.performSpace).toBe(0.5)
-    expect(engine.plate.getParam('mix')).toBe(mix)
+    expect(plateMix(engine)).toBe(mix)
     expect(engine.toneStage.tone).toBe(TONE_REST)
+  })
+
+  it('has nothing for Space to turn on a piece whose plate was taken off, and turns the plate once it is put back', async () => {
+    const { engine } = await page()
+    const on = rigEngineOf(engine)
+    const composed = reverbOf(engine.document.score).mix
+    engine.document.apply({ type: 'device.remove', id: MASTER_REVERB })
+    await engine.whenRendered()
+    expect(engine.masterPlate()).toBeNull()
+
+    // The dial stands where it was put, and there is no reverb for it to bring in.
+    on.host(SPACE_DIAL, 1, { at: 0, seconds: 0 })
+    expect(engine.performSpace).toBe(1)
+    expect(engine.performSpaceOnGraph).toBe(1)
+    expect(engine.composedReverbMix).toBe(0)
+    const dry = captureMix(engine)
+    expect(dry.masterEffects.map((effect) => effect.id)).not.toContain(MASTER_REVERB_DEVICE)
+    expect(dry.masterStagesAt).toBe(0)
+
+    // Undo puts the plate back as the piece had it. Once the graph has caught up the dial has it where
+    // the performance is, and a bounce still gets the piece's.
+    engine.document.undo()
+    await engine.whenRendered()
+    expect(reverbOf(engine.document.score).mix).toBe(composed)
+    expect(plateMix(engine)).toBe(performedMix(composed, 1))
+    expect(plateKnob(engine)).toBe(composed)
+    expect(capturedPlate(engine)).toMatchObject({ id: MASTER_REVERB_DEVICE, params: { mix: composed } })
   })
 
   it('sounds cues with the painted sounds, through their bus', async () => {
@@ -167,13 +212,14 @@ describe('a performance on the app’s engine', () => {
     expect(engine.performSpace).toBe(1)
     expect(engine.toneStage.tone).toBe(0.2)
     // The room comes in over the scene's morph, as its sounds and Tone do.
-    expect(engine.plate.getParam('mix')).toBe(composed)
+    expect(plateMix(engine)).toBe(composed)
     context.advanceClock(60)
     await vi.waitFor(() =>
-      expect(engine.plate.getParam('mix')).toBe(Math.max(composed, PERFORM_SPACE_WET)),
+      expect(plateMix(engine)).toBe(Math.max(composed, PERFORM_SPACE_WET)),
     )
-    // The reverb the piece keeps is the one it had.
+    // The reverb the piece keeps is the one it had, and so is the one the plate's knob shows.
     expect(reverbOf(engine.document.score).mix).toBe(composed)
+    expect(plateKnob(engine)).toBe(composed)
   })
 
   it('holds the later sounds down with Energy, on a layer of its own, and rides the keys like any sound', async () => {
@@ -207,7 +253,7 @@ describe('a performance on the app’s engine', () => {
     expect(strip(7).ride(SCENE_RIDE_LAYER)).toBe(1)
     expect(strip(8).ride(DIAL_RIDE_LAYER)).toBe(1)
     expect(engine.performSpace).toBe(0.5)
-    expect(engine.plate.getParam('mix')).toBe(composed)
+    expect(plateMix(engine)).toBe(composed)
     expect(engine.toneStage.tone).toBe(TONE_REST)
     expect(engine.toneStage.filtering).toBe(false)
 
@@ -215,7 +261,7 @@ describe('a performance on the app’s engine', () => {
     rig.detach()
     expect(strip(7).ride(SCENE_RIDE_LAYER)).toBe(1)
     expect(engine.performSpace).toBe(0.5)
-    expect(engine.plate.getParam('mix')).toBe(composed)
+    expect(plateMix(engine)).toBe(composed)
     expect(engine.toneStage.tone).toBe(TONE_REST)
     // The performance is kept for the next engine all the same.
     expect(rig.snapshot).toMatchObject({ scene: 'night', live: false, dials: { space: 1, tone: 0.2 } })
@@ -228,18 +274,21 @@ describe('a performance on the app’s engine', () => {
     const composed = reverbOf(engine.document.score).mix
     rig.go('night')
     context.advanceClock(60)
-    await vi.waitFor(() => expect(engine.plate.getParam('mix')).toBe(Math.max(composed, PERFORM_SPACE_WET)))
-    expect(captureMix(engine).plate.params.mix).toBe(composed)
+    await vi.waitFor(() => expect(plateMix(engine)).toBe(Math.max(composed, PERFORM_SPACE_WET)))
+    expect(plateKnob(engine)).toBe(composed)
+    expect(capturedPlate(engine)).toMatchObject({ id: MASTER_REVERB_DEVICE, params: { mix: composed } })
 
     rig.reset(2)
     expect(engine.performSpace).toBe(0.5)
-    expect(engine.plate.getParam('mix')).not.toBe(composed)
-    expect(captureMix(engine).plate.params.mix).toBe(composed)
+    expect(plateMix(engine)).not.toBe(composed)
+    expect(plateKnob(engine)).toBe(composed)
+    expect(capturedPlate(engine).params.mix).toBe(composed)
     // Part of the way back it is still not the piece's, and the bounce still gets the piece's.
     context.advanceClock(1)
-    await vi.waitFor(() => expect(engine.plate.getParam('mix')).toBeLessThan(Math.max(composed, PERFORM_SPACE_WET)))
-    expect(engine.plate.getParam('mix')).toBeGreaterThan(composed)
-    expect(captureMix(engine).plate.params.mix).toBe(composed)
+    await vi.waitFor(() => expect(plateMix(engine)).toBeLessThan(Math.max(composed, PERFORM_SPACE_WET)))
+    expect(plateMix(engine)).toBeGreaterThan(composed)
+    expect(plateKnob(engine)).toBe(composed)
+    expect(capturedPlate(engine).params.mix).toBe(composed)
   })
 
   it('plays a sound of the hand as a cue into the bus the painted sounds share', async () => {

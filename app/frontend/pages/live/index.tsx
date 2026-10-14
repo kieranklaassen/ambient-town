@@ -220,7 +220,7 @@ import { Sketches, sketchKind, sketchOnField, type Sketch } from './sketches'
 import type { RealignLane } from './realign-field'
 import PaneSplitter from './pane-splitter'
 import PerformanceMeter from './performance-meter'
-import { REVERB_SETTING_TARGETS, reverbSettingsFrom, type ReverbSettings } from './reverb-controls'
+import { MASTER_SETTING_TARGETS, masterSettingsFrom, type MasterSettings } from './master-controls'
 import { adoptMade } from './adopt-made'
 import { backUpArrangement } from './arrangement-storage'
 import type { FingerTapAction } from './finger-taps'
@@ -709,7 +709,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // The workstation's own knobs and faders are the arrangement's: turned, they are saved and undone with it.
   const controlsRef = useRef(controls)
   controlsRef.current = controls
-  const settings = useMemo(() => reverbSettingsFrom(controls), [controls])
+  const settings = useMemo(() => masterSettingsFrom(controls), [controls])
   // What has been made in the app (by the agent's tools): sounds, presets and
   // chains, kept as recipes beside the arrangement and listed in the browser.
   const [made] = useState(() => {
@@ -2483,8 +2483,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     [arrangement],
   )
 
-  function changeSetting(field: keyof ReverbSettings, value: number) {
-    changeControl(REVERB_SETTING_TARGETS[field], value)
+  function changeSetting(field: keyof MasterSettings, value: number) {
+    changeControl(MASTER_SETTING_TARGETS[field], value)
   }
 
   // Live input -----------------------------------------------------------------

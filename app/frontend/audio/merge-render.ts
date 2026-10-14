@@ -126,12 +126,9 @@ export function mergeMix(
   return {
     ...playing,
     masterLevel: 1,
-    // Left out twice over. A bypass is switched on as the render starts and takes a few milliseconds to
-    // take hold, and until it has the dry sound is down by the plate's mix: the first stroke would come
-    // in soft. With no mix there is nothing for the bypass to take away.
-    plate: { ...playing.plate, params: { ...playing.plate.params, mix: 0 } },
-    plateBypass: true,
+    // Nothing of the Master's is in it: not its plate, not its other effects.
     masterEffects: [],
+    masterStagesAt: 0,
     // The medium is on the Master and is left out; the room is set on the render's engine as it is made.
     vibe: NO_VIBE,
     clips: { strip: NOTHING_SET, effects: [] },

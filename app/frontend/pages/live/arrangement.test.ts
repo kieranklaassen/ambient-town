@@ -1401,13 +1401,15 @@ describe('Arrangement', () => {
     arrangement.setDepth(0.5)
     expect(arrangement.snapshot.depth).toBe(0.5)
     // Beside the marks every piece carries: that it was given its master limiter, that it holds the Master fader,
-    // and which version of a device, and which pan, its numbers are written for.
+    // which version of a device, and which pan, its numbers are written for, and that its reverb is on the
+    // master's chain (the mix an earlier build would read is 0).
     expect(arrangement.score.meta).toEqual({
       depth: { amount: 0.5 },
       masterLimiter: { given: true },
       mix: { held: true },
       deviceVersions: { compressor: 2, filter: 2 },
       oneChannel: { pan: 2 },
+      reverb: { mix: 0 },
       beats: { a: 6 },
     })
     const half = strokePlace({ row: 12, rows: 2 }, 0.5)
@@ -1558,12 +1560,14 @@ describe('Arrangement', () => {
     expect(arrangement.snapshot.key).toEqual(DEFAULT_SCALE_LOCK)
     expect(arrangement.snapshot.chords).toEqual(DEFAULT_CHORDS)
     // Neither is written until it is set: a new piece's meta says only that it has its master limiter, that it
-    // holds the Master fader, and which version of a device, and which pan, its numbers are written for.
+    // holds the Master fader, which version of a device, and which pan, its numbers are written for, and that
+    // its reverb is on the master's chain.
     expect(arrangement.score.meta).toEqual({
       masterLimiter: { given: true },
       mix: { held: true },
       deviceVersions: { compressor: 2, filter: 2 },
       oneChannel: { pan: 2 },
+      reverb: { mix: 0 },
     })
 
     arrangement.setKey({ root: 2, scale: 'dorian' })
@@ -2799,6 +2803,65 @@ describe('the workstation’s own controls', () => {
     arrangement.replace(saved())
     expect(arrangement.snapshot.controls).toEqual(defaultLiveControls())
     expect(arrangement.snapshot.canUndo).toBe(false)
+  })
+
+  it('opens a piece saved before the master’s plate was an effect with the plate on the master’s chain, on the knobs it kept', () => {
+    const saved = () => {
+      const old = parseScore(new Arrangement().serialize())
+      old.master.inserts = old.master.inserts.filter((device) => device.id !== 'reverb')
+      old.meta = { ...old.meta, reverb: { mix: 0.6, decay: 0.8 } }
+      return old
+    }
+    const arrangement = new Arrangement(saved())
+    expect(arrangement.score.master.inserts).toEqual([
+      { id: 'reverb', deviceId: 'plate-reverb', params: { mix: 0.6, decay: 0.8, damping: 0.3, predelayMs: 20 }, bypass: false },
+      expect.objectContaining({ id: 'ambient-limiter-1' }),
+    ])
+    expect(arrangement.snapshot.controls).toEqual({ ...defaultLiveControls(), 'reverb.mix': 0.6, 'reverb.decay': 0.8 })
+    // The entry it was kept in says there is nothing left to carry, and the earlier build's own plate is all the way down.
+    expect(arrangement.score.meta?.reverb).toEqual({ mix: 0, decay: 0.8 })
+    expect(arrangement.snapshot.canUndo).toBe(false)
+    // The plate is there before the audio is: nothing is left for the engine to carry, and a knob turned by then turns it.
+    expect(upgradeOps(arrangement.score)).toEqual([])
+    arrangement.setControl('reverb.mix', 0.2)
+    expect(arrangement.score.master.inserts[0].params).toEqual({ mix: 0.2, decay: 0.8, damping: 0.3, predelayMs: 20 })
+    expect(arrangement.score.meta?.reverb).toEqual({ mix: 0, decay: 0.8 })
+
+    // The same for one opened over what is there.
+    arrangement.replace(saved())
+    expect(arrangement.snapshot.controls).toEqual({ ...defaultLiveControls(), 'reverb.mix': 0.6, 'reverb.decay': 0.8 })
+    expect(arrangement.snapshot.canUndo).toBe(false)
+  })
+
+  it('puts the plate back when the reverb’s Mix is turned up on a piece without it, the whole turn one undo step', () => {
+    const bare = createArrangementScore()
+    bare.master.inserts = bare.master.inserts.filter((device) => device.id !== 'reverb')
+    const arrangement = new Arrangement(bare)
+    const masterIds = () => arrangement.score.master.inserts.map((device) => device.id)
+    // Taken off, it is not carried in again, and reads as no reverb.
+    expect(masterIds()).toEqual(['ambient-limiter-1'])
+    expect(arrangement.snapshot.controls).toEqual({ ...defaultLiveControls(), 'reverb.mix': 0 })
+    // No other knob has a plate to turn.
+    let now = 1000
+    arrangement.setControl('reverb.decay', 0.9, (now += 16))
+    expect(arrangement.snapshot.canUndo).toBe(false)
+
+    for (const mix of [0.2, 0.4, 0.6]) arrangement.setControl('reverb.mix', mix, (now += 16))
+    expect(masterIds()).toEqual(['reverb', 'ambient-limiter-1'])
+    expect(arrangement.snapshot.controls).toEqual({ ...defaultLiveControls(), 'reverb.mix': 0.6 })
+    arrangement.undo()
+    expect(masterIds()).toEqual(['ambient-limiter-1'])
+    expect(arrangement.snapshot.controls['reverb.mix']).toBe(0)
+    expect(arrangement.snapshot.canUndo).toBe(false)
+    arrangement.redo()
+    expect(masterIds()).toEqual(['reverb', 'ambient-limiter-1'])
+    expect(arrangement.snapshot.controls['reverb.mix']).toBe(0.6)
+
+    // Turned all the way down again, the plate stays on the chain at 0, and is saved so.
+    arrangement.setControl('reverb.mix', 0, (now += CONTROL_TURN_MS + 1))
+    const reopened = new Arrangement(parseScore(arrangement.serialize()))
+    expect(reopened.score.master.inserts.map((device) => device.id)).toEqual(['reverb', 'ambient-limiter-1'])
+    expect(reopened.snapshot.controls['reverb.mix']).toBe(0)
   })
 })
 

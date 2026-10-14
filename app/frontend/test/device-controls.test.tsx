@@ -3,8 +3,9 @@
 // The device panels render the live-mix React kit (Knob, Fader, DeviceFrame)
 // where the app's own `components/daw` primitives used to be. These pin the
 // behaviour the page relies on: the control targets' ranges and defaults reach
-// the controls, the readouts, keyboard and pointer semantics, the reverb
-// bypass gesture and the live-input gating.
+// the controls, the readouts, keyboard and pointer semantics, and the
+// live-input gating. The master's reverb has no panel here: it is an effect of
+// the master's chain, drawn by the kit like any other (`device-strip.test.tsx`).
 //
 // Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
 // a page, and `entrypoints/` files are Vite entries.
@@ -18,13 +19,12 @@ import LiveInputControls, {
   type LiveInputSource,
   type LiveInputState,
 } from '@/pages/live/live-input-controls'
-import ReverbControls, {
-  DEFAULT_REVERB_SETTINGS,
-  MasterControls,
-  REVERB_SETTING_TARGETS,
-  reverbSettingsFrom,
-  type ReverbSettings,
-} from '@/pages/live/reverb-controls'
+import MasterControls, {
+  DEFAULT_MASTER_SETTINGS,
+  MASTER_SETTING_TARGETS,
+  masterSettingsFrom,
+  type MasterSettings,
+} from '@/pages/live/master-controls'
 
 import { undescribedControls } from './info-coverage'
 
@@ -41,25 +41,19 @@ const valueOf = (testId: string): number => Number(slider(testId).getAttribute('
  */
 function Harness({
   enabled = true,
-  initial = DEFAULT_REVERB_SETTINGS,
+  initial = DEFAULT_MASTER_SETTINGS,
   onChange,
-  master = false,
 }: {
   enabled?: boolean
-  initial?: ReverbSettings
-  onChange?: (field: keyof ReverbSettings, value: number) => void
-  master?: boolean
+  initial?: MasterSettings
+  onChange?: (field: keyof MasterSettings, value: number) => void
 }) {
   const [settings, setSettings] = useState(initial)
-  const change = (field: keyof ReverbSettings, value: number) => {
+  const change = (field: keyof MasterSettings, value: number) => {
     onChange?.(field, value)
     setSettings((previous) => ({ ...previous, [field]: value }))
   }
-  return master ? (
-    <MasterControls enabled={enabled} settings={settings} onChange={change} />
-  ) : (
-    <ReverbControls enabled={enabled} settings={settings} onChange={change} />
-  )
+  return <MasterControls enabled={enabled} settings={settings} onChange={change} />
 }
 
 function drag(target: HTMLElement, from: { x: number; y: number }, to: { x: number; y: number }) {
@@ -68,186 +62,10 @@ function drag(target: HTMLElement, from: { x: number; y: number }, to: { x: numb
   fireEvent.pointerUp(target, { pointerId: 1, clientX: to.x, clientY: to.y })
 }
 
-describe('ReverbControls (kit Knob + DeviceFrame)', () => {
-  it('renders one knob per reverb target with its range, default and readout', () => {
-    render(<Harness />)
-    for (const field of ['mix', 'decay', 'damping', 'predelayMs'] as const) {
-      const spec = liveControl(REVERB_SETTING_TARGETS[field])
-      const knob = slider(`reverb-${field}`)
-      expect(knob.getAttribute('aria-label')).toBe(spec.label)
-      expect(Number(knob.getAttribute('aria-valuemin'))).toBe(spec.min)
-      expect(Number(knob.getAttribute('aria-valuemax'))).toBe(spec.max)
-      expect(Number(knob.getAttribute('aria-valuenow'))).toBe(spec.default)
-    }
-    expect(screen.getByTestId('reverb-mix').textContent).toBe('Mix0.35')
-    expect(screen.getByTestId('reverb-predelayMs').textContent).toBe('Predelay20 ms')
-    expect(screen.getByTestId('device-reverb').getAttribute('data-powered')).toBe('true')
-  })
-
-  it('steps with the arrow keys by the knob step, tenth-steps with Shift, jumps with Home/End/PageUp', () => {
-    const onChange = vi.fn()
-    render(<Harness onChange={onChange} />)
-    const mix = slider('reverb-mix')
-
-    fireEvent.keyDown(mix, { key: 'ArrowUp' })
-    expect(onChange).toHaveBeenLastCalledWith('mix', 0.36)
-    fireEvent.keyDown(mix, { key: 'ArrowLeft' })
-    expect(onChange).toHaveBeenLastCalledWith('mix', 0.35)
-    fireEvent.keyDown(mix, { key: 'ArrowRight', shiftKey: true })
-    expect(onChange).toHaveBeenLastCalledWith('mix', 0.351)
-    fireEvent.keyDown(mix, { key: 'PageUp' })
-    expect(onChange).toHaveBeenLastCalledWith('mix', 0.45)
-    fireEvent.keyDown(mix, { key: 'End' })
-    expect(onChange).toHaveBeenLastCalledWith('mix', 1)
-    fireEvent.keyDown(mix, { key: 'Home' })
-    expect(onChange).toHaveBeenLastCalledWith('mix', 0)
-    expect(valueOf('reverb-mix')).toBe(0)
-
-    // Space and letters belong to the page (transport, synth keys).
-    onChange.mockClear()
-    fireEvent.keyDown(mix, { key: ' ' })
-    fireEvent.keyDown(mix, { key: 'a' })
-    expect(onChange).not.toHaveBeenCalled()
-  })
-
-  it('does not let a stepping key reach the page-level shortcuts', () => {
-    const outer = vi.fn()
-    render(<Harness />)
-    document.addEventListener('keydown', outer)
-    try {
-      fireEvent.keyDown(slider('reverb-decay'), { key: 'Home' })
-      expect(outer).not.toHaveBeenCalled()
-      fireEvent.keyDown(slider('reverb-decay'), { key: ' ' })
-      expect(outer).toHaveBeenCalledTimes(1)
-    } finally {
-      document.removeEventListener('keydown', outer)
-    }
-  })
-
-  it('drags up to raise, accumulates fine (Shift) travel, and double-clicks back to the default', () => {
-    const onChange = vi.fn()
-    render(<Harness onChange={onChange} />)
-    const damping = slider('reverb-damping')
-
-    drag(damping, { x: 20, y: 100 }, { x: 20, y: 45 })
-    const raised = valueOf('reverb-damping')
-    expect(raised).toBeGreaterThan(0.3)
-    expect(raised).toBeCloseTo(0.3 + 0.99 * (55 / 110), 1)
-    expect(onChange).toHaveBeenLastCalledWith('damping', raised)
-
-    // Ten 1 px fine moves land where one 10 px fine move does.
-    fireEvent.pointerDown(damping, { pointerId: 2, button: 0, clientX: 20, clientY: 100 })
-    for (let step = 1; step <= 10; step++) {
-      fireEvent.pointerMove(damping, { pointerId: 2, clientX: 20, clientY: 100 - step, shiftKey: true })
-    }
-    fireEvent.pointerUp(damping, { pointerId: 2 })
-    const fine = valueOf('reverb-damping')
-    expect(fine).toBeGreaterThan(raised)
-    expect(fine - raised).toBeLessThan(0.05)
-
-    fireEvent.doubleClick(damping)
-    expect(valueOf('reverb-damping')).toBe(0.3)
-    expect(onChange).toHaveBeenLastCalledWith('damping', 0.3)
-  })
-
-  it('gives the piece its own mix back when the browser takes a press that had turned the knob', () => {
-    const onChange = vi.fn()
-    // Left between two of the knob's steps by another writer: a mapped controller, the agent, a piece opened.
-    render(<Harness initial={{ ...DEFAULT_REVERB_SETTINGS, mix: 0.3333 }} onChange={onChange} />)
-    const mix = slider('reverb-mix')
-    expect(valueOf('reverb-mix')).toBe(0.33)
-
-    fireEvent.pointerDown(mix, { pointerId: 1, button: 0, clientX: 20, clientY: 100 })
-    fireEvent.pointerMove(mix, { pointerId: 1, clientX: 20, clientY: 98 })
-    expect(onChange).toHaveBeenLastCalledWith('mix', 0.35)
-    fireEvent.pointerCancel(mix, { pointerId: 1 })
-    // Nothing was meant for the knob: the piece holds what it held, not that rounded to a step.
-    expect(onChange).toHaveBeenLastCalledWith('mix', 0.3333)
-    expect(valueOf('reverb-mix')).toBe(0.33)
-  })
-
-  it('ignores every input while audio has not started', () => {
-    const onChange = vi.fn()
-    render(<Harness enabled={false} onChange={onChange} />)
-    const mix = slider('reverb-mix')
-    expect(mix.disabled).toBe(true)
-    fireEvent.keyDown(mix, { key: 'ArrowUp' })
-    drag(mix, { x: 0, y: 100 }, { x: 0, y: 0 })
-    fireEvent.doubleClick(mix)
-    expect(onChange).not.toHaveBeenCalled()
-    expect((screen.getByTestId('device-reverb-power') as HTMLButtonElement).disabled).toBe(true)
-  })
-
-  it('bypass drives the mix to 0, locks the knobs, and power-on restores the remembered mix', () => {
-    const onChange = vi.fn()
-    render(<Harness initial={{ ...DEFAULT_REVERB_SETTINGS, mix: 0.6 }} onChange={onChange} />)
-    const power = screen.getByTestId('device-reverb-power')
-    expect(power).toHaveProperty('ariaChecked', 'true')
-
-    fireEvent.click(power)
-    expect(onChange).toHaveBeenLastCalledWith('mix', 0)
-    expect(screen.getByTestId('device-reverb').getAttribute('data-powered')).toBe('false')
-    expect(slider('reverb-mix').disabled).toBe(true)
-    expect(slider('reverb-decay').disabled).toBe(true)
-    expect(valueOf('reverb-mix')).toBe(0)
-
-    fireEvent.click(power)
-    expect(onChange).toHaveBeenLastCalledWith('mix', 0.6)
-    expect(slider('reverb-mix').disabled).toBe(false)
-    expect(valueOf('reverb-mix')).toBe(0.6)
-  })
-
-  it('is on again when the mix comes back from somewhere else: an undo, a mapped knob, another piece', () => {
-    const { rerender } = render(
-      <ReverbControls enabled settings={{ ...DEFAULT_REVERB_SETTINGS, mix: 0.6 }} onChange={() => {}} />,
-    )
-    const show = (mix: number, onChange = vi.fn()) => {
-      rerender(<ReverbControls enabled settings={{ ...DEFAULT_REVERB_SETTINGS, mix }} onChange={onChange} />)
-      return onChange
-    }
-    fireEvent.click(screen.getByTestId('device-reverb-power'))
-    show(0)
-    expect(screen.getByTestId('device-reverb').getAttribute('data-powered')).toBe('false')
-    expect(slider('reverb-mix').disabled).toBe(true)
-
-    // The switch-off is undone: the reverb is in the mix, so it shows as on and its knobs turn.
-    show(0.6)
-    expect(screen.getByTestId('device-reverb').getAttribute('data-powered')).toBe('true')
-    expect(slider('reverb-mix').disabled).toBe(false)
-    expect(slider('reverb-decay').disabled).toBe(false)
-
-    // A mix turned down to nothing by its knob is not a reverb switched off.
-    show(0)
-    expect(screen.getByTestId('device-reverb').getAttribute('data-powered')).toBe('true')
-    expect(slider('reverb-mix').disabled).toBe(false)
-
-    // Off and on again remembers the mix it has now, not the one from before.
-    const onChange = show(0.4)
-    fireEvent.click(screen.getByTestId('device-reverb-power'))
-    expect(onChange).toHaveBeenLastCalledWith('mix', 0)
-    show(0, onChange)
-    fireEvent.click(screen.getByTestId('device-reverb-power'))
-    expect(onChange).toHaveBeenLastCalledWith('mix', 0.4)
-  })
-
-  it('says in the info view what every control does, on, bypassed and before audio has started', () => {
-    const { container } = render(<Harness />)
-    expect(undescribedControls(container)).toEqual([])
-    // Bypassed: the knobs are locked, and still say what they are.
-    fireEvent.click(screen.getByTestId('device-reverb-power'))
-    expect(slider('reverb-mix').disabled).toBe(true)
-    expect(undescribedControls(container)).toEqual([])
-    cleanup()
-
-    const idle = render(<Harness enabled={false} />)
-    expect(undescribedControls(idle.container)).toEqual([])
-  })
-})
-
 describe('MasterControls (kit Fader)', () => {
   it('is a horizontal fader over the master.gain target that steps and drags along its axis', () => {
     const onChange = vi.fn()
-    render(<Harness master onChange={onChange} />)
+    render(<Harness onChange={onChange} />)
     const spec = liveControl('master.gain')
     const fader = slider('master-gain')
     expect(fader.getAttribute('aria-orientation')).toBe('horizontal')
@@ -273,12 +91,73 @@ describe('MasterControls (kit Fader)', () => {
     expect(valueOf('master-gain')).toBe(0.8)
   })
 
+  it('tenth-steps with Shift and jumps with Home, End and PageUp, and leaves Space and the letters to the page', () => {
+    const onChange = vi.fn()
+    const outer = vi.fn()
+    render(<Harness onChange={onChange} />)
+    const spec = liveControl('master.gain')
+    const fader = slider('master-gain')
+
+    fireEvent.keyDown(fader, { key: 'ArrowRight', shiftKey: true })
+    expect(onChange).toHaveBeenLastCalledWith('masterGain', 0.801)
+    fireEvent.keyDown(fader, { key: 'End' })
+    expect(onChange).toHaveBeenLastCalledWith('masterGain', spec.max)
+    fireEvent.keyDown(fader, { key: 'Home' })
+    expect(onChange).toHaveBeenLastCalledWith('masterGain', spec.min)
+    expect(valueOf('master-gain')).toBe(spec.min)
+    fireEvent.keyDown(fader, { key: 'PageUp' })
+    expect(valueOf('master-gain')).toBeGreaterThan(spec.min)
+
+    // Space and letters belong to the page (transport, synth keys), and a stepping key does not reach its shortcuts.
+    onChange.mockClear()
+    document.addEventListener('keydown', outer)
+    try {
+      fireEvent.keyDown(fader, { key: 'Home' })
+      expect(outer).not.toHaveBeenCalled()
+      fireEvent.keyDown(fader, { key: ' ' })
+      fireEvent.keyDown(fader, { key: 'a' })
+      expect(outer).toHaveBeenCalledTimes(2)
+    } finally {
+      document.removeEventListener('keydown', outer)
+    }
+    expect(onChange).toHaveBeenCalledTimes(1)
+    expect(onChange).toHaveBeenLastCalledWith('masterGain', spec.min)
+  })
+
+  it('gives the piece its own level back when the browser takes a press that had moved the fader', () => {
+    const onChange = vi.fn()
+    // Left between two of the fader's steps by another writer: a mapped controller, the agent, a piece opened.
+    render(<Harness initial={{ masterGain: 0.8333 }} onChange={onChange} />)
+    const fader = slider('master-gain')
+    expect(valueOf('master-gain')).toBe(0.83)
+
+    fireEvent.pointerDown(fader, { pointerId: 1, button: 0, clientX: 100, clientY: 10 })
+    fireEvent.pointerMove(fader, { pointerId: 1, clientX: 107, clientY: 10 })
+    expect(onChange).toHaveBeenCalled()
+    expect(onChange.mock.lastCall![1]).toBeGreaterThan(0.8333)
+    fireEvent.pointerCancel(fader, { pointerId: 1 })
+    // Nothing was meant for the fader: the piece holds what it held, not that rounded to a step.
+    expect(onChange).toHaveBeenLastCalledWith('masterGain', 0.8333)
+    expect(valueOf('master-gain')).toBe(0.83)
+  })
+
+  it('ignores every input while audio has not started', () => {
+    const onChange = vi.fn()
+    render(<Harness enabled={false} onChange={onChange} />)
+    const fader = slider('master-gain')
+    expect(fader.disabled).toBe(true)
+    fireEvent.keyDown(fader, { key: 'ArrowUp' })
+    drag(fader, { x: 100, y: 10 }, { x: 135, y: 10 })
+    fireEvent.doubleClick(fader)
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
   it('says in the info view what every control does, with audio and before it has started', () => {
-    const { container } = render(<Harness master />)
+    const { container } = render(<Harness />)
     expect(undescribedControls(container)).toEqual([])
     cleanup()
 
-    const idle = render(<Harness master enabled={false} />)
+    const idle = render(<Harness enabled={false} />)
     expect(undescribedControls(idle.container)).toEqual([])
   })
 })
@@ -466,9 +345,16 @@ describe('LiveInputControls monitor, measure and latency readout', () => {
   })
 })
 
-describe('reverbSettingsFrom', () => {
+describe('masterSettingsFrom', () => {
   it('projects the control values the page keeps onto the panel settings', () => {
     const values = { ...defaultLiveControls(), 'reverb.mix': 0.5, 'master.gain': 1.2 }
-    expect(reverbSettingsFrom(values)).toEqual({ ...DEFAULT_REVERB_SETTINGS, mix: 0.5, masterGain: 1.2 })
+    // The reverb's knobs are not the panel's: they are on the plate's own box in the chain.
+    expect(masterSettingsFrom(values)).toEqual({ masterGain: 1.2 })
+    expect(masterSettingsFrom(defaultLiveControls())).toEqual(DEFAULT_MASTER_SETTINGS)
+  })
+
+  it('names the control each setting is, with the fader’s default the control’s own', () => {
+    expect(MASTER_SETTING_TARGETS).toEqual({ masterGain: 'master.gain' })
+    expect(DEFAULT_MASTER_SETTINGS).toEqual({ masterGain: liveControl('master.gain').default })
   })
 })

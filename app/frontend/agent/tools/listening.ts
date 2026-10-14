@@ -389,7 +389,7 @@ export const listeningTools: AgentTool[] = [
   {
     name: 'listen',
     title: 'Listen to the piece or a channel',
-    description: `Your ears, in numbers: no sound reaches you, so this plays the piece and measures what comes out. It starts the timeline when it stands still, listens for seconds, and puts the timeline back where it stood (play false listens to whatever sounds now). fromSec says where it is played from; give the same fromSec and seconds again to hear the same stretch. Under a loop brace (set_loop_brace) only the brace plays: a fromSec outside it starts at its start, and timeline.loopBrace says where it is. channel "master", the default, is the whole mix as it goes out, with a line for each channel that plays under channels, the loudest first; "sound" with a soundId is one painted sound as it reaches the master, after its effects, pan and fader (a sound merged into another's channel hears that channel); "instrument" is the keys, and notes plays a phrase on them to listen to; "input" is the live input. Back comes level (dBFS, 0 is full scale and clips: peakDb, truePeakDb between the samples, averageDb over the stretch, loudestDb and quietestDb for its loudest and quietest 400 ms, and lufs, loudness as streaming services measure it: they play at about -14); spectrum (the level of each band: ${BANDS_SAID}; mostIn, the band with the most; brightnessHz, where the energy centres; tones, the pitches that stand out, each with its note, how many cents it is off the note and whether the note is in the piece's key); stereo (widthDb: null is mono or one side alone, about -12 narrow, 0 and up very wide; correlation: under 0 the sides cancel on one speaker; balanceDb: above 0 it leans right); overTime, the level step by step, which shows a swell, a pulse or a tail; and chain: the level and brightness going into the channel's effects and coming out of each, with changeDb for what each did, and readings, what the effect's own display reads over the stretch (a compressor's gain reduction, where an LFO stands), lowest, highest and average; a numbered row of them (a level for each band) is one list, each, of their averages. change says what moved since you last listened to the same channel. Work as someone with ears does: listen, change one thing, listen to the same stretch again, read change, then keep it, adjust it or undo. It measures and does not judge: tell the person what you measured in a few plain words, with the numbers that matter, and leave whether it is beautiful to their ears.`,
+    description: `Your ears, in numbers: no sound reaches you, so this plays the piece and measures what comes out. It starts the timeline when it stands still, listens for seconds, and puts the timeline back where it stood (play false listens to whatever sounds now). fromSec says where it is played from; give the same fromSec and seconds again to hear the same stretch. Under a loop brace (set_loop_brace) only the brace plays: a fromSec outside it starts at its start, and timeline.loopBrace says where it is. channel "master", the default, is the whole mix as it goes out, with a line for each channel that plays under channels, the loudest first; "sound" with a soundId is one painted sound as it reaches the master, after its effects, pan and fader (a sound merged into another's channel hears that channel); "instrument" is the keys, and notes plays a phrase on them to listen to; "input" is the live input. Back comes level (dBFS, 0 is full scale and clips: peakDb, truePeakDb between the samples, averageDb over the stretch, loudestDb and quietestDb for its loudest and quietest 400 ms, and lufs, loudness as streaming services measure it: they play at about -14); spectrum (the level of each band: ${BANDS_SAID}; mostIn, the band with the most; brightnessHz, where the energy centres; tones, the pitches that stand out, each with its note, how many cents it is off the note and whether the note is in the piece's key); stereo (widthDb: null is mono or one side alone, about -12 narrow, 0 and up very wide; correlation: under 0 the sides cancel on one speaker; balanceDb: above 0 it leans right); overTime, the level step by step, which shows a swell, a pulse or a tail; and chain: the level and brightness going into the channel's effects and coming out of each, with changeDb for what each did (on the master the effect behind the vibe also has afterVibe, what the vibe handed it, and counts changeDb from that), and readings, what the effect's own display reads over the stretch (a compressor's gain reduction, where an LFO stands), lowest, highest and average; a numbered row of them (a level for each band) is one list, each, of their averages. change says what moved since you last listened to the same channel. Work as someone with ears does: listen, change one thing, listen to the same stretch again, read change, then keep it, adjust it or undo. It measures and does not judge: tell the person what you measured in a few plain words, with the numbers that matter, and leave whether it is beautiful to their ears.`,
     area: 'mix',
     input: object({
       channel: choice('What to listen to. Default "master": the whole mix as it goes out.', ['master', 'sound', 'instrument', 'input']),
@@ -513,6 +513,8 @@ export const listeningTools: AgentTool[] = [
         const out = new Hearing(rate, { begins: true })
         const into = ears.into ? new Hearing(rate, brief) : null
         const afterEach = ears.after.map(() => new Hearing(rate, brief))
+        // What an effect is handed, where that is not what the one in front of it put out (`ChannelEars.after`).
+        const handedEach = ears.after.map((point) => (point.before ? new Hearing(rate, brief) : null))
         for (const { device } of ears.after) if (isMeteredDevice(device) && !device.bypass) watched.push(watch(device))
 
         const stretch = stretchOf(frames)
@@ -522,7 +524,8 @@ export const listeningTools: AgentTool[] = [
         })
         // The stretch is in when every ear has it. They post the same chunk one after another, so the
         // others are given a moment for theirs once the ear at the output is full, and no longer.
-        const every = [out, ...(into ? [into] : []), ...afterEach, ...under.map((each) => each.hearing)]
+        const handed = handedEach.filter((hearing): hearing is Hearing => hearing !== null)
+        const every = [out, ...(into ? [into] : []), ...afterEach, ...handed, ...under.map((each) => each.hearing)]
         const whole = () => {
           if (out.heardFrames < frames) return
           if (every.every((hearing) => hearing.heardFrames >= frames)) enough(true)
@@ -535,11 +538,20 @@ export const listeningTools: AgentTool[] = [
           whole()
         })
         if (into && ears.into) stretch.feed(ears.into, into, onTimeline, whole)
-        ears.after.forEach(({ ear }, index) => stretch.feed(ear, afterEach[index], onTimeline, whole))
+        ears.after.forEach(({ ear, before }, index) => {
+          stretch.feed(ear, afterEach[index], onTimeline, whole)
+          const hearing = handedEach[index]
+          if (before && hearing) stretch.feed(before, hearing, onTimeline, whole)
+        })
         for (const each of under) stretch.feed(each.ears.out, each.hearing, each.channel === 'sound', whole)
         // The ears capture from before the stretch, so its first instant is in what they hold, and so is
         // what sounded right before it.
-        for (const ear of [ears.out, ...(ears.into ? [ears.into] : []), ...ears.after.map((point) => point.ear), ...under.map((each) => each.ears.out)]) {
+        for (const ear of [
+          ears.out,
+          ...(ears.into ? [ears.into] : []),
+          ...ears.after.flatMap((point) => (point.before ? [point.ear, point.before] : [point.ear])),
+          ...under.map((each) => each.ears.out),
+        ]) {
           ear.start()
         }
         await new Promise((resolve) => setTimeout(resolve, EARS_FIRST_MS))
@@ -684,7 +696,8 @@ export const listeningTools: AgentTool[] = [
         const strip = channel === 'instrument' ? engine.synth.strip : channel === 'input' ? engine.input.strip : heardId !== null ? engine.channelStrip(heardId)?.strip : null
         const effects = ears.after.map(({ device }, index) => {
           const read = afterEach[index].read()
-          const previous = index === 0 ? into?.read() : afterEach[index - 1].read()
+          const given = handedEach[index]?.read()
+          const previous = given ?? (index === 0 ? into?.read() : afterEach[index - 1].read())
           const display = watched.find((each) => each.device === device)
           const reads = display ? readingsOf(display) : null
           return {
@@ -693,6 +706,8 @@ export const listeningTools: AgentTool[] = [
             name: describeFactoryDevice(device.id)?.name ?? engine.engine.devices.get(device.id)?.name ?? device.id,
             ...(device.bypass ? { bypassed: true } : {}),
             ...brieflyOf(read),
+            // The vibe's medium stands in front of it: what the medium handed it, which its change is counted from.
+            ...(given ? { afterVibe: brieflyOf(given) } : {}),
             ...(previous && !previous.silent && !read.silent ? { changeDb: round(read.averageDb - previous.averageDb, 1) } : {}),
             ...(reads ? { readings: reads } : {}),
           }

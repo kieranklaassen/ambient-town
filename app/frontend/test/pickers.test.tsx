@@ -19,8 +19,8 @@ import { DEVICE_SKINS, LiveMixProvider, findInfo } from '@kieranklaassen/live-mi
 import { asAudioContext, createMockContext, type MockAudioContext } from '@kieranklaassen/live-mix/testing'
 
 import { standInFor } from '@/agent/testing-engine'
-import { MASTER_LIMITER } from '@/audio/arrangement-score'
-import { MASTER_PINNED_INSERTS, type LiveEngine } from '@/audio/live-engine'
+import { MASTER_LIMITER, MASTER_REVERB_DEVICE } from '@/audio/arrangement-score'
+import type { LiveEngine } from '@/audio/live-engine'
 import type { DeviceChannel } from '@/pages/live/device-strip'
 import { EFFECT_DRAG_MIME, type EffectDragPayload } from '@/pages/live/effect-drag'
 import EffectChain, { CHANNEL_FITS, pressSwapCell } from '@/pages/live/effect-picker'
@@ -162,7 +162,7 @@ const cursorAt = (list: HTMLElement) =>
 
 const CHAINS = {
   instrument: { label: 'Keys', after: 'Sine' },
-  master: { label: 'Master', after: 'Reverb' },
+  master: { label: 'Master', after: undefined },
   input: { label: 'Mic', after: undefined },
 } as const
 
@@ -178,20 +178,27 @@ function Chain({
   preview?: EffectPreview | null
   made?: MadeLibrary
 }) {
-  const strip =
-    channel === 'master' ? live.engine.master : channel === 'input' ? live.input : live.synth
-  const chain = (
+  const effects = (
     <EffectChain
-      strip={strip}
+      // The master is drawn as its effects alone, its plate the first of them: nothing is pinned in front.
+      strip={channel === 'master' ? live.masterEffects : channel === 'input' ? live.input : live.synth}
       live={live}
       channel={channel satisfies DeviceChannel}
       channelLabel={CHAINS[channel].label}
       after={CHAINS[channel].after}
-      pinned={channel === 'master' ? MASTER_PINNED_INSERTS : 0}
       preview={preview}
       data-testid={`${channel}-chain`}
     />
   )
+  // The kit tells the master's chain by the engine's own master, so that chain is handed the engine whose master is its effects.
+  const chain =
+    channel === 'master' ? (
+      <LiveMixProvider engine={live.effectsEngine} arbiter={live.arbiter}>
+        {effects}
+      </LiveMixProvider>
+    ) : (
+      effects
+    )
   return (
     <LiveMixProvider engine={live.engine} arbiter={live.arbiter}>
       {made ? (
@@ -686,8 +693,8 @@ describe('The Add effect picker', () => {
     render(<Chain live={live} channel="instrument" />)
     fireEvent.click(screen.getByTestId('instrument-chain-add'))
     const piece = () => screen.getByTestId('instrument-chain-add-context-piece')
-    // The limiter on the master is in every piece from the start.
-    expect(piece().textContent).toBe('In this piece1')
+    // The plate and the limiter on the master are in every piece from the start.
+    expect(piece().textContent).toBe('In this piece2')
     expect(screen.getByTestId('instrument-chain-add-context-recent').textContent).toBe('Recent')
     type(search(), 'repeat')
     await press(search(), 'Enter')
@@ -695,9 +702,10 @@ describe('The Add effect picker', () => {
     expect(JSON.parse(window.localStorage.getItem(RECENT_STORAGE_KEY)!)).toEqual(['device:repeat'])
 
     fireEvent.click(screen.getByTestId('instrument-chain-add'))
-    expect(piece().textContent).toBe('In this piece2')
+    expect(piece().textContent).toBe('In this piece3')
     fireEvent.click(piece())
-    expect(rows()).toEqual(['repeat', 'ambient-limiter'])
+    // What suits the keys first, a reverb before a delay, then the rest.
+    expect(rows()).toEqual([MASTER_REVERB_DEVICE, 'repeat', 'ambient-limiter'])
     const recent = screen.getByTestId('instrument-chain-add-context-recent')
     expect(recent.textContent).toBe('Recent1')
     fireEvent.click(recent)
@@ -1039,16 +1047,16 @@ describe('The swap cell on an effect', () => {
       await live.addEffect('master', { deviceId: 'qwert' })
     })
     render(<Chain live={live} channel="master" />)
-    const ids = live.engine.master.inserts.slice(MASTER_PINNED_INSERTS).map((device) => device.id)
-    expect(ids).toEqual(['qwert', MASTER_LIMITER])
-    expect(swapCell(1, 'master').dataset.effectSwap).toBe('limiter')
+    const ids = live.masterEffects.inserts.map((device) => device.id)
+    expect(ids).toEqual([MASTER_REVERB_DEVICE, 'qwert', MASTER_LIMITER])
+    expect(swapCell(2, 'master').dataset.effectSwap).toBe('limiter')
     await act(async () => {
       pressSwapCell()
     })
     expect(screen.getByRole('dialog', { name: 'Swap Qwert for another effect' })).toBeTruthy()
     await press(search(), 'Escape')
     // Its own cell still swaps the limiter, for whoever means to.
-    fireEvent.click(swapCell(1, 'master'))
+    fireEvent.click(swapCell(2, 'master'))
     expect(screen.getByRole('dialog', { name: 'Swap Ambient Limiter for another effect' })).toBeTruthy()
   })
 
@@ -1202,14 +1210,15 @@ describe('An effect dragged onto a chain', () => {
   it('lands in front of the master\'s limiter when let go after it', async () => {
     const { live } = await withEffects()
     render(<Chain live={live} channel="master" />)
-    const [limiter] = layOutChain('master')
+    // The plate comes first and the limiter after it.
+    const [, limiter] = layOutChain('master')
     const carried = carrying({ deviceId: 'qwert', name: 'Qwert' })
     // Past the limiter's middle would be after it: the marker stays in front.
-    drag('dragOver', limiter, carried, 90)
-    expect(screen.getByTestId('master-chain-marker').style.left).toBe('0px')
-    drag('drop', limiter, carried, 90)
-    const shown = () => live.engine.master.inserts.slice(MASTER_PINNED_INSERTS).map((device) => device.id)
-    await waitFor(() => expect(shown()).toEqual(['qwert', MASTER_LIMITER]))
+    drag('dragOver', limiter, carried, 190)
+    expect(screen.getByTestId('master-chain-marker').style.left).toBe('100px')
+    drag('drop', limiter, carried, 190)
+    const shown = () => live.masterEffects.inserts.map((device) => device.id)
+    await waitFor(() => expect(shown()).toEqual([MASTER_REVERB_DEVICE, 'qwert', MASTER_LIMITER]))
   })
 
   it('takes nothing that is not an effect of its list, and lets other drags pass', async () => {

@@ -414,7 +414,7 @@ function contextOf(host: InsertHost): BaseAudioContext | null {
   return (nodes.destination ?? nodes.gainNode)?.context ?? null
 }
 
-/** How many of the inserts the app pins in front of a chain the arrangement holds: a sound's trim is in it, the master's plate is not. */
+/** How many of the inserts the app pins in front of a chain the arrangement holds: a sound's trim is in it. */
 function pinnedInScore(arbiter: NonNullable<ReturnType<typeof useMaybeArbiter>>, host: InsertHost, pinned: number): number {
   return host.inserts.slice(0, pinned).filter((device) => arbiter.deviceIdFor(device) !== undefined).length
 }
@@ -611,7 +611,7 @@ interface AddEffectProps {
   /** The channel as the person knows it: Keys, Strokes, Mic, Master. */
   channelLabel: string
   pinned: number
-  /** What stands in front of an empty chain, by name: the instrument, the master's reverb. */
+  /** What stands in front of an empty chain, by name: the instrument. */
   after?: string
   filter: (descriptor: DeviceDescriptor) => boolean
   onAdd?: DeviceChainViewProps['onAdd']

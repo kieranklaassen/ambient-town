@@ -3,7 +3,8 @@
 // Which chain and which preset the lists mark as loaded, against the real
 // engine: the hook's own tests (factory-browser.test.tsx) stand an engine in,
 // and what the mark has to follow is what the real one does with a load. On
-// the Master it leaves the piece's limiter after the chain; a second chain of
+// the Master it leaves the piece's plate in front of the chain and its
+// limiter after it; a second chain of
 // the same effects gets devices of its own; an undo brings back the devices
 // that were there.
 //
@@ -16,7 +17,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Patch } from '@kieranklaassen/live-mix'
 
 import { createAudioTestHost, standIn } from '@/agent/testing-engine'
-import { MASTER_LIMITER } from '@/audio/arrangement-score'
+import { MASTER_LIMITER, MASTER_REVERB, MASTER_REVERB_DEVICE } from '@/audio/arrangement-score'
 import { CHAINS, PRESETS } from '@/audio/factory'
 import type { LiveEngine } from '@/audio/live-engine'
 import type { DeviceChannel } from '@/pages/live/device-strip'
@@ -65,14 +66,27 @@ async function setup(channel: DeviceChannel, ...patches: Patch[]) {
 }
 
 describe('the loaded marks against the real engine', () => {
-  it('marks a chain on the Master, where the limiter of the piece stays after it', async () => {
+  it('marks a chain on the Master, where the plate of the piece stays in front of it and the limiter after it', async () => {
     const chain = CHAINS.find((entry) => !kinds(entry).includes(MASTER_LIMITER))!
     const { engine, hook } = await setup('master', chain)
     await act(() => hook.result.current.loadChain(chain))
-    expect(engine.effectIds('master')).toEqual([...kinds(chain), MASTER_LIMITER])
+    // The plate is the piece's own reverb, as it was while the engine kept it: a chain is what comes behind it.
+    expect(engine.effectIds('master')).toEqual([MASTER_REVERB_DEVICE, ...kinds(chain), MASTER_LIMITER])
     expect(hook.result.current.chainsOn).toEqual({ master: chain.id })
     await act(() => hook.result.current.loadChain(chain, { channel: 'instrument', sound: null }))
     expect(hook.result.current.chainsOn).toEqual({ master: chain.id, instrument: chain.id })
+  })
+
+  it('marks a chain on a Master whose plate was taken off: the chain is first there', async () => {
+    const chain = CHAINS.find((entry) => !kinds(entry).includes(MASTER_LIMITER))!
+    const { engine, hook } = await setup('master', chain)
+    await act(async () => {
+      engine.arbiter.apply({ type: 'device.remove', id: MASTER_REVERB })
+      await engine.whenRendered()
+    })
+    await act(() => hook.result.current.loadChain(chain))
+    expect(engine.effectIds('master')).toEqual([...kinds(chain), MASTER_LIMITER])
+    expect(hook.result.current.chainsOn).toEqual({ master: chain.id })
   })
 
   it('unmarks a chain whose load was undone, though the chain under it is made of the same effects', async () => {
