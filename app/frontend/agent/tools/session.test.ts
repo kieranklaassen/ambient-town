@@ -306,7 +306,10 @@ describe('get_state', () => {
     expect(appPermissions.reopen).toContain('the person\'s alone')
     // Reading the state asks the app for nothing.
     expect(host.log).toEqual([])
-    expect(agentTool('get_state')!.description).toContain('reopening the app is the person\'s')
+    // The answer itself names the tool that asks: get_state's own words go out with every turn and say nothing of it.
+    expect(appPermissions.microphone.note).toContain('ask_app_permission with permission "microphone"')
+    expect(appPermissions.fullDiskAccess.note).toContain('ask_app_permission with permission "files"')
+    expect(agentTool('get_state')!.description).not.toContain('appPermissions')
   })
 
   it('changes nothing', async () => {

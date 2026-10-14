@@ -227,14 +227,14 @@ const NO_MAC_HERE =
 const APP_PERMISSION_NOTE: Record<AppPermission, Partial<Record<AppPrivacyStatus['microphone'], string>>> = {
   microphone: {
     unasked:
-      'The Mac has not asked the person yet whether the app may use the microphone. permission "microphone" has it ask now, in its own dialog, which is theirs to answer; it also asks the first time the live input is opened.',
+      'The Mac has not asked the person yet whether the app may use the microphone. ask_app_permission with permission "microphone" has it ask now, in its own dialog, which is theirs to answer; it also asks the first time the live input is opened.',
     refused:
-      'The microphone is switched off for this app. The Mac does not ask twice: permission "microphone" opens System Settings at Privacy & Security, Microphone, where switching the app on is the person\'s.',
+      'The microphone is switched off for this app. The Mac does not ask twice: ask_app_permission with permission "microphone" opens System Settings at Privacy & Security, Microphone, where switching the app on is the person\'s.',
     managed: 'Whoever manages this Mac keeps the microphone off. Only they can switch it on.',
   },
   files: {
     refused:
-      'The Mac keeps the app out of the folders it keeps apps out of, which the voice memos folder or a folder added under Local may be in. permission "files" opens System Settings at Privacy & Security, Full Disk Access, where switching the app on is the person\'s. The Mac lets the app in from its next start: Reopen the app, in Settings, is the person\'s press.',
+      'The Mac keeps the app out of the folders it keeps apps out of, which the voice memos folder or a folder added under Local may be in. ask_app_permission with permission "files" opens System Settings at Privacy & Security, Full Disk Access, where switching the app on is the person\'s. The Mac lets the app in from its next start: Reopen the app, in Settings, is the person\'s press.',
     unknown: 'The app has had no cause to look: no folder of its own is kept from it.',
   },
 }
@@ -670,7 +670,8 @@ export function describeState(host: AgentHost) {
     ...(state.desktopApp ? { desktopApp: { url: absoluteUrl(state.desktopApp.url) } } : {}),
     // Only in a desktop app that updates itself: which copy this is and whether the site has a newer one. Restarting is the person's.
     ...(state.appUpdate ? { appUpdate: describeAppUpdate(host) } : {}),
-    // Only in the Mac app: what the Mac allows it. Reopening the app is the person's.
+    // Only in the Mac app: what the Mac allows it. Reopening the app is the person's. The notes in it name the
+    // tool that asks, so get_state's own words, which go out with every turn, need none for it.
     ...(state.appPermissions ? { appPermissions: describeAppPermissions(host) } : {}),
     server: host.server,
     // What the piece holds that this build does not have, each where it is; left out for a piece this build has all of.
@@ -736,7 +737,7 @@ export const sessionTools: AgentTool[] = [
     name: 'get_state',
     title: 'Read the session',
     description:
-      'The whole session at a glance: whether audio runs, the transport, when the piece comes round and where each sound\'s lane is (realign), how much is on the timeline and how many proposed strokes wait on it, the tool and brush with its size and Vary, the strokes selected and the part of them that is where one is (painting.selectedPart; select_span), the instrument and effects, scale lock and chords, the live input, what an export is set to and what the last one wrote, what has been made, how many scenes and cues there are to perform the piece with and whether it is being performed (perform; get_perform has the rest), the layout, which station of the account this is and where what is done on it is heard (station; get_stations has the rest), whose piece is on the field where it is someone else\'s, shared with the account (session.whose), who saved it since (session.newerInAccount.savedBy) and that a share of it ended (session.ended), what the piece holds that this build does not have (notInThisBuild: an instrument, effect, preset or setting a newer build saved, kept in the piece as it came), and, where the site has a Mac app to download, the page it is downloaded from (desktopApp: tell the person the address; downloading and installing are theirs), and, in a desktop app that updates itself, how its update stands (appUpdate: this copy, the newer version and its page, whether it can be put in from here; set_app_update looks now, and restarting to put one in is the person\'s), and, in the Mac app, what the Mac allows it (appPermissions: the microphone and Full Disk Access; ask_app_permission asks, or opens System Settings, and reopening the app is the person\'s). Call it first, and again whenever you are unsure what the person sees. Lists are elsewhere: list_strokes, list_sounds, list_patches, get_mix, get_channel.',
+      'The whole session at a glance: whether audio runs, the transport, when the piece comes round and where each sound\'s lane is (realign), how much is on the timeline and how many proposed strokes wait on it, the tool and brush with its size and Vary, the strokes selected and the part of them that is where one is (painting.selectedPart; select_span), the instrument and effects, scale lock and chords, the live input, what an export is set to and what the last one wrote, what has been made, how many scenes and cues there are to perform the piece with and whether it is being performed (perform; get_perform has the rest), the layout, which station of the account this is and where what is done on it is heard (station; get_stations has the rest), whose piece is on the field where it is someone else\'s, shared with the account (session.whose), who saved it since (session.newerInAccount.savedBy) and that a share of it ended (session.ended), what the piece holds that this build does not have (notInThisBuild: an instrument, effect, preset or setting a newer build saved, kept in the piece as it came), and, where the site has a Mac app to download, the page it is downloaded from (desktopApp: tell the person the address; downloading and installing are theirs), and, in a desktop app that updates itself, how its update stands (appUpdate: this copy, the newer version and its page, whether it can be put in from here; set_app_update looks now, and restarting to put one in is the person\'s). Call it first, and again whenever you are unsure what the person sees. Lists are elsewhere: list_strokes, list_sounds, list_patches, get_mix, get_channel.',
     area: 'session',
     input: NO_ARGUMENTS,
     readOnly: true,
