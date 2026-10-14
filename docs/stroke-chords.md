@@ -68,7 +68,18 @@ The chord does not change inside one pass. For a progression inside the
 loop, lay several strokes and hold each on its chord.
 
 The stroke shows where it is: a tag with the chord of the pass that is
-playing and its turn ("F 2/4").
+playing and its turn ("F 2/4"), and its passes themselves
+(`stroke-passes.ts`). The wave it draws is the wave of the pass that sounds,
+the next pass that plays something else stands behind it as a thin line, and
+on its lower edge is a pip for each different pass, the lit one the pass that
+sounds. A chord that comes twice in the turns is one pip, and so are two
+chords the sound plays the same notes on: the pips count what differs, never
+what is set. Past eight different passes there are eight pips, and the lit
+one says how far round it is. A stroke of a factory sound that takes no
+chords has one pip, for it plays the same every pass; a stroke of a file, a
+take or a made sound has none, for a recording has nothing to play another
+way. In the sound list, a sound whose strokes can take chords in turn has a
+pip beside its kind.
 
 ## Setting them
 
@@ -90,7 +101,12 @@ playing and its turn ("F 2/4").
   for it.
 - **An agent** uses `set_stroke_chords` (`strokeIds`, `steps`, `every`,
   `random`), and `list_strokes` says each stroke's chords, their names and
-  the one of the pass that is playing.
+  the one of the pass that is playing. It says the pips too, as
+  `differentPasses`: how many different passes the stroke has (`count`) and,
+  where there is more than one, which sounds and which is next (`sounding`
+  and `next`, counted from 1 as the pips stand). A stroke of a recording has
+  no `differentPasses`. `list_sounds` marks a sound whose strokes can take
+  chords in turn with `passesCanDiffer`.
 - **Again** (the V key, `vary_strokes`) gives the stroke another variant and
   keeps its chords: the new variant is played on each of them.
 
