@@ -44,7 +44,7 @@
 // stroke has, so a press never builds on chords the stroke does not play.
 // The shell is `context-menu.tsx`.
 
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 
 import { infoText } from '@kieranklaassen/live-mix/react'
 
@@ -68,7 +68,7 @@ import {
   sameChords,
   type StrokeChords,
 } from './stroke-chords'
-import { cellLabel, cellLine, cellPlays, passCells, stayOf, stayRefusal, strokeOnPass } from './stroke-passes'
+import { cellLabel, cellLine, cellPlays, cellTitle, keptPlays, passCells, stayRefusal } from './stroke-passes'
 import type { SampleRegion } from './timeline-model'
 
 interface StrokeMenuProps {
@@ -173,19 +173,18 @@ export default function StrokeMenu({ at, stroke, shift, seed, pass, asksEnded = 
   const aside = draft.steps.length === 1 ? name(draft.steps[0]) : `${draft.steps.map(name).join(' ')} · every ${draft.every}`
   const everyChoices = CHORD_PASS_CHOICES.includes(draft.every) ? CHORD_PASS_CHOICES : [...CHORD_PASS_CHOICES, draft.every].sort((a, b) => a - b)
   // The passes the stroke is coming to, from the one its lane is on: they move on as the piece does.
-  const passes = passCells(stroke, pass, seed)
+  const passes = useMemo(() => passCells(stroke, pass, seed), [stroke, pass, seed])
   // The pass that was pressed here. With none, or once the piece has moved on past it, the picked cell is what the
   // stroke stays on, or else the pass that sounds now.
   const [pressed, setPressed] = useState<number | null>(null)
   const pickedCell =
     passes.find((cell) => pressed !== null && pressed >= cell.pass && pressed < cell.pass + cell.count) ?? passes.find((cell) => cell.kept) ?? passes[0]
-  const stays = stayOf(stroke)
   // Said beside the heading: what the stroke stays on, or the pass that sounds now. A stroke that plays the same on every pass has neither.
-  const kept = stays === undefined ? null : strokeOnPass(stroke, stays, seed)
+  const kept = keptPlays(stroke)
   const passesAside = kept
     ? kept.step === null
       ? 'stays'
-      : `stays on ${cellPlays({ ...kept, sounds: true }, stroke.sampleId, shift)}`
+      : `stays on ${cellPlays(kept, stroke.sampleId, shift)}`
     : passes[0].every
       ? undefined
       : `pass ${passes[0].pass + 1}`
@@ -481,7 +480,7 @@ export default function StrokeMenu({ at, stroke, shift, seed, pass, asksEnded = 
               width="w-20"
               on={cell === pickedCell}
               info={{
-                title: cell.every ? 'Every pass' : cell.count === 1 ? `Pass ${cell.pass + 1}` : `Passes ${cell.pass + 1} to ${cell.pass + cell.count}`,
+                title: cellTitle(cell),
                 text: `${cellLine(cell, stroke.sampleId, shift)}${cell.kept ? ' It is what the stroke stays on.' : ''} ${
                   !cell.sounds
                     ? 'A press picks it, and there is nothing to hear.'

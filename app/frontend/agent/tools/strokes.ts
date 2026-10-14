@@ -7,7 +7,7 @@ import { seededRandom } from '@kieranklaassen/live-mix'
 import { VARY_KINDS, VARY_STEP, factorySample, keepsTime, variantChanges, variantOf, variantUrl, type VaryAmounts } from '@/audio/factory-sounds'
 import { factoryShift } from '@/audio/generated-sounds'
 import { LOOP_LENGTH_SEC } from '@/audio/live-engine'
-import { clampChance, soundPasses, soundingPasses, strokeSounds } from '@/audio/passes'
+import { clampChance, soundPasses, soundingPasses } from '@/audio/passes'
 import { MAX_LOOP_LENGTH_SEC } from '@/audio/tempo'
 import { CLEAN_VIBE, VIBES, type VibeSetting } from '@/audio/vibes'
 import {
@@ -37,6 +37,7 @@ import {
   sameChords,
   strokeAudioIds,
   strokesGivenChords,
+  takesTurns,
   withChords,
   type StrokeChords,
   MAX_CHORD_SOUNDS,
@@ -63,9 +64,12 @@ import {
   cellLine,
   cellPlays,
   passCells,
+  keptPlays,
+  playsAsWhenAsked,
   stayOf,
   strokeMoves,
   strokeOnPass,
+  strokeSoundsNow,
   strokesGivenStay,
   withStay,
 } from '@/pages/live/stroke-passes'
@@ -124,6 +128,7 @@ import {
 import {
   LOOP_OFFER_HINT,
   NOTHING_SOUNDS,
+  PASS_MAX,
   SOUND_ID,
   VARY_OFF_ON_REMOTE,
   describeLoopOffer,
@@ -154,9 +159,6 @@ const PASSES_TOLD = 16
 
 /** How many times random chords are drawn for a stroke before it keeps the ones it has (set_stroke_chords). */
 const RANDOM_DRAWS = 8
-
-/** The furthest pass a tool is asked for: what set_pass goes to at the most. */
-const PASS_MAX = 9999
 
 export const STROKE_FIELDS = {
   startSec: number('Where it starts on the timeline, in seconds from 0 up to the loop\'s length (loopLengthSec).', {
@@ -279,10 +281,11 @@ export function laidAndOffered(host: AgentHost): SampleRegion[] {
  */
 export async function variantsRendered(
   host: AgentHost,
-  strokes: readonly (Pick<SampleRegion, 'variant' | 'url'> & Partial<Pick<SampleRegion, 'sampleId' | 'chords'>>)[],
+  strokes: readonly (Pick<SampleRegion, 'variant' | 'url'> & Partial<Pick<SampleRegion, 'sampleId' | 'chords' | 'stay'>>)[],
 ): Promise<void> {
   if (!host.engine()) return
-  // A stroke that takes chords in turn plays one audio for each (stroke-chords.ts): all of them, where its sound is said.
+  // A stroke that takes chords in turn plays one audio for each (stroke-chords.ts): all of them, where its sound is said,
+  // or the one of the pass it stays on (stroke-passes.ts).
   const wanted = new Map(
     strokes.flatMap((stroke) => {
       const ids = stroke.sampleId === undefined ? (stroke.variant === undefined ? [] : [stroke.variant]) : strokeAudioIds({ ...stroke, sampleId: stroke.sampleId })
@@ -323,13 +326,11 @@ function describeChords(stroke: SampleRegion, pass: number, shift: number) {
  * same whenever it sounds, and has no pass to name. Nothing for a stroke that
  * moves from pass to pass, or has nothing that moves.
  */
-function describeStay(stroke: SampleRegion, seed: number, shift: number) {
+function describeStay(stroke: SampleRegion, shift: number) {
   const kept = stayOf(stroke)
-  if (kept === undefined) return {}
-  const turns = (stroke.chords?.steps.length ?? 0) > 1
-  // It sounds while it stays, also where another seed would now have it sit that pass out.
-  const plays = cellPlays({ ...strokeOnPass(stroke, kept, seed), sounds: true }, stroke.sampleId, shift)
-  return { stays: { ...(turns ? { pass: kept + 1 } : {}), plays } }
+  const plays = keptPlays(stroke)
+  if (kept === undefined || !plays) return {}
+  return { stays: { ...(takesTurns(stroke) ? { pass: kept + 1 } : {}), plays: cellPlays(plays, stroke.sampleId, shift) } }
 }
 
 /**
@@ -343,15 +344,16 @@ function describeChance(stroke: SampleRegion, pass: number, seed: number) {
   if (stroke.chance >= 1) return {}
   return {
     chance: round(stroke.chance),
-    soundsThisPass: stayOf(stroke) !== undefined || strokeSounds(stroke, pass, seed),
+    soundsThisPass: strokeSoundsNow(stroke, pass, seed),
     soundsOnPasses: soundingPasses(stroke, seed, PASSES_TOLD),
   }
 }
 
-/** The counted pass a stroke's lane is on, 0 the first: the loop's, or its sound's own where its lane has a length of its own. */
-function lanePassOf(host: AgentHost, stroke: SampleRegion): number {
+/** The counted pass each stroke's lane is on, 0 the first: the loop's, or its sound's own where its lane has a length of its own. */
+function lanePassIn(host: AgentHost): (stroke: SampleRegion) => number {
   const { pass, elapsedSec } = host.state()
-  return soundPasses(host.arrangement.snapshot.sounds, pass, elapsedSec).get(stroke.sampleId) ?? pass
+  const passes = soundPasses(host.arrangement.snapshot.sounds, pass, elapsedSec)
+  return (stroke) => passes.get(stroke.sampleId) ?? pass
 }
 
 /**
@@ -375,7 +377,7 @@ export function describeIn(host: AgentHost) {
     const described = {
       ...describeStroke(stroke),
       ...describeChords(stroke, on, shift),
-      ...describeStay(stroke, seed, shift),
+      ...describeStay(stroke, shift),
       ...describeChance(stroke, on, seed),
       ...lasts,
     }
@@ -874,14 +876,14 @@ export const strokeTools: AgentTool[] = [
       const stroke = findStroke(host, args.strokeId)
       const seed = host.arrangement.snapshot.seed
       const shift = factoryShift(host.state().scale)
-      const on = lanePassOf(host, stroke)
+      const on = lanePassIn(host)(stroke)
       return {
         strokeId: stroke.id,
         name: stroke.name,
         pass: on + 1,
         // Whether it plays differently from pass to pass as it is: not while it stays, and not with nothing that moves.
         moves: stayOf(stroke) === undefined && strokeMoves(stroke),
-        ...describeStay(stroke, seed, shift),
+        ...describeStay(stroke, shift),
         cells: passCells(stroke, on, seed).map((cell) => ({
           fromPass: cell.pass + 1,
           toPass: cell.pass + cell.count,
@@ -915,7 +917,7 @@ export const strokeTools: AgentTool[] = [
       needEngine(host)
       const stroke = findStroke(host, args.strokeId)
       const shift = factoryShift(host.state().scale)
-      const pass = args.pass === undefined ? lanePassOf(host, stroke) : args.pass - 1
+      const pass = args.pass === undefined ? lanePassIn(host)(stroke) : args.pass - 1
       // As the stroke moves: what Stay would keep, also while it stays on another pass.
       const plays = strokeOnPass(stroke, pass, host.arrangement.snapshot.seed)
       if (!plays.sounds) {
@@ -969,10 +971,11 @@ export const strokeTools: AgentTool[] = [
       const asked = [...new Set(args.strokeIds)].map((id) => findStroke(host, id))
       const letMove = args.stay === false
       if (letMove && args.pass !== undefined) fail('Give pass to keep the strokes on it, or stay false to let them move, not both.')
+      const lanePass = lanePassIn(host)
       const { given, refused } = strokesGivenStay(
         host.arrangement.strokes,
         // Each on the pass of its own lane: the one asked for, or the one that sounds now.
-        asked.map((stroke) => ({ id: stroke.id, pass: letMove ? null : args.pass === undefined ? lanePassOf(host, stroke) : args.pass - 1 })),
+        asked.map((stroke) => ({ id: stroke.id, pass: letMove ? null : args.pass === undefined ? lanePass(stroke) : args.pass - 1 })),
         host.arrangement.snapshot.seed,
       )
       // Rendered before the strokes take it, so none falls silent in a loop that is playing: the audio of the pass a
@@ -986,22 +989,12 @@ export const strokeTools: AgentTool[] = [
       const next = host.arrangement.strokes.map((stroke) => {
         const to = taking.get(stroke.id)
         const from = was.get(stroke.id)
-        if (
-          !to ||
-          !from ||
-          stroke.sampleId !== from.sampleId ||
-          stroke.variant !== from.variant ||
-          !sameChords(stroke.chords, from.chords) ||
-          stroke.stay !== from.stay ||
-          stroke.chance !== from.chance
-        ) {
-          return stroke
-        }
+        if (!to || !from || !playsAsWhenAsked(stroke, from)) return stroke
         took.add(stroke.id)
         return withStay(stroke, to.stay)
       })
       if (took.size > 0) {
-        host.arrangement.commit(next, next.some((stroke) => took.has(stroke.id) && stayOf(stroke) !== undefined) ? 'Stay' : 'Let it move')
+        host.arrangement.commit(next, letMove ? 'Let it move' : 'Stay')
       }
       await host.settle()
       const now = new Map(host.arrangement.strokes.map((stroke) => [stroke.id, stroke]))

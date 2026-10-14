@@ -74,7 +74,6 @@ import {
   readStoredExportPasses,
   soundPasses,
   storeExportPasses,
-  strokeSounds,
 } from '@/audio/passes'
 import { chainById, describeFactoryDevice, presetById } from '@/audio/factory'
 import { loadPackChains, loadPacks } from '@/audio/factory-packs'
@@ -426,7 +425,7 @@ import {
   type StrokeChords,
 } from './stroke-chords'
 import StrokeMenu from './stroke-menu'
-import { cellPlays, stayLine, stayOf, strokeOnPass, strokePlays, strokesGivenStay, withStay } from './stroke-passes'
+import { cellPlays, keptPlays, playsAsWhenAsked, stayLine, stayOf, strokeOnPass, strokeSoundsNow, strokesGivenStay, withStay } from './stroke-passes'
 import {
   carriedNote,
   carryLifted,
@@ -2019,8 +2018,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         continue
       }
       // A stroke that stays (stroke-passes.ts) sounds on every pass, whatever its chance.
-      if (region.chance >= 1 || stayOf(region) !== undefined) continue
-      if (!strokeSounds(region, lanePassOf.get(region.sampleId) ?? pass, seed)) out.add(region.id)
+      if (!strokeSoundsNow(region, lanePassOf.get(region.sampleId) ?? pass, seed)) out.add(region.id)
     }
     return out
   }, [regions, lanePassOf, pass, seed, silentSounds])
@@ -2033,8 +2031,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     const tags = new Map<string, string>()
     if (!regions.some((region) => region.chords || region.stay !== undefined)) return tags
     for (const region of regions) {
-      if (stayOf(region) !== undefined) {
-        const kept = strokePlays(region, 0, seed)
+      const kept = keptPlays(region)
+      if (kept) {
         tags.set(region.id, kept.step === null ? 'stays' : `${cellPlays(kept, region.sampleId, keyShift)} stays`)
         continue
       }
@@ -2045,7 +2043,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       tags.set(region.id, region.chords.steps.length > 1 ? `${name} ${turn + 1}/${region.chords.steps.length}` : name)
     }
     return tags
-  }, [regions, lanePassOf, pass, seed, keyShift])
+  }, [regions, lanePassOf, pass, keyShift])
 
   const changeZoom = useCallback((next: number) => {
     const kept = clampZoom(next)
@@ -3758,7 +3756,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     const next = arrangement.strokes.map((stroke) => {
       const to = taking.get(stroke.id)
       const was = madeFrom.get(stroke.id)
-      if (!to || !was || stroke.sampleId !== was.sampleId || stroke.variant !== was.variant || !sameChords(stroke.chords, was.chords) || stroke.stay !== was.stay || stroke.chance !== was.chance) return stroke
+      if (!to || !was || !playsAsWhenAsked(stroke, was)) return stroke
       const now = withStay(stroke, to.stay)
       took.push(now)
       return now
@@ -3768,7 +3766,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     // A stroke that changed while the audio was made (an undo, another hand) stays as it now is, and nothing is said of it.
     const said =
       took.length === 1
-        ? `"${took[0].name}" ${stayLine(took[0], pieceSeed, keyShift)}.`
+        ? `"${took[0].name}" ${stayLine(took[0], keyShift)}.`
         : took.length > 1
           ? took.every((stroke) => stroke.stay !== undefined)
             ? `${took.length} strokes stay, each on its pass.`
@@ -6864,7 +6862,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           className="truncate px-1.5 text-[10px] text-al-muted"
           role="status"
           title={tapNote.says}
-          data-testid={tapNote.of === 'again' ? 'again-note' : tapNote.of === 'chords' ? 'chords-note' : tapNote.of === 'stay' ? 'stay-note' : tapNote.of === 'merge' ? 'merge-note' : tapNote.of === 'split' ? 'split-note' : tapNote.of === 'part' ? 'part-note' : tapNote.of === 'loop' ? 'loop-note' : 'tap-note'}
+          data-testid={`${tapNote.of}-note`}
           {...(tapNote.of === 'loop'
             ? infoProps(
                 'Loop selection',
@@ -8161,7 +8159,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
               depth={depth}
               onDepthChange={(amount) => arrangement.setDepth(amount)}
               onChordsSelected={(cell) => openSelectedStrokeMenu(cell)}
-              selectedChords={selected?.chords ? `${chordsLine(selected, keyShift)}${stayOf(selected) === undefined ? '' : `; it ${stayLine(selected, seed, keyShift)}`}` : null}
+              selectedChords={selected?.chords ? `${chordsLine(selected, keyShift)}${stayOf(selected) === undefined ? '' : `; it ${stayLine(selected, keyShift)}`}` : null}
               vary={{
                 amounts: vary,
                 onChange: changeVary,

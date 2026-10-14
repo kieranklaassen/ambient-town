@@ -13,9 +13,12 @@ import {
   cellLine,
   cellPasses,
   cellPlays,
+  cellTitle,
   cleanStay,
+  keptPlays,
   moving,
   passCells,
+  playsAsWhenAsked,
   stayLine,
   stayOf,
   stayPass,
@@ -23,6 +26,7 @@ import {
   strokeMoves,
   strokeOnPass,
   strokePlays,
+  strokeSoundsNow,
   strokesGivenStay,
   withStay,
 } from './stroke-passes'
@@ -265,9 +269,45 @@ describe('a cell in words', () => {
   })
 
   it('says what a staying stroke does in a line', () => {
-    expect(stayLine(withStay(laid({ chords: four }), 9), SEED, shift)).toBe(`stays on ${chordNameOf(pad.id, two, shift)}, on every pass`)
-    expect(stayLine(take({ chance: 0.5, stay: 0 }), SEED, shift)).toBe('stays: it sounds on every pass')
-    expect(stayLine(laid({ chords: four }), SEED, shift)).toBe('moves again from pass to pass')
+    expect(stayLine(withStay(laid({ chords: four }), 9), shift)).toBe(`stays on ${chordNameOf(pad.id, two, shift)}, on every pass`)
+    expect(stayLine(take({ chance: 0.5, stay: 0 }), shift)).toBe('stays: it sounds on every pass')
+    expect(stayLine(laid({ chords: four }), shift)).toBe('moves again from pass to pass')
+  })
+
+  it('heads a cell\'s Info text with its passes in words', () => {
+    expect(cellTitle({ pass: 2, count: 1, every: false })).toBe('Pass 3')
+    expect(cellTitle({ pass: 4, count: 4, every: false })).toBe('Passes 5 to 8')
+    expect(cellTitle({ pass: 0, count: 1, every: true })).toBe('Every pass')
+  })
+})
+
+describe('a stroke that stays, as the page and the tools read it', () => {
+  it('plays what the kept pass plays, and always sounds; a stroke that moves has nothing kept', () => {
+    expect(keptPlays(withStay(laid({ chords: four }), 9))).toEqual({ audio: audioOf(two), sounds: true, step: two })
+    expect(keptPlays(take({ chance: 0.5, stay: 0 }))).toEqual({ audio: 7, sounds: true, step: null })
+    expect(keptPlays(laid({ chords: four }))).toBeNull()
+    // A stay left on a stroke with nothing that moves is not one.
+    expect(keptPlays(take({ stay: 0 }))).toBeNull()
+  })
+
+  it('sounds on a pass the seed would have it sit out, while it stays', () => {
+    const chancy = take({ chance: 0.5 })
+    const out = firstPass(chancy, false)
+    expect(strokeSoundsNow(chancy, out, SEED)).toBe(false)
+    expect(strokeSoundsNow({ ...chancy, stay: 0 }, out, SEED)).toBe(true)
+    expect(strokeSoundsNow(chancy, firstPass(chancy, true), SEED)).toBe(true)
+    expect(strokeSoundsNow(take(), out, SEED)).toBe(true)
+  })
+
+  it('still plays what it played only while its sound, variant, chords, chance and stay are the same', () => {
+    const was = laid({ chords: four, chance: 0.5 })
+    expect(playsAsWhenAsked({ ...was, startSec: 4, muted: true }, was)).toBe(true)
+    expect(playsAsWhenAsked({ ...was, chords: { steps: [0, one, two, three], every: 4 } }, was)).toBe(true)
+    expect(playsAsWhenAsked({ ...was, chords: { steps: [0, one], every: 4 } }, was)).toBe(false)
+    expect(playsAsWhenAsked({ ...was, chance: 1 }, was)).toBe(false)
+    expect(playsAsWhenAsked({ ...was, stay: 0 }, was)).toBe(false)
+    expect(playsAsWhenAsked({ ...was, variant: audioOf(one) }, was)).toBe(false)
+    expect(playsAsWhenAsked({ ...was, sampleId: 7 }, was)).toBe(false)
   })
 })
 

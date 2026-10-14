@@ -20,6 +20,7 @@ import {
   strokeGainDb,
   type ClipFades,
 } from './timeline-clips'
+import { takesTurns } from './stroke-chords'
 import { stayOf } from './stroke-passes'
 import { DEFAULT_STROKE_ROWS, ROW_PX, type SampleRegion } from './timeline-model'
 import { shownBpm } from '@/audio/factory-sounds'
@@ -128,16 +129,17 @@ export function strokeNotes(
   if (clip.muted) notes.push('Muted: it stays on the field and is left out of playback.')
   if (clip.reversed) notes.push('It plays backwards.')
   const stays = stayOf(clip) !== undefined
+  const turns = takesTurns(clip)
   if (clip.chords) {
     notes.push(
-      clip.chords.steps.length > 1
+      turns
         ? stays
           ? `It has ${clip.chords.steps.length} chords to take in turn and stays on one of them, on every pass; its tag says which. Stay in its menu (a right-click, or a finger held on it) lets it move again.`
           : `It takes ${clip.chords.steps.length} chords in turn, a new one every ${clip.chords.every === 1 ? 'pass' : `${clip.chords.every} passes`}; its tag says which it is on. A right-click, or a finger held on it, sets them.`
         : 'It is held on another chord of the key than its sound is written on. A right-click, or a finger held on it, sets it.',
     )
   }
-  if (stays && !(clip.chords && clip.chords.steps.length > 1)) {
+  if (stays && !turns) {
     notes.push('It is left to chance and stays: it sounds on every pass. Stay in its menu (a right-click, or a finger held on it) lets it move again.')
   }
   if (isClipLooping(clip)) {

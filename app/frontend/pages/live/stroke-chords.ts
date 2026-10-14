@@ -112,6 +112,11 @@ export function strokeChordsToJson(chords: StrokeChords): JsonObject {
   return { steps: [...chords.steps], every: chords.every }
 }
 
+/** Whether a stroke takes chords in turn: it has more than one, so what it plays moves from pass to pass. */
+export function takesTurns(stroke: Pick<SampleRegion, 'chords'>): boolean {
+  return (stroke.chords?.steps.length ?? 0) > 1
+}
+
 /** Which chord of the list sounds on a counted pass of the stroke's lane, from 0. */
 export function chordTurnOnPass(chords: StrokeChords, pass: number): number {
   const turn = Math.floor(Math.max(0, Math.floor(pass)) / chords.every)
@@ -140,8 +145,8 @@ type Sounding = Pick<SampleRegion, 'sampleId' | 'variant' | 'chords' | 'stay'>
 export function strokeAudioIds(stroke: Sounding): number[] {
   const plain = stroke.variant ?? stroke.sampleId
   if (!stroke.chords || !isFactorySampleId(stroke.sampleId)) return [plain]
-  const turns = stroke.chords.steps.map((step) => variantOnChord(stroke.sampleId, stroke.variant, step) ?? plain)
-  return stroke.stay === undefined ? turns : [turns[chordTurnOnPass(stroke.chords, stroke.stay)]]
+  if (stroke.stay !== undefined) return [strokeAudioOnPass(stroke, stroke.stay)]
+  return stroke.chords.steps.map((step) => variantOnChord(stroke.sampleId, stroke.variant, step) ?? plain)
 }
 
 /** The audio a stroke starts on: what its first passes play, and what it is drawn with. */
@@ -151,8 +156,9 @@ export function strokeAudioId(stroke: Sounding): number {
 
 /** The audio a stroke plays on a counted pass of its lane. */
 export function strokeAudioOnPass(stroke: Sounding, pass: number): number {
-  const ids = strokeAudioIds(stroke)
-  return stroke.chords && ids.length > 1 ? ids[chordTurnOnPass(stroke.chords, pass)] : ids[0]
+  const plain = stroke.variant ?? stroke.sampleId
+  if (!stroke.chords || !isFactorySampleId(stroke.sampleId)) return plain
+  return variantOnChord(stroke.sampleId, stroke.variant, chordStepOnPass(stroke, pass)) ?? plain
 }
 
 /**
@@ -166,6 +172,17 @@ export function chordSoundsInUse(strokes: readonly Sounding[]): number[] {
     for (const id of strokeAudioIds(stroke)) seen.add(id)
   }
   return [...seen]
+}
+
+/**
+ * Why a change to the strokes cannot be made for the chords of sounds it
+ * asks for, in a line, or null where it can: the piece holds
+ * `MAX_CHORD_SOUNDS` of them, and a change may not take it further past that
+ * than it is.
+ */
+export function chordSoundsRefusal(before: readonly Sounding[], after: readonly Sounding[]): string | null {
+  if (chordSoundsInUse(after).length <= Math.max(MAX_CHORD_SOUNDS, chordSoundsInUse(before).length)) return null
+  return `The piece holds as many chords of sounds as it may (${MAX_CHORD_SOUNDS}): take chords off another stroke first.`
 }
 
 /**
@@ -340,9 +357,9 @@ export function strokesGivenChords(
     }
     const next = withChords(stroke, kept)
     const after = now.map((each) => (each.id === id ? next : each))
-    const before = chordSoundsInUse(now).length
-    if (chordSoundsInUse(after).length > Math.max(MAX_CHORD_SOUNDS, before)) {
-      refuse(`The piece holds as many chords of sounds as it may (${MAX_CHORD_SOUNDS}): take chords off another stroke first.`)
+    const full = chordSoundsRefusal(now, after)
+    if (full) {
+      refuse(full)
       continue
     }
     now = after

@@ -23,7 +23,16 @@
 
 import { strokeSounds } from '@/audio/passes'
 
-import { MAX_CHORD_SOUNDS, chordNameOf, chordSoundsInUse, chordStepOnPass, chordStepWords, strokeAudioOnPass } from './stroke-chords'
+import {
+  type ChordsRefused,
+  chordNameOf,
+  chordSoundsRefusal,
+  chordStepOnPass,
+  chordStepWords,
+  sameChords,
+  strokeAudioOnPass,
+  takesTurns,
+} from './stroke-chords'
 import type { SampleRegion } from './timeline-model'
 
 /** How many cells the passes of a stroke are shown as at the most. */
@@ -40,7 +49,7 @@ export function cleanStay(given: unknown): number | undefined {
 
 /** Whether a stroke plays differently from pass to pass: it takes chords in turn, or it is left to chance. */
 export function strokeMoves(stroke: Pick<SampleRegion, 'chance' | 'chords'>): boolean {
-  return stroke.chance < 1 || (stroke.chords?.steps.length ?? 0) > 1
+  return stroke.chance < 1 || takesTurns(stroke)
 }
 
 /** The pass a stroke stays on: what it says, where it has anything that moves. */
@@ -63,7 +72,7 @@ export function moving<Stroke extends { stay?: number }>(stroke: Stroke): Stroke
  */
 export function stayPass(stroke: Pick<SampleRegion, 'chords'>, pass: number): number {
   const chords = stroke.chords
-  if (!chords || chords.steps.length < 2) return 0
+  if (!chords || !takesTurns(stroke)) return 0
   return Math.max(0, Math.floor(pass)) % (chords.steps.length * chords.every)
 }
 
@@ -96,10 +105,22 @@ export function strokeOnPass(stroke: Passing, pass: number, seed: number): PassP
   }
 }
 
-/** What a stroke plays now, on a counted pass of its lane: what it stays on where it stays, and then it always sounds. */
-export function strokePlays(stroke: Passing, pass: number, seed: number): PassPlays {
+/** What a stroke that stays plays, on every pass, and then it always sounds: null for a stroke that does not stay. */
+export function keptPlays(stroke: Omit<Passing, 'id'>): PassPlays | null {
   const kept = stayOf(stroke)
-  return kept === undefined ? strokeOnPass(stroke, pass, seed) : { ...strokeOnPass(stroke, kept, seed), sounds: true }
+  if (kept === undefined) return null
+  const free = moving(stroke)
+  return { audio: strokeAudioOnPass(free, kept), sounds: true, step: free.chords ? chordStepOnPass(free, kept) : null }
+}
+
+/** What a stroke plays now, on a counted pass of its lane: what it stays on where it stays. */
+export function strokePlays(stroke: Passing, pass: number, seed: number): PassPlays {
+  return keptPlays(stroke) ?? strokeOnPass(stroke, pass, seed)
+}
+
+/** Whether a stroke sounds now, on a counted pass of its lane: always while it stays, else as the seed has it. */
+export function strokeSoundsNow(stroke: Pick<SampleRegion, 'id' | 'chance' | 'chords' | 'stay'>, pass: number, seed: number): boolean {
+  return stroke.chance >= 1 || stayOf(stroke) !== undefined || strokeSounds(stroke, pass, seed)
 }
 
 /** Passes in a row on which a stroke plays the same. */
@@ -131,9 +152,8 @@ export function passCells(stroke: Passing, from: number, seed: number): PassCell
   const start = Math.max(0, Math.floor(from))
   const free = moving(stroke)
   if (!strokeMoves(free)) return [{ ...strokeOnPass(free, start, seed), pass: start, count: 1, every: true, kept: false }]
-  const stay = stayOf(stroke)
-  const kept = stay === undefined ? null : strokeOnPass(free, stay, seed)
-  const chords = free.chords && free.chords.steps.length > 1 ? free.chords : null
+  const kept = keptPlays(stroke)
+  const chords = free.chords && takesTurns(free) ? free.chords : null
   // With no chance the stroke has come round once every turn has been shown: the turn it is in, then the others.
   const end =
     free.chance >= 1 && chords ? (Math.floor(start / chords.every) + chords.steps.length) * chords.every : start + PASSES_AHEAD
@@ -167,6 +187,12 @@ export function cellPlays(cell: PassPlays, sampleId: number, shift: number): str
   return chordNameOf(sampleId, cell.step, shift) ?? chordStepWords(cell.step)
 }
 
+/** The passes of a cell in words, as the head of its Info text: "Every pass", "Pass 3", "Passes 5 to 8". */
+export function cellTitle(cell: Pick<PassCell, 'pass' | 'count' | 'every'>): string {
+  if (cell.every) return 'Every pass'
+  return cell.count === 1 ? `Pass ${cell.pass + 1}` : `Passes ${cell.pass + 1} to ${cell.pass + cell.count}`
+}
+
 /** A cell as its label says it: its passes and what it plays, or "every pass". */
 export function cellLabel(cell: PassCell, sampleId: number, shift: number): string {
   return cell.every ? 'every pass' : `${cellPasses(cell)} ${cellPlays(cell, sampleId, shift)}`
@@ -178,7 +204,8 @@ export function cellLabel(cell: PassCell, sampleId: number, shift: number): stri
  * sound's own ("a third up").
  */
 export function cellLine(cell: PassCell, sampleId: number, shift: number): string {
-  const on = cell.every ? 'On every pass' : cell.count === 1 ? `On pass ${cell.pass + 1}` : `On passes ${cell.pass + 1} to ${cell.pass + cell.count}`
+  const title = cellTitle(cell)
+  const on = `On ${title[0].toLowerCase()}${title.slice(1)}`
   if (!cell.sounds) return `${on} the stroke sits out: it is left to chance, and the seed leaves it silent there.`
   if (cell.step === null) return `${on} the stroke plays${cell.every ? ' the same' : ''}.`
   const name = chordNameOf(sampleId, cell.step, shift)
@@ -188,24 +215,38 @@ export function cellLine(cell: PassCell, sampleId: number, shift: number): strin
 
 /** Why a stroke cannot be kept on a counted pass of its lane, in a line, or null where it can. */
 export function stayRefusal(stroke: Passing & Pick<SampleRegion, 'name'>, pass: number, seed: number): string | null {
-  if (!strokeMoves(moving(stroke))) return `"${stroke.name}" plays the same on every pass: it has no pass to stay on.`
+  if (!strokeMoves(stroke)) return `"${stroke.name}" plays the same on every pass: it has no pass to stay on.`
   if (!strokeOnPass(stroke, pass, seed).sounds) return `"${stroke.name}" sits pass ${Math.max(0, Math.floor(pass)) + 1} out: Stay keeps a pass it sounds on.`
   return null
 }
 
 /** What a staying stroke plays, in a line that passes: "stays on Am", or that it now sounds on every pass. */
-export function stayLine(stroke: Passing, seed: number, shift: number): string {
-  const kept = stayOf(stroke)
-  if (kept === undefined) return 'moves again from pass to pass'
-  const plays = strokeOnPass(stroke, kept, seed)
-  return plays.step === null ? 'stays: it sounds on every pass' : `stays on ${cellPlays({ ...plays, sounds: true }, stroke.sampleId, shift)}, on every pass`
+export function stayLine(stroke: Omit<Passing, 'id'>, shift: number): string {
+  const plays = keptPlays(stroke)
+  if (!plays) return 'moves again from pass to pass'
+  return plays.step === null ? 'stays: it sounds on every pass' : `stays on ${cellPlays(plays, stroke.sampleId, shift)}, on every pass`
 }
 
 /** A stroke that was not kept on the pass asked for it, or not let move, and why. */
-export interface StayRefused {
-  strokeId: string
-  name: string
-  why: string
+export type StayRefused = ChordsRefused
+
+/**
+ * Whether a stroke still plays what it played when Stay was asked for it:
+ * the audio of the pass is rendered between the asking and the taking, and
+ * a stroke given another sound, variant, chords, chance or pass to stay on
+ * meanwhile is left as it then is.
+ */
+export function playsAsWhenAsked(
+  stroke: Pick<SampleRegion, 'sampleId' | 'variant' | 'chords' | 'chance' | 'stay'>,
+  was: Pick<SampleRegion, 'sampleId' | 'variant' | 'chords' | 'chance' | 'stay'>,
+): boolean {
+  return (
+    stroke.sampleId === was.sampleId &&
+    stroke.variant === was.variant &&
+    sameChords(stroke.chords, was.chords) &&
+    stroke.stay === was.stay &&
+    stroke.chance === was.chance
+  )
 }
 
 /**
@@ -250,8 +291,9 @@ export function strokesGivenStay(
     }
     const next = withStay(stroke, pass ?? undefined)
     const after = now.map((each) => (each.id === id ? next : each))
-    if (chordSoundsInUse(after).length > Math.max(MAX_CHORD_SOUNDS, chordSoundsInUse(now).length)) {
-      refuse(`The piece holds as many chords of sounds as it may (${MAX_CHORD_SOUNDS}): take chords off another stroke first.`)
+    const full = chordSoundsRefusal(now, after)
+    if (full) {
+      refuse(full)
       continue
     }
     now = after
