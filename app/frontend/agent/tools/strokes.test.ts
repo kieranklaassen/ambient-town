@@ -3398,6 +3398,15 @@ describe('strokes played a way', () => {
     }
     expect(result.why).toBeUndefined()
     expect(result.way).toBeUndefined()
+    // The ways with nothing to play on these notes are named too, each with what it needs and why: with the listed ones, the whole table.
+    const held = (result.held ?? []) as Row[]
+    expect(new Set([...ways.map((way) => way.way), ...held.map((way) => way.way)])).toEqual(new Set(WAYS.map((way) => way.id)))
+    expect(ways.length + held.length).toBe(WAYS.length)
+    for (const way of held) {
+      const row = WAYS.find((each) => each.id === way.way)!
+      expect(way).toEqual({ way: row.id, name: row.name, family: row.family, words: row.words, needs: row.needs, why: expect.any(String) })
+      expect(way.why as string).not.toMatch(/\btakes?\b/i)
+    }
     expect((result.orders as Row[]).map((order) => order.order)).toEqual(WAY_ORDERS.map((order) => order.id))
     expect(result.holds).toEqual([...WAY_HOLD_CHOICES])
     // Nothing changed.
@@ -3410,11 +3419,14 @@ describe('strokes played a way', () => {
     const ofRain = await call(host, 'list_stroke_ways', { strokeId: rain.strokeId })
     expect(ofRain.families).toEqual([])
     expect(ofRain.why).toBe('"Rain" is audio: only a sound with notes of its own can be played a way.')
+    // One reason for them all is said once.
+    expect(ofRain.held).toBeUndefined()
     const [second, third] = chordChoices(phrase.soundId).filter((step) => step !== 0)
     await call(host, 'set_stroke_chords', { strokeIds: [id], steps: [0, second, third] })
     const ofChords = await call(host, 'list_stroke_ways', { strokeId: id })
     expect(ofChords.families).toEqual([])
     expect(ofChords.why).toBe(`"${phrase.name}" has chords in turn: a stroke has chords in turn or a way. Put it on one chord first.`)
+    expect(ofChords.held).toBeUndefined()
     expect(await refusal(host, 'list_stroke_ways', { strokeId: 'nope' })).toContain('There is no stroke "nope"')
   })
 

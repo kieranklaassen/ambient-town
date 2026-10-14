@@ -42,7 +42,6 @@ import {
   playSound,
   takeOrder,
   wayTakes,
-  waysFor,
   type FactoryKey,
   type VariedPlaying,
   type WayRow,
@@ -446,39 +445,107 @@ export interface WaysOffered {
   why: string | null
 }
 
+/** A way of the library's table as a stroke meets it: one it can be given, or one that has nothing to play there. */
+export interface WayListed extends WayChoice {
+  /** What it needs of a sound, in the library's few words. */
+  needs: string
+  /** Why the stroke cannot be given it, in a line; null where it can. `passes` is then 0. */
+  why: string | null
+}
+
+/** Every way of the library's table, family by family in its order, as one stroke meets each. */
+export interface WaysListed {
+  families: { id: string; name: string; ways: WayListed[] }[]
+  /** Why the stroke can be given none of them, in a line; null where it can be given one. */
+  why: string | null
+}
+
+/**
+ * Every way of the library's table as a stroke meets it: the ways it can be
+ * given, each with how many different passes it has on the notes the stroke
+ * plays (at the way's own How far and the seed a way set now would keep),
+ * and the rest, each with why it has nothing to play there. A way is never
+ * left out: a person looks through all of them whatever the sound. Nothing
+ * is rendered.
+ */
+export function waysListed(stroke: Named, sounds: WaySounds): WaysListed {
+  const asked = askedOf(stroke, sounds)
+  const at = typeof asked === 'string' ? null : { seed: sounds.seed, ...(asked.key ? { key: asked.key } : {}) }
+  const ways = WAYS.map((row): WayListed & { family: string } => {
+    const listed = { id: row.id, name: row.name, family: row.family, words: row.words, farWords: row.far.words, far: clampWayFar(row.far.default * 100), needs: row.needs }
+    if (typeof asked === 'string' || !at) return { ...listed, passes: 0, cut: false, why: asked as string }
+    const counted = wayTakes(asked.playing, { ...at, way: row.id, far: row.far.default })
+    if (counted.takes < 2) return { ...listed, passes: 0, cut: false, why: nothingToPlay(stroke, row.id, counted.refusal) }
+    return { ...listed, passes: counted.takes, cut: counted.cut, why: null }
+  })
+  const families = WAY_FAMILIES.map((family) => ({
+    id: family.id,
+    name: family.name,
+    ways: ways.filter((way) => way.family === family.id).map(({ family: _of, ...way }) => way),
+  }))
+  if (typeof asked === 'string') return { families, why: asked }
+  return { families, why: ways.some((way) => way.why === null) ? null : `No way has two different passes to play on "${stroke.name}".` }
+}
+
+/**
+ * The notes each way a stroke can be given would play on it, the first
+ * `most` of its different passes, with the notes as written beside them:
+ * what the pictures in the list of every way are drawn from, so that a way
+ * that can be picked is seen on the stroke's own notes. At the way's own How
+ * far and the seed a way set now would keep, as `waysListed` counts. Empty
+ * where the stroke has no notes for a way.
+ */
+export function waysPlayedHere(stroke: Named, sounds: WaySounds, most: number): Map<string, { written: VariedPlaying; passes: VariedPlaying[] }> {
+  const here = new Map<string, { written: VariedPlaying; passes: VariedPlaying[] }>()
+  const asked = askedOf(stroke, sounds)
+  if (typeof asked === 'string') return here
+  for (const row of WAYS) {
+    const playing = { seed: sounds.seed, ...(asked.key ? { key: asked.key } : {}), way: row.id, far: row.far.default }
+    const { takes } = wayTakes(asked.playing, playing)
+    if (takes < 2) continue
+    here.set(row.id, { written: asked.playing, passes: Array.from({ length: Math.min(takes, most) }, (_, take) => playSound(asked.playing, { ...playing, take })) })
+  }
+  return here
+}
+
+/** The ways of a list a stroke can be given, as `waysOffered` answers. */
+export function offeredOf(listed: WaysListed): WaysOffered {
+  if (listed.why !== null) return { families: [], why: listed.why }
+  const families = listed.families
+    .map((family) => ({
+      id: family.id,
+      name: family.name,
+      ways: family.ways.filter((way) => way.why === null).map(({ needs: _needs, why: _why, ...way }): WayChoice => way),
+    }))
+    .filter((family) => family.ways.length > 0)
+  return { families, why: null }
+}
+
 /**
  * The ways a stroke can be given: every way that has two different passes or
  * more on the notes the stroke plays, at the way's own How far and the seed
  * a way set now would keep. Nothing is rendered.
  */
 export function waysOffered(stroke: Named, sounds: WaySounds): WaysOffered {
-  const asked = askedOf(stroke, sounds)
-  if (typeof asked === 'string') return { families: [], why: asked }
-  const at = { seed: sounds.seed, ...(asked.key ? { key: asked.key } : {}) }
-  const ways: (WayChoice & { family: string })[] = []
-  for (const id of waysFor(asked.playing, at)) {
-    const row = wayRow(id)
-    if (!row) continue
-    const counted = wayTakes(asked.playing, { ...at, way: id, far: row.far.default })
-    if (counted.takes < 2) continue
-    ways.push({
-      id,
-      name: row.name,
-      family: row.family,
-      words: row.words,
-      farWords: row.far.words,
-      far: clampWayFar(row.far.default * 100),
-      passes: counted.takes,
-      cut: counted.cut,
-    })
-  }
-  if (ways.length === 0) return { families: [], why: `No way has two different passes to play on "${stroke.name}".` }
-  const families = WAY_FAMILIES.map((family) => ({
-    id: family.id,
-    name: family.name,
-    ways: ways.filter((way) => way.family === family.id).map(({ family: _of, ...way }) => way),
-  })).filter((family) => family.ways.length > 0)
-  return { families, why: null }
+  return offeredOf(waysListed(stroke, sounds))
+}
+
+/**
+ * The notes a stroke's way plays, one playing for each of its different
+ * passes as its pips stand (the order its list first comes to them), with
+ * the notes as written beside them: what a picture of the way is drawn from.
+ * Null for a stroke with no way, where its notes are not here to be read,
+ * and where the way has nothing different to play on them now.
+ */
+export function wayPassesPlayed(stroke: Named, sounds: NoteSounds = {}): { written: VariedPlaying; passes: VariedPlaying[] } | null {
+  const read = wayRead(stroke, sounds)
+  if (!read) return null
+  const { way, asked } = read
+  const places = wayTurns(stroke)
+  if (!places) return null
+  const playing = playingOn(asked, way)
+  if (wayTakes(asked.playing, playing).takes < 2) return null
+  return { written: asked.playing, passes: [...passNumbers(places).keys()].map((take) => playSound(asked.playing, { ...playing, take })) }
 }
 
 /**
@@ -530,8 +597,10 @@ export function wayFarCells(stroke: Named, sounds: NoteSounds = {}): { far: numb
   return cells.map((cell) => ({ far: cell.far, lit: way.far >= cell.far && way.far < cell.upTo }))
 }
 
-/** What a stroke's menu shows of its way: the three answers above, read together. */
+/** What a stroke's menu and the bottom bar show of its way: the answers above, read together. */
 export interface WayShown {
+  /** Every way of the table as the stroke meets it, also the ones with nothing to play there (`waysListed`). */
+  all: WaysListed
   /** The ways the stroke can be given, family by family; or none, and why (`waysOffered`). */
   offered: WaysOffered
   /** What the stroke's own way has to play on its notes as they are now (`wayNow`): null for a stroke with no way, and where its notes are not here to be read. */
@@ -541,7 +610,8 @@ export interface WayShown {
 }
 
 export function wayShown(stroke: Named, sounds: WaySounds): WayShown {
-  return { offered: waysOffered(stroke, sounds), now: wayNow(stroke, sounds), far: wayFarCells(stroke, sounds) }
+  const all = waysListed(stroke, sounds)
+  return { all, offered: offeredOf(all), now: wayNow(stroke, sounds), far: wayFarCells(stroke, sounds) }
 }
 
 /** A number for a way under a seed, so the listed ways have an order that the seed draws. */

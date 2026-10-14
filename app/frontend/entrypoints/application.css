@@ -7302,6 +7302,217 @@ html.al-number-dragging * {
   min-inline-size: 0;
 }
 
+/* ---- The Way part of Randomize (randomize-way.tsx): the way the selected stroke is played ---- */
+
+/* With a stroke selected the block has two parts side by side: what it always had, as wide as it was, and the way. */
+.al-randomize-room[data-way] {
+  display: flex;
+}
+
+.al-randomize-room[data-way] > .al-randomize {
+  flex: none;
+  inline-size: 210px;
+}
+
+.al-randomize-room[data-way] > .al-randomize[data-square] {
+  inline-size: 112px;
+}
+
+.al-ways {
+  flex: 1 1 0;
+  box-sizing: border-box;
+  block-size: 100%;
+  padding: 8px 8px 0;
+  border-inline-start: 1px solid var(--lm-edge);
+}
+
+/* Lying flat the settings stand beside the list, each as tall as the bar; the group's name goes, as the others' do. */
+.al-ways:not([data-square]) {
+  display: grid;
+  grid-template: 'set list' minmax(0, 1fr) / 250px minmax(0, 1fr);
+  gap: 0 10px;
+}
+
+/* How far, Order and Holds in one line there: the bar has no height for two. */
+.al-ways:not([data-square]) .al-ways__choices {
+  grid-template-columns: 0.7fr 1.2fr 1fr;
+}
+
+.al-ways:not([data-square]) > .lm-group__head,
+.al-ways:not([data-square]) > .lm-group__name {
+  display: none;
+}
+
+.al-ways__set {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  grid-area: set;
+  gap: 6px;
+  min-inline-size: 0;
+  overflow: hidden auto;
+  scrollbar-width: none;
+}
+
+.al-ways__line {
+  display: flex;
+  gap: 4px;
+}
+
+.al-ways__now {
+  display: block;
+}
+
+.al-ways__choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(62px, 1fr));
+  gap: 4px 6px;
+}
+
+.al-ways__choice {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.al-ways__choice > .lm-dropdown {
+  inline-size: 100%;
+}
+
+/* Every way, family by family: it scrolls where the bar is lower than the list is long. */
+.al-ways__list {
+  flex: 1 1 0;
+  grid-area: list;
+  min-block-size: 0;
+  padding-block-end: 6px;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+}
+
+.al-ways__family {
+  display: flex;
+  flex-direction: column;
+}
+
+.al-ways__family-name {
+  padding: 5px 2px 2px;
+  color: var(--lm-dim);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  line-height: 12px;
+  text-transform: uppercase;
+}
+
+.al-ways__row {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  box-sizing: border-box;
+  inline-size: 100%;
+  block-size: 20px;
+  margin: 0;
+  padding: 0 5px 0 2px;
+  border: 0;
+  border-radius: var(--lm-radius);
+  background: none;
+  color: var(--lm-text);
+  font: inherit;
+  font-size: 10.5px;
+  line-height: 1;
+  text-align: start;
+  cursor: pointer;
+}
+
+.al-ways__row:hover {
+  background: color-mix(in srgb, var(--lm-text) 8%, transparent);
+}
+
+.al-ways__row:focus-visible {
+  outline: 1px solid var(--lm-focus);
+  outline-offset: -1px;
+}
+
+.al-ways__row[data-on] {
+  background: var(--lm-accent);
+  color: var(--lm-bg);
+}
+
+/* A way with nothing to play on this stroke: it is seen, with its picture, and takes no press. */
+.al-ways__row[aria-disabled='true'] {
+  color: var(--lm-dim);
+  cursor: default;
+}
+
+.al-ways__row[aria-disabled='true']:hover {
+  background: none;
+}
+
+.al-ways__row[aria-disabled='true'] .al-way-picture {
+  opacity: 0.7;
+}
+
+/* Four passes wide whatever a way shows, so the names stand in one line. */
+.al-ways__row > .al-way-picture {
+  flex-wrap: nowrap;
+  inline-size: 94px;
+}
+
+.al-ways__name {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.al-ways__count {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.7;
+}
+
+/* A way drawn (way-picture.tsx): its passes side by side, each a small roll of its notes. */
+.al-way-picture {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+.al-way-pass {
+  display: block;
+  flex: none;
+  border-radius: var(--lm-radius);
+  background: var(--lm-sunken);
+  color: var(--lm-text);
+}
+
+.al-way-pass[data-lit] {
+  outline: 1px solid var(--lm-accent);
+  outline-offset: 0;
+}
+
+.al-way-pass__same {
+  fill: currentColor;
+  opacity: 0.8;
+}
+
+.al-way-pass__new {
+  fill: var(--lm-accent);
+}
+
+.al-way-pass__rest {
+  fill: currentColor;
+  opacity: 0.25;
+}
+
+/* On the lit row the pictures keep their own ground, so the accent in them is read. */
+.al-ways__row[data-on] .al-way-pass {
+  background: var(--lm-bg);
+}
+
 /* Where the bar lies flat the names of the groups go and the groups close up: the controls say what they are. */
 @container randomize (max-height: 170px) {
   .al-randomize {

@@ -85,7 +85,33 @@ list.
   again and again goes through every listed way. Under them each family
   that has a way to list is a line with its name, and each way a row of its
   own; its Info text is the library's words for it. With a way on, the part
-  also has **How far**, **Order** and **Holds**.
+  also has **How far**, **Order** and **Holds**. Its last row, **Every way,
+  drawn**, selects the stroke and opens its sound in the bottom bar.
+- **The Way part of Randomize in the bottom bar** (`randomize-way.tsx`, in
+  `randomize-block.tsx`), at the head of the selected stroke's sound chain:
+  a double-click on a stroke opens it. It has None, Another way, How far,
+  Order and Holds as the menu has them (both read one draft of what was
+  asked, `use-way-draft.ts`), and it lists **every way of the table**,
+  family by family, whatever the sound (`waysListed`). A way that has two
+  different passes or more on the stroke is a row to press, with that count
+  beside its name. A way that has none is there too, held, and its tooltip
+  says why in a line: what it needs of a sound, and that these notes have
+  not got it (its Info text has the library's words for the way and the
+  reason in a few). A stroke with no notes for a way at all (audio,
+  chords in turn) has every row held for that one reason, said over the
+  list.
+- **Each row has a picture** (`way-pictures.ts`, `way-picture.tsx`): the
+  way's first passes side by side, up to four, each a small roll of its
+  notes with time left to right and pitch upward. A note in the accent is
+  one the way wrote or moved, a faint one a written note the pass leaves
+  out, the others are the notes as written. A way the stroke can be given
+  is drawn on the stroke's own notes (`waysPlayedHere`, at the way's own
+  How far and the seed a way set now would keep), so the picture is what a
+  press would lay; a held way is drawn on a few notes written for the list
+  (a chord of four held notes, a phrase of six with two rests, a run of
+  eight, one hit), the first of them it can play. Over the list the
+  stroke's own way is drawn larger, a picture for each of its different
+  passes as its pips stand, and the one that sounds is outlined.
 - Picking a way sets it at its own How far, In turn, with each place held
   for one pass. A stroke that already has a way keeps its Order and Holds,
   and How far goes to the new way's own.
@@ -94,7 +120,8 @@ list.
   one stroke is selected. There is no key for it.
 - **An agent** uses `list_stroke_ways` (the ways a stroke can be given,
   family by family, each with how many different passes it has, or why
-  there is none) and `set_stroke_way` (`strokeIds`, `way`, `far`, `order`,
+  there is none; under `held` the ways with nothing to play on it, each
+  with what it needs and why) and `set_stroke_way` (`strokeIds`, `way`, `far`, `order`,
   `holds`, `seed`; "another" for the next listed way, "none" to take it
   off). Every tool that answers with a stroke says its way.
 - **Again** (the V key, `vary_strokes`) and **another one chord** keep the
@@ -109,8 +136,9 @@ an older one that is still being made, which then leaves no step. Where a
 pass cannot be made, or the stroke was changed while its passes were made,
 nothing is set and a line says which.
 
-Where no way can be picked the part is one sentence that says why
-(`waysOffered`): the stroke is audio, it takes chords in turn, no way has
+Where no way can be picked the menu's part is one sentence that says why
+(`waysOffered`), with the row that opens the whole list in the bottom bar
+under it: the stroke is audio, it takes chords in turn, no way has
 two different passes on its notes, its sound's notes have not arrived yet,
 or the sound is a generated one and this station is a remote. A stroke that
 has a way always has None and its own way to press, also in those states,
@@ -123,7 +151,8 @@ A stroke with a way carries a tag with the way's name beside its other tags
 (`timeline-clip.tsx`), its tooltip says "played" and the name, and its
 sentence in the Info view names the way, how many different passes it has,
 the order and how long a place lasts (`waySentence`). The heading of the Way
-part in its menu says the way and the count.
+part, in its menu and in Randomize in the bottom bar, says the way and the
+count.
 
 Its passes are the passes of any stroke that moves (`docs/stroke-passes.md`,
 `stroke-passes.ts`), with no model of their own. On the field it shows them

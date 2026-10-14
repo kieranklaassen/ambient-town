@@ -1,0 +1,214 @@
+// @vitest-environment jsdom
+//
+// The Way part of Randomize in the bottom bar (`pages/live/randomize-way.tsx`):
+// every way of the library's table listed and drawn for the selected stroke,
+// the ones with nothing to play on it held and saying why, and the settings of
+// the way that is on. The same settings in a stroke's menu are in
+// stroke-menu-ways.test.tsx, and the pictures in pages/live/way-pictures.test.ts.
+//
+// Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as
+// a page, and `entrypoints/` files are Vite entries.
+
+import { WAYS } from '@kieranklaassen/live-mix/dsp'
+import { resolveInfo } from '@kieranklaassen/live-mix/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { useState } from 'react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { FACTORY_SAMPLES, type FactorySample } from '@/audio/factory-sounds'
+import RandomizeBlock from '@/pages/live/randomize-block'
+import { DEFAULT_VARY } from '@/pages/live/stroke-variants'
+import { strokesGivenWay, wayPassOnPass, wayShown, type WayAsk } from '@/pages/live/stroke-ways'
+import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
+import { strokeListPictures, strokeWayPictures } from '@/pages/live/way-pictures'
+
+import { undescribedControls } from './info-coverage'
+
+vi.mock('@inertiajs/react', () => import('../../../standalone/inertia-stub'))
+
+afterEach(cleanup)
+
+const SEED = 7
+
+function strokeOf(sample: FactorySample, id = 'a'): SampleRegion {
+  return { ...createSampleRegion({ sampleId: sample.id, name: sample.name, url: sample.url, startSec: 0, sourceDurationSec: sample.sound.durationSec }), id }
+}
+const shownOf = (stroke: SampleRegion) => wayShown(stroke, { seed: SEED })
+const pickable = (stroke: SampleRegion) => shownOf(stroke).all.families.flatMap((family) => family.ways).filter((way) => way.why === null)
+
+// A sound some ways can play and some cannot, with a way of three different passes or more.
+const phrase = FACTORY_SAMPLES.find((sample) => {
+  const ways = pickable(strokeOf(sample))
+  return ways.length >= 2 && ways.length < WAYS.length && ways.some((way) => way.passes >= 3)
+})!
+// A sound no way can play: one note held.
+const drone = FACTORY_SAMPLES.find((sample) => pickable(strokeOf(sample)).length === 0)!
+
+/** The block on a page that gives the stroke the way asked for at once, as the live page does once the passes are made. */
+function Block({ start, onAsk, pass = 0 }: { start: SampleRegion; onAsk?: (ask: WayAsk) => void; pass?: number }) {
+  const [stroke, setStroke] = useState(start)
+  const [asksEnded, setAsksEnded] = useState(0)
+  return (
+    <div data-lm-theme="graphite">
+      <RandomizeBlock
+        amounts={DEFAULT_VARY}
+        onChange={() => {}}
+        onAgain={() => {}}
+        sound={{ name: stroke.name, varies: true }}
+        stroke={{ name: stroke.name, varies: true, chance: 1 }}
+        onChance={() => {}}
+        square
+        way={{
+          stroke,
+          shown: { ...shownOf(stroke), asksEnded },
+          seed: SEED,
+          passes: strokeWayPictures(stroke, {}),
+          here: strokeListPictures(stroke, { seed: SEED }),
+          sounding: wayPassOnPass(stroke, pass),
+          onWay: (ask) => {
+            onAsk?.(ask)
+            const { given } = strokesGivenWay([stroke], [stroke.id], ask, { seed: SEED })
+            if (given[0]) setStroke(given[0])
+            setAsksEnded((count) => count + 1)
+          },
+        }}
+      />
+    </div>
+  )
+}
+
+const row = (id: string) => screen.getByTestId(`randomize-way-${id}`)
+
+describe('the Way part of Randomize', () => {
+  it('is not there with no stroke selected', () => {
+    render(<RandomizeBlock amounts={DEFAULT_VARY} onChange={() => {}} onAgain={() => {}} sound={{ name: 'Pad', varies: true }} stroke={null} onChance={() => {}} />)
+    expect(screen.queryByTestId('randomize-way')).toBeNull()
+  })
+
+  it('lists every way of the table under its family, each with a picture, whatever the sound', () => {
+    for (const sample of [phrase, drone]) {
+      const { unmount } = render(<Block start={strokeOf(sample)} />)
+      const list = screen.getByTestId('randomize-way-list')
+      const rows = within(list).getAllByRole('button')
+      expect(rows.map((each) => each.dataset.testid)).toEqual(WAYS.map((way) => `randomize-way-${way.id}`))
+      for (const each of rows) expect(each.querySelectorAll('svg.al-way-pass').length, each.dataset.testid).toBeGreaterThanOrEqual(2)
+      expect(within(list).getAllByRole('group')).toHaveLength(6)
+      unmount()
+    }
+  })
+
+  it('holds a way that has nothing to play on the stroke, and says why', () => {
+    render(<Block start={strokeOf(phrase)} />)
+    const all = shownOf(strokeOf(phrase)).all.families.flatMap((family) => family.ways)
+    for (const way of all) {
+      const cell = row(way.id)
+      if (way.why === null) {
+        expect(cell.getAttribute('aria-disabled'), way.id).toBeNull()
+        expect(cell.textContent, way.id).toContain(String(way.passes))
+        // Drawn on the stroke's own notes: as many pictures as it has different passes, four at most.
+        expect(cell.querySelectorAll('svg.al-way-pass'), way.id).toHaveLength(Math.min(way.passes, 4))
+        expect(resolveInfo(cell)?.text, way.id).toContain(`${way.passes} different passes on this stroke, drawn on its own notes.`)
+      } else {
+        expect(cell.getAttribute('aria-disabled'), way.id).toBe('true')
+        // The tooltip has the whole sentence; the info text the library's words and the reason in a few.
+        expect(cell.title, way.id).toBe(way.why)
+        expect(resolveInfo(cell)?.text, way.id).toContain(`Not for this stroke. ${way.why.slice(way.why.indexOf(': ') + 2)}`)
+      }
+      expect(resolveInfo(cell)?.text, way.id).toContain(way.words)
+      expect(resolveInfo(cell)!.text.length, way.id).toBeLessThanOrEqual(340)
+    }
+  })
+
+  it('says of a sound no way can play why none is its to take, and still lists them all', () => {
+    const onAsk = vi.fn()
+    render(<Block start={strokeOf(drone)} onAsk={onAsk} />)
+    expect(screen.getByTestId('randomize-way-held').textContent).toContain(`No way has two different passes to play on "${drone.name}".`)
+    expect(within(screen.getByTestId('randomize-way-list')).getAllByRole('button').every((cell) => cell.getAttribute('aria-disabled') === 'true')).toBe(true)
+    expect((screen.getByTestId('randomize-way-another') as HTMLButtonElement).disabled).toBe(true)
+    for (const cell of within(screen.getByTestId('randomize-way-list')).getAllByRole('button')) expect(resolveInfo(cell)!.text.length, cell.dataset.testid).toBeLessThanOrEqual(340)
+    // A press on a held way asks for nothing.
+    fireEvent.click(row(WAYS[0].id))
+    expect(onAsk).not.toHaveBeenCalled()
+  })
+
+  it('sets the way a press picks, lights its row, and draws its passes with the sounding one lit', () => {
+    const onAsk = vi.fn()
+    const way = pickable(strokeOf(phrase)).find((each) => each.passes >= 3)!
+    render(<Block start={strokeOf(phrase)} onAsk={onAsk} pass={1} />)
+    expect(screen.getByTestId('randomize-way-none').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('randomize-way-pick').textContent).toContain('Pick a way in the list.')
+    expect(screen.queryByTestId('randomize-way-now')).toBeNull()
+    expect(screen.queryByTestId('randomize-way-order')).toBeNull()
+    fireEvent.click(row(way.id))
+    expect(onAsk).toHaveBeenLastCalledWith({ way: way.id })
+    expect(row(way.id).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.queryByTestId('randomize-way-pick')).toBeNull()
+    expect(screen.getByTestId('randomize-way-none').getAttribute('aria-pressed')).toBe('false')
+    const passes = screen.getByTestId('randomize-way-passes').querySelectorAll('svg.al-way-pass')
+    expect(passes).toHaveLength(way.passes)
+    // In turn, each place one pass: on the second pass of its lane the second of its different passes sounds.
+    expect([...passes].map((each) => each.hasAttribute('data-lit'))).toEqual(Array.from({ length: way.passes }, (_, index) => index === 1))
+    expect(screen.getByTestId('randomize-way').textContent).toContain(`${way.name} · ${way.passes} passes`)
+  })
+
+  it('sets the order and how long a place lasts from the stroke\'s own word, and None takes the way off', () => {
+    const onAsk = vi.fn()
+    const way = pickable(strokeOf(phrase)).find((each) => each.passes >= 3)!
+    render(<Block start={strokeOf(phrase)} onAsk={onAsk} />)
+    fireEvent.click(row(way.id))
+    fireEvent.change(screen.getByTestId('randomize-way-order'), { target: { value: 'dealt' } })
+    expect(onAsk).toHaveBeenLastCalledWith({ order: 'dealt' })
+    expect((screen.getByTestId('randomize-way-order') as HTMLSelectElement).value).toBe('dealt')
+    fireEvent.change(screen.getByTestId('randomize-way-holds'), { target: { value: '4' } })
+    // The order is the stroke's own by now, so only what changes is asked for.
+    expect(onAsk).toHaveBeenLastCalledWith({ holds: 4 })
+    expect((screen.getByTestId('randomize-way-holds') as HTMLSelectElement).value).toBe('4')
+    expect((screen.getByTestId('randomize-way-order') as HTMLSelectElement).value).toBe('dealt')
+    fireEvent.click(screen.getByTestId('randomize-way-none'))
+    expect(onAsk).toHaveBeenLastCalledWith({ way: null })
+    expect(screen.queryByTestId('randomize-way-order')).toBeNull()
+    expect(row(way.id).getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('goes through the ways the stroke can be played with Another way, and never a held one', () => {
+    const onAsk = vi.fn()
+    const can = pickable(strokeOf(phrase)).map((way) => way.id)
+    render(<Block start={strokeOf(phrase)} onAsk={onAsk} />)
+    const seen = new Set<string>()
+    for (let press = 0; press < can.length; press += 1) {
+      fireEvent.click(screen.getByTestId('randomize-way-another'))
+      const asked = (onAsk.mock.lastCall as [WayAsk])[0].way as string
+      expect(can).toContain(asked)
+      seen.add(asked)
+    }
+    expect(seen.size).toBe(can.length)
+  })
+
+  it('shows another stroke as that stroke has it, with nothing left of what was asked of the one before', () => {
+    const way = pickable(strokeOf(phrase)).find((each) => each.passes >= 3)!
+    const [played] = strokesGivenWay([strokeOf(phrase)], ['a'], { way: way.id }, { seed: SEED }).given
+    const other = strokeOf(phrase, 'b')
+    const tools = (stroke: SampleRegion) => ({ stroke, shown: { ...shownOf(stroke), asksEnded: 0 }, seed: SEED, passes: strokeWayPictures(stroke, {}), here: strokeListPictures(stroke, { seed: SEED }), sounding: wayPassOnPass(stroke, 0), onWay: () => {} })
+    const block = (stroke: SampleRegion) => (
+      <RandomizeBlock amounts={DEFAULT_VARY} onChange={() => {}} onAgain={() => {}} sound={{ name: stroke.name, varies: true }} stroke={{ name: stroke.name, varies: true, chance: 1 }} onChance={() => {}} square way={tools(stroke)} />
+    )
+    const { rerender } = render(block(played))
+    fireEvent.change(screen.getByTestId('randomize-way-holds'), { target: { value: '8' } })
+    expect((screen.getByTestId('randomize-way-holds') as HTMLSelectElement).value).toBe('8')
+    rerender(block(other))
+    expect(screen.getByTestId('randomize-way-none').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.queryByTestId('randomize-way-holds')).toBeNull()
+  })
+
+  it('has an info text on every control, with a way on and with none', () => {
+    const way = pickable(strokeOf(phrase)).find((each) => each.passes >= 3)!
+    const { container } = render(<Block start={strokeOf(phrase)} />)
+    expect(undescribedControls(container)).toEqual([])
+    fireEvent.click(row(way.id))
+    expect(undescribedControls(container)).toEqual([])
+    expect(resolveInfo(screen.getByTestId('randomize-way-now'))?.text).toContain(`${way.passes} different passes`)
+    cleanup()
+    const held = render(<Block start={strokeOf(drone)} />)
+    expect(undescribedControls(held.container)).toEqual([])
+  })
+})

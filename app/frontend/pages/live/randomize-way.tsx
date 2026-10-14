@@ -1,0 +1,237 @@
+// The Way part of Randomize in the bottom bar (`randomize-block.tsx`): the
+// way the selected stroke is played (`stroke-ways.ts`), set where a stroke's
+// settings are looked for. It has what the Way part of the stroke's menu has
+// (`stroke-menu.tsx`): None, Another way, How far, Order and Holds. And it
+// has the room the menu has not: every way of the library's table is listed,
+// family by family, each with a picture of what it does (`way-pictures.ts`),
+// also the ways that have nothing to play on this stroke's notes, which are
+// held and say why. Over the list the stroke's own way is drawn on the
+// stroke's own notes, a picture for each of its different passes as its pips
+// stand, the one that sounds lit.
+
+import { Dropdown, Group, Hint, infoProps, infoText, PlainAction } from '@kieranklaassen/live-mix/react'
+
+import { WAY_HOLD_CHOICES, WAY_ORDERS, wayHoldsWords, wayName, wayPassWord, wayRow, type WayAsk, type WayListed } from './stroke-ways'
+import type { SampleRegion } from './timeline-model'
+import { useWayDraft, type StrokeWayShown } from './use-way-draft'
+import WayPicture from './way-picture'
+import { wayExamplePictures, type PassPicture } from './way-pictures'
+
+/** What the page hands down for the way the selected stroke is played. */
+export interface RandomizeWay {
+  /** The selected stroke. */
+  stroke: Pick<SampleRegion, 'id' | 'name' | 'way'>
+  /** What the model says of its way (`wayShown`), and how many asks for it have ended. */
+  shown: StrokeWayShown
+  /** The piece's seed: Another way goes through the listed ways in an order drawn from it. */
+  seed: number
+  /** The stroke's own way drawn on its own notes, a picture for each different pass as its pips stand; null with no way, and where its notes are not here. */
+  passes: readonly PassPicture[] | null
+  /** Every way the stroke can be given drawn on the stroke's own notes, by the way's id (`strokeListPictures`): a way not in it is drawn on a few notes written for the list. */
+  here: ReadonlyMap<string, readonly PassPicture[]>
+  /** Which of its different passes sounds now, from 0 as the pips stand; null with no way in force. */
+  sounding: number | null
+  /** The stroke's way as it is now to be (`WayAsk`): `way: null` takes it off. */
+  onWay: (ask: WayAsk) => void
+}
+
+/** What every pass means here, said once where an order or a length is explained. */
+const PASS_NOTE = 'A pass is one time round the stroke\'s lane.'
+
+/** A pass of the stroke's own way as it is drawn over the list, in pixels, where the line has the room. */
+const NOW_WIDE = 40
+/** The room that line has: under the settings in a tall bar, beside the list in a low one (`.al-ways` in application.css). */
+const SET_WIDE_SQUARE = 326
+const SET_WIDE_FLAT = 250
+/** The gap between two passes of a picture (`.al-way-picture`). */
+const PASS_GAP = 2
+
+/** How a picture in the list is read, said where the list is explained. */
+const PICTURE_NOTE = 'In a picture time runs left to right and pitch upward. A faint way is drawn on a few notes written for the list.'
+
+interface WayPartProps extends RandomizeWay {
+  /** The bar has the height for one column: the settings over the list. Left out, they stand beside it. */
+  square?: boolean
+}
+
+export default function WayPart({ stroke, shown, seed, passes, here, sounding, onWay, square = false }: WayPartProps) {
+  const { wayId, ownShown, order, holds, askedFar, next, aside, ask } = useWayDraft(stroke, shown, seed, onWay)
+  const none = shown.all.why
+  const farCells = wayId !== null && ownShown ? shown.far : []
+  const farLit = askedFar ?? farCells.find((cell) => cell.lit)?.far
+  const drawn = ownShown && passes && passes.length >= 2 ? passes : null
+  // As wide as lets every pass stand in one line: eight of them are narrower than four.
+  const nowWide = drawn ? Math.min(NOW_WIDE, Math.floor(((square ? SET_WIDE_SQUARE : SET_WIDE_FLAT) - (drawn.length - 1) * PASS_GAP) / drawn.length)) : NOW_WIDE
+  return (
+    <Group name="Way" note={aside} className="al-ways" data-square={square ? '' : undefined} data-testid="randomize-way">
+      <div className="al-ways__set">
+        <div className="al-ways__line">
+          <PlainAction
+            onClick={() => {
+              if (wayId !== null) ask({ id: null })
+            }}
+            data-on={wayId === null ? '' : undefined}
+            aria-pressed={wayId === null}
+            data-testid="randomize-way-none"
+            {...infoProps('No way', 'Plays the selected stroke as written: the same notes on every pass of its lane. One undo step.')}
+          >
+            None
+          </PlainAction>
+          <PlainAction
+            onClick={() => {
+              if (next !== undefined) ask({ id: next })
+            }}
+            disabled={next === undefined}
+            title={next === undefined ? (none ?? 'This stroke has no other way to be played: one way alone has two different passes on it.') : undefined}
+            data-testid="randomize-way-another"
+            {...infoProps(
+              'Another way',
+              next === undefined
+                ? (none ?? 'This stroke has no other way to be played: one way alone has two different passes on it.')
+                : 'Sets the next of the ways this stroke can be played, in an order drawn from the seed of the piece, and never the one that is on: pressed again and again it goes through them all. One undo step each.',
+            )}
+          >
+            Another way
+          </PlainAction>
+        </div>
+        {drawn && (
+          <span
+            className="al-ways__now"
+            data-testid="randomize-way-now"
+            {...infoProps(
+              `${wayName(wayId ?? '')}: its passes`,
+              infoText(
+                `What the selected stroke plays, one picture for each of its ${drawn.length} different passes, in the order of its pips: time runs left to right and pitch upward.`,
+                'A note in the accent is one the way wrote or moved, a faint one is a written note the pass leaves out.',
+                sounding === null ? '' : `The lit one, the ${wayPassWord(sounding)}, sounds now.`,
+              ),
+            )}
+          >
+            <WayPicture passes={drawn} lit={sounding} width={nowWide} height={Math.round(nowWide * 0.7)} testId="randomize-way-passes" />
+          </span>
+        )}
+        {none === null && wayId === null && (
+          <Hint data-testid="randomize-way-pick" {...infoProps('Way', infoText('A way plays the notes of the selected stroke by a rule, so that the passes of its lane differ in their notes. The rows that are not faint can play this stroke: the number is how many different passes, the picture those passes on its own notes.', PICTURE_NOTE))}>
+            Pick a way in the list. The stroke then plays its notes by that rule, another pass each time round.
+          </Hint>
+        )}
+        {none !== null && wayId === null && (
+          <Hint data-testid="randomize-way-held" {...infoProps('Way', infoText(none, 'The list shows every way all the same, and each says what it needs of a sound.', PICTURE_NOTE))}>
+            {none} Each way in the list says what it needs.
+          </Hint>
+        )}
+        {wayId !== null && (
+          <div className="al-ways__choices">
+            {farCells.length >= 2 && (
+              <label className="al-ways__choice">
+                <Hint>How far</Hint>
+                <Dropdown
+                  label="How far the way goes"
+                  value={String(farLit ?? farCells[0].far)}
+                  onChange={(event) => ask({ far: Number(event.target.value) })}
+                  data-testid="randomize-way-far"
+                  {...infoProps('How far', `${wayRow(wayId)?.far.words ?? 'How far the way goes.'} The passes are counted anew at another amount. One undo step.`)}
+                >
+                  {farCells.map((cell) => (
+                    <option key={cell.far} value={String(cell.far)}>
+                      {cell.far}%
+                    </option>
+                  ))}
+                </Dropdown>
+              </label>
+            )}
+            <label className="al-ways__choice">
+              <Hint>Order</Hint>
+              <Dropdown
+                label="The order the different passes come in"
+                value={order}
+                onChange={(event) => {
+                  const to = WAY_ORDERS.find((each) => each.id === event.target.value)
+                  if (to && to.id !== order) ask({ order: to.id })
+                }}
+                data-testid="randomize-way-order"
+                {...infoProps('Order', `${WAY_ORDERS.find((each) => each.id === order)?.words ?? ''} ${PASS_NOTE}`)}
+              >
+                {WAY_ORDERS.map((each) => (
+                  <option key={each.id} value={each.id}>
+                    {each.name}
+                  </option>
+                ))}
+              </Dropdown>
+            </label>
+            <label className="al-ways__choice">
+              <Hint>Holds</Hint>
+              <Dropdown
+                label="How many passes a place of the order lasts"
+                value={String(holds)}
+                onChange={(event) => {
+                  const to = Number(event.target.value)
+                  if (to !== holds) ask({ holds: to })
+                }}
+                data-testid="randomize-way-holds"
+                {...infoProps('Holds', wayHoldsWords(holds))}
+              >
+                {(WAY_HOLD_CHOICES.includes(holds) ? WAY_HOLD_CHOICES : [...WAY_HOLD_CHOICES, holds].sort((a, b) => a - b)).map((each) => (
+                  <option key={each} value={String(each)}>
+                    {each === 1 ? '1 pass' : `${each} passes`}
+                  </option>
+                ))}
+              </Dropdown>
+            </label>
+          </div>
+        )}
+      </div>
+      <div className="al-ways__list" data-testid="randomize-way-list">
+        {shown.all.families.map((family) => (
+          <div key={family.id} role="group" aria-label={family.name} className="al-ways__family" data-testid={`randomize-way-family-${family.id}`}>
+            <span className="al-ways__family-name">{family.name}</span>
+            {family.ways.map((each) => (
+              <WayRowCell key={each.id} way={each} on={wayId === each.id} drawn={here.get(each.id)} forAll={none !== null && each.why === none} onPick={() => ask({ id: each.id })} />
+            ))}
+          </div>
+        ))}
+      </div>
+    </Group>
+  )
+}
+
+/**
+ * A way in the list: its picture, its name, and how many different passes it
+ * has on the stroke; held where it has none. A way the stroke can be given is
+ * drawn on the stroke's own notes, the others on a few notes written for the
+ * list. Its tooltip has the whole reason it is held; its info text the
+ * library's words for the way and the reason in a few words, since the two
+ * together are what the Info view has room for. `forAll`: the reason is the
+ * stroke's, the same for every way, and stands over the list.
+ */
+function WayRowCell({ way, on, drawn, forAll, onPick }: { way: WayListed; on: boolean; drawn: readonly PassPicture[] | undefined; forAll: boolean; onPick: () => void }) {
+  const held = way.why !== null && !on
+  const own = way.why === null && drawn !== undefined && drawn.length >= 2
+  // "Rising has nothing different to play on "Pad": Needs a phrase." is "Needs a phrase." here: the row says which way and the bar which stroke.
+  const reason = way.why === null ? null : forAll ? 'The line over the list says why.' : way.why.slice(way.why.indexOf(': ') + 2)
+  return (
+    <button
+      type="button"
+      className="al-ways__row"
+      aria-pressed={on}
+      aria-disabled={held || undefined}
+      data-on={on ? '' : undefined}
+      title={held ? (way.why ?? undefined) : undefined}
+      onClick={() => {
+        if (!held && !on) onPick()
+      }}
+      data-testid={`randomize-way-${way.id}`}
+      {...infoProps(
+        way.name,
+        infoText(
+          way.words,
+          reason === null ? `${way.passes} different passes on this stroke, drawn on its own notes. ${on ? 'It is played this way.' : 'A press sets it.'}` : `Not for this stroke. ${reason}`,
+        ),
+      )}
+    >
+      <WayPicture passes={own ? drawn : wayExamplePictures(way.id)} />
+      <span className="al-ways__name">{way.name}</span>
+      {way.why === null && <span className="al-ways__count">{way.passes}</span>}
+    </button>
+  )
+}

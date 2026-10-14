@@ -73,7 +73,7 @@ interface Spies {
  * is asked at once, as the page does once the passes are made; without, an
  * ask stays an ask until "arrive" ends it, taken or not.
  */
-function Harness({ stroke: first, sounds, takes, startsOnWay, spies }: { stroke: SampleRegion; sounds: WaySounds; takes: boolean; startsOnWay: boolean; spies: Spies }) {
+function Harness({ stroke: first, sounds, takes, startsOnWay, spies, onEveryWay }: { stroke: SampleRegion; sounds: WaySounds; takes: boolean; startsOnWay: boolean; spies: Spies; onEveryWay?: () => void }) {
   const [held, setHeld] = useState(first)
   const [ended, setEnded] = useState(0)
   return (
@@ -109,6 +109,7 @@ function Harness({ stroke: first, sounds, takes, startsOnWay, spies }: { stroke:
           setEnded((count) => count + 1)
         }}
         startsOnWay={startsOnWay}
+        onEveryWay={onEveryWay}
         onClose={() => {}}
       />
       <button type="button" data-testid="arrive" onClick={() => setEnded((count) => count + 1)}>
@@ -118,9 +119,12 @@ function Harness({ stroke: first, sounds, takes, startsOnWay, spies }: { stroke:
   )
 }
 
-function setup(stroke: SampleRegion, { sounds = SOUNDS, takes = true, startsOnWay = false }: { sounds?: WaySounds; takes?: boolean; startsOnWay?: boolean } = {}) {
+function setup(
+  stroke: SampleRegion,
+  { sounds = SOUNDS, takes = true, startsOnWay = false, onEveryWay }: { sounds?: WaySounds; takes?: boolean; startsOnWay?: boolean; onEveryWay?: () => void } = {},
+) {
   const spies: Spies = { onWay: vi.fn(), onChords: vi.fn(), onRandom: vi.fn(() => undefined) }
-  render(<Harness stroke={stroke} sounds={sounds} takes={takes} startsOnWay={startsOnWay} spies={spies} />)
+  render(<Harness stroke={stroke} sounds={sounds} takes={takes} startsOnWay={startsOnWay} spies={spies} onEveryWay={onEveryWay} />)
   return spies
 }
 
@@ -362,6 +366,27 @@ describe('StrokeMenu, a stroke that no way can be picked for', () => {
     expect(info(word.id).text).toBe(now!.why)
     expect(info(word.id).text).toContain('nothing different to play')
     expect(aside()).toBe(wayName(word.id))
+  })
+})
+
+describe('StrokeMenu, the row that opens every way in the bottom bar', () => {
+  it('ends the Way part where the page has the bar to open, also where no way can be picked, and says what it opens', () => {
+    for (const stroke of [laid(phrase), { ...createSampleRegion({ sampleId: 7, name: 'Rain', url: '/rain.wav', startSec: 0, sourceDurationSec: 10 }), id: 'r' }]) {
+      const onEveryWay = vi.fn()
+      setup(stroke, { onEveryWay })
+      const row = screen.getByTestId('stroke-menu-way-every')
+      expect(part().contains(row)).toBe(true)
+      expect(buttons().at(-1)).toBe(row)
+      expect(resolveInfo(row)?.text).toContain('Randomize there lists every way of playing with a picture of what it does')
+      fireEvent.click(row)
+      expect(onEveryWay).toHaveBeenCalledTimes(1)
+      cleanup()
+    }
+  })
+
+  it('is not there where the page gave no bar to open', () => {
+    setup(laid(phrase))
+    expect(screen.queryByTestId('stroke-menu-way-every')).toBeNull()
   })
 })
 

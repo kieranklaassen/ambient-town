@@ -5,7 +5,9 @@
 // (`RandomizeSection`, a part of `stroke-menu.tsx` and of the menu of a
 // sample in the list, `SampleMenu`), and in the block at the head of a
 // sound's chain in the bottom bar (`randomize-block.tsx`), which a double-click on
-// a stroke or a sample opens. A small screen keeps Vary under Piece as well
+// a stroke or a sample opens. With a stroke selected the block has the way
+// the stroke is played as well (`randomize-way.tsx`), every way listed with
+// a picture of what it does; the stroke's menu has it in its Way part. A small screen keeps Vary under Piece as well
 // (`paint-toolbar.tsx`); a finger has no right-click on the list, and opens
 // a sample's menu with the ⋯ cell on its row.
 //
@@ -21,6 +23,7 @@ import { CHANCE_CHOICES, chanceChoice } from '@/audio/passes'
 
 import ContextMenu, { MenuCell, MenuCells, MenuItem, MenuNote, MenuSection, type MenuAt } from './context-menu'
 import { shortcutLabel } from './keymap'
+import type { RandomizeWay } from './randomize-way'
 import { SoundRows, type SoundTools } from './sound-rows'
 import { useSwitchedOff } from './use-station-notes'
 
@@ -67,6 +70,8 @@ export interface RandomizeTools {
   stroke: { name: string; varies: boolean; chance: number } | null
   /** How often the selected stroke sounds, as it is now to be. */
   onChance: (chance: number) => void
+  /** The way the selected stroke is played, for the Way part of the block (`randomize-way.tsx`). Left out or null with none selected: the block has no Way part. */
+  way?: RandomizeWay | null
   /**
    * Whether the block at the head of the chain is open. Folded, it is a spine that names it and opens it again,
    * and the effects have its room. Left out, the block is open and has no way to fold.

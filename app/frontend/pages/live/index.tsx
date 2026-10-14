@@ -450,12 +450,14 @@ import {
   wayTurnsRefusal,
   wayLine,
   wayName,
+  wayPassOnPass,
   wayShown,
   withWay,
   type WayAsk,
   type WaySounds,
 } from './stroke-ways'
 import { WayPassKeeper } from './way-pass-keeper'
+import { strokeListPictures, strokeWayPictures } from './way-pictures'
 import {
   carriedNote,
   carryLifted,
@@ -4163,6 +4165,23 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     () => (menuWayShown ? { ...menuWayShown, asksEnded: menuWayAsksEnded } : null),
     [menuWayShown, menuWayAsksEnded],
   )
+  // The same of the selected stroke, for the Way part of Randomize in the bottom bar (randomize-way.tsx), with its
+  // own way drawn on its own notes: a picture for each of its different passes, as its pips stand.
+  // Read from what a way reads of a stroke alone, so that a stroke being moved or drawn out draws nothing anew.
+  const selectedPlayed = useMemo(
+    () => (selected ? { sampleId: selected.sampleId, name: selected.name, url: selected.url, variant: selected.variant, chords: selected.chords, way: selected.way } : null),
+    [selected?.sampleId, selected?.name, selected?.url, selected?.variant, selected?.chords, selected?.way],
+  )
+  const selectedWayShown = useMemo(() => {
+    if (!selectedPlayed) return null
+    const sounds: WaySounds = onRemote ? { seed } : { seed, made: (sampleId) => made.sound(sampleId) }
+    return { shown: wayShown(selectedPlayed, sounds), passes: strokeWayPictures(selectedPlayed, sounds), here: strokeListPictures(selectedPlayed, sounds) }
+  }, [selectedPlayed, seed, onRemote, made, madeLibrary.sounds, factoryItems.length])
+  const selectedWayAsksEnded = selected ? (wayAsksEnded.get(selected.id) ?? 0) : 0
+  const selectedWay = useMemo(
+    () => (selectedWayShown ? { shown: { ...selectedWayShown.shown, asksEnded: selectedWayAsksEnded }, passes: selectedWayShown.passes, here: selectedWayShown.here } : null),
+    [selectedWayShown, selectedWayAsksEnded],
+  )
 
   function addClip(clip: SampleRegion) {
     lastPaintRef.current = { clipId: clip.id, before: arrangement.undoSteps }
@@ -7438,6 +7457,19 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     sound: inHandSample ? { name: inHandSample.name, varies: factorySample(inHandSample.id) !== undefined } : null,
     stroke: selected ? { name: selected.name, varies: factorySample(selected.sampleId) !== undefined, chance: selected.chance } : null,
     onChance: (chance) => selected && changeClip({ ...selected, chance: clampChance(chance) }),
+    way:
+      selected && selectedWay
+        ? {
+            stroke: selected,
+            shown: selectedWay.shown,
+            seed,
+            passes: selectedWay.passes,
+            here: selectedWay.here,
+            // A stroke that stays plays the pass it stays on; one that moves, the pass its lane is on.
+            sounding: wayPassOnPass(selected, stayOf(selected) ?? lanePassOf.get(selected.sampleId) ?? pass),
+            onWay: (ask) => void giveWay(selected.id, ask),
+          }
+        : null,
     open: randomizeOpen,
     onOpenChange: setRandomizeOpen,
   }
@@ -9069,6 +9101,11 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             way={menuWay}
             onWay={(ask) => void giveWay(menuStroke.id, ask)}
             startsOnWay={strokeMenu.part === 'way'}
+            onEveryWay={() => {
+              // The chain is the selected stroke's sound's, and the Way part of Randomize is about the selected stroke.
+              setSelectedId(menuStroke.id)
+              showSettings()
+            }}
             at={strokeMenu.at}
             stroke={menuStroke}
             shift={keyShift}
