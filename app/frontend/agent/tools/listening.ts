@@ -275,8 +275,8 @@ function changeSince(last: Remembered, now: Remembered) {
     (now.playing && Math.abs(last.fromSec - now.fromSec) > SAME_STRETCH_SEC)
   // The same seconds round another loop are other music too: a brace plays its own part over, and nothing outside it.
   const otherLoop = last.playing && now.playing && !sameBrace(last.brace, now.brace)
-  // Played into, a place has what rang on from before it, and a sound that is new there has come in:
-  // started on from standing still, it has neither.
+  // Played into, or come to by a piece that already played, a place has what rang on from before it, and
+  // a sound that is new there has come in: started on from standing still, it has neither.
   const otherStart = last.playing && now.playing && last.still !== now.still
   // The master's limiter finds the piece's level as the piece plays (`audio/found-level.ts`), and adds
   // less as it does: the first time a piece plays after something was painted is louder behind it. It
@@ -302,7 +302,7 @@ function changeSince(last: Remembered, now: Remembered) {
           }
         : otherStart
           ? {
-              note: `${last.still ? 'The last listen started the timeline on this place and this one was played into it' : 'The last listen was played into this place and this one started the timeline on it'}, so what rings on from before the place is in one and not in the other, and some of this is not what you changed. Give the same fromSec both times to compare like with like.`,
+              note: `${last.still ? 'The last listen started the timeline on this place from standing still and this one did not' : 'This listen started the timeline on this place from standing still and the last one did not'}: there the timeline was played into the place, or was already playing. So what rings on from before the place is in one and not in the other, and some of this is not what you changed. To compare like with like, give the same fromSec both times with the piece stopped.`,
             }
           : {}),
   }
@@ -518,10 +518,8 @@ export const listeningTools: AgentTool[] = [
       let tempoThen = TEMPO_BPM
       let lengthThen = LOOP_LENGTH_SEC
       let after: 'back' | 'ended' | 'moved' | 'stopped' | 'paused' | 'take' | null = null
-      /** Where the playhead was put back for someone who stopped the timeline meanwhile. */
-      let stoppedAt = null as number | null
-      /** Where Stop comes back to, and where it came back to before, for someone who paused it or began a take meanwhile. */
-      let stopPut = null as { nowSec: number; thenSec: number } | null
+      /** Where this put the playhead, and where it was last put before, when it is left there with someone who took the timeline. */
+      let leftPut = null as { nowSec: number; thenSec: number } | null
       const putBack = async () => {
         if (!started || after !== null || host.arrangement.piece !== piece) return
         const now = host.state()
@@ -538,19 +536,10 @@ export const listeningTools: AgentTool[] = [
         if (now.transport !== 'playing' && !ended) after = now.transport
         else if (now.recording.state !== 'idle') after = 'take'
         if (after !== null) {
-          // The playhead this put somewhere to play into its place is not where they want it, though:
-          // a place nobody named. Their Stop goes where it would have come back to had this moved nothing;
-          // paused or in a take the playhead is theirs, and the answer says where Stop comes back to.
+          // The place this last put the playhead, to play into the place it listens from, stays with them:
+          // nothing of theirs is moved, a second Stop least of all, and the answer says where it was put.
           const back = placed(before.startSec)
-          if (args.fromSec !== undefined && !elsewhere && Math.abs(now.startSec - back) > 1e-6) {
-            if (after === 'stopped' && now.recording.state === 'idle') {
-              host.seek(back)
-              await host.settle()
-              stoppedAt = back
-            } else {
-              stopPut = { nowSec: now.startSec, thenSec: back }
-            }
-          }
+          if (!elsewhere && round(now.startSec, 2) !== round(back, 2)) leftPut = { nowSec: now.startSec, thenSec: back }
           return
         }
         after = elsewhere ? 'moved' : ended ? 'ended' : 'back'
@@ -783,8 +772,8 @@ export const listeningTools: AgentTool[] = [
         // Paused again, the piece stands where it was paused, and that is where its Stop now comes back to.
         const stopMoved = stood === 'paused' && Math.abs(before.startSec - before.playheadSec) > 1e-6
         const stopNow = stopMoved ? ` Stop now comes back to there, not to ${round(before.startSec, 2)} s where it began.` : ''
-        // Paused or in a take by someone else, the playhead is theirs, and Stop comes back to where this put it.
-        const stopSaid = stopPut ? ` Stop now comes back to ${round(stopPut.nowSec, 2)} s, where this put the playhead to listen, not to ${round(stopPut.thenSec, 2)} s.` : ''
+        // Left to someone else, the playhead was still last put where this put it.
+        const putSaid = leftPut ? ` This listen put the playhead at ${round(leftPut.nowSec, 2)} s; before, it was last put at ${round(leftPut.thenSec, 2)} s.` : ''
         if (after === 'back') notes.push(`The timeline was played for this and is ${stood} again where it stood.${stopNow}`)
         if (after === 'ended') {
           notes.push(
@@ -796,10 +785,10 @@ export const listeningTools: AgentTool[] = [
         }
         if (after === 'stopped' || after === 'paused') {
           notes.push(
-            `The timeline was played for this and was ${after} by someone else meanwhile, so it is left ${stoppedAt === null ? 'as they have it' : `stopped, the playhead back at ${round(stoppedAt, 2)} s where Stop came back to before this listen`}.${stillPlaying ? '' : ' That was before the listen ended: the rest of the stretch is of the timeline standing still.'}${stopSaid}`,
+            `The timeline was played for this and was ${after} by someone else meanwhile, so it is left as they have it.${stillPlaying ? '' : ' That was before the listen ended: the rest of the stretch is of the timeline standing still.'}${putSaid}`,
           )
         }
-        if (after === 'take') notes.push(`The timeline was played for this, and a take began while it listened: it plays on for the take.${stopSaid}`)
+        if (after === 'take') notes.push(`The timeline was played for this, and a take began while it listened: it plays on for the take.${putSaid}`)
         if (moved) notes.push(`The piece was playing, so the playhead was moved to ${round(fromSec - ledSec, 2)} s for this and plays on from there.`)
         if (!heard.silent && last?.heard.silent) notes.push('The last listen to this channel was silent, so there is nothing to compare with.')
         if (sound && heardId !== sound.id) notes.push(`"${sound.name}" plays through the channel of sound ${heardId}, with the other sounds merged into it: this is that channel.`)
