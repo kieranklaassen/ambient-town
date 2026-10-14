@@ -6710,6 +6710,23 @@ html.al-number-dragging * {
 .al-filetag[data-colour='purple'], [data-testid='local-tag-purple'] { --al-filetag: var(--al-filetag-purple); }
 .al-filetag[data-colour='gray'], [data-testid='local-tag-gray'] { --al-filetag: var(--al-filetag-gray); }
 
+/*
+  The pip beside a sound's kind in the sound list: a stroke of this sound can
+  differ from pass to pass. The same bar a stroke draws for each of its
+  different passes (4 by 3 px, on the row's lower half as it is on a
+  stroke's lower edge), in the colour of the kind beside it.
+*/
+.al-passpip {
+  width: 4px;
+  height: 3px;
+  flex: none;
+  align-self: flex-end;
+  margin-block-end: 4px;
+  margin-inline-start: -3px;
+  background: var(--lm-muted);
+  pointer-events: none;
+}
+
 /* ---- Channels: Keys, Mic and Master have a colour, as a sound has ---- */
 
 /* The head of a strip: a band of its colour, and a breath of it down the head. */

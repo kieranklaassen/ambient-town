@@ -3,6 +3,7 @@ import { FooterNote, FooterTitle, GroupHeader, KindChips, ListFooter, LOADED_ROW
 import { LIBRARY_UNAVAILABLE, type AccountLibrary } from './account-library'
 import { holdDrawerFoot } from './drawer-foot'
 import { familyHueClass, soundKindLabel } from './family-hue'
+import { soundCanMove } from './stroke-pass-marks'
 import { TAG_COLOUR_LABELS, coloursAmong, hasColour, tagDots, tagsInShort, tagsLine, type TagColour } from './file-tags'
 import { addFolderInfo, folderInfo, folderLabel, folderLine, keepFolds, localTabInfo, localTree, storedFolds, type LocalFolderView, type LocalFoldersPane, type TreeRow } from './local-folders'
 import { NO_FAULTS, type SampleFaults } from './sample-faults'
@@ -359,6 +360,8 @@ const TAG_NOUN = {
   every: 'Every colour',
   about: 'The colours are the tags given to the files on this Mac, in its own file window; the app reads them and changes none.',
 }
+/** What the pip beside a sound's kind says, in the row's info text: the mark a stroke shows its passes with. */
+export const PASS_PIP_WORDS = 'a pip (a stroke of it can take chords in turn, so its passes can differ)'
 const TREE_STEP_PX = 12
 /** Where a row's icon and name begin after its play cell (`px-1.5`): a row of the tree stands in from there. */
 const ROW_INSET_PX = 6
@@ -663,7 +666,9 @@ export default function SampleBrowser({ remote = null, samples, library, factory
     // The colours its file is tagged with on the Mac, where the desktop app reads them.
     const tagged = tags?.get(sample.id)
     const dots = tagDots(tagged)
-    const marks = [kind && `its kind (${soundKindLabel(kind, sample.id)})`, dots.length > 0 && `the tags its file has on this Mac (${tagsInShort(tagged)})`, bpm != null && 'its tempo in BPM', durationSec != null && 'its length', colour && 'a dot in its colour on the field'].filter(Boolean).join(', ')
+    // A stroke of it can differ from pass to pass (stroke-pass-marks.ts): the pip a stroke shows its passes with, beside its kind.
+    const moves = soundCanMove(sample.id)
+    const marks = [kind && `its kind (${soundKindLabel(kind, sample.id)})`, moves && PASS_PIP_WORDS, dots.length > 0 && `the tags its file has on this Mac (${tagsInShort(tagged)})`, bpm != null && 'its tempo in BPM', durationSec != null && 'its length', colour && 'a dot in its colour on the field'].filter(Boolean).join(', ')
     const heard = previewMode && enabled
     const click = isBrush
       ? `The brush now, marked by the bar at its left: the strokes you paint play it, and so does a granular synth or sampler on Keys.${heard ? ' Play on click is on, so a click plays it.' : ''}`
@@ -702,6 +707,7 @@ export default function SampleBrowser({ remote = null, samples, library, factory
         <PlayCell playing={playing} rendering={reading} disabled={!enabled} onClick={() => { if (playing || reading) act.current.onStop(); else { /* What is heard is what is picked: the arrows go on from this row. */ if (!isBrush) act.current.onPickBrush(sample); act.current.onPlay(sample) } }} label={playing || reading ? 'Stop' : 'Play'} testId="sample-play" info={!enabled ? 'Cannot play while sound is off or another sound is loading. Sound turns on with your first click on the page.' : fault && !reading ? 'Tries to read this sound again. It has no audio now, and the row says why.' : reading ? 'The sound is being read and plays as soon as it is there. A press calls it off.' : playing ? 'Stops this sound. The field plays on as it was.' : `Plays this sound once${isBrush ? '' : ' and picks its row, so it is the brush and the arrow keys go on from it'}. Anything else being auditioned stops.${onLayAcross ? ' Return then lays the sound you heard across the piece.' : ''}`} />
         <span className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5" style={inTree && inTree.depth > 0 ? { paddingInlineStart: ROW_INSET_PX + inTree.depth * TREE_STEP_PX } : undefined}>
           {kind && <SoundIcon kind={kind} label={soundKindLabel(kind, sample.id)} className={`shrink-0 text-al-muted ${familyHueClass(sample.id)}`} />}
+          {moves && <span aria-hidden="true" className="al-passpip" data-testid="sample-pass-pip" />}
           <span className={`min-w-0 flex-1 truncate ${fault ? 'text-al-dim' : ''}`} data-depth={inTree?.depth}><Matched text={inTree?.label ?? sample.name} query={filter} /></span>
           {dots.length > 0 && (
             <span className="al-filetags" role="img" aria-label={`Tagged ${tagsLine(tagged)}`} title={`Tagged on this Mac: ${tagsLine(tagged)}`} data-testid="sample-tags">

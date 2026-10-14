@@ -47,6 +47,15 @@ interface TimelineClipProps {
   sitsOut?: boolean
   /** The chord it is on in the pass that is playing, where it takes chords in turn: "F 2/4". */
   chord?: string
+  /**
+   * How many different passes it has, where it is played from notes: 1 for one that plays the same every pass.
+   * Left out for a stroke of a recording, and for anything drawn as a stroke that is not one yet.
+   */
+  passes?: number
+  /** Which of its different passes sounds in the pass that is playing, from 0. */
+  passOn?: number
+  /** The wave of its next different pass, once that audio is read. */
+  nextPeaks?: WaveformPeaks | null
   /** The visuals linked to it, by name: "Dot globe", or "Dot globe, Trails". */
   visual?: string
   cursor: string
@@ -119,13 +128,28 @@ export function gainTag(rows: number, gainDb = 0): string | null {
   return `${db > 0 ? '+' : ''}${db} dB`
 }
 
+/** The part of a sound's wave one pass of a stroke shows, or null where there is none to show. */
+function onePass(peaks: WaveformPeaks | null, fromSec: number, lengthSec: number, sourceDurationSec: number | null): WaveformPeaks | null {
+  if (!peaks || sourceDurationSec == null) return null
+  const sliced = slicePeaks(peaks, fromSec, lengthSec, sourceDurationSec)
+  return sliced.min.length === 0 ? null : sliced
+}
+
+/** What a stroke with one pip says of it. */
+export const PLAYS_THE_SAME = 'One pip: it plays the same every pass.'
+
+/** What a stroke with `count` different passes says of its pips and the line behind its wave. */
+export function passesDiffer(count: number): string {
+  return `It has ${count} different passes: the lit pip is the one sounding, the thin line the next.`
+}
+
 /**
  * What the marks on a stroke mean, for the info view: a sentence for each
  * thing it shows that not every stroke does. Empty for a plain stroke.
  */
 export function strokeNotes(
   clip: SampleRegion,
-  { crossfade = false, bpm = null }: { crossfade?: boolean; bpm?: number | null } = {},
+  { crossfade = false, bpm = null, passes }: { crossfade?: boolean; bpm?: number | null; passes?: number } = {},
 ): string {
   const notes: string[] = []
   if (clip.muted) notes.push('Muted: it stays on the field and is left out of playback.')
@@ -144,6 +168,8 @@ export function strokeNotes(
   if (stays && !turns) {
     notes.push('It is left to chance and stays: it sounds on every pass. Stay in its menu (a right-click, or a finger held on it) lets it move again.')
   }
+  // Its pips, in words too: a stroke too low or too short for them still says what it is.
+  if (passes !== undefined) notes.push(passes > 1 ? passesDiffer(passes) : PLAYS_THE_SAME)
   if (isClipLooping(clip)) {
     notes.push(
       clipPhaseSec(clip) > 0
@@ -175,6 +201,9 @@ export default memo(function TimelineClip({
   selected,
   sitsOut = false,
   chord,
+  passes,
+  passOn,
+  nextPeaks = null,
   visual,
   cursor,
   onPointerDown,
@@ -196,11 +225,10 @@ export default memo(function TimelineClip({
   const phase = pass != null && isClipLooping(clip) ? clipPhaseSec(clip) / pass : 0
 
   // One pass of the audible slice, so a trim reveals a different part of the wave.
-  const passPeaks = useMemo(() => {
-    if (!peaks || clip.sourceDurationSec == null) return null
-    const sliced = slicePeaks(peaks, from, audible, clip.sourceDurationSec)
-    return sliced.min.length === 0 ? null : sliced
-  }, [peaks, from, audible, clip.sourceDurationSec])
+  const passPeaks = useMemo(() => onePass(peaks, from, audible, clip.sourceDurationSec), [peaks, from, audible, clip.sourceDurationSec])
+
+  // The same slice of the next pass: every turn of a stroke is audio of its sound's length.
+  const nextPass = useMemo(() => onePass(nextPeaks, from, audible, clip.sourceDurationSec), [nextPeaks, from, audible, clip.sourceDurationSec])
 
   const hits = useMemo(() => {
     if (!analysis || pass == null) return undefined
@@ -237,6 +265,8 @@ export default memo(function TimelineClip({
       data-testid="timeline-clip"
       data-sits-out={sitsOut ? 'true' : undefined}
       data-chord={chord}
+      data-passes={passes}
+      data-pass={passes !== undefined && passes > 1 ? (passOn ?? 0) + 1 : undefined}
       data-visual={visual}
       {...infoProps(
         infoTitle ?? 'Stroke',
@@ -244,7 +274,7 @@ export default memo(function TimelineClip({
         infoText(
           info,
           infoTitle === undefined &&
-            strokeNotes(clip, { crossfade, bpm }),
+            strokeNotes(clip, { crossfade, bpm, passes }),
           infoTitle === undefined && visual && `Linked to it: ${visual}. A visual linked to a stroke shows while the stroke sounds, and goes with it when it is moved, cut or removed.`,
         ),
       )}
@@ -288,6 +318,9 @@ export default memo(function TimelineClip({
       // The stroke's own level is how tall its wave stands.
       gain={levelWaveScale(clip.gainDb)}
       tags={tags}
+      turns={passes}
+      turn={passOn}
+      next={nextPass}
     />
   )
 })

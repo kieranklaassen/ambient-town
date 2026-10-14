@@ -89,7 +89,9 @@ when it is let move.
 - Only a pass the stroke **sounds on** can be kept.
 - The stroke says that it stays: its tag reads the chord and "stays" ("F
   stays"), or "stays" alone for a stroke with no chords; it is never drawn
-  faint; its Info text says so.
+  faint; its Info text says so. A stroke of a factory sound has one pip
+  while it stays and draws the wave of the kept pass, where it had a pip for
+  each different pass (`docs/stroke-chords.md`, `stroke-pass-marks.ts`).
 - **Again** keeps Stay (the new variant is played on the kept chord), and so
   do a move, a split, a copy and a duplicate. Other chords keep the stroke
   on the same turn of the new list, however long each chord now lasts (its

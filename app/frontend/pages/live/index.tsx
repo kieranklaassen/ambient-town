@@ -89,6 +89,8 @@ import {
   keepsTime,
   laidDurationSec,
   loadSoundPacks,
+  soundPacksArrived,
+  subscribeSoundPacks,
   variantOf,
   variantUrl,
   type VaryAmounts,
@@ -435,6 +437,7 @@ import {
   withChords,
   type StrokeChords,
 } from './stroke-chords'
+import { roundOnPass, strokeRound, type StrokePass, type StrokeRound } from './stroke-pass-marks'
 import StrokeMenu from './stroke-menu'
 import { cellPlays, keptPlays, playsAsWhenAsked, stayLine, stayOf, stayRefusal, strokeOnPass, strokeSoundsNow, strokesGivenStay, withStay } from './stroke-passes'
 import {
@@ -2145,6 +2148,29 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     }
     return tags
   }, [regions, lanePassOf, pass, keyShift])
+  // What each stroke shows of its passes (stroke-pass-marks.ts): how many different ones it has, which sounds and
+  // which comes next. The round of a stroke is worked out when the strokes change or the packs' sounds arrive,
+  // whose notes say which turns are the same; what it shows is read off it when a lane's pass moves on.
+  const packsIn = useSyncExternalStore(subscribeSoundPacks, soundPacksArrived, soundPacksArrived)
+  const strokeRounds = useMemo(() => {
+    const rounds = new Map<string, StrokeRound>()
+    for (const region of regions) {
+      const round = strokeRound(region)
+      if (round) rounds.set(region.id, round)
+    }
+    return rounds
+    // The packs are asked for by `strokeRound`, not read here: their arrival is when it answers anew.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [regions, packsIn])
+  const strokePasses = useMemo(() => {
+    const shown = new Map<string, StrokePass>()
+    if (strokeRounds.size === 0) return shown
+    for (const region of regions) {
+      const round = strokeRounds.get(region.id)
+      if (round) shown.set(region.id, roundOnPass(region, round, lanePassOf.get(region.sampleId) ?? pass))
+    }
+    return shown
+  }, [regions, strokeRounds, lanePassOf, pass])
 
   const changeZoom = useCallback((next: number) => {
     const kept = clampZoom(next)
@@ -8122,6 +8148,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           regions={regions}
           sittingOut={sittingOut}
           chordTags={chordTags}
+          strokePasses={strokePasses}
           onStrokeMenu={openStrokeMenu}
           onStrokeMenuTakeBack={takeBackStrokeMenu}
           clipFades={clipFades}
