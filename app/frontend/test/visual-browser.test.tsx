@@ -86,11 +86,13 @@ interface HarnessProps {
   drawn?: boolean
   selectedId?: string | null
   tried?: TriedVisual | null
+  /** Another tab is shown in its place. */
+  away?: boolean
   onDragChange?: (dragged: VisualDragPayload | null) => void
 }
 
 /** The tab on a page that keeps what the live page keeps, and draws again whenever the visuals change. */
-function Harness({ store, kept, strokes = {}, selectedStrokeId = null, beatsPerBar = 4, drawn = true, selectedId: selectedAtFirst = null, tried: triedAtFirst = null, onDragChange }: HarnessProps) {
+function Harness({ store, kept, strokes = {}, selectedStrokeId = null, beatsPerBar = 4, drawn = true, selectedId: selectedAtFirst = null, tried: triedAtFirst = null, away = false, onDragChange }: HarnessProps) {
   const set = useSyncExternalStore(store.subscribe, () => store.visuals)
   const [selectedId, select] = useState<string | null>(selectedAtFirst)
   const [tried, setTried] = useState<TriedVisual | null>(triedAtFirst)
@@ -99,6 +101,7 @@ function Harness({ store, kept, strokes = {}, selectedStrokeId = null, beatsPerB
   const edits = useMemo(() => visualEdits(store), [store])
   const control: VisualsControl = { ...edits, set, selectedId, select, tried, setTried, sectionShown, setSectionShown, full, setFull, drawn }
   kept.now = { selectedId, tried, sectionShown, full, select }
+  if (away) return null
   return (
     <VisualBrowser
       control={control}
@@ -320,6 +323,16 @@ describe('Styles', () => {
     expect(kept.now.tried).toEqual({ kind: 'dot-screen', variation: 1 })
     fireEvent.click(styleRow('dot-wall'))
     expect(kept.now.tried).toEqual({ kind: 'dot-wall', variation: 0 })
+  })
+
+  it('ends the try when the tab is left for another', () => {
+    const { store, kept, onDragChange, rerender } = draw()
+    fireEvent.click(styleRow('dot-screen'))
+    expect(kept.now.tried).toEqual({ kind: 'dot-screen', variation: 0 })
+
+    rerender(<Harness store={store} kept={kept} onDragChange={onDragChange} away />)
+
+    expect(kept.now.tried).toBeNull()
   })
 
   it('adds the picked row for the whole piece, selects it, turns to Piece and ends the try', () => {

@@ -850,6 +850,11 @@ export default function VisualBrowser({ control, picture, strokeName, selectedSt
     if (control.selectedId !== null) showNow.current('piece')
   }, [control.selectedId, control.set])
 
+  // Put away with a style still being tried: the try ends with the tab, so nothing goes on listening for it.
+  const endTry = useRef(control.setTried)
+  endTry.current = control.setTried
+  useEffect(() => () => endTry.current(null), [])
+
   const tried = control.tried
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="visual-browser" data-part={part}>

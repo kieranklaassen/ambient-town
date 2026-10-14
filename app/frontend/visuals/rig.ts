@@ -43,6 +43,9 @@ export interface VisualRig {
   draw(style: StyleDraw, width: number, height: number, signals: VisualSignals): DrawnAt | null | undefined
 }
 
+/** How long a style whose shader could not be fetched is left alone before it is asked for again. */
+const FETCH_AGAIN_MS = 5000
+
 const VERTEX =
   '#version 300 es\nvoid main() { vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }'
 
@@ -107,7 +110,15 @@ function buildRig(): VisualRig | false {
     texts.set(id, undefined)
     load().then(
       (text) => texts.set(id, text),
-      () => texts.set(id, null),
+      () => {
+        // Not fetched, as on a line that dropped for a moment: given up on for now and asked for again in a while.
+        texts.set(id, null)
+        programs.set(id, null)
+        setTimeout(() => {
+          texts.delete(id)
+          if (programs.get(id) === null) programs.delete(id)
+        }, FETCH_AGAIN_MS)
+      },
     )
     return undefined
   }

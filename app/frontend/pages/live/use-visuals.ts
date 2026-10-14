@@ -23,7 +23,7 @@ import { visualsMayDraw, watchVisuals } from '@/visuals/rig'
 import type { Arrangement } from './arrangement'
 import { ENERGY_DIAL, SPACE_DIAL, TONE_DIAL, type PerformRig } from './perform'
 import type { PlayheadStore } from './playhead-store'
-import { strokeGainDb } from './timeline-clips'
+import { clipPhaseSec, isClipLooping, passSourceStartSec, soundingPassSec, strokeGainDb } from './timeline-clips'
 import { ROOM_ROWS, type SampleRegion } from './timeline-model'
 import { visualEdits, type TriedVisual, type VisualsControl } from './visuals-control'
 import { readStoredSwitch, storeSwitch } from './workstation-layout'
@@ -75,12 +75,23 @@ export function useVisuals(options: UseVisualsOptions): Visuals {
   const followed = useMemo((): FollowedStroke[] => {
     const theme = themes[scheme]
     const colours = BRUSHES.map((brush) => rgbOfHex(theme[brush]))
-    const colourOf = (sampleId: number): Rgb => colours[((brushColours.get(sampleId) ?? 1) - 1) % colours.length]
+    // A colour is a whole number from 1, but it is whatever the file says: anything else takes the first.
+    const colourOf = (sampleId: number): Rgb => {
+      const colour = brushColours.get(sampleId) ?? 1
+      return colours[Number.isInteger(colour) && colour >= 1 ? (colour - 1) % colours.length : 0]
+    }
     return followedStrokes(strokes, {
       roomRows: ROOM_ROWS,
       kindOf,
       colourOf,
       onsetsOf,
+      passOf: (stroke) => {
+        const fromSec = passSourceStartSec(stroke)
+        const lengthSec = soundingPassSec(stroke)
+        if (fromSec === null || lengthSec === null) return undefined
+        const repeats = isClipLooping(stroke)
+        return { fromSec, lengthSec, repeats, phaseSec: repeats ? clipPhaseSec(stroke) : 0, reversed: stroke.reversed === true }
+      },
       levelDbOf: (stroke) => strokeGainDb(stroke.rows) + stroke.gainDb,
       silent: (sampleId) => silentSounds.has(sampleId),
     })

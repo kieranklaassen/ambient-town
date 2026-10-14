@@ -26,6 +26,8 @@ export interface VisualPictureProps {
   fps?: number
   /** Painted at `fps` whatever the system says of motion: the picture that was asked to fill the window. */
   always?: boolean
+  /** Nothing is painted meanwhile: the picture is covered, as by the one that fills the window. */
+  still?: boolean
   info?: InfoProps
   className?: string
   style?: CSSProperties
@@ -33,10 +35,12 @@ export interface VisualPictureProps {
   children?: ReactNode
 }
 
-export default function VisualPicture({ frameAt, label, fps = 30, always = false, info, className, style, testId, children }: VisualPictureProps) {
+export default function VisualPicture({ frameAt, label, fps = 30, always = false, still = false, info, className, style, testId, children }: VisualPictureProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const frameAtRef = useRef(frameAt)
   frameAtRef.current = frameAt
+  const stillRef = useRef(still)
+  stillRef.current = still
   const scheduler = useFrameScheduler()
   // Asked once the picture is on the page: making the rig makes a WebGL context.
   const [ready, setReady] = useState<boolean | null>(null)
@@ -67,7 +71,7 @@ export default function VisualPicture({ frameAt, label, fps = 30, always = false
     sized?.observe(canvas)
     const stop = subscribeFrames(scheduler, frameIntervalMs(calm ? CALM_FPS : fps), () => {
       // Put away (a folded pane, a tab that is not shown): nothing to paint on.
-      if (canvas.clientWidth === 0 || canvas.width === 0) return
+      if (stillRef.current || canvas.clientWidth === 0 || canvas.width === 0) return
       try {
         stage.paint(context, frameAtRef.current(performance.now()), scale)
       } catch (error) {

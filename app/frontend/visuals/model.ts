@@ -176,7 +176,12 @@ export interface VisualSet {
   /** How much film grain lies over the picture, 0 to 1. */
   grain: number
   list: readonly Visual[]
+  /** What a later build wrote beside these and this one does not read: kept as written, so this build saves what it opened. */
+  more?: JsonObject
 }
+
+/** How many fields of a later build are kept beside the ones read here. */
+const MORE_MAX = 16
 
 /** How much grain a piece has until it is set. */
 export const DEFAULT_GRAIN = 0.5
@@ -189,7 +194,7 @@ export function emptyVisualSet(): VisualSet {
 }
 
 export function isEmptyVisualSet(set: VisualSet): boolean {
-  return set.list.length === 0 && set.palette === DEFAULT_PALETTE && set.grain === DEFAULT_GRAIN
+  return set.list.length === 0 && set.palette === DEFAULT_PALETTE && set.grain === DEFAULT_GRAIN && set.more === undefined
 }
 
 export function createVisualId(): string {
@@ -251,6 +256,7 @@ function knobsFromJson(kind: string, json: JsonValue | undefined): Record<string
 /** The visuals as the document keeps them. */
 export function visualsToJson(set: VisualSet): JsonObject {
   return {
+    ...set.more,
     palette: set.palette,
     grain: set.grain,
     list: set.list.map((visual) => {
@@ -298,8 +304,17 @@ export function visualsFromJson(json: JsonValue | undefined): VisualSet {
     })
     if (list.length === VISUAL_MAX) break
   }
-  if (list.length === 0 && palette === DEFAULT_PALETTE && grain === DEFAULT_GRAIN) return NO_VISUALS
-  return { palette, grain, list }
+  const more: JsonObject = {}
+  for (const name of Object.keys(json)) {
+    if (name === 'palette' || name === 'grain' || name === 'list') continue
+    const value = json[name]
+    if (value === undefined || !/^[a-zA-Z][a-zA-Z0-9-]{0,39}$/.test(name)) continue
+    more[name] = value
+    if (Object.keys(more).length === MORE_MAX) break
+  }
+  const kept = Object.keys(more).length > 0
+  if (list.length === 0 && palette === DEFAULT_PALETTE && grain === DEFAULT_GRAIN && !kept) return NO_VISUALS
+  return kept ? { palette, grain, list, more } : { palette, grain, list }
 }
 
 export function sameVisualSet(a: VisualSet, b: VisualSet): boolean {
@@ -439,6 +454,9 @@ export function withoutLostVisuals(set: VisualSet, strokeIds: ReadonlySet<string
   return list.length === set.list.length ? set : { ...set, list }
 }
 
+/** Float dust: a part that overruns where its stroke lay by less than this still lies within it. */
+const LINK_SLACK_SEC = 1e-6
+
 /** A stroke as far as a link to it goes. */
 export interface LinkedStroke {
   id: string
@@ -450,8 +468,9 @@ export interface LinkedStroke {
 /**
  * The visuals after the strokes changed from `before` to `after`. A link to a stroke that is still there stays. A
  * stroke that is gone under that id may have been cut, or laid again by an edit that gives its parts new ids: its
- * visual goes on with the first new stroke of the same sound that lies where it lay. Where there is none, the stroke
- * was taken away and its visual goes with it.
+ * visual goes on with the first new stroke of the same sound that lies within where it lay, or failing one with the
+ * new stroke of that sound that covers most of it. Where there is none, the stroke was taken away and its visual goes
+ * with it.
  */
 export function carryVisualLinks(set: VisualSet, before: readonly LinkedStroke[], after: readonly LinkedStroke[]): VisualSet {
   if (!set.list.some((visual) => visual.stroke !== null)) return set
@@ -466,11 +485,26 @@ export function carryVisualLinks(set: VisualSet, before: readonly LinkedStroke[]
     }
     const old = was.get(visual.stroke)
     if (!old) continue
+    const oldEnd = old.startSec + old.durationSec
+    // A part of the stroke itself lies wholly where it lay: the first of those. Failing one, whatever of its sound
+    // covers most of where it lay, which may be a stroke laid over it.
     let heir: LinkedStroke | null = null
+    let heirWithin = false
+    let heirShared = 0
     for (const stroke of after) {
       if (was.has(stroke.id) || stroke.sampleId !== old.sampleId) continue
-      if (stroke.startSec >= old.startSec + old.durationSec || stroke.startSec + stroke.durationSec <= old.startSec) continue
-      if (heir === null || stroke.startSec < heir.startSec) heir = stroke
+      const end = stroke.startSec + stroke.durationSec
+      const shared = Math.min(end, oldEnd) - Math.max(stroke.startSec, old.startSec)
+      if (shared <= 0) continue
+      const within = stroke.startSec >= old.startSec - LINK_SLACK_SEC && end <= oldEnd + LINK_SLACK_SEC
+      const better =
+        heir === null ||
+        (within && !heirWithin) ||
+        (within === heirWithin && (within ? stroke.startSec < heir.startSec : shared > heirShared))
+      if (!better) continue
+      heir = stroke
+      heirWithin = within
+      heirShared = shared
     }
     if (!heir) continue
     list.push({ ...visual, stroke: heir.id })

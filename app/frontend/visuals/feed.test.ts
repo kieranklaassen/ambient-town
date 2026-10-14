@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { followedStrokes, rgbOfHex, slotOfKind, type PieceRead, type PieceStroke } from './feed'
+import { followedStrokes, hitsOfPass, rgbOfHex, slotOfKind, type PieceRead, type PieceStroke, type StrokePass } from './feed'
 import type { Rgb } from './follow'
 
 const stroke = (more: Partial<PieceStroke> = {}): PieceStroke => ({
@@ -157,6 +157,26 @@ describe('the strokes of a piece as the visuals follow them', () => {
     expect(drone.onsets).toBeUndefined()
     // A sound that is no hit is not even asked.
     expect(asked).toEqual([2, 3])
+  })
+
+  it('carries the hits of the part a stroke plays, and how it repeats it', () => {
+    const pass: StrokePass = { fromSec: 1, lengthSec: 2, repeats: true, phaseSec: 0.5, reversed: false }
+    const [beat] = followedStrokes([stroke({ sampleId: 2 })], piece({ onsetsOf: () => [0.5, 1, 1.5, 2.5, 3, 4], passOf: () => pass }))
+    // Those from one second to three, counted from where the pass begins.
+    expect(beat.onsets).toEqual([0, 0.5, 1.5])
+    expect(beat.repeatSec).toBe(2)
+    expect(beat.phaseSec).toBe(0.5)
+    const [once] = followedStrokes([stroke({ sampleId: 2 })], piece({ onsetsOf: () => [0.5, 1.5], passOf: () => ({ ...pass, repeats: false }) }))
+    expect(once.onsets).toEqual([0.5])
+    expect(once.repeatSec).toBeUndefined()
+    expect(once.phaseSec).toBeUndefined()
+    // A sound that is no hit is not asked how it is played.
+    const [pad] = followedStrokes([stroke({ sampleId: 1 })], piece({ passOf: () => { throw new Error('asked') } }))
+    expect(pad.repeatSec).toBeUndefined()
+  })
+
+  it('turns the hits round with a stroke that plays backwards', () => {
+    expect(hitsOfPass([0.5, 1, 2.5], { fromSec: 0, lengthSec: 2, repeats: true, phaseSec: 0, reversed: true })).toEqual([1, 1.5])
   })
 
   it('has no hits to carry where the piece cannot say where they fall', () => {

@@ -24,12 +24,15 @@ export interface FollowedStroke {
   /** Where it is in the room, 0 at the back to 1 at the front, and how much of the room it takes up. */
   depth: number
   thickness: number
-  /** How loud it is painted, 0 to 1; 0 for one that is muted or sits this pass out. */
+  /** How loud it is painted, 0 to 1; 0 for one that is muted. */
   gain: number
   slot: KindSlot
   colour: Rgb
-  /** Where its hits fall, in seconds from its start: for a beat, so that each hit shows. */
+  /** Where its hits fall, in seconds into one pass of its sound: for a beat, so that each hit shows. None: one hit as a pass begins. */
   onsets?: readonly number[]
+  /** Where the stroke repeats its sound: how long one pass is, and how far into a pass the stroke begins. */
+  repeatSec?: number
+  phaseSec?: number
 }
 
 /** What is heard now, when audio runs. */
@@ -94,6 +97,36 @@ const LONGEST_FRAME_SEC = 0.1
 
 const clamp01 = (value: number): number => (value > 0 ? (value < 1 ? value : 1) : 0)
 
+const AT_THE_TOP: readonly number[] = [0]
+
+/**
+ * How long ago a stroke's last hit fell, `into` seconds after its start; Infinity where none has fallen yet. A
+ * stroke that repeats its sound is hit again on every pass, and what is cut off at its end is not played.
+ */
+function sinceHit(stroke: FollowedStroke, into: number): number {
+  const onsets = stroke.onsets && stroke.onsets.length > 0 ? stroke.onsets : AT_THE_TOP
+  const played = Math.min(into, stroke.durationSec)
+  const after = into - played
+  const repeat = stroke.repeatSec !== undefined && stroke.repeatSec > 0 ? stroke.repeatSec : 0
+  const phase = repeat > 0 ? (stroke.phaseSec ?? 0) : 0
+  // How far through its sound it is, counting every pass, and where in this pass.
+  const through = played + phase
+  const at = repeat > 0 ? through % repeat : through
+  const firstPass = repeat === 0 || through < repeat
+  let last = -Infinity
+  for (const onset of onsets) {
+    // In the pass it began in, a hit before where it began was not played.
+    if (onset <= at && onset > last && !(firstPass && onset < phase)) last = onset
+  }
+  if (last > -Infinity) return at - last + after
+  if (firstPass) return Infinity
+  // None yet in this pass: the last one of the pass before.
+  let late = -Infinity
+  for (const onset of onsets) if (onset < repeat && onset > late) late = onset
+  if (late === -Infinity || (through < 2 * repeat && late < phase)) return Infinity
+  return at + repeat - late + after
+}
+
 /**
  * How loud a stroke is at a place in the piece, 0 to 1 before its gain: rising over its fade in, falling over its
  * fade out, and ringing on a little after its end, longer the more Space there is. A hit is full at once and gone
@@ -105,14 +138,7 @@ export function strokeShape(stroke: FollowedStroke, sec: number, pieceSec: numbe
   if (into < 0 && pieceSec > 0) into += pieceSec
   if (into < 0) return 0
   if (stroke.slot === 'hits') {
-    let since = into
-    if (stroke.onsets && stroke.onsets.length > 0) {
-      // The last hit before here, and none past the end of the stroke: what is cut off is not played.
-      since = Infinity
-      for (const onset of stroke.onsets) {
-        if (onset <= into && onset <= stroke.durationSec && into - onset < since) since = into - onset
-      }
-    }
+    const since = sinceHit(stroke, into)
     if (since > 3) return 0
     return since < 0.03 ? since / 0.03 : Math.exp(-(since - 0.03) / (0.25 + 0.5 * space))
   }

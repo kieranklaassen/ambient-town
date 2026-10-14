@@ -391,6 +391,30 @@ describe('saving and opening', () => {
   })
 })
 
+describe('what a later build wrote beside the fields read here', () => {
+  const later: JsonValue = { palette: 'sea', grain: 0.2, list: [], laid: [{ effect: 'reverb', x: 0.2 }], 'bad key!': 1 }
+
+  it('is kept as written, and saved again with the rest', () => {
+    const set = visualsFromJson(later)
+    expect(set.more).toEqual({ laid: [{ effect: 'reverb', x: 0.2 }] })
+    expect(saved(set)).toEqual({ palette: 'sea', grain: 0.2, list: [], laid: [{ effect: 'reverb', x: 0.2 }] })
+    // An edit carries it along.
+    const { set: added } = addVisual(set, 'star')
+    expect((saved(added) as JsonObject).laid).toEqual([{ effect: 'reverb', x: 0.2 }])
+  })
+
+  it('keeps a piece from counting as having no visuals', () => {
+    const set = visualsFromJson({ laid: [1] })
+    expect(isEmptyVisualSet(set)).toBe(false)
+    expect(saved(set)).toEqual({ palette: DEFAULT_PALETTE, grain: DEFAULT_GRAIN, list: [], laid: [1] })
+  })
+
+  it('never takes the place of a field read here', () => {
+    const set: VisualSet = { ...setOf(), more: { palette: 'other', grain: 9, list: 'no' } }
+    expect(saved(set)).toEqual({ palette: DEFAULT_PALETTE, grain: DEFAULT_GRAIN, list: [] })
+  })
+})
+
 describe('adding a visual', () => {
   it('adds one drawn for the whole piece in the first free row, with the knobs of its kind', () => {
     const { set, visual: added } = addVisual(emptyVisualSet(), 'dot-screen')
@@ -552,6 +576,17 @@ describe('carrying a link over a change of the strokes', () => {
     expect(visualById(carried, 'linked')?.stroke).toBe('new')
     const early = carryVisualLinks(set, before, [stroke('new', 7, 0, 4.5)])
     expect(visualById(early, 'linked')?.stroke).toBe('new')
+  })
+
+  it('takes what is left of the stroke before a stroke laid over its start', () => {
+    // Another stroke of the same sound was laid from 2 s to 7 s: what is left of the old one runs from 7 s to 12 s.
+    const carried = carryVisualLinks(set, before, [stroke('laid-over', 7, 2, 5), stroke('left', 7, 7, 5), before[1]])
+    expect(visualById(carried, 'linked')?.stroke).toBe('left')
+  })
+
+  it('takes of two new strokes that both overrun where it lay the one that covers more of it', () => {
+    const carried = carryVisualLinks(set, before, [stroke('little', 7, 2, 3), stroke('much', 7, 6, 8)])
+    expect(visualById(carried, 'linked')?.stroke).toBe('much')
   })
 
   it('does not take a new stroke of another sound', () => {

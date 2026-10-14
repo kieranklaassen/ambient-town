@@ -157,6 +157,38 @@ describe('how loud a stroke is at a place in the piece', () => {
   it('takes a hit with no hits written as one hit at its start', () => {
     expect(strokeShape(hit({ onsets: [] }), 4.03, 16, 0.5)).toBeCloseTo(1, 6)
   })
+
+  it('hits again on every pass of a stroke that repeats its sound', () => {
+    // A loop of two seconds laid over twelve, with hits at its top and half a second in.
+    const loop = hit({ durationSec: 12, onsets: [0, 0.5], repeatSec: 2 })
+    for (const pass of [0, 1, 4, 5]) {
+      expect(strokeShape(loop, 4.03 + 2 * pass, 16, 0.5)).toBeCloseTo(1, 6)
+      expect(strokeShape(loop, 4.53 + 2 * pass, 16, 0.5)).toBeCloseTo(1, 6)
+    }
+    // Between two passes it is the last hit of the pass before that fades.
+    const alone = hit({ durationSec: 12, onsets: [0.5], repeatSec: 2 })
+    expect(strokeShape(alone, 6.3, 16, 0.5)).toBeCloseTo(strokeShape(alone, 4.5 + 1.8, 16, 0.5), 6)
+    expect(strokeShape(alone, 6.3, 16, 0.5)).toBeGreaterThan(0)
+    // Past its end nothing is hit: the last hit played fades.
+    expect(strokeShape(loop, 15.9, 16, 0.5)).toBeGreaterThan(0)
+    expect(strokeShape(loop, 3.9, 16, 0.5)).toBe(0)
+  })
+
+  it('hits a repeating stroke with no hits written as each pass begins', () => {
+    const loop = hit({ durationSec: 8, repeatSec: 2 })
+    expect(strokeShape(loop, 4.03, 16, 0.5)).toBeCloseTo(1, 6)
+    expect(strokeShape(loop, 8.03, 16, 0.5)).toBeCloseTo(1, 6)
+    expect(strokeShape(loop, 9.9, 16, 0.5)).toBeLessThan(0.2)
+  })
+
+  it('leaves out the hits before where a stroke begins in its first pass', () => {
+    // It begins a second into a pass of two: the hit at the top is not played until the pass comes round.
+    const late = hit({ durationSec: 8, onsets: [0, 1.5], repeatSec: 2, phaseSec: 1 })
+    expect(strokeShape(late, 4.2, 16, 0.5)).toBe(0)
+    expect(strokeShape(late, 4.53, 16, 0.5)).toBeCloseTo(1, 6)
+    expect(strokeShape(late, 5.03, 16, 0.5)).toBeCloseTo(1, 6)
+    expect(strokeShape(late, 6.53, 16, 0.5)).toBeCloseTo(1, 6)
+  })
 })
 
 describe('following the strokes of the piece', () => {

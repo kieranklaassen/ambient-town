@@ -18,6 +18,17 @@ export interface PieceStroke {
   muted: boolean
 }
 
+/** How a stroke plays its sound: which part of it is one pass, and whether the stroke comes round to it again. */
+export interface StrokePass {
+  /** Where in the sound one pass begins, and how long it is, in seconds. */
+  fromSec: number
+  lengthSec: number
+  repeats: boolean
+  /** How far into a pass the stroke begins, in seconds: 0 at the top. */
+  phaseSec: number
+  reversed: boolean
+}
+
 export interface PieceRead<Stroke extends PieceStroke = PieceStroke> {
   /** The rows of the room, front to back. */
   roomRows: number
@@ -28,6 +39,8 @@ export interface PieceRead<Stroke extends PieceStroke = PieceStroke> {
   levelDbOf(stroke: Stroke): number
   /** Where the sound's hits fall, in seconds from its start. */
   onsetsOf?(sampleId: number): readonly number[] | undefined
+  /** How the stroke plays its sound; undefined while that is not known, when it is taken to play it once from its start. */
+  passOf?(stroke: Stroke): StrokePass | undefined
   /** A sound nothing is heard of now: muted on its channel, or left out of the scene. */
   silent?(sampleId: number): boolean
 }
@@ -58,10 +71,23 @@ export function rgbOfHex(hex: string): Rgb {
   return [parseInt(full.slice(0, 2), 16) / 255, parseInt(full.slice(2, 4), 16) / 255, parseInt(full.slice(4, 6), 16) / 255]
 }
 
+/** The hits of one pass, in seconds into it as the stroke plays it: those of the part it plays, turned round with it. */
+export function hitsOfPass(onsets: readonly number[], pass: StrokePass): number[] {
+  const hits: number[] = []
+  for (const onset of onsets) {
+    const into = onset - pass.fromSec
+    if (into < 0 || into >= pass.lengthSec) continue
+    hits.push(pass.reversed ? pass.lengthSec - into : into)
+  }
+  return hits.sort((a, b) => a - b)
+}
+
 export function followedStrokes<Stroke extends PieceStroke>(strokes: readonly Stroke[], piece: PieceRead<Stroke>): FollowedStroke[] {
   return strokes.map((stroke) => {
     const slot = slotOfKind(piece.kindOf(stroke.sampleId))
     const quiet = stroke.muted || (piece.silent?.(stroke.sampleId) ?? false)
+    const onsets = slot === 'hits' ? piece.onsetsOf?.(stroke.sampleId) : undefined
+    const pass = slot === 'hits' ? piece.passOf?.(stroke) : undefined
     return {
       id: stroke.id,
       startSec: stroke.startSec,
@@ -75,7 +101,8 @@ export function followedStrokes<Stroke extends PieceStroke>(strokes: readonly St
       gain: quiet ? 0 : clamp01(0.8 * Math.pow(10, piece.levelDbOf(stroke) / 20)),
       slot,
       colour: piece.colourOf(stroke.sampleId),
-      onsets: slot === 'hits' ? piece.onsetsOf?.(stroke.sampleId) : undefined,
+      onsets: onsets && pass ? hitsOfPass(onsets, pass) : onsets,
+      ...(pass?.repeats ? { repeatSec: pass.lengthSec, phaseSec: pass.phaseSec } : {}),
     }
   })
 }

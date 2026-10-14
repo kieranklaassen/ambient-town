@@ -1690,11 +1690,13 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   useEffect(() => {
     if (!visualDrag) return
     const ended = () => setVisualDrag(null)
-    window.addEventListener('dragend', ended)
-    window.addEventListener('drop', ended)
+    // On the way down: the Visuals section keeps its drop to itself, and a row that a drop takes off the page (the
+    // browser turns to Piece) never says its drag ended.
+    window.addEventListener('dragend', ended, true)
+    window.addEventListener('drop', ended, true)
     return () => {
-      window.removeEventListener('dragend', ended)
-      window.removeEventListener('drop', ended)
+      window.removeEventListener('dragend', ended, true)
+      window.removeEventListener('drop', ended, true)
     }
   }, [visualDrag])
   // The picture fills the window until Escape: nothing else hears that key meanwhile.
@@ -7833,6 +7835,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
                 <VisualPicture
                   frameAt={visuals.frameAt}
                   label="The picture of the visuals"
+                  still={visualFull}
                   className="h-full w-full"
                   testId="visual-picture"
                   info={infoProps(
