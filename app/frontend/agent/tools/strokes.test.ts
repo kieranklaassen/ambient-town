@@ -11,6 +11,7 @@ import { DEFAULT_VIBE_AMOUNT, VIBES } from '@/audio/vibes'
 import { Arrangement } from '@/pages/live/arrangement'
 import { strokePlace } from '@/pages/live/paint-depth'
 import { MAX_CHORD_SOUNDS, chordChoices, chordNameOf, chordStepWords, strokeAudioIds, withChords } from '@/pages/live/stroke-chords'
+import { strokePassOn } from '@/pages/live/stroke-passes'
 import { MIN_CLIP_SEC } from '@/pages/live/timeline-clips'
 import {
   DEFAULT_STROKE_ROWS,
@@ -105,6 +106,8 @@ describe('add_strokes', () => {
       endSec: 4 + long.durationSec,
       row: 0,
       rows: DEFAULT_STROKE_ROWS,
+      // A factory sound with no chords plays the same every pass: the one pip the field draws on it.
+      differentPasses: { count: 1 },
     })
     expect(stored(host, stroke.strokeId)).toMatchObject({
       sampleId: long.soundId,
@@ -706,9 +709,11 @@ describe('list_strokes', () => {
   it('leaves out of a description what a stroke does not have', async () => {
     const { host, long } = await setup()
     const [stroke] = await paint(host, [{ soundId: long.soundId, startSec: 0 }])
+    // A factory sound is played from notes, so it says how many different passes it has: the one, as laid.
     expect(Object.keys(stroke).sort()).toEqual(
-      ['durationSec', 'endSec', 'name', 'row', 'rows', 'soundId', 'startSec', 'strokeId'].sort(),
+      ['differentPasses', 'durationSec', 'endSec', 'name', 'row', 'rows', 'soundId', 'startSec', 'strokeId'].sort(),
     )
+    expect(stroke.differentPasses).toEqual({ count: 1 })
   })
 
   it('filters by sound', async () => {
@@ -3119,6 +3124,61 @@ describe('strokes that take chords in turn', () => {
       if ((pass - lane.pass) % 2 !== 0) apart.push(pass)
     }
     // On some of those passes the field's own count would have said the other chord.
+    expect(apart.length).toBeGreaterThan(0)
+  })
+
+  it('every stroke tool says what the field draws of a stroke’s passes: none for a recording, one for a sound that stays, and which sounds where they differ', async () => {
+    const { host, pad } = await chordSetup()
+    const [stroke, plain, rain] = await paint(host, [
+      { soundId: pad.soundId, startSec: 0, durationSec: 4 },
+      { soundId: pad.soundId, startSec: 8, durationSec: 4 },
+      { soundId: 7, startSec: 16, durationSec: 4 },
+    ])
+    // A file is a recording and says nothing of passes; a factory sound as laid has the one.
+    expect(rain).not.toHaveProperty('differentPasses')
+    expect(plain.differentPasses).toEqual({ count: 1 })
+    // Four turns and three different passes: the sound's own chord comes twice. The answer of the tool that set them says so.
+    const set = await call(host, 'set_stroke_chords', { strokeIds: [stroke.strokeId], steps: [0, 2, 0, 3], every: 2 })
+    expect(set.strokes[0].differentPasses).toEqual({ count: 3, sounding: 1, next: 2 })
+    const listed = async () => (await call(host, 'list_strokes')).strokes as Row[]
+    const of = async (strokeId: string) => (await listed()).find((each) => each.strokeId === strokeId) as Row
+    // Counted from 1 as the pips stand: the fifth pass is on the third turn, the first chord again, with the third next.
+    for (const [pass, sounding, next] of [[1, 1, 2], [2, 1, 2], [3, 2, 1], [5, 1, 3], [7, 3, 1], [9, 1, 2]]) {
+      await call(host, 'set_pass', { pass })
+      const told = await of(stroke.strokeId)
+      expect(told.differentPasses, `pass ${pass}`).toEqual({ count: 3, sounding, next })
+      // The chord its tag names is the one that sounds.
+      expect(told.chords.onThisPass, `pass ${pass}`).toBe(told.chords.names[[0, 0, 1, 1, 2, 2, 3, 3][(pass - 1) % 8]])
+      // What the field draws is asked of the same function, for every stroke there is.
+      for (const each of host.arrangement.snapshot.strokes) {
+        const shown = strokePassOn(each, pass - 1)
+        expect((await of(each.id)).differentPasses?.count, each.name).toBe(shown?.count)
+      }
+    }
+    // An edit answers with the same words, and held on one chord the stroke plays the same every pass.
+    expect((await update(host, stroke.strokeId, { startSec: 2 })).differentPasses).toEqual({ count: 3, sounding: 1, next: 2 })
+    await call(host, 'set_stroke_chords', { strokeIds: [stroke.strokeId], steps: [3] })
+    expect((await of(stroke.strokeId)).differentPasses).toEqual({ count: 1 })
+  })
+
+  it('list_strokes counts a stroke’s different passes on its sound’s own lane where Realign gave it one', async () => {
+    const { host, pad, other } = await chordSetup()
+    const [, stroke] = await paint(host, [
+      { soundId: pad.soundId, startSec: 0, durationSec: 4 },
+      { soundId: other.soundId, startSec: 8, durationSec: 4 },
+    ])
+    await call(host, 'set_stroke_chords', { strokeIds: [stroke.strokeId], steps: [0, 2], every: 1 })
+    await call(host, 'set_realign', { every: 'never' })
+    const apart: number[] = []
+    for (let pass = 1; pass <= 12; pass += 1) {
+      await call(host, 'set_pass', { pass })
+      const lanes = (await call(host, 'get_state')).realign.lanes as Row[]
+      const lane = lanes.find((each) => each.soundId === other.soundId) as Row
+      const [, listed] = (await call(host, 'list_strokes')).strokes
+      const sounding = ((lane.pass - 1) % 2) + 1
+      expect(listed.differentPasses, `pass ${pass}, its lane's pass ${lane.pass}`).toEqual({ count: 2, sounding, next: 3 - sounding })
+      if ((pass - lane.pass) % 2 !== 0) apart.push(pass)
+    }
     expect(apart.length).toBeGreaterThan(0)
   })
 

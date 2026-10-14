@@ -9,6 +9,7 @@ import { endsInTime, keepsTime, knownDurationSec, soundPackById, soundPacksArriv
 import { hear } from '@/audio/hearing'
 import { measureLevel } from '@/audio/made-render'
 import { TAG_COLOURS, hasTag } from '@/pages/live/file-tags'
+import { soundCanMove } from '@/pages/live/stroke-passes'
 
 import type { AgentHost, SoundEntry } from '../host'
 import {
@@ -117,6 +118,8 @@ export function describeSound(host: AgentHost, sound: SoundEntry) {
     ...(keepsTime(sound.id) ? { keepsTime: true } : {}),
     // A fill or a rise: it keeps time and does not come round, so a stroke of it ends with the sound.
     ...(endsInTime(sound.id) ? { ends: true } : {}),
+    // The pip on its row: a stroke of it can differ from pass to pass (set_stroke_chords gives it chords to take in turn).
+    ...(soundCanMove(sound.id) ? { passesCanDiffer: true } : {}),
     ...(sound.description ? { description: sound.description } : {}),
     ...(sound.pack ? { pack: sound.pack } : {}),
     strokes: used?.strokes ?? 0,
