@@ -338,8 +338,8 @@ describe('a pass of a generated sound', () => {
         }
       }
     }
-    // A drone, a pad, a hit and a phrase have ways; a texture has too few notes for any.
-    expect(withWays).toEqual(['drone', 'pad', 'oneshot', 'melodic'])
+    // Every kind has ways: a texture holds a note or two, and is lent a chord.
+    expect(withWays).toEqual(['drone', 'pad', 'texture', 'oneshot', 'melodic'])
   })
 
   it('moves the notes of a sound in a key away from the white keys along that key', async () => {
@@ -372,9 +372,8 @@ describe('a pass of a generated sound', () => {
     expect(notesKey(pass(count).notes)).toBe(notesKey(pass(0).notes))
     expect(notesKey(pass(count + 1).notes)).toBe(notesKey(pass(1).notes))
     // A way with nothing to play on the sound, and a way this build's table does not have: every pass is the sound.
-    const texture = generated.generatedRecipe(MADE + 1, { seed: 1, kind: 'texture' }, C_MAJOR)
-    expect(dsp.wayTakes(takes.madeWayNotes(texture)!.playing, { way: 'rising', seed: 5, far: 0.5, key: C_MAJOR }).takes).toBeLessThan(2)
-    expect(takes.madeWayTake(texture, { way: 'rising', seed: 5, far: 50, take: 1 })).toBe(texture)
+    expect(dsp.wayTakes(asked.playing, { way: 'staggered-entries', seed: 5, far: 0.5, key: asked.key }).takes).toBeLessThan(2)
+    expect(takes.madeWayTake(sound, { way: 'staggered-entries', seed: 5, far: 50, take: 1 })).toBe(sound)
     expect(takes.madeWayTake(sound, { way: 'no-such-way', seed: 5, far: 50, take: 1 })).toBe(sound)
   })
 
