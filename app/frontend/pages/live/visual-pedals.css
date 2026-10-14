@@ -1,0 +1,41 @@
+/*
+  The pedals on the picture (`pages/live/visual-pedal-layer.tsx`): a layer as large as the picture, and on it each
+  effect's own plate where the piece says it lies. Plain rules, since the window on a second screen shows the same
+  layer and has none of the app's own stylesheet (`visual-pedals-page.css`).
+*/
+.al-pedals {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  /* The picture under it keeps its presses, but for the pedals themselves where they can be moved. */
+  pointer-events: none;
+  /* A pedal's shade is a share of the picture's height. */
+  container-type: size;
+}
+
+.al-pedal {
+  position: absolute;
+  inline-size: max-content;
+  /* What lies on a table throws a soft shade on it, down and a little to the side. */
+  filter: drop-shadow(0 0.5cqb rgb(0 0 0 / 0.45)) drop-shadow(0.3cqb 1.6cqb 1.4cqb rgb(0 0 0 / 0.4));
+}
+
+.al-pedals[data-moves] > .al-pedal {
+  pointer-events: auto;
+  cursor: grab;
+  touch-action: none;
+}
+
+.al-pedals[data-moves] > .al-pedal:active {
+  cursor: grabbing;
+}
+
+.al-pedals[data-moves] > .al-pedal[data-picked] {
+  outline: 1px solid var(--lm-accent, #fff);
+  outline-offset: 2px;
+}
+
+/* A plate on the picture is one thing: in a chain it stretches to its row, here it is as large as it is. */
+.al-pedal .lm-plate {
+  align-self: auto;
+}

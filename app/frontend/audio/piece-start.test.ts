@@ -344,6 +344,20 @@ describe('another start', () => {
     expect(isUntouchedStart(fourth)).toBe(true)
   })
 
+  it('does not give a start’s reverb the id a pedal on the picture still names', () => {
+    const first = startedScore(start({ space: 'cavern' }))
+    const reverb = first.master.inserts.find((device) => device.deviceId === 'swarm-reverb')!
+    // The pedal lies on the cavern; the piece goes to the plate, which takes the cavern off, and the pedal stays.
+    const laid = apply(first, [{ type: 'score.setMeta', patch: { visuals: { pedals: [{ device: reverb.id, x: 0.5, y: 0.5, size: 0.3 }] } } }])
+    const plate = apply(laid, startOps(laid, start({ space: PLATE_SPACE })))
+    expect(chainOf(plate)).not.toContain('swarm-reverb')
+
+    // Back to the cavern: a new reverb, under an id of its own.
+    const again = apply(plate, startOps(plate, start({ space: 'cavern' })))
+    const now = again.master.inserts.find((device) => device.deviceId === 'swarm-reverb')!
+    expect(now.id).not.toBe(reverb.id)
+  })
+
   it('leaves alone the effects somebody put on the master, and a tool that was switched off', () => {
     let score = startedScore(start({ space: 'hall' }))
     const [, eq] = score.master.inserts

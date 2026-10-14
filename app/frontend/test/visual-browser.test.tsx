@@ -15,15 +15,20 @@ import { useMemo, useState, useSyncExternalStore } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { resolveInfo } from '@kieranklaassen/live-mix/react'
+import type { Device } from '@kieranklaassen/live-mix'
 import {
   addVisual,
   emptyVisualSet,
+  layPedal,
   linkVisual,
+  PEDAL_FIRST_SIZE,
+  PEDAL_MOST_TURN,
   STYLE_KNOBS,
   VISUAL_BENDS,
   VISUAL_GROUPS,
   VISUAL_MAX,
   VISUAL_PALETTES,
+  VISUAL_PEDALS_MAX,
   VISUAL_SOURCES,
   VISUAL_STYLES,
   type VisualSet,
@@ -33,12 +38,20 @@ import {
 
 import VisualBrowser, { visualWhere } from '@/pages/live/visual-browser'
 import { VISUAL_DRAG_MIME, type VisualDragPayload } from '@/pages/live/visual-drag'
-import { VISUALS_FULL_NOTE, visualEdits, type TriedVisual, type VisualsControl, type VisualsStore } from '@/pages/live/visuals-control'
+import { laidPedals, type PedalDevice } from '@/pages/live/visual-pedals'
+import { PEDALS_FULL_NOTE, VISUALS_FULL_NOTE, visualEdits, type TriedVisual, type VisualsControl, type VisualsStore } from '@/pages/live/visuals-control'
 
 import { undescribedControls } from './info-coverage'
 
 
 afterEach(cleanup)
+
+const NO_EFFECTS: readonly PedalDevice[] = []
+
+/** An effect of the piece as the tab lists it: the tab draws no plate, so nothing of the effect itself is read. */
+function effectOf(id: string, name: string, where = 'Master', index = 0): PedalDevice {
+  return { id, device: {} as Device, channel: 'master', sampleId: null, index, source: null, name, where }
+}
 
 /** The visuals as the arrangement keeps them, with what was written and every gesture that was opened and closed. */
 interface TestStore extends VisualsStore {
@@ -76,7 +89,9 @@ interface Kept {
   sectionShown: boolean
   full: boolean
   screen: boolean
+  pickedPedal: string | null
   select(id: string | null): void
+  pickPedal(device: string | null): void
 }
 
 interface HarnessProps {
@@ -93,11 +108,13 @@ interface HarnessProps {
   away?: boolean
   /** The browser lets no window open. */
   windowsRefused?: boolean
+  /** The effects the piece has, as far as the tab lists them. */
+  effects?: readonly PedalDevice[]
   onDragChange?: (dragged: VisualDragPayload | null) => void
 }
 
 /** The tab on a page that keeps what the live page keeps, and draws again whenever the visuals change. */
-function Harness({ store, kept, strokes = {}, selectedStrokeId = null, beatsPerBar = 4, drawn = true, selectedId: selectedAtFirst = null, tried: triedAtFirst = null, away = false, windowsRefused = false, onDragChange }: HarnessProps) {
+function Harness({ store, kept, strokes = {}, selectedStrokeId = null, beatsPerBar = 4, drawn = true, selectedId: selectedAtFirst = null, tried: triedAtFirst = null, away = false, windowsRefused = false, effects = NO_EFFECTS, onDragChange }: HarnessProps) {
   const set = useSyncExternalStore(store.subscribe, () => store.visuals)
   const [selectedId, select] = useState<string | null>(selectedAtFirst)
   const [tried, setTried] = useState<TriedVisual | null>(triedAtFirst)
@@ -106,6 +123,7 @@ function Harness({ store, kept, strokes = {}, selectedStrokeId = null, beatsPerB
   // The window for the picture, as far as the tab knows of it: open or not.
   const [screenOpen, setScreenOpen] = useState(false)
   const [screenRefused, setScreenRefused] = useState(false)
+  const [pickedPedal, pickPedal] = useState<string | null>(null)
   const edits = useMemo(() => visualEdits(store), [store])
   const control: VisualsControl = {
     ...edits,
@@ -127,8 +145,12 @@ function Harness({ store, kept, strokes = {}, selectedStrokeId = null, beatsPerB
     },
     closeScreen: () => setScreenOpen(false),
     drawn,
+    effects,
+    laid: laidPedals(set, effects),
+    pickedPedal,
+    pickPedal,
   }
-  kept.now = { selectedId, tried, sectionShown, full, screen: screenOpen, select }
+  kept.now = { selectedId, tried, sectionShown, full, screen: screenOpen, pickedPedal, select, pickPedal }
   if (away) return null
   return (
     <VisualBrowser
@@ -160,7 +182,7 @@ function pieceOf(...visuals: { kind: string; variation?: 0 | 1; stroke?: string;
   return set
 }
 
-const part = (id: 'piece' | 'styles') => screen.getByTestId(`visual-part-${id}`)
+const part = (id: 'piece' | 'styles' | 'pedals') => screen.getByTestId(`visual-part-${id}`)
 const partShown = () => screen.getByTestId('visual-browser').getAttribute('data-part')
 const styleRows = () => screen.queryAllByTestId('visual-style-row')
 const styleRow = (id: string) => styleRows().find((row) => row.getAttribute('data-row-key') === id)!
@@ -815,5 +837,106 @@ describe('Piece', () => {
     expect(onDragChange).toHaveBeenLastCalledWith({ visualId: set.list[0].id, name: 'Dot screen b' })
     fireEvent.dragEnd(pieceRows()[0])
     expect(onDragChange).toHaveBeenLastCalledWith(null)
+  })
+})
+
+describe('Pedals: the effects of the piece, and the ones that lie on the picture', () => {
+  const ECHO = effectOf('echo-1', 'Tape Echo')
+  const HALL = effectOf('hall-1', 'Hall', 'Rain', 0)
+  const rows = () => screen.queryAllByTestId('pedal-row')
+  const row = (id: string) => rows().find((each) => each.getAttribute('data-row-key') === id)!
+  const pedalsOf = (store: TestStore) => store.visuals.pedals
+  const knob = (id: string) => within(screen.getByTestId(`pedal-${id}`)).getByRole('slider')
+
+  function drawPedals(visuals: VisualSet = emptyVisualSet(), effects: readonly PedalDevice[] = [ECHO, HALL]) {
+    const view = draw(visuals, { effects })
+    fireEvent.click(part('pedals'))
+    return view
+  }
+
+  it('lists every effect with whose it is', () => {
+    drawPedals()
+    expect(partShown()).toBe('pedals')
+    expect(rows().map((each) => each.textContent)).toEqual(['Tape EchoMaster', 'HallRain'])
+    expect(rows().map((each) => each.getAttribute('aria-pressed'))).toEqual(['false', 'false'])
+    expect(screen.queryByTestId('pedal-knobs')).toBeNull()
+  })
+
+  it('says so where the piece has no effect to lay', () => {
+    drawPedals(emptyVisualSet(), [])
+    expect(screen.getByTestId('pedal-none').textContent).toContain('No effects to lay yet')
+    expect(rows()).toEqual([])
+  })
+
+  it('lays an effect on the picture at a press, in one step, and picks it', () => {
+    const { store, kept } = drawPedals()
+    fireEvent.click(row('hall-1'))
+    expect(pedalsOf(store)).toEqual([{ device: 'hall-1', x: 0.2, y: 0.7, size: PEDAL_FIRST_SIZE, turn: -2 }])
+    expect(store.labels).toEqual(['Lay pedal on the picture'])
+    expect(kept.now.pickedPedal).toBe('hall-1')
+    expect(row('hall-1').getAttribute('aria-pressed')).toBe('true')
+    expect(row('hall-1').hasAttribute('data-on')).toBe(true)
+    expect(within(screen.getByTestId('pedal-knobs')).getByText('Hall')).toBeTruthy()
+  })
+
+  it('picks the pedal that lies there at a press on its row, and lets go of it at the next', () => {
+    const { store, kept } = drawPedals(layPedal(emptyVisualSet(), 'echo-1').set)
+    fireEvent.click(row('echo-1'))
+    expect(kept.now.pickedPedal).toBe('echo-1')
+    fireEvent.click(row('echo-1'))
+    expect(kept.now.pickedPedal).toBeNull()
+    // Neither press is an edit of the piece.
+    expect(store.labels).toEqual([])
+  })
+
+  it('takes the pedal of an effect that went from the piece off when another is laid', () => {
+    const { store } = drawPedals(layPedal(emptyVisualSet(), 'gone-1').set)
+    fireEvent.click(row('echo-1'))
+    expect(pedalsOf(store).map((pedal) => pedal.device)).toEqual(['echo-1'])
+    expect(store.labels).toHaveLength(1)
+  })
+
+  it('lays no more than a picture holds, and says why', () => {
+    const many = Array.from({ length: VISUAL_PEDALS_MAX + 1 }, (_, index) => effectOf(`fx-${index}`, `Effect ${index}`, 'Master', index))
+    let set = emptyVisualSet()
+    for (const effect of many.slice(0, VISUAL_PEDALS_MAX)) set = layPedal(set, effect.id).set
+    const { store } = drawPedals(set, many)
+    const last = row(`fx-${VISUAL_PEDALS_MAX}`)
+    expect(last.getAttribute('aria-disabled')).toBe('true')
+    expect(infoOf(last)?.text).toBe(PEDALS_FULL_NOTE)
+    fireEvent.click(last)
+    expect(pedalsOf(store)).toHaveLength(VISUAL_PEDALS_MAX)
+    expect(store.labels).toEqual([])
+  })
+
+  it('shows the picked pedal\'s place, size and turn, and takes it off the picture', () => {
+    const { store } = drawPedals(layPedal(emptyVisualSet(), 'echo-1', { x: 0.25, y: 0.5, size: 0.5, turn: 10 }).set)
+    fireEvent.click(row('echo-1'))
+    expect(knob('across').getAttribute('aria-valuenow')).toBe('25')
+    expect(knob('down').getAttribute('aria-valuenow')).toBe('50')
+    expect(knob('size').getAttribute('aria-valuenow')).toBe('50')
+    expect(knob('turn').getAttribute('aria-valuenow')).toBe('10')
+    expect(knob('turn').getAttribute('aria-valuemax')).toBe(String(PEDAL_MOST_TURN))
+
+    fireEvent.click(screen.getByTestId('pedal-lift'))
+    expect(pedalsOf(store)).toEqual([])
+    expect(store.labels).toEqual(['Take pedal off the picture'])
+    // The effect is still listed, and nothing is picked under the list.
+    expect(rows()).toHaveLength(2)
+    expect(screen.queryByTestId('pedal-knobs')).toBeNull()
+  })
+
+  it('turns to Pedals when a pedal is picked elsewhere: on the picture, or by the agent', () => {
+    const { kept } = draw(layPedal(pieceOf({ kind: VISUAL_STYLES[0].id }), 'echo-1').set, { effects: [ECHO, HALL] })
+    expect(partShown()).toBe('piece')
+    act(() => kept.now.pickPedal('echo-1'))
+    expect(partShown()).toBe('pedals')
+    expect(screen.getByTestId('pedal-knobs')).toBeTruthy()
+  })
+
+  it('describes every control of the part in the Info view', () => {
+    const { container } = drawPedals(layPedal(emptyVisualSet(), 'echo-1').set)
+    fireEvent.click(row('echo-1'))
+    expect(undescribedControls(container)).toEqual([])
   })
 })

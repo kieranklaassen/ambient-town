@@ -8,6 +8,7 @@ import {
   useSyncExternalStore,
   type CSSProperties,
 } from 'react'
+import { createPortal } from 'react-dom'
 
 import {
   AGENT_AUTHOR,
@@ -88,6 +89,8 @@ import {
   keepsTime,
   laidDurationSec,
   loadSoundPacks,
+  soundPacksArrived,
+  subscribeSoundPacks,
   type VaryAmounts,
 } from '@/audio/factory-sounds'
 import { soundJob } from '@/audio/render-jobs'
@@ -333,6 +336,7 @@ import { useAppPrivacy } from './use-app-privacy'
 import { useAppUpdate } from './use-app-update'
 import { useArrangement } from './use-arrangement'
 import { useVisuals } from './use-visuals'
+import VisualPedalLayer, { type PedalMoves } from './visual-pedal-layer'
 import { screenPage } from './visual-screen'
 import { readStoredClick, readStoredGrid, storeClick, storeGrid } from './field-grid'
 import { TimeCells, type PieceTimeControls } from './time-controls'
@@ -432,6 +436,7 @@ import {
   withChords,
   type StrokeChords,
 } from './stroke-chords'
+import { roundOnPass, strokeRound, type StrokePass, type StrokeRound } from './stroke-pass-marks'
 import StrokeMenu, { type StrokeMenuWay } from './stroke-menu'
 import { keptOn, keptPlays, playsAsWhenAsked, soundsAsWhenAsked, stayLine, stayOf, stayRefusal, strokeOnPass, strokeSoundsNow, strokesGivenStay, withStay } from './stroke-passes'
 import {
@@ -1704,9 +1709,20 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     inputOpen,
     storage: browserStorage(),
     screenPage: screenPage(agentServer !== undefined),
+    sounds,
   })
   visualNote.current = visuals.note
   const visualControl = visuals.control
+  // A pedal on the picture is moved by dragging it there, one step a drag, and picked by a press.
+  const pedalMoves = useMemo(
+    (): PedalMoves => ({
+      begin: visualControl.beginGesture,
+      move: visualControl.movePedal,
+      end: visualControl.endGesture,
+      pick: visualControl.pickPedal,
+    }),
+    [visualControl.beginGesture, visualControl.movePedal, visualControl.endGesture, visualControl.pickPedal],
+  )
   // A visual on its way from the browser: the drawer steps aside for it as it does for a sound.
   const [visualDrag, setVisualDrag] = useState<VisualDragPayload | null>(null)
   useEffect(() => {
@@ -2153,6 +2169,29 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     }
     return tags
   }, [regions, lanePassOf, pass, keyShift])
+  // What each stroke shows of its passes (stroke-pass-marks.ts): how many different ones it has, which sounds and
+  // which comes next. The round of a stroke is worked out when the strokes change or the packs' sounds arrive,
+  // whose notes say which turns are the same; what it shows is read off it when a lane's pass moves on.
+  const packsIn = useSyncExternalStore(subscribeSoundPacks, soundPacksArrived, soundPacksArrived)
+  const strokeRounds = useMemo(() => {
+    const rounds = new Map<string, StrokeRound>()
+    for (const region of regions) {
+      const round = strokeRound(region)
+      if (round) rounds.set(region.id, round)
+    }
+    return rounds
+    // The packs are asked for by `strokeRound`, not read here: their arrival is when it answers anew.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [regions, packsIn])
+  const strokePasses = useMemo(() => {
+    const shown = new Map<string, StrokePass>()
+    if (strokeRounds.size === 0) return shown
+    for (const region of regions) {
+      const round = strokeRounds.get(region.id)
+      if (round) shown.set(region.id, roundOnPass(region, round, lanePassOf.get(region.sampleId) ?? pass))
+    }
+    return shown
+  }, [regions, strokeRounds, lanePassOf, pass])
 
   const changeZoom = useCallback((next: number) => {
     const kept = clampZoom(next)
@@ -6392,6 +6431,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       full: visualControl.full,
       screen: visualControl.screen,
       selectedId: visualControl.selectedId,
+      pedal: visualControl.pickedPedal,
       drawn: visualControl.drawn,
     },
     map: { mode: mapping.mode, picked: mapping.selected?.key ?? null, waiting: mapping.waiting },
@@ -6746,6 +6786,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     setAgentModel: async (id) => agentKey.key?.setModel(id),
     showBrowser: (view) => setBrowserView((previous) => ({ ...previous, ...view })),
     selectVisual: visualControl.select,
+    selectPedal: visualControl.pickPedal,
     showVisuals: (show) => {
       if (show.section !== undefined) visualControl.setSectionShown(show.section)
       if (show.full !== undefined) visualControl.setFull(show.full)
@@ -7774,11 +7815,19 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
               label="The picture of the visuals, filling the window"
               fps={60}
               always
-              className="h-full w-full"
-              info={infoProps('Picture', 'The picture of the visuals, filling the window. A click on it, or Escape, brings the page back.')}
-            />
+              className="relative h-full w-full"
+              info={infoProps('Picture', 'The picture of the visuals, filling the window. A click on it, or Escape, brings the page back. A pedal that lies on it is dragged to where it should lie.')}
+            >
+              <VisualPedalLayer live={live} pedals={visualControl.laid} picked={visualControl.pickedPedal} moves={pedalMoves} testId="visual-full-pedals" />
+            </VisualPicture>
           </div>
         )}
+        {/* The window on a second screen is this page's to draw the pedals into: the real effects, with that window's frames. */}
+        {visuals.screen.layer &&
+          createPortal(
+            <VisualPedalLayer live={live} pedals={visualControl.laid} frame={visuals.screen.frame} theme={scheme} testId="visual-screen-pedals" />,
+            visuals.screen.layer,
+          )}
         <ShortcutOverlay
           open={shortcutsOpen}
           onClose={() => setShortcutsOpen(false)}
@@ -8170,16 +8219,18 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
                   frameAt={visuals.frameAt}
                   label="The picture of the visuals"
                   still={visualFull}
-                  className="h-full w-full"
+                  className="relative h-full w-full"
                   testId="visual-picture"
                   info={infoProps(
                     'Picture',
                     infoText(
                       'The picture the visuals of this piece make, as it follows the music: the strokes at the playhead, what the master sounds like, the dials of the perform deck, the keys and the live input.',
-                      'While a style is picked under Styles it shows that style alone. Full fills the window with it.',
+                      'While a style is picked under Styles it shows that style alone. Full fills the window with it. A pedal that lies on it is dragged to where it should lie.',
                     ),
                   )}
-                />
+                >
+                  <VisualPedalLayer live={live} pedals={visualControl.laid} picked={visualControl.pickedPedal} moves={pedalMoves} />
+                </VisualPicture>
               }
               strokeName={(strokeId) => regions.find((region) => region.id === strokeId)?.name ?? null}
               selectedStrokeId={selected?.id ?? null}
@@ -8303,6 +8354,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           regions={regions}
           sittingOut={sittingOut}
           chordTags={chordTags}
+          strokePasses={strokePasses}
           onStrokeMenu={openStrokeMenu}
           onStrokeMenuTakeBack={takeBackStrokeMenu}
           clipFades={clipFades}

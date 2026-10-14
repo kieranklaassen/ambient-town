@@ -157,6 +157,7 @@ import {
   type SampleRegion,
 } from './timeline-model'
 import { strokeAudioId } from './stroke-chords'
+import type { StrokePass } from './stroke-pass-marks'
 import {
   ZOOM_MIN,
   barRulerLabel,
@@ -259,15 +260,17 @@ export interface SampleInfo {
  * The wave a stroke shows: its variant's once that is read, its sound's
  * until then. A ghost has its variant from when it is proposed, and shows the
  * wave of the stroke that will be kept from it. A stroke that takes chords
- * in turn shows the wave of the one it starts on.
+ * in turn shows the wave of the one that sounds (`sounding`, the audio of
+ * the pass its lane is on: stroke-pass-marks.ts) once that is read, and until
+ * then, or told of no pass, the wave of the one it starts on.
  */
 export function strokePeaks(
   sampleInfo: ReadonlyMap<number, SampleInfo>,
   stroke: Pick<SampleRegion, 'sampleId' | 'variant' | 'chords'>,
+  sounding?: number,
 ): WaveformPeaks | null {
-  const played = strokeAudioId(stroke)
-  const varied = played === stroke.sampleId ? null : sampleInfo.get(played)?.peaks
-  return varied ?? sampleInfo.get(stroke.sampleId)?.peaks ?? null
+  const of = (sampleId: number): WaveformPeaks | null => sampleInfo.get(sampleId)?.peaks ?? null
+  return (sounding === undefined ? null : of(sounding)) ?? of(strokeAudioId(stroke)) ?? of(stroke.sampleId)
 }
 
 /** The sample the paint tool lays down. */
@@ -683,6 +686,11 @@ interface TimelineProps {
   /** The chord each stroke that takes chords in turn is on in the playing pass, by the stroke's id: said on the stroke. */
   chordTags?: ReadonlyMap<string, string>
   /**
+   * What each stroke played from notes shows of its passes in the playing pass, by the stroke's id: how many
+   * different ones it has, which sounds and which comes next (stroke-pass-marks.ts). A stroke of a recording has none.
+   */
+  strokePasses?: ReadonlyMap<string, StrokePass>
+  /**
    * A stroke was asked for its menu, at this place in the window: a right-click on it, or a finger that rested on
    * it (`STROKE_HOLD_MS`). Left out, a right-click is the browser's and a finger's rest is only a hold. `on` is
    * the same place on the timeline, which the menu's Split here cuts at (`stroke-split.ts`).
@@ -911,6 +919,7 @@ export default function Timeline({
   alsoSelected,
   sittingOut,
   chordTags,
+  strokePasses,
   onStrokeMenu,
   onStrokeMenuTakeBack,
   depth,
@@ -3436,13 +3445,18 @@ export default function Timeline({
                         leftPx < startToPx ||
                         (leftPx < drawnToPx && leftPx + strokeSize(region, pxPerSec, rowPx).width > drawnFromPx)
                       if (!drawn) return <StrokePlace key={region.id} clip={region} pxPerSec={pxPerSec} rowPx={rowPx} />
+                      // Its passes, where it is played from notes: the wave is the sounding one's, and the next waits behind it.
+                      const shown = strokePasses?.get(region.id)
                       return (
                         <TimelineClip
                           key={region.id}
                           clip={region}
                           fades={clipFades.get(region.id) ?? region}
                           crossfade={crossfaded.fadeIn.has(region.id) || crossfaded.fadeOut.has(region.id)}
-                          peaks={strokePeaks(sampleInfo, region)}
+                          peaks={strokePeaks(sampleInfo, region, shown?.audio)}
+                          passes={shown?.count}
+                          passOn={shown?.on}
+                          nextPeaks={shown?.nextAudio == null ? null : (sampleInfo.get(shown.nextAudio)?.peaks ?? null)}
                           analysis={sampleInfo.get(region.sampleId)?.analysis ?? null}
                           brush={brushColours.get(region.sampleId) ?? 1}
                           pxPerSec={pxPerSec}

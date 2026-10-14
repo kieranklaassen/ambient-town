@@ -37,7 +37,10 @@ export { AUTOMATION_RANGE_DB, sampleSourceId }
  * The turns a stroke's clip takes, or undefined for a stroke that plays one
  * audio on every pass. The engine takes them: each chord's audio for `every`
  * passes of the stroke's lane (`stroke-chords.ts`), or each place of a way's
- * order for as many passes as the way holds one (`stroke-ways.ts`).
+ * order for as many passes as the way holds one (`stroke-ways.ts`). What the
+ * field draws of a stroke's passes is read from here too
+ * (`stroke-pass-marks.ts`), so a new way for a stroke to change from pass to
+ * pass is written here once.
  */
 export function strokeTurns(region: Sounding, audio: readonly number[] = strokeAudioIds(region)): ClipTurns | undefined {
   if (audio.length <= 1) return undefined

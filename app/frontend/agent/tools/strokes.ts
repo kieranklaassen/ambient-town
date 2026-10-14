@@ -58,6 +58,7 @@ import {
   type GaveWay,
   type StrokeRange,
 } from '@/pages/live/stroke-range'
+import { marksOnPass } from '@/pages/live/stroke-pass-marks'
 import { SPLIT_SHORTEST, splitAsides, splitHeld, splitStrokesAt } from '@/pages/live/stroke-split'
 import {
   MAX_PASS_CELLS,
@@ -413,6 +414,20 @@ function lanePassIn(host: AgentHost): (stroke: SampleRegion) => number {
 }
 
 /**
+ * What the field draws of a stroke's passes (pages/live/stroke-pass-marks.ts):
+ * nothing for a stroke of a recording; for one played from notes how many
+ * different passes it has, 1 where it plays the same every pass; and where
+ * they differ which one sounds on the pass that is playing and which comes
+ * next, counted from 1 as its pips stand, left to right.
+ */
+function describePasses(stroke: SampleRegion, pass: number): { differentPasses?: { count: number; sounding?: number; next?: number } } {
+  const shown = marksOnPass(stroke, pass)
+  if (!shown) return {}
+  if (shown.next === null) return { differentPasses: { count: shown.count } }
+  return { differentPasses: { count: shown.count, sounding: shown.on + 1, next: shown.next + 1 } }
+}
+
+/**
  * A stroke as the tools hand it over: what it is, where its row puts it in
  * the depth of the field, what a chance does to it, and what it stays on
  * where it stays on a pass. A stroke in front, or any stroke on a flat field,
@@ -434,6 +449,7 @@ export function describeIn(host: AgentHost) {
       ...describeChords(stroke, on, shift),
       ...describeWay(stroke),
       ...describeStay(stroke, shift),
+      ...describePasses(stroke, on),
       ...describeChance(stroke, on, seed),
       ...lasts,
     }
@@ -847,7 +863,7 @@ export const strokeTools: AgentTool[] = [
     name: 'set_stroke_chords',
     title: 'Set the chords of strokes',
     description:
-      `Sets the chords strokes play: the Chords part of a stroke's menu (a right-click on the stroke, or Chords on the selected stroke's row). A stroke of a factory sound loops on one chord; with steps it takes several in turn, the first for its first passes, the next for the ones after, round and round, so one stroke is a progression. A step is how far a chord is along the key from the chord the sound is written on: 0 its own, 2 a third up, 3 a fourth up, -2 a third down, -3 a fourth down, 1 and -1 a step (${CHORD_STEP_RANGE[0]} to ${CHORD_STEP_RANGE[1]}); every chord is one of the piece's key, and list_strokes and the answer name each one (C, Am, F). every is how many passes of the stroke's lane a chord lasts (default ${DEFAULT_CHORD_PASSES}; the menu offers ${CHORD_PASS_CHOICES.join(', ')}): a pass is one time round the loop, or round the sound's own lane where Repeats (set_realign) gave it one, counted from Stop, so which chord sounds on a pass is the same every time and an export of several passes has the changes in it. One step holds the stroke on that chord for good. random draws four chords nobody chose for each stroke, starting on its own, from the piece's seed. Empty steps, or neither steps nor random, takes the chords off. The chord inside one pass does not change: for a progression inside the loop, lay several strokes and hold each on its chord. Only factory sounds have chords: a made sound, a file or a take is audio, and such a stroke is listed under unchanged with why, as is one whose sound cannot be put on a chord asked for (the answer says which it can take). A chord a stroke is on already, on any turn, may stay in its steps though its sound is not offered it, where the library still plays the sound there (list_strokes shows such a step in a piece saved when the sound was offered others), so its other turns can be changed; a stroke none of whose turns is on it is not given it. A piece holds ${MAX_CHORD_SOUNDS} chords of sounds between all its strokes (two strokes on the same chord of the same sound share one): past that the strokes asked first are given theirs and the rest are listed under unchanged. The audio of each chord is rendered before the strokes change, so one that is sounding does not fall silent. Again (vary_strokes) keeps a stroke's chords. A stroke played a way (set_stroke_way) has a way or chords in turn: it can be held on one chord, where its way is counted anew on the new notes (and taken off, wayTakenOff, where fewer than two different passes are left), and steps of several chords or random leave it listed under unchanged. All strokes of one call are one undo step.`,
+      `Sets the chords strokes play: the Chords part of a stroke's menu (a right-click on the stroke, or Chords on the selected stroke's row). A stroke of a factory sound loops on one chord; with steps it takes several in turn, the first for its first passes, the next for the ones after, round and round, so one stroke is a progression. A step is how far a chord is along the key from the chord the sound is written on: 0 its own, 2 a third up, 3 a fourth up, -2 a third down, -3 a fourth down, 1 and -1 a step (${CHORD_STEP_RANGE[0]} to ${CHORD_STEP_RANGE[1]}); every chord is one of the piece's key, and list_strokes and the answer name each one (C, Am, F). every is how many passes of the stroke's lane a chord lasts (default ${DEFAULT_CHORD_PASSES}; the menu offers ${CHORD_PASS_CHOICES.join(', ')}): a pass is one time round the loop, or round the sound's own lane where Repeats (set_realign) gave it one, counted from Stop, so which chord sounds on a pass is the same every time and an export of several passes has the changes in it. One step holds the stroke on that chord for good. random draws four chords nobody chose for each stroke, starting on its own, from the piece's seed. Empty steps, or neither steps nor random, takes the chords off. The chord inside one pass does not change: for a progression inside the loop, lay several strokes and hold each on its chord. Only factory sounds have chords: a made sound, a file or a take is audio, and such a stroke is listed under unchanged with why, as is one whose sound cannot be put on a chord asked for (the answer says which it can take). A chord a stroke is on already, on any turn, may stay in its steps though its sound is not offered it, where the library still plays the sound there (list_strokes shows such a step in a piece saved when the sound was offered others), so its other turns can be changed; a stroke none of whose turns is on it is not given it. A piece holds ${MAX_CHORD_SOUNDS} chords of sounds between all its strokes (two strokes on the same chord of the same sound share one): past that the strokes asked first are given theirs and the rest are listed under unchanged. The audio of each chord is rendered before the strokes change, so one that is sounding does not fall silent. Again (vary_strokes) keeps a stroke's chords. The answer and list_strokes say what the pips on a stroke show, under differentPasses: count is how many different passes the stroke has (two chords its sound plays the same notes on count once; 1 is a stroke that plays the same every pass, also one that stays on a pass (set_stroke_stay) while it stays; a file, a take or a made sound has no differentPasses), and where count is over 1, sounding is which of them sounds on this pass and next which different one comes after it. Both are places among the stroke's different passes, numbered from 1 in the order they first come, as the pips stand: they are not passes of the loop, and a stroke that sits this pass out (soundsThisPass false) still says which it would be on. list_stroke_passes says what each pass plays. list_sounds marks with passesCanDiffer the sounds whose strokes can take chords in turn. A stroke played a way (set_stroke_way) has a way or chords in turn: it can be held on one chord, where its way is counted anew on the new notes (and taken off, wayTakenOff, where fewer than two different passes are left), and steps of several chords or random leave it listed under unchanged. All strokes of one call are one undo step.`,
     area: 'strokes',
     input: object(
       {

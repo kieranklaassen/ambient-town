@@ -101,7 +101,9 @@ when it is let move.
 - The stroke says that it stays: its tag reads the chord and "stays" ("F
   stays"), which of its different passes for a stroke played a way ("the
   third stays"), or "stays" alone for a stroke with neither; it is never
-  drawn faint; its Info text says so.
+  drawn faint; its Info text says so. A stroke that has pips has one pip
+  while it stays and draws the wave of the kept pass, where it had a pip for
+  each different pass (`docs/stroke-chords.md`, `stroke-pass-marks.ts`).
 - **Again** keeps Stay (the new variant is played on the kept chord), and so
   do a move, a split, a copy and a duplicate. Other chords keep the stroke
   on the same turn of the new list, however long each chord now lasts (its

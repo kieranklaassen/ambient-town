@@ -33,7 +33,9 @@ import { ENERGY_DIAL, SPACE_DIAL, TONE_DIAL, type PerformRig } from './perform'
 import type { PlayheadStore } from './playhead-store'
 import { clipPhaseSec, isClipLooping, passSourceStartSec, soundingPassSec, strokeGainDb } from './timeline-clips'
 import { ROOM_ROWS, type SampleRegion } from './timeline-model'
-import { useVisualScreen } from './use-visual-screen'
+import { useRenderCount } from './use-render-count'
+import { useVisualScreen, type VisualScreen } from './use-visual-screen'
+import { laidPedals, pedalDevices, type PedalSound } from './visual-pedals'
 import { visualEdits, type TriedVisual, type VisualsControl } from './visuals-control'
 import { readStoredSwitch, storeSwitch } from './workstation-layout'
 
@@ -66,6 +68,8 @@ export interface UseVisualsOptions {
   storage: StorageLike | null
   /** Where the screen's page stands, as seen from this one (`visual-screen.ts`). */
   screenPage: string
+  /** The sounds of the piece: each has a channel whose effects can lie on the picture. */
+  sounds: readonly PedalSound[]
 }
 
 export interface Visuals {
@@ -76,11 +80,13 @@ export interface Visuals {
   pieceFrameAt(nowMs: number): VisualFrame
   /** A note was played on the keys, this loud (0 to 1). */
   note(gain: number): void
+  /** The window the picture shows in, as far as the page draws into it: where its pedals go (`use-visual-screen.ts`). */
+  screen: Pick<VisualScreen, 'layer' | 'frame'>
 }
 
 export function useVisuals(options: UseVisualsOptions): Visuals {
   const { arrangement, set, strokes, engineRef, started, playhead, transportRef, perform, storage } = options
-  const { kindOf, onsetsOf, brushColours, scheme, silentSounds, inputOpen, screenPage } = options
+  const { kindOf, onsetsOf, brushColours, scheme, silentSounds, inputOpen, screenPage, sounds } = options
 
   // The strokes as the visuals follow them: made again only when the piece or its colours change.
   const followed = useMemo((): FollowedStroke[] => {
@@ -198,6 +204,21 @@ export function useVisuals(options: UseVisualsOptions): Visuals {
 
   const pieceFrameAt = useCallback((nowMs: number) => desk.frame(nowMs), [desk])
 
+  // The pedals on the picture: the piece says which effect lies where, and the graph has the effect. The effects
+  // are found again each time the graph has caught up with the piece, since it makes them anew.
+  const live = started ? engineRef.current : null
+  const rendered = useRenderCount(live)
+  const effects = useMemo(
+    () => (live ? pedalDevices(live, sounds) : []),
+    // `rendered` stands for the graph: its effects are other objects after a render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [live, sounds, rendered],
+  )
+  const laid = useMemo(() => laidPedals(set, effects), [set, effects])
+  const [pickedPedal, pickPedal] = useState<string | null>(null)
+  // A pedal that no longer lies there (taken off, undone, its effect gone) is no longer picked.
+  const picked = laid.some(({ pedal }) => pedal.device === pickedPedal) ? pickedPedal : null
+
   // The picture in a window of its own: the piece's own, never a style that is only being looked at here.
   const screen = useVisualScreen({ frameAt: pieceFrameAt, page: screenPage })
 
@@ -217,9 +238,13 @@ export function useVisuals(options: UseVisualsOptions): Visuals {
       screenRefused: screen.refused,
       openScreen: screen.open,
       closeScreen: screen.close,
+      effects,
+      laid,
+      pickedPedal: picked,
+      pickPedal,
       drawn,
     }),
-    [edits, set, selected, tried, sectionShown, setSectionShown, full, screen.shown, screen.refused, screen.open, screen.close, drawn],
+    [edits, set, selected, tried, sectionShown, setSectionShown, full, screen.shown, screen.refused, screen.open, screen.close, effects, laid, picked, drawn],
   )
 
   const triedRef = useRef(tried)
@@ -232,5 +257,5 @@ export function useVisuals(options: UseVisualsOptions): Visuals {
     [desk],
   )
   const note = useCallback((gain: number) => desk.note(gain), [desk])
-  return { control, frameAt, pieceFrameAt, note }
+  return { control, frameAt, pieceFrameAt, note, screen }
 }

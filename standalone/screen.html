@@ -27,6 +27,9 @@
       canvas { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; display: block; }
       /* A picture that no longer comes stays where it stopped, dimmed under what the page says of it. */
       body:not([data-standing='live']) canvas { opacity: 0.2; }
+      /* What lies on the picture (the pedals) is drawn here by the page with the piece, and goes when that page does. */
+      #pedals { position: absolute; inset: 0; }
+      body:not([data-standing='live']) #pedals { display: none; }
       .say {
         position: absolute;
         inset: 0;
@@ -56,6 +59,7 @@
   </head>
   <body data-rest>
     <canvas id="picture" role="img" aria-label="The picture of the piece"></canvas>
+    <div id="pedals"></div>
     <div class="say" id="say" role="status"></div>
     <div class="hint" id="hint" aria-hidden="true"></div>
     <script type="module" src="./screen.ts"></script>

@@ -145,6 +145,7 @@ describe('get_visuals', () => {
       palette: DEFAULT_PALETTE,
       grain: 0.5,
       visuals: [],
+      pedals: [],
       shown: NOTHING_SHOWN,
       drawn: true,
     })
@@ -209,6 +210,7 @@ describe('add_visual', () => {
           selected: true,
         },
       ],
+      pedals: [],
       shown: NOTHING_SHOWN,
       drawn: true,
     })
