@@ -39,6 +39,7 @@ import { generateAndKeep } from '@/agent/tools/generating'
 import { fillSketchWith } from '@/agent/tools/sketches'
 import { GENERATED_KIND_LABELS, factoryShift } from '@/audio/generated-sounds'
 import {
+  BEATS_PER_BAR,
   BEAT_SEC,
   TAP_GAP_MS,
   barBeatsOf,
@@ -53,6 +54,7 @@ import {
   type FieldGrid,
   type TimeBase,
   type TimeSignature,
+  roundBeat,
 } from '@/audio/tempo'
 import CommandPalette from './command-palette'
 import { palettePlaces, type PaletteAsk } from './palette'
@@ -181,6 +183,7 @@ import {
 import type { InstrumentFormat } from '@/audio/instrument-files'
 import { instrumentPatchId, instrumentStamp, renderInstrumentPreview } from '@/audio/instrument-preview'
 import { ZONE_INSTRUMENT } from '@/audio/made-instruments'
+import { visualLabel } from '@/visuals/model'
 import { MadeLibrary, followOtherTabs, madeSampleItem } from './made-library'
 import { madeInstrumentLine, useMadeInstrument } from './use-made-instrument'
 import { followHeldActions, type HeldAction } from './map-holds'
@@ -331,6 +334,7 @@ import { useAgentKey } from './use-agent-key'
 import { useAppPrivacy } from './use-app-privacy'
 import { useAppUpdate } from './use-app-update'
 import { useArrangement } from './use-arrangement'
+import { useVisuals } from './use-visuals'
 import { readStoredClick, readStoredGrid, storeClick, storeGrid } from './field-grid'
 import { TimeCells, type PieceTimeControls } from './time-controls'
 import { useAudioOutput } from './use-audio-output'
@@ -369,6 +373,10 @@ import { useWarmIntent } from './use-warm-intent'
 import { warmDevice, warmDevicesAtLeisure } from './warm-devices'
 import { useGenerate } from './use-generate'
 import { useMake, type MadeThing } from './use-make'
+import VisualBrowser from './visual-browser'
+import type { VisualDragPayload } from './visual-drag'
+import VisualPicture from './visual-picture'
+import type { TimelineVisuals } from './visuals-control'
 import { useSketchFill } from './use-sketch-fill'
 import { useFindAsk } from './use-find-ask'
 import { modeInputRefusal, recordRefusal, singRefusal } from './live-input-settings'
@@ -695,6 +703,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     seed,
     age,
     markers,
+    visuals: visualSet,
     bpm,
     bars,
     time: pieceTime,
@@ -1220,6 +1229,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   // Answer hears what is played while its answer has the floor; the keys that are down, by the note each plays.
   const answerHeard = useRef<((note: number, down: boolean) => void) | null>(null)
   const keysDown = useRef(new Map<number, number>())
+  // The visuals see a note played on the keys (`use-visuals.ts`, made further down).
+  const visualNote = useRef<(gain: number) => void>(() => {})
   const [noteRouter] = useState(
     () =>
       new NoteRouter({
@@ -1231,6 +1242,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           }
           answerHeard.current?.(played, true)
           keysDown.current.set(noteId, played)
+          visualNote.current(gain ?? 0.7)
           // On a remote the key goes down on the main station, at that instrument's own level unless it came with one.
           // A sung note has a name no key has: there it is the key nearest to where it was sung.
           if (remotePresses.noteOn(noteId >= TUNED_NOTE_BASE ? played : noteId, gain)) return
@@ -1650,6 +1662,80 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
 
   // Strokes left alone sink through the room and fade, a step each time the loop comes round.
   useStrokeAge({ engineRef, started, arrangement, playing: transport === 'playing' })
+
+  // The visuals: pictures that follow the music, kept in the piece (`visuals/model.ts`). The picture is worked
+  // out here once a frame, from the strokes at the playhead, what the master sounds like, the dials and the keys.
+  const onsetsOfSound = useCallback((sampleId: number) => shownInfo.get(sampleId)?.analysis?.onsetsSec, [shownInfo])
+  const visuals = useVisuals({
+    arrangement,
+    set: visualSet,
+    strokes: regions,
+    engineRef,
+    started,
+    playhead,
+    transportRef,
+    perform: perform.rig,
+    kindOf: kindOfSound,
+    onsetsOf: onsetsOfSound,
+    brushColours,
+    scheme,
+    silentSounds,
+    inputOpen,
+    storage: browserStorage(),
+  })
+  visualNote.current = visuals.note
+  const visualControl = visuals.control
+  // A visual on its way from the browser: the drawer steps aside for it as it does for a sound.
+  const [visualDrag, setVisualDrag] = useState<VisualDragPayload | null>(null)
+  useEffect(() => {
+    if (!visualDrag) return
+    const ended = () => setVisualDrag(null)
+    // On the way down: the Visuals section keeps its drop to itself, and a row that a drop takes off the page (the
+    // browser turns to Piece) never says its drag ended.
+    window.addEventListener('dragend', ended, true)
+    window.addEventListener('drop', ended, true)
+    return () => {
+      window.removeEventListener('dragend', ended, true)
+      window.removeEventListener('drop', ended, true)
+    }
+  }, [visualDrag])
+  // The picture fills the window until Escape: nothing else hears that key meanwhile.
+  const visualFull = visualControl.full
+  const setVisualFull = visualControl.setFull
+  useEffect(() => {
+    if (!visualFull) return
+    const leave = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      setVisualFull(false)
+    }
+    window.addEventListener('keydown', leave, true)
+    return () => window.removeEventListener('keydown', leave, true)
+  }, [visualFull, setVisualFull])
+  const timelineVisuals = useMemo((): TimelineVisuals => {
+    const names = new Map<string, string>()
+    for (const visual of visualSet.list) {
+      if (visual.stroke === null) continue
+      const before = names.get(visual.stroke)
+      names.set(visual.stroke, before ? `${before}, ${visualLabel(visual)}` : visualLabel(visual))
+    }
+    return {
+      control: visualControl,
+      snapBeat: (beat) => roundBeat(snapSec(beat * BEAT_SEC) / BEAT_SEC),
+      linked: names,
+      onDrop: (payload, strokeId) => {
+        if ('visualId' in payload) {
+          // One the piece has: onto a stroke it is linked there; on the open field it stays as it is.
+          if (strokeId !== null) visualControl.link(payload.visualId, strokeId)
+          visualControl.select(payload.visualId)
+          return
+        }
+        const made = visualControl.add(payload.kind, strokeId === null ? {} : { stroke: strokeId }, payload.variation)
+        if (made) visualControl.select(made.id)
+      },
+    }
+  }, [visualSet, visualControl])
 
   // Loops that never line up: where each sound that loops at a length of its
   // own is, and the lanes the Realign readout lists. (Where they are moves
@@ -5989,6 +6075,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     // The part of them that is selected, where one is: any other selection lets go of it.
     selectedPart: range,
     selectedMarkerId: selectedMarker?.id ?? null,
+    visuals: { section: visualControl.sectionShown, full: visualControl.full, selectedId: visualControl.selectedId, drawn: visualControl.drawn },
     map: { mode: mapping.mode, picked: mapping.selected?.key ?? null, waiting: mapping.waiting },
     deviceChannel,
     activeSound,
@@ -6340,6 +6427,11 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       automatic === undefined ? agentKey.key?.lookAgain() : agentKey.key?.setAutomatic(automatic),
     setAgentModel: async (id) => agentKey.key?.setModel(id),
     showBrowser: (view) => setBrowserView((previous) => ({ ...previous, ...view })),
+    selectVisual: visualControl.select,
+    showVisuals: (show) => {
+      if (show.section !== undefined) visualControl.setSectionShown(show.section)
+      if (show.full !== undefined) visualControl.setFull(show.full)
+    },
     saveNow,
     newSession: saved.startNew,
     listSessions: saved.refresh,
@@ -7340,6 +7432,19 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         />
         {/* After the windows a sound is worked on in: it asks about a sound that was just laid, over whatever is open. */}
         <LoopOfferWindow offer={loopOffer} byTempo={byTempo} bpm={bpm} onAnswer={answerLoop} />
+        {visualFull && (
+          // Over the whole window: a click anywhere on it, or Escape, brings the page back.
+          <div className="fixed inset-0 z-[400] cursor-pointer bg-black" onClick={() => setVisualFull(false)} data-testid="visual-full-picture" data-map-skip="">
+            <VisualPicture
+              frameAt={visuals.pieceFrameAt}
+              label="The picture of the visuals, filling the window"
+              fps={60}
+              always
+              className="h-full w-full"
+              info={infoProps('Picture', 'The picture of the visuals, filling the window. A click on it, or Escape, brings the page back.')}
+            />
+          </div>
+        )}
         <ShortcutOverlay
           open={shortcutsOpen}
           onClose={() => setShortcutsOpen(false)}
@@ -7578,7 +7683,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
          </div>
         </header>
 
-        {layout.browser === 'drawer' && !sampleDrag && (
+        {layout.browser === 'drawer' && !sampleDrag && !visualDrag && (
           // Beside the drawer the field shows through: a press there closes the drawer and paints nothing.
           <button
             type="button"
@@ -7593,7 +7698,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         <SampleBrowser
           // Put away it stays as it is, its list and its search kept, and is back at once.
           className={`relative sg-col-1 sg-span-1 sg-row-1 sg-rows-1 ${
-            layout.browser === 'hidden' ? 'hidden' : layout.browser === 'drawer' ? `al-drawer ${sampleDrag ? 'al-drawer--away' : ''}` : ''
+            layout.browser === 'hidden' ? 'hidden' : layout.browser === 'drawer' ? `al-drawer ${sampleDrag || visualDrag ? 'al-drawer--away' : ''}` : ''
           }${layout.browser !== 'hidden' && layout.browserRows < FOLDED_HEAD_ROWS ? ' al-browser--folds' : ''}${
             layout.browser === 'pane' && layout.browserRows < LOW_BROWSER_ROWS ? ' al-browser--low' : ''
           }`}
@@ -7721,6 +7826,31 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
               onPreview={factory.previewChain}
               previewMode={previewMode}
               onPreviewModeChange={changePreviewMode}
+            />
+          }
+          visuals={
+            <VisualBrowser
+              control={visualControl}
+              picture={
+                <VisualPicture
+                  frameAt={visuals.frameAt}
+                  label="The picture of the visuals"
+                  still={visualFull}
+                  className="h-full w-full"
+                  testId="visual-picture"
+                  info={infoProps(
+                    'Picture',
+                    infoText(
+                      'The picture the visuals of this piece make, as it follows the music: the strokes at the playhead, what the master sounds like, the dials of the perform deck, the keys and the live input.',
+                      'While a style is picked under Styles it shows that style alone. Full fills the window with it.',
+                    ),
+                  )}
+                />
+              }
+              strokeName={(strokeId) => regions.find((region) => region.id === strokeId)?.name ?? null}
+              selectedStrokeId={selected?.id ?? null}
+              beatsPerBar={BEATS_PER_BAR}
+              onDragChange={setVisualDrag}
             />
           }
           localSamples={remoteSounds?.lists.local ?? localSamples}
@@ -7984,6 +8114,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
               onPlain={() => arrangement.plainStart()}
             />
           }
+          visuals={timelineVisuals}
           markers={{
             list: markers,
             selectedId: selectedMarker?.id ?? null,

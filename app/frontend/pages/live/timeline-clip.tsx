@@ -45,6 +45,8 @@ interface TimelineClipProps {
   sitsOut?: boolean
   /** The chord it is on in the pass that is playing, where it takes chords in turn: "F 2/4". */
   chord?: string
+  /** The visuals linked to it, by name: "Dot globe", or "Dot globe, Trails". */
+  visual?: string
   cursor: string
   onPointerDown: (
     event: ReactPointerEvent<HTMLElement>,
@@ -164,6 +166,7 @@ export default memo(function TimelineClip({
   selected,
   sitsOut = false,
   chord,
+  visual,
   cursor,
   onPointerDown,
   onPointerMove,
@@ -207,8 +210,10 @@ export default memo(function TimelineClip({
     if (clip.chance < 1) list.push(chanceLabel(clip.chance))
     // One that takes chords in turn says which it is on.
     if (chord) list.push(chord)
+    // One that carries visuals names them.
+    if (visual) list.push(visual)
     return list
-  }, [bpm, clip.rows, clip.gainDb, clip.chance, chord])
+  }, [bpm, clip.rows, clip.gainDb, clip.chance, chord, visual])
 
   const automation = useMemo(
     () => (clip.automation.length > 0 ? { label: 'Level', points: clip.automation } : null),
@@ -221,6 +226,7 @@ export default memo(function TimelineClip({
       data-testid="timeline-clip"
       data-sits-out={sitsOut ? 'true' : undefined}
       data-chord={chord}
+      data-visual={visual}
       {...infoProps(
         infoTitle ?? 'Stroke',
         // The marks are the whole stroke's: an entry about one part of it leaves them out.
@@ -228,6 +234,7 @@ export default memo(function TimelineClip({
           info,
           infoTitle === undefined &&
             strokeNotes(clip, { crossfade, bpm }),
+          infoTitle === undefined && visual && `Linked to it: ${visual}. A visual linked to a stroke shows while the stroke sounds, and goes with it when it is moved, cut or removed.`,
         ),
       )}
       title={`${clip.name} @ ${clip.startSec.toFixed(2)}s · ${clip.durationSec.toFixed(2)}s${
@@ -236,7 +243,7 @@ export default memo(function TimelineClip({
         clip.chance < 1
           ? ` · sounds ${chanceLabel(clip.chance)}${sitsOut ? ', sits this pass out' : ''}`
           : ''
-      }${chord ? ` · on ${chord}` : ''}`}
+      }${chord ? ` · on ${chord}` : ''}${visual ? ` · shows ${visual}` : ''}`}
       onPointerDown={(event) => onPointerDown(event, clip, fades)}
       onPointerMove={(event) => onPointerMove(event, clip, fades)}
       onPointerUp={onPointerUp}

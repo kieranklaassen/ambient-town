@@ -33,6 +33,8 @@ const KIND_OF_LIST: Record<BrowserMode, MakeKind> = {
   chains: 'effect',
   // The Effects list has no Make row: the kind is only what one would make.
   effects: 'effect',
+  // Nor have the visuals.
+  visuals: 'sample',
 }
 
 /** What the agent made for a Make, as the row says it and its list shows it. */

@@ -17,6 +17,7 @@ import { drawStart, hostedStart } from '@/audio/piece-start'
 import { DEFAULT_BARS, DEFAULT_BPM, DEFAULT_SIGNATURE, setFieldBars, setFieldTempo, setFieldTime } from '@/audio/tempo'
 import { Arrangement } from '@/pages/live/arrangement'
 import { ROOM_ROWS, createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
+import { addVisual, emptyVisualSet } from '@/visuals/model'
 import { STATION_COMPAT } from './compat'
 import { MESSAGE_KINDS } from './wire'
 
@@ -55,7 +56,7 @@ interface Fingerprint {
 
 /** The number, and the fingerprint as it was when the number was last raised. */
 const HELD: { compat: number; fingerprint: Fingerprint } = {
-  compat: 5,
+  compat: 6,
   fingerprint: {
     kinds: [
       'hello', 'here', 'claim', 'yield', 'gone', 'beat', 'back', 'snap', 'entry', 'need', 'op', 'no', 'call', 'ack',
@@ -105,6 +106,7 @@ const HELD: { compat: number; fingerprint: Fingerprint } = {
       start: ['device', 'key', 'plugin', 'seed', 'size', 'space'],
       time: ['beats', 'by', 'unit'],
       vibe: ['amount', 'id'],
+      visuals: ['grain', 'list', 'palette'],
     },
   },
 }
@@ -162,6 +164,8 @@ function fullPiece(): Score {
   arrangement.setMarkers([{ id: 'marker', sec: 2, name: 'Verse' }], 'Marker')
   arrangement.setPerform({ ...emptyPerformSet(), cues: [{ id: 'cue', name: 'Hit', sample: '7' }] }, 'Cues')
   arrangement.setVibe({ id: 'tape', amount: 0.4 })
+  // One visual, linked to a stroke: the entry with every word it has.
+  arrangement.setVisuals(addVisual(emptyVisualSet(), 'dot-globe', { stroke: 'every' }).set, 'Add visual')
   // The keys play a made instrument, and the piece keeps an edit of its own for one of its sounds, with every word an edit has.
   arrangement.document.apply({
     type: 'batch',

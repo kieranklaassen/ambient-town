@@ -1,0 +1,114 @@
+// What the page hands everything that shows or edits the piece's visuals: the browser's Visuals tab, the Visuals
+// section of the timeline, the strokes that carry a linked one, and the agent's tools through the host.
+//
+// The edits are the model's (`visuals/model.ts`), each written to the arrangement as one undo step under a name.
+
+import {
+  VISUAL_MAX,
+  addVisual,
+  linkVisual,
+  placeVisual,
+  removeVisual,
+  setVisualGrain,
+  setVisualKind,
+  setVisualKnob,
+  setVisualPalette,
+  setVisualVariation,
+  visualById,
+  visualLabel,
+  type Visual,
+  type VisualPlace,
+  type VisualSet,
+  type VisualSource,
+} from '@/visuals/model'
+
+import type { VisualDragPayload } from './visual-drag'
+
+/** Where the visuals are kept: the arrangement, or a stand-in for it in a test. */
+export interface VisualsStore {
+  readonly visuals: VisualSet
+  setVisuals(set: VisualSet, label: string): void
+  beginGesture(): void
+  endGesture(): void
+}
+
+/** The edits of a piece's visuals. Each is one undo step; a drag or a turn between `beginGesture` and `endGesture` is one too. */
+export interface VisualEdits {
+  /** A new visual of a kind: in the Visuals section for the whole piece, at a place there, or linked to a stroke. Null where the piece has all it can hold, or there is no such kind. */
+  add(kind: string, place?: VisualPlace, variation?: 0 | 1): Visual | null
+  /** Puts a visual in the Visuals section at a row and a stretch; whatever is left out stays. A linked one lets go of its stroke. */
+  place(id: string, place: { lane?: number; beat?: number; beats?: number | null }): void
+  /** Links a visual to a stroke: it shows while that stroke sounds. */
+  link(id: string, strokeId: string): void
+  remove(id: string): void
+  setKnob(id: string, knob: string, next: { value?: number; follows?: VisualSource | null }): void
+  setVariation(id: string, variation: 0 | 1): void
+  setKind(id: string, kind: string): void
+  setPalette(palette: string): void
+  setGrain(grain: number): void
+  beginGesture(): void
+  endGesture(): void
+}
+
+/** A style or a bend being looked at in the browser before it is added: the picture shows it alone. */
+export interface TriedVisual {
+  kind: string
+  variation: 0 | 1
+}
+
+export interface VisualsControl extends VisualEdits {
+  /** The piece's visuals as they are now. */
+  set: VisualSet
+  /** The visual that is picked, by its id. */
+  selectedId: string | null
+  select(id: string | null): void
+  /** What the picture shows in place of the piece's own, while a row of the browser is looked at. */
+  tried: TriedVisual | null
+  setTried(tried: TriedVisual | null): void
+  /** Whether the timeline shows its Visuals section. */
+  sectionShown: boolean
+  setSectionShown(shown: boolean): void
+  /** Whether the picture fills the window. */
+  full: boolean
+  setFull(full: boolean): void
+  /** Whether this browser can draw the picture at all. */
+  drawn: boolean
+}
+
+/** What the timeline needs to show the visuals: their section under the ruler, and the strokes that carry a linked one. */
+export interface TimelineVisuals {
+  control: VisualsControl
+  /** A place in beats put on the grid the timeline snaps to. */
+  snapBeat: (beat: number) => number
+  /** The visuals linked to each stroke that has any, by the stroke's id: their names, joined. */
+  linked: ReadonlyMap<string, string>
+  /** A visual let go on the field: on a stroke, by its id, or on the open field (null). */
+  onDrop: (payload: VisualDragPayload, strokeId: string | null) => void
+}
+
+/** The most visuals a piece holds, for what a control says when it is full. */
+export const VISUALS_FULL_NOTE = `A piece holds up to ${VISUAL_MAX} visuals: remove one first.`
+
+export function visualEdits(store: VisualsStore): VisualEdits {
+  const named = (id: string): string => {
+    const visual = visualById(store.visuals, id)
+    return visual ? visualLabel(visual) : 'visual'
+  }
+  return {
+    add(kind, place = {}, variation = 0) {
+      const edit = addVisual(store.visuals, kind, place, variation)
+      if (edit.visual) store.setVisuals(edit.set, `Add ${visualLabel(edit.visual)}`)
+      return edit.visual
+    },
+    place: (id, place) => store.setVisuals(placeVisual(store.visuals, id, place), `Move ${named(id)}`),
+    link: (id, strokeId) => store.setVisuals(linkVisual(store.visuals, id, strokeId), `Link ${named(id)}`),
+    remove: (id) => store.setVisuals(removeVisual(store.visuals, id), `Remove ${named(id)}`),
+    setKnob: (id, knob, next) => store.setVisuals(setVisualKnob(store.visuals, id, knob, next), `Change ${named(id)}`),
+    setVariation: (id, variation) => store.setVisuals(setVisualVariation(store.visuals, id, variation), `Change ${named(id)}`),
+    setKind: (id, kind) => store.setVisuals(setVisualKind(store.visuals, id, kind), `Change ${named(id)}`),
+    setPalette: (palette) => store.setVisuals(setVisualPalette(store.visuals, palette), 'Change palette'),
+    setGrain: (grain) => store.setVisuals(setVisualGrain(store.visuals, grain), 'Change grain'),
+    beginGesture: () => store.beginGesture(),
+    endGesture: () => store.endGesture(),
+  }
+}

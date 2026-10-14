@@ -779,6 +779,7 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
       return part
     },
     selectedMarkerId: null,
+    visuals: { section: false, full: false, selectedId: null, drawn: true },
     map: { mode: null, picked: null, waiting: false },
     deviceChannel: 'instrument',
     activeSound: null,
@@ -2166,6 +2167,12 @@ export function createTestHost(options: TestHostOptions = {}): TestHost {
     selectMarker: (markerId) => {
       page.selectedMarkerId = markerId
       if (markerId !== null) page.selectedId = null
+    },
+    selectVisual: (visualId) => {
+      page.visuals = { ...page.visuals, selectedId: visualId }
+    },
+    showVisuals: (show) => {
+      page.visuals = { ...page.visuals, ...show }
     },
     ensureSound: (sampleId, name, url) =>
       arrangement.ensureSound({ sampleId, name, url, colour: 1, durationSec: null }),

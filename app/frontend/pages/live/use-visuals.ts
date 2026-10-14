@@ -1,0 +1,217 @@
+// The page's visuals: the desk the picture is worked out on, fed with the piece and with what is heard, and what
+// of the visuals the page shows.
+//
+// The piece's own visuals are the arrangement's (`meta.visuals`): saved, undone and carried by a session with the
+// strokes. What is shown of them (the section in the timeline, the picture filling the window, the visual that is
+// picked) is this visit's, and the section's switch is kept in the browser.
+
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+
+import type { StorageLike } from '@kieranklaassen/live-mix'
+import { themes, type LiveMixThemeName } from '@kieranklaassen/live-mix/react'
+
+import type { LiveEngine } from '@/audio/live-engine'
+import { BEAT_SEC, LOOP_LENGTH_SEC } from '@/audio/tempo'
+import { VisualDesk, type DeskReading } from '@/visuals/desk'
+import { createEar, type VisualEar } from '@/visuals/ear'
+import { followedStrokes, rgbOfHex } from '@/visuals/feed'
+import type { FollowedStroke, Rgb } from '@/visuals/follow'
+import type { VisualFrame } from '@/visuals/frame'
+import { visualById, type VisualSet } from '@/visuals/model'
+import { visualsMayDraw, watchVisuals } from '@/visuals/rig'
+
+import type { Arrangement } from './arrangement'
+import { ENERGY_DIAL, SPACE_DIAL, TONE_DIAL, type PerformRig } from './perform'
+import type { PlayheadStore } from './playhead-store'
+import { clipPhaseSec, isClipLooping, passSourceStartSec, soundingPassSec, strokeGainDb } from './timeline-clips'
+import { ROOM_ROWS, type SampleRegion } from './timeline-model'
+import { visualEdits, type TriedVisual, type VisualsControl } from './visuals-control'
+import { readStoredSwitch, storeSwitch } from './workstation-layout'
+
+/** Whether the timeline shows its Visuals section: kept in this browser. */
+export const VISUALS_SECTION_STORAGE_KEY = 'ambient-live.visuals-section'
+
+const BRUSHES = ['brush-1', 'brush-2', 'brush-3', 'brush-4', 'brush-5', 'brush-6'] as const
+
+export interface UseVisualsOptions {
+  arrangement: Arrangement
+  /** The piece's visuals, as the arrangement's snapshot has them. */
+  set: VisualSet
+  strokes: readonly SampleRegion[]
+  engineRef: RefObject<LiveEngine | null>
+  started: boolean
+  playhead: PlayheadStore
+  transportRef: RefObject<string>
+  perform: PerformRig
+  /** What kind of sound it is, as its analysis says. */
+  kindOf(sampleId: number): string | null
+  /** Where the sound's hits fall, in seconds from its start. */
+  onsetsOf(sampleId: number): readonly number[] | undefined
+  /** The brush colour of each sound, 1 to 6. */
+  brushColours: ReadonlyMap<number, number>
+  scheme: LiveMixThemeName
+  /** The sounds nothing is heard of in the performance. */
+  silentSounds: ReadonlySet<number>
+  /** Whether a live input is open: only then is its level read. */
+  inputOpen: boolean
+  storage: StorageLike | null
+}
+
+export interface Visuals {
+  control: VisualsControl
+  /** The frame the picture shows now: the piece's own, or the style being looked at in the browser alone. */
+  frameAt(nowMs: number): VisualFrame
+  /** The frame of the piece's own visuals, whatever is being looked at. */
+  pieceFrameAt(nowMs: number): VisualFrame
+  /** A note was played on the keys, this loud (0 to 1). */
+  note(gain: number): void
+}
+
+export function useVisuals(options: UseVisualsOptions): Visuals {
+  const { arrangement, set, strokes, engineRef, started, playhead, transportRef, perform, storage } = options
+  const { kindOf, onsetsOf, brushColours, scheme, silentSounds, inputOpen } = options
+
+  // The strokes as the visuals follow them: made again only when the piece or its colours change.
+  const followed = useMemo((): FollowedStroke[] => {
+    const theme = themes[scheme]
+    const colours = BRUSHES.map((brush) => rgbOfHex(theme[brush]))
+    // A colour is a whole number from 1, but it is whatever the file says: anything else takes the first.
+    const colourOf = (sampleId: number): Rgb => {
+      const colour = brushColours.get(sampleId) ?? 1
+      return colours[Number.isInteger(colour) && colour >= 1 ? (colour - 1) % colours.length : 0]
+    }
+    return followedStrokes(strokes, {
+      roomRows: ROOM_ROWS,
+      kindOf,
+      colourOf,
+      onsetsOf,
+      passOf: (stroke) => {
+        const fromSec = passSourceStartSec(stroke)
+        const lengthSec = soundingPassSec(stroke)
+        if (fromSec === null || lengthSec === null) return undefined
+        const repeats = isClipLooping(stroke)
+        return { fromSec, lengthSec, repeats, phaseSec: repeats ? clipPhaseSec(stroke) : 0, reversed: stroke.reversed === true }
+      },
+      levelDbOf: (stroke) => strokeGainDb(stroke.rows) + stroke.gainDb,
+      silent: (sampleId) => silentSounds.has(sampleId),
+    })
+  }, [strokes, scheme, brushColours, kindOf, onsetsOf, silentSounds])
+
+  // What the desk reads each frame, kept where the frame can reach it without the page rendering.
+  const now = useRef({ set, followed, inputOpen })
+  now.current = { set, followed, inputOpen }
+  const ear = useRef<VisualEar | null>(null)
+  const [desk] = useState(
+    () =>
+      new VisualDesk((): DeskReading => {
+        const { set: visuals, followed: strokesNow, inputOpen: open } = now.current
+        const dials = perform.snapshot.dials
+        const playing = transportRef.current === 'playing'
+        return {
+          set: visuals,
+          playheadSec: playhead.get(),
+          pieceSec: LOOP_LENGTH_SEC,
+          beatSec: BEAT_SEC,
+          playing,
+          strokes: strokesNow,
+          heard: playing ? (ear.current?.read() ?? null) : null,
+          energy: dials[ENERGY_DIAL] ?? 0.6,
+          space: dials[SPACE_DIAL] ?? 0.5,
+          tone: dials[TONE_DIAL] ?? 0.5,
+          input: open ? (engineRef.current?.liveInputLevel() ?? 0) : 0,
+        }
+      }),
+  )
+
+  // The ear is on the master only while the piece has visuals or a picture is being looked at.
+  const [tried, setTried] = useState<TriedVisual | null>(null)
+  const listening = started && (set.list.length > 0 || tried !== null)
+  useEffect(() => {
+    const live = listening ? engineRef.current : null
+    if (!live) return
+    let made: VisualEar | null = null
+    try {
+      made = createEar(live.context, live.engine.master)
+    } catch (error) {
+      // Without it the picture follows the piece as it is painted, which it does anyway while stopped.
+      console.error('Ambient Town: the visuals cannot hear the master', error)
+    }
+    ear.current = made
+    return () => {
+      ear.current = null
+      made?.close()
+    }
+  }, [listening, engineRef])
+
+  // A cue fired on the perform deck shows in every style.
+  useEffect(
+    () =>
+      perform.onEvent((event) => {
+        if (event.type === 'cue') desk.cue()
+      }),
+    [perform, desk],
+  )
+
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  // A visual that is gone (removed, undone, another piece opened) is no longer picked.
+  const selected = visualById(set, selectedId)?.id ?? null
+  const [sectionShown, setSectionShownState] = useState(() => readStoredSwitch(storage, VISUALS_SECTION_STORAGE_KEY) ?? false)
+  const setSectionShown = useCallback(
+    (shown: boolean) => {
+      setSectionShownState(shown)
+      storeSwitch(storage, VISUALS_SECTION_STORAGE_KEY, shown)
+    },
+    [storage],
+  )
+  const [full, setFull] = useState(false)
+  // Asked without making the rig, which makes a WebGL context: that waits until a picture is first shown.
+  const [drawn, setDrawn] = useState(true)
+  useEffect(() => {
+    const ask = () => setDrawn(visualsMayDraw())
+    ask()
+    return watchVisuals(ask)
+  }, [])
+
+  const edits = useMemo(
+    () =>
+      visualEdits({
+        get visuals() {
+          return arrangement.snapshot.visuals
+        },
+        setVisuals: (next, label) => arrangement.setVisuals(next, label),
+        beginGesture: () => arrangement.beginGesture(),
+        endGesture: () => arrangement.endGesture(),
+      }),
+    [arrangement],
+  )
+
+  const control = useMemo(
+    (): VisualsControl => ({
+      ...edits,
+      set,
+      selectedId: selected,
+      select: setSelectedId,
+      tried,
+      setTried,
+      sectionShown,
+      setSectionShown,
+      full,
+      setFull,
+      drawn,
+    }),
+    [edits, set, selected, tried, sectionShown, setSectionShown, full, drawn],
+  )
+
+  const triedRef = useRef(tried)
+  triedRef.current = tried
+  const pieceFrameAt = useCallback((nowMs: number) => desk.frame(nowMs), [desk])
+  const frameAt = useCallback(
+    (nowMs: number) => {
+      const looked = triedRef.current
+      return looked ? desk.sample(looked.kind, looked.variation, nowMs) : desk.frame(nowMs)
+    },
+    [desk],
+  )
+  const note = useCallback((gain: number) => desk.note(gain), [desk])
+  return { control, frameAt, pieceFrameAt, note }
+}
