@@ -248,7 +248,7 @@ U1 and U2 are the engine's pull request, U1 first. U3 needs that pull request me
   - The same-every-pass sentence is one sentence of at most 40 characters, and the differing-passes sentence one sentence of at most 100. A stroke's other notes are what they were.
   - Integration: as the playhead store moves within a pass, no stroke renders. When the pass moves on and a stroke with `every` 4 stays on its turn, that stroke does not render.
   - `undescribedControls` is empty for a field with all three kinds.
-- **Verification:** the app's whole test run passes with exit code 0. In a static build in headless Chromium, a stroke given chords shows its pips, the lit pip moves when the pass is set forward, and the picture of a field of files and takes is the same as on `main`.
+- **Verification:** the app's whole test run passes with exit code 0. In a static build in headless Chromium, a stroke given chords shows its pips, the lit pip moves when the pass is set forward, and the picture of a field of files and takes is the same as on `main`. With the audio started on a stroke of a pad given chords in turn, the same pass reads the next line's path and the sounding wave's path on each pass of the round, and the report states in how many columns the line stands at least 1 px clear of the wave.
 
 ### U5. The sound list's pip
 
@@ -305,6 +305,8 @@ U1 and U2 are the engine's pull request, U1 first. U3 needs that pull request me
 | ambient-live | `npx vitest run app/frontend/agent/window-tools.test.ts` on the head joined with `main` | the direct tools' text is under its cap |
 | ambient-live | `npm run standalone` | the page builds |
 | ambient-live | a headless Chromium pass over the static build | pips, the lit pip moving with the pass, and files and takes drawn as on `main` |
+| ambient-live | the same pass with the audio started on a pad given chords in turn | a count of the columns where the next line stands 1 px or more clear of the sounding wave, reported beside the pips' result and not a gate |
+| ambient-live | the same pass with every stroke of one lane given chords in turn, on the head and on `main` | the longest frame as the lane comes round, reported and not a gate. A frame over budget on the head alone reopens the kept-paths call |
 | both | a read of every added line, with a search for the names the project's wording rule lists | no product, maker or other program is named or compared to |
 
 GitHub Actions starts no jobs on ambient-live, so its commands are run locally and the pull request merges with its checks not run. On live-mix Actions runs `pnpm check`.
