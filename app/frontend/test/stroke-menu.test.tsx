@@ -295,6 +295,8 @@ describe('StrokeMenu, the rows', () => {
         'stroke-menu-turn-remove',
         'stroke-menu-chords-random',
         'stroke-menu-chords-reset',
+        // The sound holds a note or two, and is lent a chord: it has ways to go through.
+        'stroke-menu-way-another',
       ])
       for (const choice of screen.getByTestId('stroke-menu').querySelectorAll('[role="menuitemradio"]')) {
         expect(['true', 'false']).toContain(choice.getAttribute('aria-checked'))

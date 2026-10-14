@@ -18,7 +18,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FACTORY_SAMPLES, type FactorySample } from '@/audio/factory-sounds'
 import RandomizeBlock from '@/pages/live/randomize-block'
 import { DEFAULT_VARY } from '@/pages/live/stroke-variants'
-import { strokesGivenWay, wayPassOnPass, wayShown, type WayAsk } from '@/pages/live/stroke-ways'
+import { LENT_WORDS, strokesGivenWay, wayPassOnPass, wayShown, type WayAsk } from '@/pages/live/stroke-ways'
 import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 import { strokeListPictures, strokeWayPictures } from '@/pages/live/way-pictures'
 
@@ -39,10 +39,12 @@ const pickable = (stroke: SampleRegion) => shownOf(stroke).all.families.flatMap(
 // A sound some ways can play and some cannot, with a way of three different passes or more.
 const phrase = FACTORY_SAMPLES.find((sample) => {
   const ways = pickable(strokeOf(sample))
-  return ways.length >= 2 && ways.length < WAYS.length && ways.some((way) => way.passes >= 3)
+  return !sample.sound.loopCrossfadeSec && ways.length >= 2 && ways.length < WAYS.length && ways.some((way) => way.passes >= 3)
 })!
-// A sound no way can play: one note held.
+// A sound no way can play.
 const drone = FACTORY_SAMPLES.find((sample) => pickable(strokeOf(sample)).length === 0)!
+// A sound of one held note: a way lends it a chord of its key, and the ways of a held chord play it.
+const held = FACTORY_SAMPLES.find((sample) => sample.sound.loopCrossfadeSec && sample.sound.phrase.notes.length === 1 && shownOf(strokeOf(sample)).all.lent > 0)!
 
 /** The block on a page that gives the stroke the way asked for at once, as the live page does once the passes are made. */
 function Block({ start, onAsk, pass = 0 }: { start: SampleRegion; onAsk?: (ask: WayAsk) => void; pass?: number }) {
@@ -107,7 +109,7 @@ describe('the Way part of Randomize', () => {
         expect(cell.textContent, way.id).toContain(String(way.passes))
         // Drawn on the stroke's own notes: as many pictures as it has different passes, four at most.
         expect(cell.querySelectorAll('svg.al-way-pass'), way.id).toHaveLength(Math.min(way.passes, 4))
-        expect(resolveInfo(cell)?.text, way.id).toContain(`${way.passes} different passes on this stroke, drawn on its own notes.`)
+        expect(resolveInfo(cell)?.text, way.id).toContain(`${way.passes} different passes here, as drawn.`)
       } else {
         expect(cell.getAttribute('aria-disabled'), way.id).toBe('true')
         // The tooltip has the whole sentence; the info text the library's words and the reason in a few.
@@ -149,6 +151,37 @@ describe('the Way part of Randomize', () => {
     // In turn, each place one pass: on the second pass of its lane the second of its different passes sounds.
     expect([...passes].map((each) => each.hasAttribute('data-lit'))).toEqual(Array.from({ length: way.passes }, (_, index) => index === 1))
     expect(screen.getByTestId('randomize-way').textContent).toContain(`${way.name} · ${way.passes} passes`)
+  })
+
+  it('says what a way lends a sound of one held note, and gives it the ways of a held chord', () => {
+    const onAsk = vi.fn()
+    const stroke = strokeOf(held)
+    expect(shownOf(stroke).all.lent).toBe(3)
+    render(<Block start={stroke} onAsk={onAsk} />)
+    const pick = screen.getByTestId('randomize-way-pick')
+    expect(pick.dataset.lent).toBe('3')
+    expect(pick.textContent).toBe(`Pick a way in the list. "${held.name}" holds too few notes for a chord, so a way lends it three of its key.`)
+    expect(resolveInfo(pick)?.text).toContain(LENT_WORDS)
+    expect(resolveInfo(pick)!.text.length).toBeLessThanOrEqual(340)
+    expect(screen.queryByTestId('randomize-way-held')).toBeNull()
+    // The six ways that play a held chord can be pressed, each drawn on the stroke's notes with the lent ones marked as new.
+    const can = pickable(stroke)
+    expect(can.map((way) => way.id)).toEqual(['rising', 'there-and-back', 'outside-in', 'staggered-entries', 'voices-come-and-go', 'unequal-rounds'])
+    for (const way of can) {
+      expect(row(way.id).getAttribute('aria-disabled'), way.id).toBeNull()
+      expect(row(way.id).querySelectorAll('.al-way-pass__new').length, way.id).toBeGreaterThan(0)
+    }
+    fireEvent.click(row('rising'))
+    expect(onAsk).toHaveBeenLastCalledWith({ way: 'rising' })
+    expect(row('rising').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.queryByTestId('randomize-way-pick')).toBeNull()
+    expect(screen.getByTestId('randomize-way-passes').querySelectorAll('svg.al-way-pass')).toHaveLength(can[0].passes)
+  })
+
+  it('says nothing of lent notes for a sound with a chord or a phrase of its own', () => {
+    render(<Block start={strokeOf(phrase)} />)
+    expect(screen.getByTestId('randomize-way-pick').dataset.lent).toBeUndefined()
+    expect(screen.getByTestId('randomize-way-pick').textContent).not.toContain('lends')
   })
 
   it('sets the order and how long a place lasts from the stroke\'s own word, and None takes the way off', () => {

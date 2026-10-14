@@ -30,6 +30,19 @@ The model is `pages/live/stroke-ways.ts`, the audio of a pass is
   case it has nothing to play there and is not listed for that stroke
   (`waysOffered`). Which ways a stroke is offered follows from its notes: a
   held chord is offered other ways than a beat.
+- **A held note is lent a chord.** A way deals a chord, and a drone has
+  none. So the library reads a held sound of one note or two with notes of
+  its key lent to it above the note it stands on: the third, the fifth and
+  the octave, where the sound does not hold them, until three notes are
+  above it (`lentNotes` in live-mix, `docs/factory.md` there). The six ways
+  that play a held chord then play it. The lent notes sound only in a pass
+  of a way: with None the stroke is as written. `waysListed` says how many
+  were lent (`lent`), the line over the list in the bottom bar says it in
+  words, and `list_stroke_ways` answers it as `lent`.
+- **The pip on a sound's row** in the sound list says that a stroke of the
+  sound can be played a way (`soundCanMove`, `stroke-pass-marks.ts`: one
+  way or more has two different passes on the sound as written). For an
+  agent it is `takesWay` in `list_sounds`.
 - **How far** is one amount, 0 to 100, and each way says in its own words
   what it means there. A way is listed at its own amount. With a way on,
   the amounts among 0, 25, 50, 75 and 100 at which it has two different
