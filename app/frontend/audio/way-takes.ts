@@ -32,6 +32,7 @@ import {
   FACTORY_URL_SCHEME,
   VARIANT_SAMPLE_ID_BASE,
   factoryAudioFromUrl,
+  factoryAudioIdFromUrl,
   factorySample,
   isFactoryUrl,
   readWayTakesWith,
@@ -235,6 +236,16 @@ export function wayTakeBase(sampleId: number): number | null {
 export function wayTakeBaseFromUrl(url: string): number | null {
   const read = readWayTakeUrl(url)
   return (read ? factoryAudioFromUrl(read.baseUrl)?.sampleId : undefined) ?? null
+}
+
+/**
+ * The same from the url and the sample id of the pass's listed sound alone,
+ * so a held piece can say which audio a pass of a pack's sound plays before
+ * the pack has arrived. Null for any other url.
+ */
+export function wayTakeBaseOf(sampleId: number, url: string): number | null {
+  const read = readWayTakeUrl(url)
+  return read ? factoryAudioIdFromUrl(sampleId, read.baseUrl) : null
 }
 
 /**

@@ -178,6 +178,15 @@ export function wayPlaces(way: StrokeWay): number[] | null {
   return places.length > 0 && places.length <= MAX_CLIP_TURNS ? places : null
 }
 
+/**
+ * Which place of its order a stroke is on at a counted pass of its lane, from
+ * 0, in a list of `turns` places: each place lasts as many passes as the
+ * way's `holds` says, and the list comes round.
+ */
+export function wayTurnOnPass(way: Pick<StrokeWay, 'holds'>, pass: number, turns: number): number {
+  return turns < 1 ? 0 : Math.floor(Math.max(0, Math.floor(pass)) / way.holds) % turns
+}
+
 /** What of a stroke says which audio it plays: `url` is its sound's address, where the stroke at hand has one. */
 type Played = Pick<SampleRegion, 'sampleId' | 'variant' | 'chords' | 'way'> & { url?: string }
 
@@ -194,7 +203,7 @@ export function wayBaseAudio(stroke: Pick<SampleRegion, 'sampleId' | 'variant' |
 
 /** Where that audio comes from: what a pass's url begins with. Undefined where the stroke's sound has no address here. */
 function wayBaseUrl(stroke: Played): string | undefined {
-  const url = stroke.url ?? factorySample(stroke.sampleId)?.url
+  const url = stroke.url || factorySample(stroke.sampleId)?.url
   return url === undefined ? undefined : strokeAudio({ sampleId: stroke.sampleId, url }, wayBaseAudio(stroke))?.url
 }
 

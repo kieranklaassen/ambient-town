@@ -7,7 +7,7 @@
 // Where the stroke sits on the field is in the clip too (`paint-depth.ts`):
 // further down it plays quieter, duller, to a side and into the room.
 
-import { MAX_CLIP_GAIN_DB, type Breakpoint, type Clip } from '@kieranklaassen/live-mix'
+import { MAX_CLIP_GAIN_DB, type Breakpoint, type Clip, type ClipTurns } from '@kieranklaassen/live-mix'
 
 import { sampleSourceId } from '@/audio/arrangement-score'
 import { endsInTime } from '@/audio/factory-sounds'
@@ -23,7 +23,7 @@ import {
   strokeGainDb,
   type ClipFades,
 } from './timeline-clips'
-import { strokeAudioIds } from './stroke-chords'
+import { strokeAudioIds, type Sounding } from './stroke-chords'
 import type { AutomationPoint, SampleRegion } from './timeline-model'
 
 /** The level an automation value of 0 stands for; the utility device treats it as silence. */
@@ -32,6 +32,20 @@ export const AUTOMATION_FLOOR_DB = -60
 export const AUTOMATION_RELEASE_SEC = 0.02
 
 export { AUTOMATION_RANGE_DB, sampleSourceId }
+
+/**
+ * The turns a stroke's clip takes, or undefined for a stroke that plays one
+ * audio on every pass. The engine takes them: each chord's audio for `every`
+ * passes of the stroke's lane (`stroke-chords.ts`), or each place of a way's
+ * order for as many passes as the way holds one (`stroke-ways.ts`).
+ */
+export function strokeTurns(region: Sounding, audio: readonly number[] = strokeAudioIds(region)): ClipTurns | undefined {
+  if (audio.length <= 1) return undefined
+  // A stroke has chords in turn or a way: whichever gave it more than one audio says how long each lasts.
+  const every = (region.chords?.steps.length ?? 0) > 1 ? region.chords?.every : region.way?.holds
+  if (every === undefined) return undefined
+  return { sourceIds: audio.map(sampleSourceId), ...(every > 1 ? { every } : {}) }
+}
 
 /**
  * The clip a stroke plays. `depth` is how much its place on the field does to
@@ -70,10 +84,8 @@ export function regionToClip(region: SampleRegion, fades: ClipFades = region, de
     clip.pan = 0
   }
   if (region.reversed) clip.reversed = true
-  if (region.chords && audio.length > 1) {
-    // The engine takes the turns: each chord's audio for `every` passes of the stroke's lane (`stroke-chords.ts`).
-    clip.turns = { sourceIds: audio.map(sampleSourceId), ...(region.chords.every > 1 ? { every: region.chords.every } : {}) }
-  }
+  const turns = strokeTurns(region, audio)
+  if (turns) clip.turns = turns
   const pass = passLengthSec(region)
   // A sound that keeps time and ends is never repeated, however long its stroke says it is:
   // the piece holds such a stroke to the sound (`heldToSound`), and this is the last word on it.

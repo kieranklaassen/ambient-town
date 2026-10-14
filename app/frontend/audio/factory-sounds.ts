@@ -66,7 +66,7 @@ export interface FactorySample {
   sound: FactorySound
 }
 
-export function factorySampleId(sound: FactorySound): number {
+export function factorySampleId(sound: Pick<FactorySound, 'number'>): number {
   return FACTORY_SAMPLE_ID_BASE + sound.number
 }
 
@@ -189,7 +189,7 @@ export function clampVariantSeed(seed: number): number {
  * every kind that is the sound itself moved there (its own chord is the sound
  * itself), under one seed, since no seed has anything left to draw.
  */
-export function variantSampleId(sound: FactorySound, seed: number, amounts: Partial<Record<VariationKind, number>>, chord?: number): number {
+export function variantSampleId(sound: Pick<FactorySound, 'number'>, seed: number, amounts: Partial<Record<VariationKind, number>>, chord?: number): number {
   const kept = clampVaryAmounts(amounts)
   const said = chord === undefined ? undefined : clampChordStep(chord)
   if (!variesAtAll(kept) && !said) return factorySampleId(sound)
@@ -403,6 +403,20 @@ export function factoryAudioFromUrl(url: string): { of: FactorySample; sampleId:
     sampleId: variantSampleId(of.sound, named.seed, named.amounts, named.chord),
     variation: variation(named.seed, named.amounts, named.chord),
   }
+}
+
+/**
+ * The sample id of the audio a `factory:` url names, from the url and the
+ * sample id of its listed sound alone: nothing of the sound is read, so a
+ * piece can say which audio of a pack's sound a url is before the pack has
+ * arrived. Null for a url that names no factory sound or variant, and for a
+ * sample that is no factory sound.
+ */
+export function factoryAudioIdFromUrl(sampleId: number, url: string): number | null {
+  const named = isFactorySampleId(sampleId) ? readFactoryUrl(url) : null
+  if (!named) return null
+  if (named.seed === undefined || named.amounts === undefined) return sampleId
+  return variantSampleId({ number: sampleId - FACTORY_SAMPLE_ID_BASE }, named.seed, named.amounts, named.chord)
 }
 
 /**

@@ -23,6 +23,10 @@
 // A stroke can be kept on one of its passes (`stay`, `stroke-passes.ts`): it
 // then plays the chord of that pass on every pass, and has that one audio.
 //
+// A stroke held on one chord may be played a way (`stroke-ways.ts`): the
+// way reads the notes on that chord, and its different passes are the audio
+// the stroke then takes in turn. Chords in turn and a way do not go together.
+//
 // Pure: `index.tsx` renders the audio and writes the strokes.
 
 import { chordMoves, chordName, keyChord, soundDegree } from '@kieranklaassen/live-mix/dsp'
@@ -37,6 +41,7 @@ import {
   variantOnChord,
 } from '@/audio/factory-sounds'
 
+import { wayAudioIds, wayBaseAudio, wayTurnOnPass } from './stroke-ways'
 import type { SampleRegion, StrokeChords } from './timeline-model'
 
 export type { StrokeChords }
@@ -144,17 +149,22 @@ export function chordStepOnPass(stroke: Pick<SampleRegion, 'chords' | 'stay'>, p
   return stroke.chords ? stroke.chords.steps[chordTurnOnPass(stroke.chords, stroke.stay ?? pass)] : 0
 }
 
-type Sounding = Pick<SampleRegion, 'sampleId' | 'variant' | 'chords' | 'stay'>
+/** What of a stroke says which audio it plays: `url` is its sound's address, which a way's passes are named from. */
+export type Sounding = Pick<SampleRegion, 'sampleId' | 'variant' | 'chords' | 'stay' | 'way'> & { url?: string }
 
 /**
  * The audio a stroke plays, as sample ids, one for each chord in turn. A
  * stroke with no chords plays one: its variant, or its sound. A stroke of
  * anything but a factory sound plays its sound whatever it says of chords.
  * A stroke that stays on a pass (`stroke-passes.ts`) plays one too: the
- * audio of the chord that pass is on.
+ * audio of the chord that pass is on. A stroke played a way
+ * (`stroke-ways.ts`) plays the way's passes, one for each place of its
+ * order, and the one of the pass it stays on where it stays.
  */
 export function strokeAudioIds(stroke: Sounding): number[] {
   const plain = stroke.variant ?? stroke.sampleId
+  const turns = wayAudioIds(stroke)
+  if (turns && stroke.way) return stroke.stay === undefined ? turns : [turns[wayTurnOnPass(stroke.way, stroke.stay, turns.length)]]
   if (!stroke.chords || !isFactorySampleId(stroke.sampleId)) return [plain]
   if (stroke.stay !== undefined) return [strokeAudioOnPass(stroke, stroke.stay)]
   return stroke.chords.steps.map((step) => variantOnChord(stroke.sampleId, stroke.variant, step) ?? plain)
@@ -168,19 +178,23 @@ export function strokeAudioId(stroke: Sounding): number {
 /** The audio a stroke plays on a counted pass of its lane. */
 export function strokeAudioOnPass(stroke: Sounding, pass: number): number {
   const plain = stroke.variant ?? stroke.sampleId
+  const turns = wayAudioIds(stroke)
+  if (turns && stroke.way) return turns[wayTurnOnPass(stroke.way, stroke.stay ?? pass, turns.length)]
   if (!stroke.chords || !isFactorySampleId(stroke.sampleId)) return plain
   return variantOnChord(stroke.sampleId, stroke.variant, chordStepOnPass(stroke, pass)) ?? plain
 }
 
 /**
  * The chords of sounds the strokes play between them: every audio that is a
- * sound put on a said chord, each once.
+ * sound put on a said chord, each once. Under a way that is the chord the
+ * way reads its notes on; the way's passes are counted by themselves
+ * (`wayPassesInUse`).
  */
 export function chordSoundsInUse(strokes: readonly Sounding[]): number[] {
   const seen = new Set<number>()
   for (const stroke of strokes) {
     if (!stroke.chords) continue
-    for (const id of strokeAudioIds(stroke)) seen.add(id)
+    for (const id of stroke.way ? [wayBaseAudio(stroke)] : strokeAudioIds(stroke)) seen.add(id)
   }
   return [...seen]
 }
