@@ -94,8 +94,10 @@ export interface StrokePass {
 /**
  * What a stroke shows on counted pass `pass` of its lane (0 is the first),
  * read off the round kept for it.
- * The turn is the one the engine plays on that pass; the one place that says
- * which, for work that holds a stroke on a pass to change.
+ * The turn is the one the engine plays on that pass (`turnOnPass`). The
+ * stroke's tag and the agent's `chords.onThisPass` name the chord of the same
+ * turn through `chordTurnOnPass` (stroke-chords.ts): work that holds a stroke
+ * on a pass changes both.
  */
 export function roundOnPass(stroke: Sounding, round: StrokeRound, pass: number): StrokePass {
   const { turns } = round

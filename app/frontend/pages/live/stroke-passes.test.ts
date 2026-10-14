@@ -60,7 +60,7 @@ function shown(of: SampleRegion, pass: number) {
 
 describe('what a stroke is', () => {
   it('a file, a take and a made sound are recordings: no round, and nothing to show', () => {
-    for (const sampleId of [7, 4_000_000, 2_000_000_123]) {
+    for (const sampleId of [7, 3_000_000_005, 2_000_000_123]) {
       const recorded = stroke({}, { id: sampleId, name: 'Take', url: `/audio/${sampleId}.wav` })
       expect(playedFromNotes(sampleId), String(sampleId)).toBe(false)
       expect(strokeRound(recorded)).toBeNull()
