@@ -132,6 +132,24 @@ was made on the repeat.
   piece before it that is stopped, or play started, in that last moment
   leaves it to enter as it does by itself, or to come up from silence over
   its 5 ms.
+- **A cut in the quiet before a note.** A piece cut where its sound is at
+  rest needs no fade, and by itself stops square. The piece after it, where
+  it repeats and begins partway on a note, comes up over 5 ms, as a sound
+  that comes round does when it starts on a step. So the piece before it
+  runs on over those 5 ms too, fading, and the two sum to the stroke. Until
+  14 October 2026 it stopped square there, over a piece still coming up: a
+  dip to silence and back at the cut, which is a tick. While the piece
+  plays, a piece after such a cut that is muted, moved or erased once the
+  piece before it has started leaves 5 ms of its first note at the old cut,
+  fading, that one time.
+- **The row's filter.** Each piece plays through a low-pass of its own, set
+  by its row (24 kHz at the front of the field, 2400 Hz at the back). Where
+  a piece stops, its filter rings on under the piece after it, and the two
+  sum. Until 14 October 2026 the filter of a stereo sound was started again
+  from nothing when its piece stopped (a browser does that when the
+  channels going into a filter change, as they do when a stereo source
+  ends), and what it still rang with was lost: the most where the cut fell
+  on a block of 128 frames. That was so before a stroke was cut once, too.
 - **A cut between two frames of the audio, by a hair.** A source starts on
   a whole frame of the audio. A piece that starts between two frames is so
   a part of a frame from where the stroke had it, as a stroke moved there
@@ -164,22 +182,38 @@ was made on the repeat.
 `/mnt/project-files/ambient-live/split/check.mjs` (the project's shared
 folder) exports a piece as a 24 bit wav with strokes whole, again with them
 cut, and again with the cuts undone, in headless Chromium, and takes one
-file from the other: 28 kinds of cut. Nothing was listened to. On
-13 October 2026, with the engine joining the pieces and one cut for a stroke
-that repeats:
+file from the other: 32 kinds of cut. Nothing was listened to. On
+14 October 2026, with the engine joining the pieces (live-mix 9aa7b7c)
+and one cut for a stroke that repeats:
 
 - With the cuts undone the file is the first file, to the sample. Where two
   strokes cross-fade on a row it can be a step of the file's 24 bits off in
   places, 158 dB under full scale, which is the rounding of the file.
-- 22 of the 28 leave the rounding of the file, 117 to 169 dB under full
+- 26 of the 32 leave the rounding of the file, 117 to 169 dB under full
   scale: a drone cut once and four times, a bell, a piano, a pad played
   backwards, a stroke entered partway, a sound that repeats cut inside a
   repeat, on one, inside its first time round, inside two repeats, twice
   inside one repeat, a hair before a repeat and inside the last repeat of a
   stroke that ends on one, forwards and backwards, a loop that keeps time,
-  two sounds on two rows, a stroke beside a cross-fade, flat and at the back
-  of the field, with an EQ and a compressor on the channel. The level of
-  the file does not move. Each cut of a stroke that repeats made two pieces.
+  a riff cut in the quiet before a note at three places and at the back of
+  the field, two sounds on two rows, a stroke beside a cross-fade, flat and
+  at the back of the field, with an EQ and a compressor on the channel. In
+  25 of them no sample is further off than one step of the file's 24 bits
+  (138.5 dB under full scale). The level of the file does not move. Each
+  cut of a stroke that repeats made two pieces.
+- The riff (8 s in stereo, laid over 16 s at 120 bpm, cut once) is what
+  the two mends of 14 October are for. With the engine before them
+  (live-mix 5f7243a) the file was 36 dB under full scale from the whole at
+  a cut at 2.5 s, 38 dB at 6.5 s and 19 dB at 6.4 s, which falls on a block
+  of the render; the lost ring of the row's filter alone was 34 dB under
+  at 6.4 s, also on the build before a stroke was cut once.
+  `check-riff.mjs` beside the script cuts it at 15 places at the front of
+  the field and at 6 at the back: every file is now the whole file to one
+  step of its 24 bits. Five of the older cuts came as near with the two
+  mends: a drone cut four times, a bell cut in its ring, a stroke
+  turned down and three rows tall, a bell backwards cut inside two repeats,
+  and a stroke at the back of a field at full depth, which was 85 dB under
+  full scale at its largest sample.
 - A stroke that repeats backwards and ends on a repeat (any stroke turned
   round does), cut inside its last repeat: the cut is to the sample, and
   what follows the stroke's end is not, 67 dB under the sound over the
@@ -231,7 +265,10 @@ a repeat, and the loop that keeps time, left the rounding then.
   piece. A cut anywhere else adds no word to a saved piece.
 - The join is the engine's (`joinClips`, live-mix `AudioTrack.ts`). It is
   for any strokes of one sound that touch, however they came to: an older
-  piece with two such strokes plays them joined too.
+  piece with two such strokes plays them joined too. The tail of a piece
+  cut at rest is `releaseOf` there, and the filter that keeps its channels
+  `connectVoice`; what is left of either in a browser is in live-mix
+  `docs/concepts/time.md`.
 - `automationHeardAt` in `timeline-clips.ts` is the level a line plays at
   between two points; only Split reads a line by it. Trim and Erase cut a
   line at the level it is drawn at, as they did.
