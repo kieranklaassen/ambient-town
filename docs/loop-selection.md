@@ -74,7 +74,10 @@ when the piece is opened again.
   no notice of the brace.
 - **The strokes.** None is cut, moved or muted. The engine is handed a copy
   of the piece cut at the brace's ends (`pages/live/played-piece.ts`); the
-  piece itself is never changed by it.
+  piece itself is never changed by it. In the copy a stroke plays the part
+  of its sound it played there: one that repeats its sound goes on from
+  where the brace's start fell in its repeat and comes round to the same
+  top, however near its own start that is.
 
 ## What counts from the brace's start
 
@@ -113,13 +116,25 @@ and measures the brace alone while one plays: the stretch it says it heard
 is in the piece's seconds, with the brace beside it (`timeline.loopBrace`),
 a `fromSec` outside the brace starts at the brace's start with a note that
 says so, and a sound that is silent there is told that a stroke outside the
-brace is not heard.
+brace is not heard. What it says moved since the last listen (`change`)
+counts a listen under another loop as another stretch, and says which loop
+each was. After a listen that played from a `fromSec`, a start marker that
+stood outside the brace stands at the brace's start: the playhead is put
+back with a seek, and a seek lands inside the brace.
 
 ## What is left out
 
 - Dragging the brace or its ends on the ruler, and typing its start and
   length: the brace is put by a selection, or by the agent in seconds.
 - Punch-in and punch-out at the brace.
+- A fade that an end of the brace falls inside. A stroke is cut at the
+  brace's ends as Split cuts it, and a cut inside a fade leaves the fade
+  off: under the brace the stroke starts, or ends, there at the level its
+  line gives, where the whole piece is still fading it in or out. So a
+  layer the brace's start catches halfway up its fade in is louder at the
+  top of the loop than it is at that place in the piece. A fade that lies
+  wholly inside the brace is kept, and so is the level line, cut at the
+  level that was heard there.
 - A brace put on while the piece plays, with the playhead further along the
   timeline than the brace is long: the engine's transport folds into the new
   length a moment before the strokes are laid for it, and a stroke lying

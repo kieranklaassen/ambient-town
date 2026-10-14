@@ -8,7 +8,8 @@ import { LOOP_LENGTH_SEC } from '@/audio/tempo'
 
 import { Arrangement } from './arrangement'
 import { pieceId, playedDocumentOf, playedScore, strokesUnderBrace } from './played-piece'
-import { createSampleRegion, type SampleRegion } from './timeline-model'
+import { automationHeardAt } from './timeline-clips'
+import { createSampleRegion, type AutomationPoint, type SampleRegion } from './timeline-model'
 
 /** A stroke of a 10 s sound that keeps time: 4 s long, entering the sound at its start, unless told otherwise. */
 function stroke(id: string, startSec: number, overrides: Partial<SampleRegion> = {}): SampleRegion {
@@ -69,6 +70,44 @@ describe('strokesUnderBrace', () => {
     const [left, ...more] = strokesUnderBrace([stroke('a', 0, { durationSec: 30 })], { startSec: 14, endSec: 22 })
     expect(more).toEqual([])
     expect(left).toMatchObject({ id: 'a', startSec: 0, durationSec: 8, offsetSec: 0, phaseSec: 4 })
+  })
+
+  it('cuts a stroke that repeats its sound a hair after it starts: it goes on repeating all of the sound', () => {
+    // A 2 s sound repeated for 20 s from 7.97 s. The brace starts 30 ms into it, nearer its start than Split cuts.
+    const [left, ...more] = strokesUnderBrace([stroke('a', 7.97, { sourceDurationSec: 2, durationSec: 20 })], { startSec: 8, endSec: 24 })
+    expect(more).toEqual([])
+    expect(left).toMatchObject({ id: 'a', startSec: 0, offsetSec: 0 })
+    expect(left.durationSec).toBeCloseTo(16, 9)
+    expect(left.phaseSec).toBeCloseTo(0.03, 9)
+  })
+
+  it('cuts a level line at the brace\'s two ends at the level that was heard there', () => {
+    const line: AutomationPoint[] = [[0, 1], [1, 0.5]]
+    // 10..14 s, cut at the brace's end, and 6..10 s, cut at its start: each halfway along the line.
+    const [ending] = strokesUnderBrace([stroke('a', 10, { automation: line })], BRACE)
+    expect(ending.automation).toEqual([[0, 1], [1, automationHeardAt(line, 0.5)]])
+    const [starting] = strokesUnderBrace([stroke('a', 6, { automation: line })], BRACE)
+    expect(starting.automation).toEqual([[0, automationHeardAt(line, 0.5)], [1, 0.5]])
+    // Louder than the picture halfway between two points far apart, which is what played there.
+    expect(automationHeardAt(line, 0.5)).toBeGreaterThan(0.8)
+  })
+
+  it('leaves a fade that a cut falls inside off what is left, and keeps one that lies inside the brace', () => {
+    const [cut] = strokesUnderBrace([stroke('a', 6, { durationSec: 8, fadeInSec: 3, fadeOutSec: 3 })], BRACE)
+    expect(cut).toMatchObject({ startSec: 0, fadeInSec: 0, fadeOutSec: 0 })
+    const [kept] = strokesUnderBrace([stroke('a', 6, { fadeInSec: 1, fadeOutSec: 1 })], BRACE)
+    expect(kept).toMatchObject({ startSec: 0, fadeInSec: 0, fadeOutSec: 1 })
+  })
+
+  it('leaves out a stroke with less inside the brace than the shortest stroke is long', () => {
+    expect(strokesUnderBrace([stroke('a', 4.02), stroke('b', 11.98)], BRACE)).toEqual([])
+  })
+
+  it('cuts a stroke whose sound is not decoded yet where it lies: what it plays there is not known', () => {
+    const [left, ...more] = strokesUnderBrace([stroke('a', 6, { sourceDurationSec: null, durationSec: 10 })], BRACE)
+    expect(more).toEqual([])
+    expect(left).toMatchObject({ id: 'a', startSec: 0 })
+    expect(left.durationSec).toBeCloseTo(4, 9)
   })
 
   it('gives the pieces of one stroke the same ids every time', () => {

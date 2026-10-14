@@ -660,9 +660,14 @@ function spanTo(fromSec: number, toSec: number): number {
 export function splitClip(clip: SampleRegion, atSec: number): SampleRegion[] {
   const pass = passLengthSec(clip)
   if (pass == null || !Number.isFinite(atSec)) return [clip]
+  if (atSec - clip.startSec < MIN_CLIP_SEC || clipEndSec(clip) - atSec < MIN_CLIP_SEC) return [clip]
+  return cutAt(clip, pass, atSec)
+}
+
+/** The two pieces a cut at `atSec` leaves of a stroke whose sound is decoded (`splitClip`), however short either is. */
+function cutAt(clip: SampleRegion, pass: number, atSec: number): [SampleRegion, SampleRegion] {
   const start = clip.startSec
   const end = clipEndSec(clip)
-  if (atSec - start < MIN_CLIP_SEC || end - atSec < MIN_CLIP_SEC) return [clip]
   const repeats = isClipLooping(clip)
   // How far into its repeat the cut falls: on a stroke that plays its sound once, how far into the stroke.
   let along = clipPhaseSec(clip) + (atSec - start)
@@ -698,6 +703,30 @@ export function splitClip(clip: SampleRegion, atSec: number): SampleRegion[] {
       : fromTheTop(clip)
     : { ...fromTheTop(clip), offsetSec: clip.offsetSec + along }
   return [piece(clip, start, atSec, clip.id), piece(after, atSec, end, createRegionId())]
+}
+
+/**
+ * The part of a stroke that lies between two timeline seconds, playing what
+ * the stroke played there: the stroke cut at each of them as Split cuts it
+ * (`splitClip`), and the piece between, under the stroke's own id. A cut may
+ * fall nearer an end of the stroke than the shortest stroke is long: what
+ * lies outside is not kept, so only the part between has to be a stroke. An
+ * end of the stroke that lies between the two is left as it is, fade and all.
+ *
+ * Null where less than the shortest stroke lies between them, and while the
+ * sound is not decoded: there is no telling yet what the stroke plays where.
+ */
+export function clipBetween(clip: SampleRegion, fromSec: number, toSec: number): SampleRegion | null {
+  const pass = passLengthSec(clip)
+  if (pass == null || !Number.isFinite(fromSec) || !Number.isFinite(toSec)) return null
+  const from = Math.max(clip.startSec, fromSec)
+  const to = Math.min(clipEndSec(clip), toSec)
+  if (to - from < MIN_CLIP_SEC) return null
+  let part = clip
+  if (from - part.startSec > TOUCH_SLACK_SEC) part = cutAt(part, pass, from)[1]
+  // What is left after the first cut may enter its sound further on, and repeat less of it.
+  if (clipEndSec(part) - to > TOUCH_SLACK_SEC) part = cutAt(part, passLengthSec(part) ?? pass, to)[0]
+  return part.id === clip.id ? part : { ...part, id: clip.id }
 }
 
 /**

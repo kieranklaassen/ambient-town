@@ -447,6 +447,34 @@ describe('listen', () => {
     expect(heard.notes[0]).toContain('The loop is around a part of the piece (timeline.loopBrace), and a stroke outside it is not heard')
   })
 
+  it('says that the last listen was under another loop, where the same seconds were listened to', async () => {
+    const made = await audioHost()
+    const { host, engine } = made
+    // The whole piece from 9 s, and then the same seconds with the loop around 8 to 12 s.
+    const pinned = vi.spyOn(engine.engine.transport, 'anchor', 'get').mockReturnValue({ contextTime: 0, positionSec: 9, iteration: 0 })
+    const whole = await hear(made, { fromSec: 9 }, tone(440, -18))
+    expect(whole.change).toBeUndefined()
+    await ok(host, 'set_loop_brace', { fromSec: 8, toSec: 12 })
+    await engine.whenRendered()
+    pinned.mockReturnValue({ contextTime: 0, positionSec: 1, iteration: 0 })
+    const braced = await hear(made, { fromSec: 9 }, tone(440, -18))
+    expect(braced.timeline).toMatchObject({ fromSec: 9, toSec: 10 })
+    expect(braced.change).toMatchObject({ same: true })
+    expect(braced.change.note).toBe(
+      'The loop was the whole piece at the last listen and is around 8 to 12 s now, so some of this is the music and not what you changed. Listen twice under the same loop to compare like with like.',
+    )
+    // Under the same loop again it is like with like.
+    const again = await hear(made, { fromSec: 9 }, tone(440, -18))
+    expect(again.change).toMatchObject({ same: true })
+    expect(again.change.note).toBeUndefined()
+    // A listen with the timeline standing still is of no loop: the brace does not make it another stretch.
+    await hear(made, { channel: 'instrument', play: false }, tone(440, -18))
+    await ok(host, 'set_loop_brace', { whole: true })
+    await engine.whenRendered()
+    const still = await hear(made, { channel: 'instrument', play: false }, tone(440, -18))
+    expect(still.change.note).toBeUndefined()
+  })
+
   it('says that Stop comes back to where a paused piece stands', async () => {
     const made = await audioHost()
     const { host } = made

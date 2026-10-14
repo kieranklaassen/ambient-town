@@ -17,10 +17,10 @@
 //
 // A stroke keeps its id through the cut, so a stroke that sounds goes on
 // sounding when another is edited: the engine knows its clips by their ids.
-// A cut leaves one piece after it: a stroke that repeats its sound goes on
-// from the cut, partway into its repeat (`phaseSec`). Were a cut ever to
-// leave more, the later ones take ids made from the stroke's (`pieceId`),
-// the same every time.
+// A cut leaves one piece: a stroke that repeats its sound goes on from the
+// cut, partway into its repeat (`phaseSec`). Were the cut of a stroke that
+// is not decoded ever to leave more, the later ones take ids made from the
+// stroke's (`pieceId`), the same every time.
 
 import { ScoreDocument, apply as applyOperation, type Operation, type Score } from '@kieranklaassen/live-mix'
 
@@ -28,7 +28,7 @@ import { brushTracksOf } from '@/audio/arrangement-score'
 import { braceLengthSec, playedBraceOf, type LoopBrace } from '@/audio/loop-brace'
 
 import { arrangementOps, settledStrokes, type Arrangement } from './arrangement'
-import { TOUCH_SLACK_SEC, clipEndSec, cropStrokes, eraseSpan, splitClip } from './timeline-clips'
+import { TOUCH_SLACK_SEC, clipBetween, clipEndSec, cropStrokes, eraseSpan } from './timeline-clips'
 import type { SampleRegion } from './timeline-model'
 
 /** The id of the piece of a stroke a cut at the brace's start leaves after its first: the same for the same stroke every time. */
@@ -37,32 +37,41 @@ export function pieceId(strokeId: string, index: number): string {
 }
 
 /**
- * What of a stroke lies at `atSec` and after it, each piece playing the part
- * of the sound it had (`splitClip`). Where the stroke cannot be split there
- * (its sound is not decoded, or the place is a hair from one of its ends) it
- * is what an erase up to there leaves, which is nothing of a stroke that ends
- * within the shortest stroke's length of it.
+ * What of a stroke whose sound is not decoded lies inside the brace: there
+ * is no telling yet what it plays where, so it is what an erase up to the
+ * brace's start and a field that ends at the brace's end leave of it. Its
+ * sound is not loaded either, so nothing of it is heard until it is, and it
+ * is cut again then.
  */
-function fromSecOn(stroke: SampleRegion, atSec: number): SampleRegion[] {
-  if (stroke.startSec >= atSec - TOUCH_SLACK_SEC) return [stroke]
-  const pieces = splitClip(stroke, atSec)
-  const after = pieces.length > 1 ? pieces.slice(1) : eraseSpan(stroke, stroke.startSec, atSec)
+function undecodedUnderBrace(stroke: SampleRegion, brace: LoopBrace): SampleRegion[] {
+  const from = stroke.startSec >= brace.startSec - TOUCH_SLACK_SEC ? [stroke] : eraseSpan(stroke, stroke.startSec, brace.startSec)
   // An erase that only touched the stroke gives it back whole, start and all: it has nothing after the place.
-  return after.filter((piece) => piece.startSec >= atSec - TOUCH_SLACK_SEC).map((piece, index) => ({ ...piece, id: pieceId(stroke.id, index) }))
+  const after = from.filter((piece) => piece.startSec >= brace.startSec - TOUCH_SLACK_SEC).map((piece, index) => ({ ...piece, id: pieceId(stroke.id, index) }))
+  return cropStrokes(after, brace.endSec)
 }
 
 /**
  * The strokes as a brace has them: only what lies inside it, cut at its two
  * ends, in seconds from the brace's start. A stroke wholly inside it is the
- * stroke itself, moved; one wholly outside it is left out.
+ * stroke itself, moved; one wholly outside it is left out, and so is one
+ * with less inside it than the shortest stroke is long.
+ *
+ * A cut is Split's (`clipBetween`): what is left plays the part of the sound
+ * it had, at the level it was heard at there, however near an end of the
+ * stroke the brace's end falls. A fade the cut falls inside is not kept: the
+ * stroke begins or ends at the brace's end at the level its line gives.
  */
 export function strokesUnderBrace(strokes: readonly SampleRegion[], brace: LoopBrace): SampleRegion[] {
   const inside: SampleRegion[] = []
   for (const stroke of strokes) {
     if (clipEndSec(stroke) <= brace.startSec + TOUCH_SLACK_SEC || stroke.startSec >= brace.endSec - TOUCH_SLACK_SEC) continue
-    inside.push(...fromSecOn(stroke, brace.startSec))
+    if (stroke.sourceDurationSec == null) inside.push(...undecodedUnderBrace(stroke, brace))
+    else {
+      const part = clipBetween(stroke, brace.startSec, brace.endSec)
+      if (part) inside.push(part)
+    }
   }
-  return cropStrokes(inside, brace.endSec).map((stroke) => ({ ...stroke, startSec: Math.max(0, stroke.startSec - brace.startSec) }))
+  return inside.map((stroke) => ({ ...stroke, startSec: Math.max(0, stroke.startSec - brace.startSec) }))
 }
 
 /** What makes `score` the piece its brace leaves: the strokes inside it from 0, the loop as long as the brace, and every lane on that loop. */

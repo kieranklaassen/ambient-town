@@ -16,7 +16,7 @@ import { isMeteredDevice, type MeteredDevice } from '@kieranklaassen/live-mix'
 import { soundStrip } from '@/audio/arrangement-score'
 import { chordKeyName } from '@/audio/chords'
 import { describeFactoryDevice } from '@/audio/factory'
-import { pieceSecOf, playedLoop, sameBrace } from '@/audio/loop-brace'
+import { pieceSecOf, playedLoop, sameBrace, type LoopBrace } from '@/audio/loop-brace'
 import { HEARING_BANDS, HEARING_SILENCE_DB, Hearing, type Heard, type HearingBand, type HearingOptions } from '@/audio/hearing'
 import type { ChannelEars, EffectChannel, LiveEngine } from '@/audio/live-engine'
 import { inScale, type ScaleLock } from '@/audio/play-tools'
@@ -203,6 +203,8 @@ interface Remembered {
   fromSec: number
   seconds: number
   playing: boolean
+  /** The part of the piece the loop was around while it played: null for the whole of it. */
+  brace: LoopBrace | null
   heard: Heard
 }
 
@@ -243,6 +245,8 @@ function changeSince(last: Remembered, now: Remembered) {
     last.playing !== now.playing ||
     Math.abs(last.seconds - now.seconds) > SAME_STRETCH_SEC ||
     (now.playing && Math.abs(last.fromSec - now.fromSec) > SAME_STRETCH_SEC)
+  // The same seconds round another loop are other music too: a brace plays its own part over, and nothing outside it.
+  const otherLoop = last.playing && now.playing && !sameBrace(last.brace, now.brace)
   return {
     sinceSec: Math.round((now.atMs - last.atMs) / 1000),
     ...(same ? { same: true } : out),
@@ -250,7 +254,11 @@ function changeSince(last: Remembered, now: Remembered) {
       ? {
           note: `The last listen was to another stretch (${last.playing ? `from ${round(last.fromSec, 1)} s` : 'the timeline standing still'}, ${round(last.seconds, 1)} s long), so some of this is the music and not what you changed. Give the same fromSec and seconds to compare like with like.`,
         }
-      : {}),
+      : otherLoop
+        ? {
+            note: `The loop was ${last.brace ? `around ${round(last.brace.startSec, 2)} to ${round(last.brace.endSec, 2)} s` : 'the whole piece'} at the last listen and is ${now.brace ? `around ${round(now.brace.startSec, 2)} to ${round(now.brace.endSec, 2)} s` : 'the whole piece'} now, so some of this is the music and not what you changed. Listen twice under the same loop to compare like with like.`,
+          }
+        : {}),
   }
 }
 
@@ -615,7 +623,7 @@ export const listeningTools: AgentTool[] = [
 
         const heard = out.read()
         const key = host.state().scale
-        const now: Remembered = { atMs: Date.now(), fromSec, seconds: heard.seconds, playing, heard }
+        const now: Remembered = { atMs: Date.now(), fromSec, seconds: heard.seconds, playing, brace: playing ? braceThen : null, heard }
         const memory = memoryOf(host)
         const memoryKey = `${piece}:${channel}:${heardId ?? ''}`
         const last = memory.get(memoryKey)
