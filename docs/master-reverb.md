@@ -176,6 +176,13 @@ piece has a medium it does not (-9.1 tape, -5.9 cassette, -11.0 radio,
 -7.4 the start on the plate, -14.2 with the limiter as new): there it plays
 the plate behind the medium, as "Two stations" says.
 
-Run locally on the final code, all passing: the typecheck, the whole
-front-end suite (12,117 tests in 486 files), the Rails tests (1,081 runs)
+Measured once more on this change merged with main as it stood on 14
+October, against that main without it: the ten pieces come out as above,
+each within a decibel of its floor, and so does an eleventh, a piece with a
+tape vibe, Mix at 0.5 and the loop brace around 6 to 18 seconds (-61.4
+between two exports of the build before, -60.6 for this build against it).
+Its file is the whole piece, not the part the loop is around.
+
+Run locally on that merged code, all passing: the typecheck, the whole
+front-end suite (12,530 tests in 504 files), the Rails tests (1,115 runs)
 and both builds. GitHub Actions started no jobs for this change.
