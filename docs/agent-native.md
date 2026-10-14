@@ -117,7 +117,11 @@ are taps and never in the path that is heard.
   in the spectrum it sits.
 - **What changed.** A second listen to the same channel says what moved
   since the first, so the agent works as a person at the desk does: listen,
-  change one thing, listen to the same stretch, keep it or undo.
+  change one thing, listen to the same stretch, keep it or undo. Less than
+  half a decibel, or a decibel in the peak, is the same reading: one painted
+  sound reads the same to the tenth each time, and the master of a piece
+  nobody touched a few tenths apart, where its reverb moves and its limiter
+  rides the level.
 
 The timeline is played for it as the person's Play would, and put back where
 it stood, in the pass it stood in; a take that is being recorded is left
@@ -130,9 +134,27 @@ first frame counts in full. A playhead moved there while the piece played is
 read from the jump on: what sounded before it is another place of the piece.
 The ears run before the timeline starts and the stretch begins on the frame
 the timeline was pinned to the audio clock, so two listens from the same
-second read the same stretch. One listen runs at a time. Nothing of the sound
-is kept. `get_sound` with `analyze` reads the same spectrum of a sound by
-itself: what a sample is tuned to, before it is painted.
+second read the same stretch.
+
+Where the loop has room before the place it listens from, the timeline is
+played into that place from up to a second before (`timeline.leadInSec`), and
+the stretch begins where the timeline reaches it. Started from standing still
+on the place itself, a sound that plays for the first time comes in a moment
+late, and the first listen read a gap the second did not. Played into, the
+sound is in and the effects have what came before, as when the piece comes to
+that place. Nothing leads in at the loop's start, or at a loop brace's: the
+pass before is other music, or none, so a listen from there starts as a Play
+does. An effect's readings are taken over the stretch, not over the lead-in.
+
+The master's limiter finds the piece's level as the piece plays, most of all
+the first time after something is painted, and adds less as it does. That is
+the piece and not a fault of the ears, so it is read as it is: where what the
+limiter added moved between two listens, `change.limiter` says by how much,
+and the level going into the effects (`chain.in`) is the mix before it.
+
+One listen runs at a time. Nothing of the sound is kept. `get_sound` with
+`analyze` reads the same spectrum of a sound by itself: what a sample is
+tuned to, before it is painted.
 
 It measures and does not judge. The guide tells the agent to say what it
 measured in a few plain words, and to leave whether it is beautiful to the

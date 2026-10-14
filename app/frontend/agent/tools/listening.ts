@@ -13,13 +13,14 @@
 
 import { isMeteredDevice, type MeteredDevice } from '@kieranklaassen/live-mix'
 
-import { soundStrip } from '@/audio/arrangement-score'
+import { LIMITER_AUTO_GAIN, MASTER_LIMITER, soundStrip } from '@/audio/arrangement-score'
 import { chordKeyName } from '@/audio/chords'
 import { describeFactoryDevice } from '@/audio/factory'
 import { pieceSecOf, playedLoop, sameBrace, type LoopBrace } from '@/audio/loop-brace'
 import { HEARING_BANDS, HEARING_SILENCE_DB, Hearing, type Heard, type HearingBand, type HearingOptions } from '@/audio/hearing'
 import type { ChannelEars, EffectChannel, LiveEngine } from '@/audio/live-engine'
 import { inScale, type ScaleLock } from '@/audio/play-tools'
+import { LIMITER_LIFT_METER } from '@/audio/strip-tools'
 import type { TakeChunk, TakeRecorder } from '@/audio/take-recorder'
 import { LOOP_LENGTH_SEC, MAX_LOOP_LENGTH_SEC, TEMPO_BPM } from '@/audio/tempo'
 
@@ -43,10 +44,27 @@ const LINK_WAIT_SEC = 12
 const LAST_CHUNK_MS = 100
 /** How long the ears run before the stretch: what sounds right before it is read with it, so that nothing is cut where it begins. */
 const EARS_FIRST_MS = 100
+/**
+ * How long the timeline is played before the place a listen starts from, where the loop has that much
+ * before it: a sound has come in and the effects have what came before, as when the piece plays into
+ * the place. Started from standing still on the place itself, a sound that plays for the first time is
+ * late with its first instant (the engine builds what plays it then: a few tenths of a second once for
+ * the page, less for each new sound), so the first listen to a stretch read a gap the second did not.
+ */
+const LEAD_IN_SEC = 1
 const TAKE_HOLDS = 'A take is being recorded, so the playhead stays where it is: listen without fromSec.'
-/** A difference from the last listen smaller than this is the same reading. */
-const SAME_DB = 0.3
+/**
+ * A difference from the last listen smaller than this is the same reading. A piece that was not touched
+ * reads a few tenths apart by itself on the master, where a reverb moves and the limiter rides the level
+ * (0.2 dB over the stretch and 0.4 dB in a band, measured over six listens to one drone), and half a
+ * decibel is less than an ear tells.
+ */
+const SAME_DB = 0.5
+/** A peak is one sample, and behind a limiter that sample stands most of a decibel higher or lower from one play to the next. */
+const SAME_PEAK_DB = 1
 const SAME_HZ_RATIO = 0.03
+/** What the master's limiter adds counts as moved from less than a level does: it is one cause of a level that moved, beside what was changed. */
+const SAME_LIFT_DB = 0.2
 /** Two listens that start this far apart on the timeline are to the same stretch. */
 const SAME_STRETCH_SEC = 0.25
 /** A band with less than this in it has nothing in it: what is read down there is the arithmetic, not the sound. */
@@ -206,6 +224,8 @@ interface Remembered {
   /** The part of the piece the loop was around while it played: null for the whole of it. */
   brace: LoopBrace | null
   heard: Heard
+  /** What the master's limiter added over the stretch on average, dB, where its Auto gain is on. */
+  liftDb?: number
 }
 
 /** What each channel of a piece read the last time it was listened to. The page's own: nothing of it is saved. */
@@ -220,8 +240,8 @@ function memoryOf(host: AgentHost): Map<string, Remembered> {
 /** What moved since the last listen to the same channel; null when nothing was heard then, or now. */
 function changeSince(last: Remembered, now: Remembered) {
   if (last.heard.silent || now.heard.silent) return null
-  const moved = (before: number | null, after: number | null) =>
-    before !== null && after !== null && Number.isFinite(before) && Number.isFinite(after) && Math.abs(after - before) >= SAME_DB
+  const moved = (before: number | null, after: number | null, least = SAME_DB) =>
+    before !== null && after !== null && Number.isFinite(before) && Number.isFinite(after) && Math.abs(after - before) >= least
       ? round(after - before, 1)
       : undefined
   const bands = Object.fromEntries(
@@ -233,7 +253,7 @@ function changeSince(last: Remembered, now: Remembered) {
   const brighter = now.heard.brightnessHz - last.heard.brightnessHz
   const out = {
     averageDb: moved(last.heard.averageDb, now.heard.averageDb),
-    peakDb: moved(last.heard.peakDb, now.heard.peakDb),
+    peakDb: moved(last.heard.peakDb, now.heard.peakDb, SAME_PEAK_DB),
     lufs: moved(last.heard.lufs, now.heard.lufs),
     ...(Object.keys(bands).length > 0 ? { bands } : {}),
     brightnessHz: Math.abs(brighter) >= last.heard.brightnessHz * SAME_HZ_RATIO ? hz(brighter) : undefined,
@@ -247,9 +267,17 @@ function changeSince(last: Remembered, now: Remembered) {
     (now.playing && Math.abs(last.fromSec - now.fromSec) > SAME_STRETCH_SEC)
   // The same seconds round another loop are other music too: a brace plays its own part over, and nothing outside it.
   const otherLoop = last.playing && now.playing && !sameBrace(last.brace, now.brace)
+  // The master's limiter finds the piece's level as the piece plays (`audio/found-level.ts`), and adds
+  // less as it does: the first time a piece plays after something was painted is louder behind it.
+  const lift = last.liftDb !== undefined && now.liftDb !== undefined ? round(now.liftDb - last.liftDb, 1) : 0
   return {
     sinceSec: Math.round((now.atMs - last.atMs) / 1000),
     ...(same ? { same: true } : out),
+    ...(!same && Math.abs(lift) >= SAME_LIFT_DB
+      ? {
+          limiter: `The limiter's Auto gain added ${Math.abs(lift)} dB ${lift < 0 ? 'less' : 'more'} than at the last listen: it finds the piece's level as the piece plays, most of all the first time after something is painted. About that much of the level that moved is the limiter and not what you changed; chain.in is the level before it.`,
+        }
+      : {}),
     ...(otherStretch
       ? {
           note: `The last listen was to another stretch (${last.playing ? `from ${round(last.fromSec, 1)} s` : 'the timeline standing still'}, ${round(last.seconds, 1)} s long), so some of this is the music and not what you changed. Give the same fromSec and seconds to compare like with like.`,
@@ -276,11 +304,12 @@ function changeSince(last: Remembered, now: Remembered) {
  */
 function stretchOf(frames: number) {
   let from: number | null = null
-  let jumped = false
+  let jump: number | null = null
   const held: (() => void)[] = []
   return {
     /**
-     * Hands what an ear captures of the stretch to a reading; `heard` is called after each chunk of it.
+     * Hands what an ear captures of the stretch to a reading; `heard` is called after each chunk that has
+     * some of it, and not for what came before: a lead-in is not of the stretch.
      * `onTimeline`: what the ear hears is played by the timeline, so a jump of the playhead cuts it.
      */
     feed(ear: TakeRecorder, hearing: Hearing, onTimeline: boolean, heard?: () => void): void {
@@ -292,9 +321,11 @@ function stretchOf(frames: number) {
         const right = chunk.channels[1] ?? left
         const skip = Math.max(0, Math.min(left.length, (from ?? 0) - chunk.startFrame))
         const count = Math.min(left.length - skip, frames - hearing.heardFrames)
-        if (skip > 0 && hearing.heardFrames === 0 && !(jumped && onTimeline)) {
-          before.push([left.subarray(0, skip), right.subarray(0, skip)])
-          kept += skip
+        // What the timeline sounded before a jump of the playhead is another place of the piece.
+        const cut = onTimeline && jump !== null ? Math.max(0, Math.min(skip, jump - chunk.startFrame)) : 0
+        if (skip > cut && hearing.heardFrames === 0) {
+          before.push([left.subarray(cut, skip), right.subarray(cut, skip)])
+          kept += skip - cut
           while (before.length > 1 && kept - before[0][0].length >= hearing.leadFrames) kept -= before.shift()![0].length
         }
         if (count > 0) {
@@ -302,8 +333,8 @@ function stretchOf(frames: number) {
           before = []
           kept = 0
           hearing.add(left.subarray(skip, skip + count), right.subarray(skip, skip + count))
+          heard?.()
         }
-        heard?.()
       }
       ear.onChunk((chunk) => {
         ear.release(chunk.startFrame + chunk.channels[0].length)
@@ -312,13 +343,13 @@ function stretchOf(frames: number) {
       })
     },
     /**
-     * The stretch begins at this frame of the audio clock. `afterJump`: the playhead was put there while
-     * the piece played, so what the timeline sounded before it is another place of the piece and is not
-     * read with it. The keys and the live input play on through a jump and keep what sounded before.
+     * The stretch begins at this frame of the audio clock. `jumpFrame`: the playhead was moved at that
+     * frame while the piece played, so what the timeline sounded before it is another place of the piece
+     * and is not read with the stretch. The keys and the live input play on through a jump and keep it.
      */
-    begin(frame: number, afterJump = false): void {
+    begin(frame: number, jumpFrame: number | null = null): void {
       from = frame
-      jumped = afterJump
+      jump = jumpFrame
       for (const read of held.splice(0)) read()
     },
   }
@@ -356,6 +387,22 @@ function channelsUnderMaster(host: AgentHost, engine: LiveEngine): { channel: Li
   return out
 }
 
+/**
+ * How far before a place the timeline is played into it: up to `LEAD_IN_SEC`, within the loop that plays
+ * and not across its start, where the pass before is other music (or none). A place at the loop's end is
+ * its start again, and with the loop off there is nothing to play from there.
+ */
+function leadInTo(sec: number, engine: LiveEngine): number {
+  const brace = playedLoop()
+  const start = brace?.startSec ?? 0
+  const end = brace?.endSec ?? LOOP_LENGTH_SEC
+  // A timeline that still holds another loop takes a playhead where that loop has it: nothing is led into there.
+  const held = engine.engine.transport.loop
+  if (held.enabled && Math.abs(held.lengthSec - (end - start)) > 1e-6) return 0
+  if (!(sec > start) || sec >= end - 0.05) return 0
+  return Math.min(LEAD_IN_SEC, sec - start)
+}
+
 /** Why a channel may have been silent, in what can be seen from here. */
 function whySilent(host: AgentHost, engine: LiveEngine, channel: ListenChannel, soundId: number | null, played: boolean, notes: boolean): string {
   const state = host.state()
@@ -389,17 +436,17 @@ export const listeningTools: AgentTool[] = [
   {
     name: 'listen',
     title: 'Listen to the piece or a channel',
-    description: `Your ears, in numbers: no sound reaches you, so this plays the piece and measures what comes out. It starts the timeline when it stands still, listens for seconds, and puts the timeline back where it stood (play false listens to whatever sounds now). fromSec says where it is played from; give the same fromSec and seconds again to hear the same stretch. Under a loop brace (set_loop_brace) only the brace plays: a fromSec outside it starts at its start, and timeline.loopBrace says where it is. channel "master", the default, is the whole mix as it goes out, with a line for each channel that plays under channels, the loudest first; "sound" with a soundId is one painted sound as it reaches the master, after its effects, pan and fader (a sound merged into another's channel hears that channel); "instrument" is the keys, and notes plays a phrase on them to listen to; "input" is the live input. Back comes level (dBFS, 0 is full scale and clips: peakDb, truePeakDb between the samples, averageDb over the stretch, loudestDb and quietestDb for its loudest and quietest 400 ms, and lufs, loudness as streaming services measure it: they play at about -14); spectrum (the level of each band: ${BANDS_SAID}; mostIn, the band with the most; brightnessHz, where the energy centres; tones, the pitches that stand out, each with its note, how many cents it is off the note and whether the note is in the piece's key); stereo (widthDb: null is mono or one side alone, about -12 narrow, 0 and up very wide; correlation: under 0 the sides cancel on one speaker; balanceDb: above 0 it leans right); overTime, the level step by step, which shows a swell, a pulse or a tail; and chain: the level and brightness going into the channel's effects and coming out of each, with changeDb for what each did (on the master the effect behind the vibe also has afterVibe, what the vibe handed it, and counts changeDb from that), and readings, what the effect's own display reads over the stretch (a compressor's gain reduction, where an LFO stands), lowest, highest and average; a numbered row of them (a level for each band) is one list, each, of their averages. change says what moved since you last listened to the same channel. Work as someone with ears does: listen, change one thing, listen to the same stretch again, read change, then keep it, adjust it or undo. It measures and does not judge: tell the person what you measured in a few plain words, with the numbers that matter, and leave whether it is beautiful to their ears.`,
+    description: `Your ears, in numbers: no sound reaches you, so this plays the piece and measures what comes out. It starts the timeline when it stands still, listens for seconds, and puts the timeline back where it stood (play false listens to whatever sounds now). fromSec says where it listens from (the timeline is played into it from up to a second before: timeline.leadInSec); give the same fromSec and seconds again to hear the same stretch. Under a loop brace (set_loop_brace) only the brace plays: a fromSec outside it starts at its start, and timeline.loopBrace says where it is. channel "master", the default, is the whole mix as it goes out, with a line for each channel that plays under channels, the loudest first; "sound" with a soundId is one painted sound as it reaches the master, after its effects, pan and fader (a sound merged into another's channel hears that channel); "instrument" is the keys, and notes plays a phrase on them to listen to; "input" is the live input. Back comes level (dBFS, 0 is full scale and clips: peakDb, truePeakDb between the samples, averageDb over the stretch, loudestDb and quietestDb for its loudest and quietest 400 ms, and lufs, loudness as streaming services measure it: they play at about -14); spectrum (the level of each band: ${BANDS_SAID}; mostIn, the band with the most; brightnessHz, where the energy centres; tones, the pitches that stand out, each with its note, its cents off the note and whether it is in the piece's key); stereo (widthDb: null is mono or one side alone, about -12 narrow, 0 and up very wide; correlation: under 0 the sides cancel on one speaker; balanceDb: above 0 it leans right); overTime, the level step by step, which shows a swell, a pulse or a tail; and chain: the level and brightness going into the channel's effects and coming out of each, with changeDb for what each did (on the master the effect behind the vibe also has afterVibe, what the vibe handed it, and counts changeDb from that), and readings, what the effect's own display reads over the stretch (a compressor's gain reduction, where an LFO stands), lowest, highest and average; a numbered row of them is one list, each, of their averages. change says what moved since you last listened to the same channel. Work as someone with ears does: listen, change one thing, listen to the same stretch again, read change, then keep it, adjust it or undo. It measures and does not judge: tell the person what you measured in a few plain words and numbers, and leave beauty to their ears.`,
     area: 'mix',
     input: object({
-      channel: choice('What to listen to. Default "master": the whole mix as it goes out.', ['master', 'sound', 'instrument', 'input']),
+      channel: choice('What to listen to. Default "master".', ['master', 'sound', 'instrument', 'input']),
       soundId: { ...SOUND_ID, description: 'For the "sound" channel: the painted sound to listen to.' },
       seconds: number(`How long to listen. Default ${DEFAULT_SECONDS}; with notes, the phrase and ${RING_SEC} s of its tail. A whole pass of the loop is loopLengthSec.`, {
         minimum: MIN_SECONDS,
         maximum: MAX_SECONDS,
       }),
-      play: boolean('Play the timeline for the listen when it stands still, and put it back after. Default true; with notes, false.'),
-      fromSec: number('Where on the timeline the listen starts: the playhead is put there first, and put back after. Default: where it is. While the piece already plays, the playhead jumps there and plays on.', {
+      play: boolean('Play the timeline for the listen when it stands still. Default true; with notes, false.'),
+      fromSec: number('Where on the timeline the listen starts. Default: where it is. While the piece already plays, the playhead jumps there and plays on.', {
         minimum: 0,
         maximum: MAX_LOOP_LENGTH_SEC,
       }),
@@ -452,6 +499,8 @@ export const listeningTools: AgentTool[] = [
       let startedAt = before.startSec
       let tempoThen = TEMPO_BPM
       let lengthThen = LOOP_LENGTH_SEC
+      /** Whether this put the playhead somewhere before it started the timeline: at `fromSec`, or a lead-in before the place. */
+      let sought = false
       let after: 'back' | 'ended' | 'moved' | 'stopped' | 'paused' | 'take' | null = null
       const putBack = async () => {
         if (!started || after !== null || host.arrangement.piece !== piece) return
@@ -477,8 +526,8 @@ export const listeningTools: AgentTool[] = [
         if (elsewhere) {
           // Run into its end after that, a piece that was paused stands at the end: it goes where they put it.
           if (ended && stood === 'paused') host.seek(now.startSec)
-        } else if (stood === 'paused' || args.fromSec !== undefined) {
-          // Stopped, the playhead is back where it was last put: that is `fromSec` when this put it there.
+        } else if (stood === 'paused' || sought) {
+          // Stopped, the playhead is back where it was last put: that is where this put it.
           // Paused, it is put where it was paused, and the Stop after it comes back to there.
           host.seek(placed(stood === 'paused' ? before.playheadSec : before.startSec))
         }
@@ -567,9 +616,16 @@ export const listeningTools: AgentTool[] = [
         const free = before.recording.state === 'idle'
         if (!free && args.fromSec !== undefined) fail(TAKE_HOLDS)
         const starts = play && free && stood !== 'playing'
+        const jumps = play && free && stood === 'playing' && args.fromSec !== undefined
+        // Where it listens from when it starts or moves the timeline, and how far before that it plays from.
+        const listensFrom = starts ? (args.fromSec ?? (stood === 'paused' ? before.playheadSec : before.startSec)) : jumps ? args.fromSec! : null
+        const leadSec = listensFrom === null ? 0 : leadInTo(listensFrom, engine)
         let moved = false
         if (starts) {
-          if (args.fromSec !== undefined) host.seek(args.fromSec)
+          if (args.fromSec !== undefined || leadSec > 0) {
+            host.seek(listensFrom! - leadSec)
+            sought = true
+          }
           host.setTransport('playing')
           started = true
           await host.settle()
@@ -582,7 +638,7 @@ export const listeningTools: AgentTool[] = [
               await host.settle()
               if (host.state().pass !== before.pass) host.setPass(before.pass)
             }
-            if (args.fromSec !== undefined) host.seek(stood === 'paused' ? before.playheadSec : before.startSec)
+            if (sought) host.seek(stood === 'paused' ? before.playheadSec : before.startSec)
             await host.settle()
             fail(
               atEnd
@@ -597,8 +653,8 @@ export const listeningTools: AgentTool[] = [
           if (host.state().link.status === 'on' && !(await waitUntil(() => engine.engine.transport.anchor !== null, LINK_WAIT_SEC))) {
             fail('The timeline is waiting for its place in the Link session\'s bar and has not started: listen again, or with play false for what sounds now.')
           }
-        } else if (play && free && args.fromSec !== undefined) {
-          host.seek(args.fromSec)
+        } else if (jumps) {
+          host.seek(listensFrom! - leadSec)
           moved = true
           await host.settle()
         }
@@ -609,12 +665,18 @@ export const listeningTools: AgentTool[] = [
         // The engine counts from the start of the loop that plays, which under a loop brace is the brace's
         // start (`audio/loop-brace.ts`): what is said of the timeline is said in the piece's seconds.
         const braceThen = playedLoop()
-        const fromSec = pieceSecOf(anchor?.positionSec ?? place.positionSec)
+        // The lead-in is played first: the stretch begins where the timeline reaches the place itself.
+        // A playhead that did not land where it was put is read from where it landed.
+        const landedSec = pieceSecOf(anchor?.positionSec ?? place.positionSec)
+        const ledSec = anchor && listensFrom !== null && Math.abs(landedSec - (listensFrom - leadSec)) <= 0.05 ? leadSec : 0
+        const fromSec = landedSec + ledSec
+        const pinnedAt = anchor?.contextTime ?? engine.currentTime
         // Where nothing pinned it, the stretch begins now.
-        stretch.begin(Math.round((anchor?.contextTime ?? engine.currentTime) * rate), moved)
-        // A start that is pinned ahead of now, as one on a Link session's bar is, is waited for as well,
-        // and a phrase is played when the stretch begins, not before it.
-        const aheadMs = anchor ? Math.max(0, anchor.contextTime - engine.currentTime) * 1000 : 0
+        const beginsAt = pinnedAt + ledSec / engine.engine.transport.rate
+        stretch.begin(Math.round(beginsAt * rate), moved ? Math.round(pinnedAt * rate) : null)
+        // A stretch that begins ahead of now, after a lead-in or a start on a Link session's bar, is
+        // waited for as well, and a phrase is played when the stretch begins, not before it.
+        const aheadMs = anchor ? Math.max(0, beginsAt - engine.currentTime) * 1000 : 0
         late = setTimeout(() => enough(false), aheadMs + seconds * 1000 + LISTEN_GRACE_MS)
         const { notes: phrase } = args
         if (phrase && aheadMs > 0) ahead = setTimeout(() => playPhrase(host.noteRouter, phrase), aheadMs)
@@ -635,7 +697,20 @@ export const listeningTools: AgentTool[] = [
 
         const heard = out.read()
         const key = host.state().scale
-        const now: Remembered = { atMs: Date.now(), fromSec, seconds: heard.seconds, playing, brace: playing ? braceThen : null, heard }
+        // What the master's limiter added over the stretch, where its Auto gain is on: the last of them is the piece's.
+        const lifting = (channel === 'master' ? watched : []).filter(
+          ({ device }) => device.id === MASTER_LIMITER && LIMITER_AUTO_GAIN in device.params && device.getParam(LIMITER_AUTO_GAIN) > 0,
+        )
+        const lifted = lifting[lifting.length - 1]?.seen.get(LIMITER_LIFT_METER)
+        const now: Remembered = {
+          atMs: Date.now(),
+          fromSec,
+          seconds: heard.seconds,
+          playing,
+          brace: playing ? braceThen : null,
+          heard,
+          ...(lifted ? { liftDb: lifted.sum / lifted.count } : {}),
+        }
         const memory = memoryOf(host)
         const memoryKey = `${piece}:${channel}:${heardId ?? ''}`
         const last = memory.get(memoryKey)
@@ -689,7 +764,7 @@ export const listeningTools: AgentTool[] = [
           )
         }
         if (after === 'take') notes.push('The timeline was played for this, and a take began while it listened: it plays on for the take.')
-        if (moved) notes.push(`The piece was playing, so the playhead was moved to ${round(fromSec, 2)} s for this and plays on from there.`)
+        if (moved) notes.push(`The piece was playing, so the playhead was moved to ${round(fromSec - ledSec, 2)} s for this and plays on from there.`)
         if (!heard.silent && last?.heard.silent) notes.push('The last listen to this channel was silent, so there is nothing to compare with.')
         if (sound && heardId !== sound.id) notes.push(`"${sound.name}" plays through the channel of sound ${heardId}, with the other sounds merged into it: this is that channel.`)
 
@@ -724,6 +799,8 @@ export const listeningTools: AgentTool[] = [
           timeline: {
             played: playing,
             ...(playing ? { fromSec: round(fromSec, 2), toSec: round(toSec, 2), loopLengthSec: round(LOOP_LENGTH_SEC, 2) } : {}),
+            // How long the timeline was played before `fromSec`, to play into it.
+            ...(playing && ledSec > 0 ? { leadInSec: round(ledSec, 2) } : {}),
             // The part of the piece it came round on, where the loop is around a part (set_loop_brace).
             ...(playing && braceThen ? { loopBrace: loopBraceOf(braceThen) } : {}),
           },
