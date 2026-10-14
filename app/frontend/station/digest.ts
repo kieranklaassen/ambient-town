@@ -13,10 +13,11 @@
 // language has it. Here every order is by the code units of the text, the
 // same wherever it runs.
 //
-// The folder a local sound was painted from stays on the main station too
-// (`SoundMeta.folder`): the piece, every entry and the digest the main
+// The folder a local sound was painted from (`SoundMeta.folder`) is no part
+// of what a remote follows: the piece, every entry and the digest the main
 // station gives are without it. A remote takes the digest of what it holds,
-// which is what it was sent.
+// which is what it was sent. (A tool the main station answers for a remote
+// does say it: `get_sound`.)
 
 import { normaliseScore, type Clip, type Operation, type Score } from '@kieranklaassen/live-mix'
 
