@@ -208,6 +208,8 @@ describe('the folders added in a browser with a folder picker', () => {
     // The page reads it itself, and can again when asked.
     expect(sounds).toMatchObject({ path: null, error: null, asks: false, reading: false, again: true })
     expect(sounds.files.every((file) => file.byName && file.url.startsWith('blob:') && file.key.startsWith(`${sounds.id}/`))).toBe(true)
+    // Each says which folder it is in: what a piece keeps of a sound painted with it, beside its name.
+    expect(sounds.files.map((file) => file.folder)).toEqual(['Sounds', 'Sounds'])
     // Kept for the next visit, under the same id.
     expect((await store.list()).map((kept) => [kept.id, kept.name])).toEqual([[sounds.id, 'Sounds']])
   })
@@ -433,6 +435,7 @@ describe('the folders added in a browser that hands over files and no folder', (
     // The page was handed the files and not the folder: there is nothing to read again.
     expect(sounds).toMatchObject({ id: 'input:Sounds', name: 'Sounds', path: null, asks: false, reading: false, error: null, again: false })
     expect(sounds.files.map((file) => [file.name, file.former])).toEqual([['Drums/Kick.wav', ['Kick.wav']], ['Pad.wav', []]])
+    expect(sounds.files.map((file) => file.folder)).toEqual(['Sounds', 'Sounds'])
   })
 
   it('adds another folder under the first, and lists a folder picked again as it is by now', () => {
@@ -482,6 +485,8 @@ describe('the folders added in a browser that hands over files and no folder', (
     act(() => result.current.addFiles([picked('rain.wav')]))
     act(() => result.current.addFiles([picked('hum.wav'), picked('rain.wav')]))
     expect(result.current.folders.map((folder) => [folder.id, folder.name, folder.files.map((file) => file.name)])).toEqual([['input:Local files', 'Local files', ['hum.wav', 'rain.wav']]])
+    // They are in no folder, and say none: a sound painted with one is found again wherever a file of its name is listed.
+    expect(result.current.folders[0].files.some((file) => 'folder' in file)).toBe(false)
     expect(revoked).toEqual([])
   })
 

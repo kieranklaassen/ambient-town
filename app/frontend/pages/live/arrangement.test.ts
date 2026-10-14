@@ -11,7 +11,7 @@ import {
   type ScoreAudioTrack,
 } from '@kieranklaassen/live-mix'
 
-import { brushLaneId, createArrangementScore, soundOps, tempoOf, upgradeOps } from '@/audio/arrangement-score'
+import { brushLaneId, createArrangementScore, sampleSourceId, soundMeta, soundOps, tempoOf, upgradeOps } from '@/audio/arrangement-score'
 import {
   BEATS_PER_BAR,
   DEFAULT_BARS,
@@ -862,6 +862,58 @@ describe('Arrangement', () => {
     expect(arrangement.snapshot.canUndo).toBe(false)
     arrangement.redo()
     expect(arrangement.strokes.map((entry) => entry.name)).toEqual(['Rain in E', 'Rain in E'])
+  })
+
+  it('keeps the folder a local sound’s file is in when the sound is first painted with, and not after', () => {
+    const arrangement = new Arrangement()
+    // The page says which folder added each local sound is a file of.
+    const folders = new Map([[-2, 'Pack two'], [7, 'Pack two']])
+    arrangement.placeWith((sampleId) => folders.get(sampleId))
+    arrangement.commit([stroke({ sampleId: -2, name: 'Kick.wav', url: '' }), stroke({ id: 'b' })], 'Paint')
+    expect(arrangement.snapshot.sounds.find((sound) => sound.sampleId === -2)).toMatchObject({ name: 'Kick.wav', local: true, folder: 'Pack two' })
+    expect(arrangement.score.sources.find((source) => source.id === sampleSourceId(-2))?.meta).toMatchObject({ name: 'Kick.wav', local: true, folder: 'Pack two' })
+    // A sound that is no local file is in no such folder, whatever the page would say of its number.
+    expect(arrangement.snapshot.sounds.find((sound) => sound.sampleId === 7)).not.toHaveProperty('folder')
+    // One given its place by itself, as an agent's stroke has it, is asked of the page too.
+    folders.set(-5, 'Pack three')
+    arrangement.ensureSound({ sampleId: -5, name: 'Hat.wav' })
+    expect(arrangement.snapshot.sounds.find((sound) => sound.sampleId === -5)).toMatchObject({ name: 'Hat.wav', local: true, folder: 'Pack three' })
+
+    // Painted with again on a day a file of its name in another folder stands in for it: the folder it was painted from stays its own.
+    folders.set(-2, 'Pack one')
+    arrangement.commit([...arrangement.strokes, stroke({ id: 'c', sampleId: -2, name: 'Kick.wav', url: '', startSec: 9 })], 'Paint')
+    arrangement.ensureSound({ sampleId: -2, name: 'Kick.wav' })
+    expect(arrangement.snapshot.sounds.find((sound) => sound.sampleId === -2)?.folder).toBe('Pack two')
+
+    // Undo takes the strokes back and not the sound: its folder is there on redo.
+    arrangement.undo()
+    arrangement.undo()
+    expect(arrangement.strokes).toEqual([])
+    arrangement.redo()
+    expect(arrangement.snapshot.sounds.find((sound) => sound.sampleId === -2)?.folder).toBe('Pack two')
+  })
+
+  it('keeps no folder for a local sound that is in none, or where no page says', () => {
+    const arrangement = new Arrangement()
+    // A recording of the watched folder, or a file picked by itself: the page knows no folder for it.
+    arrangement.placeWith(() => undefined)
+    arrangement.ensureSound({ sampleId: -1, name: 'Rain.m4a' })
+    expect(arrangement.snapshot.sounds.find((sound) => sound.sampleId === -1)).toMatchObject({ local: true })
+    expect(arrangement.snapshot.sounds.find((sound) => sound.sampleId === -1)).not.toHaveProperty('folder')
+    // No page at all, as in a test or a bounce.
+    arrangement.placeWith(null)
+    arrangement.ensureSound({ sampleId: -3, name: 'Kick.wav' })
+    expect(arrangement.snapshot.sounds.find((sound) => sound.sampleId === -3)).not.toHaveProperty('folder')
+    // What the caller says of a sound's folder is kept as said.
+    arrangement.ensureSound({ sampleId: -4, name: 'Snare.wav', folder: 'Pack one' })
+    expect(arrangement.snapshot.sounds.find((sound) => sound.sampleId === -4)?.folder).toBe('Pack one')
+  })
+
+  it('reads a folder only off a local sound, and only a name', () => {
+    expect(soundMeta({ meta: { name: 'Kick.wav', local: true, folder: 'Pack two' } })).toMatchObject({ local: true, folder: 'Pack two' })
+    expect(soundMeta({ meta: { name: 'Rain', folder: 'Pack two' } }).folder).toBeUndefined()
+    expect(soundMeta({ meta: { name: 'Kick.wav', local: true, folder: '' } }).folder).toBeUndefined()
+    expect(soundMeta({ meta: { name: 'Kick.wav', local: true, folder: 3 } }).folder).toBeUndefined()
   })
 
   it('a reversed stroke laid down before its sound decoded settles once the length arrives', () => {

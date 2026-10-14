@@ -826,6 +826,22 @@ describe('the colour tags on a local sound', () => {
   })
 })
 
+describe('the folder a local sound of the piece is from', () => {
+  it('is on the sound as list_sounds and get_sound have it, where the piece keeps one, and on no other', async () => {
+    const host = createTestHost()
+    const [kick, snare] = withLocalFiles(host, 'Kick.wav', 'Snare.wav')
+    // The piece keeps the folder a local sound's file is in when the sound is first painted with; the snare is a file picked by itself.
+    host.arrangement.ensureSound({ sampleId: kick.id, name: kick.name, url: kick.url, folder: 'Pack two' })
+    host.arrangement.ensureSound({ sampleId: snare.id, name: snare.name, url: snare.url })
+    const { sounds } = await call(host, 'list_sounds', { source: 'local' })
+    expect(sounds.find((sound: { name: string }) => sound.name === 'Kick.wav').folder).toBe('Pack two')
+    expect('folder' in sounds.find((sound: { name: string }) => sound.name === 'Snare.wav')).toBe(false)
+    expect((await call(host, 'get_sound', { soundId: kick.id })).folder).toBe('Pack two')
+    // A sound that is no local file has none.
+    expect((await call(host, 'list_sounds', { source: 'factory', limit: 5 })).sounds.every((sound: object) => !('folder' in sound))).toBe(true)
+  })
+})
+
 describe('list_local_folders', () => {
   it('lists none in a browser that adds none, and says how one is added there', async () => {
     const host = createTestHost()

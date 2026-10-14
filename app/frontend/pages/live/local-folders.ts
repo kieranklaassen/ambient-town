@@ -27,7 +27,7 @@ export interface AddedFolder {
   name: string
   /** Where it is on the disk, where the page is told: the desktop app says, a browser never does. */
   path: string | null
-  /** Its audio files, each under its name beneath the folder: `Drums/Kick.wav`. */
+  /** Its audio files, each under its name beneath the folder (`Drums/Kick.wav`) and saying this folder's name as its `folder`. */
   files: readonly LocalFile[]
   /** Why it cannot be read, in words for the person; null while it can. */
   error: string | null
@@ -88,13 +88,13 @@ export function findDesktopLocalFolders(): DesktopLocalFolders | null {
     : null
 }
 
-/** A folder of the shell's as the page lists it: its files go by their names alone, and are fetched from the shell. */
+/** A folder of the shell's as the page lists it: its files go by their names alone, say which folder they are in, and are fetched from the shell. */
 export function shellFolder(folder: ShellFolder): AddedFolder {
   return {
     id: folder.id,
     name: folder.name,
     path: folder.path,
-    files: folder.files.map((file) => ({ ...file, byName: true, url: watchedUrl(file) })),
+    files: folder.files.map((file) => ({ ...file, byName: true, folder: folder.name, url: watchedUrl(file) })),
     error: folder.error,
     more: folder.more,
     asks: false,
@@ -128,6 +128,45 @@ export function folderSamples(files: readonly LocalFile[], ids: ReadonlyMap<stri
     .filter((file) => ids.has(file.key))
     .sort((a, b) => inTreeOrder(a.name, b.name))
     .map((file) => ({ id: ids.get(file.key) as number, name: file.name, url: file.url }))
+}
+
+/**
+ * The sounds of the folders listed now, in the folders' order. A folder taken
+ * off the list takes its sounds with it at once, though what the page kept of
+ * its files (`added`) is let go a moment later: nothing then lists a file
+ * whose address the browser has already let go, and the pointer finds no row
+ * of it to make ready.
+ */
+export function listedSounds(
+  folders: readonly Pick<AddedFolder, 'id'>[],
+  added: ReadonlyMap<string, readonly SampleItem[]>,
+): SampleItem[] {
+  return folders.flatMap((folder) => added.get(folder.id) ?? [])
+}
+
+/**
+ * The names of the folders nothing is known of yet: one being read for the
+ * first time, and one the browser asks about before it reads it. A sound a
+ * piece has from such a folder waits for it (`watchedIds`). A folder that
+ * has been listed is not one of them while it is read again or asks again,
+ * nor is one that cannot be read: what is known of it stands.
+ */
+export function awaitedFolders(folders: readonly AddedFolder[]): string[] {
+  return folders
+    .filter((folder) => (folder.reading || folder.asks) && folder.files.length === 0 && folder.error === null)
+    .map((folder) => folder.name)
+}
+
+/** Which folder each Local sound is a file of, by the sound's id: what a piece keeps of one when it is first painted with. */
+export function foldersBySound(folders: readonly AddedFolder[], ids: ReadonlyMap<string, number>): Map<number, string> {
+  const folderOf = new Map<number, string>()
+  for (const folder of folders) {
+    for (const file of folder.files) {
+      const id = ids.get(file.key)
+      if (id !== undefined && file.folder !== undefined) folderOf.set(id, file.folder)
+    }
+  }
+  return folderOf
 }
 
 /** A folder under Local as the pane draws it: its head, and the sounds its tree is made of. */

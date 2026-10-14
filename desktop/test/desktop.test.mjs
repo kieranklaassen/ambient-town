@@ -2032,6 +2032,233 @@ describe(
 )
 
 describe(
+  'Ambient Town desktop and two files of one name',
+  { skip: packaged || existsSync(site) ? false : `not built: ${site}` },
+  () => {
+    let home
+    let app
+    let page
+    let problems
+    let dialogs
+    /** The two folders, each with a `Kick.aif`: the first's is 0.4 s long and the second's 0.8 s. A third, added late, has one of 1.2 s. */
+    let one
+    let two
+    let three
+
+    const call = (tool, args = {}) =>
+      page.evaluate(([name, given]) => globalThis.ambientLive.call(name, given), [tool, args])
+    const open = async () => {
+      ;({ app, page, problems } = await launch(home, { AMBIENT_LIVE_PLUGIN_HOST: join(home, 'no-such-build') }))
+      dialogs = await standInDialogs(app)
+      await page.getByTestId('audio-started').waitFor()
+      await page.getByTestId('browser-tab-local').click()
+    }
+    const add = async (folder, count) => {
+      await dialogs.pick(folder)
+      await page.getByTestId('add-local-folder').click()
+      await page.waitForFunction((wanted) => document.querySelectorAll('[data-testid=local-folder][data-folder=added]').length === wanted, count)
+    }
+    /** How long the audio a sound plays is, as the agent hears it; null for a sound with no file listed. */
+    const lengthOf = async (soundId) => {
+      const heard = await call('get_sound', { soundId, analyze: true })
+      return heard.ok && heard.result.durationSec ? Math.round(heard.result.durationSec * 10) / 10 : null
+    }
+    /** The length of the sound each stroke plays, by where the stroke starts, once it is what is wanted. */
+    const strokesPlay = async (wanted) => {
+      let found
+      for (let tries = 0; tries < 60; tries += 1) {
+        const { strokes } = (await call('list_strokes')).result
+        found = {}
+        for (const stroke of strokes) found[stroke.startSec] = await lengthOf(stroke.soundId)
+        if (JSON.stringify(found) === JSON.stringify(wanted)) break
+        await page.waitForTimeout(250)
+      }
+      assert.deepEqual(found, wanted)
+    }
+    const localKicks = async () => {
+      const { sounds } = (await call('list_sounds', { source: 'local' })).result
+      const kicks = []
+      for (const sound of sounds) kicks.push({ soundId: sound.soundId, name: sound.name, strokes: sound.strokes, length: await lengthOf(sound.soundId) })
+      return kicks
+    }
+    /** The local sounds the piece is painted with: each one's name, its strokes, and the folder the piece says it is from. */
+    const piecesKicks = async () => {
+      const { sounds } = (await call('list_sounds', { source: 'local' })).result
+      return sounds
+        .filter((sound) => sound.strokes > 0)
+        .map((sound) => [sound.name, sound.strokes, sound.folder ?? null])
+        .sort((a, b) => String(a[2]).localeCompare(String(b[2])))
+    }
+
+    before(async () => {
+      home = mkdtempSync(join(tmpdir(), 'ambient-live-desktop-'))
+      one = join(home, 'Music', 'Pack one')
+      two = join(home, 'Music', 'Pack two')
+      mkdirSync(one, { recursive: true })
+      mkdirSync(two, { recursive: true })
+      three = join(home, 'Music', 'Pack three')
+      mkdirSync(three, { recursive: true })
+      writeFileSync(join(one, 'Kick.aif'), aiffTone(0.4))
+      writeFileSync(join(two, 'Kick.aif'), aiffTone(0.8))
+      writeFileSync(join(three, 'Kick.aif'), aiffTone(1.2))
+      await open()
+    })
+
+    after(async () => {
+      await app?.close()
+      if (home) rmSync(home, { recursive: true, force: true })
+    })
+
+    it('lists the two as two sounds of one name', async () => {
+      await add(one, 1)
+      await add(two, 2)
+      const kicks = await localKicks()
+      assert.deepEqual(
+        kicks.map(({ name, length }) => [name, length]),
+        [
+          ['Kick.aif', 0.4],
+          ['Kick.aif', 0.8],
+        ],
+      )
+      assert.notEqual(kicks[0].soundId, kicks[1].soundId)
+    })
+
+    it('has a piece painted with the second folder\'s file play that file on the next launch, not the first folder\'s of the same name', async () => {
+      const long = (await localKicks()).find((kick) => kick.length === 0.8)
+      assert.equal((await call('add_strokes', { strokes: [{ soundId: long.soundId, startSec: 0 }] })).ok, true)
+      await strokesPlay({ 0: 0.8 })
+      // The save is written a moment after the change.
+      await page.waitForTimeout(1000)
+      await app.close()
+
+      // The piece knows the sound as Kick.aif of Pack two: by the name alone it would be the first folder's file, which is listed first.
+      await open()
+      await page.waitForFunction(() => document.querySelectorAll('[data-testid=local-folder][data-folder=added]').length === 2)
+      await strokesPlay({ 0: 0.8 })
+      const kicks = await localKicks()
+      assert.deepEqual(
+        kicks.map(({ strokes, length }) => [strokes, length]),
+        [
+          [0, 0.4],
+          [1, 0.8],
+        ],
+      )
+      assert.deepEqual(await piecesKicks(), [['Kick.aif', 1, 'Pack two']])
+    })
+
+    it('has each of two sounds of one name play its own file again, and the piece say which folder each is from', async () => {
+      const short = (await localKicks()).find((kick) => kick.length === 0.4)
+      assert.equal((await call('add_strokes', { strokes: [{ soundId: short.soundId, startSec: 2 }] })).ok, true)
+      await strokesPlay({ 0: 0.8, 2: 0.4 })
+      await page.waitForTimeout(1000)
+      await app.close()
+
+      await open()
+      await page.waitForFunction(() => document.querySelectorAll('[data-testid=local-folder][data-folder=added]').length === 2)
+      await strokesPlay({ 0: 0.8, 2: 0.4 })
+      assert.deepEqual(await piecesKicks(), [
+        ['Kick.aif', 1, 'Pack one'],
+        ['Kick.aif', 1, 'Pack two'],
+      ])
+    })
+
+    it('has each play its own file still when the folders stand in another order than they were painted in', async () => {
+      // The first folder is taken off the list. The one file of the name left is the second folder's, which is its own sound:
+      // the first folder's sound has no file to stand in for it.
+      assert.equal((await call('remove_local_folder', { folder: 'Pack one' })).ok, true)
+      await page.waitForFunction(() => document.querySelectorAll('[data-testid=local-folder][data-folder=added]').length === 1)
+      const { strokes } = (await call('list_strokes')).result
+      assert.equal(await lengthOf(strokes.find((stroke) => stroke.startSec === 0).soundId), 0.8)
+      // The second folder's file is its own sound still; the first folder's sound has no file, and is not that one.
+      assert.deepEqual(
+        (await localKicks()).map(({ strokes: painted, length }) => [painted, length]),
+        [
+          [1, 0.8],
+          [1, null],
+        ],
+      )
+      // Added again, it stands under the second: by the name alone, and by the order the sounds were given their ids in,
+      // each sound would now be the other folder's file.
+      await add(one, 2)
+      assert.deepEqual(
+        (await call('list_local_folders')).result.folders.filter((folder) => folder.kind === 'added').map((folder) => folder.name),
+        ['Pack two', 'Pack one'],
+      )
+      await strokesPlay({ 0: 0.8, 2: 0.4 })
+      await page.waitForTimeout(1000)
+      await app.close()
+
+      await open()
+      await page.waitForFunction(() => document.querySelectorAll('[data-testid=local-folder][data-folder=added]').length === 2)
+      await strokesPlay({ 0: 0.8, 2: 0.4 })
+      assert.deepEqual(await piecesKicks(), [
+        ['Kick.aif', 1, 'Pack one'],
+        ['Kick.aif', 1, 'Pack two'],
+      ])
+    })
+
+    it('lets a file of its name stand in while a sound’s folder is off the list, and gives the sound back to its own when that is added again', async () => {
+      assert.equal((await call('remove_local_folder', { folder: 'Pack two' })).ok, true)
+      await page.waitForFunction(() => document.querySelectorAll('[data-testid=local-folder][data-folder=added]').length === 1)
+      // A third folder has a file of the name, which is no sound of the piece: it is the second folder's sound for now.
+      await add(three, 2)
+      await strokesPlay({ 0: 1.2, 2: 0.4 })
+      // The piece goes on saying where the sound was painted from: what stands in is not taken for its own.
+      assert.deepEqual(await piecesKicks(), [
+        ['Kick.aif', 1, 'Pack one'],
+        ['Kick.aif', 1, 'Pack two'],
+      ])
+      await add(two, 3)
+      await strokesPlay({ 0: 0.8, 2: 0.4 })
+      // The file that stood in is a sound of its own again, with no strokes.
+      assert.deepEqual(
+        (await localKicks()).map(({ strokes, length }) => [strokes, length]).sort((a, b) => a[1] - b[1]),
+        [
+          [1, 0.4],
+          [1, 0.8],
+          [0, 1.2],
+        ],
+      )
+      // And so on the next launch, with three folders that each hold a file of the name.
+      await page.waitForTimeout(1000)
+      await app.close()
+      await open()
+      await page.waitForFunction(() => document.querySelectorAll('[data-testid=local-folder][data-folder=added]').length === 3)
+      await strokesPlay({ 0: 0.8, 2: 0.4 })
+    })
+
+    it('lets a file of its name stand in while a sound’s folder cannot be read, and gives the sound back when the folder is there again', async () => {
+      const aside = join(home, 'Elsewhere')
+      cpSync(two, aside, { recursive: true, preserveTimestamps: true })
+      rmSync(two, { recursive: true })
+      const folders = async () => {
+        const answer = await call('list_local_folders', { lookAgain: true })
+        assert.equal(answer.ok, true, answer.error)
+        return answer.result.folders.filter((folder) => folder.kind === 'added')
+      }
+      // The second folder stays on the list, with nothing under it and why.
+      const gone = (await folders()).find((folder) => folder.name === 'Pack two')
+      assert.equal(gone.files, 0)
+      assert.match(gone.error, /^The folder is not there now\./)
+      // The third folder's file, no sound of the piece, is the second folder's sound for now: it does not fall silent.
+      await strokesPlay({ 0: 1.2, 2: 0.4 })
+      assert.deepEqual(await piecesKicks(), [
+        ['Kick.aif', 1, 'Pack one'],
+        ['Kick.aif', 1, 'Pack two'],
+      ])
+
+      cpSync(aside, two, { recursive: true, preserveTimestamps: true })
+      assert.equal((await folders()).find((folder) => folder.name === 'Pack two').error ?? null, null)
+      await strokesPlay({ 0: 0.8, 2: 0.4 })
+    })
+
+    it('raised no errors in the page', () => {
+      assert.deepEqual(problems, [])
+    })
+  },
+)
+
+describe(
   'Ambient Town desktop and a folder it watches',
   { skip: packaged || existsSync(site) ? false : `not built: ${site}` },
   () => {
