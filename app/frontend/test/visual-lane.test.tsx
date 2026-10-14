@@ -19,7 +19,7 @@ import { findMapSpots } from '@/pages/live/map-targets'
 import { VISUAL_DRAG_MIME, type VisualDragPayload } from '@/pages/live/visual-drag'
 import VisualLane, { VISUAL_ROW_PX, visualLaneRows } from '@/pages/live/visual-lane'
 import { visualEdits, type VisualEdits, type VisualsControl, type VisualsStore } from '@/pages/live/visuals-control'
-import { emptyVisualSet, firstKnobs, type Visual, type VisualSet } from '@/visuals/model'
+import { emptyVisualSet, firstKnobs, type Visual, type VisualSet } from '@kieranklaassen/live-mix/visuals'
 import { undescribedControls } from './info-coverage'
 
 // The piece is sixteen bars of four at 120: 64 beats. The lane is 640 px wide,

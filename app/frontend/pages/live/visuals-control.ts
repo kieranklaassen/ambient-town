@@ -1,10 +1,9 @@
 // What the page hands everything that shows or edits the piece's visuals: the browser's Visuals tab, the Visuals
 // section of the timeline, the strokes that carry a linked one, and the agent's tools through the host.
 //
-// The edits are the model's (`visuals/model.ts`), each written to the arrangement as one undo step under a name.
+// The edits are the model's (live-mix's `./visuals`), each written to the arrangement as one undo step under a name.
 
 import {
-  VISUAL_MAX,
   addVisual,
   linkVisual,
   placeVisual,
@@ -14,13 +13,14 @@ import {
   setVisualKnob,
   setVisualPalette,
   setVisualVariation,
+  type Visual,
+  VISUAL_MAX,
   visualById,
   visualLabel,
-  type Visual,
   type VisualPlace,
   type VisualSet,
   type VisualSource,
-} from '@/visuals/model'
+} from '@kieranklaassen/live-mix/visuals'
 
 import type { VisualDragPayload } from './visual-drag'
 
