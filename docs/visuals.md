@@ -19,6 +19,7 @@ The browser pane has a fifth tab, **Visuals**.
 |---|---|
 | The picture | The piece's picture as it is now, at the top of the tab (16:9). While a row of Styles is picked it shows that style alone |
 | **Full** | The picture fills the window. Escape or a click brings the page back |
+| **Screen** | Opens the picture in a window of its own, for a second screen or a call (below). A press while it is open brings that window forward |
 | **Section** | Shows the Visuals section in the timeline, and puts it away. Kept in the browser, not in the piece |
 | **Piece** | Palette and grain, then the piece's visuals, numbered from 1 in the order they were added. The picked one shows its knobs, what each knob follows, **Link** (to the selected stroke), **Unlink**, **Whole piece** and **Remove** |
 | **Styles** | Every style under its group (Dots, Worlds, Gradients, Earth and sky) and the four bends, with a search. A click on a row shows it alone in the picture; **Add** adds it for the whole piece |
@@ -28,6 +29,44 @@ rows. A visual that is not linked to a stroke has a block there: over the
 whole piece, or over its own stretch. A visual in a lower row is drawn over
 the ones above it; the bends come after everything that paints, whatever row
 they are in.
+
+## A window of its own
+
+**Screen** opens the picture in a window of its own: one to drag onto a
+second screen, or to pick when a call asks which window to share. It shows
+the visuals of the piece as they follow the music, never a style that is
+only being looked at in the tab. In that window a double click or F fills
+the screen, and F or Escape leaves it; the pointer and that hint go when the
+pointer rests.
+
+The window works nothing out. The page with the piece sends its frames down
+a line inside the browser (the engine's `sendVisuals` and `receiveVisuals`,
+over a `BroadcastChannel`), thirty a second and only while a window listens,
+and the window paints them, keeping the picture moving by its own clock in
+between. So it needs the page with the piece open in the same browser on
+the same machine: its address is not a link to send to someone else. The
+line's name is that page's alone, made when Screen is first pressed and
+handed over after the # of the window's address, so two pieces open in two
+tabs each have a window of their own.
+
+| When | What the window shows |
+|---|---|
+| The page with the piece is closed, or loaded again | The last picture, dimmed, and a line that says so. Screen on that page shows the picture there again, in the same window where the browser still has it |
+| It is opened by its address alone | Where it is opened from |
+| The browser has no WebGL 2 | That it cannot draw the picture |
+
+A browser opens a window only on the person's own press, so the agent's
+`show_visuals` with `screen` may open none there, and says so; in the
+desktop app it opens. Where a press opens none either (a page held in
+another page's frame, a browser set to open no windows), the cell's own
+line in the Info view says so.
+
+The window's page is `/screen.html` on the site, behind the code like every
+page of it, and `screen.html` beside the instrument in the static build and
+in the desktop app. There it is the one window the page may open
+(`desktop/main.mjs`): it is given none of the shell's bridge, the menus and
+a file handed to the app stay with the window that has the piece, and it
+closes when that window does.
 
 ## Ways to place one
 
@@ -182,8 +221,8 @@ In the arrangement's document, under `score.meta.visuals`:
   again by a build that has it.
 
 What is shown of the visuals is not the piece's: the section's switch is kept
-in the browser, and the picture filling the window and the visual that is
-picked are this visit's.
+in the browser, and the picture filling the window, the picture in a window
+of its own and the visual that is picked are this visit's.
 
 ## The agent
 
@@ -200,7 +239,7 @@ as the Piece list shows it.
 | `update_visual` | Another kind or variation, knobs and what they follow, and where it is: `strokeId`, `wholePiece`, or `row`, `startBeat`, `lengthBeats`. All of one call is one step |
 | `remove_visual` | One visual, or all of them |
 | `set_visual_look` | The palette, the grain, or both |
-| `show_visuals` | The page, never the piece: the Visuals tab, the section, the picture filling the window, and which visual is picked |
+| `show_visuals` | The page, never the piece: the Visuals tab, the section, the picture filling the window, the picture in a window of its own (`screen`), and which visual is picked |
 
 An agent cannot see the picture. It picks a style by the words the list has
 for it, and reads what a knob follows rather than watching it move.
@@ -222,5 +261,7 @@ length is held to the end.
 | `app/frontend/pages/live/visual-browser.tsx` | The Visuals tab of the browser |
 | `app/frontend/pages/live/visual-lane.tsx` | The Visuals section of the timeline |
 | `app/frontend/pages/live/visual-picture.tsx` | The picture, on a canvas |
+| `app/frontend/pages/live/use-visual-screen.ts`, `visual-screen.ts` | The picture in a window of its own: the window the page opened, the line it sends down, and where the window's page stands |
+| `standalone/screen.html`, `standalone/screen.ts` | The window's page: it paints what comes down the line, and starts none of the app. The site serves it at `/screen.html` (`ScreensController`, `app/frontend/entrypoints/screen.ts`) |
 | `app/frontend/pages/live/visual-drag.ts` | A visual on its way from the browser to the timeline |
 | `app/frontend/agent/tools/visuals.ts` | The agent's tools |

@@ -15,7 +15,7 @@ steps are to come, so there is no total.
 
 <!-- summary:start -->
 
-476 things a person can do: 463 an agent can do too, through 233 tools, and 13 only a person can.
+477 things a person can do: 464 an agent can do too, through 233 tools, and 13 only a person can.
 
 <!-- summary:end -->
 
@@ -836,9 +836,10 @@ message.
 
 | What a person can do | Where | Agent tool | Note |
 | --- | --- | --- | --- |
-| Open the Visuals tab of the browser: the picture of the piece, and what it is drawn with | Browser tabs, Visuals: the picture at its top, the Full and Section cells under it, then Piece and Styles | `show_visuals` | With tab, which also shows the browser where it was put away. The picture needs WebGL 2: where the browser has none, drawn is false in the answer, and the visuals can still be edited and are kept. |
+| Open the Visuals tab of the browser: the picture of the piece, and what it is drawn with | Browser tabs, Visuals: the picture at its top, the Full, Screen and Section cells under it, then Piece and Styles | `show_visuals` | With tab, which also shows the browser where it was put away. The picture needs WebGL 2: where the browser has none, drawn is false in the answer, and the visuals can still be edited and are kept. |
 | See the visuals of the piece: which there are, where each is drawn and what its knobs follow | Browser, Visuals, Piece: the list, numbered from 1; the blocks of the Visuals section | `get_visuals` | An agent cannot see the picture: it reads what each visual draws and follows. get_state has the count, the palette and the grain in a line. |
 | Have the picture fill the window, and bring the page back | Browser, Visuals, the Full cell; Escape or a click brings the page back | `show_visuals` | With full. This visit's: not saved with the piece and no undo step. |
+| Open the picture in a window of its own, for a second screen or a call, and close it | Browser, Visuals, the Screen cell; the window is closed as any window is | `show_visuals` | With screen. The window shows the visuals of the piece, never a style that is only being tried. A browser opens a window only on the person's own press: the answer says so when none opened. This visit's: not saved with the piece and no undo step. |
 | Show the Visuals section of the timeline, and put it away | Browser, Visuals, the Section cell: the section is a lane under the ruler | `show_visuals` | With section. Kept in this browser, not in the piece. add_visual and update_visual show it when they draw a visual for a stretch. |
 | Switch the Visuals tab between the visuals of the piece and the styles to draw with | Browser, Visuals: Piece and Styles | `get_visuals`, `list_visual_styles` | Which part is up is the person's view. The agent reads the piece's visuals with get_visuals and the styles and bends with list_visual_styles. |
 | Pick the palette the picture is shown in | Browser, Visuals, Piece: Palette | `set_visual_look` | With palette, one of the ids list_visual_styles gives. It lies over every visual alike. Saved with the piece, and an undo step. |
@@ -1286,7 +1287,7 @@ message.
 | `update_visual` | Change a visual |  |
 | `remove_visual` | Remove a visual |  |
 | `set_visual_look` | Set the palette and grain of the picture |  |
-| `show_visuals` | Show the Visuals tab, section or full picture |  |
+| `show_visuals` | Show the Visuals tab, section, picture or window |  |
 
 ### Mixing
 

@@ -75,6 +75,7 @@ interface Kept {
   tried: TriedVisual | null
   sectionShown: boolean
   full: boolean
+  screen: boolean
   select(id: string | null): void
 }
 
@@ -90,19 +91,44 @@ interface HarnessProps {
   tried?: TriedVisual | null
   /** Another tab is shown in its place. */
   away?: boolean
+  /** The browser lets no window open. */
+  windowsRefused?: boolean
   onDragChange?: (dragged: VisualDragPayload | null) => void
 }
 
 /** The tab on a page that keeps what the live page keeps, and draws again whenever the visuals change. */
-function Harness({ store, kept, strokes = {}, selectedStrokeId = null, beatsPerBar = 4, drawn = true, selectedId: selectedAtFirst = null, tried: triedAtFirst = null, away = false, onDragChange }: HarnessProps) {
+function Harness({ store, kept, strokes = {}, selectedStrokeId = null, beatsPerBar = 4, drawn = true, selectedId: selectedAtFirst = null, tried: triedAtFirst = null, away = false, windowsRefused = false, onDragChange }: HarnessProps) {
   const set = useSyncExternalStore(store.subscribe, () => store.visuals)
   const [selectedId, select] = useState<string | null>(selectedAtFirst)
   const [tried, setTried] = useState<TriedVisual | null>(triedAtFirst)
   const [sectionShown, setSectionShown] = useState(false)
   const [full, setFull] = useState(false)
+  // The window for the picture, as far as the tab knows of it: open or not.
+  const [screenOpen, setScreenOpen] = useState(false)
+  const [screenRefused, setScreenRefused] = useState(false)
   const edits = useMemo(() => visualEdits(store), [store])
-  const control: VisualsControl = { ...edits, set, selectedId, select, tried, setTried, sectionShown, setSectionShown, full, setFull, drawn }
-  kept.now = { selectedId, tried, sectionShown, full, select }
+  const control: VisualsControl = {
+    ...edits,
+    set,
+    selectedId,
+    select,
+    tried,
+    setTried,
+    sectionShown,
+    setSectionShown,
+    full,
+    setFull,
+    screen: screenOpen,
+    screenRefused,
+    openScreen: () => {
+      setScreenRefused(windowsRefused)
+      setScreenOpen(!windowsRefused)
+      return !windowsRefused
+    },
+    closeScreen: () => setScreenOpen(false),
+    drawn,
+  }
+  kept.now = { selectedId, tried, sectionShown, full, screen: screenOpen, select }
   if (away) return null
   return (
     <VisualBrowser
@@ -179,6 +205,33 @@ describe('the Visuals tab', () => {
     expect(partShown()).toBe('piece')
     expect(part('piece').getAttribute('aria-selected')).toBe('true')
     expect(pieceRows()).toHaveLength(1)
+  })
+
+  it('opens the picture in a window of its own, and says that it shows there', () => {
+    const { kept } = draw()
+    const cell = screen.getByTestId('visual-screen')
+    expect(cell.textContent).toBe('Screen')
+    expect(cell.getAttribute('aria-pressed')).toBe('false')
+    expect(infoOf(cell)?.title).toBe('Screen')
+    expect(infoOf(cell)?.text).toContain('a second screen')
+
+    fireEvent.click(cell)
+    expect(kept.now.screen).toBe(true)
+    expect(cell.getAttribute('aria-pressed')).toBe('true')
+    expect(infoOf(cell)?.text).toContain('brings that window forward')
+    // A press on it while the window is open asks for the window again, and never closes it.
+    fireEvent.click(cell)
+    expect(kept.now.screen).toBe(true)
+  })
+
+  it('says so where the browser lets no window open', () => {
+    const { kept } = draw(emptyVisualSet(), { windowsRefused: true })
+    const cell = screen.getByTestId('visual-screen')
+    expect(infoOf(cell)?.text).not.toContain('did not let a window open')
+    fireEvent.click(cell)
+    expect(kept.now.screen).toBe(false)
+    expect(cell.getAttribute('aria-pressed')).toBe('false')
+    expect(infoOf(cell)?.text).toMatch(/^The browser did not let a window open here\. Opens the picture/)
   })
 
   it('turns Full and Section on and off', () => {

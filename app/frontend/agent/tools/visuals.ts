@@ -100,15 +100,23 @@ function describeVisual(visual: Visual, index: number, strokes: ReadonlyMap<stri
   }
 }
 
-/** What the person has up of the visuals: the browser's tab, the section in the timeline, the picture filling the window. */
+/**
+ * What the person has up of the visuals: the browser's tab, the section in the timeline, the picture filling the
+ * window, and the picture in a window of its own.
+ */
 function describeShown(host: AgentHost) {
   const state = host.state()
   return {
     tab: state.browserShown && state.browser.mode === 'visuals',
     section: state.visuals.section,
     full: state.visuals.full,
+    screen: state.visuals.screen,
   }
 }
+
+/** Said when the browser kept a window for the picture from opening. */
+const SCREEN_NOT_OPENED =
+  'The browser did not let a window open: it does that only on a press of the person\'s own. Ask them to press Screen in the Visuals tab of the browser.'
 
 /** The piece's visuals as a tool answers with them: numbered from the first, with what is shown of them. */
 export function describeVisuals(host: AgentHost) {
@@ -128,9 +136,9 @@ export function describeVisuals(host: AgentHost) {
 /** The visuals in a line of get_state; null while the piece has none and nothing of them is shown. */
 export function describeVisualsBriefly(host: AgentHost) {
   const set = host.arrangement.snapshot.visuals
-  const { section, full } = host.state().visuals
-  if (set.list.length === 0 && !section && !full) return null
-  return { count: set.list.length, palette: set.palette, grain: set.grain, section, full }
+  const { section, full, screen } = host.state().visuals
+  if (set.list.length === 0 && !section && !full && !screen) return null
+  return { count: set.list.length, palette: set.palette, grain: set.grain, section, full, screen }
 }
 
 // Finding -------------------------------------------------------------------------
@@ -523,17 +531,18 @@ export const visualTools: AgentTool[] = [
   },
   {
     name: 'show_visuals',
-    title: 'Show the Visuals tab, section or full picture',
+    title: 'Show the Visuals tab, section, picture or window',
     description:
-      'Changes what the person sees of the visuals, never the piece: nothing here is saved with it, and nothing is an undo step. tab true brings up the browser\'s Visuals tab, with the picture of the piece at its top, and shows the browser if it was put away; tab false goes back to the samples. section shows the Visuals section in the timeline, a lane under the ruler where a visual is drawn for a stretch of the piece, or puts it away (the Section cell; kept in this browser). full has the picture fill the window (the Full cell): the person brings the page back with Escape or a click, and full false does the same. select picks a visual by its number in get_visuals, as a click on its row or on its block does, so that the Piece part shows its knobs; 0 picks none. With nothing given it only reads. Returns shown (tab, section, full), the number of the visual that is picked, and drawn, which is false where this browser has no WebGL 2 and draws no picture.',
+      'Changes what the person sees of the visuals, never the piece: nothing here is saved with it, and nothing is an undo step. tab true brings up the browser\'s Visuals tab, with the picture of the piece at its top, and shows the browser if it was put away; tab false goes back to the samples. section shows the Visuals section in the timeline, a lane under the ruler where a visual is drawn for a stretch of the piece, or puts it away (the Section cell; kept in this browser). full has the picture fill the window (the Full cell): the person brings the page back with Escape or a click, and full false does the same. screen true opens the picture of the piece in a window of its own, to put on a second screen or to share in a call (the Screen cell), or brings that window forward; screen false closes the one this page opened. A browser opens a window only on the person\'s own press, so there screen true may open none: the answer then says so in a note, and the person presses Screen. select picks a visual by its number in get_visuals, as a click on its row or on its block does, so that the Piece part shows its knobs; 0 picks none. With nothing given it only reads. Returns shown (tab, section, full, screen), the number of the visual that is picked, and drawn, which is false where this browser has no WebGL 2 and draws no picture.',
     area: 'strokes',
     input: object({
       tab: boolean('Bring up the Visuals tab of the browser (true), or go back to its samples if that tab is up (false).'),
       section: boolean('Show the Visuals section in the timeline, or put it away.'),
       full: boolean('Have the picture fill the window, or bring the page back.'),
+      screen: boolean('Open the picture in a window of its own or bring it forward (true), or close the one this page opened (false).'),
       select: integer('The visual to pick, by its number in get_visuals; 0 picks none.', { minimum: 0, maximum: VISUAL_MAX }),
     }),
-    run: async (args: { tab?: boolean; section?: boolean; full?: boolean; select?: number }, host) => {
+    run: async (args: { tab?: boolean; section?: boolean; full?: boolean; screen?: boolean; select?: number }, host) => {
       // Looked up first: a number that is no visual's changes nothing.
       const picked = args.select === undefined || args.select === 0 ? null : need(host, args.select)
       const state = host.state()
@@ -550,14 +559,16 @@ export const visualTools: AgentTool[] = [
         })
       }
       if (args.select !== undefined) host.selectVisual(picked ? picked.id : null)
+      const opened = args.screen === undefined ? true : host.showVisualScreen(args.screen)
       await host.settle()
       const after = host.state().visuals
       const selected = after.selectedId === null ? 0 : visualNumber(host.arrangement.snapshot.visuals, after.selectedId)
+      const notes = [...(after.drawn ? [] : [VISUALS_NOT_DRAWN]), ...(opened ? [] : [SCREEN_NOT_OPENED])]
       return {
         shown: describeShown(host),
         ...(selected > 0 ? { selected } : {}),
         drawn: after.drawn,
-        ...(after.drawn ? {} : { note: VISUALS_NOT_DRAWN }),
+        ...(notes.length > 0 ? { note: notes.join(' ') } : {}),
       }
     },
   },
