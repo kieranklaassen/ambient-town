@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type { LoadedSample, PlanarAudio } from '@kieranklaassen/live-mix'
 
+import { isAllowedSampleUrl } from '@/pages/live/sample-drag'
+
 import { UnreadableAudio } from './audio-file'
 import { PRESETS } from './factory'
 import { FACTORY_SAMPLES, factorySample, variantSampleId } from './factory-sounds'
@@ -836,7 +838,9 @@ describe('SampleLoader', () => {
   })
 
   it('renders a pass of a generated sound played a way from the sound as that pass plays it, and the pass that is the sound once', async () => {
-    const { loader, engine, run, made, urls } = setup()
+    const { loader, engine, run, made, urls, host } = setup()
+    // Through the gate the page and the player hand their loaders: it knows a pass's url as it knows the sound's.
+    host.allowed = (url) => isAllowedSampleUrl(url)
     const madeId = 2_000_000_030
     const sound = generatedRecipe(madeId, { seed: 1, kind: 'melodic' }, { root: 0, mode: 'major' })
     made.set(madeId, sound)

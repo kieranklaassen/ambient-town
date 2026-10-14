@@ -23,7 +23,7 @@ import {
   strokeGainDb,
   type ClipFades,
 } from './timeline-clips'
-import { strokeAudioIds, type Sounding } from './stroke-chords'
+import { strokeAudioIds, takesTurns, type Sounding } from './stroke-chords'
 import type { AutomationPoint, SampleRegion } from './timeline-model'
 
 /** The level an automation value of 0 stands for; the utility device treats it as silence. */
@@ -42,7 +42,7 @@ export { AUTOMATION_RANGE_DB, sampleSourceId }
 export function strokeTurns(region: Sounding, audio: readonly number[] = strokeAudioIds(region)): ClipTurns | undefined {
   if (audio.length <= 1) return undefined
   // A stroke has chords in turn or a way: whichever gave it more than one audio says how long each lasts.
-  const every = (region.chords?.steps.length ?? 0) > 1 ? region.chords?.every : region.way?.holds
+  const every = takesTurns(region) ? region.chords?.every : region.way?.holds
   if (every === undefined) return undefined
   return { sourceIds: audio.map(sampleSourceId), ...(every > 1 ? { every } : {}) }
 }

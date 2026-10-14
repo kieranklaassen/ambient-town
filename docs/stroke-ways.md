@@ -159,7 +159,9 @@ neither is a paste, a duplicate, a split, undo, redo or opening a piece.
 
 The live page lets go of the audio of a pass once no stroke names it (a
 way was changed or taken off, a press was dropped), and reads it back from
-where renders are kept when a stroke names it again (`wayPassesUnnamed`).
+where renders are kept when a stroke names it again. A pass that is still
+being made for a press, or still on its way in, is kept until then and
+looked at again (`way-pass-keeper.ts`).
 
 ## Which sounds
 
@@ -213,10 +215,13 @@ pair on was raised with it (`STATION_COMPAT`, `station/compat.ts`), and a
 station of the number before is listed and not paired with. A
 press on a remote is carried out on the main station (`set_stroke_way`), and
 where the main station leaves the stroke as it was the remote shows its
-reason. What the remote can tell by itself is refused there, with the same
-sentence, and nothing is sent. A remote keeps no made sounds, so for a
-generated sound its Way part is a sentence that points to the main station
-(`docs/stations.md`).
+reason. A remote sends the presses on one stroke's way one after the other:
+a newer one waits for the answer to the one on its way and takes the place
+of any that waited, so the stroke ends on what was pressed last, each press
+that went a step of its own. What the remote can tell by itself is refused
+there, with the same sentence, and nothing is sent. A remote keeps no made
+sounds, so for a generated sound its Way part is a sentence that points to
+the main station (`docs/stations.md`).
 
 The public player lays the same turns from the word and renders the passes
 as it renders variants (`docs/player.md`).

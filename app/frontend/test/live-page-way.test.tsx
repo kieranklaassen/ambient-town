@@ -864,6 +864,36 @@ describe('the page as a remote and the way a stroke is played', () => {
     await until(() => expect(drawn('p').dataset.way).toBeUndefined())
   }, 60_000)
 
+  it('has the main station do the presses on one stroke\'s way one after the other, so the stroke ends on the way pressed last', async () => {
+    await remote()
+    await menuOf('p')
+    const before = host.arrangement.undoSteps.length
+    const third = listed(P)[2]
+    // The main station takes a moment over the audio of each pass, as it does over a long sound.
+    const load = host.loadSample
+    host.loadSample = async (...given) => {
+      await new Promise((resolve) => setTimeout(resolve, 60))
+      return load(...given)
+    }
+
+    // Three presses before the main station has answered the first.
+    await act(async () => {
+      fireEvent.click(cell(FIRST.id)!)
+      fireEvent.click(cell(SECOND.id)!)
+      fireEvent.click(cell(third.id)!)
+    })
+    expect(seen.sent.map((press) => press.args.way)).toEqual([FIRST.id, SECOND.id, third.id])
+    // The first went at once; the last waited for its answer and took the place of the one between, which never went.
+    await until(() => expect(theirs().way?.id).toBe(third.id))
+    expect(theirs().way).toEqual(played(played(P, FIRST.id), third.id).way)
+    expect(host.arrangement.undoSteps).toHaveLength(before + 2)
+    // Nothing was refused, so no line says the stroke was left as it was.
+    expect(says('way')).not.toContain('changed')
+    await until(() => expect(drawn('p').dataset.way).toBe(third.name))
+    await until(() => expect(lit(third.id)).toBe(true))
+    expect(host.arrangement.undoSteps).toHaveLength(before + 2)
+  }, 60_000)
+
   it('says why and sends nothing where the piece has no room for the passes', async () => {
     const { strokes, x } = full()
     // A stroke of the same sound with no way: any way but the one its neighbours play asks for passes of its own.

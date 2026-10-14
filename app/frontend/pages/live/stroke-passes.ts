@@ -57,7 +57,7 @@ export function strokeMoves(stroke: Pick<SampleRegion, 'chance' | 'chords' | 'wa
 
 /** The pass a stroke stays on: what it says, where it has anything that moves. */
 export function stayOf(stroke: Pick<SampleRegion, 'chance' | 'chords' | 'stay' | 'way'>): number | undefined {
-  return strokeMoves(stroke) ? cleanStay(stroke.stay) : undefined
+  return stroke.stay !== undefined && strokeMoves(stroke) ? cleanStay(stroke.stay) : undefined
 }
 
 /**
@@ -98,7 +98,7 @@ export function withStay<Stroke extends Pick<SampleRegion, 'chords' | 'stay' | '
 
 /** What a stroke plays on a pass. */
 export interface PassPlays {
-  /** The audio, as a sample id: its sound, its variant, or that on the chord of the pass. */
+  /** The audio, as a sample id: its sound, its variant, that on the chord of the pass, or the pass of its way. */
   audio: number
   /** Whether it sounds: false on a pass a stroke left to chance sits out. */
   sounds: boolean
@@ -263,23 +263,33 @@ export function keptOn(plays: PassPlays, sampleId: number, shift: number): strin
 export type StayRefused = ChordsRefused
 
 /**
- * Whether a stroke still plays what it played when Stay was asked for it:
- * the audio of the pass is rendered between the asking and the taking, and
- * a stroke given another sound, variant, chords, way, chance or pass to stay
- * on meanwhile is left as it then is.
+ * Whether a stroke still names the audio it named when something was asked
+ * of it that takes a render (a way, a pass to stay on): the audio is made
+ * between the asking and the taking, and a stroke given another sound,
+ * variant, chords, way or pass to stay on meanwhile is left as it then is.
  */
-export function playsAsWhenAsked(
-  stroke: Pick<SampleRegion, 'sampleId' | 'variant' | 'chords' | 'chance' | 'stay' | 'way'>,
-  was: Pick<SampleRegion, 'sampleId' | 'variant' | 'chords' | 'chance' | 'stay' | 'way'>,
+export function soundsAsWhenAsked(
+  stroke: Pick<SampleRegion, 'sampleId' | 'variant' | 'chords' | 'stay' | 'way'>,
+  was: Pick<SampleRegion, 'sampleId' | 'variant' | 'chords' | 'stay' | 'way'>,
 ): boolean {
   return (
     stroke.sampleId === was.sampleId &&
     stroke.variant === was.variant &&
     sameChords(stroke.chords, was.chords) &&
     sameWay(stroke.way, was.way) &&
-    stroke.stay === was.stay &&
-    stroke.chance === was.chance
+    stroke.stay === was.stay
   )
+}
+
+/**
+ * Whether a stroke still plays what it played when Stay was asked for it:
+ * the same audio (`soundsAsWhenAsked`), on the same chance.
+ */
+export function playsAsWhenAsked(
+  stroke: Pick<SampleRegion, 'sampleId' | 'variant' | 'chords' | 'chance' | 'stay' | 'way'>,
+  was: Pick<SampleRegion, 'sampleId' | 'variant' | 'chords' | 'chance' | 'stay' | 'way'>,
+): boolean {
+  return soundsAsWhenAsked(stroke, was) && stroke.chance === was.chance
 }
 
 /**

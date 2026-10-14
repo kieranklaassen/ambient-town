@@ -63,7 +63,7 @@ import { TAKE_SAMPLE_ID_END } from './takes'
  * Sample ids from here up to where the variants begin are passes of ways:
  * above the recordings (takes.ts), under the variants (factory-sounds.ts).
  */
-export const WAY_TAKE_SAMPLE_ID_BASE = TAKE_SAMPLE_ID_END
+const WAY_TAKE_SAMPLE_ID_BASE = TAKE_SAMPLE_ID_END
 const WAY_TAKE_SAMPLE_ID_END = VARIANT_SAMPLE_ID_BASE
 const WAY_TAKE_SPAN = WAY_TAKE_SAMPLE_ID_END - WAY_TAKE_SAMPLE_ID_BASE
 
@@ -130,8 +130,6 @@ interface KnownTake {
   sample: FactorySample
   /** The sample id of the listed sound. */
   of: number
-  /** The sample id of the audio it plays another way: that sound, or a variant of it. */
-  base: number
 }
 
 // Every pass known so far, by sample id: its url, and what it is once that has been worked out.
@@ -186,7 +184,6 @@ function workedOut(sampleId: number, url: string): KnownTake | undefined {
   return {
     sample: { id: sampleId, name: own.name, url, sound: recipe(url, read, base, own.sound) },
     of: base.of.id,
-    base: base.sampleId,
   }
 }
 
@@ -249,29 +246,11 @@ function madeOf(sampleId: number): number | null {
 }
 
 /**
- * The sample id of the audio a pass plays another way: its sound's, or its
- * variant's. Null for an id no pass known here has, and while its sound is
- * not known.
- */
-export function wayTakeBase(sampleId: number): number | null {
-  return madeOf(sampleId) ?? takeOf(sampleId)?.base ?? null
-}
-
-/**
- * The sample id of the audio a pass's url says it plays another way, from
- * the url alone. Null for any other url, and while its sound is not known.
- */
-export function wayTakeBaseFromUrl(url: string): number | null {
-  const read = readWayTakeUrl(url)
-  if (!read) return null
-  return madeSampleIdFromUrl(read.baseUrl) ?? factoryAudioFromUrl(read.baseUrl)?.sampleId ?? null
-}
-
-/**
- * The same from the url and the sample id of the pass's listed sound alone,
- * so a held piece can say which audio a pass of a pack's sound plays before
- * the pack has arrived. Null for any other url, and for a pass of another
- * made sound than the one named.
+ * The sample id of the audio a pass's url says it plays another way (its
+ * sound's, or a variant's), from the url and the sample id of the pass's
+ * listed sound alone, so a held piece can say which audio a pass of a pack's
+ * sound plays before the pack has arrived. Null for any other url, and for
+ * a pass of another made sound than the one named.
  */
 export function wayTakeBaseOf(sampleId: number, url: string): number | null {
   const read = readWayTakeUrl(url)
@@ -279,15 +258,6 @@ export function wayTakeBaseOf(sampleId: number, url: string): number | null {
   const made = madeSampleIdFromUrl(read.baseUrl)
   if (made !== null) return made === sampleId ? made : null
   return factoryAudioIdFromUrl(sampleId, read.baseUrl)
-}
-
-/**
- * Whether a pass is the audio it plays, note for note: its recipe is that
- * audio's own, so it is one render under two ids.
- */
-export function wayTakeIsItsAudio(sampleId: number): boolean {
-  const take = takeOf(sampleId)
-  return take !== undefined && take.sample.sound === factorySample(take.base)?.sound
 }
 
 /** The made sound a pass's url says it plays another way, as its sample id: null for a pass of a factory sound, and for any other url. */

@@ -67,6 +67,7 @@ import {
   passCells,
   keptPlays,
   playsAsWhenAsked,
+  soundsAsWhenAsked,
   stayOf,
   strokeMoves,
   strokeOnPass,
@@ -86,6 +87,7 @@ import {
   strokesGivenWay,
   strokesRecounted,
   wayChordsRefusal,
+  wayTurnsRefusal,
   wayMoves,
   wayName,
   wayNow,
@@ -313,13 +315,20 @@ export async function variantsRendered(
       return ids.filter((id) => id !== stroke.sampleId).map((id) => [id, stroke] as const)
     }),
   )
-  await Promise.all(
-    [...wanted].map(([audio, stroke]) => {
-      // Where its sound is not said the audio is the stroke's variant: any sound's id but that one will do.
-      const from = strokeAudio({ sampleId: stroke.sampleId ?? NaN, url: stroke.url }, audio)
-      return from ? host.loadSample(audio, from.url).catch(() => null) : null
-    }),
-  )
+  // The passes of ways among them are being made for this call until its turn has ended: the tool gives its strokes
+  // what was rendered right after this resolves, and a pass no stroke names by then is let go of.
+  const passesDone = host.makingPasses?.(strokes.flatMap((stroke) => (stroke.sampleId === undefined ? [] : [{ ...stroke, sampleId: stroke.sampleId }])))
+  try {
+    await Promise.all(
+      [...wanted].map(([audio, stroke]) => {
+        // Where its sound is not said the audio is the stroke's variant: any sound's id but that one will do.
+        const from = strokeAudio({ sampleId: stroke.sampleId ?? NaN, url: stroke.url }, audio)
+        return from ? host.loadSample(audio, from.url).catch(() => null) : null
+      }),
+    )
+  } finally {
+    if (passesDone) setTimeout(passesDone, 0)
+  }
 }
 
 /**
@@ -878,7 +887,7 @@ export const strokeTools: AgentTool[] = [
       const ofWay = new Map(
         asked.flatMap((stroke) => {
           // Random draws four chords to take in turn.
-          const why = wayChordsRefusal(stroke, args.random ? { steps: [0, 1], every } : said)
+          const why = args.random ? wayTurnsRefusal(stroke) : wayChordsRefusal(stroke, said)
           return why ? [[stroke.id, why] as const] : []
         }),
       )
@@ -1032,14 +1041,7 @@ export const strokeTools: AgentTool[] = [
       const next = host.arrangement.strokes.map((stroke) => {
         const to = taking.get(stroke.id)
         const from = was.get(stroke.id)
-        const asWas =
-          from &&
-          stroke.sampleId === from.sampleId &&
-          stroke.variant === from.variant &&
-          sameChords(stroke.chords, from.chords) &&
-          sameWay(stroke.way, from.way) &&
-          stroke.stay === from.stay
-        if (!to || !asWas) return stroke
+        if (!to || !from || !soundsAsWhenAsked(stroke, from)) return stroke
         took.add(stroke.id)
         return withWay(stroke, to.way)
       })

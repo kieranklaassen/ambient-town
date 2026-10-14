@@ -374,6 +374,11 @@ export function variantChanges(sampleId: number): VariantChanges | null {
   return variant && of ? describeVariant(of.sound, variation(variant.seed, variant.amounts, variant.chord)) : null
 }
 
+/** The notes a sound plays and when, as one string: two sounds with the same one play the same notes. */
+export function soundNotesKey(sound: Pick<FactorySound, 'phrase'>): string {
+  return JSON.stringify(sound.phrase.notes.map((note) => [note.atSec, note.durSec, note.note, note.gain ?? null]))
+}
+
 /**
  * Which notes a factory sound or a variant of one plays and when, the touch
  * left out, as one string: two variants with the same one differ by their
@@ -385,7 +390,7 @@ export function variantNotes(sampleId: number): string | null {
   const of = samplesById.get(variant ? FACTORY_SAMPLE_ID_BASE + variant.number : sampleId)
   if (!of) return null
   const played = variant ? varySound(of.sound, { ...variation(variant.seed, variant.amounts, variant.chord), touch: 0 }) : of.sound
-  return JSON.stringify(played.phrase.notes.map((note) => [note.atSec, note.durSec, note.note, note.gain ?? null]))
+  return soundNotesKey(played)
 }
 
 /**

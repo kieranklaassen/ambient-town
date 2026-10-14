@@ -84,7 +84,7 @@ import {
   WAY_ORDERS,
   anotherWay,
   sameWay,
-  wayChordsRefusal,
+  wayTurnsRefusal,
   wayHoldsWords,
   wayName,
   wayRow,
@@ -220,7 +220,7 @@ export default function StrokeMenu({ at, stroke, shift, seed, pass, asksEnded = 
   const aside = draft.steps.length === 1 ? name(draft.steps[0]) : `${draft.steps.map(name).join(' ')} · every ${draft.every}`
   const everyChoices = CHORD_PASS_CHOICES.includes(draft.every) ? CHORD_PASS_CHOICES : [...CHORD_PASS_CHOICES, draft.every].sort((a, b) => a - b)
   // A stroke with a way has it where chords in turn would be: a second chord and Random are held, and say so.
-  const turnsHeld = wayChordsRefusal(stroke, { steps: [0, 1], every: DEFAULT_CHORD_PASSES }) ?? undefined
+  const turnsHeld = wayTurnsRefusal(stroke) ?? undefined
 
   // The way the menu shows is what was last asked for here, as with the chords: the stroke takes it once the audio
   // of its passes is made. The stroke's way changed under the menu, or an ask for it ended: it says what the stroke has.

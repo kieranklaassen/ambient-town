@@ -729,6 +729,18 @@ describe('a way on a made sound', () => {
     // A generated sound with too few notes for any way.
     const none = waysOffered(of(texture), here)
     expect(none).toEqual({ families: [], why: `No way has two different passes to play on "${texture.name}".` })
+    // A stroke that was given a way while its sound was generated keeps the word: asked what it has to play now, a
+    // sound kept here that has no notes for a way any longer says so, and where the sound is not here nothing is said.
+    const word = strokesGivenWay([of(line)], ['g'], { way: 'one-note-slips' }, here).given[0].way!
+    for (const sound of [byHand, fromAudio]) {
+      const now = wayNow(of(sound, { way: word }), here)!
+      expect(now.passes).toBe(0)
+      expect(now.why).toBe(`${why(sound)} It plays as it does without the way.`)
+      plain(now.why!)
+    }
+    expect(wayNow(of(line, { sampleId: MADE_SAMPLE_ID_BASE + 9, name: 'Gone', way: word }), here)).toBeNull()
+    expect(wayNow(of(byHand, { way: word }), { seed: SEED })).toBeNull()
+    expect(wayNow(of(byHand), here)).toBeNull()
     // The four sentences are four.
     expect(new Set([why(byHand), why(fromAudio), why(line, { seed: SEED }), none.why]).size).toBe(4)
   })

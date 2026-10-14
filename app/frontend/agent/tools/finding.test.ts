@@ -203,6 +203,13 @@ describe('find_tools', () => {
     expect(result.tools.every((tool: Row) => tool.area === 'mix')).toBe(true)
   })
 
+  it('finds the ways a stroke can be played by the words a person may have for them', async () => {
+    for (const query of ['arpeggio', 'note generator', 'pattern for a stroke']) {
+      const names = (await find({ query })).tools.map((tool: Row) => tool.name)
+      expect(names, query).toContain('list_stroke_ways')
+    }
+  })
+
   it('says so when nothing is found, and how to look instead', async () => {
     const result = await find({ query: 'teleport' })
     expect(result.tools).toEqual([])

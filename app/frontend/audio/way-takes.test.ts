@@ -134,7 +134,7 @@ describe('the recipe of a pass of a way', () => {
       expect(pass.name).toBe(sample.name)
       expect(notesKey(pass.sound.phrase.notes)).toBe(notesKey(dsp.playSound(sample.sound, { ...playing, take }).phrase.notes))
       expect(sounds.factorySoundFromUrl(url)).toBe(pass.sound)
-      expect(takes.wayTakeBase(id)).toBe(sample.id)
+      expect(takes.wayTakeBaseOf(sample.id, url)).toBe(sample.id)
       expect(takes.strokeAudio({ sampleId: sample.id, url: sample.url }, id)).toEqual({ url, recipe: pass.sound })
       // What goes by the sound's id goes by the pass's sound: it keeps time where its sound does, and is as long.
       expect(sounds.keepsTime(id)).toBe(sounds.keepsTime(sample.id))
@@ -159,7 +159,6 @@ describe('the recipe of a pass of a way', () => {
           const pass = sounds.factorySample(id)!
           expect(pass.id).toBe(id)
           expect(pass.sound).toBe(sample.sound)
-          expect(takes.wayTakeIsItsAudio(id)).toBe(true)
           expect(jobs.renderJobKey(jobs.soundJob(pass.sound, 3, 120))).toBe(jobs.renderJobKey(jobs.soundJob(sample.sound, 3, 120)))
           found += 1
         }
@@ -245,13 +244,11 @@ describe('the recipe of a pass of a way', () => {
     const id = takes.wayTakeSampleId(url)!
     expect(sounds.factorySoundFromUrl(url)).toBeUndefined()
     expect(sounds.factorySample(id)).toBeUndefined()
-    expect(takes.wayTakeBase(id)).toBeNull()
     const known = await sounds.factorySampleKnown(id)
     expect(known?.url).toBe(url)
     expect(known?.name).toBe(of.name)
     expect(await sounds.factorySoundKnown(url)).toBe(known?.sound)
-    expect(takes.wayTakeBase(id)).toBe(sounds.factorySampleId(of))
-    expect(takes.wayTakeBaseFromUrl(url)).toBe(sounds.factorySampleId(of))
+    expect(takes.wayTakeBaseOf(sounds.factorySampleId(of), url)).toBe(sounds.factorySampleId(of))
   })
 })
 
@@ -267,7 +264,7 @@ describe('what an audio a stroke plays is', () => {
     const url = takes.wayTakeUrl(variant.url, { way: 'rising', seed: 1, far: 50, take: 0 })
     const id = takes.wayTakeSampleId(url)!
     expect(takes.strokeAudio(sample, id)).toEqual({ url, recipe: sounds.factorySoundFromUrl(url) })
-    expect(takes.wayTakeBase(id)).toBe(variantId)
+    expect(takes.wayTakeBaseOf(listed.id, url)).toBe(variantId)
     // A number that is a pass's by its range and no pass known here: nothing, and never the sound as listed.
     expect(takes.strokeAudio(sample, id + 1)).toBeNull()
     expect(takes.strokeAudio(sample, 17)).toBeNull()
@@ -292,8 +289,6 @@ describe('a pass of a generated sound', () => {
     expect(takes.madeWayTakeSound(url)).toBe(MADE + 4)
     expect(takes.madeSoundAt(url)).toBe(MADE + 4)
     expect(takes.madeSoundAt(base)).toBe(MADE + 4)
-    expect(takes.wayTakeBase(id)).toBe(MADE + 4)
-    expect(takes.wayTakeBaseFromUrl(url)).toBe(MADE + 4)
     expect(takes.wayTakeBaseOf(MADE + 4, url)).toBe(MADE + 4)
     expect(takes.wayTakeBaseOf(MADE + 5, url)).toBeNull()
     expect(takes.madeWayTakesOf(MADE + 4)).toEqual([id])

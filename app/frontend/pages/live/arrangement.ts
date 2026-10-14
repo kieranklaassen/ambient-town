@@ -161,7 +161,6 @@ import {
 } from '@/audio/arrangement-score'
 import { chordsFromJson, chordsToJson, type ChordSetup } from '@/audio/chords'
 import type { MadeInstrumentRef } from '@/audio/made-instruments'
-import { isMadeSampleId } from '@/audio/made-sounds'
 import { isFactorySampleId, keepsTime, variantSoundSampleId, variantWithoutChord } from '@/audio/factory-sounds'
 import { isWayTakeSampleId, knowWayTake, strokeAudio, wayTakeBaseOf, wayTakeUrlOf } from '@/audio/way-takes'
 import { withCurrentIds } from '@/audio/device-ids'
@@ -227,7 +226,7 @@ import { automationBreakpoints, regionToClip } from './regions-to-clips'
 import { withVariantsHeld, withVariantsSaved } from './saved-variants'
 import { cleanChords, sameChords, strokeAudioIds, strokeChordsToJson } from './stroke-chords'
 import { cleanStay, stayOf } from './stroke-passes'
-import { cleanWay, sameWay, strokeWayToJson } from './stroke-ways'
+import { cleanWay, sameWay, soundMayHaveWay, strokeWayToJson } from './stroke-ways'
 import { DEFAULT_AGE_ROWS, ageStrokesBy, clampAgeRows, type AgeRows } from './stroke-age'
 import {
   applySourceDuration,
@@ -314,6 +313,7 @@ function paintOf(clip: Clip): Paint {
     typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? raw : {}
   const painted = raw !== undefined
   const rows = clampRows(finite(paint.rows, DEFAULT_STROKE_ROWS))
+  const chords = cleanChords(paint.chords)
   return {
     // Inside the room: a stroke saved on a row under it, when the field had as
     // many rows as the window was tall, is brought up to the back wall.
@@ -331,9 +331,9 @@ function paintOf(clip: Clip): Paint {
     bpm: typeof paint.bpm === 'number' && paint.bpm > 0 ? paint.bpm : null,
     muted: paint.mute === true,
     gone: paint.gone === true,
-    chords: cleanChords(paint.chords),
+    chords,
     stay: cleanStay(paint.stay),
-    way: paint.way === undefined ? undefined : cleanWay(paint.way, cleanChords(paint.chords)),
+    way: cleanWay(paint.way, chords),
     chance: typeof paint.chance === 'number' ? clampChance(paint.chance) : null,
   }
 }
@@ -410,7 +410,7 @@ function strokeOf(
   // A stroke that stays has its chance in its paint: its clip says none, so that it sounds on every pass.
   const chance = clampChance(paint.stay === undefined ? (clip.chance ?? 1) : (paint.chance ?? clip.chance ?? 1))
   // Only a sound with notes of its own is played a way: a factory sound, or a made sound (a generated one, stroke-ways.ts).
-  const way = paint.way && (isFactorySampleId(sampleId) || isMadeSampleId(sampleId)) ? paint.way : undefined
+  const way = paint.way && soundMayHaveWay(sampleId) ? paint.way : undefined
   const stay = stayOf({ chance, chords, stay: paint.stay, way })
   return {
     id: clip.id,

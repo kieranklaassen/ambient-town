@@ -98,8 +98,8 @@ export interface SampleRegion {
    * The counted pass of its lane the stroke stays on, 0 the first
    * (`stroke-passes.ts`): it plays what that pass plays on every pass, and
    * sounds on every pass. Absent on a stroke that moves from pass to pass,
-   * and on one that has nothing to move: no chords to take in turn and no
-   * chance.
+   * and on one that has nothing to move: no chords to take in turn, no way
+   * that has it play different passes, and no chance.
    */
   stay?: number
   /**
@@ -137,6 +137,11 @@ export interface StrokeChords {
   steps: readonly number[]
   /** How many passes of the stroke's lane a chord lasts: a whole number from 1. */
   every: number
+}
+
+/** Whether a stroke takes chords in turn: it has more than one, so what it plays moves from pass to pass. */
+export function takesTurns(stroke: Pick<SampleRegion, 'chords'>): boolean {
+  return (stroke.chords?.steps.length ?? 0) > 1
 }
 
 export function clampTime(sec: number, loopLengthSec: number): number {

@@ -42,7 +42,9 @@ import {
 } from '@/audio/factory-sounds'
 
 import { wayAudioIds, wayBaseAudio, wayTurnOnPass } from './stroke-ways'
-import type { SampleRegion, StrokeChords } from './timeline-model'
+import { takesTurns, type SampleRegion, type StrokeChords } from './timeline-model'
+
+export { takesTurns }
 
 export type { StrokeChords }
 
@@ -105,7 +107,7 @@ export function withChords<Stroke extends Pick<SampleRegion, 'variant' | 'chords
   const kept = chords && cleanChords(chords)
   const plain = !kept || (kept.steps.length === 1 && kept.steps[0] === ownChordStep(stroke))
   const next = (plain ? rest : { ...rest, chords: kept }) as Stroke
-  if (stroke.stay === undefined || (stroke.way && (kept?.steps.length ?? 0) <= 1)) return next
+  if (stroke.stay === undefined || (stroke.way && !takesTurns({ chords: kept }))) return next
   if (!kept || plain) return { ...next, stay: 0 }
   // The turn it stays on, counted in the new list: the same turn, or the last where the list is shorter, and as far
   // into it as the turn's new length has room for.
@@ -128,11 +130,6 @@ export function sameChords(a: StrokeChords | undefined, b: StrokeChords | undefi
 /** Chords as a clip's paint carries them. */
 export function strokeChordsToJson(chords: StrokeChords): JsonObject {
   return { steps: [...chords.steps], every: chords.every }
-}
-
-/** Whether a stroke takes chords in turn: it has more than one, so what it plays moves from pass to pass. */
-export function takesTurns(stroke: Pick<SampleRegion, 'chords'>): boolean {
-  return (stroke.chords?.steps.length ?? 0) > 1
 }
 
 /** Which chord of the list sounds on a counted pass of the stroke's lane, from 0. */
@@ -164,11 +161,11 @@ export type Sounding = Pick<SampleRegion, 'sampleId' | 'variant' | 'chords' | 's
  * order, and the one of the pass it stays on where it stays.
  */
 export function strokeAudioIds(stroke: Sounding): number[] {
-  const plain = stroke.variant ?? stroke.sampleId
-  const turns = wayAudioIds(stroke)
-  if (turns && stroke.way) return stroke.stay === undefined ? turns : [turns[wayTurnOnPass(stroke.way, stroke.stay, turns.length)]]
-  if (!stroke.chords || !isFactorySampleId(stroke.sampleId)) return [plain]
   if (stroke.stay !== undefined) return [strokeAudioOnPass(stroke, stroke.stay)]
+  const turns = wayAudioIds(stroke)
+  if (turns) return turns
+  const plain = stroke.variant ?? stroke.sampleId
+  if (!stroke.chords || !isFactorySampleId(stroke.sampleId)) return [plain]
   return stroke.chords.steps.map((step) => variantOnChord(stroke.sampleId, stroke.variant, step) ?? plain)
 }
 

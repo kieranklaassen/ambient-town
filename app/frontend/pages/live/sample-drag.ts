@@ -1,7 +1,8 @@
 import { endsInTime, factorySoundFromUrl, isFactoryUrl, soundPacksArrived } from '@/audio/factory-sounds'
-import { isMadeUrl, madeSampleIdFromUrl } from '@/audio/made-sounds'
+import { isMadeUrl } from '@/audio/made-sounds'
 import { isTakeUrl, takeSampleIdFromUrl } from '@/audio/takes'
 import { TIME_BASE } from '@/audio/tempo'
+import { madeSoundAt } from '@/audio/way-takes'
 
 import { paintRow } from './paint-tools'
 import { MIN_CLIP_SEC, applySourceDuration, openRow, rowLimit } from './timeline-clips'
@@ -36,8 +37,8 @@ export function isAllowedSampleUrl(url: string, origin: string = defaultOrigin()
   if (url.startsWith('blob:')) return true
   // Until the packs' sounds have arrived, a name nobody knows may be one of theirs: the loader waits to see, and loads nothing if it is not.
   if (isFactoryUrl(url)) return factorySoundFromUrl(url) !== undefined || !soundPacksArrived()
-  // A made sound is rendered from its recipe; a url that names none simply loads nothing.
-  if (isMadeUrl(url)) return madeSampleIdFromUrl(url) !== null
+  // A made sound is rendered from its recipe, and so is a pass of it played a way; a url that names neither simply loads nothing.
+  if (isMadeUrl(url)) return madeSoundAt(url) !== null
   if (isTakeUrl(url)) return takeSampleIdFromUrl(url) !== null
   // A path from the root is this site's own only where a browser reads it so.
   if (url.startsWith('/')) return staysOnSite(url, origin)

@@ -117,7 +117,9 @@ export interface RemotePresses {
   /**
    * Sends a press as `send` does and waits for the main station's answer: what the tool answered there, or
    * undefined where it did not happen (a line said so in passing). For a press whose answer says something the
-   * piece does not (which strokes were left as they were, and why). Null where this station plays.
+   * piece does not (which strokes were left as they were, and why). One of a run (`latest`) is sent once the one on
+   * its way is answered, and resolves undefined when a newer one took its place while it waited. Null where this
+   * station plays.
    */
   answer: (tool: RoutedTool, args: Record<string, unknown>, options?: PressOptions) => Promise<unknown> | null
   /** A key goes down, for the note router's sink. `gain` null is the instrument's own key level. False where this station plays. */
@@ -149,6 +151,8 @@ interface Press {
   tool: RoutedTool
   args: Record<string, unknown>
   options: PressOptions
+  /** Told what the main station answered; null where nothing was sent, also for a press a newer one of its run took the place of. */
+  answered?: (outcome: CallOutcome | null) => void
 }
 
 /** The presses of one page, outside React: read where something is pressed, not where it is drawn. */
@@ -193,7 +197,11 @@ class Presses {
 
   readonly answer = (tool: RoutedTool, args: Record<string, unknown>, options: PressOptions = {}): Promise<unknown> | null => {
     if (!this.remotely()) return null
-    return this.sent(tool, args, options).then((outcome) => (outcome?.ok ? outcome.result : undefined))
+    const result = (outcome: CallOutcome | null): unknown => (outcome?.ok ? outcome.result : undefined)
+    const { latest } = options
+    if (latest === undefined) return this.sent(tool, args, options).then(result)
+    // One of a run: it waits for the answer to the one on its way, so the main station does them one after the other.
+    return new Promise((resolve) => this.inTurn(latest, { tool, args, options, answered: (outcome) => resolve(result(outcome)) }))
   }
 
   readonly noteOn = (note: number, gain: number | null): boolean => {
@@ -295,13 +303,16 @@ class Presses {
   private inTurn(run: string, press: Press): void {
     const waiting = this.runs.get(run)
     if (waiting) {
+      // The one that waited is never sent: whoever waits for its answer hears there is none.
+      waiting.next?.answered?.(null)
       waiting.next = press
       return
     }
     const mine: { next: Press | null } = { next: null }
     this.runs.set(run, mine)
-    const go = ({ tool, args, options }: Press): void => {
-      void this.fire(tool, args, options).then(() => {
+    const go = ({ tool, args, options, answered }: Press): void => {
+      void this.sent(tool, args, options).then((outcome) => {
+        answered?.(outcome)
         const next = mine.next
         mine.next = null
         if (next) go(next)

@@ -1035,6 +1035,11 @@ export interface AgentHost {
   // Sounds ------------------------------------------------------------------------
   /** Decodes (or renders) a sound and keeps it; null before audio has started. */
   loadSample(sampleId: number, url: string): Promise<LoadedSample | null>
+  /**
+   * The passes of these strokes' ways (pages/live/stroke-ways.ts) are being made, until what it returns is called:
+   * the page keeps their audio meanwhile, and then lets go of every pass no stroke names. Left out where no audio is kept.
+   */
+  makingPasses?(strokes: readonly (Pick<SampleRegion, 'sampleId' | 'variant' | 'chords' | 'way'> & { url?: string })[]): () => void
   /** Takes audio rendered here as a sound's audio; `replacing` swaps what its strokes play. Null before audio has started. */
   adoptSample(sampleId: number, audio: PlanarAudio, replacing: boolean): Promise<LoadedSample | null>
   /** Takes a made sound out of the Made tab and drops its audio. */
