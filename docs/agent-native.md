@@ -820,7 +820,7 @@ message.
 | Drag one of the visuals of the piece from the list onto the section or onto a stroke | Browser, Visuals, Piece: a row dragged onto the Visuals section or onto a stroke on the field | `update_visual` | row, startBeat and lengthBeats put it on a stretch of the section; strokeId links it. |
 | Move the block of a visual in the Visuals section, and drag its ends to make its stretch longer or shorter | Visuals section: a block dragged along its row or to another row; an end of it dragged | `update_visual` | row, startBeat and lengthBeats; what is left out stays. As given: the snap is not applied. A length is held to the end of the piece. One undo step. |
 | Stretch the block of a visual over the whole piece | Visuals section: a double click on a block | `update_visual` | wholePiece true. |
-| Delete the selected block of a visual with the Delete key | Visuals section: Delete or Backspace with a block selected | `remove_visual` | By the visual's number, never by what is selected. |
+| Delete the selected block of a visual with the Delete key | Visuals section: Delete with a block selected | `remove_visual` | By the visual's number, never by what is selected. |
 | Nudge the selected block of a visual with the arrow keys | Visuals section: the arrow keys with a block selected | `update_visual` | The agent gives the row and the startBeat it should come to. |
 
 ### Mixing

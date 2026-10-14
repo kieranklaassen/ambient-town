@@ -342,9 +342,10 @@ function SelectedVisual({ control, visual, number, strokeName, selectedStrokeId,
           }
         />
       )}
+      {/* The knobs stand two in a row, and four where the pane is wide enough for what each follows to be read. */}
       {specs.length > 0 && (
-        <Group name="Knobs" note="under each, what it follows" className="shrink-0 border-b border-al-line px-1.5 py-1">
-          <div className="grid grid-cols-2 gap-x-1.5 gap-y-2">
+        <Group name="Knobs" note="under each, what it follows" className="@container shrink-0 border-b border-al-line px-1.5 py-1">
+          <div className="grid grid-cols-2 gap-x-1.5 gap-y-2 @[340px]:grid-cols-4">
             {specs.map((spec) => (
               <KnobCell key={spec.id} control={control} visual={visual} spec={spec} />
             ))}

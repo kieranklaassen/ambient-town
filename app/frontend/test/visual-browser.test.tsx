@@ -35,9 +35,6 @@ import { VISUAL_GROUPS, VISUAL_STYLES, visualStyle } from '@/visuals/styles'
 
 import { undescribedControls } from './info-coverage'
 
-vi.mock('@/audio/instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
-vi.mock('@/audio/engine.wasm?url', () => ({ default: '/engine.wasm' }))
-vi.mock('@inertiajs/react', () => import('../../../standalone/inertia-stub'))
 
 afterEach(cleanup)
 
@@ -360,6 +357,16 @@ describe('Styles', () => {
     fireEvent.keyDown(list, { key: 'Enter' })
     expect(store.visuals.list.map((visual) => visual.kind)).toEqual(['trails', second])
     expect(kept.now.selectedId).toBe(store.visuals.list[1].id)
+    expect(partShown()).toBe('piece')
+  })
+
+  it('adds once on a double press, the row the first press was on', () => {
+    const { store } = draw()
+    // As a browser counts them: a first press, a second, then the double-click the two make.
+    fireEvent.click(styleRow('dot-wall'), { detail: 1 })
+    fireEvent.click(styleRow('dot-wall'), { detail: 2 })
+    fireEvent.doubleClick(styleRow('dot-wall'), { detail: 2 })
+    expect(store.visuals.list.map((visual) => visual.kind)).toEqual(['dot-wall'])
     expect(partShown()).toBe('piece')
   })
 

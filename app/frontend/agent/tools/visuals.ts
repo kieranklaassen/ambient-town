@@ -389,7 +389,8 @@ export const visualTools: AgentTool[] = [
       const next = args.knobs ? turnKnobs(edit.set, id, before.list.length + 1, args.knobs) : edit.set
       host.arrangement.setVisuals(next, `Add ${visualLabel(edit.visual)}`)
       host.selectVisual(id)
-      if (inSection(args)) host.showVisuals({ section: true })
+      // A stretch is seen as a block of the section, so the section comes up; the whole piece and a link need none.
+      if (args.startBeat !== undefined || args.lengthBeats !== undefined) host.showVisuals({ section: true })
       await host.settle()
       return { visual: visualNumber(host.arrangement.snapshot.visuals, id), ...describeVisuals(host) }
     },
@@ -397,7 +398,7 @@ export const visualTools: AgentTool[] = [
   {
     name: 'update_visual',
     title: 'Change a visual',
-    description: `Changes one visual of the piece, by its number in get_visuals: what its row in the Piece part of the browser's Visuals tab and its block in the Visuals section do. kind gives it another style or bend where it is (its knobs start anew when the new kind has other knobs), and variation switches a style between its two variations. knobs turns knobs: value is where a knob stands, 0 to 1, and follows names what moves it, a source from list_visual_styles (the whole mix, its stroke, low, mid or high, a kind of sound, hits, cues, keys, the live input, a dial of the perform deck, the place in the piece), or "none" for a knob that stays where it stands. A knob that follows is moved by its source, and where it stands says how far. Where it is: strokeId links it to a stroke, so it shows while that stroke sounds (Link, or the visual dragged onto a stroke); wholePiece true draws it for the whole piece (Unlink, Whole piece, a double click on its block); row, startBeat and lengthBeats put it on a stretch of the section (its block dragged, or an end of it; the arrow keys): what is left out stays as it is, beats count from 0 at the start of the piece, a length is held to its end, and the section comes up in the timeline. Everything given in one call is one undo step, saved with the piece. Returns the visual's number and the piece's visuals.`,
+    description: `Changes one visual of the piece, by its number in get_visuals: what its row in the Piece part of the browser's Visuals tab and its block in the Visuals section do. kind gives it another style or bend where it is (its knobs start anew when the new kind has other knobs), and variation switches a style between its two variations. knobs turns knobs: value is where a knob stands, 0 to 1, and follows names what moves it, a source from list_visual_styles (the whole mix, its stroke, low, mid or high, a kind of sound, hits, cues, keys, the live input, a dial of the perform deck, the place in the piece), or "none" for a knob that stays where it stands. A knob that follows is moved by its source, and where it stands says how far. Where it is: strokeId links it to a stroke, so it shows while that stroke sounds (Link, or the visual dragged onto a stroke); wholePiece true draws it for the whole piece (Unlink, Whole piece, a double click on its block); row, startBeat and lengthBeats put it on a stretch of the section (its block dragged, or an end of it; the arrow keys): what is left out stays as it is, beats count from 0 at the start of the piece, a length is held to its end, and with a stretch given the section comes up in the timeline. Everything given in one call is one undo step, saved with the piece. Returns the visual's number and the piece's visuals.`,
     area: 'strokes',
     input: object(
       {
@@ -465,7 +466,7 @@ export const visualTools: AgentTool[] = [
       // One write for all of it: one undo step. A call that leaves the visual as it was writes nothing.
       if (!sameVisualSet(before, next)) host.arrangement.setVisuals(next, `${label} ${visualLabel(now)}`)
       host.selectVisual(id)
-      if (args.strokeId === undefined && inSection(args)) host.showVisuals({ section: true })
+      if (stretch) host.showVisuals({ section: true })
       await host.settle()
       return { visual: visualNumber(host.arrangement.snapshot.visuals, id), ...describeVisuals(host) }
     },

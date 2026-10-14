@@ -228,6 +228,8 @@ describe('add_visual', () => {
     expect(result.visuals[0].selected).toBeUndefined()
     // And a row that is named is taken as it is.
     expect((await call(host, 'add_visual', { kind: 'pond', row: 1 })).visuals[3].where).toEqual({ wholePiece: true, row: 1 })
+    // A row alone is still the whole piece: the section is not brought up for it.
+    expect(host.page.visuals.section).toBe(false)
   })
 
   it('draws one for a stretch of the piece, and shows the section', async () => {
@@ -465,11 +467,15 @@ describe('update_visual', () => {
     expect(moved.visuals[0].where).toEqual({ row: 2, startBeat: 20, lengthBeats: 4, startBar: 6 })
     const longer = await call(host, 'update_visual', { visual: 1, lengthBeats: 12.5 })
     expect(longer.visuals[0].where).toEqual({ row: 2, startBeat: 20, lengthBeats: 12.5, startBar: 6 })
+    await call(host, 'show_visuals', { section: false })
     const rowed = await call(host, 'update_visual', { visual: 1, row: 4 })
     expect(rowed.visuals[0].where).toEqual({ row: 4, startBeat: 20, lengthBeats: 12.5, startBar: 6 })
+    // Another row is no new stretch: the section stays put away, and comes up again with the next stretch given.
+    expect(rowed.shown.section).toBe(false)
     // Moved near the end, its length is held to the end of the piece.
     const late = await call(host, 'update_visual', { visual: 1, startBeat: 60 })
     expect(late.visuals[0].where).toMatchObject({ startBeat: 60, lengthBeats: 4 })
+    expect(late.shown.section).toBe(true)
     expect(await refusal(host, 'update_visual', { visual: 1, startBeat: 80 })).toMatch(/at or past the end of the piece.*64 beats long/)
 
     const whole = await call(host, 'update_visual', { visual: 1, wholePiece: true })

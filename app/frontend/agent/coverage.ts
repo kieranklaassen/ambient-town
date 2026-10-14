@@ -298,7 +298,7 @@ export const COVERAGE: readonly CoverageGroup[] = [
       { action: 'Drag one of the visuals of the piece from the list onto the section or onto a stroke', where: 'Browser, Visuals, Piece: a row dragged onto the Visuals section or onto a stroke on the field', tools: ['update_visual'], note: 'row, startBeat and lengthBeats put it on a stretch of the section; strokeId links it.' },
       { action: 'Move the block of a visual in the Visuals section, and drag its ends to make its stretch longer or shorter', where: 'Visuals section: a block dragged along its row or to another row; an end of it dragged', tools: ['update_visual'], note: 'row, startBeat and lengthBeats; what is left out stays. As given: the snap is not applied. A length is held to the end of the piece. One undo step.' },
       { action: 'Stretch the block of a visual over the whole piece', where: 'Visuals section: a double click on a block', tools: ['update_visual'], note: 'wholePiece true.' },
-      { action: 'Delete the selected block of a visual with the Delete key', where: 'Visuals section: Delete or Backspace with a block selected', tools: ['remove_visual'], note: 'By the visual\'s number, never by what is selected.' },
+      { action: 'Delete the selected block of a visual with the Delete key', where: 'Visuals section: Delete with a block selected', tools: ['remove_visual'], note: 'By the visual\'s number, never by what is selected.' },
       { action: 'Nudge the selected block of a visual with the arrow keys', where: 'Visuals section: the arrow keys with a block selected', tools: ['update_visual'], note: 'The agent gives the row and the startBeat it should come to.' },
     ],
   },
