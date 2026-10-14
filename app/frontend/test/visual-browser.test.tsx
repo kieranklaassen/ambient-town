@@ -1,0 +1,742 @@
+// @vitest-environment jsdom
+//
+// The browser's Visuals tab (`pages/live/visual-browser.tsx`): the picture at its top with what it shows, Full and
+// Section, then Piece, the visuals the piece has with their knobs, or Styles, every style and bend there is. A
+// picked row of Styles is tried, Add puts it in the piece, and a row of either list is carried to the timeline.
+//
+// The tab is drawn on a small page of its own that keeps the visuals in a store as the arrangement does, and what
+// is selected, tried and shown as the live page does.
+//
+// Lives outside `pages/`: the Inertia page glob bundles every `.tsx` there as a page, and `entrypoints/` files are
+// Vite entries.
+
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { useMemo, useState, useSyncExternalStore } from 'react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { resolveInfo } from '@kieranklaassen/live-mix/react'
+
+import VisualBrowser, { visualWhere } from '@/pages/live/visual-browser'
+import { VISUAL_DRAG_MIME, type VisualDragPayload } from '@/pages/live/visual-drag'
+import { VISUALS_FULL_NOTE, visualEdits, type TriedVisual, type VisualsControl, type VisualsStore } from '@/pages/live/visuals-control'
+import {
+  STYLE_KNOBS,
+  VISUAL_BENDS,
+  VISUAL_MAX,
+  VISUAL_SOURCES,
+  addVisual,
+  emptyVisualSet,
+  linkVisual,
+  visualsFromJson,
+  type VisualSet,
+} from '@/visuals/model'
+import { VISUAL_PALETTES } from '@/visuals/palettes'
+import { VISUAL_GROUPS, VISUAL_STYLES, visualStyle } from '@/visuals/styles'
+
+import { undescribedControls } from './info-coverage'
+
+vi.mock('@/audio/instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
+vi.mock('@/audio/engine.wasm?url', () => ({ default: '/engine.wasm' }))
+vi.mock('@inertiajs/react', () => import('../../../standalone/inertia-stub'))
+
+afterEach(cleanup)
+
+/** The visuals as the arrangement keeps them, with what was written and every gesture that was opened and closed. */
+interface TestStore extends VisualsStore {
+  visuals: VisualSet
+  labels: string[]
+  gestures: string[]
+  subscribe(listener: () => void): () => void
+}
+
+function createStore(visuals: VisualSet): TestStore {
+  const listeners = new Set<() => void>()
+  const store: TestStore = {
+    visuals,
+    labels: [],
+    gestures: [],
+    setVisuals(set, label) {
+      store.visuals = set
+      store.labels.push(label)
+      for (const listener of listeners) listener()
+    },
+    beginGesture: () => void store.gestures.push('begin'),
+    endGesture: () => void store.gestures.push('end'),
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+  }
+  return store
+}
+
+/** What the page keeps beside the visuals, as it stands after the last draw, and its own way to select. */
+interface Kept {
+  selectedId: string | null
+  tried: TriedVisual | null
+  sectionShown: boolean
+  full: boolean
+  select(id: string | null): void
+}
+
+interface HarnessProps {
+  store: TestStore
+  kept: { now: Kept }
+  /** What each stroke is called; a stroke that is not named here is gone. */
+  strokes?: Record<string, string>
+  selectedStrokeId?: string | null
+  beatsPerBar?: number
+  drawn?: boolean
+  selectedId?: string | null
+  tried?: TriedVisual | null
+  onDragChange?: (dragged: VisualDragPayload | null) => void
+}
+
+/** The tab on a page that keeps what the live page keeps, and draws again whenever the visuals change. */
+function Harness({ store, kept, strokes = {}, selectedStrokeId = null, beatsPerBar = 4, drawn = true, selectedId: selectedAtFirst = null, tried: triedAtFirst = null, onDragChange }: HarnessProps) {
+  const set = useSyncExternalStore(store.subscribe, () => store.visuals)
+  const [selectedId, select] = useState<string | null>(selectedAtFirst)
+  const [tried, setTried] = useState<TriedVisual | null>(triedAtFirst)
+  const [sectionShown, setSectionShown] = useState(false)
+  const [full, setFull] = useState(false)
+  const edits = useMemo(() => visualEdits(store), [store])
+  const control: VisualsControl = { ...edits, set, selectedId, select, tried, setTried, sectionShown, setSectionShown, full, setFull, drawn }
+  kept.now = { selectedId, tried, sectionShown, full, select }
+  return (
+    <VisualBrowser
+      control={control}
+      picture={<div data-testid="picture" />}
+      strokeName={(id) => strokes[id] ?? null}
+      selectedStrokeId={selectedStrokeId}
+      beatsPerBar={beatsPerBar}
+      onDragChange={onDragChange}
+    />
+  )
+}
+
+function draw(visuals: VisualSet = emptyVisualSet(), props: Omit<HarnessProps, 'store' | 'kept'> = {}) {
+  const store = createStore(visuals)
+  const kept = { now: null as unknown as Kept }
+  const onDragChange = vi.fn<(dragged: VisualDragPayload | null) => void>()
+  const view = render(<Harness store={store} kept={kept} onDragChange={onDragChange} {...props} />)
+  return { ...view, store, kept, onDragChange }
+}
+
+/** A piece's visuals, made as the page makes them: each of a kind, then put where it is asked to be. */
+function pieceOf(...visuals: { kind: string; variation?: 0 | 1; stroke?: string; lane?: number; beat?: number; beats?: number | null }[]): VisualSet {
+  let set = emptyVisualSet()
+  for (const { kind, variation = 0, stroke, ...place } of visuals) {
+    const edit = addVisual(set, kind, place, variation)
+    set = stroke === undefined ? edit.set : linkVisual(edit.set, edit.visual!.id, stroke)
+  }
+  return set
+}
+
+const part = (id: 'piece' | 'styles') => screen.getByTestId(`visual-part-${id}`)
+const partShown = () => screen.getByTestId('visual-browser').getAttribute('data-part')
+const styleRows = () => screen.queryAllByTestId('visual-style-row')
+const styleRow = (id: string) => styleRows().find((row) => row.getAttribute('data-row-key') === id)!
+const pieceRows = () => screen.queryAllByTestId('visual-row')
+const follows = (knob: string) => screen.getByTestId(`visual-follows-${knob}`) as HTMLSelectElement
+const optionsOf = (select: HTMLSelectElement) => [...select.options].map((option) => option.textContent)
+const infoOf = (element: Element) => resolveInfo(element)
+
+/** A drag's own data, as far as a row writes it. */
+function carry() {
+  const carried = new Map<string, string>()
+  const dataTransfer = { setData: (type: string, value: string) => carried.set(type, value), effectAllowed: '' }
+  return { dataTransfer, payload: () => JSON.parse(carried.get(VISUAL_DRAG_MIME)!) as VisualDragPayload, plain: () => carried.get('text/plain') }
+}
+
+/** Every control has its own entry, and every entry fits the box of the info view. */
+function expectDescribed(container: Element) {
+  expect(undescribedControls(container)).toEqual([])
+  for (const element of container.querySelectorAll('[data-lm-info]')) {
+    const text = element.getAttribute('data-lm-info')!
+    expect(text.length, text).toBeLessThanOrEqual(300)
+  }
+}
+
+describe('the Visuals tab', () => {
+  it('gives the picture its place at the top, a box of sixteen to nine, and says what it shows', () => {
+    draw()
+    const box = screen.getByTestId('visual-picture-box')
+    expect(within(box).getByTestId('picture')).toBeTruthy()
+    expect(box.style.aspectRatio).toBe('16 / 9')
+    expect(screen.getByTestId('visual-shows').textContent).toBe('Piece')
+  })
+
+  it('starts on Styles for a piece with no visuals and on Piece for one that has some', () => {
+    draw()
+    expect(partShown()).toBe('styles')
+    expect(part('styles').getAttribute('aria-selected')).toBe('true')
+    expect(part('piece').getAttribute('aria-selected')).toBe('false')
+    cleanup()
+
+    draw(pieceOf({ kind: 'dot-screen' }))
+    expect(partShown()).toBe('piece')
+    expect(part('piece').getAttribute('aria-selected')).toBe('true')
+    expect(pieceRows()).toHaveLength(1)
+  })
+
+  it('turns Full and Section on and off', () => {
+    const { kept } = draw()
+    const full = screen.getByTestId('visual-full')
+    const section = screen.getByTestId('visual-section')
+    expect(full.getAttribute('aria-pressed')).toBe('false')
+    expect(section.getAttribute('aria-pressed')).toBe('false')
+
+    fireEvent.click(full)
+    expect(kept.now.full).toBe(true)
+    expect(full.getAttribute('aria-pressed')).toBe('true')
+    expect(infoOf(full)?.text).toContain('Escape or a click on the picture brings the page back')
+    fireEvent.click(full)
+    expect(kept.now.full).toBe(false)
+
+    fireEvent.click(section)
+    expect(kept.now.sectionShown).toBe(true)
+    expect(section.getAttribute('aria-pressed')).toBe('true')
+    expect(infoOf(section)?.text).toContain('under the ruler')
+    fireEvent.click(section)
+    expect(kept.now.sectionShown).toBe(false)
+  })
+
+  it('says so at its very top where the browser cannot draw the picture', () => {
+    const { container } = draw(emptyVisualSet(), { drawn: false })
+    const note = screen.getByTestId('visual-not-drawn')
+    expect(note.getAttribute('role')).toBe('status')
+    expect(note.textContent).toBe(
+      'This browser cannot draw the picture (it needs WebGL 2). Visuals can still be added and are kept in the piece.',
+    )
+    expect(screen.getByTestId('visual-browser').firstElementChild).toBe(note)
+    expectDescribed(container)
+    cleanup()
+
+    draw()
+    expect(screen.queryByTestId('visual-not-drawn')).toBeNull()
+  })
+})
+
+describe('Styles', () => {
+  it('lists the four groups with their styles, then the bends: forty rows and four', () => {
+    const { container } = draw()
+    const groups = [...container.querySelectorAll('section[data-group]')]
+    expect(groups.map((group) => group.getAttribute('aria-label'))).toEqual([...VISUAL_GROUPS.map((group) => group.name), 'Bends'])
+    expect(VISUAL_STYLES).toHaveLength(40)
+    expect(styleRows()).toHaveLength(44)
+    expect(styleRows().map((row) => row.getAttribute('data-row-key'))).toEqual([
+      ...VISUAL_GROUPS.flatMap((group) => VISUAL_STYLES.filter((style) => style.group === group.id).map((style) => style.id)),
+      ...VISUAL_BENDS.map((bend) => bend.id),
+    ])
+    for (const group of groups) {
+      const rows = within(group as HTMLElement).getAllByTestId('visual-style-row')
+      expect(within(group as HTMLElement).getByTestId('group-count').textContent).toBe(String(rows.length))
+    }
+    expect(within(groups[4] as HTMLElement).getAllByTestId('visual-style-row').map((row) => row.textContent)).toEqual(
+      VISUAL_BENDS.map((bend) => bend.name),
+    )
+    expect(screen.getByTestId('visual-footer-hint').textContent).toBe('Pick a style to see it alone.')
+    // Styles with nothing picked.
+    expectDescribed(container)
+  })
+
+  it('folds a group under its header', () => {
+    draw()
+    const header = screen.getAllByTestId('visual-group')[4]
+    fireEvent.click(header)
+    expect(header.getAttribute('aria-expanded')).toBe('false')
+    expect(styleRows()).toHaveLength(40)
+    fireEvent.click(header)
+    expect(styleRows()).toHaveLength(44)
+  })
+
+  it('narrows to what a search finds: by name, by a variation, by the group, by what it is', () => {
+    const { container } = draw()
+    const field = screen.getByTestId('visual-filter')
+    expect(field.getAttribute('aria-label')).toBe('Search visuals')
+
+    fireEvent.change(field, { target: { value: 'trails' } })
+    expect(styleRows().map((row) => row.getAttribute('data-row-key'))).toEqual(['trails'])
+    expect(screen.getByTestId('visual-count').textContent).toBe('1 of 44')
+    // A search is one list: no group stands over the rows.
+    expect(container.querySelectorAll('section[data-group]')).toHaveLength(0)
+    expectDescribed(container)
+
+    // A variation's name finds its style, and says in the row which group it is of.
+    fireEvent.change(field, { target: { value: 'evening birds' } })
+    expect(styleRows().map((row) => row.getAttribute('data-row-key'))).toEqual(['flock'])
+    expect(styleRows()[0].textContent).toBe('FlockEarth and sky')
+
+    fireEvent.change(field, { target: { value: 'bends' } })
+    expect(styleRows().map((row) => row.getAttribute('data-row-key'))).toEqual(VISUAL_BENDS.map((bend) => bend.id))
+
+    // Every word has to be there: a name leads what only says the word.
+    fireEvent.change(field, { target: { value: 'dot wall' } })
+    expect(styleRows()[0].getAttribute('data-row-key')).toBe('dot-wall')
+    expect(styleRows().length).toBeLessThan(44)
+
+    fireEvent.change(field, { target: { value: 'no such picture' } })
+    expect(styleRows()).toHaveLength(0)
+    expect(screen.getByText('No match.')).toBeTruthy()
+
+    fireEvent.click(screen.getByTestId('visual-filter-clear'))
+    expect(styleRows()).toHaveLength(44)
+  })
+
+  it('tries the row that is picked: the picture shows it alone, and the foot says what it is', () => {
+    const { container, kept } = draw()
+    const style = visualStyle('dot-wall')!
+    fireEvent.click(styleRow('dot-wall'))
+    expect(kept.now.tried).toEqual({ kind: 'dot-wall', variation: 0 })
+    expect(screen.getByTestId('visual-shows').textContent).toBe('Trying: Dot wall')
+    expect(styleRow('dot-wall').getAttribute('aria-pressed')).toBe('true')
+
+    const foot = screen.getByTestId('visual-footer')
+    expect(within(foot).getByText('Dot wall')).toBeTruthy()
+    expect(within(foot).getByText(style.what)).toBeTruthy()
+    expect(within(foot).getByText(`Follows: ${style.follows}`)).toBeTruthy()
+    expect(screen.getByTestId('visual-variation-a').textContent).toBe(style.variations[0])
+    expect(screen.getByTestId('visual-variation-b').textContent).toBe(style.variations[1])
+    // Styles with a style picked.
+    expectDescribed(container)
+
+    // A bend is tried too. It has no variations, and follows nothing of its own.
+    fireEvent.click(styleRow('mirror'))
+    expect(kept.now.tried).toEqual({ kind: 'mirror', variation: 0 })
+    expect(screen.getByTestId('visual-shows').textContent).toBe('Trying: Mirror')
+    expect(screen.queryByTestId('visual-variation-a')).toBeNull()
+    expect(within(foot).queryByText(/^Follows:/)).toBeNull()
+    expectDescribed(container)
+  })
+
+  it('tries the other variation from the switch, and starts another row on its first again', () => {
+    const { kept } = draw()
+    fireEvent.click(styleRow('dot-screen'))
+    expect(screen.getByTestId('visual-variation-a').getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(screen.getByTestId('visual-variation-b'))
+    expect(kept.now.tried).toEqual({ kind: 'dot-screen', variation: 1 })
+    expect(screen.getByTestId('visual-variation-b').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('visual-variation-a').getAttribute('aria-pressed')).toBe('false')
+
+    // The row it is on keeps it under another click; another row is tried in its first.
+    fireEvent.click(styleRow('dot-screen'))
+    expect(kept.now.tried).toEqual({ kind: 'dot-screen', variation: 1 })
+    fireEvent.click(styleRow('dot-wall'))
+    expect(kept.now.tried).toEqual({ kind: 'dot-wall', variation: 0 })
+  })
+
+  it('adds the picked row for the whole piece, selects it, turns to Piece and ends the try', () => {
+    const { store, kept } = draw()
+    fireEvent.click(styleRow('dot-screen'))
+    fireEvent.click(screen.getByTestId('visual-variation-b'))
+    fireEvent.click(screen.getByTestId('visual-add'))
+
+    expect(store.visuals.list).toHaveLength(1)
+    const [made] = store.visuals.list
+    expect(made).toMatchObject({ kind: 'dot-screen', variation: 1, stroke: null, beat: 0, beats: null })
+    expect(store.labels).toEqual(['Add Dot screen b'])
+    expect(kept.now.selectedId).toBe(made.id)
+    expect(kept.now.tried).toBeNull()
+    expect(partShown()).toBe('piece')
+    expect(screen.getByTestId('visual-shows').textContent).toBe('Piece')
+    expect(pieceRows()).toHaveLength(1)
+    expect(pieceRows()[0].getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('visual-knobs')).toBeTruthy()
+  })
+
+  it('adds on a double-click and on Return, and walks the rows with the arrow keys', () => {
+    const { store, kept } = draw()
+    fireEvent.doubleClick(styleRow('trails'))
+    expect(store.visuals.list.map((visual) => visual.kind)).toEqual(['trails'])
+    expect(partShown()).toBe('piece')
+
+    fireEvent.click(part('styles'))
+    const list = screen.getByTestId('visual-style-list')
+    fireEvent.keyDown(list, { key: 'ArrowDown' })
+    expect(kept.now.tried).toEqual({ kind: styleRows()[0].getAttribute('data-row-key'), variation: 0 })
+    fireEvent.keyDown(list, { key: 'ArrowDown' })
+    const second = styleRows()[1].getAttribute('data-row-key')!
+    expect(kept.now.tried).toEqual({ kind: second, variation: 0 })
+    fireEvent.keyDown(list, { key: 'Enter' })
+    expect(store.visuals.list.map((visual) => visual.kind)).toEqual(['trails', second])
+    expect(kept.now.selectedId).toBe(store.visuals.list[1].id)
+    expect(partShown()).toBe('piece')
+  })
+
+  it('goes from the search into the list on Return, onto the best match', () => {
+    const { kept } = draw()
+    const field = screen.getByTestId('visual-filter')
+    fireEvent.change(field, { target: { value: 'mirror' } })
+    fireEvent.keyDown(field, { key: 'Enter' })
+    expect(kept.now.tried).toEqual({ kind: 'mirror', variation: 0 })
+  })
+
+  it('leaves Space on the list to the transport: nothing here is heard', () => {
+    const { kept } = draw()
+    fireEvent.click(styleRow('dot-screen'))
+    // The key is not taken: it goes on to the page, which starts and stops the music with it.
+    expect(fireEvent.keyDown(screen.getByTestId('visual-style-list'), { key: ' ' })).toBe(true)
+    expect(kept.now.tried).toEqual({ kind: 'dot-screen', variation: 0 })
+  })
+
+  it('says the piece is full where it holds all it can, and adds nothing', () => {
+    let set = emptyVisualSet()
+    for (let count = 0; count < VISUAL_MAX; count++) set = addVisual(set, 'dot-screen').set
+    const { container, store, kept } = draw(set)
+    fireEvent.click(part('styles'))
+    fireEvent.click(styleRow('prism'))
+    expect(screen.queryByTestId('visual-full-note')).toBeNull()
+
+    fireEvent.click(screen.getByTestId('visual-add'))
+    const note = screen.getByTestId('visual-full-note')
+    expect(note.getAttribute('role')).toBe('status')
+    expect(note.textContent).toBe(VISUALS_FULL_NOTE)
+    expect(store.visuals.list).toHaveLength(VISUAL_MAX)
+    expect(store.labels).toEqual([])
+    // Nothing was added, so the tab stays where it is, on the row that is tried.
+    expect(partShown()).toBe('styles')
+    expect(kept.now.tried).toEqual({ kind: 'prism', variation: 0 })
+    expectDescribed(container)
+
+    // Another pick takes the line away.
+    fireEvent.click(styleRow('trails'))
+    expect(screen.queryByTestId('visual-full-note')).toBeNull()
+  })
+
+  it('ends the try when Styles is left, and starts with nothing picked when it is come back to', () => {
+    const { kept } = draw(pieceOf({ kind: 'dot-screen' }))
+    fireEvent.click(part('styles'))
+    fireEvent.change(screen.getByTestId('visual-filter'), { target: { value: 'dot' } })
+    fireEvent.click(styleRow('dot-wall'))
+    expect(kept.now.tried).toEqual({ kind: 'dot-wall', variation: 0 })
+
+    fireEvent.click(part('piece'))
+    expect(kept.now.tried).toBeNull()
+    expect(partShown()).toBe('piece')
+
+    fireEvent.click(part('styles'))
+    expect(kept.now.tried).toBeNull()
+    expect(screen.getByTestId('visual-footer-hint')).toBeTruthy()
+    // What was typed is still there.
+    expect((screen.getByTestId('visual-filter') as HTMLInputElement).value).toBe('dot')
+  })
+
+  it('turns to Piece when a visual is picked elsewhere, and ends the try', () => {
+    const set = pieceOf({ kind: 'dot-screen' }, { kind: 'trails' })
+    const { kept } = draw(set)
+    fireEvent.click(part('styles'))
+    fireEvent.click(styleRow('prism'))
+    expect(partShown()).toBe('styles')
+
+    // Picked in the timeline.
+    act(() => kept.now.select(set.list[1].id))
+    expect(partShown()).toBe('piece')
+    expect(kept.now.tried).toBeNull()
+    expect(pieceRows()[1].getAttribute('aria-pressed')).toBe('true')
+
+    // What stays picked does not turn the tab back from Styles.
+    fireEvent.click(part('styles'))
+    expect(partShown()).toBe('styles')
+    // Letting go of it turns nothing either.
+    act(() => kept.now.select(null))
+    expect(partShown()).toBe('styles')
+  })
+
+  it('comes back on the row that is still tried', () => {
+    draw(pieceOf({ kind: 'dot-screen' }), { tried: { kind: 'dot-wall', variation: 1 } })
+    expect(partShown()).toBe('styles')
+    expect(styleRow('dot-wall').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('visual-variation-b').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByTestId('visual-shows').textContent).toBe('Trying: Dot wall')
+  })
+
+  it('carries the kind and the variation of a row that is dragged out, and picks it a moment on', async () => {
+    const { kept, onDragChange } = draw()
+    const { dataTransfer, payload, plain } = carry()
+    fireEvent.dragStart(styleRow('dot-wall'), { dataTransfer })
+    expect(payload()).toEqual({ kind: 'dot-wall', variation: 0, name: 'Dot wall' })
+    expect(plain()).toBe('Dot wall')
+    expect(dataTransfer.effectAllowed).toBe('copy')
+    expect(onDragChange).toHaveBeenLastCalledWith({ kind: 'dot-wall', variation: 0, name: 'Dot wall' })
+    expect(styleRow('dot-wall').draggable).toBe(true)
+    // As the carry begins nothing in the list moves: the foot would open over the last rows in sight.
+    expect(kept.now.tried).toBeNull()
+    await waitFor(() => expect(kept.now.tried).toEqual({ kind: 'dot-wall', variation: 0 }))
+
+    fireEvent.dragEnd(styleRow('dot-wall'))
+    expect(onDragChange).toHaveBeenLastCalledWith(null)
+
+    // The picked row is carried in the variation the switch is on; a bend has none.
+    fireEvent.click(screen.getByTestId('visual-variation-b'))
+    fireEvent.dragStart(styleRow('dot-wall'), { dataTransfer })
+    expect(payload()).toEqual({ kind: 'dot-wall', variation: 1, name: 'Dot wall b' })
+    fireEvent.dragStart(styleRow('spin'), { dataTransfer })
+    expect(payload()).toEqual({ kind: 'spin', variation: 0, name: 'Spin' })
+    await waitFor(() => expect(kept.now.tried).toEqual({ kind: 'spin', variation: 0 }))
+  })
+})
+
+describe('Piece', () => {
+  const STROKES = { s1: 'Warm pad' }
+
+  /** One of each place a visual can be in: on a stroke, on one that is gone, the whole piece, a stretch, a short one. */
+  const everywhere = () =>
+    pieceOf(
+      { kind: 'dot-screen', stroke: 's1' },
+      { kind: 'prism', variation: 1, stroke: 's9' },
+      { kind: 'trails' },
+      { kind: 'dot-wall', lane: 1, beat: 8, beats: 16 },
+      { kind: 'mirror', lane: 2, beat: 6, beats: 2 },
+    )
+
+  it('says there are none yet in a piece that has none', () => {
+    const { container } = draw()
+    fireEvent.click(part('piece'))
+    expect(screen.getByTestId('visual-none').textContent).toBe(
+      'No visuals yet. Pick a style under Styles and add it, or drag it onto the timeline.',
+    )
+    expect(pieceRows()).toHaveLength(0)
+    expect(screen.queryByTestId('visual-knobs')).toBeNull()
+    // Piece, empty.
+    expectDescribed(container)
+  })
+
+  it('lists the visuals by number, each with where it is', () => {
+    const { container } = draw(everywhere(), { strokes: STROKES })
+    expect(pieceRows().map((row) => row.getAttribute('aria-label'))).toEqual([
+      '1 Dot screen, on Warm pad',
+      '2 Prism b, on a stroke that is gone',
+      '3 Trails, whole piece',
+      '4 Dot wall, bar 3, 4 bars',
+      '5 Mirror, bar 2, 2 beats',
+    ])
+    expect(pieceRows().map((row) => row.textContent)).toEqual([
+      '1Dot screenon Warm pad',
+      '2Prism bon a stroke that is gone',
+      '3Trailswhole piece',
+      '4Dot wallbar 3, 4 bars',
+      '5Mirrorbar 2, 2 beats',
+    ])
+    expect(infoOf(pieceRows()[3])?.text).toContain('Drawn from bar 3 for 4 bars, in row 2 of the Visuals section.')
+    expect(infoOf(pieceRows()[2])?.text).toContain('Drawn for the whole piece, in row 1 of the Visuals section.')
+    expectDescribed(container)
+  })
+
+  it('counts bars from the first, in the bar the piece has, and says a short stretch in beats', () => {
+    const [visual] = pieceOf({ kind: 'dot-screen', beat: 9, beats: 4.5 }).list
+    const none = () => null
+    expect(visualWhere(visual, none, 4)).toBe('bar 3, 1.13 bars')
+    expect(visualWhere(visual, none, 3)).toBe('bar 4, 1.5 bars')
+    expect(visualWhere({ ...visual, beats: 3 }, none, 3)).toBe('bar 4, 1 bar')
+    expect(visualWhere({ ...visual, beat: 0, beats: 1 }, none, 4)).toBe('bar 1, 1 beat')
+    expect(visualWhere({ ...visual, beat: 0, beats: 0.25 }, none, 4)).toBe('bar 1, 0.25 beats')
+  })
+
+  it('selects a row on a click, shows its knobs under the list, and lets go on another click', () => {
+    const set = pieceOf({ kind: 'dot-screen', variation: 1 })
+    const { container, store, kept } = draw(set)
+    const id = set.list[0].id
+    expect(screen.queryByTestId('visual-knobs')).toBeNull()
+
+    fireEvent.click(pieceRows()[0])
+    expect(kept.now.selectedId).toBe(id)
+    expect(pieceRows()[0].getAttribute('aria-pressed')).toBe('true')
+    const block = screen.getByTestId('visual-knobs')
+    expect(within(block).getByText('1 Dot screen b')).toBeTruthy()
+    expect(within(block).getByText('Drawn for the whole piece, in row 1 of the Visuals section.')).toBeTruthy()
+    for (const spec of STYLE_KNOBS) {
+      const knob = within(block).getByTestId(`visual-knob-${spec.id}`)
+      expect(within(knob).getByRole('slider').getAttribute('aria-label')).toBe(spec.name)
+      expect(within(knob).getByRole('slider').getAttribute('aria-valuenow')).toBe(String(spec.first * 100))
+      expect(infoOf(knob)?.text).toContain(spec.what)
+    }
+    expect(infoOf(screen.getByTestId('visual-knob-glow'))?.text).toContain('It follows Energy dial now.')
+    expect(infoOf(screen.getByTestId('visual-knob-level'))?.text).toContain('It follows nothing now.')
+    // Piece, with a style selected.
+    expectDescribed(container)
+
+    // The switch is on the variation it is drawn in, and draws it in the other.
+    const style = visualStyle('dot-screen')!
+    expect(screen.getByTestId('visual-variation-b').textContent).toBe(style.variations[1])
+    expect(screen.getByTestId('visual-variation-b').getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(screen.getByTestId('visual-variation-a'))
+    expect(store.visuals.list[0].variation).toBe(0)
+    expect(pieceRows()[0].textContent).toContain('Dot screen')
+    expect(pieceRows()[0].textContent).not.toContain('Dot screen b')
+
+    fireEvent.click(pieceRows()[0])
+    expect(kept.now.selectedId).toBeNull()
+    expect(screen.queryByTestId('visual-knobs')).toBeNull()
+  })
+
+  it('walks the rows with the arrow keys, and leaves Space to the transport', () => {
+    const set = everywhere()
+    const { kept } = draw(set, { strokes: STROKES })
+    const list = screen.getByTestId('visual-list')
+    fireEvent.keyDown(list, { key: 'ArrowDown' })
+    expect(kept.now.selectedId).toBe(set.list[0].id)
+    fireEvent.keyDown(list, { key: 'ArrowDown' })
+    expect(kept.now.selectedId).toBe(set.list[1].id)
+    expect(fireEvent.keyDown(list, { key: ' ' })).toBe(true)
+  })
+
+  it('turns a knob as one gesture, and sets what a knob follows', () => {
+    const set = pieceOf({ kind: 'dot-screen' })
+    const { store } = draw(set, { selectedId: set.list[0].id })
+
+    // A key on the knob is a turn of its own: it is opened, written and closed.
+    const size = within(screen.getByTestId('visual-knob-size')).getByRole('slider')
+    fireEvent.keyDown(size, { key: 'ArrowUp' })
+    expect(store.gestures[0]).toBe('begin')
+    expect(store.visuals.list[0].knobs.size.value).toBeGreaterThan(0.5)
+    expect(store.visuals.list[0].knobs.size.value).toBeLessThanOrEqual(1)
+    expect(store.labels).toContain('Change Dot screen')
+
+    expect(follows('glow').value).toBe('energy')
+    expect(follows('level').value).toBe('')
+    fireEvent.change(follows('level'), { target: { value: 'low' } })
+    expect(store.visuals.list[0].knobs.level).toEqual({ value: 0.9, follows: 'low' })
+    expect(follows('level').value).toBe('low')
+    expect(infoOf(follows('level'))?.text).toContain('Level follows Low now: the low part of what is heard.')
+    expect(infoOf(screen.getByTestId('visual-knob-level'))?.text).toContain('It follows Low now.')
+
+    fireEvent.change(follows('glow'), { target: { value: '' } })
+    expect(store.visuals.list[0].knobs.glow).toEqual({ value: 0.7, follows: null })
+    expect(infoOf(follows('glow'))?.text).toContain('where the knob stands says how far')
+  })
+
+  it('offers a visual its own stroke to follow only while it is linked to one', () => {
+    const set = pieceOf({ kind: 'dot-screen', stroke: 's1' }, { kind: 'dot-screen' })
+    const { store } = draw(set, { strokes: STROKES, selectedId: set.list[0].id })
+    const names = VISUAL_SOURCES.map((source) => source.name)
+    expect(optionsOf(follows('level'))).toEqual(['Nothing', ...names])
+
+    fireEvent.click(pieceRows()[1])
+    expect(optionsOf(follows('level'))).toEqual(['Nothing', ...names.filter((name) => name !== 'Its stroke')])
+
+    // A knob that follows its stroke goes on saying so once its visual is unlinked.
+    fireEvent.click(pieceRows()[0])
+    fireEvent.change(follows('size'), { target: { value: 'stroke' } })
+    fireEvent.click(screen.getByTestId('visual-unlink'))
+    expect(store.visuals.list[0].stroke).toBeNull()
+    expect(follows('size').value).toBe('stroke')
+    expect(optionsOf(follows('level'))).not.toContain('Its stroke')
+  })
+
+  it('shows a bend with the knobs it has and no variations', () => {
+    const set = pieceOf({ kind: 'trails' })
+    const { container, store } = draw(set, { selectedId: set.list[0].id })
+    const block = screen.getByTestId('visual-knobs')
+    expect(within(block).getByText('1 Trails')).toBeTruthy()
+    expect(within(block).getAllByRole('slider').map((slider) => slider.getAttribute('aria-label'))).toEqual(['Length', 'Push'])
+    expect(screen.queryByTestId('visual-variation-a')).toBeNull()
+    fireEvent.change(follows('push'), { target: { value: 'hits' } })
+    expect(store.visuals.list[0].knobs.push.follows).toBe('hits')
+    // Piece, with a bend selected.
+    expectDescribed(container)
+  })
+
+  it('holds Link until a stroke is selected on the field, then links to it', () => {
+    const set = pieceOf({ kind: 'dot-screen' })
+    const id = set.list[0].id
+    const { store } = draw(set, { selectedId: id })
+    const held = screen.getByTestId('visual-link') as HTMLButtonElement
+    expect(held.disabled).toBe(true)
+    expect(infoOf(held)?.text).toContain('Select a stroke on the field first')
+    fireEvent.click(held)
+    expect(store.labels).toEqual([])
+    cleanup()
+
+    const linking = draw(set, { selectedId: id, strokes: STROKES, selectedStrokeId: 's1' })
+    const link = screen.getByTestId('visual-link') as HTMLButtonElement
+    expect(link.disabled).toBe(false)
+    expect(infoOf(link)?.text).toContain('Warm pad')
+    fireEvent.click(link)
+    expect(linking.store.visuals.list[0].stroke).toBe('s1')
+    expect(linking.store.labels).toEqual(['Link Dot screen'])
+    expect(pieceRows()[0].textContent).toContain('on Warm pad')
+    expect(within(screen.getByTestId('visual-knobs')).getByText('Linked to Warm pad: it shows while that stroke sounds.')).toBeTruthy()
+    // Piece, with a linked visual selected.
+    expectDescribed(linking.container)
+  })
+
+  it('unlinks a linked one into the Visuals section, where it has no Unlink', () => {
+    const set = pieceOf({ kind: 'dot-screen', stroke: 's1' })
+    const { store } = draw(set, { strokes: STROKES, selectedId: set.list[0].id })
+    expect(screen.queryByTestId('visual-whole')).toBeNull()
+    fireEvent.click(screen.getByTestId('visual-unlink'))
+    expect(store.visuals.list[0]).toMatchObject({ stroke: null, beats: null })
+    expect(store.labels).toEqual(['Move Dot screen'])
+    expect(pieceRows()[0].textContent).toContain('whole piece')
+    expect(screen.queryByTestId('visual-unlink')).toBeNull()
+  })
+
+  it('draws one that has a stretch for the whole piece, where it has no Whole piece', () => {
+    const set = pieceOf({ kind: 'dot-screen', lane: 2, beat: 8, beats: 16 })
+    const { container, store } = draw(set, { selectedId: set.list[0].id })
+    expect(screen.queryByTestId('visual-unlink')).toBeNull()
+    expectDescribed(container)
+    fireEvent.click(screen.getByTestId('visual-whole'))
+    expect(store.visuals.list[0]).toMatchObject({ stroke: null, lane: 2, beat: 0, beats: null })
+    expect(pieceRows()[0].textContent).toContain('whole piece')
+    expect(screen.queryByTestId('visual-whole')).toBeNull()
+  })
+
+  it('removes the selected one', () => {
+    const set = pieceOf({ kind: 'dot-screen' }, { kind: 'trails' })
+    const { store } = draw(set, { selectedId: set.list[0].id })
+    fireEvent.click(screen.getByTestId('visual-remove'))
+    expect(store.visuals.list.map((visual) => visual.kind)).toEqual(['trails'])
+    expect(store.labels).toEqual(['Remove Dot screen'])
+    expect(pieceRows().map((row) => row.getAttribute('aria-label'))).toEqual(['1 Trails, whole piece'])
+    expect(screen.queryByTestId('visual-knobs')).toBeNull()
+  })
+
+  it('keeps a visual of a kind this version does not have, by its id, with Remove alone', () => {
+    const set = visualsFromJson({ list: [{ id: 'later', kind: 'later-kind', knobs: { depth: { value: 0.4 } } }] })
+    const { container, store } = draw(set, { selectedId: 'later', strokes: STROKES, selectedStrokeId: 's1' })
+    expect(pieceRows()[0].getAttribute('aria-label')).toBe('1 later-kind, whole piece')
+    const block = screen.getByTestId('visual-knobs')
+    expect(within(block).getByText('1 later-kind')).toBeTruthy()
+    expect(screen.getByTestId('visual-unknown').textContent).toContain('This version of the app cannot draw it.')
+    expect(within(block).queryAllByRole('slider')).toHaveLength(0)
+    expect(within(block).getAllByRole('button').map((button) => button.getAttribute('data-testid'))).toEqual(['visual-remove'])
+    expectDescribed(container)
+    fireEvent.click(screen.getByTestId('visual-remove'))
+    expect(store.visuals.list).toHaveLength(0)
+  })
+
+  it('sets the palette that lies over every visual, and the grain as one gesture', () => {
+    const { store } = draw(pieceOf({ kind: 'dot-screen' }))
+    const palette = screen.getByTestId('visual-palette') as HTMLSelectElement
+    expect(optionsOf(palette)).toEqual(VISUAL_PALETTES.map((entry) => entry.name))
+    expect(palette.value).toBe('soft')
+    expect(infoOf(palette)?.text).toContain('A palette lies over every visual alike')
+
+    fireEvent.change(palette, { target: { value: 'sea' } })
+    expect(store.visuals.palette).toBe('sea')
+    expect(store.labels).toEqual(['Change palette'])
+    expect(palette.value).toBe('sea')
+    expect(infoOf(palette)?.text).toContain('The piece is in Sea now.')
+
+    const grain = within(screen.getByTestId('visual-grain')).getByRole('slider')
+    expect(grain.getAttribute('aria-valuenow')).toBe('50')
+    fireEvent.keyDown(grain, { key: 'ArrowUp' })
+    expect(store.gestures[0]).toBe('begin')
+    expect(store.visuals.grain).toBeGreaterThan(0.5)
+    expect(store.labels).toContain('Change grain')
+  })
+
+  it('carries a visual the piece has by its id when its row is dragged out', () => {
+    const set = pieceOf({ kind: 'dot-screen', variation: 1 })
+    const { onDragChange } = draw(set)
+    const { dataTransfer, payload, plain } = carry()
+    expect(pieceRows()[0].draggable).toBe(true)
+    fireEvent.dragStart(pieceRows()[0], { dataTransfer })
+    expect(payload()).toEqual({ visualId: set.list[0].id, name: 'Dot screen b' })
+    expect(plain()).toBe('Dot screen b')
+    expect(onDragChange).toHaveBeenLastCalledWith({ visualId: set.list[0].id, name: 'Dot screen b' })
+    fireEvent.dragEnd(pieceRows()[0])
+    expect(onDragChange).toHaveBeenLastCalledWith(null)
+  })
+})

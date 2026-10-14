@@ -1,0 +1,677 @@
+import { afterEach, describe, expect, it } from 'vitest'
+
+import { DEFAULT_BARS, DEFAULT_BPM, setFieldBars, setFieldTempo } from '@/audio/tempo'
+import {
+  STYLE_KNOBS,
+  VISUAL_BENDS,
+  VISUAL_FIRST_BEATS,
+  VISUAL_LANES,
+  VISUAL_MAX,
+  VISUAL_SHORTEST_BEATS,
+  VISUAL_SOURCES,
+  addVisual,
+  emptyVisualSet,
+} from '@/visuals/model'
+import { DEFAULT_PALETTE, VISUAL_PALETTES } from '@/visuals/palettes'
+import { VISUAL_GROUPS, VISUAL_STYLES } from '@/visuals/styles'
+
+import { runTool } from '../run'
+import { createTestHost, type TestHost } from '../testing'
+import { VISUALS_NOT_DRAWN } from './visuals'
+
+type Row = Record<string, any>
+
+async function call(host: TestHost, name: string, args: unknown = {}) {
+  const outcome = await runTool(host, name, args, 'script')
+  if (!outcome.ok) throw new Error(`${name} was refused: ${outcome.error}`)
+  return outcome.result as Row
+}
+
+async function refusal(host: TestHost, name: string, args: unknown = {}): Promise<string> {
+  const outcome = await runTool(host, name, args, 'script')
+  if (outcome.ok) throw new Error(`${name} was not refused`)
+  return outcome.error
+}
+
+/** A host whose piece has a visual of each of these kinds, each drawn for the whole piece. */
+async function drawn(...kinds: string[]): Promise<TestHost> {
+  const host = createTestHost()
+  for (const kind of kinds) await call(host, 'add_visual', { kind })
+  return host
+}
+
+/** A stroke of a factory sound, painted with the stroke tool. */
+async function painted(host: TestHost, startSec = 0, durationSec = 8): Promise<Row> {
+  const { sounds } = await call(host, 'list_sounds', { source: 'factory' })
+  const sound = (sounds as Row[]).find((each) => each.durationSec >= 16)
+  if (!sound) throw new Error('the factory bank has no sound long enough to paint with')
+  const { painted: strokes } = await call(host, 'add_strokes', { strokes: [{ soundId: sound.soundId, startSec, durationSec, row: 2 }] })
+  return strokes[0]
+}
+
+const stored = (host: TestHost) => host.arrangement.snapshot.visuals
+const kinds = (result: Row): string[] => result.visuals.map((visual: Row) => visual.kind)
+
+/** The knobs of a new visual of a style, as a tool tells them. */
+const FIRST_STYLE_KNOBS = { level: { value: 0.9 }, size: { value: 0.5 }, glow: { value: 0.7, follows: 'energy' }, colour: { value: 0.5 } }
+const NOTHING_SHOWN = { tab: false, section: false, full: false }
+
+afterEach(() => {
+  setFieldTempo(DEFAULT_BPM)
+  setFieldBars(DEFAULT_BARS)
+})
+
+describe('list_visual_styles', () => {
+  it('lists what there is to draw with', async () => {
+    const result = await call(createTestHost(), 'list_visual_styles')
+    expect(result.styles).toHaveLength(VISUAL_STYLES.length)
+    expect(result.styles[0]).toEqual({
+      id: 'dot-screen',
+      name: 'Dot screen',
+      group: 'Dots',
+      a: 'Flat',
+      b: 'Staggered, glowing',
+      what: VISUAL_STYLES[0].what,
+      follows: VISUAL_STYLES[0].follows,
+    })
+    expect(result.groups.map((group: Row) => group.id)).toEqual(VISUAL_GROUPS.map((group) => group.id))
+    expect(result.groups.reduce((sum: number, group: Row) => sum + group.styles, 0)).toBe(VISUAL_STYLES.length)
+    expect(result.bends.map((bend: Row) => bend.id)).toEqual(VISUAL_BENDS.map((bend) => bend.id))
+    expect(result.bends[0]).toEqual({
+      id: 'trails',
+      name: 'Trails',
+      what: VISUAL_BENDS[0].what,
+      knobs: [
+        { id: 'length', name: 'Length', what: 'How long what was drawn stays.', first: 0.5 },
+        { id: 'push', name: 'Push', what: 'How fast the trail drifts outward as it fades.', first: 0.3 },
+      ],
+    })
+    expect(result.styleKnobs.map((knob: Row) => knob.id)).toEqual(STYLE_KNOBS.map((knob) => knob.id))
+    expect(result.styleKnobs[2]).toMatchObject({ id: 'glow', first: 0.7, follows: 'energy' })
+    expect(result.palettes).toEqual(VISUAL_PALETTES.map(({ id, name }) => ({ id, name })))
+    expect(result.sources).toEqual(VISUAL_SOURCES.map(({ id, name, what }) => ({ id, name, what })))
+    expect(result.limits).toEqual({ visuals: VISUAL_MAX, rows: VISUAL_LANES, shortestBeats: VISUAL_SHORTEST_BEATS })
+    expect(result.note).toBeUndefined()
+  })
+
+  it('narrows the styles to a group, or to the bends alone', async () => {
+    const host = createTestHost()
+    const nature = await call(host, 'list_visual_styles', { group: 'nature' })
+    expect(nature.styles.length).toBeGreaterThan(0)
+    expect(nature.styles.every((style: Row) => style.group === 'Earth and sky')).toBe(true)
+    expect(nature.bends).toEqual([])
+    // What goes with every visual is always there.
+    expect(nature.palettes).toHaveLength(VISUAL_PALETTES.length)
+
+    const bends = await call(host, 'list_visual_styles', { group: 'bends' })
+    expect(bends.styles).toEqual([])
+    expect(bends.bends).toHaveLength(VISUAL_BENDS.length)
+  })
+
+  it('finds the styles that have every word asked for', async () => {
+    const host = createTestHost()
+    const tunnels = await call(host, 'list_visual_styles', { query: 'Tunnel' })
+    expect(tunnels.styles.map((style: Row) => style.id)).toEqual(expect.arrayContaining(['dot-tunnel', 'light-tunnel']))
+    expect(tunnels.styles.length).toBeLessThan(VISUAL_STYLES.length)
+
+    // Both words, wherever they stand: the name, a variation, the picture or what it follows.
+    const one = await call(host, 'list_visual_styles', { query: 'square duct' })
+    expect(one.styles.map((style: Row) => style.id)).toEqual(['dot-tunnel'])
+    expect(one.bends).toEqual([])
+
+    const folded = await call(host, 'list_visual_styles', { query: 'folds' })
+    expect(folded.bends.map((bend: Row) => bend.id)).toContain('mirror')
+
+    const within = await call(host, 'list_visual_styles', { query: 'tunnel', group: 'worlds' })
+    expect(within.styles.map((style: Row) => style.id)).toEqual(['light-tunnel'])
+
+    // Words that say nothing narrow nothing.
+    expect((await call(host, 'list_visual_styles', { query: '  ' })).styles).toHaveLength(VISUAL_STYLES.length)
+  })
+
+  it('says so when nothing has the words', async () => {
+    const result = await call(createTestHost(), 'list_visual_styles', { query: 'tunnel teleport' })
+    expect(result.styles).toEqual([])
+    expect(result.bends).toEqual([])
+    expect(result.note).toMatch(/fewer words/)
+  })
+})
+
+describe('get_visuals', () => {
+  it('reads a piece with none', async () => {
+    expect(await call(createTestHost(), 'get_visuals')).toEqual({
+      palette: DEFAULT_PALETTE,
+      grain: 0.5,
+      visuals: [],
+      shown: NOTHING_SHOWN,
+      drawn: true,
+    })
+  })
+
+  it('says where the picture cannot be drawn, and reads the visuals all the same', async () => {
+    const host = await drawn('dusk')
+    host.page.visuals = { ...host.page.visuals, drawn: false }
+    const result = await call(host, 'get_visuals')
+    expect(result.drawn).toBe(false)
+    expect(result.note).toBe(VISUALS_NOT_DRAWN)
+    expect(kinds(result)).toEqual(['dusk'])
+  })
+
+  it('marks a kind this build cannot draw, and keeps it as it came', async () => {
+    const host = createTestHost()
+    const known = addVisual(emptyVisualSet(), 'dusk')
+    host.arrangement.setVisuals(
+      {
+        ...known.set,
+        list: [
+          ...known.set.list,
+          { id: 'visual-later', kind: 'later-style', variation: 0, stroke: null, lane: 1, beat: 4, beats: 8, knobs: { depth: { value: 0.25, follows: 'low' } } },
+        ],
+      },
+      'Add visuals',
+    )
+    const { visuals } = await call(host, 'get_visuals')
+    expect(visuals[0].unknown).toBeUndefined()
+    expect(visuals[1]).toEqual({
+      visual: 2,
+      kind: 'later-style',
+      name: 'later-style',
+      where: { row: 2, startBeat: 4, lengthBeats: 8, startBar: 2 },
+      knobs: { depth: { value: 0.25, follows: 'low' } },
+      unknown: true,
+    })
+    // Its own knobs can still be turned; a knob it does not have cannot.
+    const turned = await call(host, 'update_visual', { visual: 2, knobs: [{ knob: 'depth', value: 0.5 }] })
+    expect(turned.visuals[1].knobs).toEqual({ depth: { value: 0.5, follows: 'low' } })
+    expect(await refusal(host, 'update_visual', { visual: 2, variation: 'b' })).toMatch(/no style of this build/)
+  })
+})
+
+describe('add_visual', () => {
+  it('adds a style for the whole piece, and picks it', async () => {
+    const host = createTestHost()
+    const result = await call(host, 'add_visual', { kind: 'dot-screen' })
+    expect(result).toEqual({
+      visual: 1,
+      palette: DEFAULT_PALETTE,
+      grain: 0.5,
+      visuals: [
+        {
+          visual: 1,
+          kind: 'dot-screen',
+          name: 'Dot screen',
+          variation: 'a',
+          variationName: 'Flat',
+          where: { wholePiece: true, row: 1 },
+          knobs: FIRST_STYLE_KNOBS,
+          selected: true,
+        },
+      ],
+      shown: NOTHING_SHOWN,
+      drawn: true,
+    })
+    expect(host.page.visuals.selectedId).toBe(stored(host).list[0].id)
+    // The whole piece needs no section to be seen in.
+    expect(host.page.visuals.section).toBe(false)
+  })
+
+  it('gives each one for the whole piece the next free row', async () => {
+    const host = await drawn('dot-screen', 'dusk')
+    const result = await call(host, 'add_visual', { kind: 'star', variation: 'b' })
+    expect(result.visual).toBe(3)
+    expect(result.visuals.map((visual: Row) => visual.where)).toEqual([
+      { wholePiece: true, row: 1 },
+      { wholePiece: true, row: 2 },
+      { wholePiece: true, row: 3 },
+    ])
+    expect(result.visuals[2]).toMatchObject({ variation: 'b', variationName: 'Eclipse', selected: true })
+    expect(result.visuals[0].selected).toBeUndefined()
+    // And a row that is named is taken as it is.
+    expect((await call(host, 'add_visual', { kind: 'pond', row: 1 })).visuals[3].where).toEqual({ wholePiece: true, row: 1 })
+  })
+
+  it('draws one for a stretch of the piece, and shows the section', async () => {
+    const host = createTestHost()
+    const result = await call(host, 'add_visual', { kind: 'meadow', row: 3, startBeat: 8, lengthBeats: 4 })
+    expect(result.visuals[0].where).toEqual({ row: 3, startBeat: 8, lengthBeats: 4, startBar: 3 })
+    expect(result.shown.section).toBe(true)
+    expect(host.page.visuals.section).toBe(true)
+    expect(stored(host).list[0]).toMatchObject({ stroke: null, lane: 2, beat: 8, beats: 4 })
+  })
+
+  it('gives a stretch its first length, and holds a length to the end of the piece', async () => {
+    const host = createTestHost()
+    // Sixteen bars of four: 64 beats.
+    const first = await call(host, 'add_visual', { kind: 'meadow', startBeat: 8 })
+    expect(first.visuals[0].where).toEqual({ row: 1, startBeat: 8, lengthBeats: VISUAL_FIRST_BEATS, startBar: 3 })
+    const late = await call(host, 'add_visual', { kind: 'pond', startBeat: 56 })
+    expect(late.visuals[1].where).toMatchObject({ startBeat: 56, lengthBeats: 8, startBar: 15 })
+    const long = await call(host, 'add_visual', { kind: 'leaf', startBeat: 60, lengthBeats: 100 })
+    expect(long.visuals[2].where).toMatchObject({ startBeat: 60, lengthBeats: 4 })
+    // A length alone starts at the start of the piece.
+    const fromStart = await call(host, 'add_visual', { kind: 'hills', lengthBeats: 2.5 })
+    expect(fromStart.visuals[3].where).toMatchObject({ startBeat: 0, lengthBeats: 2.5, startBar: 1 })
+  })
+
+  it('reads the length of the piece as it is when it runs', async () => {
+    const host = createTestHost()
+    await call(host, 'set_length', { bars: 4 })
+    expect(await refusal(host, 'add_visual', { kind: 'dusk', startBeat: 16 })).toMatch(/at or past the end of the piece.*16 beats long \(4 bars\)/)
+    const result = await call(host, 'add_visual', { kind: 'dusk', startBeat: 12 })
+    expect(result.visuals[0].where).toEqual({ row: 1, startBeat: 12, lengthBeats: 4, startBar: 4 })
+  })
+
+  it('links one to a stroke, which takes its visual with it when it goes', async () => {
+    const host = createTestHost()
+    const stroke = await painted(host)
+    const result = await call(host, 'add_visual', { kind: 'ripples', strokeId: stroke.strokeId })
+    expect(result.visuals[0].where).toEqual({ stroke: stroke.strokeId, sound: stroke.name })
+    expect(stored(host).list[0].stroke).toBe(stroke.strokeId)
+    // Linked, it is drawn in no row: the section stays as it was.
+    expect(host.page.visuals.section).toBe(false)
+
+    await call(host, 'remove_strokes', { strokeIds: [stroke.strokeId] })
+    expect((await call(host, 'get_visuals')).visuals).toEqual([])
+    // And comes back with it.
+    host.arrangement.undo()
+    expect((await call(host, 'get_visuals')).visuals[0].where).toEqual({ stroke: stroke.strokeId, sound: stroke.name })
+  })
+
+  it('passes the visual of a stroke that is cut on to its first part', async () => {
+    const host = createTestHost()
+    const stroke = await painted(host, 0, 8)
+    await call(host, 'add_visual', { kind: 'ripples', strokeId: stroke.strokeId })
+    await call(host, 'split_strokes', { atSec: 4, strokeIds: [stroke.strokeId] })
+    const { strokes } = await call(host, 'list_strokes')
+    const firstPart = (strokes as Row[]).find((each) => each.startSec === 0)!
+    const { visuals } = await call(host, 'get_visuals')
+    expect(visuals).toHaveLength(1)
+    expect(visuals[0].where).toEqual({ stroke: firstPart.strokeId, sound: stroke.name })
+  })
+
+  it('turns knobs in the same step, which one undo takes back whole', async () => {
+    const host = createTestHost()
+    const stroke = await painted(host)
+    const steps = host.arrangement.snapshot.canUndo
+    expect(steps).toBe(true)
+    const result = await call(host, 'add_visual', {
+      kind: 'night-sea',
+      variation: 'b',
+      strokeId: stroke.strokeId,
+      knobs: [
+        { knob: 'level', value: 0.4, follows: 'stroke' },
+        { knob: 'glow', follows: 'none' },
+        { knob: 'size', value: 0.123456 },
+      ],
+    })
+    expect(result.visuals[0]).toMatchObject({
+      variation: 'b',
+      variationName: 'Heavy sea',
+      knobs: { level: { value: 0.4, follows: 'stroke' }, size: { value: 0.123 }, glow: { value: 0.7 }, colour: { value: 0.5 } },
+    })
+    host.arrangement.undo()
+    expect(stored(host).list).toEqual([])
+    // The stroke was the step before, and is still there.
+    expect(host.arrangement.strokes.map((each) => each.id)).toEqual([stroke.strokeId])
+    host.arrangement.redo()
+    expect(stored(host).list[0].knobs.level).toEqual({ value: 0.4, follows: 'stroke' })
+  })
+
+  it('adds a bend, which has knobs of its own and no variations', async () => {
+    const host = await drawn('dusk')
+    const result = await call(host, 'add_visual', { kind: 'trails', knobs: [{ knob: 'length', value: 0.8 }] })
+    expect(result.visuals[1]).toEqual({
+      visual: 2,
+      kind: 'trails',
+      name: 'Trails',
+      where: { wholePiece: true, row: 2 },
+      knobs: { length: { value: 0.8 }, push: { value: 0.3 } },
+      selected: true,
+    })
+    expect(await refusal(host, 'add_visual', { kind: 'mirror', variation: 'b' })).toMatch(/Mirror is a bend and has no variations/)
+    // The first variation is what a bend is anyway.
+    expect((await call(host, 'add_visual', { kind: 'mirror', variation: 'a' })).visual).toBe(3)
+  })
+
+  it('refuses what it cannot add, and adds nothing', async () => {
+    const host = createTestHost()
+    const stroke = await painted(host)
+    expect(await refusal(host, 'add_visual', { kind: 'fireworks' })).toMatch(/no style or bend "fireworks".*list_visual_styles/)
+    expect(await refusal(host, 'add_visual', { kind: 'constructor' })).toMatch(/list_visual_styles/)
+    expect(await refusal(host, 'add_visual', { kind: 'dusk', strokeId: 'region-none' })).toMatch(/no stroke "region-none".*list_strokes/)
+    expect(await refusal(host, 'add_visual', { kind: 'dusk', strokeId: stroke.strokeId, row: 2 })).toMatch(/not both/)
+    expect(await refusal(host, 'add_visual', { kind: 'dusk', strokeId: stroke.strokeId, startBeat: 2 })).toMatch(/not both/)
+    expect(await refusal(host, 'add_visual', { kind: 'dusk', startBeat: 64 })).toMatch(/startBeat 64 is at or past the end of the piece.*64 beats long \(16 bars\)/)
+    expect(await refusal(host, 'add_visual', { kind: 'dusk', startBeat: 63.9 })).toMatch(/too near the end.*63\.75 or before/)
+    expect(await refusal(host, 'add_visual', { kind: 'dusk', knobs: [{ knob: 'length', value: 0.5 }] })).toMatch(
+      /Dusk has no knob "length": it has level, size, glow, colour/,
+    )
+    expect(await refusal(host, 'add_visual', { kind: 'dusk', knobs: [{ knob: 'constructor', value: 0.5 }] })).toMatch(/no knob "constructor"/)
+    expect(await refusal(host, 'add_visual', { kind: 'dusk', knobs: [{ knob: 'level' }] })).toMatch(/gave neither/)
+    expect(await refusal(host, 'add_visual', { kind: 'dusk', knobs: [{ knob: 'level', follows: 'stroke' }] })).toMatch(/not linked to a stroke/)
+    expect(stored(host).list).toEqual([])
+    expect(host.page.visuals.selectedId).toBeNull()
+  })
+
+  it('refuses one more than a piece holds', async () => {
+    const host = createTestHost()
+    let set = emptyVisualSet()
+    for (let index = 0; index < VISUAL_MAX; index += 1) set = addVisual(set, 'dusk').set
+    host.arrangement.setVisuals(set, 'Add visuals')
+    expect(await refusal(host, 'add_visual', { kind: 'pond' })).toMatch(new RegExp(`its ${VISUAL_MAX} visuals: remove one first`))
+    expect(stored(host).list).toHaveLength(VISUAL_MAX)
+  })
+})
+
+describe('update_visual', () => {
+  it('turns knobs and says what they follow', async () => {
+    const host = await drawn('dusk', 'pond')
+    const result = await call(host, 'update_visual', {
+      visual: 2,
+      knobs: [
+        { knob: 'level', value: 0.25 },
+        { knob: 'size', follows: 'low' },
+        { knob: 'glow', value: 1, follows: 'none' },
+      ],
+    })
+    expect(result.visual).toBe(2)
+    expect(result.visuals[1].knobs).toEqual({
+      level: { value: 0.25 },
+      size: { value: 0.5, follows: 'low' },
+      glow: { value: 1 },
+      colour: { value: 0.5 },
+    })
+    expect(result.visuals[1].selected).toBe(true)
+    // The other visual is as it was.
+    expect(result.visuals[0].knobs).toEqual(FIRST_STYLE_KNOBS)
+  })
+
+  it('makes everything given one undo step', async () => {
+    const host = await drawn('dusk')
+    const before = stored(host)
+    const result = await call(host, 'update_visual', {
+      visual: 1,
+      kind: 'flock',
+      variation: 'b',
+      knobs: [
+        { knob: 'colour', value: 0.75 },
+        { knob: 'level', follows: 'place' },
+      ],
+      row: 4,
+      startBeat: 16,
+      lengthBeats: 32,
+    })
+    expect(result.visuals[0]).toEqual({
+      visual: 1,
+      kind: 'flock',
+      name: 'Flock',
+      variation: 'b',
+      variationName: 'Fireflies',
+      where: { row: 4, startBeat: 16, lengthBeats: 32, startBar: 5 },
+      knobs: { level: { value: 0.9, follows: 'place' }, size: { value: 0.5 }, glow: { value: 0.7, follows: 'energy' }, colour: { value: 0.75 } },
+      selected: true,
+    })
+    expect(result.shown.section).toBe(true)
+    host.arrangement.undo()
+    expect(stored(host)).toEqual(before)
+    host.arrangement.redo()
+    expect(stored(host).list[0]).toMatchObject({ kind: 'flock', variation: 1, lane: 3, beat: 16, beats: 32 })
+  })
+
+  it('gives a visual another kind where it is, with new knobs when the kind has others', async () => {
+    const host = await drawn('dusk')
+    await call(host, 'update_visual', { visual: 1, knobs: [{ knob: 'level', value: 0.3 }], startBeat: 4, lengthBeats: 4 })
+    // Style to style: the knobs stay.
+    const style = await call(host, 'update_visual', { visual: 1, kind: 'pond' })
+    expect(style.visuals[0]).toMatchObject({ kind: 'pond', where: { startBeat: 4, lengthBeats: 4 }, knobs: { level: { value: 0.3 } } })
+    // Style to bend: the bend's own, and the knob of the bend can be turned in the same call.
+    const bend = await call(host, 'update_visual', { visual: 1, kind: 'spin', knobs: [{ knob: 'turn', value: 0.5 }] })
+    expect(bend.visuals[0]).toMatchObject({ kind: 'spin', name: 'Spin', where: { startBeat: 4, lengthBeats: 4 }, knobs: { turn: { value: 0.5 } } })
+    expect(bend.visuals[0].variation).toBeUndefined()
+    expect(await refusal(host, 'update_visual', { visual: 1, variation: 'b' })).toMatch(/has no variations/)
+    expect(await refusal(host, 'update_visual', { visual: 1, kind: 'pond', knobs: [{ knob: 'turn', value: 0.2 }] })).toMatch(/Pond has no knob "turn"/)
+    expect(stored(host).list[0].kind).toBe('spin')
+  })
+
+  it('links a visual to a stroke, and lets a knob follow that stroke in the same call', async () => {
+    const host = await drawn('dusk')
+    const stroke = await painted(host)
+    expect(await refusal(host, 'update_visual', { visual: 1, knobs: [{ knob: 'glow', follows: 'stroke' }] })).toMatch(/Visual 1 is not linked to a stroke/)
+    const linked = await call(host, 'update_visual', { visual: 1, strokeId: stroke.strokeId, knobs: [{ knob: 'glow', follows: 'stroke' }] })
+    expect(linked.visuals[0].where).toEqual({ stroke: stroke.strokeId, sound: stroke.name })
+    expect(linked.visuals[0].knobs.glow).toEqual({ value: 0.7, follows: 'stroke' })
+    host.arrangement.undo()
+    expect(stored(host).list[0]).toMatchObject({ stroke: null, knobs: { glow: { value: 0.7, follows: 'energy' } } })
+  })
+
+  it('unlinks a visual for the whole piece or for a stretch, and says how when only a row is given', async () => {
+    const host = createTestHost()
+    const stroke = await painted(host)
+    await call(host, 'add_visual', { kind: 'dusk', strokeId: stroke.strokeId })
+    expect(await refusal(host, 'update_visual', { visual: 1, row: 2 })).toMatch(/linked to a stroke and has no row.*wholePiece true/)
+    const whole = await call(host, 'update_visual', { visual: 1, wholePiece: true, row: 2 })
+    expect(whole.visuals[0].where).toEqual({ wholePiece: true, row: 2 })
+    expect(stored(host).list[0].stroke).toBeNull()
+
+    await call(host, 'update_visual', { visual: 1, strokeId: stroke.strokeId })
+    const stretch = await call(host, 'update_visual', { visual: 1, startBeat: 32 })
+    expect(stretch.visuals[0].where).toEqual({ row: 1, startBeat: 32, lengthBeats: VISUAL_FIRST_BEATS, startBar: 9 })
+  })
+
+  it('moves a block and makes it longer or shorter, keeping what is left out', async () => {
+    const host = createTestHost()
+    await call(host, 'add_visual', { kind: 'dusk', row: 2, startBeat: 8, lengthBeats: 4 })
+    const moved = await call(host, 'update_visual', { visual: 1, startBeat: 20 })
+    expect(moved.visuals[0].where).toEqual({ row: 2, startBeat: 20, lengthBeats: 4, startBar: 6 })
+    const longer = await call(host, 'update_visual', { visual: 1, lengthBeats: 12.5 })
+    expect(longer.visuals[0].where).toEqual({ row: 2, startBeat: 20, lengthBeats: 12.5, startBar: 6 })
+    const rowed = await call(host, 'update_visual', { visual: 1, row: 4 })
+    expect(rowed.visuals[0].where).toEqual({ row: 4, startBeat: 20, lengthBeats: 12.5, startBar: 6 })
+    // Moved near the end, its length is held to the end of the piece.
+    const late = await call(host, 'update_visual', { visual: 1, startBeat: 60 })
+    expect(late.visuals[0].where).toMatchObject({ startBeat: 60, lengthBeats: 4 })
+    expect(await refusal(host, 'update_visual', { visual: 1, startBeat: 80 })).toMatch(/at or past the end of the piece.*64 beats long/)
+
+    const whole = await call(host, 'update_visual', { visual: 1, wholePiece: true })
+    expect(whole.visuals[0].where).toEqual({ wholePiece: true, row: 4 })
+    // From the whole piece, a length alone starts a stretch at the start.
+    const again = await call(host, 'update_visual', { visual: 1, lengthBeats: 8 })
+    expect(again.visuals[0].where).toEqual({ row: 4, startBeat: 0, lengthBeats: 8, startBar: 1 })
+  })
+
+  it('writes no step for a call that leaves the visual as it is', async () => {
+    const host = await drawn('dusk')
+    host.arrangement.undo()
+    host.arrangement.redo()
+    const before = stored(host)
+    await call(host, 'update_visual', { visual: 1, kind: 'dusk', variation: 'a', knobs: [{ knob: 'level', value: 0.9 }], wholePiece: true })
+    expect(stored(host)).toBe(before)
+    // One step back is still the one that added it.
+    host.arrangement.undo()
+    expect(stored(host).list).toEqual([])
+  })
+
+  it('says what is missing', async () => {
+    expect(await refusal(createTestHost(), 'update_visual', { visual: 1, variation: 'b' })).toMatch(/no visuals yet: add_visual/)
+    const host = await drawn('dusk', 'pond')
+    const stroke = await painted(host)
+    expect(await refusal(host, 'update_visual', { visual: 3, variation: 'b' })).toMatch(/no visual 3.*visuals 1 to 2/)
+    expect(await refusal(host, 'update_visual', { visual: 1 })).toMatch(/Give something to change/)
+    expect(await refusal(host, 'update_visual', { visual: 1, knobs: [] })).toMatch(/Give something to change/)
+    expect(await refusal(host, 'update_visual', { visual: 1, wholePiece: false })).toMatch(/Give something to change/)
+    expect(await refusal(host, 'update_visual', { visual: 1, kind: 'fireworks' })).toMatch(/list_visual_styles/)
+    expect(await refusal(host, 'update_visual', { visual: 1, strokeId: stroke.strokeId, wholePiece: true })).toMatch(/not both/)
+    expect(await refusal(host, 'update_visual', { visual: 1, strokeId: stroke.strokeId, lengthBeats: 4 })).toMatch(/not both/)
+    expect(await refusal(host, 'update_visual', { visual: 1, wholePiece: true, startBeat: 4 })).toMatch(/not both/)
+    expect(await refusal(host, 'update_visual', { visual: 1, strokeId: 'region-none' })).toMatch(/no stroke "region-none"/)
+    expect(await refusal(host, 'update_visual', { visual: 1, knobs: [{ knob: 'push', value: 1 }] })).toMatch(/Dusk has no knob "push"/)
+    // A source that is none of the list's never reaches the tool.
+    expect(await refusal(host, 'update_visual', { visual: 1, knobs: [{ knob: 'level', follows: 'moon' }] })).toMatch(/do not fit update_visual/)
+    expect(await refusal(host, 'update_visual', { visual: 1, knobs: [{ knob: 'level', value: 1.5 }] })).toMatch(/do not fit update_visual/)
+  })
+})
+
+describe('remove_visual', () => {
+  it('removes one, and the ones after it count one lower', async () => {
+    const host = await drawn('dusk', 'pond', 'leaf')
+    expect(host.page.visuals.selectedId).toBe(stored(host).list[2].id)
+    const result = await call(host, 'remove_visual', { visual: 2 })
+    expect(kinds(result)).toEqual(['dusk', 'leaf'])
+    expect(result.visuals.map((visual: Row) => visual.visual)).toEqual([1, 2])
+    // The one that was picked is another, and stays picked.
+    expect(result.visuals[1].selected).toBe(true)
+    // What was visual 3 is now changed as visual 2.
+    const changed = await call(host, 'update_visual', { visual: 2, variation: 'b' })
+    expect(changed.visuals[1]).toMatchObject({ kind: 'leaf', variation: 'b' })
+    host.arrangement.undo()
+    host.arrangement.undo()
+    expect(stored(host).list.map((visual) => visual.kind)).toEqual(['dusk', 'pond', 'leaf'])
+  })
+
+  it('lets go of the one that was picked when it goes', async () => {
+    const host = await drawn('dusk', 'pond')
+    await call(host, 'remove_visual', { visual: 2 })
+    expect(host.page.visuals.selectedId).toBeNull()
+  })
+
+  it('removes them all at once, and leaves the palette and the grain', async () => {
+    const host = await drawn('dusk', 'pond', 'trails')
+    await call(host, 'set_visual_look', { palette: 'sea', grain: 0.2 })
+    const result = await call(host, 'remove_visual', { all: true })
+    expect(result).toMatchObject({ palette: 'sea', grain: 0.2, visuals: [] })
+    expect(host.page.visuals.selectedId).toBeNull()
+    host.arrangement.undo()
+    expect(stored(host).list).toHaveLength(3)
+  })
+
+  it('asks which', async () => {
+    const host = await drawn('dusk')
+    expect(await refusal(host, 'remove_visual')).toMatch(/which visual/)
+    expect(await refusal(host, 'remove_visual', { visual: 1, all: true })).toMatch(/not both/)
+    expect(await refusal(host, 'remove_visual', { visual: 2 })).toMatch(/no visual 2.*one visual/)
+    expect(await refusal(createTestHost(), 'remove_visual', { visual: 1 })).toMatch(/no visuals yet/)
+    // All of none is none, and no step.
+    const empty = createTestHost()
+    expect((await call(empty, 'remove_visual', { all: true })).visuals).toEqual([])
+    expect(empty.arrangement.snapshot.canUndo).toBe(false)
+  })
+})
+
+describe('set_visual_look', () => {
+  it('sets the palette and the grain as one undo step', async () => {
+    const host = await drawn('dusk')
+    const result = await call(host, 'set_visual_look', { palette: 'ember', grain: 0.8 })
+    expect(result).toMatchObject({ palette: 'ember', grain: 0.8 })
+    expect(kinds(result)).toEqual(['dusk'])
+    host.arrangement.undo()
+    expect(stored(host)).toMatchObject({ palette: DEFAULT_PALETTE, grain: 0.5 })
+    expect(stored(host).list).toHaveLength(1)
+  })
+
+  it('sets either alone, on a piece with no visuals too', async () => {
+    const host = createTestHost()
+    expect(await call(host, 'set_visual_look', { grain: 0 })).toMatchObject({ palette: DEFAULT_PALETTE, grain: 0, visuals: [] })
+    expect(await call(host, 'set_visual_look', { palette: 'black-and-white' })).toMatchObject({ palette: 'black-and-white', grain: 0 })
+    // As it is already: no step.
+    host.arrangement.undo()
+    host.arrangement.undo()
+    expect(host.arrangement.snapshot.canUndo).toBe(false)
+    await call(host, 'set_visual_look', { palette: DEFAULT_PALETTE, grain: 0.5 })
+    expect(host.arrangement.snapshot.canUndo).toBe(false)
+  })
+
+  it('says what it takes', async () => {
+    const host = createTestHost()
+    expect(await refusal(host, 'set_visual_look')).toMatch(/Give palette.*grain/)
+    expect(await refusal(host, 'set_visual_look', { palette: 'neon' })).toMatch(/do not fit set_visual_look/)
+    expect(await refusal(host, 'set_visual_look', { grain: 2 })).toMatch(/do not fit set_visual_look/)
+  })
+})
+
+describe('show_visuals', () => {
+  it('brings the Visuals tab of the browser up, and goes back to the samples', async () => {
+    const host = createTestHost()
+    host.page.browserShown = false
+    const up = await call(host, 'show_visuals', { tab: true })
+    expect(up).toEqual({ shown: { tab: true, section: false, full: false }, drawn: true })
+    expect(host.page.browser.mode).toBe('visuals')
+    expect(host.page.browserShown).toBe(true)
+    expect((await call(host, 'get_state')).view.browser.mode).toBe('visuals')
+
+    const back = await call(host, 'show_visuals', { tab: false })
+    expect(back.shown.tab).toBe(false)
+    expect(host.page.browser.mode).toBe('samples')
+  })
+
+  it('leaves another list of the browser where it is', async () => {
+    const host = createTestHost()
+    host.showBrowser({ mode: 'presets' })
+    await call(host, 'show_visuals', { tab: false })
+    expect(host.page.browser.mode).toBe('presets')
+  })
+
+  it('shows the section and the picture filling the window, each alone', async () => {
+    const host = createTestHost()
+    expect((await call(host, 'show_visuals', { section: true })).shown).toEqual({ tab: false, section: true, full: false })
+    expect(host.page.visuals).toMatchObject({ section: true, full: false })
+    expect((await call(host, 'show_visuals', { full: true })).shown).toEqual({ tab: false, section: true, full: true })
+    expect(host.page.visuals).toMatchObject({ section: true, full: true })
+    expect((await call(host, 'show_visuals', { section: false, full: false })).shown).toEqual(NOTHING_SHOWN)
+    // With nothing given it only reads.
+    expect(await call(host, 'show_visuals')).toEqual({ shown: NOTHING_SHOWN, drawn: true })
+  })
+
+  it('picks a visual by its number, and none', async () => {
+    const host = await drawn('dusk', 'pond')
+    const picked = await call(host, 'show_visuals', { select: 1 })
+    expect(picked.selected).toBe(1)
+    expect(host.page.visuals.selectedId).toBe(stored(host).list[0].id)
+    expect((await call(host, 'get_visuals')).visuals.map((visual: Row) => visual.selected)).toEqual([true, undefined])
+    const none = await call(host, 'show_visuals', { select: 0 })
+    expect(none.selected).toBeUndefined()
+    expect(host.page.visuals.selectedId).toBeNull()
+  })
+
+  it('changes nothing for a number that is no visual, and never the piece', async () => {
+    const host = await drawn('dusk')
+    const before = stored(host)
+    expect(await refusal(host, 'show_visuals', { select: 2, section: true, tab: true })).toMatch(/no visual 2/)
+    expect(host.page.visuals.section).toBe(false)
+    expect(host.page.browser.mode).not.toBe('visuals')
+    await call(host, 'show_visuals', { tab: true, section: true, full: true, select: 1 })
+    expect(stored(host)).toBe(before)
+    host.arrangement.undo()
+    expect(stored(host).list).toEqual([])
+    expect(host.arrangement.snapshot.canUndo).toBe(false)
+  })
+
+  it('says where no picture is drawn', async () => {
+    const host = createTestHost()
+    host.page.visuals = { ...host.page.visuals, drawn: false }
+    expect(await call(host, 'show_visuals', { full: true })).toEqual({
+      shown: { tab: false, section: false, full: true },
+      drawn: false,
+      note: VISUALS_NOT_DRAWN,
+    })
+  })
+})
+
+describe('get_state', () => {
+  it('says nothing of visuals while the piece has none and none is shown', async () => {
+    expect((await call(createTestHost(), 'get_state')).visuals).toBeUndefined()
+  })
+
+  it('has the visuals in a line once the piece has any', async () => {
+    const host = await drawn('dusk', 'trails')
+    await call(host, 'set_visual_look', { palette: 'moss', grain: 0.3 })
+    expect((await call(host, 'get_state')).visuals).toEqual({ count: 2, palette: 'moss', grain: 0.3, section: false, full: false })
+  })
+
+  it('has them while the section or the whole picture is shown, with none in the piece', async () => {
+    const host = createTestHost()
+    await call(host, 'show_visuals', { section: true })
+    expect((await call(host, 'get_state')).visuals).toEqual({ count: 0, palette: DEFAULT_PALETTE, grain: 0.5, section: true, full: false })
+    await call(host, 'show_visuals', { section: false, full: true })
+    expect((await call(host, 'get_state')).visuals).toMatchObject({ count: 0, full: true })
+  })
+})
