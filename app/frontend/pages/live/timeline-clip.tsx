@@ -22,7 +22,7 @@ import {
 } from './timeline-clips'
 import { takesTurns } from './stroke-chords'
 import { stayOf } from './stroke-passes'
-import { wayName, waySentence } from './stroke-ways'
+import { wayMoves, wayName, waySentence } from './stroke-ways'
 import { DEFAULT_STROKE_ROWS, ROW_PX, type SampleRegion } from './timeline-model'
 import { shownBpm } from '@/audio/factory-sounds'
 import { chanceLabel } from '@/audio/passes'
@@ -142,7 +142,10 @@ export function strokeNotes(
         : 'It is held on another chord of the key than its sound is written on. A right-click, or a finger held on it, sets it.',
     )
   }
-  if (stays && !turns) {
+  const ways = wayMoves(clip)
+  if (stays && ways) {
+    notes.push('It stays on one of the different passes of its way, on every pass; its tag says which. Stay in its menu (a right-click, or a finger held on it) lets it move again.')
+  } else if (stays && !turns) {
     notes.push('It is left to chance and stays: it sounds on every pass. Stay in its menu (a right-click, or a finger held on it) lets it move again.')
   }
   if (clip.way) notes.push(`${waySentence(clip)} Way in its menu (a right-click, or a finger held on it) sets it.`)

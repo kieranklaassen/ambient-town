@@ -1,9 +1,11 @@
 # The passes of a stroke, and Stay
 
 A stroke can play differently from pass to pass: it takes chords in turn
-(`docs/stroke-chords.md`), and it is left to chance (README, "Seed and
-passes"). Both are read from the counted pass of the stroke's lane and the
-piece's seed, so what pass 9 plays is known before it sounds. The stroke's
+(`docs/stroke-chords.md`), it is played a way that has it play different
+passes in an order (`docs/stroke-ways.md`), and it is left to chance
+(README, "Seed and passes"). All are read from the counted pass of the
+stroke's lane and the piece's seed, so what pass 9 plays is known before it
+sounds. The stroke's
 menu shows it: the passes the stroke is coming to, each to be heard at a
 press, and **Stay**, which keeps the stroke on the one that sounds right.
 
@@ -16,11 +18,15 @@ as a clip that names one audio.
 `strokeOnPass(stroke, pass, seed)` answers for one counted pass of the
 stroke's lane (0 is the first since Stop):
 
-- **the audio**, as a sample id: the stroke's sound, its variant, or that
-  put on the chord of the pass (`strokeAudioOnPass`);
+- **the audio**, as a sample id: the stroke's sound, its variant, that put
+  on the chord of the pass, or the pass of its way that the place of its
+  order names (`strokeAudioOnPass`);
 - **whether it sounds**: false on a pass a stroke left to chance sits out
   (`strokeSounds`, the question the scheduler asks);
-- **the chord**, as steps from its sound's own, where the stroke has chords.
+- **the chord**, as steps from its sound's own, where the stroke has chords;
+- **which of its different passes**, as the way numbers them, where the
+  stroke is played a way. A pass the stroke sits out by chance still uses
+  up its place of the list.
 
 A pass is one time round the stroke's lane: the piece's loop, or the sound's
 own length where Repeats gave it one. Lanes of unequal length are on
@@ -37,18 +43,23 @@ them, from the pass the lane is on:
   four passes is a cell of four ("5–8 F"), and passes a stroke sits out in a
   row are one cell whatever chord they would have been on.
 - A stroke that only takes chords in turn shows **each turn once**: the turn
-  it is in from where it is, then the others.
+  it is in from where it is, then the others. So does a stroke played a
+  way, whose turns are the places of its order: a place held for four
+  passes is a cell of four, and two places in a row on the same one of its
+  different passes are one cell.
 - A stroke left to chance is looked at **64 passes ahead** at the most, and
   there are **eight cells** at the most.
 - A stroke that plays the same on every pass (a file, a take or a made sound
-  with no chance; a factory sound with no chords to take in turn and no
-  chance) has **one cell**, "every pass".
+  with no chance; a factory sound with no chords to take in turn, no way
+  and no chance) has **one cell**, "every pass".
 
 A cell says its passes as the screen numbers them, from 1, and what the
-stroke plays there: the chord's name in the key of the piece ("Am"),
-"plays" for a stroke with no chords of its own, "sits out". Its Info text
-says the same in a sentence, with the chord as steps from the sound's own
-("a third up from the chord its sound is written on").
+stroke plays there: the chord's name in the key of the piece ("Am"), which
+of its different passes for a stroke played a way ("third"), "plays" for a
+stroke with neither, "sits out". Its Info text says the same in a sentence,
+with the chord as steps from the sound's own ("a third up from the chord
+its sound is written on"). A way's different passes are numbered as the way
+gives them, so "third" is the same audio under every order.
 
 ## In the menu
 
@@ -88,19 +99,29 @@ when it is let move.
 
 - Only a pass the stroke **sounds on** can be kept.
 - The stroke says that it stays: its tag reads the chord and "stays" ("F
-  stays"), or "stays" alone for a stroke with no chords; it is never drawn
-  faint; its Info text says so.
+  stays"), which of its different passes for a stroke played a way ("the
+  third stays"), or "stays" alone for a stroke with neither; it is never
+  drawn faint; its Info text says so.
 - **Again** keeps Stay (the new variant is played on the kept chord), and so
   do a move, a split, a copy and a duplicate. Other chords keep the stroke
   on the same turn of the new list, however long each chord now lasts (its
   last turn where the list is shorter). A stroke that
-  stops moving, its chords taken off or held on one and its chance set to
-  every pass, no longer stays: there is no pass left to keep.
+  stops moving, its chords taken off or held on one, its way taken off and
+  its chance set to every pass, no longer stays: there is no pass left to
+  keep.
+- Under **a way**, another Order or another Holds keeps the same one of the
+  different passes sounding, wherever the new list has it. Another way,
+  another How far, Again, and an order whose list does not name that pass
+  leave the stroke on the same turn of the new list, or its last where the
+  list is shorter (`withWay`). Another one chord under the way leaves the
+  turn where it is.
 - Each press of Stay is **one undo step**. The audio the stroke then plays
   is rendered first, so a stroke that is sounding plays what it had until
   that is there. Letting a stroke move brings back the audio of each of its
   chords, so it is asked of the piece's limit of chords of sounds
-  (`MAX_CHORD_SOUNDS`), as giving chords is.
+  (`MAX_CHORD_SOUNDS`), as giving chords is. The passes of a way are counted
+  from the stroke's word whether it stays or moves, so Stay asks nothing of
+  that limit (`MAX_WAY_PASSES`).
 - An **export**, a **merge**, the **player** and **another station** play a
   staying stroke as the page does, with no rule of their own: they read
   clips, and the clip is written out for the kept pass.
@@ -117,17 +138,20 @@ Three tools, each found with `find_tools` and run with `use_tool`:
   pass of its own lane; with no `pass`, on the pass that sounds now;
   `stay: false` lets them move again. One undo step for a call.
 
-Passes are numbered from 1 there, as on the screen. `list_strokes` says
+Passes are numbered from 1 there, as on the screen. A cell of a stroke
+played a way also says which of the way's different passes it is, from 1
+(`differentPass`). `list_strokes` says
 `stays` for a stroke that stays: what it plays, the pass where it takes
-chords in turn, and a sentence (`says`) that it sounds on every pass, since
+chords in turn or is played a way, and a sentence (`says`) that it sounds on
+every pass, since
 a stroke left to chance still tells the chance it has for when it moves. On
 a remote station the two that sound or render go to the main station.
 
 ## In a saved piece
 
 Stay is one number in the stroke's paint: `stay`, the counted pass kept,
-inside one round of the stroke's chords (0 for a stroke with none to take in
-turn).
+inside one round of the stroke's chords, or of the list its way is played
+in (0 for a stroke with no list to take in turn).
 
 While a piece is open, the clip of a staying stroke is what it plays: it
 names the audio of the kept pass alone, takes no `turns`, and says no

@@ -12,8 +12,19 @@ import { DEFAULT_VIBE_AMOUNT, VIBES } from '@/audio/vibes'
 import { Arrangement } from '@/pages/live/arrangement'
 import { strokePlace } from '@/pages/live/paint-depth'
 import { MAX_CHORD_SOUNDS, chordChoices, chordNameOf, chordStepWords, strokeAudioIds, withChords } from '@/pages/live/stroke-chords'
-import { withStay } from '@/pages/live/stroke-passes'
-import { MAX_WAY_PASSES, WAY_HOLD_CHOICES, WAY_ORDERS, strokesGivenWay, wayPassesInUse, wayRecounted, waysOffered, type StrokeWay } from '@/pages/live/stroke-ways'
+import { stayOf, withStay } from '@/pages/live/stroke-passes'
+import {
+  MAX_WAY_PASSES,
+  WAY_HOLD_CHOICES,
+  WAY_ORDERS,
+  strokesGivenWay,
+  wayPassWord,
+  wayPassesInUse,
+  wayPlaces,
+  wayRecounted,
+  waysOffered,
+  type StrokeWay,
+} from '@/pages/live/stroke-ways'
 import { MIN_CLIP_SEC } from '@/pages/live/timeline-clips'
 import {
   DEFAULT_STROKE_ROWS,
@@ -3684,6 +3695,49 @@ describe('strokes played a way', () => {
     await call(host, 'undo')
     expect(stored(host, id).way).toEqual(before.way)
     expect(stored(host, id).chords).toBeUndefined()
+  })
+
+  it('list_stroke_passes and set_stroke_stay read the passes of a way, and another order keeps the pass a stroke stays on', async () => {
+    const { host, id, first } = await one()
+    await call(host, 'set_stroke_way', { strokeIds: [id], way: first.id })
+    const moving = stored(host, id)
+    const places = wayPlaces(moving.way!)!
+    expect(places[1]).not.toBe(places[0])
+    const passes = await call(host, 'list_stroke_passes', { strokeId: id })
+    expect(passes.moves).toBe(true)
+    const cells = passes.cells as Row[]
+    expect(cells[0]).toMatchObject({ fromPass: 1, toPass: 1, sounds: true, plays: wayPassWord(places[0]), differentPass: places[0] + 1 })
+    expect(cells[1]).toMatchObject({ fromPass: 2, plays: wayPassWord(places[1]), differentPass: places[1] + 1 })
+    expect(cells[0].says).toBe(`On pass 1 the stroke plays the ${wayPassWord(places[0])} of the different passes its way gives it.`)
+    expect(cells[0].chordSteps).toBeUndefined()
+
+    // Kept on the second pass of its lane: the one audio of that place, in one step.
+    const steps = host.arrangement.undoSteps.length
+    const kept = await call(host, 'set_stroke_stay', { strokeIds: [id], pass: 2 })
+    expect(kept.unchanged).toEqual([])
+    expect(kept.strokes[0].stays).toEqual({ pass: 2, plays: wayPassWord(places[1]), says: STAYS })
+    expect(kept.strokes[0].way.way).toBe(first.id)
+    expect(strokeAudioIds(stored(host, id))).toEqual([strokeAudioIds(moving)[1]])
+    expect(host.arrangement.undoSteps.length).toBe(steps + 1)
+    const while_ = await call(host, 'list_stroke_passes', { strokeId: id })
+    expect(while_.moves).toBe(false)
+    expect((while_.cells as Row[]).filter((cell) => cell.kept).every((cell) => cell.differentPass === places[1] + 1)).toBe(true)
+    expect((while_.cells as Row[]).some((cell) => cell.kept)).toBe(true)
+
+    // Another order: the same one of its different passes sounds.
+    const dealt = await call(host, 'set_stroke_way', { strokeIds: [id], order: 'dealt' })
+    expect(dealt.unchanged).toEqual([])
+    expect(strokeAudioIds(stored(host, id))).toEqual([strokeAudioIds(moving)[1]])
+    expect(dealt.strokes[0].stays.plays).toBe(wayPassWord(places[1]))
+
+    // The way taken off: nothing moves the stroke, and it no longer stays.
+    const off = await call(host, 'set_stroke_way', { strokeIds: [id], way: 'none' })
+    expect(off.strokes[0].stays).toBeUndefined()
+    expect(stayOf(stored(host, id))).toBeUndefined()
+    const still = await call(host, 'list_stroke_passes', { strokeId: id })
+    expect(still.moves).toBe(false)
+    expect(still.stays).toBeUndefined()
+    expect((still.cells as Row[]).map((cell) => cell.plays)).toEqual(['every pass'])
   })
 })
 

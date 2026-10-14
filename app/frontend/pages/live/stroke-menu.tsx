@@ -77,7 +77,7 @@ import {
   sameChords,
   type StrokeChords,
 } from './stroke-chords'
-import { cellLabel, cellLine, cellPlays, cellTitle, keptPlays, passCells, stayRefusal } from './stroke-passes'
+import { cellLabel, cellLine, cellTitle, keptOn, keptPlays, passCells, stayRefusal } from './stroke-passes'
 import {
   DEFAULT_WAY_ORDER,
   WAY_HOLD_CHOICES,
@@ -272,10 +272,11 @@ export default function StrokeMenu({ at, stroke, shift, seed, pass, asksEnded = 
   // Stay is then about what it stays on all the same: it is lit, no cell is, and a press lets the stroke move.
   const keptUnseen = kept !== null && !pressedCell && !pickedCell.kept
   const lets = pickedCell.kept || keptUnseen
+  const keptWords = kept && keptOn(kept, stroke.sampleId, shift)
   const passesAside = kept
-    ? kept.step === null
+    ? keptWords === null
       ? 'stays'
-      : `stays on ${cellPlays(kept, stroke.sampleId, shift)}`
+      : `stays on ${keptWords}`
     : passes[0].every
       ? undefined
       : `pass ${passes[0].pass + 1}`

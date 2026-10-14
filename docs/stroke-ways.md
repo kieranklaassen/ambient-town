@@ -125,6 +125,18 @@ sentence in the Info view names the way, how many different passes it has,
 the order and how long a place lasts (`waySentence`). The heading of the Way
 part in its menu says the way and the count.
 
+Its passes are the passes of any stroke that moves (`docs/stroke-passes.md`,
+`stroke-passes.ts`), with no model of their own. The **Passes** part of its
+menu has a cell for each place of the order it is coming to, named by which
+of the different passes it plays ("3 third"), and a place held for several
+passes is one cell. A press plays that pass once beside the piece. **Stay**
+keeps the stroke on the picked one: it then plays that one audio on every
+pass, its clip names one source and no turns, and its tag says which ("the
+third stays"). Another Order or Holds keeps the same one sounding wherever
+the new list has it; another way, another How far, Again, and an order
+whose list does not name it leave the stroke on a turn inside the new list.
+With the way taken off, a stroke that nothing else moves no longer stays.
+
 ## Chords and a way
 
 A stroke has chords in turn or a way, never both: a clip has one list of
@@ -194,7 +206,11 @@ none.
 ## Stations and the player
 
 Two paired stations show and play the same passes: the turns are laid from
-the word on each, and each renders the passes from the recipes it has. A
+the word on each, and each renders the passes from the recipes it has. Both
+must know the word, since they share the piece as it is held and an older
+build would play a pass's source as the sound as listed: the number they
+pair on was raised with it (`STATION_COMPAT`, `station/compat.ts`), and a
+station of the number before is listed and not paired with. A
 press on a remote is carried out on the main station (`set_stroke_way`), and
 where the main station leaves the stroke as it was the remote shows its
 reason. What the remote can tell by itself is refused there, with the same

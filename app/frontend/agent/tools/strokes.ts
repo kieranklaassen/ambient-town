@@ -86,6 +86,7 @@ import {
   strokesGivenWay,
   strokesRecounted,
   wayChordsRefusal,
+  wayMoves,
   wayName,
   wayNow,
   waysOffered,
@@ -363,10 +364,11 @@ const STAYS_CHANCE_SAYS = 'chance and soundsOnPasses are what it does once it mo
 
 /**
  * What a stroke that stays on a pass plays there (set_stroke_stay): the
- * chord's name, or "plays" for a stroke with no chords of its own. A stroke
- * that takes chords in turn also names the pass, as the screen numbers it,
- * inside one round of its chords; one that is left to chance alone plays the
- * same whenever it sounds, and has no pass to name. Nothing for a stroke that
+ * chord's name, which of its different passes for a stroke played a way, or
+ * "plays" for a stroke with neither. A stroke that takes chords in turn, or
+ * is played a way, also names the pass, as the screen numbers it, inside one
+ * round of its list; one that is left to chance alone plays the same
+ * whenever it sounds, and has no pass to name. Nothing for a stroke that
  * moves from pass to pass, or has nothing that moves.
  */
 function describeStay(stroke: SampleRegion, shift: number) {
@@ -375,7 +377,7 @@ function describeStay(stroke: SampleRegion, shift: number) {
   if (kept === undefined || !plays) return {}
   // A stroke left to chance still says its chance and the passes it sounds on: those are for when it moves again.
   const says = stroke.chance < 1 ? `${STAYS_SAYS} ${STAYS_CHANCE_SAYS}` : STAYS_SAYS
-  return { stays: { ...(takesTurns(stroke) ? { pass: kept + 1 } : {}), plays: cellPlays(plays, stroke.sampleId, shift), says } }
+  return { stays: { ...(takesTurns(stroke) || wayMoves(stroke) ? { pass: kept + 1 } : {}), plays: cellPlays(plays, stroke.sampleId, shift), says } }
 }
 
 /**
@@ -1024,13 +1026,19 @@ export const strokeTools: AgentTool[] = [
       samePiece(host, piece, off ? 'no way was taken off' : 'no way was set')
       const taking = new Map(given.map((stroke) => [stroke.id, stroke]))
       const was = new Map(asked.map((stroke) => [stroke.id, stroke]))
-      // A stroke given another sound, variant, chords or way meanwhile, or taken off, is left as it now is: the passes
-      // were counted on the notes it had.
+      // A stroke given another sound, variant, chords, way or pass to stay on meanwhile, or taken off, is left as it now
+      // is: the passes were counted on the notes it had, and rendered for the pass it stayed on.
       const took = new Set<string>()
       const next = host.arrangement.strokes.map((stroke) => {
         const to = taking.get(stroke.id)
         const from = was.get(stroke.id)
-        const asWas = from && stroke.sampleId === from.sampleId && stroke.variant === from.variant && sameChords(stroke.chords, from.chords) && sameWay(stroke.way, from.way)
+        const asWas =
+          from &&
+          stroke.sampleId === from.sampleId &&
+          stroke.variant === from.variant &&
+          sameChords(stroke.chords, from.chords) &&
+          sameWay(stroke.way, from.way) &&
+          stroke.stay === from.stay
         if (!to || !asWas) return stroke
         took.add(stroke.id)
         return withWay(stroke, to.way)
@@ -1061,7 +1069,7 @@ export const strokeTools: AgentTool[] = [
     name: 'list_stroke_passes',
     title: 'List a stroke\'s passes',
     description:
-      `What a stroke plays on the passes it is coming to: the Passes part of a stroke's menu (a right-click on the stroke, Chords on the selected stroke's row, or Find). A stroke can move from pass to pass: it takes chords in turn (set_stroke_chords), or it is left to chance (chance in update_strokes) and sits some passes out. A pass is one time round the loop, or round the sound's own lane where Repeats (set_realign) gave it one, counted from Stop; what a pass plays is read from that count and the piece's seed, so it is known before it sounds and is the same every time. The answer has the pass the stroke's lane is on now (pass, from 1 as the screen numbers it), whether the stroke moves, and its cells in the order they sound, from that pass on: passes in a row that play the same are one cell (fromPass to toPass), ${MAX_PASS_CELLS} cells at the most, read ${PASSES_AHEAD} passes ahead at the most. A stroke that only takes chords in turn shows each turn once, the one it is in from where it is. Each cell says whether the stroke sounds there, what it plays in a word (plays: the chord's name in the piece's key, "plays" for a stroke with no chords of its own, "sits out" for passes a stroke left to chance sits out), the chord as steps along the key from its sound's own (chordSteps), and the same in a sentence (says). A stroke that plays the same on every pass has one cell, "every pass". A stroke that stays on a pass (set_stroke_stay) says what it stays on (stays: what it plays, and for a stroke that takes chords in turn the pass, counted inside one round of its chords); its cells are still the ones it would play if it moved, and those that play what it stays on are marked kept, so another can be heard (play_stroke_pass) and kept in its place. Nothing changes.`,
+      `What a stroke plays on the passes it is coming to: the Passes part of a stroke's menu (a right-click on the stroke, Chords on the selected stroke's row, or Find). A stroke can move from pass to pass: it takes chords in turn (set_stroke_chords), it is played a way (set_stroke_way) and plays the way's different passes in an order, or it is left to chance (chance in update_strokes) and sits some passes out. A pass is one time round the loop, or round the sound's own lane where Repeats (set_realign) gave it one, counted from Stop; what a pass plays is read from that count and the piece's seed, so it is known before it sounds and is the same every time. The answer has the pass the stroke's lane is on now (pass, from 1 as the screen numbers it), whether the stroke moves, and its cells in the order they sound, from that pass on: passes in a row that play the same are one cell (fromPass to toPass), ${MAX_PASS_CELLS} cells at the most, read ${PASSES_AHEAD} passes ahead at the most. A stroke that only takes chords in turn shows each turn once, the one it is in from where it is, and so does a stroke played a way, whose turns are the places of its order. Each cell says whether the stroke sounds there, what it plays in a word (plays: the chord's name in the piece's key, which of its different passes for a stroke played a way ("third"), "plays" for a stroke with neither, "sits out" for passes a stroke left to chance sits out), the chord as steps along the key from its sound's own (chordSteps), which of the way's different passes it is, from 1 (differentPass), and the same in a sentence (says). A stroke that plays the same on every pass has one cell, "every pass". A stroke that stays on a pass (set_stroke_stay) says what it stays on (stays: what it plays, and for a stroke that takes chords in turn or is played a way the pass, counted inside one round of its list); its cells are still the ones it would play if it moved, and those that play what it stays on are marked kept, so another can be heard (play_stroke_pass) and kept in its place. Nothing changes.`,
     area: 'strokes',
     input: object({ strokeId: STROKE_ID }, ['strokeId']),
     readOnly: true,
@@ -1083,6 +1091,7 @@ export const strokeTools: AgentTool[] = [
           sounds: cell.sounds,
           plays: cell.every ? 'every pass' : cellPlays(cell, stroke.sampleId, shift),
           ...(cell.step === null ? {} : { chordSteps: cell.step }),
+          ...(cell.which === undefined ? {} : { differentPass: cell.which + 1 }),
           says: cellLine(cell, stroke.sampleId, shift),
           ...(cell.kept ? { kept: true } : {}),
         })),
@@ -1093,7 +1102,7 @@ export const strokeTools: AgentTool[] = [
     name: 'play_stroke_pass',
     title: 'Play a pass of a stroke',
     description:
-      `Plays what a stroke plays on one pass, once, beside the piece: a press on a cell of the Passes part of a stroke's menu (a right-click on the stroke, Chords on the selected stroke's row, or Find). For hearing a chord a stroke has not come to yet, before the stroke is kept on it (set_stroke_stay). pass is as the screen numbers it, 1 the first, counted on the stroke's own lane (the loop, or the sound's own lane where Repeats gave it one); left out, it is the pass that lane is on now. The audio of that pass is heard by itself, at the preview volume, from where the stroke enters its sound to the sound's end (a stroke that plays backwards is heard forwards, from the top of its sound): without the stroke's level, fades, place in the field or effects. One thing is auditioned at a time, and stop_audition stops it. It plays what the stroke plays there as it moves, also while the stroke stays on another pass. A pass the stroke sits out has nothing to play and is refused: the stroke is left to chance, and the seed leaves it silent there (list_stroke_passes says which passes sound). The answer names the pass and says what plays, in a word (plays) and in a sentence (says). Nothing in the piece changes, and the transport stays where it is. The person hears it; you do not.`,
+      `Plays what a stroke plays on one pass, once, beside the piece: a press on a cell of the Passes part of a stroke's menu (a right-click on the stroke, Chords on the selected stroke's row, or Find). For hearing a chord, or a pass of its way, that a stroke has not come to yet, before the stroke is kept on it (set_stroke_stay). pass is as the screen numbers it, 1 the first, counted on the stroke's own lane (the loop, or the sound's own lane where Repeats gave it one); left out, it is the pass that lane is on now. The audio of that pass is heard by itself, at the preview volume, from where the stroke enters its sound to the sound's end (a stroke that plays backwards is heard forwards, from the top of its sound): without the stroke's level, fades, place in the field or effects. One thing is auditioned at a time, and stop_audition stops it. It plays what the stroke plays there as it moves, also while the stroke stays on another pass. A pass the stroke sits out has nothing to play and is refused: the stroke is left to chance, and the seed leaves it silent there (list_stroke_passes says which passes sound). The answer names the pass and says what plays, in a word (plays) and in a sentence (says). Nothing in the piece changes, and the transport stays where it is. The person hears it; you do not.`,
     area: 'strokes',
     input: object(
       {
@@ -1145,7 +1154,7 @@ export const strokeTools: AgentTool[] = [
     name: 'set_stroke_stay',
     title: 'Keep strokes on a pass (Stay)',
     description:
-      `Stay: keeps strokes on one pass, so each plays what that pass plays on every pass, and sounds on every pass. It is Stay in the Passes part of a stroke's menu (a right-click on the stroke, Chords on the selected stroke's row, or Find): a pass is listened to (play_stroke_pass), then kept. A stroke moves from pass to pass where it takes chords in turn (set_stroke_chords) or is left to chance (chance in update_strokes); a pass is one time round the loop, or round the sound's own lane where Repeats (set_realign) gave it one, counted from Stop. pass is the pass to keep, as the screen numbers it (1 the first), counted on each stroke's own lane; left out, it is the pass each stroke's lane is on now, the one that sounds. A stroke with chords then plays the chord of that pass on every pass, and a stroke left to chance no longer sits passes out. stay false lets the strokes move again, and takes no pass. A staying stroke keeps its chords and its chance for when it moves again. Again (vary_strokes) and other chords (set_stroke_chords) keep Stay; a stroke that stops moving (its chords taken off and its chance set to every pass) no longer stays. The answer has each stroke as list_strokes gives it, with stays: what it plays, and for a stroke that takes chords in turn the pass, counted inside one round of its chords (pass 21 of four chords of four passes each is pass 5). A stroke that is not kept, or not let move, is listed under unchanged with why: a pass the stroke sits out is not kept, since Stay keeps a pass that sounds; a stroke that plays the same on every pass has no pass to stay on; one that stays on what the pass plays already, or that moves as it is, has nothing to change; and a stroke let move needs the audio of each of its chords, which is held to the piece's limit of ${MAX_CHORD_SOUNDS} chords of sounds. The audio is rendered before the strokes change, so one that is sounding does not fall silent. All strokes of one call are one undo step.`,
+      `Stay: keeps strokes on one pass, so each plays what that pass plays on every pass, and sounds on every pass. It is Stay in the Passes part of a stroke's menu (a right-click on the stroke, Chords on the selected stroke's row, or Find): a pass is listened to (play_stroke_pass), then kept. A stroke moves from pass to pass where it takes chords in turn (set_stroke_chords), is played a way (set_stroke_way) or is left to chance (chance in update_strokes); a pass is one time round the loop, or round the sound's own lane where Repeats (set_realign) gave it one, counted from Stop. pass is the pass to keep, as the screen numbers it (1 the first), counted on each stroke's own lane; left out, it is the pass each stroke's lane is on now, the one that sounds. A stroke with chords then plays the chord of that pass on every pass, a stroke played a way plays that one of its different passes on every pass, and a stroke left to chance no longer sits passes out. stay false lets the strokes move again, and takes no pass. A staying stroke keeps its chords and its chance for when it moves again. Again (vary_strokes) and other chords (set_stroke_chords) keep Stay. Under a way, another Order or Holds (set_stroke_way) keeps the same one of its different passes sounding where the new list names it; another way, another How far, or an order whose list does not name it leaves the stroke on a pass inside the new list. A stroke that stops moving (its chords and its way taken off and its chance set to every pass) no longer stays. The answer has each stroke as list_strokes gives it, with stays: what it plays, and for a stroke that takes chords in turn or is played a way the pass, counted inside one round of its list (pass 21 of four chords of four passes each is pass 5). A stroke that is not kept, or not let move, is listed under unchanged with why: a pass the stroke sits out is not kept, since Stay keeps a pass that sounds; a stroke that plays the same on every pass has no pass to stay on; one that stays on what the pass plays already, or that moves as it is, has nothing to change; and a stroke let move needs the audio of each of its chords, which is held to the piece's limit of ${MAX_CHORD_SOUNDS} chords of sounds. The audio is rendered before the strokes change, so one that is sounding does not fall silent. All strokes of one call are one undo step.`,
     area: 'strokes',
     input: object(
       {
@@ -1177,7 +1186,7 @@ export const strokeTools: AgentTool[] = [
       samePiece(host, piece, letMove ? 'no stroke was let move' : 'no stroke was kept on a pass')
       const taking = new Map(given.map((stroke) => [stroke.id, stroke]))
       const was = new Map(asked.map((stroke) => [stroke.id, stroke]))
-      // A stroke given another sound, variant, chords, chance or pass to stay on meanwhile, or taken off, is left as it now is.
+      // A stroke given another sound, variant, chords, way, chance or pass to stay on meanwhile, or taken off, is left as it now is.
       const took = new Set<string>()
       const next = host.arrangement.strokes.map((stroke) => {
         const to = taking.get(stroke.id)

@@ -433,7 +433,7 @@ import {
   type StrokeChords,
 } from './stroke-chords'
 import StrokeMenu, { type StrokeMenuWay } from './stroke-menu'
-import { cellPlays, keptPlays, playsAsWhenAsked, stayLine, stayOf, stayRefusal, strokeOnPass, strokeSoundsNow, strokesGivenStay, withStay } from './stroke-passes'
+import { keptOn, keptPlays, playsAsWhenAsked, stayLine, stayOf, stayRefusal, strokeOnPass, strokeSoundsNow, strokesGivenStay, withStay } from './stroke-passes'
 import {
   sameWay,
   strokesGivenWay,
@@ -2138,7 +2138,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     for (const region of regions) {
       const kept = keptPlays(region)
       if (kept) {
-        tags.set(region.id, kept.step === null ? 'stays' : `${cellPlays(kept, region.sampleId, keyShift)} stays`)
+        const on = keptOn(kept, region.sampleId, keyShift)
+        tags.set(region.id, on === null ? 'stays' : `${on} stays`)
         continue
       }
       if (!region.chords) continue
@@ -3959,7 +3960,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       // The stroke may have changed while its passes were made: they were counted on the notes it had.
       const now = arrangement.strokes.find((stroke) => stroke.id === id)
       if (!now) return
-      if (now.sampleId !== was.sampleId || now.variant !== was.variant || !sameChords(now.chords, was.chords) || !sameWay(now.way, was.way)) {
+      // And a stroke that stays was rendered on the pass it then stayed on.
+      if (now.sampleId !== was.sampleId || now.variant !== was.variant || !sameChords(now.chords, was.chords) || !sameWay(now.way, was.way) || now.stay !== was.stay) {
         sayInPassing(`"${was.name}" was changed while its passes were made: its way is as it was.`, 'way')
         return
       }

@@ -20,6 +20,7 @@ import { FACTORY_SAMPLES, type FactorySample } from '@/audio/factory-sounds'
 import { MADE_SAMPLE_ID_BASE, madeSoundUrl } from '@/audio/made-sounds'
 import { chordChoices, withChords, type StrokeChords } from '@/pages/live/stroke-chords'
 import StrokeMenu from '@/pages/live/stroke-menu'
+import { cellLabel, keptPlays, passCells, withStay } from '@/pages/live/stroke-passes'
 import { DEFAULT_VARY } from '@/pages/live/stroke-variants'
 import {
   WAY_HOLD_CHOICES,
@@ -31,6 +32,7 @@ import {
   wayHoldsWords,
   wayName,
   wayNow,
+  wayPassWord,
   wayShown,
   waysOffered,
   withWay,
@@ -83,7 +85,9 @@ function Harness({ stroke: first, sounds, takes, startsOnWay, spies }: { stroke:
         seed={SEED}
         pass={0}
         onHearPass={() => {}}
-        onStay={() => {}}
+        onStay={(pass) => {
+          if (takes) setHeld((was) => withStay(was, pass ?? undefined))
+        }}
         onAgain={() => {}}
         vary={DEFAULT_VARY}
         onVary={() => {}}
@@ -413,5 +417,54 @@ describe('StrokeMenu, opened on its Way part', () => {
     setup(laid(phrase))
     await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 30))))
     expect(document.activeElement).toBe(screen.getByTestId('stroke-menu'))
+  })
+})
+
+describe('StrokeMenu, the passes of a stroke that is played a way', () => {
+  /** A sound with a way that has three different passes or more on it, and that way. */
+  const [sound, long] = FACTORY_SAMPLES.flatMap((each) => {
+    const way = waysOffered(laid(each), SOUNDS).families.flatMap((family) => family.ways).find((choice) => choice.passes >= 3)
+    return way ? [[each, way] as const] : []
+  })[0]
+  const passLabels = () => [...screen.getByTestId('stroke-menu-pass-cells').querySelectorAll('button')].map((each) => each.textContent)
+  const passesAside = () => screen.queryByTestId('stroke-menu-passes-aside')?.textContent ?? null
+  const passButton = (id: string | number) => screen.getByTestId(`stroke-menu-pass-${id}`) as HTMLButtonElement
+  const pressPass = (id: string | number) => act(() => void fireEvent.click(passButton(id)))
+
+  it('names each pass by which of the way\'s different passes it plays, in the cells and in the info view', () => {
+    const stroke = played(laid(sound), { way: long.id })
+    setup(stroke)
+    const cells = passCells(stroke, 0, SEED)
+    expect(cells.length).toBeGreaterThanOrEqual(3)
+    expect(passLabels()).toEqual(cells.map((each) => cellLabel(each, stroke.sampleId, 0)))
+    expect(passLabels()[0]).toBe(`1 ${wayPassWord(cells[0].which!)}`)
+    expect(resolveInfo(passButton(1))!.text).toContain('of the different passes its way gives it')
+    expect(resolveInfo(passButton(1))!.text).not.toMatch(/\btakes?\b/i)
+    expect(passesAside()).toBe('pass 1')
+    expect(undescribedControls(screen.getByTestId('stroke-menu'))).toEqual([])
+  })
+
+  it('stays on the picked pass, keeps it under another order, and no longer stays once the way is off', () => {
+    const stroke = played(laid(sound), { way: long.id })
+    const word = wayPassWord(passCells(stroke, 0, SEED)[2].which!)
+    setup(stroke)
+    pressPass(3)
+    pressPass('stay')
+    expect(passButton('stay').getAttribute('aria-checked')).toBe('true')
+    expect(passesAside()).toBe(`stays on the ${word}`)
+    press('order-dealt')
+    expect(lit('order-dealt')).toBe(true)
+    expect(passesAside()).toBe(`stays on the ${word}`)
+    expect(passButton('stay').getAttribute('aria-checked')).toBe('true')
+    press('none')
+    expect(passLabels()).toEqual(['every pass'])
+    expect(passesAside()).toBeNull()
+    expect(passButton('stay').getAttribute('aria-checked')).toBe('false')
+    expect(undescribedControls(screen.getByTestId('stroke-menu'))).toEqual([])
+  })
+
+  it('is the stroke the model keeps: the one audio of the kept pass', () => {
+    const stroke = withStay(played(laid(sound), { way: long.id }), 2)
+    expect(keptPlays(stroke)!.which).toBe(passCells(stroke, 0, SEED)[2].which)
   })
 })

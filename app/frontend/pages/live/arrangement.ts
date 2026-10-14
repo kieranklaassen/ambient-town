@@ -409,9 +409,9 @@ function strokeOf(
   const chords = paint.chords && isFactorySampleId(sampleId) ? paint.chords : undefined
   // A stroke that stays has its chance in its paint: its clip says none, so that it sounds on every pass.
   const chance = clampChance(paint.stay === undefined ? (clip.chance ?? 1) : (paint.chance ?? clip.chance ?? 1))
-  const stay = stayOf({ chance, chords, stay: paint.stay })
   // Only a sound with notes of its own is played a way: a factory sound, or a made sound (a generated one, stroke-ways.ts).
   const way = paint.way && (isFactorySampleId(sampleId) || isMadeSampleId(sampleId)) ? paint.way : undefined
+  const stay = stayOf({ chance, chords, stay: paint.stay, way })
   return {
     id: clip.id,
     sampleId,

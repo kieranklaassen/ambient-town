@@ -170,10 +170,33 @@ export function strokeWayToJson(way: StrokeWay): JsonObject {
   return { id: way.id, seed: way.seed, far: way.far, order: way.order, holds: way.holds, takes: way.takes, round: [...way.round] }
 }
 
-/** The stroke with this way, or with none. */
-export function withWay<Stroke extends Pick<SampleRegion, 'way'>>(stroke: Stroke, way: StrokeWay | undefined): Stroke {
-  const { way: _was, ...rest } = stroke
-  return (way ? { ...rest, way } : rest) as Stroke
+/**
+ * The stroke with this way, or with none. A stroke that stays
+ * (`stroke-passes.ts`) keeps the same different pass sounding where the new
+ * word has the same passes and its list names that one: another order,
+ * another length of a place. Else it stays on the same turn of the new list,
+ * or on the last where the list is shorter. With its way taken off it stays
+ * on its first pass, which holds only while something else moves it
+ * (`stayOf`).
+ */
+export function withWay<Stroke extends Pick<SampleRegion, 'way' | 'stay'>>(stroke: Stroke, way: StrokeWay | undefined): Stroke {
+  const { way: was, ...rest } = stroke
+  const next = (way ? { ...rest, way } : rest) as Stroke
+  if (stroke.stay === undefined || (!was && !way)) return next
+  return { ...next, stay: way ? stayInWay(was, stroke.stay, way) : 0 }
+}
+
+/** The pass a stroke that stayed on `stay` under the way `was` stays on under `way`, counted inside the new list. */
+function stayInWay(was: StrokeWay | undefined, stay: number, way: StrokeWay): number {
+  const places = wayPlaces(way)
+  if (!places) return 0
+  const before = was ? wayPlaces(was) : null
+  const turn = was && before ? wayTurnOnPass(was, stay, before.length) : 0
+  const into = was ? Math.min(Math.max(0, Math.floor(stay)) % was.holds, way.holds - 1) : 0
+  // The same passes laid another way: the first turn of the new list that names the one it stays on.
+  const samePasses = was && before && was.id === way.id && was.seed === way.seed && was.far === way.far && was.takes === way.takes
+  const named = samePasses ? places.indexOf(before[turn]) : -1
+  return (named >= 0 ? named : Math.min(turn, places.length - 1)) * way.holds + into
 }
 
 /**
@@ -184,8 +207,43 @@ export function withWay<Stroke extends Pick<SampleRegion, 'way'>>(stroke: Stroke
  * rule where its end meets its start.
  */
 export function wayPlaces(way: StrokeWay): number[] | null {
-  const places = takeOrder(way.order, { takes: way.takes, round: way.round }, { length: WAY_PLACES, seed: way.seed })
-  return places.length > 0 && places.length <= MAX_CLIP_TURNS ? places : null
+  const known = placesByWay.get(way)
+  if (known !== undefined) return known
+  const laid = takeOrder(way.order, { takes: way.takes, round: way.round }, { length: WAY_PLACES, seed: way.seed })
+  const places = laid.length > 0 && laid.length <= MAX_CLIP_TURNS ? laid : null
+  placesByWay.set(way, places)
+  return places
+}
+
+// A way's places, worked out once for each word a stroke carries: a word is never changed in place.
+const placesByWay = new WeakMap<StrokeWay, number[] | null>()
+
+/**
+ * The places of the order a stroke's way has it play, one pass number for
+ * each turn. Null for a stroke with no way, one that takes chords in turn
+ * (the chords stay), and an order with no list a clip can hold.
+ */
+export function wayTurns(stroke: Pick<SampleRegion, 'chords' | 'way'>): number[] | null {
+  return stroke.way && !chordsInTurn(stroke) ? wayPlaces(stroke.way) : null
+}
+
+/** Whether a stroke's way has it play more than one of its different passes: read from the word alone. */
+export function wayMoves(stroke: Pick<SampleRegion, 'chords' | 'way'>): boolean {
+  const turns = wayTurns(stroke)
+  return turns !== null && turns.some((take) => take !== turns[0])
+}
+
+/** Which of its way's different passes a stroke is on at a counted pass of its lane, from 0, or null with no way in force. */
+export function wayPassOnPass(stroke: Pick<SampleRegion, 'chords' | 'way'>, pass: number): number | null {
+  const turns = wayTurns(stroke)
+  return turns && stroke.way ? turns[wayTurnOnPass(stroke.way, pass, turns.length)] : null
+}
+
+const ORDINALS: readonly string[] = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth']
+
+/** One of a way's different passes in a word, as the way numbers them from 0: "first", "third". */
+export function wayPassWord(which: number): string {
+  return ORDINALS[which] ?? `number ${which + 1}`
 }
 
 /**

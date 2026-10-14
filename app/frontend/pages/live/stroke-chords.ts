@@ -96,14 +96,16 @@ export function ownChordStep(stroke: Pick<SampleRegion, 'variant'>): number {
 /**
  * The stroke with these chords, or with none: held on the chord it is on
  * anyway is none. A stroke that stays (`stroke-passes.ts`) stays on the same
- * turn of the new list, however long each of its chords now lasts.
+ * turn of the new list, however long each of its chords now lasts. One that
+ * is played a way stays on a place of the way's list, which a change of the
+ * one chord it is held on does not move (`withWay` in `stroke-ways.ts`).
  */
-export function withChords<Stroke extends Pick<SampleRegion, 'variant' | 'chords' | 'stay'>>(stroke: Stroke, chords: StrokeChords | undefined): Stroke {
+export function withChords<Stroke extends Pick<SampleRegion, 'variant' | 'chords' | 'stay' | 'way'>>(stroke: Stroke, chords: StrokeChords | undefined): Stroke {
   const { chords: was, ...rest } = stroke
   const kept = chords && cleanChords(chords)
   const plain = !kept || (kept.steps.length === 1 && kept.steps[0] === ownChordStep(stroke))
   const next = (plain ? rest : { ...rest, chords: kept }) as Stroke
-  if (stroke.stay === undefined) return next
+  if (stroke.stay === undefined || (stroke.way && (kept?.steps.length ?? 0) <= 1)) return next
   if (!kept || plain) return { ...next, stay: 0 }
   // The turn it stays on, counted in the new list: the same turn, or the last where the list is shorter, and as far
   // into it as the turn's new length has room for.

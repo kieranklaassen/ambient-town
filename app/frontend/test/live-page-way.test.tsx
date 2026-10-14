@@ -34,7 +34,8 @@ import { DEFAULT_BARS, DEFAULT_BPM, setFieldBars, setFieldTempo } from '@/audio/
 import { Arrangement } from '@/pages/live/arrangement'
 import { SAVE_DELAY_MS, readStoredArrangement, storeArrangement } from '@/pages/live/arrangement-storage'
 import Live from '@/pages/live/index'
-import { DEFAULT_CHORD_PASSES, chordChoices, chordsLine } from '@/pages/live/stroke-chords'
+import { DEFAULT_CHORD_PASSES, chordChoices, chordsLine, strokeAudioIds } from '@/pages/live/stroke-chords'
+import { stayOf } from '@/pages/live/stroke-passes'
 import { DEFAULT_VARY, strokesVariedAgain } from '@/pages/live/stroke-variants'
 import {
   MAX_WAY_PASSES,
@@ -44,7 +45,9 @@ import {
   wayChordsRefusal,
   wayLine,
   wayName,
+  wayPassWord,
   wayPassesInUse,
+  wayPlaces,
   waySentence,
   waysOffered,
   type WayChoice,
@@ -484,6 +487,47 @@ describe('the page and the way a stroke is played', () => {
     await aMoment()
     expect(steps()).toBe(before + 3)
     expect(says('way')).toBe(was)
+  }, 60_000)
+
+  it('keeps a stroke played a way on one of its different passes with Stay: another order leaves it sounding, and None ends the stay', async () => {
+    await open()
+    await menuOf('p')
+    const before = steps() + 1
+    await press(`stroke-menu-way-${FIRST.id}`)
+    await until(() => expect(steps()).toBe(before))
+    const moving = (await kept('p')).stroke
+    const second = wayPlaces(moving.way!)![1]
+
+    // The second pass of its lane, picked and kept.
+    await press('stroke-menu-pass-2')
+    await press('stroke-menu-pass-stay')
+    await until(() => expect(steps()).toBe(before + 1))
+    expect(lastStep()).toBe('Stay')
+    const stayed = await kept('p')
+    expect(stayed.stroke.stay).toBe(1)
+    expect(paintOf(stayed.clip).stay).toBe(1)
+    expect(strokeAudioIds(stayed.stroke)).toEqual([strokeAudioIds(moving)[1]])
+    expect(shown('stroke-menu-passes-aside')?.textContent).toBe(`stays on the ${wayPassWord(second)}`)
+    // The stroke says what it stays on, beside its way.
+    await until(() => expect(drawn('p').textContent).toContain(`the ${wayPassWord(second)} stays`))
+    expect(drawn('p').dataset.way).toBe(FIRST.name)
+    expect(drawn('p').getAttribute('data-lm-info')).toContain('stays on one of the different passes of its way')
+
+    // Another order: the same one of its passes sounds, wherever the new list has it.
+    await press('stroke-menu-way-order-dealt')
+    await until(() => expect(steps()).toBe(before + 2))
+    const dealt = await kept('p')
+    expect(dealt.stroke.way).toMatchObject({ order: 'dealt' })
+    expect(strokeAudioIds(dealt.stroke)).toEqual(strokeAudioIds(stayed.stroke))
+    expect(shown('stroke-menu-passes-aside')?.textContent).toBe(`stays on the ${wayPassWord(second)}`)
+
+    // None: nothing moves the stroke any more, so it has no pass to stay on.
+    await press('stroke-menu-way-none')
+    await until(() => expect(steps()).toBe(before + 3))
+    const off = await kept('p')
+    expect(stayOf(off.stroke)).toBeUndefined()
+    expect(paintOf(off.clip)).not.toHaveProperty('stay')
+    expect(shown('stroke-menu-pass-stay')?.getAttribute('aria-checked')).toBe('false')
   }, 60_000)
 
   it('lets an older press go for a newer one, which alone leaves a step', async () => {

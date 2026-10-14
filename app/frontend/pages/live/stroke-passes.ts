@@ -1,9 +1,11 @@
 // What a stroke plays on each pass, and the pass it stays on.
 //
 // A stroke can move from pass to pass: it takes chords in turn
-// (`stroke-chords.ts`), and it is left to chance (`audio/passes.ts`). Both
-// are read from the counted pass of the stroke's lane and the piece's seed,
-// so what pass 9 plays is known before it sounds. This says it: for one
+// (`stroke-chords.ts`), it is played a way that has it play different
+// passes in an order (`stroke-ways.ts`), and it is left to chance
+// (`audio/passes.ts`). All are read from the counted pass of the stroke's
+// lane and the piece's seed, so what pass 9 plays is known before it sounds.
+// This says it: for one
 // pass (`strokeOnPass`), and for the passes the stroke is coming to as the
 // cells its menu shows (`passCells`), where passes in a row that play the
 // same are one cell and a stroke that never moves has a single cell that is
@@ -15,8 +17,8 @@
 // The clip the engine plays is written out for it, with the one audio and
 // no chance, so the engine, an export and the player need no word of it.
 // Only a pass the stroke sounds on can be kept, and only a stroke that
-// moves has a pass to keep: a stroke that stops moving (its chords taken
-// off, its chance set to every pass) no longer stays (`stayOf`).
+// moves has a pass to keep: a stroke that stops moving (its chords and its
+// way taken off, its chance set to every pass) no longer stays (`stayOf`).
 //
 // Pure: `index.tsx` and the agent's tools render the audio and write the
 // strokes.
@@ -33,6 +35,7 @@ import {
   strokeAudioOnPass,
   takesTurns,
 } from './stroke-chords'
+import { sameWay, wayMoves, wayPassOnPass, wayPassWord, wayTurns } from './stroke-ways'
 import type { SampleRegion } from './timeline-model'
 
 /** How many cells the passes of a stroke are shown as at the most. */
@@ -40,21 +43,32 @@ export const MAX_PASS_CELLS = 8
 /** How many passes ahead the cells look at the most. */
 export const PASSES_AHEAD = 64
 
-type Passing = Pick<SampleRegion, 'id' | 'sampleId' | 'variant' | 'chords' | 'chance' | 'stay'>
+type Passing = Pick<SampleRegion, 'id' | 'sampleId' | 'variant' | 'chords' | 'chance' | 'stay' | 'way'> & { url?: string }
 
 /** A pass to stay on, from whatever was given: a whole number from 0, or none. */
 export function cleanStay(given: unknown): number | undefined {
   return typeof given === 'number' && Number.isSafeInteger(given) && given >= 0 ? given : undefined
 }
 
-/** Whether a stroke plays differently from pass to pass: it takes chords in turn, or it is left to chance. */
-export function strokeMoves(stroke: Pick<SampleRegion, 'chance' | 'chords'>): boolean {
-  return stroke.chance < 1 || takesTurns(stroke)
+/** Whether a stroke plays differently from pass to pass: it takes chords in turn, its way has it play different passes, or it is left to chance. */
+export function strokeMoves(stroke: Pick<SampleRegion, 'chance' | 'chords' | 'way'>): boolean {
+  return stroke.chance < 1 || takesTurns(stroke) || wayMoves(stroke)
 }
 
 /** The pass a stroke stays on: what it says, where it has anything that moves. */
-export function stayOf(stroke: Pick<SampleRegion, 'chance' | 'chords' | 'stay'>): number | undefined {
+export function stayOf(stroke: Pick<SampleRegion, 'chance' | 'chords' | 'stay' | 'way'>): number | undefined {
   return strokeMoves(stroke) ? cleanStay(stroke.stay) : undefined
+}
+
+/**
+ * The list a stroke takes in turn: how many turns it has, and how many
+ * passes of the lane each lasts. Its chords, or the places of its way's
+ * order. Null for a stroke that has no list.
+ */
+function turnsOf(stroke: Pick<SampleRegion, 'chords' | 'way'>): { turns: number; every: number } | null {
+  if (stroke.chords && takesTurns(stroke)) return { turns: stroke.chords.steps.length, every: stroke.chords.every }
+  const places = wayTurns(stroke)
+  return places && stroke.way ? { turns: places.length, every: stroke.way.holds } : null
 }
 
 /** The stroke as it moves: without the pass it stays on. */
@@ -65,19 +79,19 @@ export function moving<Stroke extends { stay?: number }>(stroke: Stroke): Stroke
 }
 
 /**
- * A pass as a stroke keeps it: inside one round of its chords, so two
- * passes on the same turn of the same round are one number, whatever pass
- * the piece was on when it was kept. 0 for a stroke with no chords to take
- * in turn, which plays the same audio whenever it sounds.
+ * A pass as a stroke keeps it: inside one round of its chords, or of the
+ * list its way is played in, so two passes on the same turn of the same
+ * round are one number, whatever pass the piece was on when it was kept. 0
+ * for a stroke with no list to take in turn, which plays the same audio
+ * whenever it sounds.
  */
-export function stayPass(stroke: Pick<SampleRegion, 'chords'>, pass: number): number {
-  const chords = stroke.chords
-  if (!chords || !takesTurns(stroke)) return 0
-  return Math.max(0, Math.floor(pass)) % (chords.steps.length * chords.every)
+export function stayPass(stroke: Pick<SampleRegion, 'chords' | 'way'>, pass: number): number {
+  const list = turnsOf(stroke)
+  return list ? Math.max(0, Math.floor(pass)) % (list.turns * list.every) : 0
 }
 
 /** The stroke kept on a counted pass of its lane, or with `undefined` let move again. */
-export function withStay<Stroke extends Pick<SampleRegion, 'chords' | 'stay'>>(stroke: Stroke, pass: number | undefined): Stroke {
+export function withStay<Stroke extends Pick<SampleRegion, 'chords' | 'stay' | 'way'>>(stroke: Stroke, pass: number | undefined): Stroke {
   const free = moving(stroke)
   return pass === undefined ? free : { ...free, stay: stayPass(stroke, pass) }
 }
@@ -90,6 +104,14 @@ export interface PassPlays {
   sounds: boolean
   /** The chord, as steps along the key from its sound's own; null for a stroke that has no chords of its own. */
   step: number | null
+  /** Which of its way's different passes, from 0 as the way numbers them: only on a stroke that is played a way. */
+  which?: number
+}
+
+/** The pass of its way a stroke is on at a counted pass of its lane, as the word a `PassPlays` carries it in, or nothing. */
+function whichOn(stroke: Pick<SampleRegion, 'chords' | 'way'>, pass: number): { which?: number } {
+  const which = wayPassOnPass(stroke, pass)
+  return which === null ? {} : { which }
 }
 
 /**
@@ -102,6 +124,7 @@ export function strokeOnPass(stroke: Passing, pass: number, seed: number): PassP
     audio: strokeAudioOnPass(free, pass),
     sounds: free.chance >= 1 || strokeSounds(free, pass, seed),
     step: free.chords ? chordStepOnPass(free, pass) : null,
+    ...whichOn(free, pass),
   }
 }
 
@@ -110,11 +133,11 @@ export function keptPlays(stroke: Omit<Passing, 'id'>): PassPlays | null {
   const kept = stayOf(stroke)
   if (kept === undefined) return null
   const free = moving(stroke)
-  return { audio: strokeAudioOnPass(free, kept), sounds: true, step: free.chords ? chordStepOnPass(free, kept) : null }
+  return { audio: strokeAudioOnPass(free, kept), sounds: true, step: free.chords ? chordStepOnPass(free, kept) : null, ...whichOn(free, kept) }
 }
 
 /** Whether a stroke sounds now, on a counted pass of its lane: always while it stays, else as the seed has it. */
-export function strokeSoundsNow(stroke: Pick<SampleRegion, 'id' | 'chance' | 'chords' | 'stay'>, pass: number, seed: number): boolean {
+export function strokeSoundsNow(stroke: Pick<SampleRegion, 'id' | 'chance' | 'chords' | 'stay' | 'way'>, pass: number, seed: number): boolean {
   return stroke.chance >= 1 || stayOf(stroke) !== undefined || strokeSounds(stroke, pass, seed)
 }
 
@@ -136,8 +159,9 @@ const same = (a: PassPlays, b: PassPlays): boolean => a.sounds === b.sounds && (
  * The passes a stroke is coming to, from counted pass `from` of its lane, as
  * cells in the order they sound: passes in a row that play the same are one
  * cell, `MAX_PASS_CELLS` of them at the most. A stroke that only takes
- * chords in turn shows each turn once, the one it is in from where it is;
- * one left to chance is looked at `PASSES_AHEAD` passes on at the most. A
+ * chords in turn shows each turn once, the one it is in from where it is,
+ * and so does one played a way, whose list is the places of its order; one
+ * left to chance is looked at `PASSES_AHEAD` passes on at the most. A
  * stroke that plays the same on every pass has one cell that says so.
  *
  * The cells are the stroke's as it moves, also while it stays: the ones
@@ -148,10 +172,9 @@ export function passCells(stroke: Passing, from: number, seed: number): PassCell
   const free = moving(stroke)
   if (!strokeMoves(free)) return [{ ...strokeOnPass(free, start, seed), pass: start, count: 1, every: true, kept: false }]
   const kept = keptPlays(stroke)
-  const chords = free.chords && takesTurns(free) ? free.chords : null
+  const list = turnsOf(free)
   // With no chance the stroke has come round once every turn has been shown: the turn it is in, then the others.
-  const end =
-    free.chance >= 1 && chords ? (Math.floor(start / chords.every) + chords.steps.length) * chords.every : start + PASSES_AHEAD
+  const end = free.chance >= 1 && list ? (Math.floor(start / list.every) + list.turns) * list.every : start + PASSES_AHEAD
   const cells: PassCell[] = []
   for (let pass = start; pass < Math.min(end, start + PASSES_AHEAD); pass += 1) {
     const plays = strokeOnPass(free, pass, seed)
@@ -173,11 +196,13 @@ export function cellPasses(cell: Pick<PassCell, 'pass' | 'count'>): string {
 
 /**
  * What a cell plays, in a word or two: the chord's name in the key the
- * piece plays it in ("Am"), "plays" for a stroke with no chords of its own,
- * "sits out" for passes a stroke left to chance sits out.
+ * piece plays it in ("Am"), which of its different passes for a stroke
+ * played a way ("third"), "plays" for a stroke with neither, "sits out" for
+ * passes a stroke left to chance sits out.
  */
 export function cellPlays(cell: PassPlays, sampleId: number, shift: number): string {
   if (!cell.sounds) return 'sits out'
+  if (cell.which !== undefined) return wayPassWord(cell.which)
   if (cell.step === null) return 'plays'
   return chordNameOf(sampleId, cell.step, shift) ?? chordStepWords(cell.step)
 }
@@ -202,6 +227,7 @@ export function cellLine(cell: PassCell, sampleId: number, shift: number): strin
   const title = cellTitle(cell)
   const on = `On ${title[0].toLowerCase()}${title.slice(1)}`
   if (!cell.sounds) return `${on} the stroke sits out: it is left to chance, and the seed leaves it silent there.`
+  if (cell.which !== undefined) return `${on} the stroke plays the ${wayPassWord(cell.which)} of the different passes its way gives it.`
   if (cell.step === null) return `${on} the stroke plays${cell.every ? ' the same' : ''}.`
   const name = chordNameOf(sampleId, cell.step, shift)
   const steps = cell.step === 0 ? 'the chord its sound is written on' : `${chordStepWords(cell.step)} from the chord its sound is written on`
@@ -219,7 +245,18 @@ export function stayRefusal(stroke: Passing & Pick<SampleRegion, 'name'>, pass: 
 export function stayLine(stroke: Omit<Passing, 'id'>, shift: number): string {
   const plays = keptPlays(stroke)
   if (!plays) return 'moves again from pass to pass'
+  if (plays.which !== undefined) return `stays on the ${wayPassWord(plays.which)} of its different passes, on every pass`
   return plays.step === null ? 'stays: it sounds on every pass' : `stays on ${cellPlays(plays, stroke.sampleId, shift)}, on every pass`
+}
+
+/**
+ * What a staying stroke stays on, in a word or two for a tag and a
+ * heading: the chord's name, which of its way's different passes ("the
+ * third"), or null for a stroke left to chance alone, which only stays.
+ */
+export function keptOn(plays: PassPlays, sampleId: number, shift: number): string | null {
+  if (plays.which !== undefined) return `the ${wayPassWord(plays.which)}`
+  return plays.step === null ? null : cellPlays(plays, sampleId, shift)
 }
 
 /** A stroke that was not kept on the pass asked for it, or not let move, and why. */
@@ -228,17 +265,18 @@ export type StayRefused = ChordsRefused
 /**
  * Whether a stroke still plays what it played when Stay was asked for it:
  * the audio of the pass is rendered between the asking and the taking, and
- * a stroke given another sound, variant, chords, chance or pass to stay on
- * meanwhile is left as it then is.
+ * a stroke given another sound, variant, chords, way, chance or pass to stay
+ * on meanwhile is left as it then is.
  */
 export function playsAsWhenAsked(
-  stroke: Pick<SampleRegion, 'sampleId' | 'variant' | 'chords' | 'chance' | 'stay'>,
-  was: Pick<SampleRegion, 'sampleId' | 'variant' | 'chords' | 'chance' | 'stay'>,
+  stroke: Pick<SampleRegion, 'sampleId' | 'variant' | 'chords' | 'chance' | 'stay' | 'way'>,
+  was: Pick<SampleRegion, 'sampleId' | 'variant' | 'chords' | 'chance' | 'stay' | 'way'>,
 ): boolean {
   return (
     stroke.sampleId === was.sampleId &&
     stroke.variant === was.variant &&
     sameChords(stroke.chords, was.chords) &&
+    sameWay(stroke.way, was.way) &&
     stroke.stay === was.stay &&
     stroke.chance === was.chance
   )
@@ -251,7 +289,9 @@ export function playsAsWhenAsked(
  * that plays the same on every pass has none to be kept on. A stroke that
  * stays holds the audio of one chord and one that moves holds each of its
  * chords', so letting one move is asked of the piece's limit of chords of
- * sounds (`MAX_CHORD_SOUNDS`), as giving it chords is. `strokes` are the
+ * sounds (`MAX_CHORD_SOUNDS`), as giving it chords is. The passes of a way
+ * are counted from the stroke's word whether it stays or moves
+ * (`wayPassesInUse`), so Stay asks nothing of that limit. `strokes` are the
  * piece's.
  */
 export function strokesGivenStay(
