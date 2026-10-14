@@ -1,12 +1,12 @@
 # The public place for published pieces: the list, a piece's own page, and its file and its
-# covers, for anyone. An audio piece's file is its MP3, which the page plays. A playable
-# piece's is the piece itself, which the visitor's browser plays live with the instrument's
-# own engine: its page is told where that script is. A playable piece published with audio
-# beside it has both, and its page plays either. All of it stands in front of early
-# access and asks for nothing, as the landing page does (WelcomesController), and the pages
-# are rendered on the server. Nothing is here but what `PublishedPiece.published` finds: a
-# piece that is still arriving, one that was taken down and an address nobody was given are
-# all answered as not there.
+# covers, for anyone early access has let in. An audio piece's file is its MP3, which the
+# page plays. A playable piece's is the piece itself, which the visitor's browser plays live
+# with the instrument's own engine: its page is told where that script is. A playable piece
+# published with audio beside it has both, and its page plays either. All of it is behind
+# early access with the rest of the site and asks for no sign-in, as the landing page does
+# (WelcomesController), and the pages are rendered on the server. Nothing is here but what
+# `PublishedPiece.published` finds: a piece that is still arriving, one that was taken down
+# and an address nobody was given are all answered as not there.
 class PublicPiecesController < InertiaController
   include ServerInFront
 
@@ -23,9 +23,8 @@ class PublicPiecesController < InertiaController
   # (app/frontend/entrypoints/playable.ts).
   ENGINE = "playable.ts"
 
-  # On a site that is the owner's alone the code and the sign-in stand in front of these
-  # pages and files as they do in front of everything else.
-  allow_without_early_access unless: :owner_only?
+  # On a site that is the owner's alone the sign-in stands in front of these pages and files
+  # as it does in front of everything else.
   allow_unauthenticated_access unless: :owner_only?
   layout "public_pieces"
   # A rendering is kept by what the page was given, so a piece that is published or taken
@@ -106,9 +105,15 @@ class PublicPiecesController < InertiaController
   end
 
   private
-    # The pages are words and pictures, and are read by more than browsers: what makes the
-    # preview of a link calls itself whatever it likes, and then fetches the cover. An old
-    # browser that is given the page is given its sound too.
+    # Someone sent a link to a piece, or to the list, is brought back to that page by the
+    # code. A file has no page at its address to come back to.
+    def after_early_access_url
+      request.url if action_name.in?(%w[ index show ])
+    end
+
+    # The pages are words and pictures. Where the site asks for no code they are read by more
+    # than browsers: what makes the preview of a link calls itself whatever it likes, and
+    # then fetches the cover. An old browser that is given the page is given its sound too.
     def for_any_browser?
       true
     end

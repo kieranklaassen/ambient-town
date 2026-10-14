@@ -122,14 +122,7 @@ export const INVITE = {
   button: 'Ask for an invite',
   sending: 'Asking',
   note: 'Your address is kept to send you an invite, and for nothing else.',
-  code: 'Have a code?',
-  codePlaceholder: 'Your code',
-  enter: 'Enter it',
-  account: 'Have an account?',
-  signIn: 'Sign in',
   open: 'Open Ambient Town',
-  /** On that button while the code of an invite link is on its way. */
-  opening: 'Opening',
 }
 
 /**
