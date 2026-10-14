@@ -5,14 +5,16 @@ import type { LoadedSample, PlanarAudio } from '@kieranklaassen/live-mix'
 import { UnreadableAudio } from './audio-file'
 import { PRESETS } from './factory'
 import { FACTORY_SAMPLES, factorySample, variantSampleId } from './factory-sounds'
+import { generatedRecipe } from './generated-sounds'
 import { madeSoundUrl, type MadeSound } from './made-sounds'
-import type { RenderJob } from './render-jobs'
+import { renderJobKey, type RenderJob } from './render-jobs'
 import type { RenderRunner } from './render-pool'
 import { MemoryRenderStore } from './render-store'
 import { Renders } from './renders'
 import { SampleLoader, predictedBudgetBytes, type SampleEngine, type SampleLoaderHost } from './sample-loader'
 import { READ_ELSEWHERE_FROM, knownLook, type SoundLook, type SoundReader } from './sound-look'
 import { takeUrl } from './takes'
+import { madeWayTake, wayTakeSampleId, wayTakeUrl, type WayTake } from './way-takes'
 import { Warmer } from './warmer'
 
 vi.mock('./instrument-processor?worker&url', () => ({ default: '/instrument-processor.js' }))
@@ -831,6 +833,89 @@ describe('SampleLoader', () => {
     expect(await loader.load(madeId, madeSoundUrl(madeId))).toBe(engine.sample(madeId))
     expect(run).toHaveBeenCalledTimes(2)
     expect((run.mock.calls[1][0] as Extract<RenderJob, { kind: 'made' }>).recipe).toBe(other)
+  })
+
+  it('renders a pass of a generated sound played a way from the sound as that pass plays it, and the pass that is the sound once', async () => {
+    const { loader, engine, run, made, urls } = setup()
+    const madeId = 2_000_000_030
+    const sound = generatedRecipe(madeId, { seed: 1, kind: 'melodic' }, { root: 0, mode: 'major' })
+    made.set(madeId, sound)
+    urls.set(madeId, madeSoundUrl(madeId))
+    const pass = (take: number): WayTake => ({ way: 'rising', seed: 5, far: 50, take })
+    const at = (take: number) => {
+      const url = wayTakeUrl(madeSoundUrl(madeId), pass(take))
+      const id = wayTakeSampleId(url)!
+      urls.set(id, url)
+      return { id, url, recipe: madeWayTake(sound, pass(take)) }
+    }
+    // Of this way's passes one is the sound's notes as written, and the others are not.
+    const all = [0, 1, 2, 3, 4].map(at)
+    const own = all.find((each) => each.recipe === sound)!
+    const other = all.find((each) => each.recipe !== sound)!
+    expect(await loader.load(other.id, other.url)).toBe(engine.sample(other.id))
+    expect(run).toHaveBeenCalledTimes(1)
+    const job = run.mock.calls[0][0] as Extract<RenderJob, { kind: 'made' }>
+    expect(job.kind).toBe('made')
+    expect(job.recipe).toBe(other.recipe)
+    expect(job.recipe.notes).not.toEqual(sound.notes)
+    expect(loader.audioKey(other.id)).toBe(renderJobKey({ kind: 'made', recipe: other.recipe }))
+    // The sound, then the pass that is the sound: one render, read back under the pass's id.
+    await loader.load(madeId, madeSoundUrl(madeId))
+    expect(run).toHaveBeenCalledTimes(2)
+    expect(await loader.load(own.id, own.url)).toBe(engine.sample(own.id))
+    expect(run).toHaveBeenCalledTimes(2)
+    expect(loader.audioKey(own.id)).toBe(loader.audioKey(madeId))
+    // The sound's own url under another number is no audio of that number's.
+    expect(loader.audioKey(madeId + 1)).toBeNull()
+  })
+
+  it('renders a pass of a generated sound again where the sound moved key while it rendered, and takes none in of a sound that was deleted', async () => {
+    const { loader, engine, run, host, made, urls } = setup()
+    const madeId = 2_000_000_031
+    const sound = generatedRecipe(madeId, { seed: 1, kind: 'melodic' }, { root: 0, mode: 'major' })
+    const inE = generatedRecipe(madeId, { seed: 1, kind: 'melodic' }, { root: 4, mode: 'minor' })
+    made.set(madeId, sound)
+    urls.set(madeId, madeSoundUrl(madeId))
+    const take: WayTake = { way: 'outside-in', seed: 5, far: 50, take: 1 }
+    const url = wayTakeUrl(madeSoundUrl(madeId), take)
+    const id = wayTakeSampleId(url)!
+    urls.set(id, url)
+    const held = () => {
+      let release = () => {}
+      run.mockImplementationOnce(
+        (_job, sampleRate) =>
+          new Promise<PlanarAudio>((resolve) => {
+            release = () => resolve({ sampleRate, channels: [new Float32Array(FRAMES)] })
+          }),
+      )
+      return () => release()
+    }
+    let release = held()
+    const loading = loader.load(id, url)
+    await settle()
+    // The key of the piece moved: the sound is kept with the notes it has there (agent/tools/generating.ts).
+    made.set(madeId, inE)
+    release()
+    expect(await loading).toBe(engine.sample(id))
+    expect(run).toHaveBeenCalledTimes(2)
+    expect((run.mock.calls[0][0] as Extract<RenderJob, { kind: 'made' }>).recipe).toBe(madeWayTake(sound, take))
+    expect((run.mock.calls[1][0] as Extract<RenderJob, { kind: 'made' }>).recipe).toBe(madeWayTake(inE, take))
+    expect(madeWayTake(inE, take).notes).not.toEqual(madeWayTake(sound, take).notes)
+
+    // Another pass, and the sound is deleted while it renders: nothing of it is taken in.
+    const next = wayTakeUrl(madeSoundUrl(madeId), { ...take, take: 2 })
+    const nextId = wayTakeSampleId(next)!
+    urls.set(nextId, next)
+    release = held()
+    const gone = loader.load(nextId, next)
+    await settle()
+    made.delete(madeId)
+    release()
+    expect(await gone).toBeNull()
+    expect(engine.sample(nextId)).toBeUndefined()
+    expect(host.loaded).toHaveBeenCalledTimes(1)
+    // And a pass of a sound that is not here is not loaded at all.
+    expect(await loader.load(nextId, next)).toBeNull()
   })
 
   it('says nothing of a file that failed at an address it no longer has', async () => {

@@ -23,10 +23,26 @@
 // and a url like the others, so nothing about an id depends on the notes, and
 // its recipe is the audio's own: the same render, read back under another id.
 //
+// A generated sound (generated-sounds.ts) can be played a way too. It is a
+// made sound, so its pass is one as well: the url is the sound's own
+// (`made:<id>`) with the same words after it, and the recipe is the sound's
+// with the notes the way wrote (`madeWayTake`). The library reads a sound's
+// notes as a phrase and a made sound keeps them at the top, so they are
+// handed over in the library's shape and taken back; the way is asked in the
+// key the sound was generated in. A made sound that was not generated, or is
+// made from another sound's audio, has no way: every pass of it is the sound.
+//
 // Code calls a pass of a way a way take, since a "take" alone is a recording
 // here (takes.ts). This module is data only, so anything may import it.
 
-import { playSound, varySound, type FactorySound, type WayPlaying } from '@kieranklaassen/live-mix/dsp'
+import {
+  playSound,
+  varySound,
+  type FactoryKey,
+  type FactorySound,
+  type VariedPlaying,
+  type WayPlaying,
+} from '@kieranklaassen/live-mix/dsp'
 
 import {
   FACTORY_URL_SCHEME,
@@ -40,6 +56,7 @@ import {
   variantUrl,
   type FactorySample,
 } from './factory-sounds'
+import { madeSampleIdFromUrl, type MadeSound } from './made-sounds'
 import { TAKE_SAMPLE_ID_END } from './takes'
 
 /**
@@ -76,10 +93,15 @@ export function wayTakeUrl(baseUrl: string, take: WayTake): string {
   return [baseUrl, take.way, take.seed, take.far, take.take].join(WAY_MARK)
 }
 
-/** A pass's url taken apart: the url of the audio it plays, and which pass of which way. Null for any other url. */
+/**
+ * A pass's url taken apart: the url of the audio it plays (a factory
+ * sound's, a variant's or a made sound's), and which pass of which way. Null
+ * for any other url.
+ */
 export function readWayTakeUrl(url: string): ({ baseUrl: string } & WayTake) | null {
   const [baseUrl, way, seed, far, take, ...more] = url.split(WAY_MARK)
-  if (take === undefined || more.length > 0 || !isFactoryUrl(baseUrl)) return null
+  if (take === undefined || more.length > 0) return null
+  if (!isFactoryUrl(baseUrl) && madeSampleIdFromUrl(baseUrl) === null) return null
   if (!/^[a-z][a-z0-9-]*$/.test(way) || !/^(0|-?[1-9]\d*)$/.test(seed) || !Number.isSafeInteger(Number(seed))) return null
   if (!/^(0|[1-9]\d?|100)$/.test(far) || !/^(0|[1-9]\d?)$/.test(take) || Number(take) > MOST_TAKE) return null
   return { baseUrl, way, seed: Number(seed), far: Number(far), take: Number(take) }
@@ -220,13 +242,19 @@ function takeOf(sampleId: number): KnownTake | undefined {
   return url === undefined ? undefined : takeAt(sampleId, url)
 }
 
+/** The made sound a pass known here plays another way, by the pass's sample id: null for any other id. */
+function madeOf(sampleId: number): number | null {
+  const url = urlsById.get(sampleId)
+  return url === undefined ? null : madeWayTakeSound(url)
+}
+
 /**
  * The sample id of the audio a pass plays another way: its sound's, or its
  * variant's. Null for an id no pass known here has, and while its sound is
  * not known.
  */
 export function wayTakeBase(sampleId: number): number | null {
-  return takeOf(sampleId)?.base ?? null
+  return madeOf(sampleId) ?? takeOf(sampleId)?.base ?? null
 }
 
 /**
@@ -235,17 +263,22 @@ export function wayTakeBase(sampleId: number): number | null {
  */
 export function wayTakeBaseFromUrl(url: string): number | null {
   const read = readWayTakeUrl(url)
-  return (read ? factoryAudioFromUrl(read.baseUrl)?.sampleId : undefined) ?? null
+  if (!read) return null
+  return madeSampleIdFromUrl(read.baseUrl) ?? factoryAudioFromUrl(read.baseUrl)?.sampleId ?? null
 }
 
 /**
  * The same from the url and the sample id of the pass's listed sound alone,
  * so a held piece can say which audio a pass of a pack's sound plays before
- * the pack has arrived. Null for any other url.
+ * the pack has arrived. Null for any other url, and for a pass of another
+ * made sound than the one named.
  */
 export function wayTakeBaseOf(sampleId: number, url: string): number | null {
   const read = readWayTakeUrl(url)
-  return read ? factoryAudioIdFromUrl(sampleId, read.baseUrl) : null
+  if (!read) return null
+  const made = madeSampleIdFromUrl(read.baseUrl)
+  if (made !== null) return made === sampleId ? made : null
+  return factoryAudioIdFromUrl(sampleId, read.baseUrl)
 }
 
 /**
@@ -257,12 +290,117 @@ export function wayTakeIsItsAudio(sampleId: number): boolean {
   return take !== undefined && take.sample.sound === factorySample(take.base)?.sound
 }
 
+/** The made sound a pass's url says it plays another way, as its sample id: null for a pass of a factory sound, and for any other url. */
+export function madeWayTakeSound(url: string): number | null {
+  const read = readWayTakeUrl(url)
+  return read ? madeSampleIdFromUrl(read.baseUrl) : null
+}
+
+/**
+ * The made sound a url is of, as its sample id: the sound's own url, or the
+ * url of a pass of it played a way. Null for any other url.
+ */
+export function madeSoundAt(url: string): number | null {
+  return madeSampleIdFromUrl(url) ?? madeWayTakeSound(url)
+}
+
+/** What a way is asked of for a generated sound: its notes as the library reads them, and the key they are in. */
+interface MadeAsked {
+  playing: VariedPlaying
+  key: FactoryKey
+}
+
+// What a way is asked of, by the recipe: worked out once for each, so that the
+// library hands the same object back where a pass is the notes as written.
+const madeAsked = new WeakMap<MadeSound, MadeAsked | null>()
+
+/**
+ * The notes a way is asked of for a made sound, and the key they are in:
+ * what the library's `waysFor`, `wayTakes` and `playSound` are given. Only a
+ * generated sound has them: the key it was generated in is known, and a way
+ * moves notes along a key. Null for a sound made by hand, and for one made
+ * from another sound's audio, whose notes say how far that audio is moved.
+ */
+export function madeWayNotes(sound: MadeSound): MadeAsked | null {
+  const known = madeAsked.get(sound)
+  if (known !== undefined) return known
+  const asked: MadeAsked | null =
+    !sound.generated || sound.source !== null
+      ? null
+      : {
+          playing: {
+            phrase: { notes: sound.notes },
+            durationSec: sound.durationSec,
+            // A made sound says 0 where the library says nothing.
+            ...(sound.skipSec ? { skipSec: sound.skipSec } : {}),
+            ...(sound.loopCrossfadeSec ? { loopCrossfadeSec: sound.loopCrossfadeSec } : {}),
+          },
+          key: sound.generated.key,
+        }
+  madeAsked.set(sound, asked)
+  return asked
+}
+
+// The passes of a made sound, by its recipe and then by the pass: one object for each,
+// so two asks for one pass of one recipe are the same render (sample-loader.ts).
+const madeTakes = new WeakMap<MadeSound, Map<string, MadeSound>>()
+
+/**
+ * A made sound as a pass of a way plays it: the same recipe with the notes
+ * the way wrote, and the length, the skip and the loop as the library gives
+ * them back. The sound itself, the same object, where the pass is its notes
+ * as they are written, where the way has nothing to play on them, and for a
+ * sound that has no way (`madeWayNotes`): its render is then the sound's
+ * own. A pass numbered past the last the way has is the first again, as the
+ * library counts.
+ */
+export function madeWayTake(sound: MadeSound, take: WayTake): MadeSound {
+  const asked = madeWayNotes(sound)
+  if (!asked) return sound
+  const which = [take.way, take.seed, take.far, take.take].join(WAY_MARK)
+  let takes = madeTakes.get(sound)
+  if (!takes) madeTakes.set(sound, (takes = new Map()))
+  const known = takes.get(which)
+  if (known) return known
+  const played = playSound(asked.playing, { ...playing(take), key: asked.key })
+  const recipe: MadeSound =
+    played === asked.playing
+      ? sound
+      : {
+          ...sound,
+          notes: played.phrase.notes,
+          durationSec: played.durationSec,
+          skipSec: played.skipSec ?? 0,
+          loopCrossfadeSec: played.loopCrossfadeSec ?? 0,
+        }
+  takes.set(which, recipe)
+  return recipe
+}
+
+/**
+ * The recipe at a url of a made sound, given the sound: for the sound's own
+ * url the sound, and for the url of a pass of it the sound as that pass
+ * plays it.
+ */
+export function madeRecipeAt(url: string, sound: MadeSound): MadeSound {
+  const read = readWayTakeUrl(url)
+  return read ? madeWayTake(sound, read) : sound
+}
+
+/** The passes known here that play a made sound another way, as sample ids. */
+export function madeWayTakesOf(sampleId: number): number[] {
+  const ids: number[] = []
+  for (const [id, url] of urlsById) if (madeWayTakeSound(url) === sampleId) ids.push(id)
+  return ids
+}
+
 readWayTakesWith({
-  has: (sampleId) => urlsById.has(sampleId),
+  // A pass of a made sound is no factory sound's: nothing of the packs is waited for, and it has no factory recipe.
+  has: (sampleId) => urlsById.has(sampleId) && madeOf(sampleId) === null,
   sample: (sampleId) => takeOf(sampleId)?.sample,
-  listed: (sampleId) => takeOf(sampleId)?.of ?? null,
+  listed: (sampleId) => madeOf(sampleId) ?? takeOf(sampleId)?.of ?? null,
   sound: (url) => {
-    if (readWayTakeUrl(url) === null) return null
+    if (readWayTakeUrl(url) === null || madeWayTakeSound(url) !== null) return null
     const sampleId = wayTakeSampleId(url)
     // A url whose number another pass has is still its own pass: it is worked out and not kept.
     return (sampleId === null ? workedOut(WAY_TAKE_SAMPLE_ID_BASE, url) : takeAt(sampleId, url))?.sample.sound

@@ -13,6 +13,13 @@
 // So a stroke has chords in turn or a way, never both: a clip has one list
 // of turns.
 //
+// A way needs notes to read. A factory sound has them, and so has a sound
+// generated from a seed, which is read in the key it was generated in
+// (`WaySounds.made` hands its recipe over). A file, a recording and a merged
+// stroke are audio; a sound made by hand has notes and no key the app
+// knows, and one made from another sound's audio has notes that say how far
+// that audio is moved. None of those is played a way, and `askedOf` says why.
+//
 // What a stroke keeps is one word (`StrokeWay`): the way, the seed it draws
 // from, how far it goes, the order, how long a place of the order lasts, and
 // the count and the round the way gave when it was set. The list of turns
@@ -42,7 +49,8 @@ import {
 } from '@kieranklaassen/live-mix/dsp'
 
 import { factorySample, isFactorySampleId, variantOnChord } from '@/audio/factory-sounds'
-import { strokeAudio, wayTakeNotes, wayTakeSampleId, wayTakeUrl } from '@/audio/way-takes'
+import { isMadeSampleId, madeSoundUrl, type MadeSound } from '@/audio/made-sounds'
+import { madeWayNotes, strokeAudio, wayTakeNotes, wayTakeSampleId, wayTakeUrl } from '@/audio/way-takes'
 
 import type { SampleRegion, StrokeWay, WayOrder } from './timeline-model'
 
@@ -203,7 +211,7 @@ export function wayBaseAudio(stroke: Pick<SampleRegion, 'sampleId' | 'variant' |
 
 /** Where that audio comes from: what a pass's url begins with. Undefined where the stroke's sound has no address here. */
 function wayBaseUrl(stroke: Played): string | undefined {
-  const url = stroke.url || factorySample(stroke.sampleId)?.url
+  const url = stroke.url || factorySample(stroke.sampleId)?.url || (isMadeSampleId(stroke.sampleId) ? madeSoundUrl(stroke.sampleId) : undefined)
   return url === undefined ? undefined : strokeAudio({ sampleId: stroke.sampleId, url }, wayBaseAudio(stroke))?.url
 }
 
@@ -236,7 +244,16 @@ export function wayAudioIds(stroke: Played): number[] | null {
 export interface WaySounds {
   /** The piece's seed: what a way set now draws from. */
   seed: number
+  /**
+   * The recipe of a made sound, where this station keeps the made sounds: a
+   * generated sound's notes are read from it. Left out on a station that
+   * has none of them (a remote), which then says where a way is set.
+   */
+  made?: (sampleId: number) => MadeSound | undefined
 }
+
+/** What of the sounds is read to find a stroke's notes. */
+type NoteSounds = Pick<WaySounds, 'made'>
 
 /** The notes a way is asked of, and the key they are in where that is not the white keys. */
 interface Asked {
@@ -250,13 +267,25 @@ type Named = Played & Pick<SampleRegion, 'name'>
  * The notes a stroke's way reads, or why it has none to read, in a line:
  * for the menu, and for an agent that asked.
  */
-function askedOf(stroke: Named): Asked | string {
+function askedOf(stroke: Named, sounds: NoteSounds = {}): Asked | string {
+  if (isMadeSampleId(stroke.sampleId)) return askedOfMade(stroke, sounds)
   if (!isFactorySampleId(stroke.sampleId)) return `"${stroke.name}" is audio: only a sound with notes of its own can be played a way.`
   if (chordsInTurn(stroke)) return `"${stroke.name}" has chords in turn: a stroke has chords in turn or a way. Put it on one chord first.`
   const baseUrl = wayBaseUrl(stroke)
   const playing = baseUrl === undefined ? undefined : wayTakeNotes(baseUrl)
   if (!playing) return `"${stroke.name}" is still arriving: its ways are listed once it is here.`
   return { playing }
+}
+
+/** The same for a stroke of a made sound: only a generated one has notes a way can read, and they are read where its recipe is kept. */
+function askedOfMade(stroke: Named, sounds: NoteSounds): Asked | string {
+  if (!sounds.made) return `"${stroke.name}" is a made sound, and its notes are kept on the main station: set its way there.`
+  const sound = sounds.made(stroke.sampleId)
+  if (!sound) return `"${stroke.name}" is no longer among the made sounds here, so there are no notes of it to read.`
+  if (sound.source !== null) return `"${stroke.name}" is made from another sound's audio: only a sound with notes of its own can be played a way.`
+  const asked = madeWayNotes(sound)
+  if (!asked) return `"${stroke.name}" was made by hand: a way moves notes along a key, and only a generated sound or a factory sound says its key.`
+  return asked
 }
 
 /** The library's reason a way has nothing to play, in the app's words where the library's say "take". */
@@ -297,7 +326,7 @@ export interface WaysOffered {
  * a way set now would keep. Nothing is rendered.
  */
 export function waysOffered(stroke: Named, sounds: WaySounds): WaysOffered {
-  const asked = askedOf(stroke)
+  const asked = askedOf(stroke, sounds)
   if (typeof asked === 'string') return { families: [], why: asked }
   const at = { seed: sounds.seed, ...(asked.key ? { key: asked.key } : {}) }
   const ways: (WayChoice & { family: string })[] = []
@@ -331,9 +360,9 @@ export function waysOffered(stroke: Named, sounds: WaySounds): WaysOffered {
  * different passes, and in a line why where that is fewer than two. Null
  * where the notes are not here to be read, and for a stroke with no way.
  */
-export function wayNow(stroke: Named): { passes: number; why: string | null } | null {
+export function wayNow(stroke: Named, sounds: NoteSounds = {}): { passes: number; why: string | null } | null {
   const way = stroke.way
-  const asked = way ? askedOf(stroke) : null
+  const asked = way ? askedOf(stroke, sounds) : null
   if (!way || !asked || typeof asked === 'string') return null
   const counted = wayTakes(asked.playing, { way: way.id, seed: way.seed, far: way.far / 100, ...(asked.key ? { key: asked.key } : {}) })
   if (counted.takes >= 2) return { passes: counted.takes, why: null }
@@ -350,9 +379,9 @@ const notesKey = (sound: VariedPlaying): string =>
  * lower. The cell that holds the stroke's amount is lit. Empty where there
  * are fewer than two cells: there is then nothing to choose.
  */
-export function wayFarCells(stroke: Named): { far: number; lit: boolean }[] {
+export function wayFarCells(stroke: Named, sounds: NoteSounds = {}): { far: number; lit: boolean }[] {
   const way = stroke.way
-  const asked = way ? askedOf(stroke) : null
+  const asked = way ? askedOf(stroke, sounds) : null
   if (!way || !asked || typeof asked === 'string') return []
   const key = asked.key ? { key: asked.key } : {}
   // What the way plays at each amount, as one string: the same string is the same passes.
@@ -439,9 +468,9 @@ export function wayChordsRefusal(stroke: Pick<SampleRegion, 'name' | 'way'>, cho
  * stroke with no way, and one whose notes are not here to be read, comes
  * back as it is.
  */
-export function wayRecounted<Stroke extends Named>(stroke: Stroke): { stroke: Stroke; off: string | null } {
+export function wayRecounted<Stroke extends Named>(stroke: Stroke, sounds: NoteSounds = {}): { stroke: Stroke; off: string | null } {
   const way = stroke.way
-  const asked = way ? askedOf(stroke) : null
+  const asked = way ? askedOf(stroke, sounds) : null
   if (!way || !asked || typeof asked === 'string') return { stroke, off: null }
   const counted = wayTakes(asked.playing, { way: way.id, seed: way.seed, far: way.far / 100, ...(asked.key ? { key: asked.key } : {}) })
   if (counted.takes < 2) {
@@ -470,6 +499,7 @@ export interface WayOff {
 export function strokesRecounted(
   strokes: readonly SampleRegion[],
   changed: readonly SampleRegion[],
+  sounds: NoteSounds = {},
 ): { given: SampleRegion[]; off: WayOff[]; refused: WayRefused[] } {
   let now = [...strokes]
   const given: SampleRegion[] = []
@@ -477,7 +507,7 @@ export function strokesRecounted(
   const refused: WayRefused[] = []
   for (const to of changed) {
     if (!now.some((each) => each.id === to.id)) continue
-    const counted = wayRecounted(to)
+    const counted = wayRecounted(to, sounds)
     const after = now.map((each) => (each.id === to.id ? counted.stroke : each))
     const full = counted.stroke.way ? wayPassesRefusal(now, after) : null
     if (full) {
@@ -558,7 +588,7 @@ export function strokesGivenWay(
       // The order and the length of a place: the same passes, laid another way.
       next = { ...has, order: ask.order ?? has.order, holds: clampWayHolds(ask.holds ?? has.holds) }
     } else {
-      const asked = askedOf(stroke)
+      const asked = askedOf(stroke, sounds)
       if (typeof asked === 'string') {
         refuse(asked)
         continue

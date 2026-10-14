@@ -7,10 +7,12 @@ import { parseScore, serializeScore, type JsonObject, type Score, type ScoreAudi
 import { chordMoves } from '@kieranklaassen/live-mix/dsp'
 
 import { FACTORY_SAMPLE_ID_BASE, FACTORY_SAMPLES, factorySample, variantOnChord, variantOf, variantSampleId, variantUrl } from '@/audio/factory-sounds'
+import { MADE_SAMPLE_ID_BASE, madeSoundUrl } from '@/audio/made-sounds'
 import { isWayTakeSampleId, readWayTakeUrl, wayTakeBaseOf, wayTakeSampleId, wayTakeUrl } from '@/audio/way-takes'
 
 import { Arrangement } from './arrangement'
 import { regionToClip, strokeTurns } from './regions-to-clips'
+import { renumberSounds } from './saved-sessions'
 import { withVariantsHeld, withVariantsSaved } from './saved-variants'
 import { chordSoundsInUse, strokeAudioId, strokeAudioIds, strokeAudioOnPass } from './stroke-chords'
 import { strokesGivenWay, wayPlaces, waysOffered, type StrokeWay } from './stroke-ways'
@@ -319,6 +321,44 @@ describe('how a stroke’s way is written into a saved piece', () => {
     const source = arrangement.score.sources.find((each) => each.id === varied.sourceId)!
     expect(wayTakeBaseOf(unknown.id, source.url!)).toBe(far)
     expect(readWayTakeUrl(source.url!)!.baseUrl).toBe(variantUrl(unknown.url, variantOf(far)!))
+  })
+
+  it('holds and saves a way on a made sound as on a factory sound, and its passes follow the sound to another number', () => {
+    const madeId = MADE_SAMPLE_ID_BASE + 3
+    const sound = { id: madeId, name: 'Generated line', url: madeSoundUrl(madeId), sound: { durationSec: 8 } }
+    // The turns are laid from the word alone, so any way's word will do.
+    const way = played(laid()).way!
+    const stroke = strokeOf(sound, { way })
+    const arrangement = new Arrangement()
+    arrangement.ensureSound({ sampleId: madeId, name: sound.name, url: sound.url })
+    arrangement.commit([stroke], 'Paint')
+    const urls = passUrls(sound.url, way)
+    const [clip] = lane(arrangement.score, madeId).clips
+    expect(clip.sourceId).toBe(idsOf(urls)[0])
+    expect(clip.turns?.sourceIds).toEqual(idsOf(urls))
+    for (const url of new Set(urls)) {
+      expect(url.startsWith(`made:${madeId}@`)).toBe(true)
+      const source = arrangement.score.sources.find((each) => each.id === String(wayTakeSampleId(url)))!
+      expect(source).toMatchObject({ url, meta: { of: madeId } })
+      expect(wayTakeBaseOf(madeId, source.url!)).toBe(madeId)
+    }
+    expect(arrangement.strokes).toEqual([stroke])
+    // Saved on its sound, with the word, and nothing a pass is named by.
+    const text = arrangement.serialize()
+    const saved = parseScore(text)
+    expect(saved.sources.map((source) => source.id)).toEqual([String(madeId)])
+    expect(text).not.toContain('"turns"')
+    expect(text).not.toContain('@')
+    expect(lane(saved, madeId).clips[0].sourceId).toBe(String(madeId))
+    expect((lane(saved, madeId).clips[0].meta?.paint as JsonObject).way).toEqual({ ...way, round: [...way.round] })
+    const opened = new Arrangement(saved)
+    expect(opened.strokes).toEqual([stroke])
+    expect(opened.serialize()).toBe(text)
+    // Opened where another sound has its number, the sound is given another: the passes are named from where it is then.
+    const moved = madeId + 5
+    const elsewhere = new Arrangement(parseScore(renumberSounds(JSON.parse(text), new Map([[madeId, moved]]))))
+    expect(elsewhere.strokes).toEqual([{ ...stroke, sampleId: moved, url: madeSoundUrl(moved) }])
+    expect(lane(elsewhere.score, moved).clips[0].turns?.sourceIds).toEqual(idsOf(passUrls(madeSoundUrl(moved), way)))
   })
 })
 

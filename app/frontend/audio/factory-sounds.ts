@@ -272,16 +272,18 @@ export function variantOnChord(sampleId: number, variant: number | undefined, st
 
 /**
  * How the passes of ways are read (way-takes.ts): they are samples of
- * factory sounds too, under ids and urls of their own.
+ * factory sounds too, under ids and urls of their own. A pass of a made
+ * sound is known there as well and is no factory sample: it has no sample
+ * and no recipe here, and what is listed for it is the made sound.
  */
 export interface WayTakeReader {
-  /** Whether a sample id is a pass's. */
+  /** Whether a sample id is a pass of a factory sound. */
   has(sampleId: number): boolean
   /** A pass as a sample, by its id: undefined for any other id, and while the sound it plays is not known. */
   sample(sampleId: number): FactorySample | undefined
   /** The sample id of the listed sound a pass plays, or null for any other id. */
   listed(sampleId: number): number | null
-  /** The recipe a pass's url names, undefined while its sound is not known; null for a url that is no pass's. */
+  /** The recipe a pass's url names, undefined while its sound is not known; null for a url that is no pass of a factory sound. */
   sound(url: string): FactorySound | undefined | null
 }
 

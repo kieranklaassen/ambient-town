@@ -90,6 +90,7 @@ import {
   waysOffered,
   withWay,
   type WayAsk,
+  type WaySounds,
   type WayOrder,
 } from '@/pages/live/stroke-ways'
 import {
@@ -335,6 +336,11 @@ function describeChords(stroke: SampleRegion, pass: number, shift: number) {
       ...(stroke.chords.steps.length > 1 ? { everyPasses: stroke.chords.every, onThisPass: named(chordStepOnPass(stroke, pass)) } : {}),
     },
   }
+}
+
+/** What the ways model reads of this station: the piece's seed, and the recipes of the made sounds, where a generated sound's notes are. */
+function waySounds(host: AgentHost): WaySounds {
+  return { seed: host.arrangement.snapshot.seed, made: (sampleId) => host.made.sound(sampleId) }
 }
 
 /** What set_stroke_way says in place of a way's id to take the way off. */
@@ -935,14 +941,15 @@ export const strokeTools: AgentTool[] = [
     name: 'list_stroke_ways',
     title: 'List the ways a stroke can be played',
     description:
-      `The ways a stroke can be played: the Way part of a stroke's menu (a right-click on the stroke, or Find). A way is a rule that writes a few different passes of notes from the notes the stroke plays (its sound, or the variant it varies by, on the one chord it is held on): two to eight of them, played in an order, one place of the order for each pass of the stroke's lane, round and round, so a phrase laid once does not say the same thing every time the loop comes by. The answer lists the ways that have two different passes or more on this stroke, family by family: each with its id (way), its name, what it does (words), what far changes for it (farWords), where far stands when it is picked (far, 0 to 1), and how many different passes it has there (passes); comesRound false marks a way whose round does not lead back into its first pass. A way with fewer than two different passes on the stroke is not listed. orders are the orders the different passes can come in, each with its id, name and what it does, and holds the lengths of a place the menu offers, in passes. A stroke that has a way says it (way, as list_strokes does), with nowPasses: how many different passes that way has on the notes the stroke plays now, 0 where it has nothing different to play there and the stroke plays as it does without the way. Only a sound whose notes the app has can be played a way: a file or a take is audio, and a stroke that takes chords in turn has its chords where a way would be. Such a stroke answers no families, and why. Nothing is rendered and nothing changes.`,
+      `The ways a stroke can be played: the Way part of a stroke's menu (a right-click on the stroke, or Find). A way is a rule that writes a few different passes of notes from the notes the stroke plays (its sound, or the variant it varies by, on the one chord it is held on): two to eight of them, played in an order, one place of the order for each pass of the stroke's lane, round and round, so a phrase laid once does not say the same thing every time the loop comes by. The answer lists the ways that have two different passes or more on this stroke, family by family: each with its id (way), its name, what it does (words), what far changes for it (farWords), where far stands when it is picked (far, 0 to 1), and how many different passes it has there (passes); comesRound false marks a way whose round does not lead back into its first pass. A way with fewer than two different passes on the stroke is not listed. orders are the orders the different passes can come in, each with its id, name and what it does, and holds the lengths of a place the menu offers, in passes. A stroke that has a way says it (way, as list_strokes does), with nowPasses: how many different passes that way has on the notes the stroke plays now, 0 where it has nothing different to play there and the stroke plays as it does without the way. Only a sound whose notes and key the app has can be played a way: a factory sound, a variant of one, or a generated sound (generate_sound), which is read in the key it was generated in. A file or a take is audio, a sound made by hand (create_sound) or from another sound's audio says no key, and a stroke that takes chords in turn has its chords where a way would be. Such a stroke answers no families, and why. Nothing is rendered and nothing changes.`,
     area: 'strokes',
     input: object({ strokeId: STROKE_ID }, ['strokeId']),
     readOnly: true,
     run: (args: { strokeId: string }, host) => {
       const stroke = findStroke(host, args.strokeId)
-      const offered = waysOffered(stroke, { seed: host.arrangement.snapshot.seed })
-      const now = wayNow(stroke)
+      const sounds = waySounds(host)
+      const offered = waysOffered(stroke, sounds)
+      const now = wayNow(stroke, sounds)
       return {
         strokeId: stroke.id,
         name: stroke.name,
@@ -971,7 +978,7 @@ export const strokeTools: AgentTool[] = [
     name: 'set_stroke_way',
     title: 'Set the way strokes are played',
     description:
-      `Sets the way strokes are played: the Way part of a stroke's menu (a right-click on the stroke, or Find). way is a way's id from list_stroke_ways; "${ANOTHER_WAY}" gives each stroke the next of the ways listed for it, in an order drawn from the piece's seed, never the one it has; "${NO_WAY}", given alone, takes the way off, and the stroke plays the same notes on every pass again. far is how far the way goes, 0 to 1, kept to hundredths (left out with a new way, the way's own). order is the order its different passes come in: ${WAY_ORDERS.map((order) => `${order.id} (${order.name})`).join(', ')}; left out, the first, or the order the stroke has. holds is how many passes of the stroke's lane a place of the order lasts, 1 to ${MAX_WAY_HOLDS} (the menu offers ${WAY_HOLD_CHOICES.join(', ')}); left out, 1, or what the stroke has. seed is what the way draws from; left out with a new way, the piece's seed. far, order, holds or seed without way change the way a stroke has. A pass is one time round the loop, or round the sound's own lane where Repeats (set_realign) gave it one, counted from Stop, so which of the different passes sounds on a pass is the same every time and an export of several passes has them in it. The answer has each stroke as list_strokes gives it, with way: the way's id and name, seed, far, order, holdsPasses, and how many different passes it has (passes). A stroke that is not given the way is listed under unchanged with why: its sound is audio with no notes to read; it takes chords in turn (a stroke has chords in turn or a way; one chord and a way go together); the way has fewer than two different passes on its notes; it is played that way already; it has no way for far, order, holds or seed to change, or for "${NO_WAY}" to take off; or the piece holds as many passes of ways as it may (${MAX_WAY_PASSES} between all its strokes; strokes that play the same notes the same way share theirs), where the strokes asked first are given theirs. The audio of each different pass is rendered before the strokes change, so one that is sounding does not fall silent. Again (vary_strokes) and another one chord (set_stroke_chords) keep a stroke's way and count its passes anew on the new notes; where fewer than two are left the way is taken off, and the answer says so (wayTakenOff). All strokes of one call are one undo step.`,
+      `Sets the way strokes are played: the Way part of a stroke's menu (a right-click on the stroke, or Find). way is a way's id from list_stroke_ways; "${ANOTHER_WAY}" gives each stroke the next of the ways listed for it, in an order drawn from the piece's seed, never the one it has; "${NO_WAY}", given alone, takes the way off, and the stroke plays the same notes on every pass again. far is how far the way goes, 0 to 1, kept to hundredths (left out with a new way, the way's own). order is the order its different passes come in: ${WAY_ORDERS.map((order) => `${order.id} (${order.name})`).join(', ')}; left out, the first, or the order the stroke has. holds is how many passes of the stroke's lane a place of the order lasts, 1 to ${MAX_WAY_HOLDS} (the menu offers ${WAY_HOLD_CHOICES.join(', ')}); left out, 1, or what the stroke has. seed is what the way draws from; left out with a new way, the piece's seed. far, order, holds or seed without way change the way a stroke has. A pass is one time round the loop, or round the sound's own lane where Repeats (set_realign) gave it one, counted from Stop, so which of the different passes sounds on a pass is the same every time and an export of several passes has them in it. The answer has each stroke as list_strokes gives it, with way: the way's id and name, seed, far, order, holdsPasses, and how many different passes it has (passes). A stroke that is not given the way is listed under unchanged with why: its sound has no notes and key to read (a file, a take, a sound made by hand or from another sound's audio); it takes chords in turn (a stroke has chords in turn or a way; one chord and a way go together); the way has fewer than two different passes on its notes; it is played that way already; it has no way for far, order, holds or seed to change, or for "${NO_WAY}" to take off; or the piece holds as many passes of ways as it may (${MAX_WAY_PASSES} between all its strokes; strokes that play the same notes the same way share theirs), where the strokes asked first are given theirs. The audio of each different pass is rendered before the strokes change, so one that is sounding does not fall silent. Again (vary_strokes) and another one chord (set_stroke_chords) keep a stroke's way and count its passes anew on the new notes; where fewer than two are left the way is taken off, and the answer says so (wayTakenOff). A generated sound that follows the key, or is changed (update_sound) or has another generated in its place (generate_sound with soundId), has its passes made again from the notes it then has, and its strokes keep the way as it was set: set it again to count the passes anew. All strokes of one call are one undo step.`,
     area: 'strokes',
     input: object(
       {
@@ -1012,7 +1019,7 @@ export const strokeTools: AgentTool[] = [
         host.arrangement.strokes,
         asked.map((stroke) => stroke.id),
         ask,
-        { seed: host.arrangement.snapshot.seed },
+        waySounds(host),
       )
       // Rendered before the strokes take them, so none falls silent in a loop that is playing.
       await variantsRendered(host, given)

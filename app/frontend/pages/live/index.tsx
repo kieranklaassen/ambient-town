@@ -90,7 +90,7 @@ import {
   type VaryAmounts,
 } from '@/audio/factory-sounds'
 import { soundJob } from '@/audio/render-jobs'
-import { isWayTakeSampleId, strokeAudio } from '@/audio/way-takes'
+import { isWayTakeSampleId, strokeAudio, wayTakeUrlOf } from '@/audio/way-takes'
 import { VOICE_MAP_STORAGE_KEY, markGone, voiceCanMove, voiceShare, withVoiceSemantics, type VoiceSource } from '@/audio/voice-map'
 import {
   VOWEL_FILTER_CLOSED,
@@ -1474,8 +1474,9 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     (sampleId: number): string | null =>
       library.get(sampleId)?.url ||
       sounds.find((sound) => sound.sampleId === sampleId)?.url ||
-      // A variant a stroke plays is in no list: its id says which sound it is a variant of. Nor is a pass of a way.
-      (isVariantSampleId(sampleId) || isWayTakeSampleId(sampleId) ? factorySample(sampleId)?.url : undefined) ||
+      // A variant a stroke plays is in no list: its id says which sound it is a variant of. Nor is a pass of a way,
+      // whose url is kept beside its id.
+      (isVariantSampleId(sampleId) ? factorySample(sampleId)?.url : isWayTakeSampleId(sampleId) ? wayTakeUrlOf(sampleId) : undefined) ||
       null,
     [library, sounds],
   )

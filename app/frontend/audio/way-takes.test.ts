@@ -21,8 +21,13 @@ async function opened() {
   const sounds = await import('./factory-sounds')
   const takes = await import('./way-takes')
   const jobs = await import('./render-jobs')
-  return { dsp, sounds, takes, jobs, fake: fakeSoundPacks(dsp).sounds }
+  const generated = await import('./generated-sounds')
+  const made = await import('./made-sounds')
+  return { dsp, sounds, takes, jobs, generated, made, fake: fakeSoundPacks(dsp).sounds }
 }
+
+/** The first made sound's id (made-sounds.ts). */
+const MADE = 2_000_000_000
 
 const notesKey = (notes: readonly PhraseNote[]): string =>
   JSON.stringify(notes.map((note) => [note.atSec, note.durSec, note.note, note.gain ?? null]))
@@ -51,7 +56,10 @@ describe('the url of a pass of a way', () => {
     expect(read('factory:soft-pad-fmaj7@rising@1@101@0')).toBeNull()
     expect(read('factory:soft-pad-fmaj7@rising@1@50@-1')).toBeNull()
     expect(read('factory:soft-pad-fmaj7@rising@1@50@64')).toBeNull()
-    expect(read('made:2000000001@rising@1@50@0')).toBeNull()
+    // A made sound's url names it by a number a made sound may have, and nothing else is read as one.
+    expect(read('made:7@rising@1@50@0')).toBeNull()
+    expect(read('made:soft@rising@1@50@0')).toBeNull()
+    expect(read('take:3000000001@rising@1@50@0')).toBeNull()
     expect(read('https://example.test/a@rising@1@50@0')).toBeNull()
   })
 
@@ -265,5 +273,130 @@ describe('what an audio a stroke plays is', () => {
     expect(takes.strokeAudio(sample, 17)).toBeNull()
     // A file's stroke: its own audio is at its own address, with no recipe.
     expect(takes.strokeAudio({ sampleId: 17, url: '/samples/17.wav' }, 17)).toEqual({ url: '/samples/17.wav', recipe: undefined })
+  })
+})
+
+describe('a pass of a generated sound', () => {
+  const C_MAJOR = { root: 0, mode: 'major' as const }
+
+  it('has a url that begins with the made sound\'s own, and a number of its own beside it', async () => {
+    const { sounds, takes, made } = await opened()
+    const base = made.madeSoundUrl(MADE + 4)
+    const url = takes.wayTakeUrl(base, { way: 'rising', seed: 9, far: 50, take: 1 })
+    expect(url).toBe(`made:${MADE + 4}@rising@9@50@1`)
+    expect(takes.readWayTakeUrl(url)).toEqual({ baseUrl: base, way: 'rising', seed: 9, far: 50, take: 1 })
+    const id = takes.wayTakeSampleId(url)!
+    expect(takes.isWayTakeSampleId(id)).toBe(true)
+    expect(takes.wayTakeUrlOf(id)).toBe(url)
+    // What it plays another way is the made sound, by its id, by its url, and for a held piece that names the sound.
+    expect(takes.madeWayTakeSound(url)).toBe(MADE + 4)
+    expect(takes.madeSoundAt(url)).toBe(MADE + 4)
+    expect(takes.madeSoundAt(base)).toBe(MADE + 4)
+    expect(takes.wayTakeBase(id)).toBe(MADE + 4)
+    expect(takes.wayTakeBaseFromUrl(url)).toBe(MADE + 4)
+    expect(takes.wayTakeBaseOf(MADE + 4, url)).toBe(MADE + 4)
+    expect(takes.wayTakeBaseOf(MADE + 5, url)).toBeNull()
+    expect(takes.madeWayTakesOf(MADE + 4)).toEqual([id])
+    expect(takes.madeWayTakesOf(MADE + 5)).toEqual([])
+    // It is no factory sample: it has no factory recipe, nothing of the packs is waited for, and its sound is the made one.
+    expect(sounds.factorySample(id)).toBeUndefined()
+    expect(sounds.factorySoundFromUrl(url)).toBeUndefined()
+    expect(await sounds.factorySampleKnown(id)).toBeUndefined()
+    expect(sounds.listedSampleId(id)).toBe(MADE + 4)
+    expect(takes.strokeAudio({ sampleId: MADE + 4, url: base }, id)).toEqual({ url, recipe: undefined })
+    // A pass of a factory sound is not a made sound's.
+    const factory = takes.wayTakeUrl(sounds.FACTORY_SAMPLES[0].url, { way: 'rising', seed: 9, far: 50, take: 1 })
+    expect(takes.madeWayTakeSound(factory)).toBeNull()
+    expect(takes.madeSoundAt(factory)).toBeNull()
+  })
+
+  it('gives every pass of a way other notes, and the pass that is the sound the sound\'s own recipe and render, for each kind that has a way', async () => {
+    const { dsp, takes, jobs, generated } = await opened()
+    const withWays: string[] = []
+    for (const kind of generated.GENERATED_KINDS) {
+      const sound = generated.generatedRecipe(MADE, { seed: 1, kind }, C_MAJOR)
+      const asked = takes.madeWayNotes(sound)!
+      // What the way is asked of is the sound's notes, as the library reads a sound, in the key it was generated in.
+      expect(asked.playing.phrase.notes).toBe(sound.notes)
+      expect(asked.playing.durationSec).toBe(sound.durationSec)
+      expect(asked.key).toEqual(C_MAJOR)
+      expect(takes.madeWayNotes(sound)).toBe(asked)
+      const ways = dsp.waysFor(asked.playing, { seed: 5, key: asked.key })
+      if (ways.length > 0) withWays.push(kind)
+      for (const way of ways) {
+        const far = Math.round(dsp.WAYS.find((row) => row.id === way)!.far.default * 100)
+        const counted = dsp.wayTakes(asked.playing, { way, seed: 5, far: far / 100, key: asked.key })
+        expect(counted.takes).toBeGreaterThanOrEqual(2)
+        const passes = Array.from({ length: counted.takes }, (_, take) => takes.madeWayTake(sound, { way, seed: 5, far, take }))
+        expect(new Set(passes.map((pass) => notesKey(pass.notes))).size).toBe(counted.takes)
+        for (const [take, pass] of passes.entries()) {
+          // The same pass asked again is the same object: one render (sample-loader.ts).
+          expect(takes.madeWayTake(sound, { way, seed: 5, far, take })).toBe(pass)
+          if (notesKey(pass.notes) === notesKey(sound.notes)) {
+            expect(pass).toBe(sound)
+            expect(jobs.renderJobKey({ kind: 'made', recipe: pass })).toBe(jobs.renderJobKey({ kind: 'made', recipe: sound }))
+          } else {
+            // The sound with other notes: the same instrument, level and fade, under the same id and name.
+            expect(pass).toEqual({ ...sound, notes: pass.notes, durationSec: pass.durationSec, skipSec: pass.skipSec, loopCrossfadeSec: pass.loopCrossfadeSec })
+            expect(jobs.renderJobKey({ kind: 'made', recipe: pass })).not.toBe(jobs.renderJobKey({ kind: 'made', recipe: sound }))
+          }
+        }
+      }
+    }
+    // A drone, a pad, a hit and a phrase have ways; a texture has too few notes for any.
+    expect(withWays).toEqual(['drone', 'pad', 'oneshot', 'melodic'])
+  })
+
+  it('moves the notes of a sound in a key away from the white keys along that key', async () => {
+    const { dsp, takes, generated } = await opened()
+    const key = { root: 1, mode: 'major' as const }
+    const scale = new Set([0, 2, 4, 5, 7, 9, 11].map((step) => (step + key.root) % 12))
+    const inKey = (notes: readonly PhraseNote[]) => notes.every((note) => scale.has(((note.note % 12) + 12) % 12))
+    const sound = generated.generatedRecipe(MADE, { seed: 1, kind: 'melodic' }, key)
+    expect(inKey(sound.notes)).toBe(true)
+    const asked = takes.madeWayNotes(sound)!
+    const way = 'one-note-slips'
+    const { takes: count } = dsp.wayTakes(asked.playing, { way, seed: 5, far: 0.5, key })
+    expect(count).toBeGreaterThanOrEqual(2)
+    const passes = Array.from({ length: count }, (_, take) => takes.madeWayTake(sound, { way, seed: 5, far: 50, take }))
+    // A note slips to its neighbour in the sound's key: every pass stays in it, and some note is one the sound does not have.
+    expect(passes.every((pass) => inKey(pass.notes))).toBe(true)
+    expect(passes.some((pass) => pass.notes.some((note) => !sound.notes.some((own) => own.note === note.note)))).toBe(true)
+    // Read along the white keys, as a factory sound is, the same way would leave the key.
+    const white = Array.from({ length: count }, (_, take) => dsp.playSound(asked.playing, { way, seed: 5, far: 0.5, take }))
+    expect(white.every((pass) => inKey(pass.phrase.notes))).toBe(false)
+  })
+
+  it('plays a pass numbered past the last the way has as the first again, and the sound itself where the way has nothing to play', async () => {
+    const { dsp, takes, generated } = await opened()
+    const sound = generated.generatedRecipe(MADE, { seed: 1, kind: 'melodic' }, C_MAJOR)
+    const asked = takes.madeWayNotes(sound)!
+    const { takes: count } = dsp.wayTakes(asked.playing, { way: 'rising', seed: 5, far: 0.5, key: asked.key })
+    const pass = (take: number) => takes.madeWayTake(sound, { way: 'rising', seed: 5, far: 50, take })
+    // A count kept from the notes of another key may name a pass the way no longer has: it still has notes to render.
+    expect(notesKey(pass(count).notes)).toBe(notesKey(pass(0).notes))
+    expect(notesKey(pass(count + 1).notes)).toBe(notesKey(pass(1).notes))
+    // A way with nothing to play on the sound, and a way this build's table does not have: every pass is the sound.
+    const texture = generated.generatedRecipe(MADE + 1, { seed: 1, kind: 'texture' }, C_MAJOR)
+    expect(dsp.wayTakes(takes.madeWayNotes(texture)!.playing, { way: 'rising', seed: 5, far: 0.5, key: C_MAJOR }).takes).toBeLessThan(2)
+    expect(takes.madeWayTake(texture, { way: 'rising', seed: 5, far: 50, take: 1 })).toBe(texture)
+    expect(takes.madeWayTake(sound, { way: 'no-such-way', seed: 5, far: 50, take: 1 })).toBe(sound)
+  })
+
+  it('has no way for a sound made by hand or made from another sound\'s audio: every pass is the sound', async () => {
+    const { takes, generated, made } = await opened()
+    const sound = generated.generatedRecipe(MADE, { seed: 1, kind: 'melodic' }, C_MAJOR)
+    const byHand = { ...sound, generated: undefined }
+    const fromAudio = { ...sound, source: 4 }
+    for (const each of [byHand, fromAudio]) {
+      expect(takes.madeWayNotes(each)).toBeNull()
+      expect(takes.madeWayTake(each, { way: 'rising', seed: 5, far: 50, take: 1 })).toBe(each)
+      expect(takes.madeRecipeAt(takes.wayTakeUrl(made.madeSoundUrl(MADE), { way: 'rising', seed: 5, far: 50, take: 1 }), each)).toBe(each)
+    }
+    // The recipe at the sound's own url is the sound; at a pass's url, the sound as that pass plays it.
+    expect(takes.madeRecipeAt(made.madeSoundUrl(MADE), sound)).toBe(sound)
+    const url = takes.wayTakeUrl(made.madeSoundUrl(MADE), { way: 'rising', seed: 5, far: 50, take: 1 })
+    expect(takes.madeRecipeAt(url, sound)).toBe(takes.madeWayTake(sound, { way: 'rising', seed: 5, far: 50, take: 1 }))
+    expect(notesKey(takes.madeRecipeAt(url, sound).notes)).not.toBe(notesKey(sound.notes))
   })
 })

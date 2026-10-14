@@ -24,7 +24,9 @@ import {
   type MadeSound,
 } from '@/audio/made-sounds'
 import { knownLook } from '@/audio/sound-look'
+import { madeRecipeAt, madeWayTakesOf, wayTakeUrlOf } from '@/audio/way-takes'
 import { fittedEffectPreset } from '@/pages/live/saved-effect-presets'
+import { strokeAudioIds } from '@/pages/live/stroke-chords'
 
 import type { AgentHost } from '../host'
 import {
@@ -215,6 +217,44 @@ export function renderRecipe(host: AgentHost, recipe: MadeSound, source?: Planar
 }
 
 /**
+ * Makes the passes of ways that are loaded of a made sound again, from its
+ * recipe as it is kept now. Wherever a made sound's audio is replaced under
+ * its id (its recipe was changed, another was generated in its place, the
+ * key of the piece moved), the passes of it that are loaded are of the notes
+ * before. One a stroke of the piece plays is rendered and swapped under its
+ * strokes, as the sound is; one nothing plays is let go, and is rendered
+ * from the recipe of then when it is next needed. The strokes keep the word
+ * they have (stroke-ways.ts): a pass numbered past the last the way now has
+ * is the first again, and where the way has nothing to play any more, or
+ * the sound is no longer a generated one, every pass is the sound. `own` is
+ * the sound's own audio where it was just rendered, for the passes that are
+ * the sound.
+ */
+export async function passesMadeAgain(host: AgentHost, sampleId: number, own?: PlanarAudio): Promise<void> {
+  const loaded = madeWayTakesOf(sampleId).filter((passId) => host.engine()?.sample(passId))
+  if (loaded.length === 0) return
+  const played = new Set<number>()
+  for (const stroke of host.arrangement.strokes) {
+    if (stroke.sampleId === sampleId && stroke.way) for (const id of strokeAudioIds(stroke)) played.add(id)
+  }
+  for (const passId of loaded) {
+    const engine = host.engine()
+    const sound = host.made.sound(sampleId)
+    const url = wayTakeUrlOf(passId)
+    if (!engine || !sound || url === undefined) return
+    if (!played.has(passId)) {
+      engine.forgetSample(passId)
+      continue
+    }
+    const recipe = madeRecipeAt(url, sound)
+    const audio = recipe === sound && own ? own : await renderRecipe(host, recipe)
+    // The render took a while, and the sound was changed again or deleted meanwhile: whoever did that makes its passes again.
+    if (host.made.sound(sampleId) !== sound) return
+    await host.adoptSample(passId, audio, true)
+  }
+}
+
+/**
  * Renders a recipe, measures it, and keeps it (and its audio, once there is
  * an engine). A new sound comes with an id taken for it (`claimSampleId`), so
  * that two made at once never share one; refused, it gives the id back.
@@ -265,6 +305,8 @@ async function renderToKeep(host: AgentHost, recipe: MadeSound, replacing: boole
   // Strokes painted with the sound it takes the place of go by its name from here on.
   host.arrangement.soundRenamed(kept.sampleId, kept.name)
   if (host.engine()) await host.adoptSample(kept.sampleId, audio, replacing)
+  // Strokes that play it a way play passes of the notes it had: they are made again from the ones it has now.
+  if (replacing) await passesMadeAgain(host, kept.sampleId, audio)
   await host.settle()
   return {
     ...describeSound(host, findSound(host, kept.sampleId)),

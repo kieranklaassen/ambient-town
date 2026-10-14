@@ -4,7 +4,9 @@ import { MAX_CLIP_TURNS } from '@kieranklaassen/live-mix'
 import { TAKE_ORDERS, WAYS, WAY_FAMILIES, chordMoves, playSound, varySound, wayTakes, waysFor } from '@kieranklaassen/live-mix/dsp'
 
 import { FACTORY_SAMPLES, factorySample, variantOnChord, variantSampleId, type FactorySample } from '@/audio/factory-sounds'
-import { readWayTakeUrl, strokeAudio, wayTakeUrlOf } from '@/audio/way-takes'
+import { generatedRecipe } from '@/audio/generated-sounds'
+import { MADE_SAMPLE_ID_BASE, madeSoundUrl, type MadeSound } from '@/audio/made-sounds'
+import { madeWayNotes, readWayTakeUrl, strokeAudio, wayTakeUrlOf } from '@/audio/way-takes'
 
 import {
   ANOTHER_WAY,
@@ -636,5 +638,93 @@ describe('a way in words', () => {
       expect(wayHoldsWords(holds).length).toBeLessThanOrEqual(300)
     }
     expect(new Set(WAY_HOLD_CHOICES.map(wayHoldsWords)).size).toBe(WAY_HOLD_CHOICES.length)
+  })
+})
+
+describe('a way on a made sound', () => {
+  const D_FLAT = { root: 1, mode: 'major' as const }
+  const line = generatedRecipe(MADE_SAMPLE_ID_BASE, { seed: 1, kind: 'melodic' }, D_FLAT)
+  const texture = generatedRecipe(MADE_SAMPLE_ID_BASE + 1, { seed: 1, kind: 'texture' }, D_FLAT)
+  const byHand: MadeSound = { ...line, sampleId: MADE_SAMPLE_ID_BASE + 2, name: 'By hand', generated: undefined }
+  const fromAudio: MadeSound = { ...line, sampleId: MADE_SAMPLE_ID_BASE + 3, name: 'From audio', source: phrase.id }
+  const library = new Map([line, texture, byHand, fromAudio].map((sound) => [sound.sampleId, sound]))
+  const here = { seed: SEED, made: (sampleId: number) => library.get(sampleId) }
+  const of = (sound: MadeSound, over: Partial<SampleRegion> = {}): SampleRegion => ({
+    ...createSampleRegion({ sampleId: sound.sampleId, name: sound.name, url: madeSoundUrl(sound.sampleId), startSec: 0, sourceDurationSec: sound.durationSec }),
+    id: 'g',
+    ...over,
+  })
+  const asked = madeWayNotes(line)!
+
+  it('lists the ways with two different passes on a generated sound\'s notes, read in the key it was generated in', () => {
+    const offered = waysOffered(of(line), here)
+    expect(offered.why).toBeNull()
+    const listed = offered.families.flatMap((family) => family.ways)
+    const expected = waysFor(asked.playing, { seed: SEED, key: D_FLAT }).filter(
+      (id) => wayTakes(asked.playing, { way: id, seed: SEED, far: rowOf(id).far.default, key: D_FLAT }).takes >= 2,
+    )
+    expect(listed.map((way) => way.id).sort()).toEqual([...expected].sort())
+    for (const way of listed) {
+      expect(way.passes).toBe(wayTakes(asked.playing, { way: way.id, seed: SEED, far: way.far / 100, key: D_FLAT }).takes)
+    }
+  })
+
+  it('sets a way on it: the count and the round the way gives in that key, and passes at urls that begin with the made sound\'s', () => {
+    const { given, refused } = strokesGivenWay([of(line)], ['g'], { way: 'one-note-slips' }, here)
+    expect(refused).toEqual([])
+    const counted = wayTakes(asked.playing, { way: 'one-note-slips', seed: SEED, far: rowOf('one-note-slips').far.default, key: D_FLAT })
+    expect(given[0].way).toEqual({ id: 'one-note-slips', seed: SEED, far: ownFar('one-note-slips'), order: 'in-turn', holds: 1, takes: counted.takes, round: [...counted.round] })
+    const ids = wayAudioIds(given[0])!
+    expect(ids.length).toBeGreaterThanOrEqual(counted.takes)
+    for (const id of ids) {
+      expect(wayTakeUrlOf(id)).toMatch(new RegExp(`^made:${line.sampleId}@one-note-slips@${SEED}@${ownFar('one-note-slips')}@\\d+$`))
+      expect(strokeAudio(given[0], id)).toEqual({ url: wayTakeUrlOf(id), recipe: undefined })
+    }
+    // The same from a stroke that says no address: a made sound's is its number.
+    expect(wayAudioIds({ ...given[0], url: '' })).toEqual(ids)
+    // What it has to play now, and the cells of How far, are read from the same notes.
+    expect(wayNow(given[0], here)).toEqual({ passes: counted.takes, why: null })
+    expect(wayNow(given[0])).toBeNull()
+    for (const cell of wayFarCells(given[0], here)) expect(WAY_FAR_STOPS).toContain(cell.far)
+    expect(wayRecounted(given[0], here).stroke).toBe(given[0])
+    // Another way, as the press gives it, is one of those listed for it.
+    const next = strokesGivenWay(given, ['g'], { way: ANOTHER_WAY }, here).given[0].way!
+    expect(next.id).not.toBe('one-note-slips')
+    expect(waysOffered(of(line), here).families.flatMap((family) => family.ways.map((way) => way.id))).toContain(next.id)
+  })
+
+  it('counts the way anew on the notes the sound has now, and takes it off where fewer than two passes are left', () => {
+    const { given } = strokesGivenWay([of(line)], ['g'], { way: 'one-note-slips' }, here)
+    // The sound was generated again with fewer notes: a texture's are too few for any way.
+    const fewer = { seed: SEED, made: () => ({ ...texture, sampleId: line.sampleId }) }
+    const counted = wayRecounted(given[0], fewer)
+    expect(counted.stroke.way).toBeUndefined()
+    plain(counted.off!)
+    expect(strokesRecounted(given, given, fewer).off).toHaveLength(1)
+    // With no word of the made sounds the stroke is left as it is: its notes are not here to be read.
+    expect(wayRecounted(given[0]).stroke).toBe(given[0])
+  })
+
+  it('has no way, and says why in a sentence, for a sound made by hand, one made from audio, one no way fits, and on a station without the made sounds', () => {
+    const why = (sound: MadeSound, sounds = here) => {
+      const offered = waysOffered(of(sound), sounds)
+      expect(offered.families).toEqual([])
+      const refused = strokesGivenWay([of(sound)], ['g'], { way: 'rising' }, sounds).refused
+      expect(refused).toEqual([{ strokeId: 'g', name: sound.name, why: offered.why }])
+      plain(offered.why!)
+      expect(offered.why).toContain(`"${sound.name}"`)
+      return offered.why!
+    }
+    expect(why(byHand)).toContain('made by hand')
+    expect(why(fromAudio)).toContain("another sound's audio")
+    // A sound that is not among the made sounds here: nothing of it can be read.
+    expect(why({ ...line, sampleId: MADE_SAMPLE_ID_BASE + 9, name: 'Gone' })).toContain('no longer among the made sounds')
+    // A remote station keeps no made sounds: the sentence says where the way is set.
+    expect(why(line, { seed: SEED })).toContain('main station')
+    // A generated sound with too few notes for any way.
+    const none = waysOffered(of(texture), here)
+    expect(none).toEqual({ families: [], why: `No way has two different passes to play on "${texture.name}".` })
+    // The four sentences are four.
+    expect(new Set([why(byHand), why(fromAudio), why(line, { seed: SEED }), none.why]).size).toBe(4)
   })
 })

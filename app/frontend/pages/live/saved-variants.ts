@@ -55,6 +55,7 @@ import { sameTurns, type Clip, type ClipTurns, type JsonObject, type Score, type
 
 import { sampleSourceId } from '@/audio/arrangement-score'
 import { isFactorySampleId, variantOf, variantSoundSampleId, variantWithoutChord } from '@/audio/factory-sounds'
+import { isMadeSampleId } from '@/audio/made-sounds'
 import { isWayTakeSampleId, readWayTakeUrl, strokeAudio, wayTakeBaseOf } from '@/audio/way-takes'
 
 import { strokeTurns } from './regions-to-clips'
@@ -100,6 +101,11 @@ function passNamed(id: unknown, sources: readonly ScoreSource[]): { sound: numbe
   if (!source?.url || typeof sound !== 'number') return null
   const audio = wayTakeBaseOf(sound, source.url)
   return audio === null ? null : { sound, audio }
+}
+
+/** A sound a way may be on, by its sample id: a factory sound, or a made sound (a generated one has notes a way reads, stroke-ways.ts). */
+function hasNotes(sampleId: number): boolean {
+  return isFactorySampleId(sampleId) || isMadeSampleId(sampleId)
 }
 
 /** A chance a stroke is left to: a number under 1, every pass. Null for anything else. */
@@ -188,8 +194,8 @@ export function withVariantsSaved(score: Score): Score {
  * plays the audio of that pass alone, and its chance moves into its paint.
  * A clip whose paint says a way plays the audio of the first place of the
  * way's order and takes the others in turn, each pass with its source; a
- * way on anything but a factory sound, and one beside chords in turn, is
- * not read.
+ * way on anything but a factory sound or a made sound, and one beside chords
+ * in turn, is not read.
  */
 export function withVariantsHeld(score: Score): Score {
   const sources: ScoreSource[] = [...score.sources]
@@ -204,7 +210,7 @@ export function withVariantsHeld(score: Score): Score {
       const chords = paint ? cleanChords(paint.chords) : undefined
       const stay = paint ? cleanStay(paint[PAINT_STAY]) : undefined
       const soundId = Number(clip.sourceId)
-      const way = paint && paint[PAINT_WAY] !== undefined && isFactorySampleId(soundId) ? cleanWay(paint[PAINT_WAY], chords) : undefined
+      const way = paint && paint[PAINT_WAY] !== undefined && hasNotes(soundId) ? cleanWay(paint[PAINT_WAY], chords) : undefined
       if (!paint || !(PAINT_VARIANT in paint || chords || way)) return clip
       const sound = score.sources.find((source) => source.id === clip.sourceId)
       const { [PAINT_VARIANT]: named, ...rest } = paint

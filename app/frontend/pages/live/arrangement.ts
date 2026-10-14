@@ -152,6 +152,7 @@ import {
 } from '@/audio/arrangement-score'
 import { chordsFromJson, chordsToJson, type ChordSetup } from '@/audio/chords'
 import type { MadeInstrumentRef } from '@/audio/made-instruments'
+import { isMadeSampleId } from '@/audio/made-sounds'
 import { isFactorySampleId, keepsTime, variantSoundSampleId, variantWithoutChord } from '@/audio/factory-sounds'
 import { isWayTakeSampleId, knowWayTake, strokeAudio, wayTakeBaseOf, wayTakeUrlOf } from '@/audio/way-takes'
 import { withCurrentIds } from '@/audio/device-ids'
@@ -401,8 +402,8 @@ function strokeOf(
   // A stroke that stays has its chance in its paint: its clip says none, so that it sounds on every pass.
   const chance = clampChance(paint.stay === undefined ? (clip.chance ?? 1) : (paint.chance ?? clip.chance ?? 1))
   const stay = stayOf({ chance, chords, stay: paint.stay })
-  // Only a sound with notes of its own is played a way.
-  const way = paint.way && isFactorySampleId(sampleId) ? paint.way : undefined
+  // Only a sound with notes of its own is played a way: a factory sound, or a made sound (a generated one, stroke-ways.ts).
+  const way = paint.way && (isFactorySampleId(sampleId) || isMadeSampleId(sampleId)) ? paint.way : undefined
   return {
     id: clip.id,
     sampleId,
