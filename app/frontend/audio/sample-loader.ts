@@ -35,6 +35,7 @@ import type { SoundLook } from './render-store'
 import { NotInBackground, type Renders } from './renders'
 import type { SoundReader } from './sound-look'
 import { takeSampleIdFromUrl } from './takes'
+import { madeRecipeAt, madeSoundAt } from './way-takes'
 import { moreUrgent, type Urgency } from './warmer'
 
 /** The part of the engine a load touches. */
@@ -266,10 +267,14 @@ export class SampleLoader {
     return renderJobKey({ kind: 'made', recipe, source })
   }
 
+  /** The recipe a sample is rendered from at a made sound's url: the sound's, or under the url of a pass of it (way-takes.ts) the sound's as that pass plays it. */
   private recipeAt(sampleId: number, url: string): MadeSound | undefined {
-    const madeId = madeSampleIdFromUrl(url)
-    const recipe = madeId === null ? undefined : this.host.made(madeId)
-    return recipe && recipe.sampleId === sampleId ? recipe : undefined
+    const madeId = madeSoundAt(url)
+    const sound = madeId === null ? undefined : this.host.made(madeId)
+    if (!sound) return undefined
+    // The sound's own url is the audio of that sound alone; a pass has an id of its own.
+    if (madeSampleIdFromUrl(url) !== null && sound.sampleId !== sampleId) return undefined
+    return madeRecipeAt(url, sound)
   }
 
   /**
@@ -331,7 +336,7 @@ export class SampleLoader {
    * id later, would be answered with it.
    */
   private left(sampleId: number, url: string): boolean {
-    const madeId = madeSampleIdFromUrl(url)
+    const madeId = madeSoundAt(url)
     if (madeId !== null) return !this.host.made(madeId)
     return isLocalFileUrl(url) && this.host.sampleUrl(sampleId) !== url
   }
@@ -425,8 +430,8 @@ export class SampleLoader {
     // nothing knows by then names no sound, and nothing is ever fetched for it.
     if (isFactoryUrl(url) && !factorySoundFromUrl(url) && !(await factorySoundKnown(url))) return null
 
-    // A made sound may be made from another sound: that one is loaded first.
-    const madeId = madeSampleIdFromUrl(url)
+    // A made sound may be made from another sound: that one is loaded first. So for a pass of a made sound played a way.
+    const madeId = madeSoundAt(url)
     const recipe = madeId === null ? undefined : this.host.made(madeId)
     if (madeId !== null && !recipe) return null
     let source: JobAudio | undefined
@@ -465,7 +470,8 @@ export class SampleLoader {
     const jobNow = (): RenderJob | null => {
       if (!recipe) return this.plainJob(sampleId, url)
       const latest = recipe.generated ? (this.host.made(recipe.sampleId) ?? recipe) : recipe
-      return { kind: 'made', recipe: latest, ...(source ? { source } : {}) }
+      // Under a pass's url, the sound as that pass plays it: the same object for the same recipe, so the same render.
+      return { kind: 'made', recipe: madeRecipeAt(url, latest), ...(source ? { source } : {}) }
     }
     let job = jobNow()
     const takeId = takeSampleIdFromUrl(url)

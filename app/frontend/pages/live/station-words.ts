@@ -480,6 +480,7 @@ const SOUND_REFUSED: Readonly<Record<RemoteRefusal, (main: string | null) => str
   take: (main) => `That take is this station's own: ${mainIn(main)} does not have it. Pick another.`,
   local: (main) => `That file is this station's own: ${mainIn(main)} does not have it. Pick another.`,
   variant: () => 'No stroke of the piece plays that variant. Pick the sound as it is listed.',
+  pass: () => "That is one pass of a stroke's way, not a sound. Pick the sound as it is listed.",
   pack: (main) => `${mainFirst(main)} does not have that pack yet. Pick a sound from another.`,
   library: (main) => `${mainFirst(main)} cannot play Library sounds. Pick a factory sound.`,
   unknown: () => 'This station does not know that sound. Pick one from the lists.',

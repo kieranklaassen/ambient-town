@@ -19,7 +19,7 @@ import { madeSoundUrl, type MadeSound } from '@/audio/made-sounds'
 
 import type { AgentHost } from '../host'
 import { boolean, choice, fail, integer, object, type AgentTool } from '../tool'
-import { inTurn, renderAndKeep, renderRecipe } from './making'
+import { inTurn, passesMadeAgain, renderAndKeep, renderRecipe } from './making'
 import { SOUND_ID, findSound } from './shared'
 import { describeSound } from './sounds'
 
@@ -116,8 +116,9 @@ async function generate(host: AgentHost, args: GenerateArguments) {
 /**
  * Brings every generated sound into the key of the piece as it is now: each
  * is made again from its seed there. One whose audio is in use is rendered
- * and swapped under its strokes; the others only have their recipe changed,
- * and are rendered when next needed. Stops early when the key changes again
+ * and swapped under its strokes, and so are the passes strokes play of it a
+ * way; the others only have their recipe changed, and are rendered when
+ * next needed. Stops early when the key changes again
  * meanwhile (whoever changed it calls this again). Returns how many moved.
  */
 export async function followKey(host: AgentHost): Promise<number> {
@@ -146,6 +147,8 @@ export async function followKey(host: AgentHost): Promise<number> {
     host.made.saveSound(recipe)
     host.arrangement.soundRenamed(sampleId, recipe.name)
     if (audio) await host.adoptSample(sampleId, audio, true)
+    // A stroke that plays it a way plays passes of it, which may be loaded where the sound itself is not.
+    await passesMadeAgain(host, sampleId, audio ?? undefined)
     moved += 1
   }
   if (moved > 0) await host.settle()

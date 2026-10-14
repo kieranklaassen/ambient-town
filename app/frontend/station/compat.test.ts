@@ -8,6 +8,7 @@ import {
   type JsonObject,
   type Score,
 } from '@kieranklaassen/live-mix'
+import { WAYS } from '@kieranklaassen/live-mix/dsp'
 import { addVisual, emptyVisualSet } from '@kieranklaassen/live-mix/visuals'
 
 import { BEATS_META, INSTRUMENT_META, instrumentOf } from '@/audio/arrangement-score'
@@ -56,7 +57,7 @@ interface Fingerprint {
 
 /** The number, and the fingerprint as it was when the number was last raised. */
 const HELD: { compat: number; fingerprint: Fingerprint } = {
-  compat: 7,
+  compat: 8,
   fingerprint: {
     kinds: [
       'hello', 'here', 'claim', 'yield', 'gone', 'beat', 'back', 'snap', 'entry', 'need', 'op', 'no', 'call', 'ack',
@@ -78,12 +79,12 @@ const HELD: { compat: number; fingerprint: Fingerprint } = {
     format: 3,
     clip: [
       'chance', 'durationSec', 'fadeCurve', 'fadeInSec', 'fadeOutSec', 'gainDb', 'id', 'lowpassHz', 'meta', 'muted',
-      'offsetSec', 'pan', 'reversed', 'sourceId', 'spaceDb', 'startSec',
+      'offsetSec', 'pan', 'reversed', 'sourceId', 'spaceDb', 'startSec', 'turns',
     ],
     clipMeta: ['paint'],
     paint: [
       'auto', 'chance', 'fadeIn', 'fadeOut', 'fixed', 'gain', 'gone', 'mute', 'off', 'pending', 'row', 'rows', 'stay',
-      'z',
+      'way', 'z',
     ],
     variantSource: ['durationSec', 'id', 'meta', 'url'],
     variantMeta: ['of'],
@@ -156,6 +157,12 @@ function fullPiece(): Score {
       },
       // Left to chance and kept on a pass: its clip says no chance, and its paint has that and the pass.
       rain({ id: 'staying', startSec: 17, chance: 0.5, stay: 0 }),
+      // Played a way: its paint has the word, and its clip takes the way's passes in turn, each with a source.
+      {
+        ...createSampleRegion({ sampleId: sample.id, name: sample.name, url: sample.url, startSec: 21, sourceDurationSec: 2 }),
+        id: 'played',
+        way: { id: WAYS[0].id, seed: 1, far: 25, order: 'in-turn', holds: 1, takes: 3, round: [0, 1, 2] },
+      },
     ],
     'Paint',
   )
@@ -272,9 +279,9 @@ describe('the compatibility number', () => {
     const now = fingerprint()
     // Every word a stroke can put in its paint, and a clip that carries each field a stroke can set.
     expect(now.paint).toEqual(
-      expect.arrayContaining(['auto', 'chance', 'fadeIn', 'fadeOut', 'fixed', 'gain', 'gone', 'mute', 'off', 'pending', 'row', 'rows', 'stay', 'z']),
+      expect.arrayContaining(['auto', 'chance', 'fadeIn', 'fadeOut', 'fixed', 'gain', 'gone', 'mute', 'off', 'pending', 'row', 'rows', 'stay', 'way', 'z']),
     )
-    expect(now.clip).toEqual(expect.arrayContaining(['chance', 'muted', 'reversed', 'meta', 'sourceId']))
+    expect(now.clip).toEqual(expect.arrayContaining(['chance', 'muted', 'reversed', 'meta', 'sourceId', 'turns']))
     expect(now.variantMeta).toEqual(['of'])
     expect(Object.keys(now.meta)).toEqual(
       expect.arrayContaining(['age', 'beats', 'chords', 'depth', 'key', 'length', 'markers', 'perform', 'realign', 'start', 'time', 'vibe']),

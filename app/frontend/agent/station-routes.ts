@@ -197,6 +197,11 @@ const STROKES = {
   vary_strokes: MAIN,
   // The audio of each chord is rendered where it sounds.
   set_stroke_chords: MAIN,
+  // The ways a stroke can be played are read off its sound's notes, which are where the sound is rendered; a
+  // stroke's id does not say what kind its sound is, so the call goes whole.
+  list_stroke_ways: MAIN,
+  // The audio of each pass of a way is rendered where it sounds.
+  set_stroke_way: MAIN,
   // What a stroke plays on the passes it is coming to is read off the piece this station follows.
   list_stroke_passes: HERE,
   // A pass is heard where the audio is.
@@ -659,6 +664,8 @@ const FIND: Readonly<Record<string, PressRow>> = {
   'hand.new': stands('generate_sound'),
   // The menu is this page's; what is set in it goes to the main station as set_stroke_chords and set_stroke_stay.
   'stroke.chords': 'here',
+  // The same menu, opened on its Way part; what is set there goes to the main station as set_stroke_way.
+  'stroke.way': 'here',
   // Stay for the selected stroke: the audio of the pass it is kept on is rendered where it sounds.
   'stroke.stay': stands('set_stroke_stay'),
   // The two rows of a sound's menu, for the sound in hand: each opens a window the main station works.

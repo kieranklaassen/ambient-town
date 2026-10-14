@@ -42,6 +42,15 @@
 // stroke's chords change (what was asked arrives, an undo, another hand) and
 // whenever an ask ends, taken or not, the menu says what the
 // stroke has, so a press never builds on chords the stroke does not play.
+//
+// The way (`stroke-ways.ts`) comes after the chords: None, which plays the
+// stroke as written, Another way, and under each family's line the ways that
+// have something different to play on this stroke's notes, each a row of its
+// own. With a way on there are How far, Order and Holds. What is listed, and
+// the sentence that stands in place of the list where no way can be picked,
+// is the model's answer, handed over by the page: the menu holds no rule of
+// its own. A press is shown at once and the stroke takes it a moment later,
+// once the audio of its passes is made, as with the chords.
 // The shell is `context-menu.tsx`.
 
 import { useMemo, useState } from 'react'
@@ -68,8 +77,28 @@ import {
   sameChords,
   type StrokeChords,
 } from './stroke-chords'
-import { cellLabel, cellLine, cellPlays, cellTitle, keptPlays, passCells, stayRefusal } from './stroke-passes'
+import { cellLabel, cellLine, cellTitle, keptOn, keptPlays, passCells, stayRefusal } from './stroke-passes'
+import {
+  DEFAULT_WAY_ORDER,
+  WAY_HOLD_CHOICES,
+  WAY_ORDERS,
+  anotherWay,
+  sameWay,
+  wayTurnsRefusal,
+  wayHoldsWords,
+  wayName,
+  wayRow,
+  type WayAsk,
+  type WayOrder,
+  type WayShown,
+} from './stroke-ways'
 import type { SampleRegion } from './timeline-model'
+
+/** What the model says of a stroke's way (`wayShown` in `stroke-ways.ts`), as the page hands it to the menu. */
+export interface StrokeMenuWay extends WayShown {
+  /** How many asks for this stroke's way have ended, whether the stroke took the way or not. */
+  asksEnded: number
+}
 
 interface StrokeMenuProps {
   at: MenuAt
@@ -126,6 +155,12 @@ interface StrokeMenuProps {
   onChords: (chords: StrokeChords | undefined) => void
   /** Draws a pattern nobody chose and gives it to the stroke; what it drew, or undefined where the sound has too few chords. */
   onRandom: () => StrokeChords | undefined
+  /** The stroke's way, as the model has it. */
+  way: StrokeMenuWay
+  /** The stroke's way as it is now to be: each part that is said is set (`WayAsk`), and `way: null` takes the way off. */
+  onWay: (ask: WayAsk) => void
+  /** The menu was asked for its Way part (Find): it opens with that part in view, and the keyboard on the part's lit cell. */
+  startsOnWay?: boolean
   /** Clean audio and Pull instrument, which open the stroke's whole sound in a window. Left out, the menu has neither: on a remote both are the main station's to work. */
   sound?: SoundTools
   onClose: () => void
@@ -145,7 +180,19 @@ export function chordToAdd(steps: readonly number[], choices: readonly number[])
 
 const PASS_NOTE = 'A pass is one time round the loop, or round the sound\'s own lane where Repeats gave it one. Passes are counted from Stop.'
 
-export default function StrokeMenu({ at, stroke, shift, seed, pass, asksEnded = 0, againHeld, several = 1, part, onAgain, vary, onVary, onChance, brief, onReverse, onQuantize, quantizeHeld, byTempo = false, onMute, onDelete, onMerge, onSplit, splitHere = false, onLoop, loopHeld, onHearPass, onStay, onChords, onRandom, sound, onClose }: StrokeMenuProps) {
+/** What was last asked of the stroke's way here, until the stroke takes it or the ask ends: `id` null is no way. */
+interface WayDraft {
+  id: string | null
+  far?: number
+  order?: WayOrder
+  holds?: number
+}
+
+/** The part of the menu Find opens it on, and the cell there that is lit. */
+const WAY_PART = '[data-testid="stroke-menu-way"]'
+const WAY_LIT = `${WAY_PART} [aria-checked="true"]`
+
+export default function StrokeMenu({ at, stroke, shift, seed, pass, asksEnded = 0, againHeld, several = 1, part, onAgain, vary, onVary, onChance, brief, onReverse, onQuantize, quantizeHeld, byTempo = false, onMute, onDelete, onMerge, onSplit, splitHere = false, onLoop, loopHeld, onHearPass, onStay, onChords, onRandom, way, onWay, startsOnWay = false, sound, onClose }: StrokeMenuProps) {
   // The rows that are about every selected stroke say how many that is. With a part selected they are about the part.
   const all = several > 1 && !part
   const these = all ? `${several} strokes` : ''
@@ -172,6 +219,46 @@ export default function StrokeMenu({ at, stroke, shift, seed, pass, asksEnded = 
   // What the stroke plays, said beside the heading: its chords in order, and how long each lasts.
   const aside = draft.steps.length === 1 ? name(draft.steps[0]) : `${draft.steps.map(name).join(' ')} · every ${draft.every}`
   const everyChoices = CHORD_PASS_CHOICES.includes(draft.every) ? CHORD_PASS_CHOICES : [...CHORD_PASS_CHOICES, draft.every].sort((a, b) => a - b)
+  // A stroke with a way has it where chords in turn would be: a second chord and Random are held, and say so.
+  const turnsHeld = wayTurnsRefusal(stroke) ?? undefined
+
+  // The way the menu shows is what was last asked for here, as with the chords: the stroke takes it once the audio
+  // of its passes is made. The stroke's way changed under the menu, or an ask for it ended: it says what the stroke has.
+  const hasWay = stroke.way
+  const [wayDraft, setWayDraft] = useState<WayDraft | null>(null)
+  const [seenWay, setSeenWay] = useState({ has: hasWay, asksEnded: way.asksEnded })
+  if (!sameWay(seenWay.has, hasWay) || seenWay.asksEnded !== way.asksEnded) {
+    setSeenWay({ has: hasWay, asksEnded: way.asksEnded })
+    setWayDraft(null)
+  }
+  const wayId = wayDraft ? wayDraft.id : (hasWay?.id ?? null)
+  // The way shown is the stroke's own: How far is read off the notes for that one, and a way just asked for has its own.
+  const ownShown = hasWay !== undefined && wayId === hasWay.id
+  const wayOrder = wayDraft?.order ?? hasWay?.order ?? DEFAULT_WAY_ORDER
+  const wayHolds = wayDraft?.holds ?? hasWay?.holds ?? 1
+  const listed = way.offered.families.flatMap((family) => family.ways)
+  const next = anotherWay(listed.map((each) => each.id), seed, wayId ?? undefined)
+  // The stroke's way where the list does not have it: its notes are not here, or the way has nothing different to play on them now.
+  const unlisted = wayId !== null && !listed.some((each) => each.id === wayId) ? wayId : null
+  const askWay = (change: Partial<WayDraft>) => {
+    const from: WayDraft = wayDraft ?? { id: hasWay?.id ?? null }
+    // Another way starts at its own How far: what was asked of the one before is not carried to it.
+    const to: WayDraft = change.id !== undefined && change.id !== from.id ? { id: change.id, order: from.order, holds: from.holds } : { ...from, ...change }
+    setWayDraft(to)
+    if (to.id === null) {
+      onWay({ way: null })
+      return
+    }
+    onWay({
+      // The way is said where it is another than the stroke has: an order or a length alone is set from the stroke's own word.
+      ...(to.id === hasWay?.id ? {} : { way: to.id }),
+      ...(to.far === undefined ? {} : { far: to.far }),
+      ...(to.order === undefined ? {} : { order: to.order }),
+      ...(to.holds === undefined ? {} : { holds: to.holds }),
+    })
+  }
+  const wayAside =
+    wayId === null ? undefined : ownShown && way.now && way.now.passes >= 2 ? `${wayName(wayId)} · ${way.now.passes} passes` : wayName(wayId)
   // The passes the stroke is coming to, from the one its lane is on: they move on as the piece does.
   const passes = useMemo(() => passCells(stroke, pass, seed), [stroke, pass, seed])
   // The pass that was pressed here. With none, or once the piece has moved on past it, the picked cell is what the
@@ -185,16 +272,17 @@ export default function StrokeMenu({ at, stroke, shift, seed, pass, asksEnded = 
   // Stay is then about what it stays on all the same: it is lit, no cell is, and a press lets the stroke move.
   const keptUnseen = kept !== null && !pressedCell && !pickedCell.kept
   const lets = pickedCell.kept || keptUnseen
+  const keptWords = kept && keptOn(kept, stroke.sampleId, shift)
   const passesAside = kept
-    ? kept.step === null
+    ? keptWords === null
       ? 'stays'
-      : `stays on ${cellPlays(kept, stroke.sampleId, shift)}`
+      : `stays on ${keptWords}`
     : passes[0].every
       ? undefined
       : `pass ${passes[0].pass + 1}`
 
   return (
-    <ContextMenu at={at} label={`Stroke ${stroke.name}`} onClose={onClose} testId="stroke-menu">
+    <ContextMenu at={at} label={`Stroke ${stroke.name}`} onClose={onClose} testId="stroke-menu" start={startsOnWay ? { part: WAY_PART, control: WAY_LIT } : undefined}>
       {part && (
         <>
           <MenuItem
@@ -394,7 +482,7 @@ export default function StrokeMenu({ at, stroke, shift, seed, pass, asksEnded = 
               <MenuCell
                 label="+"
                 width="w-5"
-                held={draft.steps.length >= MAX_STROKE_CHORDS ? `A stroke takes ${MAX_STROKE_CHORDS} chords in turn at the most.` : choices.length < 2 ? 'This sound has one chord it can be put on.' : undefined}
+                held={turnsHeld ?? (draft.steps.length >= MAX_STROKE_CHORDS ? `A stroke takes ${MAX_STROKE_CHORDS} chords in turn at the most.` : choices.length < 2 ? 'This sound has one chord it can be put on.' : undefined)}
                 info={{ title: 'Add a turn', text: `Adds a chord after the last: the stroke then plays its chords in turn, one after another, and round again. ${PASS_NOTE}` }}
                 onPick={() => {
                   const steps = [...draft.steps, chordToAdd(draft.steps, choices)]
@@ -449,7 +537,7 @@ export default function StrokeMenu({ at, stroke, shift, seed, pass, asksEnded = 
             <MenuCells testId="stroke-menu-chord-actions">
               <MenuCell
                 label="Random"
-                held={choices.length < 2 ? 'This sound has one chord it can be put on.' : undefined}
+                held={turnsHeld ?? (choices.length < 2 ? 'This sound has one chord it can be put on.' : undefined)}
                 info={{ title: 'Random chords', text: `Draws four chords of the key nobody chose, starting on the sound's own, changing every ${DEFAULT_CHORD_PASSES} passes. Each press draws others; undo goes back to the ones before.` }}
                 onPick={() => {
                   const drawn = onRandom()
@@ -471,6 +559,119 @@ export default function StrokeMenu({ at, stroke, shift, seed, pass, asksEnded = 
                 }}
                 testId="stroke-menu-chords-reset"
               />
+            </MenuCells>
+          </>
+        )}
+      </MenuSection>
+      <MenuSection title="Way" aside={wayAside} testId="stroke-menu-way">
+        {way.offered.why !== null && <MenuNote testId="stroke-menu-way-held">{way.offered.why}</MenuNote>}
+        {(way.offered.why === null || wayId !== null || hasWay !== undefined) && (
+          <MenuCells testId="stroke-menu-way-top">
+            <MenuCell
+              label="None"
+              on={wayId === null}
+              info={{ title: 'No way', text: 'Plays this stroke as written: the same notes on every pass of its lane. One undo step.' }}
+              onPick={() => {
+                if (wayId !== null) askWay({ id: null })
+              }}
+              testId="stroke-menu-way-none"
+            />
+            {way.offered.why === null && (
+              <MenuCell
+                label="Another way"
+                held={next === undefined ? 'This stroke has no other way to be played: one way alone has two different passes on it.' : undefined}
+                info={{
+                  title: 'Another way',
+                  text: 'Sets the next of the ways listed here, in an order drawn from the seed of the piece, and never the one that is on: pressed again and again it goes through them all. One undo step each.',
+                }}
+                onPick={() => {
+                  if (next !== undefined) askWay({ id: next })
+                }}
+                testId="stroke-menu-way-another"
+              />
+            )}
+          </MenuCells>
+        )}
+        {unlisted !== null && (
+          <MenuCells testId="stroke-menu-way-own">
+            <MenuCell
+              label={wayName(unlisted)}
+              on
+              info={{
+                title: wayName(unlisted),
+                // The way has nothing different to play on the sound as it is now, or the sound's notes are not here to be read.
+                text: way.now?.why ?? 'The way this stroke is played. The notes of its sound are not read here, so the stroke plays the passes the way gave when it was set.',
+              }}
+              onPick={() => {}}
+              testId={`stroke-menu-way-${unlisted}`}
+            />
+          </MenuCells>
+        )}
+        {way.offered.families.map((family) => (
+          <div key={family.id} role="group" aria-label={family.name} data-testid={`stroke-menu-way-family-${family.id}`}>
+            <MenuNote>{family.name}</MenuNote>
+            {family.ways.map((each) => (
+              <MenuCells key={each.id}>
+                <MenuCell
+                  label={each.name}
+                  on={wayId === each.id}
+                  info={{ title: each.name, text: each.words }}
+                  onPick={() => {
+                    if (wayId !== each.id) askWay({ id: each.id })
+                  }}
+                  testId={`stroke-menu-way-${each.id}`}
+                />
+              </MenuCells>
+            ))}
+          </div>
+        ))}
+        {wayId !== null && ownShown && way.far.length >= 2 && (
+          <MenuCells label="How far" testId="stroke-menu-way-far">
+            {way.far.map((cell) => (
+              <MenuCell
+                key={cell.far}
+                label={`${cell.far}%`}
+                on={wayDraft?.far === undefined ? cell.lit : wayDraft.far === cell.far}
+                info={{ title: `How far: ${cell.far}%`, text: `${wayRow(wayId)?.far.words ?? 'How far the way goes.'} The passes are counted anew there. One undo step.` }}
+                onPick={() => askWay({ far: cell.far })}
+                testId={`stroke-menu-way-far-${cell.far}`}
+              />
+            ))}
+          </MenuCells>
+        )}
+        {wayId !== null && (
+          <>
+            {[WAY_ORDERS.slice(0, 2), WAY_ORDERS.slice(2)].map((orders, row) => (
+              // Two rows of two: the names of the orders are whole in a menu this wide.
+              <MenuCells key={row} label={row === 0 ? 'Order' : '\u00a0'} testId={row === 0 ? 'stroke-menu-way-order' : 'stroke-menu-way-order-more'}>
+                {orders.map((order) => (
+                  <MenuCell
+                    key={order.id}
+                    label={order.name}
+                    on={wayOrder === order.id}
+                    info={{ title: order.name, text: `${order.words} ${PASS_NOTE}` }}
+                    onPick={() => {
+                      if (wayOrder !== order.id) askWay({ order: order.id })
+                    }}
+                    testId={`stroke-menu-way-order-${order.id}`}
+                  />
+                ))}
+              </MenuCells>
+            ))}
+            <MenuCells label="Holds" testId="stroke-menu-way-holds">
+              {WAY_HOLD_CHOICES.map((holds) => (
+                <MenuCell
+                  key={holds}
+                  label={String(holds)}
+                  on={wayHolds === holds}
+                  info={{ title: `Holds ${holds === 1 ? 'one pass' : `${holds} passes`}`, text: wayHoldsWords(holds) }}
+                  onPick={() => {
+                    if (wayHolds !== holds) askWay({ holds })
+                  }}
+                  testId={`stroke-menu-way-holds-${holds}`}
+                />
+              ))}
+              <span className="flex h-5 w-[52px] shrink-0 items-center justify-end px-1.5 text-[10px] text-al-muted">{wayHolds === 1 ? 'pass' : 'passes'}</span>
             </MenuCells>
           </>
         )}

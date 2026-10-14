@@ -44,6 +44,7 @@ import {
   type StrokeChords,
 } from '@/pages/live/stroke-chords'
 import StrokeMenu, { chordToAdd } from '@/pages/live/stroke-menu'
+import { wayShown } from '@/pages/live/stroke-ways'
 import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 import { SwitchedOffContext } from '@/pages/live/use-station-notes'
 
@@ -146,6 +147,8 @@ function Page({
           shift={shift}
           seed={0}
           pass={0}
+          way={{ ...wayShown(held, { seed: 0 }), asksEnded: 0 }}
+          onWay={() => {}}
           onHearPass={() => {}}
           onStay={() => {}}
           againHeld={againHeld}
@@ -547,6 +550,8 @@ describe('StrokeMenu, Randomize', () => {
             shift={0}
             seed={0}
             pass={0}
+            way={{ ...wayShown(stroke(), { seed: 0 }), asksEnded: 0 }}
+            onWay={() => {}}
             onHearPass={() => {}}
             onStay={() => {}}
             onAgain={spies.onAgain}
@@ -1023,6 +1028,8 @@ describe('StrokeMenu, when the stroke changes under it', () => {
           shift={0}
           seed={0}
           pass={0}
+          way={{ ...wayShown(held, { seed: 0 }), asksEnded: 0 }}
+          onWay={() => {}}
           onHearPass={() => {}}
           onStay={() => {}}
           asksEnded={ended}

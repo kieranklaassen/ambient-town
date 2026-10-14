@@ -16,6 +16,7 @@ import { FACTORY_SAMPLES } from '@/audio/factory-sounds'
 import { dragFreeLabel, shortcutLabel } from '@/pages/live/keymap'
 import StrokeMenu from '@/pages/live/stroke-menu'
 import { DEFAULT_VARY } from '@/pages/live/stroke-variants'
+import { wayShown } from '@/pages/live/stroke-ways'
 import { createSampleRegion } from '@/pages/live/timeline-model'
 
 import { undescribedControls } from './info-coverage'
@@ -45,7 +46,7 @@ function setup({ several, here = true, split = true, byTempo = false }: { severa
   const { onSplit, ...rest } = spies
   const view = render(
     <div data-lm-theme="graphite">
-      <StrokeMenu at={{ x: 100, y: 50 }} stroke={stroke} shift={0} seed={0} pass={0} several={several} byTempo={byTempo} vary={DEFAULT_VARY} {...rest} onSplit={split ? onSplit : undefined} splitHere={here} />
+      <StrokeMenu at={{ x: 100, y: 50 }} stroke={stroke} way={{ ...wayShown(stroke, { seed: 0 }), asksEnded: 0 }} onWay={() => {}} shift={0} seed={0} pass={0} several={several} byTempo={byTempo} vary={DEFAULT_VARY} {...rest} onSplit={split ? onSplit : undefined} splitHere={here} />
     </div>,
   )
   return { spies, view }

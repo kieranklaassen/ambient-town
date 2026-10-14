@@ -7,12 +7,15 @@
 //
 // It is worked out from what differs and never from a setting. A stroke's
 // turns are the ones its clip takes (`strokeTurns`, regions-to-clips.ts),
-// which the engine plays by the counted pass of the stroke's lane. Two turns
-// are the same pass when their audio plays the same notes, the touch left
-// out (`variantNotes`): a chord the library cannot put the sound on is the
-// sound's own chord under another id, and counts once. Where the notes of an
-// audio are not known yet (its pack has not arrived), turns are the same when
-// they are the same audio.
+// which the engine plays by the counted pass of the stroke's lane: its
+// chords in turn, or the places of its way's order (`stroke-ways.ts`). Two
+// turns are the same pass when their audio plays the same notes, the touch
+// left out (`variantNotes`): a chord the library cannot put the sound on is
+// the sound's own chord under another id, and counts once. Where the notes
+// of an audio are not known yet (its pack has not arrived), turns are the
+// same when they are the same audio. A pass of a way is audio of its own,
+// and a way's passes differ in their notes by the way's own rule: each is a
+// pass, however many places of the order name it.
 //
 // A stroke that stays on a pass (`stroke-passes.ts`) takes no turns: its clip
 // has the one audio of that pass, so it shows one pass, as it plays. A pass a
@@ -21,7 +24,9 @@
 //
 // A recording has nothing to play another way: a file, a take, a sound made
 // in the app. A factory sound, or a variant of one, is played from notes; its
-// id says so before its pack is here.
+// id says so before its pack is here. A sound generated in the app has notes
+// a way reads: a stroke of it shows its passes while it is played a way, and
+// is a recording to the field without one.
 //
 // Nothing here is kept in a piece. Pure but for the notes it remembers.
 
@@ -32,6 +37,7 @@ import { factorySample, isFactoryOrVariantSampleId, variantNotes } from '@/audio
 
 import { strokeTurns } from './regions-to-clips'
 import { chordChoices, strokeAudioId, type Sounding } from './stroke-chords'
+import { wayAudioIds } from './stroke-ways'
 
 
 /** Whether a sound is played from notes, so that a stroke of it could be played another way: a factory sound or a variant of one. */
@@ -71,11 +77,13 @@ export interface StrokeRound {
 }
 
 /**
- * A stroke's round, or null for a stroke of a recording. Made again when the
- * stroke changes or the packs' sounds arrive, never as the piece plays.
+ * A stroke's round, or null for a stroke of a recording. A stroke played a
+ * way has one whatever its sound: its way plays it from notes. Made again
+ * when the stroke changes or the packs' sounds arrive, never as the piece
+ * plays.
  */
 export function strokeRound(stroke: Sounding): StrokeRound | null {
-  if (!playedFromNotes(stroke.sampleId)) return null
+  if (!playedFromNotes(stroke.sampleId) && wayAudioIds(stroke) === null) return null
   const turns = strokeTurns(stroke) ?? null
   if (!turns) return { count: 1, turns: null, each: [0] }
   const { each, count } = turnsRound(turns, passKey)
@@ -130,11 +138,12 @@ export function marksOnPass(stroke: Sounding, pass: number): StrokePass | null {
 const moves = new Map<number, boolean>()
 
 /**
- * Whether a stroke of this sound can be made to differ from pass to pass:
- * today, whether it has two or more chords to stand on, so it can take
- * chords in turn. Not a kit, whose keys are drums, nor a sound made of
- * another's audio, nor anything that is not a factory sound. A sound that is
- * still arriving cannot yet, and is asked again.
+ * Whether a stroke of this sound can take chords in turn: whether it has two
+ * or more chords to stand on. It is the pip on a sound's row. Not a kit,
+ * whose keys are drums, nor a sound made of another's audio, nor anything
+ * that is not a factory sound. A sound that is still arriving cannot yet,
+ * and is asked again. A way of playing is no part of it: nearly every sound
+ * with notes has one (`stroke-ways.ts`), and the stroke's menu lists them.
  */
 export function soundCanMove(sampleId: number): boolean {
   const known = moves.get(sampleId)

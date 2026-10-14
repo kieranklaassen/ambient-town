@@ -23,6 +23,10 @@
 //               but still in the document until the next edit takes it out
 //   chords      the chords it takes in turn and how many passes each lasts
 //               (`stroke-chords.ts`); the clip's `turns` name their audio
+//   way         the way its sound is played (`stroke-ways.ts`): the way, its
+//               seed, how far, the order, how long a place lasts, and the
+//               count and round the way gave; the clip's `turns` name the
+//               audio of its passes
 //   stay        the counted pass it stays on (`stroke-passes.ts`): the clip
 //               then names the audio of that pass alone, with no turns, and
 //               says no chance, so the engine plays it on every pass
@@ -157,7 +161,8 @@ import {
 } from '@/audio/arrangement-score'
 import { chordsFromJson, chordsToJson, type ChordSetup } from '@/audio/chords'
 import type { MadeInstrumentRef } from '@/audio/made-instruments'
-import { isFactorySampleId, keepsTime, variantOf, variantSoundSampleId, variantUrl, variantWithoutChord } from '@/audio/factory-sounds'
+import { isFactorySampleId, keepsTime, variantSoundSampleId, variantWithoutChord } from '@/audio/factory-sounds'
+import { isWayTakeSampleId, knowWayTake, strokeAudio, wayTakeBaseOf, wayTakeUrlOf } from '@/audio/way-takes'
 import { withCurrentIds } from '@/audio/device-ids'
 import { withCurrentSettings } from '@/audio/device-versions'
 import { heardOps, unheardSounds, withPanOfToday } from '@/audio/one-channel'
@@ -221,6 +226,7 @@ import { automationBreakpoints, regionToClip } from './regions-to-clips'
 import { withVariantsHeld, withVariantsSaved } from './saved-variants'
 import { cleanChords, sameChords, strokeAudioIds, strokeChordsToJson } from './stroke-chords'
 import { cleanStay, stayOf } from './stroke-passes'
+import { cleanWay, sameWay, soundMayHaveWay, strokeWayToJson } from './stroke-ways'
 import { DEFAULT_AGE_ROWS, ageStrokesBy, clampAgeRows, type AgeRows } from './stroke-age'
 import {
   applySourceDuration,
@@ -239,6 +245,7 @@ import {
   type AutomationPoint,
   type SampleRegion,
   type StrokeChords,
+  type StrokeWay,
 } from './timeline-model'
 
 // Strokes out of the document ---------------------------------------------------
@@ -272,6 +279,8 @@ interface Paint {
   chords: StrokeChords | undefined
   /** The counted pass it stays on (`stroke-passes.ts`), where it says one. */
   stay: number | undefined
+  /** The way its sound is played (`stroke-ways.ts`), where it says one and takes no chords in turn. */
+  way: StrokeWay | undefined
   /** The stroke's own chance, where the paint says one: only beside `stay`, while the clip says none. */
   chance: number | null
 }
@@ -304,6 +313,7 @@ function paintOf(clip: Clip): Paint {
     typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? raw : {}
   const painted = raw !== undefined
   const rows = clampRows(finite(paint.rows, DEFAULT_STROKE_ROWS))
+  const chords = cleanChords(paint.chords)
   return {
     // Inside the room: a stroke saved on a row under it, when the field had as
     // many rows as the window was tall, is brought up to the back wall.
@@ -321,8 +331,9 @@ function paintOf(clip: Clip): Paint {
     bpm: typeof paint.bpm === 'number' && paint.bpm > 0 ? paint.bpm : null,
     muted: paint.mute === true,
     gone: paint.gone === true,
-    chords: cleanChords(paint.chords),
+    chords,
     stay: cleanStay(paint.stay),
+    way: cleanWay(paint.way, chords),
     chance: typeof paint.chance === 'number' ? clampChance(paint.chance) : null,
   }
 }
@@ -384,6 +395,7 @@ function stretched(stroke: SampleRegion, by: number): SampleRegion {
 }
 
 function strokeOf(
+  score: Score,
   clip: Clip,
   sampleId: number,
   source: ScoreSource | undefined,
@@ -397,7 +409,9 @@ function strokeOf(
   const chords = paint.chords && isFactorySampleId(sampleId) ? paint.chords : undefined
   // A stroke that stays has its chance in its paint: its clip says none, so that it sounds on every pass.
   const chance = clampChance(paint.stay === undefined ? (clip.chance ?? 1) : (paint.chance ?? clip.chance ?? 1))
-  const stay = stayOf({ chance, chords, stay: paint.stay })
+  // Only a sound with notes of its own is played a way: a factory sound, or a made sound (a generated one, stroke-ways.ts).
+  const way = paint.way && soundMayHaveWay(sampleId) ? paint.way : undefined
+  const stay = stayOf({ chance, chords, stay: paint.stay, way })
   return {
     id: clip.id,
     sampleId,
@@ -421,21 +435,40 @@ function strokeOf(
     chance,
     automation: paint.automation,
     fixedLength: paint.fixedLength,
-    ...variantOfClip(clip, sampleId),
+    ...variantOfClip(score, clip, sampleId),
     ...(chords ? { chords } : {}),
     ...(stay === undefined ? {} : { stay }),
+    ...(way ? { way } : {}),
   }
+}
+
+/**
+ * The audio a clip names that its stroke would play with no way: the audio
+ * itself, or under a pass of a way (`stroke-ways.ts`) the audio that pass
+ * plays another way, which the pass's source says in its url. NaN where a
+ * pass has no source to say it.
+ */
+function audioNamed(score: Score, clip: Clip, sampleId: number): number {
+  const named = Number(clip.sourceId)
+  if (!isWayTakeSampleId(named)) return named
+  const url = score.sources.find((source) => source.id === clip.sourceId)?.url
+  // A piece that came from elsewhere says which pass a number is: it is kept, so the pass is found by its number.
+  if (url !== undefined) knowWayTake(named, url)
+  const said = url ?? wayTakeUrlOf(named)
+  return (said === undefined ? null : wayTakeBaseOf(sampleId, said)) ?? NaN
 }
 
 /**
  * The variant a clip varies by: its source, where that is a variant of its
  * sound and not the sound's own. A clip with chords names the audio of its
  * first chord, which is that variant put on the chord: the variant is the one
- * under it, or none where the sound as listed was put there.
+ * under it, or none where the sound as listed was put there. A clip played a
+ * way names a pass of the way: the variant is the one that pass is played
+ * from.
  */
-function variantOfClip(clip: Clip, sampleId: number): Pick<SampleRegion, 'variant'> {
+function variantOfClip(score: Score, clip: Clip, sampleId: number): Pick<SampleRegion, 'variant'> {
   if (clip.sourceId === sampleSourceId(sampleId)) return {}
-  const named = Number(clip.sourceId)
+  const named = audioNamed(score, clip, sampleId)
   if (variantSoundSampleId(named) !== sampleId) return {}
   const variant = variantWithoutChord(named)
   return variant == null ? {} : { variant }
@@ -449,6 +482,7 @@ const strokeCache = new WeakMap<
 >()
 
 function cachedStroke(
+  score: Score,
   clip: Clip,
   sampleId: number,
   source: ScoreSource | undefined,
@@ -459,7 +493,7 @@ function cachedStroke(
   if (cached && cached.source === source && cached.bpm === bpm && cached.beat === beat) {
     return cached.stroke
   }
-  const stroke = strokeOf(clip, sampleId, source, bpm, beat)
+  const stroke = strokeOf(score, clip, sampleId, source, bpm, beat)
   strokeCache.set(clip, { source, bpm, beat, stroke })
   return stroke
 }
@@ -484,7 +518,7 @@ export function strokesOf(score: Score): SampleRegion[] {
       if (paint.gone) continue
       stacked.push({
         z: paint.z,
-        stroke: cachedStroke(clip, sampleId, source, bpm, beatOf(beats, clip)),
+        stroke: cachedStroke(score, clip, sampleId, source, bpm, beatOf(beats, clip)),
       })
     }
   }
@@ -688,6 +722,8 @@ function paintMeta(stroke: SampleRegion, z: number, bpm?: number): JsonObject {
     paint.stay = stay
     if (stroke.chance < 1) paint.chance = clampChance(stroke.chance)
   }
+  // The way is the stroke's own word too; the clip's turns say its passes again for the engine.
+  if (stroke.way) paint.way = strokeWayToJson(stroke.way)
   return paint
 }
 
@@ -1352,6 +1388,7 @@ function sameStroke(a: SampleRegion, b: SampleRegion): boolean {
     a.variant === b.variant &&
     sameChords(a.chords, b.chords) &&
     a.stay === b.stay &&
+    sameWay(a.way, b.way) &&
     a.startSec === b.startSec &&
     a.durationSec === b.durationSec &&
     a.offsetSec === b.offsetSec &&
@@ -3081,19 +3118,19 @@ export class Arrangement {
   }
 
   /**
-   * The variants strokes play, each given a source the first time one names
-   * it: the clip says which audio, the source where it comes from again. Not
-   * an undo step, and never taken away: a stroke brought back by an undo
-   * finds its variant still there.
+   * The variants strokes play, and the passes of their ways, each given a
+   * source the first time one names it: the clip says which audio, the
+   * source where it comes from again. Not an undo step, and never taken
+   * away: a stroke brought back by an undo finds its audio still there.
    */
   private prepareVariants(next: readonly SampleRegion[]): void {
     const ops: Operation[] = []
     const seen = new Set<number>()
     for (const stroke of next) {
-      // Every audio the stroke plays that is not its sound's own: its variant, and each of its chords.
+      // Every audio the stroke plays that is not its sound's own: its variant, each of its chords, each pass of its way.
       for (const id of strokeAudioIds(stroke)) {
-        const variant = id === stroke.sampleId ? null : variantOf(id)
-        if (!variant || seen.has(id)) continue
+        const audio = id === stroke.sampleId || seen.has(id) ? null : strokeAudio(stroke, id)
+        if (!audio) continue
         seen.add(id)
         const score = this.document.score
         if (sourceOf(score, id)) continue
@@ -3102,7 +3139,7 @@ export class Arrangement {
           type: 'source.add',
           source: {
             id: sampleSourceId(id),
-            url: variantUrl(stroke.url, variant),
+            url: audio.url,
             ...(durationSec != null ? { durationSec } : {}),
             meta: { of: stroke.sampleId },
           },

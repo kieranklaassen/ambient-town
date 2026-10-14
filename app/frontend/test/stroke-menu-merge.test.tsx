@@ -16,6 +16,7 @@ import { shortcutLabel } from '@/pages/live/keymap'
 import { MERGE_NEEDS_TWO } from '@/pages/live/stroke-merge'
 import StrokeMenu from '@/pages/live/stroke-menu'
 import { DEFAULT_VARY } from '@/pages/live/stroke-variants'
+import { wayShown } from '@/pages/live/stroke-ways'
 import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 
 import { undescribedControls } from './info-coverage'
@@ -47,7 +48,7 @@ function setup({ several, of = stroke(), merge = true, byTempo = false }: { seve
   const { onMerge, ...rest } = spies
   const view = render(
     <div data-lm-theme="graphite">
-      <StrokeMenu at={{ x: 100, y: 50 }} stroke={of} shift={0} seed={0} pass={0} several={several} byTempo={byTempo} vary={DEFAULT_VARY} {...rest} onMerge={merge ? onMerge : undefined} />
+      <StrokeMenu at={{ x: 100, y: 50 }} stroke={of} way={{ ...wayShown(of, { seed: 0 }), asksEnded: 0 }} onWay={() => {}} shift={0} seed={0} pass={0} several={several} byTempo={byTempo} vary={DEFAULT_VARY} {...rest} onMerge={merge ? onMerge : undefined} />
     </div>,
   )
   return { spies, view }

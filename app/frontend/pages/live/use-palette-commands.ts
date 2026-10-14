@@ -57,6 +57,8 @@ export interface PaletteActions {
   onNewInHand: () => void
   /** Opens the selected stroke's menu, where its chords are set (`stroke-menu.tsx`): the keyboard's way to a right-click on it. */
   onStrokeChords: () => void
+  /** Opens the selected stroke's menu on its Way part, where the way it is played is set (`stroke-ways.ts`), with the keyboard on the part's lit cell. */
+  onStrokeWay: () => void
   /** Stay for the selected stroke: kept on the pass its lane is on, or let move again where it stays (`stroke-passes.ts`). */
   onStrokeStay: () => void
   /** The sound in hand by name, the selected stroke's or else the brush's: the one Clean audio and Pull instrument open. Null with none in hand. */
@@ -87,6 +89,8 @@ export interface PaletteActions {
   onLoopWhole?: () => void
   /** A stroke is selected: muting, reversing, copying and cutting are about it. */
   strokeSelected: boolean
+  /** Exactly one stroke is selected: the way a stroke is played is one stroke's. */
+  oneStrokeSelected: boolean
   /** A part of strokes is selected (`stroke-range.ts`): Crop is about it. */
   partSelected: boolean
   /** The agent is at work: there is something to stop. */
@@ -347,7 +351,7 @@ const NEEDS_GRID: ReadonlySet<string> = new Set(['grid.narrow', 'grid.widen', 'g
 export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
   const latest = useRef(actions)
   latest.current = actions
-  const { loopEnabled, strokeSelected, partSelected, agentBusy, bpm } = actions
+  const { loopEnabled, strokeSelected, oneStrokeSelected, partSelected, agentBusy, bpm } = actions
   const braced = actions.braced ?? false
   const byTempo = actions.time.by === 'bpm'
   const signature = signatureLabel(actions.time.signature)
@@ -558,6 +562,15 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
         disabled: !strokeSelected,
         run: () => now().onStrokeChords(),
       },
+      // The Way part of the stroke's menu: the way is one stroke's, so it is offered with exactly one selected.
+      {
+        id: 'stroke.way',
+        title: 'Way the selected stroke is played',
+        group: 'Editing',
+        words: 'way ways of playing play notes passes different pattern arpeggio order turn rising rests generator none another how far holds menu right click',
+        disabled: !oneStrokeSelected,
+        run: () => now().onStrokeWay(),
+      },
       // Stay of the stroke's menu, on the pass that sounds: the cells of its passes, to keep another, are in the menu.
       {
         id: 'stroke.stay',
@@ -627,5 +640,5 @@ export function usePaletteCommands(actions: PaletteActions): PaletteCommand[] {
     }))
     return [...shortcuts, ...own]
     // `channels` stands for the list the rows are made of: the page hands a new one each time it draws.
-  }, [loopEnabled, braced, strokeSelected, partSelected, agentBusy, bpm, byTempo, signature, grid, snap, click, stations, soundInHand, activeChannel, channels])
+  }, [loopEnabled, braced, strokeSelected, oneStrokeSelected, partSelected, agentBusy, bpm, byTempo, signature, grid, snap, click, stations, soundInHand, activeChannel, channels])
 }

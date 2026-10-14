@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { FACTORY_SAMPLES, loadSoundPacks, packSamples } from '@/audio/factory-sounds'
 import { MADE_SAMPLE_ID_BASE, madeSoundUrl } from '@/audio/made-sounds'
+import { wayTakeUrl } from '@/audio/way-takes'
 import { takeSampleId, takeUrl } from '@/audio/takes'
 import { DEFAULT_BARS, setFieldBars } from '@/audio/tempo'
 
@@ -112,6 +113,23 @@ describe('serializeSampleDrag / parseSampleDrag', () => {
     expect(isAllowedSampleUrl('made:glass-pad')).toBe(false)
     expect(isAllowedSampleUrl(`made://evil.example/${sampleId}`)).toBe(false)
     expect(parseSampleDrag(serializeSampleDrag({ sampleId, name: 'x', url: 'made:7' }))).toBeNull()
+  })
+
+  it('allows a pass of a made sound played a way, and no made url that only looks like one', () => {
+    const url = madeSoundUrl(MADE_SAMPLE_ID_BASE + 3)
+    const pass = wayTakeUrl(url, { way: 'rising', seed: 5, far: 50, take: 2 })
+    expect(pass).toBe('made:2000000003@rising@5@50@2')
+    expect(isAllowedSampleUrl(pass)).toBe(true)
+    expect(isAllowedSampleUrl(wayTakeUrl(url, { way: 'rising', seed: -7, far: 100, take: 0 }))).toBe(true)
+
+    // Not a pass as a pass is written, or of no made sound.
+    expect(isAllowedSampleUrl(`${url}@x`)).toBe(false)
+    expect(isAllowedSampleUrl(`${url}@rising@5@50`)).toBe(false)
+    expect(isAllowedSampleUrl(`${url}@rising@5@50@2@1`)).toBe(false)
+    expect(isAllowedSampleUrl(`${url}@rising@5@101@2`)).toBe(false)
+    expect(isAllowedSampleUrl(`${url}@Rising@5@50@2`)).toBe(false)
+    expect(isAllowedSampleUrl('made:7@rising@5@50@2')).toBe(false)
+    expect(isAllowedSampleUrl(`made://evil.example/${MADE_SAMPLE_ID_BASE}@rising@5@50@2`)).toBe(false)
   })
 })
 

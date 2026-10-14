@@ -78,7 +78,9 @@ what is set. Past eight different passes there are eight pips, and the lit
 one says how far round it is. A stroke of a factory sound that takes no
 chords has one pip, for it plays the same every pass; a stroke of a file, a
 take or a made sound has none, for a recording has nothing to play another
-way. A stroke that stays on a pass (`docs/stroke-passes.md`) has one pip
+way. A stroke played a way (`docs/stroke-ways.md`) has a pip for each
+different pass its order names, a generated sound's stroke too while it has
+the way. A stroke that stays on a pass (`docs/stroke-passes.md`) has one pip
 while it stays, and the wave of that pass: it plays the same every pass. In
 the sound list, a sound whose strokes can take chords in turn has a pip
 beside its kind.
@@ -93,7 +95,8 @@ stroke that stays reads the chord and "stays".
 - **A right-click on a stroke** opens its menu (`stroke-menu.tsx`):
   Reverse, Mute, Delete, Sound (Clean audio and Pull instrument for the
   stroke's whole sound; `sound-rows.tsx`), Randomize (Again, Vary and how
-  often the stroke sounds; `randomize.tsx`), Chords, and Passes
+  often the stroke sounds; `randomize.tsx`), Chords, Way
+  (`docs/stroke-ways.md`), and Passes
   (`docs/stroke-passes.md`). On a touch screen a
   finger that rests on the stroke for half a second opens it too, wherever a
   finger takes hold of strokes: with the Select tool, or with any tool once a
@@ -113,10 +116,17 @@ stroke that stays reads the chord and "stays".
   `differentPasses`: how many different passes the stroke has (`count`) and,
   where there is more than one, which sounds and which is next (`sounding`
   and `next`, counted from 1 as the pips stand). A stroke of a recording has
-  no `differentPasses`. `list_sounds` marks a sound whose strokes can take
+  no `differentPasses`; a stroke played a way has them for its way's passes. `list_sounds` marks a sound whose strokes can take
   chords in turn with `passesCanDiffer`.
 - **Again** (the V key, `vary_strokes`) gives the stroke another variant and
   keeps its chords: the new variant is played on each of them.
+- **A stroke that is played a way** (`docs/stroke-ways.md`) has a way or
+  chords in turn, never both: a clip has one list of turns. Its `+` and
+  Random are held with a sentence that names the way, and
+  `set_stroke_chords` answers with it. It can still be put on one chord: the
+  way then plays the notes of that chord, with its different passes counted
+  anew there, and is taken off in the same undo step where fewer than two
+  are left.
 
 The audio of every chord is rendered before the stroke takes the chords, so
 a stroke that is sounding plays what it had until then.

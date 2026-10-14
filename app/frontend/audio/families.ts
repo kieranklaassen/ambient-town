@@ -12,7 +12,7 @@ import type { SoundKind } from '@kieranklaassen/live-mix'
 import { FACTORY_PRESET_CATEGORIES, type FactoryPreset, type FactorySound } from '@kieranklaassen/live-mix/dsp'
 
 import { PRESETS } from './factory'
-import { factorySample, variantSoundSampleId } from './factory-sounds'
+import { factorySample, listedSampleId } from './factory-sounds'
 
 /** A family of instruments: a group of the bank's presets, by its id and the name the lists give it. */
 export interface InstrumentFamily {
@@ -189,12 +189,12 @@ export function familyOfSound(sound: FactorySound): SoundFamily | undefined {
 const familyBySample = new Map<number, SoundFamily | undefined>()
 
 /**
- * The family of a factory sound by its sample id, or by a variant's: bass,
+ * The family of a factory sound by its sample id, by a variant's, or by that of a pass of a way: bass,
  * drums or glitch, and undefined for every other sound, for a sample that is
  * no factory sound, and for one of a pack that has not arrived.
  */
 export function soundFamily(sampleId: number): SoundFamily | undefined {
-  const of = variantSoundSampleId(sampleId) ?? sampleId
+  const of = listedSampleId(sampleId)
   if (familyBySample.has(of)) return familyBySample.get(of)
   const sound = factorySample(of)?.sound
   if (!sound) return undefined

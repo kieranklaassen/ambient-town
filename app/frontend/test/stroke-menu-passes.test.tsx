@@ -20,6 +20,7 @@ import { FACTORY_SAMPLES, isFactorySampleId, type FactorySample, type VaryAmount
 import { chordChoices, chordNameOf } from '@/pages/live/stroke-chords'
 import StrokeMenu from '@/pages/live/stroke-menu'
 import { cellLabel, cellLine, passCells, stayRefusal, withStay } from '@/pages/live/stroke-passes'
+import { wayShown } from '@/pages/live/stroke-ways'
 import { createSampleRegion, type SampleRegion } from '@/pages/live/timeline-model'
 
 import { undescribedControls } from './info-coverage'
@@ -73,6 +74,8 @@ function Page({ laid, pass, takes, brief, spies }: { laid: SampleRegion; pass: n
           shift={0}
           seed={SEED}
           pass={pass}
+          way={{ ...wayShown(held, { seed: SEED }), asksEnded: 0 }}
+          onWay={() => {}}
           onAgain={() => {}}
           vary={VARY}
           onVary={() => {}}
@@ -144,10 +147,12 @@ describe('StrokeMenu, the passes of a stroke that takes chords in turn', () => {
     expect(lit('pass-stay')).toBe(false)
   })
 
-  it('stands under the chords, at the foot of the menu, and every cell of it is a choice', () => {
+  it('stands under the chords and the way, at the foot of the menu, and every cell of it is a choice', () => {
     setup()
     const section = screen.getByTestId('stroke-menu-passes')
-    expect(section.previousElementSibling).toBe(screen.getByTestId('stroke-menu-chords'))
+    // The way is what the chords are, a thing the stroke moves by: it stands between them and the passes they come to.
+    expect(section.previousElementSibling).toBe(screen.getByTestId('stroke-menu-way'))
+    expect(section.previousElementSibling?.previousElementSibling).toBe(screen.getByTestId('stroke-menu-chords'))
     expect(section.nextElementSibling).toBeNull()
     expect([...section.querySelectorAll('button')].map((each) => each.getAttribute('role'))).toEqual(Array.from({ length: 5 }, () => 'menuitemradio'))
     expect([...screen.getByTestId('stroke-menu-pass-actions').querySelectorAll('button')].map((each) => each.dataset.testid)).toEqual(['stroke-menu-pass-stay'])
@@ -446,10 +451,10 @@ describe('StrokeMenu, the keys on a cell of the passes', () => {
 })
 
 describe('StrokeMenu, the passes on a small screen', () => {
-  it('are there as on any other, under the chords', () => {
+  it('are there as on any other, under the chords and the way', () => {
     const { spies } = setup({ brief: true })
     const section = screen.getByTestId('stroke-menu-passes')
-    expect(section.previousElementSibling).toBe(screen.getByTestId('stroke-menu-chords'))
+    expect(section.previousElementSibling?.previousElementSibling).toBe(screen.getByTestId('stroke-menu-chords'))
     expect(labels()).toEqual([`1–4 ${named(0)}`, `5–8 ${named(ONE)}`, `9–12 ${named(TWO)}`, `13–16 ${named(THREE)}`])
     press('pass-5')
     press('pass-stay')

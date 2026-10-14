@@ -611,6 +611,7 @@ describe('usePaletteCommands', () => {
       onScatter: vi.fn(),
       onNewInHand: vi.fn(),
       onStrokeChords: vi.fn(),
+      onStrokeWay: vi.fn(),
       onStrokeStay: vi.fn(),
       soundInHand: 'Low drone',
       onSoundWindow: vi.fn(),
@@ -625,6 +626,7 @@ describe('usePaletteCommands', () => {
       braced: true,
       onLoopWhole: vi.fn(),
       strokeSelected: true,
+      oneStrokeSelected: true,
       partSelected: true,
       agentBusy: true,
       ...over,
@@ -690,6 +692,7 @@ describe('usePaletteCommands', () => {
       'Scatter the hand onto the field',
       'New sound in the hand',
       'Chords of the selected stroke',
+      'Way the selected stroke is played',
       'Stay: keep the selected stroke on the pass that sounds, or let it move',
       'Clean audio: cut the sudden loud parts out of the sound in hand',
       'Pull instrument: make an instrument of the notes in the sound in hand',
@@ -722,6 +725,7 @@ describe('usePaletteCommands', () => {
     byTitle(list, 'Scatter the hand onto the field').run()
     byTitle(list, 'New sound in the hand').run()
     byTitle(list, 'Chords of the selected stroke').run()
+    byTitle(list, 'Way the selected stroke is played').run()
     byTitle(list, 'Stay: keep the selected stroke on the pass that sounds, or let it move').run()
     byTitle(list, 'Show the mix in the bottom bar').run()
     byTitle(list, 'Show the chain in the bottom bar').run()
@@ -742,6 +746,8 @@ describe('usePaletteCommands', () => {
     expect(page.onStopAgent).toHaveBeenCalledTimes(1)
     // The stroke's menu, where its chords are set: it has no key, so Find is how the keyboard gets there.
     expect(page.onStrokeChords).toHaveBeenCalledTimes(1)
+    // The same menu on its Way part: no key either.
+    expect(page.onStrokeWay).toHaveBeenCalledTimes(1)
     // Stay on the pass that sounds, for the selected stroke: no key either.
     expect(page.onStrokeStay).toHaveBeenCalledTimes(1)
     expect(vi.mocked(page.onStripView).mock.calls).toEqual([['mix'], ['chain']])
@@ -788,6 +794,17 @@ describe('usePaletteCommands', () => {
       searchPalette(typed, result.current, []).map((entry) => (entry.kind === 'command' ? entry.command.id : entry.kind))
     for (const typed of ['chords', 'progression', 'harmony', 'right click']) expect(found(typed), typed).toContain('stroke.chords')
     expect(found('chords of the selected stroke')).toEqual(['stroke.chords'])
+  })
+
+  it('finds the way a stroke is played by what it is called and by what it does, and has no key for it', () => {
+    const { result } = renderHook(() => usePaletteCommands(actions()))
+    const row = result.current.find((entry) => entry.id === 'stroke.way')!
+    expect(row).toMatchObject({ title: 'Way the selected stroke is played', group: 'Editing' })
+    expect(row.keys).toBeUndefined()
+    const found = (typed: string) =>
+      searchPalette(typed, result.current, []).map((entry) => (entry.kind === 'command' ? entry.command.id : entry.kind))
+    for (const typed of ['way', 'ways of playing', 'arpeggio', 'another way', 'how far', 'generator']) expect(found(typed), typed).toContain('stroke.way')
+    expect(found('way the selected stroke is played')).toEqual(['stroke.way'])
   })
 
   it('finds the way back from a loop brace by what a person would call it: a row of its own, with no key', () => {
@@ -841,7 +858,7 @@ describe('usePaletteCommands', () => {
     })
     const off = (list: readonly PaletteCommand[]) => list.filter((entry) => entry.disabled).map((entry) => entry.title)
     expect(off(result.current)).toEqual([])
-    rerender(actions({ time, strokeSelected: false }))
+    rerender(actions({ time, strokeSelected: false, oneStrokeSelected: false }))
     expect(off(result.current)).toEqual([
       'Mute or unmute the selected stroke',
       'Reverse the selected stroke',
@@ -850,8 +867,12 @@ describe('usePaletteCommands', () => {
       'Cut the selected strokes, or the selected part',
       'Merge the selected strokes into one',
       'Chords of the selected stroke',
+      'Way the selected stroke is played',
       'Stay: keep the selected stroke on the pass that sounds, or let it move',
     ])
+    // The way a stroke is played is one stroke's: with two selected the rest is there, and the way is not.
+    rerender(actions({ time, strokeSelected: true, oneStrokeSelected: false }))
+    expect(off(result.current)).toEqual(['Way the selected stroke is played'])
     // Crop is about a part of strokes: with strokes selected and no part there is nothing for it.
     rerender(actions({ time, partSelected: false }))
     expect(off(result.current)).toEqual(['Crop to the selected part'])
@@ -915,6 +936,7 @@ describe('the tempo, set in Find', () => {
       onScatter: nothing,
       onNewInHand: nothing,
       onStrokeChords: nothing,
+      onStrokeWay: nothing,
       onStrokeStay: nothing,
       soundInHand: null,
       onSoundWindow: nothing,
@@ -927,6 +949,7 @@ describe('the tempo, set in Find', () => {
       onGrid: vi.fn(),
       loopEnabled: true,
       strokeSelected: false,
+      oneStrokeSelected: false,
       partSelected: false,
       ...over,
     }

@@ -437,6 +437,7 @@ describe('the sounds of a remote', () => {
     expect(soundRefusedLine('pack', MAIN)).toBe('Mac app does not have that pack yet. Pick a sound from another.')
     expect(soundRefusedLine('library', MAIN)).toBe('Mac app cannot play Library sounds. Pick a factory sound.')
     expect(soundRefusedLine('variant', MAIN)).toBe('No stroke of the piece plays that variant. Pick the sound as it is listed.')
+    expect(soundRefusedLine('pass', MAIN)).toBe("That is one pass of a stroke's way, not a sound. Pick the sound as it is listed.")
     expect(soundRefusedLine('unknown', MAIN)).toBe('This station does not know that sound. Pick one from the lists.')
   })
 

@@ -23,7 +23,7 @@ import {
   strokeGainDb,
   type ClipFades,
 } from './timeline-clips'
-import { strokeAudioIds, type Sounding } from './stroke-chords'
+import { strokeAudioIds, takesTurns, type Sounding } from './stroke-chords'
 import type { AutomationPoint, SampleRegion } from './timeline-model'
 
 /** The level an automation value of 0 stands for; the utility device treats it as silence. */
@@ -36,14 +36,18 @@ export { AUTOMATION_RANGE_DB, sampleSourceId }
 /**
  * The turns a stroke's clip takes, or undefined for a stroke that plays one
  * audio on every pass. The engine takes them: each chord's audio for `every`
- * passes of the stroke's lane (`stroke-chords.ts`). What the field draws of a
- * stroke's passes is read from here too (`stroke-pass-marks.ts`), so a new way
- * for a stroke to change from pass to pass is written here once.
+ * passes of the stroke's lane (`stroke-chords.ts`), or each place of a way's
+ * order for as many passes as the way holds one (`stroke-ways.ts`). What the
+ * field draws of a stroke's passes is read from here too
+ * (`stroke-pass-marks.ts`), so a new way for a stroke to change from pass to
+ * pass is written here once.
  */
 export function strokeTurns(region: Sounding, audio: readonly number[] = strokeAudioIds(region)): ClipTurns | undefined {
-  if (!region.chords) return undefined
   if (audio.length <= 1) return undefined
-  return { sourceIds: audio.map(sampleSourceId), ...(region.chords.every > 1 ? { every: region.chords.every } : {}) }
+  // A stroke has chords in turn or a way: whichever gave it more than one audio says how long each lasts.
+  const every = takesTurns(region) ? region.chords?.every : region.way?.holds
+  if (every === undefined) return undefined
+  return { sourceIds: audio.map(sampleSourceId), ...(every > 1 ? { every } : {}) }
 }
 
 /**

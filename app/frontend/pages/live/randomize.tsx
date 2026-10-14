@@ -125,7 +125,7 @@ export function RandomizeSection({ amounts, onChange, held, again, chance, brief
           label="Again"
           keys={shortcutLabel('stroke.vary')}
           held={held}
-          info={{ title: 'Again', text: 'Gives this stroke another variant of its sound: the sound played once more at the amounts Vary is at, with other notes where it has them. Its chords stay as they are set here.' }}
+          info={{ title: 'Again', text: 'Gives this stroke another variant of its sound: the sound played once more at the amounts Vary is at, with other notes where it has them. Its chords stay as they are set here, and so does the way it is played, counted anew on the new notes.' }}
           onPick={again.onPick}
           testId={again.testId}
         />
