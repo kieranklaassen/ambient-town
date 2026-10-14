@@ -158,6 +158,9 @@ const SOUNDS = {
   stop_audition: MAIN,
   save_sound_to_library: refuse('sounds'),
   delete_library_sound: refuse('sounds'),
+  // Which folders this copy of the app lists under Local is the app's own, on any station. Their files are not what a remote lists, and the answer says so.
+  list_local_folders: HERE,
+  remove_local_folder: refuse('sounds'),
   clear_local_sounds: refuse('sounds'),
   // Read where everything they describe is made and heard.
   list_devices: MAIN,
@@ -226,6 +229,8 @@ const STROKES = {
 // The mixer and the chains. Both are switched off on a remote, and what they read (levels, meters, the devices as they stand) is the engine's.
 const MIX = {
   get_mix: MAIN,
+  // The ears are on the engine, and the timeline that is played for them is the main station's.
+  listen: MAIN,
   set_sound_mix: refuse('mixer'),
   set_channel_mix: refuse('mixer'),
   // The peaks a strip holds are read where the sound is: a remote's strips hold none.

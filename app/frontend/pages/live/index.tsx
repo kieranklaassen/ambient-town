@@ -166,7 +166,8 @@ import { LoopOfferWindow } from './loop-offer-window'
 import { playedDocumentOf } from './played-piece'
 import { type LiveInputState } from './live-input-controls'
 import { linkInputsHere } from './live-input-settings'
-import { isLocalFileOf, revokeLocalSampleUrls } from './local-folder'
+import { isLocalFileOf, type LocalFileName } from './local-folder'
+import { MEMOS_FOLDER_ID, folderSamples, sameFolderSamples, type LocalFolderView, type LocalFoldersPane } from './local-folders'
 import type { InstrumentFormat } from '@/audio/instrument-files'
 import { instrumentPatchId, instrumentStamp, renderInstrumentPreview } from '@/audio/instrument-preview'
 import { ZONE_INSTRUMENT } from '@/audio/made-instruments'
@@ -394,7 +395,7 @@ import { useStationAgent } from './use-station-agent'
 import { SwitchedOffContext, useStationNotes, useSwitchedOff } from './use-station-notes'
 import { useValue } from './value-store'
 import { resetFocusedControl, useLiveShortcuts } from './use-live-shortcuts'
-import { macAppDownload, type DesktopApp } from './mac-app-link'
+import MacAppLink, { macAppDownload, type DesktopApp } from './mac-app-link'
 import { useMapping } from './use-mapping'
 import { useVoiceMap } from './use-voice-map'
 import { useOutsideAgent } from './use-outside-agent'
@@ -464,6 +465,7 @@ import { useStrokeAge } from './use-stroke-age'
 import { takesNamed, useTakes } from './use-takes'
 import { useFocusMode } from './use-focus-mode'
 import { useMixerKey } from './use-mixer-key'
+import { useLocalFolders } from './use-local-folders'
 import { useWatchedFolder } from './use-watched-folder'
 import { LONG_RECORDING_BYTES, sameSamples, watchedIds, watchedSamples, type WatchedFile } from './watched-folder'
 import { useWorkstationPanes } from './use-workstation-panes'
@@ -512,6 +514,8 @@ const NO_LINK_NAMES: readonly string[] = []
 const NO_KINDS: readonly ('wav' | 'mp3')[] = []
 /** What a browser, or the desktop app before it has answered, has of a watched folder. */
 const NO_WATCHED_FILES: readonly WatchedFile[] = []
+/** The sounds of the folders added under Local, by folder, before any is listed. */
+const NO_ADDED_SOUNDS: ReadonlyMap<string, readonly SampleItem[]> = new Map()
 /** How long the bar under the field in focus mode says what a press did. */
 const HAND_SAY_MS = 4500
 /** How long the line that says what a tap of two or three fingers did stays. */
@@ -943,13 +947,14 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         watchPressure: watchBrowserPressure,
       }),
   )
-  // The Local sounds: the files of a folder opened by hand, and in the desktop app those of the
-  // folder it watches (watched-folder.ts), which are listed by themselves and come first.
-  const [openedSamples, setOpenedSamples] = useState<SampleItem[]>([])
-  const [localFolderName, setLocalFolderName] = useState<string | null>(null)
+  // The Local sounds: the files of the folders added under Local (local-folders.ts), and in the
+  // desktop app those of the folder it watches for voice memos (watched-folder.ts), which come first.
+  const localFolders = useLocalFolders()
+  const [addedSounds, setAddedSounds] = useState<ReadonlyMap<string, readonly SampleItem[]>>(NO_ADDED_SOUNDS)
+  const openedSamples = useMemo(() => [...addedSounds.values()].flat(), [addedSounds])
   const watchedFolder = useWatchedFolder()
   const [watchedSounds, setWatchedSounds] = useState<SampleItem[]>([])
-  // The id each watched file has here, by its key, and which of them are long recordings.
+  // The id each file of those folders has here, by its key, and which of the recordings are long.
   const watchedIdsRef = useRef<ReadonlyMap<string, number>>(new Map())
   const longRecordingsRef = useRef<ReadonlySet<number>>(new Set())
   const localSamples = useMemo(() => [...watchedSounds, ...openedSamples], [watchedSounds, openedSamples])
@@ -1408,9 +1413,11 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   const failedLoadsRef = useRef(new Set<string>())
   const localSamplesRef = useRef(localSamples)
   localSamplesRef.current = localSamples
-  // The two lists apart: a watched file is a sound of the piece by that folder's own rule, one opened by hand by its name.
-  const localListsRef = useRef({ opened: openedSamples, watched: watchedSounds })
-  localListsRef.current = { opened: openedSamples, watched: watchedSounds }
+  // The two lists apart: a recording is a sound of the piece by the watched folder's own rule, a file of an added folder by
+  // its name, or by the bare name a file input gave it before folders were a tree.
+  const addedNamesRef = useRef<readonly LocalFileName[]>([])
+  const localListsRef = useRef({ opened: addedNamesRef.current, watched: watchedSounds })
+  localListsRef.current = { opened: addedNamesRef.current, watched: watchedSounds }
 
   // The variants the piece's strokes play (stroke-variants.ts), each with where its audio comes from.
   const pieceVariants = useMemo(() => {
@@ -1443,7 +1450,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       null,
     [library, sounds],
   )
-  // Local sounds the arrangement uses: a file of the same name takes its place when a folder is opened.
+  // Local sounds the arrangement uses: a file of the same name takes its place when its folder is listed.
   const knownLocalSounds = useMemo(
     () =>
       sounds
@@ -1451,25 +1458,71 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
         .map((sound) => ({ id: sound.sampleId, name: sound.name })),
     [sounds],
   )
-  // The ones a folder opened by hand may take the place of: not those a watched file already is.
-  const knownToOpen = useMemo(() => {
-    const watched = new Set(watchedSounds.map((sample) => sample.id))
-    return watched.size === 0 ? knownLocalSounds : knownLocalSounds.filter((sound) => !watched.has(sound.id))
-  }, [knownLocalSounds, watchedSounds])
 
-  // What the desktop app says is in the folder it watches becomes Local sounds: when the app has
-  // answered, when a recording arrives, goes or is written again, and when a piece that knows one
-  // of them by name is opened.
+  // What is in the folders under Local becomes Local sounds: the recordings of the folder the
+  // desktop app watches, then the files of each folder added. They are given their ids together,
+  // so no two files share one: when a folder is listed, when a file arrives, goes or is written
+  // again, and when a piece that knows one of them by name is opened.
   const watchedFiles = watchedFolder?.status?.files ?? NO_WATCHED_FILES
+  const addedFolders = localFolders.folders
   useEffect(() => {
-    const ids = watchedIds(watchedFiles, watchedIdsRef.current, openedSamples, knownLocalSounds)
+    const ids = watchedIds(
+      [...watchedFiles, ...addedFolders.flatMap((folder) => folder.files)],
+      watchedIdsRef.current,
+      [],
+      knownLocalSounds,
+    )
     watchedIdsRef.current = ids
     longRecordingsRef.current = new Set(
       watchedFiles.filter((file) => file.size >= LONG_RECORDING_BYTES).map((file) => ids.get(file.key) as number),
     )
-    const next = watchedSamples(watchedFiles, ids)
-    if (!sameSamples(next, watchedSounds)) changeWatchedSounds(next)
-  }, [watchedFiles, openedSamples, knownLocalSounds])
+    addedNamesRef.current = addedFolders.flatMap((folder) =>
+      folder.files.flatMap((file) => (ids.has(file.key) ? [{ id: ids.get(file.key) as number, name: file.name, former: file.former }] : [])),
+    )
+    localListsRef.current = { ...localListsRef.current, opened: addedNamesRef.current }
+    const recordings = watchedSamples(watchedFiles, ids)
+    const added = new Map(addedFolders.map((folder) => [folder.id, folderSamples(folder.files, ids)]))
+    if (!sameSamples(recordings, watchedSounds) || !sameFolderSamples(added, addedSounds)) changeLocalSounds(recordings, added)
+  }, [watchedFiles, addedFolders, knownLocalSounds])
+  // Those folders as the pane draws them: the one for voice memos, which the desktop app always has, then the ones added.
+  const localFolderViews = useMemo(() => {
+    const views: LocalFolderView[] = []
+    if (watchedFolder) {
+      const { status } = watchedFolder
+      views.push({
+        id: MEMOS_FOLDER_ID,
+        kind: 'memos',
+        name: status?.folder?.name ?? null,
+        path: status?.folder?.path ?? null,
+        samples: watchedSounds,
+        error: watchedFolder.note ?? status?.error ?? null,
+        more: status?.more ?? 0,
+        asks: false,
+        reading: status === null,
+        again: false,
+      })
+    }
+    for (const { id, name, path, error, more, asks, reading, again } of addedFolders) {
+      views.push({ id, kind: 'added', name, path, samples: addedSounds.get(id) ?? [], error, more, asks, reading, again })
+    }
+    return views
+  }, [watchedFolder, watchedSounds, addedFolders, addedSounds])
+  const localFoldersPane = useMemo<LocalFoldersPane>(
+    () => ({
+      folders: localFolderViews,
+      way: localFolders.way,
+      kept: localFolders.kept,
+      busy: localFolders.busy,
+      note: localFolders.note,
+      add: localFolders.add,
+      addFiles: localFolders.addFiles,
+      remove: (id) => void localFolders.remove(id),
+      allow: (id) => void localFolders.allow(id),
+      look: (id) => void localFolders.look(id),
+      chooseMemos: watchedFolder ? () => void watchedFolder.choose() : undefined,
+    }),
+    [localFolderViews, localFolders, watchedFolder],
+  )
 
   // Ableton Link, in the desktop app: the plug-in host is the peer, and the
   // field follows the session it is in. What Link asks of the page it asks
@@ -2063,10 +2116,6 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     if (playingRef.current !== null && playingRef.current !== playing) noteRouter.handOver()
     playingRef.current = playing
   }, [rendered, started, noteRouter])
-
-  useEffect(() => () => {
-    revokeLocalSampleUrls(localSamplesRef.current)
-  }, [])
 
   // The made instrument the piece names: found in the library, read from its take and handed to the
   // Zone Sampler. One that is not here leaves the piece open and the keys on the device's own tones.
@@ -2884,8 +2933,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
   )
 
   // A piece saved before a pan took one channel as it takes two listens for its sounds
-  // (audio/one-channel.ts). A folder opened by hand before the piece may list another file under
-  // the number of one of its Local sounds, and that file says nothing of the piece's sound.
+  // (audio/one-channel.ts). A folder added under Local is listed whatever piece is open, and may list
+  // another file under the number of one of its Local sounds: that file says nothing of the piece's sound.
   const isPieceAudio = useCallback(
     (sampleId: number): boolean => {
       const sound = arrangement.snapshot.sounds.find((entry) => entry.sampleId === sampleId)
@@ -3073,7 +3122,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
       device: (key) => warmDevice(key),
     },
     // Said again when there is something new to prepare with or for.
-    `${started} ${brushSample?.id ?? ''} ${localFolderName ?? ''} ${watchedSounds.length} ${samples.length} ${madeSamples.length} ${scale.root} ${scale.scale}`,
+    `${started} ${brushSample?.id ?? ''} ${openedSamples.length} ${watchedSounds.length} ${samples.length} ${madeSamples.length} ${scale.root} ${scale.scale}`,
   )
 
   // Every device's module is fetched and compiled once audio runs, while the page has nothing else to do: picking an instrument or adding an effect then only has to start it.
@@ -3286,45 +3335,27 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     if (brushSample && gone.has(brushSample.id)) setBrushSample(null)
   }
 
-  /** The files of the folder opened by hand changed: opened, opened again, or cleared. */
-  function changeLocalSamples(next: SampleItem[], folderName: string | null) {
-    // The Local list holds the watched folder's files too, and those are not this folder's to change.
-    const watched = new Set(watchedSounds.map((sample) => sample.id))
-    const opened = next.filter((sample) => !watched.has(sample.id))
-    const nextIds = new Set(opened.map((sample) => sample.id))
-    letLocalSoundsGo(new Set(openedSamples.filter((sample) => !nextIds.has(sample.id)).map((sample) => sample.id)))
-    // A file picked again may have changed; let it be fetched afresh, and say afresh whether it reads.
-    failedLoadsRef.current.clear()
-    retryPreloads()
-    setSampleFaults((faults) => withoutFaults(faults, [...openedSamples, ...opened].map((sample) => sample.id)))
-    setOpenedSamples(opened)
-    setLocalFolderName(folderName)
-  }
-
   /**
-   * The watched folder's files changed: the app answered, a recording
-   * arrived or went, or one was written again, which gives it another address
-   * under the id it had.
+   * The files of the folders under Local changed: a folder was added, read or
+   * taken off the list, the app answered, a file arrived or went, or one was
+   * written again, which gives it another address under the id it had. So
+   * does a file that is another sound's by now: an id is one file's at a time.
    */
-  function changeWatchedSounds(next: SampleItem[]) {
-    const now = new Map(next.map((sample) => [sample.id, sample.url]))
-    const gone = new Set(watchedSounds.filter((sample) => !now.has(sample.id)).map((sample) => sample.id))
-    const rewritten = watchedSounds.filter((sample) => now.has(sample.id) && now.get(sample.id) !== sample.url)
+  function changeLocalSounds(recordings: SampleItem[], added: ReadonlyMap<string, readonly SampleItem[]>) {
+    const before = [...watchedSounds, ...openedSamples]
+    const now = new Map([...recordings, ...[...added.values()].flat()].map((sample) => [sample.id, sample.url]))
+    const gone = new Set(before.filter((sample) => !now.has(sample.id)).map((sample) => sample.id))
+    const rewritten = before.filter((sample) => now.has(sample.id) && now.get(sample.id) !== sample.url)
     const stale = new Set([...gone, ...rewritten.map((sample) => sample.id)])
     letLocalSoundsGo(stale, gone)
     if (stale.size > 0) {
-      // Only what changed is tried afresh: a recording that cannot be read still says so on its row.
+      // Only what changed is tried afresh: a file that cannot be read still says so on its row.
       failedLoadsRef.current.clear()
       retryPreloads()
       setSampleFaults((faults) => withoutFaults(faults, [...stale]))
     }
-    setWatchedSounds(next)
-  }
-
-  /** Closes the folder opened by hand. The watched folder's files stay listed. */
-  function clearLocalSamples() {
-    revokeLocalSampleUrls(openedSamples)
-    changeLocalSamples([], null)
+    setWatchedSounds(recordings)
+    setAddedSounds(added)
   }
 
   /** Sends audio to the account's library, as the Library tab's Upload does with a file. */
@@ -6179,7 +6210,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     exportFadeIn: exportChoices.fadeIn,
     exportFadeInSec: exportChoices.fadeInSec,
     sounds: soundEntries,
-    localFolderName,
+    localFolders: { folders: localFolderViews, way: localFolders.way, kept: localFolders.kept },
     watchedFolder: watchedFolder ? (watchedFolder.status ?? 'asking') : null,
     appUpdate: appUpdate ? (appUpdate.status ?? 'asking') : null,
     sampleInfo,
@@ -6306,7 +6337,14 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     removeMadeSound,
     playSample,
     stopSample,
-    clearLocalSamples,
+    clearLocalSamples: () => localFolders.removeAll(),
+    removeLocalFolder: (id) => localFolders.remove(id),
+    lookAtLocalFolders: async (id) => {
+      await localFolders.look(id)
+      // A folder's files are its sounds one render after the folder is read: the ids are given once it is listed.
+      // This waits for the first, and the tool that asked waits for the next, so it counts what was just read.
+      await agent.settle()
+    },
     lookAtWatchedFolder: async () => watchedFolder?.look(),
     stopWatchingFolder: async () => watchedFolder?.forget(),
     // Restarting with a newer build is not handed over: no tool quits the app under someone who is playing.
@@ -7082,6 +7120,18 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
     // Focus mode puts both bars away, and the group is not drawn: no text says it is anywhere but the settings.
     cellsAt: layout.focus ? undefined : layout.statusRows > 0 ? 'foot' : 'menu',
   }
+  // The way to the Mac app in plain sight, beside the settings, which have it as a row: in the status
+  // bar, where the hint gives it the room, since the top bar would take a row more for it in a window
+  // 1366 to 1512 wide; on a small screen in the top bar's menu, after the settings.
+  const macAppCell = macApp && (
+    <MacAppLink
+      url={macApp.url}
+      className="al-cell min-w-0 shrink border-l border-r-0 px-2"
+      title="Download Ambient Town for the Mac (opens in a new tab)"
+      onClick={() => setMenuOpen(false)}
+      testId="mac-app-cell"
+    />
+  )
   const settingsCell = (
     <SettingsMenu
       open={settingsOpen}
@@ -7298,7 +7348,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           {...infoProps(
             'Top bar',
             layout.menuBar
-              ? `Playing, recording, undo and redo, in one row on a screen this small. Menu, at its left, opens the rest under it: saving, Link, ${byTempo ? 'the tempo, the time signature and the grid, ' : ''}the key, the seed, export and publish, the computer keyboard, the mapping modes, the info view, the agent and the settings. Notes about the audio show under the row.${byTempo ? '' : NO_TEMPO_CELL}`
+              ? `Playing, recording, undo and redo, in one row on a screen this small. Menu, at its left, opens the rest under it: saving, Link, ${byTempo ? 'the tempo, the time signature and the grid, ' : ''}the key, the seed, export and publish, the computer keyboard, the mapping modes, the info view, the agent${macApp ? ', the settings and the way to the Mac app' : ' and the settings'}. Notes about the audio show under the row.${byTempo ? '' : NO_TEMPO_CELL}`
               : `From the left: the browser switch, the session and its file, then playing and recording, where the playhead is, Link and the key. On the right: the output level, export with publish and the agent, and at the end, as in Ableton Live, the computer keyboard, the Key and MIDI mapping modes and the load of the audio engine. Notes about the audio, exports and uploads show in between. In a window too narrow for one row the right half goes onto a second row, so nothing is cut off.${byTempo ? ' The tempo, the time signature and the grid are at the foot of the page, beside undo.' : NO_TEMPO_CELL}`,
           )}
         >
@@ -7482,6 +7532,7 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           {hosted && <SignInCell sessions={saved} panel={sessionPanel} onPanelChange={setSessionPanel} />}
           {/* Where there is no status bar to hold it: a small screen, and focus mode, where its key still opens the panel. */}
           {layout.statusRows === 0 && settingsCell}
+          {layout.statusRows === 0 && macAppCell}
           {/* As at the right end of Ableton Live's control bar: the computer keyboard, Key, MIDI, then the load. */}
           {!layout.menuBar && mapCells}
           {!layout.menuBar && perfCell}
@@ -7635,9 +7686,8 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             />
           }
           localSamples={remoteSounds?.lists.local ?? localSamples}
-          localFolderName={localFolderName}
-          // On a remote the Local list is the main station's, and the folder this app watches is not what fills it.
-          watchedFolder={watchedFolder && !remoteSounds ? watchedFolder.status : undefined}
+          // On a remote the Local list is the main station's, and the folders of this one are not what fills it.
+          localFolders={remoteSounds ? undefined : localFoldersPane}
           // A remote has no audio of its own to start: what is played from the list is heard on the main station.
           enabled={started || remoteSounds !== null}
           playingSampleId={playingSampleId}
@@ -7662,8 +7712,6 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
           inPiece={samplesInPiece}
           sampleInfo={shownInfo}
           sampleFaults={sampleFaults}
-          knownLocalSounds={knownToOpen}
-          onLocalSamplesChange={changeLocalSamples}
         >
           <PaneSplitter
             orientation="vertical"
@@ -8451,9 +8499,11 @@ export default function Live({ samples: servedSamples, agent: agentServer, accou
             performing={perform.performing}
             onPerformShownChange={togglePerform}
             view={<FocusCell on={focus.on} onChange={setFocusMode} className="al-gap" />}
+            macApp={macApp !== null}
           >
             {byTempo && <TimeCells time={timeControls} />}
             {historyCells}
+            {macAppCell}
             {settingsCell}
           </StatusBar>
         )}

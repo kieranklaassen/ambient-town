@@ -66,6 +66,13 @@ const SETTLE_MS = 2000
 const QUIET_MS = 400
 /** And it is read this often whatever the system says: not every disk tells of its changes. */
 const POLL_MS = 10_000
+/**
+ * How many times as long as a reading took the folder is left alone before
+ * it is read again by itself. A folder of a few hundred files is read in
+ * a few milliseconds and is not held back by it; a whole drive that takes
+ * seconds to walk is walked once in a minute or two and not without end.
+ */
+const REST = 20
 
 const extensionOf = (name) => extname(name).slice(1).toLowerCase()
 const isAudioName = (name) => AUDIO_EXTENSIONS.includes(extensionOf(name))
@@ -236,11 +243,11 @@ export async function titleOf(path) {
 // The folder -----------------------------------------------------------------------
 
 /** Why the folder could not be read, in words for the person. */
-function whyUnread(error, platform) {
+function whyUnread(error, platform, holds) {
   switch (error?.code) {
     case 'ENOENT':
     case 'ENOTDIR':
-      return 'The folder is not there now. Its recordings are listed again when it is back.'
+      return `The folder is not there now. Its ${holds} are listed again when it is back.`
     case 'EPERM':
     case 'EACCES':
       return platform === 'darwin'
@@ -264,6 +271,9 @@ export class WatchedFolder {
   #listed = new Map()
   /** The title read from each file, kept while the file stays as it was. */
   #titles = new Map()
+  /** How long the last reading of the folder took, and when it was done. */
+  #took = 0
+  #ended = 0
 
   /**
    * @param {object} options
@@ -275,6 +285,14 @@ export class WatchedFolder {
    * @param {(status: object) => void} [options.onChange]  What the page is told changed.
    * @param {object} [options.fs]  `readdir` and `stat`, for a test to stand in for.
    * @param {typeof watchFolder} [options.watch]  The system's word that something changed in a folder.
+   * @param {{ read(): { folder?: unknown, names?: unknown } | null, write(kept: { folder: string | null, names: object }): void }} [options.kept]
+   *   Where the folder and its files' names are kept, in place of this folder's own file in `dir`: one of several
+   *   folders is kept in a file they share (`local-folders.mjs`).
+   * @param {string} [options.salt]  Goes into every key, so two folders that each hold `Kick.wav` hand out two keys.
+   * @param {boolean} [options.titles]  False lists every file under its own name and reads no title from it.
+   * @param {number} [options.maxFiles]  How many files are listed; a folder with more says how many were left out.
+   * @param {number} [options.maxDepth]  How far under the folder a file is looked for.
+   * @param {string} [options.holds]  What its audio files are called when a line speaks of them.
    */
   constructor({
     dir,
@@ -289,8 +307,20 @@ export class WatchedFolder {
     settleMs = SETTLE_MS,
     quietMs = QUIET_MS,
     pollMs = POLL_MS,
+    kept = null,
+    salt = '',
+    titles = true,
+    maxFiles = MAX_FILES,
+    maxDepth = MAX_DEPTH,
+    holds = 'recordings',
   }) {
-    this.keptIn = join(dir, WATCHED_FILE)
+    this.keptIn = kept ? null : join(dir, WATCHED_FILE)
+    this.kept = kept
+    this.salt = salt
+    this.titles = titles
+    this.maxFiles = maxFiles
+    this.maxDepth = maxDepth
+    this.holds = holds
     this.home = home
     this.suggestions = suggestions
     this.dialogs = dialogs
@@ -302,11 +332,11 @@ export class WatchedFolder {
     this.settleMs = settleMs
     this.quietMs = quietMs
     this.pollMs = pollMs
-    const kept = this.#read()
+    const before = this.#read()
     /** The folder watched, as the place it is; null while none is. */
-    this.folder = kept.folder
+    this.folder = before.folder
     /** The names each file has gone by, by where it is under the folder, the one it goes by now first. */
-    this.names = kept.names
+    this.names = before.names
     this.files = []
     this.error = null
     /** How many audio files were left out because the folder has more than are listed. */
@@ -315,7 +345,7 @@ export class WatchedFolder {
 
   #read() {
     try {
-      const kept = JSON.parse(readFileSync(this.keptIn, 'utf8'))
+      const kept = this.kept ? this.kept.read() : JSON.parse(readFileSync(this.keptIn, 'utf8'))
       const names = {}
       if (kept?.names && typeof kept.names === 'object') {
         for (const [relative, gone] of Object.entries(kept.names)) {
@@ -330,6 +360,10 @@ export class WatchedFolder {
   }
 
   #keep() {
+    if (this.kept) {
+      this.kept.write({ folder: this.folder, names: this.names })
+      return
+    }
     try {
       mkdirSync(dirname(this.keptIn), { recursive: true })
       // The names of somebody's recordings: for them alone to read, as the sign-in beside it is.
@@ -420,7 +454,9 @@ export class WatchedFolder {
     this.#unwatch()
     if (this.folder === null) return
     this.#hear()
-    this.#poll = setInterval(() => void this.look(), this.pollMs)
+    this.#poll = setInterval(() => {
+      if (this.#rest() === 0) void this.look()
+    }, this.pollMs)
     this.#poll.unref?.()
   }
 
@@ -453,9 +489,15 @@ export class WatchedFolder {
     this.#soon = null
   }
 
+  /** How long the folder is still left alone after its last reading: nothing, unless that reading took long. */
+  #rest() {
+    return Math.max(0, this.#ended + this.#took * REST - this.now())
+  }
+
+  /** Reads the folder in `ms`, or once it has been left alone long enough after the last reading. */
   #lookIn(ms) {
     clearTimeout(this.#soon)
-    this.#soon = setTimeout(() => void this.look(), ms)
+    this.#soon = setTimeout(() => void this.look(), Math.max(ms, this.#rest()))
     this.#soon.unref?.()
   }
 
@@ -473,11 +515,11 @@ export class WatchedFolder {
         const relative = prefix ? `${prefix}/${entry.name}` : entry.name
         if (entry.isDirectory()) {
           // A folder under it that cannot be read is passed over; the folder itself not being readable is said.
-          if (depth < MAX_DEPTH) await into(path, relative, depth + 1).catch(() => {})
+          if (depth < this.maxDepth) await into(path, relative, depth + 1).catch(() => {})
           continue
         }
         if (!entry.isFile() || !isAudioName(entry.name)) continue
-        if (found.length >= MAX_FILES) {
+        if (found.length >= this.maxFiles) {
           more += 1
           continue
         }
@@ -491,7 +533,7 @@ export class WatchedFolder {
 
   /** A file's title, read once for as long as the file stays as it is. */
   async #title(file) {
-    if (extensionOf(file.relative) !== 'm4a') return null
+    if (!this.titles || extensionOf(file.relative) !== 'm4a') return null
     const held = this.#titles.get(file.relative)
     if (held && held.size === file.size && held.modified === file.modified) return held.title
     const title = await titleOf(file.path)
@@ -505,11 +547,14 @@ export class WatchedFolder {
     let more = 0
     let error = null
     if (folder !== null) {
+      const began = this.now()
       try {
         ;({ found, more } = await this.#walk(folder))
       } catch (failure) {
-        error = whyUnread(failure, this.platform)
+        error = whyUnread(failure, this.platform, this.holds)
       }
+      this.#ended = this.now()
+      this.#took = this.#ended - began
     }
     // Another folder was picked, or this one let go, while it was read.
     if (folder !== this.folder) return
@@ -555,23 +600,24 @@ export class WatchedFolder {
       }
       taken.add(name)
 
-      const gone = this.names[file.relative] ?? []
+      // A file that never goes by a title has had no other name: there is nothing to keep of it.
+      const gone = this.titles ? (this.names[file.relative] ?? []) : [name]
       if (gone[0] !== name) {
         this.names[file.relative] = [name, ...gone.filter((other) => other !== name)].slice(0, NAMES_KEPT)
         renamed = true
       }
-      const key = keyOf(file.relative)
+      const key = keyOf(this.salt + file.relative)
       listed.set(key, file.path)
       files.push({
         key,
         name,
-        former: this.names[file.relative].slice(1),
+        former: this.titles ? this.names[file.relative].slice(1) : [],
         size: file.size,
         modified: file.modified,
       })
     }
     // What is known of a file that has gone goes with it, unless the folder itself could not be read just now.
-    if (error === null) {
+    if (error === null && this.titles) {
       const there = new Set(found.map((file) => file.relative))
       for (const relative of [...this.#titles.keys()]) if (!there.has(relative)) this.#titles.delete(relative)
       for (const relative of Object.keys(this.names)) {

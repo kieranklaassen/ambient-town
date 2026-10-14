@@ -85,6 +85,7 @@ import {
   isNoteDevice,
   type Author,
   type ChannelStrip,
+  type Device,
   type DeviceRegistry,
   type Engine,
   type EngineOptions,
@@ -617,7 +618,29 @@ export interface LiveEngineDeviceOptions {
    * out, the graph follows that one.
    */
   played?: ScoreDocument
+  /** How the ears of `openEars` are made. */
+  ears?: TakeRecorderOptions
 }
+
+/**
+ * Ears on a channel (`LiveEngine.openEars`): captures that hear it and are
+ * never in the path that is heard. Each hears nothing until it is started.
+ */
+export interface ChannelEars {
+  /** What the channel sends on, after its effects, pan, fader and mute; on the master, what goes out. */
+  out: TakeRecorder
+  /** What goes into the first of its effects; null where the chain was not asked for. */
+  into: TakeRecorder | null
+  /** What comes out of each of its effects, in signal order. */
+  after: readonly { device: Device; ear: TakeRecorder }[]
+  /** Takes every ear off the channel and ends it. */
+  close(): void
+}
+
+/** Frames in a chunk an ear hands over: the level over time is read in tenths of a second, so nothing finer is needed. */
+const EAR_CHUNK_FRAMES = 4096
+/** How often the ears of a channel are made anew when its chain changed while they were being made. */
+const EAR_TRIES = 3
 
 export class LiveEngine {
   readonly context: AudioContext
@@ -678,6 +701,7 @@ export class LiveEngine {
   // The sine cores whose port already hands their answers to `syncs`.
   private readonly answering = new WeakSet<InstrumentDevice>()
   private sampleInstruments: ReadonlySet<string> = SAMPLE_DEVICE_IDS
+  private earDevices: TakeRecorderOptions = {}
   private inputStream: MediaStream | null = null
   // The node played in as the live input in place of a stream; it is its owner's to end.
   private inputNode: AudioNode | null = null
@@ -980,6 +1004,7 @@ export class LiveEngine {
         audition,
       )
       if (devices.sampleInstruments) live.sampleInstruments = devices.sampleInstruments
+      if (devices.ears) live.earDevices = devices.ears
       // The vibe the arrangement was saved with is there before the first sound.
       live.followVibe({ settle: false })
       await live.whenVibeSettled()
@@ -1638,6 +1663,82 @@ export class LiveEngine {
       case 'master':
         return { host: this.engine.master, pinned: MASTER_PINNED_INSERTS }
     }
+  }
+
+  /**
+   * Ears on a channel, for whoever listens in numbers and not through the
+   * speakers (`hearing.ts`, the agent's `listen`): one on what the channel
+   * sends on, and with `chain` one on what goes into its effects and one on
+   * what comes out of each. The Sound channel needs the sample whose strokes
+   * it is; null for a sound that has no track. They are the caller's to
+   * start and to close, and nothing of them is kept.
+   */
+  async openEars(
+    channel: EffectChannel,
+    sampleId: number | null = null,
+    { chain = false }: { chain?: boolean } = {},
+  ): Promise<ChannelEars | null> {
+    const make = () => TakeRecorder.create(this.context, { chunkFrames: EAR_CHUNK_FRAMES, ...this.earDevices })
+    for (let tries = 0; tries < EAR_TRIES; tries += 1) {
+      const target = this.effectHost(channel, sampleId)
+      if (!target) return null
+      const effects = chain ? target.host.inserts.slice(target.pinned) : []
+      const made = await Promise.allSettled([make(), ...(chain ? [make(), ...effects.map(make)] : [])])
+      const failed = made.find((one) => one.status === 'rejected')
+      if (failed) {
+        // One that could not be made leaves none behind.
+        for (const one of made) if (one.status === 'fulfilled') one.value.dispose()
+        throw failed.reason
+      }
+      const [out, into, ...after] = made.map((one) => (one as PromiseFulfilledResult<TakeRecorder>).value) as [TakeRecorder, ...TakeRecorder[]]
+      const ears = [out, ...(into ? [into] : []), ...after]
+      // The worklets loaded meanwhile: the chain is listened to as it stands now, or the ears are made again.
+      const now = this.effectHost(channel, sampleId)
+      const stands =
+        now?.host === target.host &&
+        (!chain ||
+          (now.host.inserts.length === target.pinned + effects.length &&
+            effects.every((device, index) => now.host.inserts[target.pinned + index] === device)))
+      if (!stands) {
+        for (const ear of ears) ear.dispose()
+        if (!now) return null
+        continue
+      }
+      // The master is a bus, which hands out copies of what leaves it; every other channel is a strip.
+      const strip =
+        channel === 'instrument'
+          ? this.synth.strip
+          : channel === 'input'
+            ? this.input.strip
+            : channel === 'sound' && sampleId !== null
+              ? (this.channelStrip(sampleId)?.strip ?? null)
+              : null
+      let untap: () => void
+      if (strip) untap = strip.tap(out.node)
+      else {
+        const { master } = this.engine
+        master.addTap(out.node)
+        untap = () => master.removeTap(out.node)
+      }
+      if (into) {
+        const before = target.pinned > 0 ? target.host.inserts[target.pinned - 1].output : (strip?.input ?? this.engine.master.input)
+        into.connect(before)
+      }
+      after.forEach((ear, index) => ear.connect(effects[index].output))
+      let closed = false
+      return {
+        out,
+        into: into ?? null,
+        after: after.map((ear, index) => ({ device: effects[index], ear })),
+        close: () => {
+          if (closed) return
+          closed = true
+          untap()
+          for (const ear of ears) ear.dispose()
+        },
+      }
+    }
+    throw new Error('The effects of the channel kept changing, so it could not be listened to.')
   }
 
   /** The registry ids of a channel's effects in signal order, after what the app pins there. */

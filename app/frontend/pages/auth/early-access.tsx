@@ -1,8 +1,19 @@
-import { Head, useForm } from '@inertiajs/react'
+import { Head, useForm, usePage } from '@inertiajs/react'
 import type { FormEvent } from 'react'
 
+import { useCarriedCode } from '@/lib/invite-link'
+
+/**
+ * The page that asks for the early access password alone: where a browser that has not been
+ * let in is sent from any page but the front door. An invite link that names such a page
+ * arrives here with its code still after the #, and the code is given for the visitor.
+ */
 export default function EarlyAccess() {
+  const page = usePage()
   const { data, setData, post, processing, errors } = useForm({ password: '' })
+  const opening = useCarriedCode({ fill: (code) => setData('password', code) })
+  // What the server said of the form's own try, or of the one made with a link's code.
+  const wrong = [errors.password ?? page.props.errors?.password ?? []].flat().join(' ')
 
   function submit(e: FormEvent) {
     e.preventDefault()
@@ -18,9 +29,9 @@ export default function EarlyAccess() {
           <p className="mt-1 text-sm text-zinc-400">Early access. Enter the password to come in.</p>
         </div>
 
-        {errors.password && (
+        {wrong && (
           <p className="rounded-md border border-red-900 bg-red-950 px-3 py-2 text-sm text-red-300">
-            {errors.password}
+            {wrong}
           </p>
         )}
 
@@ -39,7 +50,7 @@ export default function EarlyAccess() {
 
         <button
           type="submit"
-          disabled={processing}
+          disabled={processing || opening}
           className="w-full rounded-md bg-teal-600 px-4 py-2 font-medium text-white transition hover:bg-teal-500 disabled:opacity-50"
         >
           Unlock

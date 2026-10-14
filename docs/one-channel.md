@@ -67,9 +67,9 @@ The page says so from the loader (`use-sample-loader.ts`), the player from
 its own (`player/piece.ts`). A sound whose audio the page has already when a
 piece comes in is not loaded again, so the page is asked for those at once
 (`Arrangement.listenWith`). A Local sound is heard only from a file that is
-that sound (`isLocalFileOf`). A folder opened by hand before the piece may
-list another file under the sound's number, so there the file has to have the
-sound's name. A file of the watched folder has a sound's number by that
+that sound (`isLocalFileOf`). A folder added under Local is listed whatever
+piece is open and may list another file under the sound's number, so there the
+file has to have the sound's name. A file of the watched folder has a sound's number by that
 folder's own rule, which knows the names a recording went by before it was
 given a title (`watchedIds`), and is taken by its number.
 
@@ -139,8 +139,8 @@ Each side of the output, this build against the build before:
 | One channel, Depth 1 or 0.5 | 0.00 dB | nothing to carry: the same to the last bit |
 | Two channels, all of the above | 0.00 dB | nothing to carry: the same to the last bit |
 
-A Local file in one channel, painted at Depth 0 from a folder opened by hand
-and found again by its name when the folder is opened on this build, is
+A Local file in one channel, painted at Depth 0 from a folder added by hand
+and found again by its name when the folder is added on this build, is
 carried the same: 0.000 dB each side, 110 dB under; the same file in two
 channels is left where it is.
 

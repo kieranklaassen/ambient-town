@@ -192,5 +192,7 @@ describe('TakeRecorder', () => {
     expect(source.isConnectedTo(node)).toBe(false)
     expect(recorder.endFrame).toBe(0)
     expect(node.port.onmessage).toBeNull()
+    // The processor is told it may end, so the audio thread stops running it.
+    expect(posted(node).at(-1)).toEqual({ type: 'end' })
   })
 })

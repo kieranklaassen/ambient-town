@@ -450,12 +450,10 @@ describe('the Takes list', () => {
   const base = {
     samples: [],
     localSamples: [],
-    localFolderName: null,
     enabled: true,
     playingSampleId: null,
     onPlay: () => {},
     onStop: () => {},
-    onLocalSamplesChange: () => {},
     brushSampleId: null,
     brushColours: new Map<number, number>(),
     sampleInfo: new Map(),
